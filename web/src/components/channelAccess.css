@@ -34,3 +34,19 @@
   font: var(--lr-type-meta);
   color: var(--lr-muted);
 }
+
+/* The channels "Auch auf … übertragen" would change (GEL-95), under the
+   checkbox and in line with its label. */
+.category-apply__channels {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding-left: calc(20px + var(--lr-space-3));
+  font: var(--lr-type-meta);
+  color: var(--lr-muted);
+}
+.category-apply__channels li {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}

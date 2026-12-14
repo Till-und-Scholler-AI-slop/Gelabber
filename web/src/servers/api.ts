@@ -12,6 +12,7 @@ import type {
   Ban,
   Category,
   Channel,
+  CreateCategoryInput,
   CreateChannelInput,
   CreateInviteInput,
   CreateRoleInput,
@@ -23,6 +24,7 @@ import type {
   Server,
   ServerDetail,
   ServerRole,
+  UpdateCategoryInput,
   UpdateChannelInput,
   UpdateRoleInput,
   UpdateServerInput,
@@ -69,14 +71,21 @@ export const deleteServer = (id: string) =>
 export const leaveServer = (id: string) =>
   api<null>(`/servers/${id}/leave`, { method: "POST" });
 
-export const createCategory = (serverId: string, name: string) =>
+export const createCategory = (serverId: string, input: CreateCategoryInput) =>
   api<Category>(`/servers/${serverId}/categories`, {
     method: "POST",
-    body: { name },
+    body: input,
   });
 
-export const updateCategory = (id: string, name: string) =>
-  api<Category>(`/categories/${id}`, { method: "PATCH", body: { name } });
+export const updateCategory = (id: string, patch: UpdateCategoryInput) =>
+  api<Category>(`/categories/${id}`, { method: "PATCH", body: patch });
+
+/** Gives the listed channels of the category its two role lists (GEL-95). */
+export const applyCategoryAccess = (id: string, channelIds: string[]) =>
+  api<null>(`/categories/${id}/apply-access`, {
+    method: "POST",
+    body: { channel_ids: channelIds },
+  });
 
 export const deleteCategory = (id: string) =>
   api<null>(`/categories/${id}`, { method: "DELETE" });

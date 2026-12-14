@@ -12,7 +12,7 @@ use uuid::Uuid;
 use crate::error::ApiError;
 
 use super::ServerRow;
-use super::channel::Channel;
+use super::channel::{Category, Channel};
 use super::permissions::{Permission, Permissions};
 
 /// The select list that builds a [`Membership`], over `servers s` joined
@@ -213,9 +213,13 @@ impl Membership {
     /// a role they hold. The same rule as the SQL function
     /// `channel_visible_to`.
     pub fn sees(&self, channel: &Channel) -> bool {
-        self.can(Permission::Administrator)
-            || !channel.limited
-            || channel.role_ids.iter().any(|id| self.role_ids.contains(id))
+        self.admitted(channel.limited, &channel.role_ids)
+    }
+
+    /// Whether the caller may see the category by its own list (GEL-95),
+    /// by the rule of [`Self::sees`].
+    pub fn sees_category(&self, category: &Category) -> bool {
+        self.admitted(category.limited, &category.role_ids)
     }
 
     /// Whether the channel's rule lets the caller write in it (text) or
@@ -224,12 +228,15 @@ impl Membership {
     /// to a role they hold. `send_messages` and `speak` are checked apart.
     /// The same rule as the SQL function `channel_talks_to`.
     pub fn talks_in(&self, channel: &Channel) -> bool {
+        self.admitted(channel.send_limited, &channel.send_role_ids)
+    }
+
+    /// The rule of every role list: the owner and administrators always,
+    /// everybody else when it is open or names a role they hold.
+    fn admitted(&self, limited: bool, role_ids: &[Uuid]) -> bool {
         self.can(Permission::Administrator)
-            || !channel.send_limited
-            || channel
-                .send_role_ids
-                .iter()
-                .any(|id| self.role_ids.contains(id))
+            || !limited
+            || role_ids.iter().any(|id| self.role_ids.contains(id))
     }
 
     /// The oldest moment the caller reads messages from: `None` with
@@ -637,6 +644,44 @@ mod tests {
         let o = membership(owner, owner, Permissions::NONE);
         assert!(o.sees(&channel(true, vec![role])));
         assert!(o.sees(&channel(true, vec![])));
+    }
+
+    fn category(limited: bool, role_ids: Vec<Uuid>) -> Category {
+        Category {
+            id: uid(300),
+            server_id: uid(100),
+            name: "Spiele".into(),
+            created_at: Utc::now(),
+            limited,
+            role_ids,
+            send_limited: false,
+            send_role_ids: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn sees_unlimited_categories_and_those_of_a_held_role() {
+        let (owner, user) = (uid(1), uid(2));
+        let (role, other) = (uid(10), uid(11));
+        let mut m = membership(owner, user, Permissions::DEFAULT_MEMBER);
+        assert!(m.sees_category(&category(false, vec![])));
+        assert!(!m.sees_category(&category(true, vec![role])));
+        assert!(
+            !m.sees_category(&category(true, vec![])),
+            "no roles left: owner only"
+        );
+
+        m.role_ids = vec![other, role];
+        assert!(m.sees_category(&category(true, vec![role])));
+        assert!(!m.sees_category(&category(true, vec![uid(12)])));
+
+        let o = membership(owner, owner, Permissions::NONE);
+        assert!(o.sees_category(&category(true, vec![role])));
+        assert!(o.sees_category(&category(true, vec![])));
+
+        let mut admin = membership(owner, uid(3), Permissions::NONE);
+        admin.role_permissions = Permissions::NONE.with(Permission::Administrator);
+        assert!(admin.sees_category(&category(true, vec![role])));
     }
 
     #[test]

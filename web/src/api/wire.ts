@@ -88,7 +88,11 @@ const isCategory: Check<Category> = (value): value is Category =>
   text(value.id) &&
   text(value.server_id) &&
   text(value.name) &&
-  text(value.created_at);
+  text(value.created_at) &&
+  absentOr(value.limited, flag) &&
+  absentOr(value.role_ids, texts) &&
+  absentOr(value.send_limited, flag) &&
+  absentOr(value.send_role_ids, texts);
 
 export const isChannel: Check<Channel> = (value): value is Channel =>
   record(value) &&

@@ -37,6 +37,7 @@ import type {
   Ban,
   Category,
   Channel,
+  CreateCategoryInput,
   CreateChannelInput,
   CreateInviteInput,
   CreateRoleInput,
@@ -48,6 +49,7 @@ import type {
   Server,
   ServerDetail,
   ServerRole,
+  UpdateCategoryInput,
   UpdateChannelInput,
   UpdateRoleInput,
   UpdateServerInput,
@@ -746,17 +748,16 @@ export function useCreateCategory(serverId: string) {
 
 export function createCategoryOptions(client: QueryClient, serverId: string) {
   return mutationOptions({
-    mutationFn: (name: string) => remote.createCategory(serverId, name.trim()),
-    onMutate: (name) => {
+    mutationFn: (input: CreateCategoryInput) =>
+      remote.createCategory(serverId, { ...input, name: input.name.trim() }),
+    onMutate: (input) => {
       const stamp = takeStamp();
       if (!stamp) return;
       const tmp = tmpId();
-      const pending: Category = {
-        id: tmp,
-        server_id: serverId,
-        name: name.trim(),
-        created_at: now(),
-      };
+      const pending: Category = patchCategory(
+        { id: tmp, server_id: serverId, name: "", created_at: now() },
+        input,
+      );
       patchDetail(
         client,
         stamp.userId,
@@ -769,60 +770,124 @@ export function createCategoryOptions(client: QueryClient, serverId: string) {
       );
       return { ...stamp, tmp };
     },
-    onSuccess: (category, _name, ctx) => {
+    onSuccess: (category, _input, ctx) => {
       if (!stampHolds(ctx)) return;
       settleCreated(client, ctx, serverId, "categories", category);
     },
-    onError: (error, _name, ctx) => {
+    onError: (error, _input, ctx) => {
       if (!stampHolds(ctx)) return;
       patchDetail(client, ctx.userId, ctx.generation, serverId, (detail) => ({
         ...detail,
         categories: replaceRow(detail.categories, ctx.tmp, null),
       }));
+      // Read the roles again, so the dialog offers only those that exist.
+      if (staleRoles(error))
+        refetchServer(client, ctx.userId, ctx.generation, serverId);
       notifyError(error, translate(servers, "error.categoryNotCreated"));
     },
   });
 }
 
+/** A category as the PATCH will leave it. */
+function patchCategory(c: Category, patch: UpdateCategoryInput): Category {
+  const next = { ...c };
+  if (patch.name !== undefined) next.name = patch.name.trim();
+  if (patch.role_ids !== undefined) {
+    next.limited = patch.role_ids.length > 0;
+    next.role_ids = patch.role_ids;
+  }
+  if (patch.send_role_ids !== undefined) {
+    next.send_limited = patch.send_role_ids.length > 0;
+    next.send_role_ids = patch.send_role_ids;
+  }
+  return next;
+}
+
+/** A channel given the category's role lists by "Auch auf … übertragen". */
+const alignChannel = (ch: Channel, category: Category): Channel => ({
+  ...ch,
+  limited: category.limited ?? false,
+  role_ids: category.role_ids ?? [],
+  send_limited: category.send_limited ?? false,
+  send_role_ids: category.send_role_ids ?? [],
+});
+
+/**
+ * Saves the category dialog (GEL-95): the PATCH when a field changed, then
+ * `channelIds` take the category's role lists. A failed rename puts the
+ * old name back; a failure that touched a role list reads the server again,
+ * since either step may have been saved.
+ */
 export function updateCategoryOptions(client: QueryClient, serverId: string) {
   return mutationOptions({
-    mutationFn: ({ id, name }: { id: string; name: string }) =>
-      remote.updateCategory(id, name.trim()),
-    onMutate: ({ id, name }) => {
+    mutationFn: async ({
+      id,
+      patch,
+      channelIds = [],
+    }: {
+      id: string;
+      patch: UpdateCategoryInput;
+      channelIds?: string[];
+    }) => {
+      const saved =
+        Object.keys(patch).length > 0
+          ? await remote.updateCategory(id, {
+              ...patch,
+              name: patch.name?.trim(),
+            })
+          : null;
+      if (channelIds.length > 0)
+        await remote.applyCategoryAccess(id, channelIds);
+      return saved;
+    },
+    onMutate: ({ id, patch, channelIds = [] }) => {
       const stamp = takeStamp();
       if (!stamp) return;
       const snap = snapshot(client, stamp.userId, stamp.generation, serverId);
+      const ours = new Set(channelIds);
       patchDetail(
         client,
         stamp.userId,
         stamp.generation,
         serverId,
-        (detail) => ({
-          ...detail,
-          categories: detail.categories.map((c) =>
-            c.id === id ? { ...c, name: name.trim() } : c,
-          ),
-        }),
+        (detail) => {
+          const was = detail.categories.find((c) => c.id === id);
+          const next = was ? patchCategory(was, patch) : null;
+          return {
+            ...detail,
+            categories: detail.categories.map((c) =>
+              c.id === id && next ? next : c,
+            ),
+            channels: detail.channels.map((ch) =>
+              ours.has(ch.id) && next ? alignChannel(ch, next) : ch,
+            ),
+          };
+        },
       );
       return { ...stamp, snap };
     },
-    onError: (error, { id, name }, ctx) => {
+    onError: (error, { id, patch, channelIds = [] }, ctx) => {
       if (!stampHolds(ctx)) return;
       // The old name comes back unless a later rename replaced ours.
       const was = ctx.snap.detail?.categories.find((c) => c.id === id);
-      if (was)
+      const name = patch.name?.trim();
+      if (was && name !== undefined)
         patchDetail(client, ctx.userId, ctx.generation, serverId, (detail) => ({
           ...detail,
           categories: detail.categories.map((c) =>
-            c.id === id && c.name === name.trim()
-              ? { ...c, name: was.name }
-              : c,
+            c.id === id && c.name === name ? { ...c, name: was.name } : c,
           ),
         }));
+      if (
+        patch.role_ids !== undefined ||
+        patch.send_role_ids !== undefined ||
+        channelIds.length > 0
+      )
+        refetchServer(client, ctx.userId, ctx.generation, serverId);
       notifyError(error, translate(servers, "error.categoryNotSaved"));
     },
     onSuccess: (category, _vars, ctx) => {
-      if (!stampHolds(ctx)) return;
+      if (!stampHolds(ctx) || !category) return;
       patchDetail(client, ctx.userId, ctx.generation, serverId, (detail) => ({
         ...detail,
         categories: detail.categories.map((c) =>

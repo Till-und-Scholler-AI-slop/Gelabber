@@ -165,17 +165,20 @@ export const BASE_ROLE = "base";
  */
 export type AccessSelection = string[] | null;
 
+/** Who sees the channel, or new channels of a category (GEL-95), as the
+ * field edits it. */
 export function accessOf(
-  channel: Pick<Channel, "limited" | "role_ids">,
+  of: Partial<Pick<Channel, "limited" | "role_ids">>,
 ): AccessSelection {
-  return channel.limited ? [...channel.role_ids] : null;
+  return of.limited ? [...(of.role_ids ?? [])] : null;
 }
 
-/** Who writes or speaks in the channel (GEL-92), as its field edits it. */
+/** Who writes or speaks in the channel (GEL-92), or in new channels of a
+ * category, as the field edits it. */
 export function sendAccessOf(
-  channel: Pick<Channel, "send_limited" | "send_role_ids">,
+  of: Pick<Channel, "send_limited" | "send_role_ids">,
 ): AccessSelection {
-  return channel.send_limited ? [...(channel.send_role_ids ?? [])] : null;
+  return of.send_limited ? [...(of.send_role_ids ?? [])] : null;
 }
 
 /**

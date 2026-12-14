@@ -138,12 +138,24 @@ pub enum Dialog {
         initial_name: String,
         initial_access: Option<Vec<Uuid>>,
         initial_talk: Option<Vec<Uuid>>,
+        /// A new channel's lists show the chosen category's until the
+        /// user edits one of them (GEL-95).
+        follow: bool,
     },
     Category {
         server: Uuid,
         editing: Option<Uuid>,
         name: String,
         error: Option<String>,
+        /// "Zugriff" and "Schreiben und Sprechen" (GEL-95), as on a
+        /// channel, and what they and the name opened with.
+        access: Option<Vec<Uuid>>,
+        talk: Option<Vec<Uuid>>,
+        initial_name: String,
+        initial_access: Option<Vec<Uuid>>,
+        initial_talk: Option<Vec<Uuid>>,
+        /// "Auch auf {n} Kanäle übertragen" is checked.
+        apply: bool,
     },
     NewMessage {
         picker: super::overlays::picker::PickerState,

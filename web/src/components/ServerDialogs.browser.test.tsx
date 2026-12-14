@@ -1,0 +1,314 @@
+// The category and channel dialogs as an admin drives them (GEL-95): which
+// role lists they send, and when "Auch auf … übertragen" reaches the
+// category's channels.
+
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import type { ReactNode } from "react";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { userEvent } from "vitest/browser";
+import { render } from "vitest-browser-react";
+
+import type {
+  Category,
+  Channel,
+  ServerDetail,
+  ServerRole,
+} from "../servers/types.ts";
+
+const fixture = vi.hoisted(() => ({
+  createCategory: vi.fn(),
+  updateCategory: vi.fn(),
+  applyCategoryAccess: vi.fn(),
+  createChannel: vi.fn(),
+  updateChannel: vi.fn(),
+}));
+
+vi.mock("@tanstack/react-router", () => ({ useNavigate: () => vi.fn() }));
+vi.mock("../servers/api.ts", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../servers/api.ts")>()),
+  createCategory: fixture.createCategory,
+  updateCategory: fixture.updateCategory,
+  applyCategoryAccess: fixture.applyCategoryAccess,
+  createChannel: fixture.createChannel,
+  updateChannel: fixture.updateChannel,
+}));
+
+import { CategoryDialog, ChannelDialog } from "./ServerDialogs.tsx";
+
+afterEach(() => {
+  for (const call of Object.values(fixture)) call.mockReset();
+});
+
+const created_at = "2026-12-01T00:00:00Z";
+const role = (id: string, name: string, position: number): ServerRole => ({
+  id,
+  server_id: "s1",
+  name,
+  color: "blue",
+  permissions: [],
+  position,
+  hoist: false,
+  mentionable: false,
+  created_at,
+});
+// Planung: seen by Moderation, everyone who sees it talks.
+const planung: Category = {
+  id: "cat",
+  server_id: "s1",
+  name: "Planung",
+  created_at,
+  limited: true,
+  role_ids: ["r-mod"],
+  send_limited: false,
+  send_role_ids: [],
+};
+const channel = (
+  id: string,
+  category_id: string | null,
+  access: string[] | null,
+  send: string[] | null = null,
+): Channel => ({
+  id,
+  server_id: "s1",
+  category_id,
+  name: id,
+  kind: "text",
+  created_at,
+  limited: access !== null,
+  role_ids: access ?? [],
+  send_limited: send !== null,
+  send_role_ids: send ?? [],
+});
+const server = (channels: Channel[]): ServerDetail => ({
+  id: "s1",
+  name: "Wohnzimmer",
+  owner_id: "lena",
+  created_at,
+  role: "owner",
+  permissions: ["manage_channels"],
+  member_permissions: [],
+  blocked: false,
+  categories: [planung, { ...planung, id: "other", name: "Anderes" }],
+  channels,
+  members: [],
+  roles: [role("r-mod", "Moderation", 0), role("r-reg", "Stammgäste", 1)],
+});
+// "termine" matches Planung; "lager" is open, "laut" lets only Stammgäste
+// talk; "anderswo" differs but lies in another category.
+const channels = [
+  channel("termine", "cat", ["r-mod"]),
+  channel("lager", "cat", null),
+  channel("laut", "cat", ["r-mod"], ["r-reg"]),
+  channel("anderswo", "other", null),
+];
+
+async function open(node: ReactNode) {
+  const screen = await render(
+    <QueryClientProvider client={new QueryClient()}>
+      {node}
+    </QueryClientProvider>,
+  );
+  return { screen };
+}
+
+type Screen = Awaited<ReturnType<typeof open>>["screen"];
+
+/** Opens a role field's checklist, clicks one row, and closes it again. */
+async function pick(screen: Screen, field: string, row: string) {
+  const trigger = screen.getByRole("button", { name: field, exact: true });
+  await userEvent.click(trigger);
+  await userEvent.click(screen.getByRole("checkbox", { name: row }));
+  await userEvent.click(trigger);
+}
+
+const save = (screen: Screen, name = "Speichern") =>
+  userEvent.click(screen.getByRole("button", { name, exact: true }));
+
+describe("the category dialog sends its role lists", () => {
+  it("creates a category limited to the chosen roles", async () => {
+    fixture.createCategory.mockResolvedValue({ ...planung, id: "neu" });
+    const { screen } = await open(
+      <CategoryDialog
+        server={server([])}
+        state={{ mode: "create" }}
+        onClose={() => {}}
+      />,
+    );
+    await userEvent.fill(screen.getByLabelText("Name"), "Team");
+    await pick(screen, "Zugriff", "Moderation");
+    await pick(screen, "Schreiben und Sprechen", "Stammgäste");
+    await save(screen, "Erstellen");
+
+    await vi.waitFor(() =>
+      expect(fixture.createCategory).toHaveBeenCalledExactlyOnceWith("s1", {
+        name: "Team",
+        role_ids: ["r-mod"],
+        send_role_ids: ["r-reg"],
+      }),
+    );
+  });
+});
+
+describe("Auch auf … übertragen", () => {
+  async function editPlanung() {
+    fixture.updateCategory.mockResolvedValue(planung);
+    fixture.applyCategoryAccess.mockResolvedValue(null);
+    return open(
+      <CategoryDialog
+        server={server(channels)}
+        state={{ mode: "edit", category: planung }}
+        onClose={() => {}}
+      />,
+    );
+  }
+
+  it("lists exactly the channels that differ, and leaves them alone unchecked", async () => {
+    const { screen } = await editPlanung();
+    const box = screen.getByRole("checkbox", {
+      name: "Auch auf 2 Kanäle übertragen",
+    });
+    await expect.element(box).not.toBeChecked();
+    const listed = [
+      ...document.querySelectorAll(".category-apply__channels li"),
+    ];
+    expect(listed.map((li) => li.textContent)).toEqual(["lager", "laut"]);
+
+    await userEvent.fill(screen.getByLabelText("Name"), "Termine");
+    await save(screen);
+
+    await vi.waitFor(() =>
+      expect(fixture.updateCategory).toHaveBeenCalledExactlyOnceWith("cat", {
+        name: "Termine",
+      }),
+    );
+    expect(fixture.applyCategoryAccess).not.toHaveBeenCalled();
+  });
+
+  it("follows the form: a channel that now matches drops out of the list", async () => {
+    const { screen } = await editPlanung();
+    await pick(screen, "Schreiben und Sprechen", "Stammgäste");
+    // "laut" now matches; "termine" no longer does.
+    await expect
+      .element(
+        screen.getByRole("checkbox", { name: "Auch auf 2 Kanäle übertragen" }),
+      )
+      .toBeInTheDocument();
+    const listed = [
+      ...document.querySelectorAll(".category-apply__channels li"),
+    ];
+    expect(listed.map((li) => li.textContent)).toEqual(["termine", "lager"]);
+  });
+
+  it("applies to exactly the listed channels once checked, after saving the category", async () => {
+    const { screen } = await editPlanung();
+    await pick(screen, "Schreiben und Sprechen", "Stammgäste");
+    await userEvent.click(
+      screen.getByRole("checkbox", { name: "Auch auf 2 Kanäle übertragen" }),
+    );
+    await save(screen);
+
+    await vi.waitFor(() =>
+      expect(fixture.applyCategoryAccess).toHaveBeenCalledExactlyOnceWith(
+        "cat",
+        ["termine", "lager"],
+      ),
+    );
+    expect(fixture.updateCategory).toHaveBeenCalledExactlyOnceWith("cat", {
+      send_role_ids: ["r-reg"],
+    });
+    expect(fixture.updateCategory.mock.invocationCallOrder[0]).toBeLessThan(
+      fixture.applyCategoryAccess.mock.invocationCallOrder[0]!,
+    );
+  });
+
+  it("applies without a PATCH when only the checkbox changed", async () => {
+    const { screen } = await editPlanung();
+    await userEvent.click(
+      screen.getByRole("checkbox", { name: "Auch auf 2 Kanäle übertragen" }),
+    );
+    await save(screen);
+
+    await vi.waitFor(() =>
+      expect(fixture.applyCategoryAccess).toHaveBeenCalledExactlyOnceWith(
+        "cat",
+        ["lager", "laut"],
+      ),
+    );
+    expect(fixture.updateCategory).not.toHaveBeenCalled();
+  });
+});
+
+describe("a new channel in a category", () => {
+  async function createIn(categoryId: string | null) {
+    fixture.createChannel.mockImplementation((_server, input) =>
+      Promise.resolve({ ...channel("neu", input.category_id, null), ...input }),
+    );
+    return open(
+      <ChannelDialog
+        server={server(channels)}
+        state={{ mode: "create", categoryId }}
+        onClose={() => {}}
+      />,
+    );
+  }
+  const shown = (screen: Screen, field: string) =>
+    screen.getByRole("button", { name: field, exact: true }).element()
+      .textContent;
+
+  it("shows the category's lists and sends them", async () => {
+    const { screen } = await createIn("cat");
+    expect(shown(screen, "Zugriff")).toBe("Moderation");
+    expect(shown(screen, "Schreiben")).toBe("Alle, die den Kanal sehen");
+    await userEvent.fill(screen.getByLabelText("Name"), "neu");
+    await save(screen, "Erstellen");
+
+    await vi.waitFor(() =>
+      expect(fixture.createChannel).toHaveBeenCalledExactlyOnceWith("s1", {
+        name: "neu",
+        kind: "text",
+        category_id: "cat",
+        role_ids: ["r-mod"],
+        send_role_ids: [],
+      }),
+    );
+  });
+
+  it("follows the category chosen in the dialog until a list is edited", async () => {
+    const { screen } = await createIn(null);
+    expect(shown(screen, "Zugriff")).toBe("Alle Mitglieder");
+    await userEvent.selectOptions(screen.getByLabelText("Kategorie"), "cat");
+    expect(shown(screen, "Zugriff")).toBe("Moderation");
+
+    await pick(screen, "Zugriff", "Stammgäste");
+    await userEvent.selectOptions(screen.getByLabelText("Kategorie"), "");
+    expect(shown(screen, "Zugriff")).toBe("Moderation, Stammgäste");
+  });
+});
+
+describe("editing a channel", () => {
+  it("moved into a category, keeps its access and sends no role lists", async () => {
+    fixture.updateChannel.mockResolvedValue(channel("frei", "cat", null));
+    const { screen } = await open(
+      <ChannelDialog
+        server={server([...channels, channel("frei", null, null)])}
+        state={{ mode: "edit", channel: channel("frei", null, null) }}
+        onClose={() => {}}
+      />,
+    );
+    await userEvent.selectOptions(screen.getByLabelText("Kategorie"), "cat");
+    expect(
+      screen.getByRole("button", { name: "Zugriff", exact: true }).element()
+        .textContent,
+    ).toBe("Alle Mitglieder");
+    await save(screen);
+
+    await vi.waitFor(() =>
+      expect(fixture.updateChannel).toHaveBeenCalledExactlyOnceWith("frei", {
+        name: "frei",
+        category_id: "cat",
+        role_ids: undefined,
+        send_role_ids: undefined,
+      }),
+    );
+  });
+});

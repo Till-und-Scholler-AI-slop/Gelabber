@@ -384,7 +384,7 @@ describe("a failed category rename", () => {
       updateCategoryOptions(client, "s1"),
     );
     const done = observer
-      .mutate({ id: "talk", name: " Plaudern " })
+      .mutate({ id: "talk", patch: { name: " Plaudern " } })
       .catch(() => null);
     await vi.waitFor(() =>
       expect(cachedDetail().categories[0]!.name).toBe("Plaudern"),
@@ -410,8 +410,10 @@ describe("a failed category rename", () => {
     holdEach(first, second);
     const a = new MutationObserver(client, updateCategoryOptions(client, "s1"));
     const b = new MutationObserver(client, updateCategoryOptions(client, "s1"));
-    const doneA = a.mutate({ id: "talk", name: "Eins" }).catch(() => null);
-    const doneB = b.mutate({ id: "talk", name: "Zwei" });
+    const doneA = a
+      .mutate({ id: "talk", patch: { name: "Eins" } })
+      .catch(() => null);
+    const doneB = b.mutate({ id: "talk", patch: { name: "Zwei" } });
     await vi.waitFor(() =>
       expect(cachedDetail().categories[0]!.name).toBe("Zwei"),
     );
@@ -560,7 +562,7 @@ describe.each([
     kind: "category",
     field: "categories",
     options: createCategoryOptions,
-    input: "Neu",
+    input: { name: "Neu" },
     row: (id: string) => category(id),
   },
   {
@@ -579,7 +581,10 @@ describe.each([
     // the new row.
     const rows = () => ids(cachedDetail()[field]);
     const holding = (...created: string[]) =>
-      json({ ...detail, [field]: [...detail[field], ...created.map(row)] });
+      json({
+        ...detail,
+        [field]: [...detail[field], ...created.map((id) => row(id))],
+      });
     const read = () =>
       client
         .fetchQuery({

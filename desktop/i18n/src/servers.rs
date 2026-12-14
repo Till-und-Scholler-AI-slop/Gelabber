@@ -29,7 +29,15 @@ crate::strings! {
     form_creating = "Erstellen…" | "Creating…";
 
     category_create_title = "Kategorie erstellen" | "Create category";
-    category_rename_title = "Kategorie umbenennen" | "Rename category";
+    category_edit_title = "Kategorie bearbeiten" | "Edit category";
+    /// Under the category's "Zugriff" (GEL-95).
+    category_access_hint = "Neue Kanäle in dieser Kategorie übernehmen diese Auswahl."
+        | "New channels in this category start with this selection.";
+    /// The category's second list: who writes in its text channels and
+    /// speaks in its voice channels (GEL-95).
+    category_talk_label = "Schreiben und Sprechen" | "Write and speak";
+    category_talk_hint = "Für neue Kanäle: wer in Textkanälen schreibt und in Sprachkanälen spricht."
+        | "For new channels: who writes in text channels and speaks in voice channels.";
 
     channel_create_title = "Kanal erstellen" | "Create channel";
     channel_edit_title = "Kanal bearbeiten" | "Edit channel";
@@ -249,6 +257,24 @@ pub fn overview_more_channels(count: u64) -> String {
             count,
             format!("{n} more channel"),
             format!("{n} more channels"),
+        ),
+    }
+}
+
+/// The category dialog's offer to give its channels that differ its lists
+/// too (GEL-95): "Auch auf {count} Kanäle übertragen".
+pub fn category_apply(count: u64) -> String {
+    let n = crate::intl::count(count);
+    match get() {
+        Locale::De => plural(
+            count,
+            format!("Auch auf {n} Kanal übertragen"),
+            format!("Auch auf {n} Kanäle übertragen"),
+        ),
+        Locale::En => plural(
+            count,
+            format!("Also apply to {n} channel"),
+            format!("Also apply to {n} channels"),
         ),
     }
 }

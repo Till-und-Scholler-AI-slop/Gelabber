@@ -1604,3 +1604,370 @@ async fn who_speaks_limits_the_microphone_in_a_voice_room(pool: PgPool) {
     let mic = publish_track(&mut ws, sid, room, "a").await;
     assert_eq!(mic["op"], "sig", "{mic}");
 }
+
+async fn create_category(client: &mut Client, sid: Uuid, body: Value) -> common::Response {
+    client
+        .send(
+            Method::POST,
+            &format!("/api/servers/{sid}/categories"),
+            Some(body),
+        )
+        .await
+}
+
+async fn apply_access(client: &mut Client, category: Uuid, channels: Value) -> common::Response {
+    client
+        .send(
+            Method::POST,
+            &format!("/api/categories/{category}/apply-access"),
+            Some(json!({"channel_ids": channels})),
+        )
+        .await
+}
+
+/// Both role lists of a channel or category as the API shows them.
+fn lists(item: &Value) -> Value {
+    json!([
+        item["limited"],
+        item["role_ids"],
+        item["send_limited"],
+        item["send_role_ids"]
+    ])
+}
+
+/// GEL-95: a category carries both role lists, and a channel created in it
+/// starts with each list its body leaves out.
+#[sqlx::test]
+async fn a_new_channel_in_a_limited_category_starts_with_its_lists(pool: PgPool) {
+    let state = common::state(pool.clone());
+    let Team {
+        mut ada,
+        mut bob,
+        sid,
+        ..
+    } = team(&state).await;
+    let r = role(&mut ada, sid, "Moderation").await;
+    let s = role(&mut ada, sid, "Stammgäste").await;
+
+    let res = create_category(&mut ada, sid, json!({"name": "Offen"})).await;
+    assert_eq!(res.status, StatusCode::CREATED, "{}", res.body);
+    assert_eq!(lists(&res.body), json!([false, [], false, []]));
+
+    let res = create_category(
+        &mut ada,
+        sid,
+        json!({"name": "Intern", "role_ids": [r], "send_role_ids": [s]}),
+    )
+    .await;
+    assert_eq!(res.status, StatusCode::CREATED, "{}", res.body);
+    assert_eq!(lists(&res.body), json!([true, [r], true, [s]]));
+    let cat = id(&res.body["id"]);
+
+    let res = create_channel(
+        &mut ada,
+        sid,
+        json!({"name": "neu", "kind": "voice", "category_id": cat}),
+    )
+    .await;
+    assert_eq!(res.status, StatusCode::CREATED, "{}", res.body);
+    assert_eq!(
+        lists(&res.body),
+        json!([true, [r], true, [s]]),
+        "both taken"
+    );
+
+    // An explicit list wins; `[]` opens it.
+    let res = create_channel(
+        &mut ada,
+        sid,
+        json!({"name": "halb", "kind": "text", "category_id": cat, "role_ids": []}),
+    )
+    .await;
+    assert_eq!(res.status, StatusCode::CREATED, "{}", res.body);
+    assert_eq!(lists(&res.body), json!([false, [], true, [s]]));
+    let res = create_channel(
+        &mut ada,
+        sid,
+        json!({"name": "eigen", "kind": "text", "category_id": cat,
+               "role_ids": [s], "send_role_ids": []}),
+    )
+    .await;
+    assert_eq!(res.status, StatusCode::CREATED, "{}", res.body);
+    assert_eq!(lists(&res.body), json!([true, [s], false, []]));
+
+    // PATCH replaces a list as on a channel; the channels keep theirs.
+    let res = ada
+        .send(
+            Method::PATCH,
+            &format!("/api/categories/{cat}"),
+            Some(json!({"role_ids": []})),
+        )
+        .await;
+    assert_eq!(res.status, StatusCode::OK, "{}", res.body);
+    assert_eq!(res.body["name"], "Intern");
+    assert_eq!(lists(&res.body), json!([false, [], true, [s]]));
+    let res = create_channel(
+        &mut ada,
+        sid,
+        json!({"name": "danach", "kind": "text", "category_id": cat}),
+    )
+    .await;
+    assert_eq!(lists(&res.body), json!([false, [], true, [s]]));
+    let seen = detail(&mut ada, sid).await;
+    let first = seen["channels"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|channel| channel["name"] == "neu")
+        .unwrap();
+    assert_eq!(lists(first), json!([true, [r], true, [s]]));
+
+    // Unknown roles and missing manage_channels, as for channels.
+    for field in ["role_ids", "send_role_ids"] {
+        let res = create_category(
+            &mut ada,
+            sid,
+            json!({"name": "Falsch", field: [Uuid::new_v4()]}),
+        )
+        .await;
+        assert_eq!(res.status, StatusCode::UNPROCESSABLE_ENTITY, "{}", res.body);
+        assert_eq!(res.body["fields"][field], "invalid", "{}", res.body);
+        let res = ada
+            .send(
+                Method::PATCH,
+                &format!("/api/categories/{cat}"),
+                Some(json!({field: ["nope"]})),
+            )
+            .await;
+        assert_eq!(res.status, StatusCode::UNPROCESSABLE_ENTITY, "{}", res.body);
+        assert_eq!(res.body["fields"][field], "invalid", "{}", res.body);
+    }
+    let res = bob
+        .send(
+            Method::PATCH,
+            &format!("/api/categories/{cat}"),
+            Some(json!({"role_ids": [r]})),
+        )
+        .await;
+    assert_eq!(res.status, StatusCode::FORBIDDEN, "{}", res.body);
+    let seen = detail(&mut ada, sid).await;
+    let kept = seen["categories"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|category| category["id"] == cat.to_string())
+        .unwrap();
+    assert_eq!(
+        lists(kept),
+        json!([false, [], true, [s]]),
+        "nothing changed"
+    );
+}
+
+/// GEL-95: `apply-access` copies the category's lists onto exactly the
+/// listed channels, or onto none when one of them is not the caller's to
+/// change.
+#[sqlx::test]
+async fn apply_access_changes_only_the_listed_channels(pool: PgPool) {
+    let state = common::state(pool.clone());
+    let Team {
+        mut ada,
+        mut bob,
+        mut cara,
+        sid,
+        text,
+    } = team(&state).await;
+    let r = role(&mut ada, sid, "Stammgäste").await;
+    let res = ada
+        .send(
+            Method::POST,
+            &format!("/api/servers/{sid}/roles"),
+            Some(json!({"name": "Kanäle", "color": "blue", "permissions": ["manage_channels"]})),
+        )
+        .await;
+    assert_eq!(res.status, StatusCode::CREATED, "{}", res.body);
+    let manager = id(&res.body["id"]);
+    set_roles(&mut ada, sid, cara.user_id(), json!([manager])).await;
+
+    let cat = category(&mut ada, sid, "Spiele").await;
+    let other = category(&mut ada, sid, "Anderes").await;
+    let first = channel_in(&mut ada, sid, "eins", cat, json!([])).await;
+    let second = channel_in(&mut ada, sid, "zwei", cat, json!([])).await;
+    let hidden = channel_in(&mut ada, sid, "geheim", cat, json!([r])).await;
+    let elsewhere = channel_in(&mut ada, sid, "woanders", other, json!([])).await;
+    let res = ada
+        .send(
+            Method::PATCH,
+            &format!("/api/categories/{cat}"),
+            Some(json!({"role_ids": [r], "send_role_ids": [r]})),
+        )
+        .await;
+    assert_eq!(res.status, StatusCode::OK, "{}", res.body);
+
+    let open = json!([false, [], false, []]);
+    let unchanged = |seen: &Value| {
+        for channel in [first, second] {
+            let channel = seen["channels"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|item| item["id"] == channel.to_string())
+                .unwrap()
+                .clone();
+            assert_eq!(lists(&channel), open, "{channel}");
+        }
+    };
+    // Another category's channel, one Cara cannot see, one outside the
+    // category, an unknown and a malformed id: 422, nothing changes.
+    for bad in [
+        json!([first, elsewhere]),
+        json!([first, hidden]),
+        json!([first, text]),
+        json!([first, Uuid::new_v4()]),
+        json!([first, "nope"]),
+    ] {
+        let res = apply_access(&mut cara, cat, bad.clone()).await;
+        assert_eq!(res.status, StatusCode::UNPROCESSABLE_ENTITY, "{bad}");
+        assert_eq!(res.body["fields"]["channel_ids"], "invalid", "{}", res.body);
+        unchanged(&detail(&mut ada, sid).await);
+    }
+    let res = apply_access(&mut bob, cat, json!([first])).await;
+    assert_eq!(res.status, StatusCode::FORBIDDEN, "{}", res.body);
+    let res = apply_access(&mut cara, cat, json!([])).await;
+    assert_eq!(res.status, StatusCode::NO_CONTENT, "{}", res.body);
+    unchanged(&detail(&mut ada, sid).await);
+    assert!(has(&detail(&mut bob, sid).await["channels"], first));
+
+    let res = apply_access(&mut cara, cat, json!([first, first])).await;
+    assert_eq!(res.status, StatusCode::NO_CONTENT, "{}", res.body);
+    assert_eq!(
+        lists(&channel_of(&mut ada, sid, first).await),
+        json!([true, [r], true, [r]])
+    );
+    assert_eq!(lists(&channel_of(&mut ada, sid, second).await), open);
+    let seen = detail(&mut bob, sid).await;
+    assert!(!has(&seen["channels"], first), "Bob lost sight of it");
+    assert!(has(&seen["channels"], second));
+}
+
+/// GEL-95: channels never follow their category by themselves. Moving one
+/// in keeps its lists, and deleting the category leaves them as they are.
+#[sqlx::test]
+async fn moving_into_or_deleting_a_limited_category_keeps_channel_access(pool: PgPool) {
+    let state = common::state(pool.clone());
+    let Team {
+        mut ada, sid, text, ..
+    } = team(&state).await;
+    let r = role(&mut ada, sid, "Stammgäste").await;
+    let res = create_category(
+        &mut ada,
+        sid,
+        json!({"name": "Intern", "role_ids": [r], "send_role_ids": [r]}),
+    )
+    .await;
+    assert_eq!(res.status, StatusCode::CREATED, "{}", res.body);
+    assert_eq!(res.body["limited"], true);
+    let cat = id(&res.body["id"]);
+
+    let res = ada
+        .send(
+            Method::PATCH,
+            &format!("/api/channels/{text}"),
+            Some(json!({"category_id": cat})),
+        )
+        .await;
+    assert_eq!(res.status, StatusCode::OK, "{}", res.body);
+    assert_eq!(res.body["category_id"], cat.to_string());
+    assert_eq!(
+        lists(&res.body),
+        json!([false, [], false, []]),
+        "still open"
+    );
+
+    let res = create_channel(
+        &mut ada,
+        sid,
+        json!({"name": "intern", "kind": "text", "category_id": cat}),
+    )
+    .await;
+    assert_eq!(res.status, StatusCode::CREATED, "{}", res.body);
+    let inherited = id(&res.body["id"]);
+
+    let res = ada
+        .send(Method::DELETE, &format!("/api/categories/{cat}"), None)
+        .await;
+    assert_eq!(res.status, StatusCode::NO_CONTENT, "{}", res.body);
+    let kept = channel_of(&mut ada, sid, inherited).await;
+    assert_eq!(kept["category_id"], Value::Null);
+    assert_eq!(lists(&kept), json!([true, [r], true, [r]]));
+    let open = channel_of(&mut ada, sid, text).await;
+    assert_eq!(lists(&open), json!([false, [], false, []]));
+    let rows: i64 = sqlx::query_scalar(
+        "SELECT (SELECT count(*) FROM category_roles WHERE category_id = $1) \
+              + (SELECT count(*) FROM category_send_roles WHERE category_id = $1)",
+    )
+    .bind(cat)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(rows, 0, "the category's own rows go with it");
+}
+
+/// GEL-95: a limited category without a channel the member sees is hidden
+/// from members without its role. Deleting the role leaves it limited, to
+/// the owner alone.
+#[sqlx::test]
+async fn a_limited_category_hides_from_members_without_its_role(pool: PgPool) {
+    let state = common::state(pool.clone());
+    let Team {
+        mut ada,
+        mut bob,
+        mut cara,
+        sid,
+        ..
+    } = team(&state).await;
+    let r = role(&mut ada, sid, "Stammgäste").await;
+    set_roles(&mut ada, sid, cara.user_id(), json!([r])).await;
+    let limited = |name: &str| json!({"name": name, "role_ids": [r]});
+    let res = create_category(&mut ada, sid, limited("Leer")).await;
+    assert_eq!(res.status, StatusCode::CREATED, "{}", res.body);
+    let empty = id(&res.body["id"]);
+    let res = create_category(&mut ada, sid, limited("Mit offenem Kanal")).await;
+    let with_open = id(&res.body["id"]);
+    let res = create_channel(
+        &mut ada,
+        sid,
+        json!({"name": "offen", "kind": "text", "category_id": with_open, "role_ids": []}),
+    )
+    .await;
+    assert_eq!(res.status, StatusCode::CREATED, "{}", res.body);
+    let open = id(&res.body["id"]);
+
+    let seen = detail(&mut bob, sid).await;
+    assert!(!has(&seen["categories"], empty), "limited and empty");
+    assert!(
+        has(&seen["categories"], with_open),
+        "holds a channel he sees"
+    );
+    assert!(has(&seen["channels"], open));
+    for client in [&mut ada, &mut cara] {
+        let seen = detail(client, sid).await;
+        assert!(has(&seen["categories"], empty));
+        assert!(has(&seen["categories"], with_open));
+    }
+
+    let res = ada
+        .send(Method::DELETE, &format!("/api/roles/{r}"), None)
+        .await;
+    assert_eq!(res.status, StatusCode::NO_CONTENT);
+    let seen = detail(&mut cara, sid).await;
+    assert!(!has(&seen["categories"], empty));
+    let seen = detail(&mut ada, sid).await;
+    let kept = seen["categories"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|category| category["id"] == empty.to_string())
+        .expect("the owner still sees it");
+    assert_eq!(lists(kept), json!([true, [], false, []]));
+}

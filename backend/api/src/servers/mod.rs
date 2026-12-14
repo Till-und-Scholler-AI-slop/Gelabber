@@ -290,8 +290,9 @@ async fn load_detail(db: &PgPool, member: Membership) -> Result<ServerDetail, Ap
 }
 
 /// What of the server's layout the caller sees: the channels [`Membership::sees`]
-/// allows, and the categories minus those that hold channels, all of them
-/// hidden. Empty categories stay, so `manage_channels` holders can fill them.
+/// allows, and the categories that hold one of them or, holding no hidden
+/// channel, that [`Membership::sees_category`] allows (GEL-95). Empty open
+/// categories stay, so `manage_channels` holders can fill them.
 fn visible_to(
     member: &Membership,
     categories: Vec<Category>,
@@ -307,7 +308,7 @@ fn visible_to(
                 list.iter()
                     .any(|channel| channel.category_id == Some(category.id))
             };
-            holds(&channels) || !holds(&hidden)
+            holds(&channels) || (!holds(&hidden) && member.sees_category(category))
         })
         .collect();
     (categories, channels)

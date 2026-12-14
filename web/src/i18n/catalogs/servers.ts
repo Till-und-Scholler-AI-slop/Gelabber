@@ -28,7 +28,17 @@ export const servers = defineCatalog(
     "form.creating": "Erstellen…",
 
     "category.createTitle": "Kategorie erstellen",
-    "category.renameTitle": "Kategorie umbenennen",
+    "category.editTitle": "Kategorie bearbeiten",
+    // GEL-95: the category's role lists, which new channels start with.
+    "category.accessHint":
+      "Neue Kanäle in dieser Kategorie übernehmen diese Auswahl.",
+    "category.talkLabel": "Schreiben und Sprechen",
+    "category.talkHint":
+      "Für neue Kanäle: wer in Textkanälen schreibt und in Sprachkanälen spricht.",
+    "category.applyToChannels": {
+      one: "Auch auf {count} Kanal übertragen",
+      other: "Auch auf {count} Kanäle übertragen",
+    },
 
     "channel.createTitle": "Kanal erstellen",
     "channel.editTitle": "Kanal bearbeiten",
@@ -170,7 +180,16 @@ export const servers = defineCatalog(
     "form.creating": "Creating…",
 
     "category.createTitle": "Create category",
-    "category.renameTitle": "Rename category",
+    "category.editTitle": "Edit category",
+    "category.accessHint":
+      "New channels in this category start with this selection.",
+    "category.talkLabel": "Write and speak",
+    "category.talkHint":
+      "For new channels: who writes in text channels and speaks in voice channels.",
+    "category.applyToChannels": {
+      one: "Also apply to {count} channel",
+      other: "Also apply to {count} channels",
+    },
 
     "channel.createTitle": "Create channel",
     "channel.editTitle": "Edit channel",

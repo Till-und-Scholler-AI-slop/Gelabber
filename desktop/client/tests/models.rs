@@ -783,6 +783,53 @@ fn who_talks_in_a_channel() {
     );
 }
 
+/// GEL-95: a category carries a channel's two role lists. A server before
+/// v0.19 sends neither, and the category is open; the dialog's body sends
+/// only what it sets, `[]` opening a list.
+#[test]
+fn a_category_carries_role_lists() {
+    use serde_json::json;
+    let (moderation, stammgaeste) = (uuid::Uuid::from_u128(0xd1), uuid::Uuid::from_u128(0xd2));
+    let mut json = fixture("server_wohnzimmer");
+    let category = &mut json["categories"][2];
+    category["limited"] = json!(true);
+    category["role_ids"] = json!([moderation]);
+    category["send_limited"] = json!(true);
+    category["send_role_ids"] = json!([stammgaeste]);
+    let decoded: ServerDetail = serde_json::from_value(json.clone()).unwrap();
+    let plaudern = &decoded.categories[2];
+    assert!(plaudern.limited && plaudern.send_limited);
+    assert_eq!(plaudern.role_ids, [moderation]);
+    assert_eq!(plaudern.send_role_ids, [stammgaeste]);
+
+    let object = json["categories"][2].as_object_mut().unwrap();
+    for key in ["limited", "role_ids", "send_limited", "send_role_ids"] {
+        object.remove(key);
+    }
+    let old: ServerDetail = serde_json::from_value(json).unwrap();
+    let plaudern = &old.categories[2];
+    assert!(!plaudern.limited && !plaudern.send_limited);
+    assert!(plaudern.role_ids.is_empty() && plaudern.send_role_ids.is_empty());
+
+    let rename = CategoryPatch {
+        name: Some("Plaudern".into()),
+        ..CategoryPatch::default()
+    };
+    assert_eq!(
+        serde_json::to_value(&rename).unwrap(),
+        json!({"name": "Plaudern"})
+    );
+    let open = CategoryPatch {
+        role_ids: Some(Vec::new()),
+        send_role_ids: Some(vec![stammgaeste]),
+        ..CategoryPatch::default()
+    };
+    assert_eq!(
+        serde_json::to_value(&open).unwrap(),
+        json!({"role_ids": [], "send_role_ids": [stammgaeste]})
+    );
+}
+
 /// The server-topic event "access changed": `t: "e"`, no `c`, `d.k: "a"`.
 #[test]
 fn access_change_events() {

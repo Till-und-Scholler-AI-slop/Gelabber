@@ -43,6 +43,7 @@ use crate::path::{Id, Ids};
 use crate::state::AppState;
 
 use super::access;
+use super::channel;
 use super::membership::{self, Role as MemberRole};
 use super::permissions::{NEW_FLAGS_SINCE, Permission, Permissions};
 use super::validate;
@@ -411,13 +412,9 @@ async fn duplicate_role(
     .bind(source.position + 1)
     .fetch_one(&mut *tx)
     .await?;
-    // Both of a channel's role lists, who sees it and who writes or speaks.
-    for copy in [
-        "INSERT INTO channel_roles (server_id, channel_id, role_id) \
-         SELECT server_id, channel_id, $2 FROM channel_roles WHERE role_id = $1",
-        "INSERT INTO channel_send_roles (server_id, channel_id, role_id) \
-         SELECT server_id, channel_id, $2 FROM channel_send_roles WHERE role_id = $1",
-    ] {
+    // Both role lists, who sees and who writes or speaks, of channels and of
+    // categories (GEL-95).
+    for copy in channel::copy_role_statements() {
         sqlx::query(copy)
             .bind(role_id)
             .bind(role.id)
@@ -430,9 +427,9 @@ async fn duplicate_role(
     Ok((StatusCode::CREATED, Json(role)).into_response())
 }
 
-/// Members lose the role's flags; its assignments and channel rows go by
-/// cascade. A channel limited to it stays limited (then maybe the owner's
-/// alone).
+/// Members lose the role's flags; its assignments and its channel and
+/// category rows go by cascade. A channel or category limited to it stays
+/// limited (then maybe the owner's alone).
 async fn delete_role(
     State(state): State<AppState>,
     CurrentUser(user): CurrentUser,

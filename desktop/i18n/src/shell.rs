@@ -85,7 +85,7 @@ crate::strings! {
     row_menu_chat_notifications = "Chat-Benachrichtigungen" | "Chat notifications";
     row_menu_notification_settings = "Benachrichtigungseinstellungen…" | "Notification settings…";
     row_menu_create_channel_here = "Kanal hier erstellen" | "Create channel here";
-    row_menu_rename_category = "Kategorie umbenennen" | "Rename category";
+    row_menu_edit_category = "Kategorie bearbeiten" | "Edit category";
     row_menu_edit_channel = "Kanal bearbeiten" | "Edit channel";
     row_menu_join = "Beitreten" | "Join";
 

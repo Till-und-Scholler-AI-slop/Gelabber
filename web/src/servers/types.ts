@@ -44,11 +44,21 @@ export type Server = {
   blocked: boolean;
 };
 
+/** A category carries a channel's two role lists (GEL-95): new channels in
+ * it start with them, and "Auch auf … übertragen" sets them on its
+ * channels. Absent from a server before v0.19: open to everyone (remove in
+ * v0.20). */
 export type Category = {
   id: string;
   server_id: string;
   name: string;
   created_at: string;
+  /** Who sees new channels, as `Channel.limited`. */
+  limited?: boolean;
+  role_ids?: string[];
+  /** Who writes or speaks in new channels, as `Channel.send_limited`. */
+  send_limited?: boolean;
+  send_role_ids?: string[];
 };
 
 export type Channel = {
@@ -164,6 +174,20 @@ export type CreateChannelInput = {
   role_ids?: string[];
   /** Lets only these roles write (text) or speak (voice); absent or `[]`:
    * everyone who sees it. */
+  send_role_ids?: string[];
+};
+
+export type CreateCategoryInput = {
+  name: string;
+  /** As on a channel: absent or `[]` opens the list. */
+  role_ids?: string[];
+  send_role_ids?: string[];
+};
+
+export type UpdateCategoryInput = {
+  name?: string;
+  /** Absent leaves a list as it is, `[]` opens it, a list limits it. */
+  role_ids?: string[];
   send_role_ids?: string[];
 };
 

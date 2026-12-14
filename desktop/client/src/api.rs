@@ -489,22 +489,37 @@ impl Http {
 
     // ---------------------------------------------- categories, channels
 
-    pub async fn create_category(&self, server: Uuid, name: &str) -> Result<Category> {
+    /// `category.name` is required here; an absent role list is open.
+    pub async fn create_category(
+        &self,
+        server: Uuid,
+        category: &CategoryPatch,
+    ) -> Result<Category> {
         self.send(
             Method::POST,
             &format!("/servers/{server}/categories"),
-            &json!({"name": name}),
+            category,
         )
         .await
     }
 
-    pub async fn rename_category(&self, id: Uuid, name: &str) -> Result<Category> {
-        self.send(
-            Method::PATCH,
-            &format!("/categories/{id}"),
-            &json!({"name": name}),
-        )
-        .await
+    pub async fn update_category(&self, id: Uuid, patch: &CategoryPatch) -> Result<Category> {
+        self.send(Method::PATCH, &format!("/categories/{id}"), patch)
+            .await
+    }
+
+    /// Sets both role lists of the `channels` to the category's current
+    /// ones (GEL-95, `204`). Each must be a channel in it the caller sees,
+    /// else `422` with `channel_ids` `invalid` and nothing changes.
+    pub async fn apply_category_access(&self, id: Uuid, channels: &[Uuid]) -> Result<()> {
+        let _: serde_json::Value = self
+            .send(
+                Method::POST,
+                &format!("/categories/{id}/apply-access"),
+                &json!({ "channel_ids": channels }),
+            )
+            .await?;
+        Ok(())
     }
 
     /// Its channels stay, uncategorised.
