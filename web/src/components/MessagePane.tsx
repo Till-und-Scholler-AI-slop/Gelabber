@@ -78,7 +78,7 @@ import { SkeletonRows } from "./ui/Skeleton.tsx";
 import { useAfterSkeleton } from "./ui/useAfterSkeleton.ts";
 import { OpenImage } from "./openImage.ts";
 import { MentionContext } from "./mentionContext.ts";
-import { type MentionMember } from "../messages/mentions.ts";
+import { type MentionMember, type MentionRole } from "../messages/mentions.ts";
 import { NotificationBell } from "./NotificationSettingsDialog.tsx";
 import type { NotificationTarget } from "./notificationTarget.ts";
 import { useMuteClock } from "../messages/notificationSettings.ts";
@@ -106,6 +106,7 @@ import { useDebouncedValue } from "./useDebouncedValue.ts";
 import { isMac, keyNames, searchKey } from "./shellShortcuts.ts";
 
 const NO_MEMBERS: readonly MentionMember[] = [];
+const NO_ROLES: readonly MentionRole[] = [];
 const NO_PLACES: readonly Place[] = [];
 // The key names follow the language, so they are read at render time.
 const mac = isMac();
@@ -125,6 +126,7 @@ export function MessagePane({
   voice = false,
   members = NO_MEMBERS,
   mentionable,
+  roles = NO_ROLES,
   notify,
   peer,
   footer,
@@ -156,6 +158,8 @@ export function MessagePane({
   /** Who the `@…` suggestions offer, when not all of `members`: in a
    * channel limited to roles, those who can read it. */
   mentionable?: readonly MentionMember[];
+  /** The server's roles, for role mentions (GEL-107). */
+  roles?: readonly MentionRole[];
   /** The bell in the header: notification settings of this conversation. */
   notify?: NotificationTarget;
   /** A DM's other person, shown where its history begins. */
@@ -471,7 +475,9 @@ export function MessagePane({
   useEffect(() => useMessageJump.subscribe(() => takeJump()), []);
   // ↑ in the empty composer.
   const editLastOwn = () => {
-    const id = canSend ? editLast(channelId, items, user?.id, members) : null;
+    const id = canSend
+      ? editLast(channelId, items, user?.id, members, roles)
+      : null;
     if (id) goTo(id);
     return id !== null;
   };
@@ -553,10 +559,11 @@ export function MessagePane({
     () => ({
       members,
       mentionable: mentionable ?? members,
+      roles,
       me: user?.id,
       keywords: mention === "#" && canMentionEveryone,
     }),
-    [members, mentionable, user?.id, mention, canMentionEveryone],
+    [members, mentionable, roles, user?.id, mention, canMentionEveryone],
   );
 
   return (

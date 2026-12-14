@@ -6,7 +6,7 @@
 // Blocks: ```lang fenced code```, `> quote` lines and `>>> ` (rest of the
 // message). Inline: **bold**, *italic* / _italic_, __underline__, ~~strike~~,
 // ||spoiler||, `code`, bare http(s) URLs, <url> (a link without preview),
-// <@user-id> mentions, @everyone / @here and \-escapes. No headings, lists, tables or images.
+// <@user-id> and <@&role-id> mentions, @everyone / @here and \-escapes. No headings, lists, tables or images.
 
 export type Inline =
   | { type: "text"; text: string }
@@ -17,6 +17,7 @@ export type Inline =
   | { type: "code"; text: string }
   | { type: "link"; href: string; text: string; suppressed: boolean }
   | { type: "mention"; userId: string }
+  | { type: "role"; roleId: string }
   | { type: "everyone" | "here" };
 
 export type Block =
@@ -31,7 +32,7 @@ const LANG = /^([A-Za-z0-9_+#.-]{1,32})\n/;
 const URL_START = /^https?:\/\/[^\s<>"]+/i;
 const ANGLE_LINK = /^<((?:https?:\/\/|mailto:)[^\s<>"]+)>/i;
 const MENTION =
-  /^<@([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})>/i;
+  /^<@(&?)([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})>/i;
 // The word boundaries the server uses for mentions (#241).
 const KEYWORD = /^@(everyone|here)(?![\p{L}\p{N}_@-])/u;
 const KEYWORD_BEFORE = /[\p{L}\p{N}_@/-]/u;
@@ -179,7 +180,12 @@ export function parseInline(src: string, depth = 0): Inline[] {
     if (c === "<") {
       const mention = MENTION.exec(src.slice(i));
       if (mention) {
-        push({ type: "mention", userId: mention[1].toLowerCase() });
+        const id = mention[2].toLowerCase();
+        push(
+          mention[1]
+            ? { type: "role", roleId: id }
+            : { type: "mention", userId: id },
+        );
         i += mention[0].length;
         continue;
       }
@@ -416,6 +422,8 @@ export function plainText(src: string): string {
             return node.text;
           case "mention":
             return `<@${node.userId}>`;
+          case "role":
+            return `<@&${node.roleId}>`;
           case "everyone":
           case "here":
             return `@${node.type}`;

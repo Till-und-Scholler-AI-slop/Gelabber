@@ -76,6 +76,7 @@ function role(
     permissions,
     position,
     hoist: false,
+    mentionable: false,
     created_at,
   };
 }

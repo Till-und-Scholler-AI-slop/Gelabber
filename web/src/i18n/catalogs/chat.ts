@@ -249,6 +249,11 @@ export const chat = defineCatalog(
     "mention.here": "Alle, die gerade online sind",
     "mention.hereReached": "Alle, die gerade online waren",
     "mention.unknown": "Unbekannt",
+    "mention.unknownRole": "unbekannte Rolle",
+    "mention.roleMembers": {
+      one: "{count} Mitglied",
+      other: "{count} Mitglieder",
+    },
     "typing.someone": "Jemand",
 
     // GIFs.
@@ -548,6 +553,11 @@ export const chat = defineCatalog(
     "mention.here": "Everyone online right now",
     "mention.hereReached": "Everyone who was online then",
     "mention.unknown": "Unknown",
+    "mention.unknownRole": "unknown role",
+    "mention.roleMembers": {
+      one: "{count} member",
+      other: "{count} members",
+    },
     "typing.someone": "Someone",
 
     "gif.animationLabel": "{label}, animation",

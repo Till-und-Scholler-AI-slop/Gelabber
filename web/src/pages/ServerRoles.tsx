@@ -602,12 +602,17 @@ function CustomRolePanel({
     );
   };
 
-  /** Shows the role apart in the member list or not (GEL-321); an undo
-   * offers no undo of its own. */
-  const rehoist = (hoist = !latest().hoist, undo = false) => {
+  /** Turns a switch of the role over: shown apart in the member list
+   * (GEL-321), mentionable by anyone (GEL-107). An undo offers no undo of
+   * its own. */
+  const flip = (
+    flag: "hoist" | "mentionable",
+    value = !latest()[flag],
+    undo = false,
+  ) => {
     status.clear();
     update.mutate(
-      { id: role.id, patch: { hoist } },
+      { id: role.id, patch: { [flag]: value } },
       {
         onSuccess: () =>
           status.show(
@@ -617,7 +622,7 @@ function CustomRolePanel({
                 ? undefined
                 : {
                     label: t("roles.undo"),
-                    onClick: () => rehoist(!hoist, true),
+                    onClick: () => flip(flag, !value, true),
                   },
             ),
           ),
@@ -785,7 +790,20 @@ function CustomRolePanel({
                 <Switch
                   checked={role.hoist}
                   disabled={locked}
-                  onChange={() => rehoist()}
+                  onChange={() => flip("hoist")}
+                />
+              </label>
+              <label className="ui-choice-row ui-choice-row--between roles-mentionable">
+                <span className="ui-choice-text">
+                  {t("roles.mentionableLabel")}
+                  <small>
+                    {t("roles.mentionableHint", { role: role.name })}
+                  </small>
+                </span>
+                <Switch
+                  checked={role.mentionable}
+                  disabled={locked}
+                  onChange={() => flip("mentionable")}
                 />
               </label>
             </div>

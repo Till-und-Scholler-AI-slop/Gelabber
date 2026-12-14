@@ -21,6 +21,7 @@ const role = (id: string, name: string, position: number): ServerRole => ({
   permissions: [],
   position,
   hoist: false,
+  mentionable: false,
   created_at,
 });
 const member = (user_id: string, role_ids: string[]): Member => ({
@@ -454,4 +455,34 @@ it("lists a role apart in the member list from its switch (GEL-321)", async () =
   // A role above one's own stays as it is.
   await page.getByRole("button", { name: /^Admins/ }).click();
   await expect.element(hoist).toBeDisabled();
+});
+
+it("lets anyone mention a role from its switch (GEL-107)", async () => {
+  await renderEditor(SERVER, "r-guest");
+  const mentionable = page.getByRole("switch", {
+    name: /Jeder darf diese Rolle erwähnen/,
+  });
+  await expect.element(mentionable).not.toBeChecked();
+  await expect
+    .element(
+      page.getByText(
+        "Sonst erreicht @Gäste nur, wer „@everyone und @here“ verwenden darf.",
+      ),
+    )
+    .toBeVisible();
+  await mentionable.click();
+  await expect.element(mentionable).toBeChecked();
+  // Undone once, like a colour.
+  await page.getByRole("button", { name: "Rückgängig" }).click();
+  await expect.element(mentionable).not.toBeChecked();
+  await expect
+    .poll(() => patches)
+    .toEqual([
+      ["r-guest", { mentionable: true }],
+      ["r-guest", { mentionable: false }],
+    ]);
+
+  // A role above one's own stays as it is.
+  await page.getByRole("button", { name: /^Admins/ }).click();
+  await expect.element(mentionable).toBeDisabled();
 });

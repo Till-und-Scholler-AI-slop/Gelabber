@@ -1596,6 +1596,7 @@ export function createRoleOptions(client: QueryClient, serverId: string) {
               position:
                 Math.max(-1, ...detail.roles.map((role) => role.position)) + 1,
               hoist: input.hoist ?? false,
+              mentionable: input.mentionable ?? false,
               created_at: now(),
             },
           ],
@@ -1653,6 +1654,9 @@ export function updateRoleOptions(
                     ? { permissions: patch.permissions }
                     : {}),
                   ...(patch.hoist !== undefined ? { hoist: patch.hoist } : {}),
+                  ...(patch.mentionable !== undefined
+                    ? { mentionable: patch.mentionable }
+                    : {}),
                 }
               : role,
           ),

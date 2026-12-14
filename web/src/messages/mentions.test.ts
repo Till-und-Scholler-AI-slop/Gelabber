@@ -1,15 +1,18 @@
 import { describe, expect, it } from "vitest";
 
-import { parseMessage, type Inline } from "./markdown.ts";
+import { parseMessage, plainText, type Inline } from "./markdown.ts";
 import {
   fromWire,
   insertMention,
   mentionAt,
+  mentionRoles,
   mentionSuggestions,
   mentionsMe,
   namesIn,
+  readableMentions,
   splitMentions,
   toWire,
+  type MentionRole,
 } from "./mentions.ts";
 
 const ADA = "0190f7a2-0000-7000-8000-00000000000a";
@@ -159,12 +162,12 @@ describe("mentions", () => {
     const OTHER = "0190f7a2-0000-7000-8000-00000000000d";
     const twins = [...members, { id: OTHER, name: "Bob" }];
     expect(toWire("@Bob hi", twins)).toBe("@Bob hi");
-    expect(toWire("@Bob hi", twins, new Map([["Bob", OTHER]]))).toBe(
+    expect(toWire("@Bob hi", twins, [], new Map([["Bob", OTHER]]))).toBe(
       `<@${OTHER}> hi`,
     );
     // An edit keeps whom the message named before.
     const sent = namesIn(`<@${OTHER}> hi`, twins);
-    expect(toWire("@Bob hallo", twins, sent)).toBe(`<@${OTHER}> hallo`);
+    expect(toWire("@Bob hallo", twins, [], sent)).toBe(`<@${OTHER}> hallo`);
     // A member called "everyone" does not swallow the keyword.
     const crowd = [...members, { id: OTHER, name: "everyone" }];
     expect(toWire("@everyone", crowd)).toBe("@everyone");
@@ -202,5 +205,173 @@ describe("mentions", () => {
     expect(names("e")).toEqual(["Ada Lovelace", "@everyone"]);
     expect(names("h")).toEqual(["@here"]);
     expect(names("h", false)).toEqual([]);
+  });
+});
+
+describe("role mentions (GEL-107)", () => {
+  const MOD = "0190f7a2-0000-7000-8000-0000000000a1";
+  const ART = "0190f7a2-0000-7000-8000-0000000000a2";
+  const GONE = "0190f7a2-0000-7000-8000-0000000000af";
+  const role = (
+    id: string,
+    name: string,
+    mentionable: boolean,
+  ): MentionRole => ({
+    id,
+    name,
+    color: "violet",
+    mentionable,
+    holders: [],
+  });
+  const roles = [role(MOD, "Moderation", false), role(ART, "Artists", true)];
+
+  it("splits role tokens apart from user tokens, code and escapes left alone", () => {
+    expect(
+      splitMentions(
+        `<@&${MOD}> <@${BOB}> \`<@&${ART}>\` \\<@&${ART}> <@&${GONE}>`,
+        members,
+        roles,
+      ),
+    ).toEqual([
+      { kind: "role", id: MOD, name: "Moderation" },
+      { kind: "text", text: " " },
+      { kind: "user", id: BOB, name: "Bob" },
+      { kind: "text", text: ` \`<@&${ART}>\` \\<@&${ART}> ` },
+      { kind: "role", id: GONE, name: null },
+    ]);
+  });
+
+  it("parses a role token in markdown and keeps it in plain text", () => {
+    const [block] = parseMessage(`**hi <@&${MOD.toUpperCase()}>**`);
+    expect(block).toEqual({
+      type: "paragraph",
+      children: [
+        {
+          type: "strong",
+          children: [
+            { type: "text", text: "hi " },
+            { type: "role", roleId: MOD },
+          ],
+        },
+      ],
+    });
+    expect(plainText(`hi <@&${MOD}>`)).toBe(`hi <@&${MOD}>`);
+  });
+
+  it("swaps role names and tokens both ways", () => {
+    const wire = toWire("@Moderation und @Ada, `@Artists`", members, roles);
+    expect(wire).toBe(`<@&${MOD}> und <@${ADA}>, \`@Artists\``);
+    expect(fromWire(wire, members, roles)).toBe(
+      "@Moderation und @Ada, `@Artists`",
+    );
+    // A role no longer there stays a token in the editor, and reads as
+    // "@unbekannte Rolle" in a preview.
+    expect(fromWire(`<@&${GONE}>`, members, roles)).toBe(`<@&${GONE}>`);
+    expect(
+      readableMentions(`<@&${MOD}> <@&${GONE}> <@${GONE}>`, members, roles),
+    ).toBe("@Moderation @unbekannte Rolle @Unbekannt");
+  });
+
+  it("leaves a name a member and a role share as text unless one was picked", () => {
+    const shared = [...roles, role(BOB.replace("0b", "b0"), "Bob", true)];
+    const roleBob = shared[2].id;
+    expect(toWire("@Bob hi", members, shared)).toBe("@Bob hi");
+    expect(
+      toWire("@Bob hi", members, shared, new Map([["Bob", roleBob]])),
+    ).toBe(`<@&${roleBob}> hi`);
+    expect(toWire("@Bob hi", members, shared, new Map([["Bob", BOB]]))).toBe(
+      `<@${BOB}> hi`,
+    );
+    // An edit keeps the role the message named.
+    const sent = namesIn(`<@&${roleBob}> hi`, members, shared);
+    expect(toWire("@Bob hallo", members, shared, sent)).toBe(
+      `<@&${roleBob}> hallo`,
+    );
+    // A role called "here" does not swallow the keyword.
+    expect(toWire("@here", members, [role(GONE, "here", true)])).toBe("@here");
+  });
+
+  it("suggests people first, then roles, then @everyone and @here", () => {
+    const team = [...roles, role(GONE, "Everyone's friends", true)];
+    const names = (q: string, keywords: boolean) =>
+      mentionSuggestions(q, members, { me: BOB, keywords, roles: team }).map(
+        (s) =>
+          s.kind === "user"
+            ? s.name
+            : s.kind === "role"
+              ? `role ${s.name}`
+              : `@${s.kind}`,
+      );
+    // Who may use @everyone may mention every role.
+    expect(names("", true)).toEqual([
+      "Ada",
+      "Ada Lovelace",
+      "role Moderation",
+      "role Artists",
+      "role Everyone's friends",
+      "@everyone",
+      "@here",
+    ]);
+    // Everyone else: only roles anyone may mention.
+    expect(names("", false)).toEqual([
+      "Ada",
+      "Ada Lovelace",
+      "role Artists",
+      "role Everyone's friends",
+    ]);
+    expect(names("mod", false)).toEqual([]);
+    expect(names("mod", true)).toEqual(["role Moderation"]);
+    // Prefix first, then contains.
+    expect(names("e", true)).toEqual([
+      "Ada Lovelace",
+      "role Everyone's friends",
+      "role Moderation",
+      "@everyone",
+    ]);
+    const [pick] = mentionSuggestions("art", members, {
+      keywords: false,
+      roles: team,
+    });
+    expect(insertMention("hi @art", { start: 3, query: "art" }, pick)).toEqual({
+      text: "hi @Artists ",
+      caret: 12,
+    });
+  });
+
+  it("counts a role's holders from the member list", () => {
+    const member = (user_id: string, role_ids: string[]) => ({
+      user_id,
+      role_ids,
+    });
+    expect(
+      mentionRoles({
+        roles: [
+          {
+            id: MOD,
+            server_id: "s1",
+            name: "Moderation",
+            color: "green",
+            permissions: [],
+            position: 0,
+            hoist: false,
+            mentionable: true,
+            created_at: "2026-12-01T00:00:00Z",
+          },
+        ],
+        members: [
+          member(ADA, [MOD]),
+          member(BOB, []),
+          member(LOVELACE, [MOD]),
+        ] as never,
+      }),
+    ).toEqual([
+      {
+        id: MOD,
+        name: "Moderation",
+        color: "green",
+        mentionable: true,
+        holders: [ADA, LOVELACE],
+      },
+    ]);
   });
 });

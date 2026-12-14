@@ -23,6 +23,7 @@ import { servers } from "../i18n/catalogs/servers.ts";
 import { VoiceRoomPart } from "../voice/voiceRoomPart.ts";
 import { LiveHint } from "../voice/LiveHint.tsx";
 import { conversationPath } from "../messages/appLinks.ts";
+import { mentionRoles } from "../messages/mentions.ts";
 import { peekMessageJump, useMessageJump } from "../messages/messageJump.ts";
 import { channelPlace, usePlaceTitle } from "../messages/unreadIndicators.ts";
 import { useLastChannel } from "../servers/lastChannel.ts";
@@ -241,6 +242,7 @@ function TextChat({
       })),
     [server, channel],
   );
+  const roles = useMemo(() => mentionRoles(server), [server]);
   // Author names take their highest role's colour (GEL-321).
   const authorColors = useMemo(
     () =>
@@ -269,6 +271,7 @@ function TextChat({
         canMentionEveryone={can(server, "mention_everyone")}
         members={members}
         mentionable={mentionable}
+        roles={roles}
         notify={{
           scope: "channel",
           id: channel.id,

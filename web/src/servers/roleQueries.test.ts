@@ -47,6 +47,7 @@ const role = (
   permissions,
   position,
   hoist: false,
+  mentionable: false,
   created_at,
 });
 const member = (user_id: string, role_ids: string[] = []): Member => ({

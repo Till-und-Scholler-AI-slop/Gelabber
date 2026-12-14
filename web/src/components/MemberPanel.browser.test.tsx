@@ -43,6 +43,7 @@ const role = (
   permissions: [],
   position,
   hoist,
+  mentionable: false,
   created_at: at,
 });
 

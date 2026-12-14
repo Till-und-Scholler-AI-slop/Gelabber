@@ -544,6 +544,7 @@ const role = (id: string): ServerRole => ({
   permissions: [],
   position: 0,
   hoist: false,
+  mentionable: false,
   created_at,
 });
 

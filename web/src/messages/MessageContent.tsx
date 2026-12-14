@@ -24,9 +24,15 @@ import { parseMessage, type Block, type Inline } from "./markdown.ts";
 import { markMatches } from "./searchTerms.ts";
 
 export type MentionPart =
-  { type: "mention"; userId: string } | { type: "everyone" | "here" };
-/** Draws a mention; without one, the raw token is shown. */
-export type MentionRenderer = (part: MentionPart) => ReactNode;
+  | { type: "mention"; userId: string }
+  | { type: "role"; roleId: string }
+  | { type: "everyone" | "here" };
+/** Draws a mention; without one, the raw token is shown. `interactive` is
+ * false where the text sits inside a button (search hits). */
+export type MentionRenderer = (
+  part: MentionPart,
+  interactive: boolean,
+) => ReactNode;
 
 /**
  * A message's text with its markdown (#250). `interactive={false}` is for
@@ -245,16 +251,27 @@ function renderInline(nodes: Inline[], ctx: Ctx): ReactNode[] {
           </span>
         );
       case "mention":
+      case "role":
       case "everyone":
       case "here":
         return (
           <span key={key}>
-            {ctx.renderMention?.(node) ??
-              (node.type === "mention" ? `<@${node.userId}>` : `@${node.type}`)}
+            {ctx.renderMention?.(node, ctx.interactive) ?? rawMention(node)}
           </span>
         );
     }
   });
+}
+
+function rawMention(part: MentionPart): string {
+  switch (part.type) {
+    case "mention":
+      return `<@${part.userId}>`;
+    case "role":
+      return `<@&${part.roleId}>`;
+    default:
+      return `@${part.type}`;
+  }
 }
 
 /** Web links open in a new tab. A mail link would leave an empty one, and

@@ -81,10 +81,11 @@ export function editLast(
   items: readonly Message[],
   meId: string | undefined,
   members: readonly MentionMember[],
+  roles: readonly MentionMember[] = [],
 ): string | null {
   const message = lastEditable(items, meId);
   if (!message) return null;
-  openEdit(channelId, message.id, fromWire(message.content, members));
+  openEdit(channelId, message.id, fromWire(message.content, members, roles));
   return message.id;
 }
 

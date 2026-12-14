@@ -78,6 +78,9 @@ export const serverSettings = defineCatalog(
     "roles.hoistLabel": "In der Mitgliederliste getrennt anzeigen",
     "roles.hoistHint":
       "Wer die Rolle hat und online ist, steht in der Mitgliederliste unter ihr.",
+    "roles.mentionableLabel": "Jeder darf diese Rolle erwähnen",
+    "roles.mentionableHint":
+      "Sonst erreicht @{role} nur, wer „@everyone und @here“ verwenden darf.",
     "roles.permissionsLabel": "Rechte",
     "roles.inherited": "über „{role}“",
     "roles.ownerText":
@@ -280,6 +283,9 @@ export const serverSettings = defineCatalog(
     "roles.hoistLabel": "Show members separately in the member list",
     "roles.hoistHint":
       "Online members with this role are listed under it in the member list.",
+    "roles.mentionableLabel": "Anyone can mention this role",
+    "roles.mentionableHint":
+      "Otherwise only members who may use “@everyone and @here” reach @{role}.",
     "roles.permissionsLabel": "Permissions",
     "roles.inherited": "via “{role}”",
     "roles.ownerText":

@@ -60,6 +60,7 @@ const rank = (id: string, position: number): ServerRole => ({
   permissions: [],
   position,
   hoist: false,
+  mentionable: false,
   created_at: "2026-01-01T00:00:00Z",
 });
 // The caller ("self") holds Moderation, below Admins and above Stammgäste.

@@ -64,6 +64,7 @@ export const isMessage: Check<Message> = (value): value is Message =>
   listOf(value.reactions, isReaction) &&
   texts(value.mentions) &&
   flag(value.mention_everyone) &&
+  absentOr(value.mention_roles, texts) &&
   // Every message the server sends carries its revision, which orders it
   // against edits and events; only an unsent message lacks one, and that is
   // built here, never checked.
@@ -121,6 +122,7 @@ const isRole: Check<ServerRole> = (value): value is ServerRole =>
   texts(value.permissions) &&
   count(value.position) &&
   flag(value.hoist) &&
+  flag(value.mentionable) &&
   text(value.created_at);
 
 export const isServerDetail: Check<ServerDetail> = (

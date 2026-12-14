@@ -23,6 +23,7 @@ const role = (id: string, position: number, hoist: boolean): ServerRole => ({
   permissions: [],
   position,
   hoist,
+  mentionable: false,
   created_at: "2026-01-01T00:00:00Z",
 });
 const group = (

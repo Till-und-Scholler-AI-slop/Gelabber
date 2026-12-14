@@ -208,7 +208,7 @@ export function Composer({
     };
   }, [canSend]);
   useLayoutEffect(() => draftHeight.current?.fit(), [draft, canSend]);
-  const { members } = useMentions();
+  const { members, roles } = useMentions();
   // A paste over the limit, held back until the user says what to do with
   // it. The next edit or send drops it, and so does another conversation.
   const [pasted, setPasted] = useState<{
@@ -225,7 +225,7 @@ export function Composer({
     );
   });
   // The field shows `@Name`; what is sent and counted is `<@id>`.
-  const wire = toWire(draft, members, suggestions.picked);
+  const wire = toWire(draft, members, roles, suggestions.picked);
   const error = draft.length === 0 ? null : validateContent(wire);
   const remaining = CONTENT_MAX - Array.from(normalisedLength(wire)).length;
   const emptyText = draft.trim().length === 0;
@@ -377,7 +377,7 @@ export function Composer({
   // here, after anything written since, which must not be lost.
   useImperativeHandle(handle, () => ({
     takeBack: (attempt) => {
-      const text = fromWire(attempt.content, members);
+      const text = fromWire(attempt.content, members, roles);
       setDraft(draft.trim() ? `${draft}\n${text}` : text);
       setPasted(null);
       addFiles(attempt.files);
