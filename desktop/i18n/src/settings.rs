@@ -227,6 +227,8 @@ crate::strings! {
     media_ptt_ptt = "Push-to-Talk" | "Push to talk";
     media_ptt_ptt_hint = "Das Mikrofon sendet nur, solange du die Taste hältst."
         | "Your microphone sends only while you hold the key.";
+    media_ptt_only = "In diesem Server gilt nur Push-to-Talk. Deine Wahl gilt wieder in Servern, die Sprachaktivierung erlauben."
+        | "Only push-to-talk works in this server. Your choice applies again in servers that allow voice activity.";
     media_ptt_key = "Taste" | "Key";
     media_ptt_recording = "Taste oder Maustaste drücken … (Esc bricht ab)"
         | "Press a key or mouse button… (Esc cancels)";

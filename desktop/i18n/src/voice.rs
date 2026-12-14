@@ -32,6 +32,8 @@ crate::strings! {
         | "Undeafen";
     controls_muted = "Stumm"
         | "Muted";
+    controls_speak_not_allowed = "Du darfst in diesem Server nicht sprechen."
+        | "You may not speak in this server.";
     controls_deafened = "Taub"
         | "Deafened";
     controls_ptt_badge = "PTT"

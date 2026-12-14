@@ -1,6 +1,7 @@
 //! Keeps the call in step with the rest of the app once per frame: the
-//! saved media settings (voice/settings.ts), the call's messages as error
-//! toasts (`onError: notifyError`), and no call after signing out.
+//! saved media settings (voice/settings.ts), what the call's server allows
+//! (GEL-84), the call's messages as error toasts (`onError:
+//! notifyError`), and no call after signing out.
 
 use gelabber_call::{Call, CallSettings, ProcessingMode};
 
@@ -48,6 +49,7 @@ pub fn sync(ctx: &egui::Context, call: &Call, toasts: &mut Toasts, signed_in: bo
     if call.settings() != wanted {
         call.set_settings(wanted);
     }
+    call.follow_rights();
     for text in call.take_notices() {
         toasts.error(text);
     }

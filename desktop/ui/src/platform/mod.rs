@@ -734,16 +734,21 @@ impl PttLink {
     }
 
     fn tick(&mut self, ctx: &Context, call: &gelabber_call::Call, p: &prefs::Prefs) {
-        let in_call = call.with_state(|s| {
-            matches!(
-                s.status,
-                gelabber_call::CallStatus::Connecting
-                    | gelabber_call::CallStatus::Connected
-                    | gelabber_call::CallStatus::Reconnecting
+        let (in_call, rights) = call.with_state(|s| {
+            (
+                matches!(
+                    s.status,
+                    gelabber_call::CallStatus::Connecting
+                        | gelabber_call::CallStatus::Connected
+                        | gelabber_call::CallStatus::Reconnecting
+                ),
+                s.rights,
             )
         });
-        let want = (in_call && p.voice_input == "ptt" && !p.ptt_key.is_empty())
-            .then(|| (p.ptt_key.clone(), p.ptt_key_label.clone()));
+        // Push-to-talk also where the server allows no voice activity.
+        let want =
+            (in_call && rights.push_to_talk(p.voice_input == "ptt") && !p.ptt_key.is_empty())
+                .then(|| (p.ptt_key.clone(), p.ptt_key_label.clone()));
         if self.key != want {
             // The old binding ends before a new one starts.
             self.binding = None;

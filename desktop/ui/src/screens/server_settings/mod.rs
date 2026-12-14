@@ -37,7 +37,7 @@ use crate::widgets::{
 };
 
 /// `PERMISSIONS` of servers/permissions.ts, in canonical order.
-const PERMISSIONS: [(Permission, Text, Text); 14] = [
+const PERMISSIONS: [(Permission, Text, Text); 17] = [
     (
         Permission::Administrator,
         texts::permission_administrator_label,
@@ -102,6 +102,21 @@ const PERMISSIONS: [(Permission, Text, Text); 14] = [
         Permission::JoinVoice,
         texts::permission_join_voice_label,
         texts::permission_join_voice_hint,
+    ),
+    (
+        Permission::Speak,
+        texts::permission_speak_label,
+        texts::permission_speak_hint,
+    ),
+    (
+        Permission::Camera,
+        texts::permission_camera_label,
+        texts::permission_camera_hint,
+    ),
+    (
+        Permission::VoiceActivity,
+        texts::permission_voice_activity_label,
+        texts::permission_voice_activity_hint,
     ),
     (
         Permission::GoLive,
@@ -2140,13 +2155,20 @@ mod tests {
             ]})
         );
         wait_for(&mut harness, "the included notes", |h| {
-            h.query_all_by_label("in „Administrator“ enthalten").count() == 13
+            h.query_all_by_label("in „Administrator“ enthalten").count() == 16
         });
         assert_eq!(
             switch(&harness, "Administrator"),
             (Some(Toggled::True), false)
         );
-        for other in ["Server verwalten", "Kanäle verwalten", "Live gehen"] {
+        for other in [
+            "Server verwalten",
+            "Kanäle verwalten",
+            "Sprechen",
+            "Kamera",
+            "Sprachaktivität",
+            "Live gehen",
+        ] {
             assert_eq!(
                 switch(&harness, other),
                 (Some(Toggled::True), true),
