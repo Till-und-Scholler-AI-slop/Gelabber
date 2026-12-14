@@ -943,6 +943,20 @@ mod tests {
             .expect("a roster frame within 5 s")
             .expect("socket channel open")
     }
+    /// The next voice roster for a socket, past live voice events and
+    /// resyncs. Every test gateway reads all Pub/Sub traffic of the shared
+    /// Redis, and Redis drops a subscriber that falls behind; its reconnect
+    /// resyncs every socket (GEL-597).
+    async fn next_roster(rx: &mut mpsc::Receiver<ServerFrame>) -> Vec<VoiceEntry> {
+        loop {
+            if let ServerFrame::Sig {
+                snap: Some(rows), ..
+            } = roster(rx).await
+            {
+                return rows;
+            }
+        }
+    }
     /// Until no seat in channel `c` is left, within `wait`: their lease ran
     /// out.
     async fn until_no_seat_in(g: &Gateway, c: Uuid, wait: Duration) {
@@ -1096,24 +1110,36 @@ mod tests {
     #[tokio::test]
     async fn passive_watcher_gets_replacement_roster_after_crash_lease_expires() {
         // Long enough for the watcher's first roster to see the seat on a
-        // busy machine, and short enough that the wait below proves this
-        // lease rather than the default 5 s one.
+        // busy machine, and short enough to tell from the default 5 s one.
         let a = gateway().with_voice_lease(Duration::from_secs(2));
         let b = gateway();
         let (u, s, c) = (Uuid::new_v4(), Uuid::new_v4(), Uuid::new_v4());
         let (id, _rx) = socket(&a, u).await;
-        a.join_voice(id, u, s, c).await.unwrap();
+        // Watching before the seat is taken, so only the roster pass runs
+        // within its lease.
         let (watcher, mut rx) = socket(&b, Uuid::new_v4()).await;
         b.watch_server(watcher, s).await;
+        a.join_voice(id, u, s, c).await.unwrap();
+        // The seat runs out on this lease, read on Redis's clock: a test
+        // process that a loaded machine stalls cannot time it (GEL-597).
+        let seat = a.connections.inner.sockets.read().await[&id].rooms[&c].id;
+        let left: i64 = a
+            .with_redis(|mut conn| async move {
+                redis::cmd("PTTL")
+                    .arg(seat_key(seat))
+                    .query_async(&mut conn)
+                    .await
+            })
+            .await
+            .unwrap();
+        assert!((1..=2000).contains(&left), "{left} ms left on the seat");
         b.refresh_rosters().await;
-        assert!(
-            matches!(roster(&mut rx).await, ServerFrame::Sig { snap: Some(rows), .. } if rows.len()==1)
-        );
-        until_no_seat_in(&b, c, Duration::from_secs(4)).await;
+        let seen: Vec<_> = next_roster(&mut rx).await.iter().map(|row| row.u).collect();
+        assert_eq!(seen, vec![u]);
+        // Only bounds a hang: the lease above is already proven.
+        until_no_seat_in(&b, c, Duration::from_secs(10)).await;
         b.refresh_rosters().await;
-        assert!(
-            matches!(roster(&mut rx).await, ServerFrame::Sig { snap: Some(rows), .. } if rows.is_empty())
-        );
+        assert!(next_roster(&mut rx).await.is_empty());
         a.detach(id).await;
         b.detach(watcher).await;
     }
