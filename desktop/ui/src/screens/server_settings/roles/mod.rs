@@ -324,14 +324,24 @@ fn counts(detail: &ServerDetail) -> HashMap<Uuid, usize> {
 
 /// What the server takes of the editor. A server before v0.19 knows the
 /// first six colours, no "Keine Farbe" and no "Rolle duplizieren"
-/// (GEL-323), and no `create_invites` (GEL-327).
+/// (GEL-323), and none of [`NEW_IN_0_19`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct Offer {
     /// The swatches, in order.
     colors: &'static [RoleColor],
     duplicate: bool,
-    create_invites: bool,
+    /// The switches of [`NEW_IN_0_19`].
+    new_flags: bool,
 }
+
+/// The flags a server before v0.19 does not have: `create_invites`
+/// (GEL-327) and the text flags (GEL-329). remove in v0.20
+const NEW_IN_0_19: [Permission; 4] = [
+    Permission::CreateInvites,
+    Permission::AddReactions,
+    Permission::EmbedLinks,
+    Permission::ReadHistory,
+];
 
 impl Offer {
     /// For the server of `version`; one that named none yet counts as old.
@@ -341,20 +351,20 @@ impl Offer {
             Self {
                 colors: &RoleColor::ALL,
                 duplicate: true,
-                create_invites: true,
+                new_flags: true,
             }
         } else {
             Self {
                 colors: &RoleColor::PALETTE[..6],
                 duplicate: false,
-                create_invites: false,
+                new_flags: false,
             }
         }
     }
 
     /// Whether the editor shows `flag`'s switch.
     fn shows(self, flag: Permission) -> bool {
-        flag != Permission::CreateInvites || self.create_invites
+        self.new_flags || !NEW_IN_0_19.contains(&flag)
     }
 }
 
@@ -826,15 +836,21 @@ mod tests {
             "all twelve used, and never none"
         );
 
-        assert!(now.shows(Permission::CreateInvites));
+        for flag in NEW_IN_0_19 {
+            assert!(now.shows(flag), "{flag:?}");
+        }
         for version in [Some("0.18.4"), Some("custom"), None] {
             let old = Offer::of(version);
             assert_eq!(old.colors, &RoleColor::PALETTE[..6], "{version:?}");
             assert!(!old.colors.contains(&RoleColor::NoColor));
             assert!(!old.duplicate);
-            // GEL-327: no "Einladen" switch for a server without the flag.
-            assert!(!old.shows(Permission::CreateInvites));
+            // GEL-327, GEL-329: no "Einladen", "Reagieren", "Link-Vorschauen"
+            // or "Verlauf lesen" for a server without those flags.
+            for flag in NEW_IN_0_19 {
+                assert!(!old.shows(flag), "{flag:?}");
+            }
             assert!(old.shows(Permission::ManageServer));
+            assert!(old.shows(Permission::SendMessages));
             assert_eq!(next_color(&six, old.colors), RoleColor::Amber);
         }
     }

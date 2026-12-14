@@ -486,8 +486,8 @@ fn roles_and_limited_channels() {
 
     // The canonical order of the server: administrator first (GEL-319),
     // moderate_members after manage_server, create_invites after it
-    // (GEL-327).
-    assert_eq!(Permission::ALL.len(), 11);
+    // (GEL-327), the text flags after send_files (GEL-329).
+    assert_eq!(Permission::ALL.len(), 14);
     assert_eq!(Permission::ALL[0], Permission::Administrator);
     assert_eq!(Permission::ALL[2], Permission::ModerateMembers);
     assert_eq!(Permission::ALL[3], Permission::CreateInvites);
@@ -495,6 +495,43 @@ fn roles_and_limited_channels() {
         serde_json::to_value(Permission::CreateInvites).unwrap(),
         "create_invites"
     );
+    assert_eq!(
+        Permission::ALL[9..12],
+        [
+            Permission::AddReactions,
+            Permission::EmbedLinks,
+            Permission::ReadHistory
+        ]
+    );
+    for (flag, name) in [
+        (Permission::AddReactions, "add_reactions"),
+        (Permission::EmbedLinks, "embed_links"),
+        (Permission::ReadHistory, "read_history"),
+    ] {
+        assert_eq!(serde_json::to_value(flag).unwrap(), name);
+        assert_eq!(
+            serde_json::from_value::<Permission>(json!(name)).unwrap(),
+            flag
+        );
+    }
+
+    // GEL-329: who may react. From v0.19 add_reactions decides, also
+    // without send_messages; a v0.18 server, or one that has not named its
+    // version, has no such flag and lets react whoever may write.
+    let mut reader = decoded.server.clone();
+    reader.permissions = vec![Permission::AddReactions];
+    assert!(reader.may_react(Some("0.19.0")));
+    assert!(reader.may_react(None));
+    let mut writer = decoded.server.clone();
+    writer.permissions = vec![Permission::SendMessages];
+    assert!(!writer.may_react(Some("0.19.0")));
+    assert!(!writer.may_react(Some("0.20.1")));
+    assert!(writer.may_react(Some("0.18.2")));
+    assert!(writer.may_react(None));
+    let mut silent = decoded.server.clone();
+    silent.permissions = vec![Permission::ReadHistory];
+    assert!(!silent.may_react(Some("0.19.0")));
+    assert!(!silent.may_react(Some("0.18.2")));
 
     // GEL-327: who may invite. A v0.18 server, or one that has not named
     // its version, has no such flag and lets everyone.

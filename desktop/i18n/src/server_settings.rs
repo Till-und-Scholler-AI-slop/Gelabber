@@ -45,11 +45,20 @@ crate::strings! {
     permission_mention_everyone_hint = "Alle Mitglieder auf einmal erwähnen und benachrichtigen."
         | "Mention and notify every member at once.";
     permission_send_messages_label = "Nachrichten schreiben" | "Send messages";
-    permission_send_messages_hint = "Nachrichten schreiben, bearbeiten und mit Reaktionen antworten, auch im Chat eines Sprachkanals."
-        | "Write and edit messages and react, including in a voice channel’s chat.";
+    permission_send_messages_hint = "Nachrichten schreiben und bearbeiten, auch im Chat eines Sprachkanals."
+        | "Write and edit messages, including in a voice channel’s chat.";
     permission_send_files_label = "Dateien senden" | "Send files";
     permission_send_files_hint = "Dateien und Bilder an Nachrichten anhängen."
         | "Attach files and pictures to messages.";
+    permission_add_reactions_label = "Reagieren" | "Add reactions";
+    permission_add_reactions_hint = "Mit Emojis auf Nachrichten reagieren, auch ohne Nachrichten schreiben zu dürfen. Die eigene Reaktion lässt sich immer zurücknehmen."
+        | "React to messages with emoji, even without permission to send messages. Your own reaction can always be taken back.";
+    permission_embed_links_label = "Link-Vorschauen" | "Embed links";
+    permission_embed_links_hint = "Links in den eigenen Nachrichten bekommen eine Vorschau mit Titel und Bild."
+        | "Links in your own messages get a preview with title and picture.";
+    permission_read_history_label = "Verlauf lesen" | "Read message history";
+    permission_read_history_hint = "Nachrichten von vor dem eigenen Beitritt lesen, durchsuchen und ihre Dateien sehen. Ohne das Recht beginnt der Verlauf beim Beitritt."
+        | "Read and search messages from before you joined and see their files. Without it, the history starts when you joined.";
     permission_join_voice_label = "Sprachkanälen beitreten" | "Join voice channels";
     permission_join_voice_hint = "Sprachkanälen beitreten, dort reden, zuhören und die Kamera zeigen."
         | "Join voice channels to talk, listen and show your camera.";

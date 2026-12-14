@@ -197,6 +197,7 @@ pub struct ListInput<'a> {
     /// The server's roles, for their mentions (GEL-107); none in a DM.
     pub roles: &'a HashMap<Uuid, super::content::RoleTag>,
     pub can_send: bool,
+    pub can_react: bool,
     pub can_moderate: bool,
     pub start: Start,
     pub now: DateTime<Utc>,
@@ -470,6 +471,7 @@ fn make_cx<'a>(item: &'a Item<'a>, input: &'a ListInput<'a>, snap: &'a Snap) -> 
         mentioned: !mine && (m.mention_everyone || m.mentions.contains(&input.me)),
         send: item.send.clone(),
         can_send: input.can_send,
+        can_react: input.can_react,
         can_delete: mine || input.can_moderate,
         me: input.me,
         names: input.names,

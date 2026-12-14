@@ -37,6 +37,7 @@ fn server_conversation(
     ensure_workspace(app.client, &mut chat.lock());
     app.client.open_server_channel(server, channel);
     let now = app.client.http().server_now();
+    let version = app.client.http().server_version();
     let kind = if voice_chat.is_some() {
         ChannelKind::Voice
     } else {
@@ -63,6 +64,7 @@ fn server_conversation(
                     Start::Channel(ch.name.clone())
                 },
                 can_send: can(Permission::SendMessages),
+                can_react: detail.server.may_react(version.as_deref()),
                 can_send_files: can(Permission::SendFiles),
                 can_moderate: can(Permission::ManageMessages),
                 can_everyone: can(Permission::MentionEveryone),
@@ -153,6 +155,7 @@ pub fn dm_page(ui: &mut Ui, app: &mut AppCtx, channel: Uuid) {
                 avatar: dm.peer.avatar_url.clone(),
             },
             can_send: !dm.blocked,
+            can_react: !dm.blocked,
             can_send_files: dm.request.is_none(),
             can_moderate: false,
             can_everyone: false,
