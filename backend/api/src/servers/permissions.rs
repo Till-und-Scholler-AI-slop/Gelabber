@@ -1,7 +1,9 @@
 //! Coarse permission flags (issue #4). The base role "Alle Mitglieder"
 //! (`servers.member_permissions`) and every custom role (`server_roles`, v0.10)
 //! hold one bitmask each; a member holds the union of the base role and their
-//! roles, and the owner always has every flag. There are no per-channel
+//! roles, and the owner always has every flag. A custom role with
+//! `administrator` (GEL-319) gives every flag and every channel; only the
+//! owner switches it, and the base role never holds it. There are no per-channel
 //! overwrites: a channel is only limited to roles or not (`channels.limited`).
 //!
 //! On the wire a set is a JSON array of names (`["send_messages", …]`); in
@@ -15,6 +17,9 @@ use serde::{Serialize, Serializer};
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 #[repr(i32)]
 pub enum Permission {
+    /// Every other flag, and sight of every channel, limited ones included
+    /// (GEL-319). Only the owner switches it, on custom roles only.
+    Administrator = 512,
     /// Rename the server, edit roles and member permissions, manage invites.
     ManageServer = 1,
     /// Create, rename, move and delete categories and channels.
@@ -32,7 +37,8 @@ pub enum Permission {
 }
 
 impl Permission {
-    pub const ALL: [Permission; 9] = [
+    pub const ALL: [Permission; 10] = [
+        Self::Administrator,
         Self::ManageServer,
         Self::ModerateMembers,
         Self::ManageChannels,
@@ -46,6 +52,7 @@ impl Permission {
 
     pub fn name(self) -> &'static str {
         match self {
+            Self::Administrator => "administrator",
             Self::ManageServer => "manage_server",
             Self::ManageChannels => "manage_channels",
             Self::ManageMessages => "manage_messages",
@@ -72,10 +79,20 @@ impl Permissions {
     /// What a fresh server grants its members: talk, share, join voice, go
     /// live — but not manage anything. Mirrored by the column default.
     pub const DEFAULT_MEMBER: Permissions = Permissions(4 | 8 | 16 | 32);
-    pub const ALL: Permissions = Permissions(1 | 2 | 4 | 8 | 16 | 32 | 64 | 128 | 256);
+    pub const ALL: Permissions = Permissions(1 | 2 | 4 | 8 | 16 | 32 | 64 | 128 | 256 | 512);
 
     pub fn contains(self, permission: Permission) -> bool {
         self.0 & permission as i32 != 0
+    }
+
+    /// The flags a holder of this set acts with: all of them with
+    /// `administrator`, else the set itself.
+    pub fn effective(self) -> Self {
+        if self.contains(Permission::Administrator) {
+            Self::ALL
+        } else {
+            self
+        }
     }
 
     pub fn with(self, permission: Permission) -> Self {
@@ -156,16 +173,17 @@ mod tests {
     }
 
     #[test]
-    fn all_holds_the_nine_flags_in_canonical_order() {
-        assert_eq!(Permissions::ALL.bits(), 511);
+    fn all_holds_the_ten_flags_in_canonical_order() {
+        assert_eq!(Permissions::ALL.bits(), 1023);
         assert_eq!(
             Permission::ALL.iter().fold(0, |bits, p| bits | *p as i32),
-            511
+            1023
         );
         let names: Vec<&str> = Permissions::ALL.iter().map(Permission::name).collect();
         assert_eq!(
             names,
             [
+                "administrator",
                 "manage_server",
                 "moderate_members",
                 "manage_channels",
@@ -179,6 +197,17 @@ mod tests {
         );
         assert!(Permissions::from(256).contains(Permission::ModerateMembers));
         assert_eq!(Permissions::from(1024 | 256).bits(), 256);
+    }
+
+    #[test]
+    fn administrator_acts_with_every_flag() {
+        let admin = Permissions::NONE.with(Permission::Administrator);
+        assert_eq!(admin.effective(), Permissions::ALL);
+        assert_eq!(
+            Permissions::DEFAULT_MEMBER.effective(),
+            Permissions::DEFAULT_MEMBER
+        );
+        assert_eq!(Permissions::from(-1), Permissions::ALL, "SQL's every flag");
     }
 
     #[test]

@@ -411,6 +411,10 @@ async fn update_server(
     let member_permissions = body
         .member_permissions
         .and_then(|names| validate::permissions(&names, "member_permissions", &mut errors));
+    if member_permissions.is_some_and(|flags| flags.contains(Permission::Administrator)) {
+        // Only custom roles carry it (GEL-319): everyone would be one.
+        errors.insert("member_permissions", "invalid");
+    }
     validate::finish(errors)?;
     if let Some(flags) = member_permissions {
         // Only a flag switched on is a grant (GEL-317).

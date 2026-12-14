@@ -2131,3 +2131,180 @@ async fn a_member_copies_only_roles_below_their_own_with_flags_they_hold(pool: P
     let res = duplicate(&mut owner, &lead, "Leitung (Kopie)").await;
     assert_eq!(res.status, StatusCode::CREATED, "the owner copies any role");
 }
+
+// The administrator permission (GEL-319).
+
+#[sqlx::test]
+async fn an_administrator_holds_every_flag_and_sees_every_channel(pool: PgPool) {
+    let (_owner, member, server) = owner_and_member(&pool).await;
+    let sid = uuid(&server["id"]);
+    let bob: Uuid = member.user_id().parse().unwrap();
+    let text = server["channels"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|c| c["kind"] == "text")
+        .unwrap();
+    let cid = uuid(&text["id"]);
+    let regulars = insert_role(&pool, sid, "Stammgäste", 0, 1).await;
+    limit(&pool, sid, cid, &[regulars]).await;
+    let admins = insert_role(&pool, sid, "Admins", Permission::Administrator as i32, 0).await;
+    assert!(!visible(&pool, cid, bob).await);
+    assert_eq!(member_bits(&pool, sid, bob).await, 60);
+
+    assign(&pool, sid, bob, admins).await;
+    assert!(visible(&pool, cid, bob).await, "limited to another role");
+    assert_eq!(member_bits(&pool, sid, bob).await, -1, "every flag");
+    for permission in [Permission::ModerateMembers, Permission::JoinVoice] {
+        let holders = access::holders(&pool, sid, permission).await.unwrap();
+        assert!(holders.contains(&bob), "{permission:?}");
+    }
+
+    // The base role cannot hold it, not even written directly.
+    let res = sqlx::query("UPDATE servers SET member_permissions = 512 | 60 WHERE id = $1")
+        .bind(sid)
+        .execute(&pool)
+        .await;
+    assert!(res.is_err(), "the check constraint refuses it");
+}
+
+#[sqlx::test]
+async fn only_the_owner_switches_administrator(pool: PgPool) {
+    let Ranked {
+        mut owner,
+        mut bob,
+        sid,
+        lead,
+        admin,
+        regulars,
+        ..
+    } = ranked(&pool).await;
+
+    // A manager without it cannot grant it.
+    let res = create_role(
+        &mut bob,
+        sid,
+        json!({ "name": "Admins", "color": "blue", "permissions": ["administrator"] }),
+    )
+    .await;
+    refused(&res, "administrator_owner_only");
+
+    // The owner makes Bob's role an administrator role.
+    let res = owner
+        .send(
+            Method::PATCH,
+            &format!("/api/roles/{admin}"),
+            Some(json!({ "permissions": ["administrator", "manage_server"] })),
+        )
+        .await;
+    assert_eq!(res.status, StatusCode::OK, "{}", res.body);
+    assert_eq!(
+        res.body["permissions"],
+        json!(["administrator", "manage_server"])
+    );
+    let res = bob
+        .send(Method::GET, &format!("/api/servers/{sid}"), None)
+        .await;
+    assert_eq!(res.body["role"], "member");
+    let every: Vec<&str> = Permission::ALL.iter().map(|p| p.name()).collect();
+    assert_eq!(res.body["permissions"], json!(every));
+
+    // Bob now grants every other flag, but never administrator itself.
+    let res = bob
+        .send(
+            Method::PATCH,
+            &format!("/api/roles/{regulars}"),
+            Some(json!({ "permissions": ["moderate_members", "manage_messages"] })),
+        )
+        .await;
+    assert_eq!(res.status, StatusCode::OK, "{}", res.body);
+    let res = bob
+        .send(
+            Method::PATCH,
+            &format!("/api/roles/{regulars}"),
+            Some(json!({ "permissions": ["administrator"] })),
+        )
+        .await;
+    refused(&res, "administrator_owner_only");
+    let res = create_role(
+        &mut bob,
+        sid,
+        json!({ "name": "Admins", "color": "blue", "permissions": ["administrator"] }),
+    )
+    .await;
+    refused(&res, "administrator_owner_only");
+
+    // Nor takes it away; keeping it while editing the rest is fine.
+    let res = owner
+        .send(
+            Method::PATCH,
+            &format!("/api/roles/{regulars}"),
+            Some(json!({ "permissions": ["administrator"] })),
+        )
+        .await;
+    assert_eq!(res.status, StatusCode::OK, "{}", res.body);
+    let res = bob
+        .send(
+            Method::PATCH,
+            &format!("/api/roles/{regulars}"),
+            Some(json!({ "permissions": ["send_files"] })),
+        )
+        .await;
+    refused(&res, "administrator_owner_only");
+    // Nor copies an administrator role into a new one.
+    let res = duplicate(&mut bob, &regulars, "Stammgäste (Kopie)").await;
+    refused(&res, "administrator_owner_only");
+    let res = bob
+        .send(
+            Method::PATCH,
+            &format!("/api/roles/{regulars}"),
+            Some(json!({ "permissions": ["administrator", "send_files"] })),
+        )
+        .await;
+    assert_eq!(res.status, StatusCode::OK, "{}", res.body);
+
+    // The hierarchy still applies: not their own role, not one above.
+    for role in [&admin, &lead] {
+        let res = bob
+            .send(
+                Method::PATCH,
+                &format!("/api/roles/{role}"),
+                Some(json!({ "name": "Neu" })),
+            )
+            .await;
+        refused(&res, "role_hierarchy");
+    }
+
+    // "Alle Mitglieder" never holds it, whoever asks.
+    for client in [&mut owner, &mut bob] {
+        let res = client
+            .send(
+                Method::PATCH,
+                &format!("/api/servers/{sid}"),
+                Some(json!({ "member_permissions": ["administrator", "send_messages"] })),
+            )
+            .await;
+        assert_eq!(res.status, StatusCode::UNPROCESSABLE_ENTITY, "{}", res.body);
+        assert_eq!(field(&res, "member_permissions"), "invalid");
+    }
+
+    // Ownership stays with the owner.
+    let owner_id = owner.user_id().to_owned();
+    let res = bob
+        .send(
+            Method::POST,
+            &format!("/api/servers/{sid}/transfer"),
+            Some(json!({ "user_id": owner_id })),
+        )
+        .await;
+    assert_eq!(res.status, StatusCode::FORBIDDEN, "{}", res.body);
+    let res = bob
+        .send(Method::DELETE, &format!("/api/servers/{sid}"), None)
+        .await;
+    assert_eq!(res.status, StatusCode::FORBIDDEN, "{}", res.body);
+    let res = owner
+        .send(Method::GET, &format!("/api/servers/{sid}"), None)
+        .await;
+    assert_eq!(res.status, StatusCode::OK, "{}", res.body);
+    assert_eq!(res.body["owner_id"], owner_id.as_str());
+}
