@@ -68,11 +68,14 @@ export type Channel = {
   name: string;
   kind: ChannelKind;
   created_at: string;
-  /** Seen only by the owner and holders of one of `role_ids`. A limited
-   * channel whose last role was deleted is the owner's alone. */
+  /** Seen only by the owner, administrators, holders of one of `role_ids`
+   * and the `member_ids`. Limited with neither: "Nur Inhaber". */
   limited: boolean;
   /** The roles a limited channel is for; empty when it is not limited. */
   role_ids: string[];
+  /** The single members a limited channel is opened to (GEL-99), by user
+   * id; empty when it is not limited. Absent from a server before v0.19. */
+  member_ids?: string[];
   /** Who writes in a text channel, who speaks in a voice channel (GEL-92):
    * only the owner, administrators and holders of one of `send_role_ids`.
    * A list whose last role was deleted leaves the owner and administrators.
@@ -170,24 +173,34 @@ export type CreateChannelInput = {
   name: string;
   kind: ChannelKind;
   category_id: string | null;
-  /** Limits the new channel to these roles; absent or `[]`: everyone. */
+  /** Who sees it: `limited` with these roles and single members (GEL-99);
+   * absent: everyone. */
+  limited?: boolean;
   role_ids?: string[];
-  /** Lets only these roles write (text) or speak (voice); absent or `[]`:
-   * everyone who sees it. */
+  member_ids?: string[];
+  /** Who writes (text) or speaks (voice): `send_limited` with these roles;
+   * absent: everyone who sees it. */
+  send_limited?: boolean;
   send_role_ids?: string[];
 };
 
 export type CreateCategoryInput = {
   name: string;
-  /** As on a channel: absent or `[]` opens the list. */
+  /** The lists as on a channel, without single members: a list left out
+   * is open; `limited` with no roles is "Nur Inhaber" (GEL-99). */
+  limited?: boolean;
   role_ids?: string[];
+  send_limited?: boolean;
   send_role_ids?: string[];
 };
 
 export type UpdateCategoryInput = {
   name?: string;
-  /** Absent leaves a list as it is, `[]` opens it, a list limits it. */
+  /** As on a channel, without single members: a list left out stays as
+   * it is. */
+  limited?: boolean;
   role_ids?: string[];
+  send_limited?: boolean;
   send_role_ids?: string[];
 };
 
@@ -195,10 +208,15 @@ export type UpdateChannelInput = {
   name?: string;
   /** `null` detaches the channel from its category. */
   category_id?: string | null;
-  /** `[]` opens the channel to everyone; a list limits it to those roles. */
+  /** Who sees it (GEL-99): a field left out keeps its value; without
+   * `limited` the channel is limited when a list is not empty. `limited`
+   * with both lists empty is "Nur Inhaber". */
+  limited?: boolean;
   role_ids?: string[];
-  /** `[]` lets everyone who sees it write or speak; a list only those
-   * roles. */
+  member_ids?: string[];
+  /** Who writes or speaks, by the same rules: `send_limited` with no
+   * `send_role_ids` is "Nur Administratoren". */
+  send_limited?: boolean;
   send_role_ids?: string[];
 };
 

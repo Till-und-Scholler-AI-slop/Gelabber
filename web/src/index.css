@@ -1892,6 +1892,15 @@ html[data-reduced-motion="true"] .gel-avatar.is-speaking::after {
   font-size: 12px;
   color: var(--lr-muted);
 }
+/* In a limited channel: who the list is cut to (GEL-99). */
+.member-panel-access {
+  flex-shrink: 0;
+  padding: 10px 16px;
+  border-bottom: 1px solid var(--lr-border);
+  font: var(--lr-type-meta);
+  color: var(--lr-muted);
+  overflow-wrap: anywhere;
+}
 .member-panel-list {
   flex: 1;
   min-height: 0;

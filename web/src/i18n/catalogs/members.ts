@@ -9,6 +9,7 @@ export const members = defineCatalog(
     "toggle.hide": "Mitgliederliste ausblenden",
     "panel.title": "Mitglieder",
     "panel.countLabel": "Mitglieder ({count})",
+    "panel.access": "Zugriff: {summary}",
     "panel.keyHint":
       "Pfeiltasten hoch und runter wechseln zwischen den Mitgliedern.",
     "row.profileLabel": "Profil von {name}",
@@ -55,6 +56,7 @@ export const members = defineCatalog(
     "toggle.hide": "Hide member list",
     "panel.title": "Members",
     "panel.countLabel": "Members ({count})",
+    "panel.access": "Access: {summary}",
     "panel.keyHint": "The up and down arrow keys move between members.",
     "row.profileLabel": "{name}’s profile",
     "row.ownerProfileLabel": "{name}’s profile, owner",

@@ -142,8 +142,36 @@ describe("the category dialog sends its role lists", () => {
     await vi.waitFor(() =>
       expect(fixture.createCategory).toHaveBeenCalledExactlyOnceWith("s1", {
         name: "Team",
+        limited: true,
         role_ids: ["r-mod"],
+        send_limited: true,
         send_role_ids: ["r-reg"],
+      }),
+    );
+  });
+});
+
+describe("the category dialog with Nur Inhaber (GEL-99)", () => {
+  it("offers Nur Inhaber, sends it as limited without roles, and has no single members", async () => {
+    fixture.createCategory.mockResolvedValue({ ...planung, id: "neu" });
+    const { screen } = await open(
+      <CategoryDialog
+        server={server([])}
+        state={{ mode: "create" }}
+        onClose={() => {}}
+      />,
+    );
+    await userEvent.fill(screen.getByLabelText("Name"), "Leitung");
+    await pick(screen, "Zugriff", "Nur Inhaber");
+    expect(document.body.textContent).not.toContain("Einzelne Mitglieder");
+    expect(document.body.textContent).not.toContain("Sehen den Kanal");
+    await save(screen, "Erstellen");
+
+    await vi.waitFor(() =>
+      expect(fixture.createCategory).toHaveBeenCalledExactlyOnceWith("s1", {
+        name: "Leitung",
+        limited: true,
+        role_ids: [],
       }),
     );
   });
@@ -214,6 +242,7 @@ describe("Auch auf … übertragen", () => {
       ),
     );
     expect(fixture.updateCategory).toHaveBeenCalledExactlyOnceWith("cat", {
+      send_limited: true,
       send_role_ids: ["r-reg"],
     });
     expect(fixture.updateCategory.mock.invocationCallOrder[0]).toBeLessThan(
@@ -267,7 +296,10 @@ describe("a new channel in a category", () => {
         name: "neu",
         kind: "text",
         category_id: "cat",
+        limited: true,
         role_ids: ["r-mod"],
+        member_ids: [],
+        send_limited: false,
         send_role_ids: [],
       }),
     );
@@ -306,8 +338,6 @@ describe("editing a channel", () => {
       expect(fixture.updateChannel).toHaveBeenCalledExactlyOnceWith("frei", {
         name: "frei",
         category_id: "cat",
-        role_ids: undefined,
-        send_role_ids: undefined,
       }),
     );
   });

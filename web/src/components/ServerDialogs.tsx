@@ -46,12 +46,18 @@ import type {
   ChannelKind,
   ServerDetail,
 } from "../servers/types.ts";
-import { ChannelAccessField } from "./ChannelAccessField.tsx";
+import { serverSettingsSections } from "../pages/serverSettingsSections.ts";
+import {
+  ChannelAccessField,
+  ChannelAccessMembers,
+  ChannelSeenBy,
+} from "./ChannelAccessField.tsx";
 import { Field } from "./Field.tsx";
 import { notifyError } from "./toasts.ts";
 import { FormError } from "./FormError.tsx";
 import { HashIcon, LinkIcon, PlusIcon, SpeakerIcon } from "./Icons.tsx";
 import { GhostButton, Modal } from "./Modal.tsx";
+import { requestClose } from "./modalClose.ts";
 import { SubmitButton } from "./SubmitButton.tsx";
 import { Button } from "./ui/Button.tsx";
 import { Checkbox } from "./ui/Checkbox.tsx";
@@ -541,6 +547,7 @@ function ChannelForm({
 }) {
   const t = useT(servers);
   const tc = useT(common);
+  const navigate = useNavigate();
   const editing = state.mode === "edit" ? state.channel : null;
   const [initialName] = useState(editing?.name ?? "");
   const [name, setName] = useState(initialName);
@@ -575,12 +582,28 @@ function ChannelForm({
   };
   const { access, send } = own ?? fromCategory;
   const baseline = initial ?? fromCategory;
-  useReportDirty(
-    onDirty,
+  const setAccess = (next: AccessSelection) => setOwn({ access: next, send });
+  const setSend = (next: AccessSelection) => setOwn({ access, send: next });
+  const dirty =
     name !== initialName ||
-      !sameAccess(access, baseline.access) ||
-      !sameAccess(send, baseline.send),
-  );
+    !sameAccess(access, baseline.access) ||
+    !sameAccess(send, baseline.send);
+  useReportDirty(onDirty, dirty);
+  // The roles are made in Server settings > Rollen (GEL-99): one click
+  // there for whoever sees that section, asking first about unsaved input.
+  const manageRoles = serverSettingsSections(server, undefined).includes(
+    "rollen",
+  )
+    ? () =>
+        void requestClose({ dirty, onClose }).then((closed) => {
+          if (closed)
+            void navigate({
+              to: "/s/$serverId/settings",
+              params: { serverId: server.id },
+              hash: "server-settings-rollen",
+            });
+        })
+    : undefined;
 
   const preview = kind === "text" ? slugifyChannelName(name) : name.trim();
 
@@ -600,6 +623,7 @@ function ChannelForm({
       initialSend: baseline.send,
       send,
       roles: server.roles,
+      members: server.members,
     });
     if (request.mode === "edit") {
       update.mutate({ id: request.id, patch: request.patch });
@@ -679,13 +703,23 @@ function ChannelForm({
         server={server}
         list="see"
         value={access}
-        onChange={(next) => setOwn({ access: next, send })}
+        onChange={setAccess}
+        onManageRoles={manageRoles}
       />
+      {access !== null ? (
+        <ChannelAccessMembers
+          server={server}
+          value={access}
+          onChange={setAccess}
+        />
+      ) : null}
+      <ChannelSeenBy server={server} value={access} />
       <ChannelAccessField
         server={server}
         list={kind === "voice" ? "speak" : "write"}
         value={send}
-        onChange={(next) => setOwn({ access, send: next })}
+        onChange={setSend}
+        onManageRoles={manageRoles}
       />
       <FormError message={errors.form} reference={errors.reference} />
       <div className="flex justify-end gap-2">

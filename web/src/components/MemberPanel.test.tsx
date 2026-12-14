@@ -2,7 +2,12 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 
-import type { Member, ServerDetail, ServerRole } from "../servers/types.ts";
+import type {
+  Channel,
+  Member,
+  ServerDetail,
+  ServerRole,
+} from "../servers/types.ts";
 import { MemberPanel } from "./MemberPanel.tsx";
 import { setMemberPanelHidden } from "./memberPanelState.ts";
 
@@ -53,11 +58,15 @@ function server(members: Member[], roles: ServerRole[] = []): ServerDetail {
   } as unknown as ServerDetail;
 }
 
-function render(members: Member[], roles: ServerRole[] = []): string {
+function render(
+  members: Member[],
+  roles: ServerRole[] = [],
+  channel?: Pick<Channel, "limited" | "role_ids" | "member_ids">,
+): string {
   setMemberPanelHidden(false);
   return renderToStaticMarkup(
     <QueryClientProvider client={new QueryClient()}>
-      <MemberPanel server={server(members, roles)} />
+      <MemberPanel server={server(members, roles)} channel={channel} />
     </QueryClientProvider>,
   );
 }
@@ -118,5 +127,32 @@ describe("member panel", () => {
     // Only the owner carries the crown, labelled "Inhaber".
     expect(names[0]).toContain('class="member-owner" title="Inhaber"');
     expect(html.match(/member-owner/g)?.length).toBe(1);
+  });
+
+  it("lists only who sees a limited channel, under who that is (GEL-99)", () => {
+    const [owner, mod, single, other] = [0, 1, 2, 3].map(member);
+    mod!.role_ids = ["Moderation"];
+    const roles = [role("Moderation", 0, false)];
+    const html = render([owner!, mod!, single!, other!], roles, {
+      limited: true,
+      role_ids: ["Moderation"],
+      member_ids: [single!.user_id],
+    });
+    expect(html).toContain(
+      '<p class="member-panel-access">Zugriff: Moderation, Member 00002</p>',
+    );
+    expect(html).toContain('aria-setsize="3"');
+    expect(html).toContain("Member 00001");
+    expect(html).toContain("Member 00002");
+    expect(html).not.toContain("Member 00003");
+  });
+
+  it("keeps everyone and no access line in an open channel", () => {
+    const html = render([member(0), member(1)], [], {
+      limited: false,
+      role_ids: [],
+    });
+    expect(html).not.toContain("member-panel-access");
+    expect(html).toContain('aria-setsize="2"');
   });
 });

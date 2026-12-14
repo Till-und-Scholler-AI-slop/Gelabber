@@ -90,6 +90,26 @@ export const applyCategoryAccess = (id: string, channelIds: string[]) =>
 export const deleteCategory = (id: string) =>
   api<null>(`/categories/${id}`, { method: "DELETE" });
 
+/** Who sees, writes in or speaks in a channel: the fields given. */
+function accessFields(
+  input: Pick<
+    UpdateChannelInput,
+    "limited" | "role_ids" | "member_ids" | "send_limited" | "send_role_ids"
+  >,
+) {
+  return Object.fromEntries(
+    (
+      [
+        "limited",
+        "role_ids",
+        "member_ids",
+        "send_limited",
+        "send_role_ids",
+      ] as const
+    ).flatMap((key) => (input[key] !== undefined ? [[key, input[key]]] : [])),
+  );
+}
+
 export const createChannel = (serverId: string, input: CreateChannelInput) =>
   api<unknown>(`/servers/${serverId}/channels`, {
     method: "POST",
@@ -97,10 +117,7 @@ export const createChannel = (serverId: string, input: CreateChannelInput) =>
       name: input.name,
       kind: input.kind,
       category_id: input.category_id ?? "",
-      ...(input.role_ids !== undefined ? { role_ids: input.role_ids } : {}),
-      ...(input.send_role_ids !== undefined
-        ? { send_role_ids: input.send_role_ids }
-        : {}),
+      ...accessFields(input),
     },
   }).then(wholeChannel);
 
@@ -112,10 +129,7 @@ export const updateChannel = (id: string, patch: UpdateChannelInput) =>
       ...(patch.category_id !== undefined
         ? { category_id: patch.category_id ?? "" }
         : {}),
-      ...(patch.role_ids !== undefined ? { role_ids: patch.role_ids } : {}),
-      ...(patch.send_role_ids !== undefined
-        ? { send_role_ids: patch.send_role_ids }
-        : {}),
+      ...accessFields(patch),
     },
   }).then(wholeChannel);
 

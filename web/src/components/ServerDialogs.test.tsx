@@ -7,6 +7,7 @@ import { setLocale } from "../i18n/locale.ts";
 import type {
   Category,
   Channel,
+  Member,
   ServerDetail,
   ServerRole,
 } from "../servers/types.ts";
@@ -71,6 +72,18 @@ const server = (roles: ServerRole[]): ServerDetail => ({
   members: [],
   roles,
 });
+const person = (
+  user_id: string,
+  role_ids: string[] = [],
+  role: Member["role"] = "member",
+): Member => ({
+  user_id,
+  name: user_id,
+  avatar_url: null,
+  joined_at: created_at,
+  role,
+  role_ids,
+});
 const withRoles = server([
   role("r-reg", "Stammgäste", 1, "green"),
   role("r-mod", "Moderation", 0, "blue"),
@@ -130,8 +143,44 @@ describe("Zugriff in the channel dialog", () => {
     const checked = [...list.matchAll(/<input type="checkbox"[^>]*>/g)].map(
       ([input]) => input.includes("checked"),
     );
-    expect(checked).toEqual([false, false, true]);
-    expect(list).not.toContain("Servereinstellungen");
+    expect(checked).toEqual([false, false, false, true]);
+  });
+
+  it("offers Nur Inhaber after Alle Mitglieder, checked for a channel without roles or members (GEL-99)", () => {
+    const list = checklist(
+      render(withRoles, { mode: "edit", channel: channel(true) }),
+      "Zugriff",
+    );
+    expect(list.indexOf("</span>Alle Mitglieder</span>")).toBeLessThan(
+      list.indexOf("</span>Nur Inhaber</span>"),
+    );
+    expect(list.indexOf("</span>Nur Inhaber</span>")).toBeLessThan(
+      list.indexOf("</span>Moderation</span>"),
+    );
+    const checked = [...list.matchAll(/<input type="checkbox"[^>]*>/g)].map(
+      ([input]) => input.includes("checked"),
+    );
+    expect(checked).toEqual([false, true, false, false]);
+  });
+
+  it("links where roles come from to Server settings > Rollen, for who sees that section (GEL-99)", () => {
+    const list = checklist(
+      render(withRoles, { mode: "edit", channel: channel(true, ["r-reg"]) }),
+      "Zugriff",
+    );
+    expect(list).toContain(
+      '<a href="/s/s1/settings#server-settings-rollen">Rollen legst du in den Servereinstellungen an.</a>',
+    );
+    // Without manage_server there is no Rollen section: plain text.
+    const plain = checklist(
+      render(
+        { ...withRoles, role: "member", permissions: ["manage_channels"] },
+        { mode: "edit", channel: channel(true, ["r-reg"]) },
+      ),
+      "Zugriff",
+    );
+    expect(plain).toContain("Rollen legst du in den Servereinstellungen an.");
+    expect(plain).not.toContain("<a ");
   });
 
   it("reads Alle Mitglieder for an open channel and Nur Inhaber without roles", () => {
@@ -146,8 +195,9 @@ describe("Zugriff in the channel dialog", () => {
   it("offers only Alle Mitglieder and where roles come from on a server without roles", () => {
     const html = render(server([]), { mode: "create", categoryId: null });
     const list = checklist(html, "Zugriff");
-    expect(list.match(/type="checkbox"/g)).toHaveLength(1);
+    expect(list.match(/type="checkbox"/g)).toHaveLength(2);
     expect(list).toContain("Alle Mitglieder");
+    expect(list).toContain("Nur Inhaber");
     expect(list).toContain("Rollen legst du in den Servereinstellungen an.");
   });
 
@@ -199,7 +249,8 @@ describe("Schreiben and Sprechen in the channel dialog (GEL-92)", () => {
     const checked = [...list.matchAll(/<input type="checkbox"[^>]*>/g)].map(
       ([input]) => input.includes("checked"),
     );
-    expect(checked).toEqual([false, false, true]);
+    // Alle, die den Kanal sehen; Nur Administratoren; the roles.
+    expect(checked).toEqual([false, false, false, true]);
   });
 
   it("reads the limited roles, or Nur Administratoren when none is left", () => {
@@ -329,7 +380,68 @@ describe("the category dialog (GEL-95)", () => {
   });
 });
 
+describe("Einzelne Mitglieder and Sehen den Kanal (GEL-99)", () => {
+  const admins: ServerRole = {
+    ...role("r-adm", "Admins", 2, "amber"),
+    permissions: ["administrator"],
+  };
+  const team: ServerDetail = {
+    ...withRoles,
+    roles: [...withRoles.roles, admins],
+    members: [
+      person("lena", [], "owner"),
+      person("ida", ["r-adm"]),
+      person("jonas", ["r-mod"]),
+      person("mira", ["r-reg"]),
+      person("ada"),
+    ],
+  };
+  const limited = { ...channel(true, ["r-mod"]), member_ids: ["ada"] };
+
+  it("lists the single members of a limited channel with a remove button", () => {
+    const html = render(team, { mode: "edit", channel: limited });
+    expect(html).toContain(">Einzelne Mitglieder</span>");
+    expect(html).toContain('aria-label="ada entfernen"');
+    expect(html).toContain(">Mitglied hinzufügen</button>");
+    // Not in an open channel.
+    expect(
+      render(team, { mode: "edit", channel: channel(false) }),
+    ).not.toContain("Einzelne Mitglieder");
+  });
+
+  it("lists who sees the channel, the owner and administrators first and marked", () => {
+    const html = render(team, { mode: "edit", channel: limited });
+    const start = html.indexOf(">Sehen den Kanal (4)</span>");
+    expect(start).toBeGreaterThan(0);
+    const list = html.slice(start, html.indexOf("</ul>", start));
+    const names = [
+      ...list.matchAll(/class="channel-seen-by__name">([^<]+)</g),
+    ].map(([, name]) => name);
+    expect(names).toEqual(["lena", "ida", "jonas", "ada"]);
+    expect(list).toContain('role="img" aria-label="Inhaber"');
+    expect(list).toContain('class="channel-seen-by__mark">Administrator<');
+  });
+
+  it("says Alle {n} Mitglieder while it is open to everyone", () => {
+    const html = render(team, { mode: "edit", channel: channel(false) });
+    expect(html).toContain(">Sehen den Kanal</span>");
+    expect(html).toContain(">Alle 5 Mitglieder</p>");
+    expect(html).not.toContain("channel-seen-by__list");
+  });
+
+  it("is in English too", () => {
+    setLocale("en");
+    const html = render(team, { mode: "edit", channel: limited });
+    expect(html).toContain(">Individual members</span>");
+    expect(html).toContain(">Who sees the channel (4)</span>");
+  });
+});
+
 describe("channelRequest", () => {
+  const only = (roles: string[], members: string[] = []) => ({
+    roles,
+    members,
+  });
   const form = {
     name: "spiele",
     kind: "text" as const,
@@ -339,122 +451,190 @@ describe("channelRequest", () => {
     initialSend: null,
     send: null,
     roles: [{ id: "r-mod" }, { id: "r-reg" }],
+    members: [{ user_id: "lena" }, { user_id: "ada" }],
   };
 
-  it("sends the chosen roles with the other fields in one call", () => {
+  it("sends who sees it with every field of the list, in one call with the others", () => {
     expect(
-      channelRequest({ id: "spiele" }, { ...form, access: ["r-mod", "r-reg"] }),
+      channelRequest(
+        { id: "spiele" },
+        { ...form, access: only(["r-mod", "r-reg"], ["ada"]) },
+      ),
     ).toEqual({
       mode: "edit",
       id: "spiele",
       patch: {
         name: "spiele",
         category_id: "cat",
+        limited: true,
         role_ids: ["r-mod", "r-reg"],
+        member_ids: ["ada"],
       },
     });
     expect(
-      channelRequest(null, { ...form, categoryId: "", access: ["r-mod"] }),
+      channelRequest(null, {
+        ...form,
+        categoryId: "",
+        access: only(["r-mod"]),
+      }),
     ).toEqual({
       mode: "create",
       input: {
         name: "spiele",
         kind: "text",
         category_id: null,
+        limited: true,
         role_ids: ["r-mod"],
+        member_ids: [],
+        send_limited: false,
         send_role_ids: [],
       },
     });
   });
 
-  it("sends [] when a limited channel opens to Alle Mitglieder", () => {
+  it("sends limited false when a limited channel opens to Alle Mitglieder", () => {
     const request = channelRequest(
       { id: "spiele" },
-      { ...form, initialAccess: ["r-mod"], access: null },
+      { ...form, initialAccess: only(["r-mod"], ["ada"]), access: null },
     );
-    expect(request.mode === "edit" && request.patch.role_ids).toEqual([]);
+    expect(request.mode === "edit" && request.patch).toMatchObject({
+      limited: false,
+      role_ids: [],
+      member_ids: [],
+    });
   });
 
-  it("drops roles deleted while the dialog was open", () => {
+  it("sends Nur Inhaber as limited with no roles and no members (GEL-99)", () => {
+    const request = channelRequest(
+      { id: "spiele" },
+      { ...form, initialAccess: only(["r-mod"]), access: only([]) },
+    );
+    expect(request.mode === "edit" && request.patch).toMatchObject({
+      limited: true,
+      role_ids: [],
+      member_ids: [],
+    });
+  });
+
+  it("drops roles deleted and members gone while the dialog was open, and stays limited", () => {
     const edit = channelRequest(
       { id: "spiele" },
-      { ...form, initialAccess: ["r-old"], access: ["r-old", "r-mod"] },
+      {
+        ...form,
+        initialAccess: only(["r-old"]),
+        access: only(["r-old", "r-mod"], ["ada", "gone"]),
+      },
     );
-    expect(edit.mode === "edit" && edit.patch.role_ids).toEqual(["r-mod"]);
-    // Only deleted roles chosen: the server refuses instead of `[]` opening it.
-    const create = channelRequest(null, { ...form, access: ["r-old"] });
-    expect(create.mode === "create" && create.input.role_ids).toEqual([
-      "r-old",
-    ]);
+    expect(edit.mode === "edit" && edit.patch).toMatchObject({
+      limited: true,
+      role_ids: ["r-mod"],
+      member_ids: ["ada"],
+    });
+    // Only gone ones chosen: the list stays limited instead of opening.
+    const create = channelRequest(null, {
+      ...form,
+      access: only(["r-old"], ["gone"]),
+    });
+    expect(create.mode === "create" && create.input).toMatchObject({
+      limited: true,
+      role_ids: [],
+      member_ids: [],
+    });
     // A channel whose roles are all gone, left alone, stays as it is.
     const kept = channelRequest(
       { id: "spiele" },
-      { ...form, initialAccess: ["r-old"], access: ["r-old"] },
+      { ...form, initialAccess: only(["r-old"]), access: only(["r-old"]) },
     );
-    expect(kept.mode === "edit" && kept.patch.role_ids).toBeUndefined();
+    expect(kept.mode === "edit" && "limited" in kept.patch).toBe(false);
   });
 
-  it("sends who writes or speaks with the same rules as access (GEL-92)", () => {
-    const edit = channelRequest({ id: "spiele" }, { ...form, send: ["r-mod"] });
+  it("sends who writes or speaks with its flag and roles (GEL-92)", () => {
+    const edit = channelRequest(
+      { id: "spiele" },
+      { ...form, send: only(["r-mod"]) },
+    );
     expect(edit.mode === "edit" && edit.patch).toEqual({
       name: "spiele",
       category_id: "cat",
+      send_limited: true,
       send_role_ids: ["r-mod"],
     });
     const opened = channelRequest(
       { id: "spiele" },
-      { ...form, initialSend: ["r-mod"], send: null },
+      { ...form, initialSend: only(["r-mod"]), send: null },
     );
-    expect(opened.mode === "edit" && opened.patch.send_role_ids).toEqual([]);
+    expect(opened.mode === "edit" && opened.patch).toMatchObject({
+      send_limited: false,
+      send_role_ids: [],
+    });
     const create = channelRequest(null, {
       ...form,
       kind: "voice",
-      send: ["r-reg"],
+      send: only(["r-reg"]),
     });
-    expect(create.mode === "create" && create.input.send_role_ids).toEqual([
-      "r-reg",
-    ]);
-    // A list whose roles are all gone, left alone, stays as it is.
-    const kept = channelRequest(
+    expect(create.mode === "create" && create.input).toMatchObject({
+      send_limited: true,
+      send_role_ids: ["r-reg"],
+    });
+    // Nur Administratoren, chosen or left by deleted roles.
+    const admins = channelRequest(
       { id: "spiele" },
-      { ...form, initialSend: [], send: [] },
+      { ...form, initialSend: only(["r-mod"]), send: only(["r-old"]) },
     );
-    expect(kept.mode === "edit" && kept.patch.send_role_ids).toBeUndefined();
-    // Only deleted roles chosen: the server refuses rather than it opening.
-    const gone = channelRequest(
-      { id: "spiele" },
-      { ...form, initialSend: ["r-mod"], send: ["r-old"] },
-    );
-    expect(gone.mode === "edit" && gone.patch.send_role_ids).toEqual(["r-old"]);
-  });
-
-  it("leaves access out of an edit while it is unchanged", () => {
-    const edit = channelRequest(
-      { id: "spiele" },
-      { ...form, initialAccess: [], access: [] },
-    );
-    expect(edit.mode === "edit" && edit.patch.role_ids).toBeUndefined();
-  });
-
-  it("sends both lists of a new channel, since one left out takes the category's (GEL-95)", () => {
-    const open = channelRequest(null, form);
-    expect(open.mode === "create" && open.input).toMatchObject({
-      role_ids: [],
+    expect(admins.mode === "edit" && admins.patch).toMatchObject({
+      send_limited: true,
       send_role_ids: [],
     });
-    // A category list whose roles are all gone: left out, so the channel
-    // takes it instead of `[]` opening the channel.
-    const ownerOnly = channelRequest(null, { ...form, access: [], send: [] });
-    expect(ownerOnly.mode === "create" && ownerOnly.input.role_ids).toBe(
-      undefined,
+  });
+
+  it("leaves a list out of an edit while it is unchanged", () => {
+    const edit = channelRequest(
+      { id: "spiele" },
+      {
+        ...form,
+        initialAccess: only([], ["ada"]),
+        access: only([], ["ada"]),
+        initialSend: only([]),
+        send: only([]),
+      },
     );
-    expect(ownerOnly.mode === "create" && ownerOnly.input.send_role_ids).toBe(
-      undefined,
-    );
+    expect(edit.mode === "edit" && edit.patch).toEqual({
+      name: "spiele",
+      category_id: "cat",
+    });
+  });
+
+  it("sends both lists of a new channel as the dialog shows them, its category's unless edited (GEL-95)", () => {
+    const open = channelRequest(null, form);
+    expect(open.mode === "create" && open.input).toEqual({
+      name: "spiele",
+      kind: "text",
+      category_id: "cat",
+      limited: false,
+      role_ids: [],
+      member_ids: [],
+      send_limited: false,
+      send_role_ids: [],
+    });
+    // A category list whose roles are all gone: still limited, now to the
+    // owner and administrators, never open.
+    const ownerOnly = channelRequest(null, {
+      ...form,
+      access: only([]),
+      send: only([]),
+    });
+    expect(ownerOnly.mode === "create" && ownerOnly.input).toMatchObject({
+      limited: true,
+      role_ids: [],
+      member_ids: [],
+      send_limited: true,
+      send_role_ids: [],
+    });
   });
 });
 
 describe("categoryRequest (GEL-95)", () => {
+  const only = (roles: string[]) => ({ roles, members: [] });
   const form = {
     name: "Planung",
     initialAccess: null,
@@ -466,12 +646,31 @@ describe("categoryRequest (GEL-95)", () => {
   };
   const planung = { id: "cat", name: "Planung" };
 
-  it("creates a category with its role lists, an open one left out", () => {
+  it("creates a category with its role lists and flags, an open one left out", () => {
     expect(
-      categoryRequest(null, { ...form, access: ["r-mod"], send: null }),
+      categoryRequest(null, { ...form, access: only(["r-mod"]), send: null }),
     ).toEqual({
       mode: "create",
-      input: { name: "Planung", role_ids: ["r-mod"] },
+      input: { name: "Planung", limited: true, role_ids: ["r-mod"] },
+    });
+  });
+
+  it("sends Nur Inhaber as limited without roles, and drops deleted roles without opening (GEL-99)", () => {
+    expect(categoryRequest(null, { ...form, access: only([]) })).toEqual({
+      mode: "create",
+      input: { name: "Planung", limited: true, role_ids: [] },
+    });
+    expect(
+      categoryRequest(planung, {
+        ...form,
+        initialAccess: only(["r-mod"]),
+        access: only(["r-old"]),
+      }),
+    ).toEqual({
+      mode: "edit",
+      id: "cat",
+      patch: { limited: true, role_ids: [] },
+      channelIds: [],
     });
   });
 
@@ -480,13 +679,13 @@ describe("categoryRequest (GEL-95)", () => {
       categoryRequest(planung, {
         ...form,
         name: "Termine",
-        initialSend: ["r-reg"],
+        initialSend: only(["r-reg"]),
         send: null,
       }),
     ).toEqual({
       mode: "edit",
       id: "cat",
-      patch: { name: "Termine", send_role_ids: [] },
+      patch: { name: "Termine", send_limited: false, send_role_ids: [] },
       channelIds: [],
     });
     expect(categoryRequest(planung, { ...form, name: " Planung " })).toBe(null);
@@ -505,6 +704,7 @@ describe("categoryRequest (GEL-95)", () => {
 });
 
 describe("channelsToAlign (GEL-95)", () => {
+  const only = (roles: string[]) => ({ roles, members: [] });
   const roles = [{ id: "r-mod" }, { id: "r-reg" }];
   const of = (
     id: string,
@@ -529,18 +729,27 @@ describe("channelsToAlign (GEL-95)", () => {
 
   it("lists the category's channels that differ in who sees or who talks", () => {
     const ids = channelsToAlign(channels, "cat", {
-      access: ["r-mod"],
+      access: only(["r-mod"]),
       send: null,
       roles,
     }).map((ch) => ch.id);
     expect(ids).toEqual(["offen", "laut"]);
   });
 
+  it("counts a channel with single members as differing (GEL-99)", () => {
+    const ids = channelsToAlign(
+      [{ ...of("mit-ada", "cat", ["r-mod"], null), member_ids: ["ada"] }],
+      "cat",
+      { access: only(["r-mod"]), send: null, roles },
+    ).map((ch) => ch.id);
+    expect(ids).toEqual(["mit-ada"]);
+  });
+
   it("compares role sets, not order, and ignores roles deleted since", () => {
     const ids = channelsToAlign(
       [of("beide", "cat", ["r-reg", "r-mod"], null)],
       "cat",
-      { access: ["r-mod", "r-old", "r-reg"], send: null, roles },
+      { access: only(["r-mod", "r-old", "r-reg"]), send: null, roles },
     ).map((ch) => ch.id);
     expect(ids).toEqual([]);
   });

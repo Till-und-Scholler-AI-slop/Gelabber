@@ -142,7 +142,7 @@ export function ChannelPage() {
           </div>
         </div>
       )}
-      <MemberPanel server={server} />
+      <MemberPanel server={server} channel={channel} />
     </div>
   );
 }

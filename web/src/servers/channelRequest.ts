@@ -3,7 +3,6 @@
 
 import {
   accessOf,
-  accessRoleIds,
   sameAccess,
   sendAccessOf,
   type AccessSelection,
@@ -14,59 +13,62 @@ import type {
   ChannelKind,
   CreateCategoryInput,
   CreateChannelInput,
+  Member,
   ServerRole,
   UpdateCategoryInput,
   UpdateChannelInput,
 } from "./types.ts";
 
-/** A selection without the roles deleted since the dialog opened. */
-function liveAccess(
-  selection: AccessSelection,
-  roles: readonly Pick<ServerRole, "id">[],
-): AccessSelection {
+/** What of the server is still there; without `members`, members are
+ * kept as they are. */
+type Live = {
+  roles: readonly Pick<ServerRole, "id">[];
+  members?: readonly Pick<Member, "user_id">[];
+};
+
+/** A selection without the roles deleted and members gone since the dialog
+ * opened; the flag stays, so a list never opens because what it named is
+ * gone. */
+function liveAccess(selection: AccessSelection, server: Live): AccessSelection {
   if (selection === null) return null;
-  const live = new Set(roles.map((role) => role.id));
-  return selection.filter((id) => live.has(id));
+  const roles = new Set(server.roles.map((role) => role.id));
+  const members =
+    server.members && new Set(server.members.map((member) => member.user_id));
+  return {
+    roles: selection.roles.filter((id) => roles.has(id)),
+    members: members
+      ? selection.members.filter((id) => members.has(id))
+      : [...selection.members],
+  };
 }
 
-/** The ids a role list sends: only when it changed, since `[]` would open
- * a list whose roles were all deleted. Roles deleted while the dialog was
- * open drop out; when every chosen role is gone, the ids go along so the
- * server refuses rather than the list opening. */
-function listIds(
-  initialSelection: AccessSelection,
-  selection: AccessSelection,
-  roles: readonly Pick<ServerRole, "id">[],
-): string[] | undefined {
-  const initial = liveAccess(initialSelection, roles);
-  const live = liveAccess(selection, roles);
-  const gone =
-    live !== null &&
-    live.length === 0 &&
-    selection !== null &&
-    selection.length > 0 &&
-    !sameAccess(initial, live);
-  return gone ? [...selection] : accessRoleIds(initial, live);
+type SentList = { limited: boolean; roles: string[]; members: string[] };
+
+/** A list as it is sent, with every field, so the server takes the flag as
+ * given (GEL-99). */
+function sent(selection: AccessSelection, server: Live): SentList {
+  const live = liveAccess(selection, server);
+  return {
+    limited: live !== null,
+    roles: live?.roles ?? [],
+    members: live?.members ?? [],
+  };
 }
 
-/** The ids a role list of a new channel sends: always, since in a category
- * a list left out takes the category's (GEL-95). "Alle Mitglieder" sends
- * `[]`. Only roles deleted since the dialog opened: they go along so the
- * server refuses. `[]`, a category list whose roles are all gone, stays out
- * so the channel takes that list. */
-function newListIds(
+/** A list as it is sent when it changed; nothing when it did not. */
+function changed(
+  initial: AccessSelection,
   selection: AccessSelection,
-  roles: readonly Pick<ServerRole, "id">[],
-): string[] | undefined {
-  if (selection === null) return [];
-  const live = liveAccess(selection, roles) ?? [];
-  if (live.length > 0) return live;
-  return selection.length > 0 ? [...selection] : undefined;
+  server: Live,
+): SentList | undefined {
+  return sameAccess(initial, selection) ? undefined : sent(selection, server);
 }
 
 /** What the channel form's submit sends: a patch of the channel, or the
- * new channel, with who sees it (`role_ids`) and who writes or speaks in
- * it (`send_role_ids`, GEL-92) where they changed. */
+ * new channel, with who sees it (`limited`, `role_ids`, `member_ids`) and
+ * who writes or speaks in it (`send_limited`, `send_role_ids`, GEL-92)
+ * where they changed. A new channel sends both as the dialog shows them,
+ * which start as its category's (GEL-95). */
 export function channelRequest(
   editing: Pick<Channel, "id"> | null,
   form: {
@@ -79,37 +81,41 @@ export function channelRequest(
     send: AccessSelection;
     /** The server's roles now. */
     roles: readonly Pick<ServerRole, "id">[];
+    /** The server's members now. */
+    members: readonly Pick<Member, "user_id">[];
   },
 ):
   | { mode: "edit"; id: string; patch: UpdateChannelInput }
   | { mode: "create"; input: CreateChannelInput } {
+  const list = (initial: AccessSelection, selection: AccessSelection) =>
+    editing ? changed(initial, selection, form) : sent(selection, form);
+  const see = list(form.initialAccess, form.access);
+  const talk = list(form.initialSend, form.send);
+  const fields = {
+    ...(see && {
+      limited: see.limited,
+      role_ids: see.roles,
+      member_ids: see.members,
+    }),
+    ...(talk && { send_limited: talk.limited, send_role_ids: talk.roles }),
+  };
   const category_id = form.categoryId || null;
   if (editing)
     return {
       mode: "edit",
       id: editing.id,
-      patch: {
-        name: form.name,
-        category_id,
-        role_ids: listIds(form.initialAccess, form.access, form.roles),
-        send_role_ids: listIds(form.initialSend, form.send, form.roles),
-      },
+      patch: { name: form.name, category_id, ...fields },
     };
   return {
     mode: "create",
-    input: {
-      name: form.name,
-      kind: form.kind,
-      category_id,
-      role_ids: newListIds(form.access, form.roles),
-      send_role_ids: newListIds(form.send, form.roles),
-    },
+    input: { name: form.name, kind: form.kind, category_id, ...fields },
   };
 }
 
 /** What the category form's submit sends (GEL-95): the new category, or a
  * patch of the changed fields with the channels to give its role lists;
- * `null` when nothing changed. */
+ * `null` when nothing changed. A list goes only when it changed, with its
+ * flag and roles (GEL-99); a category has no single members. */
 export function categoryRequest(
   editing: Pick<Category, "id" | "name"> | null,
   form: {
@@ -132,17 +138,16 @@ export function categoryRequest(
     }
   | { mode: "create"; input: CreateCategoryInput }
   | null {
-  const role_ids = listIds(form.initialAccess, form.access, form.roles);
-  const send_role_ids = listIds(form.initialSend, form.send, form.roles);
+  const see = changed(form.initialAccess, form.access, form);
+  const talk = changed(form.initialSend, form.send, form);
+  const fields = {
+    ...(see && { limited: see.limited, role_ids: see.roles }),
+    ...(talk && { send_limited: talk.limited, send_role_ids: talk.roles }),
+  };
   if (!editing)
-    return {
-      mode: "create",
-      input: { name: form.name, role_ids, send_role_ids },
-    };
-  const patch: UpdateCategoryInput = {};
+    return { mode: "create", input: { name: form.name, ...fields } };
+  const patch: UpdateCategoryInput = { ...fields };
   if (form.name.trim() !== editing.name) patch.name = form.name;
-  if (role_ids) patch.role_ids = role_ids;
-  if (send_role_ids) patch.send_role_ids = send_role_ids;
   if (Object.keys(patch).length === 0 && form.channelIds.length === 0)
     return null;
   return {
@@ -155,7 +160,8 @@ export function categoryRequest(
 
 /** The channels of the category whose access "Auch auf {n} Kanäle
  * übertragen" would change (GEL-95): those that differ from the form in who
- * sees them or in who writes or speaks, regardless of roles deleted since. */
+ * sees them, single members included (GEL-99), or in who writes or speaks,
+ * regardless of roles deleted since. */
 export function channelsToAlign(
   channels: readonly Channel[],
   categoryId: string,
@@ -165,12 +171,13 @@ export function channelsToAlign(
     roles: readonly Pick<ServerRole, "id">[];
   },
 ): Channel[] {
-  const access = liveAccess(form.access, form.roles);
-  const send = liveAccess(form.send, form.roles);
+  const live = (selection: AccessSelection) => liveAccess(selection, form);
+  const access = live(form.access);
+  const send = live(form.send);
   return channels.filter(
     (ch) =>
       ch.category_id === categoryId &&
-      (!sameAccess(liveAccess(accessOf(ch), form.roles), access) ||
-        !sameAccess(liveAccess(sendAccessOf(ch), form.roles), send)),
+      (!sameAccess(live(accessOf(ch)), access) ||
+        !sameAccess(live(sendAccessOf(ch)), send)),
   );
 }

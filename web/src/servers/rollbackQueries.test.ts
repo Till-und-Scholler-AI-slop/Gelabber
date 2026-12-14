@@ -285,6 +285,29 @@ describe("a failed channel edit", () => {
     ]);
   });
 
+  it("keeps Nur Inhaber limited at once, sends it, and puts the access back (GEL-99)", async () => {
+    const reply = held();
+    const bodies: unknown[] = [];
+    respond = (_url, init) => {
+      bodies.push(JSON.parse(String(init.body)));
+      return reply.promise;
+    };
+    const observer = new MutationObserver(
+      client,
+      updateChannelOptions(client, "s1"),
+    );
+    // Empty lists with the flag: only the owner and administrators.
+    const patch = { limited: true, role_ids: [], member_ids: [] };
+    const done = observer.mutate({ id: "spiele", patch }).catch(() => null);
+    await vi.waitFor(() =>
+      expect(cachedDetail().channels[1]).toMatchObject(patch),
+    );
+    expect(bodies).toEqual([patch]);
+    reply.resolve(failure());
+    await done;
+    expect(cachedDetail().channels[1]!.limited).toBe(false);
+  });
+
   it("does not undo a later rename of the same channel", async () => {
     const first = held();
     const second = held();

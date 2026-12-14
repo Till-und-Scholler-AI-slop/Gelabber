@@ -11,8 +11,13 @@ import { useT } from "../i18n/catalog.ts";
 import { members as membersCatalog } from "../i18n/catalogs/members.ts";
 import { roles as rolesCatalog } from "../i18n/catalogs/roles.ts";
 import { useCurrentLocale } from "../i18n/locale.ts";
-import { nameColor } from "../servers/roles.ts";
-import type { Member, ServerDetail } from "../servers/types.ts";
+import {
+  accessOf,
+  membersWhoSee,
+  nameColor,
+  roleListSummary,
+} from "../servers/roles.ts";
+import type { Channel, Member, ServerDetail } from "../servers/types.ts";
 import {
   EMPTY_LIVE,
   isLiveIn,
@@ -70,11 +75,23 @@ export function MemberPanelToggle() {
   );
 }
 
-export function MemberPanel({ server }: { server: ServerDetail }) {
+/** The server's members; in a limited `channel` only those who see it,
+ * under "Zugriff: {who}" (GEL-99). */
+export function MemberPanel({
+  server,
+  channel,
+}: {
+  server: ServerDetail;
+  channel?: Pick<Channel, "limited" | "role_ids" | "member_ids">;
+}) {
   const t = useT(membersCatalog);
   const hidden = useMemberPanelHidden();
   const serverId = server.id;
-  const members = server.members;
+  const limited = channel?.limited ? channel : null;
+  const members = useMemo(
+    () => (limited ? membersWhoSee(server, limited) : server.members),
+    [server, limited],
+  );
   const meUser = useSession((state) => state.user);
   const me = meUser?.id;
   const byServer = usePresenceStore((state) => state.byServer);
@@ -146,6 +163,13 @@ export function MemberPanel({ server }: { server: ServerDetail }) {
             <h2>{t("panel.title")}</h2>
             <p>{members.length}</p>
           </header>
+          {limited ? (
+            <p className="member-panel-access">
+              {t("panel.access", {
+                summary: roleListSummary("see", accessOf(limited), server),
+              })}
+            </p>
+          ) : null}
           <MemberList
             groups={groups}
             server={server}

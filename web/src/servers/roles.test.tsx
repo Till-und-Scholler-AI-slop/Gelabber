@@ -11,8 +11,11 @@ import {
   BASE_ROLE,
   PALETTE_COLORS,
   ROLE_COLORS,
+  NONE_LEFT,
+  accessCandidates,
   accessOf,
-  accessRoleIds,
+  seesAll,
+  toggleAccessMember,
   actorIn,
   canGrant,
   canMove,
@@ -103,6 +106,9 @@ function member(
     role_ids,
   };
 }
+
+/** A limited selection: its roles, and single members. */
+const only = (roles: string[], members: string[] = []) => ({ roles, members });
 
 function channel(limited: boolean, role_ids: string[] = []): Channel {
   return {
@@ -200,6 +206,14 @@ describe("seesChannel", () => {
     );
   });
 
+  it("lets a single member see a limited channel (GEL-99)", () => {
+    const opened = { ...channel(true, ["r-mod"]), member_ids: ["ada"] };
+    expect(seesChannel(member("ada"), opened, server)).toBe(true);
+    expect(seesChannel(member("tom", ["r-reg"]), opened, server)).toBe(false);
+    // From a server before v0.19: no single members.
+    expect(seesChannel(member("ada"), limited, server)).toBe(false);
+  });
+
   it("lets an administrator see every limited channel (GEL-319)", () => {
     const admins = role("r-adm", "Admins", 2, "amber", ["administrator"]);
     const withAdmins = { ...server, roles: [...server.roles, admins] };
@@ -215,11 +229,23 @@ describe("seesChannel", () => {
 describe("roleListSummary", () => {
   it("reads Alle Mitglieder, the role names in position order, or Nur Inhaber", () => {
     expect(roleListSummary("see", null, server)).toBe("Alle Mitglieder");
-    expect(roleListSummary("see", ["r-reg", "r-mod"], server)).toBe(
+    expect(roleListSummary("see", only(["r-reg", "r-mod"]), server)).toBe(
       "Moderation, Stammgäste",
     );
-    expect(roleListSummary("see", [], server)).toBe("Nur Inhaber");
-    expect(roleListSummary("see", ["r-gone"], server)).toBe("Nur Inhaber");
+    expect(roleListSummary("see", only([]), server)).toBe("Nur Inhaber");
+    expect(roleListSummary("see", only(["r-gone"]), server)).toBe(
+      "Nur Inhaber",
+    );
+  });
+
+  it("names the single members after the roles, skipping who left (GEL-99)", () => {
+    expect(
+      roleListSummary("see", only(["r-reg"], ["tom", "ada", "gone"]), server),
+    ).toBe("Stammgäste, tom, ada");
+    expect(roleListSummary("see", only([], ["ada"]), server)).toBe("ada");
+    expect(roleListSummary("see", only([], ["gone"]), server)).toBe(
+      "Nur Inhaber",
+    );
   });
 
   it("reads who writes or speaks: everyone who sees it, or the administrators when no role is left (GEL-92)", () => {
@@ -227,10 +253,10 @@ describe("roleListSummary", () => {
       expect(roleListSummary(list, null, server)).toBe(
         "Alle, die den Kanal sehen",
       );
-      expect(roleListSummary(list, ["r-reg", "r-mod"], server)).toBe(
+      expect(roleListSummary(list, only(["r-reg", "r-mod"]), server)).toBe(
         "Moderation, Stammgäste",
       );
-      expect(roleListSummary(list, ["r-gone"], server)).toBe(
+      expect(roleListSummary(list, only(["r-gone"]), server)).toBe(
         "Nur Administratoren",
       );
     }
@@ -239,11 +265,13 @@ describe("roleListSummary", () => {
   it("follows the language", () => {
     setLocale("en");
     expect(roleListSummary("see", null, server)).toBe("All members");
-    expect(roleListSummary("see", [], server)).toBe("Owner only");
+    expect(roleListSummary("see", only([]), server)).toBe("Owner only");
     expect(roleListSummary("write", null, server)).toBe(
       "Everyone who sees the channel",
     );
-    expect(roleListSummary("speak", [], server)).toBe("Administrators only");
+    expect(roleListSummary("speak", only([]), server)).toBe(
+      "Administrators only",
+    );
   });
 });
 
@@ -300,8 +328,8 @@ describe("talksIn (GEL-92)", () => {
 
   it("reads a channel's list for its field", () => {
     expect(sendAccessOf(channel(false))).toBeNull();
-    expect(sendAccessOf(sendLimited(["r-reg"]))).toEqual(["r-reg"]);
-    expect(sendAccessOf(sendLimited([]))).toEqual([]);
+    expect(sendAccessOf(sendLimited(["r-reg"]))).toEqual(only(["r-reg"]));
+    expect(sendAccessOf(sendLimited([]))).toEqual(only([]));
   });
 });
 
@@ -333,30 +361,90 @@ describe("onlyRolesNote (GEL-92)", () => {
 });
 
 describe("toggleAccess", () => {
-  it("reads a channel's selection", () => {
+  it("reads a channel's selection, single members included (GEL-99)", () => {
     expect(accessOf(channel(false))).toBeNull();
-    expect(accessOf(channel(true, ["r-mod"]))).toEqual(["r-mod"]);
-    expect(accessOf(channel(true))).toEqual([]);
+    expect(accessOf(channel(true, ["r-mod"]))).toEqual(only(["r-mod"]));
+    expect(accessOf(channel(true))).toEqual(only([]));
+    expect(
+      accessOf({ ...channel(true, ["r-mod"]), member_ids: ["ada"] }),
+    ).toEqual(only(["r-mod"], ["ada"]));
   });
 
   it("clears Alle Mitglieder when a role is chosen", () => {
-    expect(toggleAccess(null, "r-mod")).toEqual(["r-mod"]);
-    expect(toggleAccess(["r-mod"], "r-reg")).toEqual(["r-mod", "r-reg"]);
+    expect(toggleAccess(null, "r-mod")).toEqual(only(["r-mod"]));
+    expect(toggleAccess(only(["r-mod"], ["ada"]), "r-reg")).toEqual(
+      only(["r-mod", "r-reg"], ["ada"]),
+    );
   });
 
-  it("clears the roles when Alle Mitglieder is chosen", () => {
-    expect(toggleAccess(["r-mod", "r-reg"], BASE_ROLE)).toBeNull();
-    expect(toggleAccess([], BASE_ROLE)).toBeNull();
+  it("clears the roles and members when Alle Mitglieder is chosen", () => {
+    expect(
+      toggleAccess(only(["r-mod", "r-reg"], ["ada"]), BASE_ROLE),
+    ).toBeNull();
+    expect(toggleAccess(only([]), BASE_ROLE)).toBeNull();
     expect(toggleAccess(null, BASE_ROLE)).toBeNull();
   });
 
-  it("selects Alle Mitglieder again when the last role is unchecked", () => {
-    expect(toggleAccess(["r-mod", "r-reg"], "r-mod")).toEqual(["r-reg"]);
-    expect(toggleAccess(["r-reg"], "r-reg")).toBeNull();
+  it("keeps the list limited when the last role is unchecked (GEL-99)", () => {
+    expect(toggleAccess(only(["r-mod", "r-reg"]), "r-mod")).toEqual(
+      only(["r-reg"]),
+    );
+    expect(toggleAccess(only(["r-reg"]), "r-reg")).toEqual(only([]));
+    expect(toggleAccess(only(["r-reg"], ["ada"]), "r-reg")).toEqual(
+      only([], ["ada"]),
+    );
+  });
+
+  it("leaves only the owner and administrators with Nur Inhaber (GEL-99)", () => {
+    expect(toggleAccess(null, NONE_LEFT)).toEqual(only([]));
+    expect(toggleAccess(only(["r-mod"], ["ada"]), NONE_LEFT)).toEqual(only([]));
   });
 
   it("adds a role to an owner-only selection", () => {
-    expect(toggleAccess([], "r-mod")).toEqual(["r-mod"]);
+    expect(toggleAccess(only([]), "r-mod")).toEqual(only(["r-mod"]));
+  });
+
+  it("adds and removes single members, keeping the list limited (GEL-99)", () => {
+    expect(toggleAccessMember(only(["r-mod"]), "ada")).toEqual(
+      only(["r-mod"], ["ada"]),
+    );
+    expect(toggleAccessMember(only([], ["ada", "tom"]), "tom")).toEqual(
+      only([], ["ada"]),
+    );
+    expect(toggleAccessMember(only([], ["ada"]), "ada")).toEqual(only([]));
+  });
+});
+
+describe("accessCandidates (GEL-99)", () => {
+  const admins = role("r-adm", "Admins", 2, "amber", ["administrator"]);
+  const withAdmin = {
+    ...server,
+    roles: [...server.roles, admins],
+    members: [...server.members, member("ida", ["r-adm"])],
+  };
+  const ids = (selection: ReturnType<typeof only>, query = "") =>
+    accessCandidates(selection, withAdmin, query).map((m) => m.user_id);
+
+  it("offers who would not see the channel otherwise", () => {
+    // Not the owner, the administrator, holders of a chosen role or who
+    // is added already.
+    expect(ids(only([]))).toEqual(["jonas", "mira", "tom", "ada"]);
+    expect(ids(only(["r-reg"], ["ada"]))).toEqual([]);
+    expect(ids(only(["r-mod"], ["tom"]))).toEqual(["mira", "ada"]);
+  });
+
+  it("finds them by name", () => {
+    expect(ids(only([]), " MI ")).toEqual(["mira"]);
+  });
+});
+
+describe("seesAll (GEL-99)", () => {
+  it("marks the owner and administrators", () => {
+    const admins = role("r-adm", "Admins", 2, "amber", ["administrator"]);
+    const withAdmin = { ...server, roles: [...server.roles, admins] };
+    expect(seesAll(member("lena", [], "owner"), withAdmin)).toBe("owner");
+    expect(seesAll(member("ida", ["r-adm"]), withAdmin)).toBe("admin");
+    expect(seesAll(member("jonas", ["r-mod"]), withAdmin)).toBeNull();
   });
 });
 
@@ -619,27 +707,19 @@ describe("roles editor helpers", () => {
   });
 });
 
-describe("the Zugriff field's role_ids", () => {
-  it("compares selections as sets", () => {
+describe("sameAccess", () => {
+  it("compares selections as sets, single members included", () => {
     expect(sameAccess(null, null)).toBe(true);
-    expect(sameAccess(null, [])).toBe(false);
-    expect(sameAccess([], [])).toBe(true);
-    expect(sameAccess(["r-mod", "r-reg"], ["r-reg", "r-mod"])).toBe(true);
-    expect(sameAccess(["r-mod"], ["r-mod", "r-reg"])).toBe(false);
-  });
-
-  it("sends nothing while the access is unchanged", () => {
-    expect(accessRoleIds(null, null)).toBeUndefined();
-    expect(accessRoleIds(["r-mod"], ["r-mod"])).toBeUndefined();
-    // An owner-only channel stays owner-only: `[]` would open it.
-    expect(accessRoleIds([], [])).toBeUndefined();
-  });
-
-  it("sends [] for Alle Mitglieder and the roles otherwise", () => {
-    expect(accessRoleIds(["r-mod"], null)).toEqual([]);
-    expect(accessRoleIds([], null)).toEqual([]);
-    expect(accessRoleIds(null, ["r-mod", "r-reg"])).toEqual(["r-mod", "r-reg"]);
-    expect(accessRoleIds([], ["r-reg"])).toEqual(["r-reg"]);
+    expect(sameAccess(null, only([]))).toBe(false);
+    expect(sameAccess(only([]), only([]))).toBe(true);
+    expect(sameAccess(only(["r-mod", "r-reg"]), only(["r-reg", "r-mod"]))).toBe(
+      true,
+    );
+    expect(sameAccess(only(["r-mod"]), only(["r-mod", "r-reg"]))).toBe(false);
+    expect(sameAccess(only([], ["ada", "tom"]), only([], ["tom", "ada"]))).toBe(
+      true,
+    );
+    expect(sameAccess(only([], ["ada"]), only([]))).toBe(false);
   });
 });
 
@@ -665,6 +745,14 @@ describe("membersWhoSee", () => {
       "tom",
     ]);
     expect(ids(channel(true))).toEqual(["lena"]);
+  });
+
+  it("takes in the single members (GEL-99)", () => {
+    expect(ids({ ...channel(true, ["r-mod"]), member_ids: ["ada"] })).toEqual([
+      "lena",
+      "jonas",
+      "ada",
+    ]);
   });
 });
 
