@@ -545,6 +545,19 @@ pub fn alt_label(name: &str) -> String {
     }
 }
 
+/// The composer of a text channel that lets only some roles write
+/// (GEL-92): `roles` in the server's role order; none left, only
+/// administrators.
+pub fn composer_only_roles(roles: &[String]) -> String {
+    let names = crate::intl::and_list(roles);
+    match (get(), roles.is_empty()) {
+        (Locale::De, true) => "Nur Administratoren können hier schreiben.".to_owned(),
+        (Locale::De, false) => format!("Nur {names} können hier schreiben."),
+        (Locale::En, true) => "Only administrators can write here.".to_owned(),
+        (Locale::En, false) => format!("Only {names} can write here."),
+    }
+}
+
 /// "{count} / {max}" under the alt text field.
 pub fn alt_count(count: usize, max: usize) -> String {
     format!("{count} / {max}")

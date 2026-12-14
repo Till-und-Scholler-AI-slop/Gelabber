@@ -372,7 +372,13 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx, rect: Rect) {
     );
     if !state.rights.speak {
         // One who may not speak listens (GEL-84): the microphone stays
-        // closed, and its control says why.
+        // closed, and its control says why: the server's flag, or the
+        // channel's "Sprechen" list (GEL-92).
+        let why = if state.rights.speak_limited {
+            texts::controls_speak_only_roles(&only_roles(app, server, channel))
+        } else {
+            texts::controls_speak_not_allowed().to_owned()
+        };
         control(
             ui,
             &mut x,
@@ -382,7 +388,7 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx, rect: Rect) {
             false,
             Tone::Locked,
             texts::controls_mute(),
-            texts::controls_speak_not_allowed(),
+            &why,
             None,
         );
         release_window(ui.ctx(), app.call);
@@ -1068,6 +1074,20 @@ fn settings_arrow(
     }
     quick::button(ui, app, response, rect, panel);
     rect
+}
+
+/// The roles that speak in the call's channel, for the locked
+/// microphone's hint (GEL-92).
+fn only_roles(app: &AppCtx, server: Uuid, channel: Uuid) -> Vec<String> {
+    app.client
+        .with_state(|s| {
+            let me = s.me()?.id;
+            match s.detail(server)?.talks_in(channel, me) {
+                gelabber_client::Talk::Only(roles) => Some(roles),
+                gelabber_client::Talk::Yes => None,
+            }
+        })
+        .unwrap_or_default()
 }
 
 /// A `.voice-control-compact` button ending at `*x`; moves `*x` left.

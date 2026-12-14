@@ -97,3 +97,97 @@ fn the_call_follows_what_the_server_allows() {
         assert_eq!(why.as_deref(), (!speak).then_some(MAY_NOT_SPEAK), "{case}");
     }
 }
+
+/// GEL-92: Wohnzimmer lets only Moderation speak. Lena, a member with
+/// `speak` but not Moderation, joins muted, and the microphone's control
+/// is locked with the list's hint; the list opened mid-call gives the
+/// microphone back (still muted) as `speak` given back does, and limited
+/// again takes it away.
+#[test]
+fn the_call_follows_who_speaks_in_the_channel() {
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicBool, Ordering};
+
+    use crate::app::testkit::MODERATION;
+
+    const ONLY: &str = "Nur Moderation können hier sprechen.";
+    let _config = TempConfig::new("voice-talk");
+    let limited = Arc::new(AtomicBool::new(true));
+    let list = limited.clone();
+    let api = FakeApi::start(true, move |method, path, _| {
+        if (method, path) == ("GET", "/auth/session") {
+            return Some(Reply::json(json!({
+                "user": lena(), "csrf_token": "csrf", "operator": false,
+                "server_version": "0.19.0"
+            })));
+        }
+        let mut reply = workspace(method, path)?;
+        let servers = match reply.body.as_array_mut() {
+            Some(list) => list.iter_mut().collect(),
+            None => vec![&mut reply.body],
+        };
+        let limited = list.load(Ordering::SeqCst);
+        for server in servers {
+            server["role"] = json!("member");
+            server["permissions"] = json!(["join_voice", "speak", "voice_activity"]);
+            if let Some(members) = server.get_mut("members") {
+                members[0]["role"] = json!("member");
+            }
+            if let Some(channels) = server.get_mut("channels").and_then(|c| c.as_array_mut()) {
+                for channel in channels.iter_mut().filter(|c| c["id"] == WOHNZIMMER) {
+                    channel["send_limited"] = json!(limited);
+                    channel["send_role_ids"] =
+                        json!(if limited { vec![MODERATION] } else { vec![] });
+                }
+            }
+        }
+        Some(reply)
+    });
+    let mut harness = launcher(&api, &format!("/s/{HOME}/c/{ALLGEMEIN}"));
+    wait_for(&mut harness, "the server's channels", |h| {
+        h.query_all_by_label("Wohnzimmer").next().is_some()
+    });
+    let app = harness.state_mut().app().unwrap();
+    let (call, client) = (app.call().clone(), app.client().clone());
+    call.set_state(CallState {
+        status: CallStatus::Connected,
+        server: Some(HOME.parse().unwrap()),
+        channel: Some(WOHNZIMMER.parse::<Uuid>().unwrap()),
+        push_to_talk_open: true,
+        ..CallState::default()
+    });
+    wait_for(&mut harness, "the locked microphone", |h| {
+        h.query_by_label(MUTE)
+            .is_some_and(|m| m.accesskit_node().is_disabled())
+    });
+    let rights = call.with_state(|s| s.rights);
+    assert!(!rights.speak && rights.speak_limited);
+    assert!(call.with_state(|s| s.muted));
+    let why = harness.get_by_label(MUTE).accesskit_node().description();
+    assert_eq!(why.as_deref(), Some(ONLY));
+
+    // The list opened mid-call: the microphone may open, still muted.
+    limited.store(false, Ordering::SeqCst);
+    client.refresh_server(HOME.parse().unwrap());
+    wait_for(&mut harness, "the open microphone", |h| {
+        h.query_by_label(MUTE)
+            .is_some_and(|m| !m.accesskit_node().is_disabled())
+    });
+    assert!(call.with_state(|s| s.rights.speak));
+    assert!(call.with_state(|s| s.muted), "stays muted until opened");
+    // Lena opens it (the call's state, as the media session would).
+    let mut open = call.state();
+    open.muted = false;
+    call.set_state(open);
+    harness.run_steps(2);
+    assert!(!call.with_state(|s| s.muted));
+
+    // Limited again: muted at once, the microphone locked.
+    limited.store(true, Ordering::SeqCst);
+    client.refresh_server(HOME.parse().unwrap());
+    wait_for(&mut harness, "the locked microphone again", |h| {
+        h.query_by_label(MUTE)
+            .is_some_and(|m| m.accesskit_node().is_disabled())
+    });
+    assert!(call.with_state(|s| s.muted));
+}

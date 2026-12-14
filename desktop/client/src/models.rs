@@ -501,8 +501,13 @@ impl Permission {
 /// (GEL-84, web `voicePolicy`). The call holds to it, the controls show it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct VoiceRights {
-    /// The microphone may be captured and sent (`speak`).
+    /// The microphone may be captured and sent: `speak`, and the call's
+    /// channel lets this account talk ([`ServerDetail::talks_in`], GEL-92).
     pub speak: bool,
+    /// `speak` is held, but the call's channel lets only some roles speak
+    /// and this account holds none of them (GEL-92): the microphone's hint
+    /// names those roles instead of the server's flag.
+    pub speak_limited: bool,
     /// The camera may be sent (`camera`).
     pub camera: bool,
     /// The microphone may open by voice activity (`voice_activity`).
@@ -514,6 +519,7 @@ impl VoiceRights {
     /// whose media server refuses what it does not allow.
     pub const ALL: Self = Self {
         speak: true,
+        speak_limited: false,
         camera: true,
         voice_activity: true,
     };
@@ -584,19 +590,41 @@ impl Server {
                 && !server_version.is_some_and(|v| crate::version::at_least(v, 0, 19)))
     }
 
-    /// What the caller may do in this server's voice channels (GEL-84). A
-    /// server before v0.19 has no `speak`, `camera` or `voice_activity` and
-    /// lets whoever may join speak, show the camera and use voice
-    /// activity; one that has not named its version yet counts as such.
-    /// Serves v0.18 servers; remove in v0.20.
-    pub fn voice_rights(&self, server_version: Option<&str>) -> VoiceRights {
+    /// What the caller may do in the call's voice channel (GEL-84), where
+    /// `channel` says whether they talk there ([`ServerDetail::talks_in`],
+    /// GEL-92). A server before v0.19 has no `speak`, `camera` or
+    /// `voice_activity` and lets whoever may join speak, show the camera
+    /// and use voice activity; one that has not named its version yet
+    /// counts as such. Serves v0.18 servers; remove in v0.20.
+    pub fn voice_rights(&self, server_version: Option<&str>, channel: &Talk) -> VoiceRights {
         let old = !server_version.is_some_and(|v| crate::version::at_least(v, 0, 19));
         let held = |flag| self.can(flag) || (old && self.can(Permission::JoinVoice));
+        let speak = held(Permission::Speak);
         VoiceRights {
-            speak: held(Permission::Speak),
+            speak: speak && channel.talks(),
+            speak_limited: speak && !channel.talks(),
             camera: held(Permission::Camera),
             voice_activity: held(Permission::VoiceActivity),
         }
+    }
+}
+
+/// Whether the signed-in user talks in a server channel (GEL-92): writes
+/// in a text channel, speaks in a voice channel. The server's flags
+/// (`send_messages`, `speak`) apply on top.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Talk {
+    /// They talk there.
+    Yes,
+    /// Only holders of these roles talk there, by name in the server's role
+    /// order (`ServerDetail::roles`); none left: only the owner and
+    /// administrators.
+    Only(Vec<String>),
+}
+
+impl Talk {
+    pub fn talks(&self) -> bool {
+        *self == Self::Yes
     }
 }
 
@@ -620,6 +648,39 @@ pub struct ServerDetail {
 impl ServerDetail {
     pub fn role(&self, id: Uuid) -> Option<&ServerRole> {
         self.roles.iter().find(|r| r.id == id)
+    }
+
+    /// Whether `me`, the signed-in user, talks in `channel` (GEL-92, the
+    /// server's rule): the owner and holders of `administrator` always,
+    /// everyone in a channel not `send_limited`, else holders of one of
+    /// its `send_role_ids`. A channel this detail does not list, or one
+    /// from a server before v0.19, which sends no list, holds nobody back.
+    pub fn talks_in(&self, channel: Uuid, me: Uuid) -> Talk {
+        let Some(channel) = self
+            .channels
+            .iter()
+            .find(|c| c.id == channel && c.send_limited)
+        else {
+            return Talk::Yes;
+        };
+        let held = self
+            .members
+            .iter()
+            .find(|m| m.user_id == me)
+            .map_or(&[][..], |m| &m.role_ids[..]);
+        if self.server.role == Role::Owner
+            || self.server.can(Permission::Administrator)
+            || channel.send_role_ids.iter().any(|id| held.contains(id))
+        {
+            return Talk::Yes;
+        }
+        let mut roles: Vec<&ServerRole> = self
+            .roles
+            .iter()
+            .filter(|r| channel.send_role_ids.contains(&r.id))
+            .collect();
+        roles.sort_by(|a, b| a.position.cmp(&b.position).then(a.id.cmp(&b.id)));
+        Talk::Only(roles.into_iter().map(|r| r.name.clone()).collect())
     }
 }
 
@@ -782,6 +843,16 @@ pub struct Channel {
     pub limited: bool,
     /// The roles a limited channel is for; empty when it is not limited.
     pub role_ids: Vec<Uuid>,
+    /// Only the owner, administrators and holders of one of
+    /// `send_role_ids` write in it (a text channel) or speak in it (a voice
+    /// channel; GEL-92), whoever else sees it. It stays limited when its
+    /// last role is deleted. A v0.18 server sends neither field, and holds
+    /// nobody back; remove the defaults in v0.20.
+    #[serde(default)]
+    pub send_limited: bool,
+    /// The roles of a `send_limited` channel; empty when it is not.
+    #[serde(default)]
+    pub send_role_ids: Vec<Uuid>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -858,6 +929,10 @@ pub struct ChannelPatch {
     /// `[]` opens the channel to everyone; a list limits it to those roles.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub role_ids: Option<Vec<Uuid>>,
+    /// Who writes or speaks in it (GEL-92), as `role_ids`: `[]` lets all
+    /// who see it, a list limits it to those roles.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub send_role_ids: Option<Vec<Uuid>>,
 }
 
 /// `POST /api/servers/{id}/roles`.
