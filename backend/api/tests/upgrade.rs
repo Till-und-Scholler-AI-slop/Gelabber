@@ -403,8 +403,14 @@ async fn a_server_upgrades_from_the_previous_release_with_its_rows(pool: PgPool)
     assert_eq!(find(channels, "id", LIMITED)["limited"], true);
     assert_eq!(
         server["member_permissions"],
-        json!(["send_messages", "send_files", "join_voice", "go_live"]),
-        "{server}"
+        json!([
+            "create_invites",
+            "send_messages",
+            "send_files",
+            "join_voice",
+            "go_live"
+        ]),
+        "every server lets its members invite after the upgrade: {server}"
     );
     let listing = get(&mut ada, &format!("/api/servers/{SERVER}/listing")).await;
     assert_eq!(listing["listed"], true, "{listing}");

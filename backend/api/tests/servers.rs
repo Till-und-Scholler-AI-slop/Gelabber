@@ -104,12 +104,18 @@ async fn creating_a_server_makes_the_caller_owner_with_a_chat_and_a_voice_room(p
     let permissions = server["permissions"].as_array().unwrap();
     assert_eq!(
         permissions.len(),
-        10,
+        11,
         "owner holds every flag: {permissions:?}"
     );
     assert_eq!(
         server["member_permissions"],
-        json!(["send_messages", "send_files", "join_voice", "go_live"]),
+        json!([
+            "create_invites",
+            "send_messages",
+            "send_files",
+            "join_voice",
+            "go_live"
+        ]),
         "default member mask"
     );
     assert_eq!(server["categories"].as_array().unwrap().len(), 2);
@@ -283,7 +289,13 @@ async fn invite_link_brings_a_signed_in_user_into_the_server(pool: PgPool) {
     assert_eq!(joined.body["role"], "member");
     assert_eq!(
         joined.body["permissions"],
-        json!(["send_messages", "send_files", "join_voice", "go_live"])
+        json!([
+            "create_invites",
+            "send_messages",
+            "send_files",
+            "join_voice",
+            "go_live"
+        ])
     );
 
     let list = member.send(Method::GET, "/api/servers", None).await;
@@ -469,6 +481,51 @@ async fn members_can_create_invites_but_only_managers_list_or_revoke_others(pool
         "revoked links are gone: {remaining:?}"
     );
     assert_eq!(remaining.len(), 1, "the link the member joined with stays");
+}
+
+/// GEL-327: without `create_invites` a member makes no new link, and the
+/// links they made before still bring people in.
+#[sqlx::test]
+async fn without_create_invites_no_new_link_but_old_links_still_work(pool: PgPool) {
+    let (mut owner, mut member) = two_users(pool.clone()).await;
+    let server = server_with_member(&mut owner, &mut member).await;
+    let id = id_of(&server);
+    let earlier = create_invite(&mut member, &id, json!({})).await;
+
+    let res = owner
+        .send(
+            Method::PATCH,
+            &format!("/api/servers/{id}"),
+            Some(json!({ "member_permissions": ["send_messages"] })),
+        )
+        .await;
+    assert_eq!(res.status, StatusCode::OK, "{}", res.body);
+
+    let res = member
+        .send(
+            Method::POST,
+            &format!("/api/servers/{id}/invites"),
+            Some(json!({})),
+        )
+        .await;
+    assert_eq!(res.status, StatusCode::FORBIDDEN, "{}", res.body);
+    assert_eq!(res.body["error"], "forbidden");
+    create_invite(&mut owner, &id, json!({})).await;
+
+    let mut cara = Client::new(pool);
+    cara.bootstrap().await;
+    let res = cara
+        .register("cara@example.com", "password123", "Cara")
+        .await;
+    assert_eq!(res.status, StatusCode::CREATED, "{}", res.body);
+    let res = cara
+        .send(
+            Method::POST,
+            &format!("/api/invites/{}/join", earlier["code"].as_str().unwrap()),
+            None,
+        )
+        .await;
+    assert_eq!(res.status, StatusCode::OK, "{}", res.body);
 }
 
 fn codes(list: &Value) -> Vec<String> {
@@ -854,7 +911,7 @@ async fn member_permission_flags_are_enforced_and_editable(pool: PgPool) {
         "canonical order, independent of input order"
     );
     assert_eq!(res.body["role"], "owner");
-    assert_eq!(res.body["permissions"].as_array().unwrap().len(), 10);
+    assert_eq!(res.body["permissions"].as_array().unwrap().len(), 11);
 
     let res = member
         .send(
