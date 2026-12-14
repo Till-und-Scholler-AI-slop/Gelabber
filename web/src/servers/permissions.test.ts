@@ -4,8 +4,10 @@ import { translate } from "../i18n/catalog.ts";
 import { serverSettings } from "../i18n/catalogs/serverSettings.ts";
 import {
   ALL_PERMISSIONS,
+  MEMBER_PERMISSIONS,
   PERMISSIONS,
   can,
+  effectiveSet,
   normalisePermissions,
 } from "./permissions.ts";
 
@@ -29,12 +31,13 @@ describe("permissions", () => {
       normalisePermissions(["go_live", "send_messages", "go_live"]),
     ).toEqual(["send_messages", "go_live"]);
     expect(normalisePermissions(ALL_PERMISSIONS)).toEqual(ALL_PERMISSIONS);
-    expect(ALL_PERMISSIONS).toHaveLength(9);
+    expect(ALL_PERMISSIONS).toHaveLength(10);
     expect(ALL_PERMISSIONS).toContain("manage_messages");
   });
 
-  it("holds the nine flags in the Rust order, moderate_members second", () => {
+  it("holds the ten flags in the Rust order, administrator first", () => {
     expect(ALL_PERMISSIONS).toEqual([
+      "administrator",
       "manage_server",
       "moderate_members",
       "manage_channels",
@@ -56,6 +59,29 @@ describe("permissions", () => {
     );
     expect(hint("manageServer")).toBe(
       "Server umbenennen und sein Bild ändern, alle Einladungen sehen und widerrufen, Rollen anlegen, ordnen, vergeben und ihre Rechte schalten, auch die von „Alle Mitglieder“. Nur unter der eigenen höchsten Rolle und nur Rechte, die man selbst hat.",
+    );
+  });
+
+  it("keeps administrator when a role's flags are saved (GEL-319)", () => {
+    expect(normalisePermissions(["send_files", "administrator"])).toEqual([
+      "administrator",
+      "send_files",
+    ]);
+  });
+
+  it("acts with every flag under administrator, which the base role never offers", () => {
+    expect(effectiveSet(["send_files", "administrator"])).toEqual(
+      ALL_PERMISSIONS,
+    );
+    expect(effectiveSet(["go_live", "send_files"])).toEqual([
+      "send_files",
+      "go_live",
+    ]);
+    expect(MEMBER_PERMISSIONS.map((p) => p.id)).toEqual(
+      ALL_PERMISSIONS.filter((p) => p !== "administrator"),
+    );
+    expect(translate(serverSettings, "permission.administrator.hint")).toBe(
+      "Jedes Recht und jeder Kanal, auch eingeschränkte und neue. Nur der Inhaber vergibt es, der Server bleibt seiner.",
     );
   });
 

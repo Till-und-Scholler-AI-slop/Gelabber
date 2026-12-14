@@ -1,11 +1,13 @@
-// The nine coarse flags (issue #4, `moderate_members` since v0.10), in the
-// API's canonical order, with the key of the copy the settings page shows
-// (`serverSettings` `permission.<key>.label` / `.hint`). Mirrors
+// The ten coarse flags (issue #4, `moderate_members` since v0.10,
+// `administrator` since GEL-319), in the API's canonical order, with the key
+// of the copy the settings page shows (`serverSettings`
+// `permission.<key>.label` / `.hint`). Mirrors
 // `backend/api/src/servers/permissions.rs`.
 
 import type { Permission, Server } from "./types.ts";
 
 export const PERMISSIONS = [
+  { id: "administrator", key: "administrator" },
   { id: "manage_server", key: "manageServer" },
   { id: "moderate_members", key: "moderateMembers" },
   { id: "manage_channels", key: "manageChannels" },
@@ -18,6 +20,19 @@ export const PERMISSIONS = [
 ] as const satisfies ReadonlyArray<{ id: Permission; key: string }>;
 
 export const ALL_PERMISSIONS: Permission[] = PERMISSIONS.map((p) => p.id);
+
+/** The flags "Alle Mitglieder" may hold: all but `administrator`, which only
+ * a custom role carries. */
+export const MEMBER_PERMISSIONS = PERMISSIONS.filter(
+  (p) => p.id !== "administrator",
+);
+
+/** The flags a holder of `set` acts with: every flag with `administrator`,
+ * else the set, in canonical order. */
+export function effectiveSet(set: Iterable<Permission>): Permission[] {
+  const flags = normalisePermissions(set);
+  return flags.includes("administrator") ? [...ALL_PERMISSIONS] : flags;
+}
 
 /** Does the signed-in user hold `permission` in `server`? Owner: always.
  * `permissions` is already the union of "Alle Mitglieder" and the roles. */

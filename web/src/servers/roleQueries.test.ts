@@ -545,8 +545,14 @@ describe("role hierarchy refusals (GEL-317)", () => {
         "role_hierarchy",
         "Das geht nur bei Rollen und Mitgliedern unter deiner höchsten Rolle.",
       ],
+      [
+        "administrator_owner_only",
+        "Nur der Inhaber kann „Administrator“ vergeben oder wegnehmen.",
+      ],
     ] as const;
-    for (const [code] of refusals) {
+    // One at a time: the toasts keep only the newest few.
+    for (const [code, text] of refusals) {
+      clearToasts();
       respond = () => json({ error: code, message: code }, 403);
       const observer = new MutationObserver(
         client,
@@ -555,10 +561,10 @@ describe("role hierarchy refusals (GEL-317)", () => {
       await observer
         .mutate({ id: "r-reg", patch: { permissions: ["manage_server"] } })
         .catch(() => null);
+      expect(useToasts.getState().toasts.map((t) => t.message)).toEqual([
+        `Rolle nicht gespeichert. ${text}`,
+      ]);
     }
-    expect(useToasts.getState().toasts.map((t) => t.message)).toEqual(
-      refusals.map(([, text]) => `Rolle nicht gespeichert. ${text}`),
-    );
   });
 });
 

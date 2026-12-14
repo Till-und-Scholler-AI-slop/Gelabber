@@ -100,6 +100,8 @@ export const auth = defineCatalog(
       "Du kannst nur Rechte vergeben, die du selbst hast.",
     "error.ownManageServer":
       "Du kannst dir „Server verwalten“ nicht selbst wegnehmen.",
+    "error.administratorOwnerOnly":
+      "Nur der Inhaber kann „Administrator“ vergeben oder wegnehmen.",
 
     // Field names inside field messages (auth/rules.ts `FIELD_LABEL`).
     "fieldLabel.email": "E-Mail-Adresse",
@@ -439,6 +441,8 @@ export const auth = defineCatalog(
       "You can only grant permissions you hold yourself.",
     "error.ownManageServer":
       "You cannot take “Manage server” away from yourself.",
+    "error.administratorOwnerOnly":
+      "Only the owner can grant or take away “Administrator”.",
 
     "fieldLabel.email": "Email address",
     "fieldLabel.password": "Password",

@@ -41,7 +41,7 @@ import {
   useInlineStatus,
   type InlineStatusValue,
 } from "../components/ui/useInlineStatus.ts";
-import { PERMISSIONS } from "../servers/permissions.ts";
+import { MEMBER_PERMISSIONS, PERMISSIONS } from "../servers/permissions.ts";
 import {
   isPendingId,
   readServer,
@@ -126,7 +126,8 @@ type WriteFlags = (
 /**
  * The switches of a custom role or of "Alle Mitglieder" (`BASE_ROLE`,
  * GEL-325). A click turns the flag to the other side, asking first when that
- * cuts people from voice or turns off a `manage_server` the actor holds. The
+ * switches Administrator on (GEL-319), cuts people from voice or turns off a
+ * `manage_server` the actor holds. The
  * line then offers to undo it, which takes the same way back.
  */
 function useFlagSwitch(
@@ -145,7 +146,19 @@ function useFlagSwitch(
   const latest = () =>
     (userId && readServer(client, userId, server.id)) || server;
 
-  const ask = (permission: Permission): Promise<boolean> | true => {
+  const ask = (
+    permission: Permission,
+    on: boolean,
+  ): Promise<boolean> | true => {
+    // Switching Administrator on hands out everything (GEL-319).
+    if (on)
+      return permission === "administrator"
+        ? confirmAction({
+            title: t("roles.adminTitle", { name: roleName }),
+            message: t("roles.adminMessage"),
+            confirmLabel: t("roles.adminConfirm"),
+          })
+        : true;
     const now = latest();
     const label = t(
       `permission.${PERMISSIONS.find((p) => p.id === permission)!.key}.label`,
@@ -171,7 +184,7 @@ function useFlagSwitch(
 
   /** Turns the flag `on` or off; an undo offers no undo of its own. */
   const set = async (permission: Permission, on: boolean, undo: boolean) => {
-    if (!on && !(await ask(permission))) return;
+    if (!(await ask(permission, on))) return;
     // Read again: the flag may have moved while the question was open.
     const now = latest();
     const current = flagsOf(now, target);
@@ -448,24 +461,26 @@ export function RolesEditor({
   );
 }
 
-/** The nine switches, in canonical order. */
+/** The switches of `flags` (by default all ten), in canonical order. */
 function PermissionSwitches({
+  flags = PERMISSIONS,
   checked,
-  inherited,
+  granted,
   lock,
   disabled,
   onToggle,
 }: {
+  flags?: ReadonlyArray<(typeof PERMISSIONS)[number]>;
   checked: (permission: Permission) => boolean;
-  /** The flags shown on and fixed, with the note "über „Alle Mitglieder“". */
-  inherited?: (permission: Permission) => boolean;
+  /** For a flag shown on and fixed, the note why ("über „Alle
+   * Mitglieder“", "in „Administrator“ enthalten"); else `null`. */
+  granted?: (permission: Permission) => string | null;
   /** Why the actor may not flip this switch: it is disabled with the note. */
   lock?: (permission: Permission) => RoleLock | null;
   disabled?: boolean;
   onToggle?: (permission: Permission) => void;
 }) {
   const t = useT(serverSettings);
-  const tr = useT(rolesCatalog);
   const titleId = useId();
   return (
     <div className="roles-editor__group" role="group" aria-labelledby={titleId}>
@@ -473,14 +488,11 @@ function PermissionSwitches({
         {t("roles.permissionsLabel")}
       </h4>
       <div className="roles-editor__permissions">
-        {PERMISSIONS.map((permission) => {
-          const fixed = inherited?.(permission.id) ?? false;
+        {flags.map((permission) => {
+          const via = granted?.(permission.id) ?? null;
+          const fixed = via !== null;
           const locked = fixed || disabled ? null : lock?.(permission.id);
-          const note = fixed
-            ? t("roles.inherited", { role: tr("base") })
-            : locked
-              ? t(`roles.${locked}`)
-              : null;
+          const note = via ?? (locked ? t(`roles.${locked}`) : null);
           return (
             <label
               key={permission.id}
@@ -551,6 +563,7 @@ function BasePanel({
     <>
       <PanelHeader title={tr("base")} />
       <PermissionSwitches
+        flags={MEMBER_PERMISSIONS}
         checked={(permission) => current.has(permission)}
         lock={(permission) =>
           switchLock(actorIn(server, userId), server, BASE_ROLE, permission)
@@ -583,6 +596,7 @@ function CustomRolePanel({
 }) {
   const t = useT(serverSettings);
   const tc = useT(common);
+  const tr = useT(rolesCatalog);
   const client = useQueryClient();
   const userId = useUserId();
   const update = useUpdateRole(server.id);
@@ -712,6 +726,7 @@ function CustomRolePanel({
   };
 
   const owned = new Set<Permission>(role.permissions);
+  const admin = owned.has("administrator");
   const actor = actorIn(server, userId);
   const locked = !outranksRole(actor, role, server);
   const deleteBlocked = deleteLock(actor, role, server);
@@ -758,6 +773,8 @@ function CustomRolePanel({
         <p className="roles-editor__note">{t(`roles.${deleteBlocked}`)}</p>
       ) : copyBlocked === "notHeld" ? (
         <p className="roles-editor__note">{t("roles.duplicateNotHeld")}</p>
+      ) : copyBlocked === "ownerOnly" ? (
+        <p className="roles-editor__note">{t("roles.duplicateOwnerOnly")}</p>
       ) : null}
       <div
         role="tablist"
@@ -892,7 +909,14 @@ function CustomRolePanel({
             </div>
             <PermissionSwitches
               checked={(permission) => owned.has(permission)}
-              inherited={(permission) => inheritedFromBase(server, permission)}
+              granted={(permission) =>
+                // The stored flags stay; Administrator only covers them.
+                admin && permission !== "administrator"
+                  ? t("roles.includedInAdmin")
+                  : inheritedFromBase(server, permission)
+                    ? t("roles.inherited", { role: tr("base") })
+                    : null
+              }
               lock={(permission) =>
                 switchLock(actor, server, role.id, permission)
               }

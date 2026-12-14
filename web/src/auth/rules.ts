@@ -614,6 +614,8 @@ export function errorMessage(code: ApiErrorCode): string {
       return translate(auth, "error.permissionNotHeld");
     case "own_manage_server":
       return translate(auth, "error.ownManageServer");
+    case "administrator_owner_only":
+      return translate(auth, "error.administratorOwnerOnly");
   }
 }
 

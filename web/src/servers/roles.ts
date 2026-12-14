@@ -6,7 +6,12 @@
 import type { FieldCode } from "../api/client.ts";
 import { translate } from "../i18n/catalog.ts";
 import { roles as rolesCatalog } from "../i18n/catalogs/roles.ts";
-import { ALL_PERMISSIONS, can, normalisePermissions } from "./permissions.ts";
+import {
+  ALL_PERMISSIONS,
+  can,
+  effectiveSet,
+  normalisePermissions,
+} from "./permissions.ts";
 import { ROLE_NAME_MAX, validateRoleName } from "./rules.ts";
 import type {
   Channel,
@@ -109,18 +114,22 @@ export function groupRole(
 }
 
 /** Whether the member may see the channel, the rule of `Membership::sees`:
- * the owner sees everything, everyone sees a channel that is not limited,
- * and a limited one needs one of its roles. */
+ * the owner and administrators see everything, everyone sees a channel that
+ * is not limited, and a limited one needs one of its roles. */
 export function seesChannel(
   member: Pick<Member, "user_id" | "role" | "role_ids">,
   channel: Pick<Channel, "limited" | "role_ids">,
-  server: Pick<ServerDetail, "owner_id">,
+  server: Pick<ServerDetail, "owner_id" | "roles">,
 ): boolean {
   if (member.role === "owner" || member.user_id === server.owner_id)
     return true;
   if (!channel.limited) return true;
-  const held = new Set(member.role_ids);
-  return channel.role_ids.some((id) => held.has(id));
+  const held = rolesOf(member, server);
+  return held.some(
+    (role) =>
+      role.permissions.includes("administrator") ||
+      channel.role_ids.includes(role.id),
+  );
 }
 
 /** What the "Zugriff" field reads: "Alle Mitglieder", the role names in
@@ -193,7 +202,7 @@ export function accessRoleIds(
 
 /** The members who see the channel, as the `@…` suggestions offer them. */
 export function membersWhoSee(
-  server: Pick<ServerDetail, "owner_id" | "members">,
+  server: Pick<ServerDetail, "owner_id" | "members" | "roles">,
   channel: Pick<Channel, "limited" | "role_ids">,
 ): Member[] {
   if (!channel.limited) return server.members;
@@ -260,15 +269,15 @@ export function duplicateRoleName(
   }
 }
 
-/** A member's effective flags: everything for the owner, else the union of
- * "Alle Mitglieder" and their roles, in canonical order. */
+/** A member's effective flags: everything for the owner and administrators,
+ * else the union of "Alle Mitglieder" and their roles, in canonical order. */
 export function effectivePermissions(
   member: Pick<Member, "user_id" | "role" | "role_ids">,
   server: Pick<ServerDetail, "owner_id" | "member_permissions" | "roles">,
 ): Permission[] {
   if (member.role === "owner" || member.user_id === server.owner_id)
     return [...ALL_PERMISSIONS];
-  return normalisePermissions([
+  return effectiveSet([
     ...server.member_permissions,
     ...rolesOf(member, server).flatMap((role) => role.permissions),
   ]);
@@ -376,7 +385,8 @@ type FlagServer = Pick<
 
 /** Why a role, a switch or a delete is not the actor's to change; each is
  * the `roles.*` note the editor shows. */
-export type RoleLock = "lockedRank" | "notHeld" | "ownManageServer";
+export type RoleLock =
+  "lockedRank" | "notHeld" | "ownManageServer" | "ownerOnly";
 
 export type MoveDirection = "up" | "down";
 
@@ -541,8 +551,9 @@ export function flagsOf(server: FlagServer, target: string): Permission[] {
 
 /**
  * Why the actor may not flip a switch of a custom role or of "Alle
- * Mitglieder" (`BASE_ROLE`) they may edit: `notHeld` to switch on a flag
- * they lack, `ownManageServer` when switching off would take their own
+ * Mitglieder" (`BASE_ROLE`) they may edit: `ownerOnly` for `administrator`
+ * unless they own the server, `notHeld` to switch on a flag they lack,
+ * `ownManageServer` when switching off would take their own
  * `manage_server`; `null` when they may.
  */
 export function switchLock(
@@ -551,6 +562,8 @@ export function switchLock(
   target: string,
   permission: Permission,
 ): RoleLock | null {
+  if (permission === "administrator")
+    return isOwner(actor, server) ? null : "ownerOnly";
   const current = flagsOf(server, target);
   if (!current.includes(permission))
     return canGrant(actor, permission, server) ? null : "notHeld";
@@ -641,9 +654,20 @@ export function addLock(
   return role.permissions.every((p) => mine.has(p)) ? null : "notHeld";
 }
 
-/** Why the actor may not duplicate the role (GEL-323): the server's checks
- * are those of giving it to someone, since the copy carries its flags. */
-export const duplicateLock = addLock;
+/** Why the actor may not duplicate the role (GEL-323): those of giving it to
+ * someone, since the copy carries its flags; and a copy of an administrator
+ * role is a new one, which only the owner makes (GEL-319). */
+export function duplicateLock(
+  actor: Person,
+  role: Pick<ServerRole, "position" | "permissions">,
+  server: FlagServer,
+): RoleLock | null {
+  const lock = addLock(actor, role, server);
+  if (lock) return lock;
+  return role.permissions.includes("administrator") && !isOwner(actor, server)
+    ? "ownerOnly"
+    : null;
+}
 
 /** Why the actor may not take the role from the member: it is not ranked
  * below them (`lockedRank`), or it would take their own `manage_server`

@@ -7,6 +7,7 @@ import { scopeGeneration } from "../auth/scope.ts";
 import { useSession } from "../auth/session.ts";
 import { ConfirmHost } from "../components/ConfirmHost.tsx";
 import { useConfirm } from "../components/confirm.ts";
+import { ALL_PERMISSIONS } from "../servers/permissions.ts";
 import { serverKeys, useServer } from "../servers/queries.ts";
 import type { Member, ServerDetail, ServerRole } from "../servers/types.ts";
 import { applyVoiceJoin, resetVoiceRoster } from "../voice/roster.ts";
@@ -149,16 +150,22 @@ function Editor({ initial = "r-guest" }: { initial?: string }) {
   return data ? <RolesEditor server={data} initial={initial} /> : null;
 }
 
-/** The editor on `server`, open on the role `initial`, with the dialogs. */
-async function renderEditor(server: ServerDetail, initial: string) {
+/** The editor on `server` as `user`, open on the role `initial`, with the
+ * dialogs. */
+async function renderEditor(
+  server: ServerDetail,
+  initial: string,
+  user = "max",
+) {
   detail = server;
+  useSession.setState({
+    status: "authenticated",
+    user: { id: user, name: user, email: `${user}@example.test` } as never,
+  });
   const client = new QueryClient({
     defaultOptions: { queries: { retry: false, staleTime: Infinity } },
   });
-  client.setQueryData(
-    serverKeys.detail("max", scopeGeneration(), "s1"),
-    server,
-  );
+  client.setQueryData(serverKeys.detail(user, scopeGeneration(), "s1"), server);
   await render(
     <QueryClientProvider client={client}>
       <Editor initial={initial} />
@@ -590,4 +597,82 @@ it("filters ten roles by name, with no moving meanwhile (GEL-323)", async () => 
     .element(page.getByText("Keine Rolle passt zu „xyz“"))
     .toBeVisible();
   expect(names()).toEqual(["Inhaber", "Alle Mitglieder"]);
+});
+
+// The Administrator switch (GEL-319).
+
+/** Lena owns the server; Gäste may send files. */
+const OWNED: ServerDetail = {
+  ...SERVER,
+  role: "owner",
+  permissions: ALL_PERMISSIONS,
+  roles: SERVER.roles.map((r) =>
+    r.id === "r-guest" ? { ...r, permissions: ["send_files"] } : r,
+  ),
+};
+
+it("offers Administrator on custom roles only, never on Alle Mitglieder", async () => {
+  await renderEditor(OWNED, "r-guest", "lena");
+  await expect.element(switchOf("Administrator")).toBeEnabled();
+  await page.getByRole("button", { name: /^Alle Mitglieder/ }).click();
+  await expect.element(switchOf("Dateien senden")).toBeInTheDocument();
+  await expect.element(switchOf("Administrator")).not.toBeInTheDocument();
+});
+
+it("asks the owner before switching Administrator on, not before off", async () => {
+  await renderEditor(OWNED, "r-guest", "lena");
+  const dialog = page.getByRole("alertdialog", {
+    name: "„Gäste“ zum Administrator machen?",
+  });
+
+  // Cancel: nothing is sent and the switch stays off.
+  await switchOf("Administrator").click();
+  await expect.element(dialog).toBeVisible();
+  await dialog.getByRole("button", { name: "Abbrechen" }).click();
+  await expect.element(dialog).not.toBeInTheDocument();
+  await expect.element(switchOf("Administrator")).not.toBeChecked();
+  expect(patches).toEqual([]);
+
+  // Confirm: the stored flags go along, and the others read as included.
+  await switchOf("Administrator").click();
+  await dialog.getByRole("button", { name: "Administrator geben" }).click();
+  await expect.element(switchOf("Administrator")).toBeChecked();
+  await expect
+    .poll(() => patches)
+    .toEqual([["r-guest", { permissions: ["administrator", "send_files"] }]]);
+  const manage = switchOf("Kanäle verwalten");
+  await expect.element(manage).toBeChecked();
+  await expect.element(manage).toBeDisabled();
+  await expect
+    .element(page.getByText("in „Administrator“ enthalten").first())
+    .toBeVisible();
+
+  // Off: no question, and Dateien senden is still the role's own flag.
+  await switchOf("Administrator").click();
+  await expect
+    .poll(() => patches.at(-1))
+    .toEqual(["r-guest", { permissions: ["send_files"] }]);
+  await expect.element(dialog).not.toBeInTheDocument();
+  await expect.element(manage).not.toBeChecked();
+  await expect.element(manage).toBeEnabled();
+  await expect.element(switchOf("Dateien senden")).toBeChecked();
+});
+
+it("keeps Administrator the owner's to switch, and shows what it includes", async () => {
+  // Max manages the server above Gäste, which already is an administrator role.
+  await renderEditor(
+    {
+      ...SERVER,
+      roles: SERVER.roles.map((r) =>
+        r.id === "r-guest" ? { ...r, permissions: ["administrator"] } : r,
+      ),
+    },
+    "r-guest",
+  );
+  await expect.element(switchOf("Administrator")).toBeChecked();
+  await expect.element(switchOf("Administrator")).toBeDisabled();
+  await expect.element(page.getByText("Nur der Inhaber")).toBeVisible();
+  await expect.element(switchOf("Dateien senden")).toBeChecked();
+  await expect.element(switchOf("Dateien senden")).toBeDisabled();
+  expect(patches).toEqual([]);
 });
