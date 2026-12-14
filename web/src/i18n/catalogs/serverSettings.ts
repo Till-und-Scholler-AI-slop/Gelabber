@@ -29,7 +29,8 @@ export const serverSettings = defineCatalog(
     "icon.pickLabel": "Serverbild auswählen",
 
     "permission.manageServer.label": "Server verwalten",
-    "permission.manageServer.hint": "Umbenennen, Rollen ändern, Einladungen.",
+    "permission.manageServer.hint":
+      "Umbenennen, Einladungen, Rollen unter der eigenen ändern.",
     "permission.manageChannels.label": "Kanäle verwalten",
     "permission.manageChannels.hint":
       "Kategorien und Kanäle anlegen, umbenennen, löschen.",
@@ -50,7 +51,7 @@ export const serverSettings = defineCatalog(
       "Im Sprachkanal einen Bildschirm oder ein Fenster für alle dort zeigen.",
     "permission.moderateMembers.label": "Mitglieder moderieren",
     "permission.moderateMembers.hint":
-      "Mitglieder vom Server entfernen und sperren.",
+      "Mitglieder unter der eigenen Rolle vom Server entfernen und sperren.",
 
     "roles.hint":
       "Eine Rolle bündelt Rechte. Wer mehrere Rollen hat, bekommt die Rechte aller zusammen.",
@@ -71,6 +72,15 @@ export const serverSettings = defineCatalog(
     "roles.colorName.pink": "Rosa",
     "roles.colorName.violet": "Violett",
     "roles.colorName.coral": "Koralle",
+    "roles.lockedRank":
+      "Diese Rolle steht nicht unter deiner höchsten Rolle. Nur Inhaber und höhere Rollen können sie ändern.",
+    "roles.notHeld": "Hast du selbst nicht",
+    "roles.ownManageServer":
+      "Du würdest dir „Server verwalten“ selbst wegnehmen.",
+    "roles.moveUp": "„{name}“ nach oben",
+    "roles.moveDown": "„{name}“ nach unten",
+    "roles.orderHint":
+      "Höhere Rollen stehen oben. Du kannst Rollen und Mitglieder unter deiner höchsten Rolle bearbeiten.",
 
     "invites.hint": "Alle aktiven Links. Jedes Mitglied kann Links erstellen.",
     "invites.create": "Neuen Link erstellen",
@@ -189,7 +199,8 @@ export const serverSettings = defineCatalog(
     "icon.pickLabel": "Choose server picture",
 
     "permission.manageServer.label": "Manage server",
-    "permission.manageServer.hint": "Rename, change roles, invites.",
+    "permission.manageServer.hint":
+      "Rename, invites, change roles below your own.",
     "permission.manageChannels.label": "Manage channels",
     "permission.manageChannels.hint":
       "Create, rename and delete categories and channels.",
@@ -210,7 +221,7 @@ export const serverSettings = defineCatalog(
       "Show a screen or window to everyone in the voice channel.",
     "permission.moderateMembers.label": "Moderate members",
     "permission.moderateMembers.hint":
-      "Remove members from the server and ban them.",
+      "Remove and ban members ranked below your own role.",
 
     "roles.hint":
       "A role bundles permissions. Whoever has several roles gets all of them together.",
@@ -231,6 +242,15 @@ export const serverSettings = defineCatalog(
     "roles.colorName.pink": "Pink",
     "roles.colorName.violet": "Violet",
     "roles.colorName.coral": "Coral",
+    "roles.lockedRank":
+      "This role is not ranked below your highest role. Only the owner and higher roles can change it.",
+    "roles.notHeld": "You don't hold this",
+    "roles.ownManageServer":
+      "You would take “Manage server” away from yourself.",
+    "roles.moveUp": "Move “{name}” up",
+    "roles.moveDown": "Move “{name}” down",
+    "roles.orderHint":
+      "Higher roles are on top. You can manage roles and members ranked below your highest role.",
 
     "invites.hint": "All active links. Any member can create links.",
     "invites.create": "Create new link",

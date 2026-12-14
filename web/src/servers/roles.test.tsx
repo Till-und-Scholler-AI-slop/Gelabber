@@ -11,7 +11,19 @@ import {
   accessOf,
   accessRoleIds,
   accessSummary,
+  actorIn,
+  canGrant,
+  canMove,
   defaultRoleSelection,
+  deleteLock,
+  keepsManageServer,
+  mayModerate,
+  moveRole,
+  outranksMember,
+  outranksRole,
+  pickerRoles,
+  rankOf,
+  switchLock,
   effectivePermissions,
   inheritedFromBase,
   membersWhoSee,
@@ -420,5 +432,209 @@ describe("membersWhoSee", () => {
       "tom",
     ]);
     expect(ids(channel(true))).toEqual(["lena"]);
+  });
+});
+
+describe("rank (GEL-317)", () => {
+  // Highest first: Admins, Moderation, Stammgäste, Gäste, Helfer.
+  const admins = role("r-admin", "Admins", 0, "amber", [
+    "manage_server",
+    "moderate_members",
+  ]);
+  const mods = role("r-mod", "Moderation", 1, "blue", [
+    "manage_server",
+    "manage_messages",
+  ]);
+  const regs = role("r-reg", "Stammgäste", 2, "green");
+  const guests = role("r-guest", "Gäste", 3, "pink", ["send_files"]);
+  const helpers = role("r-help", "Helfer", 4, "violet", ["manage_server"]);
+  const ranked: ServerDetail = {
+    ...server,
+    role: "member",
+    member_permissions: ["send_messages"],
+    // Out of position order on purpose.
+    roles: [regs, helpers, admins, guests, mods],
+    members: [
+      member("lena", [], "owner"),
+      member("ari", ["r-admin"]),
+      member("max", ["r-reg", "r-mod"]),
+      member("mo", ["r-mod"]),
+      member("mira", ["r-reg"]),
+      member("kai", ["r-reg", "r-help"]),
+      member("ada"),
+      member("bo"),
+    ],
+  };
+  const who = (id: string) => actorIn(ranked, id);
+
+  it("ranks the owner first, then by the highest role, then who has none", () => {
+    expect(rankOf(who("lena"), ranked)).toEqual({ kind: "owner" });
+    expect(rankOf(who("ari"), ranked)).toEqual({ kind: "role", position: 0 });
+    expect(rankOf(who("max"), ranked)).toEqual({ kind: "role", position: 1 });
+    expect(rankOf(who("ada"), ranked)).toEqual({ kind: "base" });
+  });
+
+  it("finds the signed-in member, else stands in with the list's role", () => {
+    expect(who("max").role_ids).toEqual(["r-reg", "r-mod"]);
+    expect(actorIn(ranked, "stranger")).toEqual({
+      user_id: "stranger",
+      role: "member",
+      role_ids: [],
+    });
+  });
+
+  it("lets a member change only roles below their highest one", () => {
+    const max = who("max");
+    expect(outranksRole(max, regs, ranked)).toBe(true);
+    expect(outranksRole(max, mods, ranked)).toBe(false);
+    expect(outranksRole(max, admins, ranked)).toBe(false);
+    expect(outranksRole(who("lena"), admins, ranked)).toBe(true);
+    expect(outranksRole(who("ada"), helpers, ranked)).toBe(false);
+  });
+
+  it("puts a member above another only when strictly higher", () => {
+    const max = who("max");
+    expect(outranksMember(max, who("mira"), ranked)).toBe(true);
+    expect(outranksMember(max, who("ada"), ranked)).toBe(true);
+    expect(outranksMember(max, who("mo"), ranked)).toBe(false);
+    expect(outranksMember(max, who("ari"), ranked)).toBe(false);
+    expect(outranksMember(max, max, ranked)).toBe(false);
+    expect(outranksMember(who("ada"), who("bo"), ranked)).toBe(false);
+    expect(outranksMember(who("lena"), who("ari"), ranked)).toBe(true);
+    expect(outranksMember(who("lena"), who("lena"), ranked)).toBe(false);
+  });
+
+  it("lets moderation reach only members ranked below", () => {
+    const as = (id: string, permissions: ServerDetail["permissions"]) => ({
+      ...ranked,
+      role: id === "lena" ? ("owner" as const) : ("member" as const),
+      permissions,
+    });
+    const mod = as("max", ["moderate_members"]);
+    expect(mayModerate(mod, "max", who("mira"))).toBe(true);
+    expect(mayModerate(mod, "max", who("mo"))).toBe(false);
+    expect(mayModerate(mod, "max", who("lena"))).toBe(false);
+    expect(mayModerate(as("max", []), "max", who("mira"))).toBe(false);
+    expect(mayModerate(as("lena", []), "lena", who("ari"))).toBe(true);
+  });
+
+  it("grants only flags the actor holds; the owner grants all", () => {
+    const max = who("max");
+    expect(canGrant(max, "manage_messages", ranked)).toBe(true);
+    expect(canGrant(max, "send_messages", ranked)).toBe(true);
+    expect(canGrant(max, "moderate_members", ranked)).toBe(false);
+    expect(canGrant(who("lena"), "moderate_members", ranked)).toBe(true);
+  });
+
+  it("tells whether the actor would still manage the server", () => {
+    const withoutHelpers = {
+      ...ranked,
+      roles: ranked.roles.filter((r) => r.id !== "r-help"),
+    };
+    expect(keepsManageServer(who("kai"), ranked)).toBe(true);
+    expect(keepsManageServer(who("kai"), withoutHelpers)).toBe(false);
+    expect(keepsManageServer(who("lena"), { ...ranked, roles: [] })).toBe(true);
+  });
+
+  it("moves a role only past roles the actor outranks", () => {
+    const max = who("max");
+    expect(canMove(max, regs, "up", ranked)).toBe(false);
+    expect(canMove(max, regs, "down", ranked)).toBe(true);
+    expect(canMove(max, guests, "up", ranked)).toBe(true);
+    expect(canMove(max, helpers, "down", ranked)).toBe(false);
+    expect(canMove(max, mods, "down", ranked)).toBe(false);
+    const lena = who("lena");
+    expect(canMove(lena, admins, "up", ranked)).toBe(false);
+    expect(canMove(lena, admins, "down", ranked)).toBe(true);
+    expect(canMove(lena, mods, "up", ranked)).toBe(true);
+    expect(canMove(who("ada"), helpers, "up", ranked)).toBe(false);
+  });
+
+  it("sends every role id, highest first, with one moved a place", () => {
+    expect(moveRole(ranked, "r-guest", "up")).toEqual([
+      "r-admin",
+      "r-mod",
+      "r-guest",
+      "r-reg",
+      "r-help",
+    ]);
+    expect(moveRole(ranked, "r-admin", "down")).toEqual([
+      "r-mod",
+      "r-admin",
+      "r-reg",
+      "r-guest",
+      "r-help",
+    ]);
+    expect(moveRole(ranked, "r-help", "down")).toEqual([
+      "r-admin",
+      "r-mod",
+      "r-reg",
+      "r-guest",
+      "r-help",
+    ]);
+  });
+
+  it("locks a switch the actor may not flip, and says why", () => {
+    const max = who("max");
+    expect(switchLock(max, ranked, "r-reg", "manage_messages")).toBeNull();
+    expect(switchLock(max, ranked, "r-reg", "moderate_members")).toBe(
+      "notHeld",
+    );
+    expect(switchLock(max, ranked, BASE_ROLE, "moderate_members")).toBe(
+      "notHeld",
+    );
+    // Switching a flag off one lacks is fine.
+    expect(switchLock(max, ranked, "r-guest", "send_files")).toBeNull();
+    // Kai manages the server only through Helfer.
+    expect(switchLock(who("kai"), ranked, "r-help", "manage_server")).toBe(
+      "ownManageServer",
+    );
+    expect(
+      switchLock(who("ari"), ranked, "r-help", "manage_server"),
+    ).toBeNull();
+    const base = { ...ranked, member_permissions: ["manage_server" as const] };
+    expect(switchLock(who("ada"), base, BASE_ROLE, "manage_server")).toBe(
+      "ownManageServer",
+    );
+    expect(switchLock(max, base, BASE_ROLE, "manage_server")).toBeNull();
+    expect(
+      switchLock(who("lena"), ranked, "r-reg", "moderate_members"),
+    ).toBeNull();
+  });
+
+  it("locks a delete above the actor or of their last manage_server", () => {
+    expect(deleteLock(who("max"), regs, ranked)).toBeNull();
+    expect(deleteLock(who("max"), mods, ranked)).toBe("lockedRank");
+    expect(deleteLock(who("kai"), helpers, ranked)).toBe("ownManageServer");
+    expect(deleteLock(who("lena"), admins, ranked)).toBeNull();
+  });
+
+  it("offers in the picker only roles the actor may assign, plus held ones", () => {
+    const rows = (actor: string, target: string) =>
+      pickerRoles(who(actor), who(target), ranked).map(
+        ({ role, held, locked }) => [role.name, held, locked],
+      );
+    // Max lacks send_files (Gäste) and is not above Admins or Moderation.
+    expect(rows("max", "mira")).toEqual([
+      ["Stammgäste", true, false],
+      ["Helfer", false, false],
+    ]);
+    expect(rows("max", "ari")).toEqual([
+      ["Admins", true, true],
+      ["Stammgäste", false, false],
+      ["Helfer", false, false],
+    ]);
+    // Kai's own Stammgäste is not below Kai, and Helfer is their manage_server.
+    expect(rows("kai", "kai")).toEqual([
+      ["Stammgäste", true, true],
+      ["Helfer", true, true],
+    ]);
+    expect(rows("lena", "max").map(([name]) => name)).toEqual([
+      "Admins",
+      "Moderation",
+      "Stammgäste",
+      "Gäste",
+      "Helfer",
+    ]);
   });
 });

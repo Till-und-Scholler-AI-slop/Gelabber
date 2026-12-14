@@ -6,7 +6,7 @@
 import type { FieldCode } from "../api/client.ts";
 import { translate } from "../i18n/catalog.ts";
 import { roles as rolesCatalog } from "../i18n/catalogs/roles.ts";
-import { ALL_PERMISSIONS, normalisePermissions } from "./permissions.ts";
+import { ALL_PERMISSIONS, can, normalisePermissions } from "./permissions.ts";
 import { validateRoleName } from "./rules.ts";
 import type {
   Channel,
@@ -283,4 +283,251 @@ export function roleRename(
     .map((other) => other.name);
   const code = validateRoleName(name, others);
   return code ? { code } : { name };
+}
+
+// ---------------------------------------------------------------------------
+// Rank (GEL-317). Mirrors `Rank` in `backend/api/src/servers/membership.rs`:
+// the owner stands above every custom role, a lower `position` ranks higher,
+// and a member without custom roles ranks below every role. Only the owner
+// is exempt from the checks below; the server refuses what they rule out.
+
+export type Rank =
+  { kind: "owner" } | { kind: "role"; position: number } | { kind: "base" };
+
+type Person = Pick<Member, "user_id" | "role" | "role_ids">;
+type RankServer = Pick<ServerDetail, "owner_id" | "roles">;
+type FlagServer = Pick<
+  ServerDetail,
+  "owner_id" | "member_permissions" | "roles"
+>;
+
+/** Why a role, a switch or a delete is not the actor's to change; each is
+ * the `roles.*` note the editor shows. */
+export type RoleLock = "lockedRank" | "notHeld" | "ownManageServer";
+
+export type MoveDirection = "up" | "down";
+
+function isOwner(member: Person, server: Pick<ServerDetail, "owner_id">) {
+  return member.role === "owner" || member.user_id === server.owner_id;
+}
+
+/** The signed-in member of a cached server. Without their row (not yet
+ * read), the list's role stands in with no custom roles. */
+export function actorIn(
+  server: Pick<ServerDetail, "members" | "role">,
+  userId: string,
+): Person {
+  return (
+    server.members.find((member) => member.user_id === userId) ?? {
+      user_id: userId,
+      role: server.role,
+      role_ids: [],
+    }
+  );
+}
+
+export function rankOf(member: Person, server: RankServer): Rank {
+  if (isOwner(member, server)) return { kind: "owner" };
+  const top = rolesOf(member, server)[0];
+  return top ? { kind: "role", position: top.position } : { kind: "base" };
+}
+
+/** A rank as a number, the lower the higher. */
+function rankValue(rank: Rank): number {
+  if (rank.kind === "owner") return -Infinity;
+  if (rank.kind === "role") return rank.position;
+  return Infinity;
+}
+
+/** Whether the actor may edit, delete, assign or remove the role: the owner
+ * always, else only a role ranked strictly below their highest one. */
+export function outranksRole(
+  actor: Person,
+  role: Pick<ServerRole, "position">,
+  server: RankServer,
+): boolean {
+  return rankValue(rankOf(actor, server)) < role.position;
+}
+
+/** Whether the actor ranks strictly above the member: nobody outranks
+ * themselves or an equal, and a member without roles outranks nobody. */
+export function outranksMember(
+  actor: Person,
+  target: Person,
+  server: RankServer,
+): boolean {
+  return (
+    actor.user_id !== target.user_id &&
+    rankValue(rankOf(actor, server)) < rankValue(rankOf(target, server))
+  );
+}
+
+/** Whether kick and ban reach the member: the actor holds
+ * `moderate_members` and ranks above them, so never themselves or the
+ * owner. */
+export function mayModerate(
+  server: Pick<
+    ServerDetail,
+    "role" | "permissions" | "owner_id" | "members" | "roles"
+  >,
+  userId: string,
+  member: Person,
+): boolean {
+  return (
+    can(server, "moderate_members") &&
+    outranksMember(actorIn(server, userId), member, server)
+  );
+}
+
+/** Whether the actor may switch the flag on: the owner, or who holds it. */
+export function canGrant(
+  actor: Person,
+  permission: Permission,
+  server: FlagServer,
+): boolean {
+  return effectivePermissions(actor, server).includes(permission);
+}
+
+/** Whether the actor holds `manage_server` in this (maybe hypothetical)
+ * state of the server. */
+export function keepsManageServer(actor: Person, server: FlagServer): boolean {
+  return effectivePermissions(actor, server).includes("manage_server");
+}
+
+/** Whether the change would take the actor's own `manage_server`. */
+function losesManageServer(
+  actor: Person,
+  server: FlagServer,
+  after: FlagServer,
+  actorAfter: Person = actor,
+): boolean {
+  return (
+    keepsManageServer(actor, server) && !keepsManageServer(actorAfter, after)
+  );
+}
+
+/**
+ * Whether the role can move one place: up when the actor outranks it and
+ * the role above it, down when they outrank it and a role is below it (which
+ * they then outrank too). The owner moves every role.
+ */
+export function canMove(
+  actor: Person,
+  role: Pick<ServerRole, "id">,
+  direction: MoveDirection,
+  server: RankServer,
+): boolean {
+  const order = rolesInOrder(server);
+  const at = order.findIndex((r) => r.id === role.id);
+  const other = order[direction === "up" ? at - 1 : at + 1];
+  if (at < 0 || !other) return false;
+  return (
+    outranksRole(actor, order[at]!, server) &&
+    outranksRole(actor, other, server)
+  );
+}
+
+/** The role ids, highest first, with the role moved one place: the body of
+ * `PUT /api/servers/{id}/roles/order`. */
+export function moveRole(
+  server: Roles,
+  id: string,
+  direction: MoveDirection,
+): string[] {
+  const ids = rolesInOrder(server).map((role) => role.id);
+  const at = ids.indexOf(id);
+  const to = direction === "up" ? at - 1 : at + 1;
+  if (at < 0 || to < 0 || to >= ids.length) return ids;
+  [ids[at], ids[to]] = [ids[to]!, ids[at]!];
+  return ids;
+}
+
+/** `server` with the flags of a custom role, or of "Alle Mitglieder"
+ * (`BASE_ROLE`), replaced. */
+function withFlags<S extends FlagServer>(
+  server: S,
+  target: string,
+  permissions: Permission[],
+): S {
+  return target === BASE_ROLE
+    ? { ...server, member_permissions: permissions }
+    : {
+        ...server,
+        roles: server.roles.map((role) =>
+          role.id === target ? { ...role, permissions } : role,
+        ),
+      };
+}
+
+/**
+ * Why the actor may not flip a switch of a custom role or of "Alle
+ * Mitglieder" (`BASE_ROLE`) they may edit: `notHeld` to switch on a flag
+ * they lack, `ownManageServer` when switching off would take their own
+ * `manage_server`; `null` when they may.
+ */
+export function switchLock(
+  actor: Person,
+  server: FlagServer,
+  target: string,
+  permission: Permission,
+): RoleLock | null {
+  const current =
+    target === BASE_ROLE
+      ? server.member_permissions
+      : (server.roles.find((role) => role.id === target)?.permissions ?? []);
+  if (!current.includes(permission))
+    return canGrant(actor, permission, server) ? null : "notHeld";
+  const after = withFlags(
+    server,
+    target,
+    togglePermission(current, permission),
+  );
+  return losesManageServer(actor, server, after) ? "ownManageServer" : null;
+}
+
+/** Why the actor may not delete the role; `null` when they may. */
+export function deleteLock(
+  actor: Person,
+  role: Pick<ServerRole, "id" | "position">,
+  server: FlagServer,
+): RoleLock | null {
+  if (!outranksRole(actor, role, server)) return "lockedRank";
+  const after = {
+    ...server,
+    roles: server.roles.filter((r) => r.id !== role.id),
+  };
+  return losesManageServer(actor, server, after) ? "ownManageServer" : null;
+}
+
+/** One row of a member's role picker. */
+export type PickerRole = { role: ServerRole; held: boolean; locked: boolean };
+
+/**
+ * The roles a member's picker lists, in order: those the actor may assign
+ * (ranked below them, with no flag they lack) and those the member holds.
+ * A held role is `locked` when the actor may not take it away: it is not
+ * ranked below them, or it would take their own `manage_server`.
+ */
+export function pickerRoles(
+  actor: Person,
+  member: Person,
+  server: FlagServer,
+): PickerRole[] {
+  const mine = new Set(effectivePermissions(actor, server));
+  const held = new Set(member.role_ids);
+  const self = member.user_id === actor.user_id;
+  return rolesInOrder(server).flatMap((role): PickerRole[] => {
+    const outranked = outranksRole(actor, role, server);
+    if (!held.has(role.id)) {
+      const assignable =
+        outranked && role.permissions.every((p) => mine.has(p));
+      return assignable ? [{ role, held: false, locked: false }] : [];
+    }
+    const actorAfter = self
+      ? { ...actor, role_ids: actor.role_ids.filter((id) => id !== role.id) }
+      : actor;
+    const locked =
+      !outranked || losesManageServer(actor, server, server, actorAfter);
+    return [{ role, held: true, locked }];
+  });
 }

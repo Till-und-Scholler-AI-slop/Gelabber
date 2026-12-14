@@ -594,3 +594,29 @@ describe("field messages without API names (GEL-216)", () => {
 it("says an empty file is empty, not that a field is missing", () => {
   expect(fieldMessage("size", "required")).toBe("Die Datei ist leer.");
 });
+
+describe("role hierarchy refusals (GEL-317)", () => {
+  afterEach(() => setLocale("de", { persist: false }));
+
+  it("says what the server refused, in German and English", () => {
+    expect(errorMessage("role_hierarchy")).toBe(
+      "Das geht nur bei Rollen und Mitgliedern unter deiner höchsten Rolle.",
+    );
+    expect(errorMessage("permission_not_held")).toBe(
+      "Du kannst nur Rechte vergeben, die du selbst hast.",
+    );
+    expect(errorMessage("own_manage_server")).toBe(
+      "Du kannst dir „Server verwalten“ nicht selbst wegnehmen.",
+    );
+    setLocale("en", { persist: false });
+    expect(errorMessage("role_hierarchy")).toBe(
+      "You can only do this for roles and members ranked below your highest role.",
+    );
+    expect(errorMessage("permission_not_held")).toBe(
+      "You can only grant permissions you hold yourself.",
+    );
+    expect(errorMessage("own_manage_server")).toBe(
+      "You cannot take “Manage server” away from yourself.",
+    );
+  });
+});

@@ -50,11 +50,12 @@ describe("permissions", () => {
     expect(translate(serverSettings, "permission.moderateMembers.label")).toBe(
       "Mitglieder moderieren",
     );
+    // Both reach only below the holder's own rank (GEL-317).
     expect(hint("moderateMembers")).toBe(
-      "Mitglieder vom Server entfernen und sperren.",
+      "Mitglieder unter der eigenen Rolle vom Server entfernen und sperren.",
     );
     expect(hint("manageServer")).toBe(
-      "Umbenennen, Rollen ändern, Einladungen.",
+      "Umbenennen, Einladungen, Rollen unter der eigenen ändern.",
     );
   });
 
