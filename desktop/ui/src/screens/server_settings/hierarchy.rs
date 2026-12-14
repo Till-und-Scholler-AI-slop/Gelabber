@@ -1,0 +1,317 @@
+//! The role editor's view of the hierarchy (GEL-317; web
+//! pages/ServerRoles.tsx): which of its controls are off for the member
+//! using it, and why. Pure functions of the server as the editor shows
+//! it, ahead of the server's answers; the ranks themselves are
+//! `gelabber_client::rank`.
+
+use gelabber_client::rank;
+use gelabber_client::{Permission, ServerDetail, ServerRole};
+use gelabber_i18n::server_settings as texts;
+use uuid::Uuid;
+
+use super::roles::Choice;
+
+/// Why a control of the editor is off for the actor (GEL-317). The owner
+/// meets none of them.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Lock {
+    /// The role is not ranked below the actor's highest role.
+    Rank,
+    /// A switch that is off for a flag the actor does not hold.
+    NotHeld,
+    /// The change would take the actor's own `manage_server`.
+    OwnManageServer,
+}
+
+impl Lock {
+    pub(super) fn note(self) -> &'static str {
+        match self {
+            Self::Rank => texts::roles_locked_rank(),
+            Self::NotHeld => texts::roles_not_held(),
+            Self::OwnManageServer => texts::roles_own_manage_server(),
+        }
+    }
+}
+
+/// Whether `actor` may change `role` at all: name, colour, switches and
+/// delete.
+pub(super) fn role_lock(actor: Uuid, role: &ServerRole, shown: &ServerDetail) -> Option<Lock> {
+    (!rank::outranks_role(actor, role, shown)).then_some(Lock::Rank)
+}
+
+/// The lock of `flag`'s switch on the panel `target` (a custom role or
+/// "Alle Mitglieder").
+pub(super) fn switch_lock(
+    actor: Uuid,
+    target: Choice,
+    flag: Permission,
+    shown: &ServerDetail,
+) -> Option<Lock> {
+    let flags = match target {
+        Choice::Owner => return None,
+        Choice::Base => &shown.server.member_permissions,
+        Choice::Role(id) => {
+            let role = shown.role(id)?;
+            if let Some(lock) = role_lock(actor, role, shown) {
+                return Some(lock);
+            }
+            &role.permissions
+        }
+    };
+    if !flags.contains(&flag) {
+        return (!rank::can_grant(actor, flag, shown)).then_some(Lock::NotHeld);
+    }
+    if flag != Permission::ManageServer {
+        return None;
+    }
+    let mut after = shown.clone();
+    let off: Vec<Permission> = flags.iter().copied().filter(|p| *p != flag).collect();
+    match target {
+        Choice::Role(id) => {
+            if let Some(role) = after.roles.iter_mut().find(|r| r.id == id) {
+                role.permissions = off;
+            }
+        }
+        _ => after.server.member_permissions = off,
+    }
+    (!rank::keeps_manage_server(actor, &after)).then_some(Lock::OwnManageServer)
+}
+
+/// The lock of "Rolle löschen".
+pub(super) fn delete_lock(actor: Uuid, role: &ServerRole, shown: &ServerDetail) -> Option<Lock> {
+    role_lock(actor, role, shown).or_else(|| {
+        let mut after = shown.clone();
+        after.roles.retain(|r| r.id != role.id);
+        (!rank::keeps_manage_server(actor, &after)).then_some(Lock::OwnManageServer)
+    })
+}
+
+/// A row of a member's role picker.
+#[derive(Clone, Debug, PartialEq)]
+pub(super) struct PickerRow {
+    pub(super) role: ServerRole,
+    pub(super) held: bool,
+    /// Shown checked and off: a held role the actor may not take away.
+    pub(super) locked: bool,
+}
+
+/// The roles the actor may give `member` (ranked below the actor's own,
+/// with flags the actor holds), and the roles `member` holds, in list
+/// order.
+pub(super) fn picker_rows(actor: Uuid, member: Uuid, shown: &ServerDetail) -> Vec<PickerRow> {
+    let held: Vec<Uuid> = shown
+        .members
+        .iter()
+        .find(|m| m.user_id == member)
+        .map(|m| m.role_ids.clone())
+        .unwrap_or_default();
+    let actor_flags = rank::effective_permissions(actor, shown);
+    rank::role_order(shown)
+        .into_iter()
+        .filter_map(|id| shown.role(id).cloned())
+        .filter_map(|role| {
+            let outranked = rank::outranks_role(actor, &role, shown);
+            if held.contains(&role.id) {
+                let mut after = shown.clone();
+                if let Some(m) = after.members.iter_mut().find(|m| m.user_id == member) {
+                    m.role_ids.retain(|id| *id != role.id);
+                }
+                let locked = !outranked || !rank::keeps_manage_server(actor, &after);
+                Some(PickerRow {
+                    role,
+                    held: true,
+                    locked,
+                })
+            } else {
+                let grantable = role.permissions.iter().all(|p| actor_flags.contains(p));
+                (outranked && grantable).then_some(PickerRow {
+                    role,
+                    held: false,
+                    locked: false,
+                })
+            }
+        })
+        .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::app::testkit::{HOME, LENA, MODERATION, STAMMGAESTE, workspace};
+
+    const KAI: Uuid = Uuid::from_u128(0x4a);
+    const MIA: Uuid = Uuid::from_u128(0x4b);
+
+    fn id(text: &str) -> Uuid {
+        text.parse().unwrap()
+    }
+
+    /// Wohnzimmer, Lena's: Moderation over Stammgäste. Kai holds
+    /// `kai_roles`, Mia holds `mia_roles`; Moderation manages the server.
+    fn server(kai_roles: &[&str], mia_roles: &[&str]) -> ServerDetail {
+        let mut detail: ServerDetail =
+            serde_json::from_value(workspace("GET", &format!("/servers/{HOME}")).unwrap().body)
+                .unwrap();
+        let mut member = detail.members[0].clone();
+        member.role = gelabber_client::Role::Member;
+        for (user, roles) in [(KAI, kai_roles), (MIA, mia_roles)] {
+            member.user_id = user;
+            member.role_ids = roles.iter().map(|r| id(r)).collect();
+            detail.members.push(member.clone());
+        }
+        detail
+            .roles
+            .iter_mut()
+            .find(|r| r.id == id(MODERATION))
+            .unwrap()
+            .permissions
+            .push(Permission::ManageServer);
+        detail
+    }
+
+    fn role(detail: &ServerDetail, which: &str) -> ServerRole {
+        detail.role(id(which)).unwrap().clone()
+    }
+
+    #[test]
+    fn a_role_at_or_above_ones_own_is_locked_whole() {
+        let s = server(&[MODERATION], &[]);
+        let moderation = role(&s, MODERATION);
+        assert_eq!(role_lock(KAI, &moderation, &s), Some(Lock::Rank));
+        assert_eq!(delete_lock(KAI, &moderation, &s), Some(Lock::Rank));
+        for flag in Permission::ALL {
+            let lock = switch_lock(KAI, Choice::Role(moderation.id), flag, &s);
+            assert_eq!(lock, Some(Lock::Rank), "{flag:?}");
+        }
+        let regulars = role(&s, STAMMGAESTE);
+        assert_eq!(role_lock(KAI, &regulars, &s), None);
+        assert_eq!(delete_lock(KAI, &regulars, &s), None);
+        // The owner meets no lock anywhere.
+        for which in [MODERATION, STAMMGAESTE] {
+            let r = role(&s, which);
+            assert_eq!(role_lock(id(LENA), &r, &s), None);
+            assert_eq!(delete_lock(id(LENA), &r, &s), None);
+            for flag in Permission::ALL {
+                assert_eq!(switch_lock(id(LENA), Choice::Role(r.id), flag, &s), None);
+                assert_eq!(switch_lock(id(LENA), Choice::Base, flag, &s), None);
+            }
+        }
+    }
+
+    #[test]
+    fn a_switch_that_is_off_needs_the_flag_held() {
+        let s = server(&[MODERATION], &[]);
+        let regulars = Choice::Role(id(STAMMGAESTE));
+        for target in [regulars, Choice::Base] {
+            // Moderation gives Kai these.
+            for held in [Permission::ManageServer, Permission::ModerateMembers] {
+                assert_eq!(switch_lock(KAI, target, held, &s), None, "{held:?}");
+            }
+            for lacking in [Permission::ManageChannels, Permission::SendFiles] {
+                assert_eq!(
+                    switch_lock(KAI, target, lacking, &s),
+                    Some(Lock::NotHeld),
+                    "{lacking:?}"
+                );
+            }
+        }
+        // A flag that is on may go even when one lacks it.
+        let mut s = s;
+        s.server.member_permissions.push(Permission::SendFiles);
+        s.roles
+            .iter_mut()
+            .find(|r| r.id == id(STAMMGAESTE))
+            .unwrap()
+            .permissions
+            .push(Permission::ManageChannels);
+        assert_eq!(
+            switch_lock(KAI, Choice::Base, Permission::SendFiles, &s),
+            None
+        );
+        assert_eq!(
+            switch_lock(KAI, regulars, Permission::ManageChannels, &s),
+            None
+        );
+    }
+
+    /// Stammgäste ranks over Moderation; Kai holds both and manages the
+    /// server through Moderation alone: its switch, its deletion and
+    /// taking it from himself would end that. With "Alle Mitglieder"
+    /// giving it too, nothing is locked; then the base's switch is the
+    /// one that would take it, once Moderation no longer gives it.
+    #[test]
+    fn what_would_take_ones_own_manage_server_is_locked() {
+        let mut s = server(&[STAMMGAESTE, MODERATION], &[]);
+        for r in &mut s.roles {
+            let moderation = r.id == id(MODERATION);
+            r.position = if moderation { 1 } else { 0 };
+            r.permissions = if moderation {
+                vec![Permission::ManageServer]
+            } else {
+                Vec::new()
+            };
+        }
+        let moderation = Choice::Role(id(MODERATION));
+        let flag = Permission::ManageServer;
+        let own = Some(Lock::OwnManageServer);
+        assert_eq!(switch_lock(KAI, moderation, flag, &s), own);
+        assert_eq!(delete_lock(KAI, &role(&s, MODERATION), &s), own);
+        let rows = picker_rows(KAI, KAI, &s);
+        let held: Vec<(Uuid, bool, bool)> =
+            rows.iter().map(|r| (r.role.id, r.held, r.locked)).collect();
+        assert_eq!(
+            held,
+            [(id(STAMMGAESTE), true, true), (id(MODERATION), true, true)]
+        );
+
+        s.server.member_permissions.push(flag);
+        assert_eq!(switch_lock(KAI, moderation, flag, &s), None);
+        assert_eq!(delete_lock(KAI, &role(&s, MODERATION), &s), None);
+        assert_eq!(switch_lock(KAI, Choice::Base, flag, &s), None);
+        assert!(!picker_rows(KAI, KAI, &s)[1].locked);
+
+        s.roles
+            .iter_mut()
+            .find(|r| r.id == id(MODERATION))
+            .unwrap()
+            .permissions
+            .clear();
+        assert_eq!(switch_lock(KAI, Choice::Base, flag, &s), own);
+    }
+
+    #[test]
+    fn the_picker_offers_only_what_one_may_give_and_keeps_what_is_held() {
+        // Kai holds Moderation; Mia holds Moderation too.
+        let s = server(&[MODERATION], &[MODERATION]);
+        let rows = picker_rows(KAI, MIA, &s);
+        let seen: Vec<(Uuid, bool, bool)> =
+            rows.iter().map(|r| (r.role.id, r.held, r.locked)).collect();
+        assert_eq!(
+            seen,
+            [
+                (id(MODERATION), true, true),
+                (id(STAMMGAESTE), false, false)
+            ]
+        );
+        // Without Moderation, Mia is not offered it.
+        let s = server(&[MODERATION], &[]);
+        let ids: Vec<Uuid> = picker_rows(KAI, MIA, &s)
+            .iter()
+            .map(|r| r.role.id)
+            .collect();
+        assert_eq!(ids, [id(STAMMGAESTE)]);
+        // A role with a flag Kai lacks is not offered either.
+        let mut s = s;
+        s.roles
+            .iter_mut()
+            .find(|r| r.id == id(STAMMGAESTE))
+            .unwrap()
+            .permissions
+            .push(Permission::ManageChannels);
+        assert!(picker_rows(KAI, MIA, &s).is_empty());
+        // The owner gives everything.
+        let rows = picker_rows(id(LENA), MIA, &s);
+        assert_eq!(rows.len(), 2);
+        assert!(rows.iter().all(|r| !r.locked));
+    }
+}

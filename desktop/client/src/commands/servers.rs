@@ -310,6 +310,24 @@ impl Client {
         });
     }
 
+    /// The custom roles' new order, highest first. Op key
+    /// `role_order:<server>:<seq>`: each write its own answer. The answer's
+    /// positions are in the detail before the op ends.
+    pub fn reorder_roles(&self, server: Uuid, role_ids: Vec<Uuid>, seq: u64) {
+        let http = self.http().clone();
+        let this = self.clone();
+        self.role_change(format!("role_order:{server}:{seq}"), server, async move {
+            let epoch = this.epoch();
+            let roles = http.reorder_roles(server, &role_ids).await?;
+            this.write_in(epoch, |s| {
+                if let Some(detail) = s.server_details.get_mut(&server) {
+                    detail.roles = roles;
+                }
+            });
+            Ok(())
+        });
+    }
+
     /// Full replacement of a member's custom roles. Op key
     /// `member_roles:<user>:<seq>`: each write its own answer.
     pub fn set_member_roles(&self, server: Uuid, user: Uuid, role_ids: Vec<Uuid>, seq: u64) {

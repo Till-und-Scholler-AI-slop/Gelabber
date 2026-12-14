@@ -262,6 +262,9 @@ pub fn error_message(code: &str) -> &'static str {
         "owns_servers" => auth::error_owns_servers(),
         "export_pending" => auth::error_export_pending(),
         "update_required" => auth::error_update_required(),
+        "role_hierarchy" => auth::error_role_hierarchy(),
+        "permission_not_held" => auth::error_permission_not_held(),
+        "own_manage_server" => auth::error_own_manage_server(),
         _ => auth::error_internal(),
     }
 }
@@ -954,6 +957,42 @@ mod tests {
             &["email", "password"],
         );
         assert_eq!(errors.form.as_deref(), Some("Dieses Konto ist gesperrt."));
+    }
+
+    /// The role hierarchy's refusals (GEL-317) say why, in both languages,
+    /// in forms and in the client's own notices alike.
+    #[test]
+    fn role_hierarchy_codes_have_copy() {
+        let cases = [
+            (
+                "role_hierarchy",
+                "Das geht nur bei Rollen und Mitgliedern unter deiner höchsten Rolle.",
+                "You can only do this for roles and members ranked below your highest role.",
+            ),
+            (
+                "permission_not_held",
+                "Du kannst nur Rechte vergeben, die du selbst hast.",
+                "You can only grant permissions you hold yourself.",
+            ),
+            (
+                "own_manage_server",
+                "Du kannst dir „Server verwalten“ nicht selbst wegnehmen.",
+                "You cannot take “Manage server” away from yourself.",
+            ),
+        ];
+        for (locale, english) in [
+            (gelabber_i18n::Locale::De, false),
+            (gelabber_i18n::Locale::En, true),
+        ] {
+            let _locale = gelabber_i18n::on_this_thread(locale);
+            for (code, de, en) in cases {
+                let want = if english { en } else { de };
+                assert_eq!(error_message(code), want, "{code}");
+                assert_eq!(gelabber_client::error_message(code), want, "{code}");
+                let toast = crate::toasts::error_text(&api(403, code, serde_json::json!({})));
+                assert_eq!(toast.as_deref(), Some(want), "{code}");
+            }
+        }
     }
 
     /// The directory's refusals (auth/rules.test.ts): their copy, and a

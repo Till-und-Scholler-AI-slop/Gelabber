@@ -7,6 +7,7 @@
 use std::collections::{HashMap, HashSet};
 
 use egui::{Color32, Id, Painter, Pos2, Rect, Sense, Stroke, Ui, UiBuilder, pos2, vec2};
+use gelabber_client::rank::{self, Direction};
 use gelabber_client::{
     ApiError, Member, NewRole, OpState, Permission, RoleColor, RolePatch, ServerDetail, ServerRole,
 };
@@ -14,13 +15,16 @@ use gelabber_i18n::{common, roles as role_texts, server_settings as texts, serve
 use uuid::Uuid;
 
 use super::PERMISSIONS;
+use super::hierarchy::{Lock, PickerRow, delete_lock, picker_rows, role_lock, switch_lock};
 use crate::app::AppCtx;
 use crate::icons::{self, Icon};
 use crate::rules::{Failure, FormErrors, ROLE_NAME_MAX, field_message, validate_role_name};
 use crate::screens::settings::controls::{self, Confirm, Status};
 use crate::text::{self, Block, TextStyle};
 use crate::theme::{Theme, corner, role_color};
-use crate::widgets::{Button, ButtonVariant, Checkbox, Popover, Switch, TextField, eased};
+use crate::widgets::{
+    Button, ButtonVariant, Checkbox, IconButton, Popover, Switch, TextField, eased,
+};
 
 /// A row of the roles list.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -66,6 +70,8 @@ enum Write {
     Member(Uuid, u64),
     /// "Alle Mitglieder".
     Base(u64),
+    /// The custom roles' order; each write sends all of them.
+    Order(u64),
 }
 
 impl Write {
@@ -79,6 +85,7 @@ impl Write {
             Self::Delete(id) => format!("delete_role:{id}"),
             Self::Member(user, seq) => format!("member_roles:{user}:{seq}"),
             Self::Base(seq) => format!("member_permissions:{server}:{seq}"),
+            Self::Order(seq) => format!("role_order:{server}:{seq}"),
         }
     }
 
@@ -89,7 +96,8 @@ impl Write {
             | Self::Color(_, seq)
             | Self::Rename(_, seq)
             | Self::Member(_, seq)
-            | Self::Base(seq) => Some(*seq),
+            | Self::Base(seq)
+            | Self::Order(seq) => Some(*seq),
             Self::Create(_) | Self::Delete(_) => None,
         }
     }
@@ -102,7 +110,7 @@ impl Write {
             | (Self::Color(a, _), Self::Color(b, _))
             | (Self::Rename(a, _), Self::Rename(b, _))
             | (Self::Member(a, _), Self::Member(b, _)) => a == b,
-            (Self::Base(_), Self::Base(_)) => true,
+            (Self::Base(_), Self::Base(_)) | (Self::Order(_), Self::Order(_)) => true,
             _ => false,
         }
     }
@@ -133,6 +141,8 @@ pub(super) struct Roles {
     members: HashMap<Uuid, Ahead<Vec<Uuid>>>,
     /// "Alle Mitglieder" ahead of the server's answer.
     base: Option<Ahead<Vec<Permission>>>,
+    /// The custom role ids, highest first, ahead of the server's answer.
+    order: Option<Ahead<Vec<Uuid>>>,
     /// Refused writes that only older writes of the same value were still
     /// waiting on: an older one's success afterwards is not theirs.
     refused: Vec<Write>,
@@ -242,6 +252,52 @@ pub(crate) fn dot(painter: &Painter, center: Pos2, fill: Color32, theme: &Theme)
 }
 
 impl Roles {
+    /// Custom roles as the list shows them: without those being deleted,
+    /// in the order ahead of the server where one was sent.
+    fn ordered(&self, roles: &[ServerRole]) -> Vec<ServerRole> {
+        let mut list = in_order(roles, &self.deleted);
+        if let Some(order) = &self.order {
+            // A role the order does not name (made since) goes last.
+            let at = |id: &Uuid| {
+                order
+                    .value
+                    .iter()
+                    .position(|x| x == id)
+                    .unwrap_or(usize::MAX)
+            };
+            list.sort_by_key(|r| at(&r.id));
+        }
+        list
+    }
+
+    /// The server as the editor shows it, every value ahead of the server
+    /// put in, for the hierarchy's questions: what the actor would hold
+    /// after a change follows from what they already sent.
+    fn shown(&self, detail: &ServerDetail) -> ServerDetail {
+        let mut shown = detail.clone();
+        shown.roles = self
+            .ordered(&detail.roles)
+            .into_iter()
+            .enumerate()
+            .map(|(i, mut role)| {
+                if self.order.is_some() {
+                    role.position = i as i32;
+                }
+                role.permissions = self.flags(&role).to_vec();
+                role
+            })
+            .collect();
+        if let Some(base) = &self.base {
+            shown.server.member_permissions = base.value.clone();
+        }
+        for member in &mut shown.members {
+            if let Some(ids) = self.members.get(&member.user_id) {
+                member.role_ids = ids.value.clone();
+            }
+        }
+        shown
+    }
+
     /// The role's colour, ahead of the server.
     fn color(&self, role: &ServerRole) -> RoleColor {
         self.colors.get(&role.id).map_or(role.color, |a| a.value)
@@ -277,7 +333,7 @@ impl Roles {
 /// A member's custom roles in position order, as their row shows them.
 pub(super) fn held(r: &Roles, detail: &ServerDetail, member: &Member) -> Vec<(String, RoleColor)> {
     let ids = r.member_ids(member);
-    in_order(&detail.roles, &r.deleted)
+    r.ordered(&detail.roles)
         .into_iter()
         .filter(|role| ids.contains(&role.id))
         .map(|role| (role.name.clone(), r.color(&role)))
@@ -337,6 +393,15 @@ pub(super) fn poll(ui: &Ui, app: &mut AppCtx, r: &mut Roles, detail: &ServerDeta
             && !stale(a.settled)
     });
     r.deleted.retain(|id| role(id).is_some());
+    if r.order.as_ref().is_some_and(|a| {
+        let server: Vec<Uuid> = rank::role_order(detail)
+            .into_iter()
+            .filter(|id| !r.deleted.contains(id))
+            .collect();
+        server == a.value || stale(a.settled)
+    }) {
+        r.order = None;
+    }
     let waiting = r
         .permissions
         .values()
@@ -344,6 +409,7 @@ pub(super) fn poll(ui: &Ui, app: &mut AppCtx, r: &mut Roles, detail: &ServerDeta
         .chain(r.colors.values().map(|a| a.settled))
         .chain(r.members.values().map(|a| a.settled))
         .chain(r.base.iter().map(|a| a.settled))
+        .chain(r.order.iter().map(|a| a.settled))
         .any(|s| s.is_some());
     if waiting {
         ui.ctx()
@@ -417,6 +483,7 @@ fn settle(
                 r.members.remove(user);
             }
             Write::Base(_) => r.base = None,
+            Write::Order(_) => r.order = None,
             Write::Rename(..) | Write::Create(_) | Write::Delete(_) => {}
         }
         app.client.refresh_server(server);
@@ -541,6 +608,18 @@ fn settle(
                 }
             }
         }
+        (Write::Order(_), Ok(())) if last && refused => r.order = None,
+        (Write::Order(_), Ok(())) => {
+            if saved && let Some(a) = r.order.as_mut() {
+                a.settled = Some(now);
+            }
+        }
+        (Write::Order(_), Err(e)) => {
+            if last {
+                r.order = None;
+            }
+            app.toasts.failure(servers::error_role_not_saved(), None, e);
+        }
         // The client toasts a refusal, unless a newer write was taken
         // (`member_permissions_answered`).
         (Write::Base(_), Err(_)) => {
@@ -567,7 +646,9 @@ pub(super) fn editor(
     let top = ui.cursor().min;
     let stacked = width <= 640.0;
     let list_w = if stacked { width } else { 232.0 };
-    let roles = in_order(&detail.roles, &r.deleted);
+    let actor = crate::screens::settings::me(app).map_or(Uuid::nil(), |u| u.id);
+    let shown = r.shown(detail);
+    let roles = shown.roles.clone();
     let chosen = r
         .chosen
         .filter(|c| match c {
@@ -583,7 +664,7 @@ pub(super) fn editor(
             .max_rect(side)
             .layout(egui::Layout::top_down(egui::Align::Min)),
         |ui| {
-            side_list(ui, app, r, detail, &roles, chosen);
+            side_list(ui, app, r, (actor, &shown), &roles, chosen);
             ui.min_rect()
         },
     );
@@ -607,11 +688,11 @@ pub(super) fn editor(
             match chosen {
                 Choice::Role(id) => {
                     if let Some(role) = roles.iter().find(|x| x.id == id) {
-                        custom_panel(ui, app, r, detail, role);
+                        custom_panel(ui, app, r, (actor, &shown), role);
                     }
                 }
                 Choice::Owner => owner_panel(ui),
-                Choice::Base => base_panel(ui, app, r, detail),
+                Choice::Base => base_panel(ui, app, r, (actor, &shown)),
             }
             // The status is always there (empty, no height), after the
             // panel's 16px gap.
@@ -628,54 +709,106 @@ pub(super) fn editor(
     ui.advance_cursor_after_rect(Rect::from_min_max(top, pos2(top.x + measure, bottom)));
 }
 
+/// The two move buttons of a role row, 24 square, 2 apart.
+const MOVES_W: f32 = 24.0 + 2.0 + 24.0;
+
 fn side_list(
     ui: &mut Ui,
     app: &mut AppCtx,
     r: &mut Roles,
-    detail: &ServerDetail,
+    (actor, detail): (Uuid, &ServerDetail),
     roles: &[ServerRole],
     chosen: Choice,
 ) {
     let theme = Theme::of(ui.ctx());
     let counts = counts(detail);
     let mut pick = None;
+    let mut order = None;
     if list_row(
         ui,
-        "owner",
-        theme.c.accent,
-        role_texts::owner(),
-        1,
-        true,
-        chosen == Choice::Owner,
-    ) {
+        row(
+            "owner".into(),
+            theme.c.accent,
+            role_texts::owner(),
+            1,
+            true,
+            chosen == Choice::Owner,
+        ),
+    )
+    .0
+    {
         pick = Some(Choice::Owner);
     }
     for role in roles {
         ui.add_space(2.0);
         let count = counts.get(&role.id).copied().unwrap_or(0);
-        if list_row(
+        let locked = role_lock(actor, role, detail).is_some();
+        let moves =
+            [Direction::Up, Direction::Down].map(|d| rank::moved(actor, role.id, d, detail));
+        let movable = moves.iter().any(Option::is_some);
+        let (clicked, actions) = list_row(
             ui,
-            role.id,
-            role_color(r.color(role)),
-            &role.name,
-            count,
-            false,
-            chosen == Choice::Role(role.id),
-        ) {
+            Row {
+                actions: if movable { MOVES_W } else { 0.0 },
+                ..row(
+                    role.id.to_string(),
+                    role_color(r.color(role)),
+                    &role.name,
+                    count,
+                    locked,
+                    chosen == Choice::Role(role.id),
+                )
+            },
+        );
+        if clicked {
             pick = Some(Choice::Role(role.id));
+        }
+        if movable {
+            let [up, down] = moves;
+            let labels = [
+                texts::roles_move_up(&role.name),
+                texts::roles_move_down(&role.name),
+            ];
+            for (i, (next, label)) in [up, down].into_iter().zip(&labels).enumerate() {
+                let at = Rect::from_min_size(
+                    pos2(actions.left() + i as f32 * 26.0, actions.center().y - 12.0),
+                    vec2(24.0, 24.0),
+                );
+                // The chevron points down; turned twice it points up.
+                let button = IconButton::new(Icon::Chevron, label)
+                    .size(24.0)
+                    .icon_size(14.0)
+                    .turned(if i == 0 { 2 } else { 0 })
+                    .disabled(next.is_none())
+                    .at(at);
+                if ui.add(button).clicked() && next.is_some() {
+                    order = next;
+                }
+            }
         }
     }
     ui.add_space(2.0);
     if list_row(
         ui,
-        "base",
-        theme.c.muted,
-        role_texts::base(),
-        detail.members.len(),
-        false,
-        chosen == Choice::Base,
-    ) {
+        row(
+            "base".into(),
+            theme.c.muted,
+            role_texts::base(),
+            detail.members.len(),
+            false,
+            chosen == Choice::Base,
+        ),
+    )
+    .0
+    {
         pick = Some(Choice::Base);
+    }
+    let server = detail.server.id;
+    if let Some(next) = order {
+        r.order = Some(Ahead::new(next.clone()));
+        let seq = r.next();
+        r.track(app, server, Write::Order(seq));
+        app.client.reorder_roles(server, next, seq);
     }
     if let Some(choice) = pick {
         r.status.clear();
@@ -683,7 +816,6 @@ fn side_list(
         r.chosen = Some(choice);
     }
     ui.add_space(16.0);
-    let server = detail.server.id;
     let creating = r.writes.iter().any(|w| matches!(w, Write::Create(_)));
     if ui
         .add(
@@ -710,19 +842,56 @@ fn side_list(
             },
         );
     }
+    ui.add_space(12.0);
+    let w = ui.available_width();
+    controls::paragraph(ui, texts::roles_order_hint(), text::META, theme.c.muted, w);
 }
 
-/// `.roles-editor__row`: 40 high, dot, name (15px; 600 when chosen), the
-/// lock for the owner and the count, right-aligned.
-fn list_row(
-    ui: &mut Ui,
-    id: impl std::hash::Hash + std::fmt::Debug,
+/// A row of the roles list.
+struct Row<'a> {
+    id: String,
+    color: Color32,
+    name: &'a str,
+    count: usize,
+    /// The lock: the owner, a role the actor does not outrank.
+    locked: bool,
+    selected: bool,
+    /// The width kept free left of the count for buttons.
+    actions: f32,
+}
+
+fn row(
+    id: String,
     color: Color32,
     name: &str,
     count: usize,
     locked: bool,
     selected: bool,
-) -> bool {
+) -> Row<'_> {
+    Row {
+        id,
+        color,
+        name,
+        count,
+        locked,
+        selected,
+        actions: 0.0,
+    }
+}
+
+/// `.roles-editor__row`: 40 high, dot, name (15px; 600 when chosen), the
+/// lock or the move buttons, and the count, right-aligned. Returns whether
+/// it was clicked and where the buttons go.
+fn list_row(ui: &mut Ui, row: Row) -> (bool, Rect) {
+    let Row {
+        id,
+        color,
+        name,
+        count,
+        locked,
+        selected,
+        actions,
+    } = row;
     let theme = Theme::of(ui.ctx());
     let c = &theme.c;
     let width = ui.available_width();
@@ -756,6 +925,10 @@ fn list_row(
         pos2(rect.right() - 12.0 - cb.width(), mid - cb.height() / 2.0),
     );
     let mut end = rect.right() - 12.0 - count_w - 12.0;
+    let buttons = Rect::from_min_max(pos2(end - actions, rect.top()), pos2(end, rect.bottom()));
+    if actions > 0.0 {
+        end -= actions + 8.0;
+    }
     if locked {
         icons::paint(
             painter,
@@ -777,7 +950,7 @@ fn list_row(
     if response.hovered() {
         ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
     }
-    response.clicked()
+    (response.clicked(), buttons)
 }
 
 /// `.roles-editor__header`: the title, and an action at the right.
@@ -807,17 +980,27 @@ fn owner_panel(ui: &mut Ui) {
     let w = ui.available_width();
     controls::paragraph(ui, texts::roles_owner_text(), text::BODY, theme.c.muted, w);
     ui.add_space(16.0);
-    switches(ui, "owner", |_| true, |_| false, true);
+    switches(ui, "owner", |_| true, |_| false, |_| None, true);
 }
 
-fn base_panel(ui: &mut Ui, app: &mut AppCtx, r: &mut Roles, detail: &ServerDetail) {
+fn base_panel(
+    ui: &mut Ui,
+    app: &mut AppCtx,
+    r: &mut Roles,
+    (actor, detail): (Uuid, &ServerDetail),
+) {
     panel_header(ui, role_texts::base());
     ui.add_space(16.0);
-    let current = r.base.as_ref().map_or_else(
-        || detail.server.member_permissions.clone(),
-        |a| a.value.clone(),
-    );
-    if let Some(flag) = switches(ui, "base", |p| current.contains(&p), |_| false, false) {
+    // `detail` holds the value ahead of the server already.
+    let current = detail.server.member_permissions.clone();
+    if let Some(flag) = switches(
+        ui,
+        "base",
+        |p| current.contains(&p),
+        |_| false,
+        |p| switch_lock(actor, Choice::Base, p, detail),
+        false,
+    ) {
         let next = toggle_permission(&current, flag);
         r.base = Some(Ahead::new(next.clone()));
         r.status.clear();
@@ -833,10 +1016,12 @@ fn custom_panel(
     ui: &mut Ui,
     app: &mut AppCtx,
     r: &mut Roles,
-    detail: &ServerDetail,
+    (actor, detail): (Uuid, &ServerDetail),
     role: &ServerRole,
 ) {
     let server = detail.server.id;
+    let locked = role_lock(actor, role, detail).is_some();
+    let delete_locked = delete_lock(actor, role, detail);
     let header = panel_header(ui, &role.name);
     let label = texts::roles_delete();
     let bw = Block::single(ui, label, text::UI, Color32::WHITE).width() + 26.0;
@@ -845,11 +1030,26 @@ fn custom_panel(
         ui.add(
             Button::new(label)
                 .small()
-                .variant(ButtonVariant::DangerOutline),
+                .variant(ButtonVariant::DangerOutline)
+                .disabled(delete_locked.is_some()),
         )
         .clicked()
     });
-    if delete {
+    // Why the role or its deletion is off: a role ranked too high, or one
+    // whose deletion would take the actor's own `manage_server`.
+    if let Some(lock) = delete_locked {
+        ui.add_space(16.0);
+        let theme = Theme::of(ui.ctx());
+        let w = ui.available_width();
+        let at = controls::paragraph(ui, lock.note(), text::META, theme.c.muted, w);
+        ui.interact(
+            at,
+            Id::unique(("gelabber-role-lock", role.id)),
+            Sense::hover(),
+        )
+        .widget_info(|| egui::WidgetInfo::labeled(egui::Role::Label, true, lock.note()));
+    }
+    if delete && delete_locked.is_none() {
         controls::ask(
             ui.ctx(),
             Confirm::danger(
@@ -890,6 +1090,7 @@ fn custom_panel(
             .char_limit(ROLE_NAME_MAX)
             .error(r.name_errors.field("name"))
             .autofocus(focus)
+            .disabled(locked)
             .show(ui)
     });
     if out.response.changed() {
@@ -913,7 +1114,7 @@ fn custom_panel(
         }
         r.focus_name = None;
     }
-    if out.submitted || out.response.lost_focus() {
+    if !locked && (out.submitted || out.response.lost_focus()) {
         let name = text.trim();
         if name != role.name {
             let others: Vec<&str> = detail
@@ -950,7 +1151,7 @@ fn custom_panel(
     // "Farbe": six swatches as a radio group.
     group_label(ui, texts::roles_color_label());
     let current = r.color(role);
-    if let Some(color) = swatches(ui, role.id, current)
+    if let Some(color) = swatches(ui, role.id, current, locked)
         && color != current
     {
         r.status.clear();
@@ -970,14 +1171,24 @@ fn custom_panel(
     }
     ui.add_space(16.0);
 
-    let flags = r.flags(role).to_vec();
+    // `role` holds the flags ahead of the server already.
+    let flags = role.permissions.clone();
     let base = &detail.server.member_permissions;
+    // A locked role's panel says why once, above; its switches are off.
+    let lock = |p| {
+        if locked {
+            None
+        } else {
+            switch_lock(actor, Choice::Role(role.id), p, detail)
+        }
+    };
     if let Some(flag) = switches(
         ui,
         role.id,
         |p| flags.contains(&p),
         |p| base.contains(&p),
-        false,
+        lock,
+        locked,
     ) {
         let next = toggle_permission(&flags, flag);
         r.status.clear();
@@ -998,8 +1209,8 @@ fn custom_panel(
 }
 
 /// The six swatches (`.role-swatch`): 26px, 10 apart; the chosen one gets
-/// a ring. Returns the one clicked.
-fn swatches(ui: &mut Ui, role: Uuid, current: RoleColor) -> Option<RoleColor> {
+/// a ring, `disabled` ones are faded. Returns the one clicked.
+fn swatches(ui: &mut Ui, role: Uuid, current: RoleColor, disabled: bool) -> Option<RoleColor> {
     let theme = Theme::of(ui.ctx());
     let c = &theme.c;
     let width = ui.available_width();
@@ -1016,15 +1227,28 @@ fn swatches(ui: &mut Ui, role: Uuid, current: RoleColor) -> Option<RoleColor> {
             .interact(
                 rect,
                 Id::unique(("gelabber-role-swatch", role, i)),
-                Sense::click(),
+                if disabled {
+                    Sense::hover()
+                } else {
+                    Sense::click()
+                },
             )
             .on_hover_text(name);
         response.widget_info(|| {
-            egui::WidgetInfo::selected(egui::Role::RadioButton, true, checked, name)
+            egui::WidgetInfo::selected(egui::Role::RadioButton, !disabled, checked, name)
         });
         let painter = ui.painter();
         let center = rect.center();
-        painter.circle_filled(center, 13.0, role_color(color));
+        let fill = role_color(color);
+        painter.circle_filled(
+            center,
+            13.0,
+            if disabled {
+                fill.gamma_multiply(0.5)
+            } else {
+                fill
+            },
+        );
         painter.circle_stroke(center, 12.5, Stroke::new(1.0, c.border));
         if checked {
             // `0 0 0 2px bg, 0 0 0 4px text`.
@@ -1034,10 +1258,10 @@ fn swatches(ui: &mut Ui, role: Uuid, current: RoleColor) -> Option<RoleColor> {
         if response.has_focus() && crate::widgets::keyboard_focus(ui.ctx()) {
             painter.circle_stroke(center, 19.0, Stroke::new(2.0, c.focus));
         }
-        if response.hovered() {
+        if response.hovered() && !disabled {
             ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
         }
-        if response.clicked() {
+        if response.clicked() && !disabled {
             picked = Some(color);
         }
     }
@@ -1045,13 +1269,14 @@ fn swatches(ui: &mut Ui, role: Uuid, current: RoleColor) -> Option<RoleColor> {
 }
 
 /// "Rechte": the nine switches in canonical order. A flag `inherited`
-/// shows on and fixed with "über „Alle Mitglieder“". Returns the flag
-/// flipped.
+/// shows on and fixed with "über „Alle Mitglieder“"; a `lock`ed one is
+/// fixed with its reason. Returns the flag flipped.
 fn switches(
     ui: &mut Ui,
     id: impl std::hash::Hash + std::fmt::Debug + Copy,
     checked: impl Fn(Permission) -> bool,
     inherited: impl Fn(Permission) -> bool,
+    lock: impl Fn(Permission) -> Option<Lock>,
     disabled: bool,
 ) -> Option<Permission> {
     let theme = Theme::of(ui.ctx());
@@ -1069,14 +1294,20 @@ fn switches(
     for (i, (flag, label, hint)) in PERMISSIONS.into_iter().enumerate() {
         let fixed = inherited(flag);
         let on = fixed || checked(flag);
+        let lock = if fixed { None } else { lock(flag) };
+        let note = if fixed {
+            Some(note.as_str())
+        } else {
+            lock.map(Lock::note)
+        };
         if permission_row(
             ui,
             (id, i),
             label(),
             hint(),
             on,
-            disabled || fixed,
-            fixed.then_some(note.as_str()),
+            disabled || fixed || lock.is_some(),
+            note,
         ) {
             flipped = Some(flag);
         }
@@ -1122,14 +1353,19 @@ fn permission_row(
     let text_top = inner_mid - content_h / 2.0;
     lb.paint(painter, pos2(rect.left(), text_top));
     hb.paint(painter, pos2(rect.left(), text_top + lb.height() + 2.0));
-    if let Some(b) = &note_block {
-        b.paint(
-            painter,
-            pos2(
-                rect.right() - 38.0 - 12.0 - b.width(),
-                inner_mid - b.height() / 2.0,
-            ),
+    if let (Some(b), Some(note)) = (&note_block, note) {
+        let at = pos2(
+            rect.right() - 38.0 - 12.0 - b.width(),
+            inner_mid - b.height() / 2.0,
         );
+        b.paint(painter, at);
+        // Read out as well: why the switch is fixed.
+        ui.interact(
+            Rect::from_min_size(at, vec2(b.width(), b.height())),
+            row_id.with("note"),
+            Sense::hover(),
+        )
+        .widget_info(|| egui::WidgetInfo::labeled(egui::Role::Label, true, note));
     }
     crate::widgets::rule_h(painter, c.border, rect.x_range(), rect.bottom() - 1.0);
     let sw = Rect::from_min_size(
@@ -1244,16 +1480,15 @@ pub(super) fn picker(
     if r.picker != Some(member.user_id) {
         return Picked::Nothing;
     }
-    let roles = in_order(&detail.roles, &r.deleted);
+    let actor = crate::screens::settings::me(app).map_or(Uuid::nil(), |u| u.id);
+    let rows = picker_rows(actor, member.user_id, &r.shown(detail));
     let held: Vec<Uuid> = r.member_ids(member).to_vec();
-    let colors: Vec<RoleColor> = roles.iter().map(|x| r.color(x)).collect();
+    let colors: Vec<RoleColor> = rows.iter().map(|x| r.color(&x.role)).collect();
     let shown = Popover::new(("role-picker", member.user_id), rect)
         .align_end()
         .min_width(232.0)
         .padding(12.0)
-        .show(ui.ctx(), |ui| {
-            picker_list(ui, &label, &roles, &colors, &held)
-        });
+        .show(ui.ctx(), |ui| picker_list(ui, &label, &rows, &colors));
     let server = detail.server.id;
     match shown {
         None => {
@@ -1283,15 +1518,11 @@ enum Choose {
     Manage,
 }
 
-/// `.role-picker`: the title, a checkbox row per role (or "Noch keine
-/// Rollen."), a divider and "Rollen verwalten".
-fn picker_list(
-    ui: &mut Ui,
-    title: &str,
-    roles: &[ServerRole],
-    colors: &[RoleColor],
-    held: &[Uuid],
-) -> Choose {
+/// `.role-picker`: the title, a checkbox row per role the actor may give
+/// or the member holds (or "Noch keine Rollen."), a divider and "Rollen
+/// verwalten". A held role the actor may not take away stays checked
+/// and off.
+fn picker_list(ui: &mut Ui, title: &str, rows: &[PickerRow], colors: &[RoleColor]) -> Choose {
     let theme = Theme::of(ui.ctx());
     let c = &theme.c;
     ui.spacing_mut().item_spacing = egui::Vec2::ZERO;
@@ -1301,7 +1532,7 @@ fn picker_list(
     let tb = Block::single(ui, title, text::META.weight(600.0), c.text);
     let (tr, _) = ui.allocate_exact_size(vec2(width, 4.0 + tb.height() + 6.0), Sense::hover());
     tb.paint(ui.painter(), pos2(tr.left() + 4.0, tr.top() + 4.0));
-    if roles.is_empty() {
+    if rows.is_empty() {
         let b = Block::wrapped(
             ui,
             texts::members_no_roles(),
@@ -1312,20 +1543,31 @@ fn picker_list(
         let (er, _) = ui.allocate_exact_size(vec2(width, b.height() + 8.0), Sense::hover());
         b.paint(ui.painter(), pos2(er.left() + 4.0, er.top() + 4.0));
     }
-    for (role, color) in roles.iter().zip(colors) {
+    for (entry, color) in rows.iter().zip(colors) {
+        let PickerRow { role, held, locked } = entry;
         let (row, _) = ui.allocate_exact_size(vec2(width, 36.0), Sense::hover());
         let response = ui.interact(
             row,
             Id::unique(("gelabber-role-picker-row", role.id)),
-            Sense::click(),
+            if *locked {
+                Sense::hover()
+            } else {
+                Sense::click()
+            },
         );
-        let mut on = held.contains(&role.id);
-        response
-            .widget_info(|| egui::WidgetInfo::selected(egui::Role::CheckBox, true, on, &role.name));
+        let mut on = *held;
+        response.widget_info(|| {
+            egui::WidgetInfo::selected(egui::Role::CheckBox, !locked, on, &role.name)
+        });
         let mid = row.center().y;
         let check = Rect::from_min_size(pos2(row.left() + 4.0, mid - 8.0), vec2(16.0, 16.0));
         controls::place(ui, UiBuilder::new().max_rect(check), |ui| {
-            ui.add(Checkbox::new(&mut on).size(16.0).decorative())
+            ui.add(
+                Checkbox::new(&mut on)
+                    .size(16.0)
+                    .decorative()
+                    .disabled(*locked),
+            )
         });
         let painter = ui.painter();
         dot(
@@ -1344,10 +1586,10 @@ fn picker_list(
         if response.has_focus() && crate::widgets::keyboard_focus(ui.ctx()) {
             crate::widgets::focus_ring(painter, row, theme.radius.sm, &theme);
         }
-        if response.hovered() {
+        if response.hovered() && !locked {
             ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
         }
-        if response.clicked() {
+        if response.clicked() && !locked {
             chosen = Choose::Role(role.id);
         }
     }
@@ -1463,6 +1705,23 @@ mod tests {
             let write = Write::Base(self.r.next());
             self.r.writes.push(write.clone());
             write
+        }
+
+        /// A new role order with `value`, on its way.
+        fn order(&mut self, value: Vec<Uuid>) -> Write {
+            self.r.order = Some(Ahead::new(value));
+            let write = Write::Order(self.r.next());
+            self.r.writes.push(write.clone());
+            write
+        }
+
+        /// The custom roles as the list shows them.
+        fn listed(&self) -> Vec<Uuid> {
+            self.r
+                .ordered(&self.detail.roles)
+                .iter()
+                .map(|x| x.id)
+                .collect()
         }
 
         /// The server answers `write`; the panel takes it in its next pass.
@@ -1814,6 +2073,48 @@ mod tests {
         assert!(error.is_some(), "R2's refusal names the field");
         p.answer(&r1, false);
         assert_eq!(p.name_error().map(str::to_owned), error);
+    }
+
+    /// A move shows at once and stays until the server's detail has the
+    /// order; a refusal puts the server's order back and says so
+    /// (GEL-317).
+    #[test]
+    fn a_new_order_shows_ahead_until_the_server_answers() {
+        let _de = gelabber_i18n::on_this_thread(gelabber_i18n::Locale::De);
+        let moderation: Uuid = crate::app::testkit::MODERATION.parse().unwrap();
+        let regulars: Uuid = crate::app::testkit::STAMMGAESTE.parse().unwrap();
+        let mut p = Panel::new();
+        assert_eq!(p.listed(), [moderation, regulars]);
+        let write = p.order(vec![regulars, moderation]);
+        assert_eq!(p.listed(), [regulars, moderation]);
+        let shown = p.r.shown(&p.detail);
+        assert_eq!(shown.role(regulars).unwrap().position, 0, "ranks as listed");
+        p.answer(&write, true);
+        assert_eq!(
+            p.listed(),
+            [regulars, moderation],
+            "until the detail has it"
+        );
+        for r in &mut p.detail.roles {
+            r.position = if r.id == regulars { 0 } else { 1 };
+        }
+        let again = p.order(vec![regulars, moderation]);
+        p.answer(&again, true);
+        assert!(p.r.order.is_none(), "the detail agrees");
+
+        let mut p = Panel::new();
+        let write = p.order(vec![regulars, moderation]);
+        p.settle(&write, Err(refused("role_hierarchy")));
+        assert_eq!(p.listed(), [moderation, regulars]);
+        assert_eq!(p.refusal_toasts(), 1);
+        assert!(
+            p.toasts
+                .texts()
+                .iter()
+                .any(|t| t.contains(gelabber_i18n::auth::error_role_hierarchy())),
+            "{:?}",
+            p.toasts.texts()
+        );
     }
 
     fn role(id: u128, name: &str, color: RoleColor, position: i32) -> ServerRole {
