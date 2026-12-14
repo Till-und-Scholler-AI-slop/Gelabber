@@ -65,7 +65,7 @@ const server = (roles: ServerRole[]): ServerDetail => ({
   created_at,
   role: "owner",
   permissions: ["manage_channels"],
-  member_permissions: [],
+  member_permissions: ["view_channels"],
   blocked: false,
   categories: [],
   channels: [],

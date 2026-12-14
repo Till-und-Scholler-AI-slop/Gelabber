@@ -19,7 +19,8 @@ export type Permission =
   | "read_history"
   | "speak"
   | "camera"
-  | "voice_activity";
+  | "voice_activity"
+  | "view_channels";
 
 export type Role = "owner" | "member";
 

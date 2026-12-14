@@ -57,6 +57,7 @@ import {
   sameAccess,
   seesChannel,
   sendAccessOf,
+  sightLosses,
   talksIn,
   toggleAccess,
   toggleId,
@@ -137,7 +138,13 @@ const server: ServerDetail = {
   created_at,
   role: "owner",
   permissions: ALL_PERMISSIONS,
-  member_permissions: ["send_messages", "send_files", "join_voice", "go_live"],
+  member_permissions: [
+    "view_channels",
+    "send_messages",
+    "send_files",
+    "join_voice",
+    "go_live",
+  ],
   blocked: false,
   categories: [],
   channels: [],
@@ -223,6 +230,68 @@ describe("seesChannel", () => {
     expect(
       membersWhoSee({ ...withAdmins, members: [ida] }, channel(true)),
     ).toEqual([ida]);
+  });
+});
+
+describe("Kanäle sehen (GEL-103)", () => {
+  // "Alle Mitglieder" without the flag; only Moderation carries it.
+  const viewers = role("r-mod", "Moderation", 0, "blue", ["view_channels"]);
+  const admins = role("r-adm", "Admins", 2, "amber", ["administrator"]);
+  const closed: ServerDetail = {
+    ...server,
+    member_permissions: ["send_messages"],
+    roles: [viewers, regulars, admins],
+    members: [
+      member("lena", [], "owner"),
+      member("jonas", ["r-mod"]),
+      member("mira", ["r-reg"]),
+      member("ida", ["r-adm"]),
+    ],
+  };
+  const sees = (who: Member, c: Channel) => seesChannel(who, c, closed);
+
+  it("hides every channel from a member without it, single access included", () => {
+    const mira = member("mira", ["r-reg"]);
+    expect(sees(mira, channel(false))).toBe(false);
+    expect(sees(mira, channel(true, ["r-reg"]))).toBe(false);
+    expect(sees(mira, { ...channel(true), member_ids: ["mira"] })).toBe(false);
+  });
+
+  it("applies each channel's access to who holds it through a role", () => {
+    const jonas = member("jonas", ["r-mod"]);
+    expect(sees(jonas, channel(false))).toBe(true);
+    expect(sees(jonas, channel(true, ["r-mod"]))).toBe(true);
+    expect(sees(jonas, channel(true, ["r-reg"]))).toBe(false);
+  });
+
+  it("still shows the owner and administrators every channel", () => {
+    expect(sees(member("lena", [], "owner"), channel(true))).toBe(true);
+    expect(sees(member("ida", ["r-adm"]), channel(false))).toBe(true);
+    expect(sees(member("ida", ["r-adm"]), channel(true))).toBe(true);
+  });
+
+  it("leaves them out of who sees an open channel and of the single members to add", () => {
+    expect(membersWhoSee(closed, channel(false)).map((m) => m.user_id)).toEqual(
+      ["lena", "jonas", "ida"],
+    );
+    expect(
+      accessCandidates(only([]), closed, "").map((m) => m.user_id),
+    ).toEqual(["jonas"]);
+  });
+
+  it("counts whom switching it off leaves without any channel", () => {
+    const open: ServerDetail = {
+      ...closed,
+      member_permissions: ["view_channels", "send_messages"],
+    };
+    // Mira holds it only through "Alle Mitglieder"; Jonas keeps it by
+    // Moderation; the owner and Ida never lose it.
+    expect(sightLosses(open, BASE_ROLE, "view_channels")).toBe(1);
+    expect(sightLosses(closed, "r-mod", "view_channels")).toBe(1);
+    expect(sightLosses(open, "r-mod", "view_channels")).toBe(0);
+    // Not on, or another flag: nothing to ask.
+    expect(sightLosses(closed, BASE_ROLE, "view_channels")).toBe(0);
+    expect(sightLosses(open, BASE_ROLE, "send_messages")).toBe(0);
   });
 });
 
@@ -561,6 +630,7 @@ describe("nextRoleName", () => {
 describe("effectivePermissions", () => {
   it("is the union of the base role and the member's roles, in canonical order", () => {
     expect(effectivePermissions(member("jonas", ["r-mod"]), server)).toEqual([
+      "view_channels",
       "moderate_members",
       "manage_messages",
       "mention_everyone",

@@ -115,22 +115,21 @@ export function groupRole(
 }
 
 /** Whether the member may see the channel, the rule of `Membership::sees`:
- * the owner and administrators see everything, everyone sees a channel that
- * is not limited, and a limited one needs one of its roles or the member
- * among its single members (GEL-99). */
+ * the owner and administrators see everything; everyone else needs
+ * `view_channels` (GEL-103), and then sees a channel that is not limited,
+ * and a limited one through one of its roles or among its single members
+ * (GEL-99). */
 export function seesChannel(
   member: Pick<Member, "user_id" | "role" | "role_ids">,
   channel: ChannelAccess,
-  server: Pick<ServerDetail, "owner_id" | "roles">,
+  server: FlagServer,
 ): boolean {
-  if (isOwner(member, server)) return true;
+  const flags = effectivePermissions(member, server);
+  if (flags.includes("administrator")) return true;
+  if (!flags.includes("view_channels")) return false;
   if (!channel.limited) return true;
   if (channel.member_ids?.includes(member.user_id)) return true;
-  return rolesOf(member, server).some(
-    (role) =>
-      role.permissions.includes("administrator") ||
-      channel.role_ids.includes(role.id),
-  );
+  return member.role_ids.some((id) => channel.role_ids.includes(id));
 }
 
 /** What decides who sees a channel. `member_ids` is absent from a server
@@ -155,6 +154,18 @@ export function roleListSummary(
 ): string {
   if (selection === null)
     return translate(rolesCatalog, list === "see" ? "base" : "everyoneWhoSees");
+  return (
+    accessNames(selection, server) ??
+    translate(rolesCatalog, list === "see" ? "ownerOnly" : "adminsOnly")
+  );
+}
+
+/** A limited list's role names in position order, then its single
+ * members' names, joined; `null` when neither is left. */
+export function accessNames(
+  selection: LimitedAccess,
+  server: Pick<ServerDetail, "roles" | "members">,
+): string | null {
   const names = [
     ...rolesOf({ role_ids: selection.roles }, server).map((r) => r.name),
     ...selection.members.flatMap((id) => {
@@ -162,8 +173,7 @@ export function roleListSummary(
       return member ? [member.name] : [];
     }),
   ];
-  if (names.length > 0) return names.join(", ");
-  return translate(rolesCatalog, list === "see" ? "ownerOnly" : "adminsOnly");
+  return names.length > 0 ? names.join(", ") : null;
 }
 
 /** The "Alle Mitglieder" row of an access selection. */
@@ -261,10 +271,9 @@ export function sameAccess(a: AccessSelection, b: AccessSelection): boolean {
 /** The members who see the channel, as the `@…` suggestions and the
  * member list offer them. */
 export function membersWhoSee(
-  server: Pick<ServerDetail, "owner_id" | "members" | "roles">,
+  server: FlagServer & Pick<ServerDetail, "members">,
   channel: ChannelAccess,
 ): Member[] {
-  if (!channel.limited) return server.members;
   return server.members.filter((member) =>
     seesChannel(member, channel, server),
   );
@@ -288,16 +297,19 @@ export const ACCESS_MEMBERS_MAX = 200;
 
 /** Whom "Einzelne Mitglieder" offers (GEL-99): the members whose name the
  * search finds and who would not see the channel otherwise, through the
- * owner, an administrator role, a chosen role or being added already. */
+ * owner, an administrator role, a chosen role or being added already, but
+ * would once added: not those without `view_channels` (GEL-103). */
 export function accessCandidates(
   selection: LimitedAccess,
-  server: Pick<ServerDetail, "owner_id" | "members" | "roles">,
+  server: FlagServer & Pick<ServerDetail, "members">,
   query: string,
 ): Member[] {
   const channel = accessChannel(selection);
   return server.members.filter(
     (member) =>
-      !seesChannel(member, channel, server) && matchesQuery(member.name, query),
+      !seesChannel(member, channel, server) &&
+      effectivePermissions(member, server).includes("view_channels") &&
+      matchesQuery(member.name, query),
   );
 }
 
@@ -745,6 +757,31 @@ export function voiceLosses(
     (member) =>
       Object.hasOwn(inVoice, member.user_id) &&
       !isOwner(member, server) &&
+      effectivePermissions(member, server).includes(permission) &&
+      !effectivePermissions(member, after).includes(permission),
+  ).length;
+}
+
+/**
+ * How many members the switch would leave without any channel (GEL-103):
+ * when it turns `view_channels` off on a custom role or "Alle Mitglieder"
+ * (`BASE_ROLE`), the members other than the owner and administrators who
+ * hold the flag now but not after.
+ */
+export function sightLosses(
+  server: FlagServer & Pick<ServerDetail, "members">,
+  target: string,
+  permission: Permission,
+): number {
+  const current = flagsOf(server, target);
+  if (permission !== "view_channels" || !current.includes(permission)) return 0;
+  const after = withFlags(
+    server,
+    target,
+    togglePermission(current, permission),
+  );
+  return server.members.filter(
+    (member) =>
       effectivePermissions(member, server).includes(permission) &&
       !effectivePermissions(member, after).includes(permission),
   ).length;

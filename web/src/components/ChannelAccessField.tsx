@@ -176,7 +176,10 @@ export function ChannelAccessField({
 /** Rows a list of members draws at most; the rest are counted. */
 const SHOWN = 50;
 
-type People = Pick<ServerDetail, "owner_id" | "members" | "roles">;
+type People = Pick<
+  ServerDetail,
+  "owner_id" | "members" | "roles" | "member_permissions"
+>;
 
 /**
  * "Einzelne Mitglieder" (GEL-99): the members a limited channel is opened

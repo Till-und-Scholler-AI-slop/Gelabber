@@ -83,6 +83,7 @@ import {
   roleHolders,
   roleRename,
   rolesInOrder,
+  sightLosses,
   switchLock,
   syncRoleName,
   toggleId,
@@ -126,8 +127,8 @@ type WriteFlags = (
 /**
  * The switches of a custom role or of "Alle Mitglieder" (`BASE_ROLE`,
  * GEL-325). A click turns the flag to the other side, asking first when that
- * switches Administrator on (GEL-319), cuts people from voice or turns off a
- * `manage_server` the actor holds. The
+ * switches Administrator on (GEL-319), cuts people from voice, hides the
+ * channels (GEL-103) or turns off a `manage_server` the actor holds. The
  * line then offers to undo it, which takes the same way back.
  */
 function useFlagSwitch(
@@ -170,6 +171,19 @@ function useFlagSwitch(
         title: t("roles.voiceOffTitle", { permission: label, role: roleName }),
         message: t("roles.voiceOffMessage", { count: losses }),
         confirmLabel: t("roles.voiceOffConfirm"),
+        tone: "danger",
+      });
+    // Switching off "Kanäle sehen" hides every channel (GEL-103): on "Alle
+    // Mitglieder" from new members too, so that always asks.
+    const blinded = sightLosses(now, target, permission);
+    if (permission === "view_channels" && (target === BASE_ROLE || blinded > 0))
+      return confirmAction({
+        title: t("roles.channelsOffTitle"),
+        message:
+          target === BASE_ROLE
+            ? t("roles.channelsOffBase")
+            : t("roles.channelsOffMessage", { count: blinded }),
+        confirmLabel: t("roles.channelsOffConfirm"),
         tone: "danger",
       });
     if (ownManageOff(actorIn(now, userId), now, target, permission))

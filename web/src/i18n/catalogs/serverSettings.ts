@@ -31,6 +31,9 @@ export const serverSettings = defineCatalog(
     "permission.administrator.label": "Administrator",
     "permission.administrator.hint":
       "Jedes Recht und jeder Kanal, auch eingeschränkte und neue. Nur der Inhaber vergibt es, der Server bleibt seiner.",
+    "permission.viewChannels.label": "Kanäle sehen",
+    "permission.viewChannels.hint":
+      "Ohne dieses Recht sieht man keinen Kanal. Mit ihm gilt der Zugriff jedes Kanals.",
     "permission.manageServer.label": "Server verwalten",
     "permission.manageServer.hint":
       "Server umbenennen und sein Bild ändern, alle Einladungen sehen und widerrufen, Rollen anlegen, ordnen, vergeben und ihre Rechte schalten, auch die von „Alle Mitglieder“. Nur unter der eigenen höchsten Rolle und nur Rechte, die man selbst hat.",
@@ -91,6 +94,14 @@ export const serverSettings = defineCatalog(
         "{count} Personen im Sprachkanal verlieren das Recht und werden sofort getrennt.",
     },
     "roles.voiceOffConfirm": "Abschalten",
+    "roles.channelsOffTitle": "„Kanäle sehen“ ausschalten?",
+    "roles.channelsOffBase":
+      "Mitglieder ohne eine Rolle mit „Kanäle sehen“ sehen dann keinen Kanal mehr, auch neue Mitglieder.",
+    "roles.channelsOffMessage": {
+      one: "1 Mitglied sieht dann keinen Kanal mehr.",
+      other: "{count} Mitglieder sehen dann keinen Kanal mehr.",
+    },
+    "roles.channelsOffConfirm": "Ausschalten",
     "roles.ownManageTitle":
       "„Server verwalten“ an deiner eigenen Rolle abschalten?",
     "roles.ownManageMessage":
@@ -282,6 +293,9 @@ export const serverSettings = defineCatalog(
     "permission.administrator.label": "Administrator",
     "permission.administrator.hint":
       "Every permission and every channel, including limited and new ones. Only the owner grants it, and the server stays theirs.",
+    "permission.viewChannels.label": "View channels",
+    "permission.viewChannels.hint":
+      "Without it, a member sees no channel. With it, each channel's access applies.",
     "permission.manageServer.label": "Manage server",
     "permission.manageServer.hint":
       "Rename the server and change its picture, see and revoke every invite, create, order and assign roles and switch their permissions, including those of “All members”. Only below your own highest role, and only permissions you hold.",
@@ -342,6 +356,14 @@ export const serverSettings = defineCatalog(
         "{count} people in a voice channel lose the permission and are disconnected at once.",
     },
     "roles.voiceOffConfirm": "Switch off",
+    "roles.channelsOffTitle": "Turn off “View channels”?",
+    "roles.channelsOffBase":
+      "Members without a role that has “View channels” then see no channel, new members included.",
+    "roles.channelsOffMessage": {
+      one: "1 member then sees no channel.",
+      other: "{count} members then see no channel.",
+    },
+    "roles.channelsOffConfirm": "Turn off",
     "roles.ownManageTitle": "Switch off “Manage server” on your own role?",
     "roles.ownManageMessage":
       "You hold this role yourself. Afterwards you keep “Manage server” only through your other roles.",

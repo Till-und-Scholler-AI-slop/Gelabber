@@ -31,13 +31,14 @@ describe("permissions", () => {
       normalisePermissions(["go_live", "send_messages", "go_live"]),
     ).toEqual(["send_messages", "go_live"]);
     expect(normalisePermissions(ALL_PERMISSIONS)).toEqual(ALL_PERMISSIONS);
-    expect(ALL_PERMISSIONS).toHaveLength(17);
+    expect(ALL_PERMISSIONS).toHaveLength(18);
     expect(ALL_PERMISSIONS).toContain("manage_messages");
   });
 
-  it("holds the seventeen flags in the Rust order, administrator first", () => {
+  it("holds the eighteen flags in the Rust order, administrator first", () => {
     expect(ALL_PERMISSIONS).toEqual([
       "administrator",
+      "view_channels",
       "manage_server",
       "moderate_members",
       "create_invites",
@@ -67,6 +68,16 @@ describe("permissions", () => {
     expect(hint("manageServer")).toBe(
       "Server umbenennen und sein Bild ändern, alle Einladungen sehen und widerrufen, Rollen anlegen, ordnen, vergeben und ihre Rechte schalten, auch die von „Alle Mitglieder“. Nur unter der eigenen höchsten Rolle und nur Rechte, die man selbst hat.",
     );
+  });
+
+  it("calls view_channels Kanäle sehen and lets Alle Mitglieder hold it (GEL-103)", () => {
+    expect(translate(serverSettings, "permission.viewChannels.label")).toBe(
+      "Kanäle sehen",
+    );
+    expect(translate(serverSettings, "permission.viewChannels.hint")).toBe(
+      "Ohne dieses Recht sieht man keinen Kanal. Mit ihm gilt der Zugriff jedes Kanals.",
+    );
+    expect(MEMBER_PERMISSIONS.map((p) => p.id)).toContain("view_channels");
   });
 
   it("keeps administrator when a role's flags are saved (GEL-319)", () => {

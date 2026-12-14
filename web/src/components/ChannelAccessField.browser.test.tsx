@@ -62,7 +62,7 @@ const SERVER: ServerDetail = {
   created_at,
   role: "owner",
   permissions: ["manage_channels", "manage_server"],
-  member_permissions: [],
+  member_permissions: ["view_channels"],
   blocked: false,
   categories: [],
   channels: [],
