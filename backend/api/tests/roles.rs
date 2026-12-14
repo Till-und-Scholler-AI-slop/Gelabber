@@ -467,7 +467,11 @@ async fn role_bodies_are_validated(pool: PgPool) {
         ),
         (json!({ "name": "OWNER", "color": "blue" }), "name", "taken"),
         (json!({ "name": "Neu" }), "color", "invalid"),
-        (json!({ "name": "Neu", "color": "red" }), "color", "invalid"),
+        (
+            json!({ "name": "Neu", "color": "orange" }),
+            "color",
+            "invalid",
+        ),
         (
             json!({ "name": "Neu", "color": "blue", "permissions": ["admin"] }),
             "permissions",
@@ -898,6 +902,10 @@ async fn role_and_assignment_changes_announce_an_access_change(pool: PgPool) {
         )
         .await;
     assert_eq!(res.status, StatusCode::OK, "{}", res.body);
+    access_changed(&mut ws, sid).await;
+
+    let res = duplicate(&mut owner, &rid, "Moderation (Kopie)").await;
+    assert_eq!(res.status, StatusCode::CREATED, "{}", res.body);
     access_changed(&mut ws, sid).await;
 
     let res = owner
@@ -1852,4 +1860,274 @@ async fn a_switch_round_trips_and_follows_the_rank(pool: &PgPool, switch: &str) 
         )
         .await;
     assert_eq!(res.status, StatusCode::BAD_REQUEST, "{}", res.body);
+}
+
+/// GEL-323: twelve colours and `none`, in swatch order.
+const COLORS: [&str; 13] = [
+    "amber", "blue", "green", "pink", "violet", "coral", "red", "yellow", "lime", "teal", "indigo",
+    "fuchsia", "none",
+];
+
+#[sqlx::test]
+async fn a_role_takes_any_of_twelve_colours_or_none(pool: PgPool) {
+    let (mut owner, mut member, server) = owner_and_member(&pool).await;
+    let sid = uuid(&server["id"]);
+    for color in COLORS {
+        let res = create_role(&mut owner, sid, json!({ "name": color, "color": color })).await;
+        assert_eq!(res.status, StatusCode::CREATED, "{color}: {}", res.body);
+        assert_eq!(res.body["color"], color);
+    }
+    let detail = member
+        .send(Method::GET, &format!("/api/servers/{sid}"), None)
+        .await;
+    let seen: Vec<&str> = detail.body["roles"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|role| role["color"].as_str().unwrap())
+        .collect();
+    assert_eq!(seen, COLORS, "every member sees them, `none` as a string");
+
+    let amber = detail.body["roles"][0]["id"].as_str().unwrap().to_owned();
+    for color in ["none", "fuchsia"] {
+        let res = owner
+            .send(
+                Method::PATCH,
+                &format!("/api/roles/{amber}"),
+                Some(json!({ "color": color })),
+            )
+            .await;
+        assert_eq!(res.status, StatusCode::OK, "{color}: {}", res.body);
+        assert_eq!(res.body["color"], color);
+    }
+
+    for color in ["orange", "None", "#e0a04a"] {
+        let res = create_role(&mut owner, sid, json!({ "name": "Neu", "color": color })).await;
+        assert_eq!(field(&res, "color"), "invalid", "{color}");
+        let res = owner
+            .send(
+                Method::PATCH,
+                &format!("/api/roles/{amber}"),
+                Some(json!({ "color": color })),
+            )
+            .await;
+        assert_eq!(field(&res, "color"), "invalid", "{color}");
+    }
+}
+
+async fn duplicate(client: &mut Client, role: &str, name: &str) -> common::Response {
+    client
+        .send(
+            Method::POST,
+            &format!("/api/roles/{role}/duplicate"),
+            Some(json!({ "name": name })),
+        )
+        .await
+}
+
+/// The server's roles as `(name, position)`, highest first.
+async fn ranking(client: &mut Client, server: Uuid) -> Vec<(String, i64)> {
+    let detail = client
+        .send(Method::GET, &format!("/api/servers/{server}"), None)
+        .await;
+    detail.body["roles"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|role| {
+            (
+                role["name"].as_str().unwrap().to_owned(),
+                role["position"].as_i64().unwrap(),
+            )
+        })
+        .collect()
+}
+
+#[sqlx::test]
+async fn a_copy_takes_colour_flags_hoist_mentionable_and_channel_access_but_no_members(
+    pool: PgPool,
+) {
+    let (mut owner, mut member, server) = owner_and_member(&pool).await;
+    let sid = uuid(&server["id"]);
+    let bob: Uuid = member.user_id().parse().unwrap();
+    let res = create_role(
+        &mut owner,
+        sid,
+        json!({
+            "name": "Moderation",
+            "color": "teal",
+            "permissions": ["moderate_members", "manage_messages"],
+            "hoist": true,
+            "mentionable": true
+        }),
+    )
+    .await;
+    assert_eq!(res.status, StatusCode::CREATED, "{}", res.body);
+    let source = res.body;
+    let rid = source["id"].as_str().unwrap().to_owned();
+    let res = set_roles(&mut owner, sid, bob, json!([rid])).await;
+    assert_eq!(res.status, StatusCode::OK, "{}", res.body);
+    let channel = server["channels"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|c| c["kind"] == "text")
+        .unwrap()["id"]
+        .clone();
+    limit(&pool, sid, uuid(&channel), &[uuid(&source["id"])]).await;
+
+    let res = duplicate(&mut owner, &rid, "  Moderation (Kopie) ").await;
+    assert_eq!(res.status, StatusCode::CREATED, "{}", res.body);
+    let copy = res.body;
+    assert_ne!(copy["id"], source["id"]);
+    assert_eq!(copy["server_id"], source["server_id"]);
+    assert_eq!(copy["name"], "Moderation (Kopie)");
+    assert_eq!(copy["color"], "teal");
+    assert_eq!(
+        copy["permissions"],
+        json!(["moderate_members", "manage_messages"])
+    );
+    assert_eq!(copy["hoist"], true);
+    assert_eq!(copy["mentionable"], true);
+    assert_eq!(copy["position"], 1);
+    assert_eq!(role_row(&mut member, sid, &rid).await, source, "unchanged");
+
+    let detail = member
+        .send(Method::GET, &format!("/api/servers/{sid}"), None)
+        .await;
+    let limited = detail.body["channels"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|c| c["id"] == channel)
+        .unwrap();
+    let mut access: Vec<Value> = limited["role_ids"].as_array().unwrap().clone();
+    access.sort_by_key(|id| id.as_str().unwrap().to_owned());
+    let mut expected = vec![source["id"].clone(), copy["id"].clone()];
+    expected.sort_by_key(|id| id.as_str().unwrap().to_owned());
+    assert_eq!(access, expected, "the copy reaches the same channels");
+    assert_eq!(
+        roles_of(&mut member, sid, &bob.to_string()).await,
+        json!([rid]),
+        "Bob holds the original only"
+    );
+
+    // A colourless role stays colourless.
+    let res = owner
+        .send(
+            Method::PATCH,
+            &format!("/api/roles/{rid}"),
+            Some(json!({ "color": "none" })),
+        )
+        .await;
+    assert_eq!(res.status, StatusCode::OK, "{}", res.body);
+    let res = duplicate(&mut owner, &rid, "Moderation 2").await;
+    assert_eq!(res.status, StatusCode::CREATED, "{}", res.body);
+    assert_eq!(res.body["color"], "none");
+}
+
+#[sqlx::test]
+async fn a_copy_ranks_directly_below_its_original(pool: PgPool) {
+    let (mut owner, _member, server) = owner_and_member(&pool).await;
+    let sid = uuid(&server["id"]);
+    let lead = owner_role(&mut owner, sid, "Leitung", json!([])).await;
+    owner_role(&mut owner, sid, "Verwaltung", json!([])).await;
+    let regulars = owner_role(&mut owner, sid, "Stammgäste", json!([])).await;
+
+    let res = duplicate(&mut owner, &lead, "Leitung (Kopie)").await;
+    assert_eq!(res.status, StatusCode::CREATED, "{}", res.body);
+    let res = duplicate(&mut owner, &regulars, "Stammgäste (Kopie)").await;
+    assert_eq!(res.status, StatusCode::CREATED, "{}", res.body);
+    let expected: Vec<(String, i64)> = [
+        "Leitung",
+        "Leitung (Kopie)",
+        "Verwaltung",
+        "Stammgäste",
+        "Stammgäste (Kopie)",
+    ]
+    .into_iter()
+    .zip(0..)
+    .map(|(name, position)| (name.to_owned(), position))
+    .collect();
+    assert_eq!(ranking(&mut owner, sid).await, expected);
+}
+
+#[sqlx::test]
+async fn role_copies_are_validated(pool: PgPool) {
+    let (mut owner, _member, server) = owner_and_member(&pool).await;
+    let sid = uuid(&server["id"]);
+    let rid = owner_role(&mut owner, sid, "Moderation", json!([])).await;
+    owner_role(&mut owner, sid, "Stammgäste", json!([])).await;
+
+    for (name, code) in [
+        ("", "required"),
+        ("moderation", "taken"),
+        ("STAMMGÄSTE", "taken"),
+        ("Inhaber", "taken"),
+        ("a\u{1}b", "invalid"),
+    ] {
+        let res = duplicate(&mut owner, &rid, name).await;
+        assert_eq!(field(&res, "name"), code, "{name:?}");
+    }
+    let res = duplicate(&mut owner, &rid, &"x".repeat(33)).await;
+    assert_eq!(field(&res, "name"), "too_long");
+    let res = owner
+        .send(
+            Method::POST,
+            &format!("/api/roles/{rid}/duplicate"),
+            Some(json!({})),
+        )
+        .await;
+    assert_eq!(field(&res, "name"), "required");
+
+    let res = duplicate(&mut owner, &Uuid::new_v4().to_string(), "Neu").await;
+    assert_eq!(res.status, StatusCode::NOT_FOUND, "{}", res.body);
+    let mut outsider = user(&pool, "outsider@example.com", "Cara").await;
+    let res = duplicate(&mut outsider, &rid, "Neu").await;
+    assert_eq!(res.status, StatusCode::NOT_FOUND, "{}", res.body);
+    assert_eq!(ranking(&mut owner, sid).await.len(), 2, "nothing was made");
+
+    for n in 2..50 {
+        insert_role(&pool, sid, &format!("Rolle {n}"), 0, n).await;
+    }
+    let res = duplicate(&mut owner, &rid, "Einundfünfzig").await;
+    assert_eq!(field(&res, "roles"), "too_many");
+    assert_eq!(ranking(&mut owner, sid).await.len(), 50);
+}
+
+#[sqlx::test]
+async fn a_member_copies_only_roles_below_their_own_with_flags_they_hold(pool: PgPool) {
+    let Ranked {
+        mut owner,
+        mut bob,
+        mut cara,
+        sid,
+        lead,
+        admin,
+        regulars,
+    } = ranked(&pool).await;
+
+    // Without manage_server, before the body.
+    for name in ["Kopie", ""] {
+        let res = duplicate(&mut cara, &regulars, name).await;
+        refused(&res, "forbidden");
+    }
+    // The body comes before the rank, the rank before the flags: "Leitung"
+    // carries moderate_members, which Bob lacks.
+    let res = duplicate(&mut bob, &lead, "Verwaltung").await;
+    assert_eq!(field(&res, "name"), "taken");
+    for role in [&lead, &admin] {
+        let res = duplicate(&mut bob, role, "Kopie").await;
+        refused(&res, "role_hierarchy");
+    }
+    let mods = owner_role(&mut owner, sid, "Moderation", json!(["moderate_members"])).await;
+    let res = duplicate(&mut bob, &mods, "Kopie").await;
+    refused(&res, "permission_not_held");
+    assert_eq!(ranking(&mut owner, sid).await.len(), 4, "nothing was made");
+
+    let res = duplicate(&mut bob, &regulars, "Stammgäste (Kopie)").await;
+    assert_eq!(res.status, StatusCode::CREATED, "{}", res.body);
+    assert_eq!(res.body["position"], 3);
+    let res = duplicate(&mut owner, &lead, "Leitung (Kopie)").await;
+    assert_eq!(res.status, StatusCode::CREATED, "the owner copies any role");
 }
