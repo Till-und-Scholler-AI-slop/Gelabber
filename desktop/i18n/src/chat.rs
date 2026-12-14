@@ -166,6 +166,8 @@ crate::strings! {
     mention_here = "Alle, die gerade online sind" | "Everyone online right now";
     mention_here_reached = "Alle, die gerade online waren" | "Everyone who was online then";
     mention_unknown = "Unbekannt" | "Unknown";
+    /// A role token of a role the server no longer has (GEL-107).
+    mention_unknown_role = "unbekannte Rolle" | "unknown role";
     typing_someone = "Jemand" | "Someone";
 
     // GIFs.
@@ -739,6 +741,15 @@ pub fn toast_new_count(place: &str, count: u64) -> String {
     match get() {
         Locale::De => format!("{place} · {count} neu"),
         Locale::En => format!("{place} · {count} new"),
+    }
+}
+
+/// "{n} Mitglieder": how many members hold a mentioned role (GEL-107).
+pub fn mention_role_members(count: u64) -> String {
+    let n = crate::intl::count(count);
+    match get() {
+        Locale::De => plural(count, format!("{n} Mitglied"), format!("{n} Mitglieder")),
+        Locale::En => plural(count, format!("{n} member"), format!("{n} members")),
     }
 }
 

@@ -46,7 +46,7 @@ export function MessageSearch({
 }) {
   const t = useT(chat);
   const userId = useUserId();
-  const { members, me } = useMentions();
+  const { members, roles, me } = useMentions();
   const generation = scopeGeneration();
   // The hit opened in its context, until the query changes underneath it.
   const [opened, setOpened] = useState<{ q: string; id: string } | null>(null);
@@ -140,8 +140,11 @@ export function MessageSearch({
               aria-label={t("search.hitLabel", {
                 name: message.author.name,
                 text:
-                  readableMentions(plainText(message.content), members) ||
-                  t("notify.file"),
+                  readableMentions(
+                    plainText(message.content),
+                    members,
+                    roles,
+                  ) || t("notify.file"),
               })}
               className="lr-search-hit"
             >
@@ -156,6 +159,7 @@ export function MessageSearch({
                   content={message.content}
                   renderMention={mentionRenderer(
                     members,
+                    roles,
                     me,
                     message.content,
                     messagePing(message),

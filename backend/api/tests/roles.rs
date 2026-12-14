@@ -1767,6 +1767,19 @@ async fn nobody_leaves_the_role_that_gives_them_manage_server(pool: PgPool) {
 /// seen by every member in the server's detail.
 #[sqlx::test]
 async fn hoist_round_trips_and_follows_the_rank(pool: PgPool) {
+    a_switch_round_trips_and_follows_the_rank(&pool, "hoist").await;
+}
+
+/// GEL-107: "Jeder darf diese Rolle erwähnen" is the role's `mentionable`,
+/// under the same rules as `hoist`.
+#[sqlx::test]
+async fn mentionable_round_trips_and_follows_the_rank(pool: PgPool) {
+    a_switch_round_trips_and_follows_the_rank(&pool, "mentionable").await;
+}
+
+/// The role's boolean `switch`: off for a new role, set on create and edit
+/// like the name, and seen by every member in the server's detail.
+async fn a_switch_round_trips_and_follows_the_rank(pool: &PgPool, switch: &str) {
     let Ranked {
         mut owner,
         mut bob,
@@ -1775,41 +1788,41 @@ async fn hoist_round_trips_and_follows_the_rank(pool: PgPool) {
         lead,
         regulars,
         ..
-    } = ranked(&pool).await;
-    assert_eq!(role_row(&mut cara, sid, &regulars).await["hoist"], false);
+    } = ranked(pool).await;
+    assert_eq!(role_row(&mut cara, sid, &regulars).await[switch], false);
 
     let res = create_role(
         &mut owner,
         sid,
-        json!({ "name": "Gäste", "color": "green", "hoist": true }),
+        json!({ "name": "Gäste", "color": "green", switch: true }),
     )
     .await;
     assert_eq!(res.status, StatusCode::CREATED, "{}", res.body);
-    assert_eq!(res.body["hoist"], true);
+    assert_eq!(res.body[switch], true);
     let guests = res.body["id"].as_str().unwrap().to_owned();
-    assert_eq!(role_row(&mut cara, sid, &guests).await["hoist"], true);
+    assert_eq!(role_row(&mut cara, sid, &guests).await[switch], true);
 
-    // Bob manages the server below "Leitung": he lists "Stammgäste" apart,
-    // not "Leitung". Only `hoist` changes.
+    // Bob manages the server below "Leitung": he turns it on for
+    // "Stammgäste", not for "Leitung". Only the switch changes.
     let res = bob
         .send(
             Method::PATCH,
             &format!("/api/roles/{regulars}"),
-            Some(json!({ "hoist": true })),
+            Some(json!({ switch: true })),
         )
         .await;
     assert_eq!(res.status, StatusCode::OK, "{}", res.body);
-    assert_eq!(res.body["hoist"], true);
+    assert_eq!(res.body[switch], true);
     assert_eq!(res.body["name"], "Stammgäste");
     let res = bob
         .send(
             Method::PATCH,
             &format!("/api/roles/{lead}"),
-            Some(json!({ "hoist": true })),
+            Some(json!({ switch: true })),
         )
         .await;
     refused(&res, "role_hierarchy");
-    assert_eq!(role_row(&mut cara, sid, &lead).await["hoist"], false);
+    assert_eq!(role_row(&mut cara, sid, &lead).await[switch], false);
 
     // Another edit keeps it; `false` takes it back.
     let res = owner
@@ -1819,23 +1832,23 @@ async fn hoist_round_trips_and_follows_the_rank(pool: PgPool) {
             Some(json!({ "color": "pink" })),
         )
         .await;
-    assert_eq!(res.body["hoist"], true, "{}", res.body);
+    assert_eq!(res.body[switch], true, "{}", res.body);
     let res = owner
         .send(
             Method::PATCH,
             &format!("/api/roles/{regulars}"),
-            Some(json!({ "hoist": false })),
+            Some(json!({ switch: false })),
         )
         .await;
-    assert_eq!(res.body["hoist"], false, "{}", res.body);
-    assert_eq!(role_row(&mut cara, sid, &regulars).await["hoist"], false);
+    assert_eq!(res.body[switch], false, "{}", res.body);
+    assert_eq!(role_row(&mut cara, sid, &regulars).await[switch], false);
 
     // Not a boolean: the body does not match.
     let res = owner
         .send(
             Method::PATCH,
             &format!("/api/roles/{regulars}"),
-            Some(json!({ "hoist": "yes" })),
+            Some(json!({ switch: "yes" })),
         )
         .await;
     assert_eq!(res.status, StatusCode::BAD_REQUEST, "{}", res.body);

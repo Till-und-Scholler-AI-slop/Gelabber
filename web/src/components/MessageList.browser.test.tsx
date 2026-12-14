@@ -90,7 +90,13 @@ function tree(
   return (
     <QueryClientProvider client={queryClient}>
       <MentionContext.Provider
-        value={{ members: [], mentionable: [], me: "u1", keywords: false }}
+        value={{
+          members: [],
+          mentionable: [],
+          roles: [],
+          me: "u1",
+          keywords: false,
+        }}
       >
         <button type="button">Davor</button>
         <div style={{ height: 500, display: "flex", flexDirection: "column" }}>

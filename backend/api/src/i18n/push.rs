@@ -126,6 +126,14 @@ pub fn unknown_user(locale: Locale) -> &'static str {
     }
 }
 
+/// A mention of a role not of the server (GEL-107), without the `@`.
+pub fn unknown_role(locale: Locale) -> &'static str {
+    match locale {
+        Locale::De => "unbekannte Rolle",
+        Locale::En => "unknown role",
+    }
+}
+
 /// A message that is only a GIF.
 pub fn gif(locale: Locale) -> &'static str {
     match locale {
@@ -187,6 +195,7 @@ mod tests {
         assert_eq!(message_deleted(en), "Message deleted");
         assert_eq!(unnamed_channel(en), "Channel");
         assert_eq!(unknown_user(en), "Unknown");
+        assert_eq!(unknown_role(en), "unknown role");
         assert_eq!(gif(en), "GIF");
         assert_eq!(file(en), "File");
     }

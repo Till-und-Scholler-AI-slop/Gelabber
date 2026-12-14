@@ -32,6 +32,7 @@ function role(id: string, position: number, hoist: boolean): ServerRole {
     permissions: [],
     position,
     hoist,
+    mentionable: false,
     created_at: at,
   };
 }

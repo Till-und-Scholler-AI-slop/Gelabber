@@ -32,7 +32,7 @@ macro_rules! message_columns {
                   ELSE m.revision END AS revision, \
              m.created_order, m.gif, \
              mentions_seen_by(m.mentions, m.hidden_mentions, $", $n, ") AS mentions, \
-             m.mentions_everyone, \
+             m.mentions_everyone, m.mention_roles, \
              CASE WHEN m.author_id = $", $n, " THEN m.sender_only_descriptions END AS own_descriptions, \
              COALESCE(m.author_id = $", $n, " AND m.sender_only_content IS NOT NULL, false) AS own_text, \
              COALESCE((SELECT jsonb_agg(jsonb_build_object('emoji', r.emoji, 'user_ids', r.user_ids) ORDER BY r.emoji) \
@@ -128,6 +128,9 @@ pub struct Message {
     pub hidden_mentions: Vec<Uuid>,
     /// `@everyone`: every member of the conversation is mentioned.
     pub mention_everyone: bool,
+    /// The roles the message mentions with effect (GEL-107), in text order;
+    /// their holders it reached are among `mentions`.
+    pub mention_roles: Vec<Uuid>,
     /// The message this one answers (issue #251).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub reply: Option<replies::Reply>,
@@ -181,6 +184,7 @@ struct MessageRow {
     /// `mentions_seen_by(m.mentions, m.hidden_mentions, <viewer>)` (GEL-43).
     mentions: Vec<Uuid>,
     mentions_everyone: bool,
+    mention_roles: Vec<Uuid>,
     /// Only [`MESSAGE_BY_ID_SQL`] reads it; lists filter by viewer instead.
     #[sqlx(default)]
     sender_only: bool,
@@ -212,6 +216,7 @@ impl From<MessageRow> for Message {
             mentions: row.mentions,
             hidden_mentions: row.hidden_mentions,
             mention_everyone: row.mentions_everyone,
+            mention_roles: row.mention_roles,
             reply: None,
             previews: Vec::new(),
             nonce: None,
@@ -266,6 +271,7 @@ struct MessageInsert {
     mentions: Vec<Uuid>,
     hidden_mentions: Vec<Uuid>,
     mentions_everyone: bool,
+    mention_roles: Vec<Uuid>,
     /// After an edit: the alt texts the author still keeps for themselves.
     #[sqlx(default)]
     own_descriptions: Option<sqlx::types::Json<BTreeMap<Uuid, Option<String>>>>,
@@ -297,6 +303,7 @@ impl MessageInsert {
             mentions,
             hidden_mentions: hidden,
             mention_everyone: self.mentions_everyone,
+            mention_roles: self.mention_roles,
             reply: None,
             previews: Vec::new(),
             nonce: None,
@@ -531,9 +538,9 @@ async fn send_message(
         other => other,
     };
     let row = sqlx::query_as::<_, MessageInsert>(
-        "INSERT INTO messages (channel_id, author_id, content, gif, mentions, mentions_everyone, reply_to, here_users, sender_only, hidden_mentions, client_nonce) \
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11) \
-         RETURNING id, channel_id, content, created_at, edited_at, revision, created_order, gif, mentions, hidden_mentions, mentions_everyone",
+        "INSERT INTO messages (channel_id, author_id, content, gif, mentions, mentions_everyone, reply_to, here_users, sender_only, hidden_mentions, client_nonce, mention_roles) \
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12) \
+         RETURNING id, channel_id, content, created_at, edited_at, revision, created_order, gif, mentions, hidden_mentions, mentions_everyone, mention_roles",
     )
     .bind(channel_id)
     .bind(user.id)
@@ -546,6 +553,7 @@ async fn send_message(
     .bind(sender_only)
     .bind(&mentioned.hidden)
     .bind(body.nonce)
+    .bind(&mentioned.roles)
     .fetch_one(&mut *tx)
     .await?;
     let bound =
@@ -797,11 +805,12 @@ async fn update_message(
              edited_at = CASE WHEN COALESCE(sender_only_content, content) IS DISTINCT FROM $2 \
                  THEN now() ELSE edited_at END, \
              mentions = $3, mentions_everyone = $4, here_users = $5, hidden_mentions = $6, \
+             mention_roles = $8, \
              sender_only_content = NULL, sender_only_edited_at = NULL, \
              sender_only_descriptions = NULLIF(sender_only_descriptions - $7::text[], '{}'::jsonb) \
          WHERE id = $1 \
          RETURNING id, channel_id, content, created_at, edited_at, revision, created_order, gif, mentions, hidden_mentions, mentions_everyone, \
-                   sender_only_descriptions AS own_descriptions",
+                   mention_roles, sender_only_descriptions AS own_descriptions",
     )
     .bind(message_id)
     .bind(&content)
@@ -810,6 +819,7 @@ async fn update_message(
     .bind(&mentioned.here_users)
     .bind(&mentioned.hidden)
     .bind(described_ids(&descriptions))
+    .bind(&mentioned.roles)
     .fetch_optional(&mut *tx)
     .await?
     .ok_or(ApiError::NotFound)?;

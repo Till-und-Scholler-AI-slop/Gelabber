@@ -67,6 +67,8 @@ crate::strings! {
         | "Show members separately in the member list";
     roles_hoist_hint = "Wer die Rolle hat und online ist, steht in der Mitgliederliste unter ihr."
         | "Online members with this role are listed under it in the member list.";
+    roles_mentionable_label = "Jeder darf diese Rolle erwähnen"
+        | "Anyone can mention this role";
     roles_permissions_label = "Rechte" | "Permissions";
     roles_owner_text = "Der Inhaber hat immer alle Rechte und sieht jeden Kanal."
         | "The owner always has every permission and sees every channel.";
@@ -210,6 +212,16 @@ crate::strings! {
     join_requests_empty = "Keine offenen Anfragen." | "No open requests.";
     join_requests_accept = "Annehmen" | "Accept";
     join_requests_decline = "Ablehnen" | "Decline";
+}
+
+/// The hint under "Jeder darf diese Rolle erwähnen" (GEL-107): who reaches
+/// the role `role` otherwise, named by the permission's own label.
+pub fn roles_mentionable_hint(role: &str) -> String {
+    let permission = permission_mention_everyone_label();
+    match get() {
+        Locale::De => format!("Sonst erreicht @{role} nur, wer „{permission}“ verwenden darf."),
+        Locale::En => format!("Otherwise only members who may use “{permission}” reach @{role}."),
+    }
 }
 
 /// "Mitglieder ({count})".

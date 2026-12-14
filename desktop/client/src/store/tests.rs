@@ -23,6 +23,7 @@ fn message(n: u128, secs: i64, revision: i64) -> Message {
         gif: None,
         mentions: vec![],
         mention_everyone: false,
+        mention_roles: vec![],
         reply: None,
         previews: vec![],
         nonce: None,
@@ -1002,6 +1003,10 @@ fn excerpt_matches_the_server() {
     assert!(e.ends_with('…'));
     assert_eq!(excerpt("x\n\ny  z"), "x y z");
     assert_eq!(excerpt("a || b"), "a || b");
+    // A role's token is not cut either (GEL-107).
+    let role = "<@&00000000-0000-0000-0000-000000000001>";
+    let cut = excerpt(&format!("{}{role}", "a".repeat(90)));
+    assert_eq!(cut, format!("{}…", "a".repeat(90)));
 }
 
 #[test]

@@ -300,6 +300,7 @@ mod tests {
             permissions: Vec::new(),
             position,
             hoist: false,
+            mentionable: false,
             created_at: chrono::DateTime::from_timestamp(0, 0).unwrap(),
         }
     }

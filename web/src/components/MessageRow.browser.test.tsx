@@ -383,7 +383,13 @@ describe("a row that cannot be drawn", () => {
   const rows = (...shown: Message[]) => (
     <QueryClientProvider client={new QueryClient()}>
       <MentionContext.Provider
-        value={{ members: [], mentionable: [], me: "u1", keywords: false }}
+        value={{
+          members: [],
+          mentionable: [],
+          roles: [],
+          me: "u1",
+          keywords: false,
+        }}
       >
         {shown.map(row)}
       </MentionContext.Provider>
@@ -876,5 +882,62 @@ describe("the author's role colour (GEL-321)", () => {
     const name = screen.container.querySelector(".lr-message-author");
     expect(name?.textContent).toBe("Ada");
     expect(name?.querySelector(".role-name")).toBeNull();
+  });
+});
+
+describe("role mentions (GEL-107)", () => {
+  const MOD = "0190f7a2-0000-7000-8000-0000000000a1";
+  const mentioning: Message = {
+    ...message,
+    author: { id: "u2", name: "Bea", avatar_url: null },
+    content: `Kann <@&${MOD}> helfen?`,
+    mentions: ["u1", "u3"],
+    mention_roles: [MOD],
+  };
+  const row = (holders: string[]) => (
+    <MentionContext.Provider
+      value={{
+        members: [],
+        mentionable: [],
+        roles: [
+          {
+            id: MOD,
+            name: "Moderation",
+            color: "green",
+            mentionable: true,
+            holders,
+          },
+        ],
+        me: "u1",
+        keywords: false,
+      }}
+    >
+      {rowElement(mentioning, () => {}, { mine: false })}
+    </MentionContext.Provider>
+  );
+
+  it("opens the role's name and how many hold it from its chip", async () => {
+    const screen = await render(row(["u1", "u3"]));
+    const chip = screen.getByRole("button", { name: "@Moderation" });
+    await chip.click();
+    const card = page.getByRole("dialog", { name: "Moderation" });
+    await expect.element(card).toBeVisible();
+    await expect.element(card.getByText("Moderation")).toBeVisible();
+    await expect.element(card.getByText("2 Mitglieder")).toBeVisible();
+    await userEvent.keyboard("{Escape}");
+    await expect.element(card).not.toBeInTheDocument();
+    await expect.element(chip).toHaveFocus();
+  });
+
+  it("counts one holder as „1 Mitglied“", async () => {
+    const screen = await render(row(["u3"]));
+    await screen.getByRole("button", { name: "@Moderation" }).click();
+    await expect
+      .element(
+        page
+          .getByRole("dialog", { name: "Moderation" })
+          .getByText("1 Mitglied"),
+      )
+      .toBeVisible();
   });
 });

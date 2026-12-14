@@ -2452,6 +2452,39 @@ video.lr-preview-media {
   background: color-mix(in srgb, var(--lr-warning) 26%, transparent);
   color: var(--lr-text);
 }
+/* A role mentioned with effect (GEL-107): a chip tinted in the role's
+   colour, its name in that colour where the theme reads it (RoleName),
+   else in the text colour with the role's dot. It opens a small card. */
+.lr-mention--role {
+  border: 0;
+  font: inherit;
+  font-weight: 600;
+  line-height: inherit;
+  background: color-mix(in srgb, var(--role-color) 16%, transparent);
+  color: var(--lr-text);
+}
+button.lr-mention--role {
+  cursor: pointer;
+}
+button.lr-mention--role:focus-visible {
+  outline: 2px solid var(--lr-accent);
+  outline-offset: 1px;
+}
+.lr-mention--role.is-me .role-name {
+  color: inherit;
+}
+.lr-mention--role.is-me .role-name__dot {
+  display: inline-block;
+}
+.lr-role-card__name {
+  margin: 0;
+  font-weight: 600;
+}
+.lr-role-card__count {
+  margin: 2px 0 0;
+  font: var(--lr-type-meta);
+  color: var(--lr-muted);
+}
 .lr-message-row.is-mentioned {
   background: color-mix(in srgb, var(--lr-warning) 9%, var(--lr-bg));
   box-shadow: inset 2px 0 0 var(--lr-warning);

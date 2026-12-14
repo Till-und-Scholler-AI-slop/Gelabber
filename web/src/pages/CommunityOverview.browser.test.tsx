@@ -148,6 +148,7 @@ async function mountMissedCard() {
         alone={false}
         reply={null}
         members={[]}
+        roles={[]}
       />
     ),
   });

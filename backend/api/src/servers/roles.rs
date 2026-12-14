@@ -60,7 +60,7 @@ const ROLE_MEMBERS_MAX: usize = 50;
 /// The select list that builds a [`Role`] from `server_roles`.
 macro_rules! role_columns {
     () => {
-        "id, server_id, name, color, permissions, position, hoist, created_at"
+        "id, server_id, name, color, permissions, position, hoist, mentionable, created_at"
     };
 }
 
@@ -78,6 +78,9 @@ pub struct Role {
     /// Online holders are listed under the role in the member list
     /// (GEL-321), under their highest such role.
     pub hoist: bool,
+    /// Anyone may mention the role (GEL-107); otherwise only who holds
+    /// `mention_everyone`.
+    pub mentionable: bool,
     pub created_at: DateTime<Utc>,
 }
 
@@ -88,6 +91,7 @@ pub struct CreateRoleBody {
     pub color: Option<String>,
     pub permissions: Option<Vec<String>>,
     pub hoist: Option<bool>,
+    pub mentionable: Option<bool>,
 }
 
 #[derive(Debug, Default, Deserialize)]
@@ -97,6 +101,7 @@ pub struct UpdateRoleBody {
     /// Full replacement of the role's flag set, as names.
     pub permissions: Option<Vec<String>>,
     pub hoist: Option<bool>,
+    pub mentionable: Option<bool>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -208,8 +213,8 @@ async fn create_role(
     member.require_held(permissions)?;
 
     let role = sqlx::query_as::<_, Role>(concat!(
-        "INSERT INTO server_roles (server_id, name, color, permissions, hoist, position) \
-         VALUES ($1, $2, $3, $4, $5, \
+        "INSERT INTO server_roles (server_id, name, color, permissions, hoist, mentionable, position) \
+         VALUES ($1, $2, $3, $4, $5, $6, \
                  (SELECT COALESCE(max(position) + 1, 0) FROM server_roles WHERE server_id = $1)) \
          RETURNING ",
         role_columns!()
@@ -219,6 +224,7 @@ async fn create_role(
     .bind(color)
     .bind(permissions.bits())
     .bind(body.hoist.unwrap_or(false))
+    .bind(body.mentionable.unwrap_or(false))
     .fetch_one(&mut *tx)
     .await?;
     tx.commit().await?;
@@ -280,8 +286,13 @@ async fn update_role(
         // Taking away a flag one lacks is fine; only additions are grants.
         member.require_held(flags.minus(current.permissions))?;
     }
-    let hoist = body.hoist;
-    if name.is_none() && color.is_none() && permissions.is_none() && hoist.is_none() {
+    let (hoist, mentionable) = (body.hoist, body.mentionable);
+    if name.is_none()
+        && color.is_none()
+        && permissions.is_none()
+        && hoist.is_none()
+        && mentionable.is_none()
+    {
         return Ok(Json(current));
     }
 
@@ -297,6 +308,7 @@ async fn update_role(
              color = COALESCE($3, color), \
              permissions = COALESCE($4, permissions), \
              hoist = COALESCE($5, hoist), \
+             mentionable = COALESCE($6, mentionable), \
              updated_at = now() \
          WHERE id = $1 \
          RETURNING ",
@@ -307,6 +319,7 @@ async fn update_role(
     .bind(color)
     .bind(permissions.map(Permissions::bits))
     .bind(hoist)
+    .bind(mentionable)
     .fetch_one(&mut *tx)
     .await?;
     if let Some(before) = &before {

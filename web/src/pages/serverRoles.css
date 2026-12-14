@@ -190,18 +190,21 @@
   border-top: 1px solid var(--lr-border);
 }
 .roles-permission,
-.roles-hoist {
+.roles-hoist,
+.roles-mentionable {
   min-height: 42px;
   padding-block: 4px;
   border-bottom: 1px solid var(--lr-border);
 }
-/* "In der Mitgliederliste getrennt anzeigen" (GEL-321), one row with a
-   rule above like the permission list. */
+/* "In der Mitgliederliste getrennt anzeigen" (GEL-321) and "Jeder darf
+   diese Rolle erwähnen" (GEL-107) below it, with a rule above like the
+   permission list. */
 .roles-hoist {
   border-top: 1px solid var(--lr-border);
 }
 .roles-permission .ui-choice-text small,
-.roles-hoist .ui-choice-text small {
+.roles-hoist .ui-choice-text small,
+.roles-mentionable .ui-choice-text small {
   line-height: 1.4;
 }
 .roles-permission__note {

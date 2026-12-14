@@ -50,6 +50,9 @@ export type Message = {
   mentions: string[];
   /** `@everyone`: every member is mentioned. */
   mention_everyone: boolean;
+  /** The roles the message mentioned with effect (GEL-107), whose holders
+   * are in `mentions`. A server before v0.19 sends none. */
+  mention_roles?: string[];
   /** The message this one answers; absent when it answers none. */
   reply?: Reply | null;
   /** Link previews (#254), added by an edit event after sending. */

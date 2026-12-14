@@ -1,4 +1,4 @@
-use super::mentions::Member;
+use super::mentions::{self, Member};
 use super::pane::Start;
 use super::{Conversation, chat_state, denied, ensure_workspace, notice, show_conversation};
 use crate::app::AppCtx;
@@ -66,22 +66,19 @@ fn server_conversation(
                 can_send_files: can(Permission::SendFiles),
                 can_moderate: can(Permission::ManageMessages),
                 can_everyone: can(Permission::MentionEveryone),
+                // Names in messages resolve against every member and role.
                 members: detail
                     .members
                     .iter()
-                    .map(|m| Member {
-                        id: m.user_id,
-                        name: m.name.clone(),
-                    })
+                    .map(|m| Member::person(m.user_id, m.name.clone()))
+                    .chain(detail.roles.iter().map(Member::role))
                     .collect(),
                 peer: None,
                 muted: s.read.get(&channel).is_some_and(|r| r.is_muted(now)),
                 mentionable: crate::screens::shell::access::members_who_see(detail, ch)
                     .into_iter()
-                    .map(|m| Member {
-                        id: m.user_id,
-                        name: m.name.clone(),
-                    })
+                    .map(|m| Member::person(m.user_id, m.name.clone()))
+                    .chain(mentions::offered_roles(detail))
                     .collect(),
                 limited: ch.limited,
                 request: None,
@@ -142,15 +139,9 @@ pub fn dm_page(ui: &mut Ui, app: &mut AppCtx, channel: Uuid) {
         let dm = s.dm(channel)?;
         let me = s.me();
         let presence = crate::screens::shell::common::presence(s.presence_of(channel, dm.peer.id));
-        let mut members = vec![Member {
-            id: dm.peer.id,
-            name: dm.peer.name.clone(),
-        }];
+        let mut members = vec![Member::person(dm.peer.id, dm.peer.name.clone())];
         if let Some(me) = me {
-            members.push(Member {
-                id: me.id,
-                name: me.name.clone(),
-            });
+            members.push(Member::person(me.id, me.name.clone()));
         }
         Some(Conversation {
             channel,

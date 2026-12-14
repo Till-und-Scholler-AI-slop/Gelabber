@@ -15,7 +15,7 @@ mod writes;
 use std::collections::{BTreeMap, HashMap, HashSet};
 
 use egui::{Color32, Painter, Pos2, Rect, Stroke, Ui, UiBuilder, pos2, vec2};
-use gelabber_client::{Member, Permission, RoleColor, ServerDetail, ServerRole};
+use gelabber_client::{Member, Permission, RoleColor, RolePatch, ServerDetail, ServerRole};
 use gelabber_i18n::{common, server_settings as texts};
 use uuid::Uuid;
 
@@ -69,8 +69,8 @@ enum Write {
     Permissions(Uuid, u64),
     /// A role's colour, sent alone.
     Color(Uuid, u64),
-    /// Whether a role is shown apart in the member list, sent alone.
-    Hoist(Uuid, u64),
+    /// One of a role's switches, sent alone.
+    Toggle(Uuid, Toggle, u64),
     Rename(Uuid, u64),
     Delete(Uuid),
     /// A member's roles, by user.
@@ -92,7 +92,7 @@ impl Write {
             Self::Create(_) => format!("create_role:{server}"),
             Self::Permissions(id, seq)
             | Self::Color(id, seq)
-            | Self::Hoist(id, seq)
+            | Self::Toggle(id, _, seq)
             | Self::Rename(id, seq) => format!("role:{id}:{seq}"),
             Self::Delete(id) => format!("delete_role:{id}"),
             Self::Member(user, seq) => format!("member_roles:{user}:{seq}"),
@@ -107,7 +107,7 @@ impl Write {
         match self {
             Self::Permissions(_, seq)
             | Self::Color(_, seq)
-            | Self::Hoist(_, seq)
+            | Self::Toggle(_, _, seq)
             | Self::Rename(_, seq)
             | Self::Member(_, seq)
             | Self::Holders(_, seq)
@@ -123,11 +123,43 @@ impl Write {
         match (self, other) {
             (Self::Permissions(a, _), Self::Permissions(b, _))
             | (Self::Color(a, _), Self::Color(b, _))
-            | (Self::Hoist(a, _), Self::Hoist(b, _))
             | (Self::Rename(a, _), Self::Rename(b, _))
             | (Self::Member(a, _), Self::Member(b, _)) => a == b,
+            (Self::Toggle(a, x, _), Self::Toggle(b, y, _)) => a == b && x == y,
             (Self::Base(_), Self::Base(_)) | (Self::Order(_), Self::Order(_)) => true,
             _ => false,
+        }
+    }
+}
+
+/// A role's switches that are no permission, each sent alone.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+enum Toggle {
+    /// "In der Mitgliederliste getrennt anzeigen" (GEL-321).
+    Hoist,
+    /// "Jeder darf diese Rolle erwähnen" (GEL-107).
+    Mentionable,
+}
+
+impl Toggle {
+    /// The server's value.
+    fn of(self, role: &ServerRole) -> bool {
+        match self {
+            Self::Hoist => role.hoist,
+            Self::Mentionable => role.mentionable,
+        }
+    }
+
+    fn patch(self, on: bool) -> RolePatch {
+        match self {
+            Self::Hoist => RolePatch {
+                hoist: Some(on),
+                ..RolePatch::default()
+            },
+            Self::Mentionable => RolePatch {
+                mentionable: Some(on),
+                ..RolePatch::default()
+            },
         }
     }
 }
@@ -145,7 +177,7 @@ struct Flip {
 enum Undo {
     Flip(Flip),
     Color(Uuid, RoleColor),
-    Hoist(Uuid, bool),
+    Toggle(Uuid, Toggle, bool),
 }
 
 /// The key of the question a switch asks before it goes off.
@@ -222,7 +254,7 @@ pub(crate) struct Roles {
     writes: Vec<Write>,
     permissions: HashMap<Uuid, Ahead<Vec<Permission>>>,
     colors: HashMap<Uuid, Ahead<RoleColor>>,
-    hoists: HashMap<Uuid, Ahead<bool>>,
+    toggles: HashMap<(Uuid, Toggle), Ahead<bool>>,
     deleted: HashSet<Uuid>,
     /// Members' role ids, by user.
     members: HashMap<Uuid, Ahead<Vec<Uuid>>>,
@@ -401,10 +433,11 @@ impl Roles {
         self.colors.get(&role.id).map_or(role.color, |a| a.value)
     }
 
-    /// Whether the role is shown apart in the member list, ahead of the
-    /// server.
-    fn hoist(&self, role: &ServerRole) -> bool {
-        self.hoists.get(&role.id).map_or(role.hoist, |a| a.value)
+    /// The role's switch `toggle`, ahead of the server.
+    fn toggle(&self, role: &ServerRole, toggle: Toggle) -> bool {
+        self.toggles
+            .get(&(role.id, toggle))
+            .map_or(toggle.of(role), |a| a.value)
     }
 
     fn flags<'a>(&'a self, role: &'a ServerRole) -> &'a [Permission] {
@@ -611,6 +644,7 @@ mod tests {
             permissions: Vec::new(),
             position,
             hoist: false,
+            mentionable: false,
             created_at: chrono::DateTime::from_timestamp(0, 0).unwrap(),
         }
     }

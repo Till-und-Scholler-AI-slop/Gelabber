@@ -172,7 +172,7 @@ function MessageRowContent({
   // Kept from the mount: a later render, or the same row scrolled back
   // into view, does not play it again.
   const [arrivedAs] = useState(arrival);
-  const { members, me } = useMentions();
+  const { members, roles, me } = useMentions();
   const mentioned = !mine && mentionsMe(message, me);
   const renderMention = useMentionRenderer(message);
   // Kept by message id outside the row (editDrafts.ts): the row unmounts
@@ -196,12 +196,13 @@ function MessageRowContent({
     );
   });
   const sentNames = useMemo(
-    () => namesIn(message.content, members),
-    [message.content, members],
+    () => namesIn(message.content, members, roles),
+    [message.content, members, roles],
   );
   const wireDraft = toWire(
     draft,
     members,
+    roles,
     new Map([...sentNames, ...editSuggestions.picked]),
   );
   const rowRef = useRef<HTMLDivElement>(null);
@@ -275,7 +276,7 @@ function MessageRowContent({
         : rowRef.current;
     setEditFocus(true);
     setEditEmoji(false);
-    setDraft(fromWire(message.content, members));
+    setDraft(fromWire(message.content, members, roles));
   };
   const cancelEdit = finishEditing;
   const saveEdit = () => {
@@ -340,7 +341,7 @@ function MessageRowContent({
 
   const conversation = useContext(ConversationPath);
   const copy = async () => {
-    if (await copyText(fromWire(message.content, members)))
+    if (await copyText(fromWire(message.content, members, roles)))
       notify(translate(chat, "row.copied"));
     else notifyError(new Error(translate(chat, "row.copyFailed")));
   };
@@ -831,7 +832,7 @@ function SendFailure({ attempt }: { attempt: SendAttempt }) {
 function ReplyHeader({ reply }: { reply: Reply }) {
   const t = useT(chat);
   const jumpTo = useContext(JumpTo);
-  const { members } = useMentions();
+  const { members, roles } = useMentions();
   if (reply.deleted || !reply.author)
     return (
       <p className="lr-reply-header is-deleted">
@@ -840,7 +841,8 @@ function ReplyHeader({ reply }: { reply: Reply }) {
       </p>
     );
   const summary =
-    (reply.excerpt && readableMentions(plainText(reply.excerpt), members)) ||
+    (reply.excerpt &&
+      readableMentions(plainText(reply.excerpt), members, roles)) ||
     (reply.has_gif
       ? "GIF" // i18n-ok
       : reply.has_attachment

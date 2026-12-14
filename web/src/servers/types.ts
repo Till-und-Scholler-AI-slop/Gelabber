@@ -86,6 +86,9 @@ export type ServerRole = {
   /** "In der Mitgliederliste getrennt anzeigen" (GEL-321): online holders
    * are listed under the role. */
   hoist: boolean;
+  /** "Jeder darf diese Rolle erwähnen" (GEL-107): anyone may mention it;
+   * else only who may use `@everyone`. */
+  mentionable: boolean;
   created_at: string;
 };
 
@@ -163,6 +166,7 @@ export type CreateRoleInput = {
   color: RoleColor;
   permissions?: Permission[];
   hoist?: boolean;
+  mentionable?: boolean;
 };
 
 /** Full replacement of the fields given. */
@@ -171,6 +175,7 @@ export type UpdateRoleInput = {
   color?: RoleColor;
   permissions?: Permission[];
   hoist?: boolean;
+  mentionable?: boolean;
 };
 
 export type MemberRoles = {

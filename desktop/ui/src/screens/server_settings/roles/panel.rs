@@ -8,8 +8,8 @@ use uuid::Uuid;
 use super::super::hierarchy::{delete_lock, role_lock, switch_lock};
 use super::members::{members_tab, shown_holders};
 use super::switches::{permission_row, switches};
-use super::writes::{request, write_color, write_hoist};
-use super::{Choice, Flip, NameField, Roles, Tab, Write, color_name};
+use super::writes::{request, write_color, write_toggle};
+use super::{Choice, Flip, NameField, Roles, Tab, Toggle, Write, color_name};
 use crate::app::AppCtx;
 use crate::rules::{FormErrors, ROLE_NAME_MAX, field_message, validate_role_name};
 use crate::screens::settings::controls::{self, Confirm};
@@ -265,7 +265,7 @@ fn settings_tab(
         top.y,
     );
     ui.add_space(1.0);
-    let hoist = r.hoist(role);
+    let hoist = r.toggle(role, Toggle::Hoist);
     if permission_row(
         ui,
         (role.id, "hoist"),
@@ -275,7 +275,22 @@ fn settings_tab(
         locked,
         None,
     ) {
-        write_hoist(app, r, server, role.id, !hoist, Some(hoist));
+        let toggle = (role.id, Toggle::Hoist);
+        write_toggle(app, r, server, toggle, !hoist, Some(hoist));
+    }
+    // "Jeder darf diese Rolle erwähnen" (GEL-107), the same kind of row.
+    let mentionable = r.toggle(role, Toggle::Mentionable);
+    if permission_row(
+        ui,
+        (role.id, "mentionable"),
+        texts::roles_mentionable_label(),
+        &texts::roles_mentionable_hint(&role.name),
+        mentionable,
+        locked,
+        None,
+    ) {
+        let toggle = (role.id, Toggle::Mentionable);
+        write_toggle(app, r, server, toggle, !mentionable, Some(mentionable));
     }
     ui.add_space(16.0);
 

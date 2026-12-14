@@ -3,8 +3,14 @@
 //! The composer writes a mention of a user as `<@user-id>`, a token that
 //! survives renames. `@everyone` mentions every member of the conversation,
 //! `@here` the members online when the message is written. Text in code
-//! (`` `…` `` and ``` fenced ``` blocks) mentions nobody. There are no roles
-//! beyond owner and member, so there are no role mentions.
+//! (`` `…` `` and ``` fenced ``` blocks) mentions nobody.
+//!
+//! A role is mentioned as `<@&role-id>` (GEL-107), under the same rules for
+//! code, escapes and links. In a server channel it reaches the role's
+//! holders who see the channel, if the role belongs to the server and is
+//! mentionable or the author holds `mention_everyone`; otherwise it is text.
+//! They are stored among the mentions like named users, so everything that
+//! reads mentions treats them alike. A DM has no roles.
 //!
 //! Only members are kept and never the author: a token for someone outside
 //! the conversation mentions nobody and tells the author nothing.
@@ -18,7 +24,10 @@ use uuid::Uuid;
 
 use super::MessagingChannel;
 use crate::{
-    error::ApiError, previews::urls::prose, servers::permissions::Permission, state::AppState,
+    error::ApiError,
+    previews::urls::prose,
+    servers::{membership::Membership, permissions::Permission},
+    state::AppState,
 };
 
 /// More named users than this are not kept; `@everyone` exists for that.
@@ -34,6 +43,8 @@ pub const EVERYONE_WINDOW: std::time::Duration = std::time::Duration::from_secs(
 #[derive(Debug, Default, PartialEq, Eq)]
 pub struct Parsed {
     pub users: Vec<Uuid>,
+    /// `<@&role-id>` tokens, once each in text order.
+    pub roles: Vec<Uuid>,
     pub everyone: bool,
     pub here: bool,
 }
@@ -70,7 +81,9 @@ impl Granted {
             Some(users) => Some(users.to_vec()),
             None => {
                 let parsed = parse(content);
-                let beyond: Vec<Uuid> = if parsed.here {
+                // Role tokens came after `here_users` was kept: whom a
+                // role reached is never `@here`'s.
+                let beyond: Vec<Uuid> = if parsed.here && parsed.roles.is_empty() {
                     mentions
                         .iter()
                         .filter(|id| !parsed.users.contains(id))
@@ -100,6 +113,9 @@ impl Granted {
 #[derive(Debug, Default, PartialEq, Eq)]
 pub struct Resolved {
     pub users: Vec<Uuid>,
+    /// The roles mentioned with effect, in text order; their holders who
+    /// see the channel are among `users`.
+    pub roles: Vec<Uuid>,
     pub everyone: bool,
     /// Whom `@here` reached in a server channel, named or not; `None`
     /// without a granted `@here`. Stored so an edit can keep them.
@@ -133,24 +149,31 @@ fn has_keyword(text: &str, word: &str) -> bool {
 pub fn parse(content: &str) -> Parsed {
     let text = prose(content);
     let mut users = Vec::new();
+    let mut roles = Vec::new();
     let mut rest = text.as_str();
     while let Some(start) = rest.find("<@") {
         let plain = escaped(rest, start);
         rest = &rest[start + 2..];
         let Some(end) = rest.find('>') else { break };
+        let (list, id) = match rest[..end].strip_prefix('&') {
+            Some(role) => (&mut roles, role),
+            None => (&mut users, &rest[..end]),
+        };
         // Not a token: look for the next `<@` right after this one, since
         // the `>` found may close a real token further on.
-        let Ok(id) = Uuid::parse_str(&rest[..end]) else {
+        let Ok(id) = Uuid::parse_str(id) else {
             continue;
         };
-        if !plain && !users.contains(&id) {
-            users.push(id);
+        if !plain && !list.contains(&id) {
+            list.push(id);
         }
         rest = &rest[end + 1..];
     }
     users.truncate(MAX_USERS);
+    roles.truncate(MAX_USERS);
     Parsed {
         users,
+        roles,
         everyone: has_keyword(&text, "everyone"),
         here: has_keyword(&text, "here"),
     }
@@ -180,6 +203,7 @@ pub(crate) async fn resolve(
             .await?;
             Ok(Resolved {
                 users,
+                roles: Vec::new(),
                 everyone: parsed.everyone || parsed.here,
                 here_users: None,
                 hidden: Vec::new(),
@@ -209,6 +233,8 @@ pub(crate) async fn resolve(
                         .is_ok());
             let everyone = crowd && parsed.everyone;
             let here = crowd && parsed.here && !parsed.everyone;
+            let (roles, holders) =
+                reach_roles(state, member, channel.id, author, &parsed.roles).await?;
             let mut reached = Vec::new();
             let mut invisible = Vec::new();
             if here && let Some(before) = &granted.here_users {
@@ -237,11 +263,15 @@ pub(crate) async fn resolve(
                     }
                 }
             }
-            // An invisible member the text names counts as offline: the name
-            // reaches them, `@here` does not, so dropping the name later does
-            // not show that `@here` had reached them.
-            reached.retain(|id| !(invisible.contains(id) && parsed.users.contains(id)));
+            // An invisible member the text names, or a role of theirs,
+            // counts as offline: the name reaches them, `@here` does not, so
+            // dropping the name later does not show that `@here` had reached
+            // them.
+            reached.retain(|id| {
+                !(invisible.contains(id) && (parsed.users.contains(id) || holders.contains(id)))
+            });
             let mut wanted = parsed.users;
+            wanted.extend(holders);
             wanted.extend(reached.iter().copied());
             // Only members who see the channel: a limited one mentions nobody
             // outside its roles.
@@ -273,12 +303,55 @@ pub(crate) async fn resolve(
                 .collect();
             Ok(Resolved {
                 users,
+                roles,
                 everyone,
                 here_users,
                 hidden,
             })
         }
     }
+}
+
+/// The roles among `tokens` that `member` mentions with effect, in text
+/// order: of this server, and mentionable or the author holds
+/// `mention_everyone`. With them the first [`MAX_HERE`] of their holders
+/// who see `channel`, never the author.
+async fn reach_roles(
+    state: &AppState,
+    member: &Membership,
+    channel: Uuid,
+    author: Uuid,
+    tokens: &[Uuid],
+) -> Result<(Vec<Uuid>, Vec<Uuid>), ApiError> {
+    if tokens.is_empty() {
+        return Ok((Vec::new(), Vec::new()));
+    }
+    let roles: Vec<Uuid> = sqlx::query_scalar(
+        "SELECT r.id FROM unnest($2::uuid[]) WITH ORDINALITY AS t(id, n) \
+         JOIN server_roles r ON r.id=t.id \
+         WHERE r.server_id=$1 AND (r.mentionable OR $3) ORDER BY t.n",
+    )
+    .bind(member.server.id)
+    .bind(tokens)
+    .bind(member.can(Permission::MentionEveryone))
+    .fetch_all(&state.db)
+    .await?;
+    if roles.is_empty() {
+        return Ok((roles, Vec::new()));
+    }
+    let holders: Vec<Uuid> = sqlx::query_scalar(
+        "SELECT DISTINCT user_id FROM server_member_roles \
+         WHERE server_id=$1 AND role_id=ANY($2) AND user_id<>$3 \
+         AND channel_visible_to($4, user_id) ORDER BY user_id LIMIT $5",
+    )
+    .bind(member.server.id)
+    .bind(&roles)
+    .bind(author)
+    .bind(channel)
+    .bind(MAX_HERE as i64)
+    .fetch_all(&state.db)
+    .await?;
+    Ok((roles, holders))
 }
 
 #[cfg(test)]
@@ -431,6 +504,54 @@ mod tests {
         assert!(parse("it`s @everyone").everyone);
         // Code directly next to a keyword does not glue words together.
         assert!(parse("`x`@here").here);
+    }
+
+    /// GEL-107: `<@&id>` names a role, apart from the users, once each in
+    /// text order.
+    #[test]
+    fn role_tokens_name_roles_apart_from_users() {
+        let parsed = parse(&format!("<@&{B}> hi <@{A}> <@&{A}> <@&{B}>"));
+        assert_eq!(parsed.roles, ids(&[B, A]));
+        assert_eq!(parsed.users, ids(&[A]));
+        assert!(parse("<@&not-a-uuid> <@&").roles.is_empty());
+        assert!(parse(&format!("<@&{A}")).roles.is_empty());
+        assert!(parse(&format!("<@& {A}>")).roles.is_empty());
+        // A broken role token does not swallow the real one after it.
+        assert_eq!(parse(&format!("x <@& y <@&{A}>")).roles, ids(&[A]));
+        assert_eq!(parse(&format!("<@&<@{A}> <@&{B}>")).users, ids(&[A]));
+        assert_eq!(parse(&format!("<@&<@{A}> <@&{B}>")).roles, ids(&[B]));
+        assert!(parse(&format!("<@&{A}>")).users.is_empty());
+    }
+
+    #[test]
+    fn role_tokens_follow_the_text_rules() {
+        // Escaped, in code or inside a link: text.
+        assert!(parse(&format!(r"\<@&{A}>")).roles.is_empty());
+        assert_eq!(parse(&format!(r"\\<@&{A}>")).roles, ids(&[A]));
+        let parsed = parse(&format!("`<@&{A}>` ```\n<@&{B}>\n```"));
+        assert!(parsed.roles.is_empty());
+        assert_eq!(parse(&format!("(<@&{A}>)")).roles, ids(&[A]));
+        // Next to a link exactly as a user token is.
+        for around in [
+            "https://example.org/{}",
+            "<https://example.org/{}>",
+            "x`c`{}",
+        ] {
+            let role = parse(&around.replace("{}", &format!("<@&{A}>"))).roles;
+            let user = parse(&around.replace("{}", &format!("<@{A}>"))).users;
+            assert_eq!(role, user, "{around}");
+        }
+    }
+
+    /// A role mention adds holders beyond the named users; they are no
+    /// `@here` of a message from before `here_users` was kept.
+    #[test]
+    fn granted_does_not_read_here_from_whom_a_role_reached() {
+        let text = format!("@here <@&{B}>");
+        assert_eq!(
+            Granted::of(&text, false, &ids(&[A, B]), None, &[]),
+            Granted::default()
+        );
     }
 
     #[test]

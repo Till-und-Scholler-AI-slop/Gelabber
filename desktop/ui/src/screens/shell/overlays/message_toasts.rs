@@ -4,6 +4,8 @@
 //! and mute allow it. A burst in one channel stacks onto one card. Also
 //! hands the client's other notices (kicked, banned, errors) to the toasts.
 
+use std::collections::HashMap;
+
 use egui::{Id, Order, Rangef, Rect, Sense, Stroke, StrokeKind, Ui, Vec2, pos2};
 use gelabber_client::{ChannelKind, Message, Notice, NotificationLevel, SettingScope};
 use gelabber_i18n::{chat, shell};
@@ -12,6 +14,7 @@ use uuid::Uuid;
 use crate::app::AppCtx;
 use crate::icons::Icon;
 use crate::route::Route;
+use crate::screens::chat::mentions;
 use crate::screens::settings::prefs;
 use crate::screens::shell::common::{self, line};
 use crate::screens::shell::top_notices;
@@ -213,32 +216,6 @@ pub fn preview_text(content: &str, has_attachment: bool, gif: bool) -> String {
     } else {
         chat::notify_new_message().into()
     }
-}
-
-/// `readableMentions`: `<@id>` as `@Name`, unknown people as `@Unbekannt`.
-fn readable(content: &str, names: &[(Uuid, String)]) -> String {
-    let mut out = String::with_capacity(content.len());
-    let mut rest = content;
-    while let Some(start) = rest.find("<@") {
-        out.push_str(&rest[..start]);
-        let tail = &rest[start + 2..];
-        if tail.len() > 36
-            && tail.as_bytes()[36] == b'>'
-            && let Ok(id) = Uuid::parse_str(&tail[..36])
-        {
-            out.push('@');
-            match names.iter().find(|(u, _)| *u == id) {
-                Some((_, name)) => out.push_str(name),
-                None => out.push_str(chat::mention_unknown()),
-            }
-            rest = &tail[37..];
-            continue;
-        }
-        out.push_str("<@");
-        rest = tail;
-    }
-    out.push_str(rest);
-    out
 }
 
 /// The words after the on-air tag: " in {voice}" (chat `toast.live`
@@ -484,10 +461,13 @@ fn incoming(app: &AppCtx, server: Uuid, message: &Message) -> Option<Incoming> {
             Some(dm) => (
                 // The author already names a DM: the place says what it is.
                 chat::toast_direct_message().to_owned(),
-                vec![
-                    (me, s.me().map(|m| m.name.clone()).unwrap_or_default()),
-                    (dm.peer.id, dm.peer.name.clone()),
-                ],
+                HashMap::from([
+                    (
+                        me.to_string(),
+                        s.me().map(|m| m.name.clone()).unwrap_or_default(),
+                    ),
+                    (dm.peer.id.to_string(), dm.peer.name.clone()),
+                ]),
             ),
             None => {
                 let detail = s.detail(server);
@@ -498,19 +478,12 @@ fn incoming(app: &AppCtx, server: Uuid, message: &Message) -> Option<Incoming> {
                     |c| channel_label(&c.name, voice_chat),
                 );
                 let label = with_server(&place, detail.map(|d| d.server.name.as_str()));
-                let names = detail
-                    .map(|d| {
-                        d.members
-                            .iter()
-                            .map(|m| (m.user_id, m.name.clone()))
-                            .collect()
-                    })
-                    .unwrap_or_default();
+                let names = detail.map(mentions::server_names).unwrap_or_default();
                 (label, names)
             }
         };
         let preview = preview_text(
-            &readable(
+            &mentions::readable(
                 &crate::screens::chat::markdown::plain_text(&message.content),
                 &names,
             ),
@@ -894,11 +867,9 @@ mod tests {
         let long = "x".repeat(200);
         assert_eq!(preview_text(&long, false, false).chars().count(), 138);
         let id = Uuid::from_u128(7);
+        let names = HashMap::from([(id.to_string(), "Lena".to_owned())]);
         assert_eq!(
-            readable(
-                &format!("hi <@{id}> <@{}>", Uuid::from_u128(8)),
-                &[(id, "Lena".into())]
-            ),
+            mentions::readable(&format!("hi <@{id}> <@{}>", Uuid::from_u128(8)), &names),
             "hi @Lena @Unbekannt"
         );
     }

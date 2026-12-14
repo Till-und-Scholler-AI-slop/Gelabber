@@ -223,6 +223,206 @@ async fn an_edit_changes_what_a_message_mentions(pool: PgPool) {
     assert_eq!(row(&mut b, &channel).await["mention_count"], 0);
 }
 
+/// GEL-107: a member of `world`'s server, not holding any role.
+async fn joined(pool: &PgPool, world: &mut World, email: &str, name: &str) -> Client {
+    let mut client = user(pool, email, name).await;
+    let invite = world
+        .a
+        .send(
+            Method::POST,
+            &format!("/api/servers/{}/invites", world.server),
+            Some(json!({})),
+        )
+        .await;
+    let code = invite.body["code"].as_str().unwrap();
+    let res = client
+        .send(Method::POST, &format!("/api/invites/{code}/join"), None)
+        .await;
+    assert_eq!(res.status, StatusCode::OK, "{}", res.body);
+    client
+}
+
+/// A role of `world`'s server, created by its owner and given to `holders`.
+async fn role(world: &mut World, name: &str, mentionable: bool, holders: &[&str]) -> String {
+    let res = world
+        .a
+        .send(
+            Method::POST,
+            &format!("/api/servers/{}/roles", world.server),
+            Some(json!({"name": name, "color": "green", "mentionable": mentionable})),
+        )
+        .await;
+    assert_eq!(res.status, StatusCode::CREATED, "{}", res.body);
+    let role = res.body["id"].as_str().unwrap().to_owned();
+    let res = world
+        .a
+        .send(
+            Method::POST,
+            &format!("/api/roles/{role}/members"),
+            Some(json!({"add": holders})),
+        )
+        .await;
+    assert!(res.status.is_success(), "{}", res.body);
+    role
+}
+
+/// User ids in the order mentions are stored.
+fn sorted(ids: &[&str]) -> Value {
+    let mut ids = ids.to_vec();
+    ids.sort_unstable();
+    json!(ids)
+}
+
+/// GEL-107: `<@&role>` mentions the role's holders who see the channel,
+/// never the author, and counts as a mention for each of them.
+#[sqlx::test]
+async fn a_role_mention_reaches_its_holders_who_see_the_channel(pool: PgPool) {
+    let mut world = setup(&pool).await;
+    let mut cara = joined(&pool, &mut world, "c@test.example", "Cara").await;
+    let mut dan = joined(&pool, &mut world, "d@test.example", "Dan").await;
+    let mut eve = joined(&pool, &mut world, "e@test.example", "Eve").await;
+    let bob = world.b.user_id().to_owned();
+    let (c, d) = (cara.user_id().to_owned(), dan.user_id().to_owned());
+    let moderation = role(&mut world, "Moderation", true, &[&bob, &c, &d]).await;
+    let till = role(&mut world, "Kasse", false, &[&d]).await;
+    let World {
+        mut a,
+        mut b,
+        server,
+        channel,
+    } = world;
+
+    // Bob holds the role himself; Eve does not.
+    let sent = post(&mut b, &channel, &format!("<@&{moderation}> bitte")).await;
+    assert_eq!(sent["mentions"], sorted(&[&c, &d]), "{sent}");
+    assert_eq!(sent["mention_roles"], json!([moderation]), "{sent}");
+    assert_eq!(sent["content"], format!("<@&{moderation}> bitte"));
+    assert_eq!(row(&mut cara, &channel).await["mention_count"], 1);
+    assert_eq!(row(&mut dan, &channel).await["mention_count"], 1);
+    assert_eq!(row(&mut eve, &channel).await["mention_count"], 0);
+    assert_eq!(row(&mut a, &channel).await["mention_count"], 0);
+    assert_eq!(row(&mut b, &channel).await["mention_count"], 0);
+
+    // A channel only "Kasse" sees: Bob and Cara hold "Moderation", not it.
+    let res = a
+        .send(
+            Method::POST,
+            &format!("/api/servers/{server}/channels"),
+            Some(json!({"name": "kasse", "kind": "text", "role_ids": [till]})),
+        )
+        .await;
+    assert_eq!(res.status, StatusCode::CREATED, "{}", res.body);
+    let limited = res.body["id"].as_str().unwrap().to_owned();
+    let sent = post(&mut a, &limited, &format!("<@&{moderation}> bitte")).await;
+    assert_eq!(sent["mentions"], json!([d]), "{sent}");
+    assert_eq!(sent["mention_roles"], json!([moderation]), "{sent}");
+    assert_eq!(row(&mut dan, &limited).await["mention_count"], 1);
+}
+
+/// GEL-107: without `mention_everyone` only a mentionable role of the
+/// server reaches anyone; otherwise the token is text.
+#[sqlx::test]
+async fn a_role_mention_needs_a_mentionable_role_or_the_right(pool: PgPool) {
+    let mut world = setup(&pool).await;
+    let mut cara = joined(&pool, &mut world, "c@test.example", "Cara").await;
+    let c = cara.user_id().to_owned();
+    let moderation = role(&mut world, "Moderation", false, &[&c]).await;
+    let World {
+        mut a,
+        mut b,
+        server,
+        channel,
+    } = world;
+    let text = format!("<@&{moderation}> hilfe");
+
+    let plain = post(&mut b, &channel, &text).await;
+    assert_eq!(plain["mentions"], json!([]), "{plain}");
+    assert_eq!(plain["mention_roles"], json!([]), "{plain}");
+    assert_eq!(plain["content"], text);
+    assert_eq!(row(&mut cara, &channel).await["mention_count"], 0);
+
+    let res = a
+        .send(
+            Method::PATCH,
+            &format!("/api/roles/{moderation}"),
+            Some(json!({"mentionable": true})),
+        )
+        .await;
+    assert_eq!(res.status, StatusCode::OK, "{}", res.body);
+    let sent = post(&mut b, &channel, &text).await;
+    assert_eq!(sent["mentions"], json!([c]), "{sent}");
+    assert_eq!(sent["mention_roles"], json!([moderation]), "{sent}");
+    assert_eq!(row(&mut cara, &channel).await["mention_count"], 1);
+
+    let res = a
+        .send(
+            Method::PATCH,
+            &format!("/api/roles/{moderation}"),
+            Some(json!({"mentionable": false})),
+        )
+        .await;
+    assert_eq!(res.status, StatusCode::OK, "{}", res.body);
+    let granted = a
+        .send(
+            Method::PATCH,
+            &format!("/api/servers/{server}"),
+            Some(json!({"member_permissions":["send_messages","mention_everyone"]})),
+        )
+        .await;
+    assert_eq!(granted.status, StatusCode::OK, "{}", granted.body);
+    let sent = post(&mut b, &channel, &text).await;
+    assert_eq!(sent["mention_roles"], json!([moderation]), "{sent}");
+    assert_eq!(row(&mut cara, &channel).await["mention_count"], 2);
+
+    // A role of another server is text here, the right or not.
+    let elsewhere = a
+        .send(Method::POST, "/api/servers", Some(json!({"name":"Anders"})))
+        .await;
+    assert_eq!(elsewhere.status, StatusCode::CREATED, "{}", elsewhere.body);
+    let foreign = a
+        .send(
+            Method::POST,
+            &format!(
+                "/api/servers/{}/roles",
+                elsewhere.body["id"].as_str().unwrap()
+            ),
+            Some(json!({"name": "Fremd", "color": "green", "mentionable": true})),
+        )
+        .await;
+    assert_eq!(foreign.status, StatusCode::CREATED, "{}", foreign.body);
+    let foreign = foreign.body["id"].as_str().unwrap();
+    let sent = post(&mut b, &channel, &format!("<@&{foreign}>")).await;
+    assert_eq!(sent["mention_roles"], json!([]), "{sent}");
+}
+
+/// GEL-107: an edit names its roles anew, like its users.
+#[sqlx::test]
+async fn an_edit_removing_a_role_drops_its_mention(pool: PgPool) {
+    let mut world = setup(&pool).await;
+    let bob = world.b.user_id().to_owned();
+    let moderation = role(&mut world, "Moderation", false, &[&bob]).await;
+    let World {
+        mut a,
+        mut b,
+        channel,
+        ..
+    } = world;
+    let message = post(&mut a, &channel, &format!("hallo <@&{moderation}>")).await;
+    let id = message["id"].as_str().unwrap();
+    assert_eq!(row(&mut b, &channel).await["mention_count"], 1);
+    let edited = a
+        .send(
+            Method::PATCH,
+            &format!("/api/messages/{id}"),
+            Some(json!({"content": "hallo"})),
+        )
+        .await;
+    assert_eq!(edited.status, StatusCode::OK, "{}", edited.body);
+    assert_eq!(edited.body["mentions"], json!([]));
+    assert_eq!(edited.body["mention_roles"], json!([]));
+    assert_eq!(row(&mut b, &channel).await["mention_count"], 0);
+}
+
 #[sqlx::test]
 async fn a_dm_mentions_the_other_participant(pool: PgPool) {
     let World { mut a, mut b, .. } = setup(&pool).await;
