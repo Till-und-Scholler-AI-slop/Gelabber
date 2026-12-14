@@ -50,6 +50,7 @@ pub fn show(
 ) {
     let theme = Theme::of(ui.ctx());
     let c = theme.c;
+    let version = app.client.http().server_version();
     let Some((detail, can_manage, can_settings, can_invite)) = app.client.with_state(|s| {
         s.detail(server).map(|d| {
             let me = s.server(server).unwrap_or(&d.server);
@@ -57,7 +58,7 @@ pub fn show(
                 d.clone(),
                 me.can(Permission::ManageChannels),
                 me.can(Permission::ManageServer),
-                me.can(Permission::CreateInvites),
+                me.may_invite(version.as_deref()),
             )
         })
     }) else {
@@ -1630,31 +1631,45 @@ mod tests {
     }
 
     /// GEL-327: a member without `create_invites` gets neither the
-    /// header's invite button nor the menu's row.
+    /// header's invite button nor the menu's row; on a v0.18 server, which
+    /// has no such flag and lets everyone invite, they get both.
     #[test]
     fn a_member_without_create_invites_is_offered_no_invite() {
         use egui::accesskit::Role;
         use egui_kittest::kittest::Queryable;
         use serde_json::json;
 
-        use crate::app::testkit::{FakeApi, HOME, launcher, member_workspace, wait_for_label};
+        use crate::app::testkit::{
+            FakeApi, HOME, Reply, launcher, lena, member_workspace, wait_for_label,
+        };
         use crate::platform::paths::testing::TempConfig;
 
-        let _config = TempConfig::new("server-menu-no-invite");
-        let api = FakeApi::start(true, |method, path, _| {
-            let mut reply = member_workspace(method, path)?;
-            match path {
-                "/servers" => reply.body[0]["permissions"] = json!([]),
-                p if p == format!("/servers/{HOME}") => reply.body["permissions"] = json!([]),
-                _ => {}
-            }
-            Some(reply)
-        });
-        let mut harness = launcher(&api, &format!("/s/{HOME}"));
-        wait_for_label(&mut harness, "allgemein");
-        click_role(&mut harness, Role::DisclosureTriangle, "Wohnzimmer");
-        wait_for_label(&mut harness, "Server verlassen");
-        assert_eq!(harness.query_all_by_label("Leute einladen").count(), 0);
+        let invites = |version: &'static str| {
+            let _config = TempConfig::new(&format!("server-menu-invite-{version}"));
+            let api = FakeApi::start(true, move |method, path, _| {
+                if (method, path) == ("GET", "/auth/session") {
+                    return Some(Reply::json(json!({
+                        "user": lena(), "csrf_token": "csrf", "operator": false,
+                        "server_version": version
+                    })));
+                }
+                let mut reply = member_workspace(method, path)?;
+                match path {
+                    "/servers" => reply.body[0]["permissions"] = json!([]),
+                    p if p == format!("/servers/{HOME}") => reply.body["permissions"] = json!([]),
+                    _ => {}
+                }
+                Some(reply)
+            });
+            let mut harness = launcher(&api, &format!("/s/{HOME}"));
+            wait_for_label(&mut harness, "allgemein");
+            click_role(&mut harness, Role::DisclosureTriangle, "Wohnzimmer");
+            wait_for_label(&mut harness, "Server verlassen");
+            harness.query_all_by_label("Leute einladen").count()
+        };
+        assert_eq!(invites("0.19.0"), 0);
+        // The header's button and the menu's first row.
+        assert_eq!(invites("0.18.2"), 2);
     }
 
     /// The owner cannot leave their server, so their menu has no

@@ -324,12 +324,13 @@ fn counts(detail: &ServerDetail) -> HashMap<Uuid, usize> {
 
 /// What the server takes of the editor. A server before v0.19 knows the
 /// first six colours, no "Keine Farbe" and no "Rolle duplizieren"
-/// (GEL-323).
+/// (GEL-323), and no `create_invites` (GEL-327).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct Offer {
     /// The swatches, in order.
     colors: &'static [RoleColor],
     duplicate: bool,
+    create_invites: bool,
 }
 
 impl Offer {
@@ -340,13 +341,20 @@ impl Offer {
             Self {
                 colors: &RoleColor::ALL,
                 duplicate: true,
+                create_invites: true,
             }
         } else {
             Self {
                 colors: &RoleColor::PALETTE[..6],
                 duplicate: false,
+                create_invites: false,
             }
         }
+    }
+
+    /// Whether the editor shows `flag`'s switch.
+    fn shows(self, flag: Permission) -> bool {
+        flag != Permission::CreateInvites || self.create_invites
     }
 }
 
@@ -678,8 +686,8 @@ pub(super) fn editor(
                         custom_panel(ui, app, r, (actor, &shown), &in_voice, role, offer);
                     }
                 }
-                Choice::Owner => owner_panel(ui),
-                Choice::Base => base_panel(ui, app, r, (actor, &shown), &in_voice),
+                Choice::Owner => owner_panel(ui, offer),
+                Choice::Base => base_panel(ui, app, r, (actor, &shown), &in_voice, offer),
             }
             // The status is always there (empty, no height), after the
             // panel's 16px gap.
@@ -818,11 +826,15 @@ mod tests {
             "all twelve used, and never none"
         );
 
+        assert!(now.shows(Permission::CreateInvites));
         for version in [Some("0.18.4"), Some("custom"), None] {
             let old = Offer::of(version);
             assert_eq!(old.colors, &RoleColor::PALETTE[..6], "{version:?}");
             assert!(!old.colors.contains(&RoleColor::NoColor));
             assert!(!old.duplicate);
+            // GEL-327: no "Einladen" switch for a server without the flag.
+            assert!(!old.shows(Permission::CreateInvites));
+            assert!(old.shows(Permission::ManageServer));
             assert_eq!(next_color(&six, old.colors), RoleColor::Amber);
         }
     }

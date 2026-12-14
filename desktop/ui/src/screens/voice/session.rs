@@ -306,11 +306,25 @@ impl Room {
 /// The room of `channel` on `server`, or `None` while the server loads.
 pub fn room(app: &AppCtx, server: Uuid, channel: Uuid) -> Option<Room> {
     let call = app.call.state();
-    app.client.with_state(|s| build(s, &call, server, channel))
+    let version = app.client.http().server_version();
+    app.client
+        .with_state(|s| build_for(s, &call, server, channel, version.as_deref()))
 }
 
-/// [`room`] from the two states (tests build them by hand).
+/// [`room`] from the two states (tests build them by hand), for a server
+/// that has not named its version.
 pub fn build(s: &State, call: &CallState, server: Uuid, channel: Uuid) -> Option<Room> {
+    build_for(s, call, server, channel, None)
+}
+
+/// [`build`] for a server of `server_version`, which decides who may invite.
+pub fn build_for(
+    s: &State,
+    call: &CallState,
+    server: Uuid,
+    channel: Uuid,
+    server_version: Option<&str>,
+) -> Option<Room> {
     let detail = s.detail(server)?;
     let channel_name = detail
         .channels
@@ -327,7 +341,7 @@ pub fn build(s: &State, call: &CallState, server: Uuid, channel: Uuid) -> Option
     let view = s.server(server);
     let allowed = may_join(s, server);
     let can_live = view.is_none_or(|v| v.can(Permission::GoLive));
-    let may_invite = view.is_some_and(|v| v.can(Permission::CreateInvites));
+    let may_invite = view.is_some_and(|v| v.may_invite(server_version));
     let live_order: Vec<Uuid> = s
         .live
         .get(&server)

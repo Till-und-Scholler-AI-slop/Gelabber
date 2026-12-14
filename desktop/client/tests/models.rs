@@ -495,6 +495,17 @@ fn roles_and_limited_channels() {
         serde_json::to_value(Permission::CreateInvites).unwrap(),
         "create_invites"
     );
+
+    // GEL-327: who may invite. A v0.18 server, or one that has not named
+    // its version, has no such flag and lets everyone.
+    let mut member = decoded.server.clone();
+    member.permissions = vec![Permission::SendMessages];
+    assert!(!member.may_invite(Some("0.19.0")));
+    assert!(!member.may_invite(Some("0.20.1")));
+    assert!(member.may_invite(Some("0.18.2")));
+    assert!(member.may_invite(None));
+    member.permissions.push(Permission::CreateInvites);
+    assert!(member.may_invite(Some("0.19.0")));
     assert_eq!(
         serde_json::to_value(Permission::ModerateMembers).unwrap(),
         "moderate_members"

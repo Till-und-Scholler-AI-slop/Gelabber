@@ -467,11 +467,12 @@ fn entries(app: &AppCtx, owner: &Owner) -> Vec<Entry> {
             ));
         }
         Owner::Server(id, _) => {
+            let version = app.client.http().server_version();
             let (owner, can_invite) = app.client.with_state(|s| {
                 s.server(*id).map_or((false, false), |me| {
                     (
                         me.role == gelabber_client::Role::Owner,
-                        me.can(gelabber_client::Permission::CreateInvites),
+                        me.may_invite(version.as_deref()),
                     )
                 })
             });

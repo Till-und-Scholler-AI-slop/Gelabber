@@ -10,15 +10,15 @@ use crate::text::{self, Block};
 use crate::theme::Theme;
 use crate::widgets::Switch;
 
-/// "Rechte": the switches in canonical order, "Administrator" only where
-/// `administrator` says (never on "Alle Mitglieder", GEL-319). A flag `fixed`
+/// "Rechte": the switches in canonical order, those `offered` says
+/// ("Administrator" never on "Alle Mitglieder", GEL-319). A flag `fixed`
 /// shows on and fixed with its note ("über „Alle Mitglieder“", "in
 /// „Administrator“ enthalten"); a `lock`ed one is fixed with its reason.
 /// Returns the flag flipped.
 pub(super) fn switches(
     ui: &mut Ui,
     id: impl std::hash::Hash + std::fmt::Debug + Copy,
-    administrator: bool,
+    offered: impl Fn(Permission) -> bool,
     checked: impl Fn(Permission) -> bool,
     fixed: impl Fn(Permission) -> Option<String>,
     lock: impl Fn(Permission) -> Option<Lock>,
@@ -36,7 +36,7 @@ pub(super) fn switches(
     ui.add_space(1.0);
     let mut flipped = None;
     for (i, (flag, label, hint)) in PERMISSIONS.into_iter().enumerate() {
-        if flag == Permission::Administrator && !administrator {
+        if !offered(flag) {
             continue;
         }
         let fixed = fixed(flag);

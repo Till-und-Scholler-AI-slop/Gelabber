@@ -508,6 +508,15 @@ impl Server {
     pub fn can(&self, permission: Permission) -> bool {
         self.permissions.contains(&permission)
     }
+
+    /// Whether the caller may create invite links here (GEL-327). A server
+    /// before v0.19 has no `create_invites` and lets every member invite;
+    /// one that has not named its version yet counts as such, and refuses
+    /// a link it does not allow. Serves v0.18 servers; remove in v0.20.
+    pub fn may_invite(&self, server_version: Option<&str>) -> bool {
+        self.can(Permission::CreateInvites)
+            || !server_version.is_some_and(|v| crate::version::at_least(v, 0, 19))
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
