@@ -530,8 +530,8 @@ impl Server {
     /// Whether the caller may add a reaction here (GEL-329); taking one's
     /// own away needs no flag. A server before v0.19 has no
     /// `add_reactions` and lets react whoever may write; one that has not
-    /// named its version yet counts as such. Serves v0.18 servers; remove
-    /// in v0.20.
+    /// named its version yet counts as such.
+    /// Serves v0.18 servers; remove in v0.20.
     pub fn may_react(&self, server_version: Option<&str>) -> bool {
         self.can(Permission::AddReactions)
             || (self.can(Permission::SendMessages)
