@@ -930,8 +930,8 @@ async fn the_voice_roster_leaves_out_hidden_rooms(pool: PgPool) {
     assert!(seated(&roster, ada.user_id()), "{roster}");
 }
 
-/// The `g` claim of a media ticket for `room`, read back from Redis.
-async fn ticket_go_live(client: &mut Client, room: Uuid) -> bool {
+/// The claim of a media ticket for `room`, read back from Redis.
+async fn ticket_claim(client: &mut Client, room: Uuid) -> Value {
     let res = client
         .send(
             Method::POST,
@@ -944,8 +944,7 @@ async fn ticket_go_live(client: &mut Client, room: Uuid) -> bool {
     let raw = redis_get(gelabber_shared::ticket::redis_key(ticket))
         .await
         .expect("ticket in Redis");
-    let claim: Value = serde_json::from_str(&raw).unwrap();
-    claim["g"].as_bool().unwrap_or(false)
+    serde_json::from_str(&raw).unwrap()
 }
 
 #[sqlx::test]
@@ -979,20 +978,91 @@ async fn go_live_through_a_role_reaches_the_ticket_and_the_gateway(pool: PgPool)
 
     let mut ws = join_voice(addr, &bob, sid, room).await;
     let live = json!({"op": "sig", "t": "p", "s": sid, "c": room, "k": "s"});
-    assert!(!ticket_go_live(&mut bob, room).await);
+    assert_eq!(ticket_claim(&mut bob, room).await["g"], false);
     send(&mut ws, live.clone()).await;
     let denied = until(&mut ws, |f| f["op"] == "err").await;
     assert_eq!(denied["e"], "forbidden", "{denied}");
 
     // The role's go_live adds to the base role: ticket and gateway agree.
     set_roles(&mut ada, sid, bob.user_id(), json!([streamer])).await;
-    assert!(ticket_go_live(&mut bob, room).await);
+    assert_eq!(ticket_claim(&mut bob, room).await["g"], true);
     send(&mut ws, live).await;
     let screen = until(&mut ws, |f| {
         f["op"] == "err" || (f["op"] == "sig" && f["t"] == "p" && f["k"] == "s")
     })
     .await;
     assert_eq!(screen["op"], "sig", "{screen}");
+}
+
+/// What publishing `kind` answers: the echoed `sig p`, or the error.
+async fn publish_track(ws: &mut Ws, sid: Uuid, room: Uuid, kind: &str) -> Value {
+    send(
+        ws,
+        json!({"op": "sig", "t": "p", "s": sid, "c": room, "k": kind}),
+    )
+    .await;
+    until(ws, |f| {
+        f["op"] == "err" || (f["op"] == "sig" && f["t"] == "p" && f["k"] == kind)
+    })
+    .await
+}
+
+/// GEL-84: a member without `speak` and `camera` joins and listens; a role
+/// adds each, and the ticket and the gateway agree.
+#[sqlx::test]
+async fn speak_and_camera_through_roles_reach_the_ticket_and_the_gateway(pool: PgPool) {
+    let (addr, state) = common::serve_ws(pool.clone()).await;
+    let Team {
+        mut ada,
+        mut bob,
+        sid,
+        ..
+    } = team(&state).await;
+    let res = ada
+        .send(
+            Method::PATCH,
+            &format!("/api/servers/{sid}"),
+            Some(json!({"member_permissions": ["join_voice", "send_messages"]})),
+        )
+        .await;
+    assert_eq!(res.status, StatusCode::OK, "{}", res.body);
+    let room = create_channel(&mut ada, sid, json!({"name": "Raum", "kind": "voice"})).await;
+    let room = id(&room.body["id"]);
+    let mut grant = async |name: &str, flag: &str| {
+        let res = ada
+            .send(
+                Method::POST,
+                &format!("/api/servers/{sid}/roles"),
+                Some(json!({"name": name, "color": "pink", "permissions": [flag]})),
+            )
+            .await;
+        assert_eq!(res.status, StatusCode::CREATED, "{}", res.body);
+        id(&res.body["id"])
+    };
+    let speaker = grant("Sprecher", "speak").await;
+    let camera = grant("Kamera", "camera").await;
+
+    let mut ws = join_voice(addr, &bob, sid, room).await;
+    let claim = ticket_claim(&mut bob, room).await;
+    assert_eq!((&claim["a"], &claim["v"]), (&json!(false), &json!(false)));
+    for kind in ["a", "v"] {
+        let denied = publish_track(&mut ws, sid, room, kind).await;
+        assert_eq!(denied["e"], "forbidden", "{kind}: {denied}");
+    }
+
+    set_roles(&mut ada, sid, bob.user_id(), json!([speaker])).await;
+    let claim = ticket_claim(&mut bob, room).await;
+    assert_eq!((&claim["a"], &claim["v"]), (&json!(true), &json!(false)));
+    let mic = publish_track(&mut ws, sid, room, "a").await;
+    assert_eq!(mic["op"], "sig", "{mic}");
+    let denied = publish_track(&mut ws, sid, room, "v").await;
+    assert_eq!(denied["e"], "forbidden", "{denied}");
+
+    set_roles(&mut ada, sid, bob.user_id(), json!([speaker, camera])).await;
+    let claim = ticket_claim(&mut bob, room).await;
+    assert_eq!((&claim["a"], &claim["v"]), (&json!(true), &json!(true)));
+    let video = publish_track(&mut ws, sid, room, "v").await;
+    assert_eq!(video["op"], "sig", "{video}");
 }
 
 /// Watching a Live goes through the same room check as every voice signal:

@@ -104,7 +104,7 @@ async fn creating_a_server_makes_the_caller_owner_with_a_chat_and_a_voice_room(p
     let permissions = server["permissions"].as_array().unwrap();
     assert_eq!(
         permissions.len(),
-        14,
+        17,
         "owner holds every flag: {permissions:?}"
     );
     assert_eq!(
@@ -117,6 +117,9 @@ async fn creating_a_server_makes_the_caller_owner_with_a_chat_and_a_voice_room(p
             "embed_links",
             "read_history",
             "join_voice",
+            "speak",
+            "camera",
+            "voice_activity",
             "go_live"
         ]),
         "default member mask"
@@ -300,6 +303,9 @@ async fn invite_link_brings_a_signed_in_user_into_the_server(pool: PgPool) {
             "embed_links",
             "read_history",
             "join_voice",
+            "speak",
+            "camera",
+            "voice_activity",
             "go_live"
         ])
     );
@@ -917,7 +923,7 @@ async fn member_permission_flags_are_enforced_and_editable(pool: PgPool) {
         "canonical order, independent of input order"
     );
     assert_eq!(res.body["role"], "owner");
-    assert_eq!(res.body["permissions"].as_array().unwrap().len(), 14);
+    assert_eq!(res.body["permissions"].as_array().unwrap().len(), 17);
 
     let res = member
         .send(

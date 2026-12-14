@@ -398,7 +398,7 @@ async fn a_server_upgrades_from_the_previous_release_with_its_rows(pool: PgPool)
             "embed_links",
             "read_history"
         ]),
-        "a role that could write still reacts, previews links and reads the history: {role}"
+        "a role that could write still reacts, previews links and reads the history; one without join_voice gains no voice flag: {role}"
     );
     assert_eq!(
         find(&server["members"], "user_id", BOB)["role_ids"],
@@ -417,9 +417,12 @@ async fn a_server_upgrades_from_the_previous_release_with_its_rows(pool: PgPool)
             "embed_links",
             "read_history",
             "join_voice",
+            "speak",
+            "camera",
+            "voice_activity",
             "go_live"
         ]),
-        "every server lets its members invite, react, preview links and read the history after the upgrade: {server}"
+        "every server lets its members invite, react, preview links, read the history and, where they joined voice, speak with camera and voice activity after the upgrade: {server}"
     );
     let listing = get(&mut ada, &format!("/api/servers/{SERVER}/listing")).await;
     assert_eq!(listing["listed"], true, "{listing}");

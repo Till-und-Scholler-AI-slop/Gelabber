@@ -347,7 +347,7 @@ async fn camera_without_go_live_but_live_needs_it(pool: PgPool) {
         .send(
             Method::PATCH,
             &format!("/api/servers/{server_id}"),
-            Some(json!({ "member_permissions": ["join_voice", "send_messages"] })),
+            Some(json!({ "member_permissions": ["join_voice", "camera", "send_messages"] })),
         )
         .await;
     assert_eq!(res.status, StatusCode::OK, "{}", res.body);
@@ -397,7 +397,7 @@ async fn camera_without_go_live_but_live_needs_it(pool: PgPool) {
             Method::PATCH,
             &format!("/api/servers/{server_id}"),
             Some(json!({
-                "member_permissions": ["join_voice", "send_messages", "go_live"]
+                "member_permissions": ["join_voice", "camera", "send_messages", "go_live"]
             })),
         )
         .await;

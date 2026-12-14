@@ -68,15 +68,15 @@ async fn issue_ticket(
             "Media tickets are for voice channels.".into(),
         ));
     }
-    let go_live = member.can(Permission::GoLive);
-
     let (ticket, expires_in) = mint(
         &state.redis,
         TicketClaim {
             u: user.id,
             s: server_id,
             c: channel.id,
-            g: go_live,
+            g: member.can(Permission::GoLive),
+            a: member.can(Permission::Speak),
+            v: member.can(Permission::Camera),
         },
         &session,
         state.media_ticket_ttl,
@@ -578,6 +578,8 @@ mod tests {
             s: Uuid::new_v4(),
             c: Uuid::new_v4(),
             g: false,
+            a: true,
+            v: true,
         };
         let (code, _) = mint(
             &state.redis,

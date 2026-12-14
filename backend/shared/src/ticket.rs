@@ -17,6 +17,17 @@ pub struct TicketClaim {
     /// Caller may go live: a screen (`s`) and its sound (`sa`). Absent means no.
     #[serde(default)]
     pub g: bool,
+    /// Caller may speak: a microphone (`a`). Absent means yes: such a ticket
+    /// was minted by an API before GEL-84, where joining voice allowed it.
+    #[serde(default = "yes")]
+    pub a: bool,
+    /// Caller may show a camera (`v`). Absent means yes, as for `a`.
+    #[serde(default = "yes")]
+    pub v: bool,
+}
+
+fn yes() -> bool {
+    true
 }
 
 pub fn redis_key(code: &str) -> String {
@@ -66,6 +77,8 @@ mod tests {
             s: Uuid::from_u128(2),
             c: Uuid::from_u128(3),
             g: true,
+            a: true,
+            v: true,
         };
         let raw = encode(&claim).unwrap();
         assert_eq!(decode(&raw).unwrap(), claim);
@@ -73,10 +86,28 @@ mod tests {
     }
 
     #[test]
-    fn missing_go_live_is_false() {
+    fn claim_round_trips_without_speak_and_camera() {
+        let claim = TicketClaim {
+            u: Uuid::from_u128(1),
+            s: Uuid::from_u128(2),
+            c: Uuid::from_u128(3),
+            g: false,
+            a: false,
+            v: false,
+        };
+        let raw = encode(&claim).unwrap();
+        assert_eq!(decode(&raw).unwrap(), claim);
+        assert!(raw.contains("\"a\":false"), "{raw}");
+        assert!(raw.contains("\"v\":false"), "{raw}");
+    }
+
+    #[test]
+    fn missing_go_live_is_false_and_missing_speak_and_camera_are_true() {
         let raw = r#"{"u":"00000000-0000-0000-0000-000000000001","s":"00000000-0000-0000-0000-000000000002","c":"00000000-0000-0000-0000-000000000003"}"#;
         let claim = decode(raw).unwrap();
         assert!(!claim.g);
+        assert!(claim.a, "a ticket from before GEL-84 may speak");
+        assert!(claim.v, "a ticket from before GEL-84 may show a camera");
     }
 }
 
@@ -153,6 +184,8 @@ mod authorization_tests {
                 s: Uuid::from_u128(2),
                 c: Uuid::from_u128(3),
                 g: true,
+                a: true,
+                v: false,
             },
             auth: TicketAuthorization {
                 session: "a".repeat(64),

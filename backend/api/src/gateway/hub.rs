@@ -22,7 +22,7 @@ use super::protocol::{
 };
 use crate::auth::session::EndReason;
 use crate::error::ApiError;
-use crate::servers::permissions::Permission;
+use crate::servers::permissions::Permissions;
 
 mod event_log;
 mod fanout;
@@ -926,11 +926,7 @@ impl Gateway {
                 self.clear_server_access(id, sid, &cids, reason).await;
             } else {
                 let current = current.expect("checked");
-                if revision.1
-                    & !current.1
-                    & (Permission::JoinVoice as i32 | Permission::GoLive as i32)
-                    != 0
-                {
+                if revision.1 & !current.1 & Permissions::VOICE_SEAT.bits() != 0 {
                     self.clear_voice_access(id, sid).await?;
                 }
                 // Refresh only: a removal that cleared the server after the
