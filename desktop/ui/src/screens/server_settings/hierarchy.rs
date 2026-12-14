@@ -156,6 +156,32 @@ pub(super) fn delete_lock(actor: Uuid, role: &ServerRole, shown: &ServerDetail) 
     })
 }
 
+/// The lock of giving `role` to members: a role ranked too high, or one
+/// carrying a flag the actor lacks.
+pub(super) fn add_lock(actor: Uuid, role: &ServerRole, shown: &ServerDetail) -> Option<Lock> {
+    role_lock(actor, role, shown).or_else(|| {
+        let held = rank::effective_permissions(actor, shown);
+        (!role.permissions.iter().all(|p| held.contains(p))).then_some(Lock::NotHeld)
+    })
+}
+
+/// The lock of taking `role` from `member`: a role ranked too high, or the
+/// actor's own role that gives them their `manage_server`.
+pub(super) fn remove_lock(
+    actor: Uuid,
+    role: &ServerRole,
+    member: Uuid,
+    shown: &ServerDetail,
+) -> Option<Lock> {
+    role_lock(actor, role, shown).or_else(|| {
+        let mut after = shown.clone();
+        if let Some(m) = after.members.iter_mut().find(|m| m.user_id == member) {
+            m.role_ids.retain(|id| *id != role.id);
+        }
+        (!rank::keeps_manage_server(actor, &after)).then_some(Lock::OwnManageServer)
+    })
+}
+
 /// A row of a member's role picker.
 #[derive(Clone, Debug, PartialEq)]
 pub(super) struct PickerRow {
@@ -175,30 +201,25 @@ pub(super) fn picker_rows(actor: Uuid, member: Uuid, shown: &ServerDetail) -> Ve
         .find(|m| m.user_id == member)
         .map(|m| m.role_ids.clone())
         .unwrap_or_default();
-    let actor_flags = rank::effective_permissions(actor, shown);
     rank::role_order(shown)
         .into_iter()
         .filter_map(|id| shown.role(id).cloned())
         .filter_map(|role| {
-            let outranked = rank::outranks_role(actor, &role, shown);
             if held.contains(&role.id) {
-                let mut after = shown.clone();
-                if let Some(m) = after.members.iter_mut().find(|m| m.user_id == member) {
-                    m.role_ids.retain(|id| *id != role.id);
-                }
-                let locked = !outranked || !rank::keeps_manage_server(actor, &after);
+                let locked = remove_lock(actor, &role, member, shown).is_some();
                 Some(PickerRow {
                     role,
                     held: true,
                     locked,
                 })
             } else {
-                let grantable = role.permissions.iter().all(|p| actor_flags.contains(p));
-                (outranked && grantable).then_some(PickerRow {
-                    role,
-                    held: false,
-                    locked: false,
-                })
+                add_lock(actor, &role, shown)
+                    .is_none()
+                    .then_some(PickerRow {
+                        role,
+                        held: false,
+                        locked: false,
+                    })
             }
         })
         .collect()
@@ -347,6 +368,37 @@ mod tests {
             .permissions
             .clear();
         assert_eq!(switch_lock(KAI, Choice::Base, flag, &s), own);
+    }
+
+    /// The role's Mitglieder (GEL-88): adding needs the role below one's
+    /// own and every flag it carries; taking it away is locked only where
+    /// it would take one's own `manage_server`, which is never so for
+    /// someone else.
+    #[test]
+    fn a_roles_members_follow_the_ranks_and_the_flags_held() {
+        let s = server(&[MODERATION], &[]);
+        let moderation = role(&s, MODERATION);
+        assert_eq!(add_lock(KAI, &moderation, &s), Some(Lock::Rank));
+        assert_eq!(remove_lock(KAI, &moderation, MIA, &s), Some(Lock::Rank));
+        let mut regulars = role(&s, STAMMGAESTE);
+        assert_eq!(add_lock(KAI, &regulars, &s), None);
+        assert_eq!(remove_lock(KAI, &regulars, MIA, &s), None);
+        regulars.permissions.push(Permission::ManageChannels);
+        assert_eq!(add_lock(KAI, &regulars, &s), Some(Lock::NotHeld));
+        assert_eq!(remove_lock(KAI, &regulars, MIA, &s), None);
+        assert_eq!(add_lock(id(LENA), &regulars, &s), None);
+
+        // Stammgäste over Moderation, which alone gives Kai manage_server.
+        let mut s = server(&[STAMMGAESTE, MODERATION], &[MODERATION]);
+        for r in &mut s.roles {
+            r.position = if r.id == id(MODERATION) { 1 } else { 0 };
+        }
+        let moderation = role(&s, MODERATION);
+        let own = Some(Lock::OwnManageServer);
+        assert_eq!(remove_lock(KAI, &moderation, KAI, &s), own);
+        assert_eq!(remove_lock(KAI, &moderation, MIA, &s), None);
+        s.server.member_permissions.push(Permission::ManageServer);
+        assert_eq!(remove_lock(KAI, &moderation, KAI, &s), None);
     }
 
     #[test]

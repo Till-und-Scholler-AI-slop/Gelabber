@@ -12,9 +12,13 @@
 //! transaction rolls back). Each route checks `404`, `forbidden`, the body
 //! (`422`), then the hierarchy, then the flags.
 //!
+//! A member's roles are set whole, one member at a time; a role's members
+//! change in bulk (GEL-88), up to [`ROLE_MEMBERS_MAX`] added or removed per
+//! call.
+//!
 //! Writes run inside the exclusive server lock. Those that can change access
-//! (a role's flags, deleting a role, a member's roles) go through
-//! [`access`]; the rest publish the `{"k": "a"}` event alone.
+//! (a role's flags, deleting a role, a member's roles, a role's members) go
+//! through [`access`]; the rest publish the `{"k": "a"}` event alone.
 
 use axum::Router;
 use axum::extract::State;
@@ -47,7 +51,11 @@ pub fn router() -> Router<AppState> {
             "/api/servers/{id}/members/{user_id}/roles",
             put(set_member_roles),
         )
+        .route("/api/roles/{id}/members", post(change_role_members))
 }
+
+/// The most distinct members one [`change_role_members`] call may name.
+const ROLE_MEMBERS_MAX: usize = 50;
 
 /// The select list that builds a [`Role`] from `server_roles`.
 macro_rules! role_columns {
@@ -102,6 +110,22 @@ pub struct RoleOrderBody {
 pub struct MemberRoles {
     pub user_id: Uuid,
     pub role_ids: Vec<Uuid>,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct RoleMembersBody {
+    /// User ids to give the role; missing or `null` is none. Read as any
+    /// JSON so that a wrong shape is a `422`, not a `400`.
+    pub add: Option<serde_json::Value>,
+    /// User ids to take it from, likewise.
+    pub remove: Option<serde_json::Value>,
+}
+
+#[derive(Debug, Serialize)]
+pub struct RoleHolders {
+    pub role_id: Uuid,
+    /// Every holder of the role, by user id.
+    pub user_ids: Vec<Uuid>,
 }
 
 /// The server's custom roles, by position.
@@ -391,6 +415,131 @@ async fn set_member_roles(
         user_id: target_id,
         role_ids,
     }))
+}
+
+/// Gives one role to several members and takes it from others in one write.
+/// Adding a holder or removing a non-holder changes nothing, and a call that
+/// changes nothing skips the rank and flag checks and publishes nothing.
+async fn change_role_members(
+    State(state): State<AppState>,
+    CurrentUser(user): CurrentUser,
+    Id(role_id): Id,
+    Body(body): Body<RoleMembersBody>,
+) -> Result<Json<RoleHolders>, ApiError> {
+    let server_id = role_server(&state, role_id).await?;
+    let mut tx = membership::lock_server(&state.db, server_id, true).await?;
+    let actor = membership::load(&mut *tx, server_id, user.id).await?;
+    let role = locked_role(&mut tx, role_id).await?;
+    actor.require(Permission::ManageServer)?;
+
+    let mut errors = FieldErrors::new();
+    let add = distinct_ids(body.add.as_ref());
+    let remove = distinct_ids(body.remove.as_ref());
+    if add.is_none() {
+        errors.insert("add", "invalid");
+    }
+    if remove.is_none() {
+        errors.insert("remove", "invalid");
+    }
+    validate::finish(errors)?;
+    let (add, remove) = (add.expect("validated"), remove.expect("validated"));
+    let mut errors = FieldErrors::new();
+    let mut named = [add.as_slice(), remove.as_slice()].concat();
+    named.sort_unstable();
+    named.dedup();
+    if named.len() > ROLE_MEMBERS_MAX {
+        errors.insert("members", "too_many");
+    }
+    if add.iter().any(|id| remove.binary_search(id).is_ok()) {
+        errors.insert("remove", "invalid");
+    }
+    // The owner holds every right already and gets no role.
+    let members: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM server_members \
+         WHERE server_id = $1 AND user_id = ANY($2) AND user_id <> $3",
+    )
+    .bind(server_id)
+    .bind(&add)
+    .bind(actor.server.owner_id)
+    .fetch_one(&mut *tx)
+    .await?;
+    if members != add.len() as i64 {
+        errors.insert("add", "invalid");
+    }
+    validate::finish(errors)?;
+
+    let holders = role_holders(&mut tx, role_id).await?;
+    let added: Vec<Uuid> = add
+        .into_iter()
+        .filter(|id| holders.binary_search(id).is_err())
+        .collect();
+    let removed: Vec<Uuid> = remove
+        .into_iter()
+        .filter(|id| holders.binary_search(id).is_ok())
+        .collect();
+    if added.is_empty() && removed.is_empty() {
+        return Ok(Json(RoleHolders {
+            role_id,
+            user_ids: holders,
+        }));
+    }
+    actor.require_outranks_role(role.position)?;
+    if !added.is_empty() {
+        actor.require_held(role.permissions)?;
+    }
+
+    let before = access::snapshot(&mut tx, server_id).await?;
+    sqlx::query(
+        "INSERT INTO server_member_roles (server_id, user_id, role_id) \
+         SELECT $1, unnest($2::uuid[]), $3",
+    )
+    .bind(server_id)
+    .bind(&added)
+    .bind(role_id)
+    .execute(&mut *tx)
+    .await?;
+    sqlx::query("DELETE FROM server_member_roles WHERE role_id = $1 AND user_id = ANY($2)")
+        .bind(role_id)
+        .bind(&removed)
+        .execute(&mut *tx)
+        .await?;
+    membership::require_still_manages(&mut tx, server_id, user.id).await?;
+    let after = access::snapshot(&mut tx, server_id).await?;
+    access::after_change(&state, server_id, &before, &after).await?;
+    let holders = role_holders(&mut tx, role_id).await?;
+    tx.commit().await?;
+    info!(server_id = %server_id, role_id = %role_id, added = added.len(), removed = removed.len(), "role members changed");
+    access::announce(&state, server_id).await;
+    Ok(Json(RoleHolders {
+        role_id,
+        user_ids: holders,
+    }))
+}
+
+/// The distinct ids in `raw`, a list of UUID strings, sorted; missing is
+/// none. `None` for any other shape.
+fn distinct_ids(raw: Option<&serde_json::Value>) -> Option<Vec<Uuid>> {
+    let Some(raw) = raw else {
+        return Some(Vec::new());
+    };
+    let mut ids = raw
+        .as_array()?
+        .iter()
+        .map(|value| value.as_str()?.trim().parse::<Uuid>().ok())
+        .collect::<Option<Vec<Uuid>>>()?;
+    ids.sort_unstable();
+    ids.dedup();
+    Some(ids)
+}
+
+/// Every holder of the role, by user id.
+async fn role_holders(db: &mut PgConnection, role_id: Uuid) -> Result<Vec<Uuid>, ApiError> {
+    Ok(sqlx::query_scalar(
+        "SELECT user_id FROM server_member_roles WHERE role_id = $1 ORDER BY user_id",
+    )
+    .bind(role_id)
+    .fetch_all(db)
+    .await?)
 }
 
 /// Sets the order of the server's custom roles: `position` becomes the index

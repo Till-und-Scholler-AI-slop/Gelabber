@@ -1,18 +1,21 @@
 //! `MemberProfileDialog` and `UserProfileDialog` (components/*.tsx,
 //! overview.css `.member-profile`): the profile card, a member's server
-//! details, "Nachricht senden" or "Profil bearbeiten", and for managers the
-//! collapsed "Moderation" with kick and ban (MemberActions.tsx,
-//! memberActions.css), both asked first.
+//! details with their roles and when the account was made, for managers
+//! "Rollen bearbeiten" with the role picker of Server settings ›
+//! Mitglieder (GEL-88), "Nachricht senden" or "Profil bearbeiten", and for
+//! moderators the collapsed "Moderation" with kick and ban
+//! (MemberActions.tsx, memberActions.css), both asked first.
 
 use chrono::{Datelike, Timelike};
 use egui::{Rect, Sense, Ui, Vec2, pos2};
-use gelabber_client::{OpState, Permission, Role};
+use gelabber_client::{OpState, Permission, Role, RoleColor};
 use gelabber_i18n::{intl, members};
 use uuid::Uuid;
 
 use super::confirm::Question;
 use crate::app::AppCtx;
 use crate::icons::{self, Icon};
+use crate::screens::server_settings::roles::{self, Roles};
 use crate::screens::settings::card::{CardPerson, paint_card};
 use crate::screens::shell::common;
 use crate::text::{self, Block, TextStyle};
@@ -26,6 +29,10 @@ pub struct MemberDialog {
     /// The person picked "Nachricht senden"; the dialog waits for the DM.
     opening: bool,
     requested: bool,
+    /// The role picker's writes, shown ahead of the server's answers as in
+    /// Server settings › Mitglieder; the dialog's own, so the settings
+    /// page's state is left alone.
+    roles: Box<Roles>,
 }
 
 impl MemberDialog {
@@ -36,6 +43,7 @@ impl MemberDialog {
             moderation: false,
             opening: false,
             requested: false,
+            roles: Box::default(),
         }
     }
 
@@ -253,8 +261,71 @@ fn close_button(ui: &mut Ui, height: f32) -> egui::Response {
 
 const DT: TextStyle = TextStyle::new(13.0, 400.0, 1.5);
 
-/// One `dl` row: dt left, dd right, baselines aligned.
-fn detail(ui: &mut Ui, dt: &str, dd: &str) {
+/// A date as the details say it (`dateStyle: "medium"`), in local time.
+fn medium_date(at: &chrono::DateTime<chrono::Utc>) -> String {
+    let local = at.with_timezone(&chrono::Local);
+    intl::format_date(
+        &intl::DateTime {
+            year: local.year(),
+            month: local.month(),
+            day: local.day(),
+            weekday: local.weekday().num_days_from_monday(),
+            hour: local.hour(),
+            minute: local.minute(),
+        },
+        intl::DateStyle::Medium,
+    )
+}
+
+/// The "Rollen" row: dt left, the chips right-aligned and wrapping, 8
+/// apart both ways (`.role-chips`). Each chip reads out its role's name.
+fn role_chips(ui: &mut Ui, chips: &[(String, RoleColor)]) {
+    let theme = Theme::of(ui.ctx());
+    let c = theme.c;
+    let width = ui.available_width();
+    let left = Block::single(ui, members::profile_roles(), DT, c.muted);
+    let room = (width - left.width() - 20.0).max(0.0);
+    // Lines of (chip, width), filled from the left, each set flush right.
+    let mut lines: Vec<Vec<(&(String, RoleColor), f32)>> = vec![Vec::new()];
+    let mut used = 0.0;
+    for chip in chips {
+        let w = roles::chip_width(ui, &chip.0).min(room);
+        let line = lines.last_mut().expect("one line");
+        if !line.is_empty() && used + 8.0 + w > room {
+            lines.push(vec![(chip, w)]);
+            used = w;
+        } else {
+            used += if line.is_empty() { w } else { 8.0 + w };
+            lines.last_mut().expect("one line").push((chip, w));
+        }
+    }
+    let h = lines.len() as f32 * 24.0 + (lines.len() - 1) as f32 * 8.0;
+    let (rect, _) = ui.allocate_exact_size(Vec2::new(width, h), Sense::hover());
+    for (i, line) in lines.iter().enumerate() {
+        let total: f32 = line.iter().map(|(_, w)| w).sum::<f32>() + 8.0 * (line.len() - 1) as f32;
+        let mut x = rect.right() - total;
+        let y = rect.top() + i as f32 * 32.0;
+        for ((name, color), w) in line {
+            let at = Rect::from_min_size(pos2(x, y), Vec2::new(*w, 24.0));
+            roles::chip(ui, at, name, *color);
+            ui.interact(at, ui.scope_id().with(("role-chip", name)), Sense::hover())
+                .widget_info(|| egui::WidgetInfo::labeled(egui::Role::Label, true, name));
+            x += w + 8.0;
+        }
+    }
+    // The dt sits on the first line's middle.
+    let dt = pos2(rect.left(), rect.top() + 12.0 - left.height() / 2.0);
+    left.paint(ui.painter(), dt);
+    let read = ui.interact(
+        Rect::from_min_size(dt, left.size()),
+        ui.scope_id().with("role-chips-dt"),
+        Sense::hover(),
+    );
+    crate::widgets::announce(&read, egui::Role::Label, members::profile_roles());
+}
+
+/// One `dl` row: dt left, dd right, baselines aligned; both read out.
+fn detail_row(ui: &mut Ui, dt: &str, dd: &str) {
     let theme = Theme::of(ui.ctx());
     let c = theme.c;
     let width = ui.available_width();
@@ -262,19 +333,40 @@ fn detail(ui: &mut Ui, dt: &str, dd: &str) {
     let right = Block::wrapped(ui, dd, text::BODY, c.text, width - left.width() - 20.0);
     let h = right.height().max(left.height());
     let (rect, _) = ui.allocate_exact_size(Vec2::new(width, h), Sense::hover());
-    right.paint(ui.painter(), pos2(rect.right() - right.width(), rect.top()));
+    let dd_at = pos2(rect.right() - right.width(), rect.top());
+    right.paint(ui.painter(), dd_at);
     let top = common::baseline_top(text::BODY, rect.top(), DT);
     left.paint(ui.painter(), pos2(rect.left(), top));
+    for (id, at, size, text) in [
+        ("dt", pos2(rect.left(), top), left.size(), dt),
+        ("dd", dd_at, right.size(), dd),
+    ] {
+        let read = ui.interact(
+            Rect::from_min_size(at, size),
+            ui.scope_id().with((id, dt)),
+            Sense::hover(),
+        );
+        crate::widgets::announce(&read, egui::Role::Label, text);
+    }
 }
 
 pub fn member_dialog(ui: &mut Ui, app: &mut AppCtx, d: &mut MemberDialog) -> bool {
     let ctx = ui.ctx().clone();
     let theme = Theme::of(&ctx);
     let c = theme.c;
+    let Some(detail) = app.client.with_state(|s| s.detail(d.server).cloned()) else {
+        return false;
+    };
+    roles::poll(ui, app, &mut d.roles, &detail);
     struct Data {
         server_name: String,
         role: Role,
         joined: String,
+        /// The custom roles, ahead of the picker's writes.
+        roles: Vec<(String, RoleColor)>,
+        created: Option<String>,
+        /// "Rollen bearbeiten": `manage_server`, and never for the owner.
+        edit_roles: bool,
         person: CardPerson,
         presence: Presence,
         name: String,
@@ -285,7 +377,6 @@ pub fn member_dialog(ui: &mut Ui, app: &mut AppCtx, d: &mut MemberDialog) -> boo
         dm: Option<Uuid>,
     }
     let data = app.client.with_state(|s| {
-        let detail = s.detail(d.server)?;
         let m = detail.members.iter().find(|m| m.user_id == d.member)?;
         let me = s.me().map(|u| u.id);
         let own = me == Some(m.user_id);
@@ -306,21 +397,20 @@ pub fn member_dialog(ui: &mut Ui, app: &mut AppCtx, d: &mut MemberDialog) -> boo
                 .find(|c| c.id == ch)
                 .map(|c| (c.id, c.name.clone()))
         });
-        let local = m.joined_at.with_timezone(&chrono::Local);
+        // Your own account from the session, anyone else's from their
+        // profile once it is in.
+        let created = if own {
+            s.me().map(|u| u.created_at)
+        } else {
+            s.profiles.get(&m.user_id).map(|p| p.created_at)
+        };
         Some(Data {
             server_name: detail.server.name.clone(),
             role: m.role,
-            joined: intl::format_date(
-                &intl::DateTime {
-                    year: local.year(),
-                    month: local.month(),
-                    day: local.day(),
-                    weekday: local.weekday().num_days_from_monday(),
-                    hour: local.hour(),
-                    minute: local.minute(),
-                },
-                intl::DateStyle::Medium,
-            ),
+            joined: medium_date(&m.joined_at),
+            roles: roles::held(&d.roles, &detail, m),
+            created: created.as_ref().map(medium_date),
+            edit_roles: m.role != Role::Owner && detail.server.can(Permission::ManageServer),
             person: card_of(
                 s,
                 m.user_id,
@@ -338,7 +428,7 @@ pub fn member_dialog(ui: &mut Ui, app: &mut AppCtx, d: &mut MemberDialog) -> boo
             // owner or oneself.
             moderate: detail.server.can(Permission::ModerateMembers)
                 && me.is_some_and(|me| {
-                    gelabber_client::rank::outranks_member(me, m.user_id, detail)
+                    gelabber_client::rank::outranks_member(me, m.user_id, &detail)
                 }),
             busy: [format!("kick:{}", m.user_id), format!("ban:{}", m.user_id)]
                 .iter()
@@ -346,7 +436,7 @@ pub fn member_dialog(ui: &mut Ui, app: &mut AppCtx, d: &mut MemberDialog) -> boo
             dm: s.dms.iter().find(|x| x.peer.id == m.user_id).map(|x| x.id),
         })
     });
-    // Gone from the server (kicked, left): the dialog closes.
+    // Gone from the detail (kicked, left): the dialog closes.
     let Some(data) = data else {
         return false;
     };
@@ -376,6 +466,7 @@ pub fn member_dialog(ui: &mut Ui, app: &mut AppCtx, d: &mut MemberDialog) -> boo
     let mut done = false;
     let mut go: Option<String> = None;
     let mut ask: Option<Question> = None;
+    let member = detail.members.iter().find(|m| m.user_id == d.member);
     let first = crate::widgets::field::mounted(&ctx, egui::Id::unique("gelabber-member-open"));
     let output = Modal::new("member-profile", &title).show(
         &ctx,
@@ -384,8 +475,8 @@ pub fn member_dialog(ui: &mut Ui, app: &mut AppCtx, d: &mut MemberDialog) -> boo
             card(ui, app, &data.person, data.presence);
             ui.scope(|ui| {
                 ui.spacing_mut().item_spacing.y = 12.0;
-                detail(ui, members::profile_server(), &data.server_name);
-                detail(
+                detail_row(ui, members::profile_server(), &data.server_name);
+                detail_row(
                     ui,
                     members::profile_membership(),
                     if data.role == Role::Owner {
@@ -394,8 +485,34 @@ pub fn member_dialog(ui: &mut Ui, app: &mut AppCtx, d: &mut MemberDialog) -> boo
                         members::profile_member()
                     },
                 );
-                detail(ui, members::profile_since(), &data.joined);
+                detail_row(ui, members::profile_since(), &data.joined);
+                if !data.roles.is_empty() {
+                    role_chips(ui, &data.roles);
+                }
+                if let Some(created) = &data.created {
+                    detail_row(ui, members::profile_created(), created);
+                }
             });
+            if data.edit_roles
+                && let Some(member) = member
+            {
+                // Right-aligned under the details, the picker under it,
+                // as on a member row.
+                let label = members::profile_edit_roles();
+                let button = Button::new(label).small().variant(ButtonVariant::Outline);
+                let w = button.natural_width(ui);
+                let (row, _) =
+                    ui.allocate_exact_size(Vec2::new(ui.available_width(), 32.0), Sense::hover());
+                let at = Rect::from_min_size(pos2(row.right() - w, row.top()), Vec2::new(w, 32.0));
+                if ui.put(at, button).clicked() {
+                    d.roles.toggle_picker(member.user_id);
+                }
+                if let roles::Picked::Manage =
+                    roles::picker_popover(ui, app, &mut d.roles, &detail, member, at)
+                {
+                    go = Some(format!("/s/{}/settings#server-settings-rollen", d.server));
+                }
+            }
             if let Some((channel, name)) = &data.room {
                 let label = members::profile_in_room(name);
                 let block = Block::single(ui, &label, text::BODY, c.accent_text);
@@ -627,11 +744,153 @@ mod tests {
     use serde_json::json;
 
     use crate::app::testkit::{
-        FakeApi, HOME, Reply, launcher, wait_for, wait_until_idle, workspace,
+        FakeApi, HOME, LENA, Reply, launcher, wait_for, wait_until_idle, workspace,
     };
     use crate::platform::paths::testing::TempConfig;
 
     const JONAS: &str = "00000000-0000-4000-8000-000000000038";
+
+    type Log = std::sync::Arc<parking_lot::Mutex<Vec<(String, String)>>>;
+
+    /// Wohnzimmer with Jonas, who holds Moderation, made his account on 4
+    /// March 2025 and is no friend; Lena owns it, or with `member` is a
+    /// member without rights. His roles' writes are logged: path, body.
+    fn jonas_route(
+        member: bool,
+        log: Log,
+    ) -> impl Fn(&str, &str, &str) -> Option<Reply> + Send + Sync + 'static {
+        use crate::app::testkit::{MODERATION, member_workspace};
+        move |method, path, body| {
+            let base = if member { member_workspace } else { workspace };
+            match (method, path) {
+                ("GET", p) if p == format!("/servers/{HOME}") => {
+                    let mut detail = base(method, path)?.body;
+                    detail["members"].as_array_mut()?.push(json!({
+                        "user_id": JONAS, "name": "Jonas", "avatar_url": null,
+                        "joined_at": "2026-01-02T00:00:00Z", "status_text": null,
+                        "accent_color": null, "avatar_decoration": null, "role": "member",
+                        "role_ids": [MODERATION]
+                    }));
+                    Some(Reply::json(detail))
+                }
+                ("GET", p) if p == format!("/users/{JONAS}") => Some(Reply::json(json!({
+                    "id": JONAS, "name": "Jonas", "avatar_url": null,
+                    "created_at": "2025-03-04T12:00:00Z", "bio": null, "pronouns": null,
+                    "status_text": null, "accent_color": null, "banner_color": null,
+                    "banner_url": null, "avatar_decoration": null
+                }))),
+                ("PUT", p) if p == format!("/servers/{HOME}/members/{JONAS}/roles") => {
+                    log.lock().push((path.into(), body.into()));
+                    let sent: serde_json::Value = serde_json::from_str(body).ok()?;
+                    Some(Reply::json(
+                        json!({"user_id": JONAS, "role_ids": sent["role_ids"]}),
+                    ))
+                }
+                ("GET", "/friends") => Some(Reply::json(
+                    json!({"friends": [], "incoming": [], "outgoing": []}),
+                )),
+                ("GET", "/users/me/blocks") => Some(Reply::json(json!([]))),
+                _ => base(method, path),
+            }
+        }
+    }
+
+    /// The text of the dd beside the dt `dt`.
+    fn dd_of(h: &egui_kittest::Harness<'_, crate::setup::Launcher>, dt: &str) -> Option<String> {
+        let row = h.query_by_role_and_label(Role::Label, dt)?.rect();
+        h.query_all_by_role(Role::Label)
+            .find(|n| {
+                let r = n.rect();
+                r.min.x > row.max.x && (r.min.y - row.min.y).abs() < 4.0
+            })
+            .and_then(|n| n.accesskit_node().value())
+    }
+
+    fn date(text: &str) -> String {
+        super::medium_date(&text.parse().unwrap())
+    }
+
+    /// Lena owns Wohnzimmer and opens Jonas: his roles as chips, when his
+    /// account was made, and "Rollen bearbeiten", whose picker saves at
+    /// once and shows the new chip. Her own profile, the owner's, has the
+    /// account's date from the session and no "Rollen bearbeiten"
+    /// (GEL-88).
+    #[test]
+    fn a_manager_edits_a_members_roles_from_the_profile() {
+        use crate::app::testkit::{MODERATION, STAMMGAESTE, click_role, wait_for_label};
+        let _config = TempConfig::new("member-profile-roles");
+        let log = Log::default();
+        let api = FakeApi::start(true, jonas_route(false, log.clone()));
+        let mut harness = launcher(&api, &format!("/s/{HOME}"));
+        let ctx = harness.ctx.clone();
+        wait_until_idle(&mut harness);
+        super::super::open_member(&ctx, HOME.parse().unwrap(), JONAS.parse().unwrap());
+        wait_for(&mut harness, "his account's date", |h| {
+            dd_of(h, "Konto erstellt").is_some()
+        });
+        assert_eq!(
+            dd_of(&harness, "Konto erstellt"),
+            Some(date("2025-03-04T12:00:00Z"))
+        );
+        assert!(
+            harness
+                .query_by_role_and_label(Role::Label, "Rollen")
+                .is_some()
+        );
+        assert!(
+            harness
+                .query_by_role_and_label(Role::Label, "Moderation")
+                .is_some()
+        );
+        click_role(&mut harness, Role::Button, "Rollen bearbeiten");
+        wait_for_label(&mut harness, "Rollen verwalten");
+        click_role(&mut harness, Role::CheckBox, "Stammgäste");
+        wait_for(&mut harness, "the roles saved", |_| !log.lock().is_empty());
+        let sent: serde_json::Value = serde_json::from_str(&log.lock()[0].1).unwrap();
+        assert_eq!(sent, json!({"role_ids": [MODERATION, STAMMGAESTE]}));
+        wait_for(&mut harness, "the new chip", |h| {
+            h.query_by_role_and_label(Role::Label, "Stammgäste")
+                .is_some()
+        });
+
+        // Her own profile: the owner holds no roles, and nobody edits them.
+        harness.key_press(egui::Key::Escape);
+        harness.key_press(egui::Key::Escape);
+        wait_for(&mut harness, "the dialog closed", |h| {
+            h.query_by_label("Rollen bearbeiten").is_none()
+        });
+        super::super::open_member(&ctx, HOME.parse().unwrap(), LENA.parse().unwrap());
+        wait_for_label(&mut harness, "Dein Profil");
+        assert_eq!(
+            dd_of(&harness, "Konto erstellt"),
+            Some(date("2026-01-01T00:00:00Z"))
+        );
+        assert!(harness.query_by_label("Rollen bearbeiten").is_none());
+        assert!(
+            harness
+                .query_by_role_and_label(Role::Label, "Rollen")
+                .is_none()
+        );
+    }
+
+    /// A member without "Server verwalten" sees Jonas's roles but cannot
+    /// edit them (GEL-88).
+    #[test]
+    fn without_manage_server_the_roles_are_only_shown() {
+        let _config = TempConfig::new("member-profile-roles-shown");
+        let api = FakeApi::start(true, jonas_route(true, Log::default()));
+        let mut harness = launcher(&api, &format!("/s/{HOME}"));
+        let ctx = harness.ctx.clone();
+        wait_until_idle(&mut harness);
+        super::super::open_member(&ctx, HOME.parse().unwrap(), JONAS.parse().unwrap());
+        wait_for(&mut harness, "his roles", |h| {
+            h.query_by_role_and_label(Role::Label, "Moderation")
+                .is_some()
+                && dd_of(h, "Konto erstellt").is_some()
+        });
+        wait_until_idle(&mut harness);
+        assert!(harness.query_by_label("Rollen bearbeiten").is_none());
+    }
 
     /// Lena opens Jonas, who is no friend and not blocked: in German the
     /// four actions are wider than the dialog. They wrap onto a second

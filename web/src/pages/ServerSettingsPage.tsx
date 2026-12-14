@@ -41,6 +41,10 @@ import { FormError } from "../components/FormError.tsx";
 import { InviteDialog } from "../components/InviteDialog.tsx";
 import { GhostButton, Modal } from "../components/Modal.tsx";
 import { MemberActionsMenu } from "../components/MemberActions.tsx";
+import {
+  MemberRoleChips,
+  MemberRolePicker,
+} from "../components/MemberRoles.tsx";
 import { SubmitButton } from "../components/SubmitButton.tsx";
 import { Badge } from "../components/ui/Badge.tsx";
 import { Button } from "../components/ui/Button.tsx";
@@ -77,11 +81,7 @@ import type { Invite, ServerDetail } from "../servers/types.ts";
 import { presenceOf, usePresenceStore } from "../ws/live.ts";
 import { sectionInView, type SectionJump } from "./sectionSpy.ts";
 import { JoinRequestQueue, ListingSettingsPanel } from "./ServerDirectory.tsx";
-import {
-  MemberRoleChips,
-  MemberRolePicker,
-  RolesEditor,
-} from "./ServerRoles.tsx";
+import { RolesEditor } from "./ServerRoles.tsx";
 import { SettingsCloseButton } from "./SettingsClose.tsx";
 import { serverSettingsFallback } from "./settingsClose.ts";
 import {

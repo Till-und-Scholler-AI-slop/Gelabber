@@ -1034,6 +1034,23 @@ impl Http {
         .await
     }
 
+    /// `POST /api/roles/{id}/members`: gives the role to `add` and takes it
+    /// from `remove` (at most 50 together), in one write. The answer is
+    /// every holder after it.
+    pub async fn set_role_members(
+        &self,
+        role: Uuid,
+        add: &[Uuid],
+        remove: &[Uuid],
+    ) -> Result<RoleMembers> {
+        self.send(
+            Method::POST,
+            &format!("/roles/{role}/members"),
+            &json!({"add": add, "remove": remove}),
+        )
+        .await
+    }
+
     // --------------------------------------------------------- directory
 
     /// Whether the directory is on, with each language's listing count.

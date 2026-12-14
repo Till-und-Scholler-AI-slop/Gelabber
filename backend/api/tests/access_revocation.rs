@@ -947,6 +947,70 @@ async fn losing_sight_of_a_voice_room_leaves_it(pool: PgPool) {
     );
 }
 
+/// GEL-88: the same when the role loses several members in one call.
+#[sqlx::test]
+async fn leaving_a_role_in_bulk_leaves_its_voice_room(pool: PgPool) {
+    let (addr, state) = common::serve_ws(pool.clone()).await;
+    let mut owner = register(&state, "owner").await;
+    let mut member = register(&state, "member").await;
+    let mut other = register(&state, "other").await;
+    let (sid, _, voice, code) = server(&mut owner, "Hidden").await;
+    join(&mut member, &code).await;
+    join(&mut other, &code).await;
+    let rid = role(&mut owner, sid, "Stammgäste", json!([])).await;
+    sqlx::query("UPDATE channels SET limited = true WHERE id = $1")
+        .bind(voice)
+        .execute(&pool)
+        .await
+        .unwrap();
+    sqlx::query("INSERT INTO channel_roles (server_id, channel_id, role_id) VALUES ($1, $2, $3)")
+        .bind(sid)
+        .bind(voice)
+        .bind(rid)
+        .execute(&pool)
+        .await
+        .unwrap();
+    let (member_id, other_id) = (member.user_id().to_owned(), other.user_id().to_owned());
+    let path = format!("/api/roles/{rid}/members");
+    let res = owner
+        .send(
+            Method::POST,
+            &path,
+            Some(json!({"add": [member_id, other_id]})),
+        )
+        .await;
+    assert_eq!(res.status, StatusCode::OK, "{}", res.body);
+    let mut ws = connect(addr, &member).await;
+    voice_join(&mut ws, sid, voice).await;
+    let old = claim(&mut member, voice).await;
+    let key = member_authority_key(sid, member_id.parse().unwrap());
+
+    // Someone else leaving it leaves the seat alone.
+    let res = owner
+        .send(Method::POST, &path, Some(json!({"remove": [other_id]})))
+        .await;
+    assert_eq!(res.status, StatusCode::OK, "{}", res.body);
+    assert_eq!(state.gateway.voice_snapshot(sid).await.unwrap().len(), 1);
+    assert_eq!(
+        redis_get(key.clone()).await.as_deref(),
+        old["auth"]["member"].as_str()
+    );
+
+    let res = owner
+        .send(
+            Method::POST,
+            &path,
+            Some(json!({"add": [other_id], "remove": [member_id]})),
+        )
+        .await;
+    assert_eq!(res.status, StatusCode::OK, "{}", res.body);
+    assert!(state.gateway.voice_snapshot(sid).await.unwrap().is_empty());
+    assert_ne!(
+        redis_get(key).await.as_deref(),
+        old["auth"]["member"].as_str()
+    );
+}
+
 #[sqlx::test]
 async fn go_live_with_one_pool_connection_keeps_bootstrap_responsive(pool: PgPool) {
     let small = sqlx::postgres::PgPoolOptions::new()

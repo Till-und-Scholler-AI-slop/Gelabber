@@ -172,3 +172,16 @@ export type MemberRoles = {
   user_id: string;
   role_ids: string[];
 };
+
+/** Members a role is given to and taken from in one request (GEL-88). */
+export type RoleMembersChange = {
+  roleId: string;
+  add: string[];
+  remove: string[];
+};
+
+/** Every holder of the role after the change, sorted by user id. */
+export type RoleMembers = {
+  role_id: string;
+  user_ids: string[];
+};

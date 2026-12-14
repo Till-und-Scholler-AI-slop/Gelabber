@@ -803,3 +803,12 @@ html[data-compact-rooms="true"] .voice-room-participants {
     padding: 20px 24px 28px;
   }
 }
+/* The role chips wrap under a long list, still flush right (GEL-88). */
+.member-profile__roles dd {
+  min-width: 0;
+}
+.member-profile__edit-roles {
+  display: flex;
+  justify-content: flex-end;
+  margin-top: -10px;
+}

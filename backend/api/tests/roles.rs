@@ -6,12 +6,13 @@ use crate::common;
 use axum::http::{Method, StatusCode};
 use gelabber_api::servers::access;
 use gelabber_api::servers::permissions::Permission;
+use gelabber_api::{AppState, EventKind, publish_server};
 use serde_json::{Value, json};
 use sqlx::PgPool;
 use uuid::Uuid;
 
 use common::Client;
-use common::ws::{Ws, connect, send, until};
+use common::ws::{self, Ws, connect, send, until};
 
 async fn user(pool: &PgPool, email: &str, name: &str) -> Client {
     let mut client = Client::new(pool.clone());
@@ -1431,5 +1432,332 @@ async fn a_member_orders_only_roles_below_their_own(pool: PgPool) {
         StatusCode::OK,
         "the current order: {}",
         res.body
+    );
+}
+
+// Several members of one role at once (GEL-88).
+
+async fn change_members(client: &mut Client, role: &str, body: Value) -> common::Response {
+    client
+        .send(
+            Method::POST,
+            &format!("/api/roles/{role}/members"),
+            Some(body),
+        )
+        .await
+}
+
+/// User ids in the answer's order, by id.
+fn by_id(ids: &[&str]) -> Value {
+    let mut ids = ids.to_vec();
+    ids.sort_unstable();
+    json!(ids)
+}
+
+/// `n` ids of nobody.
+fn strangers(n: usize) -> Vec<String> {
+    (0..n).map(|_| Uuid::new_v4().to_string()).collect()
+}
+
+#[sqlx::test]
+async fn a_role_gains_and_loses_several_members_at_once(pool: PgPool) {
+    let Ranked {
+        mut owner,
+        bob,
+        cara,
+        sid,
+        admin,
+        regulars,
+        ..
+    } = ranked(&pool).await;
+    let mut dave = user(&pool, "dave@example.com", "Dave").await;
+    join(&mut owner, &mut dave, sid).await;
+    let ada = owner.user_id().to_owned();
+    let (bob, cara, dave) = (bob.user_id(), cara.user_id(), dave.user_id());
+
+    let res = change_members(&mut owner, &regulars, json!({ "add": [bob, cara, bob] })).await;
+    assert_eq!(res.status, StatusCode::OK, "{}", res.body);
+    assert_eq!(
+        res.body,
+        json!({ "role_id": regulars, "user_ids": by_id(&[bob, cara]) })
+    );
+
+    // One call adds and removes; adding a holder changes nothing for them.
+    let res = change_members(
+        &mut owner,
+        &regulars,
+        json!({ "add": [dave, cara], "remove": [bob] }),
+    )
+    .await;
+    assert_eq!(res.status, StatusCode::OK, "{}", res.body);
+    assert_eq!(res.body["user_ids"], by_id(&[cara, dave]));
+    assert_eq!(roles_of(&mut owner, sid, bob).await, json!([admin]));
+    assert_eq!(roles_of(&mut owner, sid, dave).await, json!([regulars]));
+
+    // The owner and strangers hold nothing to remove; no list is no change.
+    for body in [
+        json!({ "remove": [ada, Uuid::new_v4()] }),
+        json!({}),
+        json!({ "add": null, "remove": [] }),
+    ] {
+        let res = change_members(&mut owner, &regulars, body.clone()).await;
+        assert_eq!(res.status, StatusCode::OK, "{body}: {}", res.body);
+        assert_eq!(res.body["user_ids"], by_id(&[cara, dave]), "{body}");
+    }
+}
+
+/// Ada owns a server; Bob joined it and follows it on a socket.
+async fn watched(pool: PgPool) -> (AppState, Client, Client, Uuid, Ws) {
+    let (addr, state) = common::serve_ws(pool).await;
+    let mut owner = Client::with_state(state.clone());
+    owner.bootstrap().await;
+    let res = owner
+        .register("owner@example.com", "password123", "Ada")
+        .await;
+    assert_eq!(res.status, StatusCode::CREATED, "{}", res.body);
+    let mut member = Client::with_state(state.clone());
+    member.bootstrap().await;
+    let res = member
+        .register("member@example.com", "password123", "Bob")
+        .await;
+    assert_eq!(res.status, StatusCode::CREATED, "{}", res.body);
+    let res = owner
+        .send(
+            Method::POST,
+            "/api/servers",
+            Some(json!({ "name": "Team" })),
+        )
+        .await;
+    let sid = uuid(&res.body["id"]);
+    join(&mut owner, &mut member, sid).await;
+    let mut ws = connect(addr, &member).await;
+    send(&mut ws, json!({ "op": "s", "s": sid })).await;
+    until(&mut ws, |f| f["op"] == "ok").await;
+    (state, owner, member, sid, ws)
+}
+
+/// Publishes a marker on the server topic and returns the frames that
+/// reached `ws` before it. Events go out in the order they were published.
+async fn before_marker(state: &AppState, ws: &mut Ws, server: Uuid) -> Vec<Value> {
+    publish_server(
+        state,
+        server,
+        EventKind::C,
+        None,
+        Some(json!({ "marker": true })),
+    )
+    .await
+    .unwrap();
+    ws::until_skipping(ws, |f| f["op"] == "e" && f["d"]["marker"] == true)
+        .await
+        .1
+}
+
+#[sqlx::test]
+async fn changing_a_roles_members_announces_only_a_change(pool: PgPool) {
+    let (state, mut owner, member, sid, mut ws) = watched(pool).await;
+    let ada = owner.user_id().to_owned();
+    let bob = member.user_id();
+    let rid = owner_role(&mut owner, sid, "Stammgäste", json!([])).await;
+    access_changed(&mut ws, sid).await;
+
+    let res = change_members(&mut owner, &rid, json!({ "add": [bob] })).await;
+    assert_eq!(res.status, StatusCode::OK, "{}", res.body);
+    access_changed(&mut ws, sid).await;
+
+    // The same again, and removing someone who never held it: nothing
+    // changes and nothing is sent.
+    for body in [json!({ "add": [bob] }), json!({ "remove": [ada] })] {
+        let res = change_members(&mut owner, &rid, body.clone()).await;
+        assert_eq!(res.status, StatusCode::OK, "{body}: {}", res.body);
+        assert_eq!(res.body["user_ids"], json!([bob]), "{body}");
+    }
+    let before = before_marker(&state, &mut ws, sid).await;
+    assert!(
+        !before.iter().any(|f| f["op"] == "e" && f["d"]["k"] == "a"),
+        "{before:?}"
+    );
+
+    let res = change_members(&mut owner, &rid, json!({ "remove": [bob] })).await;
+    assert_eq!(res.status, StatusCode::OK, "{}", res.body);
+    assert_eq!(res.body["user_ids"], json!([]));
+    access_changed(&mut ws, sid).await;
+}
+
+#[sqlx::test]
+async fn role_member_bodies_are_validated(pool: PgPool) {
+    let Ranked {
+        mut owner,
+        mut bob,
+        cara,
+        sid,
+        lead,
+        regulars,
+        ..
+    } = ranked(&pool).await;
+    let eve = user(&pool, "eve@example.com", "Eve").await;
+    let ada = owner.user_id().to_owned();
+    let (cara, eve) = (cara.user_id(), eve.user_id());
+
+    for (body, name, error) in [
+        (json!({ "add": cara }), "add", "invalid"),
+        (json!({ "add": [1] }), "add", "invalid"),
+        (json!({ "add": ["nope"] }), "add", "invalid"),
+        (json!({ "remove": { "id": cara } }), "remove", "invalid"),
+        (
+            json!({ "add": [cara], "remove": [cara] }),
+            "remove",
+            "invalid",
+        ),
+        // Not a member, nobody at all, the owner.
+        (json!({ "add": [eve] }), "add", "invalid"),
+        (json!({ "add": [Uuid::new_v4()] }), "add", "invalid"),
+        (json!({ "add": [cara, ada] }), "add", "invalid"),
+        (json!({ "remove": strangers(51) }), "members", "too_many"),
+        (
+            json!({ "add": [cara], "remove": strangers(50) }),
+            "members",
+            "too_many",
+        ),
+    ] {
+        let res = change_members(&mut owner, &regulars, body.clone()).await;
+        assert_eq!(field(&res, name), error, "{body}");
+    }
+    assert_eq!(roles_of(&mut owner, sid, cara).await, json!([]));
+
+    // Fifty distinct ids are fine; a repeated id counts once.
+    let res = change_members(
+        &mut owner,
+        &regulars,
+        json!({ "add": [cara], "remove": strangers(49) }),
+    )
+    .await;
+    assert_eq!(res.status, StatusCode::OK, "{}", res.body);
+    assert_eq!(res.body["user_ids"], json!([cara]));
+    let res = change_members(&mut owner, &regulars, json!({ "remove": vec![eve; 51] })).await;
+    assert_eq!(res.status, StatusCode::OK, "{}", res.body);
+
+    // The body comes before the rank.
+    let res = change_members(&mut bob, &lead, json!({ "add": ["nope"] })).await;
+    assert_eq!(field(&res, "add"), "invalid");
+}
+
+#[sqlx::test]
+async fn role_members_need_manage_server_and_membership(pool: PgPool) {
+    let Ranked {
+        mut cara,
+        sid,
+        regulars,
+        ..
+    } = ranked(&pool).await;
+    let cara_id = cara.user_id().to_owned();
+
+    // Forbidden comes before the body.
+    for body in [json!({ "add": [cara_id] }), json!({ "add": "nope" })] {
+        let res = change_members(&mut cara, &regulars, body).await;
+        refused(&res, "forbidden");
+    }
+    assert_eq!(roles_of(&mut cara, sid, &cara_id).await, json!([]));
+
+    // An unknown role, or one of a server the caller is not in: 404.
+    let mut eve = user(&pool, "eve@example.com", "Eve").await;
+    let res = change_members(&mut eve, &regulars, json!({ "add": [cara_id] })).await;
+    assert_eq!(res.status, StatusCode::NOT_FOUND, "{}", res.body);
+    let res = change_members(&mut cara, &Uuid::new_v4().to_string(), json!({})).await;
+    assert_eq!(res.status, StatusCode::NOT_FOUND, "{}", res.body);
+}
+
+#[sqlx::test]
+async fn a_member_changes_the_members_of_roles_below_their_own_only(pool: PgPool) {
+    let Ranked {
+        mut owner,
+        mut bob,
+        cara,
+        sid,
+        lead,
+        admin,
+        regulars,
+    } = ranked(&pool).await;
+    let (bob_id, cara) = (bob.user_id().to_owned(), cara.user_id());
+    let res = set_roles(&mut owner, sid, cara.parse().unwrap(), json!([lead])).await;
+    assert_eq!(res.status, StatusCode::OK, "{}", res.body);
+
+    // "Leitung" above him and "Verwaltung", his own; the rank comes before
+    // the flags "Leitung" carries and he lacks.
+    for (role, body) in [
+        (&lead, json!({ "add": [bob_id] })),
+        (&lead, json!({ "remove": [cara] })),
+        (&admin, json!({ "add": [cara] })),
+        (&admin, json!({ "remove": [bob_id] })),
+    ] {
+        let res = change_members(&mut bob, role, body.clone()).await;
+        refused(&res, "role_hierarchy");
+    }
+    assert_eq!(roles_of(&mut bob, sid, cara).await, json!([lead]));
+    assert_eq!(roles_of(&mut bob, sid, &bob_id).await, json!([admin]));
+    // A call that changes nothing checks no rank.
+    let res = change_members(&mut bob, &lead, json!({ "remove": [bob_id] })).await;
+    assert_eq!(res.status, StatusCode::OK, "{}", res.body);
+    assert_eq!(res.body["user_ids"], json!([cara]));
+
+    let res = change_members(&mut bob, &regulars, json!({ "add": [cara, bob_id] })).await;
+    assert_eq!(res.status, StatusCode::OK, "{}", res.body);
+    assert_eq!(res.body["user_ids"], by_id(&[cara, &bob_id]));
+
+    // A role below whose flags he lacks: he may take it away, not give it.
+    let mods = owner_role(&mut owner, sid, "Moderation", json!(["moderate_members"])).await;
+    let res = change_members(&mut owner, &mods, json!({ "add": [cara] })).await;
+    assert_eq!(res.status, StatusCode::OK, "{}", res.body);
+    let res = change_members(
+        &mut bob,
+        &mods,
+        json!({ "add": [bob_id], "remove": [cara] }),
+    )
+    .await;
+    refused(&res, "permission_not_held");
+    assert_eq!(
+        roles_of(&mut bob, sid, cara).await,
+        json!([lead, regulars, mods])
+    );
+    let res = change_members(&mut bob, &mods, json!({ "remove": [cara] })).await;
+    assert_eq!(res.status, StatusCode::OK, "{}", res.body);
+    assert_eq!(res.body["user_ids"], json!([]));
+}
+
+#[sqlx::test]
+async fn nobody_leaves_the_role_that_gives_them_manage_server(pool: PgPool) {
+    let (mut owner, mut bob, server) = owner_and_member(&pool).await;
+    let sid = uuid(&server["id"]);
+    let mut cara = user(&pool, "cara@example.com", "Cara").await;
+    join(&mut owner, &mut cara, sid).await;
+    let (bob_id, cara) = (bob.user_id().to_owned(), cara.user_id());
+    // Bob ranks by "Team"; manage_server comes from "Rechte", below it.
+    let team = owner_role(&mut owner, sid, "Team", json!([])).await;
+    let rights = owner_role(&mut owner, sid, "Rechte", json!(["manage_server"])).await;
+    let res = set_roles(
+        &mut owner,
+        sid,
+        bob_id.parse().unwrap(),
+        json!([team, rights]),
+    )
+    .await;
+    assert_eq!(res.status, StatusCode::OK, "{}", res.body);
+
+    let res = change_members(
+        &mut bob,
+        &rights,
+        json!({ "add": [cara], "remove": [bob_id] }),
+    )
+    .await;
+    refused(&res, "own_manage_server");
+    assert_eq!(
+        roles_of(&mut bob, sid, &bob_id).await,
+        json!([team, rights]),
+        "rolled back"
+    );
+    assert_eq!(
+        roles_of(&mut bob, sid, cara).await,
+        json!([]),
+        "rolled back"
     );
 }

@@ -90,6 +90,13 @@ crate::strings! {
     roles_own_manage_message = "Du hast diese Rolle selbst. „Server verwalten“ behältst du danach nur über deine anderen Rollen."
         | "You hold this role yourself. Afterwards you keep “Manage server” only through your other roles.";
     roles_own_manage_confirm = "Abschalten" | "Switch off";
+    roles_tab_settings = "Einstellungen" | "Settings";
+    roles_members_add = "Mitglieder hinzufügen" | "Add members";
+    roles_members_search = "Mitglieder suchen" | "Search members";
+    roles_members_empty = "Noch niemand hat diese Rolle." | "Nobody has this role yet.";
+    roles_members_none_found = "Niemand gefunden." | "Nobody found.";
+    roles_members_limit = "Höchstens 50 auf einmal." | "At most 50 at once.";
+    roles_members_confirm = "Hinzufügen" | "Add";
 
     invites_hint = "Alle aktiven Links. Jedes Mitglied kann Links erstellen."
         | "All active links. Any member can create links.";
@@ -108,6 +115,8 @@ crate::strings! {
         | "Assign roles here. What a role may do is set under “Roles”.";
     members_manage_roles = "Rollen verwalten" | "Manage roles";
     members_no_roles = "Noch keine Rollen." | "No roles yet.";
+    members_search_roles = "Rollen suchen" | "Search roles";
+    members_no_role_found = "Keine Rolle gefunden." | "No role found.";
 
     bans_title = "Gesperrte Konten" | "Banned accounts";
     bans_hint = "Gesperrte Konten können auch mit einem Einladungslink nicht wieder beitreten."
@@ -312,6 +321,33 @@ pub fn roles_inherited(role: &str) -> String {
     match get() {
         Locale::De => format!("über „{role}“"),
         Locale::En => format!("via “{role}”"),
+    }
+}
+
+/// "Mitglieder ({count})": the custom role panel's second tab.
+pub fn roles_tab_members(count: usize) -> String {
+    let n = crate::intl::count(count as u64);
+    match get() {
+        Locale::De => format!("Mitglieder ({n})"),
+        Locale::En => format!("Members ({n})"),
+    }
+}
+
+/// "3 hinzufügen": the confirm of "Mitglieder hinzufügen" with the
+/// members chosen.
+pub fn roles_members_confirm_count(count: usize) -> String {
+    let n = crate::intl::count(count as u64);
+    match get() {
+        Locale::De => format!("{n} hinzufügen"),
+        Locale::En => format!("Add {n}"),
+    }
+}
+
+/// "{name} entfernen": a holder's remove button in the role's Mitglieder.
+pub fn roles_members_remove(name: &str) -> String {
+    match get() {
+        Locale::De => format!("{name} entfernen"),
+        Locale::En => format!("Remove {name}"),
     }
 }
 

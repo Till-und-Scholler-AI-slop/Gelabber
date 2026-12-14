@@ -721,6 +721,14 @@ pub struct MemberRoles {
     pub role_ids: Vec<Uuid>,
 }
 
+/// The answer of `POST /api/roles/{id}/members`: every holder of the role
+/// after the change, by user id.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct RoleMembers {
+    pub role_id: Uuid,
+    pub user_ids: Vec<Uuid>,
+}
+
 // ---------------------------------------------------------------------- DMs
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]

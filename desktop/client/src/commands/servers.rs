@@ -337,6 +337,37 @@ impl Client {
         });
     }
 
+    /// Gives `role` to `add` and takes it from `remove`, in one write. Op
+    /// key `role_members:<role>:<seq>`: each write its own answer. The
+    /// answer's holders are in the detail's members before the op ends.
+    pub fn set_role_members(
+        &self,
+        server: Uuid,
+        role: Uuid,
+        add: Vec<Uuid>,
+        remove: Vec<Uuid>,
+        seq: u64,
+    ) {
+        let http = self.http().clone();
+        let this = self.clone();
+        self.role_change(format!("role_members:{role}:{seq}"), server, async move {
+            let epoch = this.epoch();
+            let holders = http.set_role_members(role, &add, &remove).await?;
+            this.write_in(epoch, |s| {
+                if let Some(detail) = s.server_details.get_mut(&server) {
+                    for member in &mut detail.members {
+                        let holds = holders.user_ids.contains(&member.user_id);
+                        member.role_ids.retain(|id| *id != role);
+                        if holds {
+                            member.role_ids.push(role);
+                        }
+                    }
+                }
+            });
+            Ok(())
+        });
+    }
+
     /// Revokes an invite link in the background (one a dialog made and
     /// nobody got). Op key `revoke:<code>`.
     pub fn revoke_invite(&self, code: &str) {

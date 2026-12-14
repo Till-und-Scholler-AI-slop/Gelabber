@@ -56,11 +56,17 @@ const orders: unknown[] = [];
 const patches: [string, unknown][] = [];
 /** The server the test starts from; a role PATCH answers with its role. */
 let detail = SERVER;
+/** The bodies of `POST /api/roles/{id}/members`, by role. */
+const memberWrites: { role: string; body: unknown }[] = [];
+/** The stub server's holders of each role, after the writes so far. */
+const holdersOf = new Map<string, string[]>();
 
 beforeEach(() => {
   orders.length = 0;
   patches.length = 0;
   detail = SERVER;
+  memberWrites.length = 0;
+  holdersOf.clear();
   useSession.setState({
     status: "authenticated",
     user: { id: "max", name: "Max", email: "max@example.test" } as never,
@@ -85,6 +91,24 @@ beforeEach(() => {
         const patch = JSON.parse(String(init.body)) as object;
         patches.push([roleId, patch]);
         body = { ...detail.roles.find((r) => r.id === roleId)!, ...patch };
+      }
+      const holders = path.match(/^\/api\/roles\/([^/]+)\/members$/);
+      if (holders) {
+        const sent = JSON.parse(String(init.body)) as {
+          add: string[];
+          remove: string[];
+        };
+        memberWrites.push({ role: holders[1]!, body: sent });
+        const before =
+          holdersOf.get(holders[1]!) ??
+          TEAM.members
+            .filter((m) => m.role_ids.includes(holders[1]!))
+            .map((m) => m.user_id);
+        const after = [...new Set([...before, ...sent.add])]
+          .filter((id) => !sent.remove.includes(id))
+          .sort();
+        holdersOf.set(holders[1]!, after);
+        body = { role_id: holders[1], user_ids: after };
       }
       return Promise.resolve(
         new Response(JSON.stringify(body), {
@@ -278,4 +302,132 @@ it("undoes the last switch and the last colour once", async () => {
       ["r-reg", { color: "green" }],
       ["r-reg", { color: "blue" }],
     ]);
+});
+
+// GEL-88. Max holds Moderation (manage_server); Kai holds Stammgäste and
+// manages the server only through Helfer; Streamer carries go_live, which
+// Max lacks.
+const TEAM: ServerDetail = {
+  ...SERVER,
+  members: [
+    member("lena", []),
+    { ...member("max", ["r-mod"]), name: "Max" },
+    { ...member("ari", ["r-admin"]), name: "Ari" },
+    { ...member("kai", ["r-reg", "r-help"]), name: "Kai" },
+    { ...member("mira", ["r-guest"]), name: "Mira" },
+    { ...member("ada", []), name: "Ada" },
+    { ...member("bo", []), name: "Bo Berger" },
+  ],
+  roles: [
+    ...SERVER.roles,
+    { ...role("r-help", "Helfer", 4), permissions: ["manage_server"] },
+    { ...role("r-live", "Streamer", 5), permissions: ["go_live"] },
+  ],
+};
+
+async function openTeam(user: string, initial: string) {
+  useSession.setState({
+    status: "authenticated",
+    user: { id: user, name: user, email: `${user}@example.test` } as never,
+  });
+  const client = new QueryClient({
+    defaultOptions: { queries: { retry: false, staleTime: Infinity } },
+  });
+  client.setQueryData(serverKeys.detail(user, scopeGeneration(), "s1"), TEAM);
+  await render(
+    <QueryClientProvider client={client}>
+      <Editor initial={initial} />
+    </QueryClientProvider>,
+  );
+}
+
+const holderNames = () =>
+  [...document.querySelectorAll(".role-members__name")].map(
+    (name) => name.textContent,
+  );
+
+it("adds several members in one request and removes one in another", async () => {
+  await openTeam("max", "r-guest");
+  await page.getByRole("tab", { name: "Mitglieder (1)" }).click();
+  expect(holderNames()).toEqual(["Mira"]);
+
+  await page.getByRole("button", { name: "Mitglieder hinzufügen" }).click();
+  const search = page.getByRole("searchbox", { name: "Mitglieder suchen" });
+  await search.fill("BER");
+  // The owner and who holds the role already are never offered.
+  await expect
+    .element(page.getByRole("checkbox", { name: "Ada" }))
+    .not.toBeInTheDocument();
+  await page.getByRole("checkbox", { name: "Bo Berger" }).click();
+  await search.fill("");
+  await expect
+    .element(page.getByRole("checkbox", { name: "Mira" }))
+    .not.toBeInTheDocument();
+  await expect
+    .element(page.getByRole("checkbox", { name: "Lena" }))
+    .not.toBeInTheDocument();
+  await page.getByRole("checkbox", { name: "Ada" }).click();
+  await page.getByRole("button", { name: "2 hinzufügen" }).click();
+
+  await expect
+    .poll(() => memberWrites)
+    .toEqual([{ role: "r-guest", body: { add: ["bo", "ada"], remove: [] } }]);
+  await expect
+    .element(page.getByRole("tab", { name: "Mitglieder (3)" }))
+    .toBeInTheDocument();
+  expect(holderNames()).toEqual(["Mira", "Ada", "Bo Berger"]);
+
+  await page.getByRole("button", { name: "Mira entfernen" }).click();
+  await expect.poll(() => memberWrites).toHaveLength(2);
+  expect(memberWrites[1]).toEqual({
+    role: "r-guest",
+    body: { add: [], remove: ["mira"] },
+  });
+  await expect.poll(holderNames).toEqual(["Ada", "Bo Berger"]);
+});
+
+it("locks a role at or above one's own", async () => {
+  await openTeam("max", "r-admin");
+  await page.getByRole("tab", { name: "Mitglieder (1)" }).click();
+  await expect
+    .element(page.getByText(/^Diese Rolle steht nicht unter deiner höchsten/))
+    .toBeVisible();
+  await expect
+    .element(page.getByRole("button", { name: "Mitglieder hinzufügen" }))
+    .toBeDisabled();
+  await expect
+    .element(page.getByRole("button", { name: "Ari entfernen" }))
+    .toBeDisabled();
+});
+
+it("disables adding a role with a right one lacks, saying so", async () => {
+  await openTeam("max", "r-live");
+  await page.getByRole("tab", { name: "Mitglieder (0)" }).click();
+  await expect
+    .element(page.getByRole("button", { name: "Mitglieder hinzufügen" }))
+    .toBeDisabled();
+  await expect.element(page.getByText("Hast du selbst nicht")).toBeVisible();
+  await expect
+    .element(page.getByText("Noch niemand hat diese Rolle."))
+    .toBeVisible();
+});
+
+it("keeps one's own last Server verwalten", async () => {
+  await openTeam("kai", "r-help");
+  await page.getByRole("tab", { name: "Mitglieder (1)" }).click();
+  await expect
+    .element(page.getByRole("button", { name: "Kai entfernen" }))
+    .toBeDisabled();
+  await expect
+    .element(
+      page
+        .getByRole("listitem")
+        .filter({ hasText: "Kai" })
+        .getByText(/^Du würdest dir „Server verwalten“ selbst/),
+    )
+    .toBeVisible();
+  await expect
+    .element(page.getByRole("button", { name: "Mitglieder hinzufügen" }))
+    .toBeEnabled();
+  expect(memberWrites).toEqual([]);
 });

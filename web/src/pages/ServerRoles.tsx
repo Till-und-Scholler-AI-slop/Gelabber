@@ -1,6 +1,6 @@
 // Server settings, v0.10 roles (#516): the "Rollen" editor (list and
-// panel) and the role chips and picker on a member row. Every change saves
-// at once, optimistic like the permission switches before it.
+// panel); a custom role's panel also lists who holds it (GEL-88). Every
+// change saves at once, optimistic like the permission switches before it.
 
 import { useQueryClient } from "@tanstack/react-query";
 import {
@@ -19,14 +19,22 @@ import { useT } from "../i18n/catalog.ts";
 import { common } from "../i18n/catalogs/common.ts";
 import { roles as rolesCatalog } from "../i18n/catalogs/roles.ts";
 import { serverSettings } from "../i18n/catalogs/serverSettings.ts";
+import { Avatar } from "../components/Avatar.tsx";
 import { Field } from "../components/Field.tsx";
-import { ChevronIcon, LockIcon, PlusIcon } from "../components/Icons.tsx";
+import {
+  ChevronIcon,
+  CloseIcon,
+  LockIcon,
+  PlusIcon,
+} from "../components/Icons.tsx";
 import { RoleDot } from "../components/RoleDot.tsx";
 import { confirmAction } from "../components/confirm.ts";
 import { Button } from "../components/ui/Button.tsx";
 import { Checkbox } from "../components/ui/Checkbox.tsx";
+import { nextChipIndex } from "../components/ui/chipKeys.ts";
 import { IconButton } from "../components/ui/IconButton.tsx";
 import { InlineStatus } from "../components/ui/InlineStatus.tsx";
+import { Input } from "../components/ui/Input.tsx";
 import { Popover } from "../components/ui/Popover.tsx";
 import { Switch } from "../components/ui/Switch.tsx";
 import {
@@ -40,7 +48,7 @@ import {
   useCreateRole,
   useDeleteRole,
   useReorderRoles,
-  useSetMemberRoles,
+  useSetRoleMembers,
   useUpdateRole,
   useUpdateServer,
 } from "../servers/queries.ts";
@@ -49,7 +57,9 @@ import {
   BASE_ROLE,
   OWNER_ROLE,
   ROLE_COLORS,
+  ROLE_MEMBERS_MAX,
   actorIn,
+  addLock,
   canMove,
   defaultRoleSelection,
   deleteLock,
@@ -59,15 +69,16 @@ import {
   newRoleInput,
   outranksRole,
   ownManageOff,
-  pickerRoles,
+  removeLock,
+  roleCandidates,
   roleColorVar,
   roleCounts,
+  roleHolders,
   roleRename,
   rolesInOrder,
-  rolesOf,
   switchLock,
   syncRoleName,
-  toggleMemberRole,
+  toggleId,
   togglePermission,
   voiceLosses,
   type MoveDirection,
@@ -191,6 +202,9 @@ function useFlagSwitch(
     );
 }
 
+/** The two tabs of a custom role's panel. */
+type PanelTab = "settings" | "members";
+
 /**
  * The list of roles (Inhaber, the custom roles, Alle Mitglieder) and the
  * panel of the chosen one. `initial` picks the first panel; by default the
@@ -219,6 +233,8 @@ export function RolesEditor({
   );
   // The new role's name field takes focus once its panel shows.
   const [focusName, setFocusName] = useState<string | null>(null);
+  // Kept from role to role, to look through who holds which.
+  const [tab, setTab] = useState<PanelTab>("settings");
   const custom = rolesInOrder(server);
   const counts = roleCounts(server);
   const actor = actorIn(server, userId);
@@ -292,6 +308,7 @@ export function RolesEditor({
         newRoleInput(server, t("roles.new")),
       );
       setChosen(role.id);
+      setTab("settings");
       setFocusName(role.id);
     } catch {
       // The hook shows the toast and drops the row.
@@ -362,6 +379,8 @@ export function RolesEditor({
             role={role}
             status={status}
             focusName={focusName === role.id}
+            tab={tab}
+            onTab={setTab}
           />
         ) : selected === OWNER_ROLE ? (
           <OwnerPanel />
@@ -492,11 +511,15 @@ function CustomRolePanel({
   role,
   status,
   focusName,
+  tab,
+  onTab,
 }: {
   server: ServerDetail;
   role: ServerRole;
   status: Status;
   focusName: boolean;
+  tab: PanelTab;
+  onTab: (tab: PanelTab) => void;
 }) {
   const t = useT(serverSettings);
   const tc = useT(common);
@@ -515,6 +538,7 @@ function CustomRolePanel({
     setName(syncRoleName(name, role.name));
   const nameField = useRef<HTMLInputElement>(null);
   const colorId = useId();
+  const tabsId = useId();
 
   useEffect(() => {
     if (!focusName) return;
@@ -602,6 +626,15 @@ function CustomRolePanel({
   const actor = actorIn(server, userId);
   const locked = !outranksRole(actor, role, server);
   const deleteBlocked = deleteLock(actor, role, server);
+  const tabs: { id: PanelTab; label: string }[] = [
+    { id: "settings", label: t("roles.tabSettings") },
+    {
+      id: "members",
+      label: t("roles.tabMembers", {
+        count: roleHolders(role, server).length,
+      }),
+    },
+  ];
   return (
     <>
       <PanelHeader
@@ -625,177 +658,268 @@ function CustomRolePanel({
       ) : deleteBlocked ? (
         <p className="roles-editor__note">{t(`roles.${deleteBlocked}`)}</p>
       ) : null}
-      <form
-        className="roles-editor__name-form"
-        noValidate
-        onSubmit={(event) => {
-          event.preventDefault();
-          rename();
-        }}
-      >
-        <Field
-          ref={nameField}
-          id={`role-name-${role.id}`}
-          label={t("roles.nameLabel")}
-          type="text"
-          maxLength={ROLE_NAME_MAX}
-          value={name.text}
-          disabled={locked}
-          onChange={(event) => {
-            const text = event.target.value;
-            setName((field) => ({ ...field, text }));
-            clearField("name");
-          }}
-          onBlur={rename}
-          error={errors.fields.name}
-          hint={t("roles.nameHint")}
-        />
-      </form>
       <div
-        className="roles-editor__group"
-        role="radiogroup"
-        aria-labelledby={colorId}
+        role="tablist"
+        aria-label={t("roles.tabsLabel", { name: role.name })}
+        className="roles-editor__tabs"
       >
-        <h4 id={colorId} className="roles-editor__label">
-          {t("roles.colorLabel")}
-        </h4>
-        <div className="roles-editor__swatches">
-          {ROLE_COLORS.map((color) => (
-            <input
-              key={color}
-              type="radio"
-              name={`role-color-${role.id}`}
-              className="role-swatch"
-              style={{ background: roleColorVar(color) } as CSSProperties}
-              aria-label={t(`roles.colorName.${color}`)}
-              title={t(`roles.colorName.${color}`)}
-              checked={role.color === color}
-              disabled={locked}
-              onChange={() => recolor(color)}
-            />
-          ))}
-        </div>
+        {tabs.map((item, index) => (
+          <button
+            key={item.id}
+            type="button"
+            role="tab"
+            id={`${tabsId}-${item.id}`}
+            aria-controls={`${tabsId}-panel`}
+            aria-selected={tab === item.id}
+            tabIndex={tab === item.id ? 0 : -1}
+            className="roles-editor__tab"
+            onClick={() => onTab(item.id)}
+            onKeyDown={(event) => {
+              const next = nextChipIndex(
+                event.key,
+                index,
+                tabs.map(() => false),
+              );
+              if (next === null) return;
+              event.preventDefault();
+              onTab(tabs[next]!.id);
+              const sibling = event.currentTarget.parentElement?.children[next];
+              if (sibling instanceof HTMLElement) sibling.focus();
+            }}
+          >
+            {item.label}
+          </button>
+        ))}
       </div>
-      <PermissionSwitches
-        checked={(permission) => owned.has(permission)}
-        inherited={(permission) => inheritedFromBase(server, permission)}
-        lock={(permission) => switchLock(actor, server, role.id, permission)}
-        disabled={locked}
-        onToggle={toggle}
-      />
+      <div
+        role="tabpanel"
+        id={`${tabsId}-panel`}
+        aria-labelledby={`${tabsId}-${tab}`}
+        className="roles-editor__tabpanel"
+      >
+        {tab === "members" ? (
+          <RoleMembers server={server} role={role} />
+        ) : (
+          <>
+            <form
+              className="roles-editor__name-form"
+              noValidate
+              onSubmit={(event) => {
+                event.preventDefault();
+                rename();
+              }}
+            >
+              <Field
+                ref={nameField}
+                id={`role-name-${role.id}`}
+                label={t("roles.nameLabel")}
+                type="text"
+                maxLength={ROLE_NAME_MAX}
+                value={name.text}
+                disabled={locked}
+                onChange={(event) => {
+                  const text = event.target.value;
+                  setName((field) => ({ ...field, text }));
+                  clearField("name");
+                }}
+                onBlur={rename}
+                error={errors.fields.name}
+                hint={t("roles.nameHint")}
+              />
+            </form>
+            <div
+              className="roles-editor__group"
+              role="radiogroup"
+              aria-labelledby={colorId}
+            >
+              <h4 id={colorId} className="roles-editor__label">
+                {t("roles.colorLabel")}
+              </h4>
+              <div className="roles-editor__swatches">
+                {ROLE_COLORS.map((color) => (
+                  <input
+                    key={color}
+                    type="radio"
+                    name={`role-color-${role.id}`}
+                    className="role-swatch"
+                    style={{ background: roleColorVar(color) } as CSSProperties}
+                    aria-label={t(`roles.colorName.${color}`)}
+                    title={t(`roles.colorName.${color}`)}
+                    checked={role.color === color}
+                    disabled={locked}
+                    onChange={() => recolor(color)}
+                  />
+                ))}
+              </div>
+            </div>
+            <PermissionSwitches
+              checked={(permission) => owned.has(permission)}
+              inherited={(permission) => inheritedFromBase(server, permission)}
+              lock={(permission) =>
+                switchLock(actor, server, role.id, permission)
+              }
+              disabled={locked}
+              onToggle={toggle}
+            />
+          </>
+        )}
+      </div>
     </>
   );
 }
 
-/** A member's custom roles as chips (dot and name), for every viewer. */
-export function MemberRoleChips({
-  server,
-  member,
-}: {
-  server: ServerDetail;
-  member: Member;
-}) {
-  const held = rolesOf(member, server);
-  if (held.length === 0) return null;
-  return (
-    <ul className="role-chips">
-      {held.map((role) => (
-        <li key={role.id} className="role-chip">
-          <RoleDot color={role.color} />
-          {role.name}
-        </li>
-      ))}
-    </ul>
-  );
-}
-
 /**
- * The dashed "+" on a member row (with `manage_server`): a checklist of the
- * custom roles that saves each click at once and stays open, and a link to
- * the Rollen section.
+ * The Mitglieder tab of a custom role: who holds it, each with a remove
+ * button, and "Mitglieder hinzufügen", a checklist of the others that adds
+ * the ones checked in one request. Locked as the rank rules say.
  */
-export function MemberRolePicker({
+function RoleMembers({
   server,
-  member,
-  onManage,
+  role,
 }: {
   server: ServerDetail;
-  member: Member;
-  onManage: () => void;
+  role: ServerRole;
 }) {
   const t = useT(serverSettings);
-  const client = useQueryClient();
   const userId = useUserId();
-  const assign = useSetMemberRoles(server.id);
+  const change = useSetRoleMembers(server.id);
   const button = useRef<HTMLButtonElement>(null);
   const [open, setOpen] = useState(false);
-  const label = t("members.rolesFor", { name: member.name });
-  const rows = pickerRoles(actorIn(server, userId), member, server);
+  const [query, setQuery] = useState("");
+  const [picked, setPicked] = useState<string[]>([]);
+  const actor = actorIn(server, userId);
+  const holders = roleHolders(role, server);
+  const candidates = roleCandidates(role, server, query);
+  const adding = addLock(actor, role, server);
+  const full = picked.length >= ROLE_MEMBERS_MAX;
 
-  const toggle = (id: string) => {
-    // From the cache, so a second click builds on the first.
-    const latest = (userId && readServer(client, userId, server.id)) || server;
-    const current =
-      latest.members.find((m) => m.user_id === member.user_id) ?? member;
-    assign.mutate({
-      userId: member.user_id,
-      roleIds: toggleMemberRole(current.role_ids, id),
-    });
+  const close = () => {
+    setOpen(false);
+    setQuery("");
+    setPicked([]);
   };
+
+  const add = () => {
+    // Who took the role or left meanwhile is not sent: one gone member
+    // would fail the whole request.
+    const addable = new Set(
+      roleCandidates(role, server, "").map((member) => member.user_id),
+    );
+    const ids = picked.filter((id) => addable.has(id));
+    close();
+    if (ids.length > 0)
+      change.mutate({ roleId: role.id, add: ids, remove: [] });
+  };
+
+  const remove = (member: Member) =>
+    change.mutate({ roleId: role.id, add: [], remove: [member.user_id] });
 
   return (
     <>
-      <IconButton
-        ref={button}
-        label={label}
-        icon={<PlusIcon size={14} />}
-        size="xs"
-        className="role-picker-button"
-        aria-haspopup="dialog"
-        aria-expanded={open}
-        onClick={() => setOpen((value) => !value)}
-      />
+      <div className="role-members__bar">
+        <Button
+          ref={button}
+          size="sm"
+          icon={<PlusIcon size={16} />}
+          aria-haspopup="dialog"
+          aria-expanded={open}
+          disabled={adding !== null}
+          onClick={() => (open ? close() : setOpen(true))}
+        >
+          {t("roles.addMembers")}
+        </Button>
+        {adding === "notHeld" ? (
+          <span className="roles-permission__note">{t("roles.notHeld")}</span>
+        ) : null}
+      </div>
+      {holders.length === 0 ? (
+        <p className="roles-editor__text">{t("roles.noHolders")}</p>
+      ) : (
+        <ul className="role-members">
+          {holders.map((member) => {
+            const lock = removeLock(actor, role, member, server);
+            return (
+              <li key={member.user_id} className="role-members__row">
+                <Avatar name={member.name} url={member.avatar_url} decorative />
+                <span className="role-members__name">{member.name}</span>
+                {lock === "ownManageServer" ? (
+                  <span className="roles-permission__note">
+                    {t("roles.ownManageServer")}
+                  </span>
+                ) : null}
+                <IconButton
+                  label={t("roles.removeMember", { name: member.name })}
+                  icon={<CloseIcon size={14} />}
+                  size="xs"
+                  disabled={lock !== null}
+                  onClick={() => remove(member)}
+                />
+              </li>
+            );
+          })}
+        </ul>
+      )}
       <Popover
         open={open}
-        onClose={() => setOpen(false)}
+        onClose={close}
         anchor={button}
-        label={label}
-        placement="bottom-end"
-        className="role-picker"
+        label={t("roles.addMembers")}
+        placement="bottom-start"
+        className="role-members-add"
       >
-        <p className="role-picker__title">{label}</p>
-        {server.roles.length === 0 ? (
-          <p className="role-picker__empty">{t("members.noRoles")}</p>
+        <Input
+          type="search"
+          placeholder={t("roles.searchMembers")}
+          aria-label={t("roles.searchMembers")}
+          value={query}
+          onChange={(event) => setQuery(event.target.value)}
+        />
+        {candidates.length === 0 ? (
+          <p className="role-members-add__note">{t("roles.noCandidates")}</p>
         ) : (
-          <div className="role-picker__list">
-            {rows.map(({ role, held, locked }) => (
-              <Checkbox
-                key={role.id}
-                className="role-picker__row"
-                label={
-                  <span className="role-picker__role">
-                    <RoleDot color={role.color} />
-                    {role.name}
-                  </span>
-                }
-                checked={held}
-                disabled={locked || isPendingId(role.id)}
-                onChange={() => toggle(role.id)}
-              />
-            ))}
+          <div className="role-members-add__list">
+            {candidates.map((member) => {
+              const checked = picked.includes(member.user_id);
+              return (
+                <Checkbox
+                  key={member.user_id}
+                  className="role-members-add__row"
+                  label={
+                    <span className="role-members-add__person">
+                      <Avatar
+                        name={member.name}
+                        url={member.avatar_url}
+                        decorative
+                      />
+                      {member.name}
+                    </span>
+                  }
+                  checked={checked}
+                  disabled={!checked && full}
+                  onChange={() =>
+                    setPicked((ids) => toggleId(ids, member.user_id))
+                  }
+                />
+              );
+            })}
           </div>
         )}
-        <hr className="role-picker__divider" />
-        <button
-          type="button"
-          className="role-picker__manage"
-          onClick={() => {
-            setOpen(false);
-            onManage();
-          }}
+        {full ? (
+          <p className="role-members-add__note">
+            {t("roles.addMax", { max: ROLE_MEMBERS_MAX })}
+          </p>
+        ) : null}
+        <Button
+          variant="primary"
+          size="sm"
+          className="role-members-add__confirm"
+          disabled={picked.length === 0}
+          onClick={add}
         >
-          {t("members.manageRoles")}
-        </button>
+          {picked.length > 0
+            ? t("roles.addCount", { count: picked.length })
+            : t("roles.add")}
+        </Button>
       </Popover>
     </>
   );

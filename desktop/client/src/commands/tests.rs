@@ -723,6 +723,89 @@ fn a_role_order_is_in_the_detail_when_its_op_is_done() {
     );
 }
 
+/// Several members get a role in one write: the answer's holders are in
+/// the detail's members by the time its op is done, before the detail is
+/// read again, and someone the answer leaves out no longer holds it
+/// (GEL-88).
+#[test]
+fn a_role_members_write_puts_the_holders_into_the_detail() {
+    let (url, seen) = routes(|line| {
+        if line.starts_with("POST /api/roles/") {
+            (
+                "200 OK",
+                serde_json::json!({
+                    "role_id": Uuid::from_u128(2),
+                    "user_ids": [Uuid::from_u128(11), Uuid::from_u128(12)],
+                })
+                .to_string(),
+            )
+        } else {
+            ("500 Internal Server Error", String::new())
+        }
+    });
+    let client = Client::new(&url).unwrap();
+    signed_in(&client, Uuid::from_u128(5));
+    let server = Uuid::from_u128(7);
+    let role = Uuid::from_u128(2);
+    let member = |n: u128, roles: &[u128]| {
+        serde_json::json!({
+            "user_id": Uuid::from_u128(n), "name": format!("m{n}"), "avatar_url": null,
+            "joined_at": "2026-10-01T00:00:00Z", "status_text": null, "accent_color": null,
+            "avatar_decoration": null, "role": "member",
+            "role_ids": roles.iter().map(|r| Uuid::from_u128(*r)).collect::<Vec<_>>(),
+        })
+    };
+    let detail: ServerDetail = serde_json::from_value(serde_json::json!({
+        "id": server, "name": "Filmclub", "owner_id": Uuid::from_u128(1), "icon_url": null,
+        "created_at": "2026-10-01T00:00:00Z", "role": "owner",
+        "permissions": [], "member_permissions": [], "blocked": false,
+        "categories": [], "channels": [],
+        "members": [member(11, &[]), member(12, &[3]), member(13, &[2, 3])],
+        "roles": ([2u128, 3].map(|n| serde_json::json!({
+            "id": Uuid::from_u128(n), "server_id": server, "name": format!("r{n}"),
+            "color": "blue", "permissions": [], "position": n as i32 - 2,
+            "created_at": "2026-10-01T00:00:00Z",
+        }))),
+    }))
+    .unwrap();
+    client.write(|s| {
+        s.server_details.insert(server, detail);
+    });
+    let (eleven, twelve) = (Uuid::from_u128(11), Uuid::from_u128(12));
+    client.set_role_members(
+        server,
+        role,
+        vec![eleven, twelve],
+        vec![Uuid::from_u128(13)],
+        6,
+    );
+    let key = format!("role_members:{role}:6");
+    wait("the write's answer", || {
+        client.with_state(|s| matches!(s.op(&key), Some(OpState::Done)))
+    });
+    let held: Vec<(u128, bool, usize)> = client.with_state(|s| {
+        s.detail(server)
+            .unwrap()
+            .members
+            .iter()
+            .map(|m| {
+                (
+                    m.user_id.as_u128(),
+                    m.role_ids.contains(&role),
+                    m.role_ids.len(),
+                )
+            })
+            .collect()
+    });
+    assert_eq!(held, [(11, true, 1), (12, true, 2), (13, false, 1)]);
+    let line = format!("POST /api/roles/{role}/members ");
+    assert!(
+        seen.lock().iter().any(|l| l.starts_with(&line)),
+        "{:?}",
+        seen.lock()
+    );
+}
+
 /// Request lines with the Cookie header the stand-in got for each.
 type Seen = Arc<parking_lot::Mutex<Vec<(String, String)>>>;
 

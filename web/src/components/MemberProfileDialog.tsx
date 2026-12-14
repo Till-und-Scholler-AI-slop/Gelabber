@@ -11,12 +11,15 @@ import { common } from "../i18n/catalogs/common.ts";
 import { members } from "../i18n/catalogs/members.ts";
 import { formatDate } from "../i18n/format.ts";
 import { useUserProfile } from "../profile/queries.ts";
+import { can } from "../servers/permissions.ts";
+import { rolesOf } from "../servers/roles.ts";
 import type { ServerDetail } from "../servers/types.ts";
 import { useVoiceRoster, voiceOf } from "../voice/roster.ts";
 import { useVoice } from "../voice/session.ts";
 import { presenceOf, usePresenceStore } from "../ws/live.ts";
 import { ChatIcon, SpeakerIcon } from "./Icons.tsx";
 import { MemberActions } from "./MemberActions.tsx";
+import { MemberRoleChips, MemberRolePicker } from "./MemberRoles.tsx";
 import { GhostButton, Modal } from "./Modal.tsx";
 import { ProfileCardView, type CardPerson } from "./ProfileCard.tsx";
 import { withCard } from "./profileStyle.ts";
@@ -85,6 +88,20 @@ export function MemberProfileDialog({
       ? sessionUser
       : withCard(member, card, member.user_id)
     : null;
+  const createdAt = self
+    ? sessionUser?.created_at
+    : card?.id === memberId
+      ? card?.created_at
+      : undefined;
+  const created = createdAt ? new Date(createdAt) : null;
+  const manageRoles = () => {
+    close();
+    void navigate({
+      to: "/s/$serverId/settings",
+      params: { serverId: server.id },
+      hash: "server-settings-rollen",
+    });
+  };
 
   return (
     <Modal
@@ -120,7 +137,31 @@ export function MemberProfileDialog({
                 <dd>{formatDate(joinedAt, { dateStyle: "medium" })}</dd>
               </div>
             ) : null}
+            {rolesOf(member, server).length > 0 ? (
+              <div className="member-profile__roles">
+                <dt>{t("profile.roles")}</dt>
+                <dd>
+                  <MemberRoleChips server={server} member={member} />
+                </dd>
+              </div>
+            ) : null}
+            {created && !Number.isNaN(created.getTime()) ? (
+              <div>
+                <dt>{t("profile.created")}</dt>
+                <dd>{formatDate(created, { dateStyle: "medium" })}</dd>
+              </div>
+            ) : null}
           </dl>
+          {member.role !== "owner" && can(server, "manage_server") ? (
+            <div className="member-profile__edit-roles">
+              <MemberRolePicker
+                server={server}
+                member={member}
+                onManage={manageRoles}
+                trigger="button"
+              />
+            </div>
+          ) : null}
           {channel ? (
             <Link
               className="member-profile__room"

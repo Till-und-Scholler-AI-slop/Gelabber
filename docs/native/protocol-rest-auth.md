@@ -597,6 +597,7 @@ Rules for everyone but the owner, who is exempt:
 - Create a role, switch on a flag of a role or of "Alle Mitglieder": only flags the caller holds (`403 permission_not_held`). Switching off a flag one lacks is fine.
 - Edit or delete a role: only one the caller outranks (`403 role_hierarchy`).
 - Set a member's roles: every role added or removed must be outranked (`403 role_hierarchy`), and an added role may carry only flags the caller holds (`403 permission_not_held`). The target may be the caller.
+- Add or remove a role's members (v0.19, GEL-88): the role must be outranked (`403 role_hierarchy`) and, when someone gains it, carry only flags the caller holds (`403 permission_not_held`). A call that changes nothing checks neither. The caller may be among the members.
 - No write may leave the caller without `manage_server` (`403 own_manage_server`; nothing is written).
 - Kick and ban (§4.3) reach only members the caller outranks.
 
@@ -608,6 +609,7 @@ Every route answers `404` for a server or role the caller is not part of, then `
 | `PATCH /api/roles/{id}` | `{name?, color?, permissions?: Permission[]}` (`permissions` replaces the set) | `200 ServerRole` | as create |
 | `DELETE /api/roles/{id}` | — | `204`; holders lose its flags, channels limited to it stay limited | — |
 | `PUT /api/servers/{id}/members/{user_id}/roles` | `{role_ids: string[]}`, the full new set; duplicates collapse | `200 {user_id, role_ids}` | `403 forbidden` when the target is the owner; `404` target not a member; `422 role_ids: invalid` (missing, unparseable, more than 50, or not a role of this server) |
+| `POST /api/roles/{id}/members` (v0.19) | `{add?: string[], remove?: string[]}`, user ids; missing or `null` is `[]`, duplicates collapse | `200 {role_id, user_ids}`: every holder after the change, by user id. Adding a holder or removing a non-holder changes nothing; a call that changes nothing sends no `{"k":"a"}` | `422 add: invalid` (not a list of UUID strings, or an id that is not a member of the server or is the owner), `remove: invalid` (not a list of UUID strings, or an id also in `add`), `members: too_many` (more than 50 distinct ids in both lists together) |
 | `PUT /api/servers/{id}/roles/order` | `{role_ids: string[]}`: every role of the server exactly once, highest first | `200 ServerRole[]` in the new order, `position` renumbered 0..n-1; `{"k":"a"}` only when the order changed | `422 role_ids: invalid` unless the list is exactly the server's roles (missing, extra, duplicate, foreign, unparseable, not a list). Below the owner, every role down to the caller's own highest role keeps its place (`403 role_hierarchy`); a caller without a role may only send the current order. The current order is always `200` and changes nothing |
 
 ### 4.3 Members, moderation (`servers/moderation.rs`)
@@ -1095,6 +1097,7 @@ Set-Cookie: gelabber_csrf=c3…; Path=/; Max-Age=31536000; HttpOnly; SameSite=La
 | PUT | /api/servers/{id}/roles/order | yes (v0.19) | 4.2a |
 | PATCH, DELETE | /api/roles/{id} | yes | 4.2a |
 | PUT | /api/servers/{id}/members/{user_id}/roles | yes | 4.2a |
+| POST | /api/roles/{id}/members | yes (v0.19) | 4.2a |
 | GET, POST | /api/servers/{id}/invites | yes | 4.4 |
 | GET | /api/servers/{id}/invites/mine | yes | 4.4 |
 | GET, DELETE | /api/invites/{code} | yes | 4.4 |
