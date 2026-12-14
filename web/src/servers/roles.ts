@@ -459,6 +459,13 @@ function withFlags<S extends FlagServer>(
       };
 }
 
+/** The flags of a custom role, or of "Alle Mitglieder" (`BASE_ROLE`). */
+export function flagsOf(server: FlagServer, target: string): Permission[] {
+  return target === BASE_ROLE
+    ? server.member_permissions
+    : (server.roles.find((role) => role.id === target)?.permissions ?? []);
+}
+
 /**
  * Why the actor may not flip a switch of a custom role or of "Alle
  * Mitglieder" (`BASE_ROLE`) they may edit: `notHeld` to switch on a flag
@@ -471,10 +478,7 @@ export function switchLock(
   target: string,
   permission: Permission,
 ): RoleLock | null {
-  const current =
-    target === BASE_ROLE
-      ? server.member_permissions
-      : (server.roles.find((role) => role.id === target)?.permissions ?? []);
+  const current = flagsOf(server, target);
   if (!current.includes(permission))
     return canGrant(actor, permission, server) ? null : "notHeld";
   const after = withFlags(
@@ -483,6 +487,58 @@ export function switchLock(
     togglePermission(current, permission),
   );
   return losesManageServer(actor, server, after) ? "ownManageServer" : null;
+}
+
+const VOICE_PERMISSIONS: readonly Permission[] = ["join_voice", "go_live"];
+
+/**
+ * How many people the switch would cut from voice (GEL-325): when it turns
+ * `join_voice` or `go_live` off on a custom role or "Alle Mitglieder"
+ * (`BASE_ROLE`), the members other than the owner who sit in one of the
+ * server's voice channels (`inVoice`, user id to seat, as the voice roster
+ * keeps them) and hold the flag now but not after. The server cuts exactly
+ * those (`access::after_change` in `backend/api/src/servers/access.rs`).
+ */
+export function voiceLosses(
+  server: FlagServer & Pick<ServerDetail, "members">,
+  inVoice: Readonly<Record<string, unknown>>,
+  target: string,
+  permission: Permission,
+): number {
+  const current = flagsOf(server, target);
+  if (!VOICE_PERMISSIONS.includes(permission) || !current.includes(permission))
+    return 0;
+  const after = withFlags(
+    server,
+    target,
+    togglePermission(current, permission),
+  );
+  return server.members.filter(
+    (member) =>
+      Object.hasOwn(inVoice, member.user_id) &&
+      !isOwner(member, server) &&
+      effectivePermissions(member, server).includes(permission) &&
+      !effectivePermissions(member, after).includes(permission),
+  ).length;
+}
+
+/**
+ * Whether the switch turns `manage_server` off on a role the actor holds
+ * (every member holds "Alle Mitglieder"), so it asks first. Where that would
+ * take the actor's last `manage_server`, `switchLock` already refuses it.
+ */
+export function ownManageOff(
+  actor: Person,
+  server: FlagServer,
+  target: string,
+  permission: Permission,
+): boolean {
+  return (
+    permission === "manage_server" &&
+    !isOwner(actor, server) &&
+    flagsOf(server, target).includes(permission) &&
+    (target === BASE_ROLE || actor.role_ids.includes(target))
+  );
 }
 
 /** Why the actor may not delete the role; `null` when they may. */

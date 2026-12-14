@@ -15,7 +15,10 @@ use gelabber_i18n::{common, roles as role_texts, server_settings as texts, serve
 use uuid::Uuid;
 
 use super::PERMISSIONS;
-use super::hierarchy::{Lock, PickerRow, delete_lock, picker_rows, role_lock, switch_lock};
+use super::hierarchy::{
+    Lock, PickerRow, delete_lock, own_manage_off, picker_rows, role_lock, switch_lock,
+    target_flags, voice_losses,
+};
 use crate::app::AppCtx;
 use crate::icons::{self, Icon};
 use crate::rules::{Failure, FormErrors, ROLE_NAME_MAX, field_message, validate_role_name};
@@ -116,6 +119,27 @@ impl Write {
     }
 }
 
+/// One switch of a panel set to `on`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct Flip {
+    target: Choice,
+    flag: Permission,
+    on: bool,
+}
+
+/// What "Rückgängig" puts back: a switch, or a role's colour before.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Undo {
+    Flip(Flip),
+    Color(Uuid, RoleColor),
+}
+
+/// The key of the question a switch asks before it goes off.
+const SWITCH_QUESTION: &str = "role-switch";
+
+/// How long "Gespeichert." offers "Rückgängig".
+const UNDO_SECS: f64 = 10.0;
+
 /// The name field of the chosen role: its text and the name it last took
 /// over from the server (web `RoleNameField`).
 struct NameField {
@@ -159,6 +183,12 @@ pub(super) struct Roles {
     unresolved: Option<Write>,
     /// The member whose picker is open.
     pub(super) picker: Option<Uuid>,
+    /// The switch waiting for its question's answer, and whether its
+    /// success offers "Rückgängig".
+    asked: Option<(Flip, bool)>,
+    /// The write whose success offers "Rückgängig", and what that puts
+    /// back; the status line's button reaches it while it shows.
+    undo: Option<(Write, Undo)>,
 }
 
 // ------------------------------------------------------------- helpers
@@ -328,6 +358,173 @@ impl Roles {
     fn track(&mut self, _app: &AppCtx, _server: Uuid, write: Write) {
         self.writes.push(write);
     }
+
+    /// A new write, or another role chosen: the status line starts over.
+    fn reset_line(&mut self) {
+        self.status.clear();
+        self.unresolved = None;
+        self.undo = None;
+    }
+
+    /// "Gespeichert.", with "Rückgängig" after `write` when it offers it.
+    fn say_saved(&mut self, ui: &Ui, write: &Write) {
+        if self.undo.as_ref().is_some_and(|(w, _)| w == write) {
+            self.status
+                .success_with_action(ui, common::saved(), texts::roles_undo(), UNDO_SECS);
+        } else {
+            self.status.success(ui, common::saved());
+        }
+    }
+}
+
+/// A permission's label, as its switch shows it.
+fn permission_label(flag: Permission) -> &'static str {
+    PERMISSIONS
+        .into_iter()
+        .find(|(p, _, _)| *p == flag)
+        .map_or("", |(_, label, _)| label())
+}
+
+/// A switch flipped, or "Rückgängig" flipping one back: switching off a
+/// voice right that people in voice would lose, or `manage_server` on a
+/// role the actor holds, asks first; anything else writes at once.
+fn request(
+    ctx: &egui::Context,
+    app: &mut AppCtx,
+    r: &mut Roles,
+    (actor, shown): (Uuid, &ServerDetail),
+    in_voice: &HashSet<Uuid>,
+    flip: Flip,
+    offer_undo: bool,
+) {
+    let question = if flip.on {
+        None
+    } else {
+        match voice_losses(shown, in_voice, flip.target, flip.flag) {
+            0 if own_manage_off(actor, shown, flip.target, flip.flag) => Some(Confirm::danger(
+                SWITCH_QUESTION,
+                texts::roles_own_manage_title(),
+                Some(texts::roles_own_manage_message()),
+                texts::roles_own_manage_confirm(),
+            )),
+            0 => None,
+            n => {
+                let role = match flip.target {
+                    Choice::Role(id) => shown.role(id).map_or("", |x| x.name.as_str()),
+                    _ => role_texts::base(),
+                };
+                Some(Confirm::danger(
+                    SWITCH_QUESTION,
+                    texts::roles_voice_off_title(permission_label(flip.flag), role),
+                    Some(&texts::roles_voice_off_message(n as u64)),
+                    texts::roles_voice_off_confirm(),
+                ))
+            }
+        }
+    };
+    match question {
+        Some(question) => {
+            r.asked = Some((flip, offer_undo));
+            controls::ask(ctx, question);
+        }
+        None => write_flip(app, r, shown, flip, offer_undo),
+    }
+}
+
+/// Sends `flip` with the target's other flags as `shown` has them; nothing
+/// when the switch is that way already.
+fn write_flip(app: &mut AppCtx, r: &mut Roles, shown: &ServerDetail, flip: Flip, offer_undo: bool) {
+    let Some(current) = target_flags(flip.target, shown) else {
+        return;
+    };
+    if current.contains(&flip.flag) == flip.on {
+        return;
+    }
+    let next = toggle_permission(current, flip.flag);
+    r.reset_line();
+    let server = shown.server.id;
+    let seq = r.next();
+    let write = match flip.target {
+        Choice::Owner => return,
+        Choice::Base => {
+            r.base = Some(Ahead::new(next.clone()));
+            Write::Base(seq)
+        }
+        Choice::Role(id) => {
+            r.permissions.insert(id, Ahead::new(next.clone()));
+            Write::Permissions(id, seq)
+        }
+    };
+    if offer_undo {
+        let back = Flip {
+            on: !flip.on,
+            ..flip
+        };
+        r.undo = Some((write.clone(), Undo::Flip(back)));
+    }
+    r.track(app, server, write);
+    match flip.target {
+        Choice::Role(id) => app.client.update_role(
+            server,
+            id,
+            RolePatch {
+                permissions: Some(next),
+                ..RolePatch::default()
+            },
+            seq,
+        ),
+        _ => app.client.update_member_permissions(server, next, seq),
+    }
+}
+
+/// Sends `role`'s new colour; `before`, when given, is what "Rückgängig"
+/// puts back.
+fn write_color(
+    app: &mut AppCtx,
+    r: &mut Roles,
+    server: Uuid,
+    role: Uuid,
+    color: RoleColor,
+    before: Option<RoleColor>,
+) {
+    r.reset_line();
+    r.colors.insert(role, Ahead::new(color));
+    let seq = r.next();
+    let write = Write::Color(role, seq);
+    if let Some(before) = before {
+        r.undo = Some((write.clone(), Undo::Color(role, before)));
+    }
+    r.track(app, server, write);
+    app.client.update_role(
+        server,
+        role,
+        RolePatch {
+            color: Some(color),
+            ..RolePatch::default()
+        },
+        seq,
+    );
+}
+
+/// "Rückgängig": the inverse of the write that offered it, against the
+/// state now. A switch goes through [`request`], so its questions apply,
+/// and its lock: the line then says why instead. The undo offers none.
+fn undo(
+    ui: &Ui,
+    app: &mut AppCtx,
+    r: &mut Roles,
+    (actor, shown): (Uuid, &ServerDetail),
+    in_voice: &HashSet<Uuid>,
+    undo: Undo,
+) {
+    r.reset_line();
+    match undo {
+        Undo::Flip(flip) => match switch_lock(actor, flip.target, flip.flag, shown) {
+            Some(lock) => r.status.error(ui, lock.note()),
+            None => request(ui.ctx(), app, r, (actor, shown), in_voice, flip, false),
+        },
+        Undo::Color(role, color) => write_color(app, r, shown.server.id, role, color, None),
+    }
 }
 
 /// A member's custom roles in position order, as their row shows them.
@@ -353,6 +550,13 @@ pub(super) fn poll(ui: &Ui, app: &mut AppCtx, r: &mut Roles, detail: &ServerDeta
             r.track(app, server, Write::Delete(role.id));
             app.client.delete_role(server, role.id);
         }
+    }
+    if let Some(yes) = controls::answer(ui.ctx(), SWITCH_QUESTION)
+        && let Some((flip, offer_undo)) = r.asked.take()
+        && yes
+    {
+        let shown = r.shown(detail);
+        write_flip(app, r, &shown, flip, offer_undo);
     }
     let mut keys: Vec<String> = r.writes.iter().map(|w| w.key(server)).collect();
     keys.dedup();
@@ -505,6 +709,7 @@ fn settle(
     if outcome.is_ok() && saved && say_saved {
         r.unresolved = None;
     }
+    let written = write.clone();
     match (write, outcome) {
         (Write::Create(name), Ok(())) => {
             // The command put the new role into the detail before it ended.
@@ -530,7 +735,7 @@ fn settle(
         (Write::Permissions(id, _), Ok(())) => {
             if saved {
                 if say_saved {
-                    r.status.success(ui, common::saved());
+                    r.say_saved(ui, &written);
                 }
                 if let Some(a) = r.permissions.get_mut(&id) {
                     a.settled = Some(now);
@@ -540,7 +745,7 @@ fn settle(
         (Write::Color(id, _), Ok(())) => {
             if saved {
                 if say_saved {
-                    r.status.success(ui, common::saved());
+                    r.say_saved(ui, &written);
                 }
                 if let Some(a) = r.colors.get_mut(&id) {
                     a.settled = Some(now);
@@ -601,7 +806,7 @@ fn settle(
         (Write::Base(_), Ok(())) => {
             if saved {
                 if say_saved {
-                    r.status.success(ui, common::saved());
+                    r.say_saved(ui, &written);
                 }
                 if let Some(a) = r.base.as_mut() {
                     a.settled = Some(now);
@@ -649,6 +854,13 @@ pub(super) fn editor(
     let actor = crate::screens::settings::me(app).map_or(Uuid::nil(), |u| u.id);
     let shown = r.shown(detail);
     let roles = shown.roles.clone();
+    // Who sits in the server's voice channels, by the roster.
+    let in_voice: HashSet<Uuid> = app.client.with_state(|s| {
+        s.voice
+            .get(&detail.server.id)
+            .map(|seats| seats.keys().copied().collect())
+            .unwrap_or_default()
+    });
     let chosen = r
         .chosen
         .filter(|c| match c {
@@ -688,17 +900,21 @@ pub(super) fn editor(
             match chosen {
                 Choice::Role(id) => {
                     if let Some(role) = roles.iter().find(|x| x.id == id) {
-                        custom_panel(ui, app, r, (actor, &shown), role);
+                        custom_panel(ui, app, r, (actor, &shown), &in_voice, role);
                     }
                 }
                 Choice::Owner => owner_panel(ui),
-                Choice::Base => base_panel(ui, app, r, (actor, &shown)),
+                Choice::Base => base_panel(ui, app, r, (actor, &shown), &in_voice),
             }
             // The status is always there (empty, no height), after the
             // panel's 16px gap.
             ui.add_space(16.0);
-            if let Some((m, t)) = r.status.current(ui) {
-                ui.add(crate::widgets::InlineStatus::new(Some(&m), t));
+            let width = ui.available_width();
+            if r.status.ui(ui, width)
+                && let Some((_, back)) = r.undo.take()
+            {
+                let now = r.shown(detail);
+                undo(ui, app, r, (actor, &now), &in_voice, back);
             }
             ui.min_rect()
         },
@@ -811,8 +1027,7 @@ fn side_list(
         app.client.reorder_roles(server, next, seq);
     }
     if let Some(choice) = pick {
-        r.status.clear();
-        r.unresolved = None;
+        r.reset_line();
         r.chosen = Some(choice);
     }
     ui.add_space(16.0);
@@ -828,8 +1043,7 @@ fn side_list(
         .clicked()
         && !creating
     {
-        r.status.clear();
-        r.unresolved = None;
+        r.reset_line();
         let name = next_name(&detail.roles, texts::roles_new());
         let color = next_color(&detail.roles);
         r.track(app, server, Write::Create(name.clone()));
@@ -988,6 +1202,7 @@ fn base_panel(
     app: &mut AppCtx,
     r: &mut Roles,
     (actor, detail): (Uuid, &ServerDetail),
+    in_voice: &HashSet<Uuid>,
 ) {
     panel_header(ui, role_texts::base());
     ui.add_space(16.0);
@@ -1001,14 +1216,12 @@ fn base_panel(
         |p| switch_lock(actor, Choice::Base, p, detail),
         false,
     ) {
-        let next = toggle_permission(&current, flag);
-        r.base = Some(Ahead::new(next.clone()));
-        r.status.clear();
-        r.unresolved = None;
-        let server = detail.server.id;
-        let seq = r.next();
-        r.track(app, server, Write::Base(seq));
-        app.client.update_member_permissions(server, next, seq);
+        let flip = Flip {
+            target: Choice::Base,
+            flag,
+            on: !current.contains(&flag),
+        };
+        request(ui.ctx(), app, r, (actor, detail), in_voice, flip, true);
     }
 }
 
@@ -1017,6 +1230,7 @@ fn custom_panel(
     app: &mut AppCtx,
     r: &mut Roles,
     (actor, detail): (Uuid, &ServerDetail),
+    in_voice: &HashSet<Uuid>,
     role: &ServerRole,
 ) {
     let server = detail.server.id;
@@ -1087,6 +1301,7 @@ fn custom_panel(
     let out = controls::column(ui, ui.available_width().min(320.0), |ui| {
         TextField::new(id, &mut text)
             .label(texts::roles_name_label())
+            .hint(Some(texts::roles_name_hint()))
             .char_limit(ROLE_NAME_MAX)
             .error(r.name_errors.field("name"))
             .autofocus(focus)
@@ -1128,8 +1343,7 @@ fn custom_panel(
                     .name_errors
                     .set_fields(vec![("name", field_message("name", code))]),
                 None => {
-                    r.status.clear();
-                    r.unresolved = None;
+                    r.reset_line();
                     let seq = r.next();
                     r.track(app, server, Write::Rename(role.id, seq));
                     app.client.update_role(
@@ -1154,20 +1368,7 @@ fn custom_panel(
     if let Some(color) = swatches(ui, role.id, current, locked)
         && color != current
     {
-        r.status.clear();
-        r.unresolved = None;
-        r.colors.insert(role.id, Ahead::new(color));
-        let seq = r.next();
-        r.track(app, server, Write::Color(role.id, seq));
-        app.client.update_role(
-            server,
-            role.id,
-            RolePatch {
-                color: Some(color),
-                ..RolePatch::default()
-            },
-            seq,
-        );
+        write_color(app, r, server, role.id, color, Some(current));
     }
     ui.add_space(16.0);
 
@@ -1190,21 +1391,12 @@ fn custom_panel(
         lock,
         locked,
     ) {
-        let next = toggle_permission(&flags, flag);
-        r.status.clear();
-        r.unresolved = None;
-        r.permissions.insert(role.id, Ahead::new(next.clone()));
-        let seq = r.next();
-        r.track(app, server, Write::Permissions(role.id, seq));
-        app.client.update_role(
-            server,
-            role.id,
-            RolePatch {
-                permissions: Some(next),
-                ..RolePatch::default()
-            },
-            seq,
-        );
+        let flip = Flip {
+            target: Choice::Role(role.id),
+            flag,
+            on: !flags.contains(&flag),
+        };
+        request(ui.ctx(), app, r, (actor, detail), in_voice, flip, true);
     }
 }
 
@@ -1654,8 +1846,20 @@ mod tests {
 
     impl Panel {
         fn new() -> Self {
+            Self::on(gelabber_client::Client::new("http://127.0.0.1:9").unwrap())
+        }
+
+        /// A panel whose writes go to a stand-in that takes them and logs
+        /// each one; for the tests that send through the panel.
+        fn serving() -> (Self, crate::app::testkit::FakeApi, Log) {
+            let log = Log::default();
+            let api = crate::app::testkit::FakeApi::start(true, taking(log.clone()));
+            let client = gelabber_client::Client::new(&api.origin).unwrap();
+            (Self::on(client), api, log)
+        }
+
+        fn on(client: gelabber_client::Client) -> Self {
             use crate::app::testkit::{HOME, workspace};
-            let client = gelabber_client::Client::new("http://127.0.0.1:9").unwrap();
             let detail = workspace("GET", &format!("/servers/{HOME}")).unwrap().body;
             Self {
                 ctx: egui::Context::default(),
@@ -1747,6 +1951,11 @@ mod tests {
                 (_, Ok(())) => self.client.finish_op(&key),
                 (_, Err(e)) => self.client.fail_op(&key, e),
             }
+            self.frame(poll);
+        }
+
+        /// One frame of the page with `run` in it.
+        fn frame(&mut self, mut run: impl FnMut(&Ui, &mut AppCtx, &mut Roles, &ServerDetail)) {
             let Self {
                 ctx,
                 client,
@@ -1758,7 +1967,13 @@ mod tests {
                 r,
                 detail,
             } = self;
-            let mut output = ctx.run_ui(egui::RawInput::default(), |ui| {
+            // The clock stands still: what shows ahead of the server, and
+            // the status line, wait for answers, not for time.
+            let input = egui::RawInput {
+                time: Some(0.0),
+                ..Default::default()
+            };
+            let mut output = ctx.run_ui(input, |ui| {
                 let mut app = AppCtx {
                     client,
                     call,
@@ -1769,17 +1984,83 @@ mod tests {
                     toasts,
                     public_pages: None,
                 };
-                poll(ui, &mut app, r, detail);
+                run(ui, &mut app, r, detail);
             });
             output.textures_delta.clear();
         }
 
+        /// Kai and Mia join Wohnzimmer, holding `kai` and `mia`.
+        fn join(&mut self, kai: &[Uuid], mia: &[Uuid]) {
+            let mut member = self.detail.members[0].clone();
+            member.role = gelabber_client::Role::Member;
+            for (user, roles) in [(KAI, kai), (MIA, mia)] {
+                member.user_id = user;
+                member.role_ids = roles.to_vec();
+                self.detail.members.push(member.clone());
+            }
+        }
+
+        /// The flags of `target` on the server.
+        fn flags_mut(&mut self, target: Choice) -> &mut Vec<Permission> {
+            match target {
+                Choice::Role(id) => {
+                    &mut self
+                        .detail
+                        .roles
+                        .iter_mut()
+                        .find(|r| r.id == id)
+                        .unwrap()
+                        .permissions
+                }
+                _ => &mut self.detail.server.member_permissions,
+            }
+        }
+
+        /// `actor` sets the switch `flag` of `target` to `on`, with
+        /// `in_voice` in the server's voice channels.
+        fn flip(
+            &mut self,
+            actor: Uuid,
+            in_voice: &[Uuid],
+            target: Choice,
+            flag: Permission,
+            on: bool,
+        ) {
+            let in_voice: HashSet<Uuid> = in_voice.iter().copied().collect();
+            let flip = Flip { target, flag, on };
+            self.frame(|ui, app, r, detail| {
+                let shown = r.shown(detail);
+                request(ui.ctx(), app, r, (actor, &shown), &in_voice, flip, true);
+            });
+        }
+
+        /// The open question's title and message.
+        fn question(&self) -> Option<(String, Option<String>)> {
+            controls::question_for_test(&self.ctx).map(|q| (q.title, q.message))
+        }
+
+        /// Answers the open question; the next frame takes the answer.
+        fn reply(&mut self, yes: bool) {
+            controls::answer_for_test(&self.ctx, SWITCH_QUESTION, yes);
+            self.frame(poll);
+        }
+
+        /// Whether the switch `flag` of `target` shows on.
+        fn shows(&self, target: Choice, flag: Permission) -> bool {
+            let shown = self.r.shown(&self.detail);
+            target_flags(target, &shown).is_some_and(|f| f.contains(&flag))
+        }
+
+        /// Frames until every write the panel sent is answered.
+        fn settled(&mut self) {
+            crate::app::testkit::eventually("the writes answered", || {
+                self.frame(poll);
+                self.r.writes.is_empty()
+            });
+        }
+
         fn status(&self) -> Option<&str> {
-            self.r
-                .status
-                .line
-                .as_ref()
-                .map(|(text, _, _)| text.as_str())
+            self.r.status.line.as_ref().map(|line| line.text.as_str())
         }
 
         /// Whether the permissions still show the panel's value, not the
@@ -2179,5 +2460,245 @@ mod tests {
         let (a, b) = (Uuid::from_u128(1), Uuid::from_u128(2));
         assert_eq!(toggle_role(&[a], b), [a, b]);
         assert_eq!(toggle_role(&[a, b], a), [b]);
+    }
+
+    const KAI: Uuid = Uuid::from_u128(0x4a);
+    const MIA: Uuid = Uuid::from_u128(0x4b);
+
+    type Log = std::sync::Arc<parking_lot::Mutex<Vec<(String, String, serde_json::Value)>>>;
+
+    /// The stand-in's answers: a role write gives back the role with the
+    /// change, an "Alle Mitglieder" write the server with it.
+    fn taking(
+        log: Log,
+    ) -> impl Fn(&str, &str, &str) -> Option<crate::app::testkit::Reply> + Send + Sync + 'static
+    {
+        use crate::app::testkit::{HOME, Reply, roles, workspace};
+        move |method, path, body| {
+            let sent: serde_json::Value = serde_json::from_str(body).ok()?;
+            let mut answer = if let Some(id) = path.strip_prefix("/roles/") {
+                roles().as_array()?.iter().find(|r| r["id"] == id)?.clone()
+            } else if path == format!("/servers/{HOME}") && method == "PATCH" {
+                workspace("GET", "/servers")?.body[0].clone()
+            } else {
+                return None;
+            };
+            log.lock().push((method.into(), path.into(), sent.clone()));
+            answer.as_object_mut()?.extend(sent.as_object()?.clone());
+            Some(Reply::json(answer))
+        }
+    }
+
+    /// What the stand-in was sent to `path`, in order.
+    fn sent(log: &Log, path: &str) -> Vec<serde_json::Value> {
+        log.lock()
+            .iter()
+            .filter(|(_, p, _)| p == path)
+            .map(|(_, _, body)| body.clone())
+            .collect()
+    }
+
+    /// Switching off "Sprachkanälen beitreten" on Moderation asks first
+    /// while people in voice would lose it, and counts them: Kai and Mia
+    /// hold it through Moderation alone, Lena owns the server. Cancelling
+    /// keeps the switch and sends nothing; once Mia keeps it through
+    /// Stammgäste, the question counts only Kai, and "Abschalten" sends.
+    #[test]
+    fn switching_off_a_voice_right_asks_when_it_disconnects_people() {
+        let _de = gelabber_i18n::on_this_thread(gelabber_i18n::Locale::De);
+        let lena: Uuid = crate::app::testkit::LENA.parse().unwrap();
+        let (mut p, _api, log) = Panel::serving();
+        let moderation = Choice::Role(p.role());
+        let regulars: Uuid = crate::app::testkit::STAMMGAESTE.parse().unwrap();
+        p.join(&[p.role()], &[p.role(), regulars]);
+        p.flags_mut(moderation).push(Permission::JoinVoice);
+        let everyone = [KAI, MIA, lena];
+        p.flip(lena, &everyone, moderation, Permission::JoinVoice, false);
+        assert_eq!(
+            p.question(),
+            Some((
+                "„Sprachkanälen beitreten“ für „Moderation“ abschalten?".to_owned(),
+                Some(
+                    "2 Personen im Sprachkanal verlieren das Recht und werden sofort getrennt."
+                        .to_owned()
+                )
+            ))
+        );
+        p.reply(false);
+        assert!(
+            p.shows(moderation, Permission::JoinVoice),
+            "cancel keeps it"
+        );
+        assert!(p.r.writes.is_empty(), "cancel sends nothing");
+
+        p.flags_mut(Choice::Role(regulars))
+            .push(Permission::JoinVoice);
+        p.flip(lena, &everyone, moderation, Permission::JoinVoice, false);
+        let (_, message) = p.question().expect("asked");
+        assert_eq!(
+            message.as_deref(),
+            Some("1 Person im Sprachkanal verliert das Recht und wird sofort getrennt.")
+        );
+        p.reply(true);
+        assert!(!p.shows(moderation, Permission::JoinVoice));
+        p.settled();
+        let path = format!("/roles/{}", p.role());
+        assert_eq!(
+            sent(&log, &path),
+            [serde_json::json!({"permissions": [
+                "moderate_members", "manage_messages", "mention_everyone"
+            ]})]
+        );
+    }
+
+    /// No question when nobody in voice would lose the right: those there
+    /// keep it through another role or "Alle Mitglieder", or own the
+    /// server, or those who lose it are not in voice. Switching a right on
+    /// never asks. "Alle Mitglieder" asks by its own name.
+    #[test]
+    fn switching_off_a_voice_right_that_nobody_there_loses_asks_nothing() {
+        let _de = gelabber_i18n::on_this_thread(gelabber_i18n::Locale::De);
+        let lena: Uuid = crate::app::testkit::LENA.parse().unwrap();
+        let regulars: Uuid = crate::app::testkit::STAMMGAESTE.parse().unwrap();
+        let mut p = Panel::new();
+        let moderation = Choice::Role(p.role());
+        p.join(&[p.role()], &[p.role(), regulars]);
+        for target in [moderation, Choice::Role(regulars)] {
+            p.flags_mut(target).push(Permission::GoLive);
+        }
+        let flip_back = |p: &mut Panel, in_voice: &[Uuid]| {
+            p.r = Roles::default();
+            p.flip(lena, in_voice, moderation, Permission::GoLive, false);
+            p.question()
+        };
+        // Mia keeps it through Stammgäste, Lena owns the server.
+        assert_eq!(flip_back(&mut p, &[MIA, lena]), None);
+        // Kai loses it, but is not in voice.
+        assert_eq!(flip_back(&mut p, &[]), None);
+        assert!(!p.shows(moderation, Permission::GoLive), "sent at once");
+        // "Alle Mitglieder" gives it too: Kai keeps it.
+        p.flags_mut(Choice::Base).push(Permission::GoLive);
+        assert_eq!(flip_back(&mut p, &[KAI]), None);
+        // Switching it off on "Alle Mitglieder" leaves Kai only Moderation's.
+        p.r = Roles::default();
+        p.flip(lena, &[KAI], Choice::Base, Permission::GoLive, false);
+        assert_eq!(p.question(), None, "Moderation still gives it");
+        p.flags_mut(moderation).retain(|f| *f != Permission::GoLive);
+        p.r = Roles::default();
+        p.flip(lena, &[KAI], Choice::Base, Permission::GoLive, false);
+        let (title, _) = p.question().expect("Kai loses it");
+        assert_eq!(title, "„Live gehen“ für „Alle Mitglieder“ abschalten?");
+        p.reply(false);
+        // On never asks.
+        p.r = Roles::default();
+        p.flip(lena, &[KAI, MIA], moderation, Permission::JoinVoice, true);
+        assert_eq!(p.question(), None);
+        assert!(p.shows(moderation, Permission::JoinVoice));
+    }
+
+    /// Kai manages the server through Stammgäste and Moderation: switching
+    /// it off on Moderation, which he holds, is allowed (he keeps it
+    /// through Stammgäste) and asks first; the owner is never asked.
+    #[test]
+    fn switching_off_manage_server_on_ones_own_role_asks_first() {
+        let _de = gelabber_i18n::on_this_thread(gelabber_i18n::Locale::De);
+        let lena: Uuid = crate::app::testkit::LENA.parse().unwrap();
+        let regulars: Uuid = crate::app::testkit::STAMMGAESTE.parse().unwrap();
+        let mut p = Panel::new();
+        let moderation = Choice::Role(p.role());
+        p.join(&[regulars, p.role()], &[]);
+        for role in &mut p.detail.roles {
+            let top = role.id == regulars;
+            role.position = if top { 0 } else { 1 };
+            role.permissions = vec![Permission::ManageServer];
+        }
+        let flag = Permission::ManageServer;
+        assert_eq!(
+            switch_lock(KAI, moderation, flag, &p.detail),
+            None,
+            "allowed"
+        );
+        p.flip(KAI, &[], moderation, flag, false);
+        assert_eq!(
+            p.question(),
+            Some((
+                "„Server verwalten“ an deiner eigenen Rolle abschalten?".to_owned(),
+                Some(
+                    "Du hast diese Rolle selbst. „Server verwalten“ behältst du danach nur über deine anderen Rollen."
+                        .to_owned()
+                )
+            ))
+        );
+        p.reply(false);
+        assert!(p.shows(moderation, flag));
+        p.flip(lena, &[], moderation, flag, false);
+        assert_eq!(p.question(), None, "the owner");
+        assert!(!p.shows(moderation, flag));
+    }
+
+    /// "Gespeichert." after a switch and after a colour offers
+    /// "Rückgängig"; it sends the value before, and the undo's own
+    /// "Gespeichert." offers none.
+    #[test]
+    fn undo_sends_the_switch_and_the_colour_back() {
+        let _de = gelabber_i18n::on_this_thread(gelabber_i18n::Locale::De);
+        let lena: Uuid = crate::app::testkit::LENA.parse().unwrap();
+        let (mut p, _api, log) = Panel::serving();
+        let id = p.role();
+        let moderation = Choice::Role(id);
+        let path = format!("/roles/{id}");
+        let action = |p: &Panel| p.r.status.line.as_ref().and_then(|l| l.action.clone());
+        let press_undo = |p: &mut Panel| {
+            p.frame(|ui, app, r, detail| {
+                let (_, back) = r.undo.take().expect("an undo");
+                let shown = r.shown(detail);
+                undo(ui, app, r, (lena, &shown), &HashSet::new(), back);
+            });
+        };
+
+        p.flip(lena, &[], moderation, Permission::ManageChannels, true);
+        p.settled();
+        assert_eq!(p.status(), Some(common::saved()));
+        assert_eq!(action(&p).as_deref(), Some(texts::roles_undo()));
+        press_undo(&mut p);
+        assert!(!p.shows(moderation, Permission::ManageChannels));
+        assert_eq!(action(&p), None, "the button goes");
+        p.settled();
+        assert_eq!(p.status(), Some(common::saved()));
+        assert_eq!(action(&p), None, "the undo offers none");
+        let base = ["moderate_members", "manage_messages", "mention_everyone"];
+        assert_eq!(
+            sent(&log, &path),
+            [
+                serde_json::json!({"permissions": [
+                    "moderate_members", "manage_channels", "manage_messages", "mention_everyone"
+                ]}),
+                serde_json::json!({"permissions": base}),
+            ]
+        );
+
+        p.frame(|_, app, r, detail| {
+            write_color(
+                app,
+                r,
+                detail.server.id,
+                id,
+                RoleColor::Green,
+                Some(RoleColor::Blue),
+            );
+        });
+        p.settled();
+        assert_eq!(action(&p).as_deref(), Some(texts::roles_undo()));
+        press_undo(&mut p);
+        p.settled();
+        assert_eq!(action(&p), None);
+        let colours: Vec<serde_json::Value> = sent(&log, &path).into_iter().skip(2).collect();
+        assert_eq!(
+            colours,
+            [
+                serde_json::json!({"color": "green"}),
+                serde_json::json!({"color": "blue"})
+            ]
+        );
     }
 }

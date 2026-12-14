@@ -4,6 +4,8 @@
 //! it, ahead of the server's answers; the ranks themselves are
 //! `gelabber_client::rank`.
 
+use std::collections::HashSet;
+
 use gelabber_client::rank;
 use gelabber_client::{Permission, ServerDetail, ServerRole};
 use gelabber_i18n::server_settings as texts;
@@ -64,17 +66,85 @@ pub(super) fn switch_lock(
     if flag != Permission::ManageServer {
         return None;
     }
-    let mut after = shown.clone();
-    let off: Vec<Permission> = flags.iter().copied().filter(|p| *p != flag).collect();
-    match target {
-        Choice::Role(id) => {
-            if let Some(role) = after.roles.iter_mut().find(|r| r.id == id) {
-                role.permissions = off;
-            }
-        }
-        _ => after.server.member_permissions = off,
-    }
+    let after = switched_off(target, flag, shown);
     (!rank::keeps_manage_server(actor, &after)).then_some(Lock::OwnManageServer)
+}
+
+/// The flags of the panel `target` in `shown`; the owner's has none to
+/// switch.
+pub(super) fn target_flags(target: Choice, shown: &ServerDetail) -> Option<&Vec<Permission>> {
+    match target {
+        Choice::Owner => None,
+        Choice::Base => Some(&shown.server.member_permissions),
+        Choice::Role(id) => shown.role(id).map(|r| &r.permissions),
+    }
+}
+
+/// `shown` with `flag` switched off on `target`.
+fn switched_off(target: Choice, flag: Permission, shown: &ServerDetail) -> ServerDetail {
+    let mut after = shown.clone();
+    let flags = match target {
+        Choice::Owner => return after,
+        Choice::Base => &mut after.server.member_permissions,
+        Choice::Role(id) => match after.roles.iter_mut().find(|r| r.id == id) {
+            Some(role) => &mut role.permissions,
+            None => return after,
+        },
+    };
+    flags.retain(|p| *p != flag);
+    after
+}
+
+/// How many of `in_voice` switching `flag` off on `target` disconnects:
+/// for `join_voice` and `go_live`, the members who hold it now and lack it
+/// afterwards, as the API's `access::after_change` takes their seats. The
+/// owner keeps every flag.
+pub(super) fn voice_losses(
+    shown: &ServerDetail,
+    in_voice: &HashSet<Uuid>,
+    target: Choice,
+    flag: Permission,
+) -> usize {
+    let voice = matches!(flag, Permission::JoinVoice | Permission::GoLive);
+    if !voice || !target_flags(target, shown).is_some_and(|f| f.contains(&flag)) {
+        return 0;
+    }
+    let after = switched_off(target, flag, shown);
+    shown
+        .members
+        .iter()
+        .filter(|m| in_voice.contains(&m.user_id))
+        .filter(|m| {
+            rank::effective_permissions(m.user_id, shown).contains(&flag)
+                && !rank::effective_permissions(m.user_id, &after).contains(&flag)
+        })
+        .count()
+}
+
+/// Whether switching `flag` off on `target` takes `manage_server` from a
+/// role `actor` holds (every member holds "Alle Mitglieder"). The switch
+/// is open only while the actor keeps it through another role
+/// ([`switch_lock`]); the owner holds no role that matters.
+pub(super) fn own_manage_off(
+    actor: Uuid,
+    shown: &ServerDetail,
+    target: Choice,
+    flag: Permission,
+) -> bool {
+    if flag != Permission::ManageServer
+        || rank::rank_of(actor, shown) == rank::Rank::Owner
+        || !target_flags(target, shown).is_some_and(|f| f.contains(&flag))
+    {
+        return false;
+    }
+    match target {
+        Choice::Owner => false,
+        Choice::Base => true,
+        Choice::Role(id) => shown
+            .members
+            .iter()
+            .any(|m| m.user_id == actor && m.role_ids.contains(&id)),
+    }
 }
 
 /// The lock of "Rolle löschen".

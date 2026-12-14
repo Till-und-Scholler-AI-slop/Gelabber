@@ -30,30 +30,32 @@ crate::strings! {
     icon_pick_label = "Serverbild auswählen" | "Choose server picture";
 
     permission_manage_server_label = "Server verwalten" | "Manage server";
-    permission_manage_server_hint = "Umbenennen, Einladungen, Rollen unter der eigenen ändern."
-        | "Rename, invites, change roles below your own.";
+    permission_manage_server_hint = "Server umbenennen und sein Bild ändern, alle Einladungen sehen und widerrufen, Rollen anlegen, ordnen, vergeben und ihre Rechte schalten, auch die von „Alle Mitglieder“. Nur unter der eigenen höchsten Rolle und nur Rechte, die man selbst hat."
+        | "Rename the server and change its picture, see and revoke every invite, create, order and assign roles and switch their permissions, including those of “All members”. Only below your own highest role, and only permissions you hold.";
     permission_manage_channels_label = "Kanäle verwalten" | "Manage channels";
-    permission_manage_channels_hint = "Kategorien und Kanäle anlegen, umbenennen, löschen."
-        | "Create, rename and delete categories and channels.";
+    permission_manage_channels_hint = "Kategorien und Kanäle anlegen, umbenennen, verschieben und löschen und Kanäle auf Rollen beschränken."
+        | "Create, rename, move and delete categories and channels, and limit channels to roles.";
     permission_manage_messages_label = "Nachrichten löschen" | "Delete messages";
-    permission_manage_messages_hint = "Fremde Nachrichten im Chat löschen."
-        | "Delete other people’s messages in chat.";
+    permission_manage_messages_hint = "Nachrichten anderer löschen und ihre Linkvorschauen entfernen."
+        | "Delete other people’s messages and remove their link previews.";
     permission_mention_everyone_label = "@everyone und @here" | "@everyone and @here";
     permission_mention_everyone_hint = "Alle Mitglieder auf einmal erwähnen und benachrichtigen."
         | "Mention and notify every member at once.";
     permission_send_messages_label = "Nachrichten schreiben" | "Send messages";
-    permission_send_messages_hint = "In Textkanälen schreiben." | "Write in text channels.";
+    permission_send_messages_hint = "Nachrichten schreiben, bearbeiten und mit Reaktionen antworten, auch im Chat eines Sprachkanals."
+        | "Write and edit messages and react, including in a voice channel’s chat.";
     permission_send_files_label = "Dateien senden" | "Send files";
-    permission_send_files_hint = "Anhänge hochladen." | "Upload attachments.";
+    permission_send_files_hint = "Dateien und Bilder an Nachrichten anhängen."
+        | "Attach files and pictures to messages.";
     permission_join_voice_label = "Sprachkanälen beitreten" | "Join voice channels";
-    permission_join_voice_hint = "In Sprachkanälen reden, zuhören und die Kamera zeigen."
-        | "Talk, listen and show your camera in voice channels.";
+    permission_join_voice_hint = "Sprachkanälen beitreten, dort reden, zuhören und die Kamera zeigen."
+        | "Join voice channels to talk, listen and show your camera.";
     permission_go_live_label = "Live gehen" | "Go Live";
     permission_go_live_hint = "Im Sprachkanal einen Bildschirm oder ein Fenster für alle dort zeigen."
         | "Show a screen or window to everyone in the voice channel.";
     permission_moderate_members_label = "Mitglieder moderieren" | "Moderate members";
-    permission_moderate_members_hint = "Mitglieder unter der eigenen Rolle vom Server entfernen und sperren."
-        | "Remove and ban members ranked below your own role.";
+    permission_moderate_members_hint = "Mitglieder unter der eigenen höchsten Rolle entfernen und sperren, Sperren aufheben und Beitrittsanfragen annehmen oder ablehnen."
+        | "Remove and ban members ranked below your own highest role, lift bans, and accept or decline join requests.";
 
     roles_hint = "Eine Rolle bündelt Rechte. Wer mehrere Rollen hat, bekommt die Rechte aller zusammen."
         | "A role bundles permissions. Whoever has several roles gets all of them together.";
@@ -79,6 +81,15 @@ crate::strings! {
         | "You would take “Manage server” away from yourself.";
     roles_order_hint = "Höhere Rollen stehen oben. Du kannst Rollen und Mitglieder unter deiner höchsten Rolle bearbeiten."
         | "Higher roles are on top. You can manage roles and members ranked below your highest role.";
+    roles_name_hint = "Speichert mit Enter oder wenn du das Feld verlässt."
+        | "Saves on Enter or when you leave the field.";
+    roles_undo = "Rückgängig" | "Undo";
+    roles_voice_off_confirm = "Abschalten" | "Switch off";
+    roles_own_manage_title = "„Server verwalten“ an deiner eigenen Rolle abschalten?"
+        | "Switch off “Manage server” on your own role?";
+    roles_own_manage_message = "Du hast diese Rolle selbst. „Server verwalten“ behältst du danach nur über deine anderen Rollen."
+        | "You hold this role yourself. Afterwards you keep “Manage server” only through your other roles.";
+    roles_own_manage_confirm = "Abschalten" | "Switch off";
 
     invites_hint = "Alle aktiven Links. Jedes Mitglied kann Links erstellen."
         | "All active links. Any member can create links.";
@@ -317,6 +328,36 @@ pub fn roles_move_down(name: &str) -> String {
     match get() {
         Locale::De => format!("„{name}“ nach unten"),
         Locale::En => format!("Move “{name}” down"),
+    }
+}
+
+/// "„{permission}“ für „{role}“ abschalten?": switching off a voice
+/// right that disconnects people.
+pub fn roles_voice_off_title(permission: &str, role: &str) -> String {
+    match get() {
+        Locale::De => format!("„{permission}“ für „{role}“ abschalten?"),
+        Locale::En => format!("Switch off “{permission}” for “{role}”?"),
+    }
+}
+
+/// "3 Personen im Sprachkanal verlieren das Recht und werden sofort
+/// getrennt."
+pub fn roles_voice_off_message(count: u64) -> String {
+    let n = crate::intl::count(count);
+    match get() {
+        Locale::De => plural(
+            count,
+            "1 Person im Sprachkanal verliert das Recht und wird sofort getrennt.".to_owned(),
+            format!("{n} Personen im Sprachkanal verlieren das Recht und werden sofort getrennt."),
+        ),
+        Locale::En => plural(
+            count,
+            "1 person in a voice channel loses the permission and is disconnected at once."
+                .to_owned(),
+            format!(
+                "{n} people in a voice channel lose the permission and are disconnected at once."
+            ),
+        ),
     }
 }
 

@@ -30,34 +30,50 @@ export const serverSettings = defineCatalog(
 
     "permission.manageServer.label": "Server verwalten",
     "permission.manageServer.hint":
-      "Umbenennen, Einladungen, Rollen unter der eigenen ändern.",
+      "Server umbenennen und sein Bild ändern, alle Einladungen sehen und widerrufen, Rollen anlegen, ordnen, vergeben und ihre Rechte schalten, auch die von „Alle Mitglieder“. Nur unter der eigenen höchsten Rolle und nur Rechte, die man selbst hat.",
     "permission.manageChannels.label": "Kanäle verwalten",
     "permission.manageChannels.hint":
-      "Kategorien und Kanäle anlegen, umbenennen, löschen.",
+      "Kategorien und Kanäle anlegen, umbenennen, verschieben und löschen und Kanäle auf Rollen beschränken.",
     "permission.manageMessages.label": "Nachrichten löschen",
-    "permission.manageMessages.hint": "Fremde Nachrichten im Chat löschen.",
+    "permission.manageMessages.hint":
+      "Nachrichten anderer löschen und ihre Linkvorschauen entfernen.",
     "permission.mentionEveryone.label": "@everyone und @here",
     "permission.mentionEveryone.hint":
       "Alle Mitglieder auf einmal erwähnen und benachrichtigen.",
     "permission.sendMessages.label": "Nachrichten schreiben",
-    "permission.sendMessages.hint": "In Textkanälen schreiben.",
+    "permission.sendMessages.hint":
+      "Nachrichten schreiben, bearbeiten und mit Reaktionen antworten, auch im Chat eines Sprachkanals.",
     "permission.sendFiles.label": "Dateien senden",
-    "permission.sendFiles.hint": "Anhänge hochladen.",
+    "permission.sendFiles.hint": "Dateien und Bilder an Nachrichten anhängen.",
     "permission.joinVoice.label": "Sprachkanälen beitreten",
     "permission.joinVoice.hint":
-      "In Sprachkanälen reden, zuhören und die Kamera zeigen.",
+      "Sprachkanälen beitreten, dort reden, zuhören und die Kamera zeigen.",
     "permission.goLive.label": "Live gehen",
     "permission.goLive.hint":
       "Im Sprachkanal einen Bildschirm oder ein Fenster für alle dort zeigen.",
     "permission.moderateMembers.label": "Mitglieder moderieren",
     "permission.moderateMembers.hint":
-      "Mitglieder unter der eigenen Rolle vom Server entfernen und sperren.",
+      "Mitglieder unter der eigenen höchsten Rolle entfernen und sperren, Sperren aufheben und Beitrittsanfragen annehmen oder ablehnen.",
 
     "roles.hint":
       "Eine Rolle bündelt Rechte. Wer mehrere Rollen hat, bekommt die Rechte aller zusammen.",
     "roles.new": "Neue Rolle",
     "roles.delete": "Rolle löschen",
     "roles.nameLabel": "Name",
+    "roles.nameHint": "Speichert mit Enter oder wenn du das Feld verlässt.",
+    "roles.undo": "Rückgängig",
+    "roles.voiceOffTitle": "„{permission}“ für „{role}“ abschalten?",
+    "roles.voiceOffMessage": {
+      one: "1 Person im Sprachkanal verliert das Recht und wird sofort getrennt.",
+      other:
+        "{count} Personen im Sprachkanal verlieren das Recht und werden sofort getrennt.",
+    },
+    "roles.voiceOffConfirm": "Abschalten",
+    "roles.ownManageTitle":
+      "„Server verwalten“ an deiner eigenen Rolle abschalten?",
+    "roles.ownManageMessage":
+      "Du hast diese Rolle selbst. „Server verwalten“ behältst du danach nur über deine anderen Rollen.",
+    "roles.ownManageConfirm": "Abschalten",
     "roles.colorLabel": "Farbe",
     "roles.permissionsLabel": "Rechte",
     "roles.inherited": "über „{role}“",
@@ -200,34 +216,49 @@ export const serverSettings = defineCatalog(
 
     "permission.manageServer.label": "Manage server",
     "permission.manageServer.hint":
-      "Rename, invites, change roles below your own.",
+      "Rename the server and change its picture, see and revoke every invite, create, order and assign roles and switch their permissions, including those of “All members”. Only below your own highest role, and only permissions you hold.",
     "permission.manageChannels.label": "Manage channels",
     "permission.manageChannels.hint":
-      "Create, rename and delete categories and channels.",
+      "Create, rename, move and delete categories and channels, and limit channels to roles.",
     "permission.manageMessages.label": "Delete messages",
-    "permission.manageMessages.hint": "Delete other people’s messages in chat.",
+    "permission.manageMessages.hint":
+      "Delete other people’s messages and remove their link previews.",
     "permission.mentionEveryone.label": "@everyone and @here",
     "permission.mentionEveryone.hint":
       "Mention and notify every member at once.",
     "permission.sendMessages.label": "Send messages",
-    "permission.sendMessages.hint": "Write in text channels.",
+    "permission.sendMessages.hint":
+      "Write and edit messages and react, including in a voice channel’s chat.",
     "permission.sendFiles.label": "Send files",
-    "permission.sendFiles.hint": "Upload attachments.",
+    "permission.sendFiles.hint": "Attach files and pictures to messages.",
     "permission.joinVoice.label": "Join voice channels",
     "permission.joinVoice.hint":
-      "Talk, listen and show your camera in voice channels.",
+      "Join voice channels to talk, listen and show your camera.",
     "permission.goLive.label": "Go Live",
     "permission.goLive.hint":
       "Show a screen or window to everyone in the voice channel.",
     "permission.moderateMembers.label": "Moderate members",
     "permission.moderateMembers.hint":
-      "Remove and ban members ranked below your own role.",
+      "Remove and ban members ranked below your own highest role, lift bans, and accept or decline join requests.",
 
     "roles.hint":
       "A role bundles permissions. Whoever has several roles gets all of them together.",
     "roles.new": "New role",
     "roles.delete": "Delete role",
     "roles.nameLabel": "Name",
+    "roles.nameHint": "Saves on Enter or when you leave the field.",
+    "roles.undo": "Undo",
+    "roles.voiceOffTitle": "Switch off “{permission}” for “{role}”?",
+    "roles.voiceOffMessage": {
+      one: "1 person in a voice channel loses the permission and is disconnected at once.",
+      other:
+        "{count} people in a voice channel lose the permission and are disconnected at once.",
+    },
+    "roles.voiceOffConfirm": "Switch off",
+    "roles.ownManageTitle": "Switch off “Manage server” on your own role?",
+    "roles.ownManageMessage":
+      "You hold this role yourself. Afterwards you keep “Manage server” only through your other roles.",
+    "roles.ownManageConfirm": "Switch off",
     "roles.colorLabel": "Colour",
     "roles.permissionsLabel": "Permissions",
     "roles.inherited": "via “{role}”",

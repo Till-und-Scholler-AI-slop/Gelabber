@@ -3,6 +3,11 @@ import { useCallback, useEffect, useRef, useState } from "react";
 export type InlineStatusValue = {
   tone: "success" | "error" | "neutral";
   message: string;
+  /** A button after the message, such as "Rückgängig". */
+  action?: { label: string; onClick: () => void };
+  /** How long a success or neutral line stays, `INLINE_STATUS_MS` unless
+   * given. */
+  ms?: number;
 } | null;
 
 /** How long a success or neutral line stays; errors stay until replaced. */
@@ -20,7 +25,10 @@ export function useInlineStatus() {
     clearTimeout(timer.current);
     setStatus(next);
     if (next && next.tone !== "error")
-      timer.current = setTimeout(() => setStatus(null), INLINE_STATUS_MS);
+      timer.current = setTimeout(
+        () => setStatus(null),
+        next.ms ?? INLINE_STATUS_MS,
+      );
   }, []);
   return { status, show, clear: useCallback(() => show(null), [show]) };
 }

@@ -52,10 +52,10 @@ describe("permissions", () => {
     );
     // Both reach only below the holder's own rank (GEL-317).
     expect(hint("moderateMembers")).toBe(
-      "Mitglieder unter der eigenen Rolle vom Server entfernen und sperren.",
+      "Mitglieder unter der eigenen höchsten Rolle entfernen und sperren, Sperren aufheben und Beitrittsanfragen annehmen oder ablehnen.",
     );
     expect(hint("manageServer")).toBe(
-      "Umbenennen, Einladungen, Rollen unter der eigenen ändern.",
+      "Server umbenennen und sein Bild ändern, alle Einladungen sehen und widerrufen, Rollen anlegen, ordnen, vergeben und ihre Rechte schalten, auch die von „Alle Mitglieder“. Nur unter der eigenen höchsten Rolle und nur Rechte, die man selbst hat.",
     );
   });
 

@@ -2022,6 +2022,52 @@ mod tests {
         assert!(switch.accesskit_node().is_disabled());
     }
 
+    /// "Rückgängig" shows next to "Gespeichert." after a switch, and a
+    /// click on it sends the switch back; then it is gone (GEL-325). The
+    /// name field says when it saves.
+    #[test]
+    fn undo_beside_saved_sends_the_switch_back() {
+        use crate::app::testkit::{FakeApi, HOME, MODERATION, launcher, wait_for, wait_for_label};
+        use egui::accesskit::Role as A11y;
+        use egui_kittest::kittest::Queryable;
+        let _config = crate::platform::paths::testing::TempConfig::new("roles-undo");
+        let log = Log::default();
+        let api = FakeApi::start(true, with_roles(log.clone()));
+        let mut harness = launcher(&api, &format!("/s/{HOME}/settings"));
+        wait_for_label(&mut harness, "Neue Rolle");
+        click_role(&mut harness, A11y::Link, "Rollen");
+        wait_for(&mut harness, "the name field's hint", |h| {
+            use egui_kittest::kittest::NodeT;
+            h.query_by_label("Name")
+                .and_then(|n| n.accesskit_node().description())
+                .is_some_and(|d| d == "Speichert mit Enter oder wenn du das Feld verlässt.")
+        });
+        click_node(&mut harness, "Kanäle verwalten", |h| {
+            h.query_all_by_label("Kanäle verwalten").next().map(id_of)
+        });
+        let path = format!("/roles/{MODERATION}");
+        wait_for_label(&mut harness, "Rückgängig");
+        harness
+            .get_by_role_and_label(A11y::Button, "Rückgängig")
+            .scroll_to_me();
+        harness.run_steps(4);
+        click_role(&mut harness, A11y::Button, "Rückgängig");
+        wait_for(&mut harness, "the switch sent back", |_| {
+            logged(&log, "PATCH", &path).len() == 2
+        });
+        let back: serde_json::Value =
+            serde_json::from_str(&logged(&log, "PATCH", &path)[1]).unwrap();
+        assert_eq!(
+            back,
+            serde_json::json!({"permissions": [
+                "moderate_members", "manage_messages", "mention_everyone"
+            ]})
+        );
+        crate::app::testkit::wait_until_idle(&mut harness);
+        wait_for_label(&mut harness, "Gespeichert.");
+        assert!(harness.query_by_label("Rückgängig").is_none());
+    }
+
     /// Two quick switches on one role: each write settles from its own
     /// answer, so the second one's failure is said and not "Gespeichert.".
     /// The second is refused by what it asks for (manage_channels) and
