@@ -1512,10 +1512,10 @@ fn an_op_of_a_signed_out_account_neither_runs_nor_records() {
     assert!(seen.lock().is_empty(), "{:?}", seen.lock());
 }
 
-/// Answers every write with the refusal for a role deleted in the
-/// meantime (`422`, `role_ids: invalid`), the session with its CSRF
-/// token and every other read with 500; keeps the request lines.
-fn refusing_deleted_roles() -> (String, Arc<parking_lot::Mutex<Vec<String>>>) {
+/// Answers every write with the refusal for a role deleted or a member
+/// gone in the meantime (`422`, `{field}: invalid`), the session with its
+/// CSRF token and every other read with 500; keeps the request lines.
+fn refusing_stale_ids(field: &'static str) -> (String, Arc<parking_lot::Mutex<Vec<String>>>) {
     use std::io::{Read, Write};
     let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
     let addr = listener.local_addr().unwrap();
@@ -1540,7 +1540,9 @@ fn refusing_deleted_roles() -> (String, Arc<parking_lot::Mutex<Vec<String>>>) {
                 } else if line.starts_with("GET ") {
                     "HTTP/1.1 500 Internal Server Error\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".to_owned()
                 } else {
-                    let body = r#"{"error":"validation_failed","message":"role_ids invalid","fields":{"role_ids":"invalid"}}"#;
+                    let body = format!(
+                        r#"{{"error":"validation_failed","message":"{field} invalid","fields":{{"{field}":"invalid"}}}}"#
+                    );
                     format!(
                         "HTTP/1.1 422 Unprocessable Entity\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
                         body.len()
@@ -1554,8 +1556,9 @@ fn refusing_deleted_roles() -> (String, Arc<parking_lot::Mutex<Vec<String>>>) {
 }
 
 /// A channel's access or a member's roles naming a role another admin
-/// deleted in the meantime: the server is read again, so its roles no
-/// longer offer the deleted one (GEL-135).
+/// deleted in the meantime, or a channel's access naming a member who left
+/// (GEL-99): the server is read again, so it no longer offers them
+/// (GEL-135).
 #[test]
 fn a_refusal_for_a_deleted_role_reads_the_server_again() {
     let server = Uuid::from_u128(3);
@@ -1563,15 +1566,36 @@ fn a_refusal_for_a_deleted_role_reads_the_server_again() {
     let channel = Uuid::from_u128(6);
     let user = Uuid::from_u128(7);
     type Send = Box<dyn Fn(&Client)>;
-    let writes: [(&str, Send); 3] = [
+    let limited = |roles: Vec<Uuid>, members: Vec<Uuid>| ChannelLists {
+        limited: Some(true),
+        role_ids: Some(roles),
+        member_ids: Some(members),
+        ..ChannelLists::default()
+    };
+    let writes: [(&str, &'static str, Send); 4] = [
         (
             "PATCH /api/channels/",
+            "role_ids",
             Box::new(move |c: &Client| {
                 c.update_channel(
                     server,
                     channel,
                     ChannelPatch {
-                        role_ids: Some(vec![gone]),
+                        lists: limited(vec![gone], Vec::new()),
+                        ..ChannelPatch::default()
+                    },
+                )
+            }),
+        ),
+        (
+            "PATCH /api/channels/",
+            "member_ids",
+            Box::new(move |c: &Client| {
+                c.update_channel(
+                    server,
+                    channel,
+                    ChannelPatch {
+                        lists: limited(Vec::new(), vec![user]),
                         ..ChannelPatch::default()
                     },
                 )
@@ -1579,24 +1603,25 @@ fn a_refusal_for_a_deleted_role_reads_the_server_again() {
         ),
         (
             "POST /api/servers/",
+            "role_ids",
             Box::new(move |c: &Client| {
                 c.create_channel(
                     server,
                     "neu",
                     ChannelKind::Text,
                     None,
-                    Some(vec![gone]),
-                    None,
+                    limited(vec![gone], Vec::new()),
                 )
             }),
         ),
         (
             "PUT /api/servers/",
+            "role_ids",
             Box::new(move |c: &Client| c.set_member_roles(server, user, vec![gone], 1)),
         ),
     ];
-    for (write, send) in writes {
-        let (url, seen) = refusing_deleted_roles();
+    for (write, field, send) in writes {
+        let (url, seen) = refusing_stale_ids(field);
         let client = Client::new(&url).unwrap();
         signed_in(&client, Uuid::from_u128(5));
         send(&client);

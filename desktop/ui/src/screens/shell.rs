@@ -268,7 +268,7 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx) {
             overview::show(ui, app, page, s);
             edges::members(ui, content, cols, visible);
             if visible {
-                members::show(ui, app, members_rect(content, cols), s);
+                members::show(ui, app, members_rect(content, cols), s, None);
             }
         }
         Route::Channel(s, c) => {
@@ -290,7 +290,7 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx) {
             }
             edges::members(ui, content, cols, visible);
             if visible {
-                members::show(ui, app, members_rect(content, cols), s);
+                members::show(ui, app, members_rect(content, cols), s, Some(c));
             }
         }
         Route::ServerSettings(s) => {

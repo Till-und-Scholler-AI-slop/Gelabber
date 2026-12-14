@@ -655,7 +655,10 @@ fn roles_and_limited_channels() {
         json!({"name": "spiele"})
     );
     let open = ChannelPatch {
-        role_ids: Some(Vec::new()),
+        lists: ChannelLists {
+            role_ids: Some(Vec::new()),
+            ..ChannelLists::default()
+        },
         ..ChannelPatch::default()
     };
     assert_eq!(
@@ -770,7 +773,10 @@ fn who_talks_in_a_channel() {
 
     // Request bodies: absent stays absent, `[]` lets all who see it.
     let patch = ChannelPatch {
-        send_role_ids: Some(Vec::new()),
+        lists: ChannelLists {
+            send_role_ids: Some(Vec::new()),
+            ..ChannelLists::default()
+        },
         ..ChannelPatch::default()
     };
     assert_eq!(
@@ -785,7 +791,7 @@ fn who_talks_in_a_channel() {
 
 /// GEL-95: a category carries a channel's two role lists. A server before
 /// v0.19 sends neither, and the category is open; the dialog's body sends
-/// only what it sets, `[]` opening a list.
+/// only what it sets, with the flag of a list it sets (GEL-99).
 #[test]
 fn a_category_carries_role_lists() {
     use serde_json::json;
@@ -827,6 +833,55 @@ fn a_category_carries_role_lists() {
     assert_eq!(
         serde_json::to_value(&open).unwrap(),
         json!({"role_ids": [], "send_role_ids": [stammgaeste]})
+    );
+}
+
+/// GEL-99: a limited channel opened to single members besides its roles.
+/// A server before v0.19 sends no `member_ids`: nobody single. A request
+/// names its lists' flags as well, so a limited list with neither roles nor
+/// members ("Nur Inhaber") is not read as open.
+#[test]
+fn single_members_of_a_channel() {
+    use serde_json::json;
+    let member = uuid::Uuid::from_u128(0x38);
+    let mut json = fixture("server_wohnzimmer");
+    let spiele = json["channels"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .position(|c| c["name"] == "spiele")
+        .unwrap();
+    json["channels"][spiele]["member_ids"] = json!([member]);
+    let detail: ServerDetail = serde_json::from_value(json.clone()).unwrap();
+    assert_eq!(detail.channels[spiele].member_ids, [member]);
+    json["channels"][spiele]
+        .as_object_mut()
+        .unwrap()
+        .remove("member_ids");
+    let old: ServerDetail = serde_json::from_value(json).unwrap();
+    assert!(old.channels[spiele].member_ids.is_empty());
+
+    let owner_only = ChannelPatch {
+        lists: ChannelLists {
+            limited: Some(true),
+            role_ids: Some(Vec::new()),
+            member_ids: Some(Vec::new()),
+            ..ChannelLists::default()
+        },
+        ..ChannelPatch::default()
+    };
+    assert_eq!(
+        serde_json::to_value(&owner_only).unwrap(),
+        json!({"limited": true, "role_ids": [], "member_ids": []})
+    );
+    let talk = ChannelLists {
+        send_limited: Some(false),
+        send_role_ids: Some(Vec::new()),
+        ..ChannelLists::default()
+    };
+    assert_eq!(
+        serde_json::to_value(&talk).unwrap(),
+        json!({"send_limited": false, "send_role_ids": []})
     );
 }
 

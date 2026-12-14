@@ -116,22 +116,26 @@ export function groupRole(
 
 /** Whether the member may see the channel, the rule of `Membership::sees`:
  * the owner and administrators see everything, everyone sees a channel that
- * is not limited, and a limited one needs one of its roles. */
+ * is not limited, and a limited one needs one of its roles or the member
+ * among its single members (GEL-99). */
 export function seesChannel(
   member: Pick<Member, "user_id" | "role" | "role_ids">,
-  channel: Pick<Channel, "limited" | "role_ids">,
+  channel: ChannelAccess,
   server: Pick<ServerDetail, "owner_id" | "roles">,
 ): boolean {
-  if (member.role === "owner" || member.user_id === server.owner_id)
-    return true;
+  if (isOwner(member, server)) return true;
   if (!channel.limited) return true;
-  const held = rolesOf(member, server);
-  return held.some(
+  if (channel.member_ids?.includes(member.user_id)) return true;
+  return rolesOf(member, server).some(
     (role) =>
       role.permissions.includes("administrator") ||
       channel.role_ids.includes(role.id),
   );
 }
+
+/** What decides who sees a channel. `member_ids` is absent from a server
+ * before v0.19: no single members. */
+type ChannelAccess = Pick<Channel, "limited" | "role_ids" | "member_ids">;
 
 /**
  * A channel's role lists: who sees it ("Zugriff"), and who writes in a text
@@ -140,17 +144,24 @@ export function seesChannel(
 export type RoleList = "see" | "write" | "speak";
 
 /** What a role list's field reads: everyone ("Alle Mitglieder", or "Alle,
- * die den Kanal sehen"), the role names in position order, or for a list
- * whose roles were all deleted who is left ("Nur Inhaber", "Nur
- * Administratoren"). */
+ * die den Kanal sehen"), the role names in position order and then the
+ * single members' names, or for a list with neither who is left ("Nur
+ * Inhaber", "Nur Administratoren"). Deleted roles and members who left are
+ * skipped. */
 export function roleListSummary(
   list: RoleList,
   selection: AccessSelection,
-  server: Roles,
+  server: Pick<ServerDetail, "roles" | "members">,
 ): string {
   if (selection === null)
     return translate(rolesCatalog, list === "see" ? "base" : "everyoneWhoSees");
-  const names = rolesOf({ role_ids: selection }, server).map((r) => r.name);
+  const names = [
+    ...rolesOf({ role_ids: selection.roles }, server).map((r) => r.name),
+    ...selection.members.flatMap((id) => {
+      const member = server.members.find((m) => m.user_id === id);
+      return member ? [member.name] : [];
+    }),
+  ];
   if (names.length > 0) return names.join(", ");
   return translate(rolesCatalog, list === "see" ? "ownerOnly" : "adminsOnly");
 }
@@ -158,19 +169,30 @@ export function roleListSummary(
 /** The "Alle Mitglieder" row of an access selection. */
 export const BASE_ROLE = "base";
 
+/** The row for who is left without roles: "Nur Inhaber" (who sees it),
+ * "Nur Administratoren" (who writes or speaks). */
+export const NONE_LEFT = "none";
+
+/** A limited role list: its roles, and for who sees a channel its single
+ * members (GEL-99). Both empty: only the owner and administrators. A
+ * category's lists (GEL-95) never hold members. */
+export type LimitedAccess = { roles: string[]; members: string[] };
+
 /**
- * A channel's access as the "Zugriff" field edits it: `null` is "Alle
- * Mitglieder", a list is the roles it is limited to. A limited channel
- * whose roles were all deleted is `[]` ("Nur Inhaber").
+ * A channel's or category's role list as its field edits it: `null` is
+ * everyone ("Alle Mitglieder", "Alle, die den Kanal sehen"), else who it is
+ * limited to. Who writes or speaks never holds members.
  */
-export type AccessSelection = string[] | null;
+export type AccessSelection = LimitedAccess | null;
 
 /** Who sees the channel, or new channels of a category (GEL-95), as the
- * field edits it. */
+ * field edits it. A category has no single members. */
 export function accessOf(
-  of: Partial<Pick<Channel, "limited" | "role_ids">>,
+  of: Partial<Pick<Channel, "limited" | "role_ids" | "member_ids">>,
 ): AccessSelection {
-  return of.limited ? [...(of.role_ids ?? [])] : null;
+  return of.limited
+    ? { roles: [...(of.role_ids ?? [])], members: [...(of.member_ids ?? [])] }
+    : null;
 }
 
 /** Who writes or speaks in the channel (GEL-92), or in new channels of a
@@ -178,57 +200,104 @@ export function accessOf(
 export function sendAccessOf(
   of: Pick<Channel, "send_limited" | "send_role_ids">,
 ): AccessSelection {
-  return of.send_limited ? [...(of.send_role_ids ?? [])] : null;
+  return of.send_limited
+    ? { roles: [...(of.send_role_ids ?? [])], members: [] }
+    : null;
+}
+
+/** The channel a selection describes, to ask who would see it. */
+export function accessChannel(selection: AccessSelection): ChannelAccess {
+  return {
+    limited: selection !== null,
+    role_ids: selection?.roles ?? [],
+    member_ids: selection?.members ?? [],
+  };
 }
 
 /**
- * One click in the "Zugriff" checklist. Choosing "Alle Mitglieder" clears
- * the roles; choosing a role clears "Alle Mitglieder"; unchecking the last
- * role selects "Alle Mitglieder" again.
+ * One click in a role list's checklist. "Alle Mitglieder" clears the
+ * limits; "Nur Inhaber" (`NONE_LEFT`) keeps only the owner and the
+ * administrators; a role is added or taken away. Unchecking the last role
+ * leaves the list limited, never open to everyone.
  */
 export function toggleAccess(
   selection: AccessSelection,
   id: string,
 ): AccessSelection {
   if (id === BASE_ROLE) return null;
-  if (selection === null) return [id];
-  if (selection.includes(id)) {
-    const rest = selection.filter((role) => role !== id);
-    return rest.length > 0 ? rest : null;
-  }
-  return [...selection, id];
+  if (id === NONE_LEFT) return { roles: [], members: [] };
+  if (selection === null) return { roles: [id], members: [] };
+  return { ...selection, roles: toggleId(selection.roles, id) };
 }
+
+/** A single member added to a limited list, or taken off it. */
+export function toggleAccessMember(
+  selection: LimitedAccess,
+  userId: string,
+): LimitedAccess {
+  return { ...selection, members: toggleId(selection.members, userId) };
+}
+
+/** Whether "Nur Inhaber" or "Nur Administratoren" is checked. */
+export function noneLeft(selection: AccessSelection): boolean {
+  return (
+    selection !== null &&
+    selection.roles.length === 0 &&
+    selection.members.length === 0
+  );
+}
+
+const sameIds = (a: readonly string[], b: readonly string[]) => {
+  const held = new Set(a);
+  return held.size === new Set(b).size && b.every((id) => held.has(id));
+};
 
 /** Whether two access selections allow the same people. */
 export function sameAccess(a: AccessSelection, b: AccessSelection): boolean {
   if (a === null || b === null) return a === b;
-  const held = new Set(a);
-  return a.length === b.length && b.every((id) => held.has(id));
+  return sameIds(a.roles, b.roles) && sameIds(a.members, b.members);
 }
 
-/**
- * The `role_ids` a channel form sends: `undefined` while the selection is
- * still `initial` (the channel keeps its access; on create it is open to
- * everyone), `[]` for "Alle Mitglieder", else the roles. A channel whose
- * roles were all deleted ("Nur Inhaber", `[]`) must not send `[]` unasked:
- * that would open it to everyone.
- */
-export function accessRoleIds(
-  initial: AccessSelection,
-  selection: AccessSelection,
-): string[] | undefined {
-  if (sameAccess(initial, selection)) return undefined;
-  return selection === null ? [] : [...selection];
-}
-
-/** The members who see the channel, as the `@…` suggestions offer them. */
+/** The members who see the channel, as the `@…` suggestions and the
+ * member list offer them. */
 export function membersWhoSee(
   server: Pick<ServerDetail, "owner_id" | "members" | "roles">,
-  channel: Pick<Channel, "limited" | "role_ids">,
+  channel: ChannelAccess,
 ): Member[] {
   if (!channel.limited) return server.members;
   return server.members.filter((member) =>
     seesChannel(member, channel, server),
+  );
+}
+
+/** Why a member sees every channel: as the owner or as an administrator. */
+export function seesAll(
+  member: Pick<Member, "user_id" | "role" | "role_ids">,
+  server: Pick<ServerDetail, "owner_id" | "roles">,
+): "owner" | "admin" | null {
+  if (isOwner(member, server)) return "owner";
+  return rolesOf(member, server).some((role) =>
+    role.permissions.includes("administrator"),
+  )
+    ? "admin"
+    : null;
+}
+
+/** How many single members a channel takes (`member_ids` in the API). */
+export const ACCESS_MEMBERS_MAX = 200;
+
+/** Whom "Einzelne Mitglieder" offers (GEL-99): the members whose name the
+ * search finds and who would not see the channel otherwise, through the
+ * owner, an administrator role, a chosen role or being added already. */
+export function accessCandidates(
+  selection: LimitedAccess,
+  server: Pick<ServerDetail, "owner_id" | "members" | "roles">,
+  query: string,
+): Member[] {
+  const channel = accessChannel(selection);
+  return server.members.filter(
+    (member) =>
+      !seesChannel(member, channel, server) && matchesQuery(member.name, query),
   );
 }
 

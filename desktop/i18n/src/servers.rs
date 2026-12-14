@@ -51,8 +51,16 @@ crate::strings! {
     channel_access_label = "Zugriff" | "Access";
     channel_access_hint = "Nur diese Rollen sehen den Kanal. Mit „Alle Mitglieder“ sieht ihn jeder auf dem Server."
         | "Only these roles see the channel. With “All members” everyone on the server sees it.";
-    channel_access_no_roles = "Rollen legst du in den Servereinstellungen an."
+    /// Under the roles of the "Zugriff" checklist: a link to Server
+    /// settings > Rollen for whom that section shows (GEL-99).
+    channel_access_make_roles = "Rollen legst du in den Servereinstellungen an."
         | "You create roles in the server settings.";
+    /// The single members a limited channel is opened to (GEL-99).
+    channel_members_label = "Einzelne Mitglieder" | "Individual members";
+    channel_members_hint = "Sehen den Kanal auch ohne eine der Rollen."
+        | "See the channel without holding one of the roles.";
+    /// Who sees the channel with the dialog's choice (GEL-99).
+    channel_seen_by = "Sehen den Kanal" | "Can see the channel";
     /// Who writes in a text channel (GEL-92).
     channel_write_label = "Schreiben" | "Write";
     channel_write_hint = "Nur diese Rollen schreiben im Kanal. Mit „Alle, die den Kanal sehen“ schreibt jeder, der ihn sieht."
@@ -223,6 +231,44 @@ pub fn overview_new(count: u64) -> String {
     match get() {
         Locale::De => format!("{n} neu"),
         Locale::En => format!("{n} new"),
+    }
+}
+
+/// "Sehen den Kanal" for a channel everyone sees: "Alle {count} Mitglieder".
+pub fn channel_seen_by_all(count: u64) -> String {
+    let n = crate::intl::count(count);
+    match get() {
+        Locale::De => plural(
+            count,
+            format!("{n} Mitglied"),
+            format!("Alle {n} Mitglieder"),
+        ),
+        Locale::En => plural(count, format!("{n} member"), format!("All {n} members")),
+    }
+}
+
+/// The rows "Sehen den Kanal" leaves out: "und {count} weitere".
+pub fn channel_seen_by_more(count: u64) -> String {
+    let n = crate::intl::count(count);
+    match get() {
+        Locale::De => format!("und {n} weitere"),
+        Locale::En => format!("and {n} more"),
+    }
+}
+
+/// A member the search of "Einzelne Mitglieder" offers: "{name} hinzufügen".
+pub fn channel_member_add(name: &str) -> String {
+    match get() {
+        Locale::De => format!("{name} hinzufügen"),
+        Locale::En => format!("Add {name}"),
+    }
+}
+
+/// The member list's header in a limited channel: "Zugriff: {summary}".
+pub fn channel_access_header(summary: &str) -> String {
+    match get() {
+        Locale::De => format!("Zugriff: {summary}"),
+        Locale::En => format!("Access: {summary}"),
     }
 }
 

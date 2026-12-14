@@ -695,6 +695,7 @@ not rendered (`display:none`, `chat.css:2002-2006`); the choice is remembered
 | Voice line (optional) | margin-top 3, 11px weight 400, line-height 1.4 (15.4), `--lr-muted`, WRAPS (`overflow-wrap:anywhere`, no ellipsis, `index.css:1524-1531`): voice channel name (fallback "Im Sprachkanal"), or `"Live in <channel>"` / "Live" |
 | Right column | 22 wide, flex column centred, gap 5, `--lr-muted`: `VoiceStateIcons` (a 32px-wide box overflowing the 22px column, right-aligned, two 14×14 slots 2px apart: slot 1 `MicOffIcon` 14 if muted/deafened else `SpeakerIcon` 14 if in voice; slot 2 `HeadsetOffIcon` 14 if deafened; title "In <ch>" / "Stumm in <ch>" / "Taub in <ch>"), then `LiveIcon` 20 if live |
 | Offline row | avatar opacity .55, name `--lr-muted` |
+| Limited channel (GEL-99) | on the page of a limited channel (text, or voice where the list shows) only the members who see it (`seesChannel`: owner, administrators, holders of one of its roles, its single members; desktop `access::sees`), and the heading's count counts them. Above the groups, 14 under the list's top, a header `LockIcon` 14 `--lr-muted` + 6 + "Zugriff: {summary}" (12px `--lr-muted`, wraps), the summary as the channel dialog's "Zugriff" reads it (role names by position, then single members; "Nur Inhaber" with neither); 14 below it. An open channel and the overview keep the full list without the header |
 
 Row heights: name only → 42; with status → 49 (4+21+2+18+4); with voice line →
 47.4 (4+21+3+15.4+4); with status AND voice line → 67.4. Row pitch adds 2px.

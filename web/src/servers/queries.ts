@@ -788,26 +788,34 @@ export function createCategoryOptions(client: QueryClient, serverId: string) {
   });
 }
 
-/** A category as the PATCH will leave it. */
+/** A category as the PATCH will leave it, by the rules of a channel's
+ * lists without single members. */
 function patchCategory(c: Category, patch: UpdateCategoryInput): Category {
-  const next = { ...c };
-  if (patch.name !== undefined) next.name = patch.name.trim();
-  if (patch.role_ids !== undefined) {
-    next.limited = patch.role_ids.length > 0;
-    next.role_ids = patch.role_ids;
-  }
-  if (patch.send_role_ids !== undefined) {
-    next.send_limited = patch.send_role_ids.length > 0;
-    next.send_role_ids = patch.send_role_ids;
-  }
-  return next;
+  const { limited, role_ids, send_limited, send_role_ids } = {
+    ...c,
+    ...patchAccess(
+      { limited: c.limited ?? false, role_ids: c.role_ids ?? [] },
+      c,
+      patch,
+    ),
+  };
+  return {
+    ...c,
+    name: patch.name?.trim() ?? c.name,
+    limited,
+    role_ids,
+    send_limited,
+    send_role_ids,
+  };
 }
 
-/** A channel given the category's role lists by "Auch auf … übertragen". */
+/** A channel given the category's role lists by "Auch auf … übertragen":
+ * exactly them, so its single members go (GEL-99). */
 const alignChannel = (ch: Channel, category: Category): Channel => ({
   ...ch,
   limited: category.limited ?? false,
   role_ids: category.role_ids ?? [],
+  member_ids: [],
   send_limited: category.send_limited ?? false,
   send_role_ids: category.send_role_ids ?? [],
 });
@@ -974,7 +982,7 @@ export function createChannelOptions(client: QueryClient, serverId: string) {
       const stamp = takeStamp();
       if (!stamp) return;
       const tmp = tmpId();
-      const pending: Channel = {
+      const open: Channel = {
         id: tmp,
         server_id: serverId,
         category_id: input.category_id,
@@ -984,11 +992,13 @@ export function createChannelOptions(client: QueryClient, serverId: string) {
             : input.name.trim(),
         kind: input.kind,
         created_at: now(),
-        limited: (input.role_ids?.length ?? 0) > 0,
-        role_ids: input.role_ids ?? [],
-        send_limited: (input.send_role_ids?.length ?? 0) > 0,
-        send_role_ids: input.send_role_ids ?? [],
+        limited: false,
+        role_ids: [],
+        member_ids: [],
+        send_limited: false,
+        send_role_ids: [],
       };
+      const pending = { ...open, ...patchAccess(open, open, input) };
       patchDetail(
         client,
         stamp.userId,
@@ -1037,13 +1047,34 @@ function patchChannel(ch: Channel, patch: UpdateChannelInput): Channel {
     next.name =
       ch.kind === "text" ? slugifyChannelName(patch.name) : patch.name.trim();
   if (patch.category_id !== undefined) next.category_id = patch.category_id;
-  if (patch.role_ids !== undefined) {
-    next.limited = patch.role_ids.length > 0;
-    next.role_ids = patch.role_ids;
+  return { ...next, ...patchAccess(ch, ch, patch) };
+}
+
+/** Who sees, writes or speaks as the server will store it: a list one of
+ * whose fields is given takes the given ones and keeps the others, and
+ * without its flag is limited when it holds roles or members (GEL-99). */
+function patchAccess(
+  see: Pick<Channel, "limited" | "role_ids" | "member_ids">,
+  talk: Pick<Channel, "send_limited" | "send_role_ids">,
+  patch: UpdateChannelInput,
+): Partial<Channel> {
+  const next: Partial<Channel> = {};
+  if (
+    patch.limited !== undefined ||
+    patch.role_ids !== undefined ||
+    patch.member_ids !== undefined
+  ) {
+    const role_ids = patch.role_ids ?? see.role_ids;
+    const member_ids = patch.member_ids ?? see.member_ids ?? [];
+    next.limited =
+      patch.limited ?? (role_ids.length > 0 || member_ids.length > 0);
+    next.role_ids = next.limited ? role_ids : [];
+    next.member_ids = next.limited ? member_ids : [];
   }
-  if (patch.send_role_ids !== undefined) {
-    next.send_limited = patch.send_role_ids.length > 0;
-    next.send_role_ids = patch.send_role_ids;
+  if (patch.send_limited !== undefined || patch.send_role_ids !== undefined) {
+    const send_role_ids = patch.send_role_ids ?? talk.send_role_ids ?? [];
+    next.send_limited = patch.send_limited ?? send_role_ids.length > 0;
+    next.send_role_ids = next.send_limited ? send_role_ids : [];
   }
   return next;
 }
@@ -1063,12 +1094,21 @@ function unpatchChannel(
   if (patch.name !== undefined && ch.name === ours.name) next.name = was.name;
   if (patch.category_id !== undefined && ch.category_id === ours.category_id)
     next.category_id = was.category_id;
-  if (patch.role_ids !== undefined && sameIds(ch.role_ids, ours.role_ids)) {
+  if (
+    (patch.limited !== undefined ||
+      patch.role_ids !== undefined ||
+      patch.member_ids !== undefined) &&
+    ch.limited === ours.limited &&
+    sameIds(ch.role_ids, ours.role_ids) &&
+    sameIds(ch.member_ids ?? [], ours.member_ids ?? [])
+  ) {
     next.limited = was.limited;
     next.role_ids = was.role_ids;
+    next.member_ids = was.member_ids;
   }
   if (
-    patch.send_role_ids !== undefined &&
+    (patch.send_limited !== undefined || patch.send_role_ids !== undefined) &&
+    ch.send_limited === ours.send_limited &&
     sameIds(ch.send_role_ids ?? [], ours.send_role_ids ?? [])
   ) {
     next.send_limited = was.send_limited;

@@ -1,7 +1,8 @@
 use crate::Client;
 use crate::http::ApiError;
 use crate::models::{
-    CategoryPatch, ChannelKind, ChannelPatch, NewRole, Permission, RolePatch, Server, ServerPatch,
+    CategoryPatch, ChannelKind, ChannelLists, ChannelPatch, NewRole, Permission, RolePatch, Server,
+    ServerPatch,
 };
 use crate::store::{OpState, State};
 use uuid::Uuid;
@@ -158,7 +159,8 @@ impl Client {
     }
 
     /// Changes on a server, then its detail is fetched again. Op key `op`.
-    /// A refusal for a role deleted in the meantime reads it again as well.
+    /// A refusal for a role deleted or a member gone in the meantime reads
+    /// it again as well.
     pub fn server_change<T, F>(&self, op: impl Into<String>, server: Uuid, work: F)
     where
         T: Send + 'static,
@@ -167,48 +169,44 @@ impl Client {
         let this = self.clone();
         let op = op.into();
         self.spawn(async move {
-            if this.op(&op, work).await.is_some() || this.failed_on_stale_roles(&op) {
+            if this.op(&op, work).await.is_some() || this.failed_on_stale_ids(&op) {
                 let _ = this.reload_server(server).await;
             }
         });
     }
 
     /// Whether the op `key` failed because one of the roles it sent no
-    /// longer exists: another admin deleted it before this client heard of
-    /// it, and the server's roles are read again (GEL-135).
-    fn failed_on_stale_roles(&self, key: &str) -> bool {
+    /// longer exists, or one of a channel's single members left the server
+    /// (GEL-99), before this client heard of it: the server's roles and
+    /// members are read again (GEL-135).
+    fn failed_on_stale_ids(&self, key: &str) -> bool {
         self.with_state(|s| {
             matches!(
                 s.op(key),
                 Some(OpState::Failed(error))
                     if error.code() == "validation_failed"
-                        && error.field("role_ids") == Some("invalid")
+                        && ["role_ids", "member_ids"]
+                            .iter()
+                            .any(|field| error.field(field) == Some("invalid"))
             )
         })
     }
 
-    /// `role_ids` limits the new channel to those roles; `None`: everyone.
+    /// `lists` limits who sees the new channel and who talks in it; a list
+    /// left out is open.
     pub fn create_channel(
         &self,
         server: Uuid,
         name: &str,
         kind: ChannelKind,
         category: Option<Uuid>,
-        role_ids: Option<Vec<Uuid>>,
-        send_role_ids: Option<Vec<Uuid>>,
+        lists: ChannelLists,
     ) {
         let http = self.http().clone();
         let name = name.to_owned();
         self.server_change("create_channel", server, async move {
-            http.create_channel(
-                server,
-                &name,
-                kind,
-                category,
-                role_ids.as_deref(),
-                send_role_ids.as_deref(),
-            )
-            .await
+            http.create_channel(server, &name, kind, category, &lists)
+                .await
         });
     }
 
@@ -291,7 +289,7 @@ impl Client {
             if this.op(&op, work).await.is_some() {
                 this.reload_servers().await;
                 let _ = this.reload_server(server).await;
-            } else if this.failed_on_stale_roles(&op) {
+            } else if this.failed_on_stale_ids(&op) {
                 let _ = this.reload_server(server).await;
             }
         });

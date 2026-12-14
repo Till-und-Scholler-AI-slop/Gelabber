@@ -7,6 +7,7 @@ export const roles = defineCatalog(
   "roles",
   {
     owner: "Inhaber",
+    admin: "Administrator",
     base: "Alle Mitglieder",
     ownerOnly: "Nur Inhaber",
     limitedLabel: "Nur für bestimmte Rollen",
@@ -19,6 +20,7 @@ export const roles = defineCatalog(
   },
   {
     owner: "Owner",
+    admin: "Administrator",
     base: "All members",
     ownerOnly: "Owner only",
     limitedLabel: "Limited to certain roles",

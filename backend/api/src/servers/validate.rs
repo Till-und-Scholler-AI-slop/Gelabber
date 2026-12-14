@@ -15,6 +15,8 @@ pub const INVITE_EXPIRES_HOURS_MAX: i64 = 24 * 365;
 pub const ROLE_NAME_MAX: usize = 32;
 /// Custom roles per server, and role ids per assignment.
 pub const ROLES_MAX: usize = 50;
+/// Single members a limited channel is opened to (GEL-99).
+pub const ACCESS_MEMBERS_MAX: usize = 200;
 /// Names of the two fixed roles, in German and English. A custom role may
 /// not take one (compared ignoring case).
 pub const RESERVED_ROLE_NAMES: [&str; 4] = ["Alle Mitglieder", "All members", "Inhaber", "Owner"];
@@ -175,7 +177,23 @@ pub fn role_ids(
     field: &'static str,
     errors: &mut FieldErrors,
 ) -> Option<Vec<Uuid>> {
-    let mut ids: Vec<Uuid> = Vec::with_capacity(raw.len().min(ROLES_MAX));
+    ids(raw, field, ROLES_MAX, errors)
+}
+
+/// The single members of a channel's sight list (`member_ids`, GEL-99), as
+/// [`role_ids`] with at most [`ACCESS_MEMBERS_MAX`]. Whether they are
+/// members of the server is checked against the database.
+pub fn member_ids(raw: &[String], errors: &mut FieldErrors) -> Option<Vec<Uuid>> {
+    ids(raw, "member_ids", ACCESS_MEMBERS_MAX, errors)
+}
+
+fn ids(
+    raw: &[String],
+    field: &'static str,
+    max: usize,
+    errors: &mut FieldErrors,
+) -> Option<Vec<Uuid>> {
+    let mut ids: Vec<Uuid> = Vec::with_capacity(raw.len().min(max));
     for value in raw {
         let Ok(id) = value.trim().parse::<Uuid>() else {
             errors.insert(field, "invalid");
@@ -184,7 +202,7 @@ pub fn role_ids(
         if !ids.contains(&id) {
             ids.push(id);
         }
-        if ids.len() > ROLES_MAX {
+        if ids.len() > max {
             errors.insert(field, "invalid");
             return None;
         }
@@ -379,6 +397,31 @@ mod tests {
         );
         assert_eq!(
             run(|e| role_ids(&many, "role_ids", e)).1.get("role_ids"),
+            Some(&"invalid")
+        );
+    }
+
+    #[test]
+    fn member_ids_collapse_duplicates_and_cap_at_200() {
+        let (a, b) = (Uuid::from_u128(1), Uuid::from_u128(2));
+        let raw = [b.to_string(), a.to_string(), b.to_string()];
+        assert_eq!(run(|e| member_ids(&raw, e)).0, Some(vec![b, a]));
+        let many: Vec<String> = (0..=200u128)
+            .map(|n| Uuid::from_u128(n).to_string())
+            .collect();
+        assert_eq!(
+            run(|e| member_ids(&many[..200], e)).0.map(|ids| ids.len()),
+            Some(200),
+            "200 is the documented limit"
+        );
+        assert_eq!(
+            run(|e| member_ids(&many, e)).1.get("member_ids"),
+            Some(&"invalid")
+        );
+        assert_eq!(
+            run(|e| member_ids(&["nope".to_owned()], e))
+                .1
+                .get("member_ids"),
             Some(&"invalid")
         );
     }

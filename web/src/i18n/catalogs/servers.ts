@@ -53,7 +53,19 @@ export const servers = defineCatalog(
     "channel.accessLabel": "Zugriff",
     "channel.accessHint":
       "Nur diese Rollen sehen den Kanal. Mit „Alle Mitglieder“ sieht ihn jeder auf dem Server.",
-    "channel.accessNoRoles": "Rollen legst du in den Servereinstellungen an.",
+    "channel.rolesInSettings": "Rollen legst du in den Servereinstellungen an.",
+    "channel.membersLabel": "Einzelne Mitglieder",
+    "channel.addMember": "Mitglied hinzufügen",
+    "channel.searchMembers": "Mitglieder suchen",
+    "channel.noCandidates": "Niemand gefunden, der den Kanal noch nicht sieht.",
+    "channel.removeMember": "{name} entfernen",
+    "channel.membersMax": "Höchstens {max} einzelne Mitglieder.",
+    "channel.seenBy": "Sehen den Kanal",
+    "channel.seenByEveryone": {
+      one: "{count} Mitglied",
+      other: "Alle {count} Mitglieder",
+    },
+    "channel.seenByMore": "und {count} weitere",
     "channel.writeLabel": "Schreiben",
     "channel.writeHint":
       "Nur diese Rollen schreiben hier. Mit „Alle, die den Kanal sehen“ schreibt jeder, der ihn sieht.",
@@ -204,7 +216,19 @@ export const servers = defineCatalog(
     "channel.accessLabel": "Access",
     "channel.accessHint":
       "Only these roles see the channel. With “All members” everyone on the server sees it.",
-    "channel.accessNoRoles": "You create roles in the server settings.",
+    "channel.rolesInSettings": "You create roles in the server settings.",
+    "channel.membersLabel": "Individual members",
+    "channel.addMember": "Add member",
+    "channel.searchMembers": "Search members",
+    "channel.noCandidates": "No one found who doesn’t see the channel yet.",
+    "channel.removeMember": "Remove {name}",
+    "channel.membersMax": "{max} individual members at most.",
+    "channel.seenBy": "Who sees the channel",
+    "channel.seenByEveryone": {
+      one: "{count} member",
+      other: "All {count} members",
+    },
+    "channel.seenByMore": "and {count} more",
     "channel.writeLabel": "Write",
     "channel.writeHint":
       "Only these roles write here. With “Everyone who sees the channel” everyone who sees it writes.",

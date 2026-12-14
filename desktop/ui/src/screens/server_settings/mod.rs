@@ -164,6 +164,14 @@ fn sections(server: &Server, directory: Option<bool>) -> Vec<&'static str> {
     out
 }
 
+/// Where the channel dialog's "Rollen legst du in den Servereinstellungen
+/// an." leads (GEL-99): Rollen, for whom [`sections`] shows it.
+pub(crate) fn roles_href(server: &Server) -> Option<String> {
+    sections(server, None)
+        .contains(&"rollen")
+        .then(|| format!("/s/{}/settings#server-settings-rollen", server.id))
+}
+
 type Load<T> = Option<Pending<Result<T, ApiError>>>;
 
 #[derive(Default)]

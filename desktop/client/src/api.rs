@@ -529,16 +529,15 @@ impl Http {
     }
 
     /// `kind` is text or voice; text names are normalised by the server.
-    /// `role_ids` limits the new channel to those roles; `None` or `[]`:
-    /// everyone.
+    /// `lists` limits who sees it and who writes or speaks in it; a list
+    /// left out is open.
     pub async fn create_channel(
         &self,
         server: Uuid,
         name: &str,
         kind: ChannelKind,
         category: Option<Uuid>,
-        role_ids: Option<&[Uuid]>,
-        send_role_ids: Option<&[Uuid]>,
+        lists: &ChannelLists,
     ) -> Result<Channel> {
         let kind = match kind {
             ChannelKind::Voice => "voice",
@@ -547,12 +546,9 @@ impl Http {
         // The web always sends `category_id`, "" for none.
         let category = category.map(|c| c.to_string()).unwrap_or_default();
         let mut body = json!({"name": name, "kind": kind, "category_id": category});
-        if let Some(role_ids) = role_ids {
-            body["role_ids"] = json!(role_ids);
-        }
-        // Who writes or speaks in it (GEL-92); absent: all who see it.
-        if let Some(send_role_ids) = send_role_ids {
-            body["send_role_ids"] = json!(send_role_ids);
+        if let (Some(body), serde_json::Value::Object(lists)) = (body.as_object_mut(), json!(lists))
+        {
+            body.extend(lists);
         }
         self.send(Method::POST, &format!("/servers/{server}/channels"), &body)
             .await
