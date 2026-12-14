@@ -268,6 +268,7 @@ pub fn error_message(code: &str) -> &'static str {
         "role_hierarchy" => auth::error_role_hierarchy(),
         "permission_not_held" => auth::error_permission_not_held(),
         "own_manage_server" => auth::error_own_manage_server(),
+        "administrator_owner_only" => auth::error_administrator_owner_only(),
         _ => auth::error_internal(),
     }
 }
@@ -962,8 +963,8 @@ mod tests {
         assert_eq!(errors.form.as_deref(), Some("Dieses Konto ist gesperrt."));
     }
 
-    /// The role hierarchy's refusals (GEL-317) say why, in both languages,
-    /// in forms and in the client's own notices alike.
+    /// The role hierarchy's refusals (GEL-317, GEL-319) say why, in both
+    /// languages, in forms and in the client's own notices alike.
     #[test]
     fn role_hierarchy_codes_have_copy() {
         let cases = [
@@ -981,6 +982,11 @@ mod tests {
                 "own_manage_server",
                 "Du kannst dir „Server verwalten“ nicht selbst wegnehmen.",
                 "You cannot take “Manage server” away from yourself.",
+            ),
+            (
+                "administrator_owner_only",
+                "Nur der Inhaber kann „Administrator“ vergeben oder wegnehmen.",
+                "Only the owner can grant or take away “Administrator”.",
             ),
         ];
         for (locale, english) in [

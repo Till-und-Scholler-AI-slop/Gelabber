@@ -23,6 +23,8 @@ pub(super) enum Lock {
     NotHeld,
     /// The change would take the actor's own `manage_server`.
     OwnManageServer,
+    /// `administrator`, which only the owner switches (GEL-319).
+    OwnerOnly,
 }
 
 impl Lock {
@@ -31,6 +33,7 @@ impl Lock {
             Self::Rank => texts::roles_locked_rank(),
             Self::NotHeld => texts::roles_not_held(),
             Self::OwnManageServer => texts::roles_own_manage_server(),
+            Self::OwnerOnly => texts::roles_owner_only(),
         }
     }
 }
@@ -60,6 +63,9 @@ pub(super) fn switch_lock(
             &role.permissions
         }
     };
+    if flag == Permission::Administrator && !rank::can_switch_administrator(actor, shown) {
+        return Some(Lock::OwnerOnly);
+    }
     if !flags.contains(&flag) {
         return (!rank::can_grant(actor, flag, shown)).then_some(Lock::NotHeld);
     }
@@ -162,6 +168,17 @@ pub(super) fn add_lock(actor: Uuid, role: &ServerRole, shown: &ServerDetail) -> 
     role_lock(actor, role, shown).or_else(|| {
         let held = rank::effective_permissions(actor, shown);
         (!role.permissions.iter().all(|p| held.contains(p))).then_some(Lock::NotHeld)
+    })
+}
+
+/// The lock of duplicating `role`: those of giving it, since the copy has its
+/// rank and flags; and a copy of an administrator role is a new one, which
+/// only the owner makes (GEL-319).
+pub(super) fn duplicate_lock(actor: Uuid, role: &ServerRole, shown: &ServerDetail) -> Option<Lock> {
+    add_lock(actor, role, shown).or_else(|| {
+        (role.permissions.contains(&Permission::Administrator)
+            && !rank::can_switch_administrator(actor, shown))
+        .then_some(Lock::OwnerOnly)
     })
 }
 
@@ -323,6 +340,52 @@ mod tests {
             switch_lock(KAI, regulars, Permission::ManageChannels, &s),
             None
         );
+    }
+
+    /// Only the owner switches `administrator`, on or off; a role with it
+    /// gives its holder every other flag to grant (GEL-319).
+    #[test]
+    fn only_the_owner_switches_administrator() {
+        let mut s = server(&[MODERATION], &[]);
+        let regulars = Choice::Role(id(STAMMGAESTE));
+        let flag = Permission::Administrator;
+        assert_eq!(switch_lock(KAI, regulars, flag, &s), Some(Lock::OwnerOnly));
+        assert_eq!(switch_lock(id(LENA), regulars, flag, &s), None);
+        assert_eq!(
+            switch_lock(KAI, regulars, Permission::ManageChannels, &s),
+            Some(Lock::NotHeld)
+        );
+        s.roles
+            .iter_mut()
+            .find(|r| r.id == id(MODERATION))
+            .unwrap()
+            .permissions
+            .push(flag);
+        assert_eq!(
+            switch_lock(KAI, regulars, flag, &s),
+            Some(Lock::OwnerOnly),
+            "an administrator neither"
+        );
+        assert_eq!(
+            switch_lock(KAI, regulars, Permission::ManageChannels, &s),
+            None
+        );
+        s.roles
+            .iter_mut()
+            .find(|r| r.id == id(STAMMGAESTE))
+            .unwrap()
+            .permissions
+            .push(flag);
+        assert_eq!(
+            switch_lock(KAI, regulars, flag, &s),
+            Some(Lock::OwnerOnly),
+            "nor off"
+        );
+        // Nor copies a role that has it into a new one.
+        let below = s.role(id(STAMMGAESTE)).unwrap();
+        assert_eq!(add_lock(KAI, below, &s), None);
+        assert_eq!(duplicate_lock(KAI, below, &s), Some(Lock::OwnerOnly));
+        assert_eq!(duplicate_lock(id(LENA), below, &s), None);
     }
 
     /// Stammgäste ranks over Moderation; Kai holds both and manages the

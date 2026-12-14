@@ -302,6 +302,7 @@ pub fn error_message(code: &str) -> &'static str {
         "role_hierarchy" => auth::error_role_hierarchy(),
         "permission_not_held" => auth::error_permission_not_held(),
         "own_manage_server" => auth::error_own_manage_server(),
+        "administrator_owner_only" => auth::error_administrator_owner_only(),
         _ => auth::error_internal(),
     }
 }

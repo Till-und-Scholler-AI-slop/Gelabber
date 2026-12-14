@@ -1,6 +1,6 @@
 use egui::{Id, Rect, Sense, Ui, UiBuilder, pos2, vec2};
 use gelabber_client::Permission;
-use gelabber_i18n::{roles as role_texts, server_settings as texts};
+use gelabber_i18n::server_settings as texts;
 
 use super::super::PERMISSIONS;
 use super::super::hierarchy::Lock;
@@ -10,14 +10,17 @@ use crate::text::{self, Block};
 use crate::theme::Theme;
 use crate::widgets::Switch;
 
-/// "Rechte": the nine switches in canonical order. A flag `inherited`
-/// shows on and fixed with "über „Alle Mitglieder“"; a `lock`ed one is
-/// fixed with its reason. Returns the flag flipped.
+/// "Rechte": the switches in canonical order, "Administrator" only where
+/// `administrator` says (never on "Alle Mitglieder", GEL-319). A flag `fixed`
+/// shows on and fixed with its note ("über „Alle Mitglieder“", "in
+/// „Administrator“ enthalten"); a `lock`ed one is fixed with its reason.
+/// Returns the flag flipped.
 pub(super) fn switches(
     ui: &mut Ui,
     id: impl std::hash::Hash + std::fmt::Debug + Copy,
+    administrator: bool,
     checked: impl Fn(Permission) -> bool,
-    inherited: impl Fn(Permission) -> bool,
+    fixed: impl Fn(Permission) -> Option<String>,
     lock: impl Fn(Permission) -> Option<Lock>,
     disabled: bool,
 ) -> Option<Permission> {
@@ -31,24 +34,22 @@ pub(super) fn switches(
         top.y,
     );
     ui.add_space(1.0);
-    let note = texts::roles_inherited(role_texts::base());
     let mut flipped = None;
     for (i, (flag, label, hint)) in PERMISSIONS.into_iter().enumerate() {
-        let fixed = inherited(flag);
-        let on = fixed || checked(flag);
-        let lock = if fixed { None } else { lock(flag) };
-        let note = if fixed {
-            Some(note.as_str())
-        } else {
-            lock.map(Lock::note)
-        };
+        if flag == Permission::Administrator && !administrator {
+            continue;
+        }
+        let fixed = fixed(flag);
+        let on = fixed.is_some() || checked(flag);
+        let lock = if fixed.is_some() { None } else { lock(flag) };
+        let note = fixed.as_deref().or(lock.map(Lock::note));
         if permission_row(
             ui,
             (id, i),
             label(),
             hint(),
             on,
-            disabled || fixed || lock.is_some(),
+            disabled || fixed.is_some() || lock.is_some(),
             note,
         ) {
             flipped = Some(flag);

@@ -1,11 +1,11 @@
 use std::collections::HashSet;
 
 use egui::{Color32, Id, Rect, Sense, Stroke, Ui, UiBuilder, pos2, vec2};
-use gelabber_client::{RoleColor, RolePatch, ServerDetail, ServerRole};
+use gelabber_client::{Permission, RoleColor, RolePatch, ServerDetail, ServerRole};
 use gelabber_i18n::{common, roles as role_texts, server_settings as texts};
 use uuid::Uuid;
 
-use super::super::hierarchy::{add_lock, delete_lock, role_lock, switch_lock};
+use super::super::hierarchy::{delete_lock, duplicate_lock, role_lock, switch_lock};
 use super::members::{members_tab, shown_holders};
 use super::switches::{permission_row, switches};
 use super::writes::{request, write_color, write_toggle};
@@ -49,7 +49,7 @@ pub(super) fn owner_panel(ui: &mut Ui) {
     let w = ui.available_width();
     controls::paragraph(ui, texts::roles_owner_text(), text::BODY, theme.c.muted, w);
     ui.add_space(16.0);
-    switches(ui, "owner", |_| true, |_| false, |_| None, true);
+    switches(ui, "owner", true, |_| true, |_| None, |_| None, true);
 }
 
 pub(super) fn base_panel(
@@ -66,8 +66,9 @@ pub(super) fn base_panel(
     if let Some(flag) = switches(
         ui,
         "base",
+        false,
         |p| current.contains(&p),
-        |_| false,
+        |_| None,
         |p| switch_lock(actor, Choice::Base, p, detail),
         false,
     ) {
@@ -90,9 +91,7 @@ pub(super) fn custom_panel(
     offer: Offer,
 ) {
     let delete_locked = delete_lock(actor, role, detail);
-    // A copy has the role's rank and flags: the actor must outrank it and
-    // hold them, as for giving it.
-    let duplicate_locked = add_lock(actor, role, detail);
+    let duplicate_locked = duplicate_lock(actor, role, detail);
     let label = texts::roles_delete();
     let button_w = |label: &str| Block::single(ui, label, text::UI, Color32::WHITE).width() + 26.0;
     let bw = button_w(label);
@@ -334,7 +333,18 @@ fn settings_tab(
 
     // `role` holds the flags ahead of the server already.
     let flags = role.permissions.clone();
+    let administrator = flags.contains(&Permission::Administrator);
     let base = &detail.server.member_permissions;
+    let via_base = texts::roles_inherited(role_texts::base());
+    // With `administrator` every other flag shows on and fixed; the role
+    // keeps the ones it holds for when it is switched off (GEL-319).
+    let fixed = |p| {
+        if administrator && p != Permission::Administrator {
+            Some(texts::roles_included_administrator().to_owned())
+        } else {
+            base.contains(&p).then(|| via_base.clone())
+        }
+    };
     // A locked role's panel says why once, above; its switches are off.
     let lock = |p| {
         if locked {
@@ -346,8 +356,9 @@ fn settings_tab(
     if let Some(flag) = switches(
         ui,
         role.id,
+        true,
         |p| flags.contains(&p),
-        |p| base.contains(&p),
+        fixed,
         lock,
         locked,
     ) {

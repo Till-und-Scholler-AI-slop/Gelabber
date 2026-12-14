@@ -113,24 +113,29 @@ pub fn outranks_member(actor: Uuid, target: Uuid, server: &ServerDetail) -> bool
     rank_of(actor, server) > rank_of(target, server)
 }
 
-/// Every flag for the owner, else the union of "Alle Mitglieder" and the
+/// Every flag for the owner and for a holder of a role with
+/// `administrator` (GEL-319), else the union of "Alle Mitglieder" and the
 /// roles held, in canonical order.
 pub fn effective_permissions(user: Uuid, server: &ServerDetail) -> Vec<Permission> {
-    if is_owner(user, server) {
+    let holds = |p: &Permission| {
+        server.server.member_permissions.contains(p)
+            || held(user, server).any(|r| r.permissions.contains(p))
+    };
+    if is_owner(user, server) || holds(&Permission::Administrator) {
         return Permission::ALL.to_vec();
     }
-    Permission::ALL
-        .into_iter()
-        .filter(|p| {
-            server.server.member_permissions.contains(p)
-                || held(user, server).any(|r| r.permissions.contains(p))
-        })
-        .collect()
+    Permission::ALL.into_iter().filter(holds).collect()
 }
 
 /// Whether `actor` may switch `permission` on: only flags one holds.
 pub fn can_grant(actor: Uuid, permission: Permission, server: &ServerDetail) -> bool {
     effective_permissions(actor, server).contains(&permission)
+}
+
+/// Whether `actor` may switch `administrator` on or off: the owner alone
+/// (`403 administrator_owner_only`).
+pub fn can_switch_administrator(actor: Uuid, server: &ServerDetail) -> bool {
+    is_owner(actor, server)
 }
 
 /// Whether `actor` still holds `manage_server` in `after`, a state the
@@ -337,6 +342,28 @@ mod tests {
         for p in Permission::ALL {
             assert!(can_grant(id(OWNER), p, &s), "{p:?}");
         }
+    }
+
+    /// A role with `administrator` gives every flag (GEL-319), yet only the
+    /// owner switches `administrator` itself.
+    #[test]
+    fn an_administrator_holds_every_flag_but_only_the_owner_switches_it() {
+        let mut s = server();
+        s.roles
+            .iter_mut()
+            .find(|r| r.id == id(REGULAR_ROLE))
+            .unwrap()
+            .permissions = vec![Permission::Administrator];
+        assert_eq!(effective_permissions(id(REGULAR), &s), Permission::ALL);
+        assert!(can_grant(id(REGULAR), Permission::ManageChannels, &s));
+        assert!(keeps_manage_server(id(REGULAR), &s));
+        assert!(!can_switch_administrator(id(REGULAR), &s));
+        assert!(!can_switch_administrator(id(MOD), &s));
+        assert!(can_switch_administrator(id(OWNER), &s));
+        assert!(
+            !effective_permissions(id(PLAIN), &s).contains(&Permission::Administrator),
+            "a member without the role"
+        );
     }
 
     #[test]

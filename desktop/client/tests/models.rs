@@ -484,12 +484,22 @@ fn roles_and_limited_channels() {
         vec![role.parse::<uuid::Uuid>().unwrap()]
     );
 
-    // The canonical order of the server, with the new flag second.
-    assert_eq!(Permission::ALL.len(), 9);
-    assert_eq!(Permission::ALL[1], Permission::ModerateMembers);
+    // The canonical order of the server: administrator first (GEL-319),
+    // moderate_members after manage_server.
+    assert_eq!(Permission::ALL.len(), 10);
+    assert_eq!(Permission::ALL[0], Permission::Administrator);
+    assert_eq!(Permission::ALL[2], Permission::ModerateMembers);
     assert_eq!(
         serde_json::to_value(Permission::ModerateMembers).unwrap(),
         "moderate_members"
+    );
+    assert_eq!(
+        serde_json::from_value::<Permission>(json!("administrator")).unwrap(),
+        Permission::Administrator
+    );
+    assert_eq!(
+        serde_json::to_value(Permission::Administrator).unwrap(),
+        "administrator"
     );
     // GEL-323: twelve colours, then "Keine Farbe" as "none" (not `null`,
     // which a v0.18 app cannot read); each name reads back as its colour.

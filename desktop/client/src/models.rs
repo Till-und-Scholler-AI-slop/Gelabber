@@ -440,6 +440,9 @@ pub struct ThemeColors {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Permission {
+    /// Every other flag and every channel, limited ones included
+    /// (GEL-319). Only the owner switches it, on custom roles only.
+    Administrator,
     ManageServer,
     ManageChannels,
     ManageMessages,
@@ -457,7 +460,8 @@ pub enum Permission {
 
 impl Permission {
     /// The canonical order the server serialises (`servers/permissions.rs`).
-    pub const ALL: [Permission; 9] = [
+    pub const ALL: [Permission; 10] = [
+        Self::Administrator,
         Self::ManageServer,
         Self::ModerateMembers,
         Self::ManageChannels,
