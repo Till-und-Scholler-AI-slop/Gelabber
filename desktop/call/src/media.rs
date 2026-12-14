@@ -153,7 +153,7 @@ pub(crate) fn join(
     });
     // A server not loaded yet allows everything, as joining it does; the
     // call follows its rights once it is (`Call::follow_rights`).
-    let rights = inner.rights_in(server).unwrap_or(VoiceRights::ALL);
+    let rights = inner.rights_in(server, channel).unwrap_or(VoiceRights::ALL);
     let (muted, deafened, pre_deafen_muted) = logic::join_flags(current, kept, mute, rights.speak);
     if let Some(previous) = previous {
         previous.stop();

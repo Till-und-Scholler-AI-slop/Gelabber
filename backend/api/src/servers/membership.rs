@@ -218,6 +218,20 @@ impl Membership {
             || channel.role_ids.iter().any(|id| self.role_ids.contains(id))
     }
 
+    /// Whether the channel's rule lets the caller write in it (text) or
+    /// speak in it (voice), GEL-92: the owner and administrators always,
+    /// everybody else in a channel that is not send-limited or one limited
+    /// to a role they hold. `send_messages` and `speak` are checked apart.
+    /// The same rule as the SQL function `channel_talks_to`.
+    pub fn talks_in(&self, channel: &Channel) -> bool {
+        self.can(Permission::Administrator)
+            || !channel.send_limited
+            || channel
+                .send_role_ids
+                .iter()
+                .any(|id| self.role_ids.contains(id))
+    }
+
     /// The oldest moment the caller reads messages from: `None` with
     /// `read_history`, else when they joined (GEL-329).
     pub fn history_from(&self) -> Option<DateTime<Utc>> {
@@ -458,6 +472,16 @@ mod tests {
             created_at: Utc::now(),
             limited,
             role_ids,
+            send_limited: false,
+            send_role_ids: Vec::new(),
+        }
+    }
+
+    fn send_limited(role_ids: Vec<Uuid>) -> Channel {
+        Channel {
+            send_limited: true,
+            send_role_ids: role_ids,
+            ..channel(false, vec![])
         }
     }
 
@@ -613,5 +637,30 @@ mod tests {
         let o = membership(owner, owner, Permissions::NONE);
         assert!(o.sees(&channel(true, vec![role])));
         assert!(o.sees(&channel(true, vec![])));
+    }
+
+    #[test]
+    fn talks_in_open_channels_and_those_of_a_held_role() {
+        let (owner, user) = (uid(1), uid(2));
+        let (role, other) = (uid(10), uid(11));
+        let mut m = membership(owner, user, Permissions::DEFAULT_MEMBER);
+        assert!(m.talks_in(&channel(false, vec![])));
+        assert!(m.talks_in(&channel(true, vec![role])), "sight is apart");
+        assert!(!m.talks_in(&send_limited(vec![role])));
+        assert!(!m.talks_in(&send_limited(vec![])), "no roles left");
+
+        m.role_ids = vec![other, role];
+        assert!(m.talks_in(&send_limited(vec![role])));
+        assert!(!m.talks_in(&send_limited(vec![uid(12)])));
+
+        let o = membership(owner, owner, Permissions::NONE);
+        assert!(o.talks_in(&send_limited(vec![role])));
+        assert!(o.talks_in(&send_limited(vec![])));
+
+        let mut admin = membership(owner, uid(3), Permissions::NONE);
+        admin.role_ids = vec![other];
+        admin.role_permissions = Permissions::NONE.with(Permission::Administrator);
+        assert!(admin.talks_in(&send_limited(vec![role])));
+        assert!(admin.talks_in(&send_limited(vec![])));
     }
 }

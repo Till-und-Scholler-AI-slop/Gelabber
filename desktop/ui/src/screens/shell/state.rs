@@ -130,10 +130,14 @@ pub enum Dialog {
         error: Option<String>,
         /// "Zugriff": `None` is "Alle Mitglieder" (`AccessSelection`).
         access: Option<Vec<Uuid>>,
-        /// The name and access it opened with, for the dirty check and
-        /// to send `role_ids` only when the access changed.
+        /// "Schreiben" or "Sprechen" (GEL-92): `None` is "Alle, die den
+        /// Kanal sehen".
+        talk: Option<Vec<Uuid>>,
+        /// The name and lists it opened with, for the dirty check and to
+        /// send `role_ids` and `send_role_ids` only when they changed.
         initial_name: String,
         initial_access: Option<Vec<Uuid>>,
+        initial_talk: Option<Vec<Uuid>>,
     },
     Category {
         server: Uuid,

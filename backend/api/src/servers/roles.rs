@@ -411,14 +411,19 @@ async fn duplicate_role(
     .bind(source.position + 1)
     .fetch_one(&mut *tx)
     .await?;
-    sqlx::query(
+    // Both of a channel's role lists, who sees it and who writes or speaks.
+    for copy in [
         "INSERT INTO channel_roles (server_id, channel_id, role_id) \
          SELECT server_id, channel_id, $2 FROM channel_roles WHERE role_id = $1",
-    )
-    .bind(role_id)
-    .bind(role.id)
-    .execute(&mut *tx)
-    .await?;
+        "INSERT INTO channel_send_roles (server_id, channel_id, role_id) \
+         SELECT server_id, channel_id, $2 FROM channel_send_roles WHERE role_id = $1",
+    ] {
+        sqlx::query(copy)
+            .bind(role_id)
+            .bind(role.id)
+            .execute(&mut *tx)
+            .await?;
+    }
     tx.commit().await?;
     info!(server_id = %server_id, role_id = %role.id, source = %role_id, "role duplicated");
     access::publish_changed(&state, server_id).await;
@@ -474,7 +479,7 @@ async fn set_member_roles(
 
     let mut errors = FieldErrors::new();
     let role_ids = match &body.role_ids {
-        Some(raw) => validate::role_ids(raw, &mut errors),
+        Some(raw) => validate::role_ids(raw, "role_ids", &mut errors),
         None => {
             errors.insert("role_ids", "invalid");
             None
@@ -482,7 +487,7 @@ async fn set_member_roles(
     };
     validate::finish(errors)?;
     let role_ids = role_ids.expect("validated");
-    check_roles(&mut tx, server_id, &role_ids).await?;
+    check_roles(&mut tx, server_id, &role_ids, "role_ids").await?;
 
     // Every role added or taken away must rank below the caller, and an
     // added role may carry only flags the caller holds.
@@ -721,12 +726,13 @@ fn role_order(raw: &serde_json::Value, roles: &[Role]) -> Option<Vec<Uuid>> {
     (sorted == expected).then_some(ids)
 }
 
-/// `422 role_ids invalid` unless every id is a role of the server. A foreign
+/// `422 {field} invalid` unless every id is a role of the server. A foreign
 /// role is reported the same as an unknown one.
 pub async fn check_roles(
     db: &mut PgConnection,
     server_id: Uuid,
     role_ids: &[Uuid],
+    field: &'static str,
 ) -> Result<(), ApiError> {
     if role_ids.is_empty() {
         return Ok(());
@@ -742,7 +748,7 @@ pub async fn check_roles(
         Ok(())
     } else {
         Err(ApiError::Validation(FieldErrors::from([(
-            "role_ids", "invalid",
+            field, "invalid",
         )])))
     }
 }

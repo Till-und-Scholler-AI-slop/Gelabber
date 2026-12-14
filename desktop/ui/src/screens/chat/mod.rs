@@ -299,7 +299,14 @@ struct Conversation {
     /// `#` or `@`.
     mention: char,
     start: Start,
+    /// Write and edit: `send_messages`, and in a text channel its
+    /// "Schreiben" list ([`gelabber_client::ServerDetail::talks_in`],
+    /// GEL-92).
     can_send: bool,
+    /// The roles a text channel's "Schreiben" list lets write, when it
+    /// leaves this account out although it holds `send_messages` (GEL-92):
+    /// the composer names them.
+    only_roles: Option<Vec<String>>,
     /// Add reactions: `Server::may_react` in a server (GEL-329), no flag
     /// in a DM. Taking one's own away needs none.
     can_react: bool,
@@ -519,6 +526,7 @@ fn show_conversation(ui: &mut Ui, app: &mut AppCtx, conv: Conversation) -> bool 
         voice: conv.voice_chat.is_some(),
         bottom: if column { 12.0 } else { composer::BOTTOM },
         can_send: conv.can_send,
+        only_roles: conv.only_roles.as_deref(),
         can_send_files: conv.can_send_files,
         gifs,
         members: &conv.members,

@@ -545,13 +545,14 @@ fn roles_and_limited_channels() {
     let rights = |flags: &[Permission], version| {
         let mut server = decoded.server.clone();
         server.permissions = flags.to_vec();
-        server.voice_rights(version)
+        server.voice_rights(version, &Talk::Yes)
     };
     let listener = [Permission::JoinVoice];
     assert_eq!(
         rights(&listener, Some("0.19.0")),
         VoiceRights {
             speak: false,
+            speak_limited: false,
             camera: false,
             voice_activity: false
         }
@@ -562,6 +563,7 @@ fn roles_and_limited_channels() {
         rights(&[Permission::JoinVoice, Permission::Speak], Some("0.20.1")),
         VoiceRights {
             speak: true,
+            speak_limited: false,
             camera: false,
             voice_activity: false
         }
@@ -577,6 +579,7 @@ fn roles_and_limited_channels() {
         ),
         VoiceRights {
             speak: false,
+            speak_limited: false,
             camera: true,
             voice_activity: true
         }
@@ -679,6 +682,105 @@ fn roles_and_limited_channels() {
     let assigned: MemberRoles =
         serde_json::from_value(json!({"user_id": other, "role_ids": [role]})).unwrap();
     assert_eq!(assigned.role_ids.len(), 1);
+}
+
+/// GEL-92: who writes in a text channel or speaks in a voice channel, as
+/// the server's rule decides it: the owner and administrators always,
+/// everyone in a channel not `send_limited`, else holders of one of its
+/// `send_role_ids`. The roles are named in the server's role order.
+#[test]
+fn who_talks_in_a_channel() {
+    use serde_json::json;
+    let (moderation, stammgaeste, gone) = (
+        "00000000-0000-0000-0000-0000000000d1",
+        "00000000-0000-0000-0000-0000000000d2",
+        "00000000-0000-0000-0000-0000000000d9",
+    );
+    let (me, channel) = (uuid::Uuid::from_u128(0x37), uuid::Uuid::from_u128(0xc3));
+    let mut json = fixture("server_wohnzimmer");
+    json["role"] = json!("member");
+    json["permissions"] = json!(["send_messages", "join_voice", "speak"]);
+    json["roles"] = json!([
+        {"id": stammgaeste, "server_id": json["id"], "name": "Stammgäste", "color": "green",
+         "permissions": [], "position": 1, "created_at": "2026-01-01T00:00:00Z"},
+        {"id": moderation, "server_id": json["id"], "name": "Moderation", "color": "blue",
+         "permissions": [], "position": 0, "created_at": "2026-01-01T00:00:00Z"}
+    ]);
+    json["members"][0]["user_id"] = json!(me);
+    json["members"][0]["role"] = json!("member");
+    json["members"][0]["role_ids"] = json!([]);
+    // A server before v0.19 sends no list: nobody is held back.
+    let mut old = json["channels"][0].clone();
+    old["id"] = json!(channel);
+    let object = old.as_object_mut().unwrap();
+    object.remove("send_limited");
+    object.remove("send_role_ids");
+    json["channels"] = json!([old]);
+    let decoded: ServerDetail = serde_json::from_value(json.clone()).unwrap();
+    assert!(!decoded.channels[0].send_limited);
+    assert!(decoded.channels[0].send_role_ids.is_empty());
+    assert_eq!(decoded.talks_in(channel, me), Talk::Yes);
+
+    let talk = |edit: &dyn Fn(&mut serde_json::Value)| {
+        let mut json = json.clone();
+        json["channels"][0]["send_limited"] = json!(true);
+        json["channels"][0]["send_role_ids"] = json!([stammgaeste, moderation]);
+        edit(&mut json);
+        let detail: ServerDetail = serde_json::from_value(json).unwrap();
+        detail.talks_in(channel, me)
+    };
+    let only_both = Talk::Only(vec!["Moderation".into(), "Stammgäste".into()]);
+    assert_eq!(talk(&|_| {}), only_both);
+    assert!(!talk(&|_| {}).talks());
+    // One of the roles is enough.
+    assert_eq!(
+        talk(&|j| j["members"][0]["role_ids"] = json!([stammgaeste])),
+        Talk::Yes
+    );
+    // The owner and administrators always talk.
+    assert_eq!(talk(&|j| j["role"] = json!("owner")), Talk::Yes);
+    assert_eq!(
+        talk(&|j| j["permissions"] = json!(["administrator"])),
+        Talk::Yes
+    );
+    // A role deleted meanwhile is not named; none left: only administrators.
+    assert_eq!(
+        talk(&|j| j["channels"][0]["send_role_ids"] = json!([moderation, gone])),
+        Talk::Only(vec!["Moderation".into()])
+    );
+    assert_eq!(
+        talk(&|j| j["channels"][0]["send_role_ids"] = json!([])),
+        Talk::Only(Vec::new())
+    );
+    // Another channel, not limited, holds nobody back.
+    assert_eq!(decoded.talks_in(uuid::Uuid::from_u128(0xc4), me), Talk::Yes);
+
+    // In a call: speak and the channel's list together; the mic's hint
+    // names the list only when the server's flag is held.
+    let server = decoded.server.clone();
+    let limited = server.voice_rights(Some("0.19.0"), &only_both);
+    assert!(!limited.speak && limited.speak_limited);
+    assert!(limited.camera == server.voice_rights(Some("0.19.0"), &Talk::Yes).camera);
+    let open = server.voice_rights(Some("0.19.0"), &Talk::Yes);
+    assert!(open.speak && !open.speak_limited);
+    let mut listener = server.clone();
+    listener.permissions = vec![Permission::JoinVoice];
+    let both = listener.voice_rights(Some("0.19.0"), &only_both);
+    assert!(!both.speak && !both.speak_limited);
+
+    // Request bodies: absent stays absent, `[]` lets all who see it.
+    let patch = ChannelPatch {
+        send_role_ids: Some(Vec::new()),
+        ..ChannelPatch::default()
+    };
+    assert_eq!(
+        serde_json::to_value(&patch).unwrap(),
+        json!({"send_role_ids": []})
+    );
+    assert_eq!(
+        serde_json::to_value(ChannelPatch::default()).unwrap(),
+        json!({})
+    );
 }
 
 /// The server-topic event "access changed": `t: "e"`, no `c`, `d.k: "a"`.

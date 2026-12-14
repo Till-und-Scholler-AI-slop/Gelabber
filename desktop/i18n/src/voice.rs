@@ -910,3 +910,16 @@ pub fn chat_preview_mentioned_label(author: &str, preview: &str) -> String {
         Locale::En => format!("Open chat: {author} mentioned you: {preview}"),
     }
 }
+
+/// The locked microphone's hint in a voice channel that lets only some
+/// roles speak (GEL-92): `roles` in the server's role order; none left,
+/// only administrators.
+pub fn controls_speak_only_roles(roles: &[String]) -> String {
+    let names = crate::intl::and_list(roles);
+    match (get(), roles.is_empty()) {
+        (Locale::De, true) => "Nur Administratoren können hier sprechen.".to_owned(),
+        (Locale::De, false) => format!("Nur {names} können hier sprechen."),
+        (Locale::En, true) => "Only administrators can speak here.".to_owned(),
+        (Locale::En, false) => format!("Only {names} can speak here."),
+    }
+}

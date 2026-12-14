@@ -29,7 +29,12 @@ import { channelPlace, usePlaceTitle } from "../messages/unreadIndicators.ts";
 import { useLastChannel } from "../servers/lastChannel.ts";
 import { can } from "../servers/permissions.ts";
 import { useServer } from "../servers/queries.ts";
-import { membersWhoSee, nameColor } from "../servers/roles.ts";
+import {
+  membersWhoSee,
+  nameColor,
+  onlyRolesNote,
+  talksIn,
+} from "../servers/roles.ts";
 import { channelOrder } from "../servers/rows.ts";
 import type { Channel, ServerDetail } from "../servers/types.ts";
 import { useTypingInput } from "../ws/useLive.ts";
@@ -226,7 +231,16 @@ function TextChat({
   actions: ReactNode;
 }) {
   const voice = channel.kind === "voice";
-  const canWrite = can(server, "send_messages");
+  const userId = useUserId();
+  // A text channel may let only some roles write (GEL-92); a voice
+  // channel's list is who speaks, and its chat follows `send_messages`.
+  const talk = voice ? null : talksIn(server, userId, channel);
+  const held = can(server, "send_messages");
+  const readOnlyNote =
+    held && talk && !talk.talks
+      ? onlyRolesNote("write", talk.roles)
+      : undefined;
+  const canWrite = held && (talk === null || talk.talks);
   const typing = useTypingInput(server.id, channel.id, canWrite);
   const members = useMemo(
     () => server.members.map((m) => ({ id: m.user_id, name: m.name })),
@@ -266,6 +280,7 @@ function TextChat({
         path={conversationPath({ serverId: server.id, channelId: channel.id })}
         voice={voice}
         canSend={canWrite}
+        readOnlyNote={readOnlyNote}
         canReact={can(server, "add_reactions")}
         canSendFiles={can(server, "send_files")}
         canModerate={can(server, "manage_messages")}

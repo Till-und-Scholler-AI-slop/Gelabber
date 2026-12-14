@@ -45,6 +45,18 @@ crate::strings! {
         | "Only these roles see the channel. With “All members” everyone on the server sees it.";
     channel_access_no_roles = "Rollen legst du in den Servereinstellungen an."
         | "You create roles in the server settings.";
+    /// Who writes in a text channel (GEL-92).
+    channel_write_label = "Schreiben" | "Write";
+    channel_write_hint = "Nur diese Rollen schreiben im Kanal. Mit „Alle, die den Kanal sehen“ schreibt jeder, der ihn sieht."
+        | "Only these roles write in the channel. With “Everyone who sees the channel” everyone who sees it writes.";
+    /// Who speaks in a voice channel (GEL-92).
+    channel_speak_label = "Sprechen" | "Speak";
+    channel_speak_hint = "Nur diese Rollen sprechen im Kanal. Mit „Alle, die den Kanal sehen“ spricht jeder, der ihn sieht."
+        | "Only these roles speak in the channel. With “Everyone who sees the channel” everyone who sees it speaks.";
+    /// The first row of "Schreiben" and "Sprechen": nobody held back.
+    channel_send_everyone = "Alle, die den Kanal sehen" | "Everyone who sees the channel";
+    /// "Schreiben" or "Sprechen" whose roles were all deleted.
+    channel_send_admins_only = "Nur Administratoren" | "Administrators only";
 
     invite_making = "Link wird erstellt…" | "Creating link…";
     invite_copy = "Link kopieren" | "Copy link";

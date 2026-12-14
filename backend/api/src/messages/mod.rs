@@ -1455,9 +1455,20 @@ impl MessagingChannel {
         }
     }
 
+    /// Writing or editing a message: `send_messages`, and in a text channel
+    /// its "who writes" list ([`Membership::talks_in`], GEL-92). The chat of
+    /// a voice channel follows `send_messages` alone; its list is who speaks.
     pub(crate) fn require_send(&self) -> Result<(), ApiError> {
         match self {
-            Self::Server { member, .. } => member.require(Permission::SendMessages),
+            Self::Server { member, channel } => {
+                member.require(Permission::SendMessages)?;
+                if channel.kind == ChannelKind::Text && !member.talks_in(channel) {
+                    return Err(ApiError::Forbidden(
+                        "Only some roles can write in this channel.",
+                    ));
+                }
+                Ok(())
+            }
             Self::Dm { .. } => Ok(()),
         }
     }

@@ -1,7 +1,8 @@
 //! Channels limited to roles (v0.10 roles, #516; web servers/roles.ts,
 //! servers/channelRequest.ts, components/ChannelAccessField.tsx,
-//! channelAccess.css): the "Zugriff" field of the channel dialog, the lock
-//! on a limited channel, and who may see one.
+//! channelAccess.css): the "Zugriff" field of the channel dialog and its
+//! "Schreiben" or "Sprechen" (GEL-92), the lock on a limited channel, and
+//! who may see one.
 
 use egui::{Id, Painter, Rect, Sense, Stroke, StrokeKind, Ui, UiBuilder, Vec2, pos2, vec2};
 use gelabber_client::{Channel, Member, Permission, Role, ServerDetail, ServerRole};
@@ -16,15 +17,69 @@ use crate::text::{self, Block};
 use crate::theme::{Theme, corner, role_color};
 use crate::widgets::{Checkbox, Popover};
 
-/// A channel's access as the "Zugriff" field edits it (`AccessSelection`):
-/// `None` is "Alle Mitglieder", a list the roles it is limited to. A
-/// limited channel whose roles were all deleted is `Some([])` ("Nur
-/// Inhaber").
+/// One of a channel's role lists as its field edits it (`AccessSelection`):
+/// `None` is everyone (the list's first row), a list the roles it is
+/// limited to. A limited channel whose roles were all deleted is
+/// `Some([])` ("Nur Inhaber", "Nur Administratoren").
 pub type Selection = Option<Vec<Uuid>>;
 
-/// `accessOf`.
-pub fn of(channel: &Channel) -> Selection {
-    channel.limited.then(|| channel.role_ids.clone())
+/// Which of a channel's role lists a field edits: who sees it
+/// ("Zugriff"), or of those who writes in a text channel ("Schreiben") or
+/// speaks in a voice channel ("Sprechen", GEL-92). The lists work alike.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum List {
+    See,
+    Write,
+    Speak,
+}
+
+impl List {
+    /// Who writes or speaks in a channel of this kind.
+    pub fn talk(voice: bool) -> Self {
+        if voice { Self::Speak } else { Self::Write }
+    }
+
+    /// `accessOf`: the channel's list as the field edits it.
+    pub fn of(self, channel: &Channel) -> Selection {
+        match self {
+            Self::See => channel.limited.then(|| channel.role_ids.clone()),
+            Self::Write | Self::Speak => {
+                channel.send_limited.then(|| channel.send_role_ids.clone())
+            }
+        }
+    }
+
+    fn label(self) -> &'static str {
+        match self {
+            Self::See => servers::channel_access_label(),
+            Self::Write => servers::channel_write_label(),
+            Self::Speak => servers::channel_speak_label(),
+        }
+    }
+
+    fn hint(self) -> &'static str {
+        match self {
+            Self::See => servers::channel_access_hint(),
+            Self::Write => servers::channel_write_hint(),
+            Self::Speak => servers::channel_speak_hint(),
+        }
+    }
+
+    /// The first row, `None`: nobody held back.
+    fn everyone(self) -> &'static str {
+        match self {
+            Self::See => role_texts::base(),
+            Self::Write | Self::Speak => servers::channel_send_everyone(),
+        }
+    }
+
+    /// What `Some([])` reads: who is left when every role was deleted.
+    fn none_left(self) -> &'static str {
+        match self {
+            Self::See => role_texts::owner_only(),
+            Self::Write | Self::Speak => servers::channel_send_admins_only(),
+        }
+    }
 }
 
 /// One click in the checklist (`toggleAccess`): `None` is the "Alle
@@ -58,11 +113,11 @@ fn in_order(roles: &[ServerRole]) -> Vec<&ServerRole> {
     list
 }
 
-/// What the field reads (`accessSummary`): "Alle Mitglieder", the role
-/// names by position, or "Nur Inhaber".
-pub fn summary(selection: &Selection, roles: &[ServerRole]) -> String {
+/// What the field reads (`accessSummary`): everyone ("Alle Mitglieder"),
+/// the role names by position, or who is left ("Nur Inhaber").
+pub fn summary(list: List, selection: &Selection, roles: &[ServerRole]) -> String {
     let Some(held) = selection else {
-        return role_texts::base().to_owned();
+        return list.everyone().to_owned();
     };
     let names: Vec<&str> = in_order(roles)
         .into_iter()
@@ -70,7 +125,7 @@ pub fn summary(selection: &Selection, roles: &[ServerRole]) -> String {
         .map(|r| r.name.as_str())
         .collect();
     if names.is_empty() {
-        role_texts::owner_only().to_owned()
+        list.none_left().to_owned()
     } else {
         names.join(", ")
     }
@@ -159,24 +214,24 @@ pub fn lock(ui: &Ui, painter: &Painter, id: Id, x: f32, mid: f32) -> Rect {
     rect
 }
 
-/// "Zugriff": a `FormField` with a trigger drawn like the "Kategorie"
-/// select, which opens a checklist of "Alle Mitglieder" and the roles, and
-/// the hint under it.
-pub fn field(ui: &mut Ui, id: Id, roles: &[ServerRole], value: &mut Selection) {
+/// "Zugriff", "Schreiben" or "Sprechen": a `FormField` with a trigger
+/// drawn like the "Kategorie" select, which opens a checklist of everyone
+/// and the roles, and the hint under it.
+pub fn field(ui: &mut Ui, id: Id, list: List, roles: &[ServerRole], value: &mut Selection) {
     let theme = Theme::of(ui.ctx());
     let c = theme.c;
     ui.vertical(|ui| {
         ui.spacing_mut().item_spacing.y = 6.0;
-        let label = servers::channel_access_label();
+        let label = list.label();
         text::label(ui, label, text::UI, c.text);
         let mut open: bool = ui.data(|d| d.get_temp(id)).unwrap_or(false);
         let (rect, response) =
             ui.allocate_exact_size(Vec2::new(ui.available_width(), 37.0), Sense::click());
         let rect = crate::widgets::snap(ui.ctx(), rect);
-        let shown = summary(value, roles);
+        let shown = summary(list, value, roles);
         response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, label));
         // `aria-describedby`: the summary, then the hint.
-        let described = format!("{shown} {}", servers::channel_access_hint());
+        let described = format!("{shown} {}", list.hint());
         ui.ctx()
             .accesskit_node_builder(response.id, |node| node.set_description(described));
         if response.hovered() {
@@ -208,18 +263,12 @@ pub fn field(ui: &mut Ui, id: Id, roles: &[ServerRole], value: &mut Selection) {
             14.0,
             c.muted,
         );
-        let hint = Block::wrapped(
-            ui,
-            servers::channel_access_hint(),
-            text::META,
-            c.muted,
-            ui.available_width(),
-        );
+        let hint = Block::wrapped(ui, list.hint(), text::META, c.muted, ui.available_width());
         text::show(ui, &hint);
         if open {
             let picked = Popover::new(id, rect)
                 .match_anchor_width()
-                .show(ui.ctx(), |ui| checklist(ui, roles, value));
+                .show(ui.ctx(), |ui| checklist(ui, list, roles, value));
             match picked {
                 None => open = false,
                 Some(Some(row)) => *value = toggle(value, row),
@@ -230,17 +279,21 @@ pub fn field(ui: &mut Ui, id: Id, roles: &[ServerRole], value: &mut Selection) {
     });
 }
 
-/// `.channel-access__list`: a 36px checkbox row for "Alle Mitglieder"
-/// (muted dot) and one per role with its dot; with no roles, the hint
-/// where to make them. Returns the row pressed: `Some(None)` is "Alle
-/// Mitglieder".
-fn checklist(ui: &mut Ui, roles: &[ServerRole], value: &Selection) -> Option<Option<Uuid>> {
+/// `.channel-access__list`: a 36px checkbox row for everyone (muted dot)
+/// and one per role with its dot; with no roles, the hint where to make
+/// them. Returns the row pressed: `Some(None)` is everyone.
+fn checklist(
+    ui: &mut Ui,
+    list: List,
+    roles: &[ServerRole],
+    value: &Selection,
+) -> Option<Option<Uuid>> {
     let theme = Theme::of(ui.ctx());
     let c = &theme.c;
     ui.spacing_mut().item_spacing = Vec2::ZERO;
     let width = ui.available_width();
     let mut pressed = None;
-    let base = role_texts::base();
+    let base = list.everyone();
     let rows = std::iter::once((None, base, Some(c.muted), value.is_none())).chain(
         in_order(roles).into_iter().map(|r| {
             (
@@ -255,7 +308,7 @@ fn checklist(ui: &mut Ui, roles: &[ServerRole], value: &Selection) -> Option<Opt
         let (row, _) = ui.allocate_exact_size(vec2(width, 36.0), Sense::hover());
         let response = ui.interact(
             row,
-            Id::unique(("gelabber-channel-access-row", row_id)),
+            Id::unique(("gelabber-channel-access-row", list, row_id)),
             Sense::click(),
         );
         response.widget_info(|| egui::WidgetInfo::selected(egui::Role::CheckBox, true, on, name));
@@ -341,13 +394,40 @@ mod tests {
         assert!(!same(&Some(vec![id(1)]), &Some(vec![id(1), id(2)])));
 
         let roles = [role(2, "Stammgäste", 1), role(1, "Moderation", 0)];
-        assert_eq!(summary(&None, &roles), "Alle Mitglieder");
+        assert_eq!(summary(List::See, &None, &roles), "Alle Mitglieder");
         assert_eq!(
-            summary(&Some(vec![id(2), id(1)]), &roles),
+            summary(List::See, &Some(vec![id(2), id(1)]), &roles),
             "Moderation, Stammgäste"
         );
-        assert_eq!(summary(&Some(vec![]), &roles), "Nur Inhaber");
-        assert_eq!(summary(&Some(vec![id(9)]), &roles), "Nur Inhaber");
+        assert_eq!(summary(List::See, &Some(vec![]), &roles), "Nur Inhaber");
+        assert_eq!(
+            summary(List::See, &Some(vec![id(9)]), &roles),
+            "Nur Inhaber"
+        );
+    }
+
+    /// GEL-92: "Schreiben" and "Sprechen" read like "Zugriff", from the
+    /// channel's other list; everyone is all who see the channel, and with
+    /// every role deleted only administrators are left.
+    #[test]
+    fn the_talk_list_reads_like_access() {
+        let roles = [role(2, "Stammgäste", 1), role(1, "Moderation", 0)];
+        let (_, mut channel) = detail(&[id(1)], true);
+        assert_eq!(List::talk(false), List::Write);
+        assert_eq!(List::talk(true), List::Speak);
+        assert_eq!(List::Write.of(&channel), None);
+        assert_eq!(List::See.of(&channel), Some(vec![id(1)]));
+        channel.send_limited = true;
+        channel.send_role_ids = vec![id(2)];
+        assert_eq!(List::Speak.of(&channel), Some(vec![id(2)]));
+        for list in [List::Write, List::Speak] {
+            assert_eq!(summary(list, &None, &roles), "Alle, die den Kanal sehen");
+            assert_eq!(
+                summary(list, &Some(vec![id(2), id(1)]), &roles),
+                "Moderation, Stammgäste"
+            );
+            assert_eq!(summary(list, &Some(vec![]), &roles), "Nur Administratoren");
+        }
     }
 
     /// servers/channelRequest.ts: what the dialog sends.

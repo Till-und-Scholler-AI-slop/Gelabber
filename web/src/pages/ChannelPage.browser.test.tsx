@@ -24,9 +24,24 @@ vi.mock("../ws/client.ts", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../ws/client.ts")>()),
   getGateway: () => wire.gateway,
 }));
+// The pane as far as the page decides it: whether the composer's field or
+// a line why not shows (Composer.test.tsx draws the line), and reacting.
 vi.mock("../components/MessagePane.tsx", () => ({
-  MessagePane: ({ channelName }: { channelName: string }) => (
-    <p>Kanal {channelName}</p>
+  MessagePane: (props: {
+    channelName: string;
+    canSend: boolean;
+    readOnlyNote?: string;
+    canReact: boolean;
+  }) => (
+    <>
+      <p>Kanal {props.channelName}</p>
+      {props.canSend ? (
+        <textarea aria-label="Nachricht" />
+      ) : (
+        <p>{props.readOnlyNote ?? "Ohne Grund"}</p>
+      )}
+      {props.canReact ? <button type="button">Reagieren</button> : null}
+    </>
   ),
 }));
 vi.mock("../components/MemberPanel.tsx", () => ({
@@ -236,6 +251,77 @@ describe("a channel that goes away while it is open", () => {
 
     await expect.element(page.getByText("Kanal zweiter")).toBeVisible();
     expect(useToasts.getState().toasts).toEqual([]);
+  });
+});
+
+// GEL-92: a text channel may let only some roles write.
+describe("a text channel that lets only some roles write", () => {
+  const lena = (role_ids: string[]) => ({
+    user_id: "lena",
+    name: "Lena",
+    avatar_url: null,
+    joined_at: created_at,
+    role: "member" as const,
+    role_ids,
+  });
+  const role = (id: string, name: string, position: number) => ({
+    id,
+    server_id: "s1",
+    name,
+    color: "blue" as const,
+    permissions: [],
+    position,
+    hoist: false,
+    mentionable: false,
+    created_at,
+  });
+  const limitedTo = (
+    send_role_ids: string[],
+    own: string[],
+    permissions: ServerDetail["permissions"] = [
+      "send_messages",
+      "add_reactions",
+    ],
+  ): ServerDetail => ({
+    ...server([]),
+    permissions,
+    channels: [{ ...channel("allgemein"), send_limited: true, send_role_ids }],
+    roles: [role("r-team", "Team", 1), role("r-mod", "Moderation", 0)],
+    members: [lena(own)],
+  });
+  const field = () => page.getByRole("textbox", { name: "Nachricht" });
+
+  it("tells a member without the roles who writes, and lets them react", async () => {
+    served = limitedTo(["r-team", "r-mod"], []);
+    const { client } = await mount("allgemein");
+    await expect
+      .element(page.getByText("Nur Moderation und Team können hier schreiben."))
+      .toBeVisible();
+    expect(field().query()).toBeNull();
+    await expect
+      .element(page.getByRole("button", { name: "Reagieren" }))
+      .toBeVisible();
+
+    // Given one of the roles: the field is theirs.
+    client.setQueryData(
+      serverKeys.detail("lena", scopeGeneration(), "s1"),
+      limitedTo(["r-team", "r-mod"], ["r-team"]),
+    );
+    await expect.element(field()).toBeVisible();
+  });
+
+  it("names the administrators when no role is left", async () => {
+    served = limitedTo([], []);
+    await mount("allgemein");
+    await expect
+      .element(page.getByText("Nur Administratoren können hier schreiben."))
+      .toBeVisible();
+  });
+
+  it("leaves the composer's own line to a member without send_messages", async () => {
+    served = limitedTo(["r-mod"], [], ["add_reactions"]);
+    await mount("allgemein");
+    await expect.element(page.getByText("Ohne Grund")).toBeVisible();
   });
 });
 

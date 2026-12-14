@@ -1,6 +1,8 @@
-// "Zugriff" in "Kanal erstellen" and "Kanal bearbeiten" (v0.10 roles,
-// #516): a field drawn like the "Kategorie" select that opens a checklist
-// of "Alle Mitglieder" and the server's roles.
+// A channel's role lists in "Kanal erstellen" and "Kanal bearbeiten":
+// "Zugriff" (v0.10 roles, #516), and "Schreiben" or "Sprechen" (GEL-92). A
+// field drawn like the "Kategorie" select that opens a checklist of
+// everyone ("Alle Mitglieder", "Alle, die den Kanal sehen") and the
+// server's roles.
 
 import { useId, useRef, useState } from "react";
 
@@ -10,10 +12,11 @@ import { servers } from "../i18n/catalogs/servers.ts";
 import { isPendingId } from "../servers/queries.ts";
 import {
   BASE_ROLE,
-  accessSummary,
+  roleListSummary,
   rolesInOrder,
   toggleAccess,
   type AccessSelection,
+  type RoleList,
 } from "../servers/roles.ts";
 import type { ServerDetail } from "../servers/types.ts";
 import { ChevronIcon } from "./Icons.tsx";
@@ -23,12 +26,20 @@ import { FormField } from "./ui/FormField.tsx";
 import { Popover } from "./ui/Popover.tsx";
 import "./channelAccess.css";
 
+const COPY = {
+  see: { label: "channel.accessLabel", hint: "channel.accessHint" },
+  write: { label: "channel.writeLabel", hint: "channel.writeHint" },
+  speak: { label: "channel.speakLabel", hint: "channel.speakHint" },
+} as const satisfies Record<RoleList, object>;
+
 export function ChannelAccessField({
   server,
+  list,
   value,
   onChange,
 }: {
   server: Pick<ServerDetail, "roles">;
+  list: RoleList;
   value: AccessSelection;
   onChange: (next: AccessSelection) => void;
 }) {
@@ -40,17 +51,11 @@ export function ChannelAccessField({
   const [open, setOpen] = useState(false);
   const roles = rolesInOrder(server);
   const held = new Set(value ?? []);
-  const summary = accessSummary(
-    { limited: value !== null, role_ids: value ?? [] },
-    server,
-  );
+  const summary = roleListSummary(list, value, server);
+  const label = t(COPY[list].label);
 
   return (
-    <FormField
-      id={id}
-      label={t("channel.accessLabel")}
-      hint={t("channel.accessHint")}
-    >
+    <FormField id={id} label={label} hint={t(COPY[list].hint)}>
       <span className="ui-select">
         <button
           ref={button}
@@ -72,7 +77,7 @@ export function ChannelAccessField({
         open={open}
         onClose={() => setOpen(false)}
         anchor={button}
-        label={t("channel.accessLabel")}
+        label={label}
         className="channel-access"
         matchAnchorWidth
       >
@@ -82,7 +87,7 @@ export function ChannelAccessField({
             label={
               <span className="channel-access__role">
                 <RoleDot color="base" />
-                {tr("base")}
+                {tr(list === "see" ? "base" : "everyoneWhoSees")}
               </span>
             }
             checked={value === null}

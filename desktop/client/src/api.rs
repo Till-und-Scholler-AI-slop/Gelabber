@@ -523,6 +523,7 @@ impl Http {
         kind: ChannelKind,
         category: Option<Uuid>,
         role_ids: Option<&[Uuid]>,
+        send_role_ids: Option<&[Uuid]>,
     ) -> Result<Channel> {
         let kind = match kind {
             ChannelKind::Voice => "voice",
@@ -533,6 +534,10 @@ impl Http {
         let mut body = json!({"name": name, "kind": kind, "category_id": category});
         if let Some(role_ids) = role_ids {
             body["role_ids"] = json!(role_ids);
+        }
+        // Who writes or speaks in it (GEL-92); absent: all who see it.
+        if let Some(send_role_ids) = send_role_ids {
+            body["send_role_ids"] = json!(send_role_ids);
         }
         self.send(Method::POST, &format!("/servers/{server}/channels"), &body)
             .await

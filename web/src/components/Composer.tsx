@@ -79,6 +79,7 @@ export function Composer({
   channelId,
   channelName,
   canSend,
+  readOnlyNote,
   canSendFiles,
   mention,
   voice = false,
@@ -94,6 +95,9 @@ export function Composer({
   channelId: string;
   channelName: string;
   canSend: boolean;
+  /** Why the user does not write here, in place of the field; by default
+   * "Du kannst in diesem Kanal nicht schreiben." */
+  readOnlyNote?: string;
   canSendFiles: boolean;
   /** Before the name in "Message to …": nothing for a voice channel's chat. */
   mention: "#" | "@" | "";
@@ -460,7 +464,11 @@ export function Composer({
   };
 
   if (!canSend) {
-    return <p className="lr-composer-readonly">{t("composer.readOnly")}</p>;
+    return (
+      <p className="lr-composer-readonly">
+        {readOnlyNote ?? t("composer.readOnly")}
+      </p>
+    );
   }
 
   return (

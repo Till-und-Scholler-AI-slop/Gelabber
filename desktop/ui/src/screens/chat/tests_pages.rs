@@ -1534,3 +1534,87 @@ fn reacting_follows_add_reactions() {
         );
     }
 }
+
+/// GEL-92: #allgemein lets only Stammgäste and Moderation write. Lena,
+/// a member with `send_messages` but neither role, reads why instead of
+/// the composer, and still reacts by `add_reactions`; with one of the
+/// roles she writes; without `send_messages` the note stays the old one.
+#[test]
+fn only_the_roles_of_the_list_write() {
+    use crate::app::testkit::{ALLGEMEIN, HOME, MODERATION, STAMMGAESTE, lena};
+    use egui_kittest::kittest::NodeT;
+    const ONLY: &str = "Nur Moderation und Stammgäste können hier schreiben.";
+    const READ_ONLY: &str = "Du kannst in diesem Kanal nicht schreiben.";
+    for (flags, held, note) in [
+        (&["send_messages", "add_reactions"][..], &[][..], Some(ONLY)),
+        (
+            &["send_messages", "add_reactions"][..],
+            &[STAMMGAESTE][..],
+            None,
+        ),
+        (&["add_reactions"][..], &[][..], Some(READ_ONLY)),
+    ] {
+        let case = format!("{flags:?} holding {held:?}");
+        let _config = TempConfig::new("send-roles");
+        let api = FakeApi::start(true, move |method, path, _| {
+            match (method, path) {
+                ("GET", "/auth/session") => {
+                    return Some(Reply::json(json!({
+                        "user": lena(), "csrf_token": "csrf", "operator": false,
+                        "server_version": "0.19.0"
+                    })));
+                }
+                ("GET", p) if p == format!("/channels/{ALLGEMEIN}/messages") => {
+                    let mut message = history_message(1, "Hallo");
+                    message["reactions"] = json!([{"emoji": "👍", "user_ids": ["00000000-0000-4000-8000-00000000007c"]}]);
+                    return Some(Reply::json(
+                        json!({"messages": [message], "has_more": false}),
+                    ));
+                }
+                _ => {}
+            }
+            let mut reply = workspace(method, path)?;
+            let servers = match reply.body.as_array_mut() {
+                Some(list) => list.iter_mut().collect(),
+                None => vec![&mut reply.body],
+            };
+            for server in servers {
+                server["role"] = json!("member");
+                server["permissions"] = json!(flags);
+                if let Some(members) = server.get_mut("members") {
+                    members[0]["role"] = json!("member");
+                    members[0]["role_ids"] = json!(held);
+                }
+                if let Some(channels) = server.get_mut("channels").and_then(|c| c.as_array_mut()) {
+                    for channel in channels.iter_mut().filter(|c| c["id"] == ALLGEMEIN) {
+                        channel["send_limited"] = json!(true);
+                        channel["send_role_ids"] = json!([STAMMGAESTE, MODERATION]);
+                    }
+                }
+            }
+            Some(reply)
+        });
+        let mut harness = launcher(&api, &format!("/s/{HOME}/c/{ALLGEMEIN}"));
+        wait_for_label(&mut harness, "👍: 1 Reaktion");
+        harness.run_steps(2);
+        match note {
+            Some(note) => {
+                assert!(harness.query_by_label(note).is_some(), "{case}");
+                assert!(
+                    harness.query_by_label_contains("Nachricht an").is_none(),
+                    "{case}"
+                );
+            }
+            None => {
+                assert!(harness.query_by_label(ONLY).is_none(), "{case}");
+                assert!(
+                    harness.query_by_label_contains("Nachricht an").is_some(),
+                    "{case}"
+                );
+            }
+        }
+        // Reacting follows `add_reactions` alone.
+        let chip = harness.get_by_label("👍: 1 Reaktion");
+        assert!(!chip.accesskit_node().is_disabled(), "{case}");
+    }
+}

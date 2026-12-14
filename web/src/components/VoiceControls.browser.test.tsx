@@ -542,6 +542,48 @@ describe("the call bar in a server that allows less", () => {
     await expect.element(mute()).not.toHaveAttribute("aria-disabled");
   });
 
+  // GEL-92: the call's channel lets only some roles speak.
+  it("locks the microphone in a channel where only other roles speak, and names them", async () => {
+    const role = (id: string, name: string, position: number) => ({
+      id,
+      name,
+      position,
+      permissions: [],
+    });
+    const withRoles = (own: string[]) =>
+      queryClient.setQueryData(
+        serverKeys.detail("u-self", scopeGeneration(), "s"),
+        {
+          id: "s",
+          role: "member",
+          permissions: ["join_voice", "speak", "voice_activity"],
+          roles: [role("r-team", "Team", 1), role("r-mod", "Moderation", 0)],
+          members: [{ user_id: "u-self", role_ids: own }],
+          channels: [
+            {
+              id: "c",
+              kind: "voice",
+              send_limited: true,
+              send_role_ids: ["r-mod", "r-team"],
+            },
+          ],
+        } as unknown as ServerDetail,
+      );
+    withRoles([]);
+    await render(<Bar />);
+    await expect.element(mute()).toHaveAttribute("aria-pressed", "true");
+    await expect.element(mute()).toHaveAttribute("aria-disabled", "true");
+    await expect
+      .element(mute())
+      .toHaveAccessibleDescription(
+        "Nur Moderation und Team können hier sprechen.",
+      );
+
+    // Given one of the roles mid-call: the microphone is the user's again.
+    withRoles(["r-team"]);
+    await expect.element(mute()).not.toHaveAttribute("aria-disabled");
+  });
+
   it("shows no camera button without camera", async () => {
     allow("join_voice", "speak", "camera", "voice_activity");
     await render(<Bar />);

@@ -195,12 +195,20 @@ impl Client {
         kind: ChannelKind,
         category: Option<Uuid>,
         role_ids: Option<Vec<Uuid>>,
+        send_role_ids: Option<Vec<Uuid>>,
     ) {
         let http = self.http().clone();
         let name = name.to_owned();
         self.server_change("create_channel", server, async move {
-            http.create_channel(server, &name, kind, category, role_ids.as_deref())
-                .await
+            http.create_channel(
+                server,
+                &name,
+                kind,
+                category,
+                role_ids.as_deref(),
+                send_role_ids.as_deref(),
+            )
+            .await
         });
     }
 

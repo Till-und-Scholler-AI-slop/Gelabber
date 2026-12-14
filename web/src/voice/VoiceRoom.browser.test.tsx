@@ -147,6 +147,25 @@ describe("joining a voice channel without speak", () => {
       );
   });
 
+  // GEL-92: the channel lets only some roles speak.
+  it("locks the microphone where only other roles speak here, and names them", async () => {
+    const detail = {
+      ...server(["join_voice", "speak"]),
+      roles: [{ id: "r-mod", name: "Moderation", position: 0 }],
+      channels: [{ id: "sofa", send_limited: true, send_role_ids: ["r-mod"] }],
+    } as unknown as ServerDetail;
+    const screen = await render(
+      <QueryClientProvider client={new QueryClient()}>
+        <VoiceRoom server={detail} channelId="sofa" channelName="Sofa" />
+      </QueryClientProvider>,
+    );
+    const mute = screen.getByRole("button", { name: "Stummschalten" });
+    await expect.element(mute).toHaveAttribute("aria-disabled", "true");
+    await expect
+      .element(mute)
+      .toHaveAccessibleDescription("Nur Moderation können hier sprechen.");
+  });
+
   it("leaves the microphone to the user where they may speak", async () => {
     const screen = await room(["join_voice", "speak"]);
     const mute = screen.getByRole("button", { name: "Stummschalten" });

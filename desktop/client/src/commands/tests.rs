@@ -1580,7 +1580,14 @@ fn a_refusal_for_a_deleted_role_reads_the_server_again() {
         (
             "POST /api/servers/",
             Box::new(move |c: &Client| {
-                c.create_channel(server, "neu", ChannelKind::Text, None, Some(vec![gone]))
+                c.create_channel(
+                    server,
+                    "neu",
+                    ChannelKind::Text,
+                    None,
+                    Some(vec![gone]),
+                    None,
+                )
             }),
         ),
         (

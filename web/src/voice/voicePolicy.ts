@@ -2,15 +2,20 @@
 // one place: the session holds the call to it, the controls show it.
 // `speak` lets the microphone be captured and sent, `camera` the camera;
 // without `voice_activity` the microphone opens only by push-to-talk there,
-// whatever the user chose, and the choice itself stays as it was.
+// whatever the user chose, and the choice itself stays as it was. A voice
+// channel may let only some roles speak (GEL-92): `speak` then needs one of
+// them too.
 
 import { useSyncExternalStore } from "react";
 
 import { queryClient, queryScopeUser } from "../queryClient.ts";
 import { scopeGeneration } from "../auth/scope.ts";
+import { translate } from "../i18n/catalog.ts";
+import { voice } from "../i18n/catalogs/voice.ts";
 import { can } from "../servers/permissions.ts";
 import { readServer, serverKeys } from "../servers/queries.ts";
-import type { Server } from "../servers/types.ts";
+import { TALKS, onlyRolesNote, talksIn, type Talk } from "../servers/roles.ts";
+import type { Server, ServerDetail } from "../servers/types.ts";
 import type { VoiceInputMode } from "./pushToTalk.ts";
 import { useMediaSettings } from "./settings.ts";
 import { useVoice } from "./voiceStore.ts";
@@ -18,8 +23,12 @@ import { useVoice } from "./voiceStore.ts";
 type Membership = Pick<Server, "role" | "permissions">;
 
 export type VoicePolicy = {
-  /** The microphone may be captured and sent (`speak`). */
+  /** The microphone may be captured and sent: `speak`, and the call's
+   * channel lets the user speak. */
   speak: boolean;
+  /** The server lets the user speak, the channel only these roles (GEL-92),
+   * for the lock's hint; null where the channel is not why. */
+  speakers: string[] | null;
   /** The camera may be turned on (`camera`). */
   camera: boolean;
   /** The server lets the microphone open by voice activity
@@ -30,16 +39,20 @@ export type VoicePolicy = {
   input: VoiceInputMode;
 };
 
-/** The policy of `server` for a user who chose `chosen`. A server not known
- * (yet) allows everything, as before these flags: its API and media server
- * refuse what it does not allow, and the policy follows once it is read. */
+/** The policy of `server` for a user who chose `chosen` and `talk`s in the
+ * call's channel or not. A server not known (yet) allows everything, as
+ * before these flags: its API and media server refuse what it does not
+ * allow, and the policy follows once it is read. */
 export function voicePolicy(
   server: Membership | undefined,
   chosen: VoiceInputMode,
+  talk: Talk = TALKS,
 ): VoicePolicy {
   const voiceActivity = !server || can(server, "voice_activity");
+  const flag = !server || can(server, "speak");
   return {
-    speak: !server || can(server, "speak"),
+    speak: flag && talk.talks,
+    speakers: flag && !talk.talks ? talk.roles : null,
     camera: !server || can(server, "camera"),
     voiceActivity,
     input: voiceActivity ? chosen : "ptt",
@@ -50,7 +63,7 @@ export function voicePolicy(
  * server's detail, else its entry in the list. */
 export function knownMembership(
   serverId: string | null,
-): Membership | undefined {
+): Server | ServerDetail | undefined {
   const userId = queryScopeUser();
   if (!serverId || !userId) return undefined;
   return (
@@ -61,12 +74,33 @@ export function knownMembership(
   );
 }
 
-/** The policy of the server the call is in. */
+/** Whether the signed-in user speaks in `channelId` of `server`, as far as
+ * the cache knows: only a server's detail holds its channels and members. */
+export function channelTalk(
+  server: Server | ServerDetail | undefined,
+  channelId: string | null,
+): Talk {
+  if (!server || !("channels" in server)) return TALKS;
+  const channel = server.channels.find((c) => c.id === channelId);
+  return channel ? talksIn(server, queryScopeUser(), channel) : TALKS;
+}
+
+/** The policy of the server and the channel the call is in. */
 export function callVoicePolicy(): VoicePolicy {
+  const { serverId, channelId } = useVoice.getState();
+  const server = knownMembership(serverId);
   return voicePolicy(
-    knownMembership(useVoice.getState().serverId),
+    server,
     useMediaSettings.getState().voiceInput,
+    channelTalk(server, channelId),
   );
+}
+
+/** Why the microphone is locked: the channel's roles, or the server. */
+export function speakLockHint(policy: VoicePolicy): string {
+  return policy.speakers
+    ? onlyRolesNote("speak", policy.speakers)
+    : translate(voice, "controls.speakNotAllowed");
 }
 
 /** Calls `listener` whenever a server's cached detail or the list changes;
@@ -77,14 +111,14 @@ export function onServerCacheChange(listener: () => void): () => void {
   });
 }
 
-/** The policy of `serverId`, by default the call's server, followed as the
- * cache and the user's choice change. Reads the cache only: it never loads
- * a server. */
-export function useVoicePolicy(serverId?: string): VoicePolicy {
-  const callServer = useVoice((s) => s.serverId);
-  const id = serverId ?? callServer;
-  const read = () => knownMembership(id);
-  const membership = useSyncExternalStore(onServerCacheChange, read, read);
+/** The policy of the call's server and channel, followed as the cache and
+ * the user's choice change. Reads the cache only: it never loads a
+ * server. */
+export function useVoicePolicy(): VoicePolicy {
+  const serverId = useVoice((s) => s.serverId);
+  const channelId = useVoice((s) => s.channelId);
+  const read = () => knownMembership(serverId);
+  const server = useSyncExternalStore(onServerCacheChange, read, read);
   const chosen = useMediaSettings((s) => s.voiceInput);
-  return voicePolicy(membership, chosen);
+  return voicePolicy(server, chosen, channelTalk(server, channelId));
 }

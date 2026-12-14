@@ -5920,4 +5920,48 @@ describe("what the call's server allows (GEL-84)", () => {
     expect(f.peers.at(-1)?.sender("v")).toBeTruthy();
     expect(useVoice.getState().camera).toBe(true);
   });
+
+  // GEL-92: the voice channel lets only some roles speak; the ticket allows
+  // the microphone only to them, as the server mints it.
+  it("follows the channel's speakers as it follows speak: muted without the role, a new seat when it comes", async () => {
+    const speakIn = (own: string[]) => {
+      const speaks = own.includes("r-mod");
+      held = speaks ? ALL : ALL.filter((flag) => flag !== "speak");
+      queryClient.setQueryData(
+        serverKeys.detail("u-self", scopeGeneration(), "srv"),
+        {
+          id: "srv",
+          role: "member",
+          permissions: ALL,
+          roles: [{ id: "r-mod", name: "Moderation", position: 0 }],
+          members: [{ user_id: "u-self", role_ids: own }],
+          channels: [
+            { id: "voice", send_limited: true, send_role_ids: ["r-mod"] },
+          ],
+        } as unknown as ServerDetail,
+      );
+    };
+    speakIn([]);
+    const f = install();
+    joinVoice({ serverId: "srv", channelId: "voice", channelName: "Lounge" });
+    expect(useVoice.getState().muted).toBe(true);
+    await until(() => expect(useVoice.getState().connection).toBe("connected"));
+    await vi.advanceTimersByTimeAsync(QUIET_MS);
+    expect(f.getUserMediaCalls()).toBe(0);
+    toggleMute();
+    expect(useVoice.getState().muted).toBe(true);
+
+    // Given the role mid-call: a new seat carries the microphone, muted.
+    speakIn(["r-mod"]);
+    await until(() => expect(f.ticketCalls()).toBe(2));
+    await until(() => expect(f.peers[1]?.sender("a")).toBeTruthy());
+    expect(useVoice.getState().muted).toBe(true);
+    toggleMute();
+    expect(useVoice.getState().muted).toBe(false);
+
+    // Taken again: the microphone goes and the member is muted.
+    speakIn([]);
+    expect(useVoice.getState().muted).toBe(true);
+    expect(f.peers[1]?.sender("a")).toBeUndefined();
+  });
 });

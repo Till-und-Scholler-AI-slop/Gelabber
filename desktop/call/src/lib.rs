@@ -26,7 +26,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, OnceLock, Weak};
 use std::time::{Duration, Instant};
 
-use gelabber_client::{Client, GatewayEvent, ServerFrame, VoiceRights};
+use gelabber_client::{Client, GatewayEvent, ServerFrame, Talk, VoiceRights};
 use parking_lot::{Mutex, RwLock};
 use uuid::Uuid;
 
@@ -206,8 +206,9 @@ pub struct CallState {
     pub status: CallStatus,
     pub server: Option<Uuid>,
     pub channel: Option<Uuid>,
-    /// What the call's server lets this account do in it (GEL-84); all
-    /// outside a call. Without `speak` the call stays muted.
+    /// What the call's server and channel let this account do in it
+    /// (GEL-84, GEL-92); all outside a call. Without `speak` the call stays
+    /// muted.
     pub rights: VoiceRights,
     pub muted: bool,
     pub deafened: bool,
@@ -501,12 +502,20 @@ impl Inner {
         settings
     }
 
-    /// What `server` lets this account do in a call (GEL-84), once the
-    /// server list holds it.
-    pub(crate) fn rights_in(&self, server: Uuid) -> Option<VoiceRights> {
+    /// What `server` lets this account do in a call in `channel` (GEL-84),
+    /// once the server list holds it. Whether one speaks there also
+    /// follows the channel's "Sprechen" list (GEL-92) once the server's
+    /// channels are loaded; until then the list holds nobody back.
+    pub(crate) fn rights_in(&self, server: Uuid, channel: Uuid) -> Option<VoiceRights> {
         let version = self.client.http().server_version();
-        self.client
-            .with_state(|s| s.server(server).map(|v| v.voice_rights(version.as_deref())))
+        self.client.with_state(|s| {
+            let talk = match (s.detail(server), s.me()) {
+                (Some(detail), Some(me)) => detail.talks_in(channel, me.id),
+                _ => Talk::Yes,
+            };
+            s.server(server)
+                .map(|v| v.voice_rights(version.as_deref(), &talk))
+        })
     }
 
     pub(crate) fn write(&self, change: impl FnOnce(&mut CallState)) {
@@ -803,13 +812,14 @@ impl Call {
 
     /// Follows what the call's server lets this account do (GEL-84), as
     /// the server's permissions change during the call, e.g. by a role
-    /// change; the interface calls it once per frame.
+    /// change, or the channel's "Sprechen" list does (GEL-92); the
+    /// interface calls it once per frame.
     /// A server missing from the list for a moment changes nothing.
     pub fn follow_rights(&self) {
-        let Some(server) = self.with_state(|s| s.channel.and(s.server)) else {
+        let Some((server, channel)) = self.with_state(|s| s.server.zip(s.channel)) else {
             return;
         };
-        if let Some(rights) = self.inner.rights_in(server) {
+        if let Some(rights) = self.inner.rights_in(server, channel) {
             self.set_rights(rights);
         }
     }

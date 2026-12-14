@@ -78,6 +78,13 @@ function render(
   );
 }
 
+/** One field's checklist: from its popover to the next field's. */
+function checklist(html: string, label: string): string {
+  const start = html.indexOf(`aria-label="${label}"`);
+  const next = html.indexOf('role="dialog"', start);
+  return html.slice(start, next < 0 ? undefined : next);
+}
+
 afterEach(() => setLocale("de"));
 
 describe("Zugriff in the channel dialog", () => {
@@ -105,7 +112,7 @@ describe("Zugriff in the channel dialog", () => {
       mode: "edit",
       channel: channel(true, ["r-reg"]),
     });
-    const list = html.slice(html.indexOf('aria-label="Zugriff"'));
+    const list = checklist(html, "Zugriff");
     const order = ["Alle Mitglieder", "Moderation", "Stammgäste"].map((name) =>
       list.indexOf(`</span>${name}</span>`),
     );
@@ -129,7 +136,7 @@ describe("Zugriff in the channel dialog", () => {
 
   it("offers only Alle Mitglieder and where roles come from on a server without roles", () => {
     const html = render(server([]), { mode: "create", categoryId: null });
-    const list = html.slice(html.indexOf('aria-label="Zugriff"'));
+    const list = checklist(html, "Zugriff");
     expect(list.match(/type="checkbox"/g)).toHaveLength(1);
     expect(list).toContain("Alle Mitglieder");
     expect(list).toContain("Rollen legst du in den Servereinstellungen an.");
@@ -147,6 +154,65 @@ describe("Zugriff in the channel dialog", () => {
   });
 });
 
+describe("Schreiben and Sprechen in the channel dialog (GEL-92)", () => {
+  const limitedSend = (send_role_ids: string[]): Channel => ({
+    ...channel(false),
+    send_limited: true,
+    send_role_ids,
+  });
+
+  it("follows Zugriff with Schreiben for a text channel, everyone who sees it by default", () => {
+    const html = render(withRoles, { mode: "create", categoryId: null });
+    expect(html.indexOf(">Zugriff</label>")).toBeLessThan(
+      html.indexOf(">Schreiben</label>"),
+    );
+    expect(html).not.toContain(">Sprechen</label>");
+    expect(html).toMatch(
+      /<label for="([^"]+)" class="ui-label">Schreiben<\/label><span class="ui-select"><button id="\1" type="button"/,
+    );
+    expect(html).toContain(">Alle, die den Kanal sehen</span></button>");
+    const list = checklist(html, "Schreiben");
+    const order = ["Alle, die den Kanal sehen", "Moderation", "Stammgäste"].map(
+      (name) => list.indexOf(`</span>${name}</span>`),
+    );
+    expect(order.every((at) => at > 0)).toBe(true);
+    expect([...order].sort((a, b) => a - b)).toEqual(order);
+  });
+
+  it("reads Sprechen for a voice channel", () => {
+    const html = render(withRoles, {
+      mode: "edit",
+      channel: { ...limitedSend(["r-reg"]), kind: "voice" },
+    });
+    expect(html).toContain(">Sprechen</label>");
+    expect(html).not.toContain(">Schreiben</label>");
+    const list = checklist(html, "Sprechen");
+    const checked = [...list.matchAll(/<input type="checkbox"[^>]*>/g)].map(
+      ([input]) => input.includes("checked"),
+    );
+    expect(checked).toEqual([false, false, true]);
+  });
+
+  it("reads the limited roles, or Nur Administratoren when none is left", () => {
+    expect(
+      render(withRoles, {
+        mode: "edit",
+        channel: limitedSend(["r-reg", "r-mod"]),
+      }),
+    ).toContain(">Moderation, Stammgäste</span></button>");
+    expect(
+      render(withRoles, { mode: "edit", channel: limitedSend([]) }),
+    ).toContain(">Nur Administratoren</span></button>");
+  });
+
+  it("is in English too", () => {
+    setLocale("en");
+    const html = render(server([]), { mode: "create", categoryId: null });
+    expect(html).toContain(">Write</label>");
+    expect(html).toContain(">Everyone who sees the channel</span></button>");
+  });
+});
+
 describe("channelRequest", () => {
   const form = {
     name: "spiele",
@@ -154,6 +220,8 @@ describe("channelRequest", () => {
     categoryId: "cat",
     initialAccess: null,
     access: null,
+    initialSend: null,
+    send: null,
     roles: [{ id: "r-mod" }, { id: "r-reg" }],
   };
 
@@ -207,6 +275,40 @@ describe("channelRequest", () => {
       { ...form, initialAccess: ["r-old"], access: ["r-old"] },
     );
     expect(kept.mode === "edit" && kept.patch.role_ids).toBeUndefined();
+  });
+
+  it("sends who writes or speaks with the same rules as access (GEL-92)", () => {
+    const edit = channelRequest({ id: "spiele" }, { ...form, send: ["r-mod"] });
+    expect(edit.mode === "edit" && edit.patch).toEqual({
+      name: "spiele",
+      category_id: "cat",
+      send_role_ids: ["r-mod"],
+    });
+    const opened = channelRequest(
+      { id: "spiele" },
+      { ...form, initialSend: ["r-mod"], send: null },
+    );
+    expect(opened.mode === "edit" && opened.patch.send_role_ids).toEqual([]);
+    const create = channelRequest(null, {
+      ...form,
+      kind: "voice",
+      send: ["r-reg"],
+    });
+    expect(create.mode === "create" && create.input.send_role_ids).toEqual([
+      "r-reg",
+    ]);
+    // A list whose roles are all gone, left alone, stays as it is.
+    const kept = channelRequest(
+      { id: "spiele" },
+      { ...form, initialSend: [], send: [] },
+    );
+    expect(kept.mode === "edit" && kept.patch.send_role_ids).toBeUndefined();
+    // Only deleted roles chosen: the server refuses rather than it opening.
+    const gone = channelRequest(
+      { id: "spiele" },
+      { ...form, initialSend: ["r-mod"], send: ["r-old"] },
+    );
+    expect(gone.mode === "edit" && gone.patch.send_role_ids).toEqual(["r-old"]);
   });
 
   it("leaves access out while it is unchanged", () => {

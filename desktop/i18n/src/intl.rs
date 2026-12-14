@@ -212,6 +212,22 @@ pub fn count(count: u64) -> String {
     out
 }
 
+/// Names joined as `Intl.ListFormat` joins a conjunction: "A, B und C" /
+/// "A, B, and C"; two as "A und B" / "A and B".
+pub fn and_list<S: AsRef<str>>(names: &[S]) -> String {
+    let names: Vec<&str> = names.iter().map(AsRef::as_ref).collect();
+    let (and, serial) = match get() {
+        Locale::De => (" und ", " und "),
+        Locale::En => (" and ", ", and "),
+    };
+    match names.as_slice() {
+        [] => String::new(),
+        [one] => (*one).to_owned(),
+        [a, b] => format!("{a}{and}{b}"),
+        [rest @ .., last] => format!("{}{serial}{last}", rest.join(", ")),
+    }
+}
+
 /// `formatNumber` with `minimumFractionDigits` and
 /// `maximumFractionDigits`: "1.234,5" / "1,234.5". Rounds half away from
 /// zero, as `Intl` does.
@@ -350,6 +366,20 @@ mod tests {
         hour: 9,
         minute: 7,
     };
+
+    /// GEL-92: role names in a sentence, as `Intl.ListFormat` joins them.
+    #[test]
+    fn names_join_as_a_list() {
+        let _de = on_this_thread(Locale::De);
+        assert_eq!(and_list::<&str>(&[]), "");
+        assert_eq!(and_list(&["A"]), "A");
+        assert_eq!(and_list(&["A", "B"]), "A und B");
+        assert_eq!(and_list(&["A", "B", "C"]), "A, B und C");
+        drop(_de);
+        let _en = on_this_thread(Locale::En);
+        assert_eq!(and_list(&["A", "B"]), "A and B");
+        assert_eq!(and_list(&["A", "B", "C"]), "A, B, and C");
+    }
 
     #[test]
     fn dates_as_de_de_and_en_gb_write_them() {

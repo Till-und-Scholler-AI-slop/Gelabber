@@ -1241,3 +1241,93 @@ async fn a_disabled_accounts_media_lease_is_not_renewed(pool: PgPool) {
     .await
     .expect("lease expires once the account is disabled");
 }
+
+async fn talk_in(owner: &mut Client, room: Uuid, roles: Value) {
+    let res = owner
+        .send(
+            Method::PATCH,
+            &format!("/api/channels/{room}"),
+            Some(json!({ "send_role_ids": roles })),
+        )
+        .await;
+    assert_eq!(res.status, StatusCode::OK, "{}", res.body);
+}
+
+/// GEL-92: a change of a voice room's "who speaks" list that takes speaking
+/// away cuts the seat and voids the ticket, as losing `speak` does; a grant,
+/// or a change that leaves the member speaking, cuts nothing.
+#[sqlx::test]
+async fn losing_speaking_in_a_voice_room_revokes_voice(pool: PgPool) {
+    let (addr, state) = common::serve_ws(pool.clone()).await;
+    let mut owner = register(&state, "owner").await;
+    let mut member = register(&state, "member").await;
+    let (sid, _, voice, code) = server(&mut owner, "Stage").await;
+    join(&mut member, &code).await;
+    let speakers = role(&mut owner, sid, "Sprecher", json!([])).await;
+    let hosts = role(&mut owner, sid, "Moderation", json!([])).await;
+    set_roles(&mut owner, sid, member.user_id(), json!([speakers])).await;
+    talk_in(&mut owner, voice, json!([speakers])).await;
+    let key = member_authority_key(sid, member.user_id().parse().unwrap());
+    let mut ws = connect(addr, &member).await;
+    voice_join(&mut ws, sid, voice).await;
+    let old = claim(&mut member, voice).await;
+    assert_eq!(old["a"], true);
+
+    for kept in [json!([speakers, hosts]), json!([])] {
+        talk_in(&mut owner, voice, kept.clone()).await;
+        assert_eq!(
+            state.gateway.voice_snapshot(sid).await.unwrap().len(),
+            1,
+            "{kept}"
+        );
+        assert_eq!(
+            redis_get(key.clone()).await.as_deref(),
+            old["auth"]["member"].as_str(),
+            "{kept}"
+        );
+    }
+
+    talk_in(&mut owner, voice, json!([hosts])).await;
+    assert!(state.gateway.voice_snapshot(sid).await.unwrap().is_empty());
+    assert_ne!(
+        redis_get(key).await.as_deref(),
+        old["auth"]["member"].as_str()
+    );
+    // Back in, as a listener.
+    voice_join(&mut ws, sid, voice).await;
+    assert_eq!(claim(&mut member, voice).await["a"], false);
+}
+
+/// GEL-92: a seat on another API process that sends the microphone leaves
+/// when the room's list takes speaking away; the recheck notice reaches it,
+/// and the media connection of the old ticket was voided by the authority.
+#[sqlx::test]
+async fn losing_speaking_on_another_process_leaves_a_speaking_seat(pool: PgPool) {
+    let (addr, _) = serve_slow_checks(pool.clone()).await;
+    let state = common::ws_state(pool);
+    let mut owner = register(&state, "owner").await;
+    let mut member = register(&state, "member").await;
+    let (sid, text, voice, code) = server(&mut owner, "Stage").await;
+    join(&mut member, &code).await;
+    let speakers = role(&mut owner, sid, "Sprecher", json!([])).await;
+    let nobody = role(&mut owner, sid, "Niemand", json!([])).await;
+    set_roles(&mut owner, sid, member.user_id(), json!([speakers])).await;
+    talk_in(&mut owner, voice, json!([speakers])).await;
+    let mut ws = connect(addr, &member).await;
+    subscribe(&mut ws, sid, text).await;
+    voice_join(&mut ws, sid, voice).await;
+    send(
+        &mut ws,
+        json!({"op":"sig","t":"p","s":sid,"c":voice,"k":"a"}),
+    )
+    .await;
+    until(&mut ws, |f| {
+        f["op"] == "sig" && f["t"] == "p" && f["k"] == "a"
+    })
+    .await;
+
+    talk_in(&mut owner, voice, json!([nobody])).await;
+    let left = until(&mut ws, |f| f["op"] == "sig" && f["t"] == "l").await;
+    assert_eq!(left["u"], member.user_id(), "{left}");
+    assert!(state.gateway.voice_snapshot(sid).await.unwrap().is_empty());
+}

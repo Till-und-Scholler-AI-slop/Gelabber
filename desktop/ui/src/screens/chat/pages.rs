@@ -4,7 +4,7 @@ use super::{Conversation, chat_state, denied, ensure_workspace, notice, show_con
 use crate::app::AppCtx;
 use crate::theme::Theme;
 use egui::{Ui, pos2};
-use gelabber_client::{ChannelKind, Permission};
+use gelabber_client::{ChannelKind, Permission, Talk};
 use gelabber_i18n::chat as texts;
 use uuid::Uuid;
 
@@ -47,12 +47,21 @@ fn server_conversation(
     // that kind.
     let conversation = app.client.with_state(|s| {
         let detail = s.detail(server)?;
+        let me = s.me().map(|u| u.id).unwrap_or_default();
         let ch = detail
             .channels
             .iter()
             .find(|c| c.id == channel && c.kind == kind);
         let can = |p| detail.server.can(p);
         Some(ch.map(|ch| {
+            // A text channel's "Schreiben" list (GEL-92); a voice channel's
+            // list is about speaking, its chat follows `send_messages`.
+            let only_roles = match detail.talks_in(ch.id, me) {
+                Talk::Only(roles) if voice_chat.is_none() && can(Permission::SendMessages) => {
+                    Some(roles)
+                }
+                _ => None,
+            };
             Conversation {
                 channel,
                 server: Some(server),
@@ -63,7 +72,8 @@ fn server_conversation(
                 } else {
                     Start::Channel(ch.name.clone())
                 },
-                can_send: can(Permission::SendMessages),
+                can_send: can(Permission::SendMessages) && only_roles.is_none(),
+                only_roles,
                 can_react: detail.server.may_react(version.as_deref()),
                 can_send_files: can(Permission::SendFiles),
                 can_moderate: can(Permission::ManageMessages),
@@ -155,6 +165,7 @@ pub fn dm_page(ui: &mut Ui, app: &mut AppCtx, channel: Uuid) {
                 avatar: dm.peer.avatar_url.clone(),
             },
             can_send: !dm.blocked,
+            only_roles: None,
             can_react: !dm.blocked,
             can_send_files: dm.request.is_none(),
             can_moderate: false,

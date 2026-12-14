@@ -870,7 +870,9 @@ impl Gateway {
                     socket
                         .rooms
                         .iter()
-                        .map(|(cid, seat)| (*cid, seat.server_id))
+                        .map(|(cid, seat)| {
+                            (*cid, seat.server_id, seat.pubs.contains(&TrackKind::A))
+                        })
                         .collect::<Vec<_>>(),
                 )
             })
@@ -891,23 +893,29 @@ impl Gateway {
                 Topic::Channel(cid) => Some(*cid),
                 Topic::Server(_) => None,
             })
-            .chain(rooms.iter().map(|(cid, _)| *cid))
+            .chain(rooms.iter().map(|(cid, _, _)| *cid))
             .collect();
         // DMs are channel rows too. A channel limited to roles the user does
-        // not hold counts as gone.
-        let existing: HashSet<Uuid> = if wanted.is_empty() {
-            HashSet::new()
+        // not hold counts as gone. `talks` is the channel's "who writes / who
+        // speaks" list (GEL-92).
+        let rows: Vec<(Uuid, bool)> = if wanted.is_empty() {
+            Vec::new()
         } else {
-            sqlx::query_scalar(
-                "SELECT id FROM channels WHERE id = ANY($1) AND channel_visible_to(id, $2)",
+            sqlx::query_as(
+                "SELECT id, channel_talks_to(id, $2) FROM channels \
+                 WHERE id = ANY($1) AND channel_visible_to(id, $2)",
             )
             .bind(&wanted)
             .bind(user_id)
             .fetch_all(&mut *db)
             .await?
-            .into_iter()
-            .collect()
         };
+        let existing: HashSet<Uuid> = rows.iter().map(|(cid, _)| *cid).collect();
+        let silent: HashSet<Uuid> = rows
+            .iter()
+            .filter(|(_, talks)| !talks)
+            .map(|(cid, _)| *cid)
+            .collect();
         for (sid, revision) in access {
             let current = revisions.get(&sid).copied();
             if current.is_none_or(|now| now.0 != revision.0) {
@@ -964,14 +972,19 @@ impl Gateway {
                 self.unsubscribe(id, topic).await;
             }
         }
-        for (cid, sid) in rooms {
+        for (cid, sid, speaking) in rooms {
             let member = crate::servers::membership::load(&mut *db, sid, user_id).await;
             let allowed = match member {
                 Ok(member) => member.can(crate::servers::permissions::Permission::JoinVoice),
                 Err(ApiError::NotFound | ApiError::ServerBlocked) => false,
                 Err(err) => return Err(err),
             };
-            if !allowed || !existing.contains(&cid) {
+            // A microphone the room's "who speaks" list no longer allows
+            // (GEL-92). The writer rotated the media authority, which voids
+            // the media connection on any process; leaving the seat ends the
+            // microphone it still shows. A listener's seat stays.
+            let silenced = speaking && silent.contains(&cid);
+            if !allowed || !existing.contains(&cid) || silenced {
                 self.leave_voice(id, user_id, sid, cid).await?;
             }
         }

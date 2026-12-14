@@ -52,7 +52,9 @@
       "kind": "text",
       "created_at": "2030-01-01T00:00:04.000001Z",
       "limited": false,
-      "role_ids": []
+      "role_ids": [],
+      "send_limited": false,
+      "send_role_ids": []
     },
     {
       "id": "00000000-0000-4000-8000-000000000035",
@@ -62,7 +64,9 @@
       "kind": "voice",
       "created_at": "2030-01-01T00:00:06.000001Z",
       "limited": false,
-      "role_ids": []
+      "role_ids": [],
+      "send_limited": false,
+      "send_role_ids": []
     },
     {
       "id": "00000000-0000-4000-8000-000000000036",
@@ -75,7 +79,9 @@
       "role_ids": [
         "00000000-0000-4000-8000-000000000037",
         "00000000-0000-4000-8000-000000000038"
-      ]
+      ],
+      "send_limited": false,
+      "send_role_ids": []
     },
     {
       "id": "00000000-0000-4000-8000-000000000039",
@@ -85,7 +91,9 @@
       "kind": "text",
       "created_at": "2030-01-01T00:00:09.000001Z",
       "limited": false,
-      "role_ids": []
+      "role_ids": [],
+      "send_limited": false,
+      "send_role_ids": []
     },
     {
       "id": "00000000-0000-4000-8000-000000000040",
@@ -95,7 +103,9 @@
       "kind": "voice",
       "created_at": "2030-01-01T00:00:10.000001Z",
       "limited": false,
-      "role_ids": []
+      "role_ids": [],
+      "send_limited": false,
+      "send_role_ids": []
     },
     {
       "id": "00000000-0000-4000-8000-000000000041",
@@ -105,7 +115,9 @@
       "kind": "voice",
       "created_at": "2030-01-01T00:00:11.000001Z",
       "limited": false,
-      "role_ids": []
+      "role_ids": [],
+      "send_limited": false,
+      "send_role_ids": []
     }
   ],
   "members": [

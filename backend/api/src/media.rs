@@ -75,7 +75,8 @@ async fn issue_ticket(
             s: server_id,
             c: channel.id,
             g: member.can(Permission::GoLive),
-            a: member.can(Permission::Speak),
+            // The channel's "who speaks" list on top of the flag (GEL-92).
+            a: member.can(Permission::Speak) && member.talks_in(&channel),
             v: member.can(Permission::Camera),
         },
         &session,
