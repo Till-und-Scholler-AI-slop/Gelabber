@@ -429,6 +429,10 @@ function install(opts?: {
    * device is still loading. */
   holdStart?: (index: number) => Promise<void> | undefined;
   produceError?: (kind: TrackKind) => Error | undefined;
+  /** What each ticket allows, read when it is minted: as the media server,
+   * a socket refuses a microphone (`a`) or camera (`v`) its ticket does
+   * not (GEL-84). */
+  grants?: () => { a: boolean; v: boolean };
   /** The server's answer to a "produce" waits for this. */
   gateProduce?: (kind: TrackKind) => Promise<void> | undefined;
   /** Hold the versioned Join response while rejection/cancellation is tested. */
@@ -456,6 +460,7 @@ function install(opts?: {
   let getUserMediaCalls = 0;
   let getDisplayMediaCalls = 0;
   let ticketCalls = 0;
+  let ticketGrant: { a: boolean; v: boolean } | undefined;
   let lastUserMedia: MediaStreamConstraints | undefined;
   let lastDisplayMedia: MediaStreamConstraints | undefined;
 
@@ -545,6 +550,7 @@ function install(opts?: {
       const error = opts?.ticketError?.(index);
       if (error) throw error;
       if (opts?.ticketFail) throw new Error("ticket");
+      ticketGrant = opts?.grants?.();
       return {
         ticket: "abcdefghjkmn",
         media_path: "/media/ws",
@@ -558,6 +564,7 @@ function install(opts?: {
       let alive = true;
       const refused = opts?.refuseMedia?.(mediaSockets.length) ?? false;
       const joinError = opts?.joinError?.(mediaSockets.length);
+      const grant = ticketGrant;
       const socket: MediaSocket = {
         send: (frame) => {
           mediaSent.push(frame);
@@ -566,8 +573,13 @@ function install(opts?: {
             queueMicrotask(() => socket.close());
             return;
           }
-          const error =
-            frame.op === "produce"
+          const refusedByTicket =
+            frame.op === "produce" &&
+            grant !== undefined &&
+            ((frame.k === "a" && !grant.a) || (frame.k === "v" && !grant.v));
+          const error = refusedByTicket
+            ? "forbidden"
+            : frame.op === "produce"
               ? opts?.produceError?.(frame.k)?.message
               : frame.op === "j"
                 ? joinError
@@ -5758,13 +5770,24 @@ describe("GEL-304: a call moved to another device of the account", () => {
   });
 });
 
+/** The fake call, outside the block below that wraps it. */
+const installCall = install;
+
 describe("what the call's server allows (GEL-84)", () => {
   /** The server "srv" as the cache holds it, with these flags. */
-  const allow = (...permissions: Permission[]) =>
+  let held: Permission[] = [];
+  const allow = (...permissions: Permission[]) => {
+    held = permissions;
     queryClient.setQueryData(
       serverKeys.detail("u-self", scopeGeneration(), "srv"),
       { id: "srv", role: "member", permissions } as unknown as ServerDetail,
     );
+  };
+  /** The ticket carries what the server allows when it is minted. */
+  const install = () =>
+    installCall({
+      grants: () => ({ a: held.includes("speak"), v: held.includes("camera") }),
+    });
   const ALL: Permission[] = ["join_voice", "speak", "camera", "voice_activity"];
   const produced = (frames: { op: string; k?: string }[]) =>
     frames.filter((frame) => frame.op === "produce").map((frame) => frame.k);
@@ -5827,10 +5850,16 @@ describe("what the call's server allows (GEL-84)", () => {
     expect(f.peers[0]?.sender("a")).toBeUndefined();
     expect(useMediaSettings.getState().joinMuted).toBe(false);
 
-    // Given back: captured again, still muted until the user opens it.
+    // Given back: the seat's ticket still refuses a microphone, so a new
+    // seat with a new ticket carries it, muted until the user opens it.
     allow(...ALL);
-    await until(() => expect(f.getUserMediaCalls()).toBe(2));
-    await until(() => expect(f.peers[0]?.sender("a")).toBeTruthy());
+    await until(() => expect(f.ticketCalls()).toBe(2));
+    await until(() => expect(f.peers[1]?.sender("a")).toBeTruthy());
+    await until(() =>
+      expect(flags(f.sent).filter((flag) => flag === "p a")).toHaveLength(2),
+    );
+    expect(useVoice.getState().connection).toBe("connected");
+    expect(f.getUserMediaCalls()).toBe(2);
     expect(useVoice.getState().muted).toBe(true);
     toggleMute();
     expect(useVoice.getState().muted).toBe(false);
@@ -5879,5 +5908,16 @@ describe("what the call's server allows (GEL-84)", () => {
     expect(useVoice.getState().camera).toBe(false);
     await vi.advanceTimersByTimeAsync(QUIET_MS);
     expect(f.getUserMediaCalls()).toBe(2);
+
+    // Given back: a new seat, whose ticket allows the camera, carries it.
+    allow(...ALL);
+    await until(() => expect(f.ticketCalls()).toBe(2));
+    await until(() => expect(useVoice.getState().connection).toBe("connected"));
+    toggleCamera();
+    await until(() =>
+      expect(flags(f.sent).filter((flag) => flag === "p v")).toHaveLength(2),
+    );
+    expect(f.peers.at(-1)?.sender("v")).toBeTruthy();
+    expect(useVoice.getState().camera).toBe(true);
   });
 });

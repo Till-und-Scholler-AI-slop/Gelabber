@@ -1085,10 +1085,12 @@ function samePolicy(a: VoicePolicy, b: VoicePolicy): boolean {
 /**
  * Holds the call to what its server allows (GEL-84), on a join and whenever
  * the server is read again (a role change reads it). Without `speak` the
- * microphone goes and the user stays muted, which the others see; given
- * back, it is captured again and stays muted until the user opens it.
- * Without `camera` the camera goes. The server cuts the seat for either,
- * and the rebuilt one publishes neither.
+ * microphone goes and the user stays muted, which the others see. Without
+ * `camera` the camera goes. The server cuts the seat for either, and the
+ * rebuilt one publishes neither. A right given back cuts nothing on the
+ * server, and the seat's ticket still refuses it, so the seat is rebuilt
+ * with a new ticket; the microphone is captured again and stays muted
+ * until the user opens it.
  */
 function followVoicePolicy(): void {
   const state = useVoice.getState();
@@ -1109,8 +1111,15 @@ function followVoicePolicy(): void {
       sendFlag("m", state.serverId, state.channelId, true);
     }
     applyLocalAudio();
-  } else if (before && !before.speak) void refreshMic();
+  }
   if (!policy.camera) stopLocalVideo("v");
+  const regained =
+    before &&
+    ((policy.speak && !before.speak) || (policy.camera && !before.camera));
+  if (!regained) return;
+  // The rebuilt seat captures the microphone again.
+  if (policy.speak && !before.speak) voice.micCaptureJoin = -1;
+  rebuildSeat();
 }
 
 /** Puts away the note of a call whose connection was lost. */
