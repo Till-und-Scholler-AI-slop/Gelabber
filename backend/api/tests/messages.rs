@@ -932,3 +932,94 @@ async fn concurrent_deletes_publish_one_delete_event(pool: PgPool) {
         .len();
     assert_eq!(deletes, 1);
 }
+
+/// GEL-107: `mention_roles` is on every message, as the response, the live
+/// events and the history show it, and follows an edit. A DM has no roles.
+#[sqlx::test]
+async fn mention_roles_travel_with_the_message(pool: PgPool) {
+    let (mut owner, mut member) = two_users(pool.clone()).await;
+    let server = server_with_member(&mut owner, &mut member).await;
+    let sid = server["id"].as_str().unwrap();
+    let channel_id = text_channel_id(&server);
+    let role = owner
+        .send(
+            Method::POST,
+            &format!("/api/servers/{sid}/roles"),
+            Some(json!({ "name": "Moderation", "color": "green" })),
+        )
+        .await;
+    assert_eq!(role.status, StatusCode::CREATED, "{}", role.body);
+    let role = role.body["id"].as_str().unwrap().to_owned();
+    let res = owner
+        .send(
+            Method::PUT,
+            &format!("/api/servers/{sid}/members/{}/roles", member.user_id()),
+            Some(json!({ "role_ids": [role] })),
+        )
+        .await;
+    assert_eq!(res.status, StatusCode::OK, "{}", res.body);
+
+    let plain = post_message(&mut owner, &channel_id, "ohne").await;
+    assert_eq!(plain["mention_roles"], json!([]), "{plain}");
+    let sent = post_message(&mut owner, &channel_id, &format!("<@&{role}> hallo")).await;
+    assert_eq!(sent["mention_roles"], json!([role]), "{sent}");
+    assert_eq!(sent["mentions"], json!([member.user_id()]), "{sent}");
+    let id: Uuid = sent["id"].as_str().unwrap().parse().unwrap();
+    let event = |events: Vec<Event>, kind: EventKind| {
+        events
+            .into_iter()
+            .find(|event| event.t == kind && event.i == Some(id))
+            .and_then(|event| event.d)
+            .expect("event")
+    };
+    let created = event(
+        delivered_events(&pool, &server, &channel_id).await,
+        EventKind::C,
+    );
+    assert_eq!(created["mention_roles"], json!([role]), "{created}");
+    let history = member
+        .send(
+            Method::GET,
+            &format!("/api/channels/{channel_id}/messages"),
+            None,
+        )
+        .await;
+    assert_eq!(history.status, StatusCode::OK, "{}", history.body);
+    let roles: Vec<&Value> = history.body["messages"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|row| &row["mention_roles"])
+        .collect();
+    assert_eq!(roles, [&json!([]), &json!([role])], "{}", history.body);
+
+    let edited = owner
+        .send(
+            Method::PATCH,
+            &format!("/api/messages/{id}"),
+            Some(json!({ "content": "hallo" })),
+        )
+        .await;
+    assert_eq!(edited.status, StatusCode::OK, "{}", edited.body);
+    assert_eq!(edited.body["mention_roles"], json!([]), "{}", edited.body);
+    assert_eq!(edited.body["mentions"], json!([]), "{}", edited.body);
+    let edit = event(
+        delivered_events(&pool, &server, &channel_id).await,
+        EventKind::E,
+    );
+    assert_eq!(edit["mention_roles"], json!([]), "{edit}");
+
+    owner.befriend(member.user_id()).await;
+    let dm = owner
+        .send(
+            Method::POST,
+            "/api/dms",
+            Some(json!({ "user_id": member.user_id() })),
+        )
+        .await;
+    assert!(dm.status.is_success(), "{}", dm.body);
+    let dm = dm.body["id"].as_str().unwrap().to_owned();
+    let in_dm = post_message(&mut owner, &dm, &format!("<@&{role}>")).await;
+    assert_eq!(in_dm["mention_roles"], json!([]), "{in_dm}");
+    assert_eq!(in_dm["mentions"], json!([]), "{in_dm}");
+}

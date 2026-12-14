@@ -2631,3 +2631,46 @@ async fn a_call_rings_no_crowd(pool: PgPool) {
     assert_eq!(payload["body"], "Ada ist im Sprachkanal Zwei.");
     assert!(hits.try_recv().is_err());
 }
+
+/// GEL-107: a role mention pushes to its holders as a mention, the role
+/// read by its name and one not of the server as "unbekannte Rolle".
+#[sqlx::test]
+async fn a_role_mention_pushes_to_its_holders_by_name(pool: PgPool) {
+    let World {
+        mut a,
+        mut b,
+        server,
+        channel,
+        mut hits,
+        service,
+        ..
+    } = setup(pool).await;
+    let browser = Browser::new(&service, "sub/bob");
+    subscribe(&mut b, &browser).await;
+    let role = a
+        .send(
+            Method::POST,
+            &format!("/api/servers/{server}/roles"),
+            Some(json!({"name": "Moderation", "color": "green"})),
+        )
+        .await;
+    assert_eq!(role.status, StatusCode::CREATED, "{}", role.body);
+    let role = role.body["id"].as_str().unwrap().to_owned();
+    let res = a
+        .send(
+            Method::POST,
+            &format!("/api/roles/{role}/members"),
+            Some(json!({"add": [b.user_id()]})),
+        )
+        .await;
+    assert!(res.status.is_success(), "{}", res.body);
+
+    let gone = Uuid::new_v4();
+    post(&mut a, &channel, &format!("<@&{role}> schau <@&{gone}>")).await;
+    let declared = browser.message(&next(&mut hits).await)["notification"].clone();
+    assert_eq!(declared["title"], "Ada hat dich erwähnt");
+    assert_eq!(
+        declared["body"],
+        "#allgemein · Chat\n@Moderation schau @unbekannte Rolle"
+    );
+}
