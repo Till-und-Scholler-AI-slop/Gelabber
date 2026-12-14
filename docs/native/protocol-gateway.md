@@ -253,14 +253,14 @@ holds no longer depends on subscriptions (§6.1).
 
 | # | Frame | Condition |
 |---|---|---|
-| 0 | `{"op":"err","e":"not_found","s":S,"c":C}` and **stop** | server gone / not a member / channel not in server / channel limited to roles the user does not hold / not a DM participant (unknown, foreign and hidden are indistinguishable) |
+| 0 | `{"op":"err","e":"not_found","s":S,"c":C}` and **stop** | server gone / not a member / channel not in server / limited channel the user does not see (not one of its roles or `member_ids`) / not a DM participant (unknown, foreign and hidden are indistinguishable) |
 | 0' | `{"op":"err","e":"server_blocked","s":S,"c":C}` and **stop** | v0.10: the caller is a member, but an operator blocked S (REST answers `403 server_blocked`) |
 | 1 | zero or more `{"op":"e",…}` | resume replay: contiguous events `n+1 ..= head` |
 | 1' | `{"op":"gap","s":S,"c":C,"ep":E}` | resume impossible (see §2.3) — instead of 1 |
 | 2 | `{"op":"ok","s":S,"c":C,"n":HEAD,"ep":E,"v":VERSION}` | always (`c` omitted for server topic; `v`, the server's version, from v0.15) |
 | 3 | buffered live `e` frames that arrived during catch-up with `n > HEAD` (dups dropped); or `{"op":"resync"}` if any of them carries another epoch | |
 | 4 | `{"op":"p","s":S,"snap":[{"u":U,"st":"o"},…]}` | always — presence snapshot of S |
-| 5 | `{"op":"sig","t":"r","s":S,"snap":[{"u":U,"c":C,"m":true,"s":true},…]}` | always — voice occupancy snapshot of S, without seats in channels limited to roles the user does not hold |
+| 5 | `{"op":"sig","t":"r","s":S,"snap":[{"u":U,"c":C,"m":true,"s":true},…]}` | always — voice occupancy snapshot of S, without seats in limited channels the user does not see |
 
 Note: subscribing both `{s}` and `{s,c}` of the same server yields steps 4–5 twice; that is expected.
 
@@ -413,7 +413,7 @@ without orders compare `read_at`. Never move a cached read position backwards.
 | message deleted | channel | `d` | message id | omitted | yes | `messages/mod.rs:542-556` |
 | member kicked | server | `d` | kicked user id | `{"k":"k"}` | omitted | `servers/moderation.rs:256-276` |
 | member banned | server | `d` | banned user id | `{"k":"b"}` | omitted | same |
-| access changed: roles, role assignments, `member_permissions`, a channel's `role_ids` or `send_role_ids` | server | `e` | omitted | `{"k":"a"}` | omitted | `servers/access.rs` |
+| access changed: roles, role assignments, `member_permissions`, a channel's `limited`, `role_ids`, `member_ids`, `send_limited` or `send_role_ids` | server | `e` | omitted | `{"k":"a"}` | omitted | `servers/access.rs` |
 | member deleted their account (`DELETE /api/me`, v0.10) | server | `d` | the deleted user's id | `{"k":"x"}` | omitted | `servers/moderation.rs` (`after_removal_with`, reason `deleted`) |
 | ownership transferred (`POST /api/servers/{id}/transfer`, v0.10) | server | `e` | omitted | `{"k":"o","owner_id":"<new owner>"}` | omitted | `servers/mod.rs` (`transfer_server`) |
 | member joined: invite, open listing, accepted join request (v0.12, #621) | server | `c` | the new member's user id | `{"k":"j","member":<Member>}`: the row `GET /api/servers/{id}` lists in `members` (role `member`) | omitted | `servers/mod.rs` (`publish_joined`) |

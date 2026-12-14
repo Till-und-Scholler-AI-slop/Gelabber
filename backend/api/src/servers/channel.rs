@@ -1,16 +1,19 @@
 //! Categories and channels of a server. Both require `manage_channels` to
 //! change; reading is part of the server detail (`GET /api/servers/{id}`).
 //!
-//! A channel has two role lists, each open to everyone or limited to roles
-//! ([`RoleList`]): who sees it (`role_ids`, v0.10) and who writes in a text
-//! channel or speaks in a voice channel (`send_role_ids`, GEL-92). A channel
-//! the caller cannot see is a `404` here as everywhere else; changing either
-//! list runs the access-change flow of [`access`].
+//! A channel has two lists, each open to everyone or limited ([`RoleList`]):
+//! who sees it (`limited`, `role_ids` v0.10, single `member_ids` GEL-99) and
+//! who writes in a text channel or speaks in a voice channel
+//! (`send_limited`, `send_role_ids`, GEL-92). [`resolve`] decides what a
+//! create or update leaves of each. A channel the caller cannot see is a
+//! `404` here as everywhere else; changing either list runs the
+//! access-change flow of [`access`].
 //!
-//! A category carries the same two lists (GEL-95). They decide who sees the
-//! category itself and what a new channel in it starts with; channels
-//! already in it keep their own lists until `apply-access` copies the
-//! category's onto them. Nothing follows the category later by itself.
+//! A category carries the same two lists (GEL-95), without single members.
+//! They decide who sees the category itself and what a new channel in it
+//! starts with; channels already in it keep their own lists until
+//! `apply-access` copies the category's onto them. Nothing follows the
+//! category later by itself.
 
 use axum::Router;
 use axum::extract::State;
@@ -108,7 +111,7 @@ pub struct Category {
     pub name: String,
     pub created_at: DateTime<Utc>,
     /// Who sees the category and the channels created in it, as on a
-    /// [`Channel`] (GEL-95).
+    /// [`Channel`] (GEL-95). A category has no single members.
     pub limited: bool,
     pub role_ids: Vec<Uuid>,
     /// Who writes or speaks in the channels created in it.
@@ -120,8 +123,8 @@ impl Category {
     /// One of its lists: what a new channel in it starts with.
     fn setting(&self, list: RoleList) -> Setting {
         match list {
-            RoleList::Sees => Setting::of(self.limited, &self.role_ids),
-            RoleList::Talks => Setting::of(self.send_limited, &self.send_role_ids),
+            RoleList::Sees => Setting::of(self.limited, &self.role_ids, &[]),
+            RoleList::Talks => Setting::of(self.send_limited, &self.send_role_ids, &[]),
         }
     }
 }
@@ -132,7 +135,9 @@ macro_rules! channel_columns {
     () => {
         "c.id, c.server_id, c.category_id, c.name, c.kind, c.created_at, c.limited, \
          ARRAY(SELECT cr.role_id FROM channel_roles cr WHERE cr.channel_id = c.id \
-               ORDER BY cr.role_id) AS role_ids, c.send_limited, \
+               ORDER BY cr.role_id) AS role_ids, \
+         ARRAY(SELECT am.user_id FROM channel_access_members am WHERE am.channel_id = c.id \
+               ORDER BY am.user_id) AS member_ids, c.send_limited, \
          ARRAY(SELECT cr.role_id FROM channel_send_roles cr WHERE cr.channel_id = c.id \
                ORDER BY cr.role_id) AS send_role_ids"
     };
@@ -148,12 +153,15 @@ pub struct Channel {
     #[sqlx(try_from = "String")]
     pub kind: ChannelKind,
     pub created_at: DateTime<Utc>,
-    /// Seen only by the owner and holders of one of `role_ids` (v0.10). A
-    /// limited channel whose last role was deleted is the owner's alone.
-    /// Always false for DMs.
+    /// Seen only by the owner, administrators, holders of one of `role_ids`
+    /// (v0.10) and the `member_ids` (GEL-99). A limited channel with neither
+    /// is the owner's and administrators' alone. Always false for DMs.
     pub limited: bool,
     /// The roles a limited channel is for; empty when it is not limited.
     pub role_ids: Vec<Uuid>,
+    /// The single members a limited channel is opened to, by user id; empty
+    /// when it is not limited. Leaving the server drops one for good.
+    pub member_ids: Vec<Uuid>,
     /// Only the owner, administrators and holders of one of `send_role_ids`
     /// write in this text channel or speak in this voice channel (GEL-92);
     /// `send_messages` and `speak` still apply. A send-limited channel whose
@@ -164,12 +172,23 @@ pub struct Channel {
     pub send_role_ids: Vec<Uuid>,
 }
 
-/// One of the two role lists of a channel or a category. Each is open to
-/// everyone or limited to roles; a limited list whose last role was deleted
-/// stays limited.
-#[derive(Clone, Copy)]
+impl Channel {
+    /// One of its lists as it stands.
+    fn setting(&self, list: RoleList) -> Setting {
+        match list {
+            RoleList::Sees => Setting::of(self.limited, &self.role_ids, &self.member_ids),
+            RoleList::Talks => Setting::of(self.send_limited, &self.send_role_ids, &[]),
+        }
+    }
+}
+
+/// One of the two lists of a channel or a category. Each is open to
+/// everyone or limited; a limited list whose last role was deleted stays
+/// limited.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum RoleList {
-    /// Who sees it: `limited`, `channel_roles` / `category_roles`.
+    /// Who sees it: `limited`, `channel_roles` / `category_roles`, and on a
+    /// channel `channel_access_members`.
     Sees,
     /// Who writes or speaks: `send_limited`, `channel_send_roles` /
     /// `category_send_roles`.
@@ -179,11 +198,19 @@ enum RoleList {
 impl RoleList {
     const ALL: [Self; 2] = [Self::Sees, Self::Talks];
 
-    /// The body field and the name its validation errors carry.
+    /// The body field of its roles and the name their errors carry.
     fn field(self) -> &'static str {
         match self {
             Self::Sees => "role_ids",
             Self::Talks => "send_role_ids",
+        }
+    }
+
+    /// The body field of its flag.
+    fn flag_field(self) -> &'static str {
+        match self {
+            Self::Sees => "limited",
+            Self::Talks => "send_limited",
         }
     }
 
@@ -195,39 +222,78 @@ impl RoleList {
     }
 }
 
-/// What a role list is set to.
+/// What a list is set to, on a channel or a category.
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum Setting {
+    /// Everyone; the list holds no rows.
     Open,
-    /// Limited to these roles; none when the last one was deleted.
-    Limited(Vec<Uuid>),
+    /// The owner, administrators and those named. With neither roles nor
+    /// members: "Nur Inhaber" (sight) or "Nur Administratoren" (talk).
+    /// Members only ever on a channel's sight list.
+    Limited {
+        roles: Vec<Uuid>,
+        members: Vec<Uuid>,
+    },
 }
 
 impl Setting {
-    /// From a body: `[]` opens the list, any role limits it.
-    fn from_body(ids: Vec<Uuid>) -> Self {
-        if ids.is_empty() {
-            Self::Open
-        } else {
-            Self::Limited(ids)
-        }
-    }
-
-    /// From a row's flag and roles.
-    fn of(limited: bool, role_ids: &[Uuid]) -> Self {
+    /// From a row's flag, roles and single members.
+    fn of(limited: bool, roles: &[Uuid], members: &[Uuid]) -> Self {
         if limited {
-            Self::Limited(role_ids.to_vec())
+            Self::Limited {
+                roles: roles.to_vec(),
+                members: members.to_vec(),
+            }
         } else {
             Self::Open
         }
     }
 
-    fn role_ids(&self) -> &[Uuid] {
+    fn roles(&self) -> &[Uuid] {
         match self {
             Self::Open => &[],
-            Self::Limited(ids) => ids,
+            Self::Limited { roles, .. } => roles,
         }
     }
+
+    fn members(&self) -> &[Uuid] {
+        match self {
+            Self::Open => &[],
+            Self::Limited { members, .. } => members,
+        }
+    }
+}
+
+/// The fields a create or update body gives for one list; `None` is absent.
+#[derive(Debug, Default)]
+struct Given {
+    limited: Option<bool>,
+    roles: Option<Vec<Uuid>>,
+    /// Only a channel's sight list has single members.
+    members: Option<Vec<Uuid>>,
+}
+
+/// What a touched list becomes, from the fields given and the list as it
+/// stands (open on create). Absent ids keep the current ones, so a client
+/// that sends only `role_ids` never drops single members. An absent flag
+/// limits unless both end up empty (`role_ids: []` opens, as before
+/// GEL-99). An explicit `false` next to given ids is `Err` with the flag's
+/// field.
+fn resolve(list: RoleList, given: Given, current: &Setting) -> Result<Setting, &'static str> {
+    let named = |ids: &Option<Vec<Uuid>>| ids.as_ref().is_some_and(|ids| !ids.is_empty());
+    if given.limited == Some(false) {
+        return if named(&given.roles) || named(&given.members) {
+            Err(list.flag_field())
+        } else {
+            Ok(Setting::Open)
+        };
+    }
+    let roles = given.roles.unwrap_or_else(|| current.roles().to_vec());
+    let members = given.members.unwrap_or_else(|| current.members().to_vec());
+    let limited = given
+        .limited
+        .unwrap_or(!(roles.is_empty() && members.is_empty()));
+    Ok(Setting::of(limited, &roles, &members))
 }
 
 /// The statements behind one role list of one kind of holder.
@@ -271,10 +337,13 @@ macro_rules! list_statements {
     };
 }
 
-/// What carries the two role lists, and where it keeps them.
+/// What carries the two lists, and where it keeps them.
 struct Holder {
     sees: ListStatements,
     talks: ListStatements,
+    /// The sight list's single members (GEL-99): clear (`$1` the holder)
+    /// and insert (`$1` server, `$2` holder, `$3` users). Channels only.
+    members: Option<[&'static str; 2]>,
 }
 
 const CHANNEL: Holder = Holder {
@@ -285,6 +354,11 @@ const CHANNEL: Holder = Holder {
         "channel_send_roles",
         "channel_id"
     ),
+    members: Some([
+        "DELETE FROM channel_access_members WHERE channel_id = $1",
+        "INSERT INTO channel_access_members (server_id, channel_id, user_id) \
+         SELECT $1, $2, unnest($3::uuid[])",
+    ]),
 };
 
 const CATEGORY: Holder = Holder {
@@ -295,6 +369,7 @@ const CATEGORY: Holder = Holder {
         "category_send_roles",
         "category_id"
     ),
+    members: None,
 };
 
 /// For a copy of a role: every statement that puts it in each role list of
@@ -305,7 +380,73 @@ pub(crate) fn copy_role_statements() -> impl Iterator<Item = &'static str> {
         .flat_map(|holder| RoleList::ALL.map(|list| list.of(holder).copy_role))
 }
 
-/// The role lists a create or update sets; `None` leaves one as it is.
+/// The list fields of a create or update body, channel or category;
+/// [`resolve`] says what they do. A channel also takes `member_ids`.
+#[derive(Debug, Default, Deserialize)]
+pub struct ListsBody {
+    /// Who sees it: the flag (GEL-99) and roles (v0.10).
+    pub limited: Option<bool>,
+    pub role_ids: Option<Vec<String>>,
+    /// Who writes (text) or speaks (voice): the flag (GEL-99) and roles
+    /// (GEL-92).
+    pub send_limited: Option<bool>,
+    pub send_role_ids: Option<Vec<String>>,
+}
+
+/// The lists a body touches: a list is touched when any of its fields is
+/// given.
+struct Touched {
+    sees: Option<Given>,
+    talks: Option<Given>,
+}
+
+impl Touched {
+    /// `member_ids` is `None` for a category, which has no single members.
+    fn parse(body: ListsBody, member_ids: Option<Vec<String>>, errors: &mut FieldErrors) -> Self {
+        let sees = (body.limited.is_some() || body.role_ids.is_some() || member_ids.is_some())
+            .then(|| Given {
+                limited: body.limited,
+                roles: body
+                    .role_ids
+                    .and_then(|raw| validate::role_ids(&raw, RoleList::Sees.field(), errors)),
+                members: member_ids.and_then(|raw| validate::member_ids(&raw, errors)),
+            });
+        let talks = (body.send_limited.is_some() || body.send_role_ids.is_some()).then(|| Given {
+            limited: body.send_limited,
+            roles: body
+                .send_role_ids
+                .and_then(|raw| validate::role_ids(&raw, RoleList::Talks.field(), errors)),
+            members: None,
+        });
+        Self { sees, talks }
+    }
+
+    fn any(&self) -> bool {
+        self.sees.is_some() || self.talks.is_some()
+    }
+
+    /// [`resolve`] for each touched list against what `current` says it is
+    /// now; `422` with every flag field in error.
+    fn resolve(self, current: impl Fn(RoleList) -> Setting) -> Result<RoleLists, ApiError> {
+        let mut errors = FieldErrors::new();
+        let mut resolved =
+            |list: RoleList, given: Option<Given>| match resolve(list, given?, &current(list)) {
+                Ok(setting) => Some(setting),
+                Err(field) => {
+                    errors.insert(field, "invalid");
+                    None
+                }
+            };
+        let lists = RoleLists {
+            sees: resolved(RoleList::Sees, self.sees),
+            talks: resolved(RoleList::Talks, self.talks),
+        };
+        validate::finish(errors)?;
+        Ok(lists)
+    }
+}
+
+/// The lists a create or update sets; `None` leaves one as it is.
 #[derive(Default)]
 struct RoleLists {
     sees: Option<Setting>,
@@ -313,23 +454,8 @@ struct RoleLists {
 }
 
 impl RoleLists {
-    fn parse(
-        sees: Option<Vec<String>>,
-        talks: Option<Vec<String>>,
-        errors: &mut FieldErrors,
-    ) -> Self {
-        let mut parse = |raw: Option<Vec<String>>, list: RoleList| {
-            raw.and_then(|raw| validate::role_ids(&raw, list.field(), errors))
-                .map(Setting::from_body)
-        };
-        Self {
-            sees: parse(sees, RoleList::Sees),
-            talks: parse(talks, RoleList::Talks),
-        }
-    }
-
     /// Each list this leaves out taken from the category, as a new channel
-    /// in it gets them (GEL-95).
+    /// in it gets them (GEL-95). A category has no single members.
     fn or_category(self, category: &Category) -> Self {
         Self {
             sees: self.sees.or_else(|| Some(category.setting(RoleList::Sees))),
@@ -345,19 +471,34 @@ impl RoleLists {
             .filter_map(|(list, setting)| Some((list, setting.as_ref()?)))
     }
 
-    fn any(&self) -> bool {
-        self.set().next().is_some()
-    }
-
-    /// `422` unless every id is a role of the server.
+    /// `422` unless every role is a role of the server and every member one
+    /// of its members.
     async fn check(&self, db: &mut PgConnection, server_id: Uuid) -> Result<(), ApiError> {
         for (list, setting) in self.set() {
-            roles::check_roles(db, server_id, setting.role_ids(), list.field()).await?;
+            roles::check_roles(db, server_id, setting.roles(), list.field()).await?;
+            let members = setting.members();
+            if members.is_empty() {
+                continue;
+            }
+            let found: i64 = sqlx::query_scalar(
+                "SELECT count(*) FROM server_members WHERE server_id = $1 AND user_id = ANY($2)",
+            )
+            .bind(server_id)
+            .bind(members)
+            .fetch_one(&mut *db)
+            .await?;
+            if found != members.len() as i64 {
+                return Err(ApiError::Validation(FieldErrors::from([(
+                    "member_ids",
+                    "invalid",
+                )])));
+            }
         }
         Ok(())
     }
 
-    /// Replaces each list given on the channel or category `id`.
+    /// Replaces each list given on the channel or category `id`: an open one
+    /// holds no rows.
     async fn write(
         &self,
         db: &mut PgConnection,
@@ -374,12 +515,23 @@ impl RoleLists {
             sqlx::query(statements.insert)
                 .bind(server_id)
                 .bind(id)
-                .bind(setting.role_ids())
+                .bind(setting.roles())
                 .execute(&mut *db)
                 .await?;
             sqlx::query(statements.flag)
                 .bind(id)
-                .bind(matches!(setting, Setting::Limited(_)))
+                .bind(matches!(setting, Setting::Limited { .. }))
+                .execute(&mut *db)
+                .await?;
+            let (RoleList::Sees, Some([clear, insert])) = (list, holder.members) else {
+                debug_assert!(setting.members().is_empty(), "members on {list:?}");
+                continue;
+            };
+            sqlx::query(clear).bind(id).execute(&mut *db).await?;
+            sqlx::query(insert)
+                .bind(server_id)
+                .bind(id)
+                .bind(setting.members())
                 .execute(&mut *db)
                 .await?;
         }
@@ -516,17 +668,19 @@ async fn category_in<'e>(
 pub struct CreateCategoryBody {
     #[serde(default)]
     pub name: String,
-    /// As on a channel; absent or `[]` = open (GEL-95).
-    pub role_ids: Option<Vec<String>>,
-    pub send_role_ids: Option<Vec<String>>,
+    /// As on a channel, without single members; an absent list is open
+    /// (GEL-95).
+    #[serde(flatten)]
+    pub lists: ListsBody,
 }
 
 #[derive(Debug, Default, Deserialize)]
 pub struct UpdateCategoryBody {
     pub name: Option<String>,
-    /// As on a channel: absent = unchanged, `[]` opens, roles limit.
-    pub role_ids: Option<Vec<String>>,
-    pub send_role_ids: Option<Vec<String>>,
+    /// As on a channel, without single members; an absent list is
+    /// unchanged.
+    #[serde(flatten)]
+    pub lists: ListsBody,
 }
 
 #[derive(Debug, Default, Deserialize)]
@@ -540,11 +694,12 @@ pub struct CreateChannelBody {
     pub name: String,
     pub kind: Option<String>,
     pub category_id: Option<String>,
-    /// Absent: the category's list (GEL-95), open without a category. `[]`
-    /// opens it; a non-empty list limits the channel to those roles.
-    pub role_ids: Option<Vec<String>>,
-    /// Who writes (text) or speaks (voice), as `role_ids` (GEL-92).
-    pub send_role_ids: Option<Vec<String>>,
+    /// A list with none of its fields given is the category's (GEL-95), open
+    /// without a category.
+    #[serde(flatten)]
+    pub lists: ListsBody,
+    /// Single members of the sight list (GEL-99).
+    pub member_ids: Option<Vec<String>>,
 }
 
 #[derive(Debug, Default, Deserialize)]
@@ -552,11 +707,11 @@ pub struct UpdateChannelBody {
     pub name: Option<String>,
     /// `""` moves the channel out of its category.
     pub category_id: Option<String>,
-    /// Absent: access is unchanged. `[]` opens the channel to everyone; a
-    /// non-empty list limits it to those roles (full replacement).
-    pub role_ids: Option<Vec<String>>,
-    /// Who writes (text) or speaks (voice), as `role_ids` (GEL-92).
-    pub send_role_ids: Option<Vec<String>>,
+    /// A list with none of its fields given is unchanged.
+    #[serde(flatten)]
+    pub lists: ListsBody,
+    /// Single members of the sight list (GEL-99).
+    pub member_ids: Option<Vec<String>>,
 }
 
 async fn create_category(
@@ -570,8 +725,9 @@ async fn create_category(
 
     let mut errors = FieldErrors::new();
     let name = validate::name(&body.name, &mut errors);
-    let lists = RoleLists::parse(body.role_ids, body.send_role_ids, &mut errors);
+    let touched = Touched::parse(body.lists, None, &mut errors);
     validate::finish(errors)?;
+    let lists = touched.resolve(|_| Setting::Open)?;
 
     // A category's lists change no one's access yet. The lock keeps its
     // roles from going away before they are written, and a channel created
@@ -604,9 +760,9 @@ async fn update_category(
 
     let mut errors = FieldErrors::new();
     let name = body.name.and_then(|raw| validate::name(&raw, &mut errors));
-    let lists = RoleLists::parse(body.role_ids, body.send_role_ids, &mut errors);
+    let touched = Touched::parse(body.lists, None, &mut errors);
     validate::finish(errors)?;
-    if name.is_none() && !lists.any() {
+    if name.is_none() && !touched.any() {
         return Ok(Json(current));
     }
 
@@ -615,6 +771,7 @@ async fn update_category(
     let mut tx = membership::lock_server(&state.db, server_id, true).await?;
     let (member, current) = category_for_conn(&mut tx, category_id, user.id).await?;
     member.require(Permission::ManageChannels)?;
+    let lists = touched.resolve(|list| current.setting(list))?;
     lists.check(&mut tx, server_id).await?;
     lists
         .write(&mut tx, &CATEGORY, server_id, category_id)
@@ -707,6 +864,7 @@ async fn apply_category_access(
         )])));
     }
 
+    // Exactly the category's lists, so single members of the channels go.
     let lists = RoleLists::default().or_category(&category);
     let before = access::snapshot(&mut tx, server_id).await?;
     for channel in &channels {
@@ -735,11 +893,13 @@ async fn create_channel(
     let kind = validate::kind(body.kind.as_deref(), &mut errors);
     let name = kind.and_then(|kind| validate::channel_name(&body.name, kind, &mut errors));
     let category_id = validate::category_id(body.category_id.as_deref(), &mut errors).flatten();
-    let lists = RoleLists::parse(body.role_ids, body.send_role_ids, &mut errors);
+    let touched = Touched::parse(body.lists, body.member_ids, &mut errors);
     validate::finish(errors)?;
     let (kind, name) = (kind.expect("validated"), name.expect("validated"));
+    let any = touched.any();
+    let lists = touched.resolve(|_| Setting::Open)?;
 
-    if !lists.any() && category_id.is_none() {
+    if !any && category_id.is_none() {
         let channel = insert_channel(&state.db, server_id, category_id, &name, kind).await?;
         info!(server_id = %server_id, channel_id = %channel.id, kind = kind.name(), "channel created");
         access::publish_changed(&state, server_id).await;
@@ -748,7 +908,8 @@ async fn create_channel(
 
     // With a role list or a category: the access-change flow, so the
     // channel is never open to everyone for a moment. A list the body
-    // leaves out comes from the category, read inside the lock (GEL-95).
+    // leaves out comes from the category, read inside the lock (GEL-95); a
+    // list with any field given is the body's alone.
     let mut tx = membership::lock_server(&state.db, server_id, true).await?;
     let member = membership::load(&mut *tx, server_id, user.id).await?;
     member.require(Permission::ManageChannels)?;
@@ -768,7 +929,7 @@ async fn create_channel(
     let after = access::snapshot(&mut tx, server_id).await?;
     access::after_change(&state, server_id, &before, &after).await?;
     tx.commit().await?;
-    info!(server_id = %server_id, channel_id = %channel.id, kind = kind.name(), limited = channel.limited, send_limited = channel.send_limited, "channel created");
+    info!(server_id = %server_id, channel_id = %channel.id, kind = kind.name(), limited = channel.limited, members = channel.member_ids.len(), send_limited = channel.send_limited, "channel created");
     access::announce(&state, server_id).await;
     Ok((StatusCode::CREATED, Json(channel)).into_response())
 }
@@ -787,9 +948,10 @@ async fn update_channel(
         .name
         .and_then(|raw| validate::channel_name(&raw, current.kind, &mut errors));
     let category = validate::category_id(body.category_id.as_deref(), &mut errors);
-    let lists = RoleLists::parse(body.role_ids, body.send_role_ids, &mut errors);
+    let touched = Touched::parse(body.lists, body.member_ids, &mut errors);
     validate::finish(errors)?;
-    if name.is_none() && category.is_none() && !lists.any() {
+    let any = touched.any();
+    if name.is_none() && category.is_none() && !any {
         return Ok(Json(current));
     }
     let server_id = current.server_id.ok_or(ApiError::NotFound)?;
@@ -799,15 +961,17 @@ async fn update_channel(
 
     // A change of a role list runs the access-change flow inside the
     // exclusive server lock; name and category alone need no lock.
-    let mut tx = if lists.any() {
+    let mut tx = if any {
         membership::lock_server(&state.db, server_id, true).await?
     } else {
         state.db.begin().await?
     };
-    let before = if lists.any() {
-        // Again inside the lock: the caller's access may have changed.
-        let (member, _) = channel_for_conn(&mut tx, channel_id, user.id).await?;
+    let before = if any {
+        // Again inside the lock: the caller's access and the lists may have
+        // changed.
+        let (member, locked) = channel_for_conn(&mut tx, channel_id, user.id).await?;
         member.require(Permission::ManageChannels)?;
+        let lists = touched.resolve(|list| locked.setting(list))?;
         lists.check(&mut tx, server_id).await?;
         let before = access::snapshot(&mut tx, server_id).await?;
         lists
@@ -840,7 +1004,7 @@ async fn update_channel(
     }
     tx.commit().await?;
     if before.is_some() {
-        info!(server_id = %server_id, channel_id = %channel_id, limited = updated.limited, roles = updated.role_ids.len(), send_limited = updated.send_limited, send_roles = updated.send_role_ids.len(), "channel access changed");
+        info!(server_id = %server_id, channel_id = %channel_id, limited = updated.limited, roles = updated.role_ids.len(), members = updated.member_ids.len(), send_limited = updated.send_limited, send_roles = updated.send_role_ids.len(), "channel access changed");
         access::announce(&state, server_id).await;
     } else if updated.name != current.name || updated.category_id != current.category_id {
         access::publish_changed(&state, server_id).await;
@@ -928,4 +1092,142 @@ pub async fn channel_for_conn(
         return Err(ApiError::NotFound);
     }
     Ok((member, channel))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn uid(n: u128) -> Uuid {
+        Uuid::from_u128(n)
+    }
+
+    fn limited(roles: &[Uuid], members: &[Uuid]) -> Result<Setting, &'static str> {
+        Ok(Setting::of(true, roles, members))
+    }
+
+    #[test]
+    fn absent_ids_keep_the_current_ones() {
+        let (role, other, member) = (uid(10), uid(11), uid(2));
+        let current = Setting::of(true, &[role], &[member]);
+        let given = Given {
+            roles: Some(vec![other]),
+            ..Given::default()
+        };
+        assert_eq!(
+            resolve(RoleList::Sees, given, &current),
+            limited(&[other], &[member]),
+            "role_ids alone keeps the single members"
+        );
+        let given = Given {
+            members: Some(vec![]),
+            ..Given::default()
+        };
+        assert_eq!(
+            resolve(RoleList::Sees, given, &current),
+            limited(&[role], &[]),
+            "member_ids alone keeps the roles"
+        );
+    }
+
+    #[test]
+    fn without_a_flag_the_list_opens_only_when_nothing_is_left() {
+        let member = uid(2);
+        let only_roles = || Given {
+            roles: Some(vec![]),
+            ..Given::default()
+        };
+        assert_eq!(
+            resolve(
+                RoleList::Sees,
+                only_roles(),
+                &Setting::of(true, &[uid(10)], &[])
+            ),
+            Ok(Setting::Open),
+            "role_ids: [] opens, as before"
+        );
+        assert_eq!(
+            resolve(
+                RoleList::Sees,
+                only_roles(),
+                &Setting::of(true, &[uid(10)], &[member])
+            ),
+            limited(&[], &[member]),
+            "a single member left keeps it limited"
+        );
+        assert_eq!(
+            resolve(
+                RoleList::Talks,
+                only_roles(),
+                &Setting::of(true, &[uid(10)], &[])
+            ),
+            Ok(Setting::Open)
+        );
+    }
+
+    #[test]
+    fn an_explicit_true_with_nothing_named_is_owner_and_administrators_only() {
+        for list in [RoleList::Sees, RoleList::Talks] {
+            let given = Given {
+                limited: Some(true),
+                roles: Some(vec![]),
+                members: (list == RoleList::Sees).then(Vec::new),
+            };
+            assert_eq!(
+                resolve(list, given, &Setting::of(true, &[uid(10)], &[])),
+                limited(&[], &[])
+            );
+            let flag_alone = Given {
+                limited: Some(true),
+                ..Given::default()
+            };
+            assert_eq!(
+                resolve(list, flag_alone, &Setting::Open),
+                limited(&[], &[]),
+                "on create"
+            );
+        }
+    }
+
+    #[test]
+    fn an_explicit_false_opens_and_drops_the_current_ids() {
+        let current = Setting::of(true, &[uid(10)], &[uid(2)]);
+        let given = Given {
+            limited: Some(false),
+            ..Given::default()
+        };
+        assert_eq!(resolve(RoleList::Sees, given, &current), Ok(Setting::Open));
+        let given = Given {
+            limited: Some(false),
+            roles: Some(vec![]),
+            members: Some(vec![]),
+        };
+        assert_eq!(resolve(RoleList::Sees, given, &current), Ok(Setting::Open));
+    }
+
+    #[test]
+    fn an_explicit_false_with_named_ids_is_invalid_under_the_flag() {
+        let with_roles = || Given {
+            limited: Some(false),
+            roles: Some(vec![uid(10)]),
+            ..Given::default()
+        };
+        assert_eq!(
+            resolve(RoleList::Sees, with_roles(), &Setting::Open),
+            Err("limited")
+        );
+        assert_eq!(
+            resolve(RoleList::Talks, with_roles(), &Setting::Open),
+            Err("send_limited")
+        );
+        let with_members = Given {
+            limited: Some(false),
+            roles: Some(vec![]),
+            members: Some(vec![uid(2)]),
+        };
+        assert_eq!(
+            resolve(RoleList::Sees, with_members, &Setting::Open),
+            Err("limited")
+        );
+    }
 }

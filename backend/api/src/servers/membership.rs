@@ -209,15 +209,16 @@ impl Membership {
     }
 
     /// Whether the caller may see the channel: the owner and administrators
-    /// see every channel, everybody else an unlimited one or one limited to
-    /// a role they hold. The same rule as the SQL function
-    /// `channel_visible_to`.
+    /// see every channel, everybody else an unlimited one, one limited to a
+    /// role they hold or one opened to them alone (GEL-99). The same rule as
+    /// the SQL function `channel_visible_to`.
     pub fn sees(&self, channel: &Channel) -> bool {
         self.admitted(channel.limited, &channel.role_ids)
+            || channel.member_ids.contains(&self.user_id)
     }
 
     /// Whether the caller may see the category by its own list (GEL-95),
-    /// by the rule of [`Self::sees`].
+    /// by the rule of [`Self::sees`]; a category has no single members.
     pub fn sees_category(&self, category: &Category) -> bool {
         self.admitted(category.limited, &category.role_ids)
     }
@@ -479,6 +480,7 @@ mod tests {
             created_at: Utc::now(),
             limited,
             role_ids,
+            member_ids: Vec::new(),
             send_limited: false,
             send_role_ids: Vec::new(),
         }
@@ -682,6 +684,19 @@ mod tests {
         let mut admin = membership(owner, uid(3), Permissions::NONE);
         admin.role_permissions = Permissions::NONE.with(Permission::Administrator);
         assert!(admin.sees_category(&category(true, vec![role])));
+    }
+
+    #[test]
+    fn sees_a_limited_channel_opened_to_them_alone() {
+        let (owner, user, other) = (uid(1), uid(2), uid(3));
+        let m = membership(owner, user, Permissions::DEFAULT_MEMBER);
+        let opened = |members: Vec<Uuid>| Channel {
+            member_ids: members,
+            ..channel(true, vec![uid(10)])
+        };
+        assert!(m.sees(&opened(vec![other, user])));
+        assert!(!m.sees(&opened(vec![other])));
+        assert!(!m.sees(&opened(vec![])));
     }
 
     #[test]
