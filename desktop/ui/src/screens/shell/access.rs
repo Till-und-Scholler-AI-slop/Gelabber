@@ -58,6 +58,7 @@ pub enum Wire {
 
 impl Wire {
     /// The wire of a server of `version`.
+    /// Serves v0.18 servers; remove in v0.20.
     pub fn of(version: Option<&str>) -> Self {
         if version.is_some_and(|v| gelabber_client::version::at_least(v, 0, 19)) {
             Self::Explicit
