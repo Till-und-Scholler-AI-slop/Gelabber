@@ -2,7 +2,8 @@
 //! (components/MemberPanel.tsx, index.css `.member-panel`): the roles
 //! shown apart, then Online, Abwesend and Offline groups with counts, one
 //! row per member with presence, name in their role's colour, the owner's
-//! crown, status line, voice line and voice state icons.
+//! crown, status line, voice line and voice state icons. In a limited
+//! channel only who sees it, under "Zugriff: {summary}" (GEL-99).
 
 use egui::{Id, Rect, Ui, Vec2, pos2};
 use gelabber_client::store::MemberHeading;
@@ -10,6 +11,7 @@ use gelabber_client::{PresenceStatus, RoleColor};
 use gelabber_i18n::{members, roles};
 use uuid::Uuid;
 
+use super::access::List;
 use super::common::{self, baseline_top, line, paint_mid};
 use crate::app::AppCtx;
 use crate::icons::{self, Icon};
@@ -93,7 +95,8 @@ fn text_width(list_w: f32) -> f32 {
     list_w - 2.0 * 10.0 - (6.0 + 32.0 + 10.0) - (10.0 + 22.0 + 6.0)
 }
 
-pub fn show(ui: &mut Ui, app: &mut AppCtx, rect: Rect, server: Uuid) {
+/// The panel of `server`, on `channel`'s page or (`None`) the overview.
+pub fn show(ui: &mut Ui, app: &mut AppCtx, rect: Rect, server: Uuid, channel: Option<Uuid>) {
     let theme = Theme::of(ui.ctx());
     let c = theme.c;
     let painter = ui.painter().clone();
@@ -110,9 +113,27 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx, rect: Rect, server: Uuid) {
                 .find(|c| c.id == channel)
                 .map(|c| c.name.clone())
         };
+        // A limited channel: only who sees it, and what it is limited to.
+        let access = channel
+            .and_then(|id| detail.channels.iter().find(|c| c.id == id))
+            .and_then(|c| List::See.of(c));
+        let header = access.as_ref().map(|_| {
+            let summary =
+                super::access::summary(List::See, &access, &detail.roles, &detail.members);
+            gelabber_i18n::servers::channel_access_header(&summary)
+        });
         let groups: Vec<(String, Vec<Entry>)> = s
             .member_groups(server)
             .into_iter()
+            .map(|mut group| {
+                if access.is_some() {
+                    group
+                        .members
+                        .retain(|(m, _)| super::access::sees(detail, m, &access));
+                }
+                group
+            })
+            .filter(|group| !group.members.is_empty())
             .map(|group| {
                 let label = match group.heading {
                     MemberHeading::Role(role) => role.name.clone(),
@@ -166,9 +187,14 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx, rect: Rect, server: Uuid) {
                 (label, entries)
             })
             .collect();
-        Some((detail.members.len(), groups, me.map(|m| m.id)))
+        let count = if access.is_some() {
+            groups.iter().map(|(_, entries)| entries.len()).sum()
+        } else {
+            detail.members.len()
+        };
+        Some((count, groups, me.map(|m| m.id), header))
     });
-    let Some((count, groups, me)) = data else {
+    let Some((count, groups, me, header)) = data else {
         return;
     };
 
@@ -217,7 +243,15 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx, rect: Rect, server: Uuid) {
                 .collect()
         })
         .collect();
-    let content_h: f32 = 14.0
+    // "Zugriff: {summary}" with the lock, wrapped, 14 above the groups.
+    let header = header.map(|h| {
+        let w = list.width() - 2.0 * 10.0 - 6.0 - 14.0 - 6.0;
+        let block = Block::wrapped(&child, &h, text::META, c.muted, w);
+        (h, block)
+    });
+    let header_h = header.as_ref().map_or(0.0, |(_, b)| 14.0 + b.height());
+    let content_h: f32 = header_h
+        + 14.0
         + texts
             .iter()
             .map(|t| 8.0 + 16.5 + 6.0 + t.iter().map(|x| x.row_h() + 2.0).sum::<f32>())
@@ -234,6 +268,28 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx, rect: Rect, server: Uuid) {
             let left = area.left() + 10.0;
             let right = area.right() - 10.0;
             let mut y = area.top() + 14.0;
+            if let Some((h, block)) = &header {
+                let at = Rect::from_min_size(
+                    pos2(left + 6.0, y),
+                    Vec2::new(right - left - 6.0, block.height()),
+                );
+                let lock_top = y + (text::META.line_px() - 14.0) / 2.0;
+                icons::paint(
+                    ui.painter(),
+                    Icon::Lock,
+                    pos2(at.left(), lock_top),
+                    14.0,
+                    c.muted,
+                );
+                block.paint(ui.painter(), pos2(at.left() + 14.0 + 6.0, y));
+                let mark = ui.interact(
+                    at,
+                    Id::unique(("member-access", server)),
+                    egui::Sense::hover(),
+                );
+                crate::widgets::announce(&mark, egui::Role::Label, h);
+                y += block.height() + 14.0;
+            }
             for (gi, (label, entries)) in groups.iter().enumerate() {
                 y += if gi == 0 { 8.0 } else { 18.0 - 2.0 };
                 let heading = Block::single(
@@ -440,6 +496,55 @@ mod tests {
         let api = FakeApi::start(true, |method, path, _| workspace(method, path));
         let mut harness = launcher(&api, &format!("/s/{HOME}"));
         wait_for_label(&mut harness, "Profil von Lena, Inhaber");
+    }
+
+    /// GEL-99: a limited channel lists only who sees it, under what it is
+    /// limited to; an open channel and the overview list everyone.
+    #[test]
+    fn a_limited_channel_lists_who_sees_it() {
+        use crate::app::testkit::{
+            ALLGEMEIN, FakeApi, HOME, MODERATION, SPIELE, launcher, wait_for_label, workspace,
+        };
+        use egui_kittest::kittest::Queryable;
+        let _config = crate::platform::paths::testing::TempConfig::new("members-limited");
+        let api = FakeApi::start(true, |method, path, _| {
+            let mut reply = workspace(method, path)?;
+            if (method, path) == ("GET", &format!("/servers/{HOME}")) {
+                let members = reply.body["members"].as_array_mut().expect("members");
+                for (user, name, roles) in [
+                    (
+                        "00000000-0000-4000-8000-000000000038",
+                        "Jonas",
+                        serde_json::json!([MODERATION]),
+                    ),
+                    (
+                        "00000000-0000-4000-8000-000000000039",
+                        "Ada",
+                        serde_json::json!([]),
+                    ),
+                ] {
+                    members.push(serde_json::json!({
+                        "user_id": user, "name": name, "avatar_url": null,
+                        "joined_at": "2026-01-01T00:00:00Z", "status_text": null,
+                        "accent_color": null, "avatar_decoration": null, "role": "member",
+                        "role_ids": roles
+                    }));
+                }
+            }
+            Some(reply)
+        });
+        let header = "Zugriff: Moderation, Stammgäste";
+        let mut limited = launcher(&api, &format!("/s/{HOME}/c/{SPIELE}"));
+        wait_for_label(&mut limited, "Profil von Jonas");
+        limited.get_by_label(header);
+        limited.get_by_label("Profil von Lena, Inhaber");
+        assert!(limited.query_by_label("Profil von Ada").is_none());
+        drop(limited);
+        for page in [format!("/s/{HOME}/c/{ALLGEMEIN}"), format!("/s/{HOME}")] {
+            let mut open = launcher(&api, &page);
+            wait_for_label(&mut open, "Profil von Ada");
+            assert!(open.query_by_label(header).is_none(), "{page}");
+        }
     }
 
     fn in_voice(live: bool) -> Entry {

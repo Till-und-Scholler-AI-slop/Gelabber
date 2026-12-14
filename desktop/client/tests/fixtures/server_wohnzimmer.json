@@ -65,6 +65,7 @@
       "created_at": "2030-01-01T00:00:04.000001Z",
       "limited": false,
       "role_ids": [],
+      "member_ids": [],
       "send_limited": false,
       "send_role_ids": []
     },
@@ -77,6 +78,7 @@
       "created_at": "2030-01-01T00:00:06.000001Z",
       "limited": false,
       "role_ids": [],
+      "member_ids": [],
       "send_limited": false,
       "send_role_ids": []
     },
@@ -92,6 +94,7 @@
         "00000000-0000-4000-8000-000000000037",
         "00000000-0000-4000-8000-000000000038"
       ],
+      "member_ids": [],
       "send_limited": false,
       "send_role_ids": []
     },
@@ -104,6 +107,7 @@
       "created_at": "2030-01-01T00:00:09.000001Z",
       "limited": false,
       "role_ids": [],
+      "member_ids": [],
       "send_limited": false,
       "send_role_ids": []
     },
@@ -116,6 +120,7 @@
       "created_at": "2030-01-01T00:00:10.000001Z",
       "limited": false,
       "role_ids": [],
+      "member_ids": [],
       "send_limited": false,
       "send_role_ids": []
     },
@@ -128,6 +133,7 @@
       "created_at": "2030-01-01T00:00:11.000001Z",
       "limited": false,
       "role_ids": [],
+      "member_ids": [],
       "send_limited": false,
       "send_role_ids": []
     }

@@ -180,7 +180,7 @@ const SEARCH_FROM: usize = 8;
 
 /// Whether `name` holds the search `query`, ignoring case and accents
 /// ("gaste" finds "Stammgäste"); an empty one holds everything.
-pub(super) fn matches(name: &str, query: &str) -> bool {
+pub(crate) fn matches(name: &str, query: &str) -> bool {
     fold(name).contains(&fold(query.trim()))
 }
 

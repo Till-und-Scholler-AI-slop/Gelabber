@@ -99,7 +99,7 @@ pub(super) fn members_tab(
         let mut removed = None;
         for m in holders {
             let lock = remove_lock(actor, role, m.user_id, detail);
-            if holder_row(ui, app, m, lock) {
+            if removable_row(ui, app, m, lock.map(Lock::note)) {
                 removed = Some(m.user_id);
             }
         }
@@ -123,9 +123,10 @@ pub(super) fn members_tab(
     }
 }
 
-/// A holder in the role's Mitglieder: 48 high, avatar, name and the
-/// remove button, a hairline under it. True when the button was clicked.
-fn holder_row(ui: &mut Ui, app: &AppCtx, member: &Member, lock: Option<Lock>) -> bool {
+/// A holder in the role's Mitglieder, or a single member of a channel
+/// (GEL-99): 48 high, avatar, name and the remove button, a hairline under
+/// it; `off` says why the button is off. True when the button was clicked.
+pub(crate) fn removable_row(ui: &mut Ui, app: &AppCtx, member: &Member, off: Option<&str>) -> bool {
     let theme = Theme::of(ui.ctx());
     let c = &theme.c;
     let width = ui.available_width();
@@ -140,12 +141,12 @@ fn holder_row(ui: &mut Ui, app: &AppCtx, member: &Member, lock: Option<Lock>) ->
     let mut button = IconButton::new(Icon::Close, &label)
         .size(32.0)
         .icon_size(16.0)
-        .disabled(lock.is_some())
+        .disabled(off.is_some())
         .at(br);
-    if let Some(lock) = lock {
-        button = button.title(lock.note());
+    if let Some(off) = off {
+        button = button.title(off);
     }
-    let clicked = ui.add(button).clicked() && lock.is_none();
+    let clicked = ui.add(button).clicked() && off.is_none();
     let nb = Block::single(ui, &member.name, text::UI, c.text);
     let left = av.right() + 12.0;
     let clip = Rect::from_min_max(

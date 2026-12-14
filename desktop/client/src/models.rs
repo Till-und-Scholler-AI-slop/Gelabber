@@ -852,11 +852,18 @@ pub struct Channel {
     pub name: String,
     pub kind: ChannelKind,
     pub created_at: Timestamp,
-    /// Seen only by the owner and holders of one of `role_ids`. A limited
-    /// channel whose last role was deleted is the owner's alone.
+    /// Seen only by the owner, administrators, holders of one of
+    /// `role_ids` and the members of `member_ids`. A limited channel with
+    /// neither is the owner's and the administrators' alone ("Nur
+    /// Inhaber").
     pub limited: bool,
     /// The roles a limited channel is for; empty when it is not limited.
     pub role_ids: Vec<Uuid>,
+    /// The single members a limited channel is opened to besides its roles
+    /// (GEL-99), by user id; empty when it is not limited. A v0.18 server
+    /// sends none; remove the default in v0.20.
+    #[serde(default)]
+    pub member_ids: Vec<Uuid>,
     /// Only the owner, administrators and holders of one of
     /// `send_role_ids` write in it (a text channel) or speak in it (a voice
     /// channel; GEL-92), whoever else sees it. It stays limited when its
@@ -940,24 +947,47 @@ pub struct ChannelPatch {
     pub name: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub category_id: Option<String>,
-    /// `[]` opens the channel to everyone; a list limits it to those roles.
+    #[serde(flatten)]
+    pub lists: ChannelLists,
+}
+
+/// A channel's two lists as create and update take them: who sees it
+/// (`limited`, `role_ids`, `member_ids`) and who writes or speaks in it
+/// (`send_limited`, `send_role_ids`, GEL-92). A list is touched when any
+/// of its fields is given; an absent field keeps what the channel has
+/// (create: nothing). A flag left out follows the ids: none open the list.
+/// From v0.19 a client sends every field of a list that changed, so
+/// `limited: true` with no ids is "Nur Inhaber" (GEL-99); a v0.18 server
+/// reads only the role ids, where `[]` opens the list.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct ChannelLists {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub limited: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub role_ids: Option<Vec<Uuid>>,
-    /// Who writes or speaks in it (GEL-92), as `role_ids`: `[]` lets all
-    /// who see it, a list limits it to those roles.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub member_ids: Option<Vec<Uuid>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub send_limited: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub send_role_ids: Option<Vec<Uuid>>,
 }
 
 /// `POST /api/servers/{id}/categories` and `PATCH /api/categories/{id}`
-/// (GEL-95): absent = unchanged (on create: open), `[]` opens the list,
-/// roles limit it, as on a channel.
+/// (GEL-95): the two lists as [`ChannelLists`] without single members. A
+/// list with no field given is unchanged (on create: open). From v0.19 a
+/// client sends flag and roles of a list that changed, so `limited: true`
+/// with no roles is "Nur Inhaber" (GEL-99).
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct CategoryPatch {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub name: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    pub limited: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub role_ids: Option<Vec<Uuid>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub send_limited: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub send_role_ids: Option<Vec<Uuid>>,
 }

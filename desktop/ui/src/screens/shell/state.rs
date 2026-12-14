@@ -128,16 +128,9 @@ pub enum Dialog {
         name: String,
         category: Option<Uuid>,
         error: Option<String>,
-        /// "Zugriff": `None` is "Alle Mitglieder" (`AccessSelection`).
-        access: Option<Vec<Uuid>>,
-        /// "Schreiben" or "Sprechen" (GEL-92): `None` is "Alle, die den
-        /// Kanal sehen".
-        talk: Option<Vec<Uuid>>,
-        /// The name and lists it opened with, for the dirty check and to
-        /// send `role_ids` and `send_role_ids` only when they changed.
+        /// The name it opened with, for the dirty check.
         initial_name: String,
-        initial_access: Option<Vec<Uuid>>,
-        initial_talk: Option<Vec<Uuid>>,
+        access: Box<ChannelAccess>,
         /// A new channel's lists show the chosen category's until the
         /// user edits one of them (GEL-95).
         follow: bool,
@@ -149,11 +142,11 @@ pub enum Dialog {
         error: Option<String>,
         /// "Zugriff" and "Schreiben und Sprechen" (GEL-95), as on a
         /// channel, and what they and the name opened with.
-        access: Option<Vec<Uuid>>,
-        talk: Option<Vec<Uuid>>,
+        access: super::access::Selection,
+        talk: super::access::Selection,
         initial_name: String,
-        initial_access: Option<Vec<Uuid>>,
-        initial_talk: Option<Vec<Uuid>>,
+        initial_access: super::access::Selection,
+        initial_talk: super::access::Selection,
         /// "Auch auf {n} Kanäle übertragen" is checked.
         apply: bool,
     },
@@ -164,6 +157,20 @@ pub enum Dialog {
         /// The servers without a loaded member list were asked for.
         loaded: bool,
     },
+}
+
+/// The channel dialog's lists and what they opened with, for the dirty
+/// check and to send each list only when it changed.
+pub struct ChannelAccess {
+    /// "Zugriff": `None` is "Alle Mitglieder" (`AccessSelection`).
+    pub value: super::access::Selection,
+    /// "Schreiben" or "Sprechen" (GEL-92): `None` is "Alle, die den Kanal
+    /// sehen".
+    pub talk: super::access::Selection,
+    /// The search of "Einzelne Mitglieder" (GEL-99).
+    pub member_query: String,
+    pub initial: super::access::Selection,
+    pub initial_talk: super::access::Selection,
 }
 
 /// A channel's newest messages for the overview's "Verpasst" card.
