@@ -16,7 +16,8 @@
       "attachments": [],
       "reactions": [],
       "mentions": [],
-      "mention_everyone": false
+      "mention_everyone": false,
+      "mention_roles": []
     },
     {
       "id": "00000000-0000-4000-8000-000000000027",
@@ -34,7 +35,8 @@
       "attachments": [],
       "reactions": [],
       "mentions": [],
-      "mention_everyone": false
+      "mention_everyone": false,
+      "mention_roles": []
     }
   ],
   "has_more": false

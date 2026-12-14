@@ -1415,3 +1415,65 @@ fn a_deleted_open_channel_leaves_for_the_first_channel_with_a_toast() {
     assert!(harness.query_by_label_contains("404").is_none());
     assert!(harness.query_by_label_contains("not_found").is_none());
 }
+
+/// GEL-107: a role the message mentioned with effect is a chip whose card
+/// names the role and counts its holders; picked from the `@…` list, a
+/// role goes out as its token.
+#[test]
+fn a_role_is_mentioned_and_its_chip_opens_its_card() {
+    use crate::app::testkit::{ALLGEMEIN, HOME, MODERATION};
+    let _config = TempConfig::new("role-mention");
+    let sent = std::sync::Arc::new(parking_lot::Mutex::new(Vec::new()));
+    let bodies = sent.clone();
+    let api = FakeApi::start(true, move |method, path, body| {
+        if method == "POST" && path == format!("/channels/{ALLGEMEIN}/messages") {
+            bodies.lock().push(body.to_owned());
+            return Some(Reply::error(503, "internal"));
+        }
+        if method == "GET" && path == format!("/channels/{ALLGEMEIN}/messages") {
+            let mut message = history_message(1, &format!("Achtung <@&{MODERATION}>"));
+            message["mention_roles"] = json!([MODERATION]);
+            return Some(Reply::json(
+                json!({"messages": [message], "has_more": false}),
+            ));
+        }
+        let mut reply = workspace(method, path)?;
+        let servers = match reply.body.as_array_mut() {
+            Some(list) => list.iter_mut().collect::<Vec<_>>(),
+            None => vec![&mut reply.body],
+        };
+        for server in servers {
+            if let Some(list) = server["permissions"].as_array_mut() {
+                list.push(json!("send_messages"));
+            }
+            if let Some(lena) = server.get_mut("members").and_then(|m| m.get_mut(0)) {
+                lena["role_ids"] = json!([MODERATION]);
+            }
+            if let Some(moderation) = server.get_mut("roles").and_then(|r| r.get_mut(0)) {
+                moderation["mentionable"] = json!(true);
+            }
+        }
+        Some(reply)
+    });
+    let mut harness = launcher(&api, &format!("/s/{HOME}/c/{ALLGEMEIN}"));
+    wait_for_label(&mut harness, "Nachricht an #allgemein");
+    wait_for_label(&mut harness, "@Moderation");
+    harness.run_steps(4);
+    click_role(&mut harness, egui::accesskit::Role::Button, "@Moderation");
+    wait_for_label(&mut harness, "1 Mitglied");
+    harness.key_press(egui::Key::Escape);
+    harness.run_steps(3);
+
+    click(&mut harness, "Nachricht an #allgemein");
+    harness.run_steps(2);
+    harness.event(egui::Event::Text("@mod".into()));
+    harness.run_steps(3);
+    harness.key_press(egui::Key::Enter);
+    harness.run_steps(3);
+    harness.key_press(egui::Key::Enter);
+    wait_for(&mut harness, "the message sent", |_| {
+        !sent.lock().is_empty()
+    });
+    let body = sent.lock()[0].clone();
+    assert!(body.contains(&format!("<@&{MODERATION}>")), "{body}");
+}

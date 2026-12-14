@@ -146,8 +146,10 @@ pub struct RowCx<'a> {
     pub can_send: bool,
     pub can_delete: bool,
     pub me: Uuid,
-    /// Lower-cased id → name, for mentions.
+    /// Name by token key (`mentions::Member::key`), for mentions.
     pub names: &'a HashMap<String, String>,
+    /// The server's roles, for their mentions (GEL-107).
+    pub roles: &'a HashMap<Uuid, super::content::RoleTag>,
     pub now: DateTime<Utc>,
     pub revealed: &'a HashSet<usize>,
     pub copied: Option<(usize, bool)>,
@@ -285,36 +287,6 @@ impl Stack {
     }
 }
 
-/// Text with `<@id>` tokens as `@Name` (unknown: "@Unbekannt").
-pub fn readable_mentions(text: &str, names: &HashMap<String, String>) -> String {
-    let mut out = String::with_capacity(text.len());
-    let mut rest = text;
-    while let Some(start) = rest.find("<@") {
-        out.push_str(&rest[..start]);
-        let tail = &rest[start + 2..];
-        let id_len = 36;
-        if tail.len() > id_len
-            && tail.as_bytes()[id_len] == b'>'
-            && Uuid::parse_str(&tail[..id_len]).is_ok()
-        {
-            let id = tail[..id_len].to_ascii_lowercase();
-            out.push('@');
-            out.push_str(
-                names
-                    .get(&id)
-                    .map(String::as_str)
-                    .unwrap_or(texts::mention_unknown()),
-            );
-            rest = &tail[id_len + 1..];
-        } else {
-            out.push_str("<@");
-            rest = tail;
-        }
-    }
-    out.push_str(rest);
-    out
-}
-
 /// Lays out the row for a pane `width` wide.
 pub fn layout(ui: &Ui, cx: &RowCx, width: f32) -> RowLayout {
     let theme = Theme::of(ui.ctx());
@@ -323,9 +295,11 @@ pub fn layout(ui: &Ui, cx: &RowCx, width: f32) -> RowLayout {
     let msg = cx.msg;
     let mentions = Mentions {
         names: cx.names,
+        roles: cx.roles,
         me: Some(cx.me),
         everyone: msg.mention_everyone,
         mentions: &msg.mentions,
+        mention_roles: &msg.mention_roles,
     };
     let mut out = RowLayout {
         height: 0.0,
@@ -370,7 +344,7 @@ pub fn layout(ui: &Ui, cx: &RowCx, width: f32) -> RowLayout {
                     .excerpt
                     .as_deref()
                     .filter(|e| !e.is_empty())
-                    .map(|e| readable_mentions(&super::markdown::plain_text(e), cx.names))
+                    .map(|e| mentions::readable(&super::markdown::plain_text(e), cx.names))
                     .unwrap_or_else(|| {
                         if r.has_gif {
                             "GIF".into()
@@ -1322,7 +1296,7 @@ fn paint_editor(ui: &mut Ui, cx: &RowCx, rect: Rect, edit: Editing, actions: &mu
             && let Some((start, query)) = state.mention(draft)
         {
             let (text, caret) = mentions::insert_mention(draft, start, &query, &pick);
-            if let Suggestion::User(m) = pick {
+            if let Suggestion::Named(m) = pick {
                 state.picked.insert(m.name, m.id);
             }
             *draft = text;
@@ -1521,6 +1495,7 @@ mod tests {
             can_delete: true,
             me,
             names: &names,
+            roles: crate::screens::chat::content::no_roles(),
             now: chrono::Utc::now(),
             revealed: &revealed,
             copied: None,
@@ -1598,6 +1573,7 @@ mod tests {
                 can_delete: true,
                 me: self.me,
                 names: &self.names,
+                roles: crate::screens::chat::content::no_roles(),
                 now: chrono::Utc::now(),
                 revealed: &self.revealed,
                 copied: None,
@@ -1813,6 +1789,7 @@ mod tests {
                     can_delete: true,
                     me,
                     names: &names,
+                    roles: crate::screens::chat::content::no_roles(),
                     now: chrono::Utc::now(),
                     revealed: &revealed,
                     copied: None,
@@ -1906,6 +1883,7 @@ mod tests {
                         can_delete: true,
                         me: ME,
                         names: &names,
+                        roles: crate::screens::chat::content::no_roles(),
                         now: chrono::Utc::now(),
                         revealed: &revealed,
                         copied: None,
@@ -1943,10 +1921,7 @@ mod tests {
                     height: 0.0,
                     autofocus: true,
                     members: [(2, "Tom"), (3, "Atom")]
-                        .map(|(id, name)| Member {
-                            id: Uuid::from_u128(id),
-                            name: name.into(),
-                        })
+                        .map(|(id, name)| Member::person(Uuid::from_u128(id), name))
                         .into(),
                 },
             );
@@ -2111,6 +2086,7 @@ mod tests {
                     can_delete: true,
                     me,
                     names: &names,
+                    roles: crate::screens::chat::content::no_roles(),
                     now: chrono::Utc::now(),
                     revealed: &revealed,
                     copied: None,
@@ -2281,23 +2257,6 @@ mod tests {
         })
     }
 
-    #[test]
-    fn mentions_read_as_names() {
-        let mut names = HashMap::new();
-        names.insert(
-            "3796349f-6f8f-4bcf-826f-d2237e2fe9d3".to_owned(),
-            "Jonas".to_owned(),
-        );
-        assert_eq!(
-            readable_mentions(
-                "hi <@3796349F-6f8f-4bcf-826f-d2237e2fe9d3> und <@00000000-0000-0000-0000-000000000000>",
-                &names
-            ),
-            "hi @Jonas und @Unbekannt"
-        );
-        assert_eq!(readable_mentions("a <@x> b", &names), "a <@x> b");
-    }
-
     /// A failed row offers "Erneut senden" only where sending the same
     /// again can help; "Bearbeiten" and "Verwerfen" stay (GEL-216).
     #[test]
@@ -2411,6 +2370,7 @@ mod tests {
                         can_delete: true,
                         me,
                         names,
+                        roles: crate::screens::chat::content::no_roles(),
                         now: chrono::Utc::now(),
                         revealed,
                         copied: None,

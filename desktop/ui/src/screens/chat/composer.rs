@@ -801,7 +801,7 @@ pub fn show(
             && let Some((start, query)) = state.mention()
         {
             let (text, caret) = mentions::insert_mention(&state.draft, start, &query, &s);
-            if let Suggestion::User(m) = &s {
+            if let Suggestion::Named(m) = &s {
                 state.picked.insert(m.name.clone(), m.id);
             }
             state.draft = text;
@@ -1877,10 +1877,8 @@ mod tests {
     /// Enter in the `@…` list picks, and does not send.
     #[test]
     fn a_typed_mention_is_picked_from_the_list() {
-        let members = [(1, "Tom"), (2, "Lena")].map(|(id, name)| Member {
-            id: Uuid::from_u128(id),
-            name: name.into(),
-        });
+        let members =
+            [(1, "Tom"), (2, "Lena")].map(|(id, name)| Member::person(Uuid::from_u128(id), name));
         let state = std::cell::RefCell::new(ComposerState {
             focus: true,
             ..ComposerState::default()

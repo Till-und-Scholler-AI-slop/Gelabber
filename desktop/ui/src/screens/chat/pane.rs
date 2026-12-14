@@ -116,6 +116,8 @@ pub struct PaneState {
     /// Who was picked for its names (`EditUi::picked`).
     pub saving_picked: HashMap<String, Uuid>,
     pub menu: Option<(Uuid, Rect)>,
+    /// The card of a role whose chip was clicked (GEL-107), under the chip.
+    pub role_card: Option<(Uuid, Rect)>,
     /// What the right click that opened the menu was on.
     pub menu_target: row::MenuTarget,
     pub picker: Option<Uuid>,
@@ -192,6 +194,8 @@ pub struct ListInput<'a> {
     pub state: &'a State,
     pub me: Uuid,
     pub names: &'a HashMap<String, String>,
+    /// The server's roles, for their mentions (GEL-107); none in a DM.
+    pub roles: &'a HashMap<Uuid, super::content::RoleTag>,
     pub can_send: bool,
     pub can_moderate: bool,
     pub start: Start,
@@ -430,6 +434,7 @@ fn pending_message(p: &gelabber_client::PendingMessage, state: &State) -> Messag
         gif: None,
         mentions: Vec::new(),
         mention_everyone: false,
+        mention_roles: Vec::new(),
         reply: None,
         previews: Vec::new(),
         nonce: Some(p.nonce),
@@ -468,6 +473,7 @@ fn make_cx<'a>(item: &'a Item<'a>, input: &'a ListInput<'a>, snap: &'a Snap) -> 
         can_delete: mine || input.can_moderate,
         me: input.me,
         names: input.names,
+        roles: input.roles,
         now: input.now,
         revealed: snap.revealed.get(&m.id).unwrap_or(&snap.empty),
         copied: snap

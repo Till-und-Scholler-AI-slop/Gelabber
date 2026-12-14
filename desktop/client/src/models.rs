@@ -587,6 +587,11 @@ pub struct ServerRole {
     /// default in v0.20.
     #[serde(default)]
     pub hoist: bool,
+    /// "Jeder darf diese Rolle erwähnen" (GEL-107): `<@&id>` reaches its
+    /// holders whoever writes it, not only who holds `mention_everyone`.
+    /// A v0.18 server sends none; remove the default in v0.20.
+    #[serde(default)]
+    pub mentionable: bool,
     pub created_at: Timestamp,
 }
 
@@ -719,6 +724,8 @@ pub struct RolePatch {
     pub permissions: Option<Vec<Permission>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub hoist: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub mentionable: Option<bool>,
 }
 
 /// `PUT /api/servers/{id}/members/{user}/roles`, both ways.
@@ -901,6 +908,10 @@ pub struct Message {
     pub mentions: Vec<Uuid>,
     #[serde(default)]
     pub mention_everyone: bool,
+    /// The roles the message mentioned with effect (GEL-107), in text
+    /// order. A v0.18 server sends none; remove the default in v0.20.
+    #[serde(default, deserialize_with = "lenient_vec")]
+    pub mention_roles: Vec<Uuid>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reply: Option<Reply>,
     #[serde(

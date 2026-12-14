@@ -27,6 +27,57 @@ pub(super) fn overlays(
     let now_t = ui.input(|i| i.time);
     let pane = chat.panes.entry(channel).or_default();
 
+    // A role's card (GEL-107): its name in its colour and how many members
+    // of the server hold it.
+    if let Some((role, anchor)) = pane.role_card {
+        let card = conv.server.and_then(|server| {
+            client.with_state(|s| {
+                let detail = s.detail(server)?;
+                let r = detail.role(role)?;
+                let holders = detail
+                    .members
+                    .iter()
+                    .filter(|m| m.role_ids.contains(&role))
+                    .count();
+                Some((r.name.clone(), r.color, holders as u64))
+            })
+        });
+        let open = card.and_then(|(name, color, holders)| {
+            crate::widgets::Popover::new(("role-card", role), anchor)
+                .min_width(160.0)
+                .show(&ctx, |ui| {
+                    // `.lr-role-card__name`, in the role's colour or with
+                    // its dot; `__count` 2px under it.
+                    ui.spacing_mut().item_spacing = vec2(0.0, 2.0);
+                    let tint = theme.role_name(color);
+                    let style = TextStyle::new(14.0, 600.0, 1.5);
+                    let title = Block::single(ui, &name, style, tint.unwrap_or(c.text));
+                    let dot = if tint.is_none() { 6.0 + 8.0 } else { 0.0 };
+                    let size = vec2(title.width() + dot, title.height());
+                    let (rect, response) = ui.allocate_exact_size(size, egui::Sense::hover());
+                    title.paint(ui.painter(), rect.min);
+                    if tint.is_none() {
+                        let center = pos2(
+                            rect.left() + title.width() + 6.0 + 4.0,
+                            rect.top() + style.line_px() / 2.0,
+                        );
+                        let painter = ui.painter();
+                        crate::screens::shell::common::role_name_dot(
+                            painter, &theme, center, color,
+                        );
+                    }
+                    response
+                        .widget_info(|| egui::WidgetInfo::labeled(egui::Role::Label, true, &name));
+                    let count = texts::mention_role_members(holders);
+                    crate::text::label(ui, &count, crate::text::META, c.muted)
+                        .widget_info(|| egui::WidgetInfo::labeled(egui::Role::Label, true, &count));
+                })
+        });
+        if open.is_none() {
+            pane.role_card = None;
+        }
+    }
+
     // Message menu: quick reactions, what was clicked, reply, edit, copy,
     // delete.
     if pane.menu.is_none() {

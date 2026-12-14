@@ -303,12 +303,14 @@ struct Conversation {
     can_send_files: bool,
     can_moderate: bool,
     can_everyone: bool,
+    /// The members and, in a server, its roles (GEL-107).
     members: Vec<Member>,
     peer: Option<(String, Option<String>, Presence)>,
     muted: bool,
     /// Who the `@…` suggestions offer: `members`, or in a channel limited
-    /// to roles only who can read it. Names in messages still resolve
-    /// against every member.
+    /// to roles only who can read it, and the roles this account mentions
+    /// with effect (GEL-107). Names in messages still resolve against every
+    /// member and role.
     mentionable: Vec<Member>,
     /// Limited to roles: the header's lock.
     limited: bool,
@@ -370,11 +372,12 @@ fn show_conversation(ui: &mut Ui, app: &mut AppCtx, conv: Conversation) -> bool 
     let me = client
         .with_state(|s| s.me().map(|u| u.id))
         .unwrap_or_default();
-    let names: HashMap<String, String> = conv
-        .members
-        .iter()
-        .map(|m| (m.id.to_string(), m.name.clone()))
-        .collect();
+    let names = mentions::names(&conv.members);
+    // The server's roles for their mentions (GEL-107); a DM has none.
+    let roles: HashMap<Uuid, content::RoleTag> = conv
+        .server
+        .and_then(|server| client.with_state(|s| s.detail(server).map(content::role_tags)))
+        .unwrap_or_default();
     // Author names take their highest role's colour in a server channel
     // (GEL-321); a DM has none.
     let author_roles: HashMap<Uuid, gelabber_client::RoleColor> = conv
@@ -605,6 +608,7 @@ fn show_conversation(ui: &mut Ui, app: &mut AppCtx, conv: Conversation) -> bool 
             state: &state,
             me,
             names: &names,
+            roles: &roles,
             can_send: conv.can_send,
             can_moderate: conv.can_moderate,
             start: conv.start.clone(),
@@ -638,7 +642,16 @@ fn show_conversation(ui: &mut Ui, app: &mut AppCtx, conv: Conversation) -> bool 
         let s = chat.searches.get_mut(&channel).expect("search state");
         let mut child = ui.new_child(egui::UiBuilder::new().max_rect(list_rect));
         child.set_clip_rect(list_rect.intersect(ui.clip_rect()));
-        match search::show(&mut child, list_rect, client, channel, s, &names, me, now) {
+        match search::show(
+            &mut child,
+            list_rect,
+            client,
+            channel,
+            s,
+            (&names, &roles),
+            me,
+            now,
+        ) {
             Some(search::SearchAction::Close) => {
                 s.text.clear();
                 ui.memory_mut(|m| m.request_focus(header::search_id(channel)));
@@ -661,6 +674,7 @@ fn show_conversation(ui: &mut Ui, app: &mut AppCtx, conv: Conversation) -> bool 
             state: &state,
             me,
             names: &names,
+            roles: &roles,
             can_send: conv.can_send,
             can_moderate: conv.can_moderate,
             start: conv.start.clone(),

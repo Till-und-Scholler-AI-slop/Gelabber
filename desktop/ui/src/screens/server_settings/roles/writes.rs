@@ -9,7 +9,8 @@ use uuid::Uuid;
 use super::super::PERMISSIONS;
 use super::super::hierarchy::{own_manage_off, switch_lock, target_flags, voice_losses};
 use super::{
-    Ahead, Choice, Flip, Roles, SETTLE_SECS, SWITCH_QUESTION, Undo, Write, toggle_permission,
+    Ahead, Choice, Flip, Roles, SETTLE_SECS, SWITCH_QUESTION, Toggle, Undo, Write,
+    toggle_permission,
 };
 use crate::app::AppCtx;
 use crate::rules::Failure;
@@ -144,33 +145,25 @@ pub(super) fn write_color(
     );
 }
 
-/// Sends whether `role` is listed apart; `before`, when given, is what
-/// "Rückgängig" puts back.
-pub(super) fn write_hoist(
+/// Sends `role`'s switch `toggle` set to `on`; `before`, when given, is
+/// what "Rückgängig" puts back.
+pub(super) fn write_toggle(
     app: &mut AppCtx,
     r: &mut Roles,
     server: Uuid,
-    role: Uuid,
-    hoist: bool,
+    (role, toggle): (Uuid, Toggle),
+    on: bool,
     before: Option<bool>,
 ) {
     r.reset_line();
-    r.hoists.insert(role, Ahead::new(hoist));
+    r.toggles.insert((role, toggle), Ahead::new(on));
     let seq = r.next();
-    let write = Write::Hoist(role, seq);
+    let write = Write::Toggle(role, toggle, seq);
     if let Some(before) = before {
-        r.undo = Some((write.clone(), Undo::Hoist(role, before)));
+        r.undo = Some((write.clone(), Undo::Toggle(role, toggle, before)));
     }
     r.track(app, server, write);
-    app.client.update_role(
-        server,
-        role,
-        RolePatch {
-            hoist: Some(hoist),
-            ..RolePatch::default()
-        },
-        seq,
-    );
+    app.client.update_role(server, role, toggle.patch(on), seq);
 }
 
 /// "Rückgängig": the inverse of the write that offered it, against the
@@ -191,7 +184,9 @@ pub(super) fn undo(
             None => request(ui.ctx(), app, r, (actor, shown), in_voice, flip, false),
         },
         Undo::Color(role, color) => write_color(app, r, shown.server.id, role, color, None),
-        Undo::Hoist(role, hoist) => write_hoist(app, r, shown.server.id, role, hoist, None),
+        Undo::Toggle(role, toggle, on) => {
+            write_toggle(app, r, shown.server.id, (role, toggle), on, None);
+        }
     }
 }
 
@@ -247,8 +242,9 @@ pub(crate) fn poll(ui: &Ui, app: &mut AppCtx, r: &mut Roles, detail: &ServerDeta
         .retain(|id, a| role(id).is_some_and(|x| x.permissions != a.value) && !stale(a.settled));
     r.colors
         .retain(|id, a| role(id).is_some_and(|x| x.color != a.value) && !stale(a.settled));
-    r.hoists
-        .retain(|id, a| role(id).is_some_and(|x| x.hoist != a.value) && !stale(a.settled));
+    r.toggles.retain(|(id, toggle), a| {
+        role(id).is_some_and(|x| toggle.of(x) != a.value) && !stale(a.settled)
+    });
     if r.base
         .as_ref()
         .is_some_and(|a| a.value == detail.server.member_permissions || stale(a.settled))
@@ -280,7 +276,7 @@ pub(crate) fn poll(ui: &Ui, app: &mut AppCtx, r: &mut Roles, detail: &ServerDeta
         .values()
         .map(|a| a.settled)
         .chain(r.colors.values().map(|a| a.settled))
-        .chain(r.hoists.values().map(|a| a.settled))
+        .chain(r.toggles.values().map(|a| a.settled))
         .chain(r.members.values().map(|a| a.settled))
         .chain(r.changes.values().map(|a| a.settled))
         .chain(r.base.iter().map(|a| a.settled))
@@ -354,8 +350,8 @@ fn settle(
             Write::Color(id, _) => {
                 r.colors.remove(id);
             }
-            Write::Hoist(id, _) => {
-                r.hoists.remove(id);
+            Write::Toggle(id, toggle, _) => {
+                r.toggles.remove(&(*id, *toggle));
             }
             Write::Member(user, _) => {
                 r.members.remove(user);
@@ -377,7 +373,7 @@ fn settle(
         write,
         Write::Permissions(..)
             | Write::Color(..)
-            | Write::Hoist(..)
+            | Write::Toggle(..)
             | Write::Rename(..)
             | Write::Base(_)
     );
@@ -413,8 +409,8 @@ fn settle(
         (Write::Color(id, _), Ok(())) if last && refused => {
             r.colors.remove(&id);
         }
-        (Write::Hoist(id, _), Ok(())) if last && refused => {
-            r.hoists.remove(&id);
+        (Write::Toggle(id, toggle, _), Ok(())) if last && refused => {
+            r.toggles.remove(&(id, toggle));
         }
         (Write::Permissions(id, _), Ok(())) => {
             if saved {
@@ -436,12 +432,12 @@ fn settle(
                 }
             }
         }
-        (Write::Hoist(id, _), Ok(())) => {
+        (Write::Toggle(id, toggle, _), Ok(())) => {
             if saved {
                 if say_saved {
                     r.say_saved(ui, &written);
                 }
-                if let Some(a) = r.hoists.get_mut(&id) {
+                if let Some(a) = r.toggles.get_mut(&(id, toggle)) {
                     a.settled = Some(now);
                 }
             }
@@ -465,9 +461,9 @@ fn settle(
             r.status.error(ui, common::not_saved());
             app.toasts.failure(servers::error_role_not_saved(), None, e);
         }
-        (Write::Hoist(id, _), Err(e)) => {
+        (Write::Toggle(id, toggle, _), Err(e)) => {
             if last {
-                r.hoists.remove(&id);
+                r.toggles.remove(&(id, toggle));
             }
             r.status.error(ui, common::not_saved());
             app.toasts.failure(servers::error_role_not_saved(), None, e);
@@ -628,11 +624,11 @@ pub(super) mod tests {
             write
         }
 
-        /// A hoist write of Moderation, on its way (GEL-321).
-        fn hoist(&mut self, value: bool) -> Write {
+        /// A write of Moderation's switch `toggle`, on its way.
+        fn toggle(&mut self, toggle: Toggle, value: bool) -> Write {
             let id = self.role();
-            self.r.hoists.insert(id, Ahead::new(value));
-            let write = Write::Hoist(id, self.r.next());
+            self.r.toggles.insert((id, toggle), Ahead::new(value));
+            let write = Write::Toggle(id, toggle, self.r.next());
             self.r.writes.push(write.clone());
             write
         }
@@ -1066,26 +1062,45 @@ pub(super) mod tests {
         }
     }
 
-    /// "In der Mitgliederliste getrennt anzeigen" (GEL-321) shows its new
-    /// state at once, says "Gespeichert" once the server takes it, and goes
-    /// back to the server's state when refused.
+    /// "In der Mitgliederliste getrennt anzeigen" (GEL-321) and "Jeder
+    /// darf diese Rolle erwähnen" (GEL-107) show their new state at once,
+    /// say "Gespeichert" once the server takes it, and go back to the
+    /// server's state when refused.
     #[test]
-    fn a_hoist_shows_at_once_and_goes_back_when_refused() {
+    fn a_role_switch_shows_at_once_and_goes_back_when_refused() {
+        let _de = gelabber_i18n::on_this_thread(gelabber_i18n::Locale::De);
+        for toggle in [Toggle::Hoist, Toggle::Mentionable] {
+            let mut p = Panel::new();
+            let role = p.detail.role(p.role()).unwrap().clone();
+            assert!(!toggle.of(&role));
+            let taken = p.toggle(toggle, true);
+            assert!(p.r.toggle(&role, toggle), "{toggle:?} ahead of the server");
+            p.answer(&taken, true);
+            assert_eq!(p.status(), Some(common::saved()));
+
+            let mut p = Panel::new();
+            let refused = p.toggle(toggle, true);
+            p.answer(&refused, false);
+            assert_eq!(p.status(), Some(common::not_saved()));
+            assert!(
+                !p.r.toggle(&role, toggle),
+                "{toggle:?} back to the server's state"
+            );
+            assert_eq!(p.refusal_toasts(), 1);
+        }
+    }
+
+    /// The two switches are apart: one's refusal leaves the other ahead.
+    #[test]
+    fn one_role_switch_leaves_the_other() {
         let _de = gelabber_i18n::on_this_thread(gelabber_i18n::Locale::De);
         let mut p = Panel::new();
         let role = p.detail.role(p.role()).unwrap().clone();
-        assert!(!role.hoist);
-        let taken = p.hoist(true);
-        assert!(p.r.hoist(&role), "ahead of the server");
-        p.answer(&taken, true);
-        assert_eq!(p.status(), Some(common::saved()));
-
-        let mut p = Panel::new();
-        let refused = p.hoist(true);
-        p.answer(&refused, false);
-        assert_eq!(p.status(), Some(common::not_saved()));
-        assert!(!p.r.hoist(&role), "back to the server's state");
-        assert_eq!(p.refusal_toasts(), 1);
+        let _hoist = p.toggle(Toggle::Hoist, true);
+        let mention = p.toggle(Toggle::Mentionable, true);
+        p.answer(&mention, false);
+        assert!(p.r.toggle(&role, Toggle::Hoist), "the other stays ahead");
+        assert!(!p.r.toggle(&role, Toggle::Mentionable));
     }
 
     /// Two renames, R1 then R2, which sends the whole name: R2 taken means
@@ -1435,7 +1450,7 @@ pub(super) mod tests {
     /// "Rückgängig"; it sends the value before, and the undo's own
     /// "Gespeichert." offers none.
     #[test]
-    fn undo_sends_the_switch_the_colour_and_the_hoist_back() {
+    fn undo_sends_the_switch_the_colour_and_the_role_switches_back() {
         let _de = gelabber_i18n::on_this_thread(gelabber_i18n::Locale::De);
         let lena: Uuid = crate::app::testkit::LENA.parse().unwrap();
         let (mut p, _api, log) = Panel::serving();
@@ -1496,21 +1511,27 @@ pub(super) mod tests {
             ]
         );
 
-        p.frame(|_, app, r, detail| {
-            write_hoist(app, r, detail.server.id, id, true, Some(false));
-        });
-        p.settled();
-        assert_eq!(action(&p).as_deref(), Some(texts::roles_undo()));
-        press_undo(&mut p);
-        p.settled();
-        assert_eq!(action(&p), None);
-        let hoists: Vec<serde_json::Value> = sent(&log, &path).into_iter().skip(4).collect();
-        assert_eq!(
-            hoists,
-            [
-                serde_json::json!({"hoist": true}),
-                serde_json::json!({"hoist": false})
-            ]
-        );
+        for (toggle, field, skip) in [
+            (Toggle::Hoist, "hoist", 4),
+            (Toggle::Mentionable, "mentionable", 6),
+        ] {
+            p.frame(|_, app, r, detail| {
+                write_toggle(app, r, detail.server.id, (id, toggle), true, Some(false));
+            });
+            p.settled();
+            assert_eq!(action(&p).as_deref(), Some(texts::roles_undo()));
+            press_undo(&mut p);
+            p.settled();
+            assert_eq!(action(&p), None);
+            let written: Vec<serde_json::Value> =
+                sent(&log, &path).into_iter().skip(skip).collect();
+            assert_eq!(
+                written,
+                [
+                    serde_json::json!({ field: true }),
+                    serde_json::json!({ field: false })
+                ]
+            );
+        }
     }
 }

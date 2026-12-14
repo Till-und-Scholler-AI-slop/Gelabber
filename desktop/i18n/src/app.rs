@@ -145,7 +145,6 @@ crate::strings! {
     notify_direct_message = "Direktnachricht" | "Direct message";
     notify_channel = "Kanal" | "Channel";
     notify_someone = "Jemand" | "Someone";
-    notify_mention_unknown = "Unbekannt" | "Unknown";
 
     // Push-to-talk through the desktop portal (native only).
     ptt_cancelled = "Abgebrochen." | "Cancelled.";

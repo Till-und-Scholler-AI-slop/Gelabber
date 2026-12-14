@@ -19,6 +19,8 @@ pub enum Inline {
     },
     /// A lower-cased user id.
     Mention(String),
+    /// A lower-cased role id (`<@&id>`, GEL-107).
+    RoleMention(String),
     Everyone,
     Here,
 }
@@ -258,8 +260,13 @@ fn inline(src: &[char], depth: usize) -> Vec<Inline> {
             continue;
         }
         if c == '<' {
-            if let Some((id, len)) = mention_at(src, i) {
-                push(&mut out, &mut text, Inline::Mention(id));
+            if let Some((id, role, len)) = mention_at(src, i) {
+                let node = if role {
+                    Inline::RoleMention(id)
+                } else {
+                    Inline::Mention(id)
+                };
+                push(&mut out, &mut text, node);
                 i += len;
                 continue;
             }
@@ -372,7 +379,7 @@ fn find_closer(src: &[char], from: usize, mark: Mark) -> Option<usize> {
             continue;
         }
         if c == '<' {
-            if let Some((_, len)) = mention_at(src, j) {
+            if let Some((_, _, len)) = mention_at(src, j) {
                 j += len;
                 continue;
             }
@@ -431,13 +438,15 @@ fn code_span_end(src: &[char], i: usize, run: usize) -> Option<usize> {
     None
 }
 
-/// `<@uuid>`: the lower-cased id and the token length.
-fn mention_at(src: &[char], i: usize) -> Option<(String, usize)> {
+/// `<@uuid>`, or `<@&uuid>` for a role: the lower-cased id, whether it is
+/// a role's and the token length.
+fn mention_at(src: &[char], i: usize) -> Option<(String, bool, usize)> {
     if !starts_with(src, i, "<@") {
         return None;
     }
+    let role = src.get(i + 2) == Some(&'&');
     let groups = [8, 4, 4, 4, 12];
-    let mut j = i + 2;
+    let mut j = i + 2 + usize::from(role);
     let mut id = String::new();
     for (n, len) in groups.iter().enumerate() {
         for _ in 0..*len {
@@ -456,7 +465,7 @@ fn mention_at(src: &[char], i: usize) -> Option<(String, usize)> {
             j += 1;
         }
     }
-    (src.get(j) == Some(&'>')).then_some((id, j + 1 - i))
+    (src.get(j) == Some(&'>')).then_some((id, role, j + 1 - i))
 }
 
 fn url_char(c: char) -> bool {
@@ -572,7 +581,7 @@ pub fn links(src: &str) -> Vec<String> {
 
 /// `plainText`: the message as one line for a reply line, a preview or a
 /// notification. The formatting marks go, a spoiler stays hidden as `▒▒▒`
-/// and mentions stay tokens for `readable_mentions`.
+/// and mentions stay tokens for `mentions::readable`.
 pub fn plain_text(src: &str) -> String {
     fn inline(nodes: &[Inline], out: &mut String) {
         for node in nodes {
@@ -582,6 +591,11 @@ pub fn plain_text(src: &str) -> String {
                 }
                 Inline::Mention(id) => {
                     out.push_str("<@");
+                    out.push_str(id);
+                    out.push('>');
+                }
+                Inline::RoleMention(id) => {
+                    out.push_str("<@&");
                     out.push_str(id);
                     out.push('>');
                 }
@@ -646,8 +660,8 @@ mod tests {
         assert_eq!(plain_text("sag ||Snape stirbt|| nicht"), "sag ▒▒▒ nicht");
         let id = "0b9e4a9c-58e2-4f4e-9d65-9b3b0b8c7d11";
         assert_eq!(
-            plain_text(&format!("hi <@{id}> @here <https://a.b/>")),
-            format!("hi <@{id}> @here https://a.b/")
+            plain_text(&format!("hi <@{id}> <@&{id}> @here <https://a.b/>")),
+            format!("hi <@{id}> <@&{id}> @here https://a.b/")
         );
     }
 
@@ -727,6 +741,18 @@ mod tests {
         assert_eq!(
             parse_inline(&format!("hi <@{}>!", id.to_uppercase())),
             vec![text("hi "), Inline::Mention(id.into()), text("!")]
+        );
+        // A role's token (GEL-107); in code or escaped it is text.
+        assert_eq!(
+            parse_inline(&format!("an <@&{}>!", id.to_uppercase())),
+            vec![text("an "), Inline::RoleMention(id.into()), text("!")]
+        );
+        assert_eq!(
+            parse_inline(&format!("`<@&{id}>` \\<@&{id}>")),
+            vec![
+                Inline::Code(format!("<@&{id}>")),
+                text(&format!(" <@&{id}>"))
+            ]
         );
         assert_eq!(
             parse_inline("@everyone mail@here"),

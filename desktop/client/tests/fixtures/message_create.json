@@ -15,5 +15,6 @@
   "reactions": [],
   "mentions": [],
   "mention_everyone": false,
+  "mention_roles": [],
   "nonce": "00000000-0000-4000-8000-000000000011"
 }
