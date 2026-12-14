@@ -62,6 +62,25 @@ export function rolesOf(
   return server.roles.filter((role) => held.has(role.id)).sort(byPosition);
 }
 
+/** The role whose colour the member's name takes (GEL-321): their highest
+ * custom role. Every role has a colour; without one the name keeps the
+ * text colour. */
+export function topRole(
+  member: Pick<Member, "role_ids">,
+  server: Roles,
+): ServerRole | null {
+  return rolesOf(member, server)[0] ?? null;
+}
+
+/** The role the member is listed under while online (GEL-321): their
+ * highest role shown apart in the member list. */
+export function groupRole(
+  member: Pick<Member, "role_ids">,
+  server: Roles,
+): ServerRole | null {
+  return rolesOf(member, server).find((role) => role.hoist) ?? null;
+}
+
 /** Whether the member may see the channel, the rule of `Membership::sees`:
  * the owner sees everything, everyone sees a channel that is not limited,
  * and a limited one needs one of its roles. */

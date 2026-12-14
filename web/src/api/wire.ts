@@ -120,6 +120,7 @@ const isRole: Check<ServerRole> = (value): value is ServerRole =>
   text(value.color) &&
   texts(value.permissions) &&
   count(value.position) &&
+  flag(value.hoist) &&
   text(value.created_at);
 
 export const isServerDetail: Check<ServerDetail> = (

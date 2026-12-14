@@ -32,6 +32,7 @@ pub enum Icon {
     Sidebar,
     Search,
     Send,
+    Back,
     ArrowDown,
     Close,
     HangUp,
@@ -66,10 +67,11 @@ pub enum Icon {
     Compass,
     Image,
     External,
+    Crown,
 }
 
 impl Icon {
-    pub const ALL: [Icon; 62] = [
+    pub const ALL: [Icon; 64] = [
         Icon::Hash,
         Icon::Speaker,
         Icon::Plus,
@@ -98,6 +100,7 @@ impl Icon {
         Icon::Sidebar,
         Icon::Search,
         Icon::Send,
+        Icon::Back,
         Icon::ArrowDown,
         Icon::Close,
         Icon::HangUp,
@@ -132,6 +135,7 @@ impl Icon {
         Icon::Compass,
         Icon::Image,
         Icon::External,
+        Icon::Crown,
     ];
 
     /// The SVG source, drawn in white so a tint gives it its colour.
@@ -165,6 +169,7 @@ impl Icon {
             Icon::Sidebar => include_bytes!("../assets/icons/sidebar.svg"),
             Icon::Search => include_bytes!("../assets/icons/search.svg"),
             Icon::Send => include_bytes!("../assets/icons/send.svg"),
+            Icon::Back => include_bytes!("../assets/icons/back.svg"),
             Icon::ArrowDown => include_bytes!("../assets/icons/arrow-down.svg"),
             Icon::Close => include_bytes!("../assets/icons/close.svg"),
             Icon::HangUp => include_bytes!("../assets/icons/hang-up.svg"),
@@ -199,6 +204,7 @@ impl Icon {
             Icon::Compass => include_bytes!("../assets/icons/compass.svg"),
             Icon::Image => include_bytes!("../assets/icons/image.svg"),
             Icon::External => include_bytes!("../assets/icons/external.svg"),
+            Icon::Crown => include_bytes!("../assets/icons/crown.svg"),
         }
     }
 }

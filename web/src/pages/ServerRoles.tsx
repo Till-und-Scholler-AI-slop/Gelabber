@@ -602,6 +602,30 @@ function CustomRolePanel({
     );
   };
 
+  /** Shows the role apart in the member list or not (GEL-321); an undo
+   * offers no undo of its own. */
+  const rehoist = (hoist = !latest().hoist, undo = false) => {
+    status.clear();
+    update.mutate(
+      { id: role.id, patch: { hoist } },
+      {
+        onSuccess: () =>
+          status.show(
+            savedLine(
+              tc("saved"),
+              undo
+                ? undefined
+                : {
+                    label: t("roles.undo"),
+                    onClick: () => rehoist(!hoist, true),
+                  },
+            ),
+          ),
+        onError: saved.onError,
+      },
+    );
+  };
+
   const toggle = useFlagSwitch(
     server,
     role.id,
@@ -751,6 +775,19 @@ function CustomRolePanel({
                   />
                 ))}
               </div>
+            </div>
+            <div className="roles-editor__group">
+              <label className="ui-choice-row ui-choice-row--between roles-hoist">
+                <span className="ui-choice-text">
+                  {t("roles.hoistLabel")}
+                  <small>{t("roles.hoistHint")}</small>
+                </span>
+                <Switch
+                  checked={role.hoist}
+                  disabled={locked}
+                  onChange={() => rehoist()}
+                />
+              </label>
             </div>
             <PermissionSwitches
               checked={(permission) => owned.has(permission)}

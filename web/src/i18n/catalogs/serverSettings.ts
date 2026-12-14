@@ -75,6 +75,9 @@ export const serverSettings = defineCatalog(
       "Du hast diese Rolle selbst. „Server verwalten“ behältst du danach nur über deine anderen Rollen.",
     "roles.ownManageConfirm": "Abschalten",
     "roles.colorLabel": "Farbe",
+    "roles.hoistLabel": "In der Mitgliederliste getrennt anzeigen",
+    "roles.hoistHint":
+      "Wer die Rolle hat und online ist, steht in der Mitgliederliste unter ihr.",
     "roles.permissionsLabel": "Rechte",
     "roles.inherited": "über „{role}“",
     "roles.ownerText":
@@ -274,6 +277,9 @@ export const serverSettings = defineCatalog(
       "You hold this role yourself. Afterwards you keep “Manage server” only through your other roles.",
     "roles.ownManageConfirm": "Switch off",
     "roles.colorLabel": "Colour",
+    "roles.hoistLabel": "Show members separately in the member list",
+    "roles.hoistHint":
+      "Online members with this role are listed under it in the member list.",
     "roles.permissionsLabel": "Permissions",
     "roles.inherited": "via “{role}”",
     "roles.ownerText":

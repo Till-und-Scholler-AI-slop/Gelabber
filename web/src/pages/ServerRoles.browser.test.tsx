@@ -20,6 +20,7 @@ const role = (id: string, name: string, position: number): ServerRole => ({
   color: "blue",
   permissions: [],
   position,
+  hoist: false,
   created_at,
 });
 const member = (user_id: string, role_ids: string[]): Member => ({
@@ -430,4 +431,27 @@ it("keeps one's own last Server verwalten", async () => {
     .element(page.getByRole("button", { name: "Mitglieder hinzufügen" }))
     .toBeEnabled();
   expect(memberWrites).toEqual([]);
+});
+
+it("lists a role apart in the member list from its switch (GEL-321)", async () => {
+  await renderEditor(SERVER, "r-guest");
+  const hoist = page.getByRole("switch", {
+    name: /In der Mitgliederliste getrennt anzeigen/,
+  });
+  await expect.element(hoist).not.toBeChecked();
+  await hoist.click();
+  await expect.element(hoist).toBeChecked();
+  // Undone once, like a colour.
+  await page.getByRole("button", { name: "Rückgängig" }).click();
+  await expect.element(hoist).not.toBeChecked();
+  await expect
+    .poll(() => patches)
+    .toEqual([
+      ["r-guest", { hoist: true }],
+      ["r-guest", { hoist: false }],
+    ]);
+
+  // A role above one's own stays as it is.
+  await page.getByRole("button", { name: /^Admins/ }).click();
+  await expect.element(hoist).toBeDisabled();
 });

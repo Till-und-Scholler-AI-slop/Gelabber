@@ -598,3 +598,13 @@ export function ExternalIcon(props: IconProps) {
     </svg>
   );
 }
+
+/** The server's owner in the member list (GEL-321). */
+export function CrownIcon(props: IconProps) {
+  return (
+    <svg {...base(props)}>
+      <path d="M3 7.5 7.5 11 12 5l4.5 6L21 7.5 19 17H5Z" />
+      <path d="M5 20.5h14" />
+    </svg>
+  );
+}

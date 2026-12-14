@@ -83,6 +83,9 @@ export type ServerRole = {
   color: RoleColor;
   permissions: Permission[];
   position: number;
+  /** "In der Mitgliederliste getrennt anzeigen" (GEL-321): online holders
+   * are listed under the role. */
+  hoist: boolean;
   created_at: string;
 };
 
@@ -159,6 +162,7 @@ export type CreateRoleInput = {
   name: string;
   color: RoleColor;
   permissions?: Permission[];
+  hoist?: boolean;
 };
 
 /** Full replacement of the fields given. */
@@ -166,6 +170,7 @@ export type UpdateRoleInput = {
   name?: string;
   color?: RoleColor;
   permissions?: Permission[];
+  hoist?: boolean;
 };
 
 export type MemberRoles = {

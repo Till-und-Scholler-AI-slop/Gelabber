@@ -12,6 +12,7 @@ export const members = defineCatalog(
     "panel.keyHint":
       "Pfeiltasten hoch und runter wechseln zwischen den Mitgliedern.",
     "row.profileLabel": "Profil von {name}",
+    "row.ownerProfileLabel": "Profil von {name}, Inhaber",
     "row.you": "Du",
     "row.live": "Live",
     "row.liveIn": "Live in {channel}",
@@ -56,6 +57,7 @@ export const members = defineCatalog(
     "panel.countLabel": "Members ({count})",
     "panel.keyHint": "The up and down arrow keys move between members.",
     "row.profileLabel": "{name}’s profile",
+    "row.ownerProfileLabel": "{name}’s profile, owner",
     "row.you": "You",
     "row.live": "Live",
     "row.liveIn": "Live in {channel}",

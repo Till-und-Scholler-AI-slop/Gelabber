@@ -9,6 +9,7 @@ import { HashIcon, LockIcon, SpeakerIcon } from "../components/Icons.tsx";
 import { LoadError } from "../components/LoadError.tsx";
 import { NoAccess } from "../components/NoAccess.tsx";
 import { MemberPanel, MemberPanelToggle } from "../components/MemberPanel.tsx";
+import { AuthorColors } from "../components/messagePaneContext.ts";
 import { MessagePane } from "../components/MessagePane.tsx";
 import "../components/chat.css";
 import { Redirect } from "../components/Redirect.tsx";
@@ -27,7 +28,7 @@ import { channelPlace, usePlaceTitle } from "../messages/unreadIndicators.ts";
 import { useLastChannel } from "../servers/lastChannel.ts";
 import { can } from "../servers/permissions.ts";
 import { useServer } from "../servers/queries.ts";
-import { membersWhoSee } from "../servers/roles.ts";
+import { membersWhoSee, topRole } from "../servers/roles.ts";
 import { channelOrder } from "../servers/rows.ts";
 import type { Channel, ServerDetail } from "../servers/types.ts";
 import { useTypingInput } from "../ws/useLive.ts";
@@ -240,31 +241,44 @@ function TextChat({
       })),
     [server, channel],
   );
+  // Author names take their highest role's colour (GEL-321).
+  const authorColors = useMemo(
+    () =>
+      new Map(
+        server.members.flatMap((m) => {
+          const role = topRole(m, server);
+          return role ? [[m.user_id, role.color] as const] : [];
+        }),
+      ),
+    [server],
+  );
   return (
-    <MessagePane
-      key={channel.id}
-      title={title}
-      notice={notice}
-      actions={actions}
-      channelId={channel.id}
-      channelName={channel.name}
-      path={conversationPath({ serverId: server.id, channelId: channel.id })}
-      voice={voice}
-      canSend={canWrite}
-      canSendFiles={can(server, "send_files")}
-      canModerate={can(server, "manage_messages")}
-      canMentionEveryone={can(server, "mention_everyone")}
-      members={members}
-      mentionable={mentionable}
-      notify={{
-        scope: "channel",
-        id: channel.id,
-        name: voice ? channel.name : `#${channel.name}`,
-        serverId: server.id,
-      }}
-      footer={<TypingBar channelId={channel.id} members={server.members} />}
-      onDraftChange={typing.onChange}
-      onDraftStop={typing.stop}
-    />
+    <AuthorColors.Provider value={authorColors}>
+      <MessagePane
+        key={channel.id}
+        title={title}
+        notice={notice}
+        actions={actions}
+        channelId={channel.id}
+        channelName={channel.name}
+        path={conversationPath({ serverId: server.id, channelId: channel.id })}
+        voice={voice}
+        canSend={canWrite}
+        canSendFiles={can(server, "send_files")}
+        canModerate={can(server, "manage_messages")}
+        canMentionEveryone={can(server, "mention_everyone")}
+        members={members}
+        mentionable={mentionable}
+        notify={{
+          scope: "channel",
+          id: channel.id,
+          name: voice ? channel.name : `#${channel.name}`,
+          serverId: server.id,
+        }}
+        footer={<TypingBar channelId={channel.id} members={server.members} />}
+        onDraftChange={typing.onChange}
+        onDraftStop={typing.stop}
+      />
+    </AuthorColors.Provider>
   );
 }

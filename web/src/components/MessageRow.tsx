@@ -75,9 +75,11 @@ import {
 import { plainText } from "../messages/markdown.ts";
 import {
   AttemptActionsContext,
+  AuthorColors,
   ConversationPath,
   JumpTo,
 } from "./messagePaneContext.ts";
+import { RoleName } from "./RoleDot.tsx";
 import { copyLink } from "./copyLink.ts";
 import { InviteCards } from "./InviteCard.tsx";
 import { formatClock, formatFull, formatWhen } from "./messageTime.ts";
@@ -207,6 +209,7 @@ function MessageRowContent({
   // the list's arrow keys announce the message they land on (GEL-438).
   const id = useId();
   const whoId = `${id}who`;
+  const authorColor = useContext(AuthorColors).get(message.author.id) ?? null;
   const textId = `${id}text`;
   const whenId = `${id}when`;
   const editOpener = useRef<HTMLElement | null>(null);
@@ -613,7 +616,7 @@ function MessageRowContent({
         {reply ? <ReplyHeader reply={reply} /> : null}
         <div className="flex flex-wrap items-baseline gap-2">
           <span id={whoId} className="lr-message-author">
-            {message.author.name}
+            <RoleName color={authorColor}>{message.author.name}</RoleName>
           </span>
           <span id={whenId} className="contents">
             {status ?? (

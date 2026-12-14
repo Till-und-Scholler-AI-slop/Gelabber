@@ -243,6 +243,7 @@ describe("everything a server sends, filled in", () => {
           color: "blue",
           permissions: ["moderate_members"],
           position: 0,
+          hoist: true,
           created_at: "2026-01-01T00:00:00Z",
         },
       ],

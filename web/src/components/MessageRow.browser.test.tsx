@@ -45,6 +45,7 @@ import { resetEditDrafts } from "./editDrafts.ts";
 import { MentionContext } from "./mentionContext.ts";
 import {
   AttemptActionsContext,
+  AuthorColors,
   ConversationPath,
 } from "./messagePaneContext.ts";
 import { MessageRow } from "./MessageRow.tsx";
@@ -846,5 +847,34 @@ describe("a message that was not sent (GEL-216)", () => {
     } finally {
       resetPendingMessages();
     }
+  });
+});
+
+describe("the author's role colour (GEL-321)", () => {
+  const author = (colors?: Map<string, "violet">) => {
+    const row = rowElement(message, () => {});
+    return colors ? (
+      <AuthorColors.Provider value={colors}>{row}</AuthorColors.Provider>
+    ) : (
+      row
+    );
+  };
+
+  it("names the author in their highest role's colour in a server channel", async () => {
+    const screen = await render(author(new Map([["u1", "violet"]])));
+    const name = screen.container.querySelector(".lr-message-author");
+    expect(name?.textContent).toBe("Ada");
+    expect(
+      name
+        ?.querySelector<HTMLElement>(".role-name")
+        ?.style.getPropertyValue("--role-name"),
+    ).toBe("var(--lr-role-violet-name)");
+  });
+
+  it("leaves names in a DM without a role colour", async () => {
+    const screen = await render(author());
+    const name = screen.container.querySelector(".lr-message-author");
+    expect(name?.textContent).toBe("Ada");
+    expect(name?.querySelector(".role-name")).toBeNull();
   });
 });
