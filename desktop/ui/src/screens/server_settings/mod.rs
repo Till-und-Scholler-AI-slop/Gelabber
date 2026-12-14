@@ -37,7 +37,7 @@ use crate::widgets::{
 };
 
 /// `PERMISSIONS` of servers/permissions.ts, in canonical order.
-const PERMISSIONS: [(Permission, Text, Text); 10] = [
+const PERMISSIONS: [(Permission, Text, Text); 11] = [
     (
         Permission::Administrator,
         texts::permission_administrator_label,
@@ -52,6 +52,11 @@ const PERMISSIONS: [(Permission, Text, Text); 10] = [
         Permission::ModerateMembers,
         texts::permission_moderate_members_label,
         texts::permission_moderate_members_hint,
+    ),
+    (
+        Permission::CreateInvites,
+        texts::permission_create_invites_label,
+        texts::permission_create_invites_hint,
     ),
     (
         Permission::ManageChannels,
@@ -1092,8 +1097,13 @@ pub(crate) fn invite_line(invite: &Invite, now_ms: f64) -> String {
 fn invites(ui: &mut Ui, app: &mut AppCtx, s: &mut State, detail: &ServerDetail) {
     let theme = Theme::of(ui.ctx());
     let c = &theme.c;
+    let may_invite = app.client.with_state(|s| {
+        s.server(detail.server.id)
+            .unwrap_or(&detail.server)
+            .can(Permission::CreateInvites)
+    });
     controls::row(ui, 12.0, 36.0, |ui| {
-        if ui.add(Button::new(texts::invites_create())).clicked() {
+        if may_invite && ui.add(Button::new(texts::invites_create())).clicked() {
             s.inviting = Some(Box::new(crate::screens::shell::dialogs::InviteState::new(
                 detail.server.id,
                 &detail.server.name,
@@ -2104,7 +2114,7 @@ mod tests {
             ]})
         );
         wait_for(&mut harness, "the included notes", |h| {
-            h.query_all_by_label("in „Administrator“ enthalten").count() == 9
+            h.query_all_by_label("in „Administrator“ enthalten").count() == 10
         });
         assert_eq!(
             switch(&harness, "Administrator"),

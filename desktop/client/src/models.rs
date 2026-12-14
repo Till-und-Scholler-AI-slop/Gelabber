@@ -453,6 +453,8 @@ pub enum Permission {
     GoLive,
     /// Kick and ban.
     ModerateMembers,
+    /// Create invite links (GEL-327).
+    CreateInvites,
     /// A permission this client does not know yet.
     #[serde(other)]
     Unknown,
@@ -460,10 +462,11 @@ pub enum Permission {
 
 impl Permission {
     /// The canonical order the server serialises (`servers/permissions.rs`).
-    pub const ALL: [Permission; 10] = [
+    pub const ALL: [Permission; 11] = [
         Self::Administrator,
         Self::ManageServer,
         Self::ModerateMembers,
+        Self::CreateInvites,
         Self::ManageChannels,
         Self::ManageMessages,
         Self::MentionEveryone,

@@ -485,10 +485,16 @@ fn roles_and_limited_channels() {
     );
 
     // The canonical order of the server: administrator first (GEL-319),
-    // moderate_members after manage_server.
-    assert_eq!(Permission::ALL.len(), 10);
+    // moderate_members after manage_server, create_invites after it
+    // (GEL-327).
+    assert_eq!(Permission::ALL.len(), 11);
     assert_eq!(Permission::ALL[0], Permission::Administrator);
     assert_eq!(Permission::ALL[2], Permission::ModerateMembers);
+    assert_eq!(Permission::ALL[3], Permission::CreateInvites);
+    assert_eq!(
+        serde_json::to_value(Permission::CreateInvites).unwrap(),
+        "create_invites"
+    );
     assert_eq!(
         serde_json::to_value(Permission::ModerateMembers).unwrap(),
         "moderate_members"
