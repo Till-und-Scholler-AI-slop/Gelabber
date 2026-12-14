@@ -401,6 +401,12 @@ pub async fn revision<'e, E: sqlx::Executor<'e, Database = sqlx::Postgres>>(
         .bind(server_id).bind(user_id).bind(crate::servers::permissions::Permissions::ALL.bits()).fetch_optional(db).await?)
 }
 
+/// [`Membership::history_from`] by a [`revision`] (GEL-607).
+pub fn revision_history_from((joined_at, bits): (DateTime<Utc>, i32)) -> Option<DateTime<Utc>> {
+    let held = Permissions::from(bits).effective();
+    (!held.contains(Permission::ReadHistory)).then_some(joined_at)
+}
+
 /// [`revision`] for several servers in one query. A server the user is no
 /// longer a member of (or that is gone or blocked) has no entry.
 pub async fn revisions<'e, E: sqlx::Executor<'e, Database = sqlx::Postgres>>(

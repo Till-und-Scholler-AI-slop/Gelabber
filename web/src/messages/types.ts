@@ -67,6 +67,9 @@ export type Message = {
 export type Reply = {
   id: string;
   deleted: boolean;
+  /** The original is from before the reader joined, and they may not read
+   *  older history (GEL-607). The server also says `deleted`. */
+  unavailable?: boolean;
   author?: { id: string; name: string };
   excerpt?: string;
   has_attachment?: boolean;
@@ -111,7 +114,10 @@ export function asReply(value: unknown): Reply | null {
   if (value === null || typeof value !== "object") return null;
   const reply = value as Partial<Reply>;
   if (typeof reply.id !== "string") return null;
-  if (reply.deleted === true) return { id: reply.id, deleted: true };
+  if (reply.deleted === true)
+    return reply.unavailable === true
+      ? { id: reply.id, deleted: true, unavailable: true }
+      : { id: reply.id, deleted: true };
   const author =
     reply.author &&
     typeof reply.author.id === "string" &&

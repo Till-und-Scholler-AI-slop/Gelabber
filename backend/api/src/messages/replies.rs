@@ -5,7 +5,10 @@
 //! deleted meanwhile still goes through, and the answer says nothing about
 //! messages elsewhere. Payloads carry a compact preview of the original, filled in
 //! after the row query like attachments, so the history SQL stays as is.
+//! An original written before a reader without `read_history` joined is
+//! quoted to them as unavailable (GEL-607).
 
+use chrono::{DateTime, Utc};
 use serde::Serialize;
 use sqlx::{FromRow, PgExecutor};
 use uuid::Uuid;
@@ -23,11 +26,19 @@ pub struct ReplyAuthor {
 }
 
 /// The answered message as the reply header shows it. A deleted original
-/// is only `{id, deleted: true}`.
+/// is only `{id, deleted: true}`, one the reader may not read
+/// `{id, deleted: true, unavailable: true}`: clients before v0.19 show it
+/// as deleted.
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]
 pub struct Reply {
     pub id: Uuid,
     pub deleted: bool,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub unavailable: bool,
+    /// When the original was written: the gateway compares it with each
+    /// reader's history cut ([`Reader::from`]).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub created_at: Option<DateTime<Utc>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub author: Option<ReplyAuthor>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -44,11 +55,23 @@ pub struct Reply {
     pub own_excerpt: Option<String>,
 }
 
+/// Who reads a quote.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Reader {
+    /// The original's author reads their own text of it (GEL-21).
+    pub id: Uuid,
+    /// Where the reader's history starts
+    /// ([`crate::messages::MessagingChannel::history_from`]): an original
+    /// written before is unavailable to them.
+    pub from: Option<DateTime<Utc>>,
+}
+
 #[derive(Debug, FromRow)]
 struct ReplyRow {
     message_id: Uuid,
     reply_to: Uuid,
     original_id: Option<Uuid>,
+    original_created_at: Option<DateTime<Utc>>,
     author_id: Option<Uuid>,
     author_name: Option<String>,
     content: Option<String>,
@@ -67,6 +90,8 @@ impl From<ReplyRow> for Reply {
         Self {
             id: row.reply_to,
             deleted: false,
+            unavailable: false,
+            created_at: row.original_created_at,
             author: Some(ReplyAuthor { id, name }),
             excerpt: Some(excerpt(&content)),
             has_attachment: row.has_attachment,
@@ -81,6 +106,8 @@ impl Reply {
         Self {
             id,
             deleted: true,
+            unavailable: false,
+            created_at: None,
             author: None,
             excerpt: None,
             has_attachment: false,
@@ -89,11 +116,25 @@ impl Reply {
         }
     }
 
+    /// The quote of an original the reader may not read (GEL-607).
+    pub fn unavailable(id: Uuid) -> Self {
+        Self {
+            unavailable: true,
+            ..Self::deleted(id)
+        }
+    }
+
     /// The quote as `reader` reads it: the original's author reads their own
-    /// text of it (GEL-21), everyone else the shared one.
-    pub fn read_by(&mut self, reader: Option<Uuid>) {
+    /// text of it (GEL-21), everyone else the shared one, and nobody one
+    /// written before their history starts.
+    pub fn read_by(&mut self, reader: Reader) {
+        if let (Some(from), Some(at)) = (reader.from, self.created_at)
+            && at < from
+        {
+            *self = Self::unavailable(self.id);
+        }
         if let (Some(author), Some(own)) = (&self.author, &self.own_excerpt)
-            && Some(author.id) == reader
+            && author.id == reader.id
         {
             self.excerpt = Some(own.clone());
         }
@@ -140,7 +181,7 @@ fn mask_spoilers(line: &str) -> String {
 // is answered as deleted rather than leaking another channel's text. Its
 // author's own text (GEL-21) comes along for [`Reply::read_by`].
 const REPLIES_SQL: &str = "SELECT m.id AS message_id, m.reply_to, o.id AS original_id, \
-        o.author_id, u.name AS author_name, o.content, \
+        o.created_at AS original_created_at, o.author_id, u.name AS author_name, o.content, \
         o.sender_only_content AS own_content, \
         EXISTS (SELECT 1 FROM attachments a WHERE a.message_id = o.id) AS has_attachment, \
         o.gif IS NOT NULL AS has_gif \
@@ -155,7 +196,7 @@ const REPLIES_SQL: &str = "SELECT m.id AS message_id, m.reply_to, o.id AS origin
 pub async fn for_messages(
     db: impl PgExecutor<'_>,
     messages: &mut [Message],
-    reader: Option<Uuid>,
+    reader: Option<Reader>,
 ) -> Result<(), ApiError> {
     let ids: Vec<Uuid> = messages.iter().map(|m| m.id).collect();
     if ids.is_empty() {
@@ -170,7 +211,9 @@ pub async fn for_messages(
         .map(|row| {
             let message_id = row.message_id;
             let mut reply = Reply::from(row);
-            reply.read_by(reader);
+            if let Some(reader) = reader {
+                reply.read_by(reader);
+            }
             (message_id, reply)
         })
         .collect();

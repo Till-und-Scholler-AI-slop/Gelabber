@@ -75,6 +75,8 @@ export const chat = defineCatalog(
     "row.queued": "Wird gesendet, sobald die Verbindung steht",
     "row.cancel": "Abbrechen",
     "row.replyDeleted": "Die ursprüngliche Nachricht wurde gelöscht.",
+    "row.replyUnavailable":
+      "Die ursprüngliche Nachricht ist von vor deinem Beitritt.",
     "row.replyAttachment": "Anhang",
     "row.replyLabel": "Antwort auf {name}: {summary}. Zur Nachricht springen",
     "row.failed": "Diese Nachricht kann nicht angezeigt werden.",
@@ -399,6 +401,7 @@ export const chat = defineCatalog(
     "row.queued": "Will be sent once connected",
     "row.cancel": "Cancel",
     "row.replyDeleted": "The original message was deleted.",
+    "row.replyUnavailable": "The original message is from before you joined.",
     "row.replyAttachment": "Attachment",
     "row.replyLabel": "Reply to {name}: {summary}. Jump to message",
     "row.failed": "This message cannot be shown.",
