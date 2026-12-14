@@ -77,6 +77,7 @@ use crate::servers::membership::{self, Membership};
 use crate::servers::permissions::Permission;
 use crate::state::AppState;
 
+use self::replies::Reader;
 use self::validate::Cursor;
 
 pub fn router() -> Router<AppState> {
@@ -378,7 +379,7 @@ async fn list_messages(
     )
     .await?;
     attachments::for_messages(&state.db, &mut page.messages).await?;
-    replies::for_messages(&state.db, &mut page.messages, Some(user.id)).await?;
+    replies::for_messages(&state.db, &mut page.messages, Some(access.reader(user.id))).await?;
     previews::for_messages(&state.db, &mut page.messages).await?;
     Ok(Json(page))
 }
@@ -398,7 +399,7 @@ async fn create_message(
     // A send repeated by a client that could not tell whether the first
     // one arrived (GEL-306) answers with that message, before the checks
     // and side effects of a new one: its uploads are bound by now.
-    let (db, author) = (state.db.clone(), user.id);
+    let (db, author) = (state.db.clone(), access.reader(user.id));
     if let Some(sent) = sent_before(&db, channel_id, author, nonce).await? {
         return Ok(Json(sent).into_response());
     }
@@ -592,7 +593,7 @@ async fn send_message(
         access.event_server_id(),
         EventKind::C,
         &mut message,
-        Some(user.id),
+        Some(access.reader(user.id)),
     )
     .await?;
     tx.commit().await?;
@@ -861,7 +862,7 @@ async fn update_message(
         access.event_server_id(),
         EventKind::E,
         &mut message,
-        Some(user.id),
+        Some(access.reader(user.id)),
     )
     .await?;
     // The event shows open reactions; the answer the caller's hidden ones too.
@@ -940,7 +941,8 @@ async fn describe_only(
     if !changed {
         // Someone else's request already wrote these texts.
         tx.rollback().await?;
-        replies::for_messages(&state.db, std::slice::from_mut(&mut message), Some(user_id)).await?;
+        let reader = Some(access.reader(user_id));
+        replies::for_messages(&state.db, std::slice::from_mut(&mut message), reader).await?;
         previews::for_messages(&state.db, std::slice::from_mut(&mut message)).await?;
         return Ok(message);
     }
@@ -949,7 +951,7 @@ async fn describe_only(
         access.event_server_id(),
         EventKind::E,
         &mut message,
-        Some(user_id),
+        Some(access.reader(user_id)),
     )
     .await?;
     // The event shows open reactions; the answer the caller's hidden ones too.
@@ -1021,7 +1023,12 @@ async fn publish_own(
         .ok_or(ApiError::NotFound)?;
     let mut message = Message::from(row);
     message.attach(attachments::for_message(&mut *tx, message_id).await?);
-    replies::for_messages(&mut *tx, std::slice::from_mut(&mut message), Some(user_id)).await?;
+    // Own views live in DMs, which show their whole history.
+    let reader = Some(Reader {
+        id: user_id,
+        from: None,
+    });
+    replies::for_messages(&mut *tx, std::slice::from_mut(&mut message), reader).await?;
     previews::for_messages(&mut *tx, std::slice::from_mut(&mut message)).await?;
     let mut delta =
         serde_json::to_value(&message).map_err(|err| ApiError::Internal(err.to_string()))?;
@@ -1111,12 +1118,16 @@ async fn persist_event(
     server: Uuid,
     kind: EventKind,
     message: &mut Message,
-    reader: Option<Uuid>,
+    reader: Option<Reader>,
 ) -> Result<(), ApiError> {
     reactions::populate(db, message).await?;
-    // A sender-only message (#619) is read by its author alone.
+    // A sender-only message (#619) is read by its author alone, in a DM,
+    // which shows its whole history.
     let reader = if message.sender_only {
-        Some(message.author.id)
+        Some(Reader {
+            id: message.author.id,
+            from: None,
+        })
     } else {
         reader
     };
@@ -1130,7 +1141,7 @@ async fn persist_event(
         .execute(&mut *db)
         .await?;
     let mut shared = message.clone();
-    if let Some(reply) = &mut message.reply {
+    if let (Some(reply), Some(reader)) = (&mut message.reply, reader) {
         reply.read_by(reader);
     }
     // A sender-only message (#619) reaches its author through the answer
@@ -1476,6 +1487,14 @@ impl MessagingChannel {
         }
     }
 
+    /// The caller `id` as a reader of quotes (GEL-607).
+    pub(crate) fn reader(&self, id: Uuid) -> Reader {
+        Reader {
+            id,
+            from: self.history_from(),
+        }
+    }
+
     pub(crate) fn require_send_files(&self) -> Result<(), ApiError> {
         match self {
             Self::Server { member, .. } => member.require(Permission::SendFiles),
@@ -1614,15 +1633,16 @@ async fn message_for(
     {
         return Err(ApiError::NotFound);
     }
-    Ok((access, read_by(db, row, user_id).await?))
+    let reader = access.reader(user_id);
+    Ok((access, read_by(db, row, reader).await?))
 }
 
-/// `row` with its attachments, quote and link previews, as `viewer` reads
+/// `row` with its attachments, quote and link previews, as `reader` reads
 /// them.
-async fn read_by(db: &PgPool, row: MessageRow, viewer: Uuid) -> Result<Message, ApiError> {
+async fn read_by(db: &PgPool, row: MessageRow, reader: Reader) -> Result<Message, ApiError> {
     let mut message = Message::from(row);
     message.attach(attachments::for_message(db, message.id).await?);
-    replies::for_messages(db, std::slice::from_mut(&mut message), Some(viewer)).await?;
+    replies::for_messages(db, std::slice::from_mut(&mut message), Some(reader)).await?;
     previews::for_messages(db, std::slice::from_mut(&mut message)).await?;
     Ok(message)
 }
@@ -1642,11 +1662,11 @@ const MESSAGE_BY_NONCE_SQL: &str = concat!(
 async fn sent_before(
     db: &PgPool,
     channel_id: Uuid,
-    author: Uuid,
+    author: Reader,
     nonce: Uuid,
 ) -> Result<Option<Message>, ApiError> {
     let Some(row) = sqlx::query_as::<_, MessageRow>(MESSAGE_BY_NONCE_SQL)
-        .bind(author)
+        .bind(author.id)
         .bind(nonce)
         .fetch_optional(db)
         .await?

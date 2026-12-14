@@ -842,7 +842,9 @@ function ReplyHeader({ reply }: { reply: Reply }) {
     return (
       <p className="lr-reply-header is-deleted">
         <ReplyIcon size={13} />
-        <span>{t("row.replyDeleted")}</span>
+        <span>
+          {t(reply.unavailable ? "row.replyUnavailable" : "row.replyDeleted")}
+        </span>
       </p>
     );
   const summary =

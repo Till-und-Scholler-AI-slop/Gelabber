@@ -794,6 +794,19 @@ impl Gateway {
             .is_some_and(|socket| !socket.rooms.is_empty())
     }
 
+    /// Where this socket's user reads `server_id`'s history from, as of the
+    /// last access check: [`crate::servers::membership::revision_history_from`].
+    /// `None` for a DM or a server it holds no access to.
+    pub async fn history_from(
+        &self,
+        id: ConnId,
+        server_id: Uuid,
+    ) -> Option<chrono::DateTime<chrono::Utc>> {
+        let sockets = self.connections.inner.sockets.read().await;
+        let revision = *sockets.get(&id)?.access.get(&server_id)?;
+        crate::servers::membership::revision_history_from(revision)
+    }
+
     pub async fn wants_frame(&self, id: ConnId, frame: &ServerFrame) -> bool {
         let sockets = self.connections.inner.sockets.read().await;
         let Some(socket) = sockets.get(&id) else {
