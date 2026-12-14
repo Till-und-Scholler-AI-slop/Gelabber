@@ -44,6 +44,7 @@ import type {
   InvitePreview,
   Member,
   Permission,
+  RoleMembersChange,
   Server,
   ServerDetail,
   ServerRole,
@@ -1801,6 +1802,91 @@ export function setMemberRolesOptions(
   });
 }
 
+/** Each member holds the role or not as `holds` says, their roles in
+ * position order. */
+const withHolders =
+  (roleId: string, holds: (member: Member) => boolean) =>
+  (detail: ServerDetail): ServerDetail => ({
+    ...detail,
+    members: detail.members.map((member) => {
+      const held = member.role_ids.includes(roleId);
+      if (holds(member) === held) return member;
+      return {
+        ...member,
+        role_ids: held
+          ? member.role_ids.filter((id) => id !== roleId)
+          : inRoleOrder(detail, [...member.role_ids, roleId]),
+      };
+    }),
+  });
+
+/** The role or a member to add is gone: another admin deleted the role, or
+ * the member left, before this client heard of it. */
+function staleHolders(error: unknown): boolean {
+  return (
+    error instanceof ApiError &&
+    (error.code === "not_found" ||
+      (error.code === "validation_failed" && error.fields.add === "invalid"))
+  );
+}
+
+/** Gives one role to several members and takes it from others at once
+ * (GEL-88). A role write like the others, so it shares their burst. */
+export function setRoleMembersOptions(
+  client: QueryClient,
+  userId: string,
+  serverId: string,
+) {
+  const burst = roleBurst(client, userId, serverId);
+  return mutationOptions({
+    mutationKey: burst.mutationKey,
+    mutationFn: (change: RoleMembersChange) => remote.setRoleMembers(change),
+    onMutate: ({ roleId, add, remove }) => {
+      const stamp = takeStamp();
+      if (!stamp) return;
+      const snap = snapshot(client, stamp.userId, stamp.generation, serverId);
+      patchRoles(
+        client,
+        stamp.userId,
+        stamp.generation,
+        serverId,
+        withHolders(roleId, (member) =>
+          member.role_ids.includes(roleId)
+            ? !remove.includes(member.user_id)
+            : add.includes(member.user_id),
+        ),
+      );
+      return { ...stamp, snap };
+    },
+    onError: (error, _change, ctx) => {
+      if (!stampHolds(ctx)) return;
+      if (burst.failed())
+        restore(client, ctx.userId, ctx.generation, serverId, ctx.snap);
+      if (staleHolders(error))
+        refetchServer(client, ctx.userId, ctx.generation, serverId);
+      notifyError(error, translate(servers, "error.memberRolesNotSaved"));
+    },
+    onSuccess: (result, _change, ctx) => {
+      if (!stampHolds(ctx)) return;
+      if (burst.last()) {
+        const holders = new Set(result.user_ids);
+        patchRoles(
+          client,
+          ctx.userId,
+          ctx.generation,
+          serverId,
+          withHolders(result.role_id, (member) => holders.has(member.user_id)),
+        );
+      }
+      refetchList(client, ctx.userId, ctx.generation);
+    },
+    onSettled: (_data, _error, _change, ctx) => {
+      if (!stampHolds(ctx)) return;
+      settleBurst(client, ctx, serverId, burst.settled());
+    },
+  });
+}
+
 /** `ids` highest first: every role takes its index as its position, and
  * each member's roles follow the new order. */
 const inOrder =
@@ -1892,6 +1978,11 @@ export function useDeleteRole(serverId: string) {
 export function useSetMemberRoles(serverId: string) {
   const client = useQueryClient();
   return useMutation(setMemberRolesOptions(client, useUserId(), serverId));
+}
+
+export function useSetRoleMembers(serverId: string) {
+  const client = useQueryClient();
+  return useMutation(setRoleMembersOptions(client, useUserId(), serverId));
 }
 
 export function useReorderRoles(serverId: string) {

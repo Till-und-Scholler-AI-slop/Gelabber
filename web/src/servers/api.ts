@@ -18,6 +18,8 @@ import type {
   Invite,
   InvitePreview,
   MemberRoles,
+  RoleMembers,
+  RoleMembersChange,
   Server,
   ServerDetail,
   ServerRole,
@@ -174,6 +176,14 @@ export const setMemberRoles = (
   api<MemberRoles>(`/servers/${serverId}/members/${userId}/roles`, {
     method: "PUT",
     body: { role_ids: roleIds },
+  });
+
+/** Gives the role to `add` and takes it from `remove` (GEL-88); the answer
+ * is every holder after the change. */
+export const setRoleMembers = ({ roleId, add, remove }: RoleMembersChange) =>
+  api<RoleMembers>(`/roles/${roleId}/members`, {
+    method: "POST",
+    body: { add, remove },
   });
 
 /** The owner hands the server to another member (#519); the answer is the

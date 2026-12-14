@@ -24,6 +24,11 @@ import {
   outranksMember,
   outranksRole,
   pickerRoles,
+  addLock,
+  removeLock,
+  roleHolders,
+  roleCandidates,
+  matchesQuery,
   rankOf,
   switchLock,
   effectivePermissions,
@@ -43,7 +48,7 @@ import {
   sameAccess,
   seesChannel,
   toggleAccess,
-  toggleMemberRole,
+  toggleId,
   togglePermission,
 } from "./roles.ts";
 import type {
@@ -385,8 +390,8 @@ describe("roles editor helpers", () => {
   });
 
   it("adds or takes away one role of a member", () => {
-    expect(toggleMemberRole(["r-reg"], "r-mod")).toEqual(["r-reg", "r-mod"]);
-    expect(toggleMemberRole(["r-reg", "r-mod"], "r-reg")).toEqual(["r-mod"]);
+    expect(toggleId(["r-reg"], "r-mod")).toEqual(["r-reg", "r-mod"]);
+    expect(toggleId(["r-reg", "r-mod"], "r-reg")).toEqual(["r-mod"]);
   });
 });
 
@@ -640,6 +645,75 @@ describe("rank (GEL-317)", () => {
       "Gäste",
       "Helfer",
     ]);
+  });
+
+  it("locks adding a role above the actor or with a flag they lack", () => {
+    expect(addLock(who("max"), regs, ranked)).toBeNull();
+    expect(addLock(who("max"), mods, ranked)).toBe("lockedRank");
+    expect(addLock(who("max"), admins, ranked)).toBe("lockedRank");
+    // Max may edit Gäste but does not hold its send_files.
+    expect(addLock(who("max"), guests, ranked)).toBe("notHeld");
+    expect(addLock(who("lena"), admins, ranked)).toBeNull();
+  });
+
+  it("locks a remove above the actor or of their own last manage_server", () => {
+    expect(removeLock(who("max"), regs, who("mira"), ranked)).toBeNull();
+    expect(removeLock(who("max"), mods, who("mo"), ranked)).toBe("lockedRank");
+    // Kai manages the server only through Helfer: not from himself.
+    expect(removeLock(who("kai"), helpers, who("kai"), ranked)).toBe(
+      "ownManageServer",
+    );
+    expect(removeLock(who("ari"), helpers, who("kai"), ranked)).toBeNull();
+    // Max keeps manage_server through Moderation.
+    const max = { ...ranked, roles: [...ranked.roles, role("r-x", "X", 5)] };
+    const withX = {
+      ...max,
+      members: max.members.map((m) =>
+        m.user_id === "max" ? { ...m, role_ids: [...m.role_ids, "r-x"] } : m,
+      ),
+    };
+    expect(
+      removeLock(actorIn(withX, "max"), role("r-x", "X", 5), who("max"), withX),
+    ).toBeNull();
+  });
+});
+
+describe("a role's members (GEL-88)", () => {
+  const regs = role("r-reg", "Stammgäste", 0, "green");
+  const people: ServerDetail = {
+    ...server,
+    roles: [regs],
+    members: [
+      // The owner holds no custom role, even with a stale id.
+      member("lena", ["r-reg"], "owner"),
+      { ...member("mira", ["r-reg"]), name: "Mira" },
+      { ...member("max"), name: "Max Mustermann" },
+      { ...member("ada"), name: "Ada" },
+      { ...member("tom", ["r-reg"]), name: "Tom" },
+    ],
+  };
+  const ids = (members: Member[]) => members.map((m) => m.user_id);
+
+  it("lists the holders in member list order, never the owner", () => {
+    expect(ids(roleHolders(regs, people))).toEqual(["mira", "tom"]);
+    expect(roleHolders(role("r-none", "Leer", 1), people)).toEqual([]);
+  });
+
+  it("offers who does not hold it yet, never the owner", () => {
+    expect(ids(roleCandidates(regs, people, ""))).toEqual(["max", "ada"]);
+  });
+
+  it("finds candidates by a part of the name, ignoring case and spaces", () => {
+    expect(ids(roleCandidates(regs, people, "  muster "))).toEqual(["max"]);
+    expect(ids(roleCandidates(regs, people, "A"))).toEqual(["max", "ada"]);
+    expect(roleCandidates(regs, people, "lena")).toEqual([]);
+    expect(roleCandidates(regs, people, "mira")).toEqual([]);
+  });
+
+  it("matches a search anywhere in a name", () => {
+    expect(matchesQuery("Stammgäste", "GÄST")).toBe(true);
+    expect(matchesQuery("Stammgäste", "")).toBe(true);
+    expect(matchesQuery("Stammgäste", "Admin")).toBe(false);
   });
 });
 

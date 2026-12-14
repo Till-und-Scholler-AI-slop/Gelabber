@@ -1,0 +1,204 @@
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import type { ReactNode } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
+import { afterEach, describe, expect, it, vi } from "vitest";
+
+import type { PublicProfile, User } from "../auth/types.ts";
+import { setLocale } from "../i18n/locale.ts";
+import type {
+  Member,
+  Permission,
+  ServerDetail,
+  ServerRole,
+} from "../servers/types.ts";
+
+const fixture = vi.hoisted(() => ({
+  user: null as unknown as User,
+  card: undefined as PublicProfile | undefined,
+}));
+// Static markup reads a store's initial state: hand the dialog the user.
+vi.mock("../auth/session.ts", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("../auth/session.ts")>();
+  return {
+    ...actual,
+    useSession: Object.assign(
+      (select: (state: unknown) => unknown) => select({ user: fixture.user }),
+      actual.useSession,
+    ),
+  };
+});
+vi.mock("../auth/scope.ts", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../auth/scope.ts")>()),
+  useUserId: () => fixture.user.id,
+}));
+vi.mock("../profile/queries.ts", () => ({
+  useUserProfile: () => ({ data: fixture.card }),
+}));
+vi.mock("@tanstack/react-router", () => ({
+  Link: ({ children }: { children: ReactNode }) => <a href="#">{children}</a>,
+  useNavigate: () => vi.fn(),
+}));
+// Static markup never opens a popover: show the role picker's content.
+vi.mock("./ui/Popover.tsx", () => ({
+  Popover: ({ label, children }: { label: string; children: ReactNode }) => (
+    <div role="dialog" aria-label={label}>
+      {children}
+    </div>
+  ),
+}));
+
+import { MemberProfileDialog } from "./MemberProfileDialog.tsx";
+
+const created_at = "2026-09-13T00:00:00Z";
+const role = (
+  id: string,
+  name: string,
+  position: number,
+  permissions: Permission[] = [],
+): ServerRole => ({
+  id,
+  server_id: "s1",
+  name,
+  color: "blue",
+  permissions,
+  position,
+  created_at,
+});
+const member = (
+  user_id: string,
+  name: string,
+  role_ids: string[] = [],
+): Member => ({
+  user_id,
+  name,
+  avatar_url: null,
+  joined_at: created_at,
+  role: user_id === "lena" ? "owner" : "member",
+  role_ids,
+});
+const user = (id: string, name: string): User => ({
+  id,
+  name,
+  email: `${id}@example.test`,
+  avatar_url: null,
+  created_at: "2025-02-03T00:00:00Z",
+  locale: "de",
+});
+
+function server(permissions: Permission[]): ServerDetail {
+  return {
+    id: "s1",
+    name: "Wohnzimmer",
+    owner_id: "lena",
+    created_at,
+    role: "member",
+    permissions,
+    member_permissions: [],
+    blocked: false,
+    categories: [],
+    channels: [],
+    // Out of position order on purpose.
+    roles: [role("r-reg", "Stammgäste", 1), role("r-mod", "Moderation", 0)],
+    members: [
+      member("lena", "Lena"),
+      member("max", "Max", ["r-mod"]),
+      member("mira", "Mira", ["r-reg", "r-mod"]),
+      member("ada", "Ada"),
+    ],
+  };
+}
+
+function render(memberId: string, permissions: Permission[] = []) {
+  return renderToStaticMarkup(
+    <QueryClientProvider client={new QueryClient()}>
+      <MemberProfileDialog
+        server={server(permissions)}
+        memberId={memberId}
+        onClose={() => {}}
+      />
+    </QueryClientProvider>,
+  );
+}
+
+/** The details as term and description, without their markup. */
+const details = (html: string) =>
+  Object.fromEntries(
+    [...html.matchAll(/<dt>([^<]*)<\/dt><dd>(.*?)<\/dd>/g)].map((match) => [
+      match[1],
+      match[2]!.replace(/(<[^>]+>)+/g, " ").trim(),
+    ]),
+  );
+
+describe("member profile, roles and account (GEL-88)", () => {
+  afterEach(() => {
+    fixture.card = undefined;
+    setLocale("de");
+  });
+
+  it("shows the member's roles as chips in position order, and when the account was made", () => {
+    fixture.user = user("max", "Max");
+    fixture.card = {
+      id: "mira",
+      name: "Mira",
+      avatar_url: null,
+      created_at: "2025-03-04T00:00:00Z",
+    };
+    const html = render("mira");
+    expect(
+      [...html.matchAll(/<li class="role-chip">.*?<\/span>([^<]+)</g)].map(
+        (match) => match[1],
+      ),
+    ).toEqual(["Moderation", "Stammgäste"]);
+    const rows = details(html);
+    expect(rows["Rollen"]).toBe("Moderation Stammgäste");
+    expect(rows["Konto erstellt"]).toBe("04.03.2025");
+  });
+
+  it("leaves Rollen out for a member without roles", () => {
+    fixture.user = user("max", "Max");
+    const html = render("ada");
+    expect(details(html)).not.toHaveProperty("Rollen");
+    expect(html).not.toContain("role-chip");
+  });
+
+  it("takes one's own account date from the session", () => {
+    fixture.user = user("max", "Max");
+    expect(details(render("max"))["Konto erstellt"]).toBe("03.02.2025");
+  });
+
+  it("offers Rollen bearbeiten with manage_server, opening the role picker", () => {
+    fixture.user = user("max", "Max");
+    const html = render("mira", ["manage_server"]);
+    expect(html).toMatch(
+      /<button[^>]*aria-haspopup="dialog"[^>]*>Rollen bearbeiten<\/button>/,
+    );
+    const picker = html.match(
+      /<div role="dialog" aria-label="Rollen für Mira">(.*?)<\/div><\/div>/,
+    )?.[1];
+    expect(picker).toContain("Rollen verwalten");
+  });
+
+  it("offers no Rollen bearbeiten without manage_server or for the owner", () => {
+    fixture.user = user("max", "Max");
+    expect(render("mira")).not.toContain("Rollen bearbeiten");
+    expect(render("lena", ["manage_server"])).not.toContain(
+      "Rollen bearbeiten",
+    );
+  });
+
+  it("speaks English", () => {
+    setLocale("en");
+    fixture.user = user("max", "Max");
+    fixture.card = {
+      id: "mira",
+      name: "Mira",
+      avatar_url: null,
+      created_at: "2025-03-04T00:00:00Z",
+    };
+    const html = render("mira", ["manage_server"]);
+    expect(Object.keys(details(html))).toEqual(
+      expect.arrayContaining(["Roles", "Account created"]),
+    );
+    expect(html).toContain(">Edit roles</button>");
+  });
+});

@@ -97,6 +97,17 @@ export const serverSettings = defineCatalog(
     "roles.moveDown": "„{name}“ nach unten",
     "roles.orderHint":
       "Höhere Rollen stehen oben. Du kannst Rollen und Mitglieder unter deiner höchsten Rolle bearbeiten.",
+    "roles.tabsLabel": "Rolle „{name}“",
+    "roles.tabSettings": "Einstellungen",
+    "roles.tabMembers": "Mitglieder ({count})",
+    "roles.noHolders": "Noch niemand hat diese Rolle.",
+    "roles.removeMember": "{name} entfernen",
+    "roles.addMembers": "Mitglieder hinzufügen",
+    "roles.searchMembers": "Mitglieder suchen",
+    "roles.noCandidates": "Niemand gefunden.",
+    "roles.addMax": "Höchstens {max} auf einmal.",
+    "roles.add": "Hinzufügen",
+    "roles.addCount": "{count} hinzufügen",
 
     "invites.hint": "Alle aktiven Links. Jedes Mitglied kann Links erstellen.",
     "invites.create": "Neuen Link erstellen",
@@ -118,6 +129,9 @@ export const serverSettings = defineCatalog(
     "members.rolesFor": "Rollen für {name}",
     "members.manageRoles": "Rollen verwalten",
     "members.noRoles": "Noch keine Rollen.",
+    "members.editRoles": "Rollen bearbeiten",
+    "members.searchRoles": "Rollen suchen",
+    "members.noRoleFound": "Keine Rolle gefunden.",
 
     "bans.title": "Gesperrte Konten",
     "bans.hint":
@@ -282,6 +296,17 @@ export const serverSettings = defineCatalog(
     "roles.moveDown": "Move “{name}” down",
     "roles.orderHint":
       "Higher roles are on top. You can manage roles and members ranked below your highest role.",
+    "roles.tabsLabel": "Role “{name}”",
+    "roles.tabSettings": "Settings",
+    "roles.tabMembers": "Members ({count})",
+    "roles.noHolders": "Nobody has this role yet.",
+    "roles.removeMember": "Remove {name}",
+    "roles.addMembers": "Add members",
+    "roles.searchMembers": "Search members",
+    "roles.noCandidates": "Nobody found.",
+    "roles.addMax": "At most {max} at once.",
+    "roles.add": "Add",
+    "roles.addCount": "Add {count}",
 
     "invites.hint": "All active links. Any member can create links.",
     "invites.create": "Create new link",
@@ -302,6 +327,9 @@ export const serverSettings = defineCatalog(
     "members.rolesFor": "Roles for {name}",
     "members.manageRoles": "Manage roles",
     "members.noRoles": "No roles yet.",
+    "members.editRoles": "Edit roles",
+    "members.searchRoles": "Search roles",
+    "members.noRoleFound": "No role found.",
 
     "bans.title": "Banned accounts",
     "bans.hint": "Banned accounts can’t rejoin, not even with an invite link.",

@@ -227,15 +227,10 @@ export function togglePermission(
     : normalisePermissions([...permissions, permission]);
 }
 
-/** One checkbox of the member's role picker: the role ids with `id` added
- * or taken away. */
-export function toggleMemberRole(
-  roleIds: readonly string[],
-  id: string,
-): string[] {
-  return roleIds.includes(id)
-    ? roleIds.filter((role) => role !== id)
-    : [...roleIds, id];
+/** One checkbox of a checklist (a member's roles, the members to add to a
+ * role): the ids with `id` added or taken away. */
+export function toggleId(ids: readonly string[], id: string): string[] {
+  return ids.includes(id) ? ids.filter((other) => other !== id) : [...ids, id];
 }
 
 /** What "Neue Rolle" creates: the name (numbered when taken), the first
@@ -555,35 +550,97 @@ export function deleteLock(
   return losesManageServer(actor, server, after) ? "ownManageServer" : null;
 }
 
+/** Why the actor may not give the role to anyone: it is not ranked below
+ * them (`lockedRank`), or it carries a flag they lack (`notHeld`); `null`
+ * when they may. */
+export function addLock(
+  actor: Person,
+  role: Pick<ServerRole, "position" | "permissions">,
+  server: FlagServer,
+): RoleLock | null {
+  if (!outranksRole(actor, role, server)) return "lockedRank";
+  const mine = new Set(effectivePermissions(actor, server));
+  return role.permissions.every((p) => mine.has(p)) ? null : "notHeld";
+}
+
+/** Why the actor may not take the role from the member: it is not ranked
+ * below them (`lockedRank`), or it would take their own `manage_server`
+ * (`ownManageServer`); `null` when they may. */
+export function removeLock(
+  actor: Person,
+  role: Pick<ServerRole, "id" | "position">,
+  member: Pick<Member, "user_id">,
+  server: FlagServer,
+): RoleLock | null {
+  if (!outranksRole(actor, role, server)) return "lockedRank";
+  if (member.user_id !== actor.user_id) return null;
+  const actorAfter = {
+    ...actor,
+    role_ids: actor.role_ids.filter((id) => id !== role.id),
+  };
+  return losesManageServer(actor, server, server, actorAfter)
+    ? "ownManageServer"
+    : null;
+}
+
 /** One row of a member's role picker. */
 export type PickerRole = { role: ServerRole; held: boolean; locked: boolean };
 
 /**
  * The roles a member's picker lists, in order: those the actor may assign
- * (ranked below them, with no flag they lack) and those the member holds.
- * A held role is `locked` when the actor may not take it away: it is not
- * ranked below them, or it would take their own `manage_server`.
+ * (`addLock`) and those the member holds, `locked` where the actor may not
+ * take them away (`removeLock`).
  */
 export function pickerRoles(
   actor: Person,
   member: Person,
   server: FlagServer,
 ): PickerRole[] {
-  const mine = new Set(effectivePermissions(actor, server));
   const held = new Set(member.role_ids);
-  const self = member.user_id === actor.user_id;
   return rolesInOrder(server).flatMap((role): PickerRole[] => {
-    const outranked = outranksRole(actor, role, server);
-    if (!held.has(role.id)) {
-      const assignable =
-        outranked && role.permissions.every((p) => mine.has(p));
-      return assignable ? [{ role, held: false, locked: false }] : [];
-    }
-    const actorAfter = self
-      ? { ...actor, role_ids: actor.role_ids.filter((id) => id !== role.id) }
-      : actor;
-    const locked =
-      !outranked || losesManageServer(actor, server, server, actorAfter);
+    if (!held.has(role.id))
+      return addLock(actor, role, server)
+        ? []
+        : [{ role, held: false, locked: false }];
+    const locked = removeLock(actor, role, member, server) !== null;
     return [{ role, held: true, locked }];
   });
+}
+
+/** From this many rows on, the role picker has a search field. */
+export const ROLE_SEARCH_FROM = 8;
+
+/** Members added to or taken from a role in one request, at most. */
+export const ROLE_MEMBERS_MAX = 50;
+
+/** Whether a search finds the name: the query, trimmed, anywhere in it,
+ * ignoring case. An empty query finds everything. */
+export function matchesQuery(name: string, query: string): boolean {
+  return name.toLowerCase().includes(query.trim().toLowerCase());
+}
+
+/** Who holds the role, in the order of the member list. The owner holds
+ * no custom role. */
+export function roleHolders(
+  role: Pick<ServerRole, "id">,
+  server: Pick<ServerDetail, "owner_id" | "members">,
+): Member[] {
+  return server.members.filter(
+    (member) => !isOwner(member, server) && member.role_ids.includes(role.id),
+  );
+}
+
+/** Whom "Mitglieder hinzufügen" offers: the members who do not hold the
+ * role, never the owner, whose name the search finds. */
+export function roleCandidates(
+  role: Pick<ServerRole, "id">,
+  server: Pick<ServerDetail, "owner_id" | "members">,
+  query: string,
+): Member[] {
+  return server.members.filter(
+    (member) =>
+      !isOwner(member, server) &&
+      !member.role_ids.includes(role.id) &&
+      matchesQuery(member.name, query),
+  );
 }
