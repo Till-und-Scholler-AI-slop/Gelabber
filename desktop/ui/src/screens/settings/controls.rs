@@ -953,20 +953,58 @@ pub fn textarea_with(
 
 // --------------------------------------------------------------- status
 
-/// `useInlineStatus`: success and neutral lines clear after 4 s.
+/// `useInlineStatus`: success and neutral lines clear after 4 s, or after
+/// the time their line asks for.
 #[derive(Clone, Debug, Default)]
 pub struct Status {
-    pub line: Option<(String, StatusTone, f64)>,
+    pub line: Option<Line>,
 }
+
+/// What a [`Status`] shows.
+#[derive(Clone, Debug)]
+pub struct Line {
+    pub text: String,
+    pub tone: StatusTone,
+    /// When it was shown.
+    at: f64,
+    /// How long a success or neutral line stays.
+    secs: f64,
+    /// The label of a button after the text ("Rückgängig").
+    pub action: Option<String>,
+}
+
+/// How long a success or neutral line stays without a time of its own.
+const STATUS_SECS: f64 = 4.0;
 
 impl Status {
     pub fn show(&mut self, ui: &Ui, message: impl Into<String>, tone: StatusTone) {
         let now = ui.input(|i| i.time);
-        self.line = Some((message.into(), tone, now));
+        self.line = Some(Line {
+            text: message.into(),
+            tone,
+            at: now,
+            secs: STATUS_SECS,
+            action: None,
+        });
     }
 
     pub fn success(&mut self, ui: &Ui, message: impl Into<String>) {
         self.show(ui, message, StatusTone::Success);
+    }
+
+    /// A success line with a button labelled `action` after it, for `secs`.
+    pub fn success_with_action(
+        &mut self,
+        ui: &Ui,
+        message: impl Into<String>,
+        action: impl Into<String>,
+        secs: f64,
+    ) {
+        self.success(ui, message);
+        if let Some(line) = &mut self.line {
+            line.secs = secs;
+            line.action = Some(action.into());
+        }
     }
 
     pub fn error(&mut self, ui: &Ui, message: impl Into<String>) {
@@ -980,10 +1018,10 @@ impl Status {
     /// The current line, dropping an expired one.
     pub fn current(&mut self, ui: &Ui) -> Option<(String, StatusTone)> {
         let now = ui.input(|i| i.time);
-        if let Some((_, tone, at)) = &self.line
-            && *tone != StatusTone::Error
+        if let Some(line) = &self.line
+            && line.tone != StatusTone::Error
         {
-            let left = at + 4.0 - now;
+            let left = line.at + line.secs - now;
             if left <= 0.0 {
                 self.line = None;
             } else {
@@ -991,14 +1029,37 @@ impl Status {
                     .request_repaint_after(Duration::from_secs_f64(left));
             }
         }
-        self.line.as_ref().map(|(m, t, _)| (m.clone(), *t))
+        self.line.as_ref().map(|l| (l.text.clone(), l.tone))
     }
 
-    /// Paints the line at the cursor, `width` wide (nothing when empty).
-    pub fn ui(&mut self, ui: &mut Ui, width: f32) {
-        if let Some((m, t)) = self.current(ui) {
-            column(ui, width, |ui| ui.add(InlineStatus::new(Some(&m), t)));
-        }
+    /// Paints the line at the cursor, `width` wide (nothing when empty),
+    /// with its action as a small ghost button after the text. True when
+    /// the action was pressed.
+    pub fn ui(&mut self, ui: &mut Ui, width: f32) -> bool {
+        let Some((m, t)) = self.current(ui) else {
+            return false;
+        };
+        let action = self.line.as_ref().and_then(|l| l.action.clone());
+        column(ui, width, |ui| {
+            let Some(action) = action else {
+                ui.add(InlineStatus::new(Some(&m), t));
+                return false;
+            };
+            let button = crate::widgets::Button::new(&action).ghost().small();
+            let button_w = button.natural_width(ui);
+            // The text's own width, its icon and gap included.
+            let text_w = Block::single(ui, &m, text::META, Color32::WHITE).width() + 20.0;
+            let text_w = text_w.min(width - button_w - 8.0).max(0.0);
+            let h = crate::theme::control::SM;
+            let (row, _) = ui.allocate_exact_size(vec2(width, h), Sense::hover());
+            ui.put(
+                Rect::from_min_size(row.min, vec2(text_w, h)),
+                InlineStatus::new(Some(&m), t),
+            );
+            let at = pos2(row.left() + text_w + 8.0, row.top());
+            ui.put(Rect::from_min_size(at, vec2(button_w, h)), button)
+                .clicked()
+        })
     }
 }
 
@@ -1067,6 +1128,12 @@ pub fn answer_for_test(ctx: &egui::Context, key: &str, yes: bool) {
     let mut s = slot.lock();
     s.open = None;
     s.answered = Some((key.to_owned(), yes));
+}
+
+/// The question open now, as its dialog shows it.
+#[cfg(test)]
+pub fn question_for_test(ctx: &egui::Context) -> Option<Confirm> {
+    confirm_slot(ctx).lock().open.clone()
 }
 
 /// Whether a question is open (pages pause their shortcuts meanwhile).
@@ -1402,6 +1469,48 @@ pub fn action_row_badged(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A plain success line goes after 4 s; one with an action keeps it
+    /// for the time it asked for, then goes too. An error stays.
+    #[test]
+    fn a_line_with_an_action_stays_for_its_own_time() {
+        let ctx = egui::Context::default();
+        let at = |time: f64, status: &mut Status| {
+            let input = egui::RawInput {
+                time: Some(time),
+                ..Default::default()
+            };
+            let mut seen = None;
+            ctx.run_ui(input, |ui| {
+                seen = status.current(ui).map(|(m, _)| m);
+            })
+            .textures_delta
+            .clear();
+            seen
+        };
+        let (mut plain, mut undo, mut error) =
+            (Status::default(), Status::default(), Status::default());
+        let start = egui::RawInput {
+            time: Some(0.0),
+            ..Default::default()
+        };
+        ctx.run_ui(start, |ui| {
+            plain.success(ui, "saved");
+            undo.success_with_action(ui, "saved", "undo", 10.0);
+            error.error(ui, "failed");
+        })
+        .textures_delta
+        .clear();
+        assert_eq!(
+            undo.line.as_ref().and_then(|l| l.action.as_deref()),
+            Some("undo")
+        );
+        assert_eq!(at(5.0, &mut plain), None);
+        assert_eq!(at(5.0, &mut undo).as_deref(), Some("saved"));
+        assert_eq!(at(9.9, &mut undo).as_deref(), Some("saved"));
+        assert_eq!(at(10.1, &mut undo), None);
+        assert_eq!(at(60.0, &mut error).as_deref(), Some("failed"));
+    }
 
     /// Every arrow key moves a focused slider one step, and the focus
     /// stays on it (GEL-481); a second slider below does not take it.
