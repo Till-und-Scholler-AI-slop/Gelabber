@@ -4,6 +4,8 @@
 // both ways until it joins the list, and "Zurück zur vorherigen Stelle"
 // returns to the row and offset the reader left.
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { useState } from "react";
+import { flushSync } from "react-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { page } from "vitest/browser";
 import { render } from "vitest-browser-react";
@@ -223,9 +225,7 @@ describe("jumping in a conversation", () => {
             listed={() => true}
             onJoin={join}
             renderMessage={(row) => (
-              <div style={{ height: 40 }}>
-                {row.content}
-              </div>
+              <div style={{ height: 40 }}>{row.content}</div>
             )}
           />
         </div>
@@ -243,6 +243,45 @@ describe("jumping in a conversation", () => {
     expect(join).not.toHaveBeenCalled();
     scroller.scrollTop -= 100;
     await expect.poll(() => join.mock.calls.length).toBe(1);
+  });
+
+  it("keeps a scroll made just before a render, and reads on from there", async () => {
+    // A render that lands between the reader's scroll and its scroll event
+    // (a query settling, the pane around it) must not put the old row back.
+    let render_again = () => {};
+    function Context() {
+      const [, setTick] = useState(0);
+      render_again = () => setTick((tick) => tick + 1);
+      return (
+        <MessageContextView
+          channelId="c1"
+          messageId="m100"
+          listed={() => false}
+          onJoin={() => {}}
+          renderMessage={(row) => (
+            <div style={{ height: 40 }}>{row.content}</div>
+          )}
+        />
+      );
+    }
+    const screen = await render(
+      <QueryClientProvider client={new QueryClient()}>
+        <div style={{ height: 400, display: "flex", flexDirection: "column" }}>
+          <Context />
+        </div>
+      </QueryClientProvider>,
+    );
+    await expect.element(screen.getByText("Nachricht 100")).toBeVisible();
+    const scroller = contextList()!;
+    expect(scroller.scrollTop).toBeGreaterThan(400);
+
+    scroller.scrollTop = 0;
+    flushSync(render_again);
+    expect(scroller.scrollTop).toBe(0);
+    await expect
+      .element(screen.getByText("Nachricht 69", { exact: true }))
+      .toBeInTheDocument();
+    expect(reads.some((read) => read.includes("before="))).toBe(true);
   });
 
   it("reads on above and below a jumped-to message until it joins the list", async () => {

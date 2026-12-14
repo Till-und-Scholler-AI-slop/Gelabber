@@ -89,6 +89,9 @@ export function MessageContextView({
   // The row on top and its offset, as the reader left it: kept in place
   // while pages come in above or the rows are read again.
   const kept = useRef<Anchor | null>(null);
+  // The scroll position `kept` was read at. When the list stands elsewhere,
+  // the reader moved it and their scroll event is still to come.
+  const keptAt = useRef<number | null>(null);
   // Where the view set the list itself; a scroll elsewhere is the reader's.
   const setTop = useRef<number | null>(null);
   const positioned = useRef(false);
@@ -114,6 +117,7 @@ export function MessageContextView({
   };
   const remember = () => {
     kept.current = topRow();
+    keptAt.current = list.current?.scrollTop ?? null;
     if (placeRef) placeRef.current = kept.current;
   };
   // Only a real move: writing scrollTop cuts WebKit's momentum scrolling.
@@ -123,8 +127,16 @@ export function MessageContextView({
     element.scrollTop += delta;
     setTop.current = element.scrollTop;
   };
-  // The row kept where it was.
+  // The row kept where it was, unless the reader moved since: a render
+  // between their scroll and its event must not take them back.
   const keep = () => {
+    const element = list.current;
+    if (
+      element &&
+      keptAt.current !== null &&
+      Math.abs(element.scrollTop - keptAt.current) >= 1
+    )
+      return;
     const row = kept.current && rowOf(kept.current.id);
     if (row) scrollBy(rowTop(row) - kept.current!.offset);
   };
