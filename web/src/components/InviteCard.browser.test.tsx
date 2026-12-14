@@ -50,6 +50,7 @@ function renderRow(content = `Komm dazu: ${location.origin}/invite/${CODE}`) {
         continued={false}
         mine={false}
         canSend
+        canReact
         canDelete={false}
         onEdit={() => {}}
         onDelete={() => {}}

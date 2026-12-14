@@ -119,6 +119,7 @@ export function MessagePane({
   channelName,
   path,
   canSend,
+  canReact,
   canSendFiles = false,
   canModerate = false,
   canMentionEveryone = false,
@@ -145,6 +146,9 @@ export function MessagePane({
   /** The conversation's address (`appLinks.conversationPath`). */
   path: string;
   canSend: boolean;
+  /** May add reactions; in a server channel `add_reactions`, which a
+   * member can hold without `send_messages` (GEL-329). */
+  canReact: boolean;
   canSendFiles?: boolean;
   canModerate?: boolean;
   /** Offer `@everyone` / `@here` in a server channel's suggestions. */
@@ -694,6 +698,7 @@ export function MessagePane({
                       }
                       canModerate={canModerate}
                       canSend={canSend}
+                      canReact={canReact}
                       hasOlder={Boolean(hasNextPage)}
                       loadingOlder={isFetchingNextPage}
                       reading={reading}
@@ -726,6 +731,7 @@ export function MessagePane({
                             message={message}
                             continued={false}
                             canSend={canSend}
+                            canReact={canReact}
                             mine={message.author.id === user?.id}
                             canDelete={
                               message.author.id === user?.id || canModerate
@@ -759,6 +765,7 @@ export function MessagePane({
                             message={message}
                             continued={false}
                             canSend={canSend}
+                            canReact={canReact}
                             mine={message.author.id === user?.id}
                             canDelete={
                               message.author.id === user?.id || canModerate
@@ -856,6 +863,7 @@ export function MessageList({
   newAfter,
   canModerate,
   canSend,
+  canReact,
   hasOlder,
   loadingOlder,
   reading,
@@ -883,6 +891,7 @@ export function MessageList({
   newAfter: ReadMark | null | undefined;
   canModerate: boolean;
   canSend: boolean;
+  canReact: boolean;
   hasOlder: boolean;
   loadingOlder: boolean;
   /** A read of the history is in flight, an older page or not. */
@@ -1102,6 +1111,7 @@ export function MessageList({
                   arrival={arrived.get(message.id)}
                   mine={message.author.id === meId}
                   canSend={canSend}
+                  canReact={canReact}
                   canDelete={message.author.id === meId || canModerate}
                   attempt={attempts.get(message.id)}
                   onEdit={saveEdit(edit, message.id)}

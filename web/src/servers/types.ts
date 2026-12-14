@@ -13,7 +13,10 @@ export type Permission =
   | "go_live"
   | "mention_everyone"
   | "moderate_members"
-  | "create_invites";
+  | "create_invites"
+  | "add_reactions"
+  | "embed_links"
+  | "read_history";
 
 export type Role = "owner" | "member";
 

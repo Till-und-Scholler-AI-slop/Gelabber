@@ -31,11 +31,11 @@ describe("permissions", () => {
       normalisePermissions(["go_live", "send_messages", "go_live"]),
     ).toEqual(["send_messages", "go_live"]);
     expect(normalisePermissions(ALL_PERMISSIONS)).toEqual(ALL_PERMISSIONS);
-    expect(ALL_PERMISSIONS).toHaveLength(11);
+    expect(ALL_PERMISSIONS).toHaveLength(14);
     expect(ALL_PERMISSIONS).toContain("manage_messages");
   });
 
-  it("holds the eleven flags in the Rust order, administrator first", () => {
+  it("holds the fourteen flags in the Rust order, administrator first", () => {
     expect(ALL_PERMISSIONS).toEqual([
       "administrator",
       "manage_server",
@@ -46,6 +46,9 @@ describe("permissions", () => {
       "mention_everyone",
       "send_messages",
       "send_files",
+      "add_reactions",
+      "embed_links",
+      "read_history",
       "join_voice",
       "go_live",
     ]);
@@ -93,6 +96,22 @@ describe("permissions", () => {
     const hint = translate(serverSettings, "invites.hint");
     expect(hint).toContain("„Einladen“");
     expect(hint).not.toMatch(/Jedes Mitglied/);
+  });
+
+  it("lets reacting stand apart from writing (GEL-329)", () => {
+    const text = (key: (typeof PERMISSIONS)[number]["key"]) =>
+      translate(serverSettings, `permission.${key}.hint`);
+    expect(translate(serverSettings, "permission.addReactions.label")).toBe(
+      "Reagieren",
+    );
+    expect(text("sendMessages")).not.toMatch(/Reaktion/);
+    expect(text("addReactions")).toMatch(/ohne Nachrichten schreiben/);
+    expect(translate(serverSettings, "permission.embedLinks.label")).toBe(
+      "Link-Vorschauen",
+    );
+    expect(translate(serverSettings, "permission.readHistory.label")).toBe(
+      "Verlauf lesen",
+    );
   });
 
   it("keeps the go_live id and calls it Live gehen", () => {

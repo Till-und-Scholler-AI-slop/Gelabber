@@ -45,9 +45,18 @@ export const serverSettings = defineCatalog(
       "Alle Mitglieder auf einmal erwähnen und benachrichtigen.",
     "permission.sendMessages.label": "Nachrichten schreiben",
     "permission.sendMessages.hint":
-      "Nachrichten schreiben, bearbeiten und mit Reaktionen antworten, auch im Chat eines Sprachkanals.",
+      "Nachrichten schreiben und bearbeiten, auch im Chat eines Sprachkanals.",
     "permission.sendFiles.label": "Dateien senden",
     "permission.sendFiles.hint": "Dateien und Bilder an Nachrichten anhängen.",
+    "permission.addReactions.label": "Reagieren",
+    "permission.addReactions.hint":
+      "Mit Emojis auf Nachrichten reagieren, auch ohne Nachrichten schreiben zu dürfen. Die eigene Reaktion lässt sich immer zurücknehmen.",
+    "permission.embedLinks.label": "Link-Vorschauen",
+    "permission.embedLinks.hint":
+      "Links in den eigenen Nachrichten bekommen eine Vorschau mit Titel und Bild.",
+    "permission.readHistory.label": "Verlauf lesen",
+    "permission.readHistory.hint":
+      "Nachrichten von vor dem eigenen Beitritt lesen, durchsuchen und ihre Dateien sehen. Ohne das Recht beginnt der Verlauf beim Beitritt.",
     "permission.joinVoice.label": "Sprachkanälen beitreten",
     "permission.joinVoice.hint":
       "Sprachkanälen beitreten, dort reden, zuhören und die Kamera zeigen.",
@@ -280,9 +289,18 @@ export const serverSettings = defineCatalog(
       "Mention and notify every member at once.",
     "permission.sendMessages.label": "Send messages",
     "permission.sendMessages.hint":
-      "Write and edit messages and react, including in a voice channel’s chat.",
+      "Write and edit messages, including in a voice channel’s chat.",
     "permission.sendFiles.label": "Send files",
     "permission.sendFiles.hint": "Attach files and pictures to messages.",
+    "permission.addReactions.label": "Add reactions",
+    "permission.addReactions.hint":
+      "React to messages with emoji, even without permission to send messages. You can always take your own reaction back.",
+    "permission.embedLinks.label": "Link previews",
+    "permission.embedLinks.hint":
+      "Links in your own messages get a preview with title and picture.",
+    "permission.readHistory.label": "Read history",
+    "permission.readHistory.hint":
+      "Read, search and see the files of messages from before you joined. Without it, the history starts when you joined.",
     "permission.joinVoice.label": "Join voice channels",
     "permission.joinVoice.hint":
       "Join voice channels to talk, listen and show your camera.",

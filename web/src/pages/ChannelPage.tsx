@@ -266,6 +266,7 @@ function TextChat({
         path={conversationPath({ serverId: server.id, channelId: channel.id })}
         voice={voice}
         canSend={canWrite}
+        canReact={can(server, "add_reactions")}
         canSendFiles={can(server, "send_files")}
         canModerate={can(server, "manage_messages")}
         canMentionEveryone={can(server, "mention_everyone")}
