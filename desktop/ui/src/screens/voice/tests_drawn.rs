@@ -6,7 +6,7 @@ use egui::{Rect, Ui, pos2, vec2};
 use egui_kittest::Harness;
 use egui_kittest::kittest::{NodeT, Queryable};
 use gelabber_call::{Call, CallState, CallStatus, LiveSound, MicStatus, Participant, VideoKey};
-use gelabber_client::Client;
+use gelabber_client::{Client, Permission};
 
 use super::{JONAS, LENA, SERVER, SOFA};
 use crate::app::{AppCtx, Nav, Session};
@@ -1153,6 +1153,29 @@ fn only_a_room_nobody_else_is_in_asks_for_company() {
     let busy = draw(SOFA);
     busy.get_by_label("Beitreten");
     assert!(busy.query_by_label("Einladen").is_none());
+}
+
+/// GEL-327: a member without `create_invites` is not asked for company
+/// under an empty room.
+#[test]
+fn an_empty_room_asks_no_company_without_create_invites() {
+    let mut s = super::state();
+    for server in &mut s.servers {
+        server
+            .permissions
+            .retain(|p| *p != Permission::CreateInvites);
+    }
+    let room =
+        crate::screens::voice::session::build(&s, &CallState::default(), SERVER, super::KINO)
+            .expect("room");
+    let (client, call) = offline();
+    let mut h = harness(client, call, move |ui, app| {
+        crate::screens::voice::page::room_content(ui, app, &room, 288.0, 52.0, 992.0);
+    });
+    h.run_steps(4);
+    h.get_by_label("Beitreten");
+    assert!(h.query_by_label("Einladen").is_none());
+    assert!(h.query_by_label("Fehlt noch jemand?").is_none());
 }
 
 /// GEL-114: beside "Beitreten" the microphone and headset to join with,

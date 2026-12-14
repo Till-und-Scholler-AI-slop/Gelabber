@@ -419,7 +419,7 @@ pub(super) fn room_content(
         let rows = count.div_ceil(cols);
         y += rows as f32 * tile_h + (rows as f32 - 1.0) * 12.0;
     }
-    if room.others.is_empty() {
+    if room.others.is_empty() && room.may_invite {
         y += 24.0;
         y = invite_prompt(ui, app, room, left, y, w);
     }
@@ -427,7 +427,7 @@ pub(super) fn room_content(
 }
 
 /// `.voice-room-invite`: nobody else in the room, so the space under it
-/// asks for company and opens the invite dialog. The button wraps under
+/// asks those who may invite for company and opens the invite dialog. The button wraps under
 /// the question when the row is too narrow (flex-wrap, row gap 8).
 /// Returns the row's bottom.
 fn invite_prompt(ui: &mut Ui, app: &AppCtx, room: &Room, left: f32, top: f32, width: f32) -> f32 {

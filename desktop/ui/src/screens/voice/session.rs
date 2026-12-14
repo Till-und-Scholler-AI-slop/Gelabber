@@ -267,6 +267,8 @@ pub struct Room {
     pub elsewhere_name: Option<String>,
     pub allowed: bool,
     pub can_live: bool,
+    /// `create_invites`: an empty room asks for company (GEL-327).
+    pub may_invite: bool,
     pub me: Option<Uuid>,
     pub occupants: Vec<Person>,
     pub shares: Vec<Picture>,
@@ -325,6 +327,7 @@ pub fn build(s: &State, call: &CallState, server: Uuid, channel: Uuid) -> Option
     let view = s.server(server);
     let allowed = may_join(s, server);
     let can_live = view.is_none_or(|v| v.can(Permission::GoLive));
+    let may_invite = view.is_some_and(|v| v.can(Permission::CreateInvites));
     let live_order: Vec<Uuid> = s
         .live
         .get(&server)
@@ -345,6 +348,7 @@ pub fn build(s: &State, call: &CallState, server: Uuid, channel: Uuid) -> Option
         elsewhere_name,
         allowed,
         can_live,
+        may_invite,
         me,
         own_live: here && call.live,
         ..Room::default()

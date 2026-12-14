@@ -37,7 +37,8 @@ fn state() -> State {
     let server = json!({
         "id": SERVER, "name": "Wohnzimmer", "owner_id": LENA, "icon_url": null,
         "created_at": "2026-01-01T00:00:00Z", "role": "member",
-        "permissions": ["join_voice", "go_live"], "blocked": false, "member_permissions": []
+        "permissions": ["join_voice", "go_live", "create_invites"], "blocked": false,
+        "member_permissions": []
     });
     let mut detail = server.clone();
     detail["categories"] = json!([]);
