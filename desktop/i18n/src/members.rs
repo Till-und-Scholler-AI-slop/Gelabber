@@ -43,6 +43,14 @@ pub fn row_profile_label(name: &str) -> String {
     }
 }
 
+/// The owner's row: its accessible name and tooltip (GEL-321).
+pub fn row_owner_profile_label(name: &str) -> String {
+    match get() {
+        Locale::De => format!("Profil von {name}, Inhaber"),
+        Locale::En => format!("{name}’s profile, owner"),
+    }
+}
+
 /// "Live in {channel}".
 pub fn row_live_in(channel: &str) -> String {
     match get() {

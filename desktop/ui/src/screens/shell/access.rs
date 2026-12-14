@@ -299,6 +299,7 @@ mod tests {
             color: gelabber_client::RoleColor::Blue,
             permissions: Vec::new(),
             position,
+            hoist: false,
             created_at: chrono::DateTime::from_timestamp(0, 0).unwrap(),
         }
     }

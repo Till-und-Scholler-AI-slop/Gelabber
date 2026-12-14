@@ -1,8 +1,26 @@
 use super::{State, TYPING_TTL, collation_key, group_of, typing_text};
-use crate::models::{Member, PresenceEntry, PresenceMode, PresenceStatus};
+use crate::models::{Member, PresenceEntry, PresenceMode, PresenceStatus, ServerRole};
+use crate::rank::group_role;
 use gelabber_i18n::shell;
 use std::time::Instant;
 use uuid::Uuid;
+
+/// What a group of the member list is headed by.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum MemberHeading<'a> {
+    /// A role shown apart (GEL-321): its name.
+    Role(&'a ServerRole),
+    /// Online, Abwesend or Offline.
+    Presence(PresenceStatus),
+}
+
+/// A group of the member list: its members, each with their presence,
+/// which a role's group does not tell.
+#[derive(Clone, Debug, PartialEq)]
+pub struct MemberGroup<'a> {
+    pub heading: MemberHeading<'a>,
+    pub members: Vec<(&'a Member, PresenceStatus)>,
+}
 
 impl State {
     pub fn apply_presence(
@@ -45,27 +63,50 @@ impl State {
             .unwrap_or(PresenceStatus::Offline)
     }
 
-    /// The member list's groups (`live.ts`): Online (with do not disturb),
-    /// Abwesend, Offline, each sorted by name; empty groups left out.
-    pub fn member_groups(&self, server: Uuid) -> Vec<(PresenceStatus, Vec<&Member>)> {
+    /// The member list's groups (web `groupMembers`, GEL-321): first the
+    /// roles shown apart, by rank, each with the online and idle members
+    /// whose highest such role it is; then Online (with do not disturb),
+    /// Abwesend and Offline with everyone else. Members are by name within
+    /// a group; empty groups are left out.
+    pub fn member_groups(&self, server: Uuid) -> Vec<MemberGroup<'_>> {
         let Some(detail) = self.server_details.get(&server) else {
             return Vec::new();
         };
-        let mut groups = Vec::new();
-        for status in [
-            PresenceStatus::Online,
-            PresenceStatus::Idle,
-            PresenceStatus::Offline,
-        ] {
-            let mut members: Vec<&Member> = detail
-                .members
-                .iter()
-                .filter(|m| group_of(self.presence_of(server, m.user_id)) == status)
-                .collect();
-            members.sort_by_cached_key(|m| collation_key(&m.name));
-            if !members.is_empty() {
-                groups.push((status, members));
+        let mut roles: Vec<&ServerRole> = detail.roles.iter().collect();
+        roles.sort_by_key(|r| (r.position, r.id));
+        let mut groups: Vec<MemberGroup<'_>> = roles
+            .into_iter()
+            .map(|r| MemberGroup {
+                heading: MemberHeading::Role(r),
+                members: Vec::new(),
+            })
+            .chain(
+                [
+                    PresenceStatus::Online,
+                    PresenceStatus::Idle,
+                    PresenceStatus::Offline,
+                ]
+                .map(|status| MemberGroup {
+                    heading: MemberHeading::Presence(status),
+                    members: Vec::new(),
+                }),
+            )
+            .collect();
+        for member in &detail.members {
+            let status = group_of(self.presence_of(server, member.user_id));
+            let role = (status != PresenceStatus::Offline)
+                .then(|| group_role(member, detail))
+                .flatten();
+            let heading = role.map_or(MemberHeading::Presence(status), MemberHeading::Role);
+            if let Some(group) = groups.iter_mut().find(|g| g.heading == heading) {
+                group.members.push((member, status));
             }
+        }
+        groups.retain(|g| !g.members.is_empty());
+        for group in &mut groups {
+            group
+                .members
+                .sort_by_cached_key(|(m, _)| collation_key(&m.name));
         }
         groups
     }

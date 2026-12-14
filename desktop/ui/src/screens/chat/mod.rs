@@ -375,6 +375,25 @@ fn show_conversation(ui: &mut Ui, app: &mut AppCtx, conv: Conversation) -> bool 
         .iter()
         .map(|m| (m.id.to_string(), m.name.clone()))
         .collect();
+    // Author names take their highest role's colour in a server channel
+    // (GEL-321); a DM has none.
+    let author_roles: HashMap<Uuid, gelabber_client::RoleColor> = conv
+        .server
+        .and_then(|server| {
+            client.with_state(|s| {
+                let detail = s.detail(server)?;
+                Some(
+                    detail
+                        .members
+                        .iter()
+                        .filter_map(|m| {
+                            gelabber_client::rank::top_role(m, detail).map(|r| (m.user_id, r.color))
+                        })
+                        .collect(),
+                )
+            })
+        })
+        .unwrap_or_default();
     let gifs =
         composer::Gifs::from_enabled(client.with_state(|s| s.gifs.as_ref().map(|g| g.enabled)));
     let unsent = client.with_state(|s| {
@@ -599,6 +618,7 @@ fn show_conversation(ui: &mut Ui, app: &mut AppCtx, conv: Conversation) -> bool 
             quick: &[],
             shift: false,
             mentionable: &conv.mentionable,
+            author_roles: &author_roles,
             keywords: conv.server.is_some() && conv.can_everyone,
             pad_x,
         };
@@ -653,6 +673,7 @@ fn show_conversation(ui: &mut Ui, app: &mut AppCtx, conv: Conversation) -> bool 
             quick: &quick,
             shift,
             mentionable: &conv.mentionable,
+            author_roles: &author_roles,
             keywords: conv.server.is_some() && conv.can_everyone,
             pad_x,
         };

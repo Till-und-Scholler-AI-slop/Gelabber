@@ -264,8 +264,11 @@ fn messages_typing_and_presence_arrive_over_the_gateway() {
     });
     lena.with_state(|s| {
         let groups = s.member_groups(server);
-        assert_eq!(groups[0].0, PresenceStatus::Online);
-        assert_eq!(groups[0].1.len(), 2);
+        assert_eq!(
+            groups[0].heading,
+            gelabber_client::store::MemberHeading::Presence(PresenceStatus::Online)
+        );
+        assert_eq!(groups[0].members.len(), 2);
     });
 
     // Typing, with the German bar text.

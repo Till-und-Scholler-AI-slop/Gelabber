@@ -1831,3 +1831,89 @@ fn a_deleted_channel_leaves_the_detail_at_once() {
     assert_eq!(s.apply_event(&deleted), None);
     assert_eq!(channels(&s), 0);
 }
+
+/// GEL-321 (web memberListRows.test.ts): online and idle members are
+/// listed under their highest role shown apart, by rank, each with their
+/// own presence; offline members and roles not shown apart stay under the
+/// presence groups.
+#[test]
+fn member_groups_list_online_members_under_their_role_shown_apart() {
+    use crate::store::{MemberGroup, MemberHeading};
+    let mut s = State::default();
+    let member = |n: u128, name: &str, roles: &[u128]| {
+        serde_json::json!({"user_id": id(n), "name": name, "avatar_url": null,
+            "role_ids": roles.iter().map(|r| id(*r)).collect::<Vec<_>>(),
+            "joined_at": "2026-10-01T00:00:00Z", "status_text": null,
+            "accent_color": null, "avatar_decoration": null, "role": "member"})
+    };
+    let role = |n: u128, name: &str, position: i32, hoist: bool| {
+        serde_json::json!({"id": id(n), "server_id": id(1), "name": name,
+            "color": "blue", "permissions": [], "position": position, "hoist": hoist,
+            "created_at": "2026-10-01T00:00:00Z"})
+    };
+    let detail: ServerDetail = serde_json::from_value(serde_json::json!({
+        "id": id(1), "name": "Wohnzimmer", "owner_id": id(9), "icon_url": null,
+        "created_at": "2026-10-01T00:00:00Z", "role": "member",
+        "permissions": [], "blocked": false, "member_permissions": [],
+        "roles": [
+            role(50, "Stammgäste", 2, true),
+            role(51, "Moderation", 1, true),
+            role(52, "Leitung", 0, false),
+        ],
+        "categories": [], "channels": [],
+        "members": [
+            member(1, "Ada", &[52, 51, 50]),
+            member(2, "Bob", &[50]),
+            member(3, "Cy", &[52]),
+            member(4, "Dee", &[51]),
+            member(5, "Eve", &[]),
+        ],
+    }))
+    .unwrap();
+    s.server_details.insert(id(1), detail);
+    for (n, st) in [
+        (1, PresenceStatus::Online),
+        (2, PresenceStatus::Idle),
+        (3, PresenceStatus::Online),
+        (5, PresenceStatus::Dnd),
+    ] {
+        s.apply_presence(id(1), Some(id(n)), Some(st), None);
+    }
+    let shape = |groups: Vec<MemberGroup<'_>>| -> Vec<(String, Vec<(String, PresenceStatus)>)> {
+        groups
+            .into_iter()
+            .map(|g| {
+                let heading = match g.heading {
+                    MemberHeading::Role(r) => r.name.clone(),
+                    MemberHeading::Presence(st) => format!("{st:?}"),
+                };
+                let members = g
+                    .members
+                    .iter()
+                    .map(|(m, st)| (m.name.clone(), *st))
+                    .collect();
+                (heading, members)
+            })
+            .collect()
+    };
+    let online = PresenceStatus::Online;
+    assert_eq!(
+        shape(s.member_groups(id(1))),
+        [
+            // Ada's highest role, "Leitung", is not shown apart.
+            ("Moderation".to_owned(), vec![("Ada".to_owned(), online)]),
+            (
+                "Stammgäste".to_owned(),
+                vec![("Bob".to_owned(), PresenceStatus::Idle)]
+            ),
+            (
+                "Online".to_owned(),
+                vec![("Cy".to_owned(), online), ("Eve".to_owned(), online)]
+            ),
+            (
+                "Offline".to_owned(),
+                vec![("Dee".to_owned(), PresenceStatus::Offline)]
+            ),
+        ]
+    );
+}

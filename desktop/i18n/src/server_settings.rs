@@ -63,6 +63,10 @@ crate::strings! {
     roles_delete = "Rolle löschen" | "Delete role";
     roles_name_label = "Name" | "Name";
     roles_color_label = "Farbe" | "Colour";
+    roles_hoist_label = "In der Mitgliederliste getrennt anzeigen"
+        | "Show members separately in the member list";
+    roles_hoist_hint = "Wer die Rolle hat und online ist, steht in der Mitgliederliste unter ihr."
+        | "Online members with this role are listed under it in the member list.";
     roles_permissions_label = "Rechte" | "Permissions";
     roles_owner_text = "Der Inhaber hat immer alle Rechte und sieht jeden Kanal."
         | "The owner always has every permission and sees every channel.";
