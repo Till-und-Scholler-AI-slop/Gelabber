@@ -57,6 +57,9 @@ export const serverSettings = defineCatalog(
     "permission.moderateMembers.label": "Mitglieder moderieren",
     "permission.moderateMembers.hint":
       "Mitglieder unter der eigenen höchsten Rolle entfernen und sperren, Sperren aufheben und Beitrittsanfragen annehmen oder ablehnen.",
+    "permission.createInvites.label": "Einladen",
+    "permission.createInvites.hint":
+      "Einladungslinks erstellen. Links, die schon da sind, gelten weiter, auch wenn das Recht wegfällt.",
 
     "roles.hint":
       "Eine Rolle bündelt Rechte. Wer mehrere Rollen hat, bekommt die Rechte aller zusammen.",
@@ -140,7 +143,8 @@ export const serverSettings = defineCatalog(
     "roles.filter": "Rollen filtern",
     "roles.noMatch": "Keine Rolle passt zu „{query}“",
 
-    "invites.hint": "Alle aktiven Links. Jedes Mitglied kann Links erstellen.",
+    "invites.hint":
+      "Alle aktiven Links. Neue Links erstellt, wer das Recht „Einladen“ hat.",
     "invites.create": "Neuen Link erstellen",
     "invites.copyFailed": "Kopieren ging nicht. Der Code ist {code}.",
     "invites.loading": "Lade Einladungen…",
@@ -288,6 +292,9 @@ export const serverSettings = defineCatalog(
     "permission.moderateMembers.label": "Moderate members",
     "permission.moderateMembers.hint":
       "Remove and ban members ranked below your own highest role, lift bans, and accept or decline join requests.",
+    "permission.createInvites.label": "Create invites",
+    "permission.createInvites.hint":
+      "Create invite links. Links that already exist keep working when the permission is taken away.",
 
     "roles.hint":
       "A role bundles permissions. Whoever has several roles gets all of them together.",
@@ -370,7 +377,8 @@ export const serverSettings = defineCatalog(
     "roles.filter": "Filter roles",
     "roles.noMatch": "No role matches “{query}”",
 
-    "invites.hint": "All active links. Any member can create links.",
+    "invites.hint":
+      "All active links. Anyone with the “Create invites” permission can create links.",
     "invites.create": "Create new link",
     "invites.copyFailed": "Couldn’t copy. The code is {code}.",
     "invites.loading": "Loading invites…",

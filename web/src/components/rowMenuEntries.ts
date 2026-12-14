@@ -6,6 +6,7 @@ import type { NotificationTarget } from "./notificationTarget.ts";
 import { translate } from "../i18n/catalog.ts";
 import { notifications } from "../i18n/catalogs/notifications.ts";
 import { shell } from "../i18n/catalogs/shell.ts";
+import { can } from "../servers/permissions.ts";
 import type { Server } from "../servers/types.ts";
 
 export type MenuIcon =
@@ -207,32 +208,31 @@ function voiceChatNotifications(
 export type ServerMenuActions = { invite: () => void; leave: () => void };
 
 /**
- * A server's own entries, after its notification entries: invite, and for
- * everyone but the owner, leave, last and red. The owner cannot leave; they
- * delete or hand over the server in its settings.
+ * A server's own entries, after its notification entries: invite for those
+ * who may, and for everyone but the owner, leave, last and red. The owner
+ * cannot leave; they delete or hand over the server in its settings.
  */
 export function serverEntries(
-  server: Pick<Server, "role">,
+  server: Pick<Server, "role" | "permissions">,
   actions: ServerMenuActions,
 ): MenuEntry[] {
-  const entries: MenuEntry[] = [
-    {
+  const entries: MenuEntry[] = [];
+  if (can(server, "create_invites"))
+    entries.push({
       kind: "item",
       label: translate(shell, "serverMenu.invite"),
       icon: "link",
       onSelect: actions.invite,
-    },
-  ];
-  if (server.role !== "owner")
-    entries.push(
-      { kind: "separator" },
-      {
-        kind: "item",
-        label: translate(shell, "serverMenu.leave"),
-        icon: "arrow-right",
-        danger: true,
-        onSelect: actions.leave,
-      },
-    );
+    });
+  if (server.role !== "owner") {
+    if (entries.length > 0) entries.push({ kind: "separator" });
+    entries.push({
+      kind: "item",
+      label: translate(shell, "serverMenu.leave"),
+      icon: "arrow-right",
+      danger: true,
+      onSelect: actions.leave,
+    });
+  }
   return entries;
 }

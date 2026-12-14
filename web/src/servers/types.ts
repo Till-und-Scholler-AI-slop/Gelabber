@@ -12,7 +12,8 @@ export type Permission =
   | "join_voice"
   | "go_live"
   | "mention_everyone"
-  | "moderate_members";
+  | "moderate_members"
+  | "create_invites";
 
 export type Role = "owner" | "member";
 
