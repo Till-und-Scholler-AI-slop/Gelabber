@@ -131,6 +131,46 @@ pub(super) fn voice_losses(
         .count()
 }
 
+/// Who stops seeing channels when `view_channels` goes off (GEL-103).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum SightLoss {
+    /// Off on "Alle Mitglieder": every member without a role that has it,
+    /// new members included.
+    Base,
+    /// Off on a custom role: this many members hold it through no other
+    /// role.
+    Members(usize),
+}
+
+/// What switching `flag` off on `target` hides, to ask before: on "Alle
+/// Mitglieder" always, on a custom role only when members would then see
+/// no channel. `None` for any other flag or a switch that is off already.
+/// The owner and administrators keep every flag.
+pub(super) fn sight_loss(
+    shown: &ServerDetail,
+    target: Choice,
+    flag: Permission,
+) -> Option<SightLoss> {
+    if flag != Permission::ViewChannels
+        || !target_flags(target, shown).is_some_and(|f| f.contains(&flag))
+    {
+        return None;
+    }
+    let Choice::Role(_) = target else {
+        return Some(SightLoss::Base);
+    };
+    let after = switched_off(target, flag, shown);
+    let blind = shown
+        .members
+        .iter()
+        .filter(|m| {
+            rank::effective_permissions(m.user_id, shown).contains(&flag)
+                && !rank::effective_permissions(m.user_id, &after).contains(&flag)
+        })
+        .count();
+    (blind > 0).then_some(SightLoss::Members(blind))
+}
+
 /// Whether switching `flag` off on `target` takes `manage_server` from a
 /// role `actor` holds (every member holds "Alle Mitglieder"). The switch
 /// is open only while the actor keeps it through another role
@@ -502,5 +542,47 @@ mod tests {
         let rows = picker_rows(id(LENA), MIA, &s);
         assert_eq!(rows.len(), 2);
         assert!(rows.iter().all(|r| !r.locked));
+    }
+
+    /// GEL-103: switching "Kanäle sehen" off on "Alle Mitglieder" always
+    /// asks; on a custom role only when someone would then see no channel,
+    /// counting those who hold it through no other role.
+    #[test]
+    fn view_channels_off_asks_who_would_see_nothing() {
+        let view = Permission::ViewChannels;
+        let give = |s: &mut ServerDetail, which: &str, flag: Permission| {
+            s.roles
+                .iter_mut()
+                .find(|r| r.id == id(which))
+                .unwrap()
+                .permissions
+                .push(flag);
+        };
+        let regulars = Choice::Role(id(STAMMGAESTE));
+        // Kai and Mia see channels through Stammgäste alone.
+        let mut s = server(&[STAMMGAESTE], &[STAMMGAESTE]);
+        give(&mut s, STAMMGAESTE, view);
+        assert_eq!(sight_loss(&s, regulars, view), Some(SightLoss::Members(2)));
+        // Other flags, and a switch that is off, ask nothing.
+        assert_eq!(sight_loss(&s, regulars, Permission::SendFiles), None);
+        assert_eq!(sight_loss(&s, Choice::Role(id(MODERATION)), view), None);
+        assert_eq!(sight_loss(&s, Choice::Base, view), None);
+        // Kai keeps it through Moderation.
+        let mut s = server(&[STAMMGAESTE, MODERATION], &[STAMMGAESTE]);
+        give(&mut s, STAMMGAESTE, view);
+        give(&mut s, MODERATION, view);
+        assert_eq!(sight_loss(&s, regulars, view), Some(SightLoss::Members(1)));
+        // An administrator keeps every flag.
+        let mut s = server(&[STAMMGAESTE, MODERATION], &[]);
+        give(&mut s, STAMMGAESTE, view);
+        give(&mut s, MODERATION, Permission::Administrator);
+        assert_eq!(sight_loss(&s, regulars, view), None);
+        // Everyone keeps it through "Alle Mitglieder", which always asks.
+        let mut s = server(&[STAMMGAESTE], &[]);
+        give(&mut s, STAMMGAESTE, view);
+        s.server.member_permissions.push(view);
+        assert_eq!(sight_loss(&s, regulars, view), None);
+        assert_eq!(sight_loss(&s, Choice::Base, view), Some(SightLoss::Base));
+        assert_eq!(sight_loss(&s, Choice::Owner, view), None);
     }
 }

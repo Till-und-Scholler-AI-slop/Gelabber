@@ -32,6 +32,9 @@ crate::strings! {
     permission_administrator_label = "Administrator" | "Administrator";
     permission_administrator_hint = "Jedes Recht und jeder Kanal, auch eingeschränkte und neue. Nur der Inhaber vergibt es, der Server bleibt seiner."
         | "Every permission and every channel, including limited and new ones. Only the owner grants it, and the server stays theirs.";
+    permission_view_channels_label = "Kanäle sehen" | "View channels";
+    permission_view_channels_hint = "Ohne dieses Recht sieht man keinen Kanal. Mit ihm gilt der Zugriff jedes Kanals."
+        | "Without it, a member sees no channel. With it, each channel's access applies.";
     permission_manage_server_label = "Server verwalten" | "Manage server";
     permission_manage_server_hint = "Server umbenennen und sein Bild ändern, alle Einladungen sehen und widerrufen, Rollen anlegen, ordnen, vergeben und ihre Rechte schalten, auch die von „Alle Mitglieder“. Nur unter der eigenen höchsten Rolle und nur Rechte, die man selbst hat."
         | "Rename the server and change its picture, see and revoke every invite, create, order and assign roles and switch their permissions, including those of “All members”. Only below your own highest role, and only permissions you hold.";
@@ -129,6 +132,10 @@ crate::strings! {
         | "Saves on Enter or when you leave the field.";
     roles_undo = "Rückgängig" | "Undo";
     roles_voice_off_confirm = "Abschalten" | "Switch off";
+    roles_view_off_title = "„Kanäle sehen“ ausschalten?" | "Turn off “View channels”?";
+    roles_view_off_base_message = "Mitglieder ohne eine Rolle mit „Kanäle sehen“ sehen dann keinen Kanal mehr, auch neue Mitglieder."
+        | "Members without a role that has “View channels” then see no channel, new members included.";
+    roles_view_off_confirm = "Ausschalten" | "Turn off";
     roles_own_manage_title = "„Server verwalten“ an deiner eigenen Rolle abschalten?"
         | "Switch off “Manage server” on your own role?";
     roles_own_manage_message = "Du hast diese Rolle selbst. „Server verwalten“ behältst du danach nur über deine anderen Rollen."
@@ -471,6 +478,24 @@ pub fn roles_voice_off_message(count: u64) -> String {
             format!(
                 "{n} people in a voice channel lose the permission and are disconnected at once."
             ),
+        ),
+    }
+}
+
+/// "3 Mitglieder sehen dann keinen Kanal mehr.": switching off
+/// `view_channels` on a custom role (GEL-103).
+pub fn roles_view_off_message(count: u64) -> String {
+    let n = crate::intl::count(count);
+    match get() {
+        Locale::De => plural(
+            count,
+            "1 Mitglied sieht dann keinen Kanal mehr.".to_owned(),
+            format!("{n} Mitglieder sehen dann keinen Kanal mehr."),
+        ),
+        Locale::En => plural(
+            count,
+            "1 member then sees no channel.".to_owned(),
+            format!("{n} members then see no channel."),
         ),
     }
 }

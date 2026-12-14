@@ -487,17 +487,28 @@ fn roles_and_limited_channels() {
     // The canonical order of the server: administrator first (GEL-319),
     // moderate_members after manage_server, create_invites after it
     // (GEL-327), the text flags after send_files (GEL-329), the voice flags
-    // between join_voice and go_live (GEL-84).
-    assert_eq!(Permission::ALL.len(), 17);
+    // between join_voice and go_live (GEL-84), view_channels right after
+    // administrator (GEL-103).
+    assert_eq!(Permission::ALL.len(), 18);
     assert_eq!(Permission::ALL[0], Permission::Administrator);
-    assert_eq!(Permission::ALL[2], Permission::ModerateMembers);
-    assert_eq!(Permission::ALL[3], Permission::CreateInvites);
+    assert_eq!(Permission::ALL[1], Permission::ViewChannels);
+    assert_eq!(Permission::ALL[2], Permission::ManageServer);
+    assert_eq!(Permission::ALL[3], Permission::ModerateMembers);
+    assert_eq!(Permission::ALL[4], Permission::CreateInvites);
+    assert_eq!(
+        serde_json::to_value(Permission::ViewChannels).unwrap(),
+        "view_channels"
+    );
+    assert_eq!(
+        serde_json::from_value::<Permission>(json!("view_channels")).unwrap(),
+        Permission::ViewChannels
+    );
     assert_eq!(
         serde_json::to_value(Permission::CreateInvites).unwrap(),
         "create_invites"
     );
     assert_eq!(
-        Permission::ALL[9..12],
+        Permission::ALL[10..13],
         [
             Permission::AddReactions,
             Permission::EmbedLinks,
@@ -517,7 +528,7 @@ fn roles_and_limited_channels() {
     }
 
     assert_eq!(
-        Permission::ALL[12..17],
+        Permission::ALL[13..18],
         [
             Permission::JoinVoice,
             Permission::Speak,
@@ -609,6 +620,26 @@ fn roles_and_limited_channels() {
     silent.permissions = vec![Permission::ReadHistory];
     assert!(!silent.may_react(Some("0.19.0")));
     assert!(!silent.may_react(Some("0.18.2")));
+
+    // GEL-103: who sees channels at all. From v0.19 view_channels decides
+    // for members; the owner and administrators always see them; a v0.18
+    // server, or one that has not named its version, shows them to all.
+    let mut blind = decoded.server.clone();
+    blind.role = Role::Member;
+    blind.permissions = vec![Permission::SendMessages];
+    assert!(!blind.views_channels(Some("0.19.0")));
+    assert!(!blind.views_channels(Some("0.20.1")));
+    assert!(blind.views_channels(Some("0.18.2")));
+    assert!(blind.views_channels(None));
+    let mut viewer = blind.clone();
+    viewer.permissions.push(Permission::ViewChannels);
+    assert!(viewer.views_channels(Some("0.19.0")));
+    let mut admin = blind.clone();
+    admin.permissions = vec![Permission::Administrator];
+    assert!(admin.views_channels(Some("0.19.0")));
+    let mut owner = blind.clone();
+    owner.role = Role::Owner;
+    assert!(owner.views_channels(Some("0.19.0")));
 
     // GEL-327: who may invite. A v0.18 server, or one that has not named
     // its version, has no such flag and lets everyone.

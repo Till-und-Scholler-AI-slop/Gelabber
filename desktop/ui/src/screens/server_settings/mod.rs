@@ -37,11 +37,16 @@ use crate::widgets::{
 };
 
 /// `PERMISSIONS` of servers/permissions.ts, in canonical order.
-const PERMISSIONS: [(Permission, Text, Text); 17] = [
+const PERMISSIONS: [(Permission, Text, Text); 18] = [
     (
         Permission::Administrator,
         texts::permission_administrator_label,
         texts::permission_administrator_hint,
+    ),
+    (
+        Permission::ViewChannels,
+        texts::permission_view_channels_label,
+        texts::permission_view_channels_hint,
     ),
     (
         Permission::ManageServer,
@@ -2163,13 +2168,14 @@ mod tests {
             ]})
         );
         wait_for(&mut harness, "the included notes", |h| {
-            h.query_all_by_label("in „Administrator“ enthalten").count() == 16
+            h.query_all_by_label("in „Administrator“ enthalten").count() == 17
         });
         assert_eq!(
             switch(&harness, "Administrator"),
             (Some(Toggled::True), false)
         );
         for other in [
+            "Kanäle sehen",
             "Server verwalten",
             "Kanäle verwalten",
             "Sprechen",
