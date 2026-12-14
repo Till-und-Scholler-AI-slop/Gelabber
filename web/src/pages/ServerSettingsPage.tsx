@@ -70,6 +70,7 @@ import {
   useUnbanMember,
   useUpdateServer,
 } from "../servers/queries.ts";
+import { mayModerate } from "../servers/roles.ts";
 import { validateName } from "../servers/rules.ts";
 import type { DirectoryLanguage } from "../discover/types.ts";
 import type { Invite, ServerDetail } from "../servers/types.ts";
@@ -711,7 +712,7 @@ function MembersSection({
                 ) : null}
               </>
             )}
-            {moderate && (member.role === "owner" || member.user_id === me) ? (
+            {moderate && !mayModerate(server, me ?? "", member) ? (
               // No "…" here: keep its column, so the badge and chips line up.
               <span className="server-settings-row__menu-slot" aria-hidden />
             ) : (

@@ -2,7 +2,7 @@ import type { ReactElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-import type { Member, Server } from "../servers/types.ts";
+import type { Member, ServerDetail, ServerRole } from "../servers/types.ts";
 
 const fixture = vi.hoisted(() => ({
   kickPending: false,
@@ -43,11 +43,6 @@ vi.mock("../i18n/catalog.ts", async (original) => {
 
 import { MemberActions } from "./MemberActions.tsx";
 
-const server: Pick<Server, "id" | "role" | "permissions"> = {
-  id: "s",
-  role: "member",
-  permissions: ["moderate_members"],
-};
 const member = (overrides: Partial<Member> = {}): Member => ({
   user_id: "jonas",
   name: "Jonas",
@@ -57,6 +52,27 @@ const member = (overrides: Partial<Member> = {}): Member => ({
   role_ids: [],
   ...overrides,
 });
+const rank = (id: string, position: number): ServerRole => ({
+  id,
+  server_id: "s",
+  name: id,
+  color: "blue",
+  permissions: [],
+  position,
+  created_at: "2026-01-01T00:00:00Z",
+});
+// The caller ("self") holds Moderation, below Admins and above Stammgäste.
+const server: Pick<
+  ServerDetail,
+  "id" | "role" | "permissions" | "owner_id" | "members" | "roles"
+> = {
+  id: "s",
+  role: "member",
+  permissions: ["moderate_members"],
+  owner_id: "lena",
+  roles: [rank("r-admin", 0), rank("r-mod", 1), rank("r-reg", 2)],
+  members: [member({ user_id: "self", role_ids: ["r-mod"] })],
+};
 /** The attribute React writes for a disabled button. */
 const DISABLED = ' disabled=""';
 /** The opening tag of the button labelled `label`. */
@@ -150,8 +166,22 @@ describe("member actions", () => {
       renderToStaticMarkup(<MemberActions server={s} member={member()} />);
     expect(render({ ...server, permissions: ["manage_server"] })).toBe("");
     expect(render(server)).toContain("Moderation");
-    expect(render({ ...server, role: "owner", permissions: [] })).toContain(
-      "Moderation",
-    );
+    expect(
+      render({ ...server, owner_id: "self", role: "owner", permissions: [] }),
+    ).toContain("Moderation");
+  });
+
+  it("reaches only members ranked below the caller's highest role (GEL-317)", () => {
+    const render = (role_ids: string[], s: typeof server = server) =>
+      renderToStaticMarkup(
+        <MemberActions server={s} member={member({ role_ids })} />,
+      );
+    expect(render([])).toContain("Moderation");
+    expect(render(["r-reg"])).toContain("Moderation");
+    expect(render(["r-reg", "r-mod"])).toBe("");
+    expect(render(["r-admin"])).toBe("");
+    // The owner reaches everyone but themselves.
+    const owner = { ...server, owner_id: "self", role: "owner" as const };
+    expect(render(["r-admin"], owner)).toContain("Moderation");
   });
 });

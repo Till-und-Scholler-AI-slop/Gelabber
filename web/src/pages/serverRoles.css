@@ -10,8 +10,13 @@
   gap: 40px;
   align-items: start;
 }
+/* With move arrows the list grows by their slot; the names keep their room. */
+.roles-editor:has(.roles-editor__moves) {
+  grid-template-columns: calc(232px + 2 * var(--lr-control-xs)) minmax(0, 1fr);
+}
 @container (max-width: 640px) {
-  .roles-editor {
+  .roles-editor,
+  .roles-editor:has(.roles-editor__moves) {
     grid-template-columns: minmax(0, 1fr);
     gap: 24px;
   }
@@ -25,6 +30,17 @@
   display: flex;
   flex-direction: column;
   gap: 2px;
+}
+/* A custom role's row and, for one the viewer may move, its arrows. */
+.roles-editor__item {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+}
+/* Narrower beside the arrows: the name gives way, not the count. */
+.roles-editor__item > .roles-editor__row {
+  flex: 1;
+  min-width: 0;
 }
 .roles-editor__row {
   display: flex;
@@ -61,6 +77,44 @@
 }
 .roles-editor__lock {
   color: var(--lr-muted);
+}
+/* The arrows keep their space but show only where the pointer, the focus
+   or the chosen role is, so the list stays calm; always under a finger. */
+.roles-editor__moves {
+  display: flex;
+  flex-shrink: 0;
+  /* Two arrows, 28px each, 44px each under a finger. */
+  width: calc(2 * var(--lr-control-xs));
+  opacity: 0;
+}
+.roles-editor__item:hover .roles-editor__moves,
+.roles-editor__item:focus-within .roles-editor__moves,
+.roles-editor__item:has([aria-current="true"]) .roles-editor__moves {
+  opacity: 1;
+}
+@media (pointer: coarse) {
+  .roles-editor__moves {
+    opacity: 1;
+  }
+}
+.roles-editor__move--up svg {
+  transform: rotate(180deg);
+}
+.roles-editor__order-hint {
+  font: var(--lr-type-meta);
+  color: var(--lr-muted);
+}
+/* Why the panel's role, or its delete, is not the viewer's to change. */
+.roles-editor__note {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  font: var(--lr-type-meta);
+  color: var(--lr-muted);
+}
+.roles-editor__note svg {
+  flex-shrink: 0;
+  margin-top: 2px;
 }
 .roles-editor__count {
   min-width: 1.5em;

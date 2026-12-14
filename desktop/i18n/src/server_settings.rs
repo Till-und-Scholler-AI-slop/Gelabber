@@ -30,8 +30,8 @@ crate::strings! {
     icon_pick_label = "Serverbild auswählen" | "Choose server picture";
 
     permission_manage_server_label = "Server verwalten" | "Manage server";
-    permission_manage_server_hint = "Umbenennen, Rollen ändern, Einladungen."
-        | "Rename, change roles, invites.";
+    permission_manage_server_hint = "Umbenennen, Einladungen, Rollen unter der eigenen ändern."
+        | "Rename, invites, change roles below your own.";
     permission_manage_channels_label = "Kanäle verwalten" | "Manage channels";
     permission_manage_channels_hint = "Kategorien und Kanäle anlegen, umbenennen, löschen."
         | "Create, rename and delete categories and channels.";
@@ -52,8 +52,8 @@ crate::strings! {
     permission_go_live_hint = "Im Sprachkanal einen Bildschirm oder ein Fenster für alle dort zeigen."
         | "Show a screen or window to everyone in the voice channel.";
     permission_moderate_members_label = "Mitglieder moderieren" | "Moderate members";
-    permission_moderate_members_hint = "Mitglieder vom Server entfernen und sperren."
-        | "Remove members from the server and ban them.";
+    permission_moderate_members_hint = "Mitglieder unter der eigenen Rolle vom Server entfernen und sperren."
+        | "Remove and ban members ranked below your own role.";
 
     roles_hint = "Eine Rolle bündelt Rechte. Wer mehrere Rollen hat, bekommt die Rechte aller zusammen."
         | "A role bundles permissions. Whoever has several roles gets all of them together.";
@@ -72,6 +72,13 @@ crate::strings! {
     roles_color_name_pink = "Rosa" | "Pink";
     roles_color_name_violet = "Violett" | "Violet";
     roles_color_name_coral = "Koralle" | "Coral";
+    roles_locked_rank = "Diese Rolle steht nicht unter deiner höchsten Rolle. Nur Inhaber und höhere Rollen können sie ändern."
+        | "This role is not ranked below your highest role. Only the owner and higher roles can change it.";
+    roles_not_held = "Hast du selbst nicht" | "You don't hold this";
+    roles_own_manage_server = "Du würdest dir „Server verwalten“ selbst wegnehmen."
+        | "You would take “Manage server” away from yourself.";
+    roles_order_hint = "Höhere Rollen stehen oben. Du kannst Rollen und Mitglieder unter deiner höchsten Rolle bearbeiten."
+        | "Higher roles are on top. You can manage roles and members ranked below your highest role.";
 
     invites_hint = "Alle aktiven Links. Jedes Mitglied kann Links erstellen."
         | "All active links. Any member can create links.";
@@ -294,6 +301,22 @@ pub fn roles_inherited(role: &str) -> String {
     match get() {
         Locale::De => format!("über „{role}“"),
         Locale::En => format!("via “{role}”"),
+    }
+}
+
+/// "„{name}“ nach oben": a role row's button that lifts it one place.
+pub fn roles_move_up(name: &str) -> String {
+    match get() {
+        Locale::De => format!("„{name}“ nach oben"),
+        Locale::En => format!("Move “{name}” up"),
+    }
+}
+
+/// "„{name}“ nach unten".
+pub fn roles_move_down(name: &str) -> String {
+    match get() {
+        Locale::De => format!("„{name}“ nach unten"),
+        Locale::En => format!("Move “{name}” down"),
     }
 }
 

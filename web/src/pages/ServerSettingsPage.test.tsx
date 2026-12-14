@@ -38,6 +38,11 @@ vi.mock("../auth/session.ts", async (importOriginal) => {
     ),
   };
 });
+// The roles editor finds the signed-in member by this id.
+vi.mock("../auth/scope.ts", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../auth/scope.ts")>()),
+  useUserId: () => fixture.user?.id ?? "",
+}));
 vi.mock("@tanstack/react-router", () => ({
   Link: ({ children }: { children: ReactNode }) => <a href="#">{children}</a>,
   useNavigate: () => vi.fn(),
@@ -56,6 +61,7 @@ vi.mock("../servers/queries.ts", () => {
     useCreateRole: mutation,
     useDeleteRole: mutation,
     useDeleteServer: mutation,
+    useReorderRoles: mutation,
     useLeaveServer: mutation,
     useRevokeInvite: mutation,
     useServerIcon: mutation,
@@ -312,6 +318,14 @@ describe("server settings page", () => {
 });
 
 describe("roles editor", () => {
+  // The owner changes every role, as before the hierarchy (GEL-317).
+  beforeEach(() => {
+    fixture.user = { id: "lena" };
+  });
+  afterEach(() => {
+    fixture.user = null;
+  });
+
   it("lists Inhaber, the roles by position and Alle Mitglieder, with counts", () => {
     const html = page(["manage_server"], withRoles);
     expect(roleRows(html)).toEqual([
@@ -440,6 +454,14 @@ describe("roles editor", () => {
 });
 
 describe("members section", () => {
+  // The owner changes every role, as before the hierarchy (GEL-317).
+  beforeEach(() => {
+    fixture.user = { id: "lena" };
+  });
+  afterEach(() => {
+    fixture.user = null;
+  });
+
   it("shows role chips, the role picker and no Mitglied badge", () => {
     const html = page(["manage_server", "moderate_members"], withRoles);
     expect(html).toContain(
@@ -489,6 +511,199 @@ describe("members section", () => {
     expect(html).toContain('<li class="role-chip">');
     expect(html).not.toContain("Rollen für");
     expect(html).not.toContain("Hier vergibst du Rollen.");
+  });
+});
+
+describe("role hierarchy (GEL-317)", () => {
+  // Kai holds Stammgäste and Helfer: ranked below Admins and Moderation,
+  // above Helfer and Gäste, and managing the server only through Helfer.
+  const admins = role("r-admin", "Admins", 0, "amber", [
+    "manage_server",
+    "moderate_members",
+  ]);
+  const mods = role("r-mod", "Moderation", 1, "blue", [
+    "manage_server",
+    "manage_messages",
+  ]);
+  const regs = role("r-reg", "Stammgäste", 2, "green", ["manage_messages"]);
+  const helpers = role("r-help", "Helfer", 3, "violet", ["manage_server"]);
+  const guests = role("r-guest", "Gäste", 4, "pink", ["send_files"]);
+  const ranked = {
+    member_permissions: ["send_messages"] as Permission[],
+    members: [
+      member("lena", "Lena"),
+      member("ari", "Ari", ["r-admin"]),
+      member("kai", "Kai", ["r-reg", "r-help"]),
+      member("mira", "Mira", ["r-guest"]),
+      member("ada", "Ada"),
+    ],
+    roles: [admins, mods, regs, helpers, guests],
+  };
+  const editor = (initial: string) =>
+    render(
+      <RolesEditor
+        server={detail(["manage_server", "manage_messages"], ranked)}
+        initial={initial}
+      />,
+    );
+  const switchOf = (html: string, label: string) =>
+    switches(html).find((row) => row.label === label)!;
+
+  beforeEach(() => {
+    fixture.user = { id: "kai" };
+  });
+  afterEach(() => {
+    fixture.user = null;
+  });
+
+  it("locks the roles at or above one's own, in the list and in the panel", () => {
+    const html = editor("r-mod");
+    const locked = [
+      ...html.matchAll(
+        /<span class="roles-editor__name">([^<]*)<\/span>(<svg[^>]*roles-editor__lock)?/g,
+      ),
+    ].map((match) => [match[1], Boolean(match[2])]);
+    expect(locked).toEqual([
+      ["Inhaber", true],
+      ["Admins", true],
+      ["Moderation", true],
+      ["Stammgäste", true],
+      ["Helfer", false],
+      ["Gäste", false],
+      ["Alle Mitglieder", false],
+    ]);
+    expect(html).toContain(
+      "Diese Rolle steht nicht unter deiner höchsten Rolle. Nur Inhaber und höhere Rollen können sie ändern.",
+    );
+    expect(html).toMatch(
+      /<button[^>]*disabled=""[^>]*>Rolle löschen<\/button>/,
+    );
+    expect(html).toMatch(/<input[^>]*id="role-name-r-mod"[^>]*disabled=""/);
+    expect(
+      [...html.matchAll(/<input type="radio"[^>]*>/g)].every((radio) =>
+        radio[0].includes('disabled=""'),
+      ),
+    ).toBe(true);
+    expect(switches(html).every((row) => row.disabled)).toBe(true);
+  });
+
+  it("offers move arrows only on roles below one's own", () => {
+    const html = editor("r-help");
+    const arrows = [...html.matchAll(/<button[^>]*aria-label="([^"]+)"[^>]*>/g)]
+      .filter((match) => match[1].includes("nach "))
+      .map((match) => [match[1], match[0].includes('disabled=""')]);
+    expect(arrows).toEqual([
+      ["„Helfer“ nach oben", true],
+      ["„Helfer“ nach unten", false],
+      ["„Gäste“ nach oben", false],
+      ["„Gäste“ nach unten", true],
+    ]);
+    expect(html).toContain(
+      "Höhere Rollen stehen oben. Du kannst Rollen und Mitglieder unter deiner höchsten Rolle bearbeiten.",
+    );
+  });
+
+  it("disables switching on a right one lacks, saying so", () => {
+    const notHeld = "Hast du selbst nicht";
+    let html = editor("r-guest");
+    expect(switchOf(html, "Mitglieder moderieren")).toEqual({
+      label: "Mitglieder moderieren",
+      note: notHeld,
+      checked: false,
+      disabled: true,
+    });
+    expect(switchOf(html, "Nachrichten löschen")).toMatchObject({
+      note: "",
+      disabled: false,
+    });
+    // Switching off a right one lacks is fine.
+    expect(switchOf(html, "Dateien senden")).toMatchObject({
+      checked: true,
+      disabled: false,
+    });
+    html = editor("base");
+    expect(switchOf(html, "Mitglieder moderieren")).toMatchObject({
+      note: notHeld,
+      disabled: true,
+    });
+    expect(switchOf(html, "Server verwalten")).toMatchObject({
+      note: "",
+      disabled: false,
+    });
+  });
+
+  it("keeps one's own Server verwalten: its switch and the role's delete", () => {
+    const own = "Du würdest dir „Server verwalten“ selbst wegnehmen.";
+    const html = editor("r-help");
+    expect(switchOf(html, "Server verwalten")).toEqual({
+      label: "Server verwalten",
+      note: own,
+      checked: true,
+      disabled: true,
+    });
+    expect(html).toMatch(
+      /<button[^>]*disabled=""[^>]*>Rolle löschen<\/button>/,
+    );
+    expect(html).toContain(`<p class="roles-editor__note">${own}</p>`);
+  });
+
+  it("leaves the owner every role, switch and delete", () => {
+    fixture.user = { id: "lena" };
+    const html = editor("r-admin");
+    expect(html).not.toContain("roles-editor__note");
+    expect(html).toMatch(/<button[^>]*>Rolle löschen<\/button>/);
+    expect(html).not.toMatch(/disabled=""[^>]*>Rolle löschen/);
+    // Only the flag "Alle Mitglieder" grants stays fixed.
+    expect(
+      switches(html)
+        .filter((row) => row.disabled)
+        .map((row) => row.label),
+    ).toEqual(["Nachrichten schreiben"]);
+  });
+
+  it("offers in the picker only roles one may assign, and fixes the rest", () => {
+    const html = page(["manage_server", "manage_messages"], ranked);
+    const picker = (name: string) =>
+      [
+        ...html
+          .match(
+            new RegExp(
+              `<div role="dialog" aria-label="Rollen für ${name}">(.*?)</div></li>`,
+            ),
+          )![1]!
+          .matchAll(
+            /<label class="ui-choice-row role-picker__row"><input type="checkbox"([^>]*)>.*?<\/span>([^<]+)<\/span>/g,
+          ),
+      ].map((match) => [
+        match[2],
+        match[1].includes('checked=""'),
+        match[1].includes('disabled=""'),
+      ]);
+    // Gäste has a right Kai lacks; Admins and Moderation rank above.
+    expect(picker("Ada")).toEqual([["Helfer", false, false]]);
+    expect(picker("Ari")).toEqual([
+      ["Admins", true, true],
+      ["Helfer", false, false],
+    ]);
+    expect(picker("Mira")).toEqual([
+      ["Helfer", false, false],
+      ["Gäste", true, false],
+    ]);
+    // Kai's own Stammgäste is not below Kai; Helfer is Kai's manage_server.
+    expect(picker("Kai")).toEqual([
+      ["Stammgäste", true, true],
+      ["Helfer", true, true],
+    ]);
+  });
+
+  it("hides kick and ban for members ranked at or above oneself", () => {
+    const html = page(["manage_server", "moderate_members"], ranked);
+    const menus = [
+      ...html.matchAll(/<button[^>]*aria-label="Aktionen für ([^"]+)"/g),
+    ].map((match) => match[1]);
+    expect(menus).toEqual(["Mira", "Ada"]);
+    // Rows without a menu keep its column.
+    expect(html.match(/server-settings-row__menu-slot/g)).toHaveLength(3);
   });
 });
 

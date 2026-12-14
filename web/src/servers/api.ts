@@ -157,6 +157,14 @@ export const updateRole = (id: string, patch: UpdateRoleInput) =>
 export const deleteRole = (id: string) =>
   api<null>(`/roles/${id}`, { method: "DELETE" });
 
+/** Every custom role id once, highest first; the answer is the roles in
+ * their new order (GEL-317). */
+export const reorderRoles = (serverId: string, roleIds: string[]) =>
+  api<ServerRole[]>(`/servers/${serverId}/roles/order`, {
+    method: "PUT",
+    body: { role_ids: roleIds },
+  });
+
 /** Full replacement of a member's custom roles. */
 export const setMemberRoles = (
   serverId: string,

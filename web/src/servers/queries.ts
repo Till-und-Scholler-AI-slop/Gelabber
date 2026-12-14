@@ -1801,6 +1801,79 @@ export function setMemberRolesOptions(
   });
 }
 
+/** `ids` highest first: every role takes its index as its position, and
+ * each member's roles follow the new order. */
+const inOrder =
+  (ids: readonly string[]) =>
+  (detail: ServerDetail): ServerDetail => {
+    const index = new Map(ids.map((id, at) => [id, at]));
+    const reordered = {
+      ...detail,
+      roles: detail.roles.map((role) => ({
+        ...role,
+        position: index.get(role.id) ?? role.position,
+      })),
+    };
+    return {
+      ...reordered,
+      members: detail.members.map((member) => ({
+        ...member,
+        role_ids: inRoleOrder(reordered, member.role_ids),
+      })),
+    };
+  };
+
+/** Puts the roles in a new order, highest first (GEL-317): every custom
+ * role id once, as `moveRole` builds it. */
+export function reorderRolesOptions(
+  client: QueryClient,
+  userId: string,
+  serverId: string,
+) {
+  const burst = roleBurst(client, userId, serverId);
+  return mutationOptions({
+    mutationKey: burst.mutationKey,
+    mutationFn: (roleIds: string[]) => remote.reorderRoles(serverId, roleIds),
+    onMutate: (roleIds) => {
+      const stamp = takeStamp();
+      if (!stamp) return;
+      const snap = snapshot(client, stamp.userId, stamp.generation, serverId);
+      patchRoles(
+        client,
+        stamp.userId,
+        stamp.generation,
+        serverId,
+        inOrder(roleIds),
+      );
+      return { ...stamp, snap };
+    },
+    onError: (error, _ids, ctx) => {
+      if (!stampHolds(ctx)) return;
+      if (burst.failed())
+        restore(client, ctx.userId, ctx.generation, serverId, ctx.snap);
+      // A role was added or deleted elsewhere: the order was not complete.
+      if (staleRoles(error))
+        refetchServer(client, ctx.userId, ctx.generation, serverId);
+      notifyError(error, translate(servers, "error.memberRolesNotSaved"));
+    },
+    onSuccess: (roles, _ids, ctx) => {
+      if (!stampHolds(ctx)) return;
+      if (burst.last())
+        patchRoles(
+          client,
+          ctx.userId,
+          ctx.generation,
+          serverId,
+          inOrder(roles.map((role) => role.id)),
+        );
+    },
+    onSettled: (_data, _error, _ids, ctx) => {
+      if (!stampHolds(ctx)) return;
+      settleBurst(client, ctx, serverId, burst.settled());
+    },
+  });
+}
+
 export function useCreateRole(serverId: string) {
   const client = useQueryClient();
   return useMutation(createRoleOptions(client, serverId));
@@ -1819,6 +1892,11 @@ export function useDeleteRole(serverId: string) {
 export function useSetMemberRoles(serverId: string) {
   const client = useQueryClient();
   return useMutation(setMemberRolesOptions(client, useUserId(), serverId));
+}
+
+export function useReorderRoles(serverId: string) {
+  const client = useQueryClient();
+  return useMutation(reorderRolesOptions(client, useUserId(), serverId));
 }
 
 /**

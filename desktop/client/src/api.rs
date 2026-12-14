@@ -1008,6 +1008,17 @@ impl Http {
             .await
     }
 
+    /// `PUT /api/servers/{id}/roles/order`: every custom role, highest
+    /// first. The answer is the roles in their new order.
+    pub async fn reorder_roles(&self, server: Uuid, role_ids: &[Uuid]) -> Result<Vec<ServerRole>> {
+        self.send(
+            Method::PUT,
+            &format!("/servers/{server}/roles/order"),
+            &json!({"role_ids": role_ids}),
+        )
+        .await
+    }
+
     /// Full replacement of a member's custom roles.
     pub async fn set_member_roles(
         &self,
@@ -1610,6 +1621,44 @@ mod tests {
             assert_eq!(line, &format!("{want_line} HTTP/1.1"));
             assert_eq!(body, want_body, "{line}");
         }
+    }
+
+    /// The role order goes whole to its route, highest first, and the
+    /// answer's roles come back in their new order (GEL-317).
+    #[test]
+    fn the_role_order_goes_to_its_route() {
+        let runtime = tokio::runtime::Runtime::new().unwrap();
+        let (base, seen) = fake_api(|_| {
+            let role = |n: u128, position: i32| {
+                serde_json::json!({
+                    "id": Uuid::from_u128(n), "server_id": Uuid::from_u128(1),
+                    "name": format!("r{n}"), "color": "blue", "permissions": [],
+                    "position": position, "created_at": "2026-10-01T00:00:00Z",
+                })
+            };
+            (
+                "200 OK",
+                serde_json::json!([role(3, 0), role(2, 1)]).to_string(),
+            )
+        });
+        let http = Http::new(&base).unwrap();
+        let (a, b) = (Uuid::from_u128(2), Uuid::from_u128(3));
+        let roles = runtime
+            .block_on(http.reorder_roles(Uuid::from_u128(1), &[b, a]))
+            .unwrap();
+        assert_eq!(
+            roles.iter().map(|r| (r.id, r.position)).collect::<Vec<_>>(),
+            [(b, 0), (a, 1)]
+        );
+        let seen = seen.lock();
+        assert_eq!(
+            seen.as_slice(),
+            [(
+                "PUT /api/servers/00000000-0000-0000-0000-000000000001/roles/order HTTP/1.1"
+                    .to_owned(),
+                format!(r#"{{"role_ids":["{b}","{a}"]}}"#),
+            )]
+        );
     }
 
     /// The directory's refusals keep their codes and copy.

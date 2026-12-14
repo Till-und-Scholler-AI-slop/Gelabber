@@ -1,9 +1,16 @@
 //! Custom server roles (v0.10, #516). "Alle Mitglieder" is the base role,
 //! `servers.member_permissions`, and no row here; the owner is fixed and holds
 //! everything. Every route needs `manage_server` in the role's server, and a
-//! server or role the caller is not part of is a `404`. There is no role
-//! hierarchy: a `manage_server` holder edits any role and assigns any role,
-//! themselves included.
+//! server or role the caller is not part of is a `404`.
+//!
+//! The roles form a hierarchy (GEL-317, [`membership::Rank`]): the lower a
+//! role's `position`, the higher it ranks. A caller other than the owner
+//! edits, deletes, assigns, removes and moves only roles ranked below their
+//! own highest role (`403 role_hierarchy`), grants only flags they hold
+//! themselves (`403 permission_not_held`), and cannot take `manage_server`
+//! from themselves (`403 own_manage_server`, checked after the write so the
+//! transaction rolls back). Each route checks `404`, `forbidden`, the body
+//! (`422`), then the hierarchy, then the flags.
 //!
 //! Writes run inside the exclusive server lock. Those that can change access
 //! (a role's flags, deleting a role, a member's roles) go through
@@ -34,6 +41,7 @@ use super::validate;
 pub fn router() -> Router<AppState> {
     Router::new()
         .route("/api/servers/{id}/roles", post(create_role))
+        .route("/api/servers/{id}/roles/order", put(reorder_roles))
         .route("/api/roles/{id}", patch(update_role).delete(delete_role))
         .route(
             "/api/servers/{id}/members/{user_id}/roles",
@@ -81,6 +89,13 @@ pub struct UpdateRoleBody {
 #[derive(Debug, Deserialize)]
 pub struct MemberRolesBody {
     pub role_ids: Option<Vec<String>>,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct RoleOrderBody {
+    /// Every custom role of the server once, highest first. Read as any
+    /// JSON so that a wrong shape is a `422`, not a `400`.
+    pub role_ids: Option<serde_json::Value>,
 }
 
 #[derive(Debug, Serialize)]
@@ -161,6 +176,7 @@ async fn create_role(
         color.expect("validated"),
         permissions.expect("validated"),
     );
+    member.require_held(permissions)?;
 
     let role = sqlx::query_as::<_, Role>(concat!(
         "INSERT INTO server_roles (server_id, name, color, permissions, position) \
@@ -229,6 +245,11 @@ async fn update_role(
         check_name_free(&mut tx, server_id, name, Some(role_id), &mut errors).await?;
     }
     validate::finish(errors)?;
+    member.require_outranks_role(current.position)?;
+    if let Some(flags) = permissions {
+        // Taking away a flag one lacks is fine; only additions are grants.
+        member.require_held(flags.minus(current.permissions))?;
+    }
     if name.is_none() && color.is_none() && permissions.is_none() {
         return Ok(Json(current));
     }
@@ -256,6 +277,7 @@ async fn update_role(
     .fetch_one(&mut *tx)
     .await?;
     if let Some(before) = &before {
+        membership::require_still_manages(&mut tx, server_id, user.id).await?;
         let after = access::snapshot(&mut tx, server_id).await?;
         access::after_change(&state, server_id, before, &after).await?;
     }
@@ -280,14 +302,16 @@ async fn delete_role(
     let server_id = role_server(&state, role_id).await?;
     let mut tx = membership::lock_server(&state.db, server_id, true).await?;
     let member = membership::load(&mut *tx, server_id, user.id).await?;
-    locked_role(&mut tx, role_id).await?;
+    let role = locked_role(&mut tx, role_id).await?;
     member.require(Permission::ManageServer)?;
+    member.require_outranks_role(role.position)?;
 
     let before = access::snapshot(&mut tx, server_id).await?;
     sqlx::query("DELETE FROM server_roles WHERE id = $1")
         .bind(role_id)
         .execute(&mut *tx)
         .await?;
+    membership::require_still_manages(&mut tx, server_id, user.id).await?;
     let after = access::snapshot(&mut tx, server_id).await?;
     access::after_change(&state, server_id, &before, &after).await?;
     tx.commit().await?;
@@ -326,6 +350,19 @@ async fn set_member_roles(
     let role_ids = role_ids.expect("validated");
     check_roles(&mut tx, server_id, &role_ids).await?;
 
+    // Every role added or taken away must rank below the caller, and an
+    // added role may carry only flags the caller holds.
+    let roles = list(&mut *tx, server_id).await?;
+    let changed = |role: &&Role| role_ids.contains(&role.id) != target.role_ids.contains(&role.id);
+    for role in roles.iter().filter(changed) {
+        actor.require_outranks_role(role.position)?;
+    }
+    for role in roles.iter().filter(changed) {
+        if role_ids.contains(&role.id) {
+            actor.require_held(role.permissions)?;
+        }
+    }
+
     let before = access::snapshot(&mut tx, server_id).await?;
     sqlx::query("DELETE FROM server_member_roles WHERE server_id = $1 AND user_id = $2")
         .bind(server_id)
@@ -341,6 +378,7 @@ async fn set_member_roles(
     .bind(&role_ids)
     .execute(&mut *tx)
     .await?;
+    membership::require_still_manages(&mut tx, server_id, user.id).await?;
     let after = access::snapshot(&mut tx, server_id).await?;
     access::after_change(&state, server_id, &before, &after).await?;
     let role_ids = membership::load(&mut *tx, server_id, target_id)
@@ -353,6 +391,75 @@ async fn set_member_roles(
         user_id: target_id,
         role_ids,
     }))
+}
+
+/// Sets the order of the server's custom roles: `position` becomes the index
+/// in the list, highest first. A caller other than the owner keeps every
+/// role down to their own top role where it is and orders only those below
+/// it. Changes no flags, so it publishes `{"k": "a"}` alone, and only when
+/// the order changed.
+async fn reorder_roles(
+    State(state): State<AppState>,
+    CurrentUser(user): CurrentUser,
+    Id(server_id): Id,
+    Body(body): Body<RoleOrderBody>,
+) -> Result<Json<Vec<Role>>, ApiError> {
+    let mut tx = membership::lock_server(&state.db, server_id, true).await?;
+    let member = membership::load(&mut *tx, server_id, user.id).await?;
+    member.require(Permission::ManageServer)?;
+
+    let current = list(&mut *tx, server_id).await?;
+    let order = body
+        .role_ids
+        .as_ref()
+        .and_then(|raw| role_order(raw, &current))
+        .ok_or_else(|| ApiError::Validation(FieldErrors::from([("role_ids", "invalid")])))?;
+    let current_ids: Vec<Uuid> = current.iter().map(|role| role.id).collect();
+    if member.role() != MemberRole::Owner {
+        // The roles the caller does not outrank: down to their top role, or
+        // all of them without one.
+        let fixed = member
+            .role_ids
+            .first()
+            .and_then(|top| current_ids.iter().position(|id| id == top))
+            .map_or(current_ids.len(), |top| top + 1);
+        if order[..fixed] != current_ids[..fixed] {
+            return Err(ApiError::RoleHierarchy);
+        }
+    }
+    if order == current_ids {
+        return Ok(Json(current));
+    }
+
+    sqlx::query(
+        "UPDATE server_roles r SET position = o.position - 1, updated_at = now() \
+         FROM unnest($2::uuid[]) WITH ORDINALITY AS o(id, position) \
+         WHERE r.server_id = $1 AND r.id = o.id",
+    )
+    .bind(server_id)
+    .bind(&order)
+    .execute(&mut *tx)
+    .await?;
+    let roles = list(&mut *tx, server_id).await?;
+    tx.commit().await?;
+    info!(server_id = %server_id, roles = roles.len(), "roles reordered");
+    access::publish_changed(&state, server_id).await;
+    Ok(Json(roles))
+}
+
+/// The ids in `raw` when they are exactly the ids of `roles`, each once, in
+/// any order.
+fn role_order(raw: &serde_json::Value, roles: &[Role]) -> Option<Vec<Uuid>> {
+    let ids = raw
+        .as_array()?
+        .iter()
+        .map(|value| value.as_str()?.trim().parse::<Uuid>().ok())
+        .collect::<Option<Vec<Uuid>>>()?;
+    let mut sorted = ids.clone();
+    sorted.sort_unstable();
+    let mut expected: Vec<Uuid> = roles.iter().map(|role| role.id).collect();
+    expected.sort_unstable();
+    (sorted == expected).then_some(ids)
 }
 
 /// `422 role_ids invalid` unless every id is a role of the server. A foreign

@@ -87,6 +87,12 @@ impl Permissions {
         Self(self.0 | other.0)
     }
 
+    /// The flags of `self` that `other` lacks: what a change adds, or what
+    /// a caller does not hold.
+    pub fn minus(self, other: Permissions) -> Self {
+        Self(self.0 & !other.0)
+    }
+
     pub fn bits(self) -> i32 {
         self.0
     }

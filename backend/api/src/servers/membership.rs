@@ -1,10 +1,11 @@
 //! Who the caller is inside a server, and what they may do there.
 
+use std::cmp::Ordering;
 use std::collections::HashMap;
 use std::time::Duration;
 
 use serde::Serialize;
-use sqlx::{FromRow, PgPool};
+use sqlx::{FromRow, PgConnection, PgPool};
 use uuid::Uuid;
 
 use crate::error::ApiError;
@@ -15,8 +16,9 @@ use super::permissions::{Permission, Permissions};
 
 /// The select list that builds a [`Membership`], over `servers s` joined
 /// with the caller's `server_members m`: the server row, the caller, their
-/// custom role ids by position, the bit-or of those roles' flags and
-/// whether an operator blocked the server.
+/// custom role ids by position, the bit-or of those roles' flags, the
+/// smallest position among those roles and whether an operator blocked the
+/// server.
 macro_rules! membership_columns {
     () => {
         "s.id, s.name, s.owner_id, s.member_permissions, s.icon_url, s.created_at, \
@@ -28,7 +30,10 @@ macro_rules! membership_columns {
          COALESCE((SELECT bit_or(r.permissions) FROM server_member_roles mr \
                      JOIN server_roles r ON r.id = mr.role_id \
                     WHERE mr.server_id = m.server_id AND mr.user_id = m.user_id), 0) \
-             AS role_permissions"
+             AS role_permissions, \
+         (SELECT min(r.position) FROM server_member_roles mr \
+            JOIN server_roles r ON r.id = mr.role_id \
+           WHERE mr.server_id = m.server_id AND mr.user_id = m.user_id) AS top_position"
     };
 }
 pub(crate) use membership_columns;
@@ -56,6 +61,61 @@ pub struct Membership {
     /// The union of those roles' flags.
     #[sqlx(try_from = "i32")]
     pub role_permissions: Permissions,
+    /// The smallest `position` among those roles; `None` without one.
+    pub top_position: Option<i32>,
+}
+
+/// Where a member stands in the server's role order (GEL-317). Custom roles
+/// rank by `position`, the lowest highest; the owner stands above every role
+/// and a member without custom roles below all of them. "Alle Mitglieder"
+/// ranks below every member. Every hierarchy check goes through
+/// [`Rank::outranks`] or [`Rank::outranks_role`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Rank {
+    /// Holds no custom role.
+    Base,
+    /// The smallest `position` among the custom roles held.
+    Role(i32),
+    Owner,
+}
+
+impl Rank {
+    fn tier(self) -> u8 {
+        match self {
+            Self::Base => 0,
+            Self::Role(_) => 1,
+            Self::Owner => 2,
+        }
+    }
+
+    /// Strictly above: nobody outranks an equal, so neither themselves nor
+    /// a member whose top role they share.
+    pub fn outranks(self, other: Rank) -> bool {
+        self > other
+    }
+
+    /// Whether a member of this rank may edit, delete, assign, remove or
+    /// move the custom role at `position`. Their own top role is not below
+    /// them.
+    pub fn outranks_role(self, position: i32) -> bool {
+        self.outranks(Self::Role(position))
+    }
+}
+
+impl Ord for Rank {
+    fn cmp(&self, other: &Self) -> Ordering {
+        match (self, other) {
+            // The lower position ranks higher.
+            (Self::Role(a), Self::Role(b)) => b.cmp(a),
+            _ => self.tier().cmp(&other.tier()),
+        }
+    }
+}
+
+impl PartialOrd for Rank {
+    fn partial_cmp(&self, other: &Self) -> Option<Ordering> {
+        Some(self.cmp(other))
+    }
 }
 
 impl Membership {
@@ -76,6 +136,44 @@ impl Membership {
             blocked: false,
             role_ids: Vec::new(),
             role_permissions: Permissions::NONE,
+            top_position: None,
+        }
+    }
+
+    pub fn rank(&self) -> Rank {
+        match (self.role(), self.top_position) {
+            (Role::Owner, _) => Rank::Owner,
+            (Role::Member, Some(position)) => Rank::Role(position),
+            (Role::Member, None) => Rank::Base,
+        }
+    }
+
+    /// `403 role_hierarchy` unless the caller outranks the custom role at
+    /// `position`.
+    pub fn require_outranks_role(&self, position: i32) -> Result<(), ApiError> {
+        if self.rank().outranks_role(position) {
+            Ok(())
+        } else {
+            Err(ApiError::RoleHierarchy)
+        }
+    }
+
+    /// `403 role_hierarchy` unless the caller outranks the member.
+    pub fn require_outranks(&self, target: &Membership) -> Result<(), ApiError> {
+        if self.rank().outranks(target.rank()) {
+            Ok(())
+        } else {
+            Err(ApiError::RoleHierarchy)
+        }
+    }
+
+    /// `403 permission_not_held` unless the caller holds every flag in
+    /// `granted`. The owner holds them all.
+    pub fn require_held(&self, granted: Permissions) -> Result<(), ApiError> {
+        if granted.minus(self.permissions()) == Permissions::NONE {
+            Ok(())
+        } else {
+            Err(ApiError::PermissionNotHeld)
         }
     }
 
@@ -170,6 +268,25 @@ pub async fn load_even_blocked<'e, E: sqlx::Executor<'e, Database = sqlx::Postgr
     .fetch_optional(db)
     .await?
     .ok_or(ApiError::NotFound)
+}
+
+/// `403 own_manage_server` when a write in this transaction took
+/// `manage_server` from the caller, who held it to make the write. Run it
+/// right after the write and before [`super::access::after_change`]; the
+/// error drops the transaction and with it the write.
+pub async fn require_still_manages(
+    db: &mut PgConnection,
+    server_id: Uuid,
+    user_id: Uuid,
+) -> Result<(), ApiError> {
+    if load(db, server_id, user_id)
+        .await?
+        .can(Permission::ManageServer)
+    {
+        Ok(())
+    } else {
+        Err(ApiError::OwnManageServer)
+    }
 }
 
 /// Serialize joins, removals, deletes and permission changes on the server row.
@@ -366,6 +483,76 @@ mod tests {
             "send_messages lost: {}",
             m.permissions()
         );
+    }
+
+    #[test]
+    fn the_owner_ranks_above_every_role_and_a_member_without_roles_below() {
+        let ranks = [
+            Rank::Owner,
+            Rank::Role(0),
+            Rank::Role(1),
+            Rank::Role(7),
+            Rank::Base,
+        ];
+        for (i, higher) in ranks.iter().enumerate() {
+            assert!(!higher.outranks(*higher), "{higher:?} outranks itself");
+            for lower in &ranks[i + 1..] {
+                assert!(higher.outranks(*lower), "{higher:?} over {lower:?}");
+                assert!(!lower.outranks(*higher), "{lower:?} over {higher:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn only_a_role_below_the_top_one_is_outranked() {
+        assert!(Rank::Owner.outranks_role(0));
+        assert!(Rank::Role(2).outranks_role(3));
+        assert!(!Rank::Role(2).outranks_role(2), "the own top role");
+        assert!(!Rank::Role(2).outranks_role(1));
+        assert!(!Rank::Base.outranks_role(49));
+    }
+
+    #[test]
+    fn rank_comes_from_ownership_and_the_top_role() {
+        let (owner, user) = (uid(1), uid(2));
+        let mut m = membership(owner, user, Permissions::DEFAULT_MEMBER);
+        assert_eq!(m.rank(), Rank::Base);
+        m.top_position = Some(4);
+        assert_eq!(m.rank(), Rank::Role(4));
+        let mut o = membership(owner, owner, Permissions::NONE);
+        o.top_position = Some(9);
+        assert_eq!(o.rank(), Rank::Owner);
+
+        let mut peer = membership(owner, uid(3), Permissions::DEFAULT_MEMBER);
+        peer.top_position = Some(4);
+        assert!(matches!(
+            m.require_outranks(&peer),
+            Err(ApiError::RoleHierarchy)
+        ));
+        peer.top_position = Some(5);
+        assert!(m.require_outranks(&peer).is_ok());
+        assert!(m.require_outranks_role(5).is_ok());
+        assert!(matches!(
+            m.require_outranks_role(4),
+            Err(ApiError::RoleHierarchy)
+        ));
+    }
+
+    #[test]
+    fn only_held_flags_may_be_granted() {
+        let mut m = membership(uid(1), uid(2), Permissions::DEFAULT_MEMBER);
+        m.role_permissions = Permissions::NONE.with(Permission::ManageServer);
+        let held = Permissions::NONE
+            .with(Permission::SendMessages)
+            .with(Permission::ManageServer);
+        assert!(m.require_held(held).is_ok());
+        assert!(m.require_held(Permissions::NONE).is_ok());
+        assert!(matches!(
+            m.require_held(held.with(Permission::ModerateMembers)),
+            Err(ApiError::PermissionNotHeld)
+        ));
+        let o = membership(uid(1), uid(1), Permissions::NONE);
+        assert!(o.require_held(Permissions::ALL).is_ok());
     }
 
     #[test]

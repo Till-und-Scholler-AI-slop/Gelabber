@@ -20,7 +20,7 @@ import { common } from "../i18n/catalogs/common.ts";
 import { roles as rolesCatalog } from "../i18n/catalogs/roles.ts";
 import { serverSettings } from "../i18n/catalogs/serverSettings.ts";
 import { Field } from "../components/Field.tsx";
-import { LockIcon, PlusIcon } from "../components/Icons.tsx";
+import { ChevronIcon, LockIcon, PlusIcon } from "../components/Icons.tsx";
 import { RoleDot } from "../components/RoleDot.tsx";
 import { confirmAction } from "../components/confirm.ts";
 import { Button } from "../components/ui/Button.tsx";
@@ -36,6 +36,7 @@ import {
   readServer,
   useCreateRole,
   useDeleteRole,
+  useReorderRoles,
   useSetMemberRoles,
   useUpdateRole,
   useUpdateServer,
@@ -45,17 +46,26 @@ import {
   BASE_ROLE,
   OWNER_ROLE,
   ROLE_COLORS,
+  actorIn,
+  canMove,
   defaultRoleSelection,
+  deleteLock,
   inheritedFromBase,
+  moveRole,
   newRoleInput,
+  outranksRole,
+  pickerRoles,
   roleColorVar,
   roleCounts,
   roleRename,
   rolesInOrder,
   rolesOf,
+  switchLock,
   syncRoleName,
   toggleMemberRole,
   togglePermission,
+  type MoveDirection,
+  type RoleLock,
   type RoleNameField,
 } from "../servers/roles.ts";
 import type {
@@ -83,8 +93,15 @@ export function RolesEditor({
 }) {
   const t = useT(serverSettings);
   const tr = useT(rolesCatalog);
+  const client = useQueryClient();
+  const userId = useUserId();
   const create = useCreateRole(server.id);
+  const reorder = useReorderRoles(server.id);
   const status = useInlineStatus();
+  const list = useRef<HTMLUListElement>(null);
+  // The move button last clicked and the order it was clicked in: once the
+  // row has moved, its button (or the row's other one) takes the focus back.
+  const moved = useRef<{ move: string; order: string } | null>(null);
   const [chosen, setChosen] = useState(
     () => initial ?? defaultRoleSelection(server),
   );
@@ -92,6 +109,10 @@ export function RolesEditor({
   const [focusName, setFocusName] = useState<string | null>(null);
   const custom = rolesInOrder(server);
   const counts = roleCounts(server);
+  const actor = actorIn(server, userId);
+  // The order names every role, so it waits for a new role's real id.
+  const ordering = custom.some((r) => isPendingId(r.id));
+  const order = custom.map((r) => r.id).join();
   // A deleted role (here or elsewhere) falls back to the default panel.
   const selected =
     chosen === OWNER_ROLE ||
@@ -99,6 +120,57 @@ export function RolesEditor({
     custom.some((role) => role.id === chosen)
       ? chosen
       : defaultRoleSelection(server);
+
+  useEffect(() => {
+    const last = moved.current;
+    if (!last || last.order === order) return;
+    moved.current = null;
+    const [id] = last.move.split(":");
+    const buttons = list.current?.querySelectorAll<HTMLButtonElement>(
+      `[data-move^="${id}:"]:not(:disabled)`,
+    );
+    const same = [...(buttons ?? [])].find((b) => b.dataset.move === last.move);
+    (same ?? buttons?.[0])?.focus();
+  }, [order]);
+
+  const move = (role: ServerRole, direction: MoveDirection) => {
+    status.clear();
+    // From the cache, so a second click builds on the first.
+    const latest = (userId && readServer(client, userId, server.id)) || server;
+    reorder.mutate(moveRole(latest, role.id, direction));
+    moved.current = { move: `${role.id}:${direction}`, order };
+  };
+
+  const movable = (role: ServerRole) =>
+    canMove(actor, role, "up", server) || canMove(actor, role, "down", server);
+  // While any role can move, every row keeps room for the arrows, so the
+  // counts line up.
+  const arrows = custom.some(movable);
+
+  const moveButtons = (role: ServerRole) => {
+    const up = canMove(actor, role, "up", server);
+    const down = canMove(actor, role, "down", server);
+    if (!up && !down) return null;
+    const button = (direction: MoveDirection, allowed: boolean) => (
+      <IconButton
+        label={t(direction === "up" ? "roles.moveUp" : "roles.moveDown", {
+          name: role.name,
+        })}
+        icon={<ChevronIcon size={14} />}
+        size="xs"
+        className={`roles-editor__move roles-editor__move--${direction}`}
+        data-move={`${role.id}:${direction}`}
+        disabled={!allowed || ordering}
+        onClick={() => move(role, direction)}
+      />
+    );
+    return (
+      <>
+        {button("up", up)}
+        {button("down", down)}
+      </>
+    );
+  };
 
   const addRole = async () => {
     status.clear();
@@ -120,8 +192,9 @@ export function RolesEditor({
     name: string,
     count: number,
     locked = false,
+    moves: ReactNode = null,
   ) => (
-    <li key={id}>
+    <li key={id} className="roles-editor__item">
       <button
         type="button"
         className="roles-editor__row"
@@ -137,6 +210,7 @@ export function RolesEditor({
         {locked ? <LockIcon size={14} className="roles-editor__lock" /> : null}
         <span className="roles-editor__count">{count}</span>
       </button>
+      {arrows ? <span className="roles-editor__moves">{moves}</span> : null}
     </li>
   );
 
@@ -144,13 +218,21 @@ export function RolesEditor({
   return (
     <div className="roles-editor">
       <div className="roles-editor__side">
-        <ul className="roles-editor__list">
+        <ul ref={list} className="roles-editor__list">
           {row(OWNER_ROLE, "owner", tr("owner"), counts.owner, true)}
           {custom.map((r) =>
-            row(r.id, r.color, r.name, counts.roles[r.id] ?? 0),
+            row(
+              r.id,
+              r.color,
+              r.name,
+              counts.roles[r.id] ?? 0,
+              !outranksRole(actor, r, server),
+              moveButtons(r),
+            ),
           )}
           {row(BASE_ROLE, "base", tr("base"), counts.base)}
         </ul>
+        <p className="roles-editor__order-hint">{t("roles.orderHint")}</p>
         <Button
           className="roles-editor__new"
           icon={<PlusIcon size={16} />}
@@ -184,12 +266,15 @@ export function RolesEditor({
 function PermissionSwitches({
   checked,
   inherited,
+  lock,
   disabled,
   onToggle,
 }: {
   checked: (permission: Permission) => boolean;
   /** The flags shown on and fixed, with the note "über „Alle Mitglieder“". */
   inherited?: (permission: Permission) => boolean;
+  /** Why the actor may not flip this switch: it is disabled with the note. */
+  lock?: (permission: Permission) => RoleLock | null;
   disabled?: boolean;
   onToggle?: (permission: Permission) => void;
 }) {
@@ -204,6 +289,12 @@ function PermissionSwitches({
       <div className="roles-editor__permissions">
         {PERMISSIONS.map((permission) => {
           const fixed = inherited?.(permission.id) ?? false;
+          const locked = fixed || disabled ? null : lock?.(permission.id);
+          const note = fixed
+            ? t("roles.inherited", { role: tr("base") })
+            : locked
+              ? t(`roles.${locked}`)
+              : null;
           return (
             <label
               key={permission.id}
@@ -213,14 +304,12 @@ function PermissionSwitches({
                 {t(`permission.${permission.key}.label`)}
                 <small>{t(`permission.${permission.key}.hint`)}</small>
               </span>
-              {fixed ? (
-                <span className="roles-permission__note">
-                  {t("roles.inherited", { role: tr("base") })}
-                </span>
+              {note ? (
+                <span className="roles-permission__note">{note}</span>
               ) : null}
               <Switch
                 checked={fixed || checked(permission.id)}
-                disabled={disabled || fixed}
+                disabled={disabled || fixed || Boolean(locked)}
                 onChange={() => onToggle?.(permission.id)}
               />
             </label>
@@ -291,6 +380,9 @@ function BasePanel({
       <PanelHeader title={tr("base")} />
       <PermissionSwitches
         checked={(permission) => current.has(permission)}
+        lock={(permission) =>
+          switchLock(actorIn(server, userId), server, BASE_ROLE, permission)
+        }
         onToggle={toggle}
       />
     </>
@@ -394,6 +486,9 @@ function CustomRolePanel({
   };
 
   const owned = new Set<Permission>(role.permissions);
+  const actor = actorIn(server, userId);
+  const locked = !outranksRole(actor, role, server);
+  const deleteBlocked = deleteLock(actor, role, server);
   return (
     <>
       <PanelHeader
@@ -402,12 +497,21 @@ function CustomRolePanel({
           <Button
             size="sm"
             variant="danger-outline"
+            disabled={Boolean(deleteBlocked)}
             onClick={() => void deleteRole()}
           >
             {t("roles.delete")}
           </Button>
         }
       />
+      {locked ? (
+        <p className="roles-editor__note">
+          <LockIcon size={14} />
+          {t("roles.lockedRank")}
+        </p>
+      ) : deleteBlocked ? (
+        <p className="roles-editor__note">{t(`roles.${deleteBlocked}`)}</p>
+      ) : null}
       <form
         className="roles-editor__name-form"
         noValidate
@@ -423,6 +527,7 @@ function CustomRolePanel({
           type="text"
           maxLength={ROLE_NAME_MAX}
           value={name.text}
+          disabled={locked}
           onChange={(event) => {
             const text = event.target.value;
             setName((field) => ({ ...field, text }));
@@ -451,6 +556,7 @@ function CustomRolePanel({
               aria-label={t(`roles.colorName.${color}`)}
               title={t(`roles.colorName.${color}`)}
               checked={role.color === color}
+              disabled={locked}
               onChange={() => recolor(color)}
             />
           ))}
@@ -459,6 +565,8 @@ function CustomRolePanel({
       <PermissionSwitches
         checked={(permission) => owned.has(permission)}
         inherited={(permission) => inheritedFromBase(server, permission)}
+        lock={(permission) => switchLock(actor, server, role.id, permission)}
+        disabled={locked}
         onToggle={toggle}
       />
     </>
@@ -508,8 +616,7 @@ export function MemberRolePicker({
   const button = useRef<HTMLButtonElement>(null);
   const [open, setOpen] = useState(false);
   const label = t("members.rolesFor", { name: member.name });
-  const held = new Set(member.role_ids);
-  const roles = rolesInOrder(server);
+  const rows = pickerRoles(actorIn(server, userId), member, server);
 
   const toggle = (id: string) => {
     // From the cache, so a second click builds on the first.
@@ -543,11 +650,11 @@ export function MemberRolePicker({
         className="role-picker"
       >
         <p className="role-picker__title">{label}</p>
-        {roles.length === 0 ? (
+        {server.roles.length === 0 ? (
           <p className="role-picker__empty">{t("members.noRoles")}</p>
         ) : (
           <div className="role-picker__list">
-            {roles.map((role) => (
+            {rows.map(({ role, held, locked }) => (
               <Checkbox
                 key={role.id}
                 className="role-picker__row"
@@ -557,8 +664,8 @@ export function MemberRolePicker({
                     {role.name}
                   </span>
                 }
-                checked={held.has(role.id)}
-                disabled={isPendingId(role.id)}
+                checked={held}
+                disabled={locked || isPendingId(role.id)}
                 onChange={() => toggle(role.id)}
               />
             ))}

@@ -886,9 +886,550 @@ async fn role_and_assignment_changes_announce_an_access_change(pool: PgPool) {
     assert_eq!(res.status, StatusCode::OK);
     access_changed(&mut ws, sid).await;
 
+    let res = create_role(&mut owner, sid, json!({ "name": "Neu", "color": "green" })).await;
+    assert_eq!(res.status, StatusCode::CREATED);
+    access_changed(&mut ws, sid).await;
+    let res = owner
+        .send(
+            Method::PUT,
+            &format!("/api/servers/{sid}/roles/order"),
+            Some(json!({ "role_ids": [res.body["id"], rid] })),
+        )
+        .await;
+    assert_eq!(res.status, StatusCode::OK, "{}", res.body);
+    access_changed(&mut ws, sid).await;
+
     let res = owner
         .send(Method::DELETE, &format!("/api/roles/{rid}"), None)
         .await;
     assert_eq!(res.status, StatusCode::NO_CONTENT);
     access_changed(&mut ws, sid).await;
+}
+
+// The role hierarchy (GEL-317).
+
+/// Joins `client` to the server through a fresh invite of the owner's.
+async fn join(owner: &mut Client, client: &mut Client, server: Uuid) {
+    let invite = owner
+        .send(
+            Method::POST,
+            &format!("/api/servers/{server}/invites"),
+            Some(json!({})),
+        )
+        .await;
+    assert_eq!(invite.status, StatusCode::CREATED, "{}", invite.body);
+    let code = invite.body["code"].as_str().unwrap();
+    let res = client
+        .send(Method::POST, &format!("/api/invites/{code}/join"), None)
+        .await;
+    assert_eq!(res.status, StatusCode::OK, "{}", res.body);
+}
+
+/// A role the owner creates through the API; its id.
+async fn owner_role(owner: &mut Client, server: Uuid, name: &str, permissions: Value) -> String {
+    let res = create_role(
+        owner,
+        server,
+        json!({ "name": name, "color": "blue", "permissions": permissions }),
+    )
+    .await;
+    assert_eq!(res.status, StatusCode::CREATED, "{}", res.body);
+    res.body["id"].as_str().unwrap().to_owned()
+}
+
+fn refused(res: &common::Response, code: &str) {
+    assert_eq!(res.status, StatusCode::FORBIDDEN, "{code}: {}", res.body);
+    assert_eq!(res.body["error"], code, "{}", res.body);
+}
+
+async fn role_row(client: &mut Client, server: Uuid, role: &str) -> Value {
+    let detail = client
+        .send(Method::GET, &format!("/api/servers/{server}"), None)
+        .await;
+    detail.body["roles"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|r| r["id"] == role)
+        .cloned()
+        .unwrap_or(Value::Null)
+}
+
+async fn roles_of(client: &mut Client, server: Uuid, user: &str) -> Value {
+    let detail = client
+        .send(Method::GET, &format!("/api/servers/{server}"), None)
+        .await;
+    detail.body["members"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|m| m["user_id"] == user)
+        .unwrap()["role_ids"]
+        .clone()
+}
+
+/// Ada owns the server; Bob manages it through "Verwaltung", ranked second
+/// of three; Cara holds no role.
+struct Ranked {
+    owner: Client,
+    bob: Client,
+    cara: Client,
+    sid: Uuid,
+    lead: String,
+    admin: String,
+    regulars: String,
+}
+
+async fn ranked(pool: &PgPool) -> Ranked {
+    let (mut owner, bob, server) = owner_and_member(pool).await;
+    let sid = uuid(&server["id"]);
+    let mut cara = user(pool, "cara@example.com", "Cara").await;
+    join(&mut owner, &mut cara, sid).await;
+    let lead = owner_role(
+        &mut owner,
+        sid,
+        "Leitung",
+        json!(["manage_server", "moderate_members"]),
+    )
+    .await;
+    let admin = owner_role(&mut owner, sid, "Verwaltung", json!(["manage_server"])).await;
+    let regulars = owner_role(&mut owner, sid, "Stammgäste", json!([])).await;
+    let bob_id: Uuid = bob.user_id().parse().unwrap();
+    let res = set_roles(&mut owner, sid, bob_id, json!([admin])).await;
+    assert_eq!(res.status, StatusCode::OK, "{}", res.body);
+    Ranked {
+        owner,
+        bob,
+        cara,
+        sid,
+        lead,
+        admin,
+        regulars,
+    }
+}
+
+#[sqlx::test]
+async fn a_member_grants_only_flags_they_hold(pool: PgPool) {
+    let Ranked {
+        mut owner,
+        mut bob,
+        sid,
+        regulars,
+        ..
+    } = ranked(&pool).await;
+
+    let res = create_role(
+        &mut bob,
+        sid,
+        json!({ "name": "Mods", "color": "blue", "permissions": ["moderate_members"] }),
+    )
+    .await;
+    refused(&res, "permission_not_held");
+    let res = create_role(
+        &mut bob,
+        sid,
+        json!({ "name": "Helfer", "color": "blue", "permissions": ["manage_server", "send_files"] }),
+    )
+    .await;
+    assert_eq!(res.status, StatusCode::CREATED, "{}", res.body);
+
+    let res = bob
+        .send(
+            Method::PATCH,
+            &format!("/api/roles/{regulars}"),
+            Some(json!({ "permissions": ["send_files", "manage_messages"] })),
+        )
+        .await;
+    refused(&res, "permission_not_held");
+    assert_eq!(
+        role_row(&mut bob, sid, &regulars).await["permissions"],
+        json!([])
+    );
+    let res = bob
+        .send(
+            Method::PATCH,
+            &format!("/api/roles/{regulars}"),
+            Some(json!({ "permissions": ["send_files"] })),
+        )
+        .await;
+    assert_eq!(res.status, StatusCode::OK, "{}", res.body);
+
+    // Taking away a flag one lacks is no grant.
+    let res = owner
+        .send(
+            Method::PATCH,
+            &format!("/api/roles/{regulars}"),
+            Some(json!({ "permissions": ["send_files", "moderate_members"] })),
+        )
+        .await;
+    assert_eq!(res.status, StatusCode::OK, "the owner grants anything");
+    let res = bob
+        .send(
+            Method::PATCH,
+            &format!("/api/roles/{regulars}"),
+            Some(json!({ "permissions": ["moderate_members"] })),
+        )
+        .await;
+    assert_eq!(res.status, StatusCode::OK, "{}", res.body);
+    assert_eq!(res.body["permissions"], json!(["moderate_members"]));
+
+    // "Alle Mitglieder" likewise.
+    let res = bob
+        .send(
+            Method::PATCH,
+            &format!("/api/servers/{sid}"),
+            Some(json!({ "member_permissions": ["send_messages", "mention_everyone"] })),
+        )
+        .await;
+    refused(&res, "permission_not_held");
+    let res = bob
+        .send(Method::GET, &format!("/api/servers/{sid}"), None)
+        .await;
+    assert_eq!(
+        res.body["member_permissions"],
+        json!(["send_messages", "send_files", "join_voice", "go_live"])
+    );
+    let res = bob
+        .send(
+            Method::PATCH,
+            &format!("/api/servers/{sid}"),
+            Some(json!({ "member_permissions": ["send_messages", "join_voice"] })),
+        )
+        .await;
+    assert_eq!(res.status, StatusCode::OK, "{}", res.body);
+    let res = owner
+        .send(
+            Method::PATCH,
+            &format!("/api/servers/{sid}"),
+            Some(json!({ "member_permissions": ["send_messages", "mention_everyone"] })),
+        )
+        .await;
+    assert_eq!(res.status, StatusCode::OK, "{}", res.body);
+}
+
+#[sqlx::test]
+async fn a_member_edits_and_deletes_only_roles_below_their_own(pool: PgPool) {
+    let Ranked {
+        mut bob,
+        sid,
+        lead,
+        admin,
+        regulars,
+        ..
+    } = ranked(&pool).await;
+
+    for role in [&lead, &admin] {
+        let res = bob
+            .send(
+                Method::PATCH,
+                &format!("/api/roles/{role}"),
+                Some(json!({ "name": "Neu" })),
+            )
+            .await;
+        refused(&res, "role_hierarchy");
+        // The rank comes before the flags.
+        let res = bob
+            .send(
+                Method::PATCH,
+                &format!("/api/roles/{role}"),
+                Some(json!({ "permissions": ["manage_server", "go_live", "manage_channels"] })),
+            )
+            .await;
+        refused(&res, "role_hierarchy");
+        let res = bob
+            .send(Method::DELETE, &format!("/api/roles/{role}"), None)
+            .await;
+        refused(&res, "role_hierarchy");
+    }
+    // The body comes before the rank.
+    let res = bob
+        .send(
+            Method::PATCH,
+            &format!("/api/roles/{lead}"),
+            Some(json!({ "color": "black" })),
+        )
+        .await;
+    assert_eq!(field(&res, "color"), "invalid");
+    assert_eq!(role_row(&mut bob, sid, &lead).await["name"], "Leitung");
+    assert_eq!(role_row(&mut bob, sid, &admin).await["name"], "Verwaltung");
+
+    let res = bob
+        .send(
+            Method::PATCH,
+            &format!("/api/roles/{regulars}"),
+            Some(json!({ "name": "Gäste", "color": "green" })),
+        )
+        .await;
+    assert_eq!(res.status, StatusCode::OK, "{}", res.body);
+    let res = bob
+        .send(Method::DELETE, &format!("/api/roles/{regulars}"), None)
+        .await;
+    assert_eq!(res.status, StatusCode::NO_CONTENT, "{}", res.body);
+}
+
+#[sqlx::test]
+async fn a_member_assigns_and_removes_only_roles_below_their_own(pool: PgPool) {
+    let Ranked {
+        mut owner,
+        mut bob,
+        cara,
+        sid,
+        lead,
+        admin,
+        regulars,
+    } = ranked(&pool).await;
+    let cara_id: Uuid = cara.user_id().parse().unwrap();
+    let bob_id: Uuid = bob.user_id().parse().unwrap();
+
+    for roles in [json!([lead]), json!([admin]), json!([regulars, admin])] {
+        let res = set_roles(&mut bob, sid, cara_id, roles.clone()).await;
+        refused(&res, "role_hierarchy");
+    }
+    assert_eq!(roles_of(&mut bob, sid, cara.user_id()).await, json!([]));
+    let res = set_roles(&mut bob, sid, cara_id, json!([regulars])).await;
+    assert_eq!(res.status, StatusCode::OK, "{}", res.body);
+
+    // A role below whose flags Bob lacks: he may take it away, not give it.
+    let mods = owner_role(&mut owner, sid, "Moderation", json!(["moderate_members"])).await;
+    let res = set_roles(&mut bob, sid, cara_id, json!([regulars, mods])).await;
+    refused(&res, "permission_not_held");
+    let res = set_roles(&mut owner, sid, cara_id, json!([lead, mods])).await;
+    assert_eq!(res.status, StatusCode::OK, "{}", res.body);
+    // Removing "Leitung", above him, is refused; "Moderation" below goes.
+    let res = set_roles(&mut bob, sid, cara_id, json!([])).await;
+    refused(&res, "role_hierarchy");
+    let res = set_roles(&mut bob, sid, cara_id, json!([lead])).await;
+    assert_eq!(res.status, StatusCode::OK, "{}", res.body);
+    assert_eq!(roles_of(&mut bob, sid, cara.user_id()).await, json!([lead]));
+
+    // Bob may add a lower role to himself, keeping his own.
+    let res = set_roles(&mut bob, sid, bob_id, json!([admin, regulars])).await;
+    assert_eq!(res.status, StatusCode::OK, "{}", res.body);
+    assert_eq!(res.body["role_ids"], json!([admin, regulars]));
+}
+
+#[sqlx::test]
+async fn nobody_takes_manage_server_from_themselves(pool: PgPool) {
+    let (mut owner, mut bob, server) = owner_and_member(&pool).await;
+    let sid = uuid(&server["id"]);
+    let bob_id: Uuid = bob.user_id().parse().unwrap();
+    // Bob ranks by "Team"; manage_server comes from "Rechte", below it.
+    let team = owner_role(&mut owner, sid, "Team", json!([])).await;
+    let rights = owner_role(&mut owner, sid, "Rechte", json!(["manage_server"])).await;
+    let res = set_roles(&mut owner, sid, bob_id, json!([team, rights])).await;
+    assert_eq!(res.status, StatusCode::OK, "{}", res.body);
+
+    let res = bob
+        .send(
+            Method::PATCH,
+            &format!("/api/roles/{rights}"),
+            Some(json!({ "permissions": ["send_messages"] })),
+        )
+        .await;
+    refused(&res, "own_manage_server");
+    assert_eq!(
+        role_row(&mut bob, sid, &rights).await["permissions"],
+        json!(["manage_server"]),
+        "rolled back"
+    );
+    let res = bob
+        .send(Method::DELETE, &format!("/api/roles/{rights}"), None)
+        .await;
+    refused(&res, "own_manage_server");
+    assert_eq!(role_row(&mut bob, sid, &rights).await["name"], "Rechte");
+    let res = set_roles(&mut bob, sid, bob_id, json!([team])).await;
+    refused(&res, "own_manage_server");
+    assert_eq!(
+        roles_of(&mut bob, sid, &bob_id.to_string()).await,
+        json!([team, rights])
+    );
+
+    // With manage_server from "Alle Mitglieder" too, "Rechte" may go; then
+    // the base role carries it and keeps it.
+    let base = json!(["manage_server", "send_messages"]);
+    let res = owner
+        .send(
+            Method::PATCH,
+            &format!("/api/servers/{sid}"),
+            Some(json!({ "member_permissions": base })),
+        )
+        .await;
+    assert_eq!(res.status, StatusCode::OK, "{}", res.body);
+    let res = bob
+        .send(Method::DELETE, &format!("/api/roles/{rights}"), None)
+        .await;
+    assert_eq!(res.status, StatusCode::NO_CONTENT, "{}", res.body);
+    let res = bob
+        .send(
+            Method::PATCH,
+            &format!("/api/servers/{sid}"),
+            Some(json!({ "member_permissions": ["send_messages"] })),
+        )
+        .await;
+    refused(&res, "own_manage_server");
+    let res = bob
+        .send(Method::GET, &format!("/api/servers/{sid}"), None)
+        .await;
+    assert_eq!(res.body["member_permissions"], base, "rolled back");
+
+    // The owner always holds it, so may take it from everyone else.
+    let res = owner
+        .send(
+            Method::PATCH,
+            &format!("/api/servers/{sid}"),
+            Some(json!({ "member_permissions": ["send_messages"] })),
+        )
+        .await;
+    assert_eq!(res.status, StatusCode::OK, "{}", res.body);
+}
+
+async fn reorder(client: &mut Client, server: Uuid, body: Value) -> common::Response {
+    client
+        .send(
+            Method::PUT,
+            &format!("/api/servers/{server}/roles/order"),
+            Some(body),
+        )
+        .await
+}
+
+fn order_of(res: &common::Response) -> Vec<(String, i64)> {
+    assert_eq!(res.status, StatusCode::OK, "{}", res.body);
+    res.body
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|r| {
+            (
+                r["id"].as_str().unwrap().to_owned(),
+                r["position"].as_i64().unwrap(),
+            )
+        })
+        .collect()
+}
+
+#[sqlx::test]
+async fn the_owner_orders_every_role(pool: PgPool) {
+    let (mut owner, mut member, server) = owner_and_member(&pool).await;
+    let sid = uuid(&server["id"]);
+    let mut outsider = user(&pool, "outsider@example.com", "Dora").await;
+    let a = owner_role(&mut owner, sid, "A", json!([])).await;
+    let b = owner_role(&mut owner, sid, "B", json!([])).await;
+    let c = owner_role(&mut owner, sid, "C", json!([])).await;
+    let res = owner
+        .send(Method::DELETE, &format!("/api/roles/{b}"), None)
+        .await;
+    assert_eq!(res.status, StatusCode::NO_CONTENT);
+
+    let res = reorder(&mut owner, sid, json!({ "role_ids": [c, a] })).await;
+    assert_eq!(order_of(&res), vec![(c.clone(), 0), (a.clone(), 1)]);
+    let detail = member
+        .send(Method::GET, &format!("/api/servers/{sid}"), None)
+        .await;
+    assert_eq!(detail.body["roles"], res.body, "renumbered densely");
+    // The current order again changes nothing.
+    let again = reorder(&mut owner, sid, json!({ "role_ids": [c, a] })).await;
+    assert_eq!(again.body, res.body);
+
+    let other = owner
+        .send(
+            Method::POST,
+            "/api/servers",
+            Some(json!({ "name": "Anderer" })),
+        )
+        .await;
+    let foreign = owner_role(&mut owner, uuid(&other.body["id"]), "Fremd", json!([])).await;
+    for body in [
+        json!({}),
+        json!({ "role_ids": null }),
+        json!({ "role_ids": "x" }),
+        json!({ "role_ids": [c] }),
+        json!({ "role_ids": [c, a, a] }),
+        json!({ "role_ids": [c, c] }),
+        json!({ "role_ids": [c, a, b] }),
+        json!({ "role_ids": [c, a, foreign] }),
+        json!({ "role_ids": [c, foreign] }),
+        json!({ "role_ids": [c, "nope"] }),
+        json!({ "role_ids": [c, 1] }),
+    ] {
+        let res = reorder(&mut owner, sid, body.clone()).await;
+        assert_eq!(field(&res, "role_ids"), "invalid", "{body}");
+    }
+
+    let res = reorder(&mut member, sid, json!({ "role_ids": [a, c] })).await;
+    assert_eq!(res.status, StatusCode::FORBIDDEN, "{}", res.body);
+    assert_eq!(res.body["error"], "forbidden");
+    let res = reorder(&mut outsider, sid, json!({ "role_ids": [a, c] })).await;
+    assert_eq!(res.status, StatusCode::NOT_FOUND, "{}", res.body);
+    let detail = owner
+        .send(Method::GET, &format!("/api/servers/{sid}"), None)
+        .await;
+    assert_eq!(detail.body["roles"][0]["id"], c.as_str(), "unchanged");
+}
+
+#[sqlx::test]
+async fn a_member_orders_only_roles_below_their_own(pool: PgPool) {
+    let Ranked {
+        mut owner,
+        mut bob,
+        mut cara,
+        sid,
+        lead,
+        admin,
+        regulars,
+    } = ranked(&pool).await;
+    let mods = owner_role(&mut owner, sid, "Moderation", json!([])).await;
+
+    for order in [
+        json!([admin, lead, regulars, mods]),
+        json!([lead, regulars, admin, mods]),
+        json!([regulars, lead, admin, mods]),
+    ] {
+        let res = reorder(&mut bob, sid, json!({ "role_ids": order })).await;
+        refused(&res, "role_hierarchy");
+    }
+    let res = reorder(
+        &mut bob,
+        sid,
+        json!({ "role_ids": [lead, admin, mods, regulars] }),
+    )
+    .await;
+    assert_eq!(
+        order_of(&res),
+        vec![
+            (lead.clone(), 0),
+            (admin.clone(), 1),
+            (mods.clone(), 2),
+            (regulars.clone(), 3)
+        ]
+    );
+
+    // A manager without a role of their own outranks no role.
+    let res = owner
+        .send(
+            Method::PATCH,
+            &format!("/api/servers/{sid}"),
+            Some(json!({ "member_permissions": ["manage_server"] })),
+        )
+        .await;
+    assert_eq!(res.status, StatusCode::OK, "{}", res.body);
+    let res = reorder(
+        &mut cara,
+        sid,
+        json!({ "role_ids": [lead, admin, regulars, mods] }),
+    )
+    .await;
+    refused(&res, "role_hierarchy");
+    let res = reorder(
+        &mut cara,
+        sid,
+        json!({ "role_ids": [lead, admin, mods, regulars] }),
+    )
+    .await;
+    assert_eq!(
+        res.status,
+        StatusCode::OK,
+        "the current order: {}",
+        res.body
+    );
 }

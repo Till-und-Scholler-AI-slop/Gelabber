@@ -334,9 +334,12 @@ pub fn member_dialog(ui: &mut Ui, app: &mut AppCtx, d: &mut MemberDialog) -> boo
             name: m.name.clone(),
             me: own,
             room,
+            // Only members ranked below oneself (GEL-317): never the
+            // owner or oneself.
             moderate: detail.server.can(Permission::ModerateMembers)
-                && m.role != Role::Owner
-                && !own,
+                && me.is_some_and(|me| {
+                    gelabber_client::rank::outranks_member(me, m.user_id, detail)
+                }),
             busy: [format!("kick:{}", m.user_id), format!("ban:{}", m.user_id)]
                 .iter()
                 .any(|k| matches!(s.op(k), Some(OpState::Pending))),

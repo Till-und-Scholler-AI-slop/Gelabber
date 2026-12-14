@@ -169,6 +169,9 @@ Every answer of the API (v0.17) carries its request's id in the `x-request-id` h
 | `dm_closed` | 403 | You can't send messages in this conversation. | v0.11: `auth` `error.dmClosed`; since v0.12 (#619) only for an edit of a message the blocker has seen; no longer sent since v0.13 (GEL-21). Clients keep the code for older servers |
 | `blocks_full` | 409 | You already block as many people as you can. | v0.11: `auth` `error.blocksFull` |
 | `update_required` | 426 | v0.15 (GEL-419): the desktop app is older than the server supports (§2.4); `message` is in the request's `Accept-Language` (`de` without one), since older apps show it as it is: "Diese Version der Gelabber-App ist zu alt für diesen Server. Bitte lade die neue Version herunter." / "This version of the Gelabber app is too old for this server. Please download the new version." | The app shows one notice "Update nötig" with the download link in place of its pages |
+| `role_hierarchy` | 403 | This role or member is ranked at or above your highest role. | v0.19 (GEL-317, §4.2a): `auth` `error.roleHierarchy` |
+| `permission_not_held` | 403 | You can only grant permissions you hold. | v0.19 (GEL-317, §4.2a): `auth` `error.permissionNotHeld` |
+| `own_manage_server` | 403 | You cannot take manage_server away from yourself. | v0.19 (GEL-317, §4.2a): `auth` `error.ownManageServer` |
 | client-only `network` | 0 | Network error. | Keine Verbindung zum Server. |
 | client-only `timeout` | 0 | Request timed out. | Der Server antwortet nicht. Bitte noch einmal versuchen. |
 
@@ -528,7 +531,7 @@ German labels (`web/src/servers/permissions.ts:6-51`):
 
 | id | label | hint |
 |---|---|---|
-| manage_server | Server verwalten | Umbenennen, Rechte ändern, Einladungen, Kick und Ban. |
+| manage_server | Server verwalten | Umbenennen, Einladungen, Rollen unter der eigenen ändern. |
 | manage_channels | Kanäle verwalten | Kategorien und Kanäle anlegen, umbenennen, löschen. |
 | manage_messages | Nachrichten löschen | Fremde Nachrichten im Chat löschen. |
 | mention_everyone | @everyone und @here | Alle Mitglieder auf einmal erwähnen und benachrichtigen. |
@@ -567,7 +570,7 @@ New server content (`servers/mod.rs:194-213`): category `Textkanäle` with text 
 | `GET /api/servers` | `listServers` (18) | — | `200 ServerView[]` | 401 |
 | `POST /api/servers` | `createServer` (24) | `{name}` | `201 ServerDetail` | `422 name required/too_long/invalid` |
 | `GET /api/servers/{id}` | `getServer` (21) | — | `200 ServerDetail` | `404` non-member |
-| `PATCH /api/servers/{id}` | `updateServer` (27) | `{name?, member_permissions?: Permission[]}` (null/absent = unchanged; `[]` = no permissions) | `200 ServerView` | `manage_server`; `422 name …`, `member_permissions: invalid` (unknown name) |
+| `PATCH /api/servers/{id}` | `updateServer` (27) | `{name?, member_permissions?: Permission[]}` (null/absent = unchanged; `[]` = no permissions) | `200 ServerView` | `manage_server`; `422 name …`, `member_permissions: invalid` (unknown name); v0.19 (§4.2a): `403 permission_not_held` (switches on a flag the caller lacks), `403 own_manage_server` |
 | `DELETE /api/servers/{id}` | `deleteServer` (37) | — | `204` | owner only (`403 Only the server owner can do this.`) |
 | `POST /api/servers/{id}/leave` | `leaveServer` (40) | none | `204` | owner → `403 The owner cannot leave; delete the server instead.` (from v0.10 the owner can also transfer it first, see `/transfer` below) |
 | `PUT /api/servers/{id}/icon` | `uploadServerIcon` (31) | raw image ≤ 512 KiB, ≤ 256×256, PNG/JPEG/WebP (web: 256×256 WebP via the avatar preparer) | `200 ServerView` | `manage_server`; `400`; `429` up bucket |
@@ -583,14 +586,38 @@ New server content (`servers/mod.rs:194-213`): category `Textkanäle` with text 
 
 Text-channel name normalisation (server, `servers/validate.rs:30-62`; web preview `slugifyChannelName`, `web/src/servers/rules.ts:20-45`): after trim/length check, lower-case; whitespace, `_` and `-` runs → one `-`; `#` removed; no leading/trailing `-`; empty result → `name: invalid`. Voice names are kept as typed (trimmed).
 
+### 4.2a Roles and their order (v0.10, `servers/roles.rs`; hierarchy v0.19, GEL-317)
+
+`ServerRole`: `{id, server_id, name, color, permissions: Permission[], position: integer, created_at}`. `ServerDetail.roles` lists them by `position`, then id; a member row carries `role_ids` in the same order. "Alle Mitglieder" is no row: it is `member_permissions`.
+
+Rank (`servers/membership.rs` `Rank`). The lower a role's `position`, the higher it ranks. A member ranks by their highest custom role; the owner ranks above every role, a member without custom roles below all of them, and "Alle Mitglieder" below every member. A member **outranks a role** when their highest role has a lower `position`, so not their own highest role; they **outrank a member** when their rank is strictly higher, so not an equal. A new role gets `max(position) + 1`, so on servers from before v0.19 the oldest role ranks highest until the order changes.
+
+Rules for everyone but the owner, who is exempt:
+
+- Create a role, switch on a flag of a role or of "Alle Mitglieder": only flags the caller holds (`403 permission_not_held`). Switching off a flag one lacks is fine.
+- Edit or delete a role: only one the caller outranks (`403 role_hierarchy`).
+- Set a member's roles: every role added or removed must be outranked (`403 role_hierarchy`), and an added role may carry only flags the caller holds (`403 permission_not_held`). The target may be the caller.
+- No write may leave the caller without `manage_server` (`403 own_manage_server`; nothing is written).
+- Kick and ban (§4.3) reach only members the caller outranks.
+
+Every route answers `404` for a server or role the caller is not part of, then `403 server_blocked` and `403 forbidden` (no `manage_server`), then `422`, then `role_hierarchy`, then `permission_not_held`, then `own_manage_server`. Every successful write sends members `{"k":"a"}` (protocol-gateway §4.2).
+
+| Method & path | Request | Success | Errors besides the order above |
+|---|---|---|---|
+| `POST /api/servers/{id}/roles` | `{name, color, permissions?: Permission[]}` | `201 ServerRole`, ranked last | `422 name: required/too_long/invalid/taken`, `color: invalid`, `permissions: invalid`, `roles: too_many` (50) |
+| `PATCH /api/roles/{id}` | `{name?, color?, permissions?: Permission[]}` (`permissions` replaces the set) | `200 ServerRole` | as create |
+| `DELETE /api/roles/{id}` | — | `204`; holders lose its flags, channels limited to it stay limited | — |
+| `PUT /api/servers/{id}/members/{user_id}/roles` | `{role_ids: string[]}`, the full new set; duplicates collapse | `200 {user_id, role_ids}` | `403 forbidden` when the target is the owner; `404` target not a member; `422 role_ids: invalid` (missing, unparseable, more than 50, or not a role of this server) |
+| `PUT /api/servers/{id}/roles/order` | `{role_ids: string[]}`: every role of the server exactly once, highest first | `200 ServerRole[]` in the new order, `position` renumbered 0..n-1; `{"k":"a"}` only when the order changed | `422 role_ids: invalid` unless the list is exactly the server's roles (missing, extra, duplicate, foreign, unparseable, not a list). Below the owner, every role down to the caller's own highest role keeps its place (`403 role_hierarchy`); a caller without a role may only send the current order. The current order is always `200` and changes nothing |
+
 ### 4.3 Members, moderation (`servers/moderation.rs`)
 
 `Ban`: `{user_id, name, avatar_url: nullable, banned_by: nullable uuid, banned_at: ts}`, ordered by `banned_at`, user_id. `banned_by` is `null` once the account that issued the ban was deleted (v0.10); the ban stays.
 
 | Method & path | Web fn | Request | Success | Errors |
 |---|---|---|---|---|
-| `POST /api/servers/{id}/kick` | `kickMember` (94) | `{user_id: string}` | `204` | `manage_server`; `422 user_id: required` (empty); `404` unparseable/not a member; `403 You cannot kick or ban yourself.` / `403 The server owner cannot be kicked or banned.` |
-| `POST /api/servers/{id}/ban` | `banMember` (100) | `{user_id}` | `204` (idempotent) | as kick; `404` unknown user |
+| `POST /api/servers/{id}/kick` | `kickMember` (94) | `{user_id: string}` | `204` | `moderate_members` (v0.10; `manage_server` before); `422 user_id: required` (empty); `404` unparseable/not a member; `403 You cannot kick or ban yourself.` / `403 The server owner cannot be kicked or banned.`; v0.19: `403 role_hierarchy` for a member the caller does not outrank (§4.2a) |
+| `POST /api/servers/{id}/ban` | `banMember` (100) | `{user_id}` | `204` (idempotent) | as kick; `404` unknown user; someone who is no member can be banned without a rank check |
 | `GET /api/servers/{id}/bans` | `listBans` (106) | — | `200 Ban[]` | `manage_server` |
 | `DELETE /api/servers/{id}/bans/{user_id}` | `unbanMember` (109) | — | `204` | `manage_server`; `404` not banned |
 
@@ -1064,6 +1091,10 @@ Set-Cookie: gelabber_csrf=c3…; Path=/; Max-Age=31536000; HttpOnly; SameSite=La
 | PATCH, DELETE | /api/categories/{id} | yes | 4 |
 | POST | /api/servers/{id}/channels | yes | 4 |
 | PATCH, DELETE | /api/channels/{id} | yes | 4 |
+| POST | /api/servers/{id}/roles | yes | 4.2a |
+| PUT | /api/servers/{id}/roles/order | yes (v0.19) | 4.2a |
+| PATCH, DELETE | /api/roles/{id} | yes | 4.2a |
+| PUT | /api/servers/{id}/members/{user_id}/roles | yes | 4.2a |
 | GET, POST | /api/servers/{id}/invites | yes | 4.4 |
 | GET | /api/servers/{id}/invites/mine | yes | 4.4 |
 | GET, DELETE | /api/invites/{code} | yes | 4.4 |

@@ -10,6 +10,7 @@ import {
   deleteRoleOptions,
   isPendingId,
   refetchOnAccessChange,
+  reorderRolesOptions,
   serverKeys,
   setMemberRolesOptions,
   updateChannelOptions,
@@ -405,6 +406,107 @@ describe("useSetMemberRoles", () => {
       .mutate({ userId: "mira", roleIds: ["r-reg"] })
       .catch(() => null);
     expect(cachedDetail()).toEqual(detail);
+  });
+});
+
+describe("useReorderRoles (GEL-317)", () => {
+  beforeEach(() => clearToasts());
+
+  it("renumbers the roles at once, sends the whole order and keeps the answer", async () => {
+    const reply = held();
+    respond = () => reply.promise;
+    client.setQueryData(keys().detail, {
+      ...detail,
+      members: [...detail.members, member("tom", ["r-mod", "r-reg"])],
+    });
+    const observer = new MutationObserver(
+      client,
+      reorderRolesOptions(client, me.id, "s1"),
+    );
+    const done = observer.mutate(["r-reg", "r-mod"]);
+
+    await vi.waitFor(() =>
+      expect(cachedDetail().roles.map((r) => [r.id, r.position])).toEqual([
+        ["r-mod", 1],
+        ["r-reg", 0],
+      ]),
+    );
+    // A member's roles follow the new order.
+    expect(
+      cachedDetail().members.find((m) => m.user_id === "tom")!.role_ids,
+    ).toEqual(["r-reg", "r-mod"]);
+    expect(requests.at(-1)).toEqual({
+      method: "PUT",
+      path: "/api/servers/s1/roles/order",
+      body: { role_ids: ["r-reg", "r-mod"] },
+    });
+
+    reply.resolve(
+      json([
+        { ...regulars, position: 0 },
+        { ...moderation, position: 1 },
+      ]),
+    );
+    await done;
+    expect(cachedDetail().roles.map((r) => [r.id, r.position])).toEqual([
+      ["r-mod", 1],
+      ["r-reg", 0],
+    ]);
+  });
+
+  it("rolls back and says why when the server refuses", async () => {
+    respond = () =>
+      json(
+        {
+          error: "role_hierarchy",
+          message:
+            "This role or member is ranked at or above your highest role.",
+        },
+        403,
+      );
+    const observer = new MutationObserver(
+      client,
+      reorderRolesOptions(client, me.id, "s1"),
+    );
+    await observer.mutate(["r-reg", "r-mod"]).catch(() => null);
+    expect(cachedDetail()).toEqual(detail);
+    expect(useToasts.getState().toasts.map((t) => t.message)).toEqual([
+      "Rollen nicht gespeichert. Das geht nur bei Rollen und Mitgliedern unter deiner höchsten Rolle.",
+    ]);
+  });
+});
+
+describe("role hierarchy refusals (GEL-317)", () => {
+  beforeEach(() => clearToasts());
+
+  it("name what the server refused when a role is not saved", async () => {
+    const refusals = [
+      [
+        "permission_not_held",
+        "Du kannst nur Rechte vergeben, die du selbst hast.",
+      ],
+      [
+        "own_manage_server",
+        "Du kannst dir „Server verwalten“ nicht selbst wegnehmen.",
+      ],
+      [
+        "role_hierarchy",
+        "Das geht nur bei Rollen und Mitgliedern unter deiner höchsten Rolle.",
+      ],
+    ] as const;
+    for (const [code] of refusals) {
+      respond = () => json({ error: code, message: code }, 403);
+      const observer = new MutationObserver(
+        client,
+        updateRoleOptions(client, me.id, "s1"),
+      );
+      await observer
+        .mutate({ id: "r-reg", patch: { permissions: ["manage_server"] } })
+        .catch(() => null);
+    }
+    expect(useToasts.getState().toasts.map((t) => t.message)).toEqual(
+      refusals.map(([, text]) => `Rolle nicht gespeichert. ${text}`),
+    );
   });
 });
 

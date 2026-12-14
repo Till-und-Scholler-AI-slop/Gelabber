@@ -666,6 +666,63 @@ fn a_role_write_is_pending_before_its_task_runs() {
     assert!(matches!(state, Some(OpState::Pending)), "{state:?}");
 }
 
+/// A new role order is in the detail by the time its op is done, in the
+/// positions the server answered, before the detail is read again
+/// (GEL-317).
+#[test]
+fn a_role_order_is_in_the_detail_when_its_op_is_done() {
+    let (url, seen) = routes(|line| {
+        if line.starts_with("PUT /api/servers/") {
+            let role = |n: u128, position: i32| {
+                serde_json::json!({
+                    "id": Uuid::from_u128(n), "server_id": Uuid::from_u128(7),
+                    "name": format!("r{n}"), "color": "blue", "permissions": [],
+                    "position": position, "created_at": "2026-10-01T00:00:00Z",
+                })
+            };
+            (
+                "200 OK",
+                serde_json::json!([role(3, 0), role(2, 1)]).to_string(),
+            )
+        } else {
+            ("500 Internal Server Error", String::new())
+        }
+    });
+    let client = Client::new(&url).unwrap();
+    signed_in(&client, Uuid::from_u128(5));
+    let server = Uuid::from_u128(7);
+    let detail: ServerDetail = serde_json::from_value(serde_json::json!({
+        "id": server, "name": "Filmclub", "owner_id": Uuid::from_u128(1), "icon_url": null,
+        "created_at": "2026-10-01T00:00:00Z", "role": "owner",
+        "permissions": [], "member_permissions": [], "blocked": false,
+        "categories": [], "channels": [], "members": [],
+        "roles": ([2u128, 3].map(|n| serde_json::json!({
+            "id": Uuid::from_u128(n), "server_id": server, "name": format!("r{n}"),
+            "color": "blue", "permissions": [], "position": n as i32 - 2,
+            "created_at": "2026-10-01T00:00:00Z",
+        }))),
+    }))
+    .unwrap();
+    client.write(|s| {
+        s.server_details.insert(server, detail);
+    });
+    let (a, b) = (Uuid::from_u128(2), Uuid::from_u128(3));
+    client.reorder_roles(server, vec![b, a], 4);
+    let key = format!("role_order:{server}:4");
+    wait("the order's answer", || {
+        client.with_state(|s| matches!(s.op(&key), Some(OpState::Done)))
+    });
+    let order = client.with_state(|s| crate::rank::role_order(s.detail(server).unwrap()));
+    assert_eq!(order, [b, a]);
+    assert!(
+        seen.lock()
+            .iter()
+            .any(|l| l.starts_with(&format!("PUT /api/servers/{server}/roles/order "))),
+        "{:?}",
+        seen.lock()
+    );
+}
+
 /// Request lines with the Cookie header the stand-in got for each.
 type Seen = Arc<parking_lot::Mutex<Vec<(String, String)>>>;
 

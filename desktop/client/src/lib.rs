@@ -14,6 +14,7 @@ pub mod network;
 pub mod oidc;
 mod outbox;
 pub mod presence;
+pub mod rank;
 pub mod store;
 pub mod version;
 
