@@ -323,6 +323,18 @@ pub fn fill(painter: &Painter, rect: Rect, radius: f32, color: Color32) {
     painter.rect_filled(rect, crate::theme::corner(radius), color);
 }
 
+/// `.role-name__dot` (roleDot.css): 8px in the role's colour after a name
+/// the theme cannot colour (GEL-321), with the 1px inset ring in `border`.
+pub fn role_name_dot(
+    painter: &Painter,
+    theme: &Theme,
+    center: Pos2,
+    color: gelabber_client::RoleColor,
+) {
+    painter.circle_filled(center, 4.0, crate::theme::role_color(color));
+    painter.circle_stroke(center, 3.5, egui::Stroke::new(1.0, theme.c.border));
+}
+
 #[cfg(test)]
 mod tests {
     use crate::app::testkit::{

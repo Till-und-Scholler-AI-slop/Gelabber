@@ -2,7 +2,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 
-import type { Member, ServerDetail } from "../servers/types.ts";
+import type { Member, ServerDetail, ServerRole } from "../servers/types.ts";
 import { MemberPanel } from "./MemberPanel.tsx";
 import { setMemberPanelHidden } from "./memberPanelState.ts";
 
@@ -23,7 +23,20 @@ function member(n: number): Member {
   } as Member;
 }
 
-function server(members: Member[]): ServerDetail {
+function role(id: string, position: number, hoist: boolean): ServerRole {
+  return {
+    id,
+    server_id: SERVER,
+    name: id,
+    color: "blue",
+    permissions: [],
+    position,
+    hoist,
+    created_at: at,
+  };
+}
+
+function server(members: Member[], roles: ServerRole[] = []): ServerDetail {
   return {
     id: SERVER,
     name: "Load",
@@ -35,17 +48,21 @@ function server(members: Member[]): ServerDetail {
     categories: [],
     channels: [],
     members,
+    roles,
   } as unknown as ServerDetail;
 }
 
-function render(members: Member[]): string {
+function render(members: Member[], roles: ServerRole[] = []): string {
   setMemberPanelHidden(false);
   return renderToStaticMarkup(
     <QueryClientProvider client={new QueryClient()}>
-      <MemberPanel server={server(members)} />
+      <MemberPanel server={server(members, roles)} />
     </QueryClientProvider>,
   );
 }
+
+const headings = (html: string) =>
+  [...html.matchAll(/<h3[^>]*>([^<]*)<\/h3>/g)].map((match) => match[1]);
 
 describe("member panel", () => {
   it("mounts only the rows in view, not every member (#613)", () => {
@@ -69,7 +86,7 @@ describe("member panel", () => {
     ).replace(/<div role="separator"[^>]*><\/div>/, "");
     expect(html.match(/tabindex="0"/g)?.length).toBe(1);
     const first = /<button[^>]*tabindex="0"[^>]*>/.exec(html)?.[0] ?? "";
-    expect(first).toContain('aria-label="Profil von Member 00000"');
+    expect(first).toContain('aria-label="Profil von Member 00000, Inhaber"');
     expect(first).toMatch(/aria-describedby="[^"]+"/);
     expect(html.match(/aria-describedby=/g)?.length).toBe(1);
   });
@@ -77,10 +94,28 @@ describe("member panel", () => {
   it("heads a presence group with its count and fades offline rows", () => {
     // Nobody has presence yet: everyone is offline.
     const html = render([member(1), member(2), member(3)]);
-    const headings = [...html.matchAll(/<h3[^>]*>([^<]*)<\/h3>/g)].map(
-      (match) => match[1],
-    );
-    expect(headings).toEqual(["Offline — 3"]);
+    expect(headings(html)).toEqual(["Offline — 3"]);
     expect(html.match(/member-row is-offline/g)?.length).toBe(3);
+  });
+
+  it("colours a name by the member's highest role and crowns the owner (GEL-321)", () => {
+    const [owner, mod, plain] = [0, 1, 2].map(member);
+    mod!.role_ids = ["Stammgäste", "Moderation"];
+    const html = render(
+      [owner!, mod!, plain!],
+      [
+        { ...role("Moderation", 0, false), color: "violet" },
+        role("Stammgäste", 1, false),
+      ],
+    );
+    const names = [...html.matchAll(/<strong>(.*?)<\/strong>/g)].map(
+      (match) => match[1] ?? "",
+    );
+    expect(names[1]).toContain("--role-name:var(--lr-role-violet-name)");
+    expect(names[1]).toContain("Member 00001");
+    expect(names[2]).not.toContain("role-name");
+    // Only the owner carries the crown, labelled "Inhaber".
+    expect(names[0]).toContain('class="member-owner" title="Inhaber"');
+    expect(html.match(/member-owner/g)?.length).toBe(1);
   });
 });

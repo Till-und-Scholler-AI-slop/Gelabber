@@ -582,6 +582,11 @@ pub struct ServerRole {
     pub color: RoleColor,
     pub permissions: Vec<Permission>,
     pub position: i32,
+    /// "In der Mitgliederliste getrennt anzeigen" (GEL-321): online holders
+    /// are listed under the role. A v0.18 server sends none; remove the
+    /// default in v0.20.
+    #[serde(default)]
+    pub hoist: bool,
     pub created_at: Timestamp,
 }
 
@@ -712,6 +717,8 @@ pub struct RolePatch {
     pub color: Option<RoleColor>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub permissions: Option<Vec<Permission>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub hoist: Option<bool>,
 }
 
 /// `PUT /api/servers/{id}/members/{user}/roles`, both ways.

@@ -543,6 +543,7 @@ const role = (id: string): ServerRole => ({
   color: "blue",
   permissions: [],
   position: 0,
+  hoist: false,
   created_at,
 });
 

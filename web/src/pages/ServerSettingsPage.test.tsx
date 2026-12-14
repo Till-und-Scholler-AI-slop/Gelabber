@@ -120,6 +120,7 @@ const role = (
   color,
   permissions,
   position,
+  hoist: false,
   created_at,
 });
 const member = (
@@ -356,6 +357,10 @@ describe("roles editor", () => {
       ["Violett", false],
       ["Koralle", false],
     ]);
+    // "In der Mitgliederliste getrennt anzeigen" (GEL-321), off.
+    expect(html).toMatch(
+      /<label class="[^"]*roles-hoist"><span class="ui-choice-text">In der Mitgliederliste getrennt anzeigen<small>[^<]*<\/small><\/span><input type="checkbox" role="switch" class="ui-switch"\/><\/label>/,
+    );
     const via = "über „Alle Mitglieder“";
     expect(switches(html)).toEqual([
       { label: "Server verwalten", note: "", checked: false, disabled: false },

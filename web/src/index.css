@@ -94,8 +94,9 @@
   /* Follows each theme's own green, which keeps its contrast (model.ts). */
   --lr-speaking: var(--lr-online);
   --lr-media-space: 64px;
-  /* Role colours (v0.10), the same in every theme: only for dots and
-     swatches, never text, with an inset --lr-border ring on light themes. */
+  /* Role colours (v0.10), the same in every theme, for dots and swatches,
+     with an inset --lr-border ring on light themes. A name takes
+     --lr-role-*-name instead, which the theme derives (GEL-321). */
   --lr-role-amber: #e0a04a;
   --lr-role-blue: #6fb3d9;
   --lr-role-green: #85d69b;
@@ -1966,6 +1967,14 @@ html[data-reduced-motion="true"] .gel-avatar.is-speaking::after {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+/* The owner's crown after the name (GEL-321), gold at 3:1 like other
+   icons. */
+.member-owner {
+  display: inline-flex;
+  margin-inline-start: 4px;
+  vertical-align: -0.1em;
+  color: var(--lr-warning);
 }
 .member-description strong > small {
   font-size: 11px;

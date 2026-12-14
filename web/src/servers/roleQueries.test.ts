@@ -46,6 +46,7 @@ const role = (
   color: "blue",
   permissions,
   position,
+  hoist: false,
   created_at,
 });
 const member = (user_id: string, role_ids: string[] = []): Member => ({

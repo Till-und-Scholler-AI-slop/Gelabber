@@ -11,7 +11,6 @@ import {
   applyPresenceSnap,
   applyTyping,
   formatTyping,
-  groupMembers,
   presenceOf,
   pruneTyping,
   resetLiveStores,
@@ -48,31 +47,8 @@ describe("presence store", () => {
     });
   });
 
-  it("groups members so presence can live beside the chat, not in it", () => {
-    const members = [
-      { user_id: "b", name: "Bob" },
-      { user_id: "a", name: "Ada" },
-      { user_id: "c", name: "Cy" },
-    ];
-    const groups = groupMembers(members, (id) =>
-      id === "a" ? "o" : id === "b" ? "i" : "x",
-    );
-    expect(groups.map((g) => g.group)).toEqual(["o", "i", "x"]);
-    expect(groups[0]?.members[0]?.name).toBe("Ada");
+  it("keeps the typing bar's height", () => {
     expect(TYPING_BAR_PX).toBe(28);
-  });
-
-  it("lists do not disturb with the online members (#590)", () => {
-    const groups = groupMembers(
-      [
-        { user_id: "a", name: "Ada" },
-        { user_id: "b", name: "Bob" },
-      ],
-      (id) => (id === "a" ? "d" : "o"),
-    );
-    expect(groups.map((g) => [g.group, g.members.map((m) => m.name)])).toEqual([
-      ["o", ["Ada", "Bob"]],
-    ]);
   });
 });
 
@@ -110,7 +86,7 @@ describe("typing store", () => {
     );
   });
 
-  it("formats English typing copy and group labels", () => {
+  it("formats English typing copy", () => {
     setLocale("en", { persist: false });
     try {
       expect(formatTyping(["Ada"])).toBe("Ada is typing…");
@@ -121,8 +97,6 @@ describe("typing store", () => {
       expect(formatTyping(["Ada", "Bob", "Cy", "Di"])).toBe(
         "Ada, Bob and 2 others are typing…",
       );
-      const groups = groupMembers([{ user_id: "u1", name: "Ada" }], () => "i");
-      expect(groups[0]?.label).toBe("Away");
     } finally {
       setLocale("de", { persist: false });
     }

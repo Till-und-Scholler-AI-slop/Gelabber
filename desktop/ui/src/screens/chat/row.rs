@@ -7,7 +7,7 @@ use std::collections::{HashMap, HashSet};
 
 use chrono::{DateTime, Utc};
 use egui::{Color32, CornerRadius, Pos2, Rect, Sense, Stroke, StrokeKind, Ui, Vec2, pos2, vec2};
-use gelabber_client::Message;
+use gelabber_client::{Message, RoleColor};
 use gelabber_i18n::{chat as texts, common};
 use uuid::Uuid;
 
@@ -176,6 +176,9 @@ pub struct RowCx<'a> {
     pub pad_x: f32,
     /// The cards of the invite links of this instance in the text.
     pub invites: Vec<super::invite_card::Card>,
+    /// The colour of the author's highest role, in a server channel
+    /// (GEL-321); `None` in a DM or without roles.
+    pub author_role: Option<RoleColor>,
 }
 
 impl RowCx<'_> {
@@ -224,6 +227,8 @@ pub enum RowAction {
 
 struct Head {
     name: Block,
+    /// The role's dot after a name the theme cannot colour (GEL-321).
+    dot: Option<RoleColor>,
     time: Block,
     status: Option<Block>,
     reply: Option<ReplyLine>,
@@ -394,8 +399,12 @@ pub fn layout(ui: &Ui, cx: &RowCx, width: f32) -> RowLayout {
             stack.add(0.0, 20.0, 2.0);
         }
         let status = cx.send.as_ref().map(|s| status_block(ui, s, c));
+        // The author's role colour where the theme reads it, else the
+        // text colour and the role's dot (GEL-321).
+        let role_name = cx.author_role.and_then(|r| theme.role_name(r));
         out.head = Some(Head {
-            name: Block::single(ui, &msg.author.name, NAME, c.text),
+            name: Block::single(ui, &msg.author.name, NAME, role_name.unwrap_or(c.text)),
+            dot: cx.author_role.filter(|_| role_name.is_none()),
             time: Block::single(ui, &when, TIME, c.muted),
             status,
             reply,
@@ -982,7 +991,13 @@ pub fn paint(
             y += 22.0;
         }
         head.name.paint(ui.painter(), pos2(x, y));
-        let tx = x + head.name.width() + 8.0;
+        let mut tx = x + head.name.width() + 8.0;
+        if let Some(color) = head.dot {
+            // `.role-name__dot`: 6px after the name, 8px, then the row's gap.
+            let center = pos2(x + head.name.width() + 6.0 + 4.0, y + NAME.line_px() / 2.0);
+            crate::screens::shell::common::role_name_dot(ui.painter(), &theme, center, color);
+            tx += 6.0 + 8.0;
+        }
         match (&head.status, &cx.send) {
             (Some(status), Some(SendState::Sending { visible })) => {
                 if *visible {
@@ -1522,6 +1537,7 @@ mod tests {
             shift: false,
             pad_x: PAD_X,
             invites: Vec::new(),
+            author_role: None,
         };
         // Three quick reactions lead the bar (GEL-177).
         assert_eq!(bar_buttons(&cx).len(), 7);
@@ -1598,6 +1614,7 @@ mod tests {
                 shift: false,
                 pad_x: PAD_X,
                 invites: Vec::new(),
+                author_role: None,
             }
         }
     }
@@ -1812,6 +1829,7 @@ mod tests {
                     shift: false,
                     pad_x: PAD_X,
                     invites: Vec::new(),
+                    author_role: None,
                 };
                 heights.push(layout(ui, &cx, 600.0).edit.expect("editor"));
             }
@@ -1904,6 +1922,7 @@ mod tests {
                         gif_url: None,
                         uploads: None,
                         actions: true,
+                        author_role: None,
                     };
                     let laid = layout(ui, &cx, 600.0);
                     let rect = Rect::from_min_size(pos2(10.0, 10.0), vec2(600.0, laid.height));
@@ -2108,6 +2127,7 @@ mod tests {
                     gif_url: None,
                     uploads: None,
                     actions: true,
+                    author_role: None,
                 };
                 let row = layout(ui, &cx, 600.0);
                 laid.push(row.content.map(|(_, text)| text.height));
@@ -2407,6 +2427,7 @@ mod tests {
                         shift: false,
                         pad_x: PAD_X,
                         invites: Vec::new(),
+                        author_role: None,
                     };
                     let laid = layout(ui, &cx, 600.0);
                     let rect = Rect::from_min_size(ui.cursor().min, vec2(600.0, laid.height));

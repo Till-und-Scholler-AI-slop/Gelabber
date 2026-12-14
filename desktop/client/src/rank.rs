@@ -8,7 +8,7 @@ use std::cmp::Ordering;
 
 use uuid::Uuid;
 
-use crate::models::{Permission, Role, ServerDetail, ServerRole};
+use crate::models::{Member, Permission, Role, ServerDetail, ServerRole};
 
 /// Where a member stands. The greater rank is the higher one.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -62,6 +62,33 @@ fn held(user: Uuid, server: &ServerDetail) -> impl Iterator<Item = &ServerRole> 
         .filter(move |m| m.user_id == user)
         .flat_map(|m| m.role_ids.iter())
         .filter_map(|id| server.role(*id))
+}
+
+/// The member's custom roles the server still has, `keep`ing some, the
+/// highest of them.
+fn highest<'a>(
+    member: &Member,
+    server: &'a ServerDetail,
+    keep: impl Fn(&ServerRole) -> bool,
+) -> Option<&'a ServerRole> {
+    member
+        .role_ids
+        .iter()
+        .filter_map(|id| server.role(*id))
+        .filter(|r| keep(r))
+        .min_by_key(|r| (r.position, r.id))
+}
+
+/// The role whose colour the member's name takes (GEL-321, web
+/// `topRole`): their highest custom role.
+pub fn top_role<'a>(member: &Member, server: &'a ServerDetail) -> Option<&'a ServerRole> {
+    highest(member, server, |_| true)
+}
+
+/// The role the member is listed under while online (GEL-321, web
+/// `groupRole`): their highest role shown apart in the member list.
+pub fn group_role<'a>(member: &Member, server: &'a ServerDetail) -> Option<&'a ServerRole> {
+    highest(member, server, |r| r.hoist)
 }
 
 pub fn rank_of(user: Uuid, server: &ServerDetail) -> Rank {
@@ -211,6 +238,32 @@ mod tests {
 
     fn role(server: &ServerDetail, n: u128) -> &ServerRole {
         server.role(id(n)).unwrap()
+    }
+
+    /// GEL-321 (web roles.test.tsx): the name takes the highest role's
+    /// colour; the member list groups by the highest role shown apart.
+    #[test]
+    fn the_top_role_and_the_role_shown_apart_are_the_highest_held() {
+        let mut s = server();
+        let member = |s: &ServerDetail, n: u128| {
+            s.members
+                .iter()
+                .find(|m| m.user_id == id(n))
+                .unwrap()
+                .clone()
+        };
+        let top = |s: &ServerDetail, n: u128| top_role(&member(s, n), s).map(|r| r.id);
+        let group = |s: &ServerDetail, n: u128| group_role(&member(s, n), s).map(|r| r.id);
+        assert_eq!(top(&s, MOD), Some(id(MOD_ROLE)));
+        assert_eq!(top(&s, REGULAR), Some(id(REGULAR_ROLE)));
+        assert_eq!(top(&s, PLAIN), None);
+        assert_eq!(group(&s, MOD), None, "no role is shown apart yet");
+        for r in &mut s.roles {
+            r.hoist = r.id == id(REGULAR_ROLE);
+        }
+        assert_eq!(group(&s, MOD), Some(id(REGULAR_ROLE)));
+        assert_eq!(top(&s, MOD), Some(id(MOD_ROLE)));
+        assert_eq!(group(&s, PLAIN), None);
     }
 
     #[test]

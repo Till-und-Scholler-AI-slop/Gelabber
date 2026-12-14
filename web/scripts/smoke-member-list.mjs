@@ -337,10 +337,10 @@ try {
     );
 
     // One Tab stop: from the heading's count to the first member, the
-    // observer (sorted first: "Beobachter").
+    // observer (sorted first: "Beobachter"), the owner.
     await page.locator(".member-panel-heading").click();
     await page.keyboard.press("Tab");
-    assert.equal(await focusedName(page), "Profil von Beobachter");
+    assert.equal(await focusedName(page), "Profil von Beobachter, Inhaber");
     await page.keyboard.press("Tab");
     assert.ok(
       !(await page.evaluate(() =>
@@ -351,7 +351,7 @@ try {
       "a second Tab leaves the list",
     );
     await page.keyboard.press("Shift+Tab");
-    assert.equal(await focusedName(page), "Profil von Beobachter");
+    assert.equal(await focusedName(page), "Profil von Beobachter, Inhaber");
 
     // ↓ walks past the rows mounted at first.
     // ↓ moves to the next mounted row; past the last one the virtual list

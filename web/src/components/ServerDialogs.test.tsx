@@ -34,6 +34,7 @@ const role = (
   color,
   permissions: [],
   position,
+  hoist: false,
   created_at,
 });
 const channel = (limited: boolean, role_ids: string[] = []): Channel => ({

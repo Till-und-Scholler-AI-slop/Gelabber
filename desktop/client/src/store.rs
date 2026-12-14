@@ -15,6 +15,7 @@ pub use outgoing::{
     OutgoingFile, PendingMessage, SendError, SendStage, SendStatus, StoredSend, UploadState,
     connection_lost, rejected_uploads, send_uncertain,
 };
+pub use presence::{MemberGroup, MemberHeading};
 
 use std::collections::HashMap;
 use std::time::{Duration, Instant};

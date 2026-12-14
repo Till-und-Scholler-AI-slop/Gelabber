@@ -69,6 +69,8 @@ enum Write {
     Permissions(Uuid, u64),
     /// A role's colour, sent alone.
     Color(Uuid, u64),
+    /// Whether a role is shown apart in the member list, sent alone.
+    Hoist(Uuid, u64),
     Rename(Uuid, u64),
     Delete(Uuid),
     /// A member's roles, by user.
@@ -88,9 +90,10 @@ impl Write {
     fn key(&self, server: Uuid) -> String {
         match self {
             Self::Create(_) => format!("create_role:{server}"),
-            Self::Permissions(id, seq) | Self::Color(id, seq) | Self::Rename(id, seq) => {
-                format!("role:{id}:{seq}")
-            }
+            Self::Permissions(id, seq)
+            | Self::Color(id, seq)
+            | Self::Hoist(id, seq)
+            | Self::Rename(id, seq) => format!("role:{id}:{seq}"),
             Self::Delete(id) => format!("delete_role:{id}"),
             Self::Member(user, seq) => format!("member_roles:{user}:{seq}"),
             Self::Holders(role, seq) => format!("role_members:{role}:{seq}"),
@@ -104,6 +107,7 @@ impl Write {
         match self {
             Self::Permissions(_, seq)
             | Self::Color(_, seq)
+            | Self::Hoist(_, seq)
             | Self::Rename(_, seq)
             | Self::Member(_, seq)
             | Self::Holders(_, seq)
@@ -119,6 +123,7 @@ impl Write {
         match (self, other) {
             (Self::Permissions(a, _), Self::Permissions(b, _))
             | (Self::Color(a, _), Self::Color(b, _))
+            | (Self::Hoist(a, _), Self::Hoist(b, _))
             | (Self::Rename(a, _), Self::Rename(b, _))
             | (Self::Member(a, _), Self::Member(b, _)) => a == b,
             (Self::Base(_), Self::Base(_)) | (Self::Order(_), Self::Order(_)) => true,
@@ -140,6 +145,7 @@ struct Flip {
 enum Undo {
     Flip(Flip),
     Color(Uuid, RoleColor),
+    Hoist(Uuid, bool),
 }
 
 /// The key of the question a switch asks before it goes off.
@@ -216,6 +222,7 @@ pub(crate) struct Roles {
     writes: Vec<Write>,
     permissions: HashMap<Uuid, Ahead<Vec<Permission>>>,
     colors: HashMap<Uuid, Ahead<RoleColor>>,
+    hoists: HashMap<Uuid, Ahead<bool>>,
     deleted: HashSet<Uuid>,
     /// Members' role ids, by user.
     members: HashMap<Uuid, Ahead<Vec<Uuid>>>,
@@ -392,6 +399,12 @@ impl Roles {
     /// The role's colour, ahead of the server.
     fn color(&self, role: &ServerRole) -> RoleColor {
         self.colors.get(&role.id).map_or(role.color, |a| a.value)
+    }
+
+    /// Whether the role is shown apart in the member list, ahead of the
+    /// server.
+    fn hoist(&self, role: &ServerRole) -> bool {
+        self.hoists.get(&role.id).map_or(role.hoist, |a| a.value)
     }
 
     fn flags<'a>(&'a self, role: &'a ServerRole) -> &'a [Permission] {
@@ -602,6 +615,35 @@ fn write_color(
     );
 }
 
+/// Sends whether `role` is listed apart; `before`, when given, is what
+/// "Rückgängig" puts back.
+fn write_hoist(
+    app: &mut AppCtx,
+    r: &mut Roles,
+    server: Uuid,
+    role: Uuid,
+    hoist: bool,
+    before: Option<bool>,
+) {
+    r.reset_line();
+    r.hoists.insert(role, Ahead::new(hoist));
+    let seq = r.next();
+    let write = Write::Hoist(role, seq);
+    if let Some(before) = before {
+        r.undo = Some((write.clone(), Undo::Hoist(role, before)));
+    }
+    r.track(app, server, write);
+    app.client.update_role(
+        server,
+        role,
+        RolePatch {
+            hoist: Some(hoist),
+            ..RolePatch::default()
+        },
+        seq,
+    );
+}
+
 /// "Rückgängig": the inverse of the write that offered it, against the
 /// state now. A switch goes through [`request`], so its questions apply,
 /// and its lock: the line then says why instead. The undo offers none.
@@ -620,6 +662,7 @@ fn undo(
             None => request(ui.ctx(), app, r, (actor, shown), in_voice, flip, false),
         },
         Undo::Color(role, color) => write_color(app, r, shown.server.id, role, color, None),
+        Undo::Hoist(role, hoist) => write_hoist(app, r, shown.server.id, role, hoist, None),
     }
 }
 
@@ -685,6 +728,8 @@ pub(crate) fn poll(ui: &Ui, app: &mut AppCtx, r: &mut Roles, detail: &ServerDeta
         .retain(|id, a| role(id).is_some_and(|x| x.permissions != a.value) && !stale(a.settled));
     r.colors
         .retain(|id, a| role(id).is_some_and(|x| x.color != a.value) && !stale(a.settled));
+    r.hoists
+        .retain(|id, a| role(id).is_some_and(|x| x.hoist != a.value) && !stale(a.settled));
     if r.base
         .as_ref()
         .is_some_and(|a| a.value == detail.server.member_permissions || stale(a.settled))
@@ -716,6 +761,7 @@ pub(crate) fn poll(ui: &Ui, app: &mut AppCtx, r: &mut Roles, detail: &ServerDeta
         .values()
         .map(|a| a.settled)
         .chain(r.colors.values().map(|a| a.settled))
+        .chain(r.hoists.values().map(|a| a.settled))
         .chain(r.members.values().map(|a| a.settled))
         .chain(r.changes.values().map(|a| a.settled))
         .chain(r.base.iter().map(|a| a.settled))
@@ -789,6 +835,9 @@ fn settle(
             Write::Color(id, _) => {
                 r.colors.remove(id);
             }
+            Write::Hoist(id, _) => {
+                r.hoists.remove(id);
+            }
             Write::Member(user, _) => {
                 r.members.remove(user);
             }
@@ -807,7 +856,11 @@ fn settle(
     // The refusals the status line says.
     let said = matches!(
         write,
-        Write::Permissions(..) | Write::Color(..) | Write::Rename(..) | Write::Base(_)
+        Write::Permissions(..)
+            | Write::Color(..)
+            | Write::Hoist(..)
+            | Write::Rename(..)
+            | Write::Base(_)
     );
     if outcome.is_err() && said {
         r.unresolved = Some(write.clone());
@@ -841,6 +894,9 @@ fn settle(
         (Write::Color(id, _), Ok(())) if last && refused => {
             r.colors.remove(&id);
         }
+        (Write::Hoist(id, _), Ok(())) if last && refused => {
+            r.hoists.remove(&id);
+        }
         (Write::Permissions(id, _), Ok(())) => {
             if saved {
                 if say_saved {
@@ -861,6 +917,16 @@ fn settle(
                 }
             }
         }
+        (Write::Hoist(id, _), Ok(())) => {
+            if saved {
+                if say_saved {
+                    r.say_saved(ui, &written);
+                }
+                if let Some(a) = r.hoists.get_mut(&id) {
+                    a.settled = Some(now);
+                }
+            }
+        }
         (Write::Rename(..), Ok(())) => {
             if saved && say_saved {
                 r.status.success(ui, common::saved());
@@ -876,6 +942,13 @@ fn settle(
         (Write::Color(id, _), Err(e)) => {
             if last {
                 r.colors.remove(&id);
+            }
+            r.status.error(ui, common::not_saved());
+            app.toasts.failure(servers::error_role_not_saved(), None, e);
+        }
+        (Write::Hoist(id, _), Err(e)) => {
+            if last {
+                r.hoists.remove(&id);
             }
             r.status.error(ui, common::not_saved());
             app.toasts.failure(servers::error_role_not_saved(), None, e);
@@ -1522,6 +1595,30 @@ fn settings_tab(
         && color != current
     {
         write_color(app, r, server, role.id, color, Some(current));
+    }
+    ui.add_space(16.0);
+
+    // "In der Mitgliederliste getrennt anzeigen" (GEL-321): `.roles-hoist`,
+    // one switch row between two hairlines.
+    let top = ui.cursor().min;
+    crate::widgets::rule_h(
+        ui.painter(),
+        Theme::of(ui.ctx()).c.border,
+        top.x..=top.x + ui.available_width(),
+        top.y,
+    );
+    ui.add_space(1.0);
+    let hoist = r.hoist(role);
+    if permission_row(
+        ui,
+        (role.id, "hoist"),
+        texts::roles_hoist_label(),
+        texts::roles_hoist_hint(),
+        hoist,
+        locked,
+        None,
+    ) {
+        write_hoist(app, r, server, role.id, !hoist, Some(hoist));
     }
     ui.add_space(16.0);
 
@@ -2363,6 +2460,15 @@ mod tests {
             write
         }
 
+        /// A hoist write of Moderation, on its way (GEL-321).
+        fn hoist(&mut self, value: bool) -> Write {
+            let id = self.role();
+            self.r.hoists.insert(id, Ahead::new(value));
+            let write = Write::Hoist(id, self.r.next());
+            self.r.writes.push(write.clone());
+            write
+        }
+
         /// A rename of Moderation, on its way.
         fn rename(&mut self) -> Write {
             let write = Write::Rename(self.role(), self.r.next());
@@ -2837,6 +2943,28 @@ mod tests {
         }
     }
 
+    /// "In der Mitgliederliste getrennt anzeigen" (GEL-321) shows its new
+    /// state at once, says "Gespeichert" once the server takes it, and goes
+    /// back to the server's state when refused.
+    #[test]
+    fn a_hoist_shows_at_once_and_goes_back_when_refused() {
+        let _de = gelabber_i18n::on_this_thread(gelabber_i18n::Locale::De);
+        let mut p = Panel::new();
+        let role = p.detail.role(p.role()).unwrap().clone();
+        assert!(!role.hoist);
+        let taken = p.hoist(true);
+        assert!(p.r.hoist(&role), "ahead of the server");
+        p.answer(&taken, true);
+        assert_eq!(p.status(), Some(common::saved()));
+
+        let mut p = Panel::new();
+        let refused = p.hoist(true);
+        p.answer(&refused, false);
+        assert_eq!(p.status(), Some(common::not_saved()));
+        assert!(!p.r.hoist(&role), "back to the server's state");
+        assert_eq!(p.refusal_toasts(), 1);
+    }
+
     /// Two renames, R1 then R2, which sends the whole name: R2 taken means
     /// the server holds R2's name, so R1's refusal says nothing about it,
     /// whichever comes first (GEL-452).
@@ -3014,6 +3142,7 @@ mod tests {
             color,
             permissions: Vec::new(),
             position,
+            hoist: false,
             created_at: chrono::DateTime::from_timestamp(0, 0).unwrap(),
         }
     }
@@ -3248,7 +3377,7 @@ mod tests {
     /// "Rückgängig"; it sends the value before, and the undo's own
     /// "Gespeichert." offers none.
     #[test]
-    fn undo_sends_the_switch_and_the_colour_back() {
+    fn undo_sends_the_switch_the_colour_and_the_hoist_back() {
         let _de = gelabber_i18n::on_this_thread(gelabber_i18n::Locale::De);
         let lena: Uuid = crate::app::testkit::LENA.parse().unwrap();
         let (mut p, _api, log) = Panel::serving();
@@ -3306,6 +3435,23 @@ mod tests {
             [
                 serde_json::json!({"color": "green"}),
                 serde_json::json!({"color": "blue"})
+            ]
+        );
+
+        p.frame(|_, app, r, detail| {
+            write_hoist(app, r, detail.server.id, id, true, Some(false));
+        });
+        p.settled();
+        assert_eq!(action(&p).as_deref(), Some(texts::roles_undo()));
+        press_undo(&mut p);
+        p.settled();
+        assert_eq!(action(&p), None);
+        let hoists: Vec<serde_json::Value> = sent(&log, &path).into_iter().skip(4).collect();
+        assert_eq!(
+            hoists,
+            [
+                serde_json::json!({"hoist": true}),
+                serde_json::json!({"hoist": false})
             ]
         );
     }

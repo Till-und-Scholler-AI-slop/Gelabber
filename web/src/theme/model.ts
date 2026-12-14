@@ -1,4 +1,5 @@
 import { randomUuid } from "../lib/uuid.ts";
+import type { RoleColor } from "../servers/types.ts";
 import { translate } from "../i18n/catalog.ts";
 import { themes } from "../i18n/catalogs/themes.ts";
 
@@ -214,6 +215,16 @@ const TILE_HUES = [18, 42, 88, 145, 188, 214, 258, 322];
  * the accent colour use `accentText`, which is darkened or lightened until
  * it reads on every surface.
  */
+/** The six role colours (index.css `--lr-role-*`), the same in every
+ * theme. */
+export const ROLE_HEX: Readonly<Record<RoleColor, string>> = {
+  amber: "#e0a04a",
+  blue: "#6fb3d9",
+  green: "#85d69b",
+  pink: "#d98fb8",
+  violet: "#b29ae6",
+  coral: "#e08f6f",
+};
 export function derivedColors(theme: ThemeDefinition) {
   const c = theme.colors,
     dark = theme.mode === "dark";
@@ -273,6 +284,19 @@ export function derivedColors(theme: ThemeDefinition) {
     live,
     onLive: readableInk(live),
     liveText: ensureContrast(live, [c.background, c.panel, c.surface]),
+    // A name takes its role's colour (GEL-321) only where that reads at
+    // 4.5:1 on every surface names sit on, rows on hover included; else it
+    // keeps the text colour (`null`) and the role shows as a dot.
+    roleNames: Object.fromEntries(
+      Object.entries(ROLE_HEX).map(([color, hex]) => [
+        color,
+        [c.background, c.panel, c.surface, hover].every(
+          (bg) => contrast(hex, bg) >= 4.5,
+        )
+          ? hex
+          : null,
+      ]),
+    ) as Record<RoleColor, string | null>,
     tiles: TILE_HUES.map((hue) => {
       const tile = dark ? hsl(hue, 0.3, 0.3) : hsl(hue, 0.45, 0.85);
       for (let step = 0; step <= 100; step += 5) {
@@ -381,6 +405,15 @@ export function themeVariables(theme: ThemeDefinition): Record<string, string> {
     ),
     ...Object.fromEntries(
       d.tiles.map((tile, i) => [`--lr-tile-${i + 1}`, tile]),
+    ),
+    // A role-coloured name: `-name` is its colour, or `inherit` to keep
+    // the name's own (text, or muted when offline); `-dot` shows the dot
+    // beside it then (GEL-321).
+    ...Object.fromEntries(
+      Object.entries(d.roleNames).flatMap(([color, hex]) => [
+        [`--lr-role-${color}-name`, hex ?? "inherit"],
+        [`--lr-role-${color}-dot`, hex ? "none" : "inline-block"],
+      ]),
     ),
     "--font-sans": "var(--lr-font)",
     // Tailwind's rounded-* utilities follow the theme style too.
