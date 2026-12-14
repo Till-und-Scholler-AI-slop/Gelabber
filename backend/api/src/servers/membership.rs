@@ -263,6 +263,9 @@ fn denied_message(permission: Permission) -> &'static str {
         Permission::AddReactions => "You need the add_reactions permission.",
         Permission::EmbedLinks => "You need the embed_links permission.",
         Permission::ReadHistory => "You need the read_history permission.",
+        Permission::Speak => "You need the speak permission.",
+        Permission::Camera => "You need the camera permission.",
+        Permission::VoiceActivity => "You need the voice_activity permission.",
     }
 }
 

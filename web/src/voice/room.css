@@ -756,6 +756,10 @@ html[data-compact-rooms="true"] .voice-room-seat {
   background: color-mix(in srgb, var(--lr-danger-bg) 16%, var(--lr-surface));
   color: var(--lr-danger);
 }
+.voice-room-join-toggle[aria-disabled="true"] {
+  cursor: not-allowed;
+  opacity: 0.6;
+}
 .voice-room-denied {
   font: var(--lr-type-ui);
   font-weight: 400;
@@ -785,6 +789,15 @@ html[data-compact-rooms="true"] .voice-room-seat {
 }
 .voice-control:active:not(:disabled, [aria-disabled="true"]) {
   scale: var(--lr-press-scale);
+}
+/* A control the server does not allow (GEL-84): it stays in sight with its
+   reason in the tooltip, and a press does nothing. */
+.voice-control[aria-disabled="true"] {
+  cursor: not-allowed;
+  opacity: 0.6;
+}
+.voice-control[aria-disabled="true"]:hover {
+  background: var(--lr-surface);
 }
 .voice-room-primary {
   background: var(--lr-accent);

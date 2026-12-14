@@ -575,11 +575,16 @@ export function switchLock(
   return losesManageServer(actor, server, after) ? "ownManageServer" : null;
 }
 
-const VOICE_PERMISSIONS: readonly Permission[] = ["join_voice", "go_live"];
+const VOICE_PERMISSIONS: readonly Permission[] = [
+  "join_voice",
+  "speak",
+  "camera",
+  "go_live",
+];
 
 /**
  * How many people the switch would cut from voice (GEL-325): when it turns
- * `join_voice` or `go_live` off on a custom role or "Alle Mitglieder"
+ * `join_voice`, `speak`, `camera` or `go_live` off on a custom role or "Alle Mitglieder"
  * (`BASE_ROLE`), the members other than the owner who sit in one of the
  * server's voice channels (`inVoice`, user id to seat, as the voice roster
  * keeps them) and hold the flag now but not after. The server cuts exactly

@@ -486,8 +486,9 @@ fn roles_and_limited_channels() {
 
     // The canonical order of the server: administrator first (GEL-319),
     // moderate_members after manage_server, create_invites after it
-    // (GEL-327), the text flags after send_files (GEL-329).
-    assert_eq!(Permission::ALL.len(), 14);
+    // (GEL-327), the text flags after send_files (GEL-329), the voice flags
+    // between join_voice and go_live (GEL-84).
+    assert_eq!(Permission::ALL.len(), 17);
     assert_eq!(Permission::ALL[0], Permission::Administrator);
     assert_eq!(Permission::ALL[2], Permission::ModerateMembers);
     assert_eq!(Permission::ALL[3], Permission::CreateInvites);
@@ -514,6 +515,79 @@ fn roles_and_limited_channels() {
             flag
         );
     }
+
+    assert_eq!(
+        Permission::ALL[12..17],
+        [
+            Permission::JoinVoice,
+            Permission::Speak,
+            Permission::Camera,
+            Permission::VoiceActivity,
+            Permission::GoLive
+        ]
+    );
+    for (flag, name) in [
+        (Permission::Speak, "speak"),
+        (Permission::Camera, "camera"),
+        (Permission::VoiceActivity, "voice_activity"),
+    ] {
+        assert_eq!(serde_json::to_value(flag).unwrap(), name);
+        assert_eq!(
+            serde_json::from_value::<Permission>(json!(name)).unwrap(),
+            flag
+        );
+    }
+
+    // GEL-84: what a member may do in a call. From v0.19 each flag decides
+    // on its own; a v0.18 server, or one that has not named its version,
+    // has none of them and lets whoever may join speak, show the camera
+    // and use voice activity.
+    let rights = |flags: &[Permission], version| {
+        let mut server = decoded.server.clone();
+        server.permissions = flags.to_vec();
+        server.voice_rights(version)
+    };
+    let listener = [Permission::JoinVoice];
+    assert_eq!(
+        rights(&listener, Some("0.19.0")),
+        VoiceRights {
+            speak: false,
+            camera: false,
+            voice_activity: false
+        }
+    );
+    assert_eq!(rights(&listener, Some("0.18.4")), VoiceRights::ALL);
+    assert_eq!(rights(&listener, None), VoiceRights::ALL);
+    assert_eq!(
+        rights(&[Permission::JoinVoice, Permission::Speak], Some("0.20.1")),
+        VoiceRights {
+            speak: true,
+            camera: false,
+            voice_activity: false
+        }
+    );
+    assert_eq!(
+        rights(
+            &[
+                Permission::JoinVoice,
+                Permission::Camera,
+                Permission::VoiceActivity
+            ],
+            Some("0.19.0")
+        ),
+        VoiceRights {
+            speak: false,
+            camera: true,
+            voice_activity: true
+        }
+    );
+    // Without join_voice an old server gives nothing either.
+    assert!(!rights(&[Permission::SendMessages], None).speak);
+    // Push-to-talk: the choice where voice activity is allowed, always
+    // where it is not.
+    assert!(!VoiceRights::ALL.push_to_talk(false));
+    assert!(VoiceRights::ALL.push_to_talk(true));
+    assert!(rights(&listener, Some("0.19.0")).push_to_talk(false));
 
     // GEL-329: who may react. From v0.19 add_reactions decides, also
     // without send_messages; a v0.18 server, or one that has not named its

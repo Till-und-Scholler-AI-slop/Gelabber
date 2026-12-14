@@ -33,6 +33,7 @@ import {
   useMediaSettings,
 } from "./settings.ts";
 import { pushToTalkOpen } from "./pushToTalk.ts";
+import type { VoicePolicy } from "./voicePolicy.ts";
 import { useVoice, type VoiceMic } from "./voiceStore.ts";
 
 export type RtpSender = MediaSender;
@@ -77,6 +78,11 @@ export type VoiceSession = {
   /** The chosen filter asked to try again (GEL-28, GEL-233): capture once
    * more. */
   unsubscribeFilterRetry: (() => void) | null;
+  /** The server cache is watched for what the call's server allows. */
+  unsubscribeVoicePolicy: (() => void) | null;
+  /** What the call's server allowed when the call last followed it
+   * (GEL-84); null outside a call. */
+  policy: VoicePolicy | null;
   /** Remember a deliberate mute while temporarily deafened, also across
    * room switches. */
   preDeafenMuted: boolean;
@@ -197,6 +203,8 @@ export function createVoiceSession(previous?: VoiceSession): VoiceSession {
     unsubscribeUserVolumes: null,
     unsubscribePushToTalk: null,
     unsubscribeFilterRetry: null,
+    unsubscribeVoicePolicy: null,
+    policy: null,
     preDeafenMuted: false,
     resumeChecked: false,
     soundOnJoin: false,

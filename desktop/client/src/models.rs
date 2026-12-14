@@ -461,6 +461,14 @@ pub enum Permission {
     EmbedLinks,
     /// Read the messages from before one joined (GEL-329).
     ReadHistory,
+    /// Send the microphone in a voice channel; without it one listens
+    /// (GEL-84).
+    Speak,
+    /// Send the camera in a voice channel (GEL-84).
+    Camera,
+    /// The microphone opens by voice activity; without it push-to-talk
+    /// only (GEL-84).
+    VoiceActivity,
     /// A permission this client does not know yet.
     #[serde(other)]
     Unknown,
@@ -468,7 +476,7 @@ pub enum Permission {
 
 impl Permission {
     /// The canonical order the server serialises (`servers/permissions.rs`).
-    pub const ALL: [Permission; 14] = [
+    pub const ALL: [Permission; 17] = [
         Self::Administrator,
         Self::ManageServer,
         Self::ModerateMembers,
@@ -482,8 +490,46 @@ impl Permission {
         Self::EmbedLinks,
         Self::ReadHistory,
         Self::JoinVoice,
+        Self::Speak,
+        Self::Camera,
+        Self::VoiceActivity,
         Self::GoLive,
     ];
+}
+
+/// What a server lets the signed-in user do in its voice channels
+/// (GEL-84, web `voicePolicy`). The call holds to it, the controls show it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct VoiceRights {
+    /// The microphone may be captured and sent (`speak`).
+    pub speak: bool,
+    /// The camera may be sent (`camera`).
+    pub camera: bool,
+    /// The microphone may open by voice activity (`voice_activity`).
+    pub voice_activity: bool,
+}
+
+impl VoiceRights {
+    /// Nothing held back: outside a call, and for a server not loaded yet,
+    /// whose media server refuses what it does not allow.
+    pub const ALL: Self = Self {
+        speak: true,
+        camera: true,
+        voice_activity: true,
+    };
+
+    /// Whether push-to-talk holds for someone who chose it or not: the
+    /// choice, or push-to-talk where voice activity is not allowed. The
+    /// choice itself stays for the servers that allow it.
+    pub fn push_to_talk(self, chosen: bool) -> bool {
+        chosen || !self.voice_activity
+    }
+}
+
+impl Default for VoiceRights {
+    fn default() -> Self {
+        Self::ALL
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -536,6 +582,21 @@ impl Server {
         self.can(Permission::AddReactions)
             || (self.can(Permission::SendMessages)
                 && !server_version.is_some_and(|v| crate::version::at_least(v, 0, 19)))
+    }
+
+    /// What the caller may do in this server's voice channels (GEL-84). A
+    /// server before v0.19 has no `speak`, `camera` or `voice_activity` and
+    /// lets whoever may join speak, show the camera and use voice
+    /// activity; one that has not named its version yet counts as such.
+    /// Serves v0.18 servers; remove in v0.20.
+    pub fn voice_rights(&self, server_version: Option<&str>) -> VoiceRights {
+        let old = !server_version.is_some_and(|v| crate::version::at_least(v, 0, 19));
+        let held = |flag| self.can(flag) || (old && self.can(Permission::JoinVoice));
+        VoiceRights {
+            speak: held(Permission::Speak),
+            camera: held(Permission::Camera),
+            voice_activity: held(Permission::VoiceActivity),
+        }
     }
 }
 

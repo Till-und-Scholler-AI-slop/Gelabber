@@ -102,7 +102,8 @@ fn switched_off(target: Choice, flag: Permission, shown: &ServerDetail) -> Serve
 }
 
 /// How many of `in_voice` switching `flag` off on `target` disconnects:
-/// for `join_voice` and `go_live`, the members who hold it now and lack it
+/// for `join_voice`, `speak`, `camera` and `go_live` (GEL-84), the members
+/// who hold it now and lack it
 /// afterwards, as the API's `access::after_change` takes their seats. The
 /// owner keeps every flag.
 pub(super) fn voice_losses(
@@ -111,7 +112,10 @@ pub(super) fn voice_losses(
     target: Choice,
     flag: Permission,
 ) -> usize {
-    let voice = matches!(flag, Permission::JoinVoice | Permission::GoLive);
+    let voice = matches!(
+        flag,
+        Permission::JoinVoice | Permission::Speak | Permission::Camera | Permission::GoLive
+    );
     if !voice || !target_flags(target, shown).is_some_and(|f| f.contains(&flag)) {
         return 0;
     }

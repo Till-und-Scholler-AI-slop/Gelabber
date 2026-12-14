@@ -785,7 +785,7 @@ async fn permission_extension_keeps_voice_but_reduction_revokes_it(pool: PgPool)
     let mut ws = connect(addr, &member).await;
     voice_join(&mut ws, sid, voice).await;
     let old = claim(&mut member, voice).await;
-    assert_eq!(owner.send(Method::PATCH, &format!("/api/servers/{sid}"), Some(json!({"member_permissions":["send_messages","send_files","join_voice","go_live","manage_channels"]}))).await.status, StatusCode::OK);
+    assert_eq!(owner.send(Method::PATCH, &format!("/api/servers/{sid}"), Some(json!({"member_permissions":["send_messages","send_files","join_voice","speak","camera","go_live","manage_channels"]}))).await.status, StatusCode::OK);
     send(
         &mut ws,
         json!({"op":"sig","t":"m","s":sid,"c":voice,"on":true}),
@@ -899,6 +899,77 @@ async fn role_permission_extension_keeps_voice_but_reduction_revokes_it(pool: Pg
         redis_get(key).await.as_deref(),
         old["auth"]["member"].as_str()
     );
+}
+
+/// GEL-84: losing `speak` or `camera` cuts the seat like losing `go_live`,
+/// so no ticket keeps the old grant; losing `voice_activity` cuts nothing.
+#[sqlx::test]
+async fn losing_speak_or_camera_revokes_voice_but_voice_activity_does_not(pool: PgPool) {
+    let (addr, state) = common::serve_ws(pool.clone()).await;
+    let mut owner = register(&state, "owner").await;
+    let mut member = register(&state, "member").await;
+    let (sid, _, voice, code) = server(&mut owner, "Speakers").await;
+    join(&mut member, &code).await;
+    let res = owner
+        .send(
+            Method::PATCH,
+            &format!("/api/servers/{sid}"),
+            Some(json!({"member_permissions":["send_messages"]})),
+        )
+        .await;
+    assert_eq!(res.status, StatusCode::OK, "{}", res.body);
+    let rid = role(
+        &mut owner,
+        sid,
+        "Voice",
+        json!(["join_voice", "speak", "camera", "voice_activity"]),
+    )
+    .await;
+    set_roles(&mut owner, sid, member.user_id(), json!([rid])).await;
+    let key = member_authority_key(sid, member.user_id().parse().unwrap());
+    let mut ws = connect(addr, &member).await;
+    voice_join(&mut ws, sid, voice).await;
+    let old = claim(&mut member, voice).await;
+
+    let mut set = async |flags: Value| {
+        let res = owner
+            .send(
+                Method::PATCH,
+                &format!("/api/roles/{rid}"),
+                Some(json!({ "permissions": flags })),
+            )
+            .await;
+        assert_eq!(res.status, StatusCode::OK, "{}", res.body);
+    };
+    set(json!(["join_voice", "speak", "camera"])).await;
+    send(
+        &mut ws,
+        json!({"op":"sig","t":"m","s":sid,"c":voice,"on":true}),
+    )
+    .await;
+    until(&mut ws, |f| f["op"] == "sig" && f["t"] == "m").await;
+    assert_eq!(
+        redis_get(key.clone()).await.as_deref(),
+        old["auth"]["member"].as_str(),
+        "voice activity is the clients' alone"
+    );
+
+    let mut old = old;
+    for kept in [json!(["join_voice", "camera"]), json!(["join_voice"])] {
+        set(kept.clone()).await;
+        assert!(
+            state.gateway.voice_snapshot(sid).await.unwrap().is_empty(),
+            "{kept}"
+        );
+        assert_ne!(
+            redis_get(key.clone()).await.as_deref(),
+            old["auth"]["member"].as_str(),
+            "{kept}"
+        );
+        // Joining voice is still allowed: back in with a fresh ticket.
+        voice_join(&mut ws, sid, voice).await;
+        old = claim(&mut member, voice).await;
+    }
 }
 
 /// v0.10: losing the role a voice room is limited to leaves the seat at once,

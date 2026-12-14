@@ -78,6 +78,8 @@ async fn accepts_short_ticket_and_binds_room() {
             s: server,
             c: channel,
             g: false,
+            a: true,
+            v: true,
         },
     )
     .await;
@@ -119,6 +121,8 @@ async fn old_media_protocol_is_rejected_without_consuming_ticket() {
             s: uuid::Uuid::new_v4(),
             c: uuid::Uuid::new_v4(),
             g: false,
+            a: true,
+            v: true,
         },
     )
     .await;

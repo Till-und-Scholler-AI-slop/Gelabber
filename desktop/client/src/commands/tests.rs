@@ -1258,6 +1258,44 @@ fn a_join_takes_the_mute_choice_under_deafen_along() {
     assert!(!me.muted && !me.deafened);
 }
 
+/// GEL-84: a server that takes `speak` away while deafened mutes the
+/// call; undeafening keeps the microphone closed.
+#[test]
+fn muted_while_deafened_stays_muted_after_undeafen() {
+    let client = Client::new("http://127.0.0.1:1").unwrap();
+    let sent = Arc::new(parking_lot::Mutex::new(Vec::new()));
+    let tap = sent.clone();
+    client.set_frame_tap(Some(Arc::new(move |frame: &ClientFrame| {
+        if let ClientFrame::Sig { t, on, .. } = frame {
+            tap.lock().push((*t, *on));
+        }
+    })));
+    let (server, channel) = (Uuid::from_u128(1), Uuid::from_u128(2));
+    client.voice_join_flags(server, channel, Some((false, true)), false);
+    client.set_voice_muted(true);
+    client.set_voice_deafened(false);
+    client.voice_leave();
+    let start = std::time::Instant::now();
+    while sent.lock().len() < 5 {
+        assert!(
+            start.elapsed() < Duration::from_secs(5),
+            "{:?}",
+            sent.lock()
+        );
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    assert_eq!(
+        *sent.lock(),
+        [
+            (SigKind::J, None),
+            (SigKind::M, Some(true)),
+            (SigKind::D, Some(true)),
+            (SigKind::D, Some(false)),
+            (SigKind::L, None),
+        ]
+    );
+}
+
 /// GEL-304: "Hierher holen" says `x` on its own join frame only, not on
 /// the join a new socket sends again. A `vm` lets the seat go without
 /// a leave and says where the call is; outside a call it says nothing.

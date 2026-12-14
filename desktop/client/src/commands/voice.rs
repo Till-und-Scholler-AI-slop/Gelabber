@@ -159,11 +159,16 @@ impl Client {
         });
     }
 
-    /// Mute; unmuting while deafened also undeafens (`session.ts`).
+    /// Mute; unmuting while deafened also undeafens (`session.ts`), muting
+    /// while deafened keeps the microphone closed after undeafening (a
+    /// server that takes `speak` away, GEL-84).
     pub fn set_voice_muted(&self, muted: bool) {
         self.voice_queue(move |this| {
             let current = this.with_state(|s| s.voice_self);
             let deafened = current.deafened && muted;
+            if deafened {
+                this.inner.local.lock().muted_before_deafen = true;
+            }
             this.write(|s| {
                 s.voice_self.muted = muted;
                 s.voice_self.deafened = deafened;

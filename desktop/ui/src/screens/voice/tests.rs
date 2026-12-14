@@ -216,6 +216,10 @@ fn who_watches_each_live() {
 #[path = "tests_drawn.rs"]
 mod drawn;
 
+// What the server allows in a call: speak, camera, voice activity (GEL-84).
+#[path = "tests_rights.rs"]
+mod rights;
+
 // "Hierher holen" before a join (GEL-304).
 #[path = "tests_move.rs"]
 mod moving;

@@ -429,7 +429,10 @@ fn gate_db(db: f64) -> String {
 /// while "Pegel prüfen" runs.
 fn input_sensitivity(ui: &mut Ui, app: &mut AppCtx, p: &mut Prefs) {
     use gelabber_call::{CallStatus, MicTestPhase};
-    let ptt = p.voice_input == "ptt";
+    let ptt = app
+        .call
+        .with_state(|s| s.rights)
+        .push_to_talk(p.voice_input == "ptt");
     if ptt || p.processing_mode == "original" {
         setting_row(ui, texts::media_gate_title(), false, |ui| {
             ui.add_space(9.0);
@@ -659,7 +662,15 @@ pub fn audio(ui: &mut Ui, app: &mut AppCtx, s: &mut State) {
         });
         let modes = [texts::media_ptt_activity(), texts::media_ptt_ptt()];
         let ptt = p.voice_input == "ptt";
+        // A call's server without voice activity allows push-to-talk only
+        // (GEL-84): the choice is not offered there, and stays for the
+        // other servers.
+        let rights = app.call.with_state(|s| s.rights);
         setting_row(ui, texts::media_ptt_send(), false, |ui| {
+            if !rights.voice_activity {
+                hint(ui, texts::media_ptt_only());
+                return;
+            }
             if let Some(i) = controls::chips(
                 ui,
                 "voice-input",
@@ -681,7 +692,7 @@ pub fn audio(ui: &mut Ui, app: &mut AppCtx, s: &mut State) {
                 },
             );
         });
-        if p.voice_input == "ptt" {
+        if rights.push_to_talk(p.voice_input == "ptt") {
             setting_row(ui, texts::media_ptt_key(), false, |ui| {
                 let label = if s.recording {
                     texts::media_ptt_recording().to_owned()

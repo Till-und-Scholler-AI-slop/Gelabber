@@ -158,12 +158,20 @@ async fn publish(call: &mut Call<'_>) -> Result<(), ApiError> {
     let Some(track) = call.track else {
         return bad(call).await;
     };
-    // Camera (`v`) is for anyone already in the voice room. Going live, a
-    // screen (`s`) and its sound, needs `go_live`. Stopping is free.
-    if matches!(track, TrackKind::S | TrackKind::Sa) && call.kind == SigKind::P {
-        match authorize_go_live(&mut *call.db, call.user.id, call.server_id).await {
-            Ok(()) => {}
+    // The microphone (`a`) needs `speak`, the camera (`v`) `camera`, going
+    // live (a screen `s` and its sound) `go_live`. Stopping is free.
+    if call.kind == SigKind::P {
+        let needed = match track {
+            TrackKind::A => Permission::Speak,
+            TrackKind::V => Permission::Camera,
+            TrackKind::S | TrackKind::Sa => Permission::GoLive,
+        };
+        let member = match membership::load(&mut *call.db, call.server_id, call.user.id).await {
+            Ok(member) => member,
             Err(err) => return reject(call, err).await,
+        };
+        if let Err(err) = member.require(needed) {
+            return reject(call, err).await;
         }
     }
     let ok = call
@@ -283,15 +291,6 @@ async fn authorize_join(
         ));
     }
     Ok(())
-}
-
-async fn authorize_go_live(
-    db: &mut sqlx::PgConnection,
-    user_id: Uuid,
-    server_id: Uuid,
-) -> Result<(), ApiError> {
-    let member = membership::load(&mut *db, server_id, user_id).await?;
-    member.require(Permission::GoLive)
 }
 
 async fn load_channel(

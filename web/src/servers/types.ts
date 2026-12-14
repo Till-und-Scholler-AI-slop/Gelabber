@@ -16,7 +16,10 @@ export type Permission =
   | "create_invites"
   | "add_reactions"
   | "embed_links"
-  | "read_history";
+  | "read_history"
+  | "speak"
+  | "camera"
+  | "voice_activity";
 
 export type Role = "owner" | "member";
 

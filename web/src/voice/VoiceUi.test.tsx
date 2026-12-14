@@ -170,7 +170,14 @@ const stream = { id: "source-from-a" } as MediaStream;
 const server = {
   id: "a",
   role: "member",
-  permissions: ["join_voice", "create_invites"],
+  // A member's voice flags as migration 0060 left them (GEL-84).
+  permissions: [
+    "join_voice",
+    "speak",
+    "camera",
+    "voice_activity",
+    "create_invites",
+  ],
   members: [],
 } as unknown as ServerDetail;
 /** The opening tag of the control with this name, or null. */

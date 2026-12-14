@@ -60,8 +60,17 @@ crate::strings! {
     permission_read_history_hint = "Nachrichten von vor dem eigenen Beitritt lesen, durchsuchen und ihre Dateien sehen. Ohne das Recht beginnt der Verlauf beim Beitritt."
         | "Read and search messages from before you joined and see their files. Without it, the history starts when you joined.";
     permission_join_voice_label = "Sprachkanälen beitreten" | "Join voice channels";
-    permission_join_voice_hint = "Sprachkanälen beitreten, dort reden, zuhören und die Kamera zeigen."
-        | "Join voice channels to talk, listen and show your camera.";
+    permission_join_voice_hint = "Sprachkanälen beitreten und dort zuhören."
+        | "Join voice channels and listen there.";
+    permission_speak_label = "Sprechen" | "Speak";
+    permission_speak_hint = "Im Sprachkanal sprechen. Ohne diese Berechtigung hören Mitglieder nur zu."
+        | "Speak in voice channels. Without it, members only listen.";
+    permission_camera_label = "Kamera" | "Camera";
+    permission_camera_hint = "Im Sprachkanal die Kamera einschalten."
+        | "Turn on the camera in voice channels.";
+    permission_voice_activity_label = "Sprachaktivität" | "Voice activity";
+    permission_voice_activity_hint = "Das Mikrofon öffnet sich, sobald man spricht. Ohne diese Berechtigung gilt in diesem Server nur Push-to-Talk."
+        | "The microphone opens as soon as you speak. Without it, only push-to-talk works in this server.";
     permission_go_live_label = "Live gehen" | "Go Live";
     permission_go_live_hint = "Im Sprachkanal einen Bildschirm oder ein Fenster für alle dort zeigen."
         | "Show a screen or window to everyone in the voice channel.";

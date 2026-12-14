@@ -1492,8 +1492,10 @@ pub fn silent_app(app: &str, streams: Option<u64>, quiet: &mut u32) -> Option<Op
 }
 
 /// Mute and deafen after "mute `want`" (unmuting also undeafens); `None`
-/// when that changes nothing, so no cue plays and nothing is sent.
-pub fn mute_change(muted: bool, deafened: bool, want: bool) -> Option<(bool, bool)> {
+/// when that changes nothing, so no cue plays and nothing is sent. Without
+/// `speak` (GEL-84) the microphone stays closed: unmuting changes nothing.
+pub fn mute_change(muted: bool, deafened: bool, want: bool, speak: bool) -> Option<(bool, bool)> {
+    let want = want || !speak;
     let next = (want, deafened && want);
     (next != (muted, deafened)).then_some(next)
 }
@@ -1501,13 +1503,16 @@ pub fn mute_change(muted: bool, deafened: bool, want: bool) -> Option<(bool, boo
 /// Mute, deafen and the mute choice under deafen a join starts with
 /// (GEL-114, `joinVoice`): a move keeps the call's (`current`); from outside
 /// a call it is the kept start (`kept`: the choice and deafen), with the
-/// microphone closed on top when `mute` ("Zuschauen").
+/// microphone closed on top when `mute` ("Zuschauen"). Without `speak`
+/// (GEL-84) the microphone is closed whatever the choice, which stays for
+/// the servers that let one speak.
 pub fn join_flags(
     current: Option<(bool, bool, bool)>,
     kept: (bool, bool),
     mute: bool,
+    speak: bool,
 ) -> (bool, bool, bool) {
-    match current {
+    let (muted, deafened, choice) = match current {
         Some((muted, deafened, pre_deafen_muted)) => {
             (muted || deafened, deafened, pre_deafen_muted)
         }
@@ -1515,7 +1520,8 @@ pub fn join_flags(
             let (choice, deafened) = (kept.0 || mute, kept.1);
             (choice || deafened, deafened, choice)
         }
-    }
+    };
+    (muted || !speak, deafened, choice)
 }
 
 /// The microphone's two switches (`applyLocalAudio`): its track, which
@@ -2329,12 +2335,20 @@ mod tests {
 
     #[test]
     fn muting_again_changes_nothing() {
-        assert_eq!(mute_change(false, false, true), Some((true, false)));
-        assert_eq!(mute_change(true, false, true), None);
-        assert_eq!(mute_change(false, false, false), None);
+        assert_eq!(mute_change(false, false, true, true), Some((true, false)));
+        assert_eq!(mute_change(true, false, true, true), None);
+        assert_eq!(mute_change(false, false, false, true), None);
         // Deafened is muted: muting again is no change, unmuting undeafens.
-        assert_eq!(mute_change(true, true, true), None);
-        assert_eq!(mute_change(true, true, false), Some((false, false)));
+        assert_eq!(mute_change(true, true, true, true), None);
+        assert_eq!(mute_change(true, true, false, true), Some((false, false)));
+    }
+
+    /// GEL-84: without `speak` nothing unmutes, deafened or not.
+    #[test]
+    fn without_speak_nothing_unmutes() {
+        assert_eq!(mute_change(true, false, false, false), None);
+        assert_eq!(mute_change(true, true, false, false), None);
+        assert_eq!(mute_change(true, false, true, false), None);
     }
 
     /// GEL-114: a call from outside one starts as this device keeps it,
@@ -2343,18 +2357,51 @@ mod tests {
     fn a_join_starts_as_kept_and_a_move_keeps_the_call() {
         // (muted, deafened, mute choice under deafen)
         assert_eq!(
-            join_flags(None, (false, false), false),
+            join_flags(None, (false, false), false, true),
             (false, false, false)
         );
-        assert_eq!(join_flags(None, (true, false), false), (true, false, true));
-        assert_eq!(join_flags(None, (false, true), false), (true, true, false));
-        assert_eq!(join_flags(None, (false, false), true), (true, false, true));
-        assert_eq!(join_flags(None, (false, true), true), (true, true, true));
+        assert_eq!(
+            join_flags(None, (true, false), false, true),
+            (true, false, true)
+        );
+        assert_eq!(
+            join_flags(None, (false, true), false, true),
+            (true, true, false)
+        );
+        assert_eq!(
+            join_flags(None, (false, false), true, true),
+            (true, false, true)
+        );
+        assert_eq!(
+            join_flags(None, (false, true), true, true),
+            (true, true, true)
+        );
         let call = Some((false, false, false));
-        assert_eq!(join_flags(call, (true, true), true), (false, false, false));
+        assert_eq!(
+            join_flags(call, (true, true), true, true),
+            (false, false, false)
+        );
         let deafened = Some((true, true, false));
         assert_eq!(
-            join_flags(deafened, (false, false), false),
+            join_flags(deafened, (false, false), false, true),
+            (true, true, false)
+        );
+    }
+
+    /// GEL-84: without `speak` a join and a move start muted; the choice
+    /// stays open for the next server that lets one speak.
+    #[test]
+    fn without_speak_a_join_starts_muted_and_keeps_the_choice() {
+        assert_eq!(
+            join_flags(None, (false, false), false, false),
+            (true, false, false)
+        );
+        assert_eq!(
+            join_flags(Some((false, false, false)), (false, false), false, false),
+            (true, false, false)
+        );
+        assert_eq!(
+            join_flags(None, (false, true), false, false),
             (true, true, false)
         );
     }

@@ -335,12 +335,16 @@ struct Offer {
 }
 
 /// The flags a server before v0.19 does not have: `create_invites`
-/// (GEL-327) and the text flags (GEL-329). remove in v0.20
-const NEW_IN_0_19: [Permission; 4] = [
+/// (GEL-327), the text flags (GEL-329) and the voice flags (GEL-84).
+/// remove in v0.20
+const NEW_IN_0_19: [Permission; 7] = [
     Permission::CreateInvites,
     Permission::AddReactions,
     Permission::EmbedLinks,
     Permission::ReadHistory,
+    Permission::Speak,
+    Permission::Camera,
+    Permission::VoiceActivity,
 ];
 
 impl Offer {
@@ -844,13 +848,15 @@ mod tests {
             assert_eq!(old.colors, &RoleColor::PALETTE[..6], "{version:?}");
             assert!(!old.colors.contains(&RoleColor::NoColor));
             assert!(!old.duplicate);
-            // GEL-327, GEL-329: no "Einladen", "Reagieren", "Link-Vorschauen"
-            // or "Verlauf lesen" for a server without those flags.
+            // GEL-327, GEL-329, GEL-84: no "Einladen", "Reagieren",
+            // "Link-Vorschauen", "Verlauf lesen", "Sprechen", "Kamera" or
+            // "Sprachaktivität" for a server without those flags.
             for flag in NEW_IN_0_19 {
                 assert!(!old.shows(flag), "{flag:?}");
             }
             assert!(old.shows(Permission::ManageServer));
             assert!(old.shows(Permission::SendMessages));
+            assert!(old.shows(Permission::JoinVoice));
             assert_eq!(next_color(&six, old.colors), RoleColor::Amber);
         }
     }
