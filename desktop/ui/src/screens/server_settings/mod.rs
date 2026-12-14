@@ -313,6 +313,7 @@ pub fn page(ui: &mut Ui, app: &mut AppCtx, server: Uuid) {
         shows("einladungen"),
         shows("sperren"),
     );
+    roles::confirm_answers(ui, app, &mut s.roles, &detail);
     roles::poll(ui, app, &mut s.roles, &detail);
     directory::poll_loads(
         ui,
@@ -1943,6 +1944,13 @@ mod tests {
                         Reply::json(Value::Array(list))
                     }
                     "PUT" => Reply::json(json!({"user_id": JONAS, "role_ids": sent["role_ids"]})),
+                    // Mitglieder: the holders are the ones added.
+                    "POST" => {
+                        let role = path
+                            .trim_start_matches("/roles/")
+                            .trim_end_matches("/members");
+                        Reply::json(json!({"role_id": role, "user_ids": sent["add"]}))
+                    }
                     "PATCH" => {
                         let id = path.trim_start_matches("/roles/");
                         let mut role = roles()
@@ -2347,6 +2355,290 @@ mod tests {
         click(&mut harness, "Rollen verwalten");
         harness.run_steps(4);
         assert!(harness.query_by_label("Rollen verwalten").is_none());
+    }
+
+    const KAI: &str = "00000000-0000-4000-8000-000000000043";
+    const MIA: &str = "00000000-0000-4000-8000-000000000044";
+
+    /// Who holds which role at the stand-in, by user: the roles it answers
+    /// in the server's members.
+    type Held = std::sync::Arc<parking_lot::Mutex<HashMap<String, Vec<String>>>>;
+
+    /// Wohnzimmer with Jonas, Kai and Mia, whose roles are `held`'s; `POST
+    /// /roles/{id}/members` changes them and answers the holders, logged.
+    /// `adjust` changes the server's detail and list entry last.
+    fn with_members(
+        log: Log,
+        held: Held,
+        adjust: impl Fn(&mut serde_json::Value) + Send + Sync + 'static,
+    ) -> impl Fn(&str, &str, &str) -> Option<crate::app::testkit::Reply> + Send + Sync + 'static
+    {
+        use crate::app::testkit::{HOME, Reply};
+        use serde_json::{Value, json};
+        let inner = with_roles(Log::default());
+        move |method, path, body| {
+            if method == "POST" && path.starts_with("/roles/") && path.ends_with("/members") {
+                log.lock().push((method.into(), path.into(), body.into()));
+                let role = path
+                    .trim_start_matches("/roles/")
+                    .trim_end_matches("/members");
+                let sent: Value = serde_json::from_str(body).unwrap_or(Value::Null);
+                let ids = |key: &str| -> Vec<String> {
+                    sent[key]
+                        .as_array()
+                        .into_iter()
+                        .flatten()
+                        .filter_map(|v| v.as_str().map(str::to_owned))
+                        .collect()
+                };
+                let mut held = held.lock();
+                for user in ids("add") {
+                    let roles = held.entry(user).or_default();
+                    if !roles.iter().any(|r| r == role) {
+                        roles.push(role.to_owned());
+                    }
+                }
+                for user in ids("remove") {
+                    held.entry(user).or_default().retain(|r| r != role);
+                }
+                let mut holders: Vec<&String> = held
+                    .iter()
+                    .filter(|(_, roles)| roles.iter().any(|r| r == role))
+                    .map(|(user, _)| user)
+                    .collect();
+                holders.sort();
+                return Some(Reply::json(json!({"role_id": role, "user_ids": holders})));
+            }
+            let mut reply = inner(method, path, body)?;
+            if path == "/servers" {
+                adjust(&mut reply.body[0]);
+            } else if path == format!("/servers/{HOME}") {
+                if let Some(members) = reply.body["members"].as_array_mut() {
+                    let jonas = members[1].clone();
+                    for (id, name) in [(KAI, "Kai"), (MIA, "Mia")] {
+                        let mut m = jonas.clone();
+                        m["user_id"] = json!(id);
+                        m["name"] = json!(name);
+                        members.push(m);
+                    }
+                    let held = held.lock();
+                    for m in members.iter_mut() {
+                        let user = m["user_id"].as_str().unwrap_or_default().to_owned();
+                        m["role_ids"] = json!(held.get(&user).cloned().unwrap_or_default());
+                    }
+                }
+                adjust(&mut reply.body);
+            }
+            Some(reply)
+        }
+    }
+
+    /// The custom role's Mitglieder tab (GEL-88): the members it offers
+    /// are chosen together and added in one write; a holder's remove sends
+    /// one write of its own.
+    #[test]
+    fn the_members_tab_adds_several_at_once_and_removes_one() {
+        use crate::app::testkit::{FakeApi, HOME, MODERATION, launcher, wait_for, wait_for_label};
+        use egui::accesskit::Role as A11y;
+        use egui_kittest::kittest::{NodeT, Queryable};
+        let _config = crate::platform::paths::testing::TempConfig::new("role-members");
+        let log = Log::default();
+        let api = FakeApi::start(true, with_members(log.clone(), Held::default(), |_| {}));
+        let mut harness = launcher(&api, &format!("/s/{HOME}/settings"));
+        wait_for_label(&mut harness, "Neue Rolle");
+        click_role(&mut harness, A11y::Link, "Rollen");
+        harness.run_steps(4);
+        click_role(&mut harness, A11y::RadioButton, "Mitglieder (0)");
+        wait_for_label(&mut harness, "Noch niemand hat diese Rolle.");
+        click_role(&mut harness, A11y::Button, "Mitglieder hinzufügen");
+        // The owner is never offered; the search narrows the list.
+        wait_for(&mut harness, "the members offered", |h| {
+            h.query_by_role_and_label(A11y::CheckBox, "Kai").is_some()
+        });
+        assert!(
+            harness
+                .query_by_role_and_label(A11y::CheckBox, "Lena")
+                .is_none()
+        );
+        let search = |h: &egui_kittest::Harness<'_, crate::setup::Launcher>| {
+            h.query_all_by_label("Mitglieder suchen")
+                .find(|n| n.accesskit_node().role() == A11y::TextInput)
+                .map(id_of)
+        };
+        click_node(&mut harness, "the search", search);
+        harness
+            .query_all_by_label("Mitglieder suchen")
+            .find(|n| n.accesskit_node().role() == A11y::TextInput)
+            .expect("the search")
+            .type_text("a");
+        harness.run_steps(2);
+        // Jonas, Kai and Mia hold an "a"; nobody holds an "x".
+        click_role(&mut harness, A11y::CheckBox, "Jonas");
+        click_role(&mut harness, A11y::CheckBox, "Mia");
+        click_role(&mut harness, A11y::Button, "2 hinzufügen");
+        let path = format!("/roles/{MODERATION}/members");
+        wait_for(&mut harness, "the write", |_| {
+            !logged(&log, "POST", &path).is_empty()
+        });
+        let sent: serde_json::Value =
+            serde_json::from_str(&logged(&log, "POST", &path)[0]).unwrap();
+        assert_eq!(sent, serde_json::json!({"add": [JONAS, MIA], "remove": []}));
+        wait_for_label(&mut harness, "Mitglieder (2)");
+        click_role(&mut harness, A11y::Button, "Mia entfernen");
+        wait_for(&mut harness, "the removal", |_| {
+            logged(&log, "POST", &path).len() == 2
+        });
+        let sent: serde_json::Value =
+            serde_json::from_str(&logged(&log, "POST", &path)[1]).unwrap();
+        assert_eq!(sent, serde_json::json!({"add": [], "remove": [MIA]}));
+        wait_for_label(&mut harness, "Mitglieder (1)");
+        assert!(harness.query_by_label("Jonas entfernen").is_some());
+        assert!(harness.query_by_label("Mia entfernen").is_none());
+    }
+
+    /// Lena manages Jonas's server through Moderation, which ranks over
+    /// Stammgäste and Gäste. She does not outrank Moderation: its tab is
+    /// off. Stammgäste alone gives her `manage_server`: she can take it
+    /// from Kai, not from herself. Gäste carries a flag she lacks: she
+    /// cannot give it, but can take it (GEL-88).
+    #[test]
+    fn the_members_tab_follows_the_ranks_and_the_flags_held() {
+        use crate::app::testkit::{
+            FakeApi, HOME, LENA, MODERATION, STAMMGAESTE, launcher, wait_for, wait_for_label,
+        };
+        use egui::accesskit::Role as A11y;
+        use egui_kittest::kittest::{NodeT, Queryable};
+        use serde_json::json;
+        let _config = crate::platform::paths::testing::TempConfig::new("role-members-locks");
+        const GAESTE: &str = "00000000-0000-4000-8000-0000000000d3";
+        let held = Held::default();
+        {
+            let mut held = held.lock();
+            held.insert(LENA.into(), vec![MODERATION.into(), STAMMGAESTE.into()]);
+            held.insert(KAI.into(), vec![MODERATION.into(), STAMMGAESTE.into()]);
+            held.insert(MIA.into(), vec![GAESTE.into()]);
+        }
+        let api = FakeApi::start(
+            true,
+            with_members(Log::default(), held, |server| {
+                let rights = json!(["manage_server", "moderate_members"]);
+                server["owner_id"] = json!(JONAS);
+                server["role"] = json!("member");
+                server["permissions"] = rights;
+                if let Some(roles) = server["roles"].as_array_mut() {
+                    roles[0]["permissions"] = json!(["moderate_members"]);
+                    roles[1]["permissions"] = json!(["manage_server"]);
+                    let mut guests = roles[1].clone();
+                    guests["id"] = json!(GAESTE);
+                    guests["name"] = json!("Gäste");
+                    guests["position"] = json!(2);
+                    guests["permissions"] = json!(["send_files"]);
+                    roles.push(guests);
+                }
+                if let Some(members) = server["members"].as_array_mut() {
+                    for m in members {
+                        m["role"] = json!(if m["user_id"] == JONAS {
+                            "owner"
+                        } else {
+                            "member"
+                        });
+                    }
+                }
+            }),
+        );
+        let mut harness = launcher(&api, &format!("/s/{HOME}/settings"));
+        wait_for_label(&mut harness, "Neue Rolle");
+        click_role(&mut harness, A11y::Link, "Rollen");
+        harness.run_steps(4);
+        let disabled = |h: &egui_kittest::Harness<'_, crate::setup::Launcher>, label: &str| {
+            h.query_by_role_and_label(A11y::Button, label)
+                .unwrap_or_else(|| panic!("{label}"))
+                .accesskit_node()
+                .is_disabled()
+        };
+        click_role(&mut harness, A11y::RadioButton, "Mitglieder (2)");
+        wait_for_label(&mut harness, "Kai entfernen");
+        assert!(disabled(&harness, "Mitglieder hinzufügen"), "Moderation");
+        assert!(disabled(&harness, "Kai entfernen"), "Moderation");
+        click_role(&mut harness, A11y::Button, "Stammgäste");
+        // Kai holds Moderation too: his remove is on only on Stammgäste.
+        wait_for(&mut harness, "Stammgäste's members", |h| {
+            !disabled(h, "Kai entfernen")
+        });
+        assert!(!disabled(&harness, "Mitglieder hinzufügen"), "Stammgäste");
+        assert!(
+            disabled(&harness, "Lena entfernen"),
+            "her own manage_server"
+        );
+        click_role(&mut harness, A11y::Button, "Gäste");
+        wait_for_label(&mut harness, "Mia entfernen");
+        assert!(
+            disabled(&harness, "Mitglieder hinzufügen"),
+            "a flag she lacks"
+        );
+        assert!(harness.query_by_label("Hast du selbst nicht").is_some());
+        assert!(
+            !disabled(&harness, "Mia entfernen"),
+            "taking it needs no flag"
+        );
+    }
+
+    /// From 8 roles on, the picker has a search: it narrows the roles by
+    /// name, ignoring case, and says when none is left (GEL-88).
+    #[test]
+    fn the_role_picker_searches_from_eight_roles() {
+        use crate::app::testkit::{FakeApi, HOME, launcher, wait_for, wait_for_label};
+        use egui::accesskit::Role as A11y;
+        use egui_kittest::kittest::{NodeT, Queryable};
+        use serde_json::json;
+        let _config = crate::platform::paths::testing::TempConfig::new("role-picker-search");
+        let api = FakeApi::start(
+            true,
+            with_members(Log::default(), Held::default(), |server| {
+                if let Some(roles) = server["roles"].as_array_mut() {
+                    let template = roles[1].clone();
+                    for n in 0..6 {
+                        let mut role = template.clone();
+                        role["id"] = json!(format!("00000000-0000-4000-8000-0000000000e{n}"));
+                        role["name"] = json!(format!("Team {n}"));
+                        role["position"] = json!(2 + n);
+                        roles.push(role);
+                    }
+                }
+            }),
+        );
+        let mut harness = launcher(&api, &format!("/s/{HOME}/settings"));
+        wait_for_label(&mut harness, "Rollen für Jonas");
+        click_role(&mut harness, A11y::Link, "Mitglieder");
+        harness.run_steps(4);
+        click(&mut harness, "Rollen für Jonas");
+        wait_for_label(&mut harness, "Rollen verwalten");
+        let search = |h: &egui_kittest::Harness<'_, crate::setup::Launcher>| {
+            h.query_all_by_label("Rollen suchen")
+                .find(|n| n.accesskit_node().role() == A11y::TextInput)
+                .map(id_of)
+        };
+        assert_eq!(harness.query_all_by_role(A11y::CheckBox).count(), 8);
+        click_node(&mut harness, "the search", search);
+        let typed = |h: &mut egui_kittest::Harness<'_, crate::setup::Launcher>, text: &str| {
+            h.query_all_by_label("Rollen suchen")
+                .find(|n| n.accesskit_node().role() == A11y::TextInput)
+                .expect("the search")
+                .type_text(text);
+            h.run_steps(2);
+        };
+        typed(&mut harness, "STAMM");
+        wait_for(&mut harness, "one role left", |h| {
+            h.query_all_by_role(A11y::CheckBox).count() == 1
+        });
+        assert!(
+            harness
+                .query_by_role_and_label(A11y::CheckBox, "Stammgäste")
+                .is_some()
+        );
+        typed(&mut harness, "x");
+        wait_for_label(&mut harness, "Keine Rolle gefunden.");
+        assert_eq!(harness.query_all_by_role(A11y::CheckBox).count(), 0);
     }
 
     /// `serverSettingsSections`: who sees which section, with the

@@ -19,6 +19,9 @@ crate::strings! {
     profile_owner = "Inhaber" | "Owner";
     profile_member = "Mitglied" | "Member";
     profile_since = "Dabei seit" | "Member since";
+    profile_roles = "Rollen" | "Roles";
+    profile_created = "Konto erstellt" | "Account created";
+    profile_edit_roles = "Rollen bearbeiten" | "Edit roles";
     profile_edit = "Profil bearbeiten" | "Edit profile";
     profile_message = "Nachricht senden" | "Send message";
     profile_opening = "Unterhaltung wird geöffnet…" | "Opening conversation…";
