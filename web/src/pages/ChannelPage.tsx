@@ -29,7 +29,7 @@ import { channelPlace, usePlaceTitle } from "../messages/unreadIndicators.ts";
 import { useLastChannel } from "../servers/lastChannel.ts";
 import { can } from "../servers/permissions.ts";
 import { useServer } from "../servers/queries.ts";
-import { membersWhoSee, topRole } from "../servers/roles.ts";
+import { membersWhoSee, nameColor } from "../servers/roles.ts";
 import { channelOrder } from "../servers/rows.ts";
 import type { Channel, ServerDetail } from "../servers/types.ts";
 import { useTypingInput } from "../ws/useLive.ts";
@@ -248,8 +248,8 @@ function TextChat({
     () =>
       new Map(
         server.members.flatMap((m) => {
-          const role = topRole(m, server);
-          return role ? [[m.user_id, role.color] as const] : [];
+          const color = nameColor(m, server);
+          return color ? [[m.user_id, color] as const] : [];
         }),
       ),
     [server],

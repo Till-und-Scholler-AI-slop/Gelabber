@@ -1620,6 +1620,68 @@ export function createRoleOptions(client: QueryClient, serverId: string) {
   });
 }
 
+/** The detail with `copy`, the duplicate of role `sourceId`, ranked right
+ * below it and in its channels; as it was when it holds the copy already. */
+const withCopy =
+  (sourceId: string, copy: ServerRole) =>
+  (detail: ServerDetail): ServerDetail => {
+    const source = detail.roles.find((role) => role.id === sourceId);
+    if (!source || detail.roles.some((role) => role.id === copy.id))
+      return detail;
+    const next: ServerDetail = {
+      ...detail,
+      roles: [
+        ...detail.roles.map((role) =>
+          role.position > source.position
+            ? { ...role, position: role.position + 1 }
+            : role,
+        ),
+        { ...copy, position: source.position + 1 },
+      ],
+    };
+    return {
+      ...next,
+      channels: detail.channels.map((channel) =>
+        channel.role_ids.includes(sourceId)
+          ? {
+              ...channel,
+              role_ids: inRoleOrder(next, [...channel.role_ids, copy.id]),
+            }
+          : channel,
+      ),
+    };
+  };
+
+/** Copies a role (GEL-323). The copy shows once the server answers: it has
+ * a place among the others no optimistic row could know. A read of the
+ * server in flight may have left before the copy was saved: it is made
+ * again, as for a created role. */
+export function duplicateRoleOptions(client: QueryClient, serverId: string) {
+  return mutationOptions({
+    mutationFn: ({ id, name }: { id: string; name: string }) =>
+      remote.duplicateRole(id, name),
+    onMutate: () => takeStamp(),
+    onSuccess: (copy, { id }, ctx) => {
+      if (!stampHolds(ctx)) return;
+      patchDetail(
+        client,
+        ctx.userId,
+        ctx.generation,
+        serverId,
+        withCopy(id, copy),
+      );
+      const queryKey = serverKeys.detail(ctx.userId, ctx.generation, serverId);
+      if (client.isFetching({ queryKey }) > 0)
+        void client.invalidateQueries(
+          { queryKey, refetchType: "all" },
+          { cancelRefetch: true, throwOnError: false },
+        );
+    },
+    onError: (error) =>
+      notifyError(error, translate(servers, "error.roleNotCreated")),
+  });
+}
+
 /** Renames, recolours or replaces the flags of a role. */
 export function updateRoleOptions(
   client: QueryClient,
@@ -1969,6 +2031,11 @@ export function reorderRolesOptions(
 export function useCreateRole(serverId: string) {
   const client = useQueryClient();
   return useMutation(createRoleOptions(client, serverId));
+}
+
+export function useDuplicateRole(serverId: string) {
+  const client = useQueryClient();
+  return useMutation(duplicateRoleOptions(client, serverId));
 }
 
 export function useUpdateRole(serverId: string) {

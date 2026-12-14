@@ -2460,7 +2460,12 @@ video.lr-preview-media {
   font: inherit;
   font-weight: 600;
   line-height: inherit;
-  background: color-mix(in srgb, var(--role-color) 16%, transparent);
+  /* A role without colour (GEL-323) sets no --role-color. */
+  background: color-mix(
+    in srgb,
+    var(--role-color, var(--lr-muted)) 16%,
+    transparent
+  );
   color: var(--lr-text);
 }
 button.lr-mention--role {

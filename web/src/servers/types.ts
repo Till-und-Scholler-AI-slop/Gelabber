@@ -70,9 +70,24 @@ export type Member = Pick<
   role_ids: string[];
 };
 
-/** The six role colours, as the API stores them. */
-export type RoleColor =
-  "amber" | "blue" | "green" | "pink" | "violet" | "coral";
+/** The twelve colours a role can show (GEL-323). */
+export type PaletteColor =
+  | "amber"
+  | "blue"
+  | "green"
+  | "pink"
+  | "violet"
+  | "coral"
+  | "red"
+  | "yellow"
+  | "lime"
+  | "teal"
+  | "indigo"
+  | "fuchsia";
+
+/** A role's colour as the API stores it: a palette colour, or "none" for a
+ * role without one. `paletteColor` in roles.ts tells which. */
+export type RoleColor = PaletteColor | "none";
 
 /** A custom role. "Alle Mitglieder" (`member_permissions`) and the owner
  * are fixed and never one of these. */

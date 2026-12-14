@@ -1,17 +1,22 @@
 import type { CSSProperties, ReactNode } from "react";
 
-import { roleColorVar } from "../servers/roles.ts";
-import type { RoleColor } from "../servers/types.ts";
+import { paletteColor, roleColorVar } from "../servers/roles.ts";
+import type { PaletteColor, RoleColor } from "../servers/types.ts";
 import "./roleDot.css";
 
-/** A role's dot. The owner's is the accent, the base role's muted. */
+/** A role's dot. The owner's is the accent, the base role's muted. A role
+ * without a colour has none: an empty place keeps names in a list aligned. */
 export function RoleDot({ color }: { color: RoleColor | "owner" | "base" }) {
+  const shown =
+    color === "owner" || color === "base" ? color : paletteColor(color);
+  if (!shown)
+    return <span className="role-dot role-dot--none" aria-hidden="true" />;
   const background =
-    color === "owner"
+    shown === "owner"
       ? "var(--lr-accent)"
-      : color === "base"
+      : shown === "base"
         ? "var(--lr-muted)"
-        : roleColorVar(color);
+        : roleColorVar(shown);
   return (
     <span
       className="role-dot"
@@ -31,7 +36,7 @@ export function RoleName({
   className,
   children,
 }: {
-  color: RoleColor | null;
+  color: PaletteColor | null;
   className?: string;
   children: ReactNode;
 }) {

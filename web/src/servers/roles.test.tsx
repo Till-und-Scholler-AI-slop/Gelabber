@@ -9,6 +9,7 @@ import { serverSettings } from "../i18n/catalogs/serverSettings.ts";
 import { ALL_PERMISSIONS, PERMISSIONS } from "./permissions.ts";
 import {
   BASE_ROLE,
+  PALETTE_COLORS,
   ROLE_COLORS,
   accessOf,
   accessRoleIds,
@@ -18,6 +19,7 @@ import {
   canMove,
   defaultRoleSelection,
   deleteLock,
+  duplicateRoleName,
   keepsManageServer,
   mayModerate,
   moveRole,
@@ -34,9 +36,11 @@ import {
   effectivePermissions,
   inheritedFromBase,
   membersWhoSee,
+  nameColor,
   newRoleInput,
   nextColor,
   ownManageOff,
+  paletteColor,
   voiceLosses,
   nextRoleName,
   roleColorVar,
@@ -258,12 +262,85 @@ describe("nextColor", () => {
     ).toBe("green");
   });
 
-  it("falls back to amber when all six are in use", () => {
+  it("falls back to amber when all twelve are in use", () => {
     expect(
       nextColor({
-        roles: ROLE_COLORS.map((color, i) => role(color, color, i, color)),
+        roles: PALETTE_COLORS.map((color, i) => role(color, color, i, color)),
       }),
     ).toBe("amber");
+  });
+
+  it("never hands out Keine Farbe", () => {
+    const eleven = PALETTE_COLORS.slice(0, 11).map((color, i) =>
+      role(color, color, i, color),
+    );
+    expect(
+      nextColor({ roles: [...eleven, role("n", "Ohne", 11, "none")] }),
+    ).toBe("fuchsia");
+    expect(
+      nextColor({
+        roles: [
+          ...eleven,
+          role("f", "F", 11, "fuchsia"),
+          role("n", "Ohne", 12, "none"),
+        ],
+      }),
+    ).toBe("amber");
+  });
+});
+
+describe("nameColor (GEL-321, GEL-323)", () => {
+  const plain = role("r-plain", "Ohne Farbe", 0, "none");
+  const coloured = { roles: [plain, moderation, regulars] };
+
+  it("takes the colour of the highest role that has one", () => {
+    expect(nameColor(member("a", ["r-reg", "r-mod"]), server)).toBe("blue");
+    expect(nameColor(member("a", ["r-plain", "r-reg"]), coloured)).toBe(
+      "green",
+    );
+  });
+
+  it("leaves the name uncoloured with only roles without a colour, or none", () => {
+    expect(nameColor(member("a", ["r-plain"]), coloured)).toBeNull();
+    expect(nameColor(member("a"), coloured)).toBeNull();
+  });
+});
+
+describe("duplicateRoleName (GEL-323)", () => {
+  const copyDe = (name: string) => `${name} (Kopie)`;
+
+  it("adds the copy suffix in the interface's language", () => {
+    expect(duplicateRoleName(server, "Moderation", copyDe)).toBe(
+      "Moderation (Kopie)",
+    );
+    expect(
+      duplicateRoleName(server, "Moderation", (name) => `${name} (copy)`),
+    ).toBe("Moderation (copy)");
+  });
+
+  it("cuts a long name so the whole fits 32 characters, keeping the suffix", () => {
+    // 29 characters: 24 fit beside " (Kopie)", the 24th a space.
+    const long = "Sehr lange Rolle mit ab Namen";
+    expect(duplicateRoleName({ roles: [] }, long, copyDe)).toBe(
+      "Sehr lange Rolle mit ab (Kopie)",
+    );
+  });
+
+  it("numbers a copy whose name is taken, ignoring case, still within 32", () => {
+    const taken = {
+      roles: [role("a", "moderation (kopie)", 0), role("b", "Moderation", 1)],
+    };
+    expect(duplicateRoleName(taken, "Moderation", copyDe)).toBe(
+      "Moderation (Kopie) 2",
+    );
+    const name = "Einunddreißig Zeichen langer Na";
+    expect(duplicateRoleName({ roles: [] }, name, copyDe)).toBe(
+      "Einunddreißig Zeichen la (Kopie)",
+    );
+    const full = { roles: [role("a", "einunddreißig zeichen la (kopie)", 0)] };
+    expect(duplicateRoleName(full, name, copyDe)).toBe(
+      "Einunddreißig Zeichen (Kopie) 2",
+    );
   });
 });
 
@@ -301,15 +378,26 @@ describe("effectivePermissions", () => {
 });
 
 describe("role colours", () => {
-  it("names each of the six colours' token", () => {
-    expect(ROLE_COLORS.map(roleColorVar)).toEqual([
+  it("names each of the twelve colours' token", () => {
+    expect(PALETTE_COLORS.map(roleColorVar)).toEqual([
       "var(--lr-role-amber)",
       "var(--lr-role-blue)",
       "var(--lr-role-green)",
       "var(--lr-role-pink)",
       "var(--lr-role-violet)",
       "var(--lr-role-coral)",
+      "var(--lr-role-red)",
+      "var(--lr-role-yellow)",
+      "var(--lr-role-lime)",
+      "var(--lr-role-teal)",
+      "var(--lr-role-indigo)",
+      "var(--lr-role-fuchsia)",
     ]);
+  });
+
+  it("offers the twelve colours, then Keine Farbe, which shows none", () => {
+    expect(ROLE_COLORS).toEqual([...PALETTE_COLORS, "none"]);
+    expect(ROLE_COLORS.map(paletteColor)).toEqual([...PALETTE_COLORS, null]);
   });
 });
 
@@ -714,6 +802,8 @@ describe("a role's members (GEL-88)", () => {
 
   it("matches a search anywhere in a name", () => {
     expect(matchesQuery("Stammgäste", "GÄST")).toBe(true);
+    expect(matchesQuery("Stammgäste", "gaste")).toBe(true);
+    expect(matchesQuery("Café", "CAFE")).toBe(true);
     expect(matchesQuery("Stammgäste", "")).toBe(true);
     expect(matchesQuery("Stammgäste", "Admin")).toBe(false);
   });

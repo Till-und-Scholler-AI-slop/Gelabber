@@ -7,6 +7,10 @@
   border-radius: 50%;
   box-shadow: inset 0 0 0 1px var(--lr-border);
 }
+/* A role without a colour (GEL-323): no dot, its place kept in lists. */
+.role-dot--none {
+  box-shadow: none;
+}
 
 /* A name in its role's colour, or in its own with the role's dot where the
    theme cannot read the colour as text (GEL-321). */

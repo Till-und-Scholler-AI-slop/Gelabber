@@ -47,6 +47,7 @@ import {
   readServer,
   useCreateRole,
   useDeleteRole,
+  useDuplicateRole,
   useReorderRoles,
   useSetRoleMembers,
   useUpdateRole,
@@ -57,18 +58,24 @@ import {
   BASE_ROLE,
   OWNER_ROLE,
   ROLE_COLORS,
+  ROLE_FILTER_FROM,
   ROLE_MEMBERS_MAX,
+  ROLES_MAX,
   actorIn,
   addLock,
   canMove,
   defaultRoleSelection,
   deleteLock,
+  duplicateLock,
+  duplicateRoleName,
   flagsOf,
   inheritedFromBase,
+  matchesQuery,
   moveRole,
   newRoleInput,
   outranksRole,
   ownManageOff,
+  paletteColor,
   removeLock,
   roleCandidates,
   roleColorVar,
@@ -222,6 +229,7 @@ export function RolesEditor({
   const client = useQueryClient();
   const userId = useUserId();
   const create = useCreateRole(server.id);
+  const duplicate = useDuplicateRole(server.id);
   const reorder = useReorderRoles(server.id);
   const status = useInlineStatus();
   const list = useRef<HTMLUListElement>(null);
@@ -235,7 +243,14 @@ export function RolesEditor({
   const [focusName, setFocusName] = useState<string | null>(null);
   // Kept from role to role, to look through who holds which.
   const [tab, setTab] = useState<PanelTab>("settings");
+  const [query, setQuery] = useState("");
   const custom = rolesInOrder(server);
+  const filterable = custom.length >= ROLE_FILTER_FROM;
+  const filter = filterable ? query.trim() : "";
+  const shown = filter
+    ? custom.filter((r) => matchesQuery(r.name, filter))
+    : custom;
+  const full = custom.length >= ROLES_MAX;
   const counts = roleCounts(server);
   const actor = actorIn(server, userId);
   // The order names every role, so it waits for a new role's real id.
@@ -272,8 +287,8 @@ export function RolesEditor({
   const movable = (role: ServerRole) =>
     canMove(actor, role, "up", server) || canMove(actor, role, "down", server);
   // While any role can move, every row keeps room for the arrows, so the
-  // counts line up.
-  const arrows = custom.some(movable);
+  // counts line up. A filter leaves gaps in the order shown: no moving.
+  const arrows = !filter && custom.some(movable);
 
   const moveButtons = (role: ServerRole) => {
     const up = canMove(actor, role, "up", server);
@@ -315,6 +330,24 @@ export function RolesEditor({
     }
   };
 
+  /** Copies the role and opens the copy, its name ready to change. */
+  const duplicateRole = async (source: ServerRole) => {
+    status.clear();
+    try {
+      const copy = await duplicate.mutateAsync({
+        id: source.id,
+        name: duplicateRoleName(server, source.name, (name) =>
+          t("roles.duplicateName", { name }),
+        ),
+      });
+      setChosen(copy.id);
+      setTab("settings");
+      setFocusName(copy.id);
+    } catch {
+      // The hook shows the toast.
+    }
+  };
+
   const row = (
     id: string,
     dot: RoleColor | "owner" | "base",
@@ -347,9 +380,19 @@ export function RolesEditor({
   return (
     <div className="roles-editor">
       <div className="roles-editor__side">
+        {filterable ? (
+          <Input
+            type="search"
+            className="roles-editor__filter"
+            placeholder={t("roles.filter")}
+            aria-label={t("roles.filter")}
+            value={query}
+            onChange={(event) => setQuery(event.target.value)}
+          />
+        ) : null}
         <ul ref={list} className="roles-editor__list">
           {row(OWNER_ROLE, "owner", tr("owner"), counts.owner, true)}
-          {custom.map((r) =>
+          {shown.map((r) =>
             row(
               r.id,
               r.color,
@@ -359,17 +402,27 @@ export function RolesEditor({
               moveButtons(r),
             ),
           )}
+          {filter && shown.length === 0 ? (
+            <li className="roles-editor__no-match">
+              {t("roles.noMatch", { query: filter })}
+            </li>
+          ) : null}
           {row(BASE_ROLE, "base", tr("base"), counts.base)}
         </ul>
         <p className="roles-editor__order-hint">{t("roles.orderHint")}</p>
         <Button
           className="roles-editor__new"
           icon={<PlusIcon size={16} />}
-          disabled={create.isPending}
+          disabled={create.isPending || full}
           onClick={() => void addRole()}
         >
           {t("roles.new")}
         </Button>
+        {full ? (
+          <p className="roles-editor__order-hint">
+            {t("roles.full", { max: ROLES_MAX })}
+          </p>
+        ) : null}
       </div>
       <div className="roles-editor__panel">
         {role ? (
@@ -381,6 +434,8 @@ export function RolesEditor({
             focusName={focusName === role.id}
             tab={tab}
             onTab={setTab}
+            duplicating={duplicate.isPending}
+            onDuplicate={full ? null : () => void duplicateRole(role)}
           />
         ) : selected === OWNER_ROLE ? (
           <OwnerPanel />
@@ -513,6 +568,8 @@ function CustomRolePanel({
   focusName,
   tab,
   onTab,
+  duplicating,
+  onDuplicate,
 }: {
   server: ServerDetail;
   role: ServerRole;
@@ -520,6 +577,9 @@ function CustomRolePanel({
   focusName: boolean;
   tab: PanelTab;
   onTab: (tab: PanelTab) => void;
+  duplicating: boolean;
+  /** `null` while the server has the most roles it may. */
+  onDuplicate: (() => void) | null;
 }) {
   const t = useT(serverSettings);
   const tc = useT(common);
@@ -655,6 +715,7 @@ function CustomRolePanel({
   const actor = actorIn(server, userId);
   const locked = !outranksRole(actor, role, server);
   const deleteBlocked = deleteLock(actor, role, server);
+  const copyBlocked = duplicateLock(actor, role, server);
   const tabs: { id: PanelTab; label: string }[] = [
     { id: "settings", label: t("roles.tabSettings") },
     {
@@ -669,14 +730,23 @@ function CustomRolePanel({
       <PanelHeader
         title={role.name}
         action={
-          <Button
-            size="sm"
-            variant="danger-outline"
-            disabled={Boolean(deleteBlocked)}
-            onClick={() => void deleteRole()}
-          >
-            {t("roles.delete")}
-          </Button>
+          <div className="roles-editor__actions">
+            <Button
+              size="sm"
+              disabled={Boolean(copyBlocked) || !onDuplicate || duplicating}
+              onClick={() => onDuplicate?.()}
+            >
+              {t("roles.duplicate")}
+            </Button>
+            <Button
+              size="sm"
+              variant="danger-outline"
+              disabled={Boolean(deleteBlocked)}
+              onClick={() => void deleteRole()}
+            >
+              {t("roles.delete")}
+            </Button>
+          </div>
         }
       />
       {locked ? (
@@ -686,6 +756,8 @@ function CustomRolePanel({
         </p>
       ) : deleteBlocked ? (
         <p className="roles-editor__note">{t(`roles.${deleteBlocked}`)}</p>
+      ) : copyBlocked === "notHeld" ? (
+        <p className="roles-editor__note">{t("roles.duplicateNotHeld")}</p>
       ) : null}
       <div
         role="tablist"
@@ -765,20 +837,31 @@ function CustomRolePanel({
                 {t("roles.colorLabel")}
               </h4>
               <div className="roles-editor__swatches">
-                {ROLE_COLORS.map((color) => (
-                  <input
-                    key={color}
-                    type="radio"
-                    name={`role-color-${role.id}`}
-                    className="role-swatch"
-                    style={{ background: roleColorVar(color) } as CSSProperties}
-                    aria-label={t(`roles.colorName.${color}`)}
-                    title={t(`roles.colorName.${color}`)}
-                    checked={role.color === color}
-                    disabled={locked}
-                    onChange={() => recolor(color)}
-                  />
-                ))}
+                {ROLE_COLORS.map((color) => {
+                  const shown = paletteColor(color);
+                  return (
+                    <input
+                      key={color}
+                      type="radio"
+                      name={`role-color-${role.id}`}
+                      className={
+                        shown ? "role-swatch" : "role-swatch role-swatch--none"
+                      }
+                      style={
+                        shown
+                          ? ({
+                              background: roleColorVar(shown),
+                            } as CSSProperties)
+                          : undefined
+                      }
+                      aria-label={t(`roles.colorName.${color}`)}
+                      title={t(`roles.colorName.${color}`)}
+                      checked={role.color === color}
+                      disabled={locked}
+                      onChange={() => recolor(color)}
+                    />
+                  );
+                })}
               </div>
             </div>
             <div className="roles-editor__group">

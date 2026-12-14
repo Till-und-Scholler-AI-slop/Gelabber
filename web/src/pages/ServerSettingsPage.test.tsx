@@ -60,6 +60,7 @@ vi.mock("../servers/queries.ts", () => {
     useKickMember: mutation,
     useCreateRole: mutation,
     useDeleteRole: mutation,
+    useDuplicateRole: mutation,
     useDeleteServer: mutation,
     useReorderRoles: mutation,
     useLeaveServer: mutation,
@@ -357,6 +358,13 @@ describe("roles editor", () => {
       ["Rosa", false],
       ["Violett", false],
       ["Koralle", false],
+      ["Rot", false],
+      ["Gelb", false],
+      ["Limette", false],
+      ["Türkis", false],
+      ["Indigo", false],
+      ["Fuchsie", false],
+      ["Keine Farbe", false],
     ]);
     // "In der Mitgliederliste getrennt anzeigen" (GEL-321), off.
     expect(html).toMatch(

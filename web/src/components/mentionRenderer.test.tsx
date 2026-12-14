@@ -86,6 +86,16 @@ describe("role mentions in markdown (GEL-107)", () => {
     );
   });
 
+  it("draws a role without colour as a neutral chip (GEL-323)", () => {
+    const html = render(`<@&${MOD}>`, reached, ADA, [
+      { ...moderation(), color: "none" },
+    ]);
+    expect(html).toContain(
+      '<button type="button" class="lr-mention lr-mention--role" aria-haspopup="dialog" aria-expanded="false"><span>@Moderation</span></button>',
+    );
+    expect(html).not.toContain("--lr-role-none");
+  });
+
   it("names a role the message did not reach as plain text, and an unknown one", () => {
     const none = { everyone: false, mentions: [] };
     expect(render(`<@&${MOD}>`, none)).toBe(

@@ -153,6 +153,14 @@ export const createRole = (serverId: string, input: CreateRoleInput) =>
     body: input,
   });
 
+/** Needs `manage_server`; the copy ranks right below the role, with its
+ * colour, flags and channels but no holders (GEL-323). */
+export const duplicateRole = (id: string, name: string) =>
+  api<ServerRole>(`/roles/${id}/duplicate`, {
+    method: "POST",
+    body: { name },
+  });
+
 export const updateRole = (id: string, patch: UpdateRoleInput) =>
   api<ServerRole>(`/roles/${id}`, { method: "PATCH", body: patch });
 
