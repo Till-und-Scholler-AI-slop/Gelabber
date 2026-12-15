@@ -56,9 +56,6 @@ pub enum SendState {
     Queued,
     /// Not sent; `retry`: sending the same again can help (`attempt.retry`).
     Failed { error: String, retry: bool },
-    /// The answer to the bind was lost, so the message may be saved and is
-    /// not offered again (`"uncertain"`).
-    Uncertain { error: String },
 }
 
 impl SendState {
@@ -68,29 +65,26 @@ impl SendState {
             Self::Sending { .. } => texts::row_sending(),
             Self::Queued => texts::row_queued(),
             Self::Failed { .. } => texts::row_not_sent(),
-            Self::Uncertain { .. } => texts::row_unclear(),
         }
     }
 
-    /// `SendFailure`: why it was not sent; for a lost answer, what to check.
+    /// `SendFailure`: why it was not sent.
     pub fn failure(&self) -> Option<String> {
         match self {
             Self::Sending { .. } | Self::Queued => None,
             Self::Failed { error, .. } => Some(error.clone()),
-            Self::Uncertain { error } => Some(format!("{error} {}", texts::row_uncertain_hint())),
         }
     }
 
     /// It stopped and waits for the user: drawn as a failure.
     fn stopped(&self) -> bool {
-        matches!(self, Self::Failed { .. } | Self::Uncertain { .. })
+        matches!(self, Self::Failed { .. })
     }
 }
 
 /// `attempt.error` and `attempt.retry`: the server's reason
 /// (`sendFailure`), or "{stage} fehlgeschlagen." and the uploads the server
-/// turned down, by file name; a lost answer gets the stage's text
-/// (`uncertainFailure`), files lost in a restart their names.
+/// turned down, by file name; files lost in a restart their names.
 pub fn failure_line(pending: &gelabber_client::PendingMessage) -> crate::rules::SendFailure {
     use gelabber_client::{SendError, SendStatus};
     let mut line = pending.stage.failed().to_owned();
@@ -99,12 +93,6 @@ pub fn failure_line(pending: &gelabber_client::PendingMessage) -> crate::rules::
         SendStatus::Failed(SendError::FilesLost(names)) => {
             return crate::rules::SendFailure {
                 text: texts::send_files_lost(&names.join(", ")),
-                retry: false,
-            };
-        }
-        SendStatus::Uncertain(error) => {
-            return crate::rules::SendFailure {
-                text: crate::rules::uncertain_failure(pending.stage, error),
                 retry: false,
             };
         }
@@ -2213,26 +2201,10 @@ mod tests {
     }
 
     #[test]
-    fn a_lost_answer_reads_as_unknown() {
+    fn a_failed_send_names_what_failed() {
         use gelabber_client::store::SendStage;
         let mut p =
             gelabber_client::PendingMessage::new(Uuid::nil(), "Hallo".into(), chrono::Utc::now());
-        p.status = gelabber_client::SendStatus::Uncertain(gelabber_client::ApiError::network(
-            gelabber_client::NetworkFault::Interrupted,
-            "reset",
-        ));
-        let failure = failure_line(&p);
-        assert!(!failure.retry, "a lost answer is not sent again");
-        let state = SendState::Uncertain {
-            error: failure.text,
-        };
-        assert_eq!(state.status(), "Status unklar – Verlauf prüfen");
-        assert_eq!(
-            state.failure().as_deref(),
-            Some(
-                "Nachricht speichern fehlgeschlagen. Die Nachricht kann bereits gespeichert sein. Prüfe den Verlauf, bevor du sie erneut sendest."
-            )
-        );
         // A refused upload names the file.
         p.stage = SendStage::Bind;
         p.files = vec![gelabber_client::OutgoingFile {

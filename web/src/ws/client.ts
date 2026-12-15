@@ -70,14 +70,12 @@ const DEFAULT_DEAD_MS = 30_000;
 const DEFAULT_RETRY_MS = 200;
 const DEFAULT_MAX_RETRY_MS = 2_000;
 
-/** `caps=limit`: this client understands `TOO_MANY_CONNECTIONS`; without
- * it the server refuses the handshake with HTTP 429. */
 export function gatewayUrl(): string {
   if (typeof location === "undefined") {
-    return "/ws?caps=limit";
+    return "/ws";
   }
   const proto = location.protocol === "https:" ? "wss" : "ws";
-  return `${proto}://${location.host}/ws?caps=limit`;
+  return `${proto}://${location.host}/ws`;
 }
 
 export type GapNotice = Topic;

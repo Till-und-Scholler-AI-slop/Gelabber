@@ -423,12 +423,6 @@ pub fn send_failure(
     say(with_reference(fallback, error), true)
 }
 
-/// `uncertainFailure`: the stage's text for a send whose answer was lost
-/// (it may have been saved), with a server fault's reference.
-pub fn uncertain_failure(stage: SendStage, error: &ApiError) -> String {
-    with_reference(stage.failed(), error)
-}
-
 fn with_reference(text: &str, error: &ApiError) -> String {
     let failure = Failure::from_api(error);
     match shown_reference(&failure) {
@@ -1437,23 +1431,6 @@ mod tests {
         );
         assert_eq!(lost.text, "File upload failed.");
         assert!(lost.retry);
-        // A bind whose answer was lost: the stage's text and a reference.
-        assert_eq!(
-            uncertain_failure(Bind, &fault),
-            "Saving the message failed. Reference: 9f2c41d07ab3e815"
-        );
-        assert_eq!(
-            uncertain_failure(
-                Bind,
-                &ApiError::network(gelabber_client::NetworkFault::Interrupted, "reset")
-            ),
-            "Saving the message failed."
-        );
-        let gateway = with_id(api(502, "upstream_unavailable", json!({})), "ab");
-        assert_eq!(
-            uncertain_failure(Bind, &gateway),
-            "Saving the message failed."
-        );
     }
 
     #[test]

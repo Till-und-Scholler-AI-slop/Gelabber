@@ -319,16 +319,18 @@ fn a_sent_request_message_counts_down_at_once() {
     harness.get_by_label(full);
 }
 
-/// A send into the user's message request whose answer was lost may
-/// still have counted: the DM is fetched again and its note says what
-/// the server counted (#563, GEL-97).
+/// A send into the user's message request whose answer was lost goes
+/// again with its nonce; the server answers with the message it saved and
+/// counted once, and the DM's note says what it counted (#563, GEL-97).
 #[test]
 fn a_lost_request_send_asks_the_server_what_counted() {
-    use std::sync::Arc;
     use std::sync::atomic::{AtomicI64, Ordering};
+    use std::sync::{Arc, Mutex};
     let _config = TempConfig::new("dm-request-lost");
     let saved = Arc::new(AtomicI64::new(0));
-    let count = saved.clone();
+    let posts = Arc::new(AtomicI64::new(0));
+    let nonces = Arc::new(Mutex::new(Vec::<serde_json::Value>::new()));
+    let (count, tries, seen) = (saved.clone(), posts.clone(), nonces.clone());
     let dm = move |remaining: i64| {
         json!({
             "id": DM, "kind": "dm", "created_at": "2026-01-01T00:00:00Z",
@@ -336,15 +338,33 @@ fn a_lost_request_send_asks_the_server_what_counted() {
             "request": {"incoming": false, "remaining": remaining}
         })
     };
-    let api = FakeApi::start(true, move |method, path, _| match (method, path) {
+    let api = FakeApi::start(true, move |method, path, body| match (method, path) {
         ("GET", "/dms") => Some(Reply::json(json!([dm(2)]))),
         ("GET", p) if p == format!("/dms/{DM}") => {
             Some(Reply::json(dm(2 - count.load(Ordering::SeqCst))))
         }
-        // Saved, but the answer is a gateway's error.
         ("POST", p) if p == format!("/channels/{DM}/messages") => {
-            count.fetch_add(1, Ordering::SeqCst);
-            Some(Reply::error(502, "internal"))
+            let body: serde_json::Value = serde_json::from_str(body).ok()?;
+            tries.fetch_add(1, Ordering::SeqCst);
+            let mut nonces = seen.lock().expect("nonces");
+            if !nonces.contains(&body["nonce"]) {
+                // Saved and counted, but the answer is a gateway's error.
+                nonces.push(body["nonce"].clone());
+                count.fetch_add(1, Ordering::SeqCst);
+                return Some(Reply::error(502, "internal"));
+            }
+            // The repeat: the message saved before, not counted again.
+            Some(Reply::json(json!({
+                "id": "00000000-0000-4000-8000-000000000201",
+                "channel_id": DM,
+                "author": {"id": crate::app::testkit::LENA, "name": "Lena", "avatar_url": null},
+                "content": body["content"],
+                "created_at": "2026-11-27T12:01:00Z",
+                "edited_at": null,
+                "revision": 1,
+                "created_order": 1,
+                "nonce": body["nonce"],
+            })))
         }
         _ => dms(method, path),
     });
@@ -363,7 +383,10 @@ fn a_lost_request_send_asks_the_server_what_counted() {
         &mut harness,
         "Nachrichtenanfrage: Bis Jonas annimmt, geht noch 1 Nachricht, nur Text ohne Links.",
     );
+    crate::app::testkit::wait_until_idle(&mut harness);
     assert_eq!(saved.load(Ordering::SeqCst), 1);
+    assert_eq!(posts.load(Ordering::SeqCst), 2);
+    assert!(harness.query_by_label("Nicht gesendet").is_none());
 }
 
 /// The list did not load: the page fetches its DM anyway and shows the

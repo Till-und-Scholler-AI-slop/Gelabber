@@ -54,13 +54,10 @@ impl PendingMessage {
         }
     }
 
-    /// It stopped and waits for the user: failed or uncertain, not on its
-    /// way and not waiting for the connection ("N nicht gesendet").
+    /// It stopped and waits for the user: failed, not on its way and not
+    /// waiting for the connection ("N nicht gesendet").
     pub fn stopped(&self) -> bool {
-        matches!(
-            self.status,
-            SendStatus::Failed(_) | SendStatus::Uncertain(_)
-        )
+        matches!(self.status, SendStatus::Failed(_))
     }
 
     /// What the app keeps of it across a restart.
@@ -78,10 +75,10 @@ impl PendingMessage {
         }
     }
 
-    /// The row a stored send comes back as after a restart. `dedupe`: the
-    /// server drops a repeated nonce (v0.18 on), so a bind that may have
-    /// left can go again.
-    pub fn restored(stored: StoredSend, dedupe: bool) -> Self {
+    /// The row a stored send comes back as after a restart. One that was
+    /// on its way goes again with its nonce, which the server answers with
+    /// the message it saved, should it have saved it.
+    pub fn restored(stored: StoredSend) -> Self {
         let status = match stored.status {
             // The files' bytes are gone: it never goes by itself, and
             // sending it again would leave them out.
@@ -89,14 +86,6 @@ impl PendingMessage {
                 if !stored.files.is_empty() =>
             {
                 SendStatus::Failed(SendError::FilesLost(stored.files))
-            }
-            // The app ended while the bind was on its way, and a server
-            // before v0.18 could save it twice (remove in v0.19).
-            SendStatus::Sending if stored.stage == SendStage::Bind && !dedupe => {
-                SendStatus::Uncertain(ApiError::network(
-                    crate::NetworkFault::Interrupted,
-                    "restart",
-                ))
             }
             SendStatus::Sending | SendStatus::Queued => SendStatus::Queued,
             kept => kept,
@@ -131,40 +120,18 @@ pub enum SendStatus {
     /// Refused by the server or otherwise final: "Bearbeiten",
     /// "Verwerfen", and "Erneut senden" where sending the same can help.
     Failed(SendError),
-    /// The bind's answer was lost and the server does not drop a repeated
-    /// nonce (before v0.18): the message may be saved, so it is not sent
-    /// again.
-    Uncertain(ApiError),
 }
 
 impl SendStatus {
-    /// Where a send that stopped at `stage` with `error` stands, at `at`.
-    /// `dedupe`: the server drops a repeated nonce (v0.18 on), so a bind
-    /// whose answer was lost waits for the connection like any other.
-    pub fn after(stage: SendStage, error: ApiError, dedupe: bool, at: Timestamp) -> Self {
-        // The request may have reached the server: it did not fail before
-        // a connection came about.
-        let left = !matches!(
-            error,
-            ApiError::Transport {
-                fault: crate::NetworkFault::Unreachable | crate::NetworkFault::Tls,
-                ..
-            }
-        );
-        let unclear = stage == SendStage::Bind && left;
-        // `!dedupe`: a server before v0.18 could save it twice (remove in
-        // v0.19).
+    /// Where a send that stopped with `error` stands, at `at`. One whose
+    /// answer the missing connection kept away waits for it, a bind too:
+    /// the server answers its nonce again with the message it saved.
+    pub fn after(error: ApiError, at: Timestamp) -> Self {
         if connection_lost(&error) {
-            return if unclear && !dedupe {
-                Self::Uncertain(error)
-            } else {
-                Self::Queued
-            };
+            Self::Queued
+        } else {
+            Self::Failed(SendError::Request { error, at })
         }
-        if !dedupe && send_uncertain(stage, &error) {
-            return Self::Uncertain(error);
-        }
-        Self::Failed(SendError::Request { error, at })
     }
 }
 
@@ -242,23 +209,6 @@ pub enum UploadState {
     Waiting,
     Uploading,
     Done,
-}
-
-/// Whether a failed send may be saved anyway: only a bind whose answer
-/// was lost (network, timeout, 408, 5xx) is in doubt. A server that drops
-/// a repeated nonce takes it again without a doubt ([`SendStatus::after`]). The API's own answer
-/// about the GIF service comes before it saves anything (`resolve_gif`).
-pub fn send_uncertain(stage: SendStage, error: &ApiError) -> bool {
-    stage == SendStage::Bind
-        && match error {
-            ApiError::Api { code, .. }
-                if matches!(code.as_str(), "upstream_unavailable" | "upstream_quota") =>
-            {
-                false
-            }
-            ApiError::Api { status, .. } => *status == 0 || *status == 408 || *status >= 500,
-            ApiError::Transport { .. } | ApiError::Decode(_) => true,
-        }
 }
 
 /// Uploads the bind turned down (`rejectedUploads`), which go up again on

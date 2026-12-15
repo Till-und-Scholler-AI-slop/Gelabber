@@ -536,7 +536,7 @@ function MessageRowContent({
     "lr-message-row group flex items-start gap-3",
     continued ? "lr-message-continued" : "",
     sendState === "sending" || sendState === "queued" ? "is-sending" : "",
-    sendState === "failed" || sendState === "uncertain" ? "is-failed" : "",
+    sendState === "failed" ? "is-failed" : "",
     mentioned ? "is-mentioned" : "",
   ].join(" ");
 
@@ -774,7 +774,7 @@ function SendStatus({ state }: { state: SendAttempt["status"] }) {
   return (
     <span className="lr-message-status is-failed">
       <WarningIcon size={13} />
-      {t(state === "failed" ? "row.notSent" : "row.unclear")}
+      {t("row.notSent")}
     </span>
   );
 }
@@ -798,10 +798,7 @@ function SendFailure({ attempt }: { attempt: SendAttempt }) {
     );
   return (
     <div className="lr-message-failure">
-      <p>
-        {attempt.error}
-        {attempt.status === "uncertain" ? ` ${t("row.uncertainHint")}` : null}
-      </p>
+      <p>{attempt.error}</p>
       <div className="lr-message-failure-actions">
         {attempt.status === "failed" && attempt.retry && actions ? (
           <Button

@@ -13,7 +13,7 @@ pub use history::{ChannelMessages, excerpt};
 pub use live::{LIVE_NOTICE_COOLDOWN_MS, LIVE_ROSTER_GRACE_MS, LiveStart, LiveStarts};
 pub use outgoing::{
     OutgoingFile, PendingMessage, SendError, SendStage, SendStatus, StoredSend, UploadState,
-    connection_lost, rejected_uploads, send_uncertain,
+    connection_lost, rejected_uploads,
 };
 pub use presence::{MemberGroup, MemberHeading};
 

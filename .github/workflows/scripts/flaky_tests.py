@@ -42,11 +42,6 @@ WARNING_LINES = 4
 # Issues one run opens at most: a broken service can make many tests flaky.
 OPEN_LIMIT = 3
 LINEAR = 'Add this issue to the Linear project Gelabber, label Bug.'
-# Each file of gelabber-api's integration tests was a binary of its own
-# before v0.18 (GEL-566), and v0.17 still builds them so: its issues name
-# `gelabber-api::gateway a_test` for `gelabber-api::integration gateway::a_test`.
-# Remove in v0.19.
-INTEGRATION = 'gelabber-api::integration '
 
 
 @dataclass(frozen=True)
@@ -115,15 +110,6 @@ def title(test):
     return (TITLE + test)[:TITLE_LIMIT]
 
 
-def former_id(test):
-    """The id `test` had while each integration test file of gelabber-api
-    was its own binary; any other test keeps its id."""
-    module, separator, name = test.removeprefix(INTEGRATION).partition('::')
-    if not test.startswith(INTEGRATION) or not separator:
-        return test
-    return f'gelabber-api::{module} {name}'
-
-
 def fence(text):
     """`text` as a Markdown code block that its own backticks cannot end."""
     longest = max((len(run) for run in re.findall('`+', text)), default=0)
@@ -178,8 +164,7 @@ def plan(found, known, open_issues, run):
                 f'in [this run]({run["url"]}) on `{run["branch"]}` at {run["sha"]}.\n\n'
                 f'First failure:\n\n{fence(flake.message)}\n')
         issues = open_issues or {}
-        number = (known.get(flake.test) or issues.get(title(flake.test))
-                  or issues.get(title(former_id(flake.test))))
+        number = known.get(flake.test) or issues.get(title(flake.test))
         if number:
             actions.append(('comment', number, body))
             continue
