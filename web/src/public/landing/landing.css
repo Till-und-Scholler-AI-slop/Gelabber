@@ -1,0 +1,349 @@
+/* The landing page (LandingPage.tsx), after themes.ts and public.css. The
+   page's ground is --page and what lies on it --raised (themes.ts), so every
+   theme colours the whole page. Type: Archivo for headings, Inter for the
+   rest. `data-motion="on"` on <html> means client/scenes.ts plays the scroll
+   scenes; without it every scene shows its finished state. */
+
+@import "./app.css";
+@import "./opening.css";
+@import "./parts.css";
+@import "./ending.css";
+
+@font-face {
+  font-family: "Gelabber Archivo";
+  font-style: normal;
+  font-weight: 100 900;
+  font-stretch: 62% 125%;
+  font-display: swap;
+  src: url("../../fonts/ArchivoVariable-latin.woff2") format("woff2");
+  unicode-range:
+    U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC,
+    U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212,
+    U+2215, U+FEFF, U+FFFD;
+}
+
+:root {
+  --gutter: clamp(16px, 3.4vw, 48px);
+  --width: min(1240px, 100vw - 2 * var(--gutter));
+  --display: "Gelabber Archivo", "Gelabber Inter", system-ui, sans-serif;
+  --bar: 56px;
+}
+html {
+  background: var(--page);
+  scroll-padding-top: 72px;
+  scrollbar-color: var(--lr-border-strong) var(--page);
+}
+body {
+  background: var(--page);
+  font-size: 17px;
+  line-height: 1.5;
+}
+/* The theme's colours spread over the page (client/themes.ts). */
+::view-transition-old(root),
+::view-transition-new(root) {
+  animation: none;
+  mix-blend-mode: normal;
+}
+
+main h1,
+main h2,
+main h3 {
+  margin: 0;
+  font-family: var(--display);
+  font-stretch: 104%;
+  letter-spacing: -0.032em;
+  text-wrap: balance;
+}
+main h2 {
+  font-size: clamp(2.1rem, 4.6vw, 4rem);
+  font-weight: 680;
+  line-height: 1.02;
+}
+main section p {
+  text-wrap: pretty;
+}
+
+.lp-button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  min-height: 46px;
+  padding: 0 20px;
+  border-radius: 11px;
+  background: color-mix(in srgb, var(--lr-text) 9%, transparent);
+  font-size: 16px;
+  font-weight: 600;
+  text-decoration: none;
+  white-space: nowrap;
+  transition: background-color 140ms;
+}
+.lp-button:hover {
+  background: color-mix(in srgb, var(--lr-text) 15%, transparent);
+}
+.lp-button-accent {
+  background: var(--lr-accent);
+  color: var(--lr-accent-ink);
+}
+.lp-button-accent:hover {
+  background: color-mix(in srgb, var(--lr-accent) 88%, var(--lr-text));
+}
+.lp-button-ink {
+  background: var(--lr-text);
+  color: var(--page);
+}
+.lp-button-ink:hover {
+  background: color-mix(in srgb, var(--lr-text) 85%, var(--page));
+}
+.lp-mark {
+  margin-left: 2px;
+  font-size: 0.62em;
+  font-weight: 500;
+  letter-spacing: 0;
+  line-height: 0;
+}
+.lp-mark a {
+  padding: 4px;
+  color: inherit;
+  opacity: 0.75;
+  text-decoration: none;
+}
+.lp-mark a:hover {
+  opacity: 1;
+  text-decoration: underline;
+}
+.lp-sr {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+/* The bar: quiet links, one solid button. */
+.lp-bar {
+  position: sticky;
+  top: 0;
+  z-index: 20;
+  display: flex;
+  align-items: center;
+  gap: 28px;
+  height: var(--bar);
+  padding: 0 max(var(--gutter), (100vw - 1440px) / 2);
+  font-size: 14px;
+  font-weight: 500;
+}
+.lp-bar::before {
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  border-bottom: 1px solid var(--lr-border);
+  background: color-mix(in srgb, var(--page) 82%, transparent);
+  -webkit-backdrop-filter: blur(16px) saturate(1.5);
+  backdrop-filter: blur(16px) saturate(1.5);
+  content: "";
+  opacity: 0;
+  transition: opacity 200ms;
+}
+[data-scrolled] .lp-bar::before {
+  opacity: 1;
+}
+.lp-bar a {
+  text-decoration: none;
+}
+.lp-bar .public-brand {
+  gap: 8px;
+  font-size: 16px;
+}
+.lp-bar .public-brand svg {
+  width: 24px;
+  height: 24px;
+}
+.lp-bar nav,
+.lp-bar-end {
+  display: flex;
+  align-items: center;
+}
+.lp-bar nav a,
+.lp-bar-language,
+.lp-bar-sign-in {
+  padding: 8px 10px;
+  border-radius: 8px;
+  color: var(--lr-muted);
+  transition: color 140ms;
+}
+.lp-bar nav a:hover,
+.lp-bar-language:hover,
+.lp-bar-scheme:hover,
+.lp-bar-sign-in:hover {
+  color: var(--lr-text);
+}
+.lp-bar-end {
+  margin-left: auto;
+}
+.lp-bar-scheme {
+  display: grid;
+  place-items: center;
+  width: 38px;
+  height: 38px;
+  padding: 0;
+  border: 0;
+  border-radius: 8px;
+  background: none;
+  color: var(--lr-muted);
+  cursor: pointer;
+  transition: color 140ms;
+}
+:root:not([data-motion]) .lp-bar-scheme svg {
+  transition: none;
+}
+.lp-bar-scheme svg {
+  transition: transform 420ms cubic-bezier(0.3, 0, 0.1, 1);
+}
+.lp-bar-scheme:active svg {
+  transform: rotate(180deg);
+}
+.lp-bar-download {
+  display: inline-flex;
+  align-items: center;
+  height: 32px;
+  margin-left: 8px;
+  padding: 0 13px;
+  border-radius: 8px;
+  background: var(--lr-text);
+  color: var(--page);
+  font-weight: 600;
+  transition: background-color 140ms;
+}
+.lp-bar-download:hover {
+  background-color: color-mix(in srgb, var(--lr-text) 85%, var(--page));
+}
+/* Nobody can press these without a script. */
+:root:not([data-scripted])
+  :is(.lp-bar-scheme, .lp-terminal-keys, .lp-terminal-copy) {
+  visibility: hidden;
+}
+
+.lp-notes {
+  width: var(--width);
+  margin: 0 auto;
+  padding: 40px 0 32px;
+  color: var(--lr-muted);
+  font-size: 13px;
+}
+.lp-notes ol {
+  margin: 0 0 12px;
+  padding-left: 1.5em;
+}
+.lp-notes li {
+  padding: 2px 0 2px 4px;
+}
+.lp-notes li:target {
+  color: var(--lr-text);
+}
+.lp-footer {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 32px;
+  width: var(--width);
+  margin: 0 auto;
+  padding: 24px 0 40px;
+  border-top: 1px solid var(--lr-border);
+  color: var(--lr-muted);
+  font-size: 14px;
+}
+.lp-footer nav {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 20px;
+}
+.lp-footer a {
+  padding: 4px 0;
+  text-decoration: none;
+}
+.lp-footer a:hover,
+.lp-footer [aria-current] {
+  color: var(--lr-text);
+}
+
+/* Under a finger every control is 44px tall. Some look lower: their border
+ * takes the press without being seen. */
+@media (max-width: 759px), (pointer: coarse) {
+  .lp-bar .public-brand,
+  .lp-bar :is(nav a, .lp-bar-language, .lp-bar-sign-in),
+  .lp-footer a {
+    display: inline-flex;
+    align-items: center;
+    min-width: 44px;
+    height: 44px;
+  }
+  .lp-bar-language {
+    justify-content: center;
+  }
+  .lp-bar-scheme {
+    width: 44px;
+    height: 44px;
+  }
+  .lp-bar-download {
+    height: 44px;
+    border: solid transparent;
+    border-width: 4px 0;
+    border-radius: 8px / 12px;
+    background-clip: padding-box;
+  }
+  .ga .ga-views {
+    padding: 0;
+    border: 0;
+    box-shadow: inset 0 0 0 1px var(--lr-border);
+  }
+  .ga .ga-views button {
+    height: 44px;
+    border: 4px solid transparent;
+    border-radius: calc(var(--lr-radius-md) + 4px);
+    background-clip: padding-box;
+  }
+  .ga .ga-cinema,
+  .ga .ga-exit,
+  .ga .ga-controls button,
+  .lp-volumes input,
+  .lp-choice button,
+  .lp-terminal-bar {
+    height: 44px;
+  }
+  .ga .ga-controls button {
+    min-width: 44px;
+  }
+}
+@media (max-width: 759px) {
+  .lp-bar {
+    gap: 0;
+  }
+  .lp-bar nav,
+  .lp-bar .lp-bar-sign-in {
+    display: none;
+  }
+  .lp-footer nav {
+    gap: 4px 24px;
+  }
+}
+/* The smallest phones: the bubbles stand for the name, and the channel's tab
+ * for its title. */
+@media (max-width: 359px) {
+  .lp-bar .public-brand {
+    gap: 0;
+    font-size: 0;
+  }
+  .ga-stage .ga-head strong {
+    display: none;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    transition: none !important;
+  }
+}

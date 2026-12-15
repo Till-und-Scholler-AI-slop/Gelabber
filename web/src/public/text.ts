@@ -1,7 +1,8 @@
 // The public pages' texts in one fixed language: they are written out at
 // build time, once per language, so they never follow the app's language.
 
-import { translateIn } from "../i18n/catalog.ts";
+import { type TFunction, translateIn } from "../i18n/catalog.ts";
+import { landing } from "../i18n/catalogs/landing.ts";
 import { public as publicPages } from "../i18n/catalogs/public.ts";
 import type { Locale } from "../i18n/locale.ts";
 
@@ -15,13 +16,19 @@ export type PlainKey = {
 }[keyof Texts] &
   string;
 
+export type LandingTexts = TFunction<typeof landing.de>;
+
 export function textsIn(locale: Locale): (key: PlainKey) => string {
   return (key) => translateIn(locale, publicPages, key);
+}
+
+export function landingTextsIn(locale: Locale): LandingTexts {
+  return (key, ...args) => translateIn(locale, landing, key, ...args);
 }
 
 /** The three commands of README.md "Quick start", the same in both languages. */
 export const SELF_HOST_COMMANDS = [
   "cp deploy/compose/.env.example deploy/compose/.env",
   "cd deploy/compose",
-  "docker compose up",
+  "docker compose up -d",
 ] as const;

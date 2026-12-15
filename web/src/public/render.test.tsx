@@ -1,14 +1,24 @@
-// The public page templates (render.tsx): static, scriptless, in both
-// languages, with every optional part inside its block.
+// The public page templates (render.tsx): static, in both languages, with
+// every optional part inside its block. Only the landing page loads
+// scripts, its own two.
 import { describe, expect, it } from "vitest";
 
+import { landing } from "../i18n/catalogs/landing.ts";
 import { public as publicPages } from "../i18n/catalogs/public.ts";
+import { LINUX_TARBALL_URL, WINDOWS_SETUP_URL } from "../pwa/desktopRelease.ts";
 import { KEY } from "./keys.ts";
+import { HOSTED_SIGN_UP, SOURCES } from "./landing/facts.ts";
 import { markerLines, renderPublicTemplates } from "./render.tsx";
-import { SELF_HOST_COMMANDS } from "./text.ts";
 
-const STYLESHEET = "/assets/public-test.css";
-const templates = renderPublicTemplates({ stylesheet: STYLESHEET });
+const BUILT = {
+  themesCss: "/assets/themes-test.css",
+  publicCss: "/assets/public-test.css",
+  landingCss: "/assets/landing-test.css",
+  earlyScript: "/assets/early-test.js",
+  landingScript: "/assets/main-test.js",
+};
+const templates = renderPublicTemplates(BUILT);
+const LANDING_FILES = ["de/index.html", "en/index.html"];
 const byFile = new Map(templates.map((t) => [t.file, t.html]));
 const page = (file: string) => byFile.get(file) ?? "";
 
@@ -31,6 +41,14 @@ const PUBLIC_URLS = [
   "/en/feedback/thanks",
   "/en/feedback/expired",
   "/en/feedback/error",
+];
+
+/** Where the landing page leads outside the instance. */
+const OUTSIDE: readonly string[] = [
+  LINUX_TARBALL_URL,
+  WINDOWS_SETUP_URL,
+  HOSTED_SIGN_UP,
+  ...Object.values(SOURCES),
 ];
 
 const FEEDBACK_FILES = [
@@ -102,13 +120,32 @@ describe("public page templates", () => {
   });
 
   it.each(templates)(
-    "$file has no script and states its language",
+    "$file states its language and loads only its own files",
     ({ file, html }) => {
-      expect(html).not.toMatch(/<script/i);
-      expect(html).not.toMatch(/\son[a-z]+=/i);
+      const isLanding = LANDING_FILES.includes(file);
+      const scripts = html.match(/<script\b[^>]*>/gi) ?? [];
+      expect(scripts).toEqual(
+        isLanding
+          ? [
+              `<script src="${BUILT.earlyScript}">`,
+              `<script type="module" src="${BUILT.landingScript}">`,
+            ]
+          : [],
+      );
+      // The scripts are empty elements: no inline code anywhere, and no
+      // inline style, which the Content-Security-Policy would drop.
+      expect(html.match(/<script\b[^>]*>[^<]/gi)).toBeNull();
+      expect(html).not.toMatch(/\s(on[a-z]+|style)=/i);
       expect(html.startsWith("<!doctype html>\n")).toBe(true);
       expect(html).toContain(`<html lang="${file.slice(0, 2)}">`);
-      expect(html).toContain(`<link rel="stylesheet" href="${STYLESHEET}">`);
+      const stylesheets = [
+        ...html.matchAll(/<link rel="stylesheet" href="([^"]*)">/g),
+      ].map((match) => match[1]);
+      expect(stylesheets).toEqual([
+        BUILT.themesCss,
+        BUILT.publicCss,
+        ...(isLanding ? [BUILT.landingCss] : []),
+      ]);
       expect(html).not.toMatch(/gelabber-(if|fragment)/);
     },
   );
@@ -119,10 +156,10 @@ describe("public page templates", () => {
         PUBLIC_URLS.includes(href) ||
         href === "/" ||
         href === "/login" ||
-        // The app's Settings › App, behind sign-in.
-        href === "/settings/app" ||
-        href === "#self-host" ||
-        /^(mailto:)?\{\{[A-Z_]+\}\}(\?subject=[^"]+)?$/.test(href);
+        href === "/register" ||
+        (href.startsWith("#") && html.includes(`id="${href.slice(1)}"`)) ||
+        OUTSIDE.includes(href) ||
+        /^(mailto:)?\{\{[A-Z_]+\}\}$/.test(href);
       expect(known, href).toBe(true);
     }
   });
@@ -142,9 +179,6 @@ describe("public page templates", () => {
       const optional: Record<string, string> = {
         [KEY.publicUrl]: KEY.publicUrl,
         [KEY.operatorPhone]: KEY.operatorPhone,
-        [KEY.contactEmail]: KEY.contactEmail,
-        [KEY.inviteUrl]: KEY.inviteUrl,
-        [KEY.inviteEmail]: KEY.inviteEmail,
       };
       for (const { line, keys } of blockLines(html)) {
         for (const [placeholder, block] of Object.entries(optional))
@@ -159,34 +193,29 @@ describe("public page templates", () => {
   );
 
   it.each(["de", "en"] as const)(
-    "the %s landing page has the catalog's text and the commands",
+    "the %s landing page offers the app to download and in the browser",
     (locale) => {
-      const html = decode(page(`${locale}/index.html`));
-      for (const [key, text] of Object.entries(publicPages[locale])) {
-        if (!key.startsWith("landing.") || typeof text !== "string") continue;
-        if (key === "landing.invite.subject") continue;
-        expect(html, key).toContain(
-          text.replace("{email}", `{{${KEY.contactEmail}}}`),
-        );
-      }
-      expect(html).toContain(`<code>${SELF_HOST_COMMANDS.join("\n")}</code>`);
-      expect(html).toContain(
-        `href="mailto:{{${KEY.inviteEmail}}}?subject=${encodeURIComponent(publicPages[locale]["landing.invite.subject"])}"`,
+      const html = page(`${locale}/index.html`);
+      const text = landing[locale];
+      expect(html).toMatch(
+        new RegExp(`<a[^>]*href="#download"[^>]*>${text["nav.download"]}</a>`),
       );
-      expect(html).toContain(
-        `src="/images/landing/app-${locale}.png" width="1280" height="800"`,
-      );
-      expect(html).toContain('id="self-host"');
+      const ending = html.slice(html.indexOf('id="download"'));
+      for (const href of [WINDOWS_SETUP_URL, LINUX_TARBALL_URL, "/register"])
+        expect(anchors(ending)).toContain(href);
     },
   );
 
   it.each(["de", "en"] as const)(
-    "the %s landing page points to the desktop app (GEL-274)",
+    "the %s landing page names the source of every measured or foreign number",
     (locale) => {
-      const link = publicPages[locale]["landing.desktop.link"];
-      expect(page(`${locale}/index.html`)).toContain(
-        `<a href="/settings/app">${link}</a>`,
+      const html = page(`${locale}/index.html`);
+      const notes = [...html.matchAll(/<li id="(note-[a-z]+)"/g)].map(
+        ([, id]) => `#${id}`,
       );
+      const marks = anchors(html).filter((href) => href.startsWith("#note-"));
+      expect(notes.length).toBeGreaterThan(0);
+      expect([...new Set(marks)].sort()).toEqual([...notes].sort());
     },
   );
 

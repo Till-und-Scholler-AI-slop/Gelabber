@@ -68,7 +68,7 @@ git clone https://github.com/Till-und-Scholler-AI-slop/Gelabber.git
 cd Gelabber
 cp deploy/compose/.env.example deploy/compose/.env
 cd deploy/compose
-docker compose up
+docker compose up -d
 ```
 
 Then open [http://localhost](http://localhost) and create an account.

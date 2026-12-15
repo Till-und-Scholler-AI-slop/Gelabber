@@ -1,0 +1,46 @@
+// What answers and what moves on the landing page. Each part looks for its
+// own piece of the page; without this script the page is complete and still.
+
+import { desktopPlatform } from "../../../pwa/desktopRelease.ts";
+import { demo } from "./demo.ts";
+import { features } from "./features.ts";
+import { opening } from "./opening.ts";
+import { door, memory } from "./passing.ts";
+import { screensIn } from "./player.ts";
+import { run, type Scene } from "./scenes.ts";
+import { terminal } from "./terminal.ts";
+import { themes } from "./themes.ts";
+
+const find = (selector: string) =>
+  document.querySelector<HTMLElement>(selector);
+
+/** Offers this system's download at once. */
+function download() {
+  const platform = desktopPlatform(navigator);
+  const button = find("[data-download]");
+  const row = find(`[data-platform="${platform}"]`);
+  const link = row?.querySelector("a");
+  if (!platform || !button || !row || !link) return;
+  row.toggleAttribute("data-yours", true);
+  button.setAttribute("href", link.href);
+  const label = button.querySelector("span");
+  if (label) label.textContent = button.dataset[platform] ?? label.textContent;
+}
+
+themes();
+download();
+const screens = screensIn(document);
+const app = find("[data-demo]");
+if (app) demo(app);
+features(document.body);
+const shell = find("[data-terminal]");
+if (shell) terminal(shell);
+
+const scenes: Scene[] = [];
+const first = find("[data-opening]");
+if (first) scenes.push(opening(first, screens));
+const squares = find("[data-memory]");
+if (squares) scenes.push(memory(squares));
+const ending = find(".lp-ending");
+if (ending) scenes.push(door(ending));
+run(scenes);

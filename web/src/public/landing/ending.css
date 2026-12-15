@@ -1,0 +1,401 @@
+/* Open source, the terminal (Host.tsx) and the door at the end
+   (Ending.tsx). */
+
+.lp-open {
+  display: grid;
+  grid-template-columns: minmax(0, 5fr) minmax(0, 7fr);
+  gap: clamp(28px, 5vw, 72px);
+}
+.lp-open dl {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 30px clamp(24px, 3vw, 48px);
+  margin: 6px 0 0;
+}
+.lp-open dt {
+  font-family: var(--display);
+  font-size: clamp(1.3rem, 1.9vw, 1.62rem);
+  font-weight: 660;
+  letter-spacing: -0.024em;
+  line-height: 1.14;
+}
+.lp-open dd {
+  margin: 8px 0 0;
+  color: var(--lr-muted);
+  font-size: 16px;
+}
+.lp-open p,
+.lp-host-text > p {
+  max-width: 32em;
+  margin-top: 18px;
+  color: var(--lr-muted);
+  font-size: clamp(1.06rem, 1.5vw, 1.3rem);
+  line-height: 1.45;
+}
+.lp-open .lp-button,
+.lp-host-text > .lp-button {
+  margin-top: 26px;
+}
+.lp-host {
+  display: grid;
+  grid-template-columns: minmax(0, 5fr) minmax(0, 7fr);
+  align-items: center;
+  gap: clamp(28px, 5vw, 72px);
+}
+.lp-host-text > .lp-hosted {
+  margin-top: 30px;
+  font-size: 17px;
+}
+.lp-hosted a {
+  color: var(--lr-accent-text);
+  font-weight: 600;
+  text-underline-offset: 3px;
+}
+
+/* A terminal is dark on every page. */
+.lp-terminal {
+  border-radius: 12px;
+  overflow: hidden;
+  background: #101214;
+  box-shadow:
+    0 0 0 1px rgb(255 255 255 / 0.1),
+    0 24px 60px rgb(0 0 0 / 0.34);
+  color: #d6dadd;
+}
+.lp-terminal button {
+  border: 0;
+  font: inherit;
+  cursor: pointer;
+}
+.lp-terminal-bar {
+  display: flex;
+  align-items: center;
+  height: 40px;
+  padding: 0 8px 0 14px;
+  background: #1c1f22;
+  font-size: 13px;
+}
+.lp-terminal-dots {
+  display: flex;
+  flex: 1;
+  gap: 8px;
+}
+.lp-terminal-dots i {
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  background: #3b4146;
+}
+.lp-terminal-title {
+  color: #9aa2a8;
+  font-weight: 500;
+}
+.lp-terminal-copy {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 6px;
+  height: 100%;
+  padding: 0 6px;
+  background: none;
+  color: #9aa2a8;
+}
+.lp-terminal-copy:hover {
+  color: #fff;
+}
+.lp-terminal-copy:not([data-copied]) :is(svg, span):nth-of-type(2),
+.lp-terminal-copy[data-copied] :is(svg, span):nth-of-type(1) {
+  display: none;
+}
+.lp-terminal pre {
+  height: 25.2em;
+  padding: 14px 16px;
+  overflow: auto;
+  font: 400 13.5px / 1.55 var(--public-mono);
+  scrollbar-color: #3b4146 transparent;
+}
+/* A terminal breaks a long command at its edge. */
+.lp-line[data-command] {
+  white-space: pre-wrap;
+  word-break: break-all;
+}
+.lp-terminal kbd {
+  color: #fff;
+  font: inherit;
+}
+.lp-prompt b {
+  color: #86d49b;
+  font-weight: 600;
+}
+.lp-prompt i {
+  color: #7fb3ee;
+  font-style: normal;
+}
+.lp-line:not([data-command]) b {
+  color: #86d49b;
+  font-weight: 400;
+}
+.lp-line:not([data-command]) i {
+  color: #7fb3ee;
+  font-style: normal;
+}
+.lp-line[data-waiting] b {
+  font-weight: 600;
+}
+.lp-cursor,
+.lp-line[data-typing] kbd::after {
+  display: inline-block;
+  width: 0.58em;
+  height: 1.15em;
+  background: #d6dadd;
+  content: "";
+  vertical-align: -0.2em;
+}
+[data-motion="on"] .lp-cursor {
+  animation: lp-blink 1.1s steps(1) infinite;
+}
+@keyframes lp-blink {
+  55% {
+    opacity: 0;
+  }
+}
+.lp-terminal-keys {
+  display: flex;
+  gap: 8px;
+  padding: 10px 12px 12px;
+  border-top: 1px solid #23272b;
+}
+.lp-terminal-keys button {
+  min-height: 36px;
+  padding: 0 14px;
+  border-radius: 8px;
+  background: #23272b;
+  color: #e8ebed;
+  font-size: 14px;
+  font-weight: 600;
+}
+.lp-terminal-keys button:hover {
+  background: #2f353a;
+}
+
+.lp-ending {
+  --open: 1;
+  position: relative;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 40px clamp(40px, 8vw, 130px);
+  min-height: 100svh;
+  margin-top: clamp(88px, 15svh, 168px);
+  padding: 0 max(var(--gutter), (100vw - 1240px) / 2);
+  overflow: clip;
+}
+.lp-ending-text {
+  position: relative;
+  z-index: 1;
+  order: -1;
+  padding-block: 72px;
+}
+.lp-ending h2 {
+  font-size: clamp(3.4rem, 10.2vw, 9.4rem);
+  font-weight: 720;
+  letter-spacing: -0.05em;
+  line-height: 0.9;
+}
+.lp-ending-text > .lp-button {
+  margin-top: 34px;
+}
+.lp-ending h3 {
+  margin-top: 46px;
+  font-family: var(--lr-font);
+  font-size: 15px;
+  font-stretch: 100%;
+  font-weight: 600;
+  letter-spacing: 0;
+}
+.lp-downloads {
+  max-width: 560px;
+  margin-top: 10px;
+  padding: 0;
+  border-top: 1px solid var(--lr-border-strong);
+  list-style: none;
+}
+.lp-downloads li {
+  border-bottom: 1px solid var(--lr-border);
+}
+.lp-downloads :is(a, summary) {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 13px 10px 13px 2px;
+  cursor: pointer;
+  list-style: none;
+  text-decoration: none;
+  transition: padding 180ms cubic-bezier(0.2, 0.7, 0.1, 1);
+}
+.lp-downloads summary::-webkit-details-marker {
+  display: none;
+}
+.lp-downloads :is(a, summary):hover {
+  padding-left: 10px;
+  background: color-mix(in srgb, var(--lr-text) 5%, transparent);
+}
+.lp-downloads span {
+  color: var(--lr-muted);
+  font-size: 15px;
+  text-align: right;
+}
+.lp-downloads [data-yours] strong {
+  color: var(--lr-accent-text);
+}
+.lp-downloads code {
+  display: block;
+  margin: 0 0 14px;
+  padding: 12px 14px;
+  border-radius: 10px;
+  background: #101214;
+  color: #d6dadd;
+  font: 400 13px / 1.5 var(--public-mono);
+  overflow-wrap: anywhere;
+  user-select: all;
+}
+.lp-small {
+  margin-top: 12px;
+  color: var(--lr-muted);
+  font-size: 14px;
+}
+
+/* The door: hinged on the right, open toward the visitor, the call behind
+   it. */
+.lp-door {
+  --door: min(80svh, 780px);
+  position: relative;
+  align-self: end;
+  width: calc(var(--door) * 0.48);
+  height: var(--door);
+  margin-right: calc(var(--door) * 0.26);
+  perspective: calc(var(--door) * 2.6);
+  perspective-origin: 20% 46%;
+}
+.lp-door::before {
+  position: absolute;
+  inset: -16px -16px 0;
+  border: 16px solid color-mix(in srgb, var(--lr-text) 16%, var(--page));
+  border-bottom: 0;
+  background: var(--lr-accent);
+  content: "";
+}
+/* The floor it stands on runs to both sides of the window. */
+.lp-door::after {
+  position: absolute;
+  bottom: 0;
+  left: -100vw;
+  width: 200vw;
+  height: 1px;
+  background: var(--lr-border-strong);
+  content: "";
+}
+.lp-door-room {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  grid-template-rows: repeat(4, 1fr);
+  gap: 10px;
+  padding: 12px;
+  background: linear-gradient(
+    color-mix(in srgb, var(--lr-accent) 30%, #fff),
+    var(--lr-accent)
+  );
+  overflow: hidden;
+}
+.lp-door-room span {
+  position: relative;
+  border-radius: 10px;
+  overflow: hidden;
+}
+.lp-door-room :is(img, canvas) {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+.lp-door-leaf {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  grid-template-rows: 5fr 4fr;
+  gap: 5%;
+  padding: 11% 13%;
+  background: var(--lr-surface);
+  box-shadow: inset 0 0 0 1px var(--lr-border);
+  transform: rotateY(calc(var(--open) * 119deg));
+  transform-origin: 100% 50%;
+}
+.lp-door-leaf i {
+  border-radius: 3px;
+  box-shadow:
+    inset 0 0 0 1px var(--lr-border-strong),
+    inset 0 10px 24px rgb(0 0 0 / 0.1);
+}
+.lp-door-leaf b {
+  position: absolute;
+  top: 53%;
+  left: 5%;
+  width: 6.5%;
+  aspect-ratio: 1;
+  border-radius: 50%;
+  background: var(--lr-accent);
+  box-shadow: 0 2px 5px rgb(0 0 0 / 0.4);
+}
+/* The light that falls out of it, over the text's side of the floor. */
+.lp-door-light {
+  position: absolute;
+  right: 0;
+  bottom: 0;
+  width: 210%;
+  height: 100%;
+  background: radial-gradient(
+    ellipse 100% 100% at 100% 62%,
+    color-mix(in srgb, var(--lr-accent) 46%, transparent),
+    transparent 72%
+  );
+  opacity: calc(var(--open) * 0.75);
+  pointer-events: none;
+}
+
+@media (max-width: 999px) {
+  .lp-host,
+  .lp-open {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+@media (max-width: 759px) {
+  .lp-terminal pre {
+    height: 27em;
+    padding: 12px;
+    font-size: min(12px, 2.85vw);
+  }
+  /* The folder says enough in a narrow window. */
+  .lp-prompt-user {
+    display: none;
+  }
+  .lp-terminal-keys button {
+    min-height: 44px;
+  }
+  .lp-ending {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 0;
+  }
+  .lp-ending-text {
+    order: 1;
+    padding-block: 48px 64px;
+  }
+  .lp-door {
+    --door: 62svh;
+    justify-self: center;
+    margin-top: 32px;
+  }
+}

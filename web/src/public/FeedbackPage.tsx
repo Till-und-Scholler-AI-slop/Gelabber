@@ -9,7 +9,7 @@ import { public as publicPages } from "../i18n/catalogs/public.ts";
 import type { Locale } from "../i18n/locale.ts";
 import { KEY } from "./keys.ts";
 import { LegalTop } from "./LegalPage.tsx";
-import { PublicFrame } from "./PublicFrame.tsx";
+import { type PageAssets, PublicFrame } from "./PublicFrame.tsx";
 import { If } from "./Template.tsx";
 import { textsIn } from "./text.ts";
 import {
@@ -151,11 +151,11 @@ function Answer({ locale, state }: { locale: Locale; state: AnswerState }) {
 export function FeedbackPage({
   locale,
   state,
-  stylesheet,
+  assets,
 }: {
   locale: Locale;
   state: FeedbackState;
-  stylesheet: string;
+  assets: PageAssets;
 }) {
   const text = textsIn(locale);
   return (
@@ -163,7 +163,7 @@ export function FeedbackPage({
       locale={locale}
       title={text("meta.feedbackTitle")}
       description={text("meta.feedbackDescription")}
-      stylesheet={stylesheet}
+      assets={assets}
       paths={{ de: feedbackUrl("de", state), en: feedbackUrl("en", state) }}
       noindex
     >

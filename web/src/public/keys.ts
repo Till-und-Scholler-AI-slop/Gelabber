@@ -13,14 +13,9 @@ export const KEY = {
   operatorPhone: "GELABBER_OPERATOR_PHONE",
   contentResponsible: "GELABBER_CONTENT_RESPONSIBLE",
   reportEmail: "GELABBER_REPORT_EMAIL",
-  contactEmail: "GELABBER_CONTACT_EMAIL",
   sourceUrl: "GELABBER_SOURCE_URL",
   guideUrl: "GELABBER_OPERATOR_GUIDE_URL",
   publicUrl: "APP_PUBLIC_URL",
-  // GELABBER_INVITE_REQUEST as an https:// URL, or as an email address
-  // (else GELABBER_CONTACT_EMAIL); at most one of the two is set.
-  inviteUrl: "INVITE_URL",
-  inviteEmail: "INVITE_EMAIL",
   // Set while that legal page is published.
   imprint: "PAGE_IMPRINT",
   privacy: "PAGE_PRIVACY",

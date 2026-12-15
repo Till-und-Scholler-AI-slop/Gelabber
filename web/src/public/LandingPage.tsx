@@ -1,20 +1,30 @@
-// The public landing page: what Gelabber is, how to get on the hosted
-// instance, and how to run your own. Drawn as a LAN party: a row of monitors
-// with tape name labels, two of them live
-// (.impeccable/surfaces/web-src-public-landingpage-tsx.md). Static HTML;
-// every link is a plain link.
+// The public landing page: the app itself, to be used at once, then what
+// speaks for it (.impeccable/surfaces/web-src-public-landingpage-tsx.md).
+// The HTML is the whole page: without a script it is complete and still.
+// landing/client/ adds what answers and what moves; every link is a plain
+// link.
 
+import { DownloadIcon } from "../components/Icons.tsx";
 import { translateIn } from "../i18n/catalog.ts";
 import { language } from "../i18n/catalogs/language.ts";
-import { public as publicPages } from "../i18n/catalogs/public.ts";
 import { LOCALES, type Locale } from "../i18n/locale.ts";
 import { KEY, value } from "./keys.ts";
-import { Brand, PublicFrame } from "./PublicFrame.tsx";
+import { AppDemo, LivePicture } from "./landing/AppDemo.tsx";
+import { Ending } from "./landing/Ending.tsx";
+import { Compare, Memory } from "./landing/Facts.tsx";
+import { Features } from "./landing/Features.tsx";
+import { Host, OpenSource } from "./landing/Host.tsx";
+import { NoteMark, Notes } from "./landing/Notes.tsx";
+import { Brand, type PageAssets, PublicFrame } from "./PublicFrame.tsx";
 import { If } from "./Template.tsx";
-import { SELF_HOST_COMMANDS, textsIn } from "./text.ts";
-import { feedbackUrl, LEGAL_PAGES, landingUrl, legalUrl } from "./urls.ts";
-
-const FEATURES = ["lives", "open", "private"] as const;
+import { type LandingTexts, landingTextsIn, textsIn } from "./text.ts";
+import {
+  feedbackUrl,
+  LEGAL_PAGES,
+  landingUrl,
+  legalUrl,
+  otherLocale,
+} from "./urls.ts";
 
 const LEGAL_KEYS = {
   imprint: KEY.imprint,
@@ -22,235 +32,189 @@ const LEGAL_KEYS = {
   terms: KEY.terms,
 } as const;
 
-/** "Request an invite": a link, or mail with a subject, else nothing. */
-function InviteButton({
-  locale,
-  className = "public-button",
-}: {
-  locale: Locale;
-  className?: string;
-}) {
-  const text = textsIn(locale);
-  const label = text("landing.cta.invite");
-  const subject = encodeURIComponent(text("landing.invite.subject"));
+/** Half a disc in a ring: light on one side, dark on the other. */
+function SchemeIcon() {
   return (
-    <>
-      <If when={KEY.inviteUrl}>
-        <a className={className} href={value(KEY.inviteUrl)}>
-          {label}
-        </a>
-      </If>
-      <If when={KEY.inviteEmail}>
-        <a
-          className={className}
-          href={`mailto:${value(KEY.inviteEmail)}?subject=${subject}`}
-        >
-          {label}
-        </a>
-      </If>
-    </>
+    <svg width={18} height={18} viewBox="0 0 20 20" aria-hidden="true">
+      <circle
+        cx={10}
+        cy={10}
+        r={7.25}
+        fill="none"
+        stroke="currentColor"
+        strokeWidth={1.5}
+      />
+      <path d="M10 5.25a4.75 4.75 0 0 1 0 9.5Z" fill="currentColor" />
+    </svg>
   );
 }
 
-/** Ada's Live on the left monitor: the self-host commands' first run.
- * Terminal output, the same in both languages. */
-const TERMINAL = [
-  ["$ ", "docker compose up"],
-  ["", "[+] Running 10/10"],
-  ["", " Network compose_default", "Created"],
-  ["", " Container compose-postgres-1", "Healthy"],
-  ["", " Container compose-redis-1", "Healthy"],
-  ["", " Container compose-minio-1", "Healthy"],
-  ["", " Container compose-minio-init-1", "Exited"],
-  ["", " Container compose-coturn-1", "Started"],
-  ["", " Container compose-api-1", "Started"],
-  ["", " Container compose-media-1", "Started"],
-  ["", " Container compose-web-1", "Started"],
-  ["", " Container compose-proxy-1", "Started"],
-] as const;
+function Bar({ locale, text }: { locale: Locale; text: LandingTexts }) {
+  const other = otherLocale(locale);
+  return (
+    <header className="lp-bar">
+      <Brand />
+      <nav aria-label={text("nav.label")}>
+        <a href="#features">{text("nav.features")}</a>
+        <a href="#host">{text("nav.host")}</a>
+        <a href={value(KEY.sourceUrl)}>{/* i18n-ok */}GitHub</a>
+      </nav>
+      <div className="lp-bar-end">
+        <a
+          className="lp-bar-language"
+          href={landingUrl(other)}
+          hrefLang={other}
+          lang={other}
+          aria-label={translateIn(other, language, `option.${other}`)}
+        >
+          {other.toUpperCase()}
+        </a>
+        <button
+          type="button"
+          className="lp-bar-scheme"
+          data-scheme-button
+          aria-label={text("nav.scheme")}
+        >
+          <SchemeIcon />
+        </button>
+        <a className="lp-bar-sign-in" href="/login">
+          {text("nav.signIn")}
+        </a>
+        <a className="lp-bar-download" href="#download">
+          {text("nav.download")}
+        </a>
+      </div>
+    </header>
+  );
+}
 
-/** A strip of masking tape with a name on it, as on a LAN party monitor. */
-function NameTape({ name }: { name: string }) {
-  return <span className="lp-tape">{name}</span>;
+/** Name, offer and the app; the script grows Mira's Live out of the app
+ * until it fills the window (client/opening.ts). */
+function Opening({ text }: { text: LandingTexts }) {
+  return (
+    <section className="lp-opening" data-opening>
+      <div className="lp-stage">
+        <div className="lp-column">
+          <div className="lp-hero">
+            <h1>{text("hero.title")}</h1>
+            <p>{text("hero.lead")}</p>
+            <div className="lp-actions">
+              <a
+                className="lp-button lp-button-accent"
+                href="#download"
+                data-download
+                data-windows={text("hero.downloadWindows")}
+                data-linux={text("hero.downloadLinux")}
+              >
+                <DownloadIcon size={18} />
+                <span>{text("hero.download")}</span>
+              </a>
+              <a className="lp-button" href="/register">
+                {text("hero.browser")}
+              </a>
+            </div>
+          </div>
+          <div className="lp-app">
+            <AppDemo text={text} />
+            <p className="lp-hint">{text("demo.hint")}</p>
+          </div>
+        </div>
+        <div className="lp-quality" data-quality>
+          <div className="lp-quality-sharp">
+            <LivePicture stream="drive" />
+          </div>
+          <div className="lp-quality-soft" aria-hidden="true">
+            <canvas data-stream="drive" />
+          </div>
+          <div className="lp-quality-line" aria-hidden="true" />
+          <input
+            type="range"
+            min={0}
+            max={100}
+            defaultValue={50}
+            aria-label={text("quality.slider")}
+          />
+          <div className="lp-quality-text">
+            <h2>{text("quality.title")}</h2>
+            <p>
+              {text("quality.body")}
+              <NoteMark id="streaming" />
+            </p>
+          </div>
+          <span className="lp-quality-tag lp-quality-low">
+            720p <b>{/* i18n-ok */}30 FPS</b> {/* i18n-ok */}
+          </span>
+          <span className="lp-quality-tag lp-quality-high">
+            4K <b>{/* i18n-ok */}60 FPS</b> {/* i18n-ok */}
+          </span>
+          <p className="lp-quality-note">{text("quality.note")}</p>
+        </div>
+      </div>
+    </section>
+  );
+}
+
+function Footer({ locale, text }: { locale: Locale; text: LandingTexts }) {
+  const legal = textsIn(locale);
+  return (
+    <footer className="lp-footer">
+      <p>{text("footer.licence")}</p>
+      <nav aria-label={text("footer.label")}>
+        {LEGAL_PAGES.map((page) => (
+          <If key={page} when={LEGAL_KEYS[page]}>
+            <a href={legalUrl(locale, page)}>{legal(`legal.${page}`)}</a>
+          </If>
+        ))}
+        <If when={KEY.feedback}>
+          <a href={feedbackUrl(locale)}>{legal("feedback.link")}</a>
+        </If>
+        {LOCALES.map((lang) => (
+          <a
+            key={lang}
+            href={landingUrl(lang)}
+            hrefLang={lang}
+            lang={lang}
+            aria-current={lang === locale ? "page" : undefined}
+          >
+            {translateIn(lang, language, `option.${lang}`)}
+          </a>
+        ))}
+      </nav>
+    </footer>
+  );
 }
 
 export function LandingPage({
   locale,
-  stylesheet,
+  assets,
 }: {
   locale: Locale;
-  stylesheet: string;
+  assets: PageAssets;
 }) {
-  const text = textsIn(locale);
+  const text = landingTextsIn(locale);
+  const meta = textsIn(locale);
   return (
     <PublicFrame
       locale={locale}
-      title={text("meta.landingTitle")}
-      description={text("landing.hero.lead")}
-      stylesheet={stylesheet}
+      title={meta("meta.landingTitle")}
+      description={meta("meta.landingDescription")}
+      assets={assets}
       paths={{ de: landingUrl("de"), en: landingUrl("en") }}
       defaultPath="/"
       image={`/images/landing/app-${locale}.png`}
     >
-      <div className="lp">
-        <header className="public-container public-bar">
-          <Brand />
-          <nav className="public-nav" aria-label={text("landing.nav.label")}>
-            <a className="public-nav__wide" href="#self-host">
-              {text("landing.nav.selfHost")}
-            </a>
-            <a className="public-nav__wide" href={value(KEY.sourceUrl)}>
-              {text("landing.nav.source")}
-            </a>
-            <a href="/login">{text("landing.nav.signIn")}</a>
-            <InviteButton locale={locale} />
-          </nav>
-        </header>
-        <main>
-          <div className="public-container lp-hero">
-            <h1>{text("landing.hero.title")}</h1>
-            <div className="lp-intro">
-              <p className="lp-lead">{text("landing.hero.lead")}</p>
-              <div className="lp-actions">
-                <InviteButton
-                  locale={locale}
-                  className="lp-button lp-button--primary"
-                />
-                <a className="lp-button lp-button--ghost" href="#self-host">
-                  {text("landing.nav.selfHost")}
-                </a>
-              </div>
-              <p className="lp-note">{text("landing.hero.note")}</p>
-              {/* Settings › App after signing in; the sign-in page offers
-                  the download on Windows and Linux too. */}
-              <p className="lp-note">
-                {text("landing.desktop.text")}{" "}
-                <a href="/settings/app">{text("landing.desktop.link")}</a>
-              </p>
-            </div>
-          </div>
-          {/* A LAN party table: Ada and Jonas are live, Lena's own screen
-              in the middle is the real app. The side screens are made up. */}
-          <div className="lp-desk">
-            <div className="public-container lp-monitors">
-              <div className="lp-monitor lp-monitor--left" aria-hidden="true">
-                <div className="lp-monitor__frame">
-                  <div className="lp-monitor__screen lp-term">
-                    {TERMINAL.map(([prompt, line, state]) => (
-                      <span key={line}>
-                        {prompt ? <b>{prompt}</b> : null}
-                        {line}
-                        {state ? <em> {state}</em> : null}
-                      </span>
-                    ))}
-                    <span className="lp-live">
-                      {text("landing.monitors.live")}
-                    </span>
-                  </div>
-                </div>
-                <NameTape name="Ada" /* i18n-ok */ />
-              </div>
-              <figure className="lp-monitor lp-monitor--main">
-                <div className="lp-monitor__frame">
-                  <div className="lp-monitor__screen">
-                    <img
-                      src={`/images/landing/app-${locale}.png`}
-                      width={1280}
-                      height={800}
-                      alt={text("landing.screenshotAlt")}
-                    />
-                  </div>
-                </div>
-                <NameTape name="Lena" /* i18n-ok */ />
-              </figure>
-              <div className="lp-monitor lp-monitor--right" aria-hidden="true">
-                <div className="lp-monitor__frame">
-                  <div className="lp-monitor__screen">
-                    <img
-                      src="/images/landing/lan-map.svg"
-                      width={1280}
-                      height={800}
-                      alt=""
-                    />
-                    <span className="lp-live">
-                      {text("landing.monitors.live")}
-                    </span>
-                  </div>
-                </div>
-                <NameTape name="Jonas" /* i18n-ok */ />
-              </div>
-            </div>
-          </div>
-          {/* The stations: each feature under its tape label, the
-              headliner first. */}
-          <div className="public-container lp-bill">
-            {FEATURES.map((feature) => (
-              <section key={feature}>
-                <h2>{text(`landing.features.${feature}.title`)}</h2>
-                <p>{text(`landing.features.${feature}.body`)}</p>
-              </section>
-            ))}
-          </div>
-          <div className="public-container lp-host">
-            <section id="self-host" className="lp-panel">
-              <h2>{text("landing.selfHost.title")}</h2>
-              <p>{text("landing.selfHost.body")}</p>
-              <pre>
-                <code>{SELF_HOST_COMMANDS.join("\n")}</code>
-              </pre>
-              <a
-                className="lp-button lp-button--ghost"
-                href={value(KEY.guideUrl)}
-              >
-                {text("landing.selfHost.guide")}
-              </a>
-            </section>
-            <If when={KEY.contactEmail}>
-              <section className="lp-card lp-paper">
-                <h2>{text("landing.managed.title")}</h2>
-                <p>{text("landing.managed.body")}</p>
-                <a
-                  className="lp-button"
-                  href={`mailto:${value(KEY.contactEmail)}`}
-                >
-                  {translateIn(locale, publicPages, "landing.managed.write", {
-                    email: value(KEY.contactEmail),
-                  })}
-                </a>
-              </section>
-            </If>
-          </div>
-        </main>
-        <footer className="public-footer">
-          <div className="public-container public-footer__inner">
-            <p>{text("landing.footer.licence")}</p>
-            <nav aria-label={text("landing.footer.label")}>
-              {LEGAL_PAGES.map((page) => (
-                <If key={page} when={LEGAL_KEYS[page]}>
-                  <a href={legalUrl(locale, page)}>{text(`legal.${page}`)}</a>
-                </If>
-              ))}
-              <If when={KEY.feedback}>
-                <a href={feedbackUrl(locale)}>{text("feedback.link")}</a>
-              </If>
-              <a href={value(KEY.sourceUrl)}>{text("landing.nav.source")}</a>
-              <span className="public-footer__languages">
-                {LOCALES.map((lang) => (
-                  <a
-                    key={lang}
-                    href={landingUrl(lang)}
-                    hrefLang={lang}
-                    lang={lang}
-                    aria-current={lang === locale ? "page" : undefined}
-                  >
-                    {translateIn(lang, language, `option.${lang}`)}
-                  </a>
-                ))}
-              </span>
-            </nav>
-          </div>
-        </footer>
-      </div>
+      <Bar locale={locale} text={text} />
+      <main>
+        <Opening text={text} />
+        <Features locale={locale} text={text} />
+        <Memory text={text} />
+        <Compare text={text} />
+        <OpenSource text={text} />
+        <Host text={text} />
+        <Ending text={text} />
+        <Notes text={text} />
+      </main>
+      <Footer locale={locale} text={text} />
     </PublicFrame>
   );
 }
