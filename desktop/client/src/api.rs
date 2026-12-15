@@ -1151,15 +1151,9 @@ impl Http {
     // --------------------------------------------------------------- notice
 
     /// `GET /api/notice` (GEL-308): the operator's notice for everyone,
-    /// if one is up. A server before v0.18 answers 404, which means none:
-    /// the app may talk to a server one minor version older (remove in
-    /// v0.19).
+    /// if one is up.
     pub async fn notice(&self) -> Result<Option<OperatorNotice>> {
-        match self.get::<NoticeAnswer>("/notice").await {
-            Ok(answer) => Ok(answer.notice),
-            Err(error) if error.status() == Some(404) => Ok(None),
-            Err(error) => Err(error),
-        }
+        Ok(self.get::<NoticeAnswer>("/notice").await?.notice)
     }
 
     pub async fn withdraw_request(&self, server: Uuid) -> Result<()> {
@@ -1358,11 +1352,10 @@ mod tests {
         assert_eq!(fetch(&closed), PublicPages::default());
     }
 
-    /// `GET /api/notice` (GEL-308): the notice up, none, and none from a
-    /// server older than the notice, which has no such route. Any other
-    /// failure stays one.
+    /// `GET /api/notice` (GEL-308): the notice up, or none. A failure
+    /// stays one.
     #[test]
-    fn the_notice_of_an_older_server_is_none() {
+    fn the_notice_is_read_and_a_failure_stays_one() {
         let runtime = tokio::runtime::Runtime::new().unwrap();
         let notice = |reply: &'static str| {
             let (base, seen) = serve(reply);
@@ -1388,9 +1381,6 @@ mod tests {
         assert_eq!(up.id, Uuid::from_u128(7));
         assert_eq!(up.kind, NoticeKind::Outage);
         assert_eq!(notice(ok(r#"{"notice":null}"#)).unwrap(), None);
-        let older =
-            notice("HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
-        assert_eq!(older.unwrap(), None);
         let failed = notice(
             "HTTP/1.1 500 Internal Server Error\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
         );
