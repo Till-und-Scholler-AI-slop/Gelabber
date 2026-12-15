@@ -364,6 +364,25 @@ summary {
 .workspace-mobile-topbar {
   display: none;
 }
+/* A role preview (GEL-110): a strip over the page, as the Live hint over a
+   channel (chat.css `.lr-live-hint`), in the accent colour. */
+.lr-preview-banner {
+  display: flex;
+  flex-shrink: 0;
+  align-items: center;
+  gap: 10px;
+  min-height: 40px;
+  padding: 6px 20px;
+  border-bottom: 1px solid var(--lr-border);
+  background: color-mix(in srgb, var(--lr-accent) 10%, var(--lr-bg));
+  font-size: 13px;
+}
+.lr-preview-banner p {
+  flex: 1;
+  min-width: 0;
+  color: var(--lr-text);
+  font-weight: 600;
+}
 /* A conversation header names its server only on a phone, where the rail
    is out of sight. */
 .lr-channel-title {

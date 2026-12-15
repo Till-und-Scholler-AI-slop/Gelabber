@@ -8,6 +8,7 @@ import { translate } from "../i18n/catalog.ts";
 import { voice as texts } from "../i18n/catalogs/voice.ts";
 import { queryClient } from "../queryClient.ts";
 import { can } from "../servers/permissions.ts";
+import { previewing } from "../servers/preview.ts";
 import { readServer } from "../servers/queries.ts";
 import type { Server } from "../servers/types.ts";
 import { useVoiceRoster } from "./roster.ts";
@@ -19,9 +20,10 @@ type Membership = Pick<Server, "id" | "role" | "permissions">;
 
 type CallInput = Omit<Parameters<typeof joinVoice>[0], "takeOver">;
 
-/** Whether the signed-in user may join `server`'s voice channels. */
+/** Whether the signed-in user may join `server`'s voice channels: never
+ * while it is previewed as a role (GEL-110). */
 export function canJoinVoice(server: Membership | undefined): boolean {
-  return can(server, "join_voice");
+  return can(server, "join_voice") && !previewing(server?.id);
 }
 
 /**
@@ -48,6 +50,8 @@ export function joinChannel(
  * for (after a reload, a lost connection) calls `joinVoice` and never asks.
  */
 export function joinCall(input: CallInput, joined?: () => void): void {
+  // A role preview sends nothing, a call included (GEL-110).
+  if (previewing(input.serverId)) return;
   const self = useSession.getState().user?.id;
   const state = useVoice.getState();
   const here =

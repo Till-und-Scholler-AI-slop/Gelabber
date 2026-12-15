@@ -15,7 +15,7 @@ import {
 } from "../auth/session.ts";
 import { useDms } from "../dms/queries.ts";
 import type { DirectMessage } from "../dms/types.ts";
-import { useServer, useServers } from "../servers/queries.ts";
+import { useRawServer, useServers } from "../servers/queries.ts";
 import type { Server, ServerDetail } from "../servers/types.ts";
 import { setLiveNoticeServers } from "../voice/liveNoticeServers.ts";
 import { resumeCall, useVoice } from "../voice/session.ts";
@@ -190,7 +190,7 @@ export function useAuthenticatedSubscriptions(): void {
   const effectiveServerId = routeServerId ?? rememberedServerId;
   const { data: dms } = useDms();
   const { data: servers } = useServers();
-  const { data: server, error: serverError } = useServer(effectiveServerId);
+  const { data: server, error: serverError } = useRawServer(effectiveServerId);
 
   const serverGone =
     serverError instanceof ApiError &&

@@ -338,3 +338,27 @@
 .ui-button.role-members-add__confirm {
   align-self: flex-end;
 }
+/* Which channels a role opens (GEL-110): each list a short run of names
+   that wraps, under its label. */
+.roles-reach {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.roles-reach ul {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 14px;
+}
+.roles-reach li {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+  font: var(--lr-type-body);
+}
+.roles-reach li > svg {
+  flex-shrink: 0;
+  color: var(--lr-muted);
+}

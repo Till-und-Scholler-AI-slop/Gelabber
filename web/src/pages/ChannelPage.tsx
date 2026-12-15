@@ -38,6 +38,7 @@ import { channelPlace, usePlaceTitle } from "../messages/unreadIndicators.ts";
 import { channelStart, type ChannelStart } from "../servers/channelStart.ts";
 import { promptInvite } from "../servers/invitePrompt.ts";
 import { useLastChannel } from "../servers/lastChannel.ts";
+import { usePreview } from "../servers/preview.ts";
 import { can } from "../servers/permissions.ts";
 import { useServer } from "../servers/queries.ts";
 import {
@@ -243,15 +244,22 @@ function TextChat({
 }) {
   const voice = channel.kind === "voice";
   const userId = useUserId();
+  const tr = useT(rolesCatalog);
+  // A role preview (GEL-110) shows where the role would write, and sends
+  // nothing.
+  const preview = usePreview(server.id) !== null;
   // A text channel may let only some roles write (GEL-92); a voice
   // channel's list is who speaks, and its chat follows `send_messages`.
   const talk = voice ? null : talksIn(server, userId, channel);
   const held = can(server, "send_messages");
+  const writes = held && (talk === null || talk.talks);
   const readOnlyNote =
     held && talk && !talk.talks
       ? onlyRolesNote("write", talk.roles)
-      : undefined;
-  const canWrite = held && (talk === null || talk.talks);
+      : preview && writes
+        ? tr("preview.composer")
+        : undefined;
+  const canWrite = writes && !preview;
   const typing = useTypingInput(server.id, channel.id, canWrite);
   const members = useMemo(
     () => server.members.map((m) => ({ id: m.user_id, name: m.name })),
@@ -303,8 +311,9 @@ function TextChat({
         voice={voice}
         canSend={canWrite}
         readOnlyNote={readOnlyNote}
-        canReact={can(server, "add_reactions")}
-        canSendFiles={can(server, "send_files")}
+        preview={preview && writes}
+        canReact={!preview && can(server, "add_reactions")}
+        canSendFiles={!preview && can(server, "send_files")}
         canModerate={can(server, "manage_messages")}
         canMentionEveryone={can(server, "mention_everyone")}
         members={members}

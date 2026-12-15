@@ -62,6 +62,7 @@ import {
   useRovingRow,
 } from "./rowKeys.ts";
 import { sidebarRows, type Row, type SectionRow } from "../servers/rows.ts";
+import { usePreview } from "../servers/preview.ts";
 import {
   isPendingId,
   useDeleteCategory,
@@ -202,6 +203,10 @@ export function ServerMenuItems({
 }) {
   const t = useT(shell);
   const manageServer = can(server, "manage_server");
+  // A role preview shows the server as a member, but the user stays who
+  // they are: the owner cannot leave, and nothing leaves from a preview
+  // (GEL-110).
+  const preview = usePreview(server.id) !== null;
   return (
     <>
       {can(server, "create_invites") ? (
@@ -246,7 +251,7 @@ export function ServerMenuItems({
         {manageServer ? <GearIcon size={16} /> : <UsersIcon size={16} />}
         {t(manageServer ? "serverMenu.settings" : "serverMenu.members")}
       </Link>
-      {server.role !== "owner" ? (
+      {server.role !== "owner" && !preview ? (
         <button
           type="button"
           className="shell-menu-item is-danger"

@@ -25,7 +25,9 @@ import {
 
 import { useT } from "../i18n/catalog.ts";
 import { voice as texts } from "../i18n/catalogs/voice.ts";
+import { roles as rolesCatalog } from "../i18n/catalogs/roles.ts";
 import { can } from "../servers/permissions.ts";
+import { usePreview } from "../servers/preview.ts";
 import type { ServerDetail } from "../servers/types.ts";
 import { InviteDialog } from "../components/InviteDialog.tsx";
 import { MemberProfileDialog } from "../components/MemberProfileDialog.tsx";
@@ -135,7 +137,11 @@ export function VoiceRoom({
   actions?: ReactNode;
 }) {
   const t = useT(texts);
+  const tr = useT(rolesCatalog);
   const allowed = canJoinVoice(server);
+  const preview = usePreview(server.id) !== null;
+  /** In a role preview: whether the role itself may join. */
+  const roleJoins = preview && can(server, "join_voice");
   const voice = useVoice();
   const user = useSession((s) => s.user);
   const me = user?.id;
@@ -544,12 +550,19 @@ export function VoiceRoom({
             >
               {elsewhere ? t("room.switchHere") : t("room.join")}
             </Button>
+          ) : preview ? (
+            // A role preview joins nothing (GEL-110); the microphone's lock
+            // beside it still says whether the role would speak.
+            <p className="voice-room-muted voice-room-denied">
+              {tr("preview.voice")}
+              {roleJoins ? null : ` ${t("room.noPermission")}`}
+            </p>
           ) : (
             <p className="voice-room-muted voice-room-denied">
               {t("room.noPermission")}
             </p>
           )}
-          {allowed ? (
+          {allowed || roleJoins ? (
             <JoinAudioToggles server={server} channelId={channelId} />
           ) : null}
           <IconButton

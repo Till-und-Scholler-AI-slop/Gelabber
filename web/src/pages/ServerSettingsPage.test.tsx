@@ -47,6 +47,7 @@ vi.mock("@tanstack/react-router", () => ({
   Link: ({ children }: { children: ReactNode }) => <a href="#">{children}</a>,
   useNavigate: () => vi.fn(),
   useParams: () => ({ serverId: "s1" }),
+  useRouterState: () => undefined,
 }));
 vi.mock("../servers/queries.ts", () => {
   const mutation = () => ({ isPending: false, mutate: vi.fn() });

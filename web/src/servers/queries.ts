@@ -31,6 +31,7 @@ import { servers } from "../i18n/catalogs/servers.ts";
 import type { ProfileChange } from "../profile/changes.ts";
 import { randomUuid } from "../lib/uuid.ts";
 import * as remote from "./api.ts";
+import { endPreview, usePreviewLens } from "./preview.ts";
 import { effectivePermissions } from "./roles.ts";
 import { slugifyChannelName } from "./rules.ts";
 import type {
@@ -99,11 +100,27 @@ export function useServers() {
   });
 }
 
+/** A server's detail as the signed-in user sees it: through the lens of a
+ * role preview of it while one runs (GEL-110). */
 export function useServer(id: string | undefined) {
+  return useServerQuery(id, usePreviewLens());
+}
+
+/** A server's detail as the API sent it, never through a preview: the
+ * gateway subscribes to what the account itself reads (GEL-110). */
+export function useRawServer(id: string | undefined) {
+  return useServerQuery(id, undefined);
+}
+
+function useServerQuery(
+  id: string | undefined,
+  select: ((detail: ServerDetail) => ServerDetail) | undefined,
+) {
   const userId = useUserId();
   const generation = scopeGeneration();
   return useQuery({
     queryKey: serverKeys.detail(userId, generation, id ?? ""),
+    select,
     queryFn: ({ signal }) => remote.getServer(id ?? "", signal),
     enabled: userId.length > 0 && id !== undefined,
     staleTime: STALE_MS,
@@ -138,6 +155,7 @@ export function useServerNames(
     queryFn: ({ signal }) => remote.getServer(id, signal),
     enabled: userId.length > 0 && fetch,
     staleTime: STALE_MS,
+    select: usePreviewLens(),
   }).data;
 }
 
@@ -146,6 +164,7 @@ export function useServerNames(
 export function useServerDetails(ids: readonly string[]): ServerDetail[] {
   const userId = useUserId();
   const generation = scopeGeneration();
+  const lens = usePreviewLens();
   return useQueries({
     queries: ids.map((id) => ({
       queryKey: serverKeys.detail(userId, generation, id),
@@ -154,7 +173,8 @@ export function useServerDetails(ids: readonly string[]): ServerDetail[] {
       enabled: userId.length > 0,
       staleTime: STALE_MS,
     })),
-    combine: (results) => results.flatMap((result) => result.data ?? []),
+    combine: (results) =>
+      results.flatMap((result) => (result.data ? [lens(result.data)] : [])),
   });
 }
 
@@ -296,6 +316,8 @@ function removeServer(
   serverId: string,
   options: { keepDetail?: boolean; keepList?: boolean } = {},
 ): void {
+  // A server that went ends its preview (GEL-110).
+  endPreview(serverId);
   if (!options.keepList) {
     patchList(client, userId, generation, (servers) =>
       servers.filter((s) => s.id !== serverId),
