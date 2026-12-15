@@ -1,5 +1,10 @@
 [
   {
+    "version": "0.19.0",
+    "de": "Rollen haben jetzt eine Rangfolge, und Administratoren sehen alle Kanäle. In der Mitgliederliste und im Chat siehst du, welche Rollen andere haben, und mit @Rolle erwähnst du eine ganze Rolle. Kanäle und Kategorien lassen sich auf bestimmte Rollen oder einzelne Mitglieder beschränken, auch dafür, wer dort schreibt oder spricht. Reagieren, Linkvorschauen, ältere Nachrichten, Sprechen, Kamera und Einladen sind eigene Rechte. Wer Rollen verwaltet, kann den Server so ansehen, wie eine Rolle ihn sieht.",
+    "en": "Roles now have a ranking, and administrators see every channel. The member list and chat show which roles people have, and @role mentions a whole role. Channels and categories can be limited to certain roles or single members, including who writes or speaks there. Reacting, link previews, older messages, speaking, the camera and inviting are permissions of their own. If you manage roles, you can view the server the way a role sees it."
+  },
+  {
     "version": "0.18.0",
     "de": "Bricht beim Senden die Verbindung ab, schickt Gelabber deine Nachricht nach dem Verbinden weiter, ohne sie doppelt zu posten. Über einen Nachrichtenlink kannst du im Gespräch weiterlesen und danach an deine vorige Stelle zurückspringen. Einen laufenden Anruf kannst du jetzt auf ein anderes Gerät mitnehmen. Auch nach einer kurzen Netzunterbrechung versucht Gelabber, dich wieder mit dem Anruf zu verbinden.",
     "en": "If you lose your connection while sending a message, Gelabber sends it when you reconnect without posting it twice. Follow a message link, read on and jump back to where you left off. You can now move a call to another device. Gelabber also tries to rejoin your call after a network interruption."
