@@ -29,31 +29,60 @@ crate::strings! {
     icon_removing = "Entfernt…" | "Removing…";
     icon_pick_label = "Serverbild auswählen" | "Choose server picture";
 
+    permission_administrator_label = "Administrator" | "Administrator";
+    permission_administrator_hint = "Jedes Recht und jeder Kanal, auch eingeschränkte und neue. Nur der Inhaber vergibt es, der Server bleibt seiner."
+        | "Every permission and every channel, including limited and new ones. Only the owner grants it, and the server stays theirs.";
+    permission_view_channels_label = "Kanäle sehen" | "View channels";
+    permission_view_channels_hint = "Ohne dieses Recht sieht man keinen Kanal. Mit ihm gilt der Zugriff jedes Kanals."
+        | "Without it, a member sees no channel. With it, each channel's access applies.";
     permission_manage_server_label = "Server verwalten" | "Manage server";
-    permission_manage_server_hint = "Umbenennen, Rollen ändern, Einladungen."
-        | "Rename, change roles, invites.";
+    permission_manage_server_hint = "Server umbenennen und sein Bild ändern, alle Einladungen sehen und widerrufen, Rollen anlegen, ordnen, vergeben und ihre Rechte schalten, auch die von „Alle Mitglieder“. Nur unter der eigenen höchsten Rolle und nur Rechte, die man selbst hat."
+        | "Rename the server and change its picture, see and revoke every invite, create, order and assign roles and switch their permissions, including those of “All members”. Only below your own highest role, and only permissions you hold.";
     permission_manage_channels_label = "Kanäle verwalten" | "Manage channels";
-    permission_manage_channels_hint = "Kategorien und Kanäle anlegen, umbenennen, löschen."
-        | "Create, rename and delete categories and channels.";
+    permission_manage_channels_hint = "Kategorien und Kanäle anlegen, umbenennen, verschieben und löschen und Kanäle auf Rollen beschränken."
+        | "Create, rename, move and delete categories and channels, and limit channels to roles.";
     permission_manage_messages_label = "Nachrichten löschen" | "Delete messages";
-    permission_manage_messages_hint = "Fremde Nachrichten im Chat löschen."
-        | "Delete other people’s messages in chat.";
+    permission_manage_messages_hint = "Nachrichten anderer löschen und ihre Linkvorschauen entfernen."
+        | "Delete other people’s messages and remove their link previews.";
     permission_mention_everyone_label = "@everyone und @here" | "@everyone and @here";
     permission_mention_everyone_hint = "Alle Mitglieder auf einmal erwähnen und benachrichtigen."
         | "Mention and notify every member at once.";
     permission_send_messages_label = "Nachrichten schreiben" | "Send messages";
-    permission_send_messages_hint = "In Textkanälen schreiben." | "Write in text channels.";
+    permission_send_messages_hint = "Nachrichten schreiben und bearbeiten, auch im Chat eines Sprachkanals."
+        | "Write and edit messages, including in a voice channel’s chat.";
     permission_send_files_label = "Dateien senden" | "Send files";
-    permission_send_files_hint = "Anhänge hochladen." | "Upload attachments.";
+    permission_send_files_hint = "Dateien und Bilder an Nachrichten anhängen."
+        | "Attach files and pictures to messages.";
+    permission_add_reactions_label = "Reagieren" | "Add reactions";
+    permission_add_reactions_hint = "Mit Emojis auf Nachrichten reagieren, auch ohne Nachrichten schreiben zu dürfen. Die eigene Reaktion lässt sich immer zurücknehmen."
+        | "React to messages with emoji, even without permission to send messages. Your own reaction can always be taken back.";
+    permission_embed_links_label = "Link-Vorschauen" | "Embed links";
+    permission_embed_links_hint = "Links in den eigenen Nachrichten bekommen eine Vorschau mit Titel und Bild."
+        | "Links in your own messages get a preview with title and picture.";
+    permission_read_history_label = "Verlauf lesen" | "Read message history";
+    permission_read_history_hint = "Nachrichten von vor dem eigenen Beitritt lesen, durchsuchen und ihre Dateien sehen. Ohne das Recht beginnt der Verlauf beim Beitritt."
+        | "Read and search messages from before you joined and see their files. Without it, the history starts when you joined.";
     permission_join_voice_label = "Sprachkanälen beitreten" | "Join voice channels";
-    permission_join_voice_hint = "In Sprachkanälen reden, zuhören und die Kamera zeigen."
-        | "Talk, listen and show your camera in voice channels.";
+    permission_join_voice_hint = "Sprachkanälen beitreten und dort zuhören."
+        | "Join voice channels and listen there.";
+    permission_speak_label = "Sprechen" | "Speak";
+    permission_speak_hint = "Im Sprachkanal sprechen. Ohne diese Berechtigung hören Mitglieder nur zu."
+        | "Speak in voice channels. Without it, members only listen.";
+    permission_camera_label = "Kamera" | "Camera";
+    permission_camera_hint = "Im Sprachkanal die Kamera einschalten."
+        | "Turn on the camera in voice channels.";
+    permission_voice_activity_label = "Sprachaktivität" | "Voice activity";
+    permission_voice_activity_hint = "Das Mikrofon öffnet sich, sobald man spricht. Ohne diese Berechtigung gilt in diesem Server nur Push-to-Talk."
+        | "The microphone opens as soon as you speak. Without it, only push-to-talk works in this server.";
     permission_go_live_label = "Live gehen" | "Go Live";
     permission_go_live_hint = "Im Sprachkanal einen Bildschirm oder ein Fenster für alle dort zeigen."
         | "Show a screen or window to everyone in the voice channel.";
     permission_moderate_members_label = "Mitglieder moderieren" | "Moderate members";
-    permission_moderate_members_hint = "Mitglieder vom Server entfernen und sperren."
-        | "Remove members from the server and ban them.";
+    permission_moderate_members_hint = "Mitglieder unter der eigenen höchsten Rolle entfernen und sperren, Sperren aufheben und Beitrittsanfragen annehmen oder ablehnen."
+        | "Remove and ban members ranked below your own highest role, lift bans, and accept or decline join requests.";
+    permission_create_invites_label = "Einladen" | "Create invites";
+    permission_create_invites_hint = "Einladungslinks erstellen. Links, die schon da sind, gelten weiter, auch wenn das Recht wegfällt."
+        | "Create invite links. Links that already exist keep working when the permission is taken away.";
 
     roles_hint = "Eine Rolle bündelt Rechte. Wer mehrere Rollen hat, bekommt die Rechte aller zusammen."
         | "A role bundles permissions. Whoever has several roles gets all of them together.";
@@ -61,6 +90,12 @@ crate::strings! {
     roles_delete = "Rolle löschen" | "Delete role";
     roles_name_label = "Name" | "Name";
     roles_color_label = "Farbe" | "Colour";
+    roles_hoist_label = "In der Mitgliederliste getrennt anzeigen"
+        | "Show members separately in the member list";
+    roles_hoist_hint = "Wer die Rolle hat und online ist, steht in der Mitgliederliste unter ihr."
+        | "Online members with this role are listed under it in the member list.";
+    roles_mentionable_label = "Jeder darf diese Rolle erwähnen"
+        | "Anyone can mention this role";
     roles_permissions_label = "Rechte" | "Permissions";
     roles_owner_text = "Der Inhaber hat immer alle Rechte und sieht jeden Kanal."
         | "The owner always has every permission and sees every channel.";
@@ -72,9 +107,60 @@ crate::strings! {
     roles_color_name_pink = "Rosa" | "Pink";
     roles_color_name_violet = "Violett" | "Violet";
     roles_color_name_coral = "Koralle" | "Coral";
+    roles_color_name_red = "Rot" | "Red";
+    roles_color_name_yellow = "Gelb" | "Yellow";
+    roles_color_name_lime = "Limette" | "Lime";
+    roles_color_name_teal = "Türkis" | "Teal";
+    roles_color_name_indigo = "Indigo" | "Indigo";
+    roles_color_name_fuchsia = "Fuchsie" | "Fuchsia";
+    roles_color_none = "Keine Farbe" | "No colour";
+    roles_duplicate = "Rolle duplizieren" | "Duplicate role";
+    roles_filter = "Rollen filtern" | "Filter roles";
+    roles_locked_rank = "Diese Rolle steht nicht unter deiner höchsten Rolle. Nur Inhaber und höhere Rollen können sie ändern."
+        | "This role is not ranked below your highest role. Only the owner and higher roles can change it.";
+    roles_not_held = "Hast du selbst nicht" | "You don't hold this";
+    roles_own_manage_server = "Du würdest dir „Server verwalten“ selbst wegnehmen."
+        | "You would take “Manage server” away from yourself.";
+    roles_owner_only = "Nur der Inhaber" | "Owner only";
+    roles_included_administrator = "in „Administrator“ enthalten" | "included in “Administrator”";
+    roles_administrator_message = "Wer diese Rolle hat, bekommt jedes Recht und sieht jeden Kanal, auch eingeschränkte und neue. Den Server löschen oder übertragen kann weiter nur der Inhaber."
+        | "Whoever has this role gets every permission and sees every channel, including limited and new ones. Only the owner can still delete or transfer the server.";
+    roles_administrator_confirm = "Administrator geben" | "Grant Administrator";
+    roles_order_hint = "Höhere Rollen stehen oben. Du kannst Rollen und Mitglieder unter deiner höchsten Rolle bearbeiten."
+        | "Higher roles are on top. You can manage roles and members ranked below your highest role.";
+    roles_name_hint = "Speichert mit Enter oder wenn du das Feld verlässt."
+        | "Saves on Enter or when you leave the field.";
+    roles_undo = "Rückgängig" | "Undo";
+    roles_voice_off_confirm = "Abschalten" | "Switch off";
+    roles_view_off_title = "„Kanäle sehen“ ausschalten?" | "Turn off “View channels”?";
+    roles_view_off_base_message = "Mitglieder ohne eine Rolle mit „Kanäle sehen“ sehen dann keinen Kanal mehr, auch neue Mitglieder."
+        | "Members without a role that has “View channels” then see no channel, new members included.";
+    roles_view_off_confirm = "Ausschalten" | "Turn off";
+    roles_own_manage_title = "„Server verwalten“ an deiner eigenen Rolle abschalten?"
+        | "Switch off “Manage server” on your own role?";
+    roles_own_manage_message = "Du hast diese Rolle selbst. „Server verwalten“ behältst du danach nur über deine anderen Rollen."
+        | "You hold this role yourself. Afterwards you keep “Manage server” only through your other roles.";
+    roles_own_manage_confirm = "Abschalten" | "Switch off";
+    roles_tab_settings = "Einstellungen" | "Settings";
+    roles_members_add = "Mitglieder hinzufügen" | "Add members";
+    roles_members_search = "Mitglieder suchen" | "Search members";
+    roles_members_empty = "Noch niemand hat diese Rolle." | "Nobody has this role yet.";
+    roles_members_none_found = "Niemand gefunden." | "Nobody found.";
+    roles_members_limit = "Höchstens 50 auf einmal." | "At most 50 at once.";
+    roles_members_confirm = "Hinzufügen" | "Add";
+    /// The role editor's button that previews the server as the role
+    /// (GEL-110).
+    roles_preview = "Als diese Rolle ansehen" | "View as this role";
+    /// The channels a custom role adds to "Alle Mitglieder" (GEL-110).
+    roles_reach_unlocks = "Schaltet frei" | "Unlocks";
+    /// The channels "Alle Mitglieder" sees (GEL-110).
+    roles_reach_sees = "Sieht" | "Sees";
+    roles_reach_writes = "Darf schreiben in" | "May write in";
+    roles_reach_speaks = "Darf sprechen in" | "May speak in";
+    roles_reach_none = "Keine Kanäle" | "No channels";
 
-    invites_hint = "Alle aktiven Links. Jedes Mitglied kann Links erstellen."
-        | "All active links. Any member can create links.";
+    invites_hint = "Alle aktiven Links. Neue Links erstellt, wer das Recht „Einladen“ hat."
+        | "All active links. Anyone with the “Create invites” permission can create links.";
     invites_create = "Neuen Link erstellen" | "Create new link";
     invites_loading = "Lade Einladungen…" | "Loading invites…";
     invites_load_failed = "Die Einladungen konnten nicht geladen werden." | "The invites couldn’t be loaded.";
@@ -90,6 +176,8 @@ crate::strings! {
         | "Assign roles here. What a role may do is set under “Roles”.";
     members_manage_roles = "Rollen verwalten" | "Manage roles";
     members_no_roles = "Noch keine Rollen." | "No roles yet.";
+    members_search_roles = "Rollen suchen" | "Search roles";
+    members_no_role_found = "Keine Rolle gefunden." | "No role found.";
 
     bans_title = "Gesperrte Konten" | "Banned accounts";
     bans_hint = "Gesperrte Konten können auch mit einem Einladungslink nicht wieder beitreten."
@@ -179,6 +267,16 @@ crate::strings! {
     join_requests_empty = "Keine offenen Anfragen." | "No open requests.";
     join_requests_accept = "Annehmen" | "Accept";
     join_requests_decline = "Ablehnen" | "Decline";
+}
+
+/// The hint under "Jeder darf diese Rolle erwähnen" (GEL-107): who reaches
+/// the role `role` otherwise, named by the permission's own label.
+pub fn roles_mentionable_hint(role: &str) -> String {
+    let permission = permission_mention_everyone_label();
+    match get() {
+        Locale::De => format!("Sonst erreicht @{role} nur, wer „{permission}“ verwenden darf."),
+        Locale::En => format!("Otherwise only members who may use “{permission}” reach @{role}."),
+    }
 }
 
 /// "Mitglieder ({count})".
@@ -294,6 +392,121 @@ pub fn roles_inherited(role: &str) -> String {
     match get() {
         Locale::De => format!("über „{role}“"),
         Locale::En => format!("via “{role}”"),
+    }
+}
+
+/// "Mitglieder ({count})": the custom role panel's second tab.
+pub fn roles_tab_members(count: usize) -> String {
+    let n = crate::intl::count(count as u64);
+    match get() {
+        Locale::De => format!("Mitglieder ({n})"),
+        Locale::En => format!("Members ({n})"),
+    }
+}
+
+/// "3 hinzufügen": the confirm of "Mitglieder hinzufügen" with the
+/// members chosen.
+pub fn roles_members_confirm_count(count: usize) -> String {
+    let n = crate::intl::count(count as u64);
+    match get() {
+        Locale::De => format!("{n} hinzufügen"),
+        Locale::En => format!("Add {n}"),
+    }
+}
+
+/// "{name} entfernen": a holder's remove button in the role's Mitglieder.
+pub fn roles_members_remove(name: &str) -> String {
+    match get() {
+        Locale::De => format!("{name} entfernen"),
+        Locale::En => format!("Remove {name}"),
+    }
+}
+
+/// "{name} (Kopie)": the name "Rolle duplizieren" gives the copy.
+pub fn roles_duplicate_name(name: &str) -> String {
+    match get() {
+        Locale::De => format!("{name} (Kopie)"),
+        Locale::En => format!("{name} (copy)"),
+    }
+}
+
+/// "Keine Rolle passt zu „{query}“": the role list's filter found none.
+pub fn roles_filter_none(query: &str) -> String {
+    match get() {
+        Locale::De => format!("Keine Rolle passt zu „{query}“"),
+        Locale::En => format!("No role matches “{query}”"),
+    }
+}
+
+/// "„{name}“ zum Administrator machen?"
+pub fn roles_administrator_title(name: &str) -> String {
+    match get() {
+        Locale::De => format!("„{name}“ zum Administrator machen?"),
+        Locale::En => format!("Make “{name}” an administrator?"),
+    }
+}
+
+/// "„{name}“ nach oben": a role row's button that lifts it one place.
+pub fn roles_move_up(name: &str) -> String {
+    match get() {
+        Locale::De => format!("„{name}“ nach oben"),
+        Locale::En => format!("Move “{name}” up"),
+    }
+}
+
+/// "„{name}“ nach unten".
+pub fn roles_move_down(name: &str) -> String {
+    match get() {
+        Locale::De => format!("„{name}“ nach unten"),
+        Locale::En => format!("Move “{name}” down"),
+    }
+}
+
+/// "„{permission}“ für „{role}“ abschalten?": switching off a voice
+/// right that disconnects people.
+pub fn roles_voice_off_title(permission: &str, role: &str) -> String {
+    match get() {
+        Locale::De => format!("„{permission}“ für „{role}“ abschalten?"),
+        Locale::En => format!("Switch off “{permission}” for “{role}”?"),
+    }
+}
+
+/// "3 Personen im Sprachkanal verlieren das Recht und werden sofort
+/// getrennt."
+pub fn roles_voice_off_message(count: u64) -> String {
+    let n = crate::intl::count(count);
+    match get() {
+        Locale::De => plural(
+            count,
+            "1 Person im Sprachkanal verliert das Recht und wird sofort getrennt.".to_owned(),
+            format!("{n} Personen im Sprachkanal verlieren das Recht und werden sofort getrennt."),
+        ),
+        Locale::En => plural(
+            count,
+            "1 person in a voice channel loses the permission and is disconnected at once."
+                .to_owned(),
+            format!(
+                "{n} people in a voice channel lose the permission and are disconnected at once."
+            ),
+        ),
+    }
+}
+
+/// "3 Mitglieder sehen dann keinen Kanal mehr.": switching off
+/// `view_channels` on a custom role (GEL-103).
+pub fn roles_view_off_message(count: u64) -> String {
+    let n = crate::intl::count(count);
+    match get() {
+        Locale::De => plural(
+            count,
+            "1 Mitglied sieht dann keinen Kanal mehr.".to_owned(),
+            format!("{n} Mitglieder sehen dann keinen Kanal mehr."),
+        ),
+        Locale::En => plural(
+            count,
+            "1 member then sees no channel.".to_owned(),
+            format!("{n} members then see no channel."),
+        ),
     }
 }
 

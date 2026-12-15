@@ -14,6 +14,7 @@ import {
 import type { MediaConnection } from "./mediasoupConnection.ts";
 import { noteDiagnosticEvent } from "./diagnostics.ts";
 import { useMediaSettings } from "./settings.ts";
+import { callVoicePolicy } from "./voicePolicy.ts";
 import { useVoice } from "./voiceStore.ts";
 import {
   applyLocalAudio,
@@ -25,6 +26,7 @@ import {
   hintTrack,
   logVoice,
   type RtpSender,
+  sendPub,
   setPub,
   stopTracks,
   syncMicState,
@@ -449,6 +451,31 @@ export async function onDeviceChange(): Promise<void> {
   }
 }
 
+/** The call goes on without the microphone: its server took `speak`
+ * (GEL-84). Ends the capture, one still under way too, and what it sent. */
+export function dropMic(): void {
+  voice.micEpoch += 1;
+  for (const raw of voice.pendingMicRaw) stopTracks(raw);
+  voice.pendingMicRaw.clear();
+  const raw = voice.rawMicStream;
+  const send = voice.localStream;
+  voice.rawMicStream = null;
+  voice.localStream = null;
+  voice.micFailure = null;
+  disposeMicGain();
+  stopTracks(send);
+  stopTracks(raw);
+  const connection = voice.seat.connection;
+  if (connection?.sender("a"))
+    void connection.closeSource("a").catch(() => undefined);
+  if (voice.announced.has("a")) {
+    const self = currentUserId();
+    if (self) setPub(self, "a", false);
+    sendPub("a", false);
+  }
+  syncMicState();
+}
+
 /** The user asks for the microphone again after it was missing or refused. */
 export function retryMicrophone(): void {
   if (useVoice.getState().status !== "joined") return;
@@ -458,6 +485,8 @@ export function retryMicrophone(): void {
 export async function refreshMic(): Promise<void> {
   const pc = voice.seat.connection;
   if (!pc || useVoice.getState().status !== "joined") return;
+  // Without `speak` the call only listens (GEL-84).
+  if (!callVoicePolicy().speak) return;
   const session = voice.seat.generation;
   const join = voice.micJoin;
   const request = ++voice.micEpoch;

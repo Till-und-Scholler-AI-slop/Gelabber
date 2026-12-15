@@ -5,6 +5,7 @@ import "./ui.css";
 /**
  * A status line that is always mounted, so screen readers announce what is
  * written into it ("Gespeichert.", "Link kopiert"). Empty, it takes no room.
+ * A line with an `action` ends in its button ("Rückgängig").
  */
 export function InlineStatus({
   status,
@@ -27,6 +28,15 @@ export function InlineStatus({
       {status?.tone === "success" ? <CheckIcon size={14} /> : null}
       {status?.tone === "error" ? <WarningIcon size={14} /> : null}
       {status?.message}
+      {status?.action ? (
+        <button
+          type="button"
+          className="ui-inline-status__action"
+          onClick={status.action.onClick}
+        >
+          {status.action.label}
+        </button>
+      ) : null}
     </span>
   );
 }

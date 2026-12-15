@@ -25,6 +25,7 @@ mod place;
 mod reactions;
 mod row;
 mod search;
+mod start_note;
 pub mod time;
 
 mod actions;
@@ -299,16 +300,34 @@ struct Conversation {
     /// `#` or `@`.
     mention: char,
     start: Start,
+    /// Write and edit: `send_messages`, and in a text channel its
+    /// "Schreiben" list ([`gelabber_client::ServerDetail::talks_in`],
+    /// GEL-92).
     can_send: bool,
+    /// The roles a text channel's "Schreiben" list lets write, when it
+    /// leaves this account out although it holds `send_messages` (GEL-92):
+    /// the composer names them.
+    only_roles: Option<Vec<String>>,
+    /// A preview of the server as a role runs (GEL-110): nothing is sent
+    /// or changed, and the messages take no actions.
+    preview: bool,
+    /// The previewed role writes here: the composer says nothing is sent
+    /// instead of why one cannot write.
+    preview_writes: bool,
+    /// Add reactions: `Server::may_react` in a server (GEL-329), no flag
+    /// in a DM. Taking one's own away needs none.
+    can_react: bool,
     can_send_files: bool,
     can_moderate: bool,
     can_everyone: bool,
+    /// The members and, in a server, its roles (GEL-107).
     members: Vec<Member>,
     peer: Option<(String, Option<String>, Presence)>,
     muted: bool,
     /// Who the `@…` suggestions offer: `members`, or in a channel limited
-    /// to roles only who can read it. Names in messages still resolve
-    /// against every member.
+    /// to roles only who can read it, and the roles this account mentions
+    /// with effect (GEL-107). Names in messages still resolve against every
+    /// member and role.
     mentionable: Vec<Member>,
     /// Limited to roles: the header's lock.
     limited: bool,
@@ -370,11 +389,32 @@ fn show_conversation(ui: &mut Ui, app: &mut AppCtx, conv: Conversation) -> bool 
     let me = client
         .with_state(|s| s.me().map(|u| u.id))
         .unwrap_or_default();
-    let names: HashMap<String, String> = conv
-        .members
-        .iter()
-        .map(|m| (m.id.to_string(), m.name.clone()))
-        .collect();
+    let names = mentions::names(&conv.members);
+    // The server's roles for their mentions (GEL-107); a DM has none.
+    let roles: HashMap<Uuid, content::RoleTag> = conv
+        .server
+        .and_then(|server| client.with_state(|s| s.detail(server).map(content::role_tags)))
+        .unwrap_or_default();
+    // Author names take the colour of their highest role that has one in a
+    // server channel (GEL-321, GEL-323); a DM has none.
+    let author_roles: HashMap<Uuid, gelabber_client::RoleColor> = conv
+        .server
+        .and_then(|server| {
+            client.with_state(|s| {
+                let detail = s.detail(server)?;
+                Some(
+                    detail
+                        .members
+                        .iter()
+                        .filter_map(|m| {
+                            gelabber_client::rank::color_role(m, detail)
+                                .map(|r| (m.user_id, r.color))
+                        })
+                        .collect(),
+                )
+            })
+        })
+        .unwrap_or_default();
     let gifs =
         composer::Gifs::from_enabled(client.with_state(|s| s.gifs.as_ref().map(|g| g.enabled)));
     let unsent = client.with_state(|s| {
@@ -493,6 +533,8 @@ fn show_conversation(ui: &mut Ui, app: &mut AppCtx, conv: Conversation) -> bool 
         voice: conv.voice_chat.is_some(),
         bottom: if column { 12.0 } else { composer::BOTTOM },
         can_send: conv.can_send,
+        only_roles: conv.only_roles.as_deref(),
+        preview: conv.preview_writes,
         can_send_files: conv.can_send_files,
         gifs,
         members: &conv.members,
@@ -586,8 +628,11 @@ fn show_conversation(ui: &mut Ui, app: &mut AppCtx, conv: Conversation) -> bool 
             state: &state,
             me,
             names: &names,
+            roles: &roles,
             can_send: conv.can_send,
+            can_react: conv.can_react,
             can_moderate: conv.can_moderate,
+            actions: !conv.preview,
             start: conv.start.clone(),
             now,
             images: app.images,
@@ -599,6 +644,7 @@ fn show_conversation(ui: &mut Ui, app: &mut AppCtx, conv: Conversation) -> bool 
             quick: &[],
             shift: false,
             mentionable: &conv.mentionable,
+            author_roles: &author_roles,
             keywords: conv.server.is_some() && conv.can_everyone,
             pad_x,
         };
@@ -618,7 +664,16 @@ fn show_conversation(ui: &mut Ui, app: &mut AppCtx, conv: Conversation) -> bool 
         let s = chat.searches.get_mut(&channel).expect("search state");
         let mut child = ui.new_child(egui::UiBuilder::new().max_rect(list_rect));
         child.set_clip_rect(list_rect.intersect(ui.clip_rect()));
-        match search::show(&mut child, list_rect, client, channel, s, &names, me, now) {
+        match search::show(
+            &mut child,
+            list_rect,
+            client,
+            channel,
+            s,
+            (&names, &roles),
+            me,
+            now,
+        ) {
             Some(search::SearchAction::Close) => {
                 s.text.clear();
                 ui.memory_mut(|m| m.request_focus(header::search_id(channel)));
@@ -641,8 +696,11 @@ fn show_conversation(ui: &mut Ui, app: &mut AppCtx, conv: Conversation) -> bool 
             state: &state,
             me,
             names: &names,
+            roles: &roles,
             can_send: conv.can_send,
+            can_react: conv.can_react,
             can_moderate: conv.can_moderate,
+            actions: !conv.preview,
             start: conv.start.clone(),
             now,
             images: app.images,
@@ -653,6 +711,7 @@ fn show_conversation(ui: &mut Ui, app: &mut AppCtx, conv: Conversation) -> bool 
             quick: &quick,
             shift,
             mentionable: &conv.mentionable,
+            author_roles: &author_roles,
             keywords: conv.server.is_some() && conv.can_everyone,
             pad_x,
         };
@@ -782,6 +841,11 @@ fn show_conversation(ui: &mut Ui, app: &mut AppCtx, conv: Conversation) -> bool 
                 jump_to(chat, client, channel, id, from);
             }
             ListAction::Back => go_back(chat, client, channel),
+            ListAction::Start(action) => {
+                if let Some(server) = conv.server {
+                    start_note::run(ui.ctx(), app, server, channel, action);
+                }
+            }
             ListAction::Row(RowAction::Invite(action)) => match action {
                 invite_card::InviteAction::Join(code) => chat.invites.join(client, &code),
                 invite_card::InviteAction::Open(server) => {

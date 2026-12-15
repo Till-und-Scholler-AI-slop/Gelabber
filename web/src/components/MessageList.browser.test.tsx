@@ -90,7 +90,13 @@ function tree(
   return (
     <QueryClientProvider client={queryClient}>
       <MentionContext.Provider
-        value={{ members: [], mentionable: [], me: "u1", keywords: false }}
+        value={{
+          members: [],
+          mentionable: [],
+          roles: [],
+          me: "u1",
+          keywords: false,
+        }}
       >
         <button type="button">Davor</button>
         <div style={{ height: 500, display: "flex", flexDirection: "column" }}>
@@ -102,6 +108,7 @@ function tree(
             newAfter={null}
             canModerate={false}
             canSend
+            canReact
             hasOlder={false}
             loadingOlder={false}
             reading={false}
@@ -128,6 +135,17 @@ function tree(
 
 let queryClient = new QueryClient();
 
+/** Whether each drawn row starts where the one above it ends: the list
+ * placed them by their measured heights. */
+function stacked(list: Element) {
+  const rows = [...list.querySelectorAll("[data-index]")].map((row) =>
+    row.getBoundingClientRect(),
+  );
+  return rows.every(
+    (row, i) => i === 0 || Math.abs(row.top - rows[i - 1]!.bottom) < 1,
+  );
+}
+
 async function renderList(items = messages) {
   queryClient = new QueryClient();
   const screen = await render(tree(items));
@@ -141,6 +159,11 @@ async function renderList(items = messages) {
   await expect
     .element(log.getByRole("button", { name: "Nachricht bearbeiten" }).first())
     .toBeInTheDocument();
+  // And laid out: rows drawn while the list pins itself to its end are
+  // measured a frame later. Until then they stand at their estimated
+  // heights, and a scroll that draws more rows can shrink the list under
+  // it (GEL-602).
+  await expect.poll(() => stacked(log.element())).toBe(true);
   const message = (n: number) =>
     log
       .getByRole("article")

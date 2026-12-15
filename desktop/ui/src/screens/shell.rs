@@ -21,6 +21,7 @@ pub(crate) mod operator;
 pub mod operator_notice;
 pub mod overlays;
 pub(crate) mod overview;
+pub(crate) mod preview;
 mod rail;
 pub(crate) mod row_menu;
 mod state;
@@ -268,7 +269,7 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx) {
             overview::show(ui, app, page, s);
             edges::members(ui, content, cols, visible);
             if visible {
-                members::show(ui, app, members_rect(content, cols), s);
+                members::show(ui, app, members_rect(content, cols), s, None);
             }
         }
         Route::Channel(s, c) => {
@@ -290,7 +291,7 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx) {
             }
             edges::members(ui, content, cols, visible);
             if visible {
-                members::show(ui, app, members_rect(content, cols), s);
+                members::show(ui, app, members_rect(content, cols), s, Some(c));
             }
         }
         Route::ServerSettings(s) => {
@@ -408,6 +409,7 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx) {
     let page = layout::page_rect(content, cols, members_shown);
     voice::floating::show(ui, app, &route, page);
     call_bar(ui, app, screen, Some(cols));
+    preview::banner(ui.ctx(), app, &route);
     dialogs::show(ui, app);
     crate::screens::feedback::dialog::show(ui.ctx(), app);
     overlays::show(ui, app);

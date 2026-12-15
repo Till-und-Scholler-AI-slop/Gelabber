@@ -196,6 +196,7 @@ pub(super) fn row_action(
         RowAction::JumpTo(_) | RowAction::Invite(_) => {}
         RowAction::Content(id, content) => match content {
             ContentAction::OpenLink(href) => open_message_link(ui.ctx(), app, &href),
+            ContentAction::RoleCard(role, anchor) => pane.role_card = Some((role, anchor)),
             ContentAction::RevealSpoiler(n) => {
                 pane.revealed.entry(id).or_default().insert(n);
             }

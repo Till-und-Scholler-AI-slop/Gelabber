@@ -221,12 +221,17 @@ fn danger(label: &str, act: Act) -> Entry {
     })
 }
 
-/// `serverEntries`: invite, and for everyone but the owner a separator and
-/// leave.
-fn server_entries(owner: bool) -> Vec<Entry> {
-    let mut entries = vec![item(shell::server_menu_invite(), Icon::Link, Act::Invite)];
+/// `serverEntries`: invite for those who may, and for everyone but the
+/// owner a separator and leave.
+fn server_entries(owner: bool, can_invite: bool) -> Vec<Entry> {
+    let mut entries = Vec::new();
+    if can_invite {
+        entries.push(item(shell::server_menu_invite(), Icon::Link, Act::Invite));
+    }
     if !owner {
-        entries.push(Entry::Leaf(Leaf::Separator));
+        if !entries.is_empty() {
+            entries.push(Entry::Leaf(Leaf::Separator));
+        }
         entries.push(Entry::Leaf(Leaf::Item {
             label: shell::server_menu_leave().to_owned(),
             icon: Some(Icon::ArrowRight),
@@ -451,7 +456,7 @@ fn entries(app: &AppCtx, owner: &Owner) -> Vec<Entry> {
                 Act::AddChannel,
             ));
             out.push(item(
-                shell::row_menu_rename_category(),
+                shell::row_menu_edit_category(),
                 Icon::Pencil,
                 Act::RenameCategory,
             ));
@@ -462,12 +467,22 @@ fn entries(app: &AppCtx, owner: &Owner) -> Vec<Entry> {
             ));
         }
         Owner::Server(id, _) => {
-            let owner = app.client.with_state(|s| {
-                s.server(*id)
-                    .is_some_and(|me| me.role == gelabber_client::Role::Owner)
+            let version = app.client.http().server_version();
+            // A preview of the server as a role (GEL-110) changes nothing:
+            // no invite and no leaving, as in the channel list's menu.
+            let previewing = app.client.with_state(|s| s.previewing(*id));
+            let (owner, can_invite) = app.client.with_state(|s| {
+                s.server(*id).map_or((false, false), |me| {
+                    (
+                        me.role == gelabber_client::Role::Owner,
+                        me.may_invite(version.as_deref()),
+                    )
+                })
             });
-            out.push(Entry::Leaf(Leaf::Separator));
-            out.extend(server_entries(owner));
+            if !previewing {
+                out.push(Entry::Leaf(Leaf::Separator));
+                out.extend(server_entries(owner, can_invite));
+            }
         }
         // `listingMenuActions`: "Melden" always, also to members, and
         // "Anfrage zurückziehen" while a request waits.
@@ -1131,6 +1146,57 @@ mod tests {
             .collect()
     }
 
+    /// A rail menu of a server previewed as a role (GEL-110) offers no
+    /// invite and no leaving, also to its owner.
+    #[test]
+    fn a_previewed_server_offers_no_invite_and_no_leaving() {
+        use crate::app::testkit::{FakeApi, HOME, launcher, wait_for_label, workspace};
+        use crate::app::{AppCtx, Nav, Session};
+        use crate::platform::paths::testing::TempConfig;
+
+        let _config = TempConfig::new("preview-rail-menu");
+        let api = FakeApi::start(true, |method: &str, path: &str, _: &str| {
+            workspace(method, path)
+        });
+        let mut h = launcher(
+            &api,
+            &format!("/s/{HOME}/c/{}", crate::app::testkit::ALLGEMEIN),
+        );
+        wait_for_label(&mut h, "spiele");
+        let app = h.state_mut().app().expect("the app");
+        let (client, call) = (app.client().clone(), app.call().clone());
+        let images = crate::images::Images::new(client.clone());
+        let mut nav = Nav::new("/");
+        let mut signed_in = Session::new();
+        let mut toasts = crate::toasts::Toasts::default();
+        let app = AppCtx {
+            client: &client,
+            call: &call,
+            images: &images,
+            nav: &mut nav,
+            session: &mut signed_in,
+            account_mail: None,
+            toasts: &mut toasts,
+            public_pages: None,
+        };
+        let home: Uuid = HOME.parse().expect("an id");
+        let menu = |app: &AppCtx| outline(&entries(app, &Owner::Server(home, "Wohnzimmer".into())));
+
+        let own = menu(&app);
+        assert!(own.iter().any(|e| e == "Leute einladen"), "{own:?}");
+        assert!(!own.iter().any(|e| e == "Server verlassen"), "{own:?}");
+
+        client.start_preview(home, vec![]);
+        let previewed = menu(&app);
+        assert!(
+            !previewed
+                .iter()
+                .any(|e| e == "Leute einladen" || e == "Server verlassen"),
+            "{previewed:?}"
+        );
+        client.end_preview();
+    }
+
     /// Design review F6 and F22 (GEL-512): a voice channel's mute and level
     /// are its chat's, in one submenu with the dialog, as the web's
     /// rowMenuEntries.test.ts says.
@@ -1187,11 +1253,11 @@ mod tests {
         assert_eq!(until_next_minute(now, soon).as_secs(), 5);
     }
 
-    /// `serverEntries` (rowMenuEntries.ts): invite for everyone; a
+    /// `serverEntries` (rowMenuEntries.ts): invite for those who may; a
     /// separator and a red "Server verlassen" for all but the owner.
     #[test]
     fn a_server_offers_invite_and_leave() {
-        let member = server_entries(false);
+        let member = server_entries(false, true);
         assert_eq!(
             outline(&member),
             ["Leute einladen", "—", "Server verlassen"]
@@ -1214,7 +1280,9 @@ mod tests {
                 ..
             }))
         ));
-        assert_eq!(outline(&server_entries(true)), ["Leute einladen"]);
+        assert_eq!(outline(&server_entries(true, true)), ["Leute einladen"]);
+        // GEL-327: without create_invites only leaving is left.
+        assert_eq!(outline(&server_entries(false, false)), ["Server verlassen"]);
     }
 
     #[test]

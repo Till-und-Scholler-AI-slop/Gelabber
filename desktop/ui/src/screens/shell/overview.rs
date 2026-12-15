@@ -25,7 +25,7 @@ use crate::icons::{self, Icon};
 use crate::images::{Fit, ImageState, cover_uv};
 use crate::platform::notify::rules as notify_rules;
 use crate::screens::chat::markdown as chat_markdown;
-use crate::screens::chat::mentions::{Member, to_wire};
+use crate::screens::chat::mentions::{self, Member, to_wire};
 use crate::screens::chat::{self, attachments, content, pictures, time};
 use crate::screens::voice;
 use crate::task::Pending;
@@ -477,7 +477,8 @@ fn greet(
     let mark = ui.interact(tag, Id::unique("overview-all-read"), egui::Sense::hover());
     crate::widgets::announce(&mark, egui::Role::Label, label);
     bottom = bottom.max(tag.bottom());
-    if detail.members.len() == 1 {
+    let version = app.client.http().server_version();
+    if detail.members.len() == 1 && detail.server.may_invite(version.as_deref()) {
         bottom = alone(ui, theme, detail, left, bottom + 10.0, width);
     }
     bottom
@@ -1334,11 +1335,8 @@ fn missed(
     let h2 = Block::single(ui, servers::overview_missed(), H2, c.text);
     h2.paint(ui.painter(), pos2(left, top));
     let mut y = top + h2.height() + 10.0;
-    let names: HashMap<String, String> = detail
-        .members
-        .iter()
-        .map(|m| (m.user_id.to_string(), m.name.clone()))
-        .collect();
+    let names = mentions::server_names(detail);
+    let roles = content::role_tags(detail);
     let me = app.client.with_state(|s| s.me().map(|m| m.id));
     for (i, card) in cards.iter().enumerate() {
         let messages = fetched.get(i).cloned().flatten();
@@ -1352,7 +1350,7 @@ fn missed(
             messages.as_deref(),
             i == 0 && detail.server.can(Permission::SendMessages),
             single,
-            (&names, me),
+            (&names, &roles, me),
         );
         y += 8.0;
     }
@@ -1371,6 +1369,13 @@ fn missed(
     y
 }
 
+/// Who the missed messages name: by token key, the server's roles, and me.
+type People<'a> = (
+    &'a HashMap<String, String>,
+    &'a HashMap<Uuid, content::RoleTag>,
+    Option<Uuid>,
+);
+
 /// One card: the channel's head with "Als gelesen markieren" and "Öffnen",
 /// its newest unread messages, "x weitere" and, on the first card, the reply field.
 #[allow(clippy::too_many_arguments)]
@@ -1384,7 +1389,7 @@ fn missed_card(
     messages: Option<&[Message]>,
     first: bool,
     single: bool,
-    people: (&HashMap<String, String>, Option<Uuid>),
+    people: People<'_>,
 ) -> f32 {
     let c = theme.c;
     let (left, top, width) = at;
@@ -1499,15 +1504,16 @@ fn missed_card(
     // The first card answers in place: Enter sends.
     if first {
         y += 12.0;
+        // Its people and roles, as the chat names them (GEL-107).
         let members: Vec<Member> = people
             .0
             .iter()
-            .filter_map(|(id, name)| {
-                Some(Member {
-                    id: id.parse().ok()?,
-                    name: name.clone(),
-                })
-            })
+            .filter_map(|(id, name)| Some(Member::person(id.parse().ok()?, name.clone())))
+            .chain(people.1.iter().map(|(id, r)| Member {
+                id: *id,
+                name: r.name.clone(),
+                kind: mentions::Kind::Role(r.color),
+            }))
             .collect();
         y = reply_field(
             ui,
@@ -1727,8 +1733,7 @@ fn missed_line(
     if let Some(last) = messages.and_then(<[Message]>::last)
         && preview_w > 40.0
     {
-        let text =
-            notify_rules::readable_mentions(&chat_markdown::plain_text(&last.content), names);
+        let text = mentions::readable(&chat_markdown::plain_text(&last.content), names);
         let preview =
             notify_rules::preview_text(&text, !last.attachments.is_empty(), last.gif.is_some());
         let style = TextStyle::new(13.0, 400.0, 1.3);
@@ -1754,11 +1759,11 @@ fn message_row(
     at: (f32, f32, f32),
     m: &Message,
     dim: bool,
-    people: (&HashMap<String, String>, Option<Uuid>),
+    people: People<'_>,
 ) -> (f32, Option<attachments::MediaAction>) {
     let c = theme.c;
     let (left, top, width) = at;
-    let (names, me) = people;
+    let (names, roles, me) = people;
     let mut action = None;
     let fill = ui.painter().add(egui::Shape::Noop);
     let col_left = left + 32.0 + 12.0;
@@ -1797,9 +1802,11 @@ fn message_row(
         y += 3.0;
         let mentions = content::Mentions {
             names,
+            roles,
             me,
             everyone: m.mention_everyone,
             mentions: &m.mentions,
+            mention_roles: &m.mention_roles,
         };
         let laid = content::layout_plain(ui, &m.content, col_w, &mentions, color);
         laid.paint(

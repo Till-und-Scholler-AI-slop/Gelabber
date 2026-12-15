@@ -75,9 +75,11 @@ import {
 import { plainText } from "../messages/markdown.ts";
 import {
   AttemptActionsContext,
+  AuthorColors,
   ConversationPath,
   JumpTo,
 } from "./messagePaneContext.ts";
+import { RoleName } from "./RoleDot.tsx";
 import { copyLink } from "./copyLink.ts";
 import { InviteCards } from "./InviteCard.tsx";
 import { formatClock, formatFull, formatWhen } from "./messageTime.ts";
@@ -92,7 +94,12 @@ type MessageRowProps = {
   arrival?: Arrival;
   mine: boolean;
   canSend: boolean;
+  /** May add reactions (`add_reactions`); independent of `canSend`. */
+  canReact: boolean;
   canDelete: boolean;
+  /** A role preview (GEL-110): nothing in the row changes anything, not
+   * even the user's own reactions, messages or alt texts. */
+  readOnly?: boolean;
   /** The send attempt of a `tmp:` row. */
   attempt?: SendAttempt;
   /** `failed` runs if the server turns the change down. */
@@ -158,19 +165,24 @@ function MessageRowContent({
   continued,
   arrival,
   mine,
-  canSend,
-  canDelete,
+  canSend: sends,
+  canReact: reacts,
+  canDelete: deletes,
+  readOnly = false,
   attempt,
   onEdit,
   onDelete,
 }: MessageRowProps) {
+  const canSend = sends && !readOnly;
+  const canReact = reacts && !readOnly;
+  const canDelete = deletes && !readOnly;
   const t = useT(chat);
   const tc = useT(common);
   const pending = isPendingId(message.id);
   // Kept from the mount: a later render, or the same row scrolled back
   // into view, does not play it again.
   const [arrivedAs] = useState(arrival);
-  const { members, me } = useMentions();
+  const { members, roles, me } = useMentions();
   const mentioned = !mine && mentionsMe(message, me);
   const renderMention = useMentionRenderer(message);
   // Kept by message id outside the row (editDrafts.ts): the row unmounts
@@ -194,12 +206,13 @@ function MessageRowContent({
     );
   });
   const sentNames = useMemo(
-    () => namesIn(message.content, members),
-    [message.content, members],
+    () => namesIn(message.content, members, roles),
+    [message.content, members, roles],
   );
   const wireDraft = toWire(
     draft,
     members,
+    roles,
     new Map([...sentNames, ...editSuggestions.picked]),
   );
   const rowRef = useRef<HTMLDivElement>(null);
@@ -207,6 +220,7 @@ function MessageRowContent({
   // the list's arrow keys announce the message they land on (GEL-438).
   const id = useId();
   const whoId = `${id}who`;
+  const authorColor = useContext(AuthorColors).get(message.author.id) ?? null;
   const textId = `${id}text`;
   const whenId = `${id}when`;
   const editOpener = useRef<HTMLElement | null>(null);
@@ -272,7 +286,7 @@ function MessageRowContent({
         : rowRef.current;
     setEditFocus(true);
     setEditEmoji(false);
-    setDraft(fromWire(message.content, members));
+    setDraft(fromWire(message.content, members, roles));
   };
   const cancelEdit = finishEditing;
   const saveEdit = () => {
@@ -303,7 +317,7 @@ function MessageRowContent({
       setMenu("row");
     }),
   );
-  const reaction = useReaction(message, canSend);
+  const reaction = useReaction(message, canReact);
 
   const when = formatWhen(message.created_at);
   const fullWhen = formatFull(message.created_at);
@@ -328,7 +342,7 @@ function MessageRowContent({
     asPreviewList(message.previews),
   );
   const showEdit = mine && canSend && !pending && !editing && !gif;
-  const canReact = canSend && !pending && !editing;
+  const offerReactions = canReact && !pending && !editing;
   const canReply = canSend && !pending && !editing;
   const reply = asReply(message.reply);
   const [reactionSlot, setReactionSlot] = useState<HTMLSpanElement | null>(
@@ -337,7 +351,7 @@ function MessageRowContent({
 
   const conversation = useContext(ConversationPath);
   const copy = async () => {
-    if (await copyText(fromWire(message.content, members)))
+    if (await copyText(fromWire(message.content, members, roles)))
       notify(translate(chat, "row.copied"));
     else notifyError(new Error(translate(chat, "row.copyFailed")));
   };
@@ -345,8 +359,10 @@ function MessageRowContent({
     pending || editing
       ? {}
       : {
-          react: canReact ? reaction.toggle : undefined,
-          moreReactions: canReact ? () => reaction.setPicking(true) : undefined,
+          react: offerReactions ? reaction.toggle : undefined,
+          moreReactions: offerReactions
+            ? () => reaction.setPicking(true)
+            : undefined,
           reply: canReply
             ? () => setReplyTarget(message.channel_id, message)
             : undefined,
@@ -360,7 +376,7 @@ function MessageRowContent({
   const hasMenu =
     !pending &&
     !editing &&
-    (canReact ||
+    (offerReactions ||
       canReply ||
       showEdit ||
       showDelete ||
@@ -429,7 +445,7 @@ function MessageRowContent({
 
   const actions = hasMenu ? (
     <span className="lr-message-actions">
-      {canReact
+      {offerReactions
         ? quickReactionsFor(reaction.userId, message.channel_id).map(
             (emoji) => {
               const given = myReactions.includes(emoji);
@@ -527,7 +543,7 @@ function MessageRowContent({
     "lr-message-row group flex items-start gap-3",
     continued ? "lr-message-continued" : "",
     sendState === "sending" || sendState === "queued" ? "is-sending" : "",
-    sendState === "failed" || sendState === "uncertain" ? "is-failed" : "",
+    sendState === "failed" ? "is-failed" : "",
     mentioned ? "is-mentioned" : "",
   ].join(" ");
 
@@ -569,7 +585,7 @@ function MessageRowContent({
           <AttachmentList
             attachments={message.attachments ?? []}
             editAlt={
-              mine && !pending
+              mine && !pending && !readOnly
                 ? { messageId: message.id, channelId: message.channel_id }
                 : undefined
             }
@@ -582,7 +598,8 @@ function MessageRowContent({
           {pending ? null : <InviteCards content={message.content} />}
           <ReactionBar
             message={message}
-            canSend={canSend}
+            canReact={canReact}
+            readOnly={readOnly}
             reaction={reaction}
             addSlot={reactionSlot}
           />
@@ -613,7 +630,7 @@ function MessageRowContent({
         {reply ? <ReplyHeader reply={reply} /> : null}
         <div className="flex flex-wrap items-baseline gap-2">
           <span id={whoId} className="lr-message-author">
-            {message.author.name}
+            <RoleName color={authorColor}>{message.author.name}</RoleName>
           </span>
           <span id={whenId} className="contents">
             {status ?? (
@@ -713,7 +730,7 @@ function MessageRowContent({
           <AttachmentList
             attachments={message.attachments ?? []}
             editAlt={
-              mine && !pending
+              mine && !pending && !readOnly
                 ? { messageId: message.id, channelId: message.channel_id }
                 : undefined
             }
@@ -732,7 +749,8 @@ function MessageRowContent({
         {!editing && (
           <ReactionBar
             message={message}
-            canSend={canSend}
+            canReact={canReact}
+            readOnly={readOnly}
             reaction={reaction}
             addSlot={reactionSlot}
           />
@@ -765,7 +783,7 @@ function SendStatus({ state }: { state: SendAttempt["status"] }) {
   return (
     <span className="lr-message-status is-failed">
       <WarningIcon size={13} />
-      {t(state === "failed" ? "row.notSent" : "row.unclear")}
+      {t("row.notSent")}
     </span>
   );
 }
@@ -789,10 +807,7 @@ function SendFailure({ attempt }: { attempt: SendAttempt }) {
     );
   return (
     <div className="lr-message-failure">
-      <p>
-        {attempt.error}
-        {attempt.status === "uncertain" ? ` ${t("row.uncertainHint")}` : null}
-      </p>
+      <p>{attempt.error}</p>
       <div className="lr-message-failure-actions">
         {attempt.status === "failed" && attempt.retry && actions ? (
           <Button
@@ -828,16 +843,19 @@ function SendFailure({ attempt }: { attempt: SendAttempt }) {
 function ReplyHeader({ reply }: { reply: Reply }) {
   const t = useT(chat);
   const jumpTo = useContext(JumpTo);
-  const { members } = useMentions();
+  const { members, roles } = useMentions();
   if (reply.deleted || !reply.author)
     return (
       <p className="lr-reply-header is-deleted">
         <ReplyIcon size={13} />
-        <span>{t("row.replyDeleted")}</span>
+        <span>
+          {t(reply.unavailable ? "row.replyUnavailable" : "row.replyDeleted")}
+        </span>
       </p>
     );
   const summary =
-    (reply.excerpt && readableMentions(plainText(reply.excerpt), members)) ||
+    (reply.excerpt &&
+      readableMentions(plainText(reply.excerpt), members, roles)) ||
     (reply.has_gif
       ? "GIF" // i18n-ok
       : reply.has_attachment

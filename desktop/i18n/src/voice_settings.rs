@@ -262,6 +262,8 @@ crate::strings! {
         | "Your browser shows names once you allow access.";
     quick_no_key = "Keine Taste festgelegt. Das Mikrofon bleibt stumm."
         | "No key set. Your microphone stays muted.";
+    quick_ptt_only = "In diesem Server gilt nur Push-to-Talk. Deine Wahl gilt wieder in Servern, die Sprachaktivierung erlauben."
+        | "Only push-to-talk works in this server. Your choice applies again in servers that allow voice activity.";
     quick_all_settings = "Alle Audioeinstellungen →"
         | "All audio settings →";
     quick_send_level = "Pegel, den die anderen hören"

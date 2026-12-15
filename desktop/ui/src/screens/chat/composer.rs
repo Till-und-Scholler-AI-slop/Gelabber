@@ -141,6 +141,13 @@ pub struct ComposerInput<'a> {
     /// .lr-composer`: `0 12 12`; the caller widens the pane by 4 a side).
     pub bottom: f32,
     pub can_send: bool,
+    /// Without `can_send`, the roles that write here (GEL-92): the note
+    /// names them instead of saying one cannot write.
+    pub only_roles: Option<&'a [String]>,
+    /// Without `can_send` only because a preview of the server as a role
+    /// runs (GEL-110): the role writes here, and the note says nothing is
+    /// sent.
+    pub preview: bool,
     pub can_send_files: bool,
     pub gifs: Gifs,
     pub members: &'a [Member],
@@ -462,13 +469,20 @@ pub fn show(
         );
         ui.painter().rect_filled(r, corner(7.0), c.panel);
         crate::toasts::set_anchor(ui.ctx(), r);
-        Block::single(
-            ui,
-            texts::composer_read_only(),
-            TextStyle::new(13.0, 400.0, 1.5),
-            c.muted,
-        )
-        .paint(ui.painter(), pos2(r.left() + 14.0, r.top() + 12.0));
+        let note = match input.only_roles {
+            Some(roles) => texts::composer_only_roles(roles),
+            None if input.preview => texts::composer_preview().to_owned(),
+            None => texts::composer_read_only().to_owned(),
+        };
+        Block::single(ui, &note, TextStyle::new(13.0, 400.0, 1.5), c.muted)
+            .paint(ui.painter(), pos2(r.left() + 14.0, r.top() + 12.0));
+        // The web's note is text a screen reader reads.
+        let read = ui.interact(
+            r,
+            egui::Id::unique(("gelabber-composer-read-only", input.channel)),
+            Sense::hover(),
+        );
+        crate::widgets::announce(&read, egui::Role::Label, &note);
         return actions;
     }
     let left = area.left() + 16.0;
@@ -801,7 +815,7 @@ pub fn show(
             && let Some((start, query)) = state.mention()
         {
             let (text, caret) = mentions::insert_mention(&state.draft, start, &query, &s);
-            if let Suggestion::User(m) = &s {
+            if let Suggestion::Named(m) = &s {
                 state.picked.insert(m.name.clone(), m.id);
             }
             state.draft = text;
@@ -1334,6 +1348,8 @@ mod tests {
                     voice: false,
                     bottom: BOTTOM,
                     can_send: true,
+                    only_roles: None,
+                    preview: false,
                     can_send_files,
                     gifs: Gifs::Unknown,
                     members,
@@ -1614,6 +1630,8 @@ mod tests {
                     voice: false,
                     bottom: BOTTOM,
                     can_send: true,
+                    only_roles: None,
+                    preview: false,
                     can_send_files: true,
                     gifs: Gifs::Unknown,
                     members: &members,
@@ -1829,6 +1847,8 @@ mod tests {
             voice: false,
             bottom: BOTTOM,
             can_send: true,
+            only_roles: None,
+            preview: false,
             can_send_files: true,
             gifs: Gifs::Unknown,
             members,
@@ -1877,10 +1897,8 @@ mod tests {
     /// Enter in the `@…` list picks, and does not send.
     #[test]
     fn a_typed_mention_is_picked_from_the_list() {
-        let members = [(1, "Tom"), (2, "Lena")].map(|(id, name)| Member {
-            id: Uuid::from_u128(id),
-            name: name.into(),
-        });
+        let members =
+            [(1, "Tom"), (2, "Lena")].map(|(id, name)| Member::person(Uuid::from_u128(id), name));
         let state = std::cell::RefCell::new(ComposerState {
             focus: true,
             ..ComposerState::default()

@@ -10,6 +10,9 @@ import type { VoiceState } from "./session.ts";
 const fixture = vi.hoisted(() => ({
   voice: {} as VoiceState,
   server: undefined as ServerDetail | undefined,
+  /** What a role preview of the server shows (GEL-110): `useServer` hands
+   * it out, `useRawServer` the server as the API sent it. */
+  previewed: undefined as ServerDetail | undefined,
   requestedServer: undefined as string | undefined,
   roster: {} as Record<string, Record<string, VoiceFlags>>,
   live: {} as Record<
@@ -51,6 +54,10 @@ vi.mock("../auth/session.ts", () => signedIn);
 vi.mock("../auth/store.ts", () => signedIn);
 vi.mock("../servers/queries.ts", () => ({
   useServer: (id: string | undefined) => {
+    fixture.requestedServer = id;
+    return { data: fixture.previewed ?? fixture.server };
+  },
+  useRawServer: (id: string | undefined) => {
     fixture.requestedServer = id;
     return { data: fixture.server };
   },
@@ -170,7 +177,14 @@ const stream = { id: "source-from-a" } as MediaStream;
 const server = {
   id: "a",
   role: "member",
-  permissions: ["join_voice"],
+  // A member's voice flags as migration 0060 left them (GEL-84).
+  permissions: [
+    "join_voice",
+    "speak",
+    "camera",
+    "voice_activity",
+    "create_invites",
+  ],
   members: [],
 } as unknown as ServerDetail;
 /** The opening tag of the control with this name, or null. */
@@ -221,6 +235,7 @@ beforeEach(() => {
     b: { stage: { bob: { s: true } } },
   };
   fixture.server = undefined;
+  fixture.previewed = undefined;
   fixture.requestedServer = undefined;
   fixture.width = null;
   // A desktop browser: the capture controls depend on what the client can do.
@@ -727,6 +742,18 @@ describe("active media UI", () => {
     expect(entry(menu(), "Live gehen")).not.toContain("aria-disabled");
     expect(entry(menu(), "Live gehen")).toContain("Sehen alle im Sprachkanal");
   });
+  it("keeps the running call's own rights during a role preview (GEL-110)", () => {
+    Object.assign(fixture.voice, {
+      status: "joined",
+      serverId: "a",
+      channelId: "stage",
+      channelName: "Voice A",
+    });
+    fixture.server = { ...server, permissions: ["go_live"] };
+    fixture.previewed = { ...server, permissions: [] };
+    const html = renderToStaticMarkup(<VoiceSessionControls />);
+    expect(control(html, "Live gehen")).not.toContain("opacity-50");
+  });
   it("adds one speaker for the Live's sound while a Live plays", () => {
     Object.assign(fixture.voice, {
       status: "joined",
@@ -1180,6 +1207,20 @@ describe("active media UI", () => {
     } finally {
       resetUserVolumesForTests();
     }
+  });
+
+  it("asks no company of a member without create_invites (GEL-327)", () => {
+    fixture.live = {};
+    const html = renderToStaticMarkup(
+      <VoiceRoom
+        server={{ ...server, permissions: ["join_voice"] }}
+        channelId="stage"
+        channelName="Stage"
+      />,
+    );
+    expect(html).toContain("voice-room-actions");
+    expect(html).not.toContain("voice-room-invite");
+    expect(html).not.toContain("Fehlt noch jemand?");
   });
 
   it("asks for company under a room nobody else is in", () => {

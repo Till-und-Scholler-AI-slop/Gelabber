@@ -5,15 +5,17 @@
 
 use egui::{Color32, Id, Rect, Stroke, StrokeKind, Ui, Vec2, pos2};
 use gelabber_client::{
-    ApiError, Category, Channel, ChannelKind, ChannelPatch, Client, Invite, OpState,
+    ApiError, Category, CategoryPatch, Channel, ChannelKind, ChannelPatch, Client, Invite, OpState,
 };
 use gelabber_i18n::{Text, dms, servers, shell};
 use std::sync::atomic::Ordering;
 
 use uuid::Uuid;
 
+use super::access::{Edit, List, Selection, Wire};
 use super::common::{self, line, paint_mid};
 use super::overlays::picker::{PickerState, Row, RowIcon};
+use super::state::ChannelAccess;
 pub use super::state::InviteState;
 use super::state::{self, AddStep, Created, Dialog, Terms};
 use crate::app::AppCtx;
@@ -74,21 +76,35 @@ pub fn open_channel(
             name: editing.map(|c| c.name.clone()).unwrap_or_default(),
             category: editing.map_or(category, |c| c.category_id),
             error: None,
-            access: editing.and_then(super::access::of),
             initial_name: editing.map(|c| c.name.clone()).unwrap_or_default(),
-            initial_access: editing.and_then(super::access::of),
+            access: Box::new(ChannelAccess {
+                value: editing.and_then(|c| List::See.of(c)),
+                talk: editing.and_then(|c| List::talk(c.kind == ChannelKind::Voice).of(c)),
+                member_query: String::new(),
+                initial: editing.and_then(|c| List::See.of(c)),
+                initial_talk: editing.and_then(|c| List::talk(c.kind == ChannelKind::Voice).of(c)),
+            }),
+            follow: editing.is_none(),
         });
     });
 }
 
 pub fn open_category(ctx: &egui::Context, server: Uuid, editing: Option<&Category>) {
     super::overlays::opened(ctx);
+    let access = editing.and_then(|c| List::See.of_category(c));
+    let talk = editing.and_then(|c| List::Talk.of_category(c));
     state::with(ctx, |s| {
         s.dialog = Some(Dialog::Category {
             server,
             editing: editing.map(|c| c.id),
             name: editing.map(|c| c.name.clone()).unwrap_or_default(),
             error: None,
+            access: access.clone(),
+            talk: talk.clone(),
+            initial_name: editing.map(|c| c.name.clone()).unwrap_or_default(),
+            initial_access: access,
+            initial_talk: talk,
+            apply: false,
         });
     });
 }
@@ -163,9 +179,9 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx) {
             name,
             category,
             error,
-            access,
             initial_name,
-            initial_access,
+            access,
+            follow,
         } => channel_dialog(
             ui,
             app,
@@ -175,18 +191,37 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx) {
             name,
             category,
             error,
-            ChannelAccess {
-                value: access,
-                initial_name,
-                initial: initial_access,
-            },
+            initial_name,
+            access,
+            follow,
         ),
         Dialog::Category {
             server,
             editing,
             name,
             error,
-        } => category_dialog(ui, app, *server, *editing, name, error),
+            access,
+            talk,
+            initial_name,
+            initial_access,
+            initial_talk,
+            apply,
+        } => category_dialog(
+            ui,
+            app,
+            *server,
+            *editing,
+            CategoryForm {
+                name,
+                error,
+                access,
+                talk,
+                initial_name,
+                initial_access,
+                initial_talk,
+                apply,
+            },
+        ),
         Dialog::NewMessage {
             picker,
             waiting,
@@ -930,11 +965,12 @@ fn slug(name: &str) -> String {
     out.trim_matches('-').to_owned()
 }
 
-/// The channel dialog's "Zugriff" and what it opened with.
-struct ChannelAccess<'a> {
-    value: &'a mut Option<Vec<Uuid>>,
-    initial_name: &'a str,
-    initial: &'a Option<Vec<Uuid>>,
+/// What the server reads of the lists: from v0.19 "Schreiben" and
+/// "Sprechen" (GEL-92), a category's lists (GEL-95), "Nur Inhaber" and
+/// single members (GEL-99). One that has not named its version yet counts
+/// as old.
+fn wire(app: &AppCtx) -> Wire {
+    Wire::of(app.client.http().server_version().as_deref())
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -947,7 +983,9 @@ fn channel_dialog(
     name: &mut String,
     category: &mut Option<Uuid>,
     error: &mut Option<String>,
-    access: ChannelAccess,
+    initial_name: &str,
+    access: &mut ChannelAccess,
+    follow: &mut bool,
 ) -> bool {
     let ctx = ui.ctx().clone();
     let theme = Theme::of(&ctx);
@@ -957,25 +995,37 @@ fn channel_dialog(
     } else {
         servers::channel_create_title()
     };
-    let (categories, roles) = app.client.with_state(|s| {
-        s.detail(server)
-            .map(|d| (d.categories.clone(), d.roles.clone()))
-            .unwrap_or_default()
-    });
+    // A server left meanwhile takes its dialog along.
+    let Some(detail) = app.client.with_state(|s| s.detail(server).cloned()) else {
+        return false;
+    };
     let mut done = false;
     // An open category list takes Esc first, like the web's native select;
     // the access list's popover closes on its own Esc too.
     let select_id = Id::unique(("channel-category", server));
     let access_id = Id::unique(("channel-access", server));
-    for list in [select_id, access_id] {
+    let talk_id = Id::unique(("channel-talk", server));
+    let wire = wire(app);
+    let talk_shown = wire == Wire::Explicit;
+    let roles_href = crate::screens::server_settings::roles_href(&detail.server);
+    // A new channel starts with the chosen category's lists (GEL-95).
+    if *follow && talk_shown {
+        let chosen = detail.categories.iter().find(|x| Some(x.id) == *category);
+        access.value = chosen.and_then(|x| List::See.of_category(x));
+        access.talk = chosen.and_then(|x| List::Talk.of_category(x));
+    }
+    for list in [select_id, access_id, talk_id] {
         if ctx.data(|d| d.get_temp::<bool>(list)).unwrap_or(false)
             && ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape))
         {
             ctx.data_mut(|d| d.insert_temp(list, false));
         }
     }
-    let dirty =
-        name.as_str() != access.initial_name || !super::access::same(access.value, access.initial);
+    // Lists that still show the category's are no input of the user's.
+    let dirty = name.as_str() != initial_name
+        || !*follow
+            && (!super::access::same(&access.value, &access.initial)
+                || !super::access::same(&access.talk, &access.initial_talk));
     let modal = Modal::new(("channel-dialog", server), title).dirty(dirty);
     let output = modal.show(
         &ctx,
@@ -1073,10 +1123,64 @@ fn channel_dialog(
                 ui.spacing_mut().item_spacing.y = 6.0;
                 text::label(ui, servers::channel_category_label(), text::UI, c.text);
                 let mut options = vec![(None, servers::channel_no_category().to_owned())];
-                options.extend(categories.iter().map(|x| (Some(x.id), x.name.clone())));
-                select(ui, select_id, &options, category);
+                options.extend(
+                    detail
+                        .categories
+                        .iter()
+                        .map(|x| (Some(x.id), x.name.clone())),
+                );
+                select(
+                    ui,
+                    select_id,
+                    servers::channel_category_label(),
+                    &options,
+                    category,
+                );
             });
-            super::access::field(ui, access_id, &roles, access.value);
+            let before = (access.value.clone(), access.talk.clone());
+            let mut to_roles = super::access::field(
+                ui,
+                access_id,
+                List::See,
+                List::See.hint(),
+                wire,
+                &detail,
+                roles_href.as_deref(),
+                &mut access.value,
+            );
+            if wire == Wire::Explicit && access.value.is_some() {
+                super::access::single_members(
+                    ui,
+                    app,
+                    access_id.with("members"),
+                    &detail,
+                    &mut access.value,
+                    &mut access.member_query,
+                );
+            }
+            super::access::seen_by_list(ui, app, access_id.with("seen"), &detail, &access.value);
+            if talk_shown {
+                let list = List::talk(*voice);
+                to_roles |= super::access::field(
+                    ui,
+                    talk_id,
+                    list,
+                    list.hint(),
+                    wire,
+                    &detail,
+                    roles_href.as_deref(),
+                    &mut access.talk,
+                );
+            }
+            if before != (access.value.clone(), access.talk.clone()) {
+                *follow = false;
+            }
+            // The link to Rollen leaves the dialog, as a link on the web
+            // leaves the page.
+            if let Some(href) = roles_href.as_deref().filter(|_| to_roles) {
+                app.nav.navigate(href);
+                done = true;
+            }
             let mut submit = field.submitted;
             buttons(ui, |ui| {
                 submit |= ui
@@ -1101,8 +1205,21 @@ fn channel_dialog(
                     Some(code) => *error = Some(rules::field_message("name", code)),
                     None => {
                         let name = name.trim();
-                        let role_ids =
-                            super::access::role_ids(access.initial, access.value, &roles);
+                        // A new channel sends both lists as shown, its
+                        // category's unless edited (GEL-95).
+                        let initial = |list| editing.map(|_| list);
+                        let lists = super::access::request(
+                            wire,
+                            Edit {
+                                initial: initial(&access.initial),
+                                value: &access.value,
+                            },
+                            Edit {
+                                initial: initial(&access.initial_talk),
+                                value: &access.talk,
+                            },
+                            &detail,
+                        );
                         match editing {
                             Some(channel) => app.client.update_channel(
                                 server,
@@ -1112,7 +1229,7 @@ fn channel_dialog(
                                     category_id: Some(
                                         category.map(|c| c.to_string()).unwrap_or_default(),
                                     ),
-                                    role_ids,
+                                    lists,
                                 },
                             ),
                             None => app.client.create_channel(
@@ -1124,7 +1241,7 @@ fn channel_dialog(
                                     ChannelKind::Text
                                 },
                                 *category,
-                                role_ids,
+                                lists,
                             ),
                         }
                         done = true;
@@ -1137,33 +1254,98 @@ fn channel_dialog(
     !(output.close_requested || done)
 }
 
+/// The category dialog's fields: the name, "Zugriff" and "Schreiben und
+/// Sprechen" (GEL-95), what they opened with, and "Auch auf {n} Kanäle
+/// übertragen".
+struct CategoryForm<'a> {
+    name: &'a mut String,
+    error: &'a mut Option<String>,
+    access: &'a mut Selection,
+    talk: &'a mut Selection,
+    initial_name: &'a str,
+    initial_access: &'a Selection,
+    initial_talk: &'a Selection,
+    apply: &'a mut bool,
+}
+
 fn category_dialog(
     ui: &mut Ui,
     app: &mut AppCtx,
     server: Uuid,
     editing: Option<Uuid>,
-    name: &mut String,
-    error: &mut Option<String>,
+    form: CategoryForm,
 ) -> bool {
     let ctx = ui.ctx().clone();
     let title = if editing.is_some() {
-        servers::category_rename_title()
+        servers::category_edit_title()
     } else {
         servers::category_create_title()
+    };
+    let wire = wire(app);
+    let shown = wire == Wire::Explicit;
+    let access_id = Id::unique(("category-access", server));
+    let talk_id = Id::unique(("category-talk", server));
+    for list in [access_id, talk_id] {
+        if ctx.data(|d| d.get_temp::<bool>(list)).unwrap_or(false)
+            && ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape))
+        {
+            ctx.data_mut(|d| d.insert_temp(list, false));
+        }
+    }
+    // A server left meanwhile takes its dialog along.
+    let Some(detail) = app.client.with_state(|s| s.detail(server).cloned()) else {
+        return false;
     };
     let mut done = false;
     let output = Modal::new(("category-dialog", server), title).show(
         &ctx,
         |ui| {
             ui.spacing_mut().item_spacing.y = 20.0;
-            let field = TextField::new("category-name", name)
+            let field = TextField::new("category-name", form.name)
                 .label(servers::form_name_label())
                 .autofocus(true)
                 .char_limit(100)
-                .error(error.as_deref())
+                .error(form.error.as_deref())
                 .show(ui);
             if field.response.changed() {
-                *error = None;
+                *form.error = None;
+            }
+            // A category's lists have "Nur Inhaber" but no single members
+            // and no "Sehen den Kanal" (GEL-99).
+            if shown {
+                let hint = servers::category_access_hint();
+                super::access::field(
+                    ui,
+                    access_id,
+                    List::See,
+                    hint,
+                    wire,
+                    &detail,
+                    None,
+                    form.access,
+                );
+                let talk = List::Talk;
+                super::access::field(
+                    ui,
+                    talk_id,
+                    talk,
+                    talk.hint(),
+                    wire,
+                    &detail,
+                    None,
+                    form.talk,
+                );
+            }
+            // The channels the lists would change, offered only on edit.
+            let differing: Vec<(Uuid, String)> = match editing {
+                Some(id) if shown => super::access::differing(&detail, id, form.access, form.talk)
+                    .into_iter()
+                    .map(|ch| (ch.id, channel_name(ch)))
+                    .collect(),
+                _ => Vec::new(),
+            };
+            if !differing.is_empty() {
+                apply_offer(ui, form.apply, &differing);
             }
             let mut submit = field.submitted;
             buttons(ui, |ui| {
@@ -1185,12 +1367,46 @@ fn category_dialog(
                 }
             });
             if submit {
-                match rules::validate_name(name) {
-                    Some(code) => *error = Some(rules::field_message("name", code)),
+                match rules::validate_name(form.name) {
+                    Some(code) => *form.error = Some(rules::field_message("name", code)),
                     None => {
+                        let name = form.name.trim();
+                        // A list goes when it changed, with its flag; a new
+                        // category's when it is not everyone (GEL-99).
+                        let lists = super::access::category_request(
+                            Edit {
+                                initial: Some(form.initial_access),
+                                value: form.access,
+                            },
+                            Edit {
+                                initial: Some(form.initial_talk),
+                                value: form.talk,
+                            },
+                            &detail,
+                        );
                         match editing {
-                            Some(id) => app.client.rename_category(server, id, name.trim()),
-                            None => app.client.create_category(server, name.trim()),
+                            Some(id) => {
+                                let patch = CategoryPatch {
+                                    name: (name != form.initial_name).then(|| name.to_owned()),
+                                    ..lists
+                                };
+                                let apply: Vec<Uuid> = if *form.apply {
+                                    differing.iter().map(|(id, _)| *id).collect()
+                                } else {
+                                    Vec::new()
+                                };
+                                let patch = (patch != CategoryPatch::default()).then_some(patch);
+                                if patch.is_some() || !apply.is_empty() {
+                                    app.client.update_category(server, id, patch, apply);
+                                }
+                            }
+                            None => app.client.create_category(
+                                server,
+                                CategoryPatch {
+                                    name: Some(name.to_owned()),
+                                    ..lists
+                                },
+                            ),
                         }
                         done = true;
                     }
@@ -1200,6 +1416,56 @@ fn category_dialog(
         None,
     );
     !(output.close_requested || done)
+}
+
+/// A channel as the category dialog lists it: "#name" for a text channel,
+/// a voice channel's name alone.
+fn channel_name(channel: &Channel) -> String {
+    match channel.kind {
+        ChannelKind::Voice => channel.name.clone(),
+        _ => format!("#{}", channel.name),
+    }
+}
+
+/// "Auch auf {n} Kanäle übertragen" (GEL-95): a checkbox, and under it the
+/// names of the channels it applies to.
+fn apply_offer(ui: &mut Ui, apply: &mut bool, channels: &[(Uuid, String)]) {
+    let c = Theme::of(ui.ctx()).c;
+    let label = servers::category_apply(channels.len() as u64);
+    ui.vertical(|ui| {
+        ui.spacing_mut().item_spacing.y = 6.0;
+        let width = ui.available_width();
+        let (row, _) = ui.allocate_exact_size(Vec2::new(width, 21.0), egui::Sense::hover());
+        let check = Rect::from_min_size(pos2(row.left(), row.center().y - 10.0), Vec2::splat(20.0));
+        ui.put(check, crate::widgets::Checkbox::new(apply).label(&label));
+        let block = Block::single(ui, &label, text::UI, c.text);
+        block.paint(ui.painter(), pos2(row.left() + 28.0, row.top()));
+        let hit = ui.interact(
+            Rect::from_min_size(
+                row.min + Vec2::new(28.0, 0.0),
+                Vec2::new(block.width(), 21.0),
+            ),
+            Id::unique("category-apply-label"),
+            egui::Sense::click(),
+        );
+        if hit.hovered() {
+            ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+        }
+        if hit.clicked() {
+            *apply = !*apply;
+        }
+        // The names line up with the label.
+        ui.horizontal(|ui| {
+            ui.add_space(28.0);
+            ui.vertical(|ui| {
+                ui.spacing_mut().item_spacing.y = 2.0;
+                for (_, name) in channels {
+                    let shown = text::label(ui, name, text::META, c.muted);
+                    shown.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Label, true, name));
+                }
+            });
+        });
+    });
 }
 
 /// "Neue Nachricht" (`NewMessageDialog`): anyone from the servers you
@@ -1457,12 +1723,20 @@ fn nobody_actions(ui: &mut Ui, discover: bool) -> Option<Way> {
 
 /// `Select` (components/ui/Select.tsx): a `.ui-field` box with the chosen
 /// name and a 14px chevron 11px from the right; a click lists the options.
-fn select(ui: &mut Ui, id: Id, options: &[(Option<Uuid>, String)], value: &mut Option<Uuid>) {
+fn select(
+    ui: &mut Ui,
+    id: Id,
+    name: &str,
+    options: &[(Option<Uuid>, String)],
+    value: &mut Option<Uuid>,
+) {
     let theme = Theme::of(ui.ctx());
     let c = theme.c;
     let mut open: bool = ui.data(|d| d.get_temp(id)).unwrap_or(false);
     let (rect, response) =
         ui.allocate_exact_size(Vec2::new(ui.available_width(), 37.0), egui::Sense::click());
+    // The `<label for>` of the web's select.
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::ComboBox, true, name));
     let rect = crate::widgets::snap(ui.ctx(), rect);
     if response.hovered() {
         ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
@@ -2163,6 +2437,9 @@ mod tests {
         let home: Uuid = HOME.parse().expect("id");
         open_channel(&harness.ctx.clone(), home, Some(&spiele), None);
         wait_for_label(&mut harness, "Zugriff");
+        // A server that has not named its version has no "Schreiben"
+        // (GEL-92).
+        assert!(harness.query_by_label("Schreiben").is_none());
         let trigger = harness.get_by_role_and_label(Role::Button, "Zugriff");
         assert!(
             trigger
@@ -2207,6 +2484,7 @@ mod tests {
             serde_json::from_str(body).expect("json")
         };
         assert_eq!(body["role_ids"], serde_json::json!([MODERATION]));
+        assert!(body.get("send_role_ids").is_none(), "{body}");
 
         // A new channel: "Alle Mitglieder" sends no `role_ids`; choosing
         // a role clears "Alle Mitglieder" and limits it.
@@ -2250,5 +2528,585 @@ mod tests {
             }
             harness.run_steps(4);
         }
+    }
+
+    /// GEL-92: a server of v0.19 has "Schreiben" for a text channel and
+    /// "Sprechen" for a voice channel under "Zugriff", with the same
+    /// checklist; everyone is "Alle, die den Kanal sehen". The submit sends
+    /// `send_role_ids` only when the list changed, both lists together.
+    #[test]
+    fn the_channel_dialog_sends_who_talks() {
+        use egui::accesskit::Role;
+        use egui_kittest::kittest::{NodeT, Queryable};
+        use parking_lot::Mutex;
+        use std::sync::Arc;
+
+        use crate::app::testkit::{
+            FakeApi, HOME, MODERATION, Reply, SPIELE, STAMMGAESTE, launcher, lena, wait_for,
+            wait_for_label, workspace,
+        };
+        use crate::platform::paths::testing::TempConfig;
+
+        const EVERYONE: &str = "Alle, die den Kanal sehen";
+        let _config = TempConfig::new("channel-talk");
+        let sent: Arc<Mutex<Vec<(String, String)>>> = Arc::default();
+        let log = sent.clone();
+        let api = FakeApi::start(true, move |method, path, body| {
+            if (method, path) == ("GET", "/auth/session") {
+                return Some(Reply::json(serde_json::json!({
+                    "user": lena(), "csrf_token": "csrf", "operator": false,
+                    "server_version": "0.19.0"
+                })));
+            }
+            if method == "PATCH" || method == "POST" {
+                log.lock()
+                    .push((format!("{method} {path}"), body.to_owned()));
+            }
+            workspace(method, path)
+        });
+        let body_of = |request: &str| -> serde_json::Value {
+            let sent = sent.lock();
+            let (_, body) = sent.iter().rfind(|(r, _)| r == request).expect("sent");
+            serde_json::from_str(body).expect("json")
+        };
+        let described = |h: &egui_kittest::Harness<'_, crate::Launcher>, label: &str| {
+            h.get_by_role_and_label(Role::Button, label)
+                .accesskit_node()
+                .description()
+                .unwrap_or_default()
+        };
+        let checked = |h: &egui_kittest::Harness<'_, crate::Launcher>, name: &str| {
+            h.get_by_role_and_label(Role::CheckBox, name)
+                .accesskit_node()
+                .toggled()
+                .is_some_and(|t| t == egui::accesskit::Toggled::True)
+        };
+        let mut harness = launcher(&api, &format!("/s/{HOME}/c/{SPIELE}"));
+        wait_for_label(&mut harness, "musik");
+        let home: Uuid = HOME.parse().expect("id");
+
+        // spiele: only Moderation writes; opened to all who see it.
+        let spiele: Channel = serde_json::from_value(serde_json::json!({
+            "id": SPIELE, "server_id": HOME, "category_id": null, "name": "spiele",
+            "kind": "text", "created_at": "2026-01-01T00:00:00Z",
+            "limited": true, "role_ids": [MODERATION, STAMMGAESTE],
+            "send_limited": true, "send_role_ids": [MODERATION],
+        }))
+        .expect("channel");
+        open_channel(&harness.ctx.clone(), home, Some(&spiele), None);
+        wait_for_label(&mut harness, "Schreiben");
+        assert!(harness.query_by_label("Sprechen").is_none());
+        assert!(
+            described(&harness, "Schreiben").starts_with("Moderation "),
+            "{}",
+            described(&harness, "Schreiben")
+        );
+        click_role(&mut harness, Role::Button, "Schreiben");
+        harness.run_steps(4);
+        assert!(!checked(&harness, EVERYONE));
+        assert!(checked(&harness, "Moderation"));
+        assert!(!checked(&harness, "Stammgäste"));
+        click_role(&mut harness, Role::CheckBox, EVERYONE);
+        harness.run_steps(4);
+        assert!(checked(&harness, EVERYONE));
+        harness.key_press(egui::Key::Escape);
+        harness.run_steps(4);
+        assert!(described(&harness, "Schreiben").starts_with(&format!("{EVERYONE} ")));
+        click_role(&mut harness, Role::Button, "Speichern");
+        let patch = format!("PATCH /channels/{SPIELE}");
+        wait_for(&mut harness, "the patch", |_| {
+            sent.lock().iter().any(|(r, _)| *r == patch)
+        });
+        let body = body_of(&patch);
+        assert_eq!(body["send_limited"], false, "{body}");
+        assert_eq!(body["send_role_ids"], serde_json::json!([]), "{body}");
+        assert!(body.get("role_ids").is_none(), "{body}");
+        assert!(body.get("limited").is_none(), "{body}");
+        harness.run_steps(4);
+
+        // A new voice channel: "Sprechen"; only Stammgäste speak, and
+        // everyone sees it.
+        open_channel(&harness.ctx.clone(), home, None, None);
+        wait_for_label(&mut harness, "Schreiben");
+        harness.run_steps(4);
+        click_role(&mut harness, Role::RadioButton, "Sprache");
+        harness.run_steps(4);
+        assert!(harness.query_by_label("Schreiben").is_none());
+        assert!(described(&harness, "Sprechen").starts_with(&format!("{EVERYONE} ")));
+        harness
+            .get_by_role_and_label(Role::TextInput, "Name")
+            .focus();
+        harness.step();
+        harness
+            .get_by_role_and_label(Role::TextInput, "Name")
+            .type_text("Bühne");
+        harness.run_steps(2);
+        click_role(&mut harness, Role::Button, "Sprechen");
+        harness.run_steps(4);
+        click_role(&mut harness, Role::CheckBox, "Stammgäste");
+        harness.run_steps(4);
+        assert!(!checked(&harness, EVERYONE));
+        harness.key_press(egui::Key::Escape);
+        harness.run_steps(4);
+        click_role(&mut harness, Role::Button, "Erstellen");
+        let post = format!("POST /servers/{HOME}/channels");
+        wait_for(&mut harness, "the create", |_| {
+            sent.lock().iter().any(|(r, _)| *r == post)
+        });
+        let body = body_of(&post);
+        assert_eq!(body["kind"], "voice");
+        assert_eq!(body["send_limited"], true, "{body}");
+        assert_eq!(body["send_role_ids"], serde_json::json!([STAMMGAESTE]));
+        // A new channel sends both lists as shown (GEL-95): "Zugriff" open.
+        assert_eq!(body["limited"], false, "{body}");
+        assert_eq!(body["role_ids"], serde_json::json!([]), "{body}");
+    }
+
+    const TEXTKANAELE: &str = "00000000-0000-4000-8000-0000000000b1";
+    const PLAUDERN: &str = "00000000-0000-4000-8000-0000000000b3";
+    const MUSIK: &str = "00000000-0000-4000-8000-0000000000c4";
+
+    type Log = std::sync::Arc<parking_lot::Mutex<Vec<(String, String)>>>;
+
+    /// [`workspace`] on a v0.19 server that logs every write and the
+    /// detail's reads, with `lists` setting the categories' lists by index
+    /// (GEL-95).
+    fn category_api(
+        lists: &'static [(usize, &'static [&'static str], &'static [&'static str])],
+    ) -> (crate::app::testkit::FakeApi, Log) {
+        use crate::app::testkit::{FakeApi, HOME, Reply, lena, workspace};
+
+        let sent: Log = Log::default();
+        let log = sent.clone();
+        let api = FakeApi::start(true, move |method, path, body| {
+            if (method, path) == ("GET", "/auth/session") {
+                return Some(Reply::json(serde_json::json!({
+                    "user": lena(), "csrf_token": "csrf", "operator": false,
+                    "server_version": "0.19.0"
+                })));
+            }
+            if method != "GET" || path == format!("/servers/{HOME}") {
+                log.lock()
+                    .push((format!("{method} {path}"), body.to_owned()));
+            }
+            if path.ends_with("/apply-access") {
+                return Some(Reply::status(204, serde_json::Value::Null));
+            }
+            if method == "PATCH" && path.starts_with("/categories/") {
+                return Some(Reply::json(serde_json::json!({
+                    "id": PLAUDERN, "server_id": HOME, "name": "Plaudern",
+                    "created_at": "2026-01-01T00:00:00Z"
+                })));
+            }
+            let mut reply = workspace(method, path)?;
+            if (method, path) == ("GET", format!("/servers/{HOME}").as_str()) {
+                for (index, see, talk) in lists {
+                    let category = &mut reply.body["categories"][*index];
+                    category["limited"] = serde_json::json!(!see.is_empty());
+                    category["role_ids"] = serde_json::json!(see);
+                    category["send_limited"] = serde_json::json!(!talk.is_empty());
+                    category["send_role_ids"] = serde_json::json!(talk);
+                }
+            }
+            Some(reply)
+        });
+        (api, sent)
+    }
+
+    fn body_of(sent: &Log, request: &str) -> serde_json::Value {
+        let sent = sent.lock();
+        let (_, body) = sent.iter().rfind(|(r, _)| r == request).expect("sent");
+        serde_json::from_str(body).expect("json")
+    }
+
+    fn described(h: &egui_kittest::Harness<'_, crate::Launcher>, label: &str) -> String {
+        use egui_kittest::kittest::{NodeT, Queryable};
+        h.get_by_role_and_label(egui::accesskit::Role::Button, label)
+            .accesskit_node()
+            .description()
+            .unwrap_or_default()
+    }
+
+    /// Picks `role` in the open field `field`'s checklist, then closes it.
+    fn pick(harness: &mut egui_kittest::Harness<'_, crate::Launcher>, field: &str, role: &str) {
+        use egui::accesskit::Role;
+        click_role(harness, Role::Button, field);
+        harness.run_steps(4);
+        click_role(harness, Role::CheckBox, role);
+        harness.run_steps(4);
+        harness.key_press(egui::Key::Escape);
+        harness.run_steps(4);
+    }
+
+    /// GEL-95: the category dialog has "Zugriff" and "Schreiben und
+    /// Sprechen" and sends them. On edit it offers to apply them to exactly
+    /// the category's channels that differ, unchecked; only a check sends
+    /// those ids, after the category's patch.
+    #[test]
+    fn the_category_dialog_sends_its_lists_and_applies_them_when_checked() {
+        use egui::accesskit::Role;
+        use egui_kittest::kittest::{NodeT, Queryable};
+
+        use crate::app::testkit::{
+            HOME, MODERATION, SPIELE, STAMMGAESTE, launcher, wait_for, wait_for_label,
+        };
+        use crate::platform::paths::testing::TempConfig;
+
+        let _config = TempConfig::new("category-lists");
+        let (api, sent) = category_api(&[]);
+        let mut harness = launcher(&api, &format!("/s/{HOME}/c/{SPIELE}"));
+        wait_for_label(&mut harness, "musik");
+        let home: Uuid = HOME.parse().expect("id");
+
+        // A new category: both lists, no offer.
+        open_category(&harness.ctx.clone(), home, None);
+        wait_for_label(&mut harness, "Schreiben und Sprechen");
+        harness.run_steps(4);
+        assert!(described(&harness, "Zugriff").starts_with("Alle Mitglieder "));
+        assert!(
+            described(&harness, "Schreiben und Sprechen")
+                .starts_with("Alle, die den Kanal sehen Für neue Kanäle:")
+        );
+        harness
+            .get_by_role_and_label(Role::TextInput, "Name")
+            .type_text("Bühne");
+        harness.run_steps(2);
+        pick(&mut harness, "Zugriff", "Moderation");
+        pick(&mut harness, "Schreiben und Sprechen", "Stammgäste");
+        click_role(&mut harness, Role::Button, "Erstellen");
+        let post = format!("POST /servers/{HOME}/categories");
+        wait_for(&mut harness, "the create", |_| {
+            sent.lock().iter().any(|(r, _)| *r == post)
+        });
+        assert_eq!(
+            body_of(&sent, &post),
+            serde_json::json!({
+                "name": "Bühne", "limited": true, "role_ids": [MODERATION],
+                "send_limited": true, "send_role_ids": [STAMMGAESTE]
+            })
+        );
+        harness.run_steps(4);
+
+        // Plaudern is open; spiele in it is limited, musik is not.
+        let plaudern: Category = serde_json::from_value(serde_json::json!({
+            "id": PLAUDERN, "server_id": HOME, "name": "Plaudern",
+            "created_at": "2026-01-01T00:00:00Z"
+        }))
+        .expect("category");
+        let patch = format!("PATCH /categories/{PLAUDERN}");
+        let apply = format!("POST /categories/{PLAUDERN}/apply-access");
+        let reload = format!("GET /servers/{HOME}");
+        let checked = |h: &egui_kittest::Harness<'_, crate::Launcher>, name: &str| {
+            h.get_by_role_and_label(Role::CheckBox, name)
+                .accesskit_node()
+                .toggled()
+                .is_some_and(|t| t == egui::accesskit::Toggled::True)
+        };
+        for check in [false, true] {
+            open_category(&harness.ctx.clone(), home, Some(&plaudern));
+            wait_for_label(&mut harness, "Auch auf 1 Kanal übertragen");
+            assert!(harness.query_by_label("#spiele").is_some());
+            assert!(harness.query_by_label("#musik").is_none());
+            pick(&mut harness, "Zugriff", "Moderation");
+            const BOTH: &str = "Auch auf 2 Kanäle übertragen";
+            wait_for_label(&mut harness, BOTH);
+            assert!(harness.query_by_label("#spiele").is_some());
+            assert!(harness.query_by_label("#musik").is_some());
+            assert!(!checked(&harness, BOTH));
+            if check {
+                click_role(&mut harness, Role::CheckBox, BOTH);
+                harness.run_steps(4);
+                assert!(checked(&harness, BOTH));
+            }
+            let before = sent.lock().len();
+            click_role(&mut harness, Role::Button, "Speichern");
+            // The detail is read again once the save is through.
+            wait_for(&mut harness, "the save", |_| {
+                sent.lock()[before..].iter().any(|(r, _)| *r == reload)
+            });
+            let requests: Vec<String> = sent.lock()[before..]
+                .iter()
+                .map(|(r, _)| r.clone())
+                .collect();
+            assert_eq!(
+                body_of(&sent, &patch),
+                serde_json::json!({"limited": true, "role_ids": [MODERATION]})
+            );
+            if check {
+                assert_eq!(
+                    requests[..2],
+                    [patch.clone(), apply.clone()],
+                    "{requests:?}"
+                );
+                assert_eq!(
+                    body_of(&sent, &apply),
+                    serde_json::json!({"channel_ids": [SPIELE, MUSIK]})
+                );
+            } else {
+                assert_eq!(requests[0], patch, "{requests:?}");
+                assert!(!requests.contains(&apply), "{requests:?}");
+            }
+            harness.run_steps(4);
+        }
+    }
+
+    /// GEL-95: a new channel shows and sends the chosen category's lists,
+    /// also when the category changes in the dialog, until the user edits
+    /// one. Editing a channel, moving it included, keeps its own lists and
+    /// sends none.
+    #[test]
+    fn the_channel_dialog_takes_a_category_lists_only_for_a_new_channel() {
+        use egui::accesskit::Role;
+        use egui_kittest::kittest::Queryable;
+
+        use crate::app::testkit::{
+            HOME, MODERATION, SPIELE, STAMMGAESTE, click_last, launcher, wait_for, wait_for_label,
+        };
+        use crate::platform::paths::testing::TempConfig;
+
+        let _config = TempConfig::new("category-prefill");
+        // Plaudern: Moderation see, Stammgäste write; Textkanäle is open.
+        let (api, sent) = category_api(&[(2, &[MODERATION], &[STAMMGAESTE])]);
+        let mut harness = launcher(&api, &format!("/s/{HOME}/c/{SPIELE}"));
+        wait_for_label(&mut harness, "musik");
+        let home: Uuid = HOME.parse().expect("id");
+        let plaudern: Uuid = PLAUDERN.parse().expect("id");
+        let post = format!("POST /servers/{HOME}/channels");
+        let choose = |harness: &mut egui_kittest::Harness<'_, crate::Launcher>, name: &str| {
+            click_role(harness, Role::ComboBox, "Kategorie");
+            harness.run_steps(4);
+            click_last(harness, Role::Button, name);
+            harness.run_steps(4);
+        };
+        let name = |harness: &mut egui_kittest::Harness<'_, crate::Launcher>, name: &str| {
+            harness
+                .get_by_role_and_label(Role::TextInput, "Name")
+                .focus();
+            harness.step();
+            harness
+                .get_by_role_and_label(Role::TextInput, "Name")
+                .type_text(name);
+            harness.run_steps(2);
+        };
+
+        // Opened in Plaudern: its lists, sent as shown.
+        open_channel(&harness.ctx.clone(), home, None, Some(plaudern));
+        wait_for_label(&mut harness, "Schreiben");
+        harness.run_steps(4);
+        assert!(described(&harness, "Zugriff").starts_with("Moderation "));
+        assert!(described(&harness, "Schreiben").starts_with("Stammgäste "));
+        name(&mut harness, "neu");
+        // "Sehen den Kanal" lists who sees it, so the dialog runs past the
+        // window; Enter in "Name" saves it as the button does.
+        harness.key_press(egui::Key::Enter);
+        wait_for(&mut harness, "the create", |_| {
+            sent.lock().iter().any(|(r, _)| *r == post)
+        });
+        let body = body_of(&sent, &post);
+        assert_eq!(body["category_id"], PLAUDERN);
+        assert_eq!(body["limited"], true, "{body}");
+        assert_eq!(body["role_ids"], serde_json::json!([MODERATION]), "{body}");
+        assert_eq!(body["member_ids"], serde_json::json!([]), "{body}");
+        assert_eq!(
+            body["send_role_ids"],
+            serde_json::json!([STAMMGAESTE]),
+            "{body}"
+        );
+        harness.run_steps(4);
+
+        // Chosen in the dialog: the lists follow, until "Zugriff" is
+        // edited; everyone then goes along as `limited: false`.
+        open_channel(&harness.ctx.clone(), home, None, None);
+        wait_for_label(&mut harness, "Schreiben");
+        harness.run_steps(4);
+        assert!(described(&harness, "Zugriff").starts_with("Alle Mitglieder "));
+        choose(&mut harness, "Plaudern");
+        assert!(described(&harness, "Zugriff").starts_with("Moderation "));
+        assert!(described(&harness, "Schreiben").starts_with("Stammgäste "));
+        pick(&mut harness, "Zugriff", "Alle Mitglieder");
+        choose(&mut harness, "Textkanäle");
+        choose(&mut harness, "Plaudern");
+        assert!(described(&harness, "Zugriff").starts_with("Alle Mitglieder "));
+        assert!(described(&harness, "Schreiben").starts_with("Stammgäste "));
+        name(&mut harness, "offen");
+        click_role(&mut harness, Role::Button, "Erstellen");
+        wait_for(&mut harness, "the second create", |_| {
+            sent.lock().iter().filter(|(r, _)| *r == post).count() == 2
+        });
+        let body = body_of(&sent, &post);
+        assert_eq!(body["category_id"], PLAUDERN);
+        assert_eq!(body["limited"], false, "{body}");
+        assert_eq!(body["role_ids"], serde_json::json!([]), "{body}");
+        assert_eq!(
+            body["send_role_ids"],
+            serde_json::json!([STAMMGAESTE]),
+            "{body}"
+        );
+        harness.run_steps(4);
+
+        // musik, open, in Plaudern: its own lists; moved, it sends none.
+        let musik: Channel = serde_json::from_value(serde_json::json!({
+            "id": MUSIK, "server_id": HOME, "category_id": PLAUDERN, "name": "musik",
+            "kind": "text", "created_at": "2026-01-01T00:00:00Z",
+            "limited": false, "role_ids": [],
+        }))
+        .expect("channel");
+        open_channel(&harness.ctx.clone(), home, Some(&musik), Some(plaudern));
+        wait_for_label(&mut harness, "Schreiben");
+        harness.run_steps(4);
+        assert!(described(&harness, "Zugriff").starts_with("Alle Mitglieder "));
+        choose(&mut harness, "Textkanäle");
+        choose(&mut harness, "Plaudern");
+        assert!(described(&harness, "Zugriff").starts_with("Alle Mitglieder "));
+        choose(&mut harness, "Textkanäle");
+        click_role(&mut harness, Role::Button, "Speichern");
+        let patch = format!("PATCH /channels/{MUSIK}");
+        wait_for(&mut harness, "the move", |_| {
+            sent.lock().iter().any(|(r, _)| *r == patch)
+        });
+        assert_eq!(
+            body_of(&sent, &patch),
+            serde_json::json!({"name": "musik", "category_id": TEXTKANAELE})
+        );
+    }
+
+    /// GEL-99, on a server of v0.19: "Zugriff" has "Nur Inhaber", which
+    /// unchecking the last role leaves; while limited, single members are
+    /// found by name and added; "Sehen den Kanal" follows the unsaved
+    /// choice; the save sends the flag, roles and members. The hint under
+    /// the roles leads to Server settings > Rollen.
+    #[test]
+    fn the_channel_dialog_opens_a_channel_to_single_members() {
+        use egui::accesskit::Role;
+        use egui_kittest::kittest::{NodeT, Queryable};
+        use parking_lot::Mutex;
+        use std::sync::Arc;
+
+        use crate::app::testkit::{
+            FakeApi, HOME, MODERATION, Reply, SPIELE, STAMMGAESTE, launcher, lena, wait_for,
+            wait_for_label, workspace,
+        };
+        use crate::platform::paths::testing::TempConfig;
+
+        const JONAS: &str = "00000000-0000-4000-8000-000000000038";
+        const ADA: &str = "00000000-0000-4000-8000-000000000039";
+        let _config = TempConfig::new("channel-members");
+        let sent: Arc<Mutex<Vec<(String, String)>>> = Arc::default();
+        let log = sent.clone();
+        let api = FakeApi::start(true, move |method, path, body| {
+            if (method, path) == ("GET", "/auth/session") {
+                return Some(Reply::json(serde_json::json!({
+                    "user": lena(), "csrf_token": "csrf", "operator": false,
+                    "server_version": "0.19.0"
+                })));
+            }
+            if method == "PATCH" || method == "POST" {
+                log.lock()
+                    .push((format!("{method} {path}"), body.to_owned()));
+            }
+            let mut reply = workspace(method, path)?;
+            if (method, path) == ("GET", &format!("/servers/{HOME}")) {
+                let members = reply.body["members"].as_array_mut().expect("members");
+                for (user, name, roles) in [
+                    (JONAS, "Jonas", serde_json::json!([MODERATION])),
+                    (ADA, "Ada", serde_json::json!([])),
+                ] {
+                    members.push(serde_json::json!({
+                        "user_id": user, "name": name, "avatar_url": null,
+                        "joined_at": "2026-01-01T00:00:00Z", "status_text": null,
+                        "accent_color": null, "avatar_decoration": null, "role": "member",
+                        "role_ids": roles
+                    }));
+                }
+            }
+            Some(reply)
+        });
+        let checked = |h: &egui_kittest::Harness<'_, crate::Launcher>, name: &str| {
+            h.get_by_role_and_label(Role::CheckBox, name)
+                .accesskit_node()
+                .toggled()
+                .is_some_and(|t| t == egui::accesskit::Toggled::True)
+        };
+        let mut harness = launcher(&api, &format!("/s/{HOME}/c/{SPIELE}"));
+        wait_for_label(&mut harness, "musik");
+        let home: Uuid = HOME.parse().expect("id");
+        let spiele: Channel = serde_json::from_value(serde_json::json!({
+            "id": SPIELE, "server_id": HOME, "category_id": null, "name": "spiele",
+            "kind": "text", "created_at": "2026-01-01T00:00:00Z",
+            "limited": true, "role_ids": [MODERATION, STAMMGAESTE], "member_ids": [],
+        }))
+        .expect("channel");
+        open_channel(&harness.ctx.clone(), home, Some(&spiele), None);
+        wait_for_label(&mut harness, "Sehen den Kanal 2");
+        harness.get_by_label("Lena, Inhaber");
+        harness.get_by_label("Jonas");
+        assert!(harness.query_by_label("Ada").is_none());
+
+        // Both roles unchecked: "Nur Inhaber", not "Alle Mitglieder".
+        click_role(&mut harness, Role::Button, "Zugriff");
+        harness.run_steps(4);
+        assert!(!checked(&harness, "Nur Inhaber"));
+        click_role(&mut harness, Role::CheckBox, "Moderation");
+        harness.run_steps(2);
+        click_role(&mut harness, Role::CheckBox, "Stammgäste");
+        harness.run_steps(4);
+        assert!(checked(&harness, "Nur Inhaber"));
+        assert!(!checked(&harness, "Alle Mitglieder"));
+        harness.key_press(egui::Key::Escape);
+        harness.run_steps(4);
+        wait_for_label(&mut harness, "Sehen den Kanal 1");
+        assert!(harness.query_by_label("Jonas").is_none());
+
+        // Ada, found by name, sees it as a single member.
+        harness
+            .get_by_role_and_label(Role::TextInput, "Mitglieder suchen")
+            .focus();
+        harness.step();
+        harness
+            .get_by_role_and_label(Role::TextInput, "Mitglieder suchen")
+            .type_text("ad");
+        harness.run_steps(4);
+        assert!(harness.query_by_label("Jonas hinzufügen").is_none());
+        click_role(&mut harness, Role::Button, "Ada hinzufügen");
+        wait_for_label(&mut harness, "Sehen den Kanal 2");
+        harness.get_by_role_and_label(Role::Button, "Ada entfernen");
+        harness.get_by_label("Ada");
+        click_role(&mut harness, Role::Button, "Speichern");
+        let patch = format!("PATCH /channels/{SPIELE}");
+        wait_for(&mut harness, "the patch", |_| {
+            sent.lock().iter().any(|(r, _)| *r == patch)
+        });
+        let body: serde_json::Value = {
+            let sent = sent.lock();
+            let (_, body) = sent.iter().find(|(r, _)| *r == patch).expect("patch");
+            serde_json::from_str(body).expect("json")
+        };
+        assert_eq!(body["limited"], true, "{body}");
+        assert_eq!(body["role_ids"], serde_json::json!([]), "{body}");
+        assert_eq!(body["member_ids"], serde_json::json!([ADA]), "{body}");
+        assert!(body.get("send_limited").is_none(), "{body}");
+        harness.run_steps(4);
+
+        // The owner may manage the server: the hint is a link to Rollen.
+        open_channel(&harness.ctx.clone(), home, Some(&spiele), None);
+        wait_for_label(&mut harness, "Zugriff");
+        click_role(&mut harness, Role::Button, "Zugriff");
+        harness.run_steps(4);
+        let link = "Rollen legst du in den Servereinstellungen an.";
+        assert!(harness.query_by_role_and_label(Role::Link, link).is_some());
+        click_role(&mut harness, Role::Link, link);
+        wait_for(&mut harness, "server settings", |h| {
+            h.query_by_role_and_label(Role::Heading, "Kanal bearbeiten")
+                .is_none()
+        });
+        let location = harness
+            .state_mut()
+            .app()
+            .expect("app")
+            .nav()
+            .location()
+            .clone();
+        assert_eq!(location.path, format!("/s/{HOME}/settings"));
+        assert_eq!(location.fragment, "server-settings-rollen");
     }
 }

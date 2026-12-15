@@ -144,7 +144,7 @@ async fn manage_messages_lets_a_member_delete_foreign_rows(pool: PgPool) {
             Method::PATCH,
             &format!("/api/servers/{server_id}"),
             Some(json!({
-                "member_permissions": ["send_messages", "manage_messages"]
+                "member_permissions": ["view_channels", "send_messages", "manage_messages"]
             })),
         )
         .await;
@@ -401,31 +401,77 @@ async fn kick_and_ban_are_admin_only_and_cannot_target_owner(pool: PgPool) {
     assert_eq!(missing.body["fields"]["user_id"], "required");
 }
 
-#[sqlx::test]
-async fn moderate_members_member_can_kick(pool: PgPool) {
-    let (mut owner, mut member) = two_users(pool.clone()).await;
+/// A role the owner creates and gives to `member`; its id.
+async fn give_role(
+    owner: &mut Client,
+    member: &mut Client,
+    server_id: &str,
+    name: &str,
+    permissions: Value,
+) -> String {
+    let res = owner
+        .send(
+            Method::POST,
+            &format!("/api/servers/{server_id}/roles"),
+            Some(json!({ "name": name, "color": "blue", "permissions": permissions })),
+        )
+        .await;
+    assert_eq!(res.status, StatusCode::CREATED, "{}", res.body);
+    let role = res.body["id"].as_str().unwrap().to_owned();
+    let user = me_id(member).await;
+    let res = owner
+        .send(
+            Method::PUT,
+            &format!("/api/servers/{server_id}/members/{user}/roles"),
+            Some(json!({ "role_ids": [role] })),
+        )
+        .await;
+    assert_eq!(res.status, StatusCode::OK, "{}", res.body);
+    role
+}
+
+async fn third_member(pool: PgPool, owner: &mut Client, server_id: &str) -> Client {
     let mut other = Client::new(pool);
     other.bootstrap().await;
     let res = other
         .register("other@example.com", "password123", "Cara")
         .await;
     assert_eq!(res.status, StatusCode::CREATED, "{}", res.body);
+    invite_and_join(owner, &mut other, server_id).await;
+    other
+}
 
+async fn moderate(
+    client: &mut Client,
+    server_id: &str,
+    action: &str,
+    target: &str,
+) -> common::Response {
+    client
+        .send(
+            Method::POST,
+            &format!("/api/servers/{server_id}/{action}"),
+            Some(json!({ "user_id": target })),
+        )
+        .await
+}
+
+/// GEL-317: moderate_members through a role reaches a member without one.
+#[sqlx::test]
+async fn moderate_members_member_can_kick(pool: PgPool) {
+    let (mut owner, mut member) = two_users(pool.clone()).await;
     let server = server_with_member(&mut owner, &mut member).await;
     let server_id = server["id"].as_str().unwrap();
-    invite_and_join(&mut owner, &mut other, server_id).await;
+    let mut other = third_member(pool, &mut owner, server_id).await;
     let other_id = me_id(&mut other).await;
-
-    let granted = owner
-        .send(
-            Method::PATCH,
-            &format!("/api/servers/{server_id}"),
-            Some(json!({
-                "member_permissions": ["moderate_members", "send_messages"]
-            })),
-        )
-        .await;
-    assert_eq!(granted.status, StatusCode::OK, "{}", granted.body);
+    give_role(
+        &mut owner,
+        &mut member,
+        server_id,
+        "Moderation",
+        json!(["moderate_members"]),
+    )
+    .await;
 
     let kicked = member
         .send(
@@ -435,6 +481,74 @@ async fn moderate_members_member_can_kick(pool: PgPool) {
         )
         .await;
     assert_eq!(kicked.status, StatusCode::NO_CONTENT, "{}", kicked.body);
+}
+
+/// GEL-317: kick and ban reach only members ranked below the caller.
+#[sqlx::test]
+async fn kick_and_ban_reach_only_members_ranked_below(pool: PgPool) {
+    let (mut owner, mut member) = two_users(pool.clone()).await;
+    let server = server_with_member(&mut owner, &mut member).await;
+    let server_id = server["id"].as_str().unwrap();
+    let mut other = third_member(pool.clone(), &mut owner, server_id).await;
+    let other_id = me_id(&mut other).await;
+    let member_id = me_id(&mut member).await;
+
+    // Both hold no role: equal rank, even with the flag from the base role.
+    let res = owner
+        .send(
+            Method::PATCH,
+            &format!("/api/servers/{server_id}"),
+            Some(json!({ "member_permissions": ["view_channels", "moderate_members", "send_messages"] })),
+        )
+        .await;
+    assert_eq!(res.status, StatusCode::OK, "{}", res.body);
+    for action in ["kick", "ban"] {
+        let res = moderate(&mut member, server_id, action, &other_id).await;
+        assert_eq!(res.status, StatusCode::FORBIDDEN, "{action}: {}", res.body);
+        assert_eq!(res.body["error"], "role_hierarchy", "{action}");
+    }
+
+    // Cara above Bob, then on the same role: still refused.
+    let higher = give_role(&mut owner, &mut other, server_id, "Leitung", json!([])).await;
+    let mods = give_role(
+        &mut owner,
+        &mut member,
+        server_id,
+        "Moderation",
+        json!(["moderate_members"]),
+    )
+    .await;
+    let set_other = |roles: Value| {
+        let path = format!("/api/servers/{server_id}/members/{other_id}/roles");
+        (path, json!({ "role_ids": roles }))
+    };
+    for roles in [json!([higher]), json!([mods])] {
+        let (path, body) = set_other(roles.clone());
+        let res = owner.send(Method::PUT, &path, Some(body)).await;
+        assert_eq!(res.status, StatusCode::OK, "{}", res.body);
+        for action in ["kick", "ban"] {
+            let res = moderate(&mut member, server_id, action, &other_id).await;
+            assert_eq!(res.body["error"], "role_hierarchy", "{action} {roles}");
+        }
+    }
+
+    // A role below Bob's: he may ban; someone outside the server too.
+    let lower = give_role(&mut owner, &mut other, server_id, "Gäste", json!([])).await;
+    let res = moderate(&mut member, server_id, "ban", &other_id).await;
+    assert_eq!(res.status, StatusCode::NO_CONTENT, "{lower}: {}", res.body);
+    let mut stranger = Client::new(pool);
+    stranger.bootstrap().await;
+    let res = stranger
+        .register("stranger@example.com", "password123", "Dora")
+        .await;
+    assert_eq!(res.status, StatusCode::CREATED, "{}", res.body);
+    let stranger_id = me_id(&mut stranger).await;
+    let res = moderate(&mut member, server_id, "ban", &stranger_id).await;
+    assert_eq!(res.status, StatusCode::NO_CONTENT, "{}", res.body);
+
+    // The owner reaches everyone.
+    let res = moderate(&mut owner, server_id, "kick", &member_id).await;
+    assert_eq!(res.status, StatusCode::NO_CONTENT, "{}", res.body);
 }
 
 /// v0.10: kick, ban and the ban list moved from manage_server to
@@ -450,7 +564,7 @@ async fn manage_server_alone_cannot_moderate(pool: PgPool) {
         .send(
             Method::PATCH,
             &format!("/api/servers/{server_id}"),
-            Some(json!({ "member_permissions": ["manage_server", "send_messages"] })),
+            Some(json!({ "member_permissions": ["view_channels", "manage_server", "send_messages"] })),
         )
         .await;
     assert_eq!(granted.status, StatusCode::OK, "{}", granted.body);

@@ -6,8 +6,8 @@
 //! other member holds the base role "Alle Mitglieder" (`member_permissions`)
 //! plus their custom roles (`roles`, v0.10), and their flags are the union.
 //! Kick/ban need `moderate_members`; deleting someone else's message needs
-//! `manage_messages`. No per-channel overwrites: a channel is only limited to
-//! roles or not.
+//! `manage_messages`. No general per-channel overwrites: a channel only has
+//! two role lists, who sees it and who writes or speaks in it (GEL-92).
 
 pub mod access;
 pub mod channel;
@@ -21,7 +21,7 @@ pub mod validate;
 
 use axum::Router;
 use axum::extract::State;
-use axum::http::StatusCode;
+use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Json, Response};
 use axum::routing::{get, post};
 use chrono::{DateTime, Utc};
@@ -31,6 +31,7 @@ use tracing::{info, warn};
 use uuid::Uuid;
 
 use crate::auth::session::CurrentUser;
+use crate::client_version;
 use crate::error::{ApiError, FieldErrors};
 use crate::gateway::{EventKind, Recheck, publish_server};
 use crate::i18n;
@@ -40,7 +41,7 @@ use crate::state::AppState;
 
 use self::channel::{Category, Channel, ChannelKind};
 use self::membership::{Membership, Role};
-use self::permissions::{Permission, Permissions};
+use self::permissions::{NEW_FLAGS_SINCE, Permission, Permissions};
 
 pub fn router() -> Router<AppState> {
     Router::new()
@@ -289,8 +290,9 @@ async fn load_detail(db: &PgPool, member: Membership) -> Result<ServerDetail, Ap
 }
 
 /// What of the server's layout the caller sees: the channels [`Membership::sees`]
-/// allows, and the categories minus those that hold channels, all of them
-/// hidden. Empty categories stay, so `manage_channels` holders can fill them.
+/// allows, and the categories that hold one of them or, holding no hidden
+/// channel, that [`Membership::sees_category`] allows (GEL-95). Empty open
+/// categories stay, so `manage_channels` holders can fill them.
 fn visible_to(
     member: &Membership,
     categories: Vec<Category>,
@@ -306,7 +308,7 @@ fn visible_to(
                 list.iter()
                     .any(|channel| channel.category_id == Some(category.id))
             };
-            holds(&channels) || !holds(&hidden)
+            holds(&channels) || (!holds(&hidden) && member.sees_category(category))
         })
         .collect();
     (categories, channels)
@@ -400,6 +402,7 @@ async fn update_server(
     State(state): State<AppState>,
     CurrentUser(user): CurrentUser,
     Id(server_id): Id,
+    headers: HeaderMap,
     Body(body): Body<UpdateServerBody>,
 ) -> Result<Json<ServerView>, ApiError> {
     let mut tx = membership::lock_server(&state.db, server_id, true).await?;
@@ -408,10 +411,20 @@ async fn update_server(
 
     let mut errors = FieldErrors::new();
     let name = body.name.and_then(|raw| validate::name(&raw, &mut errors));
+    let before_new_flags = client_version::predates(&headers, NEW_FLAGS_SINCE);
     let member_permissions = body
         .member_permissions
-        .and_then(|names| validate::permissions(&names, "member_permissions", &mut errors));
+        .and_then(|names| validate::permissions(&names, "member_permissions", &mut errors))
+        .map(|flags| flags.as_meant(member.server.member_permissions, before_new_flags));
+    if member_permissions.is_some_and(|flags| flags.contains(Permission::Administrator)) {
+        // Only custom roles carry it (GEL-319): everyone would be one.
+        errors.insert("member_permissions", "invalid");
+    }
     validate::finish(errors)?;
+    if let Some(flags) = member_permissions {
+        // Only a flag switched on is a grant (GEL-317).
+        member.require_held(flags.minus(member.server.member_permissions))?;
+    }
     if name.is_none() && member_permissions.is_none() {
         return Ok(Json(member.into()));
     }
@@ -439,6 +452,7 @@ async fn update_server(
         info!(server_id = %server_id, member_permissions = %flags, "member permissions changed");
     }
     if let Some(before) = &before {
+        membership::require_still_manages(&mut tx, server_id, user.id).await?;
         let after = access::snapshot(&mut tx, server_id).await?;
         access::after_change(&state, server_id, before, &after).await?;
     }

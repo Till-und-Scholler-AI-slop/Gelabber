@@ -349,9 +349,16 @@ impl Sfu {
         if epoch.is_nil() {
             return Err(SfuError::Forbidden);
         }
-        // Going live (a screen and its sound) needs the ticket's go_live
-        // bit, not only the API's publish check.
-        if !matches!(kind, SourceKind::Mic | SourceKind::Camera) && !peer.authority.claim.g {
+        // Each source needs the ticket's bit, not only the API's publish
+        // check: the microphone `a` (speak), the camera `v`, and going live
+        // (a screen and its sound) `g`.
+        let claim = &peer.authority.claim;
+        let allowed = match kind {
+            SourceKind::Mic => claim.a,
+            SourceKind::Camera => claim.v,
+            SourceKind::Screen | SourceKind::ScreenAudio => claim.g,
+        };
+        if !allowed {
             return Err(SfuError::Forbidden);
         }
         let mut parameters: RtpParameters =

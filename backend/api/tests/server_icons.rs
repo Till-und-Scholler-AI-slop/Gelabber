@@ -146,7 +146,7 @@ async fn needs_manage_server_and_a_small_raster_image(pool: PgPool) {
         .send(
             Method::PATCH,
             &format!("/api/servers/{server}"),
-            Some(json!({ "member_permissions": ["manage_server", "send_messages"] })),
+            Some(json!({ "member_permissions": ["view_channels", "manage_server", "send_messages"] })),
         )
         .await;
     assert_eq!(res.status, StatusCode::OK, "{}", res.body);

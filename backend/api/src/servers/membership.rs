@@ -1,26 +1,29 @@
 //! Who the caller is inside a server, and what they may do there.
 
+use std::cmp::Ordering;
 use std::collections::HashMap;
 use std::time::Duration;
 
+use chrono::{DateTime, Utc};
 use serde::Serialize;
-use sqlx::{FromRow, PgPool};
+use sqlx::{FromRow, PgConnection, PgPool};
 use uuid::Uuid;
 
 use crate::error::ApiError;
 
 use super::ServerRow;
-use super::channel::Channel;
+use super::channel::{Category, Channel};
 use super::permissions::{Permission, Permissions};
 
 /// The select list that builds a [`Membership`], over `servers s` joined
-/// with the caller's `server_members m`: the server row, the caller, their
-/// custom role ids by position, the bit-or of those roles' flags and
-/// whether an operator blocked the server.
+/// with the caller's `server_members m`: the server row, the caller, when
+/// they joined, their custom role ids by position, the bit-or of those
+/// roles' flags, the smallest position among those roles and whether an
+/// operator blocked the server.
 macro_rules! membership_columns {
     () => {
         "s.id, s.name, s.owner_id, s.member_permissions, s.icon_url, s.created_at, \
-         m.user_id, s.blocked_at IS NOT NULL AS blocked, \
+         m.user_id, m.joined_at, s.blocked_at IS NOT NULL AS blocked, \
          ARRAY(SELECT mr.role_id FROM server_member_roles mr \
                  JOIN server_roles r ON r.id = mr.role_id \
                 WHERE mr.server_id = m.server_id AND mr.user_id = m.user_id \
@@ -28,7 +31,10 @@ macro_rules! membership_columns {
          COALESCE((SELECT bit_or(r.permissions) FROM server_member_roles mr \
                      JOIN server_roles r ON r.id = mr.role_id \
                     WHERE mr.server_id = m.server_id AND mr.user_id = m.user_id), 0) \
-             AS role_permissions"
+             AS role_permissions, \
+         (SELECT min(r.position) FROM server_member_roles mr \
+            JOIN server_roles r ON r.id = mr.role_id \
+           WHERE mr.server_id = m.server_id AND mr.user_id = m.user_id) AS top_position"
     };
 }
 pub(crate) use membership_columns;
@@ -48,6 +54,7 @@ pub struct Membership {
     #[sqlx(flatten)]
     pub server: ServerRow,
     pub user_id: Uuid,
+    pub joined_at: DateTime<Utc>,
     /// An operator blocked the server (`servers.blocked_at`). Only
     /// [`load_even_blocked`] and the server list hand out such a membership.
     pub blocked: bool,
@@ -56,6 +63,61 @@ pub struct Membership {
     /// The union of those roles' flags.
     #[sqlx(try_from = "i32")]
     pub role_permissions: Permissions,
+    /// The smallest `position` among those roles; `None` without one.
+    pub top_position: Option<i32>,
+}
+
+/// Where a member stands in the server's role order (GEL-317). Custom roles
+/// rank by `position`, the lowest highest; the owner stands above every role
+/// and a member without custom roles below all of them. "Alle Mitglieder"
+/// ranks below every member. Every hierarchy check goes through
+/// [`Rank::outranks`] or [`Rank::outranks_role`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Rank {
+    /// Holds no custom role.
+    Base,
+    /// The smallest `position` among the custom roles held.
+    Role(i32),
+    Owner,
+}
+
+impl Rank {
+    fn tier(self) -> u8 {
+        match self {
+            Self::Base => 0,
+            Self::Role(_) => 1,
+            Self::Owner => 2,
+        }
+    }
+
+    /// Strictly above: nobody outranks an equal, so neither themselves nor
+    /// a member whose top role they share.
+    pub fn outranks(self, other: Rank) -> bool {
+        self > other
+    }
+
+    /// Whether a member of this rank may edit, delete, assign, remove or
+    /// move the custom role at `position`. Their own top role is not below
+    /// them.
+    pub fn outranks_role(self, position: i32) -> bool {
+        self.outranks(Self::Role(position))
+    }
+}
+
+impl Ord for Rank {
+    fn cmp(&self, other: &Self) -> Ordering {
+        match (self, other) {
+            // The lower position ranks higher.
+            (Self::Role(a), Self::Role(b)) => b.cmp(a),
+            _ => self.tier().cmp(&other.tier()),
+        }
+    }
+}
+
+impl PartialOrd for Rank {
+    fn partial_cmp(&self, other: &Self) -> Option<Ordering> {
+        Some(self.cmp(other))
+    }
 }
 
 impl Membership {
@@ -67,35 +129,125 @@ impl Membership {
         }
     }
 
-    /// A membership that holds no custom role: the owner, or a member right
-    /// after creating or joining the server.
+    /// A membership that holds no custom role: the creator right after
+    /// creating the server, who joined as it was made.
     pub fn base(server: ServerRow, user_id: Uuid) -> Self {
         Self {
+            joined_at: server.created_at,
             server,
             user_id,
             blocked: false,
             role_ids: Vec::new(),
             role_permissions: Permissions::NONE,
+            top_position: None,
+        }
+    }
+
+    pub fn rank(&self) -> Rank {
+        match (self.role(), self.top_position) {
+            (Role::Owner, _) => Rank::Owner,
+            (Role::Member, Some(position)) => Rank::Role(position),
+            (Role::Member, None) => Rank::Base,
+        }
+    }
+
+    /// `403 role_hierarchy` unless the caller outranks the custom role at
+    /// `position`.
+    pub fn require_outranks_role(&self, position: i32) -> Result<(), ApiError> {
+        if self.rank().outranks_role(position) {
+            Ok(())
+        } else {
+            Err(ApiError::RoleHierarchy)
+        }
+    }
+
+    /// `403 role_hierarchy` unless the caller outranks the member.
+    pub fn require_outranks(&self, target: &Membership) -> Result<(), ApiError> {
+        if self.rank().outranks(target.rank()) {
+            Ok(())
+        } else {
+            Err(ApiError::RoleHierarchy)
+        }
+    }
+
+    /// Whether a write may change a role's flags from `from` to `to`:
+    /// `403 administrator_owner_only` when it switches `administrator` on or
+    /// off and the caller is not the owner, else [`Self::require_held`] for
+    /// the flags it switches on. Taking away a flag one lacks is fine.
+    pub fn require_may_change(&self, from: Permissions, to: Permissions) -> Result<(), ApiError> {
+        let toggles =
+            from.contains(Permission::Administrator) != to.contains(Permission::Administrator);
+        if toggles && self.role() != Role::Owner {
+            return Err(ApiError::AdministratorOwnerOnly);
+        }
+        self.require_held(to.minus(from))
+    }
+
+    /// `403 permission_not_held` unless the caller holds every flag in
+    /// `granted`. The owner and administrators hold them all.
+    pub fn require_held(&self, granted: Permissions) -> Result<(), ApiError> {
+        if granted.minus(self.permissions()) == Permissions::NONE {
+            Ok(())
+        } else {
+            Err(ApiError::PermissionNotHeld)
         }
     }
 
     /// Effective flags: everything for the owner, the base role
     /// ("Alle Mitglieder", the server's member mask) plus the caller's roles
-    /// for everybody else.
+    /// for everybody else, and everything again with `administrator`. The
+    /// same rule as the SQL function `server_member_bits`.
     pub fn permissions(&self) -> Permissions {
         match self.role() {
             Role::Owner => Permissions::ALL,
-            Role::Member => self.server.member_permissions.union(self.role_permissions),
+            Role::Member => self
+                .server
+                .member_permissions
+                .union(self.role_permissions)
+                .effective(),
         }
     }
 
-    /// Whether the caller may see the channel: the owner sees every channel,
-    /// everybody else an unlimited one or one limited to a role they hold.
-    /// The same rule as the SQL function `channel_visible_to`.
+    /// Whether the caller may see the channel: the owner and administrators
+    /// see every channel. Everybody else needs `view_channels` (GEL-103) and
+    /// then sees an unlimited channel, one limited to a role they hold or
+    /// one opened to them alone (GEL-99); without the flag they see none.
+    /// The same rule as the SQL function `channel_visible_to`; keep the two
+    /// identical.
     pub fn sees(&self, channel: &Channel) -> bool {
-        self.role() == Role::Owner
-            || !channel.limited
-            || channel.role_ids.iter().any(|id| self.role_ids.contains(id))
+        self.can(Permission::ViewChannels)
+            && (self.admitted(channel.limited, &channel.role_ids)
+                || channel.member_ids.contains(&self.user_id))
+    }
+
+    /// Whether the caller may see the category by its own list (GEL-95),
+    /// by the rule of [`Self::sees`], `view_channels` included; a category
+    /// has no single members.
+    pub fn sees_category(&self, category: &Category) -> bool {
+        self.can(Permission::ViewChannels) && self.admitted(category.limited, &category.role_ids)
+    }
+
+    /// Whether the channel's rule lets the caller write in it (text) or
+    /// speak in it (voice), GEL-92: the owner and administrators always,
+    /// everybody else in a channel that is not send-limited or one limited
+    /// to a role they hold. `send_messages` and `speak` are checked apart.
+    /// The same rule as the SQL function `channel_talks_to`.
+    pub fn talks_in(&self, channel: &Channel) -> bool {
+        self.admitted(channel.send_limited, &channel.send_role_ids)
+    }
+
+    /// The rule of every role list: the owner and administrators always,
+    /// everybody else when it is open or names a role they hold.
+    fn admitted(&self, limited: bool, role_ids: &[Uuid]) -> bool {
+        self.can(Permission::Administrator)
+            || !limited
+            || role_ids.iter().any(|id| self.role_ids.contains(id))
+    }
+
+    /// The oldest moment the caller reads messages from: `None` with
+    /// `read_history`, else when they joined (GEL-329).
+    pub fn history_from(&self) -> Option<DateTime<Utc>> {
+        (!self.can(Permission::ReadHistory)).then_some(self.joined_at)
     }
 
     pub fn can(&self, permission: Permission) -> bool {
@@ -123,6 +275,8 @@ impl Membership {
 
 fn denied_message(permission: Permission) -> &'static str {
     match permission {
+        Permission::Administrator => "You need the administrator permission.",
+        Permission::ViewChannels => "You need the view_channels permission.",
         Permission::ManageServer => "You need the manage_server permission.",
         Permission::ManageChannels => "You need the manage_channels permission.",
         Permission::ManageMessages => "You need the manage_messages permission.",
@@ -132,6 +286,13 @@ fn denied_message(permission: Permission) -> &'static str {
         Permission::GoLive => "You need the go_live permission.",
         Permission::MentionEveryone => "You need the mention_everyone permission.",
         Permission::ModerateMembers => "You need the moderate_members permission.",
+        Permission::CreateInvites => "You need the create_invites permission.",
+        Permission::AddReactions => "You need the add_reactions permission.",
+        Permission::EmbedLinks => "You need the embed_links permission.",
+        Permission::ReadHistory => "You need the read_history permission.",
+        Permission::Speak => "You need the speak permission.",
+        Permission::Camera => "You need the camera permission.",
+        Permission::VoiceActivity => "You need the voice_activity permission.",
     }
 }
 
@@ -170,6 +331,25 @@ pub async fn load_even_blocked<'e, E: sqlx::Executor<'e, Database = sqlx::Postgr
     .fetch_optional(db)
     .await?
     .ok_or(ApiError::NotFound)
+}
+
+/// `403 own_manage_server` when a write in this transaction took
+/// `manage_server` from the caller, who held it to make the write. Run it
+/// right after the write and before [`super::access::after_change`]; the
+/// error drops the transaction and with it the write.
+pub async fn require_still_manages(
+    db: &mut PgConnection,
+    server_id: Uuid,
+    user_id: Uuid,
+) -> Result<(), ApiError> {
+    if load(db, server_id, user_id)
+        .await?
+        .can(Permission::ManageServer)
+    {
+        Ok(())
+    } else {
+        Err(ApiError::OwnManageServer)
+    }
 }
 
 /// Serialize joins, removals, deletes and permission changes on the server row.
@@ -251,6 +431,12 @@ pub async fn revision<'e, E: sqlx::Executor<'e, Database = sqlx::Postgres>>(
         .bind(server_id).bind(user_id).bind(crate::servers::permissions::Permissions::ALL.bits()).fetch_optional(db).await?)
 }
 
+/// [`Membership::history_from`] by a [`revision`] (GEL-607).
+pub fn revision_history_from((joined_at, bits): (DateTime<Utc>, i32)) -> Option<DateTime<Utc>> {
+    let held = Permissions::from(bits).effective();
+    (!held.contains(Permission::ReadHistory)).then_some(joined_at)
+}
+
 /// [`revision`] for several servers in one query. A server the user is no
 /// longer a member of (or that is gone or blocked) has no entry.
 pub async fn revisions<'e, E: sqlx::Executor<'e, Database = sqlx::Postgres>>(
@@ -299,6 +485,17 @@ mod tests {
             created_at: Utc::now(),
             limited,
             role_ids,
+            member_ids: Vec::new(),
+            send_limited: false,
+            send_role_ids: Vec::new(),
+        }
+    }
+
+    fn send_limited(role_ids: Vec<Uuid>) -> Channel {
+        Channel {
+            send_limited: true,
+            send_role_ids: role_ids,
+            ..channel(false, vec![])
         }
     }
 
@@ -347,7 +544,7 @@ mod tests {
         assert!(flags.contains(Permission::ModerateMembers), "from the role");
         assert!(flags.contains(Permission::ManageMessages), "from the role");
         assert!(!flags.contains(Permission::ManageServer));
-        assert_eq!(flags.bits(), 60 | 64 | 256);
+        assert_eq!(flags.bits(), Permissions::DEFAULT_MEMBER.bits() | 64 | 256);
         assert!(m.require(Permission::ModerateMembers).is_ok());
 
         // Roles add nothing for the owner, who already holds everything.
@@ -369,6 +566,76 @@ mod tests {
     }
 
     #[test]
+    fn the_owner_ranks_above_every_role_and_a_member_without_roles_below() {
+        let ranks = [
+            Rank::Owner,
+            Rank::Role(0),
+            Rank::Role(1),
+            Rank::Role(7),
+            Rank::Base,
+        ];
+        for (i, higher) in ranks.iter().enumerate() {
+            assert!(!higher.outranks(*higher), "{higher:?} outranks itself");
+            for lower in &ranks[i + 1..] {
+                assert!(higher.outranks(*lower), "{higher:?} over {lower:?}");
+                assert!(!lower.outranks(*higher), "{lower:?} over {higher:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn only_a_role_below_the_top_one_is_outranked() {
+        assert!(Rank::Owner.outranks_role(0));
+        assert!(Rank::Role(2).outranks_role(3));
+        assert!(!Rank::Role(2).outranks_role(2), "the own top role");
+        assert!(!Rank::Role(2).outranks_role(1));
+        assert!(!Rank::Base.outranks_role(49));
+    }
+
+    #[test]
+    fn rank_comes_from_ownership_and_the_top_role() {
+        let (owner, user) = (uid(1), uid(2));
+        let mut m = membership(owner, user, Permissions::DEFAULT_MEMBER);
+        assert_eq!(m.rank(), Rank::Base);
+        m.top_position = Some(4);
+        assert_eq!(m.rank(), Rank::Role(4));
+        let mut o = membership(owner, owner, Permissions::NONE);
+        o.top_position = Some(9);
+        assert_eq!(o.rank(), Rank::Owner);
+
+        let mut peer = membership(owner, uid(3), Permissions::DEFAULT_MEMBER);
+        peer.top_position = Some(4);
+        assert!(matches!(
+            m.require_outranks(&peer),
+            Err(ApiError::RoleHierarchy)
+        ));
+        peer.top_position = Some(5);
+        assert!(m.require_outranks(&peer).is_ok());
+        assert!(m.require_outranks_role(5).is_ok());
+        assert!(matches!(
+            m.require_outranks_role(4),
+            Err(ApiError::RoleHierarchy)
+        ));
+    }
+
+    #[test]
+    fn only_held_flags_may_be_granted() {
+        let mut m = membership(uid(1), uid(2), Permissions::DEFAULT_MEMBER);
+        m.role_permissions = Permissions::NONE.with(Permission::ManageServer);
+        let held = Permissions::NONE
+            .with(Permission::SendMessages)
+            .with(Permission::ManageServer);
+        assert!(m.require_held(held).is_ok());
+        assert!(m.require_held(Permissions::NONE).is_ok());
+        assert!(matches!(
+            m.require_held(held.with(Permission::ModerateMembers)),
+            Err(ApiError::PermissionNotHeld)
+        ));
+        let o = membership(uid(1), uid(1), Permissions::NONE);
+        assert!(o.require_held(Permissions::ALL).is_ok());
+    }
+
+    #[test]
     fn sees_unlimited_channels_and_those_of_a_held_role() {
         let (owner, user) = (uid(1), uid(2));
         let (role, other) = (uid(10), uid(11));
@@ -384,5 +651,117 @@ mod tests {
         let o = membership(owner, owner, Permissions::NONE);
         assert!(o.sees(&channel(true, vec![role])));
         assert!(o.sees(&channel(true, vec![])));
+    }
+
+    fn category(limited: bool, role_ids: Vec<Uuid>) -> Category {
+        Category {
+            id: uid(300),
+            server_id: uid(100),
+            name: "Spiele".into(),
+            created_at: Utc::now(),
+            limited,
+            role_ids,
+            send_limited: false,
+            send_role_ids: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn sees_unlimited_categories_and_those_of_a_held_role() {
+        let (owner, user) = (uid(1), uid(2));
+        let (role, other) = (uid(10), uid(11));
+        let mut m = membership(owner, user, Permissions::DEFAULT_MEMBER);
+        assert!(m.sees_category(&category(false, vec![])));
+        assert!(!m.sees_category(&category(true, vec![role])));
+        assert!(
+            !m.sees_category(&category(true, vec![])),
+            "no roles left: owner only"
+        );
+
+        m.role_ids = vec![other, role];
+        assert!(m.sees_category(&category(true, vec![role])));
+        assert!(!m.sees_category(&category(true, vec![uid(12)])));
+
+        let o = membership(owner, owner, Permissions::NONE);
+        assert!(o.sees_category(&category(true, vec![role])));
+        assert!(o.sees_category(&category(true, vec![])));
+
+        let mut admin = membership(owner, uid(3), Permissions::NONE);
+        admin.role_permissions = Permissions::NONE.with(Permission::Administrator);
+        assert!(admin.sees_category(&category(true, vec![role])));
+    }
+
+    #[test]
+    fn sees_a_limited_channel_opened_to_them_alone() {
+        let (owner, user, other) = (uid(1), uid(2), uid(3));
+        let m = membership(owner, user, Permissions::DEFAULT_MEMBER);
+        let opened = |members: Vec<Uuid>| Channel {
+            member_ids: members,
+            ..channel(true, vec![uid(10)])
+        };
+        assert!(m.sees(&opened(vec![other, user])));
+        assert!(!m.sees(&opened(vec![other])));
+        assert!(!m.sees(&opened(vec![])));
+    }
+
+    #[test]
+    fn without_view_channels_sees_no_channel_and_no_category() {
+        let (owner, user) = (uid(1), uid(2));
+        let (role, other) = (uid(10), uid(11));
+        let base =
+            Permissions::DEFAULT_MEMBER.minus(Permissions::NONE.with(Permission::ViewChannels));
+        let mut m = membership(owner, user, base);
+        m.role_ids = vec![role];
+        let opened = Channel {
+            member_ids: vec![user],
+            ..channel(true, vec![])
+        };
+        assert!(!m.sees(&channel(false, vec![])), "not even an open one");
+        assert!(!m.sees(&channel(true, vec![role])));
+        assert!(!m.sees(&opened), "nor one opened to them alone");
+        assert!(!m.sees_category(&category(false, vec![])));
+        assert!(!m.sees_category(&category(true, vec![role])));
+
+        // A role with the flag brings each channel's own list back.
+        m.role_permissions = Permissions::NONE.with(Permission::ViewChannels);
+        assert!(m.sees(&channel(false, vec![])));
+        assert!(m.sees(&channel(true, vec![role])));
+        assert!(!m.sees(&channel(true, vec![other])));
+        assert!(m.sees(&opened));
+        assert!(m.sees_category(&category(false, vec![])));
+        assert!(!m.sees_category(&category(true, vec![other])));
+
+        let o = membership(owner, owner, base);
+        assert!(o.sees(&channel(true, vec![])));
+        assert!(o.sees_category(&category(true, vec![])));
+        let mut admin = membership(owner, uid(3), base);
+        admin.role_permissions = Permissions::NONE.with(Permission::Administrator);
+        assert!(admin.sees(&channel(true, vec![])));
+        assert!(admin.sees_category(&category(true, vec![])));
+    }
+
+    #[test]
+    fn talks_in_open_channels_and_those_of_a_held_role() {
+        let (owner, user) = (uid(1), uid(2));
+        let (role, other) = (uid(10), uid(11));
+        let mut m = membership(owner, user, Permissions::DEFAULT_MEMBER);
+        assert!(m.talks_in(&channel(false, vec![])));
+        assert!(m.talks_in(&channel(true, vec![role])), "sight is apart");
+        assert!(!m.talks_in(&send_limited(vec![role])));
+        assert!(!m.talks_in(&send_limited(vec![])), "no roles left");
+
+        m.role_ids = vec![other, role];
+        assert!(m.talks_in(&send_limited(vec![role])));
+        assert!(!m.talks_in(&send_limited(vec![uid(12)])));
+
+        let o = membership(owner, owner, Permissions::NONE);
+        assert!(o.talks_in(&send_limited(vec![role])));
+        assert!(o.talks_in(&send_limited(vec![])));
+
+        let mut admin = membership(owner, uid(3), Permissions::NONE);
+        admin.role_ids = vec![other];
+        admin.role_permissions = Permissions::NONE.with(Permission::Administrator);
+        assert!(admin.talks_in(&send_limited(vec![role])));
+        assert!(admin.talks_in(&send_limited(vec![])));
     }
 }

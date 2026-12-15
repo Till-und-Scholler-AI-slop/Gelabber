@@ -608,6 +608,14 @@ export function errorMessage(code: ApiErrorCode): string {
       return translate(auth, "error.dmClosed");
     case "blocks_full":
       return translate(auth, "error.blocksFull");
+    case "role_hierarchy":
+      return translate(auth, "error.roleHierarchy");
+    case "permission_not_held":
+      return translate(auth, "error.permissionNotHeld");
+    case "own_manage_server":
+      return translate(auth, "error.ownManageServer");
+    case "administrator_owner_only":
+      return translate(auth, "error.administratorOwnerOnly");
   }
 }
 

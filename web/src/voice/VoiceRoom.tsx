@@ -25,6 +25,9 @@ import {
 
 import { useT } from "../i18n/catalog.ts";
 import { voice as texts } from "../i18n/catalogs/voice.ts";
+import { roles as rolesCatalog } from "../i18n/catalogs/roles.ts";
+import { can } from "../servers/permissions.ts";
+import { usePreview } from "../servers/preview.ts";
 import type { ServerDetail } from "../servers/types.ts";
 import { InviteDialog } from "../components/InviteDialog.tsx";
 import { MemberProfileDialog } from "../components/MemberProfileDialog.tsx";
@@ -94,6 +97,7 @@ import {
   type StageView,
 } from "./stageView.ts";
 import { useMediaSettings } from "./settings.ts";
+import { channelTalk, speakLockHint, voicePolicy } from "./voicePolicy.ts";
 import { useWake } from "./useWake.ts";
 import { watchersOf } from "./watchers.ts";
 import "./room.css";
@@ -133,7 +137,11 @@ export function VoiceRoom({
   actions?: ReactNode;
 }) {
   const t = useT(texts);
+  const tr = useT(rolesCatalog);
   const allowed = canJoinVoice(server);
+  const preview = usePreview(server.id) !== null;
+  /** In a role preview: whether the role itself may join. */
+  const roleJoins = preview && can(server, "join_voice");
   const voice = useVoice();
   const user = useSession((s) => s.user);
   const me = user?.id;
@@ -455,8 +463,10 @@ export function VoiceRoom({
           lives: occupants.filter(([id]) => isLive(id)).length,
         })
       : roomSummary(others, { here });
-  // Nobody else here: the space under the room asks for company.
-  const askCompany = !staged && others.length === 0;
+  // Nobody else here: the space under the room asks for company, of those
+  // who may invite.
+  const askCompany =
+    !staged && others.length === 0 && can(server, "create_invites");
   // No pictures, and company: the people fill the stage, in the grid the
   // pictures use. Alone, the card and the invite stay.
   const peopleStage = here && !staged && occupants.length >= 2;
@@ -540,12 +550,21 @@ export function VoiceRoom({
             >
               {elsewhere ? t("room.switchHere") : t("room.join")}
             </Button>
+          ) : preview ? (
+            // A role preview joins nothing (GEL-110); the microphone's lock
+            // beside it still says whether the role would speak.
+            <p className="voice-room-muted voice-room-denied">
+              {tr("preview.voice")}
+              {roleJoins ? null : ` ${t("room.noPermission")}`}
+            </p>
           ) : (
             <p className="voice-room-muted voice-room-denied">
               {t("room.noPermission")}
             </p>
           )}
-          {allowed ? <JoinAudioToggles /> : null}
+          {allowed || roleJoins ? (
+            <JoinAudioToggles server={server} channelId={channelId} />
+          ) : null}
           <IconButton
             variant="secondary"
             label={t("room.testMicrophone")}
@@ -838,9 +857,20 @@ const COMPACT_HEADER = 640;
  * changes; null before the first measure. */
 /** Beside "Beitreten" (GEL-114): the microphone and headset the call starts
  * with, as this device keeps them; in a call elsewhere, that call's, which a
- * switch keeps. The call bar's names, icons and rule. */
-function JoinAudioToggles() {
+ * switch keeps. The call bar's names, icons and rule. Where the server
+ * (GEL-84) or the channel (GEL-92) lets the user only listen, the
+ * microphone shows muted and locked. */
+function JoinAudioToggles({
+  server,
+  channelId,
+}: {
+  server: ServerDetail;
+  channelId: string;
+}) {
   const t = useT(texts);
+  const chosen = useMediaSettings((s) => s.voiceInput);
+  const policy = voicePolicy(server, chosen, channelTalk(server, channelId));
+  const mayspeak = policy.speak;
   const joined = useVoice((s) => s.status === "joined");
   const callMuted = useVoice((s) => s.muted || s.deafened);
   const callDeafened = useVoice((s) => s.deafened);
@@ -850,15 +880,28 @@ function JoinAudioToggles() {
   const deafened = joined ? callDeafened : keptDeafened;
   return (
     <>
-      <IconButton
-        variant="secondary"
-        label={t("controls.mute")}
-        pressed={micOff}
-        title={t(micOff ? "controls.unmute" : "controls.mute")}
-        icon={micOff ? <MicOffIcon size={18} /> : <MicIcon size={18} />}
-        onClick={() => toggleMute()}
-        className="voice-room-join-toggle"
-      />
+      {mayspeak ? (
+        <IconButton
+          variant="secondary"
+          label={t("controls.mute")}
+          pressed={micOff}
+          title={t(micOff ? "controls.unmute" : "controls.mute")}
+          icon={micOff ? <MicOffIcon size={18} /> : <MicIcon size={18} />}
+          onClick={() => toggleMute()}
+          className="voice-room-join-toggle"
+        />
+      ) : (
+        <IconButton
+          variant="secondary"
+          label={t("controls.mute")}
+          pressed
+          aria-disabled="true"
+          aria-description={speakLockHint(policy)}
+          title={speakLockHint(policy)}
+          icon={<MicOffIcon size={18} />}
+          className="voice-room-join-toggle"
+        />
+      )}
       <IconButton
         variant="secondary"
         label={t("controls.deafen")}

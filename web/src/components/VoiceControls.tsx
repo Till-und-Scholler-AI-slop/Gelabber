@@ -9,8 +9,11 @@
 // first. Leaving is the session's own button.
 //
 // Camera and Live start only where this client can capture
-// (voice/capabilities.ts), Live only with the server's go_live. Stopping is
-// always offered. Whether a Live carries sound is decided in its menu.
+// (voice/capabilities.ts), Live only with the server's go_live, the camera
+// only with its `camera`. Stopping a Live is always offered. Whether a Live
+// carries sound is decided in its menu. Without `speak`, or in a channel
+// where only other roles speak, the microphone shows muted and locked
+// (voice/voicePolicy.ts).
 
 import {
   useEffect,
@@ -47,6 +50,7 @@ import {
   useVoice,
 } from "../voice/session.ts";
 import { useCapabilities } from "../voice/capabilities.ts";
+import { speakLockHint, useVoicePolicy } from "../voice/voicePolicy.ts";
 import { LiveWatchersPopover } from "../voice/LiveWatchers.tsx";
 import { useLiveWatchers, watchersTitle } from "../voice/useLiveWatchers.ts";
 import { formatNumber } from "../i18n/format.ts";
@@ -134,10 +138,14 @@ export function VoiceAudioToggles({
       : muteCall,
   );
   const deafenTip = useTooltip(callTip("deafen", deafened));
+  const policy = useVoicePolicy();
+  const mayspeak = policy.speak;
+  const lockHint = speakLockHint(policy);
+  const lockTip = useTooltip({ label: lockHint });
   // Closed, each says so in a word beside its icon, as "Kein Mikrofon"
   // does: "Stumm", or "Taub" for both (Participant's order). The name
   // stays; aria-pressed carries the state.
-  const microphone =
+  const toggle =
     mic === "unavailable" || mic === "denied" ? (
       <MicProblem
         className={className}
@@ -174,6 +182,30 @@ export function VoiceAudioToggles({
         {muteTip.tooltip}
       </>
     );
+  // The server lets the user only listen (GEL-84): muted, and no press
+  // opens it.
+  const locked = (
+    <>
+      <button
+        {...lockTip.trigger}
+        type="button"
+        aria-pressed
+        aria-disabled="true"
+        aria-label={t("controls.mute")}
+        aria-description={lockHint}
+        className={`${className} is-off`}
+      >
+        <MicOffIcon size={17} />
+        {words && !deafened ? (
+          <span className="voice-control-text" aria-hidden="true">
+            {t("controls.muted")}
+          </span>
+        ) : null}
+      </button>
+      {lockTip.tooltip}
+    </>
+  );
+  const microphone = mayspeak ? toggle : locked;
   const headset = (
     <>
       <button
@@ -383,6 +415,7 @@ export function VoiceControls({
   const t = useT(voice);
   const camera = useVoice((s) => s.camera);
   const capable = useCapabilities();
+  const allowsCamera = useVoicePolicy().camera;
   const cameraTip = useTooltip({
     label: camera ? t("controls.cameraOff") : t("controls.cameraOn"),
   });
@@ -390,7 +423,7 @@ export function VoiceControls({
   return (
     <div className="voice-controls voice-controls-compact">
       <VoiceAudioToggles words settings />
-      {camera || capable.camera ? (
+      {allowsCamera && (camera || capable.camera) ? (
         <>
           <button
             {...cameraTip.trigger}

@@ -150,6 +150,13 @@
   font-weight: 400;
   color: var(--lr-muted);
 }
+/* "Leute einladen" and "Kanal bearbeiten" (GEL-103). */
+.lr-history-start__actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 8px;
+}
 .lr-list-loading {
   flex-shrink: 0;
   min-height: 32px;
@@ -1679,6 +1686,12 @@ video.lr-preview-media {
   color: var(--lr-muted);
   font-size: 13px;
 }
+/* A role preview (GEL-110): the field, disabled, with the note under it;
+   the toasts keep to the field. */
+.lr-composer--preview .lr-composer-readonly {
+  margin: 8px 0 0;
+  anchor-name: none;
+}
 /* A field like every other (ui.css .ui-field-shell, #561). Its radius is
    the field radius plus the row's padding, so the 34px buttons inside sit
    concentric with it. */
@@ -2451,6 +2464,44 @@ video.lr-preview-media {
 .lr-mention.is-me {
   background: color-mix(in srgb, var(--lr-warning) 26%, transparent);
   color: var(--lr-text);
+}
+/* A role mentioned with effect (GEL-107): a chip tinted in the role's
+   colour, its name in that colour where the theme reads it (RoleName),
+   else in the text colour with the role's dot. It opens a small card. */
+.lr-mention--role {
+  border: 0;
+  font: inherit;
+  font-weight: 600;
+  line-height: inherit;
+  /* A role without colour (GEL-323) sets no --role-color. */
+  background: color-mix(
+    in srgb,
+    var(--role-color, var(--lr-muted)) 16%,
+    transparent
+  );
+  color: var(--lr-text);
+}
+button.lr-mention--role {
+  cursor: pointer;
+}
+button.lr-mention--role:focus-visible {
+  outline: 2px solid var(--lr-accent);
+  outline-offset: 1px;
+}
+.lr-mention--role.is-me .role-name {
+  color: inherit;
+}
+.lr-mention--role.is-me .role-name__dot {
+  display: inline-block;
+}
+.lr-role-card__name {
+  margin: 0;
+  font-weight: 600;
+}
+.lr-role-card__count {
+  margin: 2px 0 0;
+  font: var(--lr-type-meta);
+  color: var(--lr-muted);
 }
 .lr-message-row.is-mentioned {
   background: color-mix(in srgb, var(--lr-warning) 9%, var(--lr-bg));

@@ -81,6 +81,14 @@ import {
 } from "./settings.ts";
 import { configurePushToTalk, onPushToTalkGate } from "./pushToTalk.ts";
 import {
+  callVoicePolicy,
+  channelTalk,
+  knownMembership,
+  onServerCacheChange,
+  voicePolicy,
+  type VoicePolicy,
+} from "./voicePolicy.ts";
+import {
   IDLE_VOICE,
   useVoice,
   type LiveViewMode,
@@ -107,6 +115,7 @@ import {
   disableAudio,
   discardFailedMicCandidate,
   disposeMicGain,
+  dropMic,
   enqueueAudioCommit,
   noteMicLive,
   onDeviceChange,
@@ -262,6 +271,8 @@ function ensureBound(): void {
     )
       syncCallIntent(next);
   });
+  voice.unsubscribeVoicePolicy?.();
+  voice.unsubscribeVoicePolicy = onServerCacheChange(followVoicePolicy);
   syncPushToTalk();
   // Re-adding the same listener after a rebind is a no-op.
   if (typeof document !== "undefined")
@@ -1048,15 +1059,68 @@ function rollbackSeat(error?: unknown, lost: LostCause | null = null): void {
   }
 }
 
-/** Push-to-talk follows the call and the settings: on in a call with the
- * mode chosen, off otherwise. */
+/** Push-to-talk follows the call, the settings and the call's server: on
+ * in a call with the mode chosen or where the server allows no voice
+ * activity, off otherwise and where the user may not speak. */
 function syncPushToTalk(): void {
   const settings = useMediaSettings.getState();
+  const policy = callVoicePolicy();
   configurePushToTalk(
-    useVoice.getState().status === "joined" && settings.voiceInput === "ptt"
+    useVoice.getState().status === "joined" &&
+      policy.speak &&
+      policy.input === "ptt"
       ? { key: settings.pttKey, releaseDelay: settings.pttReleaseDelay }
       : null,
   );
+}
+
+function samePolicy(a: VoicePolicy, b: VoicePolicy): boolean {
+  return (
+    a.speak === b.speak &&
+    a.camera === b.camera &&
+    a.voiceActivity === b.voiceActivity &&
+    a.input === b.input
+  );
+}
+
+/**
+ * Holds the call to what its server allows (GEL-84), on a join and whenever
+ * the server is read again (a role change reads it). Without `speak` the
+ * microphone goes and the user stays muted, which the others see. Without
+ * `camera` the camera goes. The server cuts the seat for either, and the
+ * rebuilt one publishes neither. A right given back cuts nothing on the
+ * server, and the seat's ticket still refuses it, so the seat is rebuilt
+ * with a new ticket; the microphone is captured again and stays muted
+ * until the user opens it.
+ */
+function followVoicePolicy(): void {
+  const state = useVoice.getState();
+  if (state.status !== "joined" || !state.serverId || !state.channelId) {
+    voice.policy = null;
+    return;
+  }
+  const policy = callVoicePolicy();
+  const before = voice.policy;
+  if (before && samePolicy(before, policy)) return;
+  voice.policy = policy;
+  syncPushToTalk();
+  if (!policy.speak) {
+    dropMic();
+    if (!state.muted) {
+      useVoice.setState({ muted: true });
+      occupySelf({ ...state, muted: true });
+      sendFlag("m", state.serverId, state.channelId, true);
+    }
+    applyLocalAudio();
+  }
+  if (!policy.camera) stopLocalVideo("v");
+  const regained =
+    before &&
+    ((policy.speak && !before.speak) || (policy.camera && !before.camera));
+  if (!regained) return;
+  // The rebuilt seat captures the microphone again.
+  if (policy.speak && !before.speak) voice.micCaptureJoin = -1;
+  rebuildSeat();
 }
 
 /** Puts away the note of a call whose connection was lost. */
@@ -1403,10 +1467,19 @@ export function joinVoice(input: {
     prev.status === "joined"
       ? prev.deafened
       : useMediaSettings.getState().joinDeafened;
+  // Without `speak`, or in a channel where only other roles speak (GEL-92),
+  // the call starts muted, and the others see it (GEL-84); the choice kept
+  // for the next join stays the user's.
+  const known = knownMembership(input.serverId);
+  const mayspeak = voicePolicy(
+    known,
+    useMediaSettings.getState().voiceInput,
+    channelTalk(known, input.channelId),
+  ).speak;
   const muted =
-    prev.status === "joined"
+    (prev.status === "joined"
       ? prev.muted || prev.deafened
-      : voice.preDeafenMuted || deafened;
+      : voice.preDeafenMuted || deafened) || !mayspeak;
   setCallSoundsDeafened(deafened);
   resetDiagnostics();
   voice.streamReported = false;
@@ -1468,6 +1541,8 @@ export function joinVoice(input: {
   if (muted) sendFlag("m", input.serverId, input.channelId, true);
   if (deafened) sendFlag("d", input.serverId, input.channelId, true);
   voice.receivedAudio.applyPlayback();
+  voice.policy = null;
+  followVoicePolicy();
   void startPeer(input.serverId, input.channelId);
 }
 
@@ -1534,6 +1609,8 @@ export function toggleMute(): void {
     toggleJoinMute();
     return;
   }
+  // Locked: the server does not let the user speak (GEL-84).
+  if (!callVoicePolicy().speak) return;
   const prevMuted = state.muted;
   const prevDeafened = state.deafened;
   const muted = !(state.muted || state.deafened);
@@ -1567,8 +1644,11 @@ export function toggleDeafen(): void {
   const prevMuted = state.muted;
   const prevDeafened = state.deafened;
   const deafened = !state.deafened;
-  if (deafened) voice.preDeafenMuted = state.muted;
-  const muted = deafened || voice.preDeafenMuted;
+  // Without `speak` the microphone stays shut, and the user's own choice
+  // stays what it was (GEL-84).
+  const mayspeak = callVoicePolicy().speak;
+  if (deafened && mayspeak) voice.preDeafenMuted = state.muted;
+  const muted = deafened || voice.preDeafenMuted || !mayspeak;
   useVoice.setState({ muted, deafened });
   rememberJoinFlags(voice.preDeafenMuted, deafened);
   setCallSoundsDeafened(deafened);
@@ -1596,6 +1676,7 @@ export function toggleCamera(): void {
     stopLocalVideo("v");
     return;
   }
+  if (!callVoicePolicy().camera) return;
   useVoice.setState({ camera: true });
   void startLocalVideo("v");
 }
@@ -1631,6 +1712,7 @@ export function resetVoiceForTests(): void {
   previous.unsubscribeUserVolumes?.();
   previous.unsubscribePushToTalk?.();
   previous.unsubscribeFilterRetry?.();
+  previous.unsubscribeVoicePolicy?.();
   onPushToTalkGate(null);
   configurePushToTalk(null);
 }
@@ -1994,7 +2076,9 @@ async function startPeer(
     return;
   }
 
-  if (hasLiveTrack(voice.localStream, "audio")) {
+  if (!callVoicePolicy().speak) {
+    // Listening only (GEL-84): nothing to capture or send.
+  } else if (hasLiveTrack(voice.localStream, "audio")) {
     try {
       await commitMicSend(pc, voice.localStream!, mine);
     } catch (error) {
@@ -2110,6 +2194,8 @@ async function startPeer(
 
   if (voice.seat.generation !== mine) return;
 
+  // A camera the server no longer allows does not go out again (GEL-84).
+  if (!callVoicePolicy().camera) stopLocalVideo("v");
   // What the connection before this one carried, and what was captured
   // while this one could not publish yet.
   const pending = useVoice.getState();

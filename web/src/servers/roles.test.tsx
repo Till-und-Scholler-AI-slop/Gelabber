@@ -4,30 +4,63 @@ import { afterEach, describe, expect, it } from "vitest";
 import { LockIcon } from "../components/Icons.tsx";
 
 import { setLocale } from "../i18n/locale.ts";
-import { ALL_PERMISSIONS } from "./permissions.ts";
+import { translateIn } from "../i18n/catalog.ts";
+import { serverSettings } from "../i18n/catalogs/serverSettings.ts";
+import { ALL_PERMISSIONS, PERMISSIONS } from "./permissions.ts";
 import {
   BASE_ROLE,
+  PALETTE_COLORS,
   ROLE_COLORS,
+  NONE_LEFT,
+  accessCandidates,
   accessOf,
-  accessRoleIds,
-  accessSummary,
+  seesAll,
+  toggleAccessMember,
+  actorIn,
+  canGrant,
+  canMove,
   defaultRoleSelection,
+  deleteLock,
+  duplicateRoleName,
+  keepsManageServer,
+  mayModerate,
+  moveRole,
+  outranksMember,
+  outranksRole,
+  pickerRoles,
+  addLock,
+  duplicateLock,
+  removeLock,
+  roleHolders,
+  roleCandidates,
+  matchesQuery,
+  rankOf,
+  switchLock,
   effectivePermissions,
   inheritedFromBase,
   membersWhoSee,
+  nameColor,
   newRoleInput,
+  onlyRolesNote,
   nextColor,
+  ownManageOff,
+  paletteColor,
+  voiceLosses,
   nextRoleName,
   roleColorVar,
   roleCounts,
   roleRename,
   syncRoleName,
+  roleListSummary,
   rolesInOrder,
   rolesOf,
   sameAccess,
   seesChannel,
+  sendAccessOf,
+  sightLosses,
+  talksIn,
   toggleAccess,
-  toggleMemberRole,
+  toggleId,
   togglePermission,
 } from "./roles.ts";
 import type {
@@ -54,6 +87,8 @@ function role(
     color,
     permissions,
     position,
+    hoist: false,
+    mentionable: false,
     created_at,
   };
 }
@@ -72,6 +107,9 @@ function member(
     role_ids,
   };
 }
+
+/** A limited selection: its roles, and single members. */
+const only = (roles: string[], members: string[] = []) => ({ roles, members });
 
 function channel(limited: boolean, role_ids: string[] = []): Channel {
   return {
@@ -100,7 +138,13 @@ const server: ServerDetail = {
   created_at,
   role: "owner",
   permissions: ALL_PERMISSIONS,
-  member_permissions: ["send_messages", "send_files", "join_voice", "go_live"],
+  member_permissions: [
+    "view_channels",
+    "send_messages",
+    "send_files",
+    "join_voice",
+    "go_live",
+  ],
   blocked: false,
   categories: [],
   channels: [],
@@ -168,52 +212,308 @@ describe("seesChannel", () => {
       false,
     );
   });
+
+  it("lets a single member see a limited channel (GEL-99)", () => {
+    const opened = { ...channel(true, ["r-mod"]), member_ids: ["ada"] };
+    expect(seesChannel(member("ada"), opened, server)).toBe(true);
+    expect(seesChannel(member("tom", ["r-reg"]), opened, server)).toBe(false);
+    // From a server before v0.19: no single members.
+    expect(seesChannel(member("ada"), limited, server)).toBe(false);
+  });
+
+  it("lets an administrator see every limited channel (GEL-319)", () => {
+    const admins = role("r-adm", "Admins", 2, "amber", ["administrator"]);
+    const withAdmins = { ...server, roles: [...server.roles, admins] };
+    const ida = member("ida", ["r-adm"]);
+    expect(seesChannel(ida, limited, withAdmins)).toBe(true);
+    expect(seesChannel(ida, channel(true), withAdmins)).toBe(true);
+    expect(
+      membersWhoSee({ ...withAdmins, members: [ida] }, channel(true)),
+    ).toEqual([ida]);
+  });
 });
 
-describe("accessSummary", () => {
+describe("Kanäle sehen (GEL-103)", () => {
+  // "Alle Mitglieder" without the flag; only Moderation carries it.
+  const viewers = role("r-mod", "Moderation", 0, "blue", ["view_channels"]);
+  const admins = role("r-adm", "Admins", 2, "amber", ["administrator"]);
+  const closed: ServerDetail = {
+    ...server,
+    member_permissions: ["send_messages"],
+    roles: [viewers, regulars, admins],
+    members: [
+      member("lena", [], "owner"),
+      member("jonas", ["r-mod"]),
+      member("mira", ["r-reg"]),
+      member("ida", ["r-adm"]),
+    ],
+  };
+  const sees = (who: Member, c: Channel) => seesChannel(who, c, closed);
+
+  it("hides every channel from a member without it, single access included", () => {
+    const mira = member("mira", ["r-reg"]);
+    expect(sees(mira, channel(false))).toBe(false);
+    expect(sees(mira, channel(true, ["r-reg"]))).toBe(false);
+    expect(sees(mira, { ...channel(true), member_ids: ["mira"] })).toBe(false);
+  });
+
+  it("applies each channel's access to who holds it through a role", () => {
+    const jonas = member("jonas", ["r-mod"]);
+    expect(sees(jonas, channel(false))).toBe(true);
+    expect(sees(jonas, channel(true, ["r-mod"]))).toBe(true);
+    expect(sees(jonas, channel(true, ["r-reg"]))).toBe(false);
+  });
+
+  it("still shows the owner and administrators every channel", () => {
+    expect(sees(member("lena", [], "owner"), channel(true))).toBe(true);
+    expect(sees(member("ida", ["r-adm"]), channel(false))).toBe(true);
+    expect(sees(member("ida", ["r-adm"]), channel(true))).toBe(true);
+  });
+
+  it("leaves them out of who sees an open channel and of the single members to add", () => {
+    expect(membersWhoSee(closed, channel(false)).map((m) => m.user_id)).toEqual(
+      ["lena", "jonas", "ida"],
+    );
+    expect(
+      accessCandidates(only([]), closed, "").map((m) => m.user_id),
+    ).toEqual(["jonas"]);
+  });
+
+  it("counts whom switching it off leaves without any channel", () => {
+    const open: ServerDetail = {
+      ...closed,
+      member_permissions: ["view_channels", "send_messages"],
+    };
+    // Mira holds it only through "Alle Mitglieder"; Jonas keeps it by
+    // Moderation; the owner and Ida never lose it.
+    expect(sightLosses(open, BASE_ROLE, "view_channels")).toBe(1);
+    expect(sightLosses(closed, "r-mod", "view_channels")).toBe(1);
+    expect(sightLosses(open, "r-mod", "view_channels")).toBe(0);
+    // Not on, or another flag: nothing to ask.
+    expect(sightLosses(closed, BASE_ROLE, "view_channels")).toBe(0);
+    expect(sightLosses(open, BASE_ROLE, "send_messages")).toBe(0);
+  });
+});
+
+describe("roleListSummary", () => {
   it("reads Alle Mitglieder, the role names in position order, or Nur Inhaber", () => {
-    expect(accessSummary(channel(false), server)).toBe("Alle Mitglieder");
-    expect(accessSummary(channel(true, ["r-reg", "r-mod"]), server)).toBe(
+    expect(roleListSummary("see", null, server)).toBe("Alle Mitglieder");
+    expect(roleListSummary("see", only(["r-reg", "r-mod"]), server)).toBe(
       "Moderation, Stammgäste",
     );
-    expect(accessSummary(channel(true), server)).toBe("Nur Inhaber");
-    expect(accessSummary(channel(true, ["r-gone"]), server)).toBe(
+    expect(roleListSummary("see", only([]), server)).toBe("Nur Inhaber");
+    expect(roleListSummary("see", only(["r-gone"]), server)).toBe(
       "Nur Inhaber",
+    );
+  });
+
+  it("names the single members after the roles, skipping who left (GEL-99)", () => {
+    expect(
+      roleListSummary("see", only(["r-reg"], ["tom", "ada", "gone"]), server),
+    ).toBe("Stammgäste, tom, ada");
+    expect(roleListSummary("see", only([], ["ada"]), server)).toBe("ada");
+    expect(roleListSummary("see", only([], ["gone"]), server)).toBe(
+      "Nur Inhaber",
+    );
+  });
+
+  it("reads who writes or speaks: everyone who sees it, or the administrators when no role is left (GEL-92)", () => {
+    for (const list of ["write", "speak"] as const) {
+      expect(roleListSummary(list, null, server)).toBe(
+        "Alle, die den Kanal sehen",
+      );
+      expect(roleListSummary(list, only(["r-reg", "r-mod"]), server)).toBe(
+        "Moderation, Stammgäste",
+      );
+      expect(roleListSummary(list, only(["r-gone"]), server)).toBe(
+        "Nur Administratoren",
+      );
+    }
+  });
+
+  it("follows the language", () => {
+    setLocale("en");
+    expect(roleListSummary("see", null, server)).toBe("All members");
+    expect(roleListSummary("see", only([]), server)).toBe("Owner only");
+    expect(roleListSummary("write", null, server)).toBe(
+      "Everyone who sees the channel",
+    );
+    expect(roleListSummary("speak", only([]), server)).toBe(
+      "Administrators only",
+    );
+  });
+});
+
+describe("talksIn (GEL-92)", () => {
+  const team = role("r-team", "Team", 2);
+  // As a member sees the server: the union of their roles' flags.
+  const asMember = {
+    ...server,
+    role: "member" as const,
+    permissions: ["send_messages" as const],
+    roles: [...server.roles, team],
+  };
+  const sendLimited = (send_role_ids: string[]): Channel => ({
+    ...channel(false),
+    send_limited: true,
+    send_role_ids,
+  });
+
+  it("lets everyone talk where the channel has no list, from an older server too", () => {
+    expect(talksIn(asMember, "ada", channel(false))).toEqual({ talks: true });
+    expect(
+      talksIn(asMember, "ada", {
+        ...channel(false),
+        send_limited: false,
+        send_role_ids: [],
+      }),
+    ).toEqual({ talks: true });
+  });
+
+  it("needs one of the list's roles, and names the roles that talk in position order", () => {
+    const limited = sendLimited(["r-team", "r-reg", "r-mod"]);
+    expect(talksIn(asMember, "mira", limited)).toEqual({ talks: true });
+    expect(talksIn(asMember, "ada", limited)).toEqual({
+      talks: false,
+      roles: ["Moderation", "Stammgäste", "Team"],
+    });
+    expect(talksIn(asMember, "ada", sendLimited(["r-gone"]))).toEqual({
+      talks: false,
+      roles: [],
+    });
+    // Not among the members the cache knows: no roles held.
+    expect(talksIn(asMember, null, sendLimited(["r-reg"])).talks).toBe(false);
+  });
+
+  it("always lets the owner and administrators talk", () => {
+    const limited = sendLimited([]);
+    expect(talksIn({ ...asMember, role: "owner" }, "lena", limited)).toEqual({
+      talks: true,
+    });
+    expect(
+      talksIn({ ...asMember, permissions: ["administrator"] }, "ada", limited),
+    ).toEqual({ talks: true });
+  });
+
+  it("reads a channel's list for its field", () => {
+    expect(sendAccessOf(channel(false))).toBeNull();
+    expect(sendAccessOf(sendLimited(["r-reg"]))).toEqual(only(["r-reg"]));
+    expect(sendAccessOf(sendLimited([]))).toEqual(only([]));
+  });
+});
+
+describe("onlyRolesNote (GEL-92)", () => {
+  it("joins the roles the German way, or names the administrators", () => {
+    expect(onlyRolesNote("write", ["Moderation"])).toBe(
+      "Nur Moderation können hier schreiben.",
+    );
+    expect(onlyRolesNote("write", ["Moderation", "Stammgäste", "Team"])).toBe(
+      "Nur Moderation, Stammgäste und Team können hier schreiben.",
+    );
+    expect(onlyRolesNote("speak", ["Moderation", "Team"])).toBe(
+      "Nur Moderation und Team können hier sprechen.",
+    );
+    expect(onlyRolesNote("write", [])).toBe(
+      "Nur Administratoren können hier schreiben.",
+    );
+    expect(onlyRolesNote("speak", [])).toBe(
+      "Nur Administratoren können hier sprechen.",
     );
   });
 
   it("follows the language", () => {
     setLocale("en");
-    expect(accessSummary(channel(false), server)).toBe("All members");
-    expect(accessSummary(channel(true), server)).toBe("Owner only");
+    expect(onlyRolesNote("speak", ["Moderation", "Stammgäste", "Team"])).toBe(
+      "Only Moderation, Stammgäste and Team can speak here.",
+    );
   });
 });
 
 describe("toggleAccess", () => {
-  it("reads a channel's selection", () => {
+  it("reads a channel's selection, single members included (GEL-99)", () => {
     expect(accessOf(channel(false))).toBeNull();
-    expect(accessOf(channel(true, ["r-mod"]))).toEqual(["r-mod"]);
-    expect(accessOf(channel(true))).toEqual([]);
+    expect(accessOf(channel(true, ["r-mod"]))).toEqual(only(["r-mod"]));
+    expect(accessOf(channel(true))).toEqual(only([]));
+    expect(
+      accessOf({ ...channel(true, ["r-mod"]), member_ids: ["ada"] }),
+    ).toEqual(only(["r-mod"], ["ada"]));
   });
 
   it("clears Alle Mitglieder when a role is chosen", () => {
-    expect(toggleAccess(null, "r-mod")).toEqual(["r-mod"]);
-    expect(toggleAccess(["r-mod"], "r-reg")).toEqual(["r-mod", "r-reg"]);
+    expect(toggleAccess(null, "r-mod")).toEqual(only(["r-mod"]));
+    expect(toggleAccess(only(["r-mod"], ["ada"]), "r-reg")).toEqual(
+      only(["r-mod", "r-reg"], ["ada"]),
+    );
   });
 
-  it("clears the roles when Alle Mitglieder is chosen", () => {
-    expect(toggleAccess(["r-mod", "r-reg"], BASE_ROLE)).toBeNull();
-    expect(toggleAccess([], BASE_ROLE)).toBeNull();
+  it("clears the roles and members when Alle Mitglieder is chosen", () => {
+    expect(
+      toggleAccess(only(["r-mod", "r-reg"], ["ada"]), BASE_ROLE),
+    ).toBeNull();
+    expect(toggleAccess(only([]), BASE_ROLE)).toBeNull();
     expect(toggleAccess(null, BASE_ROLE)).toBeNull();
   });
 
-  it("selects Alle Mitglieder again when the last role is unchecked", () => {
-    expect(toggleAccess(["r-mod", "r-reg"], "r-mod")).toEqual(["r-reg"]);
-    expect(toggleAccess(["r-reg"], "r-reg")).toBeNull();
+  it("keeps the list limited when the last role is unchecked (GEL-99)", () => {
+    expect(toggleAccess(only(["r-mod", "r-reg"]), "r-mod")).toEqual(
+      only(["r-reg"]),
+    );
+    expect(toggleAccess(only(["r-reg"]), "r-reg")).toEqual(only([]));
+    expect(toggleAccess(only(["r-reg"], ["ada"]), "r-reg")).toEqual(
+      only([], ["ada"]),
+    );
+  });
+
+  it("leaves only the owner and administrators with Nur Inhaber (GEL-99)", () => {
+    expect(toggleAccess(null, NONE_LEFT)).toEqual(only([]));
+    expect(toggleAccess(only(["r-mod"], ["ada"]), NONE_LEFT)).toEqual(only([]));
   });
 
   it("adds a role to an owner-only selection", () => {
-    expect(toggleAccess([], "r-mod")).toEqual(["r-mod"]);
+    expect(toggleAccess(only([]), "r-mod")).toEqual(only(["r-mod"]));
+  });
+
+  it("adds and removes single members, keeping the list limited (GEL-99)", () => {
+    expect(toggleAccessMember(only(["r-mod"]), "ada")).toEqual(
+      only(["r-mod"], ["ada"]),
+    );
+    expect(toggleAccessMember(only([], ["ada", "tom"]), "tom")).toEqual(
+      only([], ["ada"]),
+    );
+    expect(toggleAccessMember(only([], ["ada"]), "ada")).toEqual(only([]));
+  });
+});
+
+describe("accessCandidates (GEL-99)", () => {
+  const admins = role("r-adm", "Admins", 2, "amber", ["administrator"]);
+  const withAdmin = {
+    ...server,
+    roles: [...server.roles, admins],
+    members: [...server.members, member("ida", ["r-adm"])],
+  };
+  const ids = (selection: ReturnType<typeof only>, query = "") =>
+    accessCandidates(selection, withAdmin, query).map((m) => m.user_id);
+
+  it("offers who would not see the channel otherwise", () => {
+    // Not the owner, the administrator, holders of a chosen role or who
+    // is added already.
+    expect(ids(only([]))).toEqual(["jonas", "mira", "tom", "ada"]);
+    expect(ids(only(["r-reg"], ["ada"]))).toEqual([]);
+    expect(ids(only(["r-mod"], ["tom"]))).toEqual(["mira", "ada"]);
+  });
+
+  it("finds them by name", () => {
+    expect(ids(only([]), " MI ")).toEqual(["mira"]);
+  });
+});
+
+describe("seesAll (GEL-99)", () => {
+  it("marks the owner and administrators", () => {
+    const admins = role("r-adm", "Admins", 2, "amber", ["administrator"]);
+    const withAdmin = { ...server, roles: [...server.roles, admins] };
+    expect(seesAll(member("lena", [], "owner"), withAdmin)).toBe("owner");
+    expect(seesAll(member("ida", ["r-adm"]), withAdmin)).toBe("admin");
+    expect(seesAll(member("jonas", ["r-mod"]), withAdmin)).toBeNull();
   });
 });
 
@@ -235,12 +535,85 @@ describe("nextColor", () => {
     ).toBe("green");
   });
 
-  it("falls back to amber when all six are in use", () => {
+  it("falls back to amber when all twelve are in use", () => {
     expect(
       nextColor({
-        roles: ROLE_COLORS.map((color, i) => role(color, color, i, color)),
+        roles: PALETTE_COLORS.map((color, i) => role(color, color, i, color)),
       }),
     ).toBe("amber");
+  });
+
+  it("never hands out Keine Farbe", () => {
+    const eleven = PALETTE_COLORS.slice(0, 11).map((color, i) =>
+      role(color, color, i, color),
+    );
+    expect(
+      nextColor({ roles: [...eleven, role("n", "Ohne", 11, "none")] }),
+    ).toBe("fuchsia");
+    expect(
+      nextColor({
+        roles: [
+          ...eleven,
+          role("f", "F", 11, "fuchsia"),
+          role("n", "Ohne", 12, "none"),
+        ],
+      }),
+    ).toBe("amber");
+  });
+});
+
+describe("nameColor (GEL-321, GEL-323)", () => {
+  const plain = role("r-plain", "Ohne Farbe", 0, "none");
+  const coloured = { roles: [plain, moderation, regulars] };
+
+  it("takes the colour of the highest role that has one", () => {
+    expect(nameColor(member("a", ["r-reg", "r-mod"]), server)).toBe("blue");
+    expect(nameColor(member("a", ["r-plain", "r-reg"]), coloured)).toBe(
+      "green",
+    );
+  });
+
+  it("leaves the name uncoloured with only roles without a colour, or none", () => {
+    expect(nameColor(member("a", ["r-plain"]), coloured)).toBeNull();
+    expect(nameColor(member("a"), coloured)).toBeNull();
+  });
+});
+
+describe("duplicateRoleName (GEL-323)", () => {
+  const copyDe = (name: string) => `${name} (Kopie)`;
+
+  it("adds the copy suffix in the interface's language", () => {
+    expect(duplicateRoleName(server, "Moderation", copyDe)).toBe(
+      "Moderation (Kopie)",
+    );
+    expect(
+      duplicateRoleName(server, "Moderation", (name) => `${name} (copy)`),
+    ).toBe("Moderation (copy)");
+  });
+
+  it("cuts a long name so the whole fits 32 characters, keeping the suffix", () => {
+    // 29 characters: 24 fit beside " (Kopie)", the 24th a space.
+    const long = "Sehr lange Rolle mit ab Namen";
+    expect(duplicateRoleName({ roles: [] }, long, copyDe)).toBe(
+      "Sehr lange Rolle mit ab (Kopie)",
+    );
+  });
+
+  it("numbers a copy whose name is taken, ignoring case, still within 32", () => {
+    const taken = {
+      roles: [role("a", "moderation (kopie)", 0), role("b", "Moderation", 1)],
+    };
+    expect(duplicateRoleName(taken, "Moderation", copyDe)).toBe(
+      "Moderation (Kopie) 2",
+    );
+    const name = "Einunddreißig Zeichen langer Na";
+    expect(duplicateRoleName({ roles: [] }, name, copyDe)).toBe(
+      "Einunddreißig Zeichen la (Kopie)",
+    );
+    const full = { roles: [role("a", "einunddreißig zeichen la (kopie)", 0)] };
+    expect(duplicateRoleName(full, name, copyDe)).toBe(
+      "Einunddreißig Zeichen (Kopie) 2",
+    );
   });
 });
 
@@ -257,6 +630,7 @@ describe("nextRoleName", () => {
 describe("effectivePermissions", () => {
   it("is the union of the base role and the member's roles, in canonical order", () => {
     expect(effectivePermissions(member("jonas", ["r-mod"]), server)).toEqual([
+      "view_channels",
       "moderate_members",
       "manage_messages",
       "mention_everyone",
@@ -275,18 +649,39 @@ describe("effectivePermissions", () => {
       ALL_PERMISSIONS,
     );
   });
+
+  it("is everything for a member with an administrator role (GEL-319)", () => {
+    const admins = role("r-adm", "Admins", 2, "amber", ["administrator"]);
+    expect(
+      effectivePermissions(member("ida", ["r-adm"]), {
+        ...server,
+        roles: [...server.roles, admins],
+      }),
+    ).toEqual(ALL_PERMISSIONS);
+  });
 });
 
 describe("role colours", () => {
-  it("names each of the six colours' token", () => {
-    expect(ROLE_COLORS.map(roleColorVar)).toEqual([
+  it("names each of the twelve colours' token", () => {
+    expect(PALETTE_COLORS.map(roleColorVar)).toEqual([
       "var(--lr-role-amber)",
       "var(--lr-role-blue)",
       "var(--lr-role-green)",
       "var(--lr-role-pink)",
       "var(--lr-role-violet)",
       "var(--lr-role-coral)",
+      "var(--lr-role-red)",
+      "var(--lr-role-yellow)",
+      "var(--lr-role-lime)",
+      "var(--lr-role-teal)",
+      "var(--lr-role-indigo)",
+      "var(--lr-role-fuchsia)",
     ]);
+  });
+
+  it("offers the twelve colours, then Keine Farbe, which shows none", () => {
+    expect(ROLE_COLORS).toEqual([...PALETTE_COLORS, "none"]);
+    expect(ROLE_COLORS.map(paletteColor)).toEqual([...PALETTE_COLORS, null]);
   });
 });
 
@@ -366,35 +761,35 @@ describe("roles editor helpers", () => {
     expect(togglePermission(["manage_messages", "go_live"], "go_live")).toEqual(
       ["manage_messages"],
     );
+    // Administrator covers the stored flags without replacing them.
+    expect(
+      togglePermission(["administrator", "go_live"], "send_files"),
+    ).toEqual(["administrator", "send_files", "go_live"]);
+    expect(togglePermission(["go_live"], "administrator")).toEqual([
+      "administrator",
+      "go_live",
+    ]);
   });
 
   it("adds or takes away one role of a member", () => {
-    expect(toggleMemberRole(["r-reg"], "r-mod")).toEqual(["r-reg", "r-mod"]);
-    expect(toggleMemberRole(["r-reg", "r-mod"], "r-reg")).toEqual(["r-mod"]);
+    expect(toggleId(["r-reg"], "r-mod")).toEqual(["r-reg", "r-mod"]);
+    expect(toggleId(["r-reg", "r-mod"], "r-reg")).toEqual(["r-mod"]);
   });
 });
 
-describe("the Zugriff field's role_ids", () => {
-  it("compares selections as sets", () => {
+describe("sameAccess", () => {
+  it("compares selections as sets, single members included", () => {
     expect(sameAccess(null, null)).toBe(true);
-    expect(sameAccess(null, [])).toBe(false);
-    expect(sameAccess([], [])).toBe(true);
-    expect(sameAccess(["r-mod", "r-reg"], ["r-reg", "r-mod"])).toBe(true);
-    expect(sameAccess(["r-mod"], ["r-mod", "r-reg"])).toBe(false);
-  });
-
-  it("sends nothing while the access is unchanged", () => {
-    expect(accessRoleIds(null, null)).toBeUndefined();
-    expect(accessRoleIds(["r-mod"], ["r-mod"])).toBeUndefined();
-    // An owner-only channel stays owner-only: `[]` would open it.
-    expect(accessRoleIds([], [])).toBeUndefined();
-  });
-
-  it("sends [] for Alle Mitglieder and the roles otherwise", () => {
-    expect(accessRoleIds(["r-mod"], null)).toEqual([]);
-    expect(accessRoleIds([], null)).toEqual([]);
-    expect(accessRoleIds(null, ["r-mod", "r-reg"])).toEqual(["r-mod", "r-reg"]);
-    expect(accessRoleIds([], ["r-reg"])).toEqual(["r-reg"]);
+    expect(sameAccess(null, only([]))).toBe(false);
+    expect(sameAccess(only([]), only([]))).toBe(true);
+    expect(sameAccess(only(["r-mod", "r-reg"]), only(["r-reg", "r-mod"]))).toBe(
+      true,
+    );
+    expect(sameAccess(only(["r-mod"]), only(["r-mod", "r-reg"]))).toBe(false);
+    expect(sameAccess(only([], ["ada", "tom"]), only([], ["tom", "ada"]))).toBe(
+      true,
+    );
+    expect(sameAccess(only([], ["ada"]), only([]))).toBe(false);
   });
 });
 
@@ -420,5 +815,419 @@ describe("membersWhoSee", () => {
       "tom",
     ]);
     expect(ids(channel(true))).toEqual(["lena"]);
+  });
+
+  it("takes in the single members (GEL-99)", () => {
+    expect(ids({ ...channel(true, ["r-mod"]), member_ids: ["ada"] })).toEqual([
+      "lena",
+      "jonas",
+      "ada",
+    ]);
+  });
+});
+
+describe("rank (GEL-317)", () => {
+  // Highest first: Admins, Moderation, Stammgäste, Gäste, Helfer.
+  const admins = role("r-admin", "Admins", 0, "amber", [
+    "manage_server",
+    "moderate_members",
+  ]);
+  const mods = role("r-mod", "Moderation", 1, "blue", [
+    "manage_server",
+    "manage_messages",
+  ]);
+  const regs = role("r-reg", "Stammgäste", 2, "green");
+  const guests = role("r-guest", "Gäste", 3, "pink", ["send_files"]);
+  const helpers = role("r-help", "Helfer", 4, "violet", ["manage_server"]);
+  const ranked: ServerDetail = {
+    ...server,
+    role: "member",
+    member_permissions: ["send_messages"],
+    // Out of position order on purpose.
+    roles: [regs, helpers, admins, guests, mods],
+    members: [
+      member("lena", [], "owner"),
+      member("ari", ["r-admin"]),
+      member("max", ["r-reg", "r-mod"]),
+      member("mo", ["r-mod"]),
+      member("mira", ["r-reg"]),
+      member("kai", ["r-reg", "r-help"]),
+      member("ada"),
+      member("bo"),
+    ],
+  };
+  const who = (id: string) => actorIn(ranked, id);
+
+  it("ranks the owner first, then by the highest role, then who has none", () => {
+    expect(rankOf(who("lena"), ranked)).toEqual({ kind: "owner" });
+    expect(rankOf(who("ari"), ranked)).toEqual({ kind: "role", position: 0 });
+    expect(rankOf(who("max"), ranked)).toEqual({ kind: "role", position: 1 });
+    expect(rankOf(who("ada"), ranked)).toEqual({ kind: "base" });
+  });
+
+  it("finds the signed-in member, else stands in with the list's role", () => {
+    expect(who("max").role_ids).toEqual(["r-reg", "r-mod"]);
+    expect(actorIn(ranked, "stranger")).toEqual({
+      user_id: "stranger",
+      role: "member",
+      role_ids: [],
+    });
+  });
+
+  it("lets a member change only roles below their highest one", () => {
+    const max = who("max");
+    expect(outranksRole(max, regs, ranked)).toBe(true);
+    expect(outranksRole(max, mods, ranked)).toBe(false);
+    expect(outranksRole(max, admins, ranked)).toBe(false);
+    expect(outranksRole(who("lena"), admins, ranked)).toBe(true);
+    expect(outranksRole(who("ada"), helpers, ranked)).toBe(false);
+  });
+
+  it("puts a member above another only when strictly higher", () => {
+    const max = who("max");
+    expect(outranksMember(max, who("mira"), ranked)).toBe(true);
+    expect(outranksMember(max, who("ada"), ranked)).toBe(true);
+    expect(outranksMember(max, who("mo"), ranked)).toBe(false);
+    expect(outranksMember(max, who("ari"), ranked)).toBe(false);
+    expect(outranksMember(max, max, ranked)).toBe(false);
+    expect(outranksMember(who("ada"), who("bo"), ranked)).toBe(false);
+    expect(outranksMember(who("lena"), who("ari"), ranked)).toBe(true);
+    expect(outranksMember(who("lena"), who("lena"), ranked)).toBe(false);
+  });
+
+  it("lets moderation reach only members ranked below", () => {
+    const as = (id: string, permissions: ServerDetail["permissions"]) => ({
+      ...ranked,
+      role: id === "lena" ? ("owner" as const) : ("member" as const),
+      permissions,
+    });
+    const mod = as("max", ["moderate_members"]);
+    expect(mayModerate(mod, "max", who("mira"))).toBe(true);
+    expect(mayModerate(mod, "max", who("mo"))).toBe(false);
+    expect(mayModerate(mod, "max", who("lena"))).toBe(false);
+    expect(mayModerate(as("max", []), "max", who("mira"))).toBe(false);
+    expect(mayModerate(as("lena", []), "lena", who("ari"))).toBe(true);
+  });
+
+  it("grants only flags the actor holds; the owner grants all", () => {
+    const max = who("max");
+    expect(canGrant(max, "manage_messages", ranked)).toBe(true);
+    expect(canGrant(max, "send_messages", ranked)).toBe(true);
+    expect(canGrant(max, "moderate_members", ranked)).toBe(false);
+    expect(canGrant(who("lena"), "moderate_members", ranked)).toBe(true);
+  });
+
+  it("tells whether the actor would still manage the server", () => {
+    const withoutHelpers = {
+      ...ranked,
+      roles: ranked.roles.filter((r) => r.id !== "r-help"),
+    };
+    expect(keepsManageServer(who("kai"), ranked)).toBe(true);
+    expect(keepsManageServer(who("kai"), withoutHelpers)).toBe(false);
+    expect(keepsManageServer(who("lena"), { ...ranked, roles: [] })).toBe(true);
+  });
+
+  it("moves a role only past roles the actor outranks", () => {
+    const max = who("max");
+    expect(canMove(max, regs, "up", ranked)).toBe(false);
+    expect(canMove(max, regs, "down", ranked)).toBe(true);
+    expect(canMove(max, guests, "up", ranked)).toBe(true);
+    expect(canMove(max, helpers, "down", ranked)).toBe(false);
+    expect(canMove(max, mods, "down", ranked)).toBe(false);
+    const lena = who("lena");
+    expect(canMove(lena, admins, "up", ranked)).toBe(false);
+    expect(canMove(lena, admins, "down", ranked)).toBe(true);
+    expect(canMove(lena, mods, "up", ranked)).toBe(true);
+    expect(canMove(who("ada"), helpers, "up", ranked)).toBe(false);
+  });
+
+  it("sends every role id, highest first, with one moved a place", () => {
+    expect(moveRole(ranked, "r-guest", "up")).toEqual([
+      "r-admin",
+      "r-mod",
+      "r-guest",
+      "r-reg",
+      "r-help",
+    ]);
+    expect(moveRole(ranked, "r-admin", "down")).toEqual([
+      "r-mod",
+      "r-admin",
+      "r-reg",
+      "r-guest",
+      "r-help",
+    ]);
+    expect(moveRole(ranked, "r-help", "down")).toEqual([
+      "r-admin",
+      "r-mod",
+      "r-reg",
+      "r-guest",
+      "r-help",
+    ]);
+  });
+
+  it("locks a switch the actor may not flip, and says why", () => {
+    const max = who("max");
+    expect(switchLock(max, ranked, "r-reg", "manage_messages")).toBeNull();
+    expect(switchLock(max, ranked, "r-reg", "moderate_members")).toBe(
+      "notHeld",
+    );
+    expect(switchLock(max, ranked, BASE_ROLE, "moderate_members")).toBe(
+      "notHeld",
+    );
+    // Switching a flag off one lacks is fine.
+    expect(switchLock(max, ranked, "r-guest", "send_files")).toBeNull();
+    // Kai manages the server only through Helfer.
+    expect(switchLock(who("kai"), ranked, "r-help", "manage_server")).toBe(
+      "ownManageServer",
+    );
+    expect(
+      switchLock(who("ari"), ranked, "r-help", "manage_server"),
+    ).toBeNull();
+    const base = { ...ranked, member_permissions: ["manage_server" as const] };
+    expect(switchLock(who("ada"), base, BASE_ROLE, "manage_server")).toBe(
+      "ownManageServer",
+    );
+    expect(switchLock(max, base, BASE_ROLE, "manage_server")).toBeNull();
+    expect(
+      switchLock(who("lena"), ranked, "r-reg", "moderate_members"),
+    ).toBeNull();
+  });
+
+  it("lets only the owner switch administrator, on or off (GEL-319)", () => {
+    const top = role("r-top", "Leitung", 0, "coral", ["administrator"]);
+    const withAdmin: ServerDetail = {
+      ...ranked,
+      roles: [
+        top,
+        ...ranked.roles.map((r) => ({ ...r, position: r.position + 1 })),
+      ],
+      members: [...ranked.members, member("ida", ["r-top"])],
+    };
+    const ida = actorIn(withAdmin, "ida");
+    // Ida acts with every flag, administrator included, yet may not switch it.
+    expect(canGrant(ida, "moderate_members", withAdmin)).toBe(true);
+    expect(switchLock(ida, withAdmin, "r-reg", "moderate_members")).toBeNull();
+    expect(switchLock(ida, withAdmin, "r-reg", "administrator")).toBe(
+      "ownerOnly",
+    );
+    expect(switchLock(who("ari"), ranked, "r-guest", "administrator")).toBe(
+      "ownerOnly",
+    );
+    expect(
+      switchLock(who("lena"), withAdmin, "r-reg", "administrator"),
+    ).toBeNull();
+    expect(
+      switchLock(who("lena"), withAdmin, "r-top", "administrator"),
+    ).toBeNull();
+  });
+
+  it("lets only the owner duplicate an administrator role (GEL-319)", () => {
+    const top = role("r-top", "Leitung", 0, "coral", ["administrator"]);
+    const below = role("r-low", "Admins", 1, "amber", ["administrator"]);
+    const withAdmin: ServerDetail = {
+      ...ranked,
+      roles: [
+        top,
+        below,
+        ...ranked.roles.map((r) => ({ ...r, position: r.position + 2 })),
+      ],
+      members: [...ranked.members, member("ida", ["r-top"])],
+    };
+    const ida = actorIn(withAdmin, "ida");
+    // Ida holds every flag and outranks Admins, yet its copy is the owner's.
+    expect(addLock(ida, below, withAdmin)).toBeNull();
+    expect(duplicateLock(ida, below, withAdmin)).toBe("ownerOnly");
+    expect(duplicateLock(ida, regs, withAdmin)).toBeNull();
+    expect(duplicateLock(who("lena"), below, withAdmin)).toBeNull();
+  });
+
+  it("locks a delete above the actor or of their last manage_server", () => {
+    expect(deleteLock(who("max"), regs, ranked)).toBeNull();
+    expect(deleteLock(who("max"), mods, ranked)).toBe("lockedRank");
+    expect(deleteLock(who("kai"), helpers, ranked)).toBe("ownManageServer");
+    expect(deleteLock(who("lena"), admins, ranked)).toBeNull();
+  });
+
+  it("offers in the picker only roles the actor may assign, plus held ones", () => {
+    const rows = (actor: string, target: string) =>
+      pickerRoles(who(actor), who(target), ranked).map(
+        ({ role, held, locked }) => [role.name, held, locked],
+      );
+    // Max lacks send_files (Gäste) and is not above Admins or Moderation.
+    expect(rows("max", "mira")).toEqual([
+      ["Stammgäste", true, false],
+      ["Helfer", false, false],
+    ]);
+    expect(rows("max", "ari")).toEqual([
+      ["Admins", true, true],
+      ["Stammgäste", false, false],
+      ["Helfer", false, false],
+    ]);
+    // Kai's own Stammgäste is not below Kai, and Helfer is their manage_server.
+    expect(rows("kai", "kai")).toEqual([
+      ["Stammgäste", true, true],
+      ["Helfer", true, true],
+    ]);
+    expect(rows("lena", "max").map(([name]) => name)).toEqual([
+      "Admins",
+      "Moderation",
+      "Stammgäste",
+      "Gäste",
+      "Helfer",
+    ]);
+  });
+
+  it("locks adding a role above the actor or with a flag they lack", () => {
+    expect(addLock(who("max"), regs, ranked)).toBeNull();
+    expect(addLock(who("max"), mods, ranked)).toBe("lockedRank");
+    expect(addLock(who("max"), admins, ranked)).toBe("lockedRank");
+    // Max may edit Gäste but does not hold its send_files.
+    expect(addLock(who("max"), guests, ranked)).toBe("notHeld");
+    expect(addLock(who("lena"), admins, ranked)).toBeNull();
+  });
+
+  it("locks a remove above the actor or of their own last manage_server", () => {
+    expect(removeLock(who("max"), regs, who("mira"), ranked)).toBeNull();
+    expect(removeLock(who("max"), mods, who("mo"), ranked)).toBe("lockedRank");
+    // Kai manages the server only through Helfer: not from himself.
+    expect(removeLock(who("kai"), helpers, who("kai"), ranked)).toBe(
+      "ownManageServer",
+    );
+    expect(removeLock(who("ari"), helpers, who("kai"), ranked)).toBeNull();
+    // Max keeps manage_server through Moderation.
+    const max = { ...ranked, roles: [...ranked.roles, role("r-x", "X", 5)] };
+    const withX = {
+      ...max,
+      members: max.members.map((m) =>
+        m.user_id === "max" ? { ...m, role_ids: [...m.role_ids, "r-x"] } : m,
+      ),
+    };
+    expect(
+      removeLock(actorIn(withX, "max"), role("r-x", "X", 5), who("max"), withX),
+    ).toBeNull();
+  });
+});
+
+describe("a role's members (GEL-88)", () => {
+  const regs = role("r-reg", "Stammgäste", 0, "green");
+  const people: ServerDetail = {
+    ...server,
+    roles: [regs],
+    members: [
+      // The owner holds no custom role, even with a stale id.
+      member("lena", ["r-reg"], "owner"),
+      { ...member("mira", ["r-reg"]), name: "Mira" },
+      { ...member("max"), name: "Max Mustermann" },
+      { ...member("ada"), name: "Ada" },
+      { ...member("tom", ["r-reg"]), name: "Tom" },
+    ],
+  };
+  const ids = (members: Member[]) => members.map((m) => m.user_id);
+
+  it("lists the holders in member list order, never the owner", () => {
+    expect(ids(roleHolders(regs, people))).toEqual(["mira", "tom"]);
+    expect(roleHolders(role("r-none", "Leer", 1), people)).toEqual([]);
+  });
+
+  it("offers who does not hold it yet, never the owner", () => {
+    expect(ids(roleCandidates(regs, people, ""))).toEqual(["max", "ada"]);
+  });
+
+  it("finds candidates by a part of the name, ignoring case and spaces", () => {
+    expect(ids(roleCandidates(regs, people, "  muster "))).toEqual(["max"]);
+    expect(ids(roleCandidates(regs, people, "A"))).toEqual(["max", "ada"]);
+    expect(roleCandidates(regs, people, "lena")).toEqual([]);
+    expect(roleCandidates(regs, people, "mira")).toEqual([]);
+  });
+
+  it("matches a search anywhere in a name", () => {
+    expect(matchesQuery("Stammgäste", "GÄST")).toBe(true);
+    expect(matchesQuery("Stammgäste", "gaste")).toBe(true);
+    expect(matchesQuery("Café", "CAFE")).toBe(true);
+    expect(matchesQuery("Stammgäste", "")).toBe(true);
+    expect(matchesQuery("Stammgäste", "Admin")).toBe(false);
+  });
+});
+
+describe("asking before a switch (GEL-325)", () => {
+  // Everyone may talk; Gäste may go live too, and so may Lena (owner).
+  const guests = role("r-guest", "Gäste", 1, "pink", ["go_live"]);
+  const crew = role("r-crew", "Crew", 0, "amber", ["go_live", "join_voice"]);
+  const voice: ServerDetail = {
+    ...server,
+    member_permissions: ["send_messages", "join_voice"],
+    roles: [guests, crew],
+    members: [
+      member("lena", [], "owner"),
+      member("mira", ["r-guest"]),
+      member("tom", ["r-guest"]),
+      member("kai", ["r-guest", "r-crew"]),
+      member("ada"),
+    ],
+  };
+  const seat = { channelId: "v1" };
+
+  it("counts who sits in voice and loses the flag by the switch", () => {
+    const inVoice = { mira: seat, tom: seat, ada: seat };
+    expect(voiceLosses(voice, inVoice, "r-guest", "go_live")).toBe(2);
+    expect(voiceLosses(voice, inVoice, BASE_ROLE, "join_voice")).toBe(3);
+    expect(voiceLosses(voice, { mira: seat }, "r-guest", "go_live")).toBe(1);
+  });
+
+  it("asks before taking speak or camera, not voice activity (GEL-84)", () => {
+    const talking: ServerDetail = {
+      ...voice,
+      member_permissions: ["join_voice", "speak", "camera", "voice_activity"],
+    };
+    const inVoice = { mira: seat, ada: seat };
+    expect(voiceLosses(talking, inVoice, BASE_ROLE, "speak")).toBe(2);
+    expect(voiceLosses(talking, inVoice, BASE_ROLE, "camera")).toBe(2);
+    expect(voiceLosses(talking, inVoice, BASE_ROLE, "voice_activity")).toBe(0);
+  });
+
+  it("skips the owner and who keeps the flag through another role", () => {
+    const inVoice = { lena: seat, kai: seat };
+    expect(voiceLosses(voice, inVoice, "r-guest", "go_live")).toBe(0);
+    expect(voiceLosses(voice, inVoice, BASE_ROLE, "join_voice")).toBe(0);
+  });
+
+  it("asks nothing when nobody is in voice, for a flag switched on, or another flag", () => {
+    expect(voiceLosses(voice, {}, "r-guest", "go_live")).toBe(0);
+    const inVoice = { mira: seat, ada: seat };
+    expect(voiceLosses(voice, inVoice, BASE_ROLE, "go_live")).toBe(0);
+    expect(voiceLosses(voice, inVoice, BASE_ROLE, "send_messages")).toBe(0);
+  });
+
+  it("asks before turning off manage_server on a role the actor holds", () => {
+    const admins = role("r-admin", "Admins", 0, "amber", ["manage_server"]);
+    const helpers = role("r-help", "Helfer", 1, "violet", ["manage_server"]);
+    const managed: ServerDetail = {
+      ...server,
+      member_permissions: ["manage_server"],
+      roles: [admins, helpers],
+      members: [member("lena", [], "owner"), member("kai", ["r-help"])],
+    };
+    const kai = actorIn(managed, "kai");
+    expect(ownManageOff(kai, managed, "r-help", "manage_server")).toBe(true);
+    expect(ownManageOff(kai, managed, BASE_ROLE, "manage_server")).toBe(true);
+    expect(ownManageOff(kai, managed, "r-admin", "manage_server")).toBe(false);
+    expect(ownManageOff(kai, managed, "r-help", "send_files")).toBe(false);
+    const lena = actorIn(managed, "lena");
+    expect(ownManageOff(lena, managed, BASE_ROLE, "manage_server")).toBe(false);
+    const off = { ...managed, member_permissions: [] };
+    expect(ownManageOff(kai, off, BASE_ROLE, "manage_server")).toBe(false);
+  });
+});
+
+describe("permission hints", () => {
+  // The catalog types require each key in both languages, not that it says
+  // something.
+  it("explain every permission in both languages", () => {
+    for (const locale of ["de", "en"] as const) {
+      for (const { key } of PERMISSIONS)
+        expect(
+          translateIn(locale, serverSettings, `permission.${key}.hint`),
+        ).not.toBe("");
+    }
   });
 });

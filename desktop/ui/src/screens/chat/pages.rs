@@ -1,10 +1,11 @@
-use super::mentions::Member;
+use super::mentions::{self, Member};
 use super::pane::Start;
+use super::start_note::StartNote;
 use super::{Conversation, chat_state, denied, ensure_workspace, notice, show_conversation};
 use crate::app::AppCtx;
 use crate::theme::Theme;
 use egui::{Ui, pos2};
-use gelabber_client::{ChannelKind, Permission};
+use gelabber_client::{ChannelKind, Permission, Talk};
 use gelabber_i18n::chat as texts;
 use uuid::Uuid;
 
@@ -37,6 +38,7 @@ fn server_conversation(
     ensure_workspace(app.client, &mut chat.lock());
     app.client.open_server_channel(server, channel);
     let now = app.client.http().server_now();
+    let version = app.client.http().server_version();
     let kind = if voice_chat.is_some() {
         ChannelKind::Voice
     } else {
@@ -46,43 +48,64 @@ fn server_conversation(
     // that kind.
     let conversation = app.client.with_state(|s| {
         let detail = s.detail(server)?;
+        let me = s.me().map(|u| u.id).unwrap_or_default();
         let ch = detail
             .channels
             .iter()
             .find(|c| c.id == channel && c.kind == kind);
         let can = |p| detail.server.can(p);
+        // A preview of the server sends and changes nothing (GEL-110).
+        let preview = s.previewing(server);
+        // No message yet, and none older to load (GEL-103).
+        let empty = s
+            .messages(channel)
+            .is_none_or(|h| h.messages.is_empty() && h.pending.is_empty() && !h.has_more);
         Some(ch.map(|ch| {
+            // A text channel's "Schreiben" list (GEL-92); a voice channel's
+            // list is about speaking, its chat follows `send_messages`.
+            let only_roles = match detail.talks_in(ch.id, me) {
+                Talk::Only(roles) if voice_chat.is_none() && can(Permission::SendMessages) => {
+                    Some(roles)
+                }
+                _ => None,
+            };
+            let writes = can(Permission::SendMessages) && only_roles.is_none();
             Conversation {
                 channel,
                 server: Some(server),
                 title: ch.name.clone(),
                 mention: '#',
-                start: if voice_chat.is_some() {
-                    Start::VoiceChat(ch.name.clone())
-                } else {
-                    Start::Channel(ch.name.clone())
+                start: Start::Channel {
+                    name: ch.name.clone(),
+                    voice: voice_chat.is_some(),
+                    note: StartNote::of(detail, ch, empty, version.as_deref()),
                 },
-                can_send: can(Permission::SendMessages),
-                can_send_files: can(Permission::SendFiles),
+                can_send: writes && !preview,
+                only_roles,
+                preview,
+                preview_writes: preview && writes,
+                can_react: detail.server.may_react(version.as_deref()) && !preview,
+                can_send_files: can(Permission::SendFiles) && !preview,
                 can_moderate: can(Permission::ManageMessages),
                 can_everyone: can(Permission::MentionEveryone),
+                // Names in messages resolve against every member and role.
                 members: detail
                     .members
                     .iter()
-                    .map(|m| Member {
-                        id: m.user_id,
-                        name: m.name.clone(),
-                    })
+                    .map(|m| Member::person(m.user_id, m.name.clone()))
+                    .chain(detail.roles.iter().map(Member::role))
                     .collect(),
                 peer: None,
                 muted: s.read.get(&channel).is_some_and(|r| r.is_muted(now)),
-                mentionable: crate::screens::shell::access::members_who_see(detail, ch)
-                    .into_iter()
-                    .map(|m| Member {
-                        id: m.user_id,
-                        name: m.name.clone(),
-                    })
-                    .collect(),
+                mentionable: crate::screens::shell::access::members_who_see(
+                    detail,
+                    ch,
+                    version.as_deref(),
+                )
+                .into_iter()
+                .map(|m| Member::person(m.user_id, m.name.clone()))
+                .chain(mentions::offered_roles(detail))
+                .collect(),
                 limited: ch.limited,
                 request: None,
                 closed: None,
@@ -142,15 +165,9 @@ pub fn dm_page(ui: &mut Ui, app: &mut AppCtx, channel: Uuid) {
         let dm = s.dm(channel)?;
         let me = s.me();
         let presence = crate::screens::shell::common::presence(s.presence_of(channel, dm.peer.id));
-        let mut members = vec![Member {
-            id: dm.peer.id,
-            name: dm.peer.name.clone(),
-        }];
+        let mut members = vec![Member::person(dm.peer.id, dm.peer.name.clone())];
         if let Some(me) = me {
-            members.push(Member {
-                id: me.id,
-                name: me.name.clone(),
-            });
+            members.push(Member::person(me.id, me.name.clone()));
         }
         Some(Conversation {
             channel,
@@ -162,6 +179,10 @@ pub fn dm_page(ui: &mut Ui, app: &mut AppCtx, channel: Uuid) {
                 avatar: dm.peer.avatar_url.clone(),
             },
             can_send: !dm.blocked,
+            only_roles: None,
+            preview: false,
+            preview_writes: false,
+            can_react: !dm.blocked,
             can_send_files: dm.request.is_none(),
             can_moderate: false,
             can_everyone: false,

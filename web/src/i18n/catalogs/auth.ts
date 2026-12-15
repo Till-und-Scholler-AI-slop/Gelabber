@@ -94,6 +94,14 @@ export const auth = defineCatalog(
     "error.dmClosed":
       "Du kannst in dieser Unterhaltung keine Nachrichten senden.",
     "error.blocksFull": "Du blockierst schon so viele Leute wie möglich.",
+    "error.roleHierarchy":
+      "Das geht nur bei Rollen und Mitgliedern unter deiner höchsten Rolle.",
+    "error.permissionNotHeld":
+      "Du kannst nur Rechte vergeben, die du selbst hast.",
+    "error.ownManageServer":
+      "Du kannst dir „Server verwalten“ nicht selbst wegnehmen.",
+    "error.administratorOwnerOnly":
+      "Nur der Inhaber kann „Administrator“ vergeben oder wegnehmen.",
 
     // Field names inside field messages (auth/rules.ts `FIELD_LABEL`).
     "fieldLabel.email": "E-Mail-Adresse",
@@ -427,6 +435,14 @@ export const auth = defineCatalog(
     "error.blocked": "You blocked this person. Unblock them to write.",
     "error.dmClosed": "You can’t send messages in this conversation.",
     "error.blocksFull": "You already block as many people as you can.",
+    "error.roleHierarchy":
+      "You can only do this for roles and members ranked below your highest role.",
+    "error.permissionNotHeld":
+      "You can only grant permissions you hold yourself.",
+    "error.ownManageServer":
+      "You cannot take “Manage server” away from yourself.",
+    "error.administratorOwnerOnly":
+      "Only the owner can grant or take away “Administrator”.",
 
     "fieldLabel.email": "Email address",
     "fieldLabel.password": "Password",

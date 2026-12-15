@@ -419,7 +419,7 @@ pub(super) fn room_content(
         let rows = count.div_ceil(cols);
         y += rows as f32 * tile_h + (rows as f32 - 1.0) * 12.0;
     }
-    if room.others.is_empty() {
+    if room.others.is_empty() && room.may_invite {
         y += 24.0;
         y = invite_prompt(ui, app, room, left, y, w);
     }
@@ -427,7 +427,7 @@ pub(super) fn room_content(
 }
 
 /// `.voice-room-invite`: nobody else in the room, so the space under it
-/// asks for company and opens the invite dialog. The button wraps under
+/// asks those who may invite for company and opens the invite dialog. The button wraps under
 /// the question when the row is too narrow (flex-wrap, row gap 8).
 /// Returns the row's bottom.
 fn invite_prompt(ui: &mut Ui, app: &AppCtx, room: &Room, left: f32, top: f32, width: f32) -> f32 {
@@ -492,13 +492,21 @@ pub fn actions(ui: &mut Ui, app: &mut AppCtx, room: &Room, left: f32, top: f32) 
         }
         x = join_toggles(ui, app, join.rect.right() + 8.0, row.center().y);
     } else {
-        let p = Block::single(
-            ui,
-            texts::room_no_permission(),
-            text::UI.weight(400.0),
-            c.muted,
-        );
+        let why = if room.preview {
+            texts::room_preview()
+        } else {
+            texts::room_no_permission()
+        };
+        let p = Block::single(ui, why, text::UI.weight(400.0), c.muted);
         common::paint_mid(ui.painter(), &p, x, row.center().y);
+        // Read out, as the web's text is.
+        let at = Rect::from_min_size(pos2(x, row.center().y - p.height() / 2.0), p.size());
+        let said = ui.interact(
+            at,
+            Id::unique(("voice-no-join", room.channel)),
+            Sense::hover(),
+        );
+        crate::widgets::announce(&said, egui::Role::Label, why);
         x += p.width() + 8.0;
     }
     let mic = Rect::from_min_size(pos2(x, row.center().y - 18.0), Vec2::splat(36.0));
@@ -998,7 +1006,8 @@ fn fullscreen(ui: &mut Ui, app: &mut AppCtx, room: &Room) {
         .show(&ctx, |ui| {
             let painter = ui.painter().clone();
             painter.rect_filled(screen, 0.0, Color32::BLACK);
-            ui.allocate_rect(screen, Sense::click());
+            // A double click on the picture leaves, as it came in.
+            leave |= ui.allocate_rect(screen, Sense::click()).double_clicked();
             if let Some(frame) = pic.key.and_then(|k| app.call.frame(k)) {
                 if let Some(key) = pic.key {
                     video::request_fit(ui, app.call, key, screen, Some(&frame), Fit::Contain, 60);

@@ -6,6 +6,7 @@
 
 use egui::{Id, Rect, Response, Sense, Ui, UiBuilder, vec2};
 use gelabber_call::{CallStatus, Device, Devices, MicStatus, logic};
+use gelabber_client::VoiceRights;
 use gelabber_i18n::voice_settings as texts;
 
 use crate::app::AppCtx;
@@ -454,20 +455,26 @@ fn noise_filter(ui: &mut Ui, app: &mut AppCtx, p: &mut Prefs, width: f32) {
     }
 }
 
-/// Voice activation or push-to-talk, and the word when no key is set.
-fn voice_input(ui: &mut Ui, p: &mut Prefs, width: f32) {
-    let selected = usize::from(p.voice_input == "ptt");
-    if let Some(i) = controls::chips(
-        ui,
-        "quick-mode",
-        &[texts::ptt_activity(), texts::ptt_ptt()],
-        selected,
-        32.0,
-        None,
-    ) {
-        p.voice_input = if i == 1 { "ptt" } else { "activity" }.into();
+/// Voice activation or push-to-talk, and the word when no key is set. A
+/// call's server without voice activity allows push-to-talk only (GEL-84):
+/// the choice is not offered there, and stays for the other servers.
+fn voice_input(ui: &mut Ui, p: &mut Prefs, rights: VoiceRights, width: f32) {
+    if rights.voice_activity {
+        let selected = usize::from(p.voice_input == "ptt");
+        if let Some(i) = controls::chips(
+            ui,
+            "quick-mode",
+            &[texts::ptt_activity(), texts::ptt_ptt()],
+            selected,
+            32.0,
+            None,
+        ) {
+            p.voice_input = if i == 1 { "ptt" } else { "activity" }.into();
+        }
+    } else {
+        note(ui, texts::quick_ptt_only(), width);
     }
-    if p.voice_input == "ptt" && p.ptt_key.is_empty() {
+    if rights.push_to_talk(p.voice_input == "ptt") && p.ptt_key.is_empty() {
         ui.add_space(14.0 - 6.0);
         note(ui, texts::quick_no_key(), width);
     }
@@ -521,7 +528,8 @@ fn call_fields(ui: &mut Ui, app: &mut AppCtx, p: &mut Prefs, devices: &Devices, 
         0.0,
     );
     ui.add_space(14.0);
-    voice_input(ui, p, width);
+    let rights = app.call.with_state(|s| s.rights);
+    voice_input(ui, p, rights, width);
 }
 
 /// The microphone's arrow: the device (and whether it sends nothing),
@@ -561,7 +569,8 @@ fn input_fields(ui: &mut Ui, app: &mut AppCtx, p: &mut Prefs, devices: &Devices,
     }
     ui.add_space(14.0);
     caption(ui, texts::ptt_mode_label(), width);
-    voice_input(ui, p, width);
+    let rights = app.call.with_state(|s| s.rights);
+    voice_input(ui, p, rights, width);
     ui.add_space(14.0);
     noise_filter(ui, app, p, width);
 }

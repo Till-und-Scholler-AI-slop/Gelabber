@@ -903,7 +903,12 @@ pub fn tab(ui: &mut Ui, app: &mut AppCtx, width: f32) {
         ),
         (
             texts::mic_gate(),
-            gate_text(in_call, &p, state.input_gate),
+            gate_text(
+                in_call,
+                &p,
+                state.rights.push_to_talk(p.voice_input == "ptt"),
+                state.input_gate,
+            ),
             false,
         ),
     ];
@@ -1448,6 +1453,7 @@ fn debug_body(ui: &mut Ui, state: &CallState, data: &Diagnostics, width: f32) {
 fn gate_text(
     in_call: bool,
     p: &crate::screens::settings::prefs::Prefs,
+    push_to_talk: bool,
     report: Option<gelabber_call::GateLevels>,
 ) -> String {
     use gelabber_call::logic::GateMode;
@@ -1456,7 +1462,7 @@ fn gate_text(
     }
     let mode = GateMode::for_settings(
         gelabber_call::ProcessingMode::parse(&p.processing_mode),
-        p.voice_input == "ptt",
+        push_to_talk,
         p.gate_auto,
     );
     let setting = match mode {

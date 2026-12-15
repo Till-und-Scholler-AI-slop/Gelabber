@@ -1120,6 +1120,65 @@ async fn with_previews_off_links_stay_plain(pool: PgPool) {
     assert!(site.seen.lock().unwrap().is_empty());
 }
 
+/// GEL-329: without `embed_links` a member's links stay plain; the owner's
+/// same link still gets its card.
+#[sqlx::test]
+async fn without_embed_links_a_members_links_stay_plain(pool: PgPool) {
+    let (site, policy) = serve_site().await;
+    let previews = LinkPreviews::with_policy(policy);
+    let (mut ada, channel) = signed_in(pool.clone(), Some(previews.clone())).await;
+    let servers = ada.send(Method::GET, "/api/servers", None).await;
+    let server = servers.body[0]["id"].as_str().unwrap().to_owned();
+    let invite = ada
+        .send(
+            Method::POST,
+            &format!("/api/servers/{server}/invites"),
+            Some(json!({})),
+        )
+        .await;
+    assert_eq!(invite.status, StatusCode::CREATED, "{}", invite.body);
+    let code = invite.body["code"].as_str().unwrap();
+    let mut state = common::state(pool);
+    state.previews = Some(previews.clone());
+    let mut bob = Client::from_state(state);
+    bob.bootstrap().await;
+    let res = bob.register("bob@example.com", "password123", "Bob").await;
+    assert_eq!(res.status, StatusCode::CREATED, "{}", res.body);
+    let res = bob
+        .send(Method::POST, &format!("/api/invites/{code}/join"), None)
+        .await;
+    assert_eq!(res.status, StatusCode::OK, "{}", res.body);
+    let res = ada
+        .send(
+            Method::PATCH,
+            &format!("/api/servers/{server}"),
+            Some(
+                json!({ "member_permissions": ["view_channels", "send_messages", "read_history"] }),
+            ),
+        )
+        .await;
+    assert_eq!(res.status, StatusCode::OK, "{}", res.body);
+
+    let url = format!("{}/page", site.origin);
+    let plain = post(&mut bob, &channel, &url).await;
+    settled(&previews).await;
+    assert!(
+        message_has_no_previews(&mut bob, &channel, plain["id"].as_str().unwrap()).await,
+        "no card for a member without embed_links"
+    );
+    assert!(site.seen.lock().unwrap().is_empty(), "nothing fetched");
+
+    let carded = post(&mut ada, &channel, &url).await;
+    let carded = wait_previews(
+        &mut ada,
+        &channel,
+        carded["id"].as_str().unwrap(),
+        Duration::from_secs(10),
+    )
+    .await;
+    assert_eq!(carded["previews"][0]["url"], url, "{carded}");
+}
+
 #[test]
 fn previews_are_on_by_default_and_off_by_switch() {
     let config = |off: Option<&str>| {

@@ -8,6 +8,7 @@ import {
   type Suggestion,
 } from "../messages/mentions.ts";
 import { useMentions } from "./mentionContext.ts";
+import { RoleDot } from "./RoleDot.tsx";
 import { useT } from "../i18n/catalog.ts";
 import { chat } from "../i18n/catalogs/chat.ts";
 
@@ -17,13 +18,13 @@ export function useMentionSuggestions(
   setDraft: (text: string, caret: number) => void,
 ) {
   const t = useT(chat);
-  const { mentionable, me, keywords } = useMentions();
+  const { mentionable, roles, me, keywords } = useMentions();
   const [caret, setCaret] = useState<number | null>(null);
   const [active, setActive] = useState(0);
   // Escape closes the list until the `@…` it was shown for changes.
   const [dismissed, setDismissed] = useState<string | null>(null);
-  // Who was picked for a name: `toWire` sends that person even where two
-  // members share the name.
+  // Who was picked for a name: `toWire` sends that person or role even
+  // where two share the name.
   const [picked, setPicked] = useState<ReadonlyMap<string, string>>(
     () => new Map(),
   );
@@ -32,7 +33,7 @@ export function useMentionSuggestions(
   const key = at ? `${at.start}:${at.query}` : null;
   const suggestions =
     at && key !== dismissed
-      ? mentionSuggestions(at.query, mentionable, { me, keywords })
+      ? mentionSuggestions(at.query, mentionable, { me, keywords, roles })
       : [];
   const open = suggestions.length > 0;
   const current = Math.min(active, suggestions.length - 1);
@@ -40,7 +41,7 @@ export function useMentionSuggestions(
   const pick = (suggestion: Suggestion) => {
     if (!at) return;
     const next = insertMention(draft, at, suggestion);
-    if (suggestion.kind === "user")
+    if (suggestion.kind === "user" || suggestion.kind === "role")
       setPicked((was) => new Map(was).set(suggestion.name, suggestion.id));
     setDraft(next.text, next.caret);
     setCaret(next.caret);
@@ -97,7 +98,11 @@ export function useMentionSuggestions(
     >
       {suggestions.map((suggestion, index) => (
         <li
-          key={suggestion.kind === "user" ? suggestion.id : suggestion.kind}
+          key={
+            suggestion.kind === "user" || suggestion.kind === "role"
+              ? suggestion.id
+              : suggestion.kind
+          }
           id={optionId(index)}
           role="option"
           aria-selected={index === current}
@@ -111,6 +116,11 @@ export function useMentionSuggestions(
         >
           {suggestion.kind === "user" ? (
             <span>@{suggestion.name}</span>
+          ) : suggestion.kind === "role" ? (
+            <>
+              <RoleDot color={suggestion.color} />
+              <span>@{suggestion.name}</span>
+            </>
           ) : (
             <>
               <span>@{suggestion.kind}</span>

@@ -14,7 +14,8 @@ use super::budget::{self, Admit, Class, FrameBudget};
 use super::hub::ConnId;
 use super::live::Notifier;
 use super::protocol::{
-    CatchUp, ClientFrame, PresenceMode, PresenceStatus, ServerFrame, SigKind, Topic, VoiceEntry,
+    CatchUp, ClientFrame, HistoryCut, PresenceMode, PresenceStatus, ServerFrame, SigKind, Topic,
+    VoiceEntry,
 };
 use crate::auth::session::{CurrentSession, EndReason};
 use crate::auth::user::User;
@@ -828,9 +829,13 @@ async fn subscribe(
     match plan {
         CatchUp::None => {}
         CatchUp::Replay(events) => {
+            let from = state.gateway.history_from(conn, server_id).await;
             for event in events {
                 if let Some(frame) = ServerFrame::event(event).for_user(user.id) {
-                    texts.push(to_json(&frame)?);
+                    let json = to_json(&frame)?;
+                    if let Some((_, json)) = read_from(frame, json, from)? {
+                        texts.push(json);
+                    }
                 }
             }
         }
@@ -930,15 +935,16 @@ async fn write_reply(
     Ok(())
 }
 
-/// The limited channels of `server_id` that `user_id` cannot see. Their
-/// seats leave the voice roster, so nobody learns who sits or is live there.
+/// The channels of `server_id` that `user_id` cannot see, open ones
+/// included without `view_channels` (GEL-103). Their seats leave the voice
+/// roster, so nobody learns who sits or is live there.
 async fn hidden_rooms(
     db: &mut sqlx::PgConnection,
     server_id: Uuid,
     user_id: Uuid,
 ) -> Result<HashSet<Uuid>, ApiError> {
     Ok(sqlx::query_scalar(
-        "SELECT id FROM channels WHERE server_id = $1 AND limited AND NOT channel_visible_to(id, $2)",
+        "SELECT id FROM channels WHERE server_id = $1 AND NOT channel_visible_to(id, $2)",
     )
     .bind(server_id)
     .bind(user_id)
@@ -1155,6 +1161,15 @@ async fn deliver(
             if !ok {
                 continue;
             }
+            let from = match &frame {
+                ServerFrame::Event { s, c: Some(_), .. } => {
+                    state.gateway.history_from(conn, *s).await
+                }
+                _ => None,
+            };
+            let Some((frame, json)) = read_from(frame, json, from)? else {
+                continue;
+            };
             // A roster is server-wide: re-serialize it without hidden rooms,
             // and drop it when this socket already has that list.
             match frame {
@@ -1190,6 +1205,26 @@ async fn deliver(
         send_texts(sink, out).await?;
     }
     Ok(checked)
+}
+
+/// `frame`, serialized as `json`, as someone reads it whose history starts
+/// at `from` ([`ServerFrame::read_from`]): `None` when nothing is left.
+fn read_from(
+    frame: ServerFrame,
+    json: String,
+    from: Option<chrono::DateTime<chrono::Utc>>,
+) -> Result<Option<(ServerFrame, String)>, ApiError> {
+    let Some(from) = from else {
+        return Ok(Some((frame, json)));
+    };
+    Ok(match frame.read_from(from) {
+        HistoryCut::Whole => Some((frame, json)),
+        HistoryCut::Hidden => None,
+        HistoryCut::Quoted(frame) => {
+            let json = to_json(&frame)?;
+            Some((frame, json))
+        }
+    })
 }
 
 /// Split a batch where the server of a scoped frame changes.

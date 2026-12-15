@@ -22,7 +22,7 @@ use super::protocol::{
 };
 use crate::auth::session::EndReason;
 use crate::error::ApiError;
-use crate::servers::permissions::Permission;
+use crate::servers::permissions::Permissions;
 
 mod event_log;
 mod fanout;
@@ -794,6 +794,19 @@ impl Gateway {
             .is_some_and(|socket| !socket.rooms.is_empty())
     }
 
+    /// Where this socket's user reads `server_id`'s history from, as of the
+    /// last access check: [`crate::servers::membership::revision_history_from`].
+    /// `None` for a DM or a server it holds no access to.
+    pub async fn history_from(
+        &self,
+        id: ConnId,
+        server_id: Uuid,
+    ) -> Option<chrono::DateTime<chrono::Utc>> {
+        let sockets = self.connections.inner.sockets.read().await;
+        let revision = *sockets.get(&id)?.access.get(&server_id)?;
+        crate::servers::membership::revision_history_from(revision)
+    }
+
     pub async fn wants_frame(&self, id: ConnId, frame: &ServerFrame) -> bool {
         let sockets = self.connections.inner.sockets.read().await;
         let Some(socket) = sockets.get(&id) else {
@@ -857,7 +870,9 @@ impl Gateway {
                     socket
                         .rooms
                         .iter()
-                        .map(|(cid, seat)| (*cid, seat.server_id))
+                        .map(|(cid, seat)| {
+                            (*cid, seat.server_id, seat.pubs.contains(&TrackKind::A))
+                        })
                         .collect::<Vec<_>>(),
                 )
             })
@@ -878,23 +893,29 @@ impl Gateway {
                 Topic::Channel(cid) => Some(*cid),
                 Topic::Server(_) => None,
             })
-            .chain(rooms.iter().map(|(cid, _)| *cid))
+            .chain(rooms.iter().map(|(cid, _, _)| *cid))
             .collect();
         // DMs are channel rows too. A channel limited to roles the user does
-        // not hold counts as gone.
-        let existing: HashSet<Uuid> = if wanted.is_empty() {
-            HashSet::new()
+        // not hold counts as gone. `talks` is the channel's "who writes / who
+        // speaks" list (GEL-92).
+        let rows: Vec<(Uuid, bool)> = if wanted.is_empty() {
+            Vec::new()
         } else {
-            sqlx::query_scalar(
-                "SELECT id FROM channels WHERE id = ANY($1) AND channel_visible_to(id, $2)",
+            sqlx::query_as(
+                "SELECT id, channel_talks_to(id, $2) FROM channels \
+                 WHERE id = ANY($1) AND channel_visible_to(id, $2)",
             )
             .bind(&wanted)
             .bind(user_id)
             .fetch_all(&mut *db)
             .await?
-            .into_iter()
-            .collect()
         };
+        let existing: HashSet<Uuid> = rows.iter().map(|(cid, _)| *cid).collect();
+        let silent: HashSet<Uuid> = rows
+            .iter()
+            .filter(|(_, talks)| !talks)
+            .map(|(cid, _)| *cid)
+            .collect();
         for (sid, revision) in access {
             let current = revisions.get(&sid).copied();
             if current.is_none_or(|now| now.0 != revision.0) {
@@ -926,11 +947,7 @@ impl Gateway {
                 self.clear_server_access(id, sid, &cids, reason).await;
             } else {
                 let current = current.expect("checked");
-                if revision.1
-                    & !current.1
-                    & (Permission::JoinVoice as i32 | Permission::GoLive as i32)
-                    != 0
-                {
+                if revision.1 & !current.1 & Permissions::VOICE_SEAT.bits() != 0 {
                     self.clear_voice_access(id, sid).await?;
                 }
                 // Refresh only: a removal that cleared the server after the
@@ -955,14 +972,19 @@ impl Gateway {
                 self.unsubscribe(id, topic).await;
             }
         }
-        for (cid, sid) in rooms {
+        for (cid, sid, speaking) in rooms {
             let member = crate::servers::membership::load(&mut *db, sid, user_id).await;
             let allowed = match member {
                 Ok(member) => member.can(crate::servers::permissions::Permission::JoinVoice),
                 Err(ApiError::NotFound | ApiError::ServerBlocked) => false,
                 Err(err) => return Err(err),
             };
-            if !allowed || !existing.contains(&cid) {
+            // A microphone the room's "who speaks" list no longer allows
+            // (GEL-92). The writer rotated the media authority, which voids
+            // the media connection on any process; leaving the seat ends the
+            // microphone it still shows. A listener's seat stays.
+            let silenced = speaking && silent.contains(&cid);
+            if !allowed || !existing.contains(&cid) || silenced {
                 self.leave_voice(id, user_id, sid, cid).await?;
             }
         }

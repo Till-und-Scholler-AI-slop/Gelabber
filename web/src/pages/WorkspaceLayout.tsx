@@ -54,6 +54,7 @@ import { useReadState, useReadingChannel } from "../messages/readState.ts";
 import { unreadMark } from "../messages/unreadIndicators.ts";
 import { forgetServer, useServer, useServers } from "../servers/queries.ts";
 import { BlockedServerNotice } from "../servers/BlockedServerNotice.tsx";
+import { PreviewBanner } from "../servers/PreviewBanner.tsx";
 import { SettingsSidebar } from "./UserSettingsPage.tsx";
 import { OperatorSidebar } from "../operator/OperatorSidebar.tsx";
 import { DiscoverSidebar } from "./DiscoverPage.tsx";
@@ -168,6 +169,7 @@ function WorkspaceFrame({
   serverId,
   dmActive = false,
   main,
+  banner,
 }: {
   sidebar: ReactNode;
   place: Place;
@@ -175,6 +177,8 @@ function WorkspaceFrame({
   dmActive?: boolean;
   /** Takes the place of the routed page (a blocked server's notice). */
   main?: ReactNode;
+  /** Over the page: a role preview's strip (GEL-110). */
+  banner?: ReactNode;
 }) {
   const t = useT(shell);
   const drawer = useNavigationDrawer();
@@ -274,6 +278,7 @@ function WorkspaceFrame({
             {typeof place === "string" ? place : place.name}
           </span>
         </header>
+        {banner}
         <main
           id="workspace-content"
           tabIndex={-1}
@@ -367,6 +372,7 @@ function SelectedServer({
     <WorkspaceFrame
       serverId={serverId}
       place={server ?? listed ?? "Gelabber"}
+      banner={server ? <PreviewBanner server={server} /> : null}
       sidebar={
         server ? (
           <ChannelSidebar server={server} activeChannelId={channelId} />

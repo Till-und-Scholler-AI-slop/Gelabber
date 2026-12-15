@@ -2,10 +2,17 @@
 
 import { createContext } from "react";
 import { type SendAttempt } from "../messages/pending.ts";
+import type { PaletteColor } from "../servers/types.ts";
 
 // Shows an answered message: in the list when it is loaded, else in its
 // context from the server.
 export const JumpTo = createContext<(id: string) => void>(() => {});
+
+/** Each author's name colour (`nameColor`), by user id (GEL-321). A server
+ * channel's; a DM has none. */
+export const AuthorColors = createContext<ReadonlyMap<string, PaletteColor>>(
+  new Map(),
+);
 
 /** The address of the pane's conversation (`appLinks.conversationPath`),
  * which a message's copied link is built on; none outside a pane. */

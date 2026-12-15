@@ -105,26 +105,36 @@ export function channelLabel(
     : `#${channel.name}`;
 }
 
-/** Names for the mention tokens of a preview, from what is cached. */
-function conversationMembers(
+/** Names for the mention tokens of a preview, from what is cached: the
+ * members, and a server's roles. */
+function conversationNames(
   client: ReturnType<typeof useQueryClient>,
   userId: string,
   generation: number,
   event: ChatEvent,
   dm: boolean,
-): MentionMember[] {
+): { members: MentionMember[]; roles: MentionMember[] } {
   const me = useSession.getState().user;
   const own = me ? [{ id: me.id, name: me.name }] : [];
   if (dm) {
     const peer = client
       .getQueryData<DirectMessage[]>(dmKeys.list(userId, generation))
       ?.find((row) => row.id === event.c)?.peer;
-    return peer ? [...own, { id: peer.id, name: peer.name }] : own;
+    return {
+      members: peer ? [...own, { id: peer.id, name: peer.name }] : own,
+      roles: [],
+    };
   }
   const server = client.getQueryData<ServerDetail>(
     serverKeys.detail(userId, generation, event.s),
   );
-  return (server?.members ?? []).map((m) => ({ id: m.user_id, name: m.name }));
+  return {
+    members: (server?.members ?? []).map((m) => ({
+      id: m.user_id,
+      name: m.name,
+    })),
+    roles: (server?.roles ?? []).map((r) => ({ id: r.id, name: r.name })),
+  };
 }
 
 /** The server's name, for a notification's title; none while its detail is
@@ -316,11 +326,9 @@ export function createMessageNotices(
     const label = server
       ? `${titlePart(where)} · ${titlePart(server)}`
       : titlePart(where);
+    const names = conversationNames(client, userId, generation, event, dm);
     const preview = previewText(
-      readableMentions(
-        plainText(message.content),
-        conversationMembers(client, userId, generation, event, dm),
-      ),
+      readableMentions(plainText(message.content), names.members, names.roles),
       message.attachments.length > 0,
       Boolean(message.gif),
     );

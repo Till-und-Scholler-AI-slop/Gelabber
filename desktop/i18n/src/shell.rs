@@ -85,7 +85,7 @@ crate::strings! {
     row_menu_chat_notifications = "Chat-Benachrichtigungen" | "Chat notifications";
     row_menu_notification_settings = "Benachrichtigungseinstellungen…" | "Notification settings…";
     row_menu_create_channel_here = "Kanal hier erstellen" | "Create channel here";
-    row_menu_rename_category = "Kategorie umbenennen" | "Rename category";
+    row_menu_edit_category = "Kategorie bearbeiten" | "Edit category";
     row_menu_edit_channel = "Kanal bearbeiten" | "Edit channel";
     row_menu_join = "Beitreten" | "Join";
 
@@ -153,6 +153,8 @@ crate::strings! {
 
     channels_empty = "Noch keine Kanäle." | "No channels yet.";
     channels_empty_member = "Für dich gibt es hier noch keine Kanäle." | "There are no channels for you here yet.";
+    channels_no_view = "Keine deiner Rollen erlaubt dir, Kanäle zu sehen. Frag jemanden, der den Server verwaltet."
+        | "None of your roles lets you view channels. Ask someone who manages the server.";
     channels_empty_category = "Leer" | "Empty";
     channels_key_hint_actions = "Pfeiltasten hoch und runter wechseln zwischen den Einträgen, links und rechts zwischen einem Eintrag und seinen Aktionen. Pos1 und Ende springen an den Anfang und das Ende der Zeile."
         | "The up and down arrow keys move between entries, left and right between an entry and its actions. Home and End jump to the start and end of the row.";
@@ -247,6 +249,8 @@ crate::strings! {
     user_panel_feedback = "Feedback geben" | "Give feedback";
     /// The item's accessible suffix while a reply is unread.
     user_panel_feedback_unread = "neue Antwort auf dein Feedback" | "new reply to your feedback";
+    /// Ends the preview of a server as a role (GEL-110).
+    preview_end = "Beenden" | "End";
 }
 
 /// "Du wurdest aus Lounge entfernt." (web `removed.kickedFrom`).
@@ -632,5 +636,14 @@ pub fn error_too_large(max: usize) -> String {
     match get() {
         Locale::De => format!("mehr als {max} Bytes"),
         Locale::En => format!("more than {max} bytes"),
+    }
+}
+
+/// The banner over a server previewed as `role` (GEL-110); "Alle
+/// Mitglieder" for the base role alone.
+pub fn preview_as(role: &str) -> String {
+    match get() {
+        Locale::De => format!("Vorschau als {role}"),
+        Locale::En => format!("Preview as {role}"),
     }
 }

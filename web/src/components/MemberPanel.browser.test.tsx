@@ -1,0 +1,168 @@
+// GEL-321: the member list shows roles. Online members are listed under
+// their highest role shown apart, names take their highest role's colour
+// where the theme reads it as text, else the role's dot follows the name.
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { afterEach, describe, expect, it } from "vitest";
+import { page } from "vitest/browser";
+import { render } from "vitest-browser-react";
+
+import "../index.css";
+import type { Member, ServerDetail, ServerRole } from "../servers/types.ts";
+import { contrast, derivedColors, ROLE_HEX } from "../theme/model.ts";
+import { BUILTIN_THEMES } from "../theme/presets.ts";
+import { applyDefinition } from "../theme/theme.ts";
+import { applyPresence, resetLiveStores } from "../ws/live.ts";
+import { MemberPanel } from "./MemberPanel.tsx";
+import { setMemberPanelHidden } from "./memberPanelState.ts";
+
+const SERVER = "s1";
+const at = "2026-12-01T00:00:00Z";
+
+const member = (user_id: string, role_ids: string[] = []): Member => ({
+  user_id,
+  name: user_id,
+  avatar_url: null,
+  joined_at: at,
+  role: "member",
+  role_ids,
+  status_text: null,
+  accent_color: null,
+  avatar_decoration: null,
+});
+
+const role = (
+  id: string,
+  position: number,
+  hoist: boolean,
+  color: ServerRole["color"] = "blue",
+): ServerRole => ({
+  id,
+  server_id: SERVER,
+  name: id,
+  color,
+  permissions: [],
+  position,
+  hoist,
+  mentionable: false,
+  created_at: at,
+});
+
+function server(members: Member[], roles: ServerRole[]): ServerDetail {
+  return {
+    id: SERVER,
+    name: "Team",
+    owner_id: "Ada",
+    icon_url: null,
+    created_at: at,
+    role: "member",
+    permissions: [],
+    member_permissions: [],
+    categories: [],
+    channels: [],
+    members,
+    roles,
+  } as unknown as ServerDetail;
+}
+
+async function show(members: Member[], roles: ServerRole[]) {
+  setMemberPanelHidden(false);
+  await render(
+    <QueryClientProvider client={new QueryClient()}>
+      <div style={{ display: "flex", height: 600, width: 1400 }}>
+        <MemberPanel server={server(members, roles)} />
+      </div>
+    </QueryClientProvider>,
+  );
+}
+
+const panel = () => page.getByRole("complementary", { name: "Mitglieder" });
+const headings = () =>
+  [...panel().element().querySelectorAll("h3")].map((h) => h.textContent);
+const nameOf = (name: string) =>
+  panel()
+    .element()
+    .querySelector<HTMLElement>(`[aria-label^="Profil von ${name}"] strong`)!;
+
+afterEach(() => resetLiveStores());
+
+describe("member list roles", () => {
+  it("lists online members under their highest role shown apart, by rank", async () => {
+    for (const [id, status] of [
+      ["Ada", "o"],
+      ["Bob", "o"],
+      ["Cy", "i"],
+      ["Dee", "o"],
+    ] as const)
+      applyPresence(SERVER, id, status);
+    await show(
+      [
+        member("Ada"),
+        member("Bob", ["Moderation"]),
+        member("Cy", ["Stammgäste"]),
+        member("Dee", ["Stammgäste", "Leitung"]),
+        member("Eve", ["Moderation"]),
+      ],
+      [
+        role("Stammgäste", 2, true),
+        role("Moderation", 1, true),
+        role("Leitung", 0, false),
+      ],
+    );
+    await expect
+      .element(page.getByRole("button", { name: "Profil von Eve" }))
+      .toBeVisible();
+    expect(headings()).toEqual([
+      "Moderation — 1",
+      "Stammgäste — 2",
+      "Online — 1",
+      "Offline — 1",
+    ]);
+    // Cy is idle and keeps that in the role's group.
+    expect(
+      panel().element().querySelectorAll(".member-row.is-offline"),
+    ).toHaveLength(1);
+    // The owner carries the crown labelled "Inhaber".
+    await expect
+      .element(page.getByRole("button", { name: "Profil von Ada, Inhaber" }))
+      .toBeVisible();
+    expect(
+      nameOf("Ada").querySelector(".member-owner")?.getAttribute("title"),
+    ).toBe("Inhaber");
+    expect(nameOf("Bob").querySelector(".member-owner")).toBeNull();
+  });
+
+  it.each(BUILTIN_THEMES.map((theme) => [theme.id, theme] as const))(
+    "colours a name only where %s reads the colour as text",
+    async (_, theme) => {
+      applyDefinition(theme, false, { remember: false });
+      applyPresence(SERVER, "Bob", "o");
+      await show(
+        [member("Ada"), member("Bob", ["Stammgäste", "Moderation"])],
+        [role("Moderation", 0, false, "violet"), role("Stammgäste", 1, false)],
+      );
+      await expect
+        .element(page.getByRole("button", { name: "Profil von Bob" }))
+        .toBeVisible();
+      const name = nameOf("Bob");
+      const text = name.querySelector<HTMLElement>(".role-name")!;
+      const dot = name.querySelector<HTMLElement>(".role-name__dot")!;
+      const hex = ROLE_HEX.violet;
+      const c = theme.colors;
+      const reads = [
+        c.background,
+        c.panel,
+        c.surface,
+        derivedColors(theme).hover,
+      ].every((bg) => contrast(hex, bg) >= 4.5);
+      const rgb = (value: string) =>
+        `rgb(${[1, 3, 5].map((i) => parseInt(value.slice(i, i + 2), 16)).join(", ")})`;
+      expect(getComputedStyle(text).color).toBe(rgb(reads ? hex : c.text));
+      expect(getComputedStyle(dot).display).toBe(
+        reads ? "none" : "inline-block",
+      );
+      expect(getComputedStyle(dot).backgroundColor).toBe(rgb(hex));
+      // Without roles a name has no colour or dot of its own.
+      expect(nameOf("Ada").querySelector(".role-name")).toBeNull();
+    },
+  );
+});

@@ -319,16 +319,18 @@ fn a_sent_request_message_counts_down_at_once() {
     harness.get_by_label(full);
 }
 
-/// A send into the user's message request whose answer was lost may
-/// still have counted: the DM is fetched again and its note says what
-/// the server counted (#563, GEL-97).
+/// A send into the user's message request whose answer was lost goes
+/// again with its nonce; the server answers with the message it saved and
+/// counted once, and the DM's note says what it counted (#563, GEL-97).
 #[test]
 fn a_lost_request_send_asks_the_server_what_counted() {
-    use std::sync::Arc;
     use std::sync::atomic::{AtomicI64, Ordering};
+    use std::sync::{Arc, Mutex};
     let _config = TempConfig::new("dm-request-lost");
     let saved = Arc::new(AtomicI64::new(0));
-    let count = saved.clone();
+    let posts = Arc::new(AtomicI64::new(0));
+    let nonces = Arc::new(Mutex::new(Vec::<serde_json::Value>::new()));
+    let (count, tries, seen) = (saved.clone(), posts.clone(), nonces.clone());
     let dm = move |remaining: i64| {
         json!({
             "id": DM, "kind": "dm", "created_at": "2026-01-01T00:00:00Z",
@@ -336,15 +338,33 @@ fn a_lost_request_send_asks_the_server_what_counted() {
             "request": {"incoming": false, "remaining": remaining}
         })
     };
-    let api = FakeApi::start(true, move |method, path, _| match (method, path) {
+    let api = FakeApi::start(true, move |method, path, body| match (method, path) {
         ("GET", "/dms") => Some(Reply::json(json!([dm(2)]))),
         ("GET", p) if p == format!("/dms/{DM}") => {
             Some(Reply::json(dm(2 - count.load(Ordering::SeqCst))))
         }
-        // Saved, but the answer is a gateway's error.
         ("POST", p) if p == format!("/channels/{DM}/messages") => {
-            count.fetch_add(1, Ordering::SeqCst);
-            Some(Reply::error(502, "internal"))
+            let body: serde_json::Value = serde_json::from_str(body).ok()?;
+            tries.fetch_add(1, Ordering::SeqCst);
+            let mut nonces = seen.lock().expect("nonces");
+            if !nonces.contains(&body["nonce"]) {
+                // Saved and counted, but the answer is a gateway's error.
+                nonces.push(body["nonce"].clone());
+                count.fetch_add(1, Ordering::SeqCst);
+                return Some(Reply::error(502, "internal"));
+            }
+            // The repeat: the message saved before, not counted again.
+            Some(Reply::json(json!({
+                "id": "00000000-0000-4000-8000-000000000201",
+                "channel_id": DM,
+                "author": {"id": crate::app::testkit::LENA, "name": "Lena", "avatar_url": null},
+                "content": body["content"],
+                "created_at": "2026-11-27T12:01:00Z",
+                "edited_at": null,
+                "revision": 1,
+                "created_order": 1,
+                "nonce": body["nonce"],
+            })))
         }
         _ => dms(method, path),
     });
@@ -363,7 +383,10 @@ fn a_lost_request_send_asks_the_server_what_counted() {
         &mut harness,
         "Nachrichtenanfrage: Bis Jonas annimmt, geht noch 1 Nachricht, nur Text ohne Links.",
     );
+    crate::app::testkit::wait_until_idle(&mut harness);
     assert_eq!(saved.load(Ordering::SeqCst), 1);
+    assert_eq!(posts.load(Ordering::SeqCst), 2);
+    assert!(harness.query_by_label("Nicht gesendet").is_none());
 }
 
 /// The list did not load: the page fetches its DM anyway and shows the
@@ -1414,4 +1437,284 @@ fn a_deleted_open_channel_leaves_for_the_first_channel_with_a_toast() {
     wait_until_idle(&mut harness);
     assert!(harness.query_by_label_contains("404").is_none());
     assert!(harness.query_by_label_contains("not_found").is_none());
+}
+
+/// GEL-107: a role the message mentioned with effect is a chip whose card
+/// names the role and counts its holders; picked from the `@…` list, a
+/// role goes out as its token.
+#[test]
+fn a_role_is_mentioned_and_its_chip_opens_its_card() {
+    use crate::app::testkit::{ALLGEMEIN, HOME, MODERATION};
+    let _config = TempConfig::new("role-mention");
+    let sent = std::sync::Arc::new(parking_lot::Mutex::new(Vec::new()));
+    let bodies = sent.clone();
+    let api = FakeApi::start(true, move |method, path, body| {
+        if method == "POST" && path == format!("/channels/{ALLGEMEIN}/messages") {
+            bodies.lock().push(body.to_owned());
+            return Some(Reply::error(503, "internal"));
+        }
+        if method == "GET" && path == format!("/channels/{ALLGEMEIN}/messages") {
+            let mut message = history_message(1, &format!("Achtung <@&{MODERATION}>"));
+            message["mention_roles"] = json!([MODERATION]);
+            return Some(Reply::json(
+                json!({"messages": [message], "has_more": false}),
+            ));
+        }
+        let mut reply = workspace(method, path)?;
+        let servers = match reply.body.as_array_mut() {
+            Some(list) => list.iter_mut().collect::<Vec<_>>(),
+            None => vec![&mut reply.body],
+        };
+        for server in servers {
+            if let Some(list) = server["permissions"].as_array_mut() {
+                list.push(json!("send_messages"));
+            }
+            if let Some(lena) = server.get_mut("members").and_then(|m| m.get_mut(0)) {
+                lena["role_ids"] = json!([MODERATION]);
+            }
+            if let Some(moderation) = server.get_mut("roles").and_then(|r| r.get_mut(0)) {
+                moderation["mentionable"] = json!(true);
+            }
+        }
+        Some(reply)
+    });
+    let mut harness = launcher(&api, &format!("/s/{HOME}/c/{ALLGEMEIN}"));
+    wait_for_label(&mut harness, "Nachricht an #allgemein");
+    wait_for_label(&mut harness, "@Moderation");
+    harness.run_steps(4);
+    click_role(&mut harness, egui::accesskit::Role::Button, "@Moderation");
+    wait_for_label(&mut harness, "1 Mitglied");
+    harness.key_press(egui::Key::Escape);
+    harness.run_steps(3);
+
+    click(&mut harness, "Nachricht an #allgemein");
+    harness.run_steps(2);
+    harness.event(egui::Event::Text("@mod".into()));
+    harness.run_steps(3);
+    harness.key_press(egui::Key::Enter);
+    harness.run_steps(3);
+    harness.key_press(egui::Key::Enter);
+    wait_for(&mut harness, "the message sent", |_| {
+        !sent.lock().is_empty()
+    });
+    let body = sent.lock()[0].clone();
+    assert!(body.contains(&format!("<@&{MODERATION}>")), "{body}");
+}
+
+/// GEL-329: whether Lena may join Jonas's 👍 follows `add_reactions`, also
+/// without `send_messages`. A server before v0.19, or one that has not
+/// named its version, has no such flag and lets react whoever may write.
+#[test]
+fn reacting_follows_add_reactions() {
+    use crate::app::testkit::{ALLGEMEIN, HOME, lena};
+    use egui_kittest::kittest::NodeT;
+    for (flags, version, may) in [
+        (&["add_reactions"][..], Some("0.19.0"), true),
+        (&["send_messages"][..], Some("0.19.0"), false),
+        (&["send_messages"][..], Some("0.18.3"), true),
+        (&["send_messages"][..], None, true),
+        (&[][..], None, false),
+    ] {
+        let _config = TempConfig::new("react-permission");
+        let api = FakeApi::start(true, move |method, path, _| {
+            match (method, path) {
+                ("GET", "/auth/session") => {
+                    return Some(Reply::json(json!({
+                        "user": lena(), "csrf_token": "csrf", "operator": false,
+                        "server_version": version
+                    })));
+                }
+                ("GET", p) if p == format!("/channels/{ALLGEMEIN}/messages") => {
+                    let mut message = history_message(1, "Hallo");
+                    message["reactions"] = json!([{"emoji": "👍", "user_ids": ["00000000-0000-4000-8000-00000000007c"]}]);
+                    return Some(Reply::json(
+                        json!({"messages": [message], "has_more": false}),
+                    ));
+                }
+                _ => {}
+            }
+            let mut reply = workspace(method, path)?;
+            if let Some(list) = reply.body.get_mut("permissions") {
+                *list = json!(flags);
+            }
+            if path == "/servers"
+                && let Some(servers) = reply.body.as_array_mut()
+            {
+                for server in servers {
+                    server["permissions"] = json!(flags);
+                }
+            }
+            Some(reply)
+        });
+        let mut harness = launcher(&api, &format!("/s/{HOME}/c/{ALLGEMEIN}"));
+        wait_for_label(&mut harness, "👍: 1 Reaktion");
+        harness.run_steps(2);
+        let chip = harness.get_by_label("👍: 1 Reaktion");
+        assert_eq!(
+            !chip.accesskit_node().is_disabled(),
+            may,
+            "{flags:?} on {version:?}"
+        );
+    }
+}
+
+/// GEL-92: #allgemein lets only Stammgäste and Moderation write. Lena,
+/// a member with `send_messages` but neither role, reads why instead of
+/// the composer, and still reacts by `add_reactions`; with one of the
+/// roles she writes; without `send_messages` the note stays the old one.
+#[test]
+fn only_the_roles_of_the_list_write() {
+    use crate::app::testkit::{ALLGEMEIN, HOME, MODERATION, STAMMGAESTE, lena};
+    use egui_kittest::kittest::NodeT;
+    const ONLY: &str = "Nur Moderation und Stammgäste können hier schreiben.";
+    const READ_ONLY: &str = "Du kannst in diesem Kanal nicht schreiben.";
+    for (flags, held, note) in [
+        (&["send_messages", "add_reactions"][..], &[][..], Some(ONLY)),
+        (
+            &["send_messages", "add_reactions"][..],
+            &[STAMMGAESTE][..],
+            None,
+        ),
+        (&["add_reactions"][..], &[][..], Some(READ_ONLY)),
+    ] {
+        let case = format!("{flags:?} holding {held:?}");
+        let _config = TempConfig::new("send-roles");
+        let api = FakeApi::start(true, move |method, path, _| {
+            match (method, path) {
+                ("GET", "/auth/session") => {
+                    return Some(Reply::json(json!({
+                        "user": lena(), "csrf_token": "csrf", "operator": false,
+                        "server_version": "0.19.0"
+                    })));
+                }
+                ("GET", p) if p == format!("/channels/{ALLGEMEIN}/messages") => {
+                    let mut message = history_message(1, "Hallo");
+                    message["reactions"] = json!([{"emoji": "👍", "user_ids": ["00000000-0000-4000-8000-00000000007c"]}]);
+                    return Some(Reply::json(
+                        json!({"messages": [message], "has_more": false}),
+                    ));
+                }
+                _ => {}
+            }
+            let mut reply = workspace(method, path)?;
+            let servers = match reply.body.as_array_mut() {
+                Some(list) => list.iter_mut().collect(),
+                None => vec![&mut reply.body],
+            };
+            for server in servers {
+                server["role"] = json!("member");
+                server["permissions"] = json!(flags);
+                if let Some(members) = server.get_mut("members") {
+                    members[0]["role"] = json!("member");
+                    members[0]["role_ids"] = json!(held);
+                }
+                if let Some(channels) = server.get_mut("channels").and_then(|c| c.as_array_mut()) {
+                    for channel in channels.iter_mut().filter(|c| c["id"] == ALLGEMEIN) {
+                        channel["send_limited"] = json!(true);
+                        channel["send_role_ids"] = json!([STAMMGAESTE, MODERATION]);
+                    }
+                }
+            }
+            Some(reply)
+        });
+        let mut harness = launcher(&api, &format!("/s/{HOME}/c/{ALLGEMEIN}"));
+        wait_for_label(&mut harness, "👍: 1 Reaktion");
+        harness.run_steps(2);
+        match note {
+            Some(note) => {
+                assert!(harness.query_by_label(note).is_some(), "{case}");
+                assert!(
+                    harness.query_by_label_contains("Nachricht an").is_none(),
+                    "{case}"
+                );
+            }
+            None => {
+                assert!(harness.query_by_label(ONLY).is_none(), "{case}");
+                assert!(
+                    harness.query_by_label_contains("Nachricht an").is_some(),
+                    "{case}"
+                );
+            }
+        }
+        // Reacting follows `add_reactions` alone.
+        let chip = harness.get_by_label("👍: 1 Reaktion");
+        assert!(!chip.accesskit_node().is_disabled(), "{case}");
+    }
+}
+
+/// GEL-103: the start of #spiele, limited to Moderation and Stammgäste,
+/// says whom it is for. Lena, its owner and Wohnzimmer's only member, gets
+/// "Kanal bearbeiten", which opens the channel dialog, and in the empty
+/// channel "Leute einladen", which opens the invite dialog. #allgemein,
+/// open and with a message, names nobody and offers no invite.
+#[test]
+fn the_start_of_a_limited_channel_says_whom_it_is_for() {
+    use crate::app::testkit::{
+        ALLGEMEIN, HOME, SPIELE, click_node, click_role, focused_label, wait_for,
+    };
+    use egui::accesskit::Role;
+    use egui_kittest::kittest::NodeT;
+    const FOR: &str = "Dieser Kanal ist für Moderation, Stammgäste.";
+    let _config = TempConfig::new("channel-start");
+    let api = FakeApi::start(true, |method, path, _| {
+        if (method, path) == ("GET", &format!("/channels/{ALLGEMEIN}/messages")) {
+            return Some(Reply::json(
+                json!({"messages": [history_message(1, "Hallo")], "has_more": false}),
+            ));
+        }
+        workspace(method, path)
+    });
+    let invites = |h: &egui_kittest::Harness<'_, crate::setup::Launcher>| {
+        h.query_all_by_label("Leute einladen").count()
+    };
+
+    let mut harness = launcher(&api, &format!("/s/{HOME}/c/{ALLGEMEIN}"));
+    wait_for_label(&mut harness, "Hallo");
+    harness.run_steps(2);
+    assert!(
+        harness
+            .query_by_label_contains("Dieser Kanal ist")
+            .is_none()
+    );
+    assert!(
+        harness
+            .query_by_role_and_label(Role::Button, "Kanal bearbeiten")
+            .is_some()
+    );
+    assert_eq!(invites(&harness), 1, "the sidebar's button alone");
+    // Tab reaches the start's button, which is not one of the list's rows.
+    let reached = (0..200).any(|_| {
+        harness.key_press(egui::Key::Tab);
+        harness.run_steps(1);
+        focused_label(&harness).as_deref() == Some("Kanal bearbeiten")
+    });
+    assert!(reached, "Tab never reached „Kanal bearbeiten“");
+
+    let mut harness = launcher(&api, &format!("/s/{HOME}/c/{SPIELE}"));
+    wait_for_label(&mut harness, FOR);
+    assert_eq!(invites(&harness), 2, "the sidebar's and the start's");
+    click_role(&mut harness, Role::Button, "Kanal bearbeiten");
+    wait_for(&mut harness, "the channel dialog", |h| {
+        h.query_by_role_and_label(Role::Heading, "Kanal bearbeiten")
+            .is_some()
+    });
+    harness.key_press(egui::Key::Escape);
+    wait_for(&mut harness, "the dialog closed", |h| {
+        h.query_by_role_and_label(Role::Heading, "Kanal bearbeiten")
+            .is_none()
+    });
+    // The start's button lies right of the sidebar's.
+    click_node(&mut harness, "the start's invite", |h| {
+        h.query_all_by_label("Leute einladen")
+            .max_by(|a, b| {
+                let x =
+                    |n: &egui_kittest::Node<'_>| n.accesskit_node().bounding_box().map(|r| r.x0);
+                x(a).partial_cmp(&x(b)).unwrap()
+            })
+            .map(|n| n.accesskit_node().locate().0)
+    });
+    wait_for(&mut harness, "the invite dialog", |h| {
+        h.query_by_role_and_label(Role::Heading, "Zu Wohnzimmer einladen")
+            .is_some()
+    });
 }

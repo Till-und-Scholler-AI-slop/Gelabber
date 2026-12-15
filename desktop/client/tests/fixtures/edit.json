@@ -21,5 +21,6 @@
     }
   ],
   "mentions": [],
-  "mention_everyone": false
+  "mention_everyone": false,
+  "mention_roles": []
 }

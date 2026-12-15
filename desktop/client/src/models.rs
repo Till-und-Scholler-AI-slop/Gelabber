@@ -440,6 +440,12 @@ pub struct ThemeColors {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Permission {
+    /// Every other flag and every channel, limited ones included
+    /// (GEL-319). Only the owner switches it, on custom roles only.
+    Administrator,
+    /// See channels at all; without it a member sees none, single-member
+    /// access included (GEL-103).
+    ViewChannels,
     ManageServer,
     ManageChannels,
     ManageMessages,
@@ -450,6 +456,22 @@ pub enum Permission {
     GoLive,
     /// Kick and ban.
     ModerateMembers,
+    /// Create invite links (GEL-327).
+    CreateInvites,
+    /// React to messages, without `send_messages` too (GEL-329).
+    AddReactions,
+    /// Link previews for the member's own messages (GEL-329).
+    EmbedLinks,
+    /// Read the messages from before one joined (GEL-329).
+    ReadHistory,
+    /// Send the microphone in a voice channel; without it one listens
+    /// (GEL-84).
+    Speak,
+    /// Send the camera in a voice channel (GEL-84).
+    Camera,
+    /// The microphone opens by voice activity; without it push-to-talk
+    /// only (GEL-84).
+    VoiceActivity,
     /// A permission this client does not know yet.
     #[serde(other)]
     Unknown,
@@ -457,17 +479,67 @@ pub enum Permission {
 
 impl Permission {
     /// The canonical order the server serialises (`servers/permissions.rs`).
-    pub const ALL: [Permission; 9] = [
+    pub const ALL: [Permission; 18] = [
+        Self::Administrator,
+        Self::ViewChannels,
         Self::ManageServer,
         Self::ModerateMembers,
+        Self::CreateInvites,
         Self::ManageChannels,
         Self::ManageMessages,
         Self::MentionEveryone,
         Self::SendMessages,
         Self::SendFiles,
+        Self::AddReactions,
+        Self::EmbedLinks,
+        Self::ReadHistory,
         Self::JoinVoice,
+        Self::Speak,
+        Self::Camera,
+        Self::VoiceActivity,
         Self::GoLive,
     ];
+}
+
+/// What a server lets the signed-in user do in its voice channels
+/// (GEL-84, web `voicePolicy`). The call holds to it, the controls show it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct VoiceRights {
+    /// The microphone may be captured and sent: `speak`, and the call's
+    /// channel lets this account talk ([`ServerDetail::talks_in`], GEL-92).
+    pub speak: bool,
+    /// `speak` is held, but the call's channel lets only some roles speak
+    /// and this account holds none of them (GEL-92): the microphone's hint
+    /// names those roles instead of the server's flag.
+    pub speak_limited: bool,
+    /// The camera may be sent (`camera`).
+    pub camera: bool,
+    /// The microphone may open by voice activity (`voice_activity`).
+    pub voice_activity: bool,
+}
+
+impl VoiceRights {
+    /// Nothing held back: outside a call, and for a server not loaded yet,
+    /// whose media server refuses what it does not allow.
+    pub const ALL: Self = Self {
+        speak: true,
+        speak_limited: false,
+        camera: true,
+        voice_activity: true,
+    };
+
+    /// Whether push-to-talk holds for someone who chose it or not: the
+    /// choice, or push-to-talk where voice activity is not allowed. The
+    /// choice itself stays for the servers that allow it.
+    pub fn push_to_talk(self, chosen: bool) -> bool {
+        chosen || !self.voice_activity
+    }
+}
+
+impl Default for VoiceRights {
+    fn default() -> Self {
+        Self::ALL
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -501,6 +573,75 @@ impl Server {
     pub fn can(&self, permission: Permission) -> bool {
         self.permissions.contains(&permission)
     }
+
+    /// Whether the caller may create invite links here (GEL-327). A server
+    /// before v0.19 has no `create_invites` and lets every member invite;
+    /// one that has not named its version yet counts as such, and refuses
+    /// a link it does not allow. Serves v0.18 servers; remove in v0.20.
+    pub fn may_invite(&self, server_version: Option<&str>) -> bool {
+        self.can(Permission::CreateInvites)
+            || !server_version.is_some_and(|v| crate::version::at_least(v, 0, 19))
+    }
+
+    /// Whether the caller may add a reaction here (GEL-329); taking one's
+    /// own away needs no flag. A server before v0.19 has no
+    /// `add_reactions` and lets react whoever may write; one that has not
+    /// named its version yet counts as such.
+    /// Serves v0.18 servers; remove in v0.20.
+    pub fn may_react(&self, server_version: Option<&str>) -> bool {
+        self.can(Permission::AddReactions)
+            || (self.can(Permission::SendMessages)
+                && !server_version.is_some_and(|v| crate::version::at_least(v, 0, 19)))
+    }
+
+    /// Whether the caller sees channels at all (GEL-103): the owner and
+    /// administrators always, everyone else through `view_channels`. A
+    /// server before v0.19 has no such flag and shows its channels to
+    /// everyone; one that has not named its version yet counts as such.
+    /// Serves v0.18 servers; remove in v0.20.
+    pub fn views_channels(&self, server_version: Option<&str>) -> bool {
+        self.role == Role::Owner
+            || self.can(Permission::Administrator)
+            || self.can(Permission::ViewChannels)
+            || !server_version.is_some_and(|v| crate::version::at_least(v, 0, 19))
+    }
+
+    /// What the caller may do in the call's voice channel (GEL-84), where
+    /// `channel` says whether they talk there ([`ServerDetail::talks_in`],
+    /// GEL-92). A server before v0.19 has no `speak`, `camera` or
+    /// `voice_activity` and lets whoever may join speak, show the camera
+    /// and use voice activity; one that has not named its version yet
+    /// counts as such. Serves v0.18 servers; remove in v0.20.
+    pub fn voice_rights(&self, server_version: Option<&str>, channel: &Talk) -> VoiceRights {
+        let old = !server_version.is_some_and(|v| crate::version::at_least(v, 0, 19));
+        let held = |flag| self.can(flag) || (old && self.can(Permission::JoinVoice));
+        let speak = held(Permission::Speak);
+        VoiceRights {
+            speak: speak && channel.talks(),
+            speak_limited: speak && !channel.talks(),
+            camera: held(Permission::Camera),
+            voice_activity: held(Permission::VoiceActivity),
+        }
+    }
+}
+
+/// Whether the signed-in user talks in a server channel (GEL-92): writes
+/// in a text channel, speaks in a voice channel. The server's flags
+/// (`send_messages`, `speak`) apply on top.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Talk {
+    /// They talk there.
+    Yes,
+    /// Only holders of these roles talk there, by name in the server's role
+    /// order (`ServerDetail::roles`); none left: only the owner and
+    /// administrators.
+    Only(Vec<String>),
+}
+
+impl Talk {
+    pub fn talks(&self) -> bool {
+        *self == Self::Yes
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -524,10 +665,44 @@ impl ServerDetail {
     pub fn role(&self, id: Uuid) -> Option<&ServerRole> {
         self.roles.iter().find(|r| r.id == id)
     }
+
+    /// Whether `me`, the signed-in user, talks in `channel` (GEL-92, the
+    /// server's rule): the owner and holders of `administrator` always,
+    /// everyone in a channel not `send_limited`, else holders of one of
+    /// its `send_role_ids`. A channel this detail does not list, or one
+    /// from a server before v0.19, which sends no list, holds nobody back.
+    pub fn talks_in(&self, channel: Uuid, me: Uuid) -> Talk {
+        let Some(channel) = self
+            .channels
+            .iter()
+            .find(|c| c.id == channel && c.send_limited)
+        else {
+            return Talk::Yes;
+        };
+        let held = self
+            .members
+            .iter()
+            .find(|m| m.user_id == me)
+            .map_or(&[][..], |m| &m.role_ids[..]);
+        if self.server.role == Role::Owner
+            || self.server.can(Permission::Administrator)
+            || channel.send_role_ids.iter().any(|id| held.contains(id))
+        {
+            return Talk::Yes;
+        }
+        let mut roles: Vec<&ServerRole> = self
+            .roles
+            .iter()
+            .filter(|r| channel.send_role_ids.contains(&r.id))
+            .collect();
+        roles.sort_by(|a, b| a.position.cmp(&b.position).then(a.id.cmp(&b.id)));
+        Talk::Only(roles.into_iter().map(|r| r.name.clone()).collect())
+    }
 }
 
-/// The six role colours, as the API stores them.
-/// A colour this client does not know reads as amber.
+/// A role's colour, as the API stores it: one of the twelve palette
+/// colours, or none (GEL-323). A colour this client does not know reads as
+/// amber.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase", from = "String")]
 pub enum RoleColor {
@@ -538,6 +713,15 @@ pub enum RoleColor {
     Pink,
     Violet,
     Coral,
+    Red,
+    Yellow,
+    Lime,
+    Teal,
+    Indigo,
+    Fuchsia,
+    /// "Keine Farbe": no dot, and the name keeps its own colour.
+    #[serde(rename = "none")]
+    NoColor,
 }
 
 impl From<String> for RoleColor {
@@ -559,17 +743,67 @@ impl RoleColor {
             Self::Pink => "pink",
             Self::Violet => "violet",
             Self::Coral => "coral",
+            Self::Red => "red",
+            Self::Yellow => "yellow",
+            Self::Lime => "lime",
+            Self::Teal => "teal",
+            Self::Indigo => "indigo",
+            Self::Fuchsia => "fuchsia",
+            Self::NoColor => "none",
         }
     }
 
-    /// The order of the swatches.
-    pub const ALL: [RoleColor; 6] = [
+    /// The colour as `0xRRGGBB`, the same in every theme; `None` for
+    /// [`RoleColor::NoColor`].
+    pub const fn hex(self) -> Option<u32> {
+        Some(match self {
+            Self::Amber => 0xe0a04a,
+            Self::Blue => 0x6fb3d9,
+            Self::Green => 0x85d69b,
+            Self::Pink => 0xd98fb8,
+            Self::Violet => 0xb29ae6,
+            Self::Coral => 0xe08f6f,
+            Self::Red => 0xef8a8a,
+            Self::Yellow => 0xd9c95a,
+            Self::Lime => 0xa8d65e,
+            Self::Teal => 0x5ccdb8,
+            Self::Indigo => 0x8f9cf2,
+            Self::Fuchsia => 0xd77fe0,
+            Self::NoColor => return None,
+        })
+    }
+
+    /// The twelve colours, in the order "Neue Rolle" hands them out.
+    pub const PALETTE: [RoleColor; 12] = [
         Self::Amber,
         Self::Blue,
         Self::Green,
         Self::Pink,
         Self::Violet,
         Self::Coral,
+        Self::Red,
+        Self::Yellow,
+        Self::Lime,
+        Self::Teal,
+        Self::Indigo,
+        Self::Fuchsia,
+    ];
+
+    /// The swatches in order: the palette, then "Keine Farbe".
+    pub const ALL: [RoleColor; 13] = [
+        Self::Amber,
+        Self::Blue,
+        Self::Green,
+        Self::Pink,
+        Self::Violet,
+        Self::Coral,
+        Self::Red,
+        Self::Yellow,
+        Self::Lime,
+        Self::Teal,
+        Self::Indigo,
+        Self::Fuchsia,
+        Self::NoColor,
     ];
 }
 
@@ -582,6 +816,16 @@ pub struct ServerRole {
     pub color: RoleColor,
     pub permissions: Vec<Permission>,
     pub position: i32,
+    /// "In der Mitgliederliste getrennt anzeigen" (GEL-321): online holders
+    /// are listed under the role. A v0.18 server sends none; remove the
+    /// default in v0.20.
+    #[serde(default)]
+    pub hoist: bool,
+    /// "Jeder darf diese Rolle erwähnen" (GEL-107): `<@&id>` reaches its
+    /// holders whoever writes it, not only who holds `mention_everyone`.
+    /// A v0.18 server sends none; remove the default in v0.20.
+    #[serde(default)]
+    pub mentionable: bool,
     pub created_at: Timestamp,
 }
 
@@ -591,6 +835,20 @@ pub struct Category {
     pub server_id: Uuid,
     pub name: String,
     pub created_at: Timestamp,
+    /// Who sees it, as a channel's `limited` and `role_ids` (GEL-95). New
+    /// channels in it start with its lists; channels already in it keep
+    /// theirs. A v0.18 server sends none of the four fields, and the
+    /// category is open; remove the defaults in v0.20.
+    #[serde(default)]
+    pub limited: bool,
+    #[serde(default)]
+    pub role_ids: Vec<Uuid>,
+    /// Who writes in its text channels and speaks in its voice channels,
+    /// as a channel's `send_limited` and `send_role_ids`.
+    #[serde(default)]
+    pub send_limited: bool,
+    #[serde(default)]
+    pub send_role_ids: Vec<Uuid>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -610,11 +868,28 @@ pub struct Channel {
     pub name: String,
     pub kind: ChannelKind,
     pub created_at: Timestamp,
-    /// Seen only by the owner and holders of one of `role_ids`. A limited
-    /// channel whose last role was deleted is the owner's alone.
+    /// Seen only by the owner, administrators, holders of one of
+    /// `role_ids` and the members of `member_ids`. A limited channel with
+    /// neither is the owner's and the administrators' alone ("Nur
+    /// Inhaber").
     pub limited: bool,
     /// The roles a limited channel is for; empty when it is not limited.
     pub role_ids: Vec<Uuid>,
+    /// The single members a limited channel is opened to besides its roles
+    /// (GEL-99), by user id; empty when it is not limited. A v0.18 server
+    /// sends none; remove the default in v0.20.
+    #[serde(default)]
+    pub member_ids: Vec<Uuid>,
+    /// Only the owner, administrators and holders of one of
+    /// `send_role_ids` write in it (a text channel) or speak in it (a voice
+    /// channel; GEL-92), whoever else sees it. It stays limited when its
+    /// last role is deleted. A v0.18 server sends neither field, and holds
+    /// nobody back; remove the defaults in v0.20.
+    #[serde(default)]
+    pub send_limited: bool,
+    /// The roles of a `send_limited` channel; empty when it is not.
+    #[serde(default)]
+    pub send_role_ids: Vec<Uuid>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -688,9 +963,49 @@ pub struct ChannelPatch {
     pub name: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub category_id: Option<String>,
-    /// `[]` opens the channel to everyone; a list limits it to those roles.
+    #[serde(flatten)]
+    pub lists: ChannelLists,
+}
+
+/// A channel's two lists as create and update take them: who sees it
+/// (`limited`, `role_ids`, `member_ids`) and who writes or speaks in it
+/// (`send_limited`, `send_role_ids`, GEL-92). A list is touched when any
+/// of its fields is given; an absent field keeps what the channel has
+/// (create: nothing). A flag left out follows the ids: none open the list.
+/// From v0.19 a client sends every field of a list that changed, so
+/// `limited: true` with no ids is "Nur Inhaber" (GEL-99); a v0.18 server
+/// reads only the role ids, where `[]` opens the list.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct ChannelLists {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub limited: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub role_ids: Option<Vec<Uuid>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub member_ids: Option<Vec<Uuid>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub send_limited: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub send_role_ids: Option<Vec<Uuid>>,
+}
+
+/// `POST /api/servers/{id}/categories` and `PATCH /api/categories/{id}`
+/// (GEL-95): the two lists as [`ChannelLists`] without single members. A
+/// list with no field given is unchanged (on create: open). From v0.19 a
+/// client sends flag and roles of a list that changed, so `limited: true`
+/// with no roles is "Nur Inhaber" (GEL-99).
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct CategoryPatch {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub limited: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub role_ids: Option<Vec<Uuid>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub send_limited: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub send_role_ids: Option<Vec<Uuid>>,
 }
 
 /// `POST /api/servers/{id}/roles`.
@@ -712,6 +1027,10 @@ pub struct RolePatch {
     pub color: Option<RoleColor>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub permissions: Option<Vec<Permission>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub hoist: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub mentionable: Option<bool>,
 }
 
 /// `PUT /api/servers/{id}/members/{user}/roles`, both ways.
@@ -719,6 +1038,14 @@ pub struct RolePatch {
 pub struct MemberRoles {
     pub user_id: Uuid,
     pub role_ids: Vec<Uuid>,
+}
+
+/// The answer of `POST /api/roles/{id}/members`: every holder of the role
+/// after the change, by user id.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct RoleMembers {
+    pub role_id: Uuid,
+    pub user_ids: Vec<Uuid>,
 }
 
 // ---------------------------------------------------------------------- DMs
@@ -886,6 +1213,10 @@ pub struct Message {
     pub mentions: Vec<Uuid>,
     #[serde(default)]
     pub mention_everyone: bool,
+    /// The roles the message mentioned with effect (GEL-107), in text
+    /// order. A v0.18 server sends none; remove the default in v0.20.
+    #[serde(default, deserialize_with = "lenient_vec")]
+    pub mention_roles: Vec<Uuid>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reply: Option<Reply>,
     #[serde(

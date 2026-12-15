@@ -7,6 +7,7 @@ use crate::common;
 use axum::http::header::USER_AGENT;
 use axum::http::{Method, StatusCode};
 use common::Client;
+use gelabber_api::client_version::{SERVER_VERSION, minor_of};
 use serde_json::{Value, json};
 use sqlx::PgPool;
 use uuid::Uuid;
@@ -210,9 +211,12 @@ async fn files_of_voice_channel_chats_are_shared(pool: PgPool) {
     assert_eq!(body[0]["channel_id"], lounge.as_str());
     assert_eq!(body[0]["message_id"], message.as_str());
 
+    // The oldest desktop app the server still serves: the previous minor.
+    let (major, minor) = minor_of(SERVER_VERSION).unwrap();
+    let agent = format!("Gelabber-Desktop/{major}.{}.0 (linux)", minor - 1);
     let desktop = |builder: &mut axum::http::request::Builder| {
         let taken = std::mem::take(builder);
-        *builder = taken.header(USER_AGENT, "Gelabber-Desktop/0.17.0 (linux)");
+        *builder = taken.header(USER_AGENT, agent.as_str());
     };
     let path = format!("/api/servers/{server}/attachments");
     let app = bob.send_with(Method::GET, &path, None, desktop).await;
@@ -229,4 +233,41 @@ async fn limit_is_checked(pool: PgPool) {
     }
     let (status, body) = shared(&mut ada, &server, "?limit=50").await;
     assert_eq!(status, StatusCode::OK, "{body}");
+}
+
+/// GEL-329: without `read_history` "Geteilt" lists only files sent since
+/// the member joined.
+#[sqlx::test]
+async fn without_read_history_only_files_since_the_join(pool: PgPool) {
+    let (mut ada, mut bob, server, text) = member_pair(pool.clone()).await;
+    send_files(&pool, &mut ada, &text, "", &["alt.pdf"]).await;
+    let since = send_files(&pool, &mut ada, &text, "", &["neu.pdf"]).await;
+    sqlx::query(
+        "UPDATE server_members SET joined_at = (SELECT created_at FROM messages WHERE id = $1::uuid) \
+         WHERE server_id = $2::uuid AND user_id = $3::uuid",
+    )
+    .bind(&since)
+    .bind(&server)
+    .bind(bob.user_id())
+    .execute(&pool)
+    .await
+    .unwrap();
+    let mut base = async |flags: Value| {
+        let res = ada
+            .send(
+                Method::PATCH,
+                &format!("/api/servers/{server}"),
+                Some(json!({ "member_permissions": flags })),
+            )
+            .await;
+        assert_eq!(res.status, StatusCode::OK, "{}", res.body);
+    };
+
+    base(json!(["view_channels", "send_messages"])).await;
+    let (status, body) = shared(&mut bob, &server, "").await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(names(&body), ["neu.pdf"]);
+    base(json!(["view_channels", "send_messages", "read_history"])).await;
+    let (_, body) = shared(&mut bob, &server, "").await;
+    assert_eq!(names(&body), ["neu.pdf", "alt.pdf"]);
 }

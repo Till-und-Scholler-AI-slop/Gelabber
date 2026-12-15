@@ -746,7 +746,7 @@ impl Notifier {
         }
         let missed = self.missed.remove(&tag).unwrap_or(0);
         let label = label(state, event.s, channel, dm);
-        let text = rules::readable_mentions(
+        let text = crate::screens::chat::mentions::readable(
             &crate::screens::chat::markdown::plain_text(&message.content),
             &names(state, event.s, channel, dm),
         );
@@ -868,7 +868,8 @@ fn voice_channel(state: &State, server: Uuid, channel: Uuid) -> Option<&gelabber
         .find(|c| c.id == channel && c.kind == gelabber_client::ChannelKind::Voice)
 }
 
-/// `conversationMembers`: names for the mention tokens of a preview.
+/// `conversationMembers`: names for the mention tokens of a preview, a
+/// server's roles' among them (GEL-107).
 fn names(state: &State, server: Uuid, channel: Uuid, dm: bool) -> HashMap<String, String> {
     let mut names = HashMap::new();
     if dm {
@@ -879,9 +880,7 @@ fn names(state: &State, server: Uuid, channel: Uuid, dm: bool) -> HashMap<String
             names.insert(d.peer.id.to_string(), d.peer.name.clone());
         }
     } else if let Some(detail) = state.server_details.get(&server) {
-        for m in &detail.members {
-            names.insert(m.user_id.to_string(), m.name.clone());
-        }
+        names = crate::screens::chat::mentions::server_names(detail);
     }
     names
 }

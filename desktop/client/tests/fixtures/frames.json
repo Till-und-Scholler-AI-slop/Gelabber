@@ -80,6 +80,7 @@
       "edited_at": null,
       "id": "00000000-0000-4000-8000-000000000002",
       "mention_everyone": false,
+      "mention_roles": [],
       "mentions": [],
       "nonce": "00000000-0000-4000-8000-000000000011",
       "reactions": [],
@@ -109,6 +110,7 @@
       "edited_at": null,
       "id": "00000000-0000-4000-8000-000000000001",
       "mention_everyone": false,
+      "mention_roles": [],
       "mentions": [
         "00000000-0000-4000-8000-000000000004"
       ],
@@ -148,6 +150,7 @@
       "edited_at": "2030-01-01T00:00:42.000001Z",
       "id": "00000000-0000-4000-8000-000000000002",
       "mention_everyone": false,
+      "mention_roles": [],
       "mentions": [],
       "reactions": [
         {

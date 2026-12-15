@@ -32,7 +32,7 @@ macro_rules! message_columns {
                   ELSE m.revision END AS revision, \
              m.created_order, m.gif, \
              mentions_seen_by(m.mentions, m.hidden_mentions, $", $n, ") AS mentions, \
-             m.mentions_everyone, \
+             m.mentions_everyone, m.mention_roles, \
              CASE WHEN m.author_id = $", $n, " THEN m.sender_only_descriptions END AS own_descriptions, \
              COALESCE(m.author_id = $", $n, " AND m.sender_only_content IS NOT NULL, false) AS own_text, \
              COALESCE((SELECT jsonb_agg(jsonb_build_object('emoji', r.emoji, 'user_ids', r.user_ids) ORDER BY r.emoji) \
@@ -77,6 +77,7 @@ use crate::servers::membership::{self, Membership};
 use crate::servers::permissions::Permission;
 use crate::state::AppState;
 
+use self::replies::Reader;
 use self::validate::Cursor;
 
 pub fn router() -> Router<AppState> {
@@ -128,6 +129,9 @@ pub struct Message {
     pub hidden_mentions: Vec<Uuid>,
     /// `@everyone`: every member of the conversation is mentioned.
     pub mention_everyone: bool,
+    /// The roles the message mentions with effect (GEL-107), in text order;
+    /// their holders it reached are among `mentions`.
+    pub mention_roles: Vec<Uuid>,
     /// The message this one answers (issue #251).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub reply: Option<replies::Reply>,
@@ -181,6 +185,7 @@ struct MessageRow {
     /// `mentions_seen_by(m.mentions, m.hidden_mentions, <viewer>)` (GEL-43).
     mentions: Vec<Uuid>,
     mentions_everyone: bool,
+    mention_roles: Vec<Uuid>,
     /// Only [`MESSAGE_BY_ID_SQL`] reads it; lists filter by viewer instead.
     #[sqlx(default)]
     sender_only: bool,
@@ -212,6 +217,7 @@ impl From<MessageRow> for Message {
             mentions: row.mentions,
             hidden_mentions: row.hidden_mentions,
             mention_everyone: row.mentions_everyone,
+            mention_roles: row.mention_roles,
             reply: None,
             previews: Vec::new(),
             nonce: None,
@@ -266,6 +272,7 @@ struct MessageInsert {
     mentions: Vec<Uuid>,
     hidden_mentions: Vec<Uuid>,
     mentions_everyone: bool,
+    mention_roles: Vec<Uuid>,
     /// After an edit: the alt texts the author still keeps for themselves.
     #[sqlx(default)]
     own_descriptions: Option<sqlx::types::Json<BTreeMap<Uuid, Option<String>>>>,
@@ -297,6 +304,7 @@ impl MessageInsert {
             mentions,
             hidden_mentions: hidden,
             mention_everyone: self.mentions_everyone,
+            mention_roles: self.mention_roles,
             reply: None,
             previews: Vec::new(),
             nonce: None,
@@ -350,7 +358,7 @@ async fn list_messages(
     Id(channel_id): Id,
     Query(params): Query<ListParams>,
 ) -> Result<Json<MessagePage>, ApiError> {
-    messaging_channel(&state.db, channel_id, user.id).await?;
+    let access = messaging_channel(&state.db, channel_id, user.id).await?;
 
     let mut errors = FieldErrors::new();
     let before = validate::cursor(params.before.as_deref(), "before", &mut errors);
@@ -360,9 +368,18 @@ async fn list_messages(
     validate::both_bounds_rejected(before, after)?;
     let limit = limit.expect("validated");
 
-    let mut page = load_page(&state.db, channel_id, user.id, before, after, limit).await?;
+    let mut page = load_page(
+        &state.db,
+        channel_id,
+        user.id,
+        access.history_from(),
+        before,
+        after,
+        limit,
+    )
+    .await?;
     attachments::for_messages(&state.db, &mut page.messages).await?;
-    replies::for_messages(&state.db, &mut page.messages, Some(user.id)).await?;
+    replies::for_messages(&state.db, &mut page.messages, Some(access.reader(user.id))).await?;
     previews::for_messages(&state.db, &mut page.messages).await?;
     Ok(Json(page))
 }
@@ -382,7 +399,7 @@ async fn create_message(
     // A send repeated by a client that could not tell whether the first
     // one arrived (GEL-306) answers with that message, before the checks
     // and side effects of a new one: its uploads are bound by now.
-    let (db, author) = (state.db.clone(), user.id);
+    let (db, author) = (state.db.clone(), access.reader(user.id));
     if let Some(sent) = sent_before(&db, channel_id, author, nonce).await? {
         return Ok(Json(sent).into_response());
     }
@@ -531,9 +548,9 @@ async fn send_message(
         other => other,
     };
     let row = sqlx::query_as::<_, MessageInsert>(
-        "INSERT INTO messages (channel_id, author_id, content, gif, mentions, mentions_everyone, reply_to, here_users, sender_only, hidden_mentions, client_nonce) \
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11) \
-         RETURNING id, channel_id, content, created_at, edited_at, revision, created_order, gif, mentions, hidden_mentions, mentions_everyone",
+        "INSERT INTO messages (channel_id, author_id, content, gif, mentions, mentions_everyone, reply_to, here_users, sender_only, hidden_mentions, client_nonce, mention_roles) \
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12) \
+         RETURNING id, channel_id, content, created_at, edited_at, revision, created_order, gif, mentions, hidden_mentions, mentions_everyone, mention_roles",
     )
     .bind(channel_id)
     .bind(user.id)
@@ -546,6 +563,7 @@ async fn send_message(
     .bind(sender_only)
     .bind(&mentioned.hidden)
     .bind(body.nonce)
+    .bind(&mentioned.roles)
     .fetch_one(&mut *tx)
     .await?;
     let bound =
@@ -575,7 +593,7 @@ async fn send_message(
         access.event_server_id(),
         EventKind::C,
         &mut message,
-        Some(user.id),
+        Some(access.reader(user.id)),
     )
     .await?;
     tx.commit().await?;
@@ -620,17 +638,20 @@ async fn send_message(
             }
         }
     }
-    previews::enqueue(
-        &state,
-        user.id,
-        previews::Job {
-            message_id: message.id,
-            channel_id,
-            server_id: access.event_server_id(),
-            urls: preview_urls(&message.content),
-            own_host: previews::request_host(&headers),
-        },
-    );
+    // Without `embed_links` the author's links stay plain (GEL-329).
+    if access.embeds_links() {
+        previews::enqueue(
+            &state,
+            user.id,
+            previews::Job {
+                message_id: message.id,
+                channel_id,
+                server_id: access.event_server_id(),
+                urls: preview_urls(&message.content),
+                own_host: previews::request_host(&headers),
+            },
+        );
+    }
     Ok((StatusCode::CREATED, Json(message)).into_response())
 }
 
@@ -797,11 +818,12 @@ async fn update_message(
              edited_at = CASE WHEN COALESCE(sender_only_content, content) IS DISTINCT FROM $2 \
                  THEN now() ELSE edited_at END, \
              mentions = $3, mentions_everyone = $4, here_users = $5, hidden_mentions = $6, \
+             mention_roles = $8, \
              sender_only_content = NULL, sender_only_edited_at = NULL, \
              sender_only_descriptions = NULLIF(sender_only_descriptions - $7::text[], '{}'::jsonb) \
          WHERE id = $1 \
          RETURNING id, channel_id, content, created_at, edited_at, revision, created_order, gif, mentions, hidden_mentions, mentions_everyone, \
-                   sender_only_descriptions AS own_descriptions",
+                   mention_roles, sender_only_descriptions AS own_descriptions",
     )
     .bind(message_id)
     .bind(&content)
@@ -810,6 +832,7 @@ async fn update_message(
     .bind(&mentioned.here_users)
     .bind(&mentioned.hidden)
     .bind(described_ids(&descriptions))
+    .bind(&mentioned.roles)
     .fetch_optional(&mut *tx)
     .await?
     .ok_or(ApiError::NotFound)?;
@@ -839,14 +862,14 @@ async fn update_message(
         access.event_server_id(),
         EventKind::E,
         &mut message,
-        Some(user.id),
+        Some(access.reader(user.id)),
     )
     .await?;
     // The event shows open reactions; the answer the caller's hidden ones too.
     reactions::populate_for(&mut tx, &mut message, Some(user.id)).await?;
     tx.commit().await?;
     delivery::wake(&state);
-    if !suppressed {
+    if !suppressed && access.embeds_links() {
         previews::enqueue(
             &state,
             user.id,
@@ -918,7 +941,8 @@ async fn describe_only(
     if !changed {
         // Someone else's request already wrote these texts.
         tx.rollback().await?;
-        replies::for_messages(&state.db, std::slice::from_mut(&mut message), Some(user_id)).await?;
+        let reader = Some(access.reader(user_id));
+        replies::for_messages(&state.db, std::slice::from_mut(&mut message), reader).await?;
         previews::for_messages(&state.db, std::slice::from_mut(&mut message)).await?;
         return Ok(message);
     }
@@ -927,7 +951,7 @@ async fn describe_only(
         access.event_server_id(),
         EventKind::E,
         &mut message,
-        Some(user_id),
+        Some(access.reader(user_id)),
     )
     .await?;
     // The event shows open reactions; the answer the caller's hidden ones too.
@@ -999,7 +1023,12 @@ async fn publish_own(
         .ok_or(ApiError::NotFound)?;
     let mut message = Message::from(row);
     message.attach(attachments::for_message(&mut *tx, message_id).await?);
-    replies::for_messages(&mut *tx, std::slice::from_mut(&mut message), Some(user_id)).await?;
+    // Own views live in DMs, which show their whole history.
+    let reader = Some(Reader {
+        id: user_id,
+        from: None,
+    });
+    replies::for_messages(&mut *tx, std::slice::from_mut(&mut message), reader).await?;
     previews::for_messages(&mut *tx, std::slice::from_mut(&mut message)).await?;
     let mut delta =
         serde_json::to_value(&message).map_err(|err| ApiError::Internal(err.to_string()))?;
@@ -1089,12 +1118,16 @@ async fn persist_event(
     server: Uuid,
     kind: EventKind,
     message: &mut Message,
-    reader: Option<Uuid>,
+    reader: Option<Reader>,
 ) -> Result<(), ApiError> {
     reactions::populate(db, message).await?;
-    // A sender-only message (#619) is read by its author alone.
+    // A sender-only message (#619) is read by its author alone, in a DM,
+    // which shows its whole history.
     let reader = if message.sender_only {
-        Some(message.author.id)
+        Some(Reader {
+            id: message.author.id,
+            from: None,
+        })
     } else {
         reader
     };
@@ -1108,7 +1141,7 @@ async fn persist_event(
         .execute(&mut *db)
         .await?;
     let mut shared = message.clone();
-    if let Some(reply) = &mut message.reply {
+    if let (Some(reply), Some(reader)) = (&mut message.reply, reader) {
         reply.read_by(reader);
     }
     // A sender-only message (#619) reaches its author through the answer
@@ -1422,10 +1455,54 @@ impl MessagingChannel {
         }
     }
 
+    /// Writing or editing a message: `send_messages`, and in a text channel
+    /// its "who writes" list ([`Membership::talks_in`], GEL-92). The chat of
+    /// a voice channel follows `send_messages` alone; its list is who speaks.
     pub(crate) fn require_send(&self) -> Result<(), ApiError> {
         match self {
-            Self::Server { member, .. } => member.require(Permission::SendMessages),
+            Self::Server { member, channel } => {
+                member.require(Permission::SendMessages)?;
+                if channel.kind == ChannelKind::Text && !member.talks_in(channel) {
+                    return Err(ApiError::Forbidden(
+                        "Only some roles can write in this channel.",
+                    ));
+                }
+                Ok(())
+            }
             Self::Dm { .. } => Ok(()),
+        }
+    }
+
+    /// Reacting has its own flag (GEL-329); DMs need none.
+    pub(crate) fn require_react(&self) -> Result<(), ApiError> {
+        match self {
+            Self::Server { member, .. } => member.require(Permission::AddReactions),
+            Self::Dm { .. } => Ok(()),
+        }
+    }
+
+    /// Whether links in the caller's messages get previews (GEL-329).
+    pub(crate) fn embeds_links(&self) -> bool {
+        match self {
+            Self::Server { member, .. } => member.can(Permission::EmbedLinks),
+            Self::Dm { .. } => true,
+        }
+    }
+
+    /// The oldest moment the caller reads messages from
+    /// ([`Membership::history_from`]); a DM shows its whole history.
+    pub(crate) fn history_from(&self) -> Option<DateTime<Utc>> {
+        match self {
+            Self::Server { member, .. } => member.history_from(),
+            Self::Dm { .. } => None,
+        }
+    }
+
+    /// The caller `id` as a reader of quotes (GEL-607).
+    pub(crate) fn reader(&self, id: Uuid) -> Reader {
+        Reader {
+            id,
+            from: self.history_from(),
         }
     }
 
@@ -1527,6 +1604,23 @@ macro_rules! readable_by {
     };
 }
 
+/// SQL condition: message `m` was written at or after the moment bound at
+/// `$n` (a nullable `timestamptz`, [`MessagingChannel::history_from`]):
+/// what a member without `read_history` reads (GEL-329). `NULL` is every
+/// message.
+macro_rules! written_from {
+    ($n:literal) => {
+        concat!(
+            "($",
+            $n,
+            "::timestamptz IS NULL OR m.created_at >= $",
+            $n,
+            ")"
+        )
+    };
+}
+pub(crate) use written_from;
+
 async fn message_for(
     db: &PgPool,
     message_id: Uuid,
@@ -1543,15 +1637,23 @@ async fn message_for(
         return Err(ApiError::NotFound);
     }
     let access = messaging_channel(db, row.channel_id, user_id).await?;
-    Ok((access, read_by(db, row, user_id).await?))
+    // Nor does one from before the caller joined, without `read_history`.
+    if access
+        .history_from()
+        .is_some_and(|from| row.created_at < from)
+    {
+        return Err(ApiError::NotFound);
+    }
+    let reader = access.reader(user_id);
+    Ok((access, read_by(db, row, reader).await?))
 }
 
-/// `row` with its attachments, quote and link previews, as `viewer` reads
+/// `row` with its attachments, quote and link previews, as `reader` reads
 /// them.
-async fn read_by(db: &PgPool, row: MessageRow, viewer: Uuid) -> Result<Message, ApiError> {
+async fn read_by(db: &PgPool, row: MessageRow, reader: Reader) -> Result<Message, ApiError> {
     let mut message = Message::from(row);
     message.attach(attachments::for_message(db, message.id).await?);
-    replies::for_messages(db, std::slice::from_mut(&mut message), Some(viewer)).await?;
+    replies::for_messages(db, std::slice::from_mut(&mut message), Some(reader)).await?;
     previews::for_messages(db, std::slice::from_mut(&mut message)).await?;
     Ok(message)
 }
@@ -1571,11 +1673,11 @@ const MESSAGE_BY_NONCE_SQL: &str = concat!(
 async fn sent_before(
     db: &PgPool,
     channel_id: Uuid,
-    author: Uuid,
+    author: Reader,
     nonce: Uuid,
 ) -> Result<Option<Message>, ApiError> {
     let Some(row) = sqlx::query_as::<_, MessageRow>(MESSAGE_BY_NONCE_SQL)
-        .bind(author)
+        .bind(author.id)
         .bind(nonce)
         .fetch_optional(db)
         .await?
@@ -1596,6 +1698,7 @@ async fn load_page(
     db: &PgPool,
     channel_id: Uuid,
     viewer: Uuid,
+    from: Option<DateTime<Utc>>,
     before: Option<Cursor>,
     after: Option<Cursor>,
     limit: i64,
@@ -1609,6 +1712,8 @@ async fn load_page(
             " FROM messages m JOIN users u ON u.id = m.author_id \
              WHERE m.channel_id = $1 AND (m.created_at, m.id) < ($2, $3) AND ",
             readable_by!("5"),
+            " AND ",
+            written_from!("6"),
             " ORDER BY m.created_at DESC, m.id DESC \
              LIMIT $4",
         ))
@@ -1617,6 +1722,7 @@ async fn load_page(
         .bind(id)
         .bind(take)
         .bind(viewer)
+        .bind(from)
         .fetch_all(db)
         .await?
     } else if let Some(cursor) = after {
@@ -1627,6 +1733,8 @@ async fn load_page(
             " FROM messages m JOIN users u ON u.id = m.author_id \
              WHERE m.channel_id = $1 AND (m.created_at, m.id) > ($2, $3) AND ",
             readable_by!("5"),
+            " AND ",
+            written_from!("6"),
             " ORDER BY m.created_at ASC, m.id ASC \
              LIMIT $4",
         ))
@@ -1635,6 +1743,7 @@ async fn load_page(
         .bind(id)
         .bind(take)
         .bind(viewer)
+        .bind(from)
         .fetch_all(db)
         .await?;
         // `has_more` is computed on this order; then flip to oldest → newest
@@ -1654,12 +1763,15 @@ async fn load_page(
             " FROM messages m JOIN users u ON u.id = m.author_id \
              WHERE m.channel_id = $1 AND ",
             readable_by!("3"),
+            " AND ",
+            written_from!("4"),
             " ORDER BY m.created_at DESC, m.id DESC \
              LIMIT $2",
         ))
         .bind(channel_id)
         .bind(take)
         .bind(viewer)
+        .bind(from)
         .fetch_all(db)
         .await?
     };

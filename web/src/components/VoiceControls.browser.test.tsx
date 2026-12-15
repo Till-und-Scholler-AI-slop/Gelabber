@@ -15,6 +15,10 @@ import { useMediaSettings } from "../voice/settings.ts";
 import { useSilentMic } from "../voice/silentMic.ts";
 import { IDLE_VOICE } from "../voice/voiceStore.ts";
 import { VoiceControls } from "./VoiceControls.tsx";
+import { scopeGeneration } from "../auth/scope.ts";
+import { queryClient, setQueryScope } from "../queryClient.ts";
+import { serverKeys } from "../servers/queries.ts";
+import type { Permission, ServerDetail } from "../servers/types.ts";
 import { CallAnnouncement, SilentMicNotice } from "./VoiceSessionControls.tsx";
 
 const input = () => page.getByRole("dialog", { name: "Eingabeeinstellungen" });
@@ -489,5 +493,125 @@ describe("the call settings from the call bar", () => {
       .element(arrow("Eingabeeinstellungen"))
       .toHaveAttribute("aria-expanded", "false");
     expect(input().query()).toBeNull();
+  });
+});
+
+// GEL-84: a role may let its members only listen, keep the camera off or
+// hold push-to-talk.
+describe("the call bar in a server that allows less", () => {
+  const allow = (...permissions: Permission[]) =>
+    queryClient.setQueryData(
+      serverKeys.detail("u-self", scopeGeneration(), "s"),
+      { id: "s", role: "member", permissions } as unknown as ServerDetail,
+    );
+  const mute = () => page.getByRole("button", { name: "Stummschalten" });
+  const camera = () =>
+    page.getByRole("button", { name: "Kamera", exact: true });
+
+  beforeEach(() => {
+    setQueryScope("u-self", scopeGeneration());
+    useVoice.setState({
+      ...IDLE_VOICE,
+      status: "joined",
+      serverId: "s",
+      channelId: "c",
+      muted: true,
+    });
+  });
+  afterEach(() => {
+    openCallSettings(null);
+    queryClient.clear();
+    setQueryScope(null, 0);
+    useVoice.setState({ ...IDLE_VOICE });
+    useMediaSettings.getState().patch({ voiceInput: "activity" });
+  });
+
+  it("locks the microphone muted without speak, and says why", async () => {
+    allow("join_voice", "camera", "voice_activity");
+    await render(<Bar />);
+    await expect.element(mute()).toHaveAttribute("aria-pressed", "true");
+    await expect.element(mute()).toHaveAttribute("aria-disabled", "true");
+    await expect
+      .element(mute())
+      .toHaveAccessibleDescription(
+        "Du darfst in diesem Server nicht sprechen.",
+      );
+
+    // The role gives speaking back: the microphone is the user's again.
+    allow("join_voice", "speak", "camera", "voice_activity");
+    await expect.element(mute()).not.toHaveAttribute("aria-disabled");
+  });
+
+  // GEL-92: the call's channel lets only some roles speak.
+  it("locks the microphone in a channel where only other roles speak, and names them", async () => {
+    const role = (id: string, name: string, position: number) => ({
+      id,
+      name,
+      position,
+      permissions: [],
+    });
+    const withRoles = (own: string[]) =>
+      queryClient.setQueryData(
+        serverKeys.detail("u-self", scopeGeneration(), "s"),
+        {
+          id: "s",
+          role: "member",
+          permissions: ["join_voice", "speak", "voice_activity"],
+          roles: [role("r-team", "Team", 1), role("r-mod", "Moderation", 0)],
+          members: [{ user_id: "u-self", role_ids: own }],
+          channels: [
+            {
+              id: "c",
+              kind: "voice",
+              send_limited: true,
+              send_role_ids: ["r-mod", "r-team"],
+            },
+          ],
+        } as unknown as ServerDetail,
+      );
+    withRoles([]);
+    await render(<Bar />);
+    await expect.element(mute()).toHaveAttribute("aria-pressed", "true");
+    await expect.element(mute()).toHaveAttribute("aria-disabled", "true");
+    await expect
+      .element(mute())
+      .toHaveAccessibleDescription(
+        "Nur Moderation und Team können hier sprechen.",
+      );
+
+    // Given one of the roles mid-call: the microphone is the user's again.
+    withRoles(["r-team"]);
+    await expect.element(mute()).not.toHaveAttribute("aria-disabled");
+  });
+
+  it("shows no camera button without camera", async () => {
+    allow("join_voice", "speak", "camera", "voice_activity");
+    await render(<Bar />);
+    await expect.element(camera()).toBeVisible();
+    allow("join_voice", "speak", "voice_activity");
+    await expect.poll(() => camera().query()).toBeNull();
+  });
+
+  it("offers only push-to-talk without voice_activity, and says why", async () => {
+    allow("join_voice", "speak", "camera");
+    await render(<Bar />);
+    await userEvent.click(arrow("Eingabeeinstellungen"));
+    const mode = input().getByRole("radiogroup", { name: "Sprachübertragung" });
+    await expect
+      .element(mode.getByRole("radio", { name: "Push-to-Talk" }))
+      .toBeChecked();
+    await expect
+      .element(mode.getByRole("radio", { name: "Sprachaktivierung" }))
+      .toBeDisabled();
+    await expect
+      .element(
+        input().getByText(
+          "Dieser Server erlaubt keine Sprachaktivität, hier gilt nur Push-to-Talk. Deine Wahl gilt wieder in anderen Servern.",
+        ),
+      )
+      .toBeVisible();
+    // Pressing push-to-talk does not make it the user's choice.
+    await userEvent.click(mode.getByRole("radio", { name: "Push-to-Talk" }));
+    expect(useMediaSettings.getState().voiceInput).toBe("activity");
   });
 });

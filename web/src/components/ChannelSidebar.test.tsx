@@ -221,6 +221,32 @@ describe("channel list", () => {
   });
 });
 
+describe("an empty channel list (GEL-103)", () => {
+  const empty = (permissions: ServerDetail["permissions"]): ServerDetail => ({
+    ...server,
+    role: "member",
+    permissions,
+    categories: [],
+    channels: [],
+  });
+
+  it("tells a member without Kanäle sehen why, instead of nothing", () => {
+    expect(list({ of: empty(["send_messages"]) })).toContain(
+      "Keine deiner Rollen erlaubt dir, Kanäle zu sehen. Frag jemanden, der den Server verwaltet.",
+    );
+  });
+
+  it("keeps the old line for who may see channels but has none", () => {
+    for (const permissions of [["view_channels"], ["administrator"]] as const) {
+      const html = list({ of: empty([...permissions]) });
+      expect(html).toContain("Für dich gibt es hier noch keine Kanäle.");
+      expect(html).not.toContain("Keine deiner Rollen");
+    }
+    const owned = { ...empty([]), role: "owner" as const };
+    expect(list({ of: owned })).not.toContain("Keine deiner Rollen");
+  });
+});
+
 describe("channel row", () => {
   // Bold only: no role or text says it (the browser test reads the draft).
   it("marks unread channels", () => {
@@ -404,7 +430,11 @@ describe("server menu", () => {
     }));
 
   it("ends with Server verlassen, in danger colour, for a member", () => {
-    const entries = items({ ...server, role: "member", permissions: [] });
+    const entries = items({
+      ...server,
+      role: "member",
+      permissions: ["create_invites"],
+    });
     expect(entries.map((entry) => entry.text)).toEqual([
       "Leute einladen",
       "Benachrichtigungen…",
@@ -416,6 +446,15 @@ describe("server menu", () => {
       false,
       false,
       true,
+    ]);
+  });
+
+  it("offers no invite to a member without create_invites (GEL-327)", () => {
+    const entries = items({ ...server, role: "member", permissions: [] });
+    expect(entries.map((entry) => entry.text)).toEqual([
+      "Benachrichtigungen…",
+      "Mitglieder",
+      "Server verlassen",
     ]);
   });
 

@@ -23,6 +23,7 @@ fn message(n: u128, secs: i64, revision: i64) -> Message {
         gif: None,
         mentions: vec![],
         mention_everyone: false,
+        mention_roles: vec![],
         reply: None,
         previews: vec![],
         nonce: None,
@@ -493,83 +494,48 @@ fn api(status: u16, code: &str, fields: serde_json::Value) -> ApiError {
     }
 }
 
-/// GEL-306: a send the missing connection stopped waits for it, an
-/// answer is final, and a bind whose answer was lost waits only where
-/// the server drops a repeated nonce; elsewhere it stays uncertain.
+/// GEL-306: a send the missing connection stopped waits for it, a bind
+/// whose answer was lost too (the server drops a repeated nonce), and an
+/// answer is final.
 #[test]
 fn a_send_without_connection_waits_and_an_answer_is_final() {
     let at = chrono::Utc::now();
     let none = serde_json::Value::Null;
-    let lost = ApiError::network(crate::NetworkFault::Interrupted, "connection reset");
-    let refused = ApiError::network(crate::NetworkFault::Unreachable, "connection refused");
-    for dedupe in [true, false] {
-        // Before the bind nothing can be saved.
-        assert_eq!(
-            SendStatus::after(SendStage::Upload, lost.clone(), dedupe, at),
-            SendStatus::Queued
-        );
-        assert_eq!(
-            SendStatus::after(
-                SendStage::Presign,
-                api(503, "internal", none.clone()),
-                dedupe,
-                at
-            ),
-            SendStatus::Queued
-        );
-        // No connection came about: the bind never left.
-        assert_eq!(
-            SendStatus::after(SendStage::Bind, refused.clone(), dedupe, at),
-            SendStatus::Queued
-        );
-        for (status, code) in [
-            (403, "forbidden"),
-            (422, "validation_failed"),
-            (429, "rate_limited"),
-            (502, "upstream_unavailable"),
-        ] {
-            let after =
-                SendStatus::after(SendStage::Bind, api(status, code, none.clone()), dedupe, at);
-            assert!(
-                matches!(after, SendStatus::Failed(SendError::Request { .. })),
-                "{status} {code}: {after:?}"
-            );
-        }
-    }
     for error in [
-        lost.clone(),
+        ApiError::network(crate::NetworkFault::Interrupted, "connection reset"),
+        ApiError::network(crate::NetworkFault::Unreachable, "connection refused"),
         api(408, "internal", none.clone()),
         api(502, "internal", none.clone()),
         api(503, "internal", none.clone()),
         api(504, "internal", none.clone()),
     ] {
         assert_eq!(
-            SendStatus::after(SendStage::Bind, error.clone(), true, at),
+            SendStatus::after(error.clone(), at),
             SendStatus::Queued,
             "{error:?}"
         );
+    }
+    for (status, code) in [
+        (403, "forbidden"),
+        (422, "validation_failed"),
+        (429, "rate_limited"),
+        (500, "internal"),
+        // The API asks the GIF service before it saves anything.
+        (502, "upstream_unavailable"),
+        (503, "upstream_quota"),
+    ] {
+        let error = api(status, code, none.clone());
         assert_eq!(
-            SendStatus::after(SendStage::Bind, error.clone(), false, at),
-            SendStatus::Uncertain(error)
+            SendStatus::after(error.clone(), at),
+            SendStatus::Failed(SendError::Request { error, at }),
+            "{status} {code}"
         );
     }
-    // A server fault at the bind: sending it again is safe only where
-    // the server recognises the nonce.
-    let fault = api(500, "internal", none);
-    assert_eq!(
-        SendStatus::after(SendStage::Bind, fault.clone(), false, at),
-        SendStatus::Uncertain(fault.clone())
-    );
-    assert_eq!(
-        SendStatus::after(SendStage::Bind, fault.clone(), true, at),
-        SendStatus::Failed(SendError::Request { error: fault, at })
-    );
 }
 
 /// GEL-306: what the app keeps across a restart comes back queued (a
-/// bind on its way only where the server recognises the nonce), failed
-/// and uncertain ones as they were, and one with files failed, naming
-/// them, with its text.
+/// bind on its way too: the server recognises the nonce), failed ones as
+/// they were, and one with files failed, naming them, with its text.
 #[test]
 fn a_kept_send_comes_back_queued_or_as_it_was_and_without_its_files() {
     let at = chrono::Utc::now();
@@ -580,7 +546,6 @@ fn a_kept_send_comes_back_queued_or_as_it_was_and_without_its_files() {
         ..PendingMessage::new(id(100), format!("Nachricht {n}"), at)
     };
     let forbidden = api(403, "forbidden", serde_json::Value::Null);
-    let lost = ApiError::network(crate::NetworkFault::Interrupted, "connection reset");
     let mut with_files = row(3, SendStatus::Queued);
     with_files.stage = SendStage::Upload;
     with_files.files = ["a.png", "b.pdf"]
@@ -602,41 +567,21 @@ fn a_kept_send_comes_back_queued_or_as_it_was_and_without_its_files() {
                 at,
             }),
         ),
-        row(5, SendStatus::Uncertain(lost.clone())),
     ];
     let kept: Vec<StoredSend> = rows.iter().map(PendingMessage::stored).collect();
     let json = serde_json::to_string(&kept).unwrap();
     let back: Vec<StoredSend> = serde_json::from_str(&json).unwrap();
     assert_eq!(back, kept);
-    let restored = |dedupe| -> Vec<PendingMessage> {
-        back.iter()
-            .cloned()
-            .map(|s| PendingMessage::restored(s, dedupe))
-            .collect()
-    };
-    let statuses = |rows: Vec<PendingMessage>| -> Vec<SendStatus> {
-        rows.into_iter().map(|p| p.status).collect()
-    };
+    let again: Vec<PendingMessage> = back.into_iter().map(PendingMessage::restored).collect();
     let files_lost = SendStatus::Failed(SendError::FilesLost(vec!["a.png".into(), "b.pdf".into()]));
     let refused = SendStatus::Failed(SendError::Request {
         error: forbidden,
         at,
     });
     assert_eq!(
-        statuses(restored(true)),
-        [
-            SendStatus::Queued,
-            SendStatus::Queued,
-            files_lost.clone(),
-            refused.clone(),
-            SendStatus::Uncertain(lost.clone()),
-        ]
+        again.iter().map(|p| p.status.clone()).collect::<Vec<_>>(),
+        [SendStatus::Queued, SendStatus::Queued, files_lost, refused]
     );
-    let old = restored(false);
-    assert!(matches!(old[1].status, SendStatus::Uncertain(_)));
-    assert_eq!(old[0].status, SendStatus::Queued);
-    assert_eq!(old[2].status, files_lost);
-    let again = restored(true);
     assert_eq!(again[2].content, "Nachricht 3");
     assert!(again[2].files.is_empty());
     assert_eq!(
@@ -661,35 +606,8 @@ fn a_live_echo_settles_a_queued_send() {
 }
 
 #[test]
-fn a_lost_bind_answer_leaves_the_send_uncertain() {
+fn a_pending_send_names_its_stage_and_its_uploads() {
     let none = serde_json::Value::Null;
-    let lost = ApiError::network(crate::NetworkFault::Interrupted, "connection reset");
-    assert!(send_uncertain(SendStage::Bind, &lost));
-    assert!(send_uncertain(
-        SendStage::Bind,
-        &api(502, "internal", none.clone())
-    ));
-    assert!(send_uncertain(
-        SendStage::Bind,
-        &api(408, "internal", none.clone())
-    ));
-    // A refusal is an answer: the message was not saved.
-    assert!(!send_uncertain(
-        SendStage::Bind,
-        &api(403, "forbidden", none.clone())
-    ));
-    // The API asks the GIF service before it saves anything.
-    assert!(!send_uncertain(
-        SendStage::Bind,
-        &api(502, "upstream_unavailable", none.clone())
-    ));
-    assert!(!send_uncertain(
-        SendStage::Bind,
-        &api(503, "upstream_quota", none.clone())
-    ));
-    // Before the bind nothing can be saved yet.
-    assert!(!send_uncertain(SendStage::Upload, &lost));
-    assert!(!send_uncertain(SendStage::Presign, &lost));
     assert_eq!(
         SendStage::Bind.failed(),
         "Nachricht speichern fehlgeschlagen."
@@ -1002,6 +920,10 @@ fn excerpt_matches_the_server() {
     assert!(e.ends_with('…'));
     assert_eq!(excerpt("x\n\ny  z"), "x y z");
     assert_eq!(excerpt("a || b"), "a || b");
+    // A role's token is not cut either (GEL-107).
+    let role = "<@&00000000-0000-0000-0000-000000000001>";
+    let cut = excerpt(&format!("{}{role}", "a".repeat(90)));
+    assert_eq!(cut, format!("{}…", "a".repeat(90)));
 }
 
 #[test]
@@ -1830,4 +1752,90 @@ fn a_deleted_channel_leaves_the_detail_at_once() {
     assert_eq!(deleted.deleted_channel(), Some(id(100)));
     assert_eq!(s.apply_event(&deleted), None);
     assert_eq!(channels(&s), 0);
+}
+
+/// GEL-321 (web memberListRows.test.ts): online and idle members are
+/// listed under their highest role shown apart, by rank, each with their
+/// own presence; offline members and roles not shown apart stay under the
+/// presence groups.
+#[test]
+fn member_groups_list_online_members_under_their_role_shown_apart() {
+    use crate::store::{MemberGroup, MemberHeading};
+    let mut s = State::default();
+    let member = |n: u128, name: &str, roles: &[u128]| {
+        serde_json::json!({"user_id": id(n), "name": name, "avatar_url": null,
+            "role_ids": roles.iter().map(|r| id(*r)).collect::<Vec<_>>(),
+            "joined_at": "2026-10-01T00:00:00Z", "status_text": null,
+            "accent_color": null, "avatar_decoration": null, "role": "member"})
+    };
+    let role = |n: u128, name: &str, position: i32, hoist: bool| {
+        serde_json::json!({"id": id(n), "server_id": id(1), "name": name,
+            "color": "blue", "permissions": [], "position": position, "hoist": hoist,
+            "created_at": "2026-10-01T00:00:00Z"})
+    };
+    let detail: ServerDetail = serde_json::from_value(serde_json::json!({
+        "id": id(1), "name": "Wohnzimmer", "owner_id": id(9), "icon_url": null,
+        "created_at": "2026-10-01T00:00:00Z", "role": "member",
+        "permissions": [], "blocked": false, "member_permissions": [],
+        "roles": [
+            role(50, "Stammgäste", 2, true),
+            role(51, "Moderation", 1, true),
+            role(52, "Leitung", 0, false),
+        ],
+        "categories": [], "channels": [],
+        "members": [
+            member(1, "Ada", &[52, 51, 50]),
+            member(2, "Bob", &[50]),
+            member(3, "Cy", &[52]),
+            member(4, "Dee", &[51]),
+            member(5, "Eve", &[]),
+        ],
+    }))
+    .unwrap();
+    s.server_details.insert(id(1), detail);
+    for (n, st) in [
+        (1, PresenceStatus::Online),
+        (2, PresenceStatus::Idle),
+        (3, PresenceStatus::Online),
+        (5, PresenceStatus::Dnd),
+    ] {
+        s.apply_presence(id(1), Some(id(n)), Some(st), None);
+    }
+    let shape = |groups: Vec<MemberGroup<'_>>| -> Vec<(String, Vec<(String, PresenceStatus)>)> {
+        groups
+            .into_iter()
+            .map(|g| {
+                let heading = match g.heading {
+                    MemberHeading::Role(r) => r.name.clone(),
+                    MemberHeading::Presence(st) => format!("{st:?}"),
+                };
+                let members = g
+                    .members
+                    .iter()
+                    .map(|(m, st)| (m.name.clone(), *st))
+                    .collect();
+                (heading, members)
+            })
+            .collect()
+    };
+    let online = PresenceStatus::Online;
+    assert_eq!(
+        shape(s.member_groups(id(1))),
+        [
+            // Ada's highest role, "Leitung", is not shown apart.
+            ("Moderation".to_owned(), vec![("Ada".to_owned(), online)]),
+            (
+                "Stammgäste".to_owned(),
+                vec![("Bob".to_owned(), PresenceStatus::Idle)]
+            ),
+            (
+                "Online".to_owned(),
+                vec![("Cy".to_owned(), online), ("Eve".to_owned(), online)]
+            ),
+            (
+                "Offline".to_owned(),
+                vec![("Dee".to_owned(), PresenceStatus::Offline)]
+            ),
+        ]
+    );
 }

@@ -14,7 +14,7 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, OnceLock, Weak};
 use std::time::{Duration, Instant};
 
-use gelabber_client::{Client, GatewayEvent, ServerFrame, SigFrame, SigKind};
+use gelabber_client::{Client, GatewayEvent, ServerFrame, SigFrame, SigKind, VoiceRights};
 use gelabber_media_core as core;
 use parking_lot::Mutex;
 use serde_json::{Value, json};
@@ -151,7 +151,10 @@ pub(crate) fn join(
         let settings = inner.settings();
         (settings.join_muted, settings.join_deafened)
     });
-    let (muted, deafened, pre_deafen_muted) = logic::join_flags(current, kept, mute);
+    // A server not loaded yet allows everything, as joining it does; the
+    // call follows its rights once it is (`Call::follow_rights`).
+    let rights = inner.rights_in(server, channel).unwrap_or(VoiceRights::ALL);
+    let (muted, deafened, pre_deafen_muted) = logic::join_flags(current, kept, mute, rights.speak);
     if let Some(previous) = previous {
         previous.stop();
     }
@@ -165,6 +168,7 @@ pub(crate) fn join(
             status: CallStatus::Connecting,
             server: Some(server),
             channel: Some(channel),
+            rights,
             muted,
             deafened,
             pre_deafen_muted,
@@ -173,11 +177,12 @@ pub(crate) fn join(
             ..CallState::default()
         }
     });
-    // The gateway seat first, in socket order before any media work.
+    // The gateway seat first, in socket order before any media work. One
+    // who may not speak sits there muted (GEL-84).
     client.voice_join_flags(
         server,
         channel,
-        Some((pre_deafen_muted, deafened)),
+        Some((pre_deafen_muted || !rights.speak, deafened)),
         take_over,
     );
     let session = Arc::new(Session {
@@ -259,7 +264,8 @@ pub(crate) fn set_muted(inner: &Arc<Inner>, muted: bool) {
     let Some(session) = inner.media.current() else {
         return;
     };
-    let Some((muted, deafened)) = inner.read(|s| logic::mute_change(s.muted, s.deafened, muted))
+    let Some((muted, deafened)) =
+        inner.read(|s| logic::mute_change(s.muted, s.deafened, muted, s.rights.speak))
     else {
         return;
     };
@@ -288,7 +294,7 @@ pub(crate) fn set_deafened(inner: &Arc<Inner>, deafened: bool) {
         if deafened {
             s.pre_deafen_muted = s.muted;
         }
-        s.muted = deafened || s.pre_deafen_muted;
+        s.muted = deafened || s.pre_deafen_muted || !s.rights.speak;
         s.deafened = deafened;
     });
     inner.set_sounds_deafened(deafened);
@@ -342,6 +348,40 @@ pub(crate) fn set_camera(inner: &Arc<Inner>, on: bool) {
         spawn(inner, async move { session.start_camera().await });
     } else {
         spawn(inner, async move { session.stop_video(Kind::V).await });
+    }
+}
+
+/// The call after its server's rights changed (GEL-84), `settings` being
+/// what it followed before. A microphone or camera taken away stops here;
+/// the server cuts the seat too, and the next one goes without them. One
+/// given back needs a new seat, whose ticket carries it. Voice activity
+/// taken away or given back reaches the microphone's gate.
+pub(crate) fn rights_changed(
+    inner: &Arc<Inner>,
+    before: VoiceRights,
+    after: VoiceRights,
+    settings: &CallSettings,
+) {
+    let followed = inner.settings();
+    if *settings != followed {
+        settings_changed(inner, settings, &followed);
+    }
+    let Some(session) = inner.media.current() else {
+        return;
+    };
+    apply_local_audio(inner);
+    session.publish_participants();
+    if before.speak && !after.speak {
+        let session = session.clone();
+        spawn(inner, async move { session.drop_microphone().await });
+    }
+    if before.camera && !after.camera && inner.read(|s| s.camera) {
+        let session = session.clone();
+        spawn(inner, async move { session.stop_video(Kind::V).await });
+    }
+    if (after.speak && !before.speak) || (after.camera && !before.camera) {
+        let generation = session.seats.load(Ordering::Acquire);
+        session.schedule_rebuild(generation);
     }
 }
 
@@ -1456,6 +1496,10 @@ impl Session {
     /// The chosen input (else the system's), then the capture on it; the
     /// source and the input it runs on.
     async fn open_microphone(&self) -> Option<Result<(core::Source, String), String>> {
+        // One who may not speak listens: no microphone is captured (GEL-84).
+        if !self.inner()?.read(|s| s.rights.speak) {
+            return None;
+        }
         let engine = self.engine()?;
         let options = self.microphone_options();
         let chosen = self.inner().map(|i| i.settings().input).unwrap_or_default();
@@ -1472,6 +1516,32 @@ impl Session {
                 .map_err(|e| e.to_string())
         })
         .await
+    }
+
+    /// The microphone taken away (GEL-84): the others hear of it, its
+    /// producer and its capture end.
+    async fn drop_microphone(self: &Arc<Self>) {
+        let (locals, announced) = {
+            let mut st = self.st.lock();
+            let mut locals: Vec<Local> = st.mic.take().into_iter().collect();
+            locals.extend(st.replaced_mics.drain(..).map(|(_, l)| l));
+            (locals, st.announced.contains(&Kind::A))
+        };
+        if announced {
+            self.announce(Kind::A, false);
+        }
+        if let Some(inner) = self.inner() {
+            inner.write(|s| {
+                s.mic_input = None;
+                s.input_gate = None;
+                s.noise_filter = None;
+                s.mic_silent = false;
+            });
+        }
+        if let Some(seat) = self.seat() {
+            seat.close_source(Kind::A).await;
+        }
+        let _ = blocking(move || drop(locals)).await;
     }
 
     /// `retryMicrophone`: capture again and send it on the seat there is.

@@ -28,12 +28,16 @@ export function EmojiPickerLoader({
 
 export function ReactionBar({
   message,
-  canSend,
+  canReact,
+  readOnly = false,
   reaction,
   addSlot,
 }: {
   message: Message;
-  canSend: boolean;
+  /** May add reactions; taking one's own back needs nothing. */
+  canReact: boolean;
+  /** A role preview (GEL-110): the chips only show, one's own as well. */
+  readOnly?: boolean;
   reaction: Reacting;
   /** The row's hover toolbar; the add button renders there when given. */
   addSlot?: HTMLElement | null;
@@ -56,7 +60,7 @@ export function ReactionBar({
   if (
     !userId ||
     message.id.startsWith("tmp:") ||
-    (!canSend && reactions.length === 0)
+    (!canReact && reactions.length === 0)
   )
     return null;
   const nameOf = (id: string) =>
@@ -80,7 +84,7 @@ export function ReactionBar({
               { emoji, count: user_ids.length },
             )}
             title={who ? who[0]!.toUpperCase() + who.slice(1) : undefined}
-            disabled={!mine && !canSend}
+            disabled={readOnly || (!mine && !canReact)}
             aria-disabled={busy || undefined}
             onClick={(event) => {
               const focused = document.activeElement === event.currentTarget;
@@ -88,7 +92,7 @@ export function ReactionBar({
               if (accepted && mine && user_ids.length === 1 && focused) {
                 // Move focus while this last chip still exists, before the
                 // optimistic removal. No late response can overwrite focus.
-                const fallback = canSend
+                const fallback = canReact
                   ? addButton.current
                   : event.currentTarget.closest<HTMLElement>(".lr-message-row");
                 fallback?.focus({ preventScroll: true });
@@ -103,7 +107,7 @@ export function ReactionBar({
           </button>
         );
       })}
-      {canSend
+      {canReact
         ? (() => {
             const button = (
               <button

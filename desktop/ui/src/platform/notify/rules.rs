@@ -157,31 +157,6 @@ pub fn preview_text(content: &str, has_attachment: bool, gif: bool) -> String {
     }
 }
 
-/// `readableMentions`: `<@id>` as `@Name`, unknown ones as "@Unbekannt".
-pub fn readable_mentions(text: &str, names: &HashMap<String, String>) -> String {
-    let mut out = String::with_capacity(text.len());
-    let mut rest = text;
-    while let Some(start) = rest.find("<@") {
-        out.push_str(&rest[..start]);
-        let tail = &rest[start + 2..];
-        if tail.len() > 36 && tail.as_bytes()[36] == b'>' && Uuid::parse_str(&tail[..36]).is_ok() {
-            let id = tail[..36].to_ascii_lowercase();
-            out.push('@');
-            out.push_str(
-                names
-                    .get(&id)
-                    .map_or(gelabber_i18n::app::notify_mention_unknown(), String::as_str),
-            );
-            rest = &tail[37..];
-        } else {
-            out.push_str("<@");
-            rest = tail;
-        }
-    }
-    out.push_str(rest);
-    out
-}
-
 /// `TITLE_PART_MAX`: how many characters one part of a notification title
 /// keeps before the ellipsis.
 pub const TITLE_PART_MAX: usize = 20;

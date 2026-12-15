@@ -8,7 +8,8 @@ use std::fmt;
 pub enum SfuError {
     NotInRoom,
     BadAnnounce,
-    /// Screen source announced without the ticket's go_live bit.
+    /// A source announced without its ticket bit (`a`, `v` or `g`), or a
+    /// request on what is not the peer's.
     Forbidden,
     ProtocolVersion,
     UnsupportedCodec,

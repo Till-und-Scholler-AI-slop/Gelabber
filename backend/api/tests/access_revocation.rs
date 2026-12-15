@@ -785,7 +785,7 @@ async fn permission_extension_keeps_voice_but_reduction_revokes_it(pool: PgPool)
     let mut ws = connect(addr, &member).await;
     voice_join(&mut ws, sid, voice).await;
     let old = claim(&mut member, voice).await;
-    assert_eq!(owner.send(Method::PATCH, &format!("/api/servers/{sid}"), Some(json!({"member_permissions":["send_messages","send_files","join_voice","go_live","manage_channels"]}))).await.status, StatusCode::OK);
+    assert_eq!(owner.send(Method::PATCH, &format!("/api/servers/{sid}"), Some(json!({"member_permissions":["view_channels", "send_messages","send_files","join_voice","speak","camera","go_live","manage_channels"]}))).await.status, StatusCode::OK);
     send(
         &mut ws,
         json!({"op":"sig","t":"m","s":sid,"c":voice,"on":true}),
@@ -803,7 +803,7 @@ async fn permission_extension_keeps_voice_but_reduction_revokes_it(pool: PgPool)
             .send(
                 Method::PATCH,
                 &format!("/api/servers/{sid}"),
-                Some(json!({"member_permissions":["send_messages"]}))
+                Some(json!({"member_permissions":["view_channels", "send_messages"]}))
             )
             .await
             .status,
@@ -854,7 +854,7 @@ async fn role_permission_extension_keeps_voice_but_reduction_revokes_it(pool: Pg
             .send(
                 Method::PATCH,
                 &format!("/api/servers/{sid}"),
-                Some(json!({"member_permissions":["send_messages"]}))
+                Some(json!({"member_permissions":["view_channels", "send_messages"]}))
             )
             .await
             .status,
@@ -901,6 +901,77 @@ async fn role_permission_extension_keeps_voice_but_reduction_revokes_it(pool: Pg
     );
 }
 
+/// GEL-84: losing `speak` or `camera` cuts the seat like losing `go_live`,
+/// so no ticket keeps the old grant; losing `voice_activity` cuts nothing.
+#[sqlx::test]
+async fn losing_speak_or_camera_revokes_voice_but_voice_activity_does_not(pool: PgPool) {
+    let (addr, state) = common::serve_ws(pool.clone()).await;
+    let mut owner = register(&state, "owner").await;
+    let mut member = register(&state, "member").await;
+    let (sid, _, voice, code) = server(&mut owner, "Speakers").await;
+    join(&mut member, &code).await;
+    let res = owner
+        .send(
+            Method::PATCH,
+            &format!("/api/servers/{sid}"),
+            Some(json!({"member_permissions":["view_channels", "send_messages"]})),
+        )
+        .await;
+    assert_eq!(res.status, StatusCode::OK, "{}", res.body);
+    let rid = role(
+        &mut owner,
+        sid,
+        "Voice",
+        json!(["join_voice", "speak", "camera", "voice_activity"]),
+    )
+    .await;
+    set_roles(&mut owner, sid, member.user_id(), json!([rid])).await;
+    let key = member_authority_key(sid, member.user_id().parse().unwrap());
+    let mut ws = connect(addr, &member).await;
+    voice_join(&mut ws, sid, voice).await;
+    let old = claim(&mut member, voice).await;
+
+    let mut set = async |flags: Value| {
+        let res = owner
+            .send(
+                Method::PATCH,
+                &format!("/api/roles/{rid}"),
+                Some(json!({ "permissions": flags })),
+            )
+            .await;
+        assert_eq!(res.status, StatusCode::OK, "{}", res.body);
+    };
+    set(json!(["join_voice", "speak", "camera"])).await;
+    send(
+        &mut ws,
+        json!({"op":"sig","t":"m","s":sid,"c":voice,"on":true}),
+    )
+    .await;
+    until(&mut ws, |f| f["op"] == "sig" && f["t"] == "m").await;
+    assert_eq!(
+        redis_get(key.clone()).await.as_deref(),
+        old["auth"]["member"].as_str(),
+        "voice activity is the clients' alone"
+    );
+
+    let mut old = old;
+    for kept in [json!(["join_voice", "camera"]), json!(["join_voice"])] {
+        set(kept.clone()).await;
+        assert!(
+            state.gateway.voice_snapshot(sid).await.unwrap().is_empty(),
+            "{kept}"
+        );
+        assert_ne!(
+            redis_get(key.clone()).await.as_deref(),
+            old["auth"]["member"].as_str(),
+            "{kept}"
+        );
+        // Joining voice is still allowed: back in with a fresh ticket.
+        voice_join(&mut ws, sid, voice).await;
+        old = claim(&mut member, voice).await;
+    }
+}
+
 /// v0.10: losing the role a voice room is limited to leaves the seat at once,
 /// although the voice flags stay.
 #[sqlx::test]
@@ -940,6 +1011,70 @@ async fn losing_sight_of_a_voice_room_leaves_it(pool: PgPool) {
     );
 
     set_roles(&mut owner, sid, member.user_id(), json!([])).await;
+    assert!(state.gateway.voice_snapshot(sid).await.unwrap().is_empty());
+    assert_ne!(
+        redis_get(key).await.as_deref(),
+        old["auth"]["member"].as_str()
+    );
+}
+
+/// GEL-88: the same when the role loses several members in one call.
+#[sqlx::test]
+async fn leaving_a_role_in_bulk_leaves_its_voice_room(pool: PgPool) {
+    let (addr, state) = common::serve_ws(pool.clone()).await;
+    let mut owner = register(&state, "owner").await;
+    let mut member = register(&state, "member").await;
+    let mut other = register(&state, "other").await;
+    let (sid, _, voice, code) = server(&mut owner, "Hidden").await;
+    join(&mut member, &code).await;
+    join(&mut other, &code).await;
+    let rid = role(&mut owner, sid, "Stammgäste", json!([])).await;
+    sqlx::query("UPDATE channels SET limited = true WHERE id = $1")
+        .bind(voice)
+        .execute(&pool)
+        .await
+        .unwrap();
+    sqlx::query("INSERT INTO channel_roles (server_id, channel_id, role_id) VALUES ($1, $2, $3)")
+        .bind(sid)
+        .bind(voice)
+        .bind(rid)
+        .execute(&pool)
+        .await
+        .unwrap();
+    let (member_id, other_id) = (member.user_id().to_owned(), other.user_id().to_owned());
+    let path = format!("/api/roles/{rid}/members");
+    let res = owner
+        .send(
+            Method::POST,
+            &path,
+            Some(json!({"add": [member_id, other_id]})),
+        )
+        .await;
+    assert_eq!(res.status, StatusCode::OK, "{}", res.body);
+    let mut ws = connect(addr, &member).await;
+    voice_join(&mut ws, sid, voice).await;
+    let old = claim(&mut member, voice).await;
+    let key = member_authority_key(sid, member_id.parse().unwrap());
+
+    // Someone else leaving it leaves the seat alone.
+    let res = owner
+        .send(Method::POST, &path, Some(json!({"remove": [other_id]})))
+        .await;
+    assert_eq!(res.status, StatusCode::OK, "{}", res.body);
+    assert_eq!(state.gateway.voice_snapshot(sid).await.unwrap().len(), 1);
+    assert_eq!(
+        redis_get(key.clone()).await.as_deref(),
+        old["auth"]["member"].as_str()
+    );
+
+    let res = owner
+        .send(
+            Method::POST,
+            &path,
+            Some(json!({"add": [other_id], "remove": [member_id]})),
+        )
+        .await;
+    assert_eq!(res.status, StatusCode::OK, "{}", res.body);
     assert!(state.gateway.voice_snapshot(sid).await.unwrap().is_empty());
     assert_ne!(
         redis_get(key).await.as_deref(),
@@ -1105,4 +1240,153 @@ async fn a_disabled_accounts_media_lease_is_not_renewed(pool: PgPool) {
     })
     .await
     .expect("lease expires once the account is disabled");
+}
+
+async fn talk_in(owner: &mut Client, room: Uuid, roles: Value) {
+    let res = owner
+        .send(
+            Method::PATCH,
+            &format!("/api/channels/{room}"),
+            Some(json!({ "send_role_ids": roles })),
+        )
+        .await;
+    assert_eq!(res.status, StatusCode::OK, "{}", res.body);
+}
+
+/// GEL-92: a change of a voice room's "who speaks" list that takes speaking
+/// away cuts the seat and voids the ticket, as losing `speak` does; a grant,
+/// or a change that leaves the member speaking, cuts nothing.
+#[sqlx::test]
+async fn losing_speaking_in_a_voice_room_revokes_voice(pool: PgPool) {
+    let (addr, state) = common::serve_ws(pool.clone()).await;
+    let mut owner = register(&state, "owner").await;
+    let mut member = register(&state, "member").await;
+    let (sid, _, voice, code) = server(&mut owner, "Stage").await;
+    join(&mut member, &code).await;
+    let speakers = role(&mut owner, sid, "Sprecher", json!([])).await;
+    let hosts = role(&mut owner, sid, "Moderation", json!([])).await;
+    set_roles(&mut owner, sid, member.user_id(), json!([speakers])).await;
+    talk_in(&mut owner, voice, json!([speakers])).await;
+    let key = member_authority_key(sid, member.user_id().parse().unwrap());
+    let mut ws = connect(addr, &member).await;
+    voice_join(&mut ws, sid, voice).await;
+    let old = claim(&mut member, voice).await;
+    assert_eq!(old["a"], true);
+
+    for kept in [json!([speakers, hosts]), json!([])] {
+        talk_in(&mut owner, voice, kept.clone()).await;
+        assert_eq!(
+            state.gateway.voice_snapshot(sid).await.unwrap().len(),
+            1,
+            "{kept}"
+        );
+        assert_eq!(
+            redis_get(key.clone()).await.as_deref(),
+            old["auth"]["member"].as_str(),
+            "{kept}"
+        );
+    }
+
+    talk_in(&mut owner, voice, json!([hosts])).await;
+    assert!(state.gateway.voice_snapshot(sid).await.unwrap().is_empty());
+    assert_ne!(
+        redis_get(key).await.as_deref(),
+        old["auth"]["member"].as_str()
+    );
+    // Back in, as a listener.
+    voice_join(&mut ws, sid, voice).await;
+    assert_eq!(claim(&mut member, voice).await["a"], false);
+}
+
+/// GEL-92: a seat on another API process that sends the microphone leaves
+/// when the room's list takes speaking away; the recheck notice reaches it,
+/// and the media connection of the old ticket was voided by the authority.
+#[sqlx::test]
+async fn losing_speaking_on_another_process_leaves_a_speaking_seat(pool: PgPool) {
+    let (addr, _) = serve_slow_checks(pool.clone()).await;
+    let state = common::ws_state(pool);
+    let mut owner = register(&state, "owner").await;
+    let mut member = register(&state, "member").await;
+    let (sid, text, voice, code) = server(&mut owner, "Stage").await;
+    join(&mut member, &code).await;
+    let speakers = role(&mut owner, sid, "Sprecher", json!([])).await;
+    let nobody = role(&mut owner, sid, "Niemand", json!([])).await;
+    set_roles(&mut owner, sid, member.user_id(), json!([speakers])).await;
+    talk_in(&mut owner, voice, json!([speakers])).await;
+    let mut ws = connect(addr, &member).await;
+    subscribe(&mut ws, sid, text).await;
+    voice_join(&mut ws, sid, voice).await;
+    send(
+        &mut ws,
+        json!({"op":"sig","t":"p","s":sid,"c":voice,"k":"a"}),
+    )
+    .await;
+    until(&mut ws, |f| {
+        f["op"] == "sig" && f["t"] == "p" && f["k"] == "a"
+    })
+    .await;
+
+    talk_in(&mut owner, voice, json!([nobody])).await;
+    let left = until(&mut ws, |f| f["op"] == "sig" && f["t"] == "l").await;
+    assert_eq!(left["u"], member.user_id(), "{left}");
+    assert!(state.gateway.voice_snapshot(sid).await.unwrap().is_empty());
+}
+
+/// GEL-103: taking `view_channels` away, from "Alle Mitglieder" or from the
+/// role that gave it, leaves the voice seat, voids the ticket's authority
+/// and stops the text channel's events at once, though every voice flag
+/// stays.
+#[sqlx::test]
+async fn losing_view_channels_leaves_voice_and_the_channels(pool: PgPool) {
+    let (addr, state) = common::serve_ws(pool.clone()).await;
+    let mut owner = register(&state, "owner").await;
+    let mut member = register(&state, "member").await;
+    let (sid, text, voice, code) = server(&mut owner, "Blind").await;
+    join(&mut member, &code).await;
+    let key = member_authority_key(sid, member.user_id().parse().unwrap());
+    let sight = role(&mut owner, sid, "Sicht", json!(["view_channels"])).await;
+    let mut ws = connect(addr, &member).await;
+
+    let seated = async |ws: &mut Ws, member: &mut Client| {
+        subscribe(ws, sid, text).await;
+        voice_join(ws, sid, voice).await;
+        claim(member, voice).await["auth"]["member"].clone()
+    };
+    let cut = async |ws: &mut Ws, old: &Value| {
+        assert!(state.gateway.voice_snapshot(sid).await.unwrap().is_empty());
+        assert_ne!(redis_get(key.clone()).await.as_deref(), old.as_str());
+        publish(&state, sid, text).await;
+        let leaked = ws::within(ws, Duration::from_secs(1), |f| {
+            f["op"] == "e" && f["c"] == text.to_string()
+        })
+        .await;
+        assert_eq!(leaked, None, "event in a channel out of sight");
+    };
+
+    let old = seated(&mut ws, &mut member).await;
+    let res = owner
+        .send(
+            Method::PATCH,
+            &format!("/api/servers/{sid}"),
+            Some(json!({"member_permissions": [
+                "create_invites", "send_messages", "send_files", "add_reactions",
+                "embed_links", "read_history", "join_voice", "speak", "camera",
+                "voice_activity", "go_live",
+            ]})),
+        )
+        .await;
+    assert_eq!(res.status, StatusCode::OK, "{}", res.body);
+    cut(&mut ws, &old).await;
+
+    set_roles(&mut owner, sid, member.user_id(), json!([sight])).await;
+    let old = seated(&mut ws, &mut member).await;
+    let res = owner
+        .send(
+            Method::PATCH,
+            &format!("/api/roles/{sight}"),
+            Some(json!({"permissions": []})),
+        )
+        .await;
+    assert_eq!(res.status, StatusCode::OK, "{}", res.body);
+    cut(&mut ws, &old).await;
 }

@@ -6,6 +6,7 @@
 
 use std::sync::Arc;
 
+use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use uuid::Uuid;
@@ -830,6 +831,43 @@ impl ServerFrame {
         }
     }
 
+    /// The frame as someone reads it whose history starts at `from`
+    /// ([`crate::servers::membership::Membership::history_from`], GEL-607):
+    /// nothing of a message written before, and a quote of one as
+    /// unavailable.
+    pub fn read_from(&self, from: DateTime<Utc>) -> HistoryCut {
+        let Self::Event {
+            c: Some(_),
+            d: Some(delta),
+            ..
+        } = self
+        else {
+            return HistoryCut::Whole;
+        };
+        let before = |at: &Value| {
+            at.as_str()
+                .and_then(|at| at.parse::<DateTime<Utc>>().ok())
+                .is_some_and(|at| at < from)
+        };
+        if before(&delta["created_at"]) {
+            return HistoryCut::Hidden;
+        }
+        if !before(&delta["reply"]["created_at"]) {
+            return HistoryCut::Whole;
+        }
+        let Some(id) = delta["reply"]["id"].as_str().and_then(|id| id.parse().ok()) else {
+            return HistoryCut::Hidden;
+        };
+        let mut frame = self.clone();
+        if let Self::Event { d: Some(d), .. } = &mut frame {
+            let mut cut = (**d).clone();
+            cut["reply"] = serde_json::to_value(crate::messages::replies::Reply::unavailable(id))
+                .unwrap_or_default();
+            *d = Arc::new(cut);
+        }
+        HistoryCut::Quoted(frame)
+    }
+
     /// The frame as `user` may read it. A message event names under
     /// [`HIDDEN_MENTIONS`] whom it mentions without showing it to others
     /// (GEL-43): that list never goes out, and `user`, when on it, reads
@@ -1036,6 +1074,17 @@ impl From<Event> for ServerFrame {
     fn from(event: Event) -> Self {
         Self::event(event)
     }
+}
+
+/// What [`ServerFrame::read_from`] leaves of a frame.
+#[derive(Debug, Clone, PartialEq)]
+pub enum HistoryCut {
+    /// All of it.
+    Whole,
+    /// Nothing: it is about a message written before the cut.
+    Hidden,
+    /// This copy, which quotes such a message as unavailable.
+    Quoted(ServerFrame),
 }
 
 /// What to send a reconnecting client that last saw `client_n`.

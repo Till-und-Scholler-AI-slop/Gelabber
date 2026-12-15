@@ -602,6 +602,20 @@
   .ui-inline-status--error {
     color: var(--lr-danger);
   }
+  .ui-inline-status__action {
+    margin-left: var(--lr-space-1);
+    padding: 0 var(--lr-space-1);
+    border-radius: var(--lr-radius-sm);
+    font: inherit;
+    font-weight: 600;
+    color: var(--lr-text);
+    text-decoration: underline;
+    text-underline-offset: 2px;
+    cursor: pointer;
+  }
+  .ui-inline-status__action:hover {
+    background: var(--lr-hover);
+  }
   .ui-form-error,
   .ui-load-error {
     padding: 10px var(--lr-space-3);

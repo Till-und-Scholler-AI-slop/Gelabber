@@ -78,7 +78,7 @@ const JONAS = id(7);
 const SERVER = id(101);
 const TEXT = id(201);
 const AT = "2026-01-01T00:00:00Z";
-const permissions = ["send_messages", "send_files"];
+const permissions = ["send_messages", "send_files", "add_reactions"];
 const server = {
   id: SERVER,
   name: "Wohnzimmer",

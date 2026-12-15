@@ -378,19 +378,34 @@ describe("durable send attempts with controlled HTTP responses", () => {
     ]);
   });
 
-  it("offers no retry while a bind's outcome is unknown", async () => {
-    routes(() => json(500, { error: "internal" }));
+  // The bind may have been saved: the retry's nonce lets the server answer
+  // with that message instead of saving it twice.
+  it("retries a bind the server failed with the same nonce", async () => {
+    const nonces: string[] = [];
+    routes((key, init) => {
+      if (!key.endsWith("/messages")) return json(200, null);
+      nonces.push(JSON.parse(String(init.body)).nonce as string);
+      return nonces.length === 1
+        ? json(500, { error: "internal" })
+        : json(200, row("server-1", "maybe"));
+    });
     await login(user.email, "password");
     await sendMessageAttempt("c", author, { content: "maybe" }).catch(
       () => undefined,
     );
-    expect(attempts()).toMatchObject([
-      {
-        status: "uncertain",
-        error: "Nachricht speichern fehlgeschlagen.",
-        retry: false,
-      },
-    ]);
+    const failed = attempts()[0]!;
+    expect(failed).toMatchObject({
+      status: "failed",
+      error: "Nachricht speichern fehlgeschlagen.",
+      retry: true,
+    });
+    await sendMessageAttempt("c", author, {
+      content: "",
+      attemptId: failed.id,
+    });
+    expect(nonces).toHaveLength(2);
+    expect(nonces[1]).toBe(nonces[0]);
+    expect(attempts()).toEqual([]);
   });
 
   it.each(["presign", "upload"])(
@@ -478,40 +493,7 @@ describe("durable send attempts with controlled HTTP responses", () => {
       onlineManager.setOnline(true);
     }
   });
-
-  it("does not repeat a bind with unknown network outcome", async () => {
-    routes(() => Promise.reject(new TypeError("network")));
-    await login(user.email, "password");
-    await sendMessageAttempt("c", author, { content: "maybe saved" }).catch(
-      () => undefined,
-    );
-    const attempt = attempts()[0]!;
-    expect(attempt.status).toBe("uncertain");
-    await expect(
-      sendMessageAttempt("c", author, { content: "", attemptId: attempt.id }),
-    ).rejects.toThrow("Speicherstatus unbekannt");
-    expect(requests.filter((k) => k.endsWith("/messages"))).toHaveLength(1);
-    discardAttempt(attempt.id);
-    expect(attempts()).toEqual([]);
-  });
 });
-
-it.each([408, 500, 502, 503, 504])(
-  "does not repeat bind after ambiguous HTTP %s",
-  async (status) => {
-    routes(() => json(status, { error: "upstream_failure" }));
-    await login(user.email, "password");
-    await sendMessageAttempt("c", author, {
-      content: "possibly committed",
-    }).catch(() => undefined);
-    const attempt = attempts()[0]!;
-    expect(attempt.status).toBe("uncertain");
-    await expect(
-      sendMessageAttempt("c", author, { content: "", attemptId: attempt.id }),
-    ).rejects.toThrow("Speicherstatus unbekannt");
-    expect(requests.filter((key) => key.endsWith("/messages"))).toHaveLength(1);
-  },
-);
 
 describe("per-row rollback using real mutation observers", () => {
   let client: QueryClient;
@@ -795,17 +777,17 @@ describe("own live event before the POST answer (#355)", () => {
     expect(shown()).toEqual(["old", "server-1"]);
   });
 
-  it("settles an uncertain send once its event arrives", async () => {
+  it("settles a queued send once its event arrives", async () => {
     routes(() => Promise.reject(new TypeError("network")));
     await login(user.email, "password");
     seed();
     const release = displayPending("c");
-    await sendMessageAttempt("c", author, { content: "hallo" }).catch(
-      () => undefined,
+    const send = sendMessageAttempt("c", author, { content: "hallo" });
+    await vi.waitFor(() =>
+      expect(attempts()).toMatchObject([{ status: "queued" }]),
     );
-    const attempt = attempts()[0]!;
-    expect(attempt.status).toBe("uncertain");
-    echo(attempt.id.slice("tmp:".length));
+    echo(attempts()[0]!.id.slice("tmp:".length));
+    await expect(send).resolves.toMatchObject({ id: "server-1" });
     expect(attempts()).toEqual([]);
     expect(shown()).toEqual(["old", "server-1"]);
     release();

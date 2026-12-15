@@ -51,6 +51,12 @@ describe("what the server hands over", () => {
     expect(isMessage({ ...message, reactions: [{ emoji: "👍" }] })).toBe(false);
   });
 
+  it("takes a message without role mentions, as a server before v0.19 sends it (GEL-107)", () => {
+    expect(isMessage(message)).toBe(true);
+    expect(isMessage({ ...message, mention_roles: ["r1"] })).toBe(true);
+    expect(isMessage({ ...message, mention_roles: [1] })).toBe(false);
+  });
+
   it("leaves a malformed row out of a page and keeps the others", () => {
     const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
     const broken = { ...without(message, "mentions"), id: "m2" };
@@ -160,6 +166,7 @@ describe("everything a server sends, filled in", () => {
       reactions: [{ emoji: "❤️", user_ids: ["u2", "u3"] }],
       mentions: ["u2"],
       mention_everyone: true,
+      mention_roles: ["r1"],
       gif: {
         provider: "klipy",
         slug: "dog",
@@ -243,6 +250,8 @@ describe("everything a server sends, filled in", () => {
           color: "blue",
           permissions: ["moderate_members"],
           position: 0,
+          hoist: true,
+          mentionable: true,
           created_at: "2026-01-01T00:00:00Z",
         },
       ],

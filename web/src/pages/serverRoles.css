@@ -1,4 +1,4 @@
-/* Server settings, roles (v0.10): the editor, the chips and the picker. */
+/* Server settings, roles (v0.10): the editor and a role's members. */
 
 /* The editor is wider than the reading measure: list, gap, panel. */
 .server-settings-section.server-settings-section--roles {
@@ -10,8 +10,13 @@
   gap: 40px;
   align-items: start;
 }
+/* With move arrows the list grows by their slot; the names keep their room. */
+.roles-editor:has(.roles-editor__moves) {
+  grid-template-columns: calc(232px + 2 * var(--lr-control-xs)) minmax(0, 1fr);
+}
 @container (max-width: 640px) {
-  .roles-editor {
+  .roles-editor,
+  .roles-editor:has(.roles-editor__moves) {
     grid-template-columns: minmax(0, 1fr);
     gap: 24px;
   }
@@ -25,6 +30,17 @@
   display: flex;
   flex-direction: column;
   gap: 2px;
+}
+/* A custom role's row and, for one the viewer may move, its arrows. */
+.roles-editor__item {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+}
+/* Narrower beside the arrows: the name gives way, not the count. */
+.roles-editor__item > .roles-editor__row {
+  flex: 1;
+  min-width: 0;
 }
 .roles-editor__row {
   display: flex;
@@ -62,6 +78,50 @@
 .roles-editor__lock {
   color: var(--lr-muted);
 }
+/* The arrows keep their space but show only where the pointer, the focus
+   or the chosen role is, so the list stays calm; always under a finger. */
+.roles-editor__moves {
+  display: flex;
+  flex-shrink: 0;
+  /* Two arrows, 28px each, 44px each under a finger. */
+  width: calc(2 * var(--lr-control-xs));
+  opacity: 0;
+}
+.roles-editor__item:hover .roles-editor__moves,
+.roles-editor__item:focus-within .roles-editor__moves,
+.roles-editor__item:has([aria-current="true"]) .roles-editor__moves {
+  opacity: 1;
+}
+@media (pointer: coarse) {
+  .roles-editor__moves {
+    opacity: 1;
+  }
+}
+.roles-editor__move--up svg {
+  transform: rotate(180deg);
+}
+.roles-editor__order-hint {
+  font: var(--lr-type-meta);
+  color: var(--lr-muted);
+}
+.roles-editor__no-match {
+  padding: 6px 8px;
+  font: var(--lr-type-meta);
+  color: var(--lr-muted);
+  overflow-wrap: anywhere;
+}
+/* Why the panel's role, or its delete, is not the viewer's to change. */
+.roles-editor__note {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  font: var(--lr-type-meta);
+  color: var(--lr-muted);
+}
+.roles-editor__note svg {
+  flex-shrink: 0;
+  margin-top: 2px;
+}
 .roles-editor__count {
   min-width: 1.5em;
   font: var(--lr-type-meta);
@@ -90,6 +150,12 @@
   justify-content: space-between;
   gap: 8px 12px;
   min-height: 32px;
+}
+.roles-editor__actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
 }
 .roles-editor__header h3 {
   min-width: 0;
@@ -128,6 +194,22 @@
     0 0 0 2px var(--lr-bg),
     0 0 0 4px var(--lr-text);
 }
+/* "Keine Farbe": an empty ring, struck through. */
+.role-swatch--none {
+  background: linear-gradient(
+    to top right,
+    transparent calc(50% - 1px),
+    var(--lr-muted) calc(50% - 1px) calc(50% + 1px),
+    transparent calc(50% + 1px)
+  );
+  box-shadow: inset 0 0 0 1.5px var(--lr-muted);
+}
+.role-swatch--none:checked {
+  box-shadow:
+    inset 0 0 0 1.5px var(--lr-muted),
+    0 0 0 2px var(--lr-bg),
+    0 0 0 4px var(--lr-text);
+}
 .role-swatch:focus-visible {
   outline: 2px solid var(--lr-accent);
   outline-offset: 5px;
@@ -135,12 +217,22 @@
 .roles-editor__permissions {
   border-top: 1px solid var(--lr-border);
 }
-.roles-permission {
+.roles-permission,
+.roles-hoist,
+.roles-mentionable {
   min-height: 42px;
   padding-block: 4px;
   border-bottom: 1px solid var(--lr-border);
 }
-.roles-permission .ui-choice-text small {
+/* "In der Mitgliederliste getrennt anzeigen" (GEL-321) and "Jeder darf
+   diese Rolle erwähnen" (GEL-107) below it, with a rule above like the
+   permission list. */
+.roles-hoist {
+  border-top: 1px solid var(--lr-border);
+}
+.roles-permission .ui-choice-text small,
+.roles-hoist .ui-choice-text small,
+.roles-mentionable .ui-choice-text small {
   line-height: 1.4;
 }
 .roles-permission__note {
@@ -149,106 +241,124 @@
   color: var(--lr-muted);
 }
 
-/* A member's roles on their row. */
-.role-chips {
+/* A custom role's panel: Einstellungen and Mitglieder (GEL-88). */
+.roles-editor__tabs {
   display: flex;
-  flex-wrap: wrap;
-  justify-content: flex-end;
-  gap: 8px;
+  gap: 4px;
+  border-bottom: 1px solid var(--lr-border);
 }
-.role-chip {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  min-height: 24px;
-  padding: 0 10px 0 8px;
-  border-radius: var(--lr-radius-full);
-  background: var(--lr-surface);
-  font: var(--lr-type-meta);
-  color: var(--lr-text);
-}
-.ui-icon-button.role-picker-button {
-  width: 24px;
-  height: 24px;
-  min-width: 24px;
-  min-height: 24px;
-  border: 1px dashed var(--lr-border-strong);
-  border-radius: 50%;
+.roles-editor__tab {
+  min-height: 36px;
+  margin-bottom: -1px;
+  padding: 0 12px;
+  border-bottom: 2px solid transparent;
+  font: var(--lr-type-ui);
   color: var(--lr-muted);
+  cursor: pointer;
 }
-.ui-icon-button.role-picker-button[aria-expanded="true"] {
-  border-style: solid;
-  border-color: var(--lr-accent);
+.roles-editor__tab:hover {
   color: var(--lr-text);
 }
-.role-picker {
-  min-width: 216px;
-}
-/* Anchored (not the sheet): the reference's width and its smaller boxes. */
-.ui-popover.role-picker {
-  width: 232px;
-  padding: 12px;
-}
-.ui-popover.role-picker .ui-check {
-  width: 16px;
-  height: 16px;
-}
-.ui-popover.role-picker .ui-check::before {
-  width: 10px;
-  height: 10px;
-}
-.role-picker .ui-choice-text {
-  font: var(--lr-type-body);
-}
-.role-picker__title {
-  padding: 4px 4px 6px;
-  font: var(--lr-type-meta);
+.roles-editor__tab[aria-selected="true"] {
+  border-bottom-color: var(--lr-accent);
   font-weight: 600;
   color: var(--lr-text);
 }
-/* The bottom sheet shows the label as its own title. */
-.ui-sheet .role-picker__title {
-  display: none;
+.roles-editor__tab:focus-visible {
+  outline: 2px solid var(--lr-accent);
+  outline-offset: -2px;
+  border-radius: var(--lr-radius-sm);
 }
-.role-picker__list {
+@media (pointer: coarse) {
+  .roles-editor__tab {
+    min-height: 44px;
+  }
+}
+.roles-editor__tabpanel {
   display: flex;
   flex-direction: column;
+  gap: 16px;
+  min-width: 0;
 }
-.role-picker__row {
+.role-members__bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+}
+.role-members {
+  border-top: 1px solid var(--lr-border);
+}
+.role-members__row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-height: 48px;
+  padding-block: 4px;
+  border-bottom: 1px solid var(--lr-border);
+}
+.role-members__name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font: var(--lr-type-body);
+}
+/* "Mitglieder hinzufügen": search, checklist, the count on the button. */
+.role-members-add {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.ui-popover.role-members-add {
+  width: 280px;
+  padding: 12px;
+}
+.role-members-add__list {
+  display: flex;
+  flex-direction: column;
+  max-height: min(320px, 50dvh);
+  overflow-y: auto;
+}
+.role-members-add__row {
   padding-inline: 4px;
 }
-.role-picker__role {
+.role-members-add__person {
   display: inline-flex;
   align-items: center;
   gap: 10px;
+  min-width: 0;
 }
-.role-picker__empty {
+.role-members-add__note {
   padding: 4px;
   font: var(--lr-type-meta);
   color: var(--lr-muted);
 }
-.role-picker__divider {
-  margin: 8px 0 4px;
-  border: 0;
-  border-top: 1px solid var(--lr-border);
+.ui-button.role-members-add__confirm {
+  align-self: flex-end;
 }
-.role-picker__manage {
+/* Which channels a role opens (GEL-110): each list a short run of names
+   that wraps, under its label. */
+.roles-reach {
   display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.roles-reach ul {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 14px;
+}
+.roles-reach li {
+  display: inline-flex;
   align-items: center;
-  width: 100%;
-  min-height: 32px;
-  padding: 0 4px;
-  border-radius: var(--lr-radius-sm);
-  font: var(--lr-type-meta);
-  text-align: left;
+  gap: 4px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+  font: var(--lr-type-body);
+}
+.roles-reach li > svg {
+  flex-shrink: 0;
   color: var(--lr-muted);
-  cursor: pointer;
-}
-.role-picker__manage:hover {
-  color: var(--lr-text);
-}
-@media (pointer: coarse) {
-  .role-picker__manage {
-    min-height: 44px;
-  }
 }

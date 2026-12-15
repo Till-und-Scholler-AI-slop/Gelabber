@@ -7,7 +7,7 @@ use std::collections::{HashMap, HashSet};
 
 use chrono::{DateTime, Utc};
 use egui::{Color32, CornerRadius, Pos2, Rect, Sense, Stroke, StrokeKind, Ui, Vec2, pos2, vec2};
-use gelabber_client::Message;
+use gelabber_client::{Message, RoleColor};
 use gelabber_i18n::{chat as texts, common};
 use uuid::Uuid;
 
@@ -56,9 +56,6 @@ pub enum SendState {
     Queued,
     /// Not sent; `retry`: sending the same again can help (`attempt.retry`).
     Failed { error: String, retry: bool },
-    /// The answer to the bind was lost, so the message may be saved and is
-    /// not offered again (`"uncertain"`).
-    Uncertain { error: String },
 }
 
 impl SendState {
@@ -68,29 +65,26 @@ impl SendState {
             Self::Sending { .. } => texts::row_sending(),
             Self::Queued => texts::row_queued(),
             Self::Failed { .. } => texts::row_not_sent(),
-            Self::Uncertain { .. } => texts::row_unclear(),
         }
     }
 
-    /// `SendFailure`: why it was not sent; for a lost answer, what to check.
+    /// `SendFailure`: why it was not sent.
     pub fn failure(&self) -> Option<String> {
         match self {
             Self::Sending { .. } | Self::Queued => None,
             Self::Failed { error, .. } => Some(error.clone()),
-            Self::Uncertain { error } => Some(format!("{error} {}", texts::row_uncertain_hint())),
         }
     }
 
     /// It stopped and waits for the user: drawn as a failure.
     fn stopped(&self) -> bool {
-        matches!(self, Self::Failed { .. } | Self::Uncertain { .. })
+        matches!(self, Self::Failed { .. })
     }
 }
 
 /// `attempt.error` and `attempt.retry`: the server's reason
 /// (`sendFailure`), or "{stage} fehlgeschlagen." and the uploads the server
-/// turned down, by file name; a lost answer gets the stage's text
-/// (`uncertainFailure`), files lost in a restart their names.
+/// turned down, by file name; files lost in a restart their names.
 pub fn failure_line(pending: &gelabber_client::PendingMessage) -> crate::rules::SendFailure {
     use gelabber_client::{SendError, SendStatus};
     let mut line = pending.stage.failed().to_owned();
@@ -99,12 +93,6 @@ pub fn failure_line(pending: &gelabber_client::PendingMessage) -> crate::rules::
         SendStatus::Failed(SendError::FilesLost(names)) => {
             return crate::rules::SendFailure {
                 text: texts::send_files_lost(&names.join(", ")),
-                retry: false,
-            };
-        }
-        SendStatus::Uncertain(error) => {
-            return crate::rules::SendFailure {
-                text: crate::rules::uncertain_failure(pending.stage, error),
                 retry: false,
             };
         }
@@ -144,10 +132,14 @@ pub struct RowCx<'a> {
     pub mentioned: bool,
     pub send: Option<SendState>,
     pub can_send: bool,
+    /// Add reactions (GEL-329); taking one's own away needs no flag.
+    pub can_react: bool,
     pub can_delete: bool,
     pub me: Uuid,
-    /// Lower-cased id → name, for mentions.
+    /// Name by token key (`mentions::Member::key`), for mentions.
     pub names: &'a HashMap<String, String>,
+    /// The server's roles, for their mentions (GEL-107).
+    pub roles: &'a HashMap<Uuid, super::content::RoleTag>,
     pub now: DateTime<Utc>,
     pub revealed: &'a HashSet<usize>,
     pub copied: Option<(usize, bool)>,
@@ -176,6 +168,9 @@ pub struct RowCx<'a> {
     pub pad_x: f32,
     /// The cards of the invite links of this instance in the text.
     pub invites: Vec<super::invite_card::Card>,
+    /// The colour of the author's highest role, in a server channel
+    /// (GEL-321); `None` in a DM or without roles.
+    pub author_role: Option<RoleColor>,
 }
 
 impl RowCx<'_> {
@@ -224,6 +219,8 @@ pub enum RowAction {
 
 struct Head {
     name: Block,
+    /// The role's dot after a name the theme cannot colour (GEL-321).
+    dot: Option<RoleColor>,
     time: Block,
     status: Option<Block>,
     reply: Option<ReplyLine>,
@@ -280,36 +277,6 @@ impl Stack {
     }
 }
 
-/// Text with `<@id>` tokens as `@Name` (unknown: "@Unbekannt").
-pub fn readable_mentions(text: &str, names: &HashMap<String, String>) -> String {
-    let mut out = String::with_capacity(text.len());
-    let mut rest = text;
-    while let Some(start) = rest.find("<@") {
-        out.push_str(&rest[..start]);
-        let tail = &rest[start + 2..];
-        let id_len = 36;
-        if tail.len() > id_len
-            && tail.as_bytes()[id_len] == b'>'
-            && Uuid::parse_str(&tail[..id_len]).is_ok()
-        {
-            let id = tail[..id_len].to_ascii_lowercase();
-            out.push('@');
-            out.push_str(
-                names
-                    .get(&id)
-                    .map(String::as_str)
-                    .unwrap_or(texts::mention_unknown()),
-            );
-            rest = &tail[id_len + 1..];
-        } else {
-            out.push_str("<@");
-            rest = tail;
-        }
-    }
-    out.push_str(rest);
-    out
-}
-
 /// Lays out the row for a pane `width` wide.
 pub fn layout(ui: &Ui, cx: &RowCx, width: f32) -> RowLayout {
     let theme = Theme::of(ui.ctx());
@@ -318,9 +285,11 @@ pub fn layout(ui: &Ui, cx: &RowCx, width: f32) -> RowLayout {
     let msg = cx.msg;
     let mentions = Mentions {
         names: cx.names,
+        roles: cx.roles,
         me: Some(cx.me),
         everyone: msg.mention_everyone,
         mentions: &msg.mentions,
+        mention_roles: &msg.mention_roles,
     };
     let mut out = RowLayout {
         height: 0.0,
@@ -365,7 +334,7 @@ pub fn layout(ui: &Ui, cx: &RowCx, width: f32) -> RowLayout {
                     .excerpt
                     .as_deref()
                     .filter(|e| !e.is_empty())
-                    .map(|e| readable_mentions(&super::markdown::plain_text(e), cx.names))
+                    .map(|e| mentions::readable(&super::markdown::plain_text(e), cx.names))
                     .unwrap_or_else(|| {
                         if r.has_gif {
                             "GIF".into()
@@ -394,8 +363,12 @@ pub fn layout(ui: &Ui, cx: &RowCx, width: f32) -> RowLayout {
             stack.add(0.0, 20.0, 2.0);
         }
         let status = cx.send.as_ref().map(|s| status_block(ui, s, c));
+        // The author's role colour where the theme reads it, else the
+        // text colour and the role's dot (GEL-321).
+        let role_name = cx.author_role.and_then(|r| theme.role_name(r));
         out.head = Some(Head {
-            name: Block::single(ui, &msg.author.name, NAME, c.text),
+            name: Block::single(ui, &msg.author.name, NAME, role_name.unwrap_or(c.text)),
+            dot: cx.author_role.filter(|_| role_name.is_none()),
             time: Block::single(ui, &when, TIME, c.muted),
             status,
             reply,
@@ -691,12 +664,13 @@ pub fn bar_buttons(cx: &RowCx) -> Vec<BarButton> {
         return Vec::new();
     }
     let editing = cx.edit.is_some();
-    let can_react = cx.can_send && !cx.pending() && !editing;
+    let can_react = cx.can_react && !cx.pending() && !editing;
+    let can_reply = cx.can_send && !cx.pending() && !editing;
     let show_edit = cx.mine && cx.can_send && !cx.pending() && !editing && cx.msg.gif.is_none();
     let show_delete = cx.can_delete && !cx.pending() && !editing;
     let has_menu = !cx.pending()
         && !editing
-        && (can_react || show_edit || show_delete || !cx.msg.content.is_empty());
+        && (can_react || can_reply || show_edit || show_delete || !cx.msg.content.is_empty());
     if !has_menu {
         return Vec::new();
     }
@@ -724,6 +698,8 @@ pub fn bar_buttons(cx: &RowCx) -> Vec<BarButton> {
             BarItem::Picker,
             texts::reactions_add().to_owned(),
         ));
+    }
+    if can_reply {
         out.push(BarButton::named(
             BarItem::Reply,
             texts::row_reply().to_owned(),
@@ -982,7 +958,13 @@ pub fn paint(
             y += 22.0;
         }
         head.name.paint(ui.painter(), pos2(x, y));
-        let tx = x + head.name.width() + 8.0;
+        let mut tx = x + head.name.width() + 8.0;
+        if let Some(color) = head.dot {
+            // `.role-name__dot`: 6px after the name, 8px, then the row's gap.
+            let center = pos2(x + head.name.width() + 6.0 + 4.0, y + NAME.line_px() / 2.0);
+            crate::screens::shell::common::role_name_dot(ui.painter(), &theme, center, color);
+            tx += 6.0 + 8.0;
+        }
         match (&head.status, &cx.send) {
             (Some(status), Some(SendState::Sending { visible })) => {
                 if *visible {
@@ -1079,7 +1061,7 @@ pub fn paint(
             pos2(x, top + y),
             id,
             cx.me,
-            match (cx.actions, cx.can_send) {
+            match (cx.actions, cx.can_react) {
                 (false, _) => reactions::Toggle::None,
                 (true, true) => reactions::Toggle::Any,
                 (true, false) => reactions::Toggle::Mine,
@@ -1307,7 +1289,7 @@ fn paint_editor(ui: &mut Ui, cx: &RowCx, rect: Rect, edit: Editing, actions: &mu
             && let Some((start, query)) = state.mention(draft)
         {
             let (text, caret) = mentions::insert_mention(draft, start, &query, &pick);
-            if let Suggestion::User(m) = pick {
+            if let Suggestion::Named(m) = pick {
                 state.picked.insert(m.name, m.id);
             }
             *draft = text;
@@ -1503,9 +1485,11 @@ mod tests {
             mentioned: false,
             send: None,
             can_send: true,
+            can_react: true,
             can_delete: true,
             me,
             names: &names,
+            roles: crate::screens::chat::content::no_roles(),
             now: chrono::Utc::now(),
             revealed: &revealed,
             copied: None,
@@ -1522,6 +1506,7 @@ mod tests {
             shift: false,
             pad_x: PAD_X,
             invites: Vec::new(),
+            author_role: None,
         };
         // Three quick reactions lead the bar (GEL-177).
         assert_eq!(bar_buttons(&cx).len(), 7);
@@ -1579,9 +1564,11 @@ mod tests {
                 mentioned: false,
                 send: None,
                 can_send: true,
+                can_react: true,
                 can_delete: true,
                 me: self.me,
                 names: &self.names,
+                roles: crate::screens::chat::content::no_roles(),
                 now: chrono::Utc::now(),
                 revealed: &self.revealed,
                 copied: None,
@@ -1598,6 +1585,7 @@ mod tests {
                 shift: false,
                 pad_x: PAD_X,
                 invites: Vec::new(),
+                author_role: None,
             }
         }
     }
@@ -1659,12 +1647,37 @@ mod tests {
 
         let silent = RowCx {
             can_send: false,
+            can_react: false,
             ..f.cx()
         };
         assert!(
             !items(&silent)
                 .iter()
                 .any(|i| matches!(i, BarItem::React { .. } | BarItem::Picker | BarItem::Reply))
+        );
+
+        // GEL-329: reacting follows add_reactions, not send_messages.
+        let reader = RowCx {
+            can_send: false,
+            ..f.cx()
+        };
+        assert_eq!(
+            items(&reader),
+            [
+                react("👍", false),
+                react("❤️", false),
+                react("😂", false),
+                BarItem::Picker,
+                BarItem::More,
+            ]
+        );
+        let writer = RowCx {
+            can_react: false,
+            ..f.cx()
+        };
+        assert_eq!(
+            items(&writer),
+            [BarItem::Reply, BarItem::Edit, BarItem::More]
         );
     }
 
@@ -1793,9 +1806,11 @@ mod tests {
                     mentioned: false,
                     send: None,
                     can_send: true,
+                    can_react: true,
                     can_delete: true,
                     me,
                     names: &names,
+                    roles: crate::screens::chat::content::no_roles(),
                     now: chrono::Utc::now(),
                     revealed: &revealed,
                     copied: None,
@@ -1812,6 +1827,7 @@ mod tests {
                     shift: false,
                     pad_x: PAD_X,
                     invites: Vec::new(),
+                    author_role: None,
                 };
                 heights.push(layout(ui, &cx, 600.0).edit.expect("editor"));
             }
@@ -1885,9 +1901,11 @@ mod tests {
                         mentioned: false,
                         send: None,
                         can_send: true,
+                        can_react: true,
                         can_delete: true,
                         me: ME,
                         names: &names,
+                        roles: crate::screens::chat::content::no_roles(),
                         now: chrono::Utc::now(),
                         revealed: &revealed,
                         copied: None,
@@ -1904,6 +1922,7 @@ mod tests {
                         gif_url: None,
                         uploads: None,
                         actions: true,
+                        author_role: None,
                     };
                     let laid = layout(ui, &cx, 600.0);
                     let rect = Rect::from_min_size(pos2(10.0, 10.0), vec2(600.0, laid.height));
@@ -1924,10 +1943,7 @@ mod tests {
                     height: 0.0,
                     autofocus: true,
                     members: [(2, "Tom"), (3, "Atom")]
-                        .map(|(id, name)| Member {
-                            id: Uuid::from_u128(id),
-                            name: name.into(),
-                        })
+                        .map(|(id, name)| Member::person(Uuid::from_u128(id), name))
                         .into(),
                 },
             );
@@ -2089,9 +2105,11 @@ mod tests {
                     mentioned: false,
                     send: None,
                     can_send: true,
+                    can_react: true,
                     can_delete: true,
                     me,
                     names: &names,
+                    roles: crate::screens::chat::content::no_roles(),
                     now: chrono::Utc::now(),
                     revealed: &revealed,
                     copied: None,
@@ -2108,6 +2126,7 @@ mod tests {
                     gif_url: None,
                     uploads: None,
                     actions: true,
+                    author_role: None,
                 };
                 let row = layout(ui, &cx, 600.0);
                 laid.push(row.content.map(|(_, text)| text.height));
@@ -2182,26 +2201,10 @@ mod tests {
     }
 
     #[test]
-    fn a_lost_answer_reads_as_unknown() {
+    fn a_failed_send_names_what_failed() {
         use gelabber_client::store::SendStage;
         let mut p =
             gelabber_client::PendingMessage::new(Uuid::nil(), "Hallo".into(), chrono::Utc::now());
-        p.status = gelabber_client::SendStatus::Uncertain(gelabber_client::ApiError::network(
-            gelabber_client::NetworkFault::Interrupted,
-            "reset",
-        ));
-        let failure = failure_line(&p);
-        assert!(!failure.retry, "a lost answer is not sent again");
-        let state = SendState::Uncertain {
-            error: failure.text,
-        };
-        assert_eq!(state.status(), "Status unklar – Verlauf prüfen");
-        assert_eq!(
-            state.failure().as_deref(),
-            Some(
-                "Nachricht speichern fehlgeschlagen. Die Nachricht kann bereits gespeichert sein. Prüfe den Verlauf, bevor du sie erneut sendest."
-            )
-        );
         // A refused upload names the file.
         p.stage = SendStage::Bind;
         p.files = vec![gelabber_client::OutgoingFile {
@@ -2259,23 +2262,6 @@ mod tests {
             error,
             at: chrono::Utc::now(),
         })
-    }
-
-    #[test]
-    fn mentions_read_as_names() {
-        let mut names = HashMap::new();
-        names.insert(
-            "3796349f-6f8f-4bcf-826f-d2237e2fe9d3".to_owned(),
-            "Jonas".to_owned(),
-        );
-        assert_eq!(
-            readable_mentions(
-                "hi <@3796349F-6f8f-4bcf-826f-d2237e2fe9d3> und <@00000000-0000-0000-0000-000000000000>",
-                &names
-            ),
-            "hi @Jonas und @Unbekannt"
-        );
-        assert_eq!(readable_mentions("a <@x> b", &names), "a <@x> b");
     }
 
     /// A failed row offers "Erneut senden" only where sending the same
@@ -2388,9 +2374,11 @@ mod tests {
                         mentioned: false,
                         send: Some(send.clone()),
                         can_send: true,
+                        can_react: true,
                         can_delete: true,
                         me,
                         names,
+                        roles: crate::screens::chat::content::no_roles(),
                         now: chrono::Utc::now(),
                         revealed,
                         copied: None,
@@ -2407,6 +2395,7 @@ mod tests {
                         shift: false,
                         pad_x: PAD_X,
                         invites: Vec::new(),
+                        author_role: None,
                     };
                     let laid = layout(ui, &cx, 600.0);
                     let rect = Rect::from_min_size(ui.cursor().min, vec2(600.0, laid.height));

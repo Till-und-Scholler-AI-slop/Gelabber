@@ -90,6 +90,11 @@ describe("replies", () => {
       id: "o",
       deleted: true,
     });
+    expect(asReply({ id: "o", deleted: true, unavailable: true })).toEqual({
+      id: "o",
+      deleted: true,
+      unavailable: true,
+    });
     expect(asReply({ id: "o", deleted: false })).toMatchObject({
       excerpt: "",
       has_attachment: false,

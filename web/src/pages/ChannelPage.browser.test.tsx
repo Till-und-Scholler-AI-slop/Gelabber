@@ -10,6 +10,7 @@ import {
   RouterProvider,
   useParams,
 } from "@tanstack/react-router";
+import type { ReactNode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { page } from "vitest/browser";
 import { render } from "vitest-browser-react";
@@ -19,14 +20,38 @@ import type { SocketLike } from "../ws/client.ts";
 const wire = vi.hoisted(() => ({
   gateway: null as unknown,
   socket: null as unknown,
+  /** Whether the pane's channel has no messages, for its start. */
+  empty: false,
 }));
 vi.mock("../ws/client.ts", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../ws/client.ts")>()),
   getGateway: () => wire.gateway,
 }));
+// The pane as far as the page decides it: whether the composer's field or
+// a line why not shows (Composer.test.tsx draws the line), reacting, and
+// what the channel's start shows under its first line.
 vi.mock("../components/MessagePane.tsx", () => ({
-  MessagePane: ({ channelName }: { channelName: string }) => (
-    <p>Kanal {channelName}</p>
+  MessagePane: (props: {
+    channelName: string;
+    canSend: boolean;
+    readOnlyNote?: string;
+    preview?: { writes: boolean };
+    canReact: boolean;
+    start?: (empty: boolean) => ReactNode;
+  }) => (
+    <>
+      <p>Kanal {props.channelName}</p>
+      <section aria-label="Anfang">{props.start?.(wire.empty)}</section>
+      {props.canSend ? (
+        <textarea aria-label="Nachricht" />
+      ) : (
+        <p>{props.readOnlyNote ?? "Ohne Grund"}</p>
+      )}
+      {props.canReact ? <button type="button">Reagieren</button> : null}
+      {props.preview ? (
+        <p>Zeilen nur ansehen{props.preview.writes ? ", schreibt" : ""}</p>
+      ) : null}
+    </>
   ),
 }));
 vi.mock("../components/MemberPanel.tsx", () => ({
@@ -40,8 +65,11 @@ vi.mock("../ws/useLive.ts", () => ({ useTypingInput: () => ({}) }));
 import "../index.css";
 import { useSession } from "../auth/store.ts";
 import { scopeGeneration } from "../auth/scope.ts";
+import { InvitePromptHost } from "../components/InviteDialog.tsx";
 import { Toasts } from "../components/Toasts.tsx";
 import { useToasts } from "../components/toasts.ts";
+import { dismissInvitePrompt } from "../servers/invitePrompt.ts";
+import { endPreview, startPreview } from "../servers/preview.ts";
 import { serverKeys } from "../servers/queries.ts";
 import type { Channel, ServerDetail } from "../servers/types.ts";
 import { Gateway } from "../ws/client.ts";
@@ -138,6 +166,8 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  wire.empty = false;
+  dismissInvitePrompt();
   (wire.gateway as Gateway).stop();
   useToasts.setState({ toasts: [] });
   useSession.setState({ status: "unknown", user: null });
@@ -149,7 +179,12 @@ async function mount(channelId: string) {
   function Workspace() {
     const { serverId, channelId } = useParams({ strict: false });
     useRealtimeBridge(serverId, undefined, channelId);
-    return <Outlet />;
+    return (
+      <>
+        <Outlet />
+        <InvitePromptHost />
+      </>
+    );
   }
   const root = createRootRoute();
   const workspace = createRoute({
@@ -236,6 +271,230 @@ describe("a channel that goes away while it is open", () => {
 
     await expect.element(page.getByText("Kanal zweiter")).toBeVisible();
     expect(useToasts.getState().toasts).toEqual([]);
+  });
+});
+
+// GEL-92: a text channel may let only some roles write.
+describe("a text channel that lets only some roles write", () => {
+  const lena = (role_ids: string[]) => ({
+    user_id: "lena",
+    name: "Lena",
+    avatar_url: null,
+    joined_at: created_at,
+    role: "member" as const,
+    role_ids,
+  });
+  const role = (id: string, name: string, position: number) => ({
+    id,
+    server_id: "s1",
+    name,
+    color: "blue" as const,
+    permissions: [],
+    position,
+    hoist: false,
+    mentionable: false,
+    created_at,
+  });
+  const limitedTo = (
+    send_role_ids: string[],
+    own: string[],
+    permissions: ServerDetail["permissions"] = [
+      "send_messages",
+      "add_reactions",
+    ],
+  ): ServerDetail => ({
+    ...server([]),
+    permissions,
+    channels: [{ ...channel("allgemein"), send_limited: true, send_role_ids }],
+    roles: [role("r-team", "Team", 1), role("r-mod", "Moderation", 0)],
+    members: [lena(own)],
+  });
+  const field = () => page.getByRole("textbox", { name: "Nachricht" });
+
+  it("tells a member without the roles who writes, and lets them react", async () => {
+    served = limitedTo(["r-team", "r-mod"], []);
+    const { client } = await mount("allgemein");
+    await expect
+      .element(page.getByText("Nur Moderation und Team können hier schreiben."))
+      .toBeVisible();
+    expect(field().query()).toBeNull();
+    await expect
+      .element(page.getByRole("button", { name: "Reagieren" }))
+      .toBeVisible();
+
+    // Given one of the roles: the field is theirs.
+    client.setQueryData(
+      serverKeys.detail("lena", scopeGeneration(), "s1"),
+      limitedTo(["r-team", "r-mod"], ["r-team"]),
+    );
+    await expect.element(field()).toBeVisible();
+  });
+
+  it("names the administrators when no role is left", async () => {
+    served = limitedTo([], []);
+    await mount("allgemein");
+    await expect
+      .element(page.getByText("Nur Administratoren können hier schreiben."))
+      .toBeVisible();
+  });
+
+  it("leaves the composer's own line to a member without send_messages", async () => {
+    served = limitedTo(["r-mod"], [], ["add_reactions"]);
+    await mount("allgemein");
+    await expect.element(page.getByText("Ohne Grund")).toBeVisible();
+  });
+
+  // GEL-110: the owner looks at the channel as a role would, and sends
+  // nothing from it.
+  describe("in a role preview of the server", () => {
+    afterEach(() => endPreview());
+    const owned = (): ServerDetail => ({
+      ...limitedTo(["r-mod"], []),
+      owner_id: "lena",
+      role: "owner",
+      permissions: ["administrator"],
+      member_permissions: ["view_channels", "send_messages", "add_reactions"],
+    });
+
+    it("shows the field a role writes in as off, and nothing to react with", async () => {
+      served = owned();
+      startPreview({ server: "s1", roles: ["r-mod"] });
+      await mount("allgemein");
+      await expect
+        .element(page.getByText("Vorschau: Hier wird nichts gesendet."))
+        .toBeVisible();
+      expect(field().query()).toBeNull();
+      expect(
+        page.getByRole("button", { name: "Reagieren" }).query(),
+      ).toBeNull();
+      await expect
+        .element(page.getByText("Zeilen nur ansehen, schreibt"))
+        .toBeVisible();
+    });
+
+    it("says who writes where the role does not", async () => {
+      served = owned();
+      startPreview({ server: "s1", roles: [] });
+      await mount("allgemein");
+      await expect
+        .element(page.getByText("Nur Moderation können hier schreiben."))
+        .toBeVisible();
+      // The rows change nothing either, the owner's own included.
+      await expect
+        .element(page.getByText("Zeilen nur ansehen", { exact: true }))
+        .toBeVisible();
+
+      // Ended: the owner writes again.
+      endPreview();
+      await expect.element(field()).toBeVisible();
+      expect(page.getByText(/^Zeilen nur ansehen/).query()).toBeNull();
+    });
+  });
+});
+
+// GEL-103: the start says whom a limited channel is for and offers the
+// next step.
+describe("the start of a channel", () => {
+  const person = (user_id: string, name: string) => ({
+    user_id,
+    name,
+    avatar_url: null,
+    joined_at: created_at,
+    role: user_id === "jonas" ? ("owner" as const) : ("member" as const),
+    role_ids: [],
+  });
+  const role = (id: string, name: string, position: number) => ({
+    id,
+    server_id: "s1",
+    name,
+    color: "blue" as const,
+    permissions: [],
+    position,
+    hoist: false,
+    mentionable: false,
+    created_at,
+  });
+  const start = () => page.getByRole("region", { name: "Anfang" });
+
+  it("says whom a limited channel is for, and nothing for an open one", async () => {
+    served = {
+      ...server(["offen"]),
+      channels: [
+        { ...channel("planung"), limited: true, role_ids: ["r-mod"] },
+        { ...channel("geheim"), limited: true },
+        channel("offen"),
+      ],
+      roles: [role("r-mod", "Moderation", 0)],
+      members: [person("jonas", "Jonas"), person("lena", "Lena")],
+    };
+    const { router } = await mount("planung");
+    await expect
+      .element(start())
+      .toHaveTextContent("Dieser Kanal ist für Moderation.");
+
+    await router.navigate({
+      to: "/s/$serverId/c/$channelId",
+      params: { serverId: "s1", channelId: "geheim" },
+    });
+    await expect
+      .element(start())
+      .toHaveTextContent("Dieser Kanal ist nur für den Inhaber.");
+
+    await router.navigate({
+      to: "/s/$serverId/c/$channelId",
+      params: { serverId: "s1", channelId: "offen" },
+    });
+    await expect.element(page.getByText("Kanal offen")).toBeVisible();
+    expect(start().element().textContent).toBe("");
+  });
+
+  it("opens the channel's edit dialog for who manages channels", async () => {
+    served = {
+      ...server(["allgemein"]),
+      permissions: ["send_messages", "manage_channels"],
+      members: [person("jonas", "Jonas"), person("lena", "Lena")],
+    };
+    await mount("allgemein");
+    await start().getByRole("button", { name: "Kanal bearbeiten" }).click();
+    const dialog = page.getByRole("dialog", { name: "Kanal bearbeiten" });
+    await expect.element(dialog).toBeVisible();
+    await expect
+      .element(dialog.getByRole("textbox", { name: "Name" }))
+      .toHaveValue("allgemein");
+  });
+
+  it("offers no edit without manage_channels", async () => {
+    await mount("allgemein");
+    expect(
+      start().getByRole("button", { name: "Kanal bearbeiten" }).query(),
+    ).toBeNull();
+  });
+
+  it("opens the invite dialog in an empty channel of a server with nobody else", async () => {
+    wire.empty = true;
+    served = {
+      ...server(["allgemein"]),
+      permissions: ["send_messages", "create_invites"],
+      members: [person("lena", "Lena")],
+    };
+    await mount("allgemein");
+    await start().getByRole("button", { name: "Leute einladen" }).click();
+    await expect
+      .element(page.getByRole("dialog", { name: "Zu Spieleabend einladen" }))
+      .toBeVisible();
+  });
+
+  it("offers no invite once someone else joined", async () => {
+    wire.empty = true;
+    served = {
+      ...server(["allgemein"]),
+      permissions: ["send_messages", "create_invites"],
+      members: [person("jonas", "Jonas"), person("lena", "Lena")],
+    };
+    await mount("allgemein");
+    expect(
+      start().getByRole("button", { name: "Leute einladen" }).query(),
+    ).toBeNull();
   });
 });
 

@@ -3,10 +3,10 @@
 //! unreachable server.
 
 use egui::{Rect, Ui, pos2, vec2};
-use egui_kittest::Harness;
 use egui_kittest::kittest::{NodeT, Queryable};
+use egui_kittest::{Harness, HarnessBuilder};
 use gelabber_call::{Call, CallState, CallStatus, LiveSound, MicStatus, Participant, VideoKey};
-use gelabber_client::Client;
+use gelabber_client::{Client, Permission};
 
 use super::{JONAS, LENA, SERVER, SOFA};
 use crate::app::{AppCtx, Nav, Session};
@@ -49,12 +49,26 @@ fn harness_at(
     ppp: f32,
     client: Client,
     call: Call,
+    draw: impl FnMut(&mut Ui, &mut AppCtx) + 'static,
+) -> H {
+    harness_from(
+        Harness::builder().with_pixels_per_point(ppp),
+        client,
+        call,
+        draw,
+    )
+}
+
+/// The same from `builder`'s settings.
+fn harness_from(
+    builder: HarnessBuilder<Probe>,
+    client: Client,
+    call: Call,
     mut draw: impl FnMut(&mut Ui, &mut AppCtx) + 'static,
 ) -> H {
     let images = Images::new(client.clone());
-    Harness::builder()
+    builder
         .with_size(vec2(1280.0, 800.0))
-        .with_pixels_per_point(ppp)
         .renderer(crate::app::testkit::gpu_renderer())
         .build_eframe(move |cc| {
             crate::fonts::install(&cc.egui_ctx);
@@ -1155,6 +1169,40 @@ fn only_a_room_nobody_else_is_in_asks_for_company() {
     assert!(busy.query_by_label("Einladen").is_none());
 }
 
+/// GEL-327: a member without `create_invites` is not asked for company
+/// under an empty room; on a v0.18 server, which has no such flag and
+/// lets everyone invite, they still are.
+#[test]
+fn an_empty_room_asks_company_only_of_those_who_may_invite() {
+    let mut s = super::state();
+    for server in &mut s.servers {
+        server
+            .permissions
+            .retain(|p| *p != Permission::CreateInvites);
+    }
+    let draw = |version: &str| {
+        let room = crate::screens::voice::session::build_for(
+            &s,
+            &CallState::default(),
+            SERVER,
+            super::KINO,
+            Some(version),
+        )
+        .expect("room");
+        let (client, call) = offline();
+        let mut h = harness(client, call, move |ui, app| {
+            crate::screens::voice::page::room_content(ui, app, &room, 288.0, 52.0, 992.0);
+        });
+        h.run_steps(4);
+        h.get_by_label("Beitreten");
+        h
+    };
+    let current = draw("0.19.0");
+    assert!(current.query_by_label("Einladen").is_none());
+    assert!(current.query_by_label("Fehlt noch jemand?").is_none());
+    draw("0.18.2").get_by_label("Einladen");
+}
+
 /// GEL-114: beside "Beitreten" the microphone and headset to join with,
 /// kept on this device; in a call elsewhere they are that call's.
 #[test]
@@ -1393,6 +1441,40 @@ fn the_large_view_of_a_received_picture_keeps_the_screen_on() {
             "own: {own}"
         );
     }
+}
+
+/// GEL-606: a double click on the picture leaves the large view it
+/// opened, as in the web; a single click keeps it.
+#[test]
+fn a_double_click_leaves_the_large_view() {
+    use crate::app::testkit::press_at;
+    use crate::screens::voice::{page as room_page, session};
+    let mut state = super::joined();
+    let key = VideoKey(7);
+    state.participants[1].camera = Some(key);
+    let room = session::build(&super::state(), &state, SERVER, SOFA).expect("room");
+    let (client, call) = offline();
+    call.set_state(state);
+    show_picture(&call, key);
+    // A frame per step, as in the app: two presses in a row are a double
+    // click.
+    let builder = Harness::builder().with_step_dt(1.0 / 60.0);
+    let mut h = harness_from(builder, client, call, move |ui, app| {
+        let rect = Rect::from_min_size(pos2(288.0, 0.0), vec2(744.0, 744.0));
+        room_page::draw(ui, app, &room, rect);
+    });
+    let jonas = PicId {
+        user: JONAS,
+        kind: Kind::Camera,
+    };
+    room_page::open_fullscreen(&h.ctx, jonas);
+    h.run_steps(2);
+    // Above the strip at the bottom: the picture itself.
+    let picture = h.ctx.content_rect().center();
+    press_at(&mut h, picture);
+    assert_eq!(room_page::large_view(&h.ctx), Some(jonas), "one click");
+    press_at(&mut h, picture);
+    assert_eq!(room_page::large_view(&h.ctx), None);
 }
 
 /// An audio call: people on the stage, no picture, and the screen is the

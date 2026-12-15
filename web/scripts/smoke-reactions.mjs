@@ -440,8 +440,10 @@ for (const engine of [chromium, firefox]) {
       "PUT",
       `/messages/${readOnlyMessage.id}/reactions/${encodeURIComponent("❤️")}`,
     );
+    // Without writing or reacting, but still seeing the channels: since
+    // GEL-103, "Kanäle sehen" is a permission of its own.
     await request(0, "PATCH", `/servers/${server.id}`, {
-      member_permissions: ["send_files", "join_voice"],
+      member_permissions: ["view_channels", "send_files", "join_voice"],
     });
     await member.reload();
     await row(member)

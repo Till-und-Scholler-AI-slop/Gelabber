@@ -19,6 +19,9 @@ crate::strings! {
     profile_owner = "Inhaber" | "Owner";
     profile_member = "Mitglied" | "Member";
     profile_since = "Dabei seit" | "Member since";
+    profile_roles = "Rollen" | "Roles";
+    profile_created = "Konto erstellt" | "Account created";
+    profile_edit_roles = "Rollen bearbeiten" | "Edit roles";
     profile_edit = "Profil bearbeiten" | "Edit profile";
     profile_message = "Nachricht senden" | "Send message";
     profile_opening = "Unterhaltung wird geöffnet…" | "Opening conversation…";
@@ -37,6 +40,14 @@ pub fn row_profile_label(name: &str) -> String {
     match get() {
         Locale::De => format!("Profil von {name}"),
         Locale::En => format!("{name}’s profile"),
+    }
+}
+
+/// The owner's row: its accessible name and tooltip (GEL-321).
+pub fn row_owner_profile_label(name: &str) -> String {
+    match get() {
+        Locale::De => format!("Profil von {name}, Inhaber"),
+        Locale::En => format!("{name}’s profile, owner"),
     }
 }
 

@@ -457,7 +457,7 @@ fn roles_and_limited_channels() {
         {"id": role, "server_id": server, "name": "Moderation", "color": "blue",
          "permissions": ["moderate_members", "manage_messages", "mention_everyone"],
          "position": 0, "created_at": "2026-01-01T00:00:00Z"},
-        {"id": other, "server_id": server, "name": "Stammgäste", "color": "teal",
+        {"id": other, "server_id": server, "name": "Stammgäste", "color": "olive",
          "permissions": [], "position": 1, "created_at": "2026-01-01T00:00:00Z"},
         {"id": "nope"}
     ]);
@@ -484,17 +484,197 @@ fn roles_and_limited_channels() {
         vec![role.parse::<uuid::Uuid>().unwrap()]
     );
 
-    // The canonical order of the server, with the new flag second.
-    assert_eq!(Permission::ALL.len(), 9);
-    assert_eq!(Permission::ALL[1], Permission::ModerateMembers);
+    // The canonical order of the server: administrator first (GEL-319),
+    // moderate_members after manage_server, create_invites after it
+    // (GEL-327), the text flags after send_files (GEL-329), the voice flags
+    // between join_voice and go_live (GEL-84), view_channels right after
+    // administrator (GEL-103).
+    assert_eq!(Permission::ALL.len(), 18);
+    assert_eq!(Permission::ALL[0], Permission::Administrator);
+    assert_eq!(Permission::ALL[1], Permission::ViewChannels);
+    assert_eq!(Permission::ALL[2], Permission::ManageServer);
+    assert_eq!(Permission::ALL[3], Permission::ModerateMembers);
+    assert_eq!(Permission::ALL[4], Permission::CreateInvites);
+    assert_eq!(
+        serde_json::to_value(Permission::ViewChannels).unwrap(),
+        "view_channels"
+    );
+    assert_eq!(
+        serde_json::from_value::<Permission>(json!("view_channels")).unwrap(),
+        Permission::ViewChannels
+    );
+    assert_eq!(
+        serde_json::to_value(Permission::CreateInvites).unwrap(),
+        "create_invites"
+    );
+    assert_eq!(
+        Permission::ALL[10..13],
+        [
+            Permission::AddReactions,
+            Permission::EmbedLinks,
+            Permission::ReadHistory
+        ]
+    );
+    for (flag, name) in [
+        (Permission::AddReactions, "add_reactions"),
+        (Permission::EmbedLinks, "embed_links"),
+        (Permission::ReadHistory, "read_history"),
+    ] {
+        assert_eq!(serde_json::to_value(flag).unwrap(), name);
+        assert_eq!(
+            serde_json::from_value::<Permission>(json!(name)).unwrap(),
+            flag
+        );
+    }
+
+    assert_eq!(
+        Permission::ALL[13..18],
+        [
+            Permission::JoinVoice,
+            Permission::Speak,
+            Permission::Camera,
+            Permission::VoiceActivity,
+            Permission::GoLive
+        ]
+    );
+    for (flag, name) in [
+        (Permission::Speak, "speak"),
+        (Permission::Camera, "camera"),
+        (Permission::VoiceActivity, "voice_activity"),
+    ] {
+        assert_eq!(serde_json::to_value(flag).unwrap(), name);
+        assert_eq!(
+            serde_json::from_value::<Permission>(json!(name)).unwrap(),
+            flag
+        );
+    }
+
+    // GEL-84: what a member may do in a call. From v0.19 each flag decides
+    // on its own; a v0.18 server, or one that has not named its version,
+    // has none of them and lets whoever may join speak, show the camera
+    // and use voice activity.
+    let rights = |flags: &[Permission], version| {
+        let mut server = decoded.server.clone();
+        server.permissions = flags.to_vec();
+        server.voice_rights(version, &Talk::Yes)
+    };
+    let listener = [Permission::JoinVoice];
+    assert_eq!(
+        rights(&listener, Some("0.19.0")),
+        VoiceRights {
+            speak: false,
+            speak_limited: false,
+            camera: false,
+            voice_activity: false
+        }
+    );
+    assert_eq!(rights(&listener, Some("0.18.4")), VoiceRights::ALL);
+    assert_eq!(rights(&listener, None), VoiceRights::ALL);
+    assert_eq!(
+        rights(&[Permission::JoinVoice, Permission::Speak], Some("0.20.1")),
+        VoiceRights {
+            speak: true,
+            speak_limited: false,
+            camera: false,
+            voice_activity: false
+        }
+    );
+    assert_eq!(
+        rights(
+            &[
+                Permission::JoinVoice,
+                Permission::Camera,
+                Permission::VoiceActivity
+            ],
+            Some("0.19.0")
+        ),
+        VoiceRights {
+            speak: false,
+            speak_limited: false,
+            camera: true,
+            voice_activity: true
+        }
+    );
+    // Without join_voice an old server gives nothing either.
+    assert!(!rights(&[Permission::SendMessages], None).speak);
+    // Push-to-talk: the choice where voice activity is allowed, always
+    // where it is not.
+    assert!(!VoiceRights::ALL.push_to_talk(false));
+    assert!(VoiceRights::ALL.push_to_talk(true));
+    assert!(rights(&listener, Some("0.19.0")).push_to_talk(false));
+
+    // GEL-329: who may react. From v0.19 add_reactions decides, also
+    // without send_messages; a v0.18 server, or one that has not named its
+    // version, has no such flag and lets react whoever may write.
+    let mut reader = decoded.server.clone();
+    reader.permissions = vec![Permission::AddReactions];
+    assert!(reader.may_react(Some("0.19.0")));
+    assert!(reader.may_react(None));
+    let mut writer = decoded.server.clone();
+    writer.permissions = vec![Permission::SendMessages];
+    assert!(!writer.may_react(Some("0.19.0")));
+    assert!(!writer.may_react(Some("0.20.1")));
+    assert!(writer.may_react(Some("0.18.2")));
+    assert!(writer.may_react(None));
+    let mut silent = decoded.server.clone();
+    silent.permissions = vec![Permission::ReadHistory];
+    assert!(!silent.may_react(Some("0.19.0")));
+    assert!(!silent.may_react(Some("0.18.2")));
+
+    // GEL-103: who sees channels at all. From v0.19 view_channels decides
+    // for members; the owner and administrators always see them; a v0.18
+    // server, or one that has not named its version, shows them to all.
+    let mut blind = decoded.server.clone();
+    blind.role = Role::Member;
+    blind.permissions = vec![Permission::SendMessages];
+    assert!(!blind.views_channels(Some("0.19.0")));
+    assert!(!blind.views_channels(Some("0.20.1")));
+    assert!(blind.views_channels(Some("0.18.2")));
+    assert!(blind.views_channels(None));
+    let mut viewer = blind.clone();
+    viewer.permissions.push(Permission::ViewChannels);
+    assert!(viewer.views_channels(Some("0.19.0")));
+    let mut admin = blind.clone();
+    admin.permissions = vec![Permission::Administrator];
+    assert!(admin.views_channels(Some("0.19.0")));
+    let mut owner = blind.clone();
+    owner.role = Role::Owner;
+    assert!(owner.views_channels(Some("0.19.0")));
+
+    // GEL-327: who may invite. A v0.18 server, or one that has not named
+    // its version, has no such flag and lets everyone.
+    let mut member = decoded.server.clone();
+    member.permissions = vec![Permission::SendMessages];
+    assert!(!member.may_invite(Some("0.19.0")));
+    assert!(!member.may_invite(Some("0.20.1")));
+    assert!(member.may_invite(Some("0.18.2")));
+    assert!(member.may_invite(None));
+    member.permissions.push(Permission::CreateInvites);
+    assert!(member.may_invite(Some("0.19.0")));
     assert_eq!(
         serde_json::to_value(Permission::ModerateMembers).unwrap(),
         "moderate_members"
     );
     assert_eq!(
-        serde_json::to_value(RoleColor::ALL).unwrap(),
-        json!(["amber", "blue", "green", "pink", "violet", "coral"])
+        serde_json::from_value::<Permission>(json!("administrator")).unwrap(),
+        Permission::Administrator
     );
+    assert_eq!(
+        serde_json::to_value(Permission::Administrator).unwrap(),
+        "administrator"
+    );
+    // GEL-323: twelve colours, then "Keine Farbe" as "none" (not `null`,
+    // which a v0.18 app cannot read); each name reads back as its colour.
+    let names = json!([
+        "amber", "blue", "green", "pink", "violet", "coral", "red", "yellow", "lime", "teal",
+        "indigo", "fuchsia", "none"
+    ]);
+    assert_eq!(serde_json::to_value(RoleColor::ALL).unwrap(), names);
+    let read: Vec<RoleColor> = serde_json::from_value(names).unwrap();
+    assert_eq!(read, RoleColor::ALL);
+    assert_eq!(RoleColor::NoColor.hex(), None);
+    assert!(RoleColor::PALETTE.iter().all(|c| c.hex().is_some()));
+    assert_eq!(&RoleColor::ALL[..12], &RoleColor::PALETTE);
 
     // Request bodies: absent stays absent, `[]` opens a channel again.
     let patch = ChannelPatch {
@@ -506,7 +686,10 @@ fn roles_and_limited_channels() {
         json!({"name": "spiele"})
     );
     let open = ChannelPatch {
-        role_ids: Some(Vec::new()),
+        lists: ChannelLists {
+            role_ids: Some(Vec::new()),
+            ..ChannelLists::default()
+        },
         ..ChannelPatch::default()
     };
     assert_eq!(
@@ -533,6 +716,204 @@ fn roles_and_limited_channels() {
     let assigned: MemberRoles =
         serde_json::from_value(json!({"user_id": other, "role_ids": [role]})).unwrap();
     assert_eq!(assigned.role_ids.len(), 1);
+}
+
+/// GEL-92: who writes in a text channel or speaks in a voice channel, as
+/// the server's rule decides it: the owner and administrators always,
+/// everyone in a channel not `send_limited`, else holders of one of its
+/// `send_role_ids`. The roles are named in the server's role order.
+#[test]
+fn who_talks_in_a_channel() {
+    use serde_json::json;
+    let (moderation, stammgaeste, gone) = (
+        "00000000-0000-0000-0000-0000000000d1",
+        "00000000-0000-0000-0000-0000000000d2",
+        "00000000-0000-0000-0000-0000000000d9",
+    );
+    let (me, channel) = (uuid::Uuid::from_u128(0x37), uuid::Uuid::from_u128(0xc3));
+    let mut json = fixture("server_wohnzimmer");
+    json["role"] = json!("member");
+    json["permissions"] = json!(["send_messages", "join_voice", "speak"]);
+    json["roles"] = json!([
+        {"id": stammgaeste, "server_id": json["id"], "name": "Stammgäste", "color": "green",
+         "permissions": [], "position": 1, "created_at": "2026-01-01T00:00:00Z"},
+        {"id": moderation, "server_id": json["id"], "name": "Moderation", "color": "blue",
+         "permissions": [], "position": 0, "created_at": "2026-01-01T00:00:00Z"}
+    ]);
+    json["members"][0]["user_id"] = json!(me);
+    json["members"][0]["role"] = json!("member");
+    json["members"][0]["role_ids"] = json!([]);
+    // A server before v0.19 sends no list: nobody is held back.
+    let mut old = json["channels"][0].clone();
+    old["id"] = json!(channel);
+    let object = old.as_object_mut().unwrap();
+    object.remove("send_limited");
+    object.remove("send_role_ids");
+    json["channels"] = json!([old]);
+    let decoded: ServerDetail = serde_json::from_value(json.clone()).unwrap();
+    assert!(!decoded.channels[0].send_limited);
+    assert!(decoded.channels[0].send_role_ids.is_empty());
+    assert_eq!(decoded.talks_in(channel, me), Talk::Yes);
+
+    let talk = |edit: &dyn Fn(&mut serde_json::Value)| {
+        let mut json = json.clone();
+        json["channels"][0]["send_limited"] = json!(true);
+        json["channels"][0]["send_role_ids"] = json!([stammgaeste, moderation]);
+        edit(&mut json);
+        let detail: ServerDetail = serde_json::from_value(json).unwrap();
+        detail.talks_in(channel, me)
+    };
+    let only_both = Talk::Only(vec!["Moderation".into(), "Stammgäste".into()]);
+    assert_eq!(talk(&|_| {}), only_both);
+    assert!(!talk(&|_| {}).talks());
+    // One of the roles is enough.
+    assert_eq!(
+        talk(&|j| j["members"][0]["role_ids"] = json!([stammgaeste])),
+        Talk::Yes
+    );
+    // The owner and administrators always talk.
+    assert_eq!(talk(&|j| j["role"] = json!("owner")), Talk::Yes);
+    assert_eq!(
+        talk(&|j| j["permissions"] = json!(["administrator"])),
+        Talk::Yes
+    );
+    // A role deleted meanwhile is not named; none left: only administrators.
+    assert_eq!(
+        talk(&|j| j["channels"][0]["send_role_ids"] = json!([moderation, gone])),
+        Talk::Only(vec!["Moderation".into()])
+    );
+    assert_eq!(
+        talk(&|j| j["channels"][0]["send_role_ids"] = json!([])),
+        Talk::Only(Vec::new())
+    );
+    // Another channel, not limited, holds nobody back.
+    assert_eq!(decoded.talks_in(uuid::Uuid::from_u128(0xc4), me), Talk::Yes);
+
+    // In a call: speak and the channel's list together; the mic's hint
+    // names the list only when the server's flag is held.
+    let server = decoded.server.clone();
+    let limited = server.voice_rights(Some("0.19.0"), &only_both);
+    assert!(!limited.speak && limited.speak_limited);
+    assert!(limited.camera == server.voice_rights(Some("0.19.0"), &Talk::Yes).camera);
+    let open = server.voice_rights(Some("0.19.0"), &Talk::Yes);
+    assert!(open.speak && !open.speak_limited);
+    let mut listener = server.clone();
+    listener.permissions = vec![Permission::JoinVoice];
+    let both = listener.voice_rights(Some("0.19.0"), &only_both);
+    assert!(!both.speak && !both.speak_limited);
+
+    // Request bodies: absent stays absent, `[]` lets all who see it.
+    let patch = ChannelPatch {
+        lists: ChannelLists {
+            send_role_ids: Some(Vec::new()),
+            ..ChannelLists::default()
+        },
+        ..ChannelPatch::default()
+    };
+    assert_eq!(
+        serde_json::to_value(&patch).unwrap(),
+        json!({"send_role_ids": []})
+    );
+    assert_eq!(
+        serde_json::to_value(ChannelPatch::default()).unwrap(),
+        json!({})
+    );
+}
+
+/// GEL-95: a category carries a channel's two role lists. A server before
+/// v0.19 sends neither, and the category is open; the dialog's body sends
+/// only what it sets, with the flag of a list it sets (GEL-99).
+#[test]
+fn a_category_carries_role_lists() {
+    use serde_json::json;
+    let (moderation, stammgaeste) = (uuid::Uuid::from_u128(0xd1), uuid::Uuid::from_u128(0xd2));
+    let mut json = fixture("server_wohnzimmer");
+    let category = &mut json["categories"][2];
+    category["limited"] = json!(true);
+    category["role_ids"] = json!([moderation]);
+    category["send_limited"] = json!(true);
+    category["send_role_ids"] = json!([stammgaeste]);
+    let decoded: ServerDetail = serde_json::from_value(json.clone()).unwrap();
+    let plaudern = &decoded.categories[2];
+    assert!(plaudern.limited && plaudern.send_limited);
+    assert_eq!(plaudern.role_ids, [moderation]);
+    assert_eq!(plaudern.send_role_ids, [stammgaeste]);
+
+    let object = json["categories"][2].as_object_mut().unwrap();
+    for key in ["limited", "role_ids", "send_limited", "send_role_ids"] {
+        object.remove(key);
+    }
+    let old: ServerDetail = serde_json::from_value(json).unwrap();
+    let plaudern = &old.categories[2];
+    assert!(!plaudern.limited && !plaudern.send_limited);
+    assert!(plaudern.role_ids.is_empty() && plaudern.send_role_ids.is_empty());
+
+    let rename = CategoryPatch {
+        name: Some("Plaudern".into()),
+        ..CategoryPatch::default()
+    };
+    assert_eq!(
+        serde_json::to_value(&rename).unwrap(),
+        json!({"name": "Plaudern"})
+    );
+    let open = CategoryPatch {
+        role_ids: Some(Vec::new()),
+        send_role_ids: Some(vec![stammgaeste]),
+        ..CategoryPatch::default()
+    };
+    assert_eq!(
+        serde_json::to_value(&open).unwrap(),
+        json!({"role_ids": [], "send_role_ids": [stammgaeste]})
+    );
+}
+
+/// GEL-99: a limited channel opened to single members besides its roles.
+/// A server before v0.19 sends no `member_ids`: nobody single. A request
+/// names its lists' flags as well, so a limited list with neither roles nor
+/// members ("Nur Inhaber") is not read as open.
+#[test]
+fn single_members_of_a_channel() {
+    use serde_json::json;
+    let member = uuid::Uuid::from_u128(0x38);
+    let mut json = fixture("server_wohnzimmer");
+    let spiele = json["channels"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .position(|c| c["name"] == "spiele")
+        .unwrap();
+    json["channels"][spiele]["member_ids"] = json!([member]);
+    let detail: ServerDetail = serde_json::from_value(json.clone()).unwrap();
+    assert_eq!(detail.channels[spiele].member_ids, [member]);
+    json["channels"][spiele]
+        .as_object_mut()
+        .unwrap()
+        .remove("member_ids");
+    let old: ServerDetail = serde_json::from_value(json).unwrap();
+    assert!(old.channels[spiele].member_ids.is_empty());
+
+    let owner_only = ChannelPatch {
+        lists: ChannelLists {
+            limited: Some(true),
+            role_ids: Some(Vec::new()),
+            member_ids: Some(Vec::new()),
+            ..ChannelLists::default()
+        },
+        ..ChannelPatch::default()
+    };
+    assert_eq!(
+        serde_json::to_value(&owner_only).unwrap(),
+        json!({"limited": true, "role_ids": [], "member_ids": []})
+    );
+    let talk = ChannelLists {
+        send_limited: Some(false),
+        send_role_ids: Some(Vec::new()),
+        ..ChannelLists::default()
+    };
+    assert_eq!(
+        serde_json::to_value(&talk).unwrap(),
+        json!({"send_limited": false, "send_role_ids": []})
+    );
 }
 
 /// The server-topic event "access changed": `t: "e"`, no `c`, `d.k: "a"`.

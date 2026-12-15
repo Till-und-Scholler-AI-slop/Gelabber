@@ -666,6 +666,193 @@ fn a_role_write_is_pending_before_its_task_runs() {
     assert!(matches!(state, Some(OpState::Pending)), "{state:?}");
 }
 
+/// A new role order is in the detail by the time its op is done, in the
+/// positions the server answered, before the detail is read again
+/// (GEL-317).
+#[test]
+fn a_role_order_is_in_the_detail_when_its_op_is_done() {
+    let (url, seen) = routes(|line| {
+        if line.starts_with("PUT /api/servers/") {
+            let role = |n: u128, position: i32| {
+                serde_json::json!({
+                    "id": Uuid::from_u128(n), "server_id": Uuid::from_u128(7),
+                    "name": format!("r{n}"), "color": "blue", "permissions": [],
+                    "position": position, "created_at": "2026-10-01T00:00:00Z",
+                })
+            };
+            (
+                "200 OK",
+                serde_json::json!([role(3, 0), role(2, 1)]).to_string(),
+            )
+        } else {
+            ("500 Internal Server Error", String::new())
+        }
+    });
+    let client = Client::new(&url).unwrap();
+    signed_in(&client, Uuid::from_u128(5));
+    let server = Uuid::from_u128(7);
+    let detail: ServerDetail = serde_json::from_value(serde_json::json!({
+        "id": server, "name": "Filmclub", "owner_id": Uuid::from_u128(1), "icon_url": null,
+        "created_at": "2026-10-01T00:00:00Z", "role": "owner",
+        "permissions": [], "member_permissions": [], "blocked": false,
+        "categories": [], "channels": [], "members": [],
+        "roles": ([2u128, 3].map(|n| serde_json::json!({
+            "id": Uuid::from_u128(n), "server_id": server, "name": format!("r{n}"),
+            "color": "blue", "permissions": [], "position": n as i32 - 2,
+            "created_at": "2026-10-01T00:00:00Z",
+        }))),
+    }))
+    .unwrap();
+    client.write(|s| {
+        s.server_details.insert(server, detail);
+    });
+    let (a, b) = (Uuid::from_u128(2), Uuid::from_u128(3));
+    client.reorder_roles(server, vec![b, a], 4);
+    let key = format!("role_order:{server}:4");
+    wait("the order's answer", || {
+        client.with_state(|s| matches!(s.op(&key), Some(OpState::Done)))
+    });
+    let order = client.with_state(|s| crate::rank::role_order(s.detail(server).unwrap()));
+    assert_eq!(order, [b, a]);
+    assert!(
+        seen.lock()
+            .iter()
+            .any(|l| l.starts_with(&format!("PUT /api/servers/{server}/roles/order "))),
+        "{:?}",
+        seen.lock()
+    );
+}
+
+/// A role's copy is in the detail right below its source by the time its
+/// op is done, before the detail is read again: the roles under the
+/// source move down one place, as the server moves them (GEL-323).
+#[test]
+fn a_duplicate_is_in_the_detail_below_its_source() {
+    let (url, _seen) = routes(|line| {
+        if line.starts_with("POST /api/roles/") {
+            (
+                "201 Created",
+                serde_json::json!({
+                    "id": Uuid::from_u128(4), "server_id": Uuid::from_u128(7),
+                    "name": "r2 (Kopie)", "color": "blue", "permissions": [],
+                    "position": 1, "created_at": "2026-10-01T00:00:00Z",
+                })
+                .to_string(),
+            )
+        } else {
+            ("500 Internal Server Error", String::new())
+        }
+    });
+    let client = Client::new(&url).unwrap();
+    signed_in(&client, Uuid::from_u128(5));
+    let server = Uuid::from_u128(7);
+    let detail: ServerDetail = serde_json::from_value(serde_json::json!({
+        "id": server, "name": "Filmclub", "owner_id": Uuid::from_u128(1), "icon_url": null,
+        "created_at": "2026-10-01T00:00:00Z", "role": "owner",
+        "permissions": [], "member_permissions": [], "blocked": false,
+        "categories": [], "channels": [], "members": [],
+        "roles": ([2u128, 3].map(|n| serde_json::json!({
+            "id": Uuid::from_u128(n), "server_id": server, "name": format!("r{n}"),
+            "color": "blue", "permissions": [], "position": n as i32 - 2,
+            "created_at": "2026-10-01T00:00:00Z",
+        }))),
+    }))
+    .unwrap();
+    client.write(|s| {
+        s.server_details.insert(server, detail);
+    });
+    client.duplicate_role(server, Uuid::from_u128(2), "r2 (Kopie)".into());
+    let key = format!("create_role:{server}");
+    wait("the copy's answer", || {
+        client.with_state(|s| matches!(s.op(&key), Some(OpState::Done)))
+    });
+    let order = client.with_state(|s| crate::rank::role_order(s.detail(server).unwrap()));
+    assert_eq!(order, [2, 4, 3].map(Uuid::from_u128));
+}
+
+/// Several members get a role in one write: the answer's holders are in
+/// the detail's members by the time its op is done, before the detail is
+/// read again, and someone the answer leaves out no longer holds it
+/// (GEL-88).
+#[test]
+fn a_role_members_write_puts_the_holders_into_the_detail() {
+    let (url, seen) = routes(|line| {
+        if line.starts_with("POST /api/roles/") {
+            (
+                "200 OK",
+                serde_json::json!({
+                    "role_id": Uuid::from_u128(2),
+                    "user_ids": [Uuid::from_u128(11), Uuid::from_u128(12)],
+                })
+                .to_string(),
+            )
+        } else {
+            ("500 Internal Server Error", String::new())
+        }
+    });
+    let client = Client::new(&url).unwrap();
+    signed_in(&client, Uuid::from_u128(5));
+    let server = Uuid::from_u128(7);
+    let role = Uuid::from_u128(2);
+    let member = |n: u128, roles: &[u128]| {
+        serde_json::json!({
+            "user_id": Uuid::from_u128(n), "name": format!("m{n}"), "avatar_url": null,
+            "joined_at": "2026-10-01T00:00:00Z", "status_text": null, "accent_color": null,
+            "avatar_decoration": null, "role": "member",
+            "role_ids": roles.iter().map(|r| Uuid::from_u128(*r)).collect::<Vec<_>>(),
+        })
+    };
+    let detail: ServerDetail = serde_json::from_value(serde_json::json!({
+        "id": server, "name": "Filmclub", "owner_id": Uuid::from_u128(1), "icon_url": null,
+        "created_at": "2026-10-01T00:00:00Z", "role": "owner",
+        "permissions": [], "member_permissions": [], "blocked": false,
+        "categories": [], "channels": [],
+        "members": [member(11, &[]), member(12, &[3]), member(13, &[2, 3])],
+        "roles": ([2u128, 3].map(|n| serde_json::json!({
+            "id": Uuid::from_u128(n), "server_id": server, "name": format!("r{n}"),
+            "color": "blue", "permissions": [], "position": n as i32 - 2,
+            "created_at": "2026-10-01T00:00:00Z",
+        }))),
+    }))
+    .unwrap();
+    client.write(|s| {
+        s.server_details.insert(server, detail);
+    });
+    let (eleven, twelve) = (Uuid::from_u128(11), Uuid::from_u128(12));
+    client.set_role_members(
+        server,
+        role,
+        vec![eleven, twelve],
+        vec![Uuid::from_u128(13)],
+        6,
+    );
+    let key = format!("role_members:{role}:6");
+    wait("the write's answer", || {
+        client.with_state(|s| matches!(s.op(&key), Some(OpState::Done)))
+    });
+    let held: Vec<(u128, bool, usize)> = client.with_state(|s| {
+        s.detail(server)
+            .unwrap()
+            .members
+            .iter()
+            .map(|m| {
+                (
+                    m.user_id.as_u128(),
+                    m.role_ids.contains(&role),
+                    m.role_ids.len(),
+                )
+            })
+            .collect()
+    });
+    assert_eq!(held, [(11, true, 1), (12, true, 2), (13, false, 1)]);
+    let line = format!("POST /api/roles/{role}/members ");
+    assert!(
+        seen.lock().iter().any(|l| l.starts_with(&line)),
+        "{:?}",
+        seen.lock()
+    );
+}
+
 /// Request lines with the Cookie header the stand-in got for each.
 type Seen = Arc<parking_lot::Mutex<Vec<(String, String)>>>;
 
@@ -1071,6 +1258,44 @@ fn a_join_takes_the_mute_choice_under_deafen_along() {
     assert!(!me.muted && !me.deafened);
 }
 
+/// GEL-84: a server that takes `speak` away while deafened mutes the
+/// call; undeafening keeps the microphone closed.
+#[test]
+fn muted_while_deafened_stays_muted_after_undeafen() {
+    let client = Client::new("http://127.0.0.1:1").unwrap();
+    let sent = Arc::new(parking_lot::Mutex::new(Vec::new()));
+    let tap = sent.clone();
+    client.set_frame_tap(Some(Arc::new(move |frame: &ClientFrame| {
+        if let ClientFrame::Sig { t, on, .. } = frame {
+            tap.lock().push((*t, *on));
+        }
+    })));
+    let (server, channel) = (Uuid::from_u128(1), Uuid::from_u128(2));
+    client.voice_join_flags(server, channel, Some((false, true)), false);
+    client.set_voice_muted(true);
+    client.set_voice_deafened(false);
+    client.voice_leave();
+    let start = std::time::Instant::now();
+    while sent.lock().len() < 5 {
+        assert!(
+            start.elapsed() < Duration::from_secs(5),
+            "{:?}",
+            sent.lock()
+        );
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    assert_eq!(
+        *sent.lock(),
+        [
+            (SigKind::J, None),
+            (SigKind::M, Some(true)),
+            (SigKind::D, Some(true)),
+            (SigKind::D, Some(false)),
+            (SigKind::L, None),
+        ]
+    );
+}
+
 /// GEL-304: "Hierher holen" says `x` on its own join frame only, not on
 /// the join a new socket sends again. A `vm` lets the seat go without
 /// a leave and says where the call is; outside a call it says nothing.
@@ -1287,10 +1512,10 @@ fn an_op_of_a_signed_out_account_neither_runs_nor_records() {
     assert!(seen.lock().is_empty(), "{:?}", seen.lock());
 }
 
-/// Answers every write with the refusal for a role deleted in the
-/// meantime (`422`, `role_ids: invalid`), the session with its CSRF
-/// token and every other read with 500; keeps the request lines.
-fn refusing_deleted_roles() -> (String, Arc<parking_lot::Mutex<Vec<String>>>) {
+/// Answers every write with the refusal for a role deleted or a member
+/// gone in the meantime (`422`, `{field}: invalid`), the session with its
+/// CSRF token and every other read with 500; keeps the request lines.
+fn refusing_stale_ids(field: &'static str) -> (String, Arc<parking_lot::Mutex<Vec<String>>>) {
     use std::io::{Read, Write};
     let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
     let addr = listener.local_addr().unwrap();
@@ -1315,7 +1540,9 @@ fn refusing_deleted_roles() -> (String, Arc<parking_lot::Mutex<Vec<String>>>) {
                 } else if line.starts_with("GET ") {
                     "HTTP/1.1 500 Internal Server Error\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".to_owned()
                 } else {
-                    let body = r#"{"error":"validation_failed","message":"role_ids invalid","fields":{"role_ids":"invalid"}}"#;
+                    let body = format!(
+                        r#"{{"error":"validation_failed","message":"{field} invalid","fields":{{"{field}":"invalid"}}}}"#
+                    );
                     format!(
                         "HTTP/1.1 422 Unprocessable Entity\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
                         body.len()
@@ -1329,8 +1556,9 @@ fn refusing_deleted_roles() -> (String, Arc<parking_lot::Mutex<Vec<String>>>) {
 }
 
 /// A channel's access or a member's roles naming a role another admin
-/// deleted in the meantime: the server is read again, so its roles no
-/// longer offer the deleted one (GEL-135).
+/// deleted in the meantime, or a channel's access naming a member who left
+/// (GEL-99): the server is read again, so it no longer offers them
+/// (GEL-135).
 #[test]
 fn a_refusal_for_a_deleted_role_reads_the_server_again() {
     let server = Uuid::from_u128(3);
@@ -1338,15 +1566,36 @@ fn a_refusal_for_a_deleted_role_reads_the_server_again() {
     let channel = Uuid::from_u128(6);
     let user = Uuid::from_u128(7);
     type Send = Box<dyn Fn(&Client)>;
-    let writes: [(&str, Send); 3] = [
+    let limited = |roles: Vec<Uuid>, members: Vec<Uuid>| ChannelLists {
+        limited: Some(true),
+        role_ids: Some(roles),
+        member_ids: Some(members),
+        ..ChannelLists::default()
+    };
+    let writes: [(&str, &'static str, Send); 4] = [
         (
             "PATCH /api/channels/",
+            "role_ids",
             Box::new(move |c: &Client| {
                 c.update_channel(
                     server,
                     channel,
                     ChannelPatch {
-                        role_ids: Some(vec![gone]),
+                        lists: limited(vec![gone], Vec::new()),
+                        ..ChannelPatch::default()
+                    },
+                )
+            }),
+        ),
+        (
+            "PATCH /api/channels/",
+            "member_ids",
+            Box::new(move |c: &Client| {
+                c.update_channel(
+                    server,
+                    channel,
+                    ChannelPatch {
+                        lists: limited(Vec::new(), vec![user]),
                         ..ChannelPatch::default()
                     },
                 )
@@ -1354,17 +1603,25 @@ fn a_refusal_for_a_deleted_role_reads_the_server_again() {
         ),
         (
             "POST /api/servers/",
+            "role_ids",
             Box::new(move |c: &Client| {
-                c.create_channel(server, "neu", ChannelKind::Text, None, Some(vec![gone]))
+                c.create_channel(
+                    server,
+                    "neu",
+                    ChannelKind::Text,
+                    None,
+                    limited(vec![gone], Vec::new()),
+                )
             }),
         ),
         (
             "PUT /api/servers/",
+            "role_ids",
             Box::new(move |c: &Client| c.set_member_roles(server, user, vec![gone], 1)),
         ),
     ];
-    for (write, send) in writes {
-        let (url, seen) = refusing_deleted_roles();
+    for (write, field, send) in writes {
+        let (url, seen) = refusing_stale_ids(field);
         let client = Client::new(&url).unwrap();
         signed_in(&client, Uuid::from_u128(5));
         send(&client);

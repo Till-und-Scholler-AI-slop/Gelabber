@@ -26,7 +26,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, OnceLock, Weak};
 use std::time::{Duration, Instant};
 
-use gelabber_client::{Client, GatewayEvent, ServerFrame};
+use gelabber_client::{Client, GatewayEvent, ServerFrame, Talk, VoiceRights};
 use parking_lot::{Mutex, RwLock};
 use uuid::Uuid;
 
@@ -206,6 +206,10 @@ pub struct CallState {
     pub status: CallStatus,
     pub server: Option<Uuid>,
     pub channel: Option<Uuid>,
+    /// What the call's server and channel let this account do in it
+    /// (GEL-84, GEL-92); all outside a call. Without `speak` the call stays
+    /// muted.
+    pub rights: VoiceRights,
     pub muted: bool,
     pub deafened: bool,
     /// The microphone choice under deafen: what undeafening returns to, and
@@ -490,8 +494,30 @@ impl Inner {
         &self.client
     }
 
+    /// The settings the call follows: the person's, with push-to-talk
+    /// where the call's server allows no voice activity (GEL-84).
     pub(crate) fn settings(&self) -> CallSettings {
-        self.settings.read().clone()
+        let mut settings = self.settings.read().clone();
+        settings.push_to_talk = self.read(|s| s.rights).push_to_talk(settings.push_to_talk);
+        settings
+    }
+
+    /// What `server` lets this account do in a call in `channel` (GEL-84),
+    /// once the server list holds it. Whether one speaks there also
+    /// follows the channel's "Sprechen" list (GEL-92) once the server's
+    /// channels are loaded; until then the list holds nobody back. A
+    /// preview of the server (GEL-110) does not change the running call:
+    /// it reads the server as the API sent it.
+    pub(crate) fn rights_in(&self, server: Uuid, channel: Uuid) -> Option<VoiceRights> {
+        let version = self.client.http().server_version();
+        self.client.with_state(|s| {
+            let talk = match (s.raw_detail(server), s.me()) {
+                (Some(detail), Some(me)) => detail.talks_in(channel, me.id),
+                _ => Talk::Yes,
+            };
+            s.raw_server(server)
+                .map(|v| v.voice_rights(version.as_deref(), &talk))
+        })
     }
 
     pub(crate) fn write(&self, change: impl FnOnce(&mut CallState)) {
@@ -761,13 +787,16 @@ impl Call {
         std::mem::take(&mut *self.inner.notices.lock())
     }
 
+    /// The person's settings, as [`Self::set_settings`] took them.
     pub fn settings(&self) -> CallSettings {
-        self.inner.settings()
+        self.inner.settings.read().clone()
     }
 
     /// New media settings; a running call follows them (volumes, devices,
     /// microphone processing, push-to-talk, video limits).
     pub fn set_settings(&self, settings: CallSettings) {
+        #[cfg(feature = "media")]
+        let followed = self.inner.settings();
         let previous = std::mem::replace(&mut *self.inner.settings.write(), settings.clone());
         if previous == settings {
             return;
@@ -780,7 +809,43 @@ impl Call {
         }
         self.sync_push_to_talk();
         #[cfg(feature = "media")]
-        media::settings_changed(&self.inner, &previous, &settings);
+        media::settings_changed(&self.inner, &followed, &self.inner.settings());
+    }
+
+    /// Follows what the call's server lets this account do (GEL-84), as
+    /// the server's permissions change during the call, e.g. by a role
+    /// change, or the channel's "Sprechen" list does (GEL-92); the
+    /// interface calls it once per frame.
+    /// A server missing from the list for a moment changes nothing.
+    pub fn follow_rights(&self) {
+        let Some((server, channel)) = self.with_state(|s| s.server.zip(s.channel)) else {
+            return;
+        };
+        if let Some(rights) = self.inner.rights_in(server, channel) {
+            self.set_rights(rights);
+        }
+    }
+
+    /// The call under `rights`: without `speak` it mutes, without `camera`
+    /// the camera stops, without `voice_activity` push-to-talk holds. The
+    /// person's own choices stay for the servers that allow more.
+    fn set_rights(&self, rights: VoiceRights) {
+        let before = self.with_state(|s| s.rights);
+        if before == rights {
+            return;
+        }
+        #[cfg(feature = "media")]
+        let followed = self.inner.settings();
+        self.inner.write(|s| {
+            s.rights = rights;
+            s.muted |= !rights.speak;
+        });
+        if !rights.speak {
+            self.inner.client.set_voice_muted(true);
+        }
+        self.sync_push_to_talk();
+        #[cfg(feature = "media")]
+        media::rights_changed(&self.inner, before, rights, &followed);
     }
 
     /// Joins (or moves to) a voice channel: the gateway seat at once, the
@@ -1063,7 +1128,11 @@ impl Call {
         self.set_deafened(!deafened);
     }
 
+    /// Camera on or off; on only where the server allows it (GEL-84).
     pub fn set_camera(&self, on: bool) {
+        if on && !self.with_state(|s| s.rights.camera) {
+            return;
+        }
         #[cfg(feature = "media")]
         media::set_camera(&self.inner, on);
         #[cfg(not(feature = "media"))]
@@ -1212,7 +1281,7 @@ impl Call {
     }
 
     fn sync_push_to_talk(&self) {
-        let settings = self.settings();
+        let settings = self.inner.settings();
         let joined = self.with_state(|s| s.channel.is_some());
         let delay = (joined && settings.push_to_talk).then(|| {
             Duration::from_millis(settings.ptt_release_delay_ms.min(ptt::RELEASE_DELAY_MAX_MS))
@@ -1446,6 +1515,67 @@ mod tests {
         call.inner.write(|s| *s = lost.clone());
         call.on_gateway(&moved);
         assert_eq!(call.state(), lost);
+    }
+
+    /// A call in Sofa, unmuted, with the person's own settings.
+    fn in_a_call(settings: CallSettings) -> Call {
+        let call = Call::new(Client::new("http://127.0.0.1:9").unwrap());
+        call.set_settings(settings);
+        call.inner.write(|s| {
+            *s = CallState {
+                status: CallStatus::Connected,
+                server: Some(Uuid::from_u128(1)),
+                channel: Some(Uuid::from_u128(2)),
+                push_to_talk_open: true,
+                ..CallState::default()
+            }
+        });
+        call.sync_push_to_talk();
+        call
+    }
+
+    /// GEL-84: a server without `voice_activity` holds the call to
+    /// push-to-talk, the key up closes the microphone; the person's choice
+    /// stays and holds again once the server allows it.
+    #[test]
+    fn without_voice_activity_push_to_talk_holds() {
+        let call = in_a_call(CallSettings {
+            ptt_release_delay_ms: 0,
+            ..CallSettings::default()
+        });
+        assert!(call.state().push_to_talk_open, "voice activity");
+        call.set_rights(VoiceRights {
+            voice_activity: false,
+            ..VoiceRights::ALL
+        });
+        assert!(!call.state().push_to_talk_open, "the key is up");
+        assert!(call.inner.settings().push_to_talk);
+        assert!(!call.settings().push_to_talk, "the choice stays");
+        call.push_to_talk(true);
+        assert!(call.state().push_to_talk_open, "the key holds it open");
+        call.push_to_talk(false);
+        call.set_rights(VoiceRights::ALL);
+        assert!(call.state().push_to_talk_open, "voice activity again");
+    }
+
+    /// GEL-84: without `speak` the call mutes; the mute choice stays for
+    /// the next server that lets one speak.
+    #[test]
+    fn without_speak_the_call_mutes() {
+        let call = in_a_call(CallSettings::default());
+        call.set_rights(VoiceRights {
+            speak: false,
+            ..VoiceRights::ALL
+        });
+        let state = call.state();
+        assert!(state.muted);
+        assert!(!state.pre_deafen_muted, "the choice stays");
+        // Given back, the microphone stays closed until the person opens it.
+        call.set_rights(VoiceRights::ALL);
+        assert!(call.state().muted);
+        // Outside a call nothing is held back.
+        call.inner.write(|s| *s = CallState::default());
+        assert_eq!(call.state().rights, VoiceRights::ALL);
     }
 
     #[test]

@@ -6,7 +6,6 @@ import { create } from "zustand";
 import type { PresenceStatus } from "./protocol.ts";
 import { translate } from "../i18n/catalog.ts";
 import { shell } from "../i18n/catalogs/shell.ts";
-import { compareNames } from "../i18n/format.ts";
 
 export const CLIENT_IDLE_MS = 5 * 60 * 1000;
 export const PRESENCE_PULSE_MS = 10_000;
@@ -220,24 +219,4 @@ export type PresenceGroup = "o" | "i" | "x";
  * status this client does not know. */
 export function presenceGroup(status: PresenceStatus): PresenceGroup {
   return status === "i" || status === "x" ? status : "o";
-}
-
-export function groupMembers<T extends { user_id: string; name: string }>(
-  members: T[],
-  statusOf: (userId: string) => PresenceStatus,
-): { group: PresenceGroup; label: string; members: T[] }[] {
-  const buckets: Record<PresenceGroup, T[]> = { o: [], i: [], x: [] };
-  for (const member of members) {
-    buckets[presenceGroup(statusOf(member.user_id))].push(member);
-  }
-  for (const group of Object.values(buckets)) {
-    group.sort((a, b) => compareNames(a.name, b.name));
-  }
-  return (
-    [
-      { group: "o", label: translate(shell, "presence.o"), members: buckets.o },
-      { group: "i", label: translate(shell, "presence.i"), members: buckets.i },
-      { group: "x", label: translate(shell, "presence.x"), members: buckets.x },
-    ] as const
-  ).filter((row) => row.members.length > 0);
 }

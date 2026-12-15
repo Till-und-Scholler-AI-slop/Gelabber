@@ -39,14 +39,16 @@ pub fn own_seat(app: &AppCtx, server: Uuid) -> Option<(Uuid, bool, bool)> {
 }
 
 /// Whether the signed-in user may join `server`'s voice channels; a server
-/// still loading counts as allowed, as its room does.
+/// still loading counts as allowed, as its room does. Never during a
+/// preview of the server as a role (GEL-110).
 pub fn can_join(app: &AppCtx, server: Uuid) -> bool {
     app.client.with_state(|s| may_join(s, server))
 }
 
-fn may_join(s: &State, server: Uuid) -> bool {
-    s.server(server)
-        .is_none_or(|v| v.can(Permission::JoinVoice))
+pub(crate) fn may_join(s: &State, server: Uuid) -> bool {
+    !s.previewing(server)
+        && s.server(server)
+            .is_none_or(|v| v.can(Permission::JoinVoice))
 }
 
 /// Joins `channel` on `server`, or moves the running call there (web
@@ -59,6 +61,20 @@ pub fn join(ctx: &egui::Context, app: &mut AppCtx, server: Uuid, channel: Uuid) 
     }
     ask(ctx, app, Join::new(server, channel));
     true
+}
+
+/// "Erneut versuchen" for the user's own failed or lost call: it joins
+/// again as the user, by the user's own rights, so a preview of the
+/// server as a role (GEL-110) holds it back no more than it holds back
+/// the running call.
+pub fn retry(ctx: &egui::Context, app: &mut AppCtx, server: Uuid, channel: Uuid) {
+    let allowed = app.client.with_state(|s| {
+        s.raw_server(server)
+            .is_none_or(|v| v.can(Permission::JoinVoice))
+    });
+    if allowed {
+        offer(ctx, app, Join::new(server, channel));
+    }
 }
 
 /// [`join`], and the channel's page opens with it, as "Beitreten" on the
@@ -95,6 +111,14 @@ impl Join {
 /// otherwise the join starts. A rejoin nobody asked for (a start's, a new
 /// socket's) never asks.
 pub fn ask(ctx: &egui::Context, app: &mut AppCtx, join: Join) {
+    if app.client.with_state(|s| s.previewing(join.server)) {
+        return;
+    }
+    offer(ctx, app, join);
+}
+
+/// [`ask`] without the preview's refusal.
+fn offer(ctx: &egui::Context, app: &mut AppCtx, join: Join) {
     let here = app.call.with_state(joined);
     match app.client.with_state(|s| s.seat_elsewhere(here)) {
         Some((_, channel)) => {
@@ -266,7 +290,12 @@ pub struct Room {
     pub elsewhere: bool,
     pub elsewhere_name: Option<String>,
     pub allowed: bool,
+    /// A preview of the server as a role runs (GEL-110): not `allowed`,
+    /// and the page says why.
+    pub preview: bool,
     pub can_live: bool,
+    /// `create_invites`: an empty room asks for company (GEL-327).
+    pub may_invite: bool,
     pub me: Option<Uuid>,
     pub occupants: Vec<Person>,
     pub shares: Vec<Picture>,
@@ -304,11 +333,25 @@ impl Room {
 /// The room of `channel` on `server`, or `None` while the server loads.
 pub fn room(app: &AppCtx, server: Uuid, channel: Uuid) -> Option<Room> {
     let call = app.call.state();
-    app.client.with_state(|s| build(s, &call, server, channel))
+    let version = app.client.http().server_version();
+    app.client
+        .with_state(|s| build_for(s, &call, server, channel, version.as_deref()))
 }
 
-/// [`room`] from the two states (tests build them by hand).
+/// [`room`] from the two states (tests build them by hand), for a server
+/// that has not named its version.
 pub fn build(s: &State, call: &CallState, server: Uuid, channel: Uuid) -> Option<Room> {
+    build_for(s, call, server, channel, None)
+}
+
+/// [`build`] for a server of `server_version`, which decides who may invite.
+pub fn build_for(
+    s: &State,
+    call: &CallState,
+    server: Uuid,
+    channel: Uuid,
+    server_version: Option<&str>,
+) -> Option<Room> {
     let detail = s.detail(server)?;
     let channel_name = detail
         .channels
@@ -325,6 +368,7 @@ pub fn build(s: &State, call: &CallState, server: Uuid, channel: Uuid) -> Option
     let view = s.server(server);
     let allowed = may_join(s, server);
     let can_live = view.is_none_or(|v| v.can(Permission::GoLive));
+    let may_invite = view.is_some_and(|v| v.may_invite(server_version));
     let live_order: Vec<Uuid> = s
         .live
         .get(&server)
@@ -344,7 +388,9 @@ pub fn build(s: &State, call: &CallState, server: Uuid, channel: Uuid) -> Option
         elsewhere,
         elsewhere_name,
         allowed,
+        preview: s.previewing(server),
         can_live,
+        may_invite,
         me,
         own_live: here && call.live,
         ..Room::default()

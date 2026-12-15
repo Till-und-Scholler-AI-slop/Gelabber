@@ -45,6 +45,7 @@ import { resetEditDrafts } from "./editDrafts.ts";
 import { MentionContext } from "./mentionContext.ts";
 import {
   AttemptActionsContext,
+  AuthorColors,
   ConversationPath,
 } from "./messagePaneContext.ts";
 import { MessageRow } from "./MessageRow.tsx";
@@ -80,12 +81,24 @@ beforeEach(() => {
   });
 });
 
-type RowProps = { mine?: boolean; canSend?: boolean; canDelete?: boolean };
+type RowProps = {
+  mine?: boolean;
+  canSend?: boolean;
+  canReact?: boolean;
+  canDelete?: boolean;
+  readOnly?: boolean;
+};
 
 function rowElement(
   shown: Message,
   onDelete: (skipConfirm: boolean) => void,
-  { mine = true, canSend = true, canDelete = true }: RowProps = {},
+  {
+    mine = true,
+    canSend = true,
+    canReact = true,
+    canDelete = true,
+    readOnly = false,
+  }: RowProps = {},
   onEdit: () => void = () => {},
 ) {
   return (
@@ -95,7 +108,9 @@ function rowElement(
         continued={false}
         mine={mine}
         canSend={canSend}
+        canReact={canReact}
         canDelete={canDelete}
+        readOnly={readOnly}
         onEdit={onEdit}
         onDelete={onDelete}
       />
@@ -237,7 +252,7 @@ describe("message menu", () => {
             ],
           },
           () => {},
-          { mine: false, canSend: false, canDelete: false },
+          { mine: false, canSend: false, canReact: false, canDelete: false },
         )}
       </ConversationPath.Provider>,
     );
@@ -374,6 +389,7 @@ describe("a row that cannot be drawn", () => {
       continued={false}
       mine={shown.author.id === "u1"}
       canSend
+      canReact
       canDelete={false}
       onEdit={() => {}}
       onDelete={() => {}}
@@ -382,7 +398,13 @@ describe("a row that cannot be drawn", () => {
   const rows = (...shown: Message[]) => (
     <QueryClientProvider client={new QueryClient()}>
       <MentionContext.Provider
-        value={{ members: [], mentionable: [], me: "u1", keywords: false }}
+        value={{
+          members: [],
+          mentionable: [],
+          roles: [],
+          me: "u1",
+          keywords: false,
+        }}
       >
         {shown.map(row)}
       </MentionContext.Provider>
@@ -524,7 +546,7 @@ describe("hover bar", () => {
     barButtons().map((button) => button.getAttribute("aria-label"));
 
   it("starts with three quick reactions", async () => {
-    const { screen, onDelete } = await renderRow();
+    await renderRow();
     expect(barLabels()).toEqual([
       "Mit 👍 reagieren",
       "Mit ❤️ reagieren",
@@ -534,11 +556,35 @@ describe("hover bar", () => {
       "Nachricht bearbeiten",
       "Weitere Aktionen",
     ]);
-    await screen.rerender(rowElement(message, onDelete, { canSend: false }));
+  });
+
+  it("reacts without send_messages, and only with add_reactions (GEL-329)", async () => {
+    const mineGiven = {
+      ...message,
+      reactions: [{ emoji: "🎉", user_ids: ["u1"] }],
+    };
+    const { screen, onDelete } = await renderRow(mineGiven, {
+      canSend: false,
+    });
+    expect(barLabels()).toEqual([
+      "Mit 👍 reagieren",
+      "Mit ❤️ reagieren",
+      "Mit 😂 reagieren",
+      "Reaktion hinzufügen",
+      "Weitere Aktionen",
+    ]);
+    await screen.rerender(
+      rowElement(mineGiven, onDelete, { canSend: true, canReact: false }),
+    );
     await expect
-      .element(screen.getByRole("button", { name: "Antworten" }))
+      .element(screen.getByRole("button", { name: "Reaktion hinzufügen" }))
       .not.toBeInTheDocument();
     expect(barLabels().some((label) => label?.startsWith("Mit "))).toBe(false);
+    expect(barLabels()).toContain("Antworten");
+    // The own reaction can still be taken back.
+    await userEvent.click(screen.getByRole("button", { name: /^🎉/ }));
+    expect(sent.api).toHaveBeenCalledTimes(1);
+    expect(sent.api.mock.calls[0][1]).toEqual({ method: "DELETE" });
   });
 
   // GEL-250: the tooltip says what the menu says; the name keeps the object.
@@ -637,6 +683,7 @@ describe("hover bar", () => {
               continued={false}
               mine={shown === message}
               canSend
+              canReact
               canDelete
               onEdit={() => {}}
               onDelete={() => {}}
@@ -703,6 +750,47 @@ describe("hover bar", () => {
   });
 });
 
+// GEL-110: in a role preview of the server, nothing in a row changes
+// anything, the user's own message included.
+describe("a row in a role preview", () => {
+  beforeEach(() => {
+    sent.api.mockReset();
+    sent.api.mockImplementation(() => new Promise(() => {}));
+  });
+
+  it("keeps my reaction, my message and my picture's alt text as they are", async () => {
+    const { screen, more, menu } = await renderRow(
+      {
+        ...message,
+        reactions: [{ emoji: "👍", user_ids: ["u1"] }],
+        attachments: [
+          {
+            id: "a1",
+            filename: "hund.png",
+            content_type: "image/png",
+            size: 1000,
+          },
+        ],
+      },
+      { readOnly: true },
+    );
+    const chip = screen.getByRole("button", {
+      name: "👍: 1 Reaktion, du hast reagiert",
+    });
+    await expect.element(chip).toBeDisabled();
+    expect(
+      screen
+        .getByRole("button", { name: "Alt-Text hinzufügen: hund.png" })
+        .query(),
+    ).toBeNull();
+    await userEvent.click(more);
+    await expect.element(menu).toBeVisible();
+    for (const action of ["Bearbeiten", "Löschen", "Antworten"])
+      expect(menu.getByRole("menuitem", { name: action }).query()).toBeNull();
+    expect(sent.api).not.toHaveBeenCalled();
+  });
+});
+
 describe("a message that is only a picture link (GEL-159)", () => {
   // A 1×1 GIF, red then blue: data, so nothing is fetched.
   const TWO_FRAMES =
@@ -726,6 +814,7 @@ describe("a message that is only a picture link (GEL-159)", () => {
         continued={false}
         mine
         canSend
+        canReact
         canDelete
         onEdit={() => {}}
         onDelete={() => {}}
@@ -789,6 +878,7 @@ describe("a message that was not sent (GEL-216)", () => {
           continued={false}
           mine
           canSend
+          canReact
           canDelete
           onEdit={() => {}}
           onDelete={() => {}}
@@ -846,5 +936,91 @@ describe("a message that was not sent (GEL-216)", () => {
     } finally {
       resetPendingMessages();
     }
+  });
+});
+
+describe("the author's role colour (GEL-321)", () => {
+  const author = (colors?: Map<string, "violet">) => {
+    const row = rowElement(message, () => {});
+    return colors ? (
+      <AuthorColors.Provider value={colors}>{row}</AuthorColors.Provider>
+    ) : (
+      row
+    );
+  };
+
+  it("names the author in their highest role's colour in a server channel", async () => {
+    const screen = await render(author(new Map([["u1", "violet"]])));
+    const name = screen.container.querySelector(".lr-message-author");
+    expect(name?.textContent).toBe("Ada");
+    expect(
+      name
+        ?.querySelector<HTMLElement>(".role-name")
+        ?.style.getPropertyValue("--role-name"),
+    ).toBe("var(--lr-role-violet-name)");
+  });
+
+  it("leaves names in a DM without a role colour", async () => {
+    const screen = await render(author());
+    const name = screen.container.querySelector(".lr-message-author");
+    expect(name?.textContent).toBe("Ada");
+    expect(name?.querySelector(".role-name")).toBeNull();
+  });
+});
+
+describe("role mentions (GEL-107)", () => {
+  const MOD = "0190f7a2-0000-7000-8000-0000000000a1";
+  const mentioning: Message = {
+    ...message,
+    author: { id: "u2", name: "Bea", avatar_url: null },
+    content: `Kann <@&${MOD}> helfen?`,
+    mentions: ["u1", "u3"],
+    mention_roles: [MOD],
+  };
+  const row = (holders: string[]) => (
+    <MentionContext.Provider
+      value={{
+        members: [],
+        mentionable: [],
+        roles: [
+          {
+            id: MOD,
+            name: "Moderation",
+            color: "green",
+            mentionable: true,
+            holders,
+          },
+        ],
+        me: "u1",
+        keywords: false,
+      }}
+    >
+      {rowElement(mentioning, () => {}, { mine: false })}
+    </MentionContext.Provider>
+  );
+
+  it("opens the role's name and how many hold it from its chip", async () => {
+    const screen = await render(row(["u1", "u3"]));
+    const chip = screen.getByRole("button", { name: "@Moderation" });
+    await chip.click();
+    const card = page.getByRole("dialog", { name: "Moderation" });
+    await expect.element(card).toBeVisible();
+    await expect.element(card.getByText("Moderation")).toBeVisible();
+    await expect.element(card.getByText("2 Mitglieder")).toBeVisible();
+    await userEvent.keyboard("{Escape}");
+    await expect.element(card).not.toBeInTheDocument();
+    await expect.element(chip).toHaveFocus();
+  });
+
+  it("counts one holder as „1 Mitglied“", async () => {
+    const screen = await render(row(["u3"]));
+    await screen.getByRole("button", { name: "@Moderation" }).click();
+    await expect
+      .element(
+        page
+          .getByRole("dialog", { name: "Moderation" })
+          .getByText("1 Mitglied"),
+      )
+      .toBeVisible();
   });
 });

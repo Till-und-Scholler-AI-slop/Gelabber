@@ -28,36 +28,92 @@ export const serverSettings = defineCatalog(
     "icon.removing": "Entfernt…",
     "icon.pickLabel": "Serverbild auswählen",
 
+    "permission.administrator.label": "Administrator",
+    "permission.administrator.hint":
+      "Jedes Recht und jeder Kanal, auch eingeschränkte und neue. Nur der Inhaber vergibt es, der Server bleibt seiner.",
+    "permission.viewChannels.label": "Kanäle sehen",
+    "permission.viewChannels.hint":
+      "Ohne dieses Recht sieht man keinen Kanal. Mit ihm gilt der Zugriff jedes Kanals.",
     "permission.manageServer.label": "Server verwalten",
-    "permission.manageServer.hint": "Umbenennen, Rollen ändern, Einladungen.",
+    "permission.manageServer.hint":
+      "Server umbenennen und sein Bild ändern, alle Einladungen sehen und widerrufen, Rollen anlegen, ordnen, vergeben und ihre Rechte schalten, auch die von „Alle Mitglieder“. Nur unter der eigenen höchsten Rolle und nur Rechte, die man selbst hat.",
     "permission.manageChannels.label": "Kanäle verwalten",
     "permission.manageChannels.hint":
-      "Kategorien und Kanäle anlegen, umbenennen, löschen.",
+      "Kategorien und Kanäle anlegen, umbenennen, verschieben und löschen und Kanäle auf Rollen beschränken.",
     "permission.manageMessages.label": "Nachrichten löschen",
-    "permission.manageMessages.hint": "Fremde Nachrichten im Chat löschen.",
+    "permission.manageMessages.hint":
+      "Nachrichten anderer löschen und ihre Linkvorschauen entfernen.",
     "permission.mentionEveryone.label": "@everyone und @here",
     "permission.mentionEveryone.hint":
       "Alle Mitglieder auf einmal erwähnen und benachrichtigen.",
     "permission.sendMessages.label": "Nachrichten schreiben",
-    "permission.sendMessages.hint": "In Textkanälen schreiben.",
+    "permission.sendMessages.hint":
+      "Nachrichten schreiben und bearbeiten, auch im Chat eines Sprachkanals.",
     "permission.sendFiles.label": "Dateien senden",
-    "permission.sendFiles.hint": "Anhänge hochladen.",
+    "permission.sendFiles.hint": "Dateien und Bilder an Nachrichten anhängen.",
+    "permission.addReactions.label": "Reagieren",
+    "permission.addReactions.hint":
+      "Mit Emojis auf Nachrichten reagieren, auch ohne Nachrichten schreiben zu dürfen. Die eigene Reaktion lässt sich immer zurücknehmen.",
+    "permission.embedLinks.label": "Link-Vorschauen",
+    "permission.embedLinks.hint":
+      "Links in den eigenen Nachrichten bekommen eine Vorschau mit Titel und Bild.",
+    "permission.readHistory.label": "Verlauf lesen",
+    "permission.readHistory.hint":
+      "Nachrichten von vor dem eigenen Beitritt lesen, durchsuchen und ihre Dateien sehen. Ohne das Recht beginnt der Verlauf beim Beitritt.",
     "permission.joinVoice.label": "Sprachkanälen beitreten",
-    "permission.joinVoice.hint":
-      "In Sprachkanälen reden, zuhören und die Kamera zeigen.",
+    "permission.joinVoice.hint": "Sprachkanälen beitreten und dort zuhören.",
+    "permission.speak.label": "Sprechen",
+    "permission.speak.hint":
+      "Im Sprachkanal sprechen. Ohne diese Berechtigung hören Mitglieder nur zu.",
+    "permission.camera.label": "Kamera",
+    "permission.camera.hint": "Im Sprachkanal die Kamera einschalten.",
+    "permission.voiceActivity.label": "Sprachaktivität",
+    "permission.voiceActivity.hint":
+      "Das Mikrofon öffnet sich, sobald man spricht. Ohne diese Berechtigung gilt in diesem Server nur Push-to-Talk.",
     "permission.goLive.label": "Live gehen",
     "permission.goLive.hint":
       "Im Sprachkanal einen Bildschirm oder ein Fenster für alle dort zeigen.",
     "permission.moderateMembers.label": "Mitglieder moderieren",
     "permission.moderateMembers.hint":
-      "Mitglieder vom Server entfernen und sperren.",
+      "Mitglieder unter der eigenen höchsten Rolle entfernen und sperren, Sperren aufheben und Beitrittsanfragen annehmen oder ablehnen.",
+    "permission.createInvites.label": "Einladen",
+    "permission.createInvites.hint":
+      "Einladungslinks erstellen. Links, die schon da sind, gelten weiter, auch wenn das Recht wegfällt.",
 
     "roles.hint":
       "Eine Rolle bündelt Rechte. Wer mehrere Rollen hat, bekommt die Rechte aller zusammen.",
     "roles.new": "Neue Rolle",
     "roles.delete": "Rolle löschen",
     "roles.nameLabel": "Name",
+    "roles.nameHint": "Speichert mit Enter oder wenn du das Feld verlässt.",
+    "roles.undo": "Rückgängig",
+    "roles.voiceOffTitle": "„{permission}“ für „{role}“ abschalten?",
+    "roles.voiceOffMessage": {
+      one: "1 Person im Sprachkanal verliert das Recht und wird sofort getrennt.",
+      other:
+        "{count} Personen im Sprachkanal verlieren das Recht und werden sofort getrennt.",
+    },
+    "roles.voiceOffConfirm": "Abschalten",
+    "roles.channelsOffTitle": "„Kanäle sehen“ ausschalten?",
+    "roles.channelsOffBase":
+      "Mitglieder ohne eine Rolle mit „Kanäle sehen“ sehen dann keinen Kanal mehr, auch neue Mitglieder.",
+    "roles.channelsOffMessage": {
+      one: "1 Mitglied sieht dann keinen Kanal mehr.",
+      other: "{count} Mitglieder sehen dann keinen Kanal mehr.",
+    },
+    "roles.channelsOffConfirm": "Ausschalten",
+    "roles.ownManageTitle":
+      "„Server verwalten“ an deiner eigenen Rolle abschalten?",
+    "roles.ownManageMessage":
+      "Du hast diese Rolle selbst. „Server verwalten“ behältst du danach nur über deine anderen Rollen.",
+    "roles.ownManageConfirm": "Abschalten",
     "roles.colorLabel": "Farbe",
+    "roles.hoistLabel": "In der Mitgliederliste getrennt anzeigen",
+    "roles.hoistHint":
+      "Wer die Rolle hat und online ist, steht in der Mitgliederliste unter ihr.",
+    "roles.mentionableLabel": "Jeder darf diese Rolle erwähnen",
+    "roles.mentionableHint":
+      "Sonst erreicht @{role} nur, wer „@everyone und @here“ verwenden darf.",
     "roles.permissionsLabel": "Rechte",
     "roles.inherited": "über „{role}“",
     "roles.ownerText":
@@ -71,8 +127,58 @@ export const serverSettings = defineCatalog(
     "roles.colorName.pink": "Rosa",
     "roles.colorName.violet": "Violett",
     "roles.colorName.coral": "Koralle",
+    "roles.colorName.red": "Rot",
+    "roles.colorName.yellow": "Gelb",
+    "roles.colorName.lime": "Limette",
+    "roles.colorName.teal": "Türkis",
+    "roles.colorName.indigo": "Indigo",
+    "roles.colorName.fuchsia": "Fuchsie",
+    "roles.colorName.none": "Keine Farbe",
+    "roles.lockedRank":
+      "Diese Rolle steht nicht unter deiner höchsten Rolle. Nur Inhaber und höhere Rollen können sie ändern.",
+    "roles.notHeld": "Hast du selbst nicht",
+    "roles.ownerOnly": "Nur der Inhaber",
+    "roles.includedInAdmin": "in „Administrator“ enthalten",
+    "roles.adminTitle": "„{name}“ zum Administrator machen?",
+    "roles.adminMessage":
+      "Wer diese Rolle hat, bekommt jedes Recht und sieht jeden Kanal, auch eingeschränkte und neue. Den Server löschen oder übertragen kann weiter nur der Inhaber.",
+    "roles.adminConfirm": "Administrator geben",
+    "roles.ownManageServer":
+      "Du würdest dir „Server verwalten“ selbst wegnehmen.",
+    "roles.moveUp": "„{name}“ nach oben",
+    "roles.moveDown": "„{name}“ nach unten",
+    "roles.orderHint":
+      "Höhere Rollen stehen oben. Du kannst Rollen und Mitglieder unter deiner höchsten Rolle bearbeiten.",
+    "roles.tabsLabel": "Rolle „{name}“",
+    "roles.tabSettings": "Einstellungen",
+    "roles.tabMembers": "Mitglieder ({count})",
+    "roles.noHolders": "Noch niemand hat diese Rolle.",
+    "roles.removeMember": "{name} entfernen",
+    "roles.addMembers": "Mitglieder hinzufügen",
+    "roles.searchMembers": "Mitglieder suchen",
+    "roles.noCandidates": "Niemand gefunden.",
+    "roles.addMax": "Höchstens {max} auf einmal.",
+    "roles.add": "Hinzufügen",
+    "roles.addCount": "{count} hinzufügen",
+    "roles.duplicate": "Rolle duplizieren",
+    "roles.duplicateName": "{name} (Kopie)",
+    "roles.duplicateNotHeld":
+      "Duplizieren geht nicht: Die Rolle hat ein Recht, das du selbst nicht hast.",
+    "roles.duplicateOwnerOnly":
+      "Nur der Inhaber kann eine Administrator-Rolle duplizieren.",
+    "roles.full": "Ein Server hat höchstens {max} Rollen.",
+    "roles.filter": "Rollen filtern",
+    "roles.noMatch": "Keine Rolle passt zu „{query}“",
+    "roles.viewAs": "Als diese Rolle ansehen",
+    "roles.reachLabel": "Kanäle von „{name}“",
+    "roles.reachSees": "Sieht",
+    "roles.reachUnlocks": "Schaltet frei",
+    "roles.reachWrites": "Darf schreiben in",
+    "roles.reachSpeaks": "Darf sprechen in",
+    "roles.reachNone": "Keine Kanäle",
 
-    "invites.hint": "Alle aktiven Links. Jedes Mitglied kann Links erstellen.",
+    "invites.hint":
+      "Alle aktiven Links. Neue Links erstellt, wer das Recht „Einladen“ hat.",
     "invites.create": "Neuen Link erstellen",
     "invites.copyFailed": "Kopieren ging nicht. Der Code ist {code}.",
     "invites.loading": "Lade Einladungen…",
@@ -92,6 +198,9 @@ export const serverSettings = defineCatalog(
     "members.rolesFor": "Rollen für {name}",
     "members.manageRoles": "Rollen verwalten",
     "members.noRoles": "Noch keine Rollen.",
+    "members.editRoles": "Rollen bearbeiten",
+    "members.searchRoles": "Rollen suchen",
+    "members.noRoleFound": "Keine Rolle gefunden.",
 
     "bans.title": "Gesperrte Konten",
     "bans.hint":
@@ -188,36 +297,91 @@ export const serverSettings = defineCatalog(
     "icon.removing": "Removing…",
     "icon.pickLabel": "Choose server picture",
 
+    "permission.administrator.label": "Administrator",
+    "permission.administrator.hint":
+      "Every permission and every channel, including limited and new ones. Only the owner grants it, and the server stays theirs.",
+    "permission.viewChannels.label": "View channels",
+    "permission.viewChannels.hint":
+      "Without it, a member sees no channel. With it, each channel's access applies.",
     "permission.manageServer.label": "Manage server",
-    "permission.manageServer.hint": "Rename, change roles, invites.",
+    "permission.manageServer.hint":
+      "Rename the server and change its picture, see and revoke every invite, create, order and assign roles and switch their permissions, including those of “All members”. Only below your own highest role, and only permissions you hold.",
     "permission.manageChannels.label": "Manage channels",
     "permission.manageChannels.hint":
-      "Create, rename and delete categories and channels.",
+      "Create, rename, move and delete categories and channels, and limit channels to roles.",
     "permission.manageMessages.label": "Delete messages",
-    "permission.manageMessages.hint": "Delete other people’s messages in chat.",
+    "permission.manageMessages.hint":
+      "Delete other people’s messages and remove their link previews.",
     "permission.mentionEveryone.label": "@everyone and @here",
     "permission.mentionEveryone.hint":
       "Mention and notify every member at once.",
     "permission.sendMessages.label": "Send messages",
-    "permission.sendMessages.hint": "Write in text channels.",
+    "permission.sendMessages.hint":
+      "Write and edit messages, including in a voice channel’s chat.",
     "permission.sendFiles.label": "Send files",
-    "permission.sendFiles.hint": "Upload attachments.",
+    "permission.sendFiles.hint": "Attach files and pictures to messages.",
+    "permission.addReactions.label": "Add reactions",
+    "permission.addReactions.hint":
+      "React to messages with emoji, even without permission to send messages. You can always take your own reaction back.",
+    "permission.embedLinks.label": "Link previews",
+    "permission.embedLinks.hint":
+      "Links in your own messages get a preview with title and picture.",
+    "permission.readHistory.label": "Read history",
+    "permission.readHistory.hint":
+      "Read, search and see the files of messages from before you joined. Without it, the history starts when you joined.",
     "permission.joinVoice.label": "Join voice channels",
-    "permission.joinVoice.hint":
-      "Talk, listen and show your camera in voice channels.",
+    "permission.joinVoice.hint": "Join voice channels and listen there.",
+    "permission.speak.label": "Speak",
+    "permission.speak.hint":
+      "Speak in voice channels. Without it, members only listen.",
+    "permission.camera.label": "Camera",
+    "permission.camera.hint": "Turn on the camera in voice channels.",
+    "permission.voiceActivity.label": "Voice activity",
+    "permission.voiceActivity.hint":
+      "The microphone opens as soon as you speak. Without it, only push-to-talk works in this server.",
     "permission.goLive.label": "Go Live",
     "permission.goLive.hint":
       "Show a screen or window to everyone in the voice channel.",
     "permission.moderateMembers.label": "Moderate members",
     "permission.moderateMembers.hint":
-      "Remove members from the server and ban them.",
+      "Remove and ban members ranked below your own highest role, lift bans, and accept or decline join requests.",
+    "permission.createInvites.label": "Create invites",
+    "permission.createInvites.hint":
+      "Create invite links. Links that already exist keep working when the permission is taken away.",
 
     "roles.hint":
       "A role bundles permissions. Whoever has several roles gets all of them together.",
     "roles.new": "New role",
     "roles.delete": "Delete role",
     "roles.nameLabel": "Name",
+    "roles.nameHint": "Saves on Enter or when you leave the field.",
+    "roles.undo": "Undo",
+    "roles.voiceOffTitle": "Switch off “{permission}” for “{role}”?",
+    "roles.voiceOffMessage": {
+      one: "1 person in a voice channel loses the permission and is disconnected at once.",
+      other:
+        "{count} people in a voice channel lose the permission and are disconnected at once.",
+    },
+    "roles.voiceOffConfirm": "Switch off",
+    "roles.channelsOffTitle": "Turn off “View channels”?",
+    "roles.channelsOffBase":
+      "Members without a role that has “View channels” then see no channel, new members included.",
+    "roles.channelsOffMessage": {
+      one: "1 member then sees no channel.",
+      other: "{count} members then see no channel.",
+    },
+    "roles.channelsOffConfirm": "Turn off",
+    "roles.ownManageTitle": "Switch off “Manage server” on your own role?",
+    "roles.ownManageMessage":
+      "You hold this role yourself. Afterwards you keep “Manage server” only through your other roles.",
+    "roles.ownManageConfirm": "Switch off",
     "roles.colorLabel": "Colour",
+    "roles.hoistLabel": "Show members separately in the member list",
+    "roles.hoistHint":
+      "Online members with this role are listed under it in the member list.",
+    "roles.mentionableLabel": "Anyone can mention this role",
+    "roles.mentionableHint":
+      "Otherwise only members who may use “@everyone and @here” reach @{role}.",
     "roles.permissionsLabel": "Permissions",
     "roles.inherited": "via “{role}”",
     "roles.ownerText":
@@ -231,8 +395,58 @@ export const serverSettings = defineCatalog(
     "roles.colorName.pink": "Pink",
     "roles.colorName.violet": "Violet",
     "roles.colorName.coral": "Coral",
+    "roles.colorName.red": "Red",
+    "roles.colorName.yellow": "Yellow",
+    "roles.colorName.lime": "Lime",
+    "roles.colorName.teal": "Teal",
+    "roles.colorName.indigo": "Indigo",
+    "roles.colorName.fuchsia": "Fuchsia",
+    "roles.colorName.none": "No colour",
+    "roles.lockedRank":
+      "This role is not ranked below your highest role. Only the owner and higher roles can change it.",
+    "roles.notHeld": "You don't hold this",
+    "roles.ownerOnly": "Owner only",
+    "roles.includedInAdmin": "included in “Administrator”",
+    "roles.adminTitle": "Make “{name}” an administrator?",
+    "roles.adminMessage":
+      "Whoever has this role gets every permission and sees every channel, including limited and new ones. Only the owner can still delete or transfer the server.",
+    "roles.adminConfirm": "Grant Administrator",
+    "roles.ownManageServer":
+      "You would take “Manage server” away from yourself.",
+    "roles.moveUp": "Move “{name}” up",
+    "roles.moveDown": "Move “{name}” down",
+    "roles.orderHint":
+      "Higher roles are on top. You can manage roles and members ranked below your highest role.",
+    "roles.tabsLabel": "Role “{name}”",
+    "roles.tabSettings": "Settings",
+    "roles.tabMembers": "Members ({count})",
+    "roles.noHolders": "Nobody has this role yet.",
+    "roles.removeMember": "Remove {name}",
+    "roles.addMembers": "Add members",
+    "roles.searchMembers": "Search members",
+    "roles.noCandidates": "Nobody found.",
+    "roles.addMax": "At most {max} at once.",
+    "roles.add": "Add",
+    "roles.addCount": "Add {count}",
+    "roles.duplicate": "Duplicate role",
+    "roles.duplicateName": "{name} (copy)",
+    "roles.duplicateNotHeld":
+      "You can't duplicate this role: it has a permission you don't hold yourself.",
+    "roles.duplicateOwnerOnly":
+      "Only the owner can duplicate an administrator role.",
+    "roles.full": "A server has at most {max} roles.",
+    "roles.filter": "Filter roles",
+    "roles.noMatch": "No role matches “{query}”",
+    "roles.viewAs": "View as this role",
+    "roles.reachLabel": "Channels of “{name}”",
+    "roles.reachSees": "Sees",
+    "roles.reachUnlocks": "Unlocks",
+    "roles.reachWrites": "May write in",
+    "roles.reachSpeaks": "May speak in",
+    "roles.reachNone": "No channels",
 
-    "invites.hint": "All active links. Any member can create links.",
+    "invites.hint":
+      "All active links. Anyone with the “Create invites” permission can create links.",
     "invites.create": "Create new link",
     "invites.copyFailed": "Couldn’t copy. The code is {code}.",
     "invites.loading": "Loading invites…",
@@ -251,6 +465,9 @@ export const serverSettings = defineCatalog(
     "members.rolesFor": "Roles for {name}",
     "members.manageRoles": "Manage roles",
     "members.noRoles": "No roles yet.",
+    "members.editRoles": "Edit roles",
+    "members.searchRoles": "Search roles",
+    "members.noRoleFound": "No role found.",
 
     "bans.title": "Banned accounts",
     "bans.hint": "Banned accounts can’t rejoin, not even with an invite link.",

@@ -10,8 +10,8 @@ use gelabber_client::{ApiError, Client, MessagePage};
 use gelabber_i18n::chat as texts;
 use uuid::Uuid;
 
-use super::content::{self, Mentions};
-use super::row::readable_mentions;
+use super::content::{self, Mentions, RoleTag};
+use super::mentions;
 use super::time;
 use crate::task::{Pending, poll};
 use crate::text::{Block, Rich, TextStyle};
@@ -148,7 +148,8 @@ pub fn show(
     client: &Client,
     channel: Uuid,
     state: &mut SearchState,
-    names: &HashMap<String, String>,
+    // Who mentions name: by token key, and the server's roles (GEL-107).
+    (names, roles): (&HashMap<String, String>, &HashMap<Uuid, RoleTag>),
     me: Uuid,
     now: DateTime<Utc>,
 ) -> Option<SearchAction> {
@@ -296,9 +297,11 @@ pub fn show(
         // The message's markdown, as MessageContent draws it here.
         let mentions = Mentions {
             names,
+            roles,
             me: Some(me),
             everyone: m.mention_everyone,
             mentions: &m.mentions,
+            mention_roles: &m.mention_roles,
         };
         let laid = content::layout_hit(ui, &m.content, width, &mentions, &terms);
         let open = Block::single(
@@ -319,7 +322,7 @@ pub fn show(
                 egui::Id::unique(("gelabber-search-hit", m.id)),
                 Sense::click(),
             );
-            let text = readable_mentions(&super::markdown::plain_text(&m.content), names);
+            let text = mentions::readable(&super::markdown::plain_text(&m.content), names);
             let label = texts::search_hit_label(
                 &m.author.name,
                 if text.is_empty() {
@@ -553,7 +556,7 @@ mod tests {
                     &client,
                     Uuid::nil(),
                     &mut state.borrow_mut(),
-                    &names,
+                    (&names, crate::screens::chat::content::no_roles()),
                     Uuid::nil(),
                     Utc::now(),
                 );

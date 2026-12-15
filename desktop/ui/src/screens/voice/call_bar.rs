@@ -85,7 +85,7 @@ fn lost(ui: &mut Ui, app: &mut AppCtx, rect: Rect, call: gelabber_call::LostCall
         vec2(width, 36.0),
     );
     if ui.put(retry, Button::new(label)).clicked() {
-        session::join(ui.ctx(), app, server, channel);
+        session::retry(ui.ctx(), app, server, channel);
     }
     // A server or path problem: the diagnostics say more (GEL-237).
     let mut end = retry.left();
@@ -204,11 +204,13 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx, rect: Rect) {
     let left = rect.left() + 16.0;
     let right = rect.right() - 16.0;
 
+    // The running call's rights, as the API sent them: a preview of the
+    // server (GEL-110) leaves the call as it is.
     let (channel_name, server_name, can_live) = app.client.with_state(|s| {
         (
             s.channel(channel).map(|c| c.name.clone()),
-            s.server(server).map(|v| v.name.clone()),
-            s.server(server)
+            s.raw_server(server).map(|v| v.name.clone()),
+            s.raw_server(server)
                 .is_none_or(|v| v.can(gelabber_client::Permission::GoLive)),
         )
     });
@@ -299,28 +301,31 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx, rect: Rect) {
         );
         live_menu(ui, app, &live, &state, can_live);
     }
-    let camera = control(
-        ui,
-        &mut x,
-        cy,
-        if state.camera {
-            Icon::Camera
-        } else {
-            Icon::CameraOff
-        },
-        None,
-        false,
-        if state.camera { Tone::On } else { Tone::Plain },
-        texts::controls_camera(),
-        if state.camera {
-            texts::controls_camera_off()
-        } else {
-            texts::controls_camera_on()
-        },
-        None,
-    );
-    if camera.clicked() {
-        app.call.set_camera(!state.camera);
+    // Only where the server allows the camera (GEL-84).
+    if state.rights.camera {
+        let camera = control(
+            ui,
+            &mut x,
+            cy,
+            if state.camera {
+                Icon::Camera
+            } else {
+                Icon::CameraOff
+            },
+            None,
+            false,
+            if state.camera { Tone::On } else { Tone::Plain },
+            texts::controls_camera(),
+            if state.camera {
+                texts::controls_camera_off()
+            } else {
+                texts::controls_camera_on()
+            },
+            None,
+        );
+        if camera.clicked() {
+            app.call.set_camera(!state.camera);
+        }
     }
     // Closed, the headset says "Taub" and the microphone "Stumm" beside
     // their icons, as "Kein Mikrofon" does (`VoiceAudioToggles`); narrow,
@@ -367,7 +372,29 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx, rect: Rect) {
         texts::controls_input_settings(),
         quick::Panel::Input,
     );
-    if matches!(state.mic, MicStatus::Unavailable | MicStatus::Denied) {
+    if !state.rights.speak {
+        // One who may not speak listens (GEL-84): the microphone stays
+        // closed, and its control says why: the server's flag, or the
+        // channel's "Sprechen" list (GEL-92).
+        let why = if state.rights.speak_limited {
+            texts::controls_speak_only_roles(&only_roles(app, server, channel))
+        } else {
+            texts::controls_speak_not_allowed().to_owned()
+        };
+        control(
+            ui,
+            &mut x,
+            cy,
+            Icon::MicOff,
+            (!narrow).then_some(texts::controls_muted()),
+            false,
+            Tone::Locked,
+            texts::controls_mute(),
+            &why,
+            None,
+        );
+        release_window(ui.ctx(), app.call);
+    } else if matches!(state.mic, MicStatus::Unavailable | MicStatus::Denied) {
         // `MicProblem`: the call goes on without one; pressing says why.
         let mic = control(
             ui,
@@ -388,7 +415,7 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx, rect: Rect) {
         release_window(ui.ctx(), app.call);
     } else {
         let p = prefs::get(ui.ctx());
-        let ptt = p.voice_input == "ptt";
+        let ptt = state.rights.push_to_talk(p.voice_input == "ptt");
         push_to_talk(ui, app, ptt && !muted);
         // The call's gate, whichever source holds it (and its release delay).
         let held = app.call.with_state(|s| s.push_to_talk_open);
@@ -747,6 +774,9 @@ enum Tone {
     Idle,
     /// No microphone: the text colour, no fill.
     Problem,
+    /// Closed for good, as the server allows no speaking (GEL-84): the
+    /// closed microphone's colours, and no press.
+    Locked,
 }
 
 /// Who reports the push-to-talk key: the window's own keys, or the global
@@ -798,13 +828,16 @@ pub fn ptt_side_button(
         "Mouse5" => egui::PointerButton::Extra2,
         _ => return None,
     };
-    let in_call = call.with_state(|s| {
-        matches!(
-            s.status,
-            CallStatus::Connecting | CallStatus::Connected | CallStatus::Reconnecting
+    let (in_call, rights) = call.with_state(|s| {
+        (
+            matches!(
+                s.status,
+                CallStatus::Connecting | CallStatus::Connected | CallStatus::Reconnecting
+            ),
+            s.rights,
         )
     });
-    (in_call && p.voice_input == "ptt").then_some(button)
+    (in_call && rights.push_to_talk(p.voice_input == "ptt")).then_some(button)
 }
 
 /// Whether the window's key holds push-to-talk now, as last told to the call.
@@ -1045,6 +1078,21 @@ fn settings_arrow(
     rect
 }
 
+/// The roles that speak in the call's channel, for the locked
+/// microphone's hint (GEL-92). The running call's own, as the API sent
+/// it: a preview of the server (GEL-110) leaves the call as it is.
+fn only_roles(app: &AppCtx, server: Uuid, channel: Uuid) -> Vec<String> {
+    app.client
+        .with_state(|s| {
+            let me = s.me()?.id;
+            match s.raw_detail(server)?.talks_in(channel, me) {
+                gelabber_client::Talk::Only(roles) => Some(roles),
+                gelabber_client::Talk::Yes => None,
+            }
+        })
+        .unwrap_or_default()
+}
+
 /// A `.voice-control-compact` button ending at `*x`; moves `*x` left.
 /// `title` and `detail` are its tooltip (`Tooltip`), which makes way
 /// while the control's own popover is open.
@@ -1080,8 +1128,19 @@ fn control(
     let w = w.max(36.0);
     let rect = Rect::from_min_size(pos2(*x - w, cy - 18.0), vec2(w, 36.0));
     *x -= w + 4.0;
-    let response = common::click(ui, rect, Id::unique(("gelabber-call-control", name)));
-    response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, name));
+    let id = Id::unique(("gelabber-call-control", name));
+    let enabled = tone != Tone::Locked;
+    let response = if enabled {
+        common::click(ui, rect, id)
+    } else {
+        ui.interact(rect, id, Sense::hover())
+    };
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, enabled, name));
+    if !enabled {
+        // Why it takes no press, also without the pointer on it.
+        ui.ctx()
+            .accesskit_node_builder(id, |node| node.set_description(title));
+    }
     if !crate::widgets::popover::open_at(ui.ctx(), rect) {
         Tooltip::new(title)
             .detail(detail)
@@ -1089,7 +1148,7 @@ fn control(
     }
     let hovered = response.hovered();
     let (fill, fg) = match tone {
-        Tone::Off => (c.danger_bg.gamma_multiply(0.16), c.danger),
+        Tone::Off | Tone::Locked => (c.danger_bg.gamma_multiply(0.16), c.danger),
         Tone::On => (c.selected, c.accent_text),
         Tone::Talking => (
             if hovered {
@@ -1184,7 +1243,7 @@ fn status(
         let width = Block::single(ui, label, text::UI.weight(600.0), c.text).width() + 34.0;
         let r = Rect::from_min_size(pos2(head.right() - width, cy - 18.0), vec2(width, 36.0));
         if ui.put(r, Button::new(label)).clicked() {
-            session::join(ui.ctx(), app, server, channel);
+            session::retry(ui.ctx(), app, server, channel);
         }
         link_right = r.left() - 8.0;
     }

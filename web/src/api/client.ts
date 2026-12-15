@@ -83,7 +83,11 @@ export type ApiErrorCode =
   | "friend_requests_full"
   | "blocked"
   | "dm_closed"
-  | "blocks_full";
+  | "blocks_full"
+  | "role_hierarchy"
+  | "permission_not_held"
+  | "own_manage_server"
+  | "administrator_owner_only";
 
 export class ApiError extends Error {
   readonly code: ApiErrorCode;
@@ -475,6 +479,10 @@ const KNOWN_CODES: ReadonlySet<string> = new Set<ApiErrorCode>([
   "blocked",
   "dm_closed",
   "blocks_full",
+  "role_hierarchy",
+  "permission_not_held",
+  "own_manage_server",
+  "administrator_owner_only",
 ]);
 
 function toErrorCode(raw: string | undefined): ApiErrorCode {

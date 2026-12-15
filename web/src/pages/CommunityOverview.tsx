@@ -45,9 +45,11 @@ import { attachmentUrl, listMessages, thumbnailUrl } from "../messages/api.ts";
 import { MessageContent } from "../messages/MessageContent.tsx";
 import { plainText } from "../messages/markdown.ts";
 import {
+  mentionRoles,
   readableMentions,
   toWire,
   type MentionMember,
+  type MentionRole,
 } from "../messages/mentions.ts";
 import { previewText } from "../messages/notify.ts";
 import { requestMessageJump } from "../messages/messageJump.ts";
@@ -83,7 +85,7 @@ import {
   EMPTY_OCCUPANCY,
   useVoiceRoster,
 } from "../voice/roster.ts";
-import { joinCall } from "../voice/joinChannel.ts";
+import { canJoinVoice, joinCall } from "../voice/joinChannel.ts";
 import { useVoice } from "../voice/session.ts";
 import { useLiveWatchers } from "../voice/useLiveWatchers.ts";
 import { currentCall, joinToWatch } from "../voice/watchLive.ts";
@@ -172,7 +174,9 @@ function Greeting({
           </span>
         ) : null}
       </div>
-      {allRead && server.members.length === 1 ? (
+      {allRead &&
+      server.members.length === 1 &&
+      can(server, "create_invites") ? (
         <Alone server={server} />
       ) : null}
     </div>
@@ -316,7 +320,7 @@ function CallRow({
               {t("overview.open")}
             </Button>
           </>
-        ) : can(server, "join_voice") ? (
+        ) : canJoinVoice(server) ? (
           <Button
             size="sm"
             variant="primary"
@@ -598,6 +602,7 @@ function Missed({
     id: member.user_id,
     name: member.name,
   }));
+  const roles = mentionRoles(server);
   return (
     <section className="overview-missed" aria-labelledby={heading}>
       <h2 id={heading} className="overview-heading">
@@ -627,6 +632,7 @@ function Missed({
                 : null
             }
             members={members}
+            roles={roles}
           />
         ))}
         {missed.hidden > 0 ? (
@@ -646,6 +652,7 @@ export function MissedChannel({
   alone,
   reply,
   members,
+  roles,
 }: {
   server: ServerDetail;
   card: MissedCard;
@@ -654,6 +661,7 @@ export function MissedChannel({
   /** Only the first card has a reply field: its text, kept by channel. */
   reply: { text: string; setText: (text: string) => void } | null;
   members: readonly MentionMember[];
+  roles: readonly MentionRole[];
 }) {
   const t = useT(servers);
   const markRead = useMarkManyRead();
@@ -723,7 +731,7 @@ export function MissedChannel({
                 <span className="overview-card__preview-author">
                   {last.author.name}:
                 </span>{" "}
-                {linePreview(last, members)}
+                {linePreview(last, members, roles)}
               </>
             ) : null}
           </span>
@@ -749,7 +757,12 @@ export function MissedChannel({
         {actions}
       </div>
       {messages?.map((message) => (
-        <OverviewMessage key={message.id} message={message} members={members} />
+        <OverviewMessage
+          key={message.id}
+          message={message}
+          members={members}
+          roles={roles}
+        />
       ))}
       {more > 0 ? (
         <Link {...to} className="overview-card__more">
@@ -764,6 +777,7 @@ export function MissedChannel({
           channelId={channel.id}
           channelName={channelTag(channel)}
           members={members}
+          roles={roles}
           text={reply.text}
           setText={reply.setText}
         />
@@ -776,9 +790,10 @@ export function MissedChannel({
 function linePreview(
   message: Message,
   members: readonly MentionMember[],
+  roles: readonly MentionRole[],
 ): string {
   return previewText(
-    readableMentions(plainText(message.content), members),
+    readableMentions(plainText(message.content), members, roles),
     (message.attachments ?? []).length > 0,
     Boolean(message.gif),
   );
@@ -788,16 +803,25 @@ function linePreview(
 function OverviewMessage({
   message,
   members,
+  roles,
 }: {
   message: Message;
   members: readonly MentionMember[];
+  roles: readonly MentionRole[];
 }) {
   const me = useUserId();
   const locale = useCurrentLocale();
   const renderMention = useMemo(
-    () => mentionRenderer(members, me, message.content, messagePing(message)),
+    () =>
+      mentionRenderer(
+        members,
+        roles,
+        me,
+        message.content,
+        messagePing(message),
+      ),
     // eslint-disable-next-line react-hooks/exhaustive-deps -- `locale` remakes it
-    [members, me, message, locale],
+    [members, roles, me, message, locale],
   );
   return (
     <article
@@ -836,6 +860,7 @@ function ReplyField({
   channelId,
   channelName,
   members,
+  roles,
   text,
   setText,
 }: {
@@ -843,6 +868,7 @@ function ReplyField({
   /** `channelTag`: "#allgemein", or a voice channel's name. */
   channelName: string;
   members: readonly MentionMember[];
+  roles: readonly MentionRole[];
   text: string;
   setText: (text: string) => void;
 }) {
@@ -864,9 +890,9 @@ function ReplyField({
     event.preventDefault();
     const content = text.trim();
     if (!content || !user) return;
-    // A typed `@Name` of a member is sent as their mention, as the
+    // A typed `@Name` of a member or role is sent as its mention, as the
     // composer sends it.
-    send.mutate({ content: toWire(content, members) });
+    send.mutate({ content: toWire(content, members, roles) });
     setText("");
   };
   return (

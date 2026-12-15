@@ -9,8 +9,15 @@ import { useSession } from "../auth/session.ts";
 import type { User } from "../auth/types.ts";
 import { useT } from "../i18n/catalog.ts";
 import { members as membersCatalog } from "../i18n/catalogs/members.ts";
+import { roles as rolesCatalog } from "../i18n/catalogs/roles.ts";
 import { useCurrentLocale } from "../i18n/locale.ts";
-import type { Member, ServerDetail } from "../servers/types.ts";
+import {
+  accessOf,
+  membersWhoSee,
+  nameColor,
+  roleListSummary,
+} from "../servers/roles.ts";
+import type { Channel, Member, ServerDetail } from "../servers/types.ts";
 import {
   EMPTY_LIVE,
   isLiveIn,
@@ -21,20 +28,22 @@ import {
 } from "../voice/roster.ts";
 import { useVoice } from "../voice/session.ts";
 import {
-  groupMembers,
   presenceOf,
   usePresenceStore,
   type PresenceGroup,
 } from "../ws/live.ts";
-import { LiveIcon, UsersIcon } from "./Icons.tsx";
+import { CrownIcon, LiveIcon, UsersIcon } from "./Icons.tsx";
 import {
+  groupMembers,
   memberListRows,
   memberRowEstimate,
+  type MemberGroup,
   type MemberListRow,
 } from "./memberListRows.ts";
 import { toggleMemberPanel, useMemberPanelHidden } from "./memberPanelState.ts";
 import { MemberProfileDialog } from "./MemberProfileDialog.tsx";
 import { PresenceAvatar } from "./PresenceAvatar.tsx";
+import { RoleName } from "./RoleDot.tsx";
 import {
   LIST_ROW,
   listStop,
@@ -66,11 +75,23 @@ export function MemberPanelToggle() {
   );
 }
 
-export function MemberPanel({ server }: { server: ServerDetail }) {
+/** The server's members; in a limited `channel` only those who see it,
+ * under "Zugriff: {who}" (GEL-99). */
+export function MemberPanel({
+  server,
+  channel,
+}: {
+  server: ServerDetail;
+  channel?: Pick<Channel, "limited" | "role_ids" | "member_ids">;
+}) {
   const t = useT(membersCatalog);
   const hidden = useMemberPanelHidden();
   const serverId = server.id;
-  const members = server.members;
+  const limited = channel?.limited ? channel : null;
+  const members = useMemo(
+    () => (limited ? membersWhoSee(server, limited) : server.members),
+    [server, limited],
+  );
   const meUser = useSession((state) => state.user);
   const me = meUser?.id;
   const byServer = usePresenceStore((state) => state.byServer);
@@ -99,10 +120,14 @@ export function MemberPanel({ server }: { server: ServerDetail }) {
   );
   // The group headings and their order are in the current language.
   const locale = useCurrentLocale();
+  const roles = server.roles;
   const groups = useMemo(
-    () => groupMembers(members, (id) => presenceOf(byServer, serverId, id)),
+    () =>
+      groupMembers(members, (id) => presenceOf(byServer, serverId, id), {
+        roles,
+      }),
     // eslint-disable-next-line react-hooks/exhaustive-deps -- see locale
-    [members, byServer, serverId, locale],
+    [members, byServer, serverId, roles, locale],
   );
 
   return (
@@ -138,9 +163,16 @@ export function MemberPanel({ server }: { server: ServerDetail }) {
             <h2>{t("panel.title")}</h2>
             <p>{members.length}</p>
           </header>
+          {limited ? (
+            <p className="member-panel-access">
+              {t("panel.access", {
+                summary: roleListSummary("see", accessOf(limited), server),
+              })}
+            </p>
+          ) : null}
           <MemberList
             groups={groups}
-            serverId={serverId}
+            server={server}
             me={me}
             meUser={meUser}
             roster={roster}
@@ -173,7 +205,7 @@ type VoiceSession = {
 
 function MemberList({
   groups,
-  serverId,
+  server,
   me,
   meUser,
   roster,
@@ -182,8 +214,8 @@ function MemberList({
   names,
   onOpenProfile,
 }: {
-  groups: { group: PresenceGroup; label: string; members: Member[] }[];
-  serverId: string;
+  groups: MemberGroup<Member>[];
+  server: Pick<ServerDetail, "id" | "owner_id" | "roles">;
   me: string | undefined;
   meUser: User | null;
   roster: Record<string, Record<string, VoiceFlags>>;
@@ -297,8 +329,8 @@ function MemberList({
               ) : (
                 <MemberRow
                   listed={row.member}
-                  group={row.group}
-                  serverId={serverId}
+                  presence={row.presence}
+                  server={server}
                   me={me}
                   meUser={meUser}
                   roster={roster}
@@ -333,13 +365,13 @@ function focusMemberNear(list: HTMLElement, index: number): void {
 function memberRowClass(row: MemberListRow<Member>): string {
   if (row.kind === "heading")
     return `member-list-row is-heading${row.first ? " is-first" : ""}`;
-  return `member-list-row member-row${row.group === "x" ? " is-offline" : ""}`;
+  return `member-list-row member-row${row.presence === "x" ? " is-offline" : ""}`;
 }
 
 function MemberRow({
   listed,
-  group,
-  serverId,
+  presence,
+  server,
   me,
   meUser,
   roster,
@@ -351,8 +383,8 @@ function MemberRow({
   onOpenProfile,
 }: {
   listed: Member;
-  group: PresenceGroup;
-  serverId: string;
+  presence: PresenceGroup;
+  server: Pick<ServerDetail, "id" | "owner_id" | "roles">;
   me: string | undefined;
   meUser: User | null;
   roster: Record<string, Record<string, VoiceFlags>>;
@@ -366,7 +398,10 @@ function MemberRow({
   onOpenProfile: (memberId: string) => void;
 }) {
   const t = useT(membersCatalog);
+  const tr = useT(rolesCatalog);
+  const serverId = server.id;
   const self = listed.user_id === me;
+  const owner = listed.role === "owner" || listed.user_id === server.owner_id;
   // Your own row follows your edits without a refetch.
   const member =
     self && meUser
@@ -379,13 +414,16 @@ function MemberRow({
           avatar_decoration: meUser.avatar_decoration,
         }
       : listed;
+  const label = t(owner ? "row.ownerProfileLabel" : "row.profileLabel", {
+    name: member.name,
+  });
   const flags = flagsFor(roster, serverId, member.user_id, me, session);
   const isLive = isLiveIn(live, member.user_id);
   return (
     <button
       type="button"
-      title={t("row.profileLabel", { name: member.name })}
-      aria-label={t("row.profileLabel", { name: member.name })}
+      title={label}
+      aria-label={label}
       aria-describedby={hintId}
       aria-haspopup="dialog"
       tabIndex={tabStop ? 0 : -1}
@@ -396,7 +434,7 @@ function MemberRow({
       <PresenceAvatar
         name={member.name}
         url={member.avatar_url}
-        status={group}
+        status={presence}
         size="md"
         className="member-presence-avatar"
         decoration={member.avatar_decoration}
@@ -404,7 +442,12 @@ function MemberRow({
       />
       <span className="member-description">
         <strong>
-          {member.name}
+          <RoleName color={nameColor(member, server)}>{member.name}</RoleName>
+          {owner && (
+            <span className="member-owner" title={tr("owner")}>
+              <CrownIcon size={14} />
+            </span>
+          )}
           {self && <small> · {t("row.you")}</small>}
         </strong>
         {/* The group's heading says who is online; a row repeats only what

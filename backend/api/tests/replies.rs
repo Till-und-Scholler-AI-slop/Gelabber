@@ -8,6 +8,7 @@ use serde_json::{Value, json};
 use sqlx::PgPool;
 
 use common::Client;
+use common::ws::{self, send, until};
 
 async fn user(pool: &PgPool, email: &str, name: &str) -> Client {
     let mut client = Client::new(pool.clone());
@@ -203,4 +204,122 @@ async fn reaction_event_keeps_the_reply(pool: PgPool) {
         .await;
     assert!(res.status.is_success(), "{} {}", res.status, res.body);
     assert_eq!(res.body["reply"]["excerpt"], "frage", "{}", res.body);
+}
+
+/// GEL-607: a member without `read_history` reads nothing written before
+/// they joined through the socket either. An older message's edit and
+/// reaction send them no event, live or in the catch-up, and a reply to it
+/// quotes it as unavailable: live, in the catch-up, in the history and in
+/// the answer to their own reply.
+#[sqlx::test]
+async fn without_read_history_older_originals_stay_hidden(pool: PgPool) {
+    let (addr, state) = common::serve_ws(pool).await;
+    let user = async |email: &str, name: &str| {
+        let mut client = Client::with_state(state.clone());
+        client.bootstrap().await;
+        let res = client.register(email, "password123", name).await;
+        assert_eq!(res.status, StatusCode::CREATED, "{}", res.body);
+        client
+    };
+    let mut ada = user("ada@example.com", "Ada").await;
+    let mut bob = user("bob@example.com", "Bob").await;
+    let res = ada
+        .send(
+            Method::POST,
+            "/api/servers",
+            Some(json!({ "name": "Team" })),
+        )
+        .await;
+    assert_eq!(res.status, StatusCode::CREATED, "{}", res.body);
+    let sid = res.body["id"].as_str().unwrap().to_owned();
+    let channel = res.body["channels"][0]["id"].as_str().unwrap().to_owned();
+    let res = ada
+        .send(
+            Method::PATCH,
+            &format!("/api/servers/{sid}"),
+            Some(json!({ "member_permissions": ["view_channels", "send_messages", "add_reactions"] })),
+        )
+        .await;
+    assert_eq!(res.status, StatusCode::OK, "{}", res.body);
+    let (_, old) = post(&mut ada, &channel, json!({ "content": "alt" })).await;
+    let old = old["id"].as_str().unwrap().to_owned();
+    let invite = ada
+        .send(
+            Method::POST,
+            &format!("/api/servers/{sid}/invites"),
+            Some(json!({})),
+        )
+        .await;
+    let code = invite.body["code"].as_str().unwrap();
+    let res = bob
+        .send(Method::POST, &format!("/api/invites/{code}/join"), None)
+        .await;
+    assert_eq!(res.status, StatusCode::OK, "{}", res.body);
+
+    let mut ws = ws::connect(addr, &bob).await;
+    send(&mut ws, json!({ "op": "s", "s": sid, "c": channel })).await;
+    let ok = until(&mut ws, |f| f["op"] == "ok").await;
+
+    let res = ada
+        .send(
+            Method::PATCH,
+            &format!("/api/messages/{old}"),
+            Some(json!({ "content": "alt, bearbeitet" })),
+        )
+        .await;
+    assert_eq!(res.status, StatusCode::OK, "{}", res.body);
+    let res = ada
+        .send(
+            Method::PUT,
+            &format!("/api/messages/{old}/reactions/%F0%9F%91%8D"),
+            None,
+        )
+        .await;
+    assert!(res.status.is_success(), "{} {}", res.status, res.body);
+    let (status, reply) = post(
+        &mut ada,
+        &channel,
+        json!({ "content": "antwort", "reply_to": old }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{reply}");
+    assert_eq!(reply["reply"]["excerpt"], "alt, bearbeitet", "{reply}");
+    let reply_id = reply["id"].as_str().unwrap().to_owned();
+
+    let unavailable = json!({ "id": old, "deleted": true, "unavailable": true });
+    let is_reply = |f: &Value| f["op"] == "e" && f["i"] == reply_id.as_str();
+    let (live, before) = ws::until_skipping(&mut ws, is_reply).await;
+    assert_eq!(live["d"]["reply"], unavailable, "{live}");
+    assert!(
+        before.iter().all(|f| f["i"] != old.as_str()),
+        "an older message's event reached Bob: {before:?}"
+    );
+
+    // The catch-up from before the edit replays the same.
+    let mut again = ws::connect(addr, &bob).await;
+    send(
+        &mut again,
+        json!({ "op": "s", "s": sid, "c": channel, "n": ok["n"], "ep": ok["ep"] }),
+    )
+    .await;
+    let (_, replayed) = ws::until_skipping(&mut again, |f| f["op"] == "ok").await;
+    let events: Vec<&Value> = replayed.iter().filter(|f| f["op"] == "e").collect();
+    assert_eq!(events.len(), 1, "only the reply: {replayed:?}");
+    assert_eq!(events[0]["d"]["reply"], unavailable, "{replayed:?}");
+
+    let rows = history(&mut bob, &channel).await;
+    assert_eq!(rows.len(), 1, "{rows:?}");
+    assert_eq!(rows[0]["reply"], unavailable);
+    let (status, own) = post(
+        &mut bob,
+        &channel,
+        json!({ "content": "worauf?", "reply_to": old }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{own}");
+    assert_eq!(own["reply"], unavailable);
+
+    // Ada, who reads the whole history, still reads the quote.
+    let rows = history(&mut ada, &channel).await;
+    assert_eq!(rows[1]["reply"]["excerpt"], "alt, bearbeitet");
 }

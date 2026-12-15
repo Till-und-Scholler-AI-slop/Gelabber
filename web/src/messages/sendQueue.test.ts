@@ -6,7 +6,6 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { login, resetSessionForTests } from "../auth/session.ts";
 import { clearToasts } from "../components/toasts.ts";
-import { useServerVersion } from "../serverVersion.ts";
 import type { GatewayStatus } from "../ws/client.ts";
 import {
   discardAttempt,
@@ -119,14 +118,11 @@ beforeEach(() => {
   resetSessionForTests();
   resetPendingMessages();
   clearToasts();
-  // A tab runs the client its server serves: one that tells a repeat.
-  useServerVersion.setState({ server: "0.18.0" });
 });
 afterEach(() => {
   vi.useRealTimers();
   resetSessionForTests();
   resetPendingMessages();
-  useServerVersion.setState({ server: null });
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
 });
@@ -237,7 +233,7 @@ describe("sends kept from going by the connection", () => {
 });
 
 describe("a send whose answer got lost", () => {
-  it("goes again with its nonce to a v0.18 server and shows the saved message once", async () => {
+  it("goes again with its nonce and shows the saved message once", async () => {
     await login(ada.email, "password");
     const socket = gateway();
     const stop = watchOutbox(socket);
@@ -260,25 +256,6 @@ describe("a send whose answer got lost", () => {
     ).toEqual(["server-1"]);
     expect(attempts()).toEqual([]);
     release();
-    stop();
-  });
-
-  it("stays uncertain against an older server and is not sent again", async () => {
-    useServerVersion.setState({ server: "0.17.0" });
-    await login(ada.email, "password");
-    const socket = gateway();
-    const stop = watchOutbox(socket);
-    const created = answer;
-    answer = (post) => {
-      if (post.content === "A") throw new TypeError("Failed to fetch");
-      return created(post);
-    };
-    const send = settled(sendMessageAttempt("c", author, { content: "A" }));
-    expect(await send).toMatchObject({ error: { code: "network" } });
-    expect(attempts()).toMatchObject([{ status: "uncertain" }]);
-    socket.connect();
-    await marker();
-    expect(posts.map((post) => post.content)).toEqual(["A", "marker"]);
     stop();
   });
 });
@@ -352,6 +329,35 @@ describe("after a reload", () => {
     up = true;
     const socket = gateway();
     const stop = watchOutbox(socket);
+    await vi.waitFor(() => expect(attempts()).toEqual([]));
+    expect(posts).toEqual([{ content: "A", nonce }]);
+    expect(stored).toEqual({});
+    stop();
+  });
+
+  // A v0.18 tab kept a bind whose answer got lost as `uncertain`
+  // (remove in v0.20).
+  it("sends a message an older tab kept as uncertain, with its nonce", async () => {
+    await login(ada.email, "password");
+    up = false;
+    void settled(sendMessageAttempt("c", author, { content: "A" }));
+    await vi.waitFor(() =>
+      expect(attempts()).toMatchObject([{ status: "queued" }]),
+    );
+    const nonce = nonceOf("A");
+    for (const [key, value] of Object.entries(stored))
+      stored[key] = JSON.stringify({
+        ...JSON.parse(value),
+        status: "uncertain",
+        error: "Nachricht speichern fehlgeschlagen.",
+      });
+
+    await reload();
+    expect(attempts()).toMatchObject([
+      { content: "A", status: "queued", error: undefined },
+    ]);
+    up = true;
+    const stop = watchOutbox(gateway());
     await vi.waitFor(() => expect(attempts()).toEqual([]));
     expect(posts).toEqual([{ content: "A", nonce }]);
     expect(stored).toEqual({});

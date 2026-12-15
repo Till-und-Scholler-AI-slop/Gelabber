@@ -416,7 +416,7 @@ async fn send_messages_is_required_to_post_and_edit(pool: PgPool) {
         .send(
             Method::PATCH,
             &format!("/api/servers/{server_id}"),
-            Some(json!({ "member_permissions": ["send_files", "join_voice", "go_live"] })),
+            Some(json!({ "member_permissions": ["view_channels", "send_files", "join_voice", "go_live"] })),
         )
         .await;
     assert_eq!(stripped.status, StatusCode::OK, "{}", stripped.body);
@@ -562,7 +562,7 @@ async fn in_flight_moderator_delete_rechecks_manage_messages(pool: PgPool) {
         .send(
             Method::PATCH,
             &format!("/api/servers/{server_id}"),
-            Some(json!({ "member_permissions": ["send_messages", "manage_messages"] })),
+            Some(json!({ "member_permissions": ["view_channels", "send_messages", "manage_messages"] })),
         )
         .await;
     assert_eq!(granted.status, StatusCode::OK, "{}", granted.body);
@@ -577,7 +577,8 @@ async fn in_flight_moderator_delete_rechecks_manage_messages(pool: PgPool) {
         !delete.is_finished(),
         "the delete waits for the server's row"
     );
-    sqlx::query("UPDATE servers SET member_permissions=0 WHERE id=$1")
+    // view_channels (131072) alone: the member still sees the channel.
+    sqlx::query("UPDATE servers SET member_permissions=131072 WHERE id=$1")
         .bind(server_id)
         .execute(&mut *revoke)
         .await
@@ -931,4 +932,193 @@ async fn concurrent_deletes_publish_one_delete_event(pool: PgPool) {
         .collect::<std::collections::HashSet<_>>()
         .len();
     assert_eq!(deletes, 1);
+}
+
+/// GEL-107: `mention_roles` is on every message, as the response, the live
+/// events and the history show it, and follows an edit. A DM has no roles.
+#[sqlx::test]
+async fn mention_roles_travel_with_the_message(pool: PgPool) {
+    let (mut owner, mut member) = two_users(pool.clone()).await;
+    let server = server_with_member(&mut owner, &mut member).await;
+    let sid = server["id"].as_str().unwrap();
+    let channel_id = text_channel_id(&server);
+    let role = owner
+        .send(
+            Method::POST,
+            &format!("/api/servers/{sid}/roles"),
+            Some(json!({ "name": "Moderation", "color": "green" })),
+        )
+        .await;
+    assert_eq!(role.status, StatusCode::CREATED, "{}", role.body);
+    let role = role.body["id"].as_str().unwrap().to_owned();
+    let res = owner
+        .send(
+            Method::PUT,
+            &format!("/api/servers/{sid}/members/{}/roles", member.user_id()),
+            Some(json!({ "role_ids": [role] })),
+        )
+        .await;
+    assert_eq!(res.status, StatusCode::OK, "{}", res.body);
+
+    let plain = post_message(&mut owner, &channel_id, "ohne").await;
+    assert_eq!(plain["mention_roles"], json!([]), "{plain}");
+    let sent = post_message(&mut owner, &channel_id, &format!("<@&{role}> hallo")).await;
+    assert_eq!(sent["mention_roles"], json!([role]), "{sent}");
+    assert_eq!(sent["mentions"], json!([member.user_id()]), "{sent}");
+    let id: Uuid = sent["id"].as_str().unwrap().parse().unwrap();
+    let event = |events: Vec<Event>, kind: EventKind| {
+        events
+            .into_iter()
+            .find(|event| event.t == kind && event.i == Some(id))
+            .and_then(|event| event.d)
+            .expect("event")
+    };
+    let created = event(
+        delivered_events(&pool, &server, &channel_id).await,
+        EventKind::C,
+    );
+    assert_eq!(created["mention_roles"], json!([role]), "{created}");
+    let history = member
+        .send(
+            Method::GET,
+            &format!("/api/channels/{channel_id}/messages"),
+            None,
+        )
+        .await;
+    assert_eq!(history.status, StatusCode::OK, "{}", history.body);
+    let roles: Vec<&Value> = history.body["messages"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|row| &row["mention_roles"])
+        .collect();
+    assert_eq!(roles, [&json!([]), &json!([role])], "{}", history.body);
+
+    let edited = owner
+        .send(
+            Method::PATCH,
+            &format!("/api/messages/{id}"),
+            Some(json!({ "content": "hallo" })),
+        )
+        .await;
+    assert_eq!(edited.status, StatusCode::OK, "{}", edited.body);
+    assert_eq!(edited.body["mention_roles"], json!([]), "{}", edited.body);
+    assert_eq!(edited.body["mentions"], json!([]), "{}", edited.body);
+    let edit = event(
+        delivered_events(&pool, &server, &channel_id).await,
+        EventKind::E,
+    );
+    assert_eq!(edit["mention_roles"], json!([]), "{edit}");
+
+    owner.befriend(member.user_id()).await;
+    let dm = owner
+        .send(
+            Method::POST,
+            "/api/dms",
+            Some(json!({ "user_id": member.user_id() })),
+        )
+        .await;
+    assert!(dm.status.is_success(), "{}", dm.body);
+    let dm = dm.body["id"].as_str().unwrap().to_owned();
+    let in_dm = post_message(&mut owner, &dm, &format!("<@&{role}>")).await;
+    assert_eq!(in_dm["mention_roles"], json!([]), "{in_dm}");
+    assert_eq!(in_dm["mentions"], json!([]), "{in_dm}");
+}
+
+/// Moves `user`'s join in the server of `message` to the moment the
+/// message was written: what came before it is their older history.
+async fn joined_at_message(pool: &PgPool, user: &str, message: &Value) {
+    sqlx::query(
+        "UPDATE server_members sm SET joined_at = m.created_at \
+         FROM messages m JOIN channels c ON c.id = m.channel_id \
+         WHERE m.id = $1::uuid AND sm.server_id = c.server_id AND sm.user_id = $2::uuid",
+    )
+    .bind(message["id"].as_str().unwrap())
+    .bind(user)
+    .execute(pool)
+    .await
+    .unwrap();
+}
+
+fn ids(page: &Value) -> Vec<&str> {
+    page["messages"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|m| m["id"].as_str().unwrap())
+        .collect()
+}
+
+/// GEL-329: without `read_history` a member reads only what was written
+/// since they joined, in the history, around a jump, in search and when
+/// reacting. With it they read everything.
+#[sqlx::test]
+async fn without_read_history_a_member_reads_from_their_join(pool: PgPool) {
+    let (mut owner, mut member) = two_users(pool.clone()).await;
+    let server = server_with_member(&mut owner, &mut member).await;
+    let server_id = server["id"].as_str().unwrap();
+    let channel = text_channel_id(&server);
+    let old = post_message(&mut owner, &channel, "Kuchen von gestern").await;
+    let new = post_message(&mut owner, &channel, "Kuchen von heute").await;
+    let (old_id, new_id) = (old["id"].as_str().unwrap(), new["id"].as_str().unwrap());
+    joined_at_message(&pool, member.user_id(), &new).await;
+    let mut base = async |flags: Value| {
+        let res = owner
+            .send(
+                Method::PATCH,
+                &format!("/api/servers/{server_id}"),
+                Some(json!({ "member_permissions": flags })),
+            )
+            .await;
+        assert_eq!(res.status, StatusCode::OK, "{}", res.body);
+    };
+    base(json!(["view_channels", "send_messages", "add_reactions"])).await;
+
+    let get = async |client: &mut Client, path: String| {
+        let res = client.send(Method::GET, &path, None).await;
+        (res.status, res.body)
+    };
+    let history = format!("/api/channels/{channel}/messages");
+    let (status, page) = get(&mut member, history.clone()).await;
+    assert_eq!(status, StatusCode::OK, "{page}");
+    assert_eq!(ids(&page), [new_id]);
+    assert_eq!(page["has_more"], false, "nothing older to load");
+    let (_, page) = get(&mut member, format!("{history}?before={new_id}")).await;
+    assert_eq!(ids(&page), Vec::<&str>::new());
+    assert_eq!(page["has_more"], false);
+    let (_, page) = get(&mut member, format!("{history}?after={old_id}")).await;
+    assert_eq!(ids(&page), [new_id]);
+
+    let context = |id: &str| format!("/api/channels/{channel}/messages/{id}/context");
+    let (status, _) = get(&mut member, context(old_id)).await;
+    assert_eq!(status, StatusCode::NOT_FOUND, "no jump before the join");
+    let (status, around) = get(&mut member, context(new_id)).await;
+    assert_eq!(status, StatusCode::OK, "{around}");
+    assert_eq!(ids(&around), [new_id]);
+
+    let search = format!("/api/channels/{channel}/messages/search?q=Kuchen");
+    let (status, found) = get(&mut member, search.clone()).await;
+    assert_eq!(status, StatusCode::OK, "{found}");
+    assert_eq!(ids(&found), [new_id]);
+
+    let react = |id: &str| format!("/api/messages/{id}/reactions/%F0%9F%91%8D");
+    let res = member.send(Method::PUT, &react(old_id), None).await;
+    assert_eq!(res.status, StatusCode::NOT_FOUND, "{}", res.body);
+    let res = member.send(Method::PUT, &react(new_id), None).await;
+    assert_eq!(res.status, StatusCode::OK, "{}", res.body);
+
+    base(json!([
+        "view_channels",
+        "send_messages",
+        "add_reactions",
+        "read_history"
+    ]))
+    .await;
+    let (_, page) = get(&mut member, history).await;
+    assert_eq!(ids(&page), [old_id, new_id]);
+    let (status, around) = get(&mut member, context(old_id)).await;
+    assert_eq!(status, StatusCode::OK, "{around}");
+    assert_eq!(ids(&around), [old_id, new_id]);
+    let (_, found) = get(&mut member, search).await;
+    assert_eq!(ids(&found), [old_id, new_id]);
 }

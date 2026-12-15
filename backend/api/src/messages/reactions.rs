@@ -95,7 +95,7 @@ async fn mutate(
     // blocker gets `blocked` from the precheck.
     let mut hidden = false;
     if add {
-        access.require_send()?;
+        access.require_react()?;
         // A reaction answers too: not before a message request is accepted,
         // and not by someone who blocks the peer (#565).
         if let super::MessagingChannel::Dm { .. } = &access {
@@ -118,7 +118,8 @@ async fn mutate(
         .ok_or(ApiError::NotFound)?;
     let mut current = Message::from(row);
     current.attachments = initial.attachments;
-    super::replies::for_messages(&mut *tx, std::slice::from_mut(&mut current), Some(user)).await?;
+    let reader = Some(access.reader(user));
+    super::replies::for_messages(&mut *tx, std::slice::from_mut(&mut current), reader).await?;
     if add {
         // The channel lock serializes the limit check with every reaction write.
         // Existing emoji and idempotent retries remain valid at the limit.
@@ -172,7 +173,7 @@ async fn mutate(
             access.event_server_id(),
             EventKind::E,
             &mut current,
-            Some(user),
+            reader,
         )
         .await?;
     }

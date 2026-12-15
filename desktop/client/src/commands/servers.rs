@@ -1,7 +1,8 @@
 use crate::Client;
 use crate::http::ApiError;
 use crate::models::{
-    ChannelKind, ChannelPatch, NewRole, Permission, RolePatch, Server, ServerPatch,
+    CategoryPatch, ChannelKind, ChannelLists, ChannelPatch, NewRole, Permission, RolePatch, Server,
+    ServerPatch,
 };
 use crate::store::{OpState, State};
 use uuid::Uuid;
@@ -158,7 +159,8 @@ impl Client {
     }
 
     /// Changes on a server, then its detail is fetched again. Op key `op`.
-    /// A refusal for a role deleted in the meantime reads it again as well.
+    /// A refusal for a role deleted or a member gone in the meantime reads
+    /// it again as well.
     pub fn server_change<T, F>(&self, op: impl Into<String>, server: Uuid, work: F)
     where
         T: Send + 'static,
@@ -167,39 +169,43 @@ impl Client {
         let this = self.clone();
         let op = op.into();
         self.spawn(async move {
-            if this.op(&op, work).await.is_some() || this.failed_on_stale_roles(&op) {
+            if this.op(&op, work).await.is_some() || this.failed_on_stale_ids(&op) {
                 let _ = this.reload_server(server).await;
             }
         });
     }
 
     /// Whether the op `key` failed because one of the roles it sent no
-    /// longer exists: another admin deleted it before this client heard of
-    /// it, and the server's roles are read again (GEL-135).
-    fn failed_on_stale_roles(&self, key: &str) -> bool {
+    /// longer exists, or one of a channel's single members left the server
+    /// (GEL-99), before this client heard of it: the server's roles and
+    /// members are read again (GEL-135).
+    fn failed_on_stale_ids(&self, key: &str) -> bool {
         self.with_state(|s| {
             matches!(
                 s.op(key),
                 Some(OpState::Failed(error))
                     if error.code() == "validation_failed"
-                        && error.field("role_ids") == Some("invalid")
+                        && ["role_ids", "member_ids"]
+                            .iter()
+                            .any(|field| error.field(field) == Some("invalid"))
             )
         })
     }
 
-    /// `role_ids` limits the new channel to those roles; `None`: everyone.
+    /// `lists` limits who sees the new channel and who talks in it; a list
+    /// left out is open.
     pub fn create_channel(
         &self,
         server: Uuid,
         name: &str,
         kind: ChannelKind,
         category: Option<Uuid>,
-        role_ids: Option<Vec<Uuid>>,
+        lists: ChannelLists,
     ) {
         let http = self.http().clone();
         let name = name.to_owned();
         self.server_change("create_channel", server, async move {
-            http.create_channel(server, &name, kind, category, role_ids.as_deref())
+            http.create_channel(server, &name, kind, category, &lists)
                 .await
         });
     }
@@ -218,19 +224,32 @@ impl Client {
         });
     }
 
-    pub fn create_category(&self, server: Uuid, name: &str) {
+    pub fn create_category(&self, server: Uuid, category: CategoryPatch) {
         let http = self.http().clone();
-        let name = name.to_owned();
         self.server_change("create_category", server, async move {
-            http.create_category(server, &name).await
+            http.create_category(server, &category).await
         });
     }
 
-    pub fn rename_category(&self, server: Uuid, category: Uuid, name: &str) {
+    /// Saves the category's dialog (GEL-95): the `patch` when there is
+    /// one, then the category's lists onto the `apply` channels, in this
+    /// order, as the apply copies what the category holds once patched.
+    pub fn update_category(
+        &self,
+        server: Uuid,
+        category: Uuid,
+        patch: Option<CategoryPatch>,
+        apply: Vec<Uuid>,
+    ) {
         let http = self.http().clone();
-        let name = name.to_owned();
         self.server_change(format!("category:{category}"), server, async move {
-            http.rename_category(category, &name).await
+            if let Some(patch) = patch {
+                http.update_category(category, &patch).await?;
+            }
+            if !apply.is_empty() {
+                http.apply_category_access(category, &apply).await?;
+            }
+            Ok(())
         });
     }
 
@@ -270,7 +289,7 @@ impl Client {
             if this.op(&op, work).await.is_some() {
                 this.reload_servers().await;
                 let _ = this.reload_server(server).await;
-            } else if this.failed_on_stale_roles(&op) {
+            } else if this.failed_on_stale_ids(&op) {
                 let _ = this.reload_server(server).await;
             }
         });
@@ -294,6 +313,31 @@ impl Client {
         });
     }
 
+    /// "Rolle duplizieren": a copy of `source` named `name`. Op key
+    /// `create_role:<server>`, as a new role's. The copy is in the detail
+    /// at once, right below its source.
+    pub fn duplicate_role(&self, server: Uuid, source: Uuid, name: String) {
+        let http = self.http().clone();
+        let this = self.clone();
+        self.role_change(format!("create_role:{server}"), server, async move {
+            let epoch = this.epoch();
+            let copy = http.duplicate_role(source, &name).await?;
+            this.write_in(epoch, |s| {
+                if let Some(detail) = s.server_details.get_mut(&server)
+                    && !detail.roles.iter().any(|r| r.id == copy.id)
+                {
+                    for role in &mut detail.roles {
+                        if role.position >= copy.position {
+                            role.position += 1;
+                        }
+                    }
+                    detail.roles.push(copy.clone());
+                }
+            });
+            Ok(copy)
+        });
+    }
+
     /// Op key `role:<id>:<seq>`: each write its own answer.
     pub fn update_role(&self, server: Uuid, role: Uuid, patch: RolePatch, seq: u64) {
         let http = self.http().clone();
@@ -310,12 +354,61 @@ impl Client {
         });
     }
 
+    /// The custom roles' new order, highest first. Op key
+    /// `role_order:<server>:<seq>`: each write its own answer. The answer's
+    /// positions are in the detail before the op ends.
+    pub fn reorder_roles(&self, server: Uuid, role_ids: Vec<Uuid>, seq: u64) {
+        let http = self.http().clone();
+        let this = self.clone();
+        self.role_change(format!("role_order:{server}:{seq}"), server, async move {
+            let epoch = this.epoch();
+            let roles = http.reorder_roles(server, &role_ids).await?;
+            this.write_in(epoch, |s| {
+                if let Some(detail) = s.server_details.get_mut(&server) {
+                    detail.roles = roles;
+                }
+            });
+            Ok(())
+        });
+    }
+
     /// Full replacement of a member's custom roles. Op key
     /// `member_roles:<user>:<seq>`: each write its own answer.
     pub fn set_member_roles(&self, server: Uuid, user: Uuid, role_ids: Vec<Uuid>, seq: u64) {
         let http = self.http().clone();
         self.role_change(format!("member_roles:{user}:{seq}"), server, async move {
             http.set_member_roles(server, user, &role_ids).await
+        });
+    }
+
+    /// Gives `role` to `add` and takes it from `remove`, in one write. Op
+    /// key `role_members:<role>:<seq>`: each write its own answer. The
+    /// answer's holders are in the detail's members before the op ends.
+    pub fn set_role_members(
+        &self,
+        server: Uuid,
+        role: Uuid,
+        add: Vec<Uuid>,
+        remove: Vec<Uuid>,
+        seq: u64,
+    ) {
+        let http = self.http().clone();
+        let this = self.clone();
+        self.role_change(format!("role_members:{role}:{seq}"), server, async move {
+            let epoch = this.epoch();
+            let holders = http.set_role_members(role, &add, &remove).await?;
+            this.write_in(epoch, |s| {
+                if let Some(detail) = s.server_details.get_mut(&server) {
+                    for member in &mut detail.members {
+                        let holds = holders.user_ids.contains(&member.user_id);
+                        member.role_ids.retain(|id| *id != role);
+                        if holds {
+                            member.role_ids.push(role);
+                        }
+                    }
+                }
+            });
+            Ok(())
         });
     }
 

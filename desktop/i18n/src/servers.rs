@@ -29,7 +29,15 @@ crate::strings! {
     form_creating = "Erstellen…" | "Creating…";
 
     category_create_title = "Kategorie erstellen" | "Create category";
-    category_rename_title = "Kategorie umbenennen" | "Rename category";
+    category_edit_title = "Kategorie bearbeiten" | "Edit category";
+    /// Under the category's "Zugriff" (GEL-95).
+    category_access_hint = "Neue Kanäle in dieser Kategorie übernehmen diese Auswahl."
+        | "New channels in this category start with this selection.";
+    /// The category's second list: who writes in its text channels and
+    /// speaks in its voice channels (GEL-95).
+    category_talk_label = "Schreiben und Sprechen" | "Write and speak";
+    category_talk_hint = "Für neue Kanäle: wer in Textkanälen schreibt und in Sprachkanälen spricht."
+        | "For new channels: who writes in text channels and speaks in voice channels.";
 
     channel_create_title = "Kanal erstellen" | "Create channel";
     channel_edit_title = "Kanal bearbeiten" | "Edit channel";
@@ -43,8 +51,28 @@ crate::strings! {
     channel_access_label = "Zugriff" | "Access";
     channel_access_hint = "Nur diese Rollen sehen den Kanal. Mit „Alle Mitglieder“ sieht ihn jeder auf dem Server."
         | "Only these roles see the channel. With “All members” everyone on the server sees it.";
-    channel_access_no_roles = "Rollen legst du in den Servereinstellungen an."
+    /// Under the roles of the "Zugriff" checklist: a link to Server
+    /// settings > Rollen for whom that section shows (GEL-99).
+    channel_access_make_roles = "Rollen legst du in den Servereinstellungen an."
         | "You create roles in the server settings.";
+    /// The single members a limited channel is opened to (GEL-99).
+    channel_members_label = "Einzelne Mitglieder" | "Individual members";
+    channel_members_hint = "Sehen den Kanal auch ohne eine der Rollen."
+        | "See the channel without holding one of the roles.";
+    /// Who sees the channel with the dialog's choice (GEL-99).
+    channel_seen_by = "Sehen den Kanal" | "Can see the channel";
+    /// Who writes in a text channel (GEL-92).
+    channel_write_label = "Schreiben" | "Write";
+    channel_write_hint = "Nur diese Rollen schreiben im Kanal. Mit „Alle, die den Kanal sehen“ schreibt jeder, der ihn sieht."
+        | "Only these roles write in the channel. With “Everyone who sees the channel” everyone who sees it writes.";
+    /// Who speaks in a voice channel (GEL-92).
+    channel_speak_label = "Sprechen" | "Speak";
+    channel_speak_hint = "Nur diese Rollen sprechen im Kanal. Mit „Alle, die den Kanal sehen“ spricht jeder, der ihn sieht."
+        | "Only these roles speak in the channel. With “Everyone who sees the channel” everyone who sees it speaks.";
+    /// The first row of "Schreiben" and "Sprechen": nobody held back.
+    channel_send_everyone = "Alle, die den Kanal sehen" | "Everyone who sees the channel";
+    /// "Schreiben" or "Sprechen" whose roles were all deleted.
+    channel_send_admins_only = "Nur Administratoren" | "Administrators only";
 
     invite_making = "Link wird erstellt…" | "Creating link…";
     invite_copy = "Link kopieren" | "Copy link";
@@ -206,6 +234,44 @@ pub fn overview_new(count: u64) -> String {
     }
 }
 
+/// "Sehen den Kanal" for a channel everyone sees: "Alle {count} Mitglieder".
+pub fn channel_seen_by_all(count: u64) -> String {
+    let n = crate::intl::count(count);
+    match get() {
+        Locale::De => plural(
+            count,
+            format!("{n} Mitglied"),
+            format!("Alle {n} Mitglieder"),
+        ),
+        Locale::En => plural(count, format!("{n} member"), format!("All {n} members")),
+    }
+}
+
+/// The rows "Sehen den Kanal" leaves out: "und {count} weitere".
+pub fn channel_seen_by_more(count: u64) -> String {
+    let n = crate::intl::count(count);
+    match get() {
+        Locale::De => format!("und {n} weitere"),
+        Locale::En => format!("and {n} more"),
+    }
+}
+
+/// A member the search of "Einzelne Mitglieder" offers: "{name} hinzufügen".
+pub fn channel_member_add(name: &str) -> String {
+    match get() {
+        Locale::De => format!("{name} hinzufügen"),
+        Locale::En => format!("Add {name}"),
+    }
+}
+
+/// The member list's header in a limited channel: "Zugriff: {summary}".
+pub fn channel_access_header(summary: &str) -> String {
+    match get() {
+        Locale::De => format!("Zugriff: {summary}"),
+        Locale::En => format!("Access: {summary}"),
+    }
+}
+
 /// The unread messages a card does not show: "{count} weitere".
 pub fn overview_more(count: u64) -> String {
     let n = crate::intl::count(count);
@@ -237,6 +303,24 @@ pub fn overview_more_channels(count: u64) -> String {
             count,
             format!("{n} more channel"),
             format!("{n} more channels"),
+        ),
+    }
+}
+
+/// The category dialog's offer to give its channels that differ its lists
+/// too (GEL-95): "Auch auf {count} Kanäle übertragen".
+pub fn category_apply(count: u64) -> String {
+    let n = crate::intl::count(count);
+    match get() {
+        Locale::De => plural(
+            count,
+            format!("Auch auf {n} Kanal übertragen"),
+            format!("Auch auf {n} Kanäle übertragen"),
+        ),
+        Locale::En => plural(
+            count,
+            format!("Also apply to {n} channel"),
+            format!("Also apply to {n} channels"),
         ),
     }
 }

@@ -3,6 +3,7 @@
 import type { ProfileCard } from "../auth/types.ts";
 
 export type Permission =
+  | "administrator"
   | "manage_server"
   | "manage_channels"
   | "manage_messages"
@@ -11,7 +12,15 @@ export type Permission =
   | "join_voice"
   | "go_live"
   | "mention_everyone"
-  | "moderate_members";
+  | "moderate_members"
+  | "create_invites"
+  | "add_reactions"
+  | "embed_links"
+  | "read_history"
+  | "speak"
+  | "camera"
+  | "voice_activity"
+  | "view_channels";
 
 export type Role = "owner" | "member";
 
@@ -36,11 +45,21 @@ export type Server = {
   blocked: boolean;
 };
 
+/** A category carries a channel's two role lists (GEL-95): new channels in
+ * it start with them, and "Auch auf … übertragen" sets them on its
+ * channels. Absent from a server before v0.19: open to everyone (remove in
+ * v0.20). */
 export type Category = {
   id: string;
   server_id: string;
   name: string;
   created_at: string;
+  /** Who sees new channels, as `Channel.limited`. */
+  limited?: boolean;
+  role_ids?: string[];
+  /** Who writes or speaks in new channels, as `Channel.send_limited`. */
+  send_limited?: boolean;
+  send_role_ids?: string[];
 };
 
 export type Channel = {
@@ -50,11 +69,21 @@ export type Channel = {
   name: string;
   kind: ChannelKind;
   created_at: string;
-  /** Seen only by the owner and holders of one of `role_ids`. A limited
-   * channel whose last role was deleted is the owner's alone. */
+  /** Seen only by the owner, administrators, holders of one of `role_ids`
+   * and the `member_ids`. Limited with neither: "Nur Inhaber". */
   limited: boolean;
   /** The roles a limited channel is for; empty when it is not limited. */
   role_ids: string[];
+  /** The single members a limited channel is opened to (GEL-99), by user
+   * id; empty when it is not limited. Absent from a server before v0.19. */
+  member_ids?: string[];
+  /** Who writes in a text channel, who speaks in a voice channel (GEL-92):
+   * only the owner, administrators and holders of one of `send_role_ids`.
+   * A list whose last role was deleted leaves the owner and administrators.
+   * Absent from a server before v0.19: everyone who sees the channel. */
+  send_limited?: boolean;
+  /** The roles of a `send_limited` channel; empty when it is not. */
+  send_role_ids?: string[];
 };
 
 export type Member = Pick<
@@ -70,9 +99,24 @@ export type Member = Pick<
   role_ids: string[];
 };
 
-/** The six role colours, as the API stores them. */
-export type RoleColor =
-  "amber" | "blue" | "green" | "pink" | "violet" | "coral";
+/** The twelve colours a role can show (GEL-323). */
+export type PaletteColor =
+  | "amber"
+  | "blue"
+  | "green"
+  | "pink"
+  | "violet"
+  | "coral"
+  | "red"
+  | "yellow"
+  | "lime"
+  | "teal"
+  | "indigo"
+  | "fuchsia";
+
+/** A role's colour as the API stores it: a palette colour, or "none" for a
+ * role without one. `paletteColor` in roles.ts tells which. */
+export type RoleColor = PaletteColor | "none";
 
 /** A custom role. "Alle Mitglieder" (`member_permissions`) and the owner
  * are fixed and never one of these. */
@@ -83,6 +127,12 @@ export type ServerRole = {
   color: RoleColor;
   permissions: Permission[];
   position: number;
+  /** "In der Mitgliederliste getrennt anzeigen" (GEL-321): online holders
+   * are listed under the role. */
+  hoist: boolean;
+  /** "Jeder darf diese Rolle erwähnen" (GEL-107): anyone may mention it;
+   * else only who may use `@everyone`. */
+  mentionable: boolean;
   created_at: string;
 };
 
@@ -124,16 +174,51 @@ export type CreateChannelInput = {
   name: string;
   kind: ChannelKind;
   category_id: string | null;
-  /** Limits the new channel to these roles; absent or `[]`: everyone. */
+  /** Who sees it: `limited` with these roles and single members (GEL-99);
+   * absent: everyone. */
+  limited?: boolean;
   role_ids?: string[];
+  member_ids?: string[];
+  /** Who writes (text) or speaks (voice): `send_limited` with these roles;
+   * absent: everyone who sees it. */
+  send_limited?: boolean;
+  send_role_ids?: string[];
+};
+
+export type CreateCategoryInput = {
+  name: string;
+  /** The lists as on a channel, without single members: a list left out
+   * is open; `limited` with no roles is "Nur Inhaber" (GEL-99). */
+  limited?: boolean;
+  role_ids?: string[];
+  send_limited?: boolean;
+  send_role_ids?: string[];
+};
+
+export type UpdateCategoryInput = {
+  name?: string;
+  /** As on a channel, without single members: a list left out stays as
+   * it is. */
+  limited?: boolean;
+  role_ids?: string[];
+  send_limited?: boolean;
+  send_role_ids?: string[];
 };
 
 export type UpdateChannelInput = {
   name?: string;
   /** `null` detaches the channel from its category. */
   category_id?: string | null;
-  /** `[]` opens the channel to everyone; a list limits it to those roles. */
+  /** Who sees it (GEL-99): a field left out keeps its value; without
+   * `limited` the channel is limited when a list is not empty. `limited`
+   * with both lists empty is "Nur Inhaber". */
+  limited?: boolean;
   role_ids?: string[];
+  member_ids?: string[];
+  /** Who writes or speaks, by the same rules: `send_limited` with no
+   * `send_role_ids` is "Nur Administratoren". */
+  send_limited?: boolean;
+  send_role_ids?: string[];
 };
 
 export type UpdateServerInput = {
@@ -159,6 +244,8 @@ export type CreateRoleInput = {
   name: string;
   color: RoleColor;
   permissions?: Permission[];
+  hoist?: boolean;
+  mentionable?: boolean;
 };
 
 /** Full replacement of the fields given. */
@@ -166,9 +253,24 @@ export type UpdateRoleInput = {
   name?: string;
   color?: RoleColor;
   permissions?: Permission[];
+  hoist?: boolean;
+  mentionable?: boolean;
 };
 
 export type MemberRoles = {
   user_id: string;
   role_ids: string[];
+};
+
+/** Members a role is given to and taken from in one request (GEL-88). */
+export type RoleMembersChange = {
+  roleId: string;
+  add: string[];
+  remove: string[];
+};
+
+/** Every holder of the role after the change, sorted by user id. */
+export type RoleMembers = {
+  role_id: string;
+  user_ids: string[];
 };

@@ -8,8 +8,10 @@ import {
   createChannelOptions,
   createRoleOptions,
   deleteRoleOptions,
+  duplicateRoleOptions,
   isPendingId,
   refetchOnAccessChange,
+  reorderRolesOptions,
   serverKeys,
   setMemberRolesOptions,
   updateChannelOptions,
@@ -45,6 +47,8 @@ const role = (
   color: "blue",
   permissions,
   position,
+  hoist: false,
+  mentionable: false,
   created_at,
 });
 const member = (user_id: string, role_ids: string[] = []): Member => ({
@@ -187,6 +191,55 @@ describe("useCreateRole", () => {
     );
     await observer.mutate({ name: "Neu", color: "amber" }).catch(() => null);
     expect(cachedDetail().roles).toEqual([moderation, regulars]);
+  });
+});
+
+describe("useDuplicateRole (GEL-323)", () => {
+  it("puts the copy right below its role and in its channels, once", async () => {
+    const copy = role("r-copy", "Moderation (Kopie)", 1, ["moderate_members"]);
+    respond = () => json(copy, 201);
+    const observer = new MutationObserver(
+      client,
+      duplicateRoleOptions(client, "s1"),
+    );
+    await observer.mutate({ id: "r-mod", name: "Moderation (Kopie)" });
+
+    expect(requests.at(-1)).toEqual({
+      method: "POST",
+      path: "/api/roles/r-mod/duplicate",
+      body: { name: "Moderation (Kopie)" },
+    });
+    expect(cachedDetail().roles).toEqual([
+      moderation,
+      { ...regulars, position: 2 },
+      copy,
+    ]);
+    expect(cachedDetail().channels[0]!.role_ids).toEqual(["r-mod", "r-copy"]);
+    // Nobody holds the copy.
+    expect(cachedDetail().members.map((m) => m.role_ids)).toEqual([
+      [],
+      ["r-mod"],
+      [],
+    ]);
+
+    // A read that brought the copy already is left as it is.
+    await observer.mutate({ id: "r-mod", name: "Moderation (Kopie)" });
+    expect(cachedDetail().roles).toHaveLength(3);
+    expect(cachedDetail().roles[1]!.position).toBe(2);
+  });
+
+  it("says so and changes nothing when the server refuses", async () => {
+    clearToasts();
+    respond = failure;
+    const observer = new MutationObserver(
+      client,
+      duplicateRoleOptions(client, "s1"),
+    );
+    await observer
+      .mutate({ id: "r-mod", name: "Moderation (Kopie)" })
+      .catch(() => null);
+    expect(cachedDetail()).toEqual(detail);
+    expect(useToasts.getState().toasts).toHaveLength(1);
   });
 });
 
@@ -405,6 +458,113 @@ describe("useSetMemberRoles", () => {
       .mutate({ userId: "mira", roleIds: ["r-reg"] })
       .catch(() => null);
     expect(cachedDetail()).toEqual(detail);
+  });
+});
+
+describe("useReorderRoles (GEL-317)", () => {
+  beforeEach(() => clearToasts());
+
+  it("renumbers the roles at once, sends the whole order and keeps the answer", async () => {
+    const reply = held();
+    respond = () => reply.promise;
+    client.setQueryData(keys().detail, {
+      ...detail,
+      members: [...detail.members, member("tom", ["r-mod", "r-reg"])],
+    });
+    const observer = new MutationObserver(
+      client,
+      reorderRolesOptions(client, me.id, "s1"),
+    );
+    const done = observer.mutate(["r-reg", "r-mod"]);
+
+    await vi.waitFor(() =>
+      expect(cachedDetail().roles.map((r) => [r.id, r.position])).toEqual([
+        ["r-mod", 1],
+        ["r-reg", 0],
+      ]),
+    );
+    // A member's roles follow the new order.
+    expect(
+      cachedDetail().members.find((m) => m.user_id === "tom")!.role_ids,
+    ).toEqual(["r-reg", "r-mod"]);
+    expect(requests.at(-1)).toEqual({
+      method: "PUT",
+      path: "/api/servers/s1/roles/order",
+      body: { role_ids: ["r-reg", "r-mod"] },
+    });
+
+    reply.resolve(
+      json([
+        { ...regulars, position: 0 },
+        { ...moderation, position: 1 },
+      ]),
+    );
+    await done;
+    expect(cachedDetail().roles.map((r) => [r.id, r.position])).toEqual([
+      ["r-mod", 1],
+      ["r-reg", 0],
+    ]);
+  });
+
+  it("rolls back and says why when the server refuses", async () => {
+    respond = () =>
+      json(
+        {
+          error: "role_hierarchy",
+          message:
+            "This role or member is ranked at or above your highest role.",
+        },
+        403,
+      );
+    const observer = new MutationObserver(
+      client,
+      reorderRolesOptions(client, me.id, "s1"),
+    );
+    await observer.mutate(["r-reg", "r-mod"]).catch(() => null);
+    expect(cachedDetail()).toEqual(detail);
+    expect(useToasts.getState().toasts.map((t) => t.message)).toEqual([
+      "Rollen nicht gespeichert. Das geht nur bei Rollen und Mitgliedern unter deiner höchsten Rolle.",
+    ]);
+  });
+});
+
+describe("role hierarchy refusals (GEL-317)", () => {
+  beforeEach(() => clearToasts());
+
+  it("name what the server refused when a role is not saved", async () => {
+    const refusals = [
+      [
+        "permission_not_held",
+        "Du kannst nur Rechte vergeben, die du selbst hast.",
+      ],
+      [
+        "own_manage_server",
+        "Du kannst dir „Server verwalten“ nicht selbst wegnehmen.",
+      ],
+      [
+        "role_hierarchy",
+        "Das geht nur bei Rollen und Mitgliedern unter deiner höchsten Rolle.",
+      ],
+      [
+        "administrator_owner_only",
+        "Nur der Inhaber kann „Administrator“ vergeben oder wegnehmen.",
+      ],
+    ] as const;
+    // One at a time: the toasts keep only the newest few.
+    for (const [code, text] of refusals) {
+      clearToasts();
+      respond = () => json({ error: code, message: code }, 403);
+      const observer = new MutationObserver(
+        client,
+        updateRoleOptions(client, me.id, "s1"),
+      );
+      await observer
+        .mutate({ id: "r-reg", patch: { permissions: ["manage_server"] } })
+        .catch(() => null);
+      expect(useToasts.getState().toasts.map((t) => t.message)).toEqual([
+        `Rolle nicht gespeichert. ${text}`,
+      ]);
+    }
   });
 });
 

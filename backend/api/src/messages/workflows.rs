@@ -11,7 +11,10 @@ use serde::{Deserialize, Serialize};
 use sqlx::FromRow;
 use uuid::Uuid;
 
-use super::{Bound, Message, MessagePage, MessageRow, messaging_channel, resolve_bound, validate};
+use super::{
+    Bound, Message, MessagePage, MessageRow, messaging_channel, resolve_bound, validate,
+    written_from,
+};
 use crate::{
     attachments,
     auth::session::CurrentUser,
@@ -463,7 +466,7 @@ async fn search(
     Id(channel_id): Id,
     Query(params): Query<SearchParams>,
 ) -> Result<Json<MessagePage>, ApiError> {
-    messaging_channel(&state.db, channel_id, user.id).await?;
+    let access = messaging_channel(&state.db, channel_id, user.id).await?;
     let mut fields = FieldErrors::new();
     let q = params.q.as_deref().unwrap_or_default().trim();
     if q.is_empty() {
@@ -496,6 +499,9 @@ async fn search(
                 AND to_tsvector('simple',m.sender_only_content) @@ websearch_to_tsquery('simple',$2)))
           AND ($3::timestamptz IS NULL OR (m.created_at,m.id)<($3,$4))
           AND (NOT m.sender_only OR m.author_id=$6)
+          AND ",
+        written_from!("7"),
+        "
         ORDER BY m.created_at DESC,m.id DESC LIMIT $5"
     ))
     .bind(channel_id)
@@ -504,6 +510,7 @@ async fn search(
     .bind(bound.map(|b| b.1))
     .bind(limit + 1)
     .bind(user.id)
+    .bind(access.history_from())
     .fetch_all(&state.db)
     .await?;
     let has_more = rows.len() as i64 > limit;
@@ -514,7 +521,7 @@ async fn search(
         .collect();
     messages.reverse();
     attachments::for_messages(&state.db, &mut messages).await?;
-    super::replies::for_messages(&state.db, &mut messages, Some(user.id)).await?;
+    super::replies::for_messages(&state.db, &mut messages, Some(access.reader(user.id))).await?;
     crate::previews::for_messages(&state.db, &mut messages).await?;
     Ok(Json(MessagePage { messages, has_more }))
 }
@@ -534,13 +541,20 @@ async fn context(
     CurrentUser(user): CurrentUser,
     Ids(channel_id, message_id): Ids,
 ) -> Result<Json<MessageContext>, ApiError> {
-    messaging_channel(&state.db, channel_id, user.id).await?;
+    let access = messaging_channel(&state.db, channel_id, user.id).await?;
+    // Without `read_history` the target and what is around it start at the
+    // caller's join (GEL-329): an older target is not found.
     let rows: Vec<MessageRow> = sqlx::query_as(concat!(
-        "WITH target AS (SELECT created_at,id FROM messages WHERE channel_id=$1 AND id=$2
-            AND (NOT sender_only OR author_id=$3)),
+        "WITH target AS (SELECT m.created_at,m.id FROM messages m WHERE m.channel_id=$1 AND m.id=$2
+            AND (NOT m.sender_only OR m.author_id=$3) AND ",
+        written_from!("4"),
+        "),
         selected AS (
           (SELECT m.id FROM messages m,target t WHERE m.channel_id=$1
              AND (m.created_at,m.id)<(t.created_at,t.id) AND (NOT m.sender_only OR m.author_id=$3)
+             AND ",
+        written_from!("4"),
+        "
            ORDER BY m.created_at DESC,m.id DESC LIMIT 30)
           UNION ALL
           (SELECT m.id FROM messages m,target t WHERE m.channel_id=$1
@@ -554,6 +568,7 @@ async fn context(
     .bind(channel_id)
     .bind(message_id)
     .bind(user.id)
+    .bind(access.history_from())
     .fetch_all(&state.db)
     .await?;
     let mut messages: Vec<Message> = rows.into_iter().map(Message::from).collect();
@@ -562,7 +577,7 @@ async fn context(
     let last = messages.last().expect("nonempty snapshot");
     let after = format!("{}|{}", last.created_at.to_rfc3339(), last.id);
     attachments::for_messages(&state.db, &mut messages).await?;
-    super::replies::for_messages(&state.db, &mut messages, Some(user.id)).await?;
+    super::replies::for_messages(&state.db, &mut messages, Some(access.reader(user.id))).await?;
     crate::previews::for_messages(&state.db, &mut messages).await?;
     Ok(Json(MessageContext {
         target_id: message_id,

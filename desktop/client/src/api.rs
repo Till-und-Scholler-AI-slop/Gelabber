@@ -489,22 +489,37 @@ impl Http {
 
     // ---------------------------------------------- categories, channels
 
-    pub async fn create_category(&self, server: Uuid, name: &str) -> Result<Category> {
+    /// `category.name` is required here; an absent role list is open.
+    pub async fn create_category(
+        &self,
+        server: Uuid,
+        category: &CategoryPatch,
+    ) -> Result<Category> {
         self.send(
             Method::POST,
             &format!("/servers/{server}/categories"),
-            &json!({"name": name}),
+            category,
         )
         .await
     }
 
-    pub async fn rename_category(&self, id: Uuid, name: &str) -> Result<Category> {
-        self.send(
-            Method::PATCH,
-            &format!("/categories/{id}"),
-            &json!({"name": name}),
-        )
-        .await
+    pub async fn update_category(&self, id: Uuid, patch: &CategoryPatch) -> Result<Category> {
+        self.send(Method::PATCH, &format!("/categories/{id}"), patch)
+            .await
+    }
+
+    /// Sets both role lists of the `channels` to the category's current
+    /// ones (GEL-95, `204`). Each must be a channel in it the caller sees,
+    /// else `422` with `channel_ids` `invalid` and nothing changes.
+    pub async fn apply_category_access(&self, id: Uuid, channels: &[Uuid]) -> Result<()> {
+        let _: serde_json::Value = self
+            .send(
+                Method::POST,
+                &format!("/categories/{id}/apply-access"),
+                &json!({ "channel_ids": channels }),
+            )
+            .await?;
+        Ok(())
     }
 
     /// Its channels stay, uncategorised.
@@ -514,15 +529,15 @@ impl Http {
     }
 
     /// `kind` is text or voice; text names are normalised by the server.
-    /// `role_ids` limits the new channel to those roles; `None` or `[]`:
-    /// everyone.
+    /// `lists` limits who sees it and who writes or speaks in it; a list
+    /// left out is open.
     pub async fn create_channel(
         &self,
         server: Uuid,
         name: &str,
         kind: ChannelKind,
         category: Option<Uuid>,
-        role_ids: Option<&[Uuid]>,
+        lists: &ChannelLists,
     ) -> Result<Channel> {
         let kind = match kind {
             ChannelKind::Voice => "voice",
@@ -531,8 +546,9 @@ impl Http {
         // The web always sends `category_id`, "" for none.
         let category = category.map(|c| c.to_string()).unwrap_or_default();
         let mut body = json!({"name": name, "kind": kind, "category_id": category});
-        if let Some(role_ids) = role_ids {
-            body["role_ids"] = json!(role_ids);
+        if let (Some(body), serde_json::Value::Object(lists)) = (body.as_object_mut(), json!(lists))
+        {
+            body.extend(lists);
         }
         self.send(Method::POST, &format!("/servers/{server}/channels"), &body)
             .await
@@ -997,6 +1013,18 @@ impl Http {
             .await
     }
 
+    /// `POST /api/roles/{id}/duplicate` (v0.19, GEL-323): a copy named
+    /// `name` with the role's colour, flags, listing apart and channels,
+    /// ranked right below it, without its members.
+    pub async fn duplicate_role(&self, id: Uuid, name: &str) -> Result<ServerRole> {
+        self.send(
+            Method::POST,
+            &format!("/roles/{id}/duplicate"),
+            &json!({"name": name}),
+        )
+        .await
+    }
+
     pub async fn update_role(&self, id: Uuid, patch: &RolePatch) -> Result<ServerRole> {
         self.send(Method::PATCH, &format!("/roles/{id}"), patch)
             .await
@@ -1006,6 +1034,17 @@ impl Http {
     pub async fn delete_role(&self, id: Uuid) -> Result<()> {
         self.send_empty(Method::DELETE, &format!("/roles/{id}"))
             .await
+    }
+
+    /// `PUT /api/servers/{id}/roles/order`: every custom role, highest
+    /// first. The answer is the roles in their new order.
+    pub async fn reorder_roles(&self, server: Uuid, role_ids: &[Uuid]) -> Result<Vec<ServerRole>> {
+        self.send(
+            Method::PUT,
+            &format!("/servers/{server}/roles/order"),
+            &json!({"role_ids": role_ids}),
+        )
+        .await
     }
 
     /// Full replacement of a member's custom roles.
@@ -1019,6 +1058,23 @@ impl Http {
             Method::PUT,
             &format!("/servers/{server}/members/{user}/roles"),
             &json!({"role_ids": role_ids}),
+        )
+        .await
+    }
+
+    /// `POST /api/roles/{id}/members`: gives the role to `add` and takes it
+    /// from `remove` (at most 50 together), in one write. The answer is
+    /// every holder after it.
+    pub async fn set_role_members(
+        &self,
+        role: Uuid,
+        add: &[Uuid],
+        remove: &[Uuid],
+    ) -> Result<RoleMembers> {
+        self.send(
+            Method::POST,
+            &format!("/roles/{role}/members"),
+            &json!({"add": add, "remove": remove}),
         )
         .await
     }
@@ -1095,15 +1151,9 @@ impl Http {
     // --------------------------------------------------------------- notice
 
     /// `GET /api/notice` (GEL-308): the operator's notice for everyone,
-    /// if one is up. A server before v0.18 answers 404, which means none:
-    /// the app may talk to a server one minor version older (remove in
-    /// v0.19).
+    /// if one is up.
     pub async fn notice(&self) -> Result<Option<OperatorNotice>> {
-        match self.get::<NoticeAnswer>("/notice").await {
-            Ok(answer) => Ok(answer.notice),
-            Err(error) if error.status() == Some(404) => Ok(None),
-            Err(error) => Err(error),
-        }
+        Ok(self.get::<NoticeAnswer>("/notice").await?.notice)
     }
 
     pub async fn withdraw_request(&self, server: Uuid) -> Result<()> {
@@ -1302,11 +1352,10 @@ mod tests {
         assert_eq!(fetch(&closed), PublicPages::default());
     }
 
-    /// `GET /api/notice` (GEL-308): the notice up, none, and none from a
-    /// server older than the notice, which has no such route. Any other
-    /// failure stays one.
+    /// `GET /api/notice` (GEL-308): the notice up, or none. A failure
+    /// stays one.
     #[test]
-    fn the_notice_of_an_older_server_is_none() {
+    fn the_notice_is_read_and_a_failure_stays_one() {
         let runtime = tokio::runtime::Runtime::new().unwrap();
         let notice = |reply: &'static str| {
             let (base, seen) = serve(reply);
@@ -1332,9 +1381,6 @@ mod tests {
         assert_eq!(up.id, Uuid::from_u128(7));
         assert_eq!(up.kind, NoticeKind::Outage);
         assert_eq!(notice(ok(r#"{"notice":null}"#)).unwrap(), None);
-        let older =
-            notice("HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
-        assert_eq!(older.unwrap(), None);
         let failed = notice(
             "HTTP/1.1 500 Internal Server Error\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
         );
@@ -1610,6 +1656,79 @@ mod tests {
             assert_eq!(line, &format!("{want_line} HTTP/1.1"));
             assert_eq!(body, want_body, "{line}");
         }
+    }
+
+    /// The role order goes whole to its route, highest first, and the
+    /// answer's roles come back in their new order (GEL-317).
+    #[test]
+    fn the_role_order_goes_to_its_route() {
+        let runtime = tokio::runtime::Runtime::new().unwrap();
+        let (base, seen) = fake_api(|_| {
+            let role = |n: u128, position: i32| {
+                serde_json::json!({
+                    "id": Uuid::from_u128(n), "server_id": Uuid::from_u128(1),
+                    "name": format!("r{n}"), "color": "blue", "permissions": [],
+                    "position": position, "created_at": "2026-10-01T00:00:00Z",
+                })
+            };
+            (
+                "200 OK",
+                serde_json::json!([role(3, 0), role(2, 1)]).to_string(),
+            )
+        });
+        let http = Http::new(&base).unwrap();
+        let (a, b) = (Uuid::from_u128(2), Uuid::from_u128(3));
+        let roles = runtime
+            .block_on(http.reorder_roles(Uuid::from_u128(1), &[b, a]))
+            .unwrap();
+        assert_eq!(
+            roles.iter().map(|r| (r.id, r.position)).collect::<Vec<_>>(),
+            [(b, 0), (a, 1)]
+        );
+        let seen = seen.lock();
+        assert_eq!(
+            seen.as_slice(),
+            [(
+                "PUT /api/servers/00000000-0000-0000-0000-000000000001/roles/order HTTP/1.1"
+                    .to_owned(),
+                format!(r#"{{"role_ids":["{b}","{a}"]}}"#),
+            )]
+        );
+    }
+
+    /// "Rolle duplizieren" sends the copy's name to the source's route and
+    /// reads the copy from the answer (GEL-323).
+    #[test]
+    fn a_duplicate_goes_to_its_route() {
+        let runtime = tokio::runtime::Runtime::new().unwrap();
+        let (base, seen) = fake_api(|_| {
+            (
+                "201 Created",
+                serde_json::json!({
+                    "id": Uuid::from_u128(4), "server_id": Uuid::from_u128(1),
+                    "name": "Moderation (Kopie)", "color": "none", "permissions": [],
+                    "position": 1, "hoist": true, "created_at": "2026-10-01T00:00:00Z",
+                })
+                .to_string(),
+            )
+        });
+        let http = Http::new(&base).unwrap();
+        let copy = runtime
+            .block_on(http.duplicate_role(Uuid::from_u128(2), "Moderation (Kopie)"))
+            .unwrap();
+        assert_eq!(
+            (copy.id, copy.color, copy.position),
+            (Uuid::from_u128(4), RoleColor::NoColor, 1)
+        );
+        let seen = seen.lock();
+        assert_eq!(
+            seen.as_slice(),
+            [(
+                "POST /api/roles/00000000-0000-0000-0000-000000000002/duplicate HTTP/1.1"
+                    .to_owned(),
+                r#"{"name":"Moderation (Kopie)"}"#.to_owned(),
+            )]
+        );
     }
 
     /// The directory's refusals keep their codes and copy.

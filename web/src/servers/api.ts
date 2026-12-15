@@ -12,15 +12,19 @@ import type {
   Ban,
   Category,
   Channel,
+  CreateCategoryInput,
   CreateChannelInput,
   CreateInviteInput,
   CreateRoleInput,
   Invite,
   InvitePreview,
   MemberRoles,
+  RoleMembers,
+  RoleMembersChange,
   Server,
   ServerDetail,
   ServerRole,
+  UpdateCategoryInput,
   UpdateChannelInput,
   UpdateRoleInput,
   UpdateServerInput,
@@ -67,17 +71,44 @@ export const deleteServer = (id: string) =>
 export const leaveServer = (id: string) =>
   api<null>(`/servers/${id}/leave`, { method: "POST" });
 
-export const createCategory = (serverId: string, name: string) =>
+export const createCategory = (serverId: string, input: CreateCategoryInput) =>
   api<Category>(`/servers/${serverId}/categories`, {
     method: "POST",
-    body: { name },
+    body: input,
   });
 
-export const updateCategory = (id: string, name: string) =>
-  api<Category>(`/categories/${id}`, { method: "PATCH", body: { name } });
+export const updateCategory = (id: string, patch: UpdateCategoryInput) =>
+  api<Category>(`/categories/${id}`, { method: "PATCH", body: patch });
+
+/** Gives the listed channels of the category its two role lists (GEL-95). */
+export const applyCategoryAccess = (id: string, channelIds: string[]) =>
+  api<null>(`/categories/${id}/apply-access`, {
+    method: "POST",
+    body: { channel_ids: channelIds },
+  });
 
 export const deleteCategory = (id: string) =>
   api<null>(`/categories/${id}`, { method: "DELETE" });
+
+/** Who sees, writes in or speaks in a channel: the fields given. */
+function accessFields(
+  input: Pick<
+    UpdateChannelInput,
+    "limited" | "role_ids" | "member_ids" | "send_limited" | "send_role_ids"
+  >,
+) {
+  return Object.fromEntries(
+    (
+      [
+        "limited",
+        "role_ids",
+        "member_ids",
+        "send_limited",
+        "send_role_ids",
+      ] as const
+    ).flatMap((key) => (input[key] !== undefined ? [[key, input[key]]] : [])),
+  );
+}
 
 export const createChannel = (serverId: string, input: CreateChannelInput) =>
   api<unknown>(`/servers/${serverId}/channels`, {
@@ -86,7 +117,7 @@ export const createChannel = (serverId: string, input: CreateChannelInput) =>
       name: input.name,
       kind: input.kind,
       category_id: input.category_id ?? "",
-      ...(input.role_ids !== undefined ? { role_ids: input.role_ids } : {}),
+      ...accessFields(input),
     },
   }).then(wholeChannel);
 
@@ -98,7 +129,7 @@ export const updateChannel = (id: string, patch: UpdateChannelInput) =>
       ...(patch.category_id !== undefined
         ? { category_id: patch.category_id ?? "" }
         : {}),
-      ...(patch.role_ids !== undefined ? { role_ids: patch.role_ids } : {}),
+      ...accessFields(patch),
     },
   }).then(wholeChannel);
 
@@ -151,11 +182,27 @@ export const createRole = (serverId: string, input: CreateRoleInput) =>
     body: input,
   });
 
+/** Needs `manage_server`; the copy ranks right below the role, with its
+ * colour, flags and channels but no holders (GEL-323). */
+export const duplicateRole = (id: string, name: string) =>
+  api<ServerRole>(`/roles/${id}/duplicate`, {
+    method: "POST",
+    body: { name },
+  });
+
 export const updateRole = (id: string, patch: UpdateRoleInput) =>
   api<ServerRole>(`/roles/${id}`, { method: "PATCH", body: patch });
 
 export const deleteRole = (id: string) =>
   api<null>(`/roles/${id}`, { method: "DELETE" });
+
+/** Every custom role id once, highest first; the answer is the roles in
+ * their new order (GEL-317). */
+export const reorderRoles = (serverId: string, roleIds: string[]) =>
+  api<ServerRole[]>(`/servers/${serverId}/roles/order`, {
+    method: "PUT",
+    body: { role_ids: roleIds },
+  });
 
 /** Full replacement of a member's custom roles. */
 export const setMemberRoles = (
@@ -166,6 +213,14 @@ export const setMemberRoles = (
   api<MemberRoles>(`/servers/${serverId}/members/${userId}/roles`, {
     method: "PUT",
     body: { role_ids: roleIds },
+  });
+
+/** Gives the role to `add` and takes it from `remove` (GEL-88); the answer
+ * is every holder after the change. */
+export const setRoleMembers = ({ roleId, add, remove }: RoleMembersChange) =>
+  api<RoleMembers>(`/roles/${roleId}/members`, {
+    method: "POST",
+    body: { add, remove },
   });
 
 /** The owner hands the server to another member (#519); the answer is the

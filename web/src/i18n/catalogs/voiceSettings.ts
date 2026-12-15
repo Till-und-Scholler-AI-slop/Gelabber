@@ -212,6 +212,8 @@ export const voiceSettings = defineCatalog(
     "quick.namesAfterPermission":
       "Namen zeigt der Browser erst nach deiner Erlaubnis.",
     "quick.noKey": "Keine Taste festgelegt. Das Mikrofon bleibt stumm.",
+    "ptt.onlyHere":
+      "Dieser Server erlaubt keine Sprachaktivität, hier gilt nur Push-to-Talk. Deine Wahl gilt wieder in anderen Servern.",
     "quick.allSettings": "Alle Audioeinstellungen →",
     "quick.sendLevel": "Pegel, den die anderen hören",
     "quick.noiseFilter": "Rauschfilter",
@@ -443,6 +445,8 @@ export const voiceSettings = defineCatalog(
     "quick.namesAfterPermission":
       "Your browser shows names once you allow access.",
     "quick.noKey": "No key set. Your microphone stays muted.",
+    "ptt.onlyHere":
+      "This server doesn’t allow voice activity, so only push to talk works here. Your choice applies again on other servers.",
     "quick.allSettings": "All audio settings →",
     "quick.sendLevel": "Level the others hear",
     "quick.noiseFilter": "Noise filter",

@@ -104,12 +104,25 @@ async fn creating_a_server_makes_the_caller_owner_with_a_chat_and_a_voice_room(p
     let permissions = server["permissions"].as_array().unwrap();
     assert_eq!(
         permissions.len(),
-        9,
+        18,
         "owner holds every flag: {permissions:?}"
     );
     assert_eq!(
         server["member_permissions"],
-        json!(["send_messages", "send_files", "join_voice", "go_live"]),
+        json!([
+            "view_channels",
+            "create_invites",
+            "send_messages",
+            "send_files",
+            "add_reactions",
+            "embed_links",
+            "read_history",
+            "join_voice",
+            "speak",
+            "camera",
+            "voice_activity",
+            "go_live"
+        ]),
         "default member mask"
     );
     assert_eq!(server["categories"].as_array().unwrap().len(), 2);
@@ -283,7 +296,20 @@ async fn invite_link_brings_a_signed_in_user_into_the_server(pool: PgPool) {
     assert_eq!(joined.body["role"], "member");
     assert_eq!(
         joined.body["permissions"],
-        json!(["send_messages", "send_files", "join_voice", "go_live"])
+        json!([
+            "view_channels",
+            "create_invites",
+            "send_messages",
+            "send_files",
+            "add_reactions",
+            "embed_links",
+            "read_history",
+            "join_voice",
+            "speak",
+            "camera",
+            "voice_activity",
+            "go_live"
+        ])
     );
 
     let list = member.send(Method::GET, "/api/servers", None).await;
@@ -469,6 +495,51 @@ async fn members_can_create_invites_but_only_managers_list_or_revoke_others(pool
         "revoked links are gone: {remaining:?}"
     );
     assert_eq!(remaining.len(), 1, "the link the member joined with stays");
+}
+
+/// GEL-327: without `create_invites` a member makes no new link, and the
+/// links they made before still bring people in.
+#[sqlx::test]
+async fn without_create_invites_no_new_link_but_old_links_still_work(pool: PgPool) {
+    let (mut owner, mut member) = two_users(pool.clone()).await;
+    let server = server_with_member(&mut owner, &mut member).await;
+    let id = id_of(&server);
+    let earlier = create_invite(&mut member, &id, json!({})).await;
+
+    let res = owner
+        .send(
+            Method::PATCH,
+            &format!("/api/servers/{id}"),
+            Some(json!({ "member_permissions": ["view_channels", "send_messages"] })),
+        )
+        .await;
+    assert_eq!(res.status, StatusCode::OK, "{}", res.body);
+
+    let res = member
+        .send(
+            Method::POST,
+            &format!("/api/servers/{id}/invites"),
+            Some(json!({})),
+        )
+        .await;
+    assert_eq!(res.status, StatusCode::FORBIDDEN, "{}", res.body);
+    assert_eq!(res.body["error"], "forbidden");
+    create_invite(&mut owner, &id, json!({})).await;
+
+    let mut cara = Client::new(pool);
+    cara.bootstrap().await;
+    let res = cara
+        .register("cara@example.com", "password123", "Cara")
+        .await;
+    assert_eq!(res.status, StatusCode::CREATED, "{}", res.body);
+    let res = cara
+        .send(
+            Method::POST,
+            &format!("/api/invites/{}/join", earlier["code"].as_str().unwrap()),
+            None,
+        )
+        .await;
+    assert_eq!(res.status, StatusCode::OK, "{}", res.body);
 }
 
 fn codes(list: &Value) -> Vec<String> {
@@ -844,17 +915,17 @@ async fn member_permission_flags_are_enforced_and_editable(pool: PgPool) {
         .send(
             Method::PATCH,
             &format!("/api/servers/{id}"),
-            Some(json!({ "member_permissions": ["send_messages", "manage_channels"] })),
+            Some(json!({ "member_permissions": ["view_channels", "send_messages", "manage_channels"] })),
         )
         .await;
     assert_eq!(res.status, StatusCode::OK, "{}", res.body);
     assert_eq!(
         res.body["member_permissions"],
-        json!(["manage_channels", "send_messages"]),
+        json!(["view_channels", "manage_channels", "send_messages"]),
         "canonical order, independent of input order"
     );
     assert_eq!(res.body["role"], "owner");
-    assert_eq!(res.body["permissions"].as_array().unwrap().len(), 9);
+    assert_eq!(res.body["permissions"].as_array().unwrap().len(), 18);
 
     let res = member
         .send(
@@ -868,7 +939,7 @@ async fn member_permission_flags_are_enforced_and_editable(pool: PgPool) {
     let mine = member.send(Method::GET, "/api/servers", None).await;
     assert_eq!(
         mine.body[0]["permissions"],
-        json!(["manage_channels", "send_messages"])
+        json!(["view_channels", "manage_channels", "send_messages"])
     );
     assert_eq!(mine.body[0]["role"], "member");
 
@@ -877,7 +948,7 @@ async fn member_permission_flags_are_enforced_and_editable(pool: PgPool) {
         .send(
             Method::PATCH,
             &format!("/api/servers/{id}"),
-            Some(json!({ "member_permissions": ["manage_server"] })),
+            Some(json!({ "member_permissions": ["view_channels", "manage_server"] })),
         )
         .await;
     assert_eq!(res.status, StatusCode::FORBIDDEN);
@@ -898,16 +969,16 @@ async fn member_permission_flags_are_enforced_and_editable(pool: PgPool) {
         .send(
             Method::PATCH,
             &format!("/api/servers/{id}"),
-            Some(json!({ "member_permissions": ["send_messages", "moderate_members"] })),
+            Some(json!({ "member_permissions": ["view_channels", "send_messages", "moderate_members"] })),
         )
         .await;
     assert_eq!(res.status, StatusCode::OK, "{}", res.body);
     assert_eq!(
         res.body["member_permissions"],
-        json!(["moderate_members", "send_messages"])
+        json!(["view_channels", "moderate_members", "send_messages"])
     );
 
-    // Empty set is allowed (read-only members); rename in the same patch.
+    // Empty set is allowed (members who see no channel); rename in the same patch.
     let res = owner
         .send(
             Method::PATCH,
@@ -1362,10 +1433,70 @@ async fn a_former_owner_without_voice_rights_is_detected(pool: PgPool) {
         .send(
             Method::PATCH,
             &format!("/api/servers/{id}"),
-            Some(json!({ "member_permissions": ["send_messages"] })),
+            Some(json!({ "member_permissions": ["view_channels", "send_messages"] })),
         )
         .await;
     assert_eq!(res.status, StatusCode::OK, "{}", res.body);
+    let res = owner
+        .send(
+            Method::POST,
+            &transfer_path(&id),
+            Some(json!({ "user_id": bob })),
+        )
+        .await;
+    assert_eq!(res.status, StatusCode::OK, "{}", res.body);
+    assert!(
+        access::former_owner_lost_voice(&mut conn, sid, ada)
+            .await
+            .unwrap()
+    );
+}
+
+/// GEL-92: the same for a voice room whose "who speaks" list leaves the
+/// former owner out; as owner they spoke everywhere.
+#[sqlx::test]
+async fn a_former_owner_who_may_no_longer_speak_in_a_room_is_detected(pool: PgPool) {
+    use gelabber_api::servers::access;
+
+    let (mut owner, mut member) = two_users(pool.clone()).await;
+    let server = server_with_member(&mut owner, &mut member).await;
+    let id = id_of(&server);
+    let sid: uuid::Uuid = id.parse().unwrap();
+    let ada: uuid::Uuid = owner.user_id().parse().unwrap();
+    let bob = member.user_id().to_owned();
+    let voice = server["channels"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|channel| channel["kind"] == "voice")
+        .expect("a voice channel")["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let res = owner
+        .send(
+            Method::POST,
+            &format!("/api/servers/{id}/roles"),
+            Some(json!({ "name": "Bühne", "color": "blue" })),
+        )
+        .await;
+    assert_eq!(res.status, StatusCode::CREATED, "{}", res.body);
+    let res = owner
+        .send(
+            Method::PATCH,
+            &format!("/api/channels/{voice}"),
+            Some(json!({ "send_role_ids": [res.body["id"]] })),
+        )
+        .await;
+    assert_eq!(res.status, StatusCode::OK, "{}", res.body);
+
+    let mut conn = pool.acquire().await.unwrap();
+    assert!(
+        !access::former_owner_lost_voice(&mut conn, sid, ada)
+            .await
+            .unwrap(),
+        "the owner speaks in every room"
+    );
     let res = owner
         .send(
             Method::POST,
@@ -1407,7 +1538,7 @@ async fn a_rename_reaches_members_once(pool: PgPool) {
 
     for body in [
         json!({ "name": "Keller" }),
-        json!({ "name": "Dachboden", "member_permissions": ["send_messages"] }),
+        json!({ "name": "Dachboden", "member_permissions": ["view_channels", "send_messages"] }),
     ] {
         let res = owner
             .send(Method::PATCH, &format!("/api/servers/{id}"), Some(body))

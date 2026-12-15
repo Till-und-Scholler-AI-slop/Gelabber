@@ -50,6 +50,9 @@ export type Message = {
   mentions: string[];
   /** `@everyone`: every member is mentioned. */
   mention_everyone: boolean;
+  /** The roles the message mentioned with effect (GEL-107), whose holders
+   * are in `mentions`. A server before v0.19 sends none. */
+  mention_roles?: string[];
   /** The message this one answers; absent when it answers none. */
   reply?: Reply | null;
   /** Link previews (#254), added by an edit event after sending. */
@@ -64,6 +67,9 @@ export type Message = {
 export type Reply = {
   id: string;
   deleted: boolean;
+  /** The original is from before the reader joined, and they may not read
+   *  older history (GEL-607). The server also says `deleted`. */
+  unavailable?: boolean;
   author?: { id: string; name: string };
   excerpt?: string;
   has_attachment?: boolean;
@@ -108,7 +114,10 @@ export function asReply(value: unknown): Reply | null {
   if (value === null || typeof value !== "object") return null;
   const reply = value as Partial<Reply>;
   if (typeof reply.id !== "string") return null;
-  if (reply.deleted === true) return { id: reply.id, deleted: true };
+  if (reply.deleted === true)
+    return reply.unavailable === true
+      ? { id: reply.id, deleted: true, unavailable: true }
+      : { id: reply.id, deleted: true };
   const author =
     reply.author &&
     typeof reply.author.id === "string" &&

@@ -1,0 +1,112 @@
+/* A member's roles: the chips and the picker (settings row, profile). */
+.role-chips {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 8px;
+}
+.role-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 24px;
+  padding: 0 10px 0 8px;
+  border-radius: var(--lr-radius-full);
+  background: var(--lr-surface);
+  font: var(--lr-type-meta);
+  color: var(--lr-text);
+}
+.role-chip .role-dot--none {
+  display: none;
+}
+.ui-icon-button.role-picker-button {
+  width: 24px;
+  height: 24px;
+  min-width: 24px;
+  min-height: 24px;
+  border: 1px dashed var(--lr-border-strong);
+  border-radius: 50%;
+  color: var(--lr-muted);
+}
+.ui-icon-button.role-picker-button[aria-expanded="true"] {
+  border-style: solid;
+  border-color: var(--lr-accent);
+  color: var(--lr-text);
+}
+.role-picker {
+  min-width: 216px;
+}
+/* Anchored (not the sheet): the reference's width and its smaller boxes. */
+.ui-popover.role-picker {
+  width: 232px;
+  padding: 12px;
+}
+.ui-popover.role-picker .ui-check {
+  width: 16px;
+  height: 16px;
+}
+.ui-popover.role-picker .ui-check::before {
+  width: 10px;
+  height: 10px;
+}
+.role-picker .ui-choice-text {
+  font: var(--lr-type-body);
+}
+.role-picker__title {
+  padding: 4px 4px 6px;
+  font: var(--lr-type-meta);
+  font-weight: 600;
+  color: var(--lr-text);
+}
+/* The bottom sheet shows the label as its own title. */
+.ui-sheet .role-picker__title {
+  display: none;
+}
+.role-picker__search {
+  margin-bottom: 6px;
+}
+/* Many roles scroll inside the picker, the search stays on top. */
+.role-picker__list {
+  display: flex;
+  flex-direction: column;
+  max-height: min(320px, 50dvh);
+  overflow-y: auto;
+}
+.role-picker__row {
+  padding-inline: 4px;
+}
+.role-picker__role {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+}
+.role-picker__empty {
+  padding: 4px;
+  font: var(--lr-type-meta);
+  color: var(--lr-muted);
+}
+.role-picker__divider {
+  margin: 8px 0 4px;
+  border: 0;
+  border-top: 1px solid var(--lr-border);
+}
+.role-picker__manage {
+  display: flex;
+  align-items: center;
+  width: 100%;
+  min-height: 32px;
+  padding: 0 4px;
+  border-radius: var(--lr-radius-sm);
+  font: var(--lr-type-meta);
+  text-align: left;
+  color: var(--lr-muted);
+  cursor: pointer;
+}
+.role-picker__manage:hover {
+  color: var(--lr-text);
+}
+@media (pointer: coarse) {
+  .role-picker__manage {
+    min-height: 44px;
+  }
+}

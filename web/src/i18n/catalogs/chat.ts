@@ -33,6 +33,10 @@ export const chat = defineCatalog(
     "list.startOfDm": "Anfang der Unterhaltung.",
     "list.startOfChannel": "Anfang des Kanals.",
     "list.startOfVoiceChat": "Anfang des Chats dieses Sprachkanals.",
+    "start.for": "Dieser Kanal ist für {summary}.",
+    "start.ownerOnly": "Dieser Kanal ist nur für den Inhaber.",
+    "start.edit": "Kanal bearbeiten",
+    "start.invite": "Leute einladen",
     "day.today": "Heute",
     "day.yesterday": "Gestern",
     "delete.titleOwn": "Nachricht löschen?",
@@ -65,9 +69,6 @@ export const chat = defineCatalog(
     "row.editFailed": "Änderung nicht gespeichert.",
     "row.sending": "Wird gesendet…",
     "row.notSent": "Nicht gesendet",
-    "row.unclear": "Status unklar – Verlauf prüfen",
-    "row.uncertainHint":
-      "Die Nachricht kann bereits gespeichert sein. Prüfe den Verlauf, bevor du sie erneut sendest.",
     "row.resend": "Erneut senden",
     "row.edit": "Bearbeiten",
     "row.discard": "Verwerfen",
@@ -75,6 +76,8 @@ export const chat = defineCatalog(
     "row.queued": "Wird gesendet, sobald die Verbindung steht",
     "row.cancel": "Abbrechen",
     "row.replyDeleted": "Die ursprüngliche Nachricht wurde gelöscht.",
+    "row.replyUnavailable":
+      "Die ursprüngliche Nachricht ist von vor deinem Beitritt.",
     "row.replyAttachment": "Anhang",
     "row.replyLabel": "Antwort auf {name}: {summary}. Zur Nachricht springen",
     "row.failed": "Diese Nachricht kann nicht angezeigt werden.",
@@ -137,8 +140,6 @@ export const chat = defineCatalog(
     // Sending.
     "send.running":
       "Dieser Sendeversuch läuft bereits oder ist nicht mehr vorhanden.",
-    "send.uncertain":
-      "Speicherstatus unbekannt. Bitte zuerst den Nachrichtenverlauf prüfen.",
     "send.wrongChannel": "Falscher Kanal für den Sendeversuch.",
     "send.presignFailed": "Dateifreigabe fehlgeschlagen.",
     "send.uploadFailed": "Dateiübertragung fehlgeschlagen.",
@@ -249,6 +250,11 @@ export const chat = defineCatalog(
     "mention.here": "Alle, die gerade online sind",
     "mention.hereReached": "Alle, die gerade online waren",
     "mention.unknown": "Unbekannt",
+    "mention.unknownRole": "unbekannte Rolle",
+    "mention.roleMembers": {
+      one: "{count} Mitglied",
+      other: "{count} Mitglieder",
+    },
     "typing.someone": "Jemand",
 
     // GIFs.
@@ -355,6 +361,10 @@ export const chat = defineCatalog(
     "list.startOfDm": "Start of the conversation.",
     "list.startOfChannel": "Start of the channel.",
     "list.startOfVoiceChat": "Start of this voice channel’s chat.",
+    "start.for": "This channel is for {summary}.",
+    "start.ownerOnly": "This channel is only for the owner.",
+    "start.edit": "Edit channel",
+    "start.invite": "Invite people",
     "day.today": "Today",
     "day.yesterday": "Yesterday",
     "delete.titleOwn": "Delete message?",
@@ -385,15 +395,13 @@ export const chat = defineCatalog(
     "row.editFailed": "Change not saved.",
     "row.sending": "Sending…",
     "row.notSent": "Not sent",
-    "row.unclear": "Status unclear – check the history",
-    "row.uncertainHint":
-      "The message may already be saved. Check the history before you send it again.",
     "row.resend": "Send again",
     "row.edit": "Edit",
     "row.discard": "Discard",
     "row.queued": "Will be sent once connected",
     "row.cancel": "Cancel",
     "row.replyDeleted": "The original message was deleted.",
+    "row.replyUnavailable": "The original message is from before you joined.",
     "row.replyAttachment": "Attachment",
     "row.replyLabel": "Reply to {name}: {summary}. Jump to message",
     "row.failed": "This message cannot be shown.",
@@ -445,8 +453,6 @@ export const chat = defineCatalog(
     "composer.draftTooLong": "The text is too long for one message.",
 
     "send.running": "This send is already running or no longer exists.",
-    "send.uncertain":
-      "Unclear whether it was saved. Check the message history first.",
     "send.wrongChannel": "Wrong channel for this send.",
     "send.presignFailed": "Preparing the upload failed.",
     "send.uploadFailed": "File upload failed.",
@@ -548,6 +554,11 @@ export const chat = defineCatalog(
     "mention.here": "Everyone online right now",
     "mention.hereReached": "Everyone who was online then",
     "mention.unknown": "Unknown",
+    "mention.unknownRole": "unknown role",
+    "mention.roleMembers": {
+      one: "{count} member",
+      other: "{count} members",
+    },
     "typing.someone": "Someone",
 
     "gif.animationLabel": "{label}, animation",

@@ -28,9 +28,138 @@
   align-items: center;
   gap: 10px;
 }
-.channel-access__empty {
+.channel-access__roles-hint {
   margin-top: 4px;
   padding: 4px;
   font: var(--lr-type-meta);
   color: var(--lr-muted);
+}
+.channel-access__roles-hint a {
+  color: var(--lr-accent-text);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+/* "Einzelne Mitglieder" (GEL-99): the members added apart from the roles,
+   each with a remove button, and "Mitglied hinzufügen" with its search. */
+.channel-members {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.channel-members__list {
+  border-top: 1px solid var(--lr-border);
+}
+.channel-members__row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-height: 40px;
+  padding-block: 4px;
+  border-bottom: 1px solid var(--lr-border);
+}
+.channel-members__name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font: var(--lr-type-body);
+}
+.channel-members__bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+}
+.channel-members__note {
+  padding: 4px;
+  font: var(--lr-type-meta);
+  color: var(--lr-muted);
+}
+.ui-popover.channel-members-add {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  width: 280px;
+  padding: 12px;
+}
+.channel-members-add__list {
+  display: flex;
+  flex-direction: column;
+  max-height: min(320px, 50dvh);
+  overflow-y: auto;
+}
+.channel-members-add__row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 36px;
+  padding: 4px;
+  border-radius: var(--lr-radius-sm);
+  text-align: left;
+  cursor: pointer;
+}
+.channel-members-add__row:hover,
+.channel-members-add__row:focus-visible {
+  background: var(--lr-hover);
+}
+
+/* "Sehen den Kanal": who sees it with the choice so far. */
+.channel-seen-by {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.channel-seen-by__list {
+  max-height: 200px;
+  overflow-y: auto;
+  border-block: 1px solid var(--lr-border);
+}
+.channel-seen-by__row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 36px;
+  padding: 4px;
+}
+.channel-seen-by__name {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font: var(--lr-type-body);
+}
+.channel-seen-by__owner {
+  display: inline-flex;
+  color: var(--lr-accent-text);
+}
+.channel-seen-by__mark,
+.channel-seen-by__more,
+.channel-seen-by__everyone {
+  font: var(--lr-type-meta);
+  color: var(--lr-muted);
+}
+.channel-seen-by__more {
+  padding: 4px;
+}
+
+/* The channels "Auch auf … übertragen" would change (GEL-95), under the
+   checkbox and in line with its label. */
+.category-apply__channels {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding-left: calc(20px + var(--lr-space-3));
+  font: var(--lr-type-meta);
+  color: var(--lr-muted);
+}
+.category-apply__channels li {
+  display: flex;
+  align-items: center;
+  gap: 6px;
 }

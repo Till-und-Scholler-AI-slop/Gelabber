@@ -108,7 +108,7 @@ async fn join_requires_voice_channel_and_join_voice(pool: PgPool) {
         .send(
             Method::PATCH,
             &format!("/api/servers/{server_id}"),
-            Some(json!({ "member_permissions": ["send_messages"] })),
+            Some(json!({ "member_permissions": ["view_channels", "send_messages"] })),
         )
         .await;
     assert_eq!(res.status, StatusCode::OK, "{}", res.body);
@@ -347,7 +347,7 @@ async fn camera_without_go_live_but_live_needs_it(pool: PgPool) {
         .send(
             Method::PATCH,
             &format!("/api/servers/{server_id}"),
-            Some(json!({ "member_permissions": ["join_voice", "send_messages"] })),
+            Some(json!({ "member_permissions": ["view_channels", "join_voice", "camera", "send_messages"] })),
         )
         .await;
     assert_eq!(res.status, StatusCode::OK, "{}", res.body);
@@ -397,7 +397,7 @@ async fn camera_without_go_live_but_live_needs_it(pool: PgPool) {
             Method::PATCH,
             &format!("/api/servers/{server_id}"),
             Some(json!({
-                "member_permissions": ["join_voice", "send_messages", "go_live"]
+                "member_permissions": ["view_channels", "join_voice", "camera", "send_messages", "go_live"]
             })),
         )
         .await;
@@ -682,7 +682,7 @@ async fn live_needs_permission_and_is_several_per_channel(pool: PgPool) {
         .send(
             Method::PATCH,
             &format!("/api/servers/{server_id}"),
-            Some(json!({ "member_permissions": ["join_voice", "send_messages"] })),
+            Some(json!({ "member_permissions": ["view_channels", "join_voice", "send_messages"] })),
         )
         .await;
     assert_eq!(res.status, StatusCode::OK, "{}", res.body);
@@ -718,7 +718,7 @@ async fn live_needs_permission_and_is_several_per_channel(pool: PgPool) {
             Method::PATCH,
             &format!("/api/servers/{server_id}"),
             Some(json!({
-                "member_permissions": ["join_voice", "send_messages", "go_live"]
+                "member_permissions": ["view_channels", "join_voice", "send_messages", "go_live"]
             })),
         )
         .await;
@@ -1001,7 +1001,7 @@ async fn watch_needs_a_seat_another_owner_and_join_voice(pool: PgPool) {
         .send(
             Method::PATCH,
             &format!("/api/servers/{server_id}"),
-            Some(json!({ "member_permissions": ["send_messages"] })),
+            Some(json!({ "member_permissions": ["view_channels", "send_messages"] })),
         )
         .await;
     assert_eq!(res.status, StatusCode::OK, "{}", res.body);

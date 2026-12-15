@@ -7,6 +7,7 @@ use std::collections::{HashMap, HashSet};
 
 use egui::text::LayoutJob;
 use egui::{Color32, CornerRadius, FontFamily, FontId, Pos2, Rect, Sense, Stroke, Ui, pos2};
+use gelabber_client::{RoleColor, ServerDetail};
 use gelabber_i18n::{chat as texts, common};
 use uuid::Uuid;
 
@@ -33,13 +34,59 @@ const HIT_PRE_LINE: f32 = 1374.0 / 64.0;
 /// `span.lr-md-codeblock`: `max-height: 8em` of 14px, overflow hidden.
 const HIT_CODE_MAX: f32 = 112.0;
 
+/// The room `.role-name__dot` takes after a name: 6px margin, 8px dot.
+const ROLE_DOT: f32 = 6.0 + 8.0;
+
 /// Who the mentions of one message name and whether they reached me.
 pub struct Mentions<'a> {
     /// Lower-cased user id → name.
     pub names: &'a HashMap<String, String>,
+    /// The server's roles (GEL-107); none in a DM.
+    pub roles: &'a HashMap<Uuid, RoleTag>,
     pub me: Option<Uuid>,
     pub everyone: bool,
     pub mentions: &'a [Uuid],
+    /// The roles the message mentioned with effect.
+    pub mention_roles: &'a [Uuid],
+}
+
+/// A role as its mentions show it (GEL-107).
+#[derive(Clone, Debug, PartialEq)]
+pub struct RoleTag {
+    pub name: String,
+    pub color: RoleColor,
+    /// Who holds it, from the server's member list.
+    pub holders: Vec<Uuid>,
+}
+
+/// No roles, for tests of places that know none.
+#[cfg(test)]
+pub fn no_roles() -> &'static HashMap<Uuid, RoleTag> {
+    static NONE: std::sync::LazyLock<HashMap<Uuid, RoleTag>> =
+        std::sync::LazyLock::new(HashMap::new);
+    &NONE
+}
+
+/// The roles of `detail` for [`Mentions::roles`].
+pub fn role_tags(detail: &ServerDetail) -> HashMap<Uuid, RoleTag> {
+    detail
+        .roles
+        .iter()
+        .map(|r| {
+            let holders = detail
+                .members
+                .iter()
+                .filter(|m| m.role_ids.contains(&r.id))
+                .map(|m| m.user_id)
+                .collect();
+            let tag = RoleTag {
+                name: r.name.clone(),
+                color: r.color,
+                holders,
+            };
+            (r.id, tag)
+        })
+        .collect()
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -50,6 +97,16 @@ enum Span {
     Code,
     Mention {
         me: bool,
+    },
+    /// A role mentioned with effect (GEL-107): a chip in its colour that
+    /// opens the role's card.
+    Role {
+        id: Uuid,
+        color: RoleColor,
+        me: bool,
+        /// The role's dot after the name (`.role-name__dot`): where the
+        /// theme cannot read the colour as text, and on my own.
+        dot: bool,
     },
     Link(usize),
     Edited,
@@ -158,6 +215,8 @@ impl Laid {
 /// What a click inside the content asks for.
 pub enum ContentAction {
     OpenLink(String),
+    /// A role's chip (GEL-107): its card, under the chip.
+    RoleCard(Uuid, Rect),
     RevealSpoiler(usize),
     CopyCode(usize, String),
 }
@@ -232,7 +291,7 @@ impl Builder<'_> {
         }
         let pad = match span {
             Span::Code => 5.0,
-            Span::Mention { .. } => 2.0,
+            Span::Mention { .. } | Span::Role { .. } => 2.0,
             Span::Edited => 4.0,
             _ => 0.0,
         };
@@ -361,6 +420,46 @@ impl Builder<'_> {
                         marks,
                     );
                 }
+                Inline::RoleMention(id) => {
+                    let m = self.mentions;
+                    let role = Uuid::parse_str(id)
+                        .ok()
+                        .and_then(|id| m.roles.get(&id).map(|r| (id, r)));
+                    match role {
+                        // With effect: a chip in the role's colour, lit as
+                        // mine when I hold it and it reached me.
+                        Some((id, r)) if m.mention_roles.contains(&id) => {
+                            let own = m.me.is_some_and(|me| {
+                                r.holders.contains(&me) && m.mentions.contains(&me)
+                            });
+                            let tint = self.theme.role_name(r.color).filter(|_| !own);
+                            let format = self
+                                .style(marks)
+                                .weight(600.0)
+                                .format(tint.unwrap_or(c.text));
+                            let span = Span::Role {
+                                id,
+                                color: r.color,
+                                me: own,
+                                dot: tint.is_none(),
+                            };
+                            self.push(&format!("@{}", r.name), format, span, marks);
+                            if tint.is_none() {
+                                self.pending_space += ROLE_DOT;
+                            }
+                        }
+                        // Known, no effect: its current name as text.
+                        Some((_, r)) => {
+                            let format = self.style(marks).format(self.color);
+                            self.push(&format!("@{}", r.name), format, Span::Plain, marks);
+                        }
+                        None => {
+                            let format = self.style(marks).format(self.color);
+                            let text = format!("@{}", texts::mention_unknown_role());
+                            self.push(&text, format, Span::Plain, marks);
+                        }
+                    }
+                }
                 Inline::Everyone | Inline::Here => {
                     let m = self.mentions;
                     let word = if matches!(node, Inline::Everyone) {
@@ -388,18 +487,29 @@ impl Builder<'_> {
     }
 }
 
-fn named_tokens(blocks: &[MdBlock]) -> HashSet<String> {
-    fn walk(nodes: &[Inline], out: &mut HashSet<String>) {
+/// Who the message's tokens name: its people, and the holders of the roles
+/// it mentioned with effect.
+fn named_tokens(blocks: &[MdBlock], mentions: &Mentions) -> HashSet<String> {
+    fn walk(nodes: &[Inline], mentions: &Mentions, out: &mut HashSet<String>) {
         for node in nodes {
             match node {
                 Inline::Mention(id) => {
                     out.insert(id.clone());
                 }
+                Inline::RoleMention(id) => {
+                    let role = Uuid::parse_str(id)
+                        .ok()
+                        .filter(|id| mentions.mention_roles.contains(id))
+                        .and_then(|id| mentions.roles.get(&id));
+                    if let Some(role) = role {
+                        out.extend(role.holders.iter().map(Uuid::to_string));
+                    }
+                }
                 Inline::Strong(c)
                 | Inline::Em(c)
                 | Inline::Underline(c)
                 | Inline::Strike(c)
-                | Inline::Spoiler(c) => walk(c, out),
+                | Inline::Spoiler(c) => walk(c, mentions, out),
                 _ => {}
             }
         }
@@ -407,7 +517,7 @@ fn named_tokens(blocks: &[MdBlock]) -> HashSet<String> {
     let mut out = HashSet::new();
     for block in blocks {
         if let MdBlock::Paragraph(n) | MdBlock::Quote(n) = block {
-            walk(n, &mut out);
+            walk(n, mentions, &mut out);
         }
     }
     out
@@ -526,7 +636,7 @@ fn layout_as(
     } else {
         BODY
     };
-    let named = named_tokens(&blocks);
+    let named = named_tokens(&blocks, mentions);
     let hereish = mentions.everyone
         || mentions
             .mentions
@@ -724,6 +834,17 @@ fn extents(block: &Block, range: (usize, usize)) -> Vec<(usize, f32, f32)> {
     out
 }
 
+/// [`extents`] of a section, a role's dot included on its last row.
+fn role_extents(block: &Block, section: &SectionInfo) -> Vec<(usize, f32, f32)> {
+    let mut rows = extents(block, section.chars);
+    if let Span::Role { dot: true, .. } = section.span
+        && let Some(last) = rows.last_mut()
+    {
+        last.2 += ROLE_DOT;
+    }
+    rows
+}
+
 /// Hidden spoilers stay out of what a selection copies and announces,
 /// as the web's `aria-hidden` spoiler text does.
 fn hide_spoilers(mut block: Block, sections: &[SectionInfo]) -> Block {
@@ -783,9 +904,17 @@ impl Laid {
                             Span::Code => {
                                 (c.panel, Stroke::new(1.0, c.border), 5.0, 14.0, 5.0, 5.0)
                             }
-                            Span::Mention { me } => {
-                                let base = if me { c.warning } else { c.accent };
-                                let alpha = if me { 66 } else { 46 };
+                            Span::Mention { me } | Span::Role { me, .. } => {
+                                // A role's chip takes its colour at 16 %
+                                // (GEL-107), a role without one muted
+                                // (GEL-323).
+                                let (base, alpha) = match section.span {
+                                    _ if me => (c.warning, 66),
+                                    Span::Role { color, .. } => {
+                                        (crate::theme::role_color(color).unwrap_or(c.muted), 41)
+                                    }
+                                    _ => (c.accent, 46),
+                                };
                                 (
                                     Color32::from_rgba_unmultiplied(
                                         base.r(),
@@ -817,7 +946,9 @@ impl Laid {
                             _ => continue,
                         };
                         let _ = s;
-                        for (r, lo, hi) in extents(&t.block, section.chars) {
+                        let rows = role_extents(&t.block, section);
+                        let last = rows.last().map(|e| e.0);
+                        for (r, lo, hi) in rows {
                             let b = baseline(r);
                             let rect = Rect::from_min_max(
                                 pos2(left + lo - pad, b - up),
@@ -831,6 +962,21 @@ impl Laid {
                                 stroke,
                                 egui::StrokeKind::Inside,
                             );
+                            if let Span::Role {
+                                color, dot: true, ..
+                            } = section.span
+                                && Some(r) == last
+                            {
+                                // Its middle 4px above the baseline
+                                // (`vertical-align: 0.05em`).
+                                let center = pos2(left + hi - 4.0, b - 4.0 - 0.05 * body.size);
+                                crate::screens::shell::common::role_name_dot(
+                                    ui.painter(),
+                                    &theme,
+                                    center,
+                                    color,
+                                );
+                            }
                         }
                     }
                     // Spoilers: one box per spoiler and row.
@@ -1002,6 +1148,50 @@ impl Laid {
                             action = Some(ContentAction::OpenLink(t.links[index].clone()));
                         }
                     }
+                    // A role's chip opens its card (GEL-107): one control
+                    // per chip, named by its text.
+                    if interactive {
+                        for (s, section) in t.sections.iter().enumerate() {
+                            let Span::Role { id: role, .. } = section.span else {
+                                continue;
+                            };
+                            if section.spoiler.is_some_and(|(_, shown)| !shown) {
+                                continue;
+                            }
+                            let label = t.block.visible_chars(section.chars.0, section.chars.1);
+                            for (n, (r, lo, hi)) in
+                                role_extents(&t.block, section).into_iter().enumerate()
+                            {
+                                let b = baseline(r);
+                                let rect = Rect::from_min_max(
+                                    pos2(left + lo - 2.0, b - 14.0),
+                                    pos2(left + hi + 2.0, b + 3.5),
+                                );
+                                let sense = if n == 0 {
+                                    Sense::click()
+                                } else {
+                                    Sense::click() - Sense::FOCUSABLE
+                                };
+                                let response = ui.interact(rect, id.with(("role", p, s, n)), sense);
+                                if n == 0 {
+                                    response.widget_info(|| {
+                                        egui::WidgetInfo::labeled(egui::Role::Button, true, &label)
+                                    });
+                                    if response.has_focus()
+                                        && crate::widgets::keyboard_focus(ui.ctx())
+                                    {
+                                        crate::widgets::focus_ring(ui.painter(), rect, 2.0, &theme);
+                                    }
+                                }
+                                if response.hovered() {
+                                    ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+                                }
+                                if response.clicked() {
+                                    action = Some(ContentAction::RoleCard(role, rect));
+                                }
+                            }
+                        }
+                    }
                 }
                 PartKind::Code(code) => {
                     let rect = Rect::from_min_max(
@@ -1141,6 +1331,16 @@ mod tests {
 
     /// `content` as a message row paints it, its actions noted.
     fn harness(content: String) -> Harness<'static, State> {
+        harness_with(content, HashMap::new(), Vec::new())
+    }
+
+    /// [`harness`] for a server with `roles`, of which the message
+    /// mentioned `mention_roles` with effect.
+    fn harness_with(
+        content: String,
+        roles: HashMap<Uuid, RoleTag>,
+        mention_roles: Vec<Uuid>,
+    ) -> Harness<'static, State> {
         Harness::builder()
             .with_size(egui::vec2(700.0, 300.0))
             .build_ui_state(
@@ -1150,9 +1350,11 @@ mod tests {
                     let names = HashMap::new();
                     let mentions = Mentions {
                         names: &names,
+                        roles: &roles,
                         me: None,
                         everyone: false,
                         mentions: &[],
+                        mention_roles: &mention_roles,
                     };
                     let laid = layout(ui, &content, 600.0, &mentions, &state.revealed, false);
                     let id = egui::Id::unique("message");
@@ -1162,6 +1364,9 @@ mod tests {
                             state.revealed.insert(n);
                         }
                         Some(ContentAction::CopyCode(_, text)) => state.asked.push(text),
+                        Some(ContentAction::RoleCard(role, _)) => {
+                            state.asked.push(format!("role:{role}"));
+                        }
                         None => {}
                     }
                 },
@@ -1324,9 +1529,11 @@ mod tests {
             let names = HashMap::new();
             let mentions = Mentions {
                 names: &names,
+                roles: no_roles(),
                 me: None,
                 everyone: false,
                 mentions: &[],
+                mention_roles: &[],
             };
             let laid = layout_hit(
                 ui,
@@ -1372,9 +1579,11 @@ mod tests {
                 let names = HashMap::new();
                 let mentions = Mentions {
                     names: &names,
+                    roles: no_roles(),
                     me: None,
                     everyone: false,
                     mentions: &[],
+                    mention_roles: &[],
                 };
                 let laid = if hit {
                     layout_hit(ui, content, 2000.0, &mentions, &[])
@@ -1481,5 +1690,135 @@ mod tests {
             ]
         });
         assert_eq!(found, [Some(":daumen_hoch:".to_owned()), None, None]);
+    }
+
+    fn role(name: &str, holders: &[Uuid]) -> RoleTag {
+        RoleTag {
+            name: name.into(),
+            color: RoleColor::Green,
+            holders: holders.to_vec(),
+        }
+    }
+
+    /// The text runs of `content`'s first paragraph with their spans, laid
+    /// out in German for a reader `me` whom the message `mentions`.
+    fn spans(
+        content: &str,
+        roles: &HashMap<Uuid, RoleTag>,
+        mention_roles: &[Uuid],
+        me: Uuid,
+        mentions: &[Uuid],
+    ) -> Vec<(String, Span)> {
+        let _german = gelabber_i18n::on_this_thread(gelabber_i18n::Locale::De);
+        let out = std::cell::RefCell::new(Vec::new());
+        let mut harness = Harness::new_ui(|ui| {
+            crate::fonts::install(ui.ctx());
+            crate::theme::ensure(ui.ctx());
+            let names = HashMap::new();
+            let m = Mentions {
+                names: &names,
+                roles,
+                me: Some(me),
+                everyone: false,
+                mentions,
+                mention_roles,
+            };
+            let laid = layout(ui, content, 600.0, &m, &HashSet::new(), false);
+            let Some(PartKind::Text(t)) = laid.parts.first().map(|p| &p.kind) else {
+                return;
+            };
+            let chars: Vec<char> = t.block.galley.text().chars().collect();
+            *out.borrow_mut() = t
+                .sections
+                .iter()
+                .map(|s| (chars[s.chars.0..s.chars.1].iter().collect(), s.span))
+                .collect();
+        });
+        harness.run();
+        drop(harness);
+        out.into_inner()
+    }
+
+    /// GEL-107: a role the message mentioned with effect is a chip in its
+    /// colour under its current name; a known role without effect is its
+    /// name as text, one the server no longer has "@unbekannte Rolle".
+    #[test]
+    fn a_role_is_a_chip_only_where_it_took_effect() {
+        let (moderation, quiet, gone) =
+            (Uuid::from_u128(1), Uuid::from_u128(2), Uuid::from_u128(3));
+        let me = Uuid::from_u128(9);
+        let roles = HashMap::from([
+            (moderation, role("Moderation", &[])),
+            (quiet, role("Stammgäste", &[])),
+        ]);
+        let got = spans(
+            &format!("<@&{moderation}> <@&{quiet}> <@&{gone}>"),
+            &roles,
+            &[moderation],
+            me,
+            &[],
+        );
+        let chip = Span::Role {
+            id: moderation,
+            color: RoleColor::Green,
+            me: false,
+            dot: false,
+        };
+        assert_eq!(
+            got,
+            [
+                ("@Moderation".to_owned(), chip),
+                (" ".to_owned(), Span::Plain),
+                ("@Stammgäste".to_owned(), Span::Plain),
+                (" ".to_owned(), Span::Plain),
+                ("@unbekannte Rolle".to_owned(), Span::Plain),
+            ]
+        );
+    }
+
+    /// The chip is lit as mine when I hold the role and the message
+    /// reached me; its holders do not turn a plain `@here` into a chip.
+    #[test]
+    fn my_role_lights_its_chip_and_its_holders_are_no_here() {
+        let moderation = Uuid::from_u128(1);
+        let me = Uuid::from_u128(9);
+        let roles = HashMap::from([(moderation, role("Moderation", &[me]))]);
+        let got = spans(
+            &format!("<@&{moderation}> @here"),
+            &roles,
+            &[moderation],
+            me,
+            &[me],
+        );
+        let chip = Span::Role {
+            id: moderation,
+            color: RoleColor::Green,
+            me: true,
+            dot: true,
+        };
+        assert_eq!(
+            got,
+            [
+                ("@Moderation".to_owned(), chip),
+                (" ".to_owned(), Span::Plain),
+                ("@here".to_owned(), Span::Plain),
+            ]
+        );
+    }
+
+    /// A click on a role's chip asks for its card.
+    #[test]
+    fn a_role_chip_opens_its_card() {
+        let moderation = Uuid::from_u128(1);
+        let roles = HashMap::from([(moderation, role("Moderation", &[]))]);
+        let mut harness = harness_with(
+            format!("an <@&{moderation}> bitte"),
+            roles,
+            vec![moderation],
+        );
+        harness.run();
+        harness.get_by_label("@Moderation").click();
+        harness.run();
+        assert_eq!(harness.state().asked, [format!("role:{moderation}")]);
     }
 }

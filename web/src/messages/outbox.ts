@@ -43,7 +43,6 @@ const STATUSES: Record<SendStatus, true> = {
   sending: true,
   queued: true,
   failed: true,
-  uncertain: true,
 };
 const STAGES: Record<SendStage, true> = {
   presign: true,
@@ -52,6 +51,11 @@ const STAGES: Record<SendStage, true> = {
 };
 const isStatus = (value: unknown): value is SendStatus =>
   typeof value === "string" && Object.hasOwn(STATUSES, value);
+/** A v0.18 tab kept a send whose bind may have been saved as `uncertain`.
+ *  The server answers its nonce again with the message it saved, so it
+ *  goes again as one that was on its way (remove in v0.20). */
+const statusOf = (value: unknown): unknown =>
+  value === "uncertain" ? "sending" : value;
 const isStage = (value: unknown): value is SendStage =>
   typeof value === "string" && Object.hasOwn(STAGES, value);
 
@@ -62,13 +66,14 @@ function parse(value: string | null): StoredSend | null {
     const raw: unknown = JSON.parse(value);
     if (typeof raw !== "object" || raw === null) return null;
     const send = raw as Record<string, unknown>;
+    const status = statusOf(send.status);
     if (
       typeof send.id !== "string" ||
       !send.id.startsWith("tmp:") ||
       typeof send.channelId !== "string" ||
       typeof send.content !== "string" ||
       typeof send.createdAt !== "number" ||
-      !isStatus(send.status) ||
+      !isStatus(status) ||
       !isStage(send.stage) ||
       !Array.isArray(send.files)
     )
@@ -85,7 +90,7 @@ function parse(value: string | null): StoredSend | null {
           : undefined,
       reply: asReply(send.reply) ?? undefined,
       createdAt: send.createdAt,
-      status: send.status,
+      status,
       stage: send.stage,
       error: typeof send.error === "string" ? send.error : undefined,
       retry: send.retry === true,

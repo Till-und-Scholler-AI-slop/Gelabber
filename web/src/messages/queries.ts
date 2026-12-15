@@ -39,13 +39,7 @@ import { isPendingId } from "../servers/queries.ts";
 import type { ProfileChange } from "../profile/changes.ts";
 import type { GifPick } from "../gifs/api.ts";
 import { refreshChatWorkflows } from "./readState.ts";
-import {
-  sendFailure,
-  sendOutcome,
-  uncertainFailure,
-  uploadRetryHelps,
-} from "./sendFailure.ts";
-import { serverDedupesSends } from "../serverVersion.ts";
+import { sendFailure, sendOutcome, uploadRetryHelps } from "./sendFailure.ts";
 import { getGateway, type Gateway } from "../ws/client.ts";
 import * as remote from "./api.ts";
 import {
@@ -429,7 +423,7 @@ function requireAttempt(attempt: SendAttempt): void {
 /** The attempt owns its file/status even when the mutation observer
  *  unmounts. Settles once the message is sent, also when it waited in the
  *  queue for the connection first (GEL-306), and fails once it ends
- *  failed, uncertain or cancelled. */
+ *  failed or cancelled. */
 export async function sendMessageAttempt(
   channelId: string,
   author: MessageAuthor,
@@ -443,8 +437,6 @@ export async function sendMessageAttempt(
     (!attempt || attempt.status === "sending" || attempt.status === "queued")
   )
     throw new Error(translate(chat, "send.running"));
-  if (attempt?.status === "uncertain")
-    throw new Error(translate(chat, "send.uncertain"));
   if (!attempt) {
     const stamp = takeStamp();
     if (!stamp || stamp.userId !== author.id)
@@ -505,8 +497,8 @@ export async function sendMessageAttempt(
   }
 }
 
-/** One try of an attempt: it ends sent, or saved as queued, failed or
- *  uncertain with the error thrown. */
+/** One try of an attempt: it ends sent, or saved as queued or failed with
+ *  the error thrown. */
 async function deliver(attempt: SendAttempt): Promise<Message> {
   const channelId = attempt.channelId;
   attempt = { ...attempt, status: "sending", error: undefined };
@@ -621,11 +613,7 @@ async function deliver(attempt: SendAttempt): Promise<Message> {
       throw error;
     }
     if (stampHolds(attempt.stamp)) {
-      const status = sendOutcome(error, attempt.stage, serverDedupesSends());
-      // The bind may have gone through: these ids may be taken already, so
-      // a retry or a draft taken back uploads the files again.
-      if (status === "uncertain")
-        for (const file of attempt.files) arrived.delete(file);
+      const status = sendOutcome(error);
       const rejected = rejectedUploads(error, attempt.files);
       if (rejected)
         for (const file of rejectedFiles(error, attempt.files))
@@ -634,15 +622,13 @@ async function deliver(attempt: SendAttempt): Promise<Message> {
         status === "queued"
           ? // The row says it waits for the connection.
             { text: undefined, retry: false }
-          : status === "uncertain"
-            ? { text: uncertainFailure(error, attempt.stage), retry: false }
-            : rejected
-              ? // A rejection naming its files says why itself.
-                {
-                  text: sendFailure(null, attempt.stage, false).text,
-                  retry: uploadRetryHelps(error),
-                }
-              : sendFailure(error, attempt.stage, attempt.gif !== undefined);
+          : rejected
+            ? // A rejection naming its files says why itself.
+              {
+                text: sendFailure(null, attempt.stage, false).text,
+                retry: uploadRetryHelps(error),
+              }
+            : sendFailure(error, attempt.stage, attempt.gif !== undefined);
       saveAttempt({
         ...attempt,
         // Uploads the server turned down (expired, gone, wrong size or

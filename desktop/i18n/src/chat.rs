@@ -30,6 +30,9 @@ crate::strings! {
     list_start_of_channel = "Anfang des Kanals." | "Start of the channel.";
     list_start_of_voice_chat = "Anfang des Chats dieses Sprachkanals."
         | "Start of this voice channel’s chat.";
+    list_start_owner_only = "Dieser Kanal ist nur für den Inhaber." | "This channel is only for the owner.";
+    list_start_edit_channel = "Kanal bearbeiten" | "Edit channel";
+    list_start_invite = "Leute einladen" | "Invite people";
     day_today = "Heute" | "Today";
     day_yesterday = "Gestern" | "Yesterday";
     delete_title_own = "Nachricht löschen?" | "Delete message?";
@@ -49,11 +52,8 @@ crate::strings! {
     row_edit_failed = "Änderung nicht gespeichert." | "Change not saved.";
     row_sending = "Wird gesendet…" | "Sending…";
     row_not_sent = "Nicht gesendet" | "Not sent";
-    row_unclear = "Status unklar – Verlauf prüfen" | "Status unclear – check the history";
     /// A send that waits for the connection; it goes by itself (GEL-306).
     row_queued = "Wird gesendet, sobald die Verbindung steht" | "Will be sent once connected";
-    row_uncertain_hint = "Die Nachricht kann bereits gespeichert sein. Prüfe den Verlauf, bevor du sie erneut sendest."
-        | "The message may already be saved. Check the history before you send it again.";
     row_resend = "Erneut senden" | "Send again";
     row_edit = "Bearbeiten" | "Edit";
     row_discard = "Verwerfen" | "Discard";
@@ -72,6 +72,9 @@ crate::strings! {
 
     // Composer.
     composer_read_only = "Du kannst in diesem Kanal nicht schreiben." | "You can’t write in this channel.";
+    /// The composer of a channel the previewed role writes in (GEL-110):
+    /// nothing is sent during a preview.
+    composer_preview = "Vorschau: Hier wird nichts gesendet." | "Preview: nothing is sent here.";
     composer_show_unsent = "Anzeigen" | "Show";
     /// The reply strip: `{name}` goes into the `<b>` piece.
     composer_reply_to = "Antwort an <b>{name}</b>" | "Replying to <b>{name}</b>";
@@ -91,8 +94,6 @@ crate::strings! {
     // Sending.
     send_running = "Dieser Sendeversuch läuft bereits oder ist nicht mehr vorhanden."
         | "This send is already running or no longer exists.";
-    send_uncertain = "Speicherstatus unbekannt. Bitte zuerst den Nachrichtenverlauf prüfen."
-        | "Unclear whether it was saved. Check the message history first.";
     send_wrong_channel = "Falscher Kanal für den Sendeversuch." | "Wrong channel for this send.";
     send_presign_failed = "Dateifreigabe fehlgeschlagen." | "Preparing the upload failed.";
     send_upload_failed = "Dateiübertragung fehlgeschlagen." | "File upload failed.";
@@ -166,6 +167,8 @@ crate::strings! {
     mention_here = "Alle, die gerade online sind" | "Everyone online right now";
     mention_here_reached = "Alle, die gerade online waren" | "Everyone who was online then";
     mention_unknown = "Unbekannt" | "Unknown";
+    /// A role token of a role the server no longer has (GEL-107).
+    mention_unknown_role = "unbekannte Rolle" | "unknown role";
     typing_someone = "Jemand" | "Someone";
 
     // GIFs.
@@ -255,6 +258,15 @@ pub fn pane_unread_since(when: &str) -> String {
     match get() {
         Locale::De => format!("seit {when}"),
         Locale::En => format!("since {when}"),
+    }
+}
+
+/// "Dieser Kanal ist für {summary}.": the start of a limited channel,
+/// with its roles and single members as "Zugriff" names them (GEL-103).
+pub fn list_start_for(summary: &str) -> String {
+    match get() {
+        Locale::De => format!("Dieser Kanal ist für {summary}."),
+        Locale::En => format!("This channel is for {summary}."),
     }
 }
 
@@ -543,6 +555,19 @@ pub fn alt_label(name: &str) -> String {
     }
 }
 
+/// The composer of a text channel that lets only some roles write
+/// (GEL-92): `roles` in the server's role order; none left, only
+/// administrators.
+pub fn composer_only_roles(roles: &[String]) -> String {
+    let names = crate::intl::and_list(roles);
+    match (get(), roles.is_empty()) {
+        (Locale::De, true) => "Nur Administratoren können hier schreiben.".to_owned(),
+        (Locale::De, false) => format!("Nur {names} können hier schreiben."),
+        (Locale::En, true) => "Only administrators can write here.".to_owned(),
+        (Locale::En, false) => format!("Only {names} can write here."),
+    }
+}
+
 /// "{count} / {max}" under the alt text field.
 pub fn alt_count(count: usize, max: usize) -> String {
     format!("{count} / {max}")
@@ -739,6 +764,15 @@ pub fn toast_new_count(place: &str, count: u64) -> String {
     match get() {
         Locale::De => format!("{place} · {count} neu"),
         Locale::En => format!("{place} · {count} new"),
+    }
+}
+
+/// "{n} Mitglieder": how many members hold a mentioned role (GEL-107).
+pub fn mention_role_members(count: u64) -> String {
+    let n = crate::intl::count(count);
+    match get() {
+        Locale::De => plural(count, format!("{n} Mitglied"), format!("{n} Mitglieder")),
+        Locale::En => plural(count, format!("{n} member"), format!("{n} members")),
     }
 }
 

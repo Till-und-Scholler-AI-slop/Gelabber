@@ -130,6 +130,50 @@ describe("free seats of a voice channel", () => {
   });
 });
 
+// GEL-84: a member who may join but not speak joins to listen.
+describe("joining a voice channel without speak", () => {
+  it("offers the way in with the microphone muted and locked", async () => {
+    const screen = await room(["join_voice"]);
+    await expect
+      .element(screen.getByRole("button", { name: "Beitreten" }))
+      .toBeVisible();
+    const mute = screen.getByRole("button", { name: "Stummschalten" });
+    await expect.element(mute).toHaveAttribute("aria-pressed", "true");
+    await expect.element(mute).toHaveAttribute("aria-disabled", "true");
+    await expect
+      .element(mute)
+      .toHaveAccessibleDescription(
+        "Du darfst in diesem Server nicht sprechen.",
+      );
+  });
+
+  // GEL-92: the channel lets only some roles speak.
+  it("locks the microphone where only other roles speak here, and names them", async () => {
+    const detail = {
+      ...server(["join_voice", "speak"]),
+      roles: [{ id: "r-mod", name: "Moderation", position: 0 }],
+      channels: [{ id: "sofa", send_limited: true, send_role_ids: ["r-mod"] }],
+    } as unknown as ServerDetail;
+    const screen = await render(
+      <QueryClientProvider client={new QueryClient()}>
+        <VoiceRoom server={detail} channelId="sofa" channelName="Sofa" />
+      </QueryClientProvider>,
+    );
+    const mute = screen.getByRole("button", { name: "Stummschalten" });
+    await expect.element(mute).toHaveAttribute("aria-disabled", "true");
+    await expect
+      .element(mute)
+      .toHaveAccessibleDescription("Nur Moderation können hier sprechen.");
+  });
+
+  it("leaves the microphone to the user where they may speak", async () => {
+    const screen = await room(["join_voice", "speak"]);
+    const mute = screen.getByRole("button", { name: "Stummschalten" });
+    await expect.element(mute).toHaveAttribute("aria-pressed", "false");
+    await expect.element(mute).not.toHaveAttribute("aria-disabled");
+  });
+});
+
 // Design review F21 (GEL-512): opening the chat beside the stage made the
 // three free seats wrap, and "Beitreten" dropped by a card. The way in
 // comes before the seats, so it stays where it is.

@@ -196,30 +196,18 @@ impl Client {
                 Delivery::Stopped
             }
             Err((stage, error)) => {
-                // These ids may be taken (a lost bind the server does not
-                // recognise again) or were turned down: a retry uploads the
+                // The server turned these ids down: a retry uploads the
                 // files again.
                 let rejected = crate::store::rejected_uploads(&error).is_some();
-                let status =
-                    SendStatus::after(stage, error, self.server_dedupes(), chrono::Utc::now());
-                let uncertain = matches!(status, SendStatus::Uncertain(_));
+                let status = SendStatus::after(error, chrono::Utc::now());
                 let queued = status == SendStatus::Queued;
                 self.update_pending(epoch, channel, nonce, |row| {
                     row.stage = stage;
-                    if uncertain || rejected {
+                    if rejected {
                         row.uploaded.clear();
                     }
                     row.status = status;
                 });
-                // The server may have taken it and counted it against a
-                // message request (#563): the DM's fetch says.
-                let request = uncertain
-                    && self.with_state(|s| {
-                        s.epoch() == epoch && s.dm(channel).is_some_and(|d| d.request.is_some())
-                    });
-                if request {
-                    self.load_dm(channel);
-                }
                 if queued {
                     self.schedule_outbox_retry();
                     Delivery::Queued
@@ -231,8 +219,8 @@ impl Client {
     }
 
     /// Sends a failed pending row again with the same nonce; never one
-    /// whose bind may have been saved, nor one that lost its files. Behind
-    /// the sends waiting for the connection in its conversation.
+    /// that lost its files. Behind the sends waiting for the connection in
+    /// its conversation.
     pub fn retry_send(&self, channel: Uuid, nonce: Uuid) {
         let this = self.clone();
         self.spawn(async move {

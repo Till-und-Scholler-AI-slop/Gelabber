@@ -1,13 +1,17 @@
 //! The member panel beside channels and the overview
-//! (components/MemberPanel.tsx, index.css `.member-panel`): Online,
-//! Abwesend and Offline groups with counts, one row per member with
-//! presence, status line, voice line and voice state icons.
+//! (components/MemberPanel.tsx, index.css `.member-panel`): the roles
+//! shown apart, then Online, Abwesend and Offline groups with counts, one
+//! row per member with presence, name in their role's colour, the owner's
+//! crown, status line, voice line and voice state icons. In a limited
+//! channel only who sees it, under "Zugriff: {summary}" (GEL-99).
 
 use egui::{Id, Rect, Ui, Vec2, pos2};
-use gelabber_client::PresenceStatus;
-use gelabber_i18n::members;
+use gelabber_client::store::MemberHeading;
+use gelabber_client::{PresenceStatus, RoleColor};
+use gelabber_i18n::{members, roles};
 use uuid::Uuid;
 
+use super::access::List;
 use super::common::{self, baseline_top, line, paint_mid};
 use crate::app::AppCtx;
 use crate::icons::{self, Icon};
@@ -17,6 +21,11 @@ use crate::widgets::{hairline_h, hairline_v};
 
 struct Entry {
     id: Uuid,
+    presence: PresenceStatus,
+    /// The colour of the member's highest role that has one (GEL-321,
+    /// GEL-323).
+    role: Option<RoleColor>,
+    owner: bool,
     name: String,
     avatar: Option<String>,
     status: Option<String>,
@@ -86,13 +95,15 @@ fn text_width(list_w: f32) -> f32 {
     list_w - 2.0 * 10.0 - (6.0 + 32.0 + 10.0) - (10.0 + 22.0 + 6.0)
 }
 
-pub fn show(ui: &mut Ui, app: &mut AppCtx, rect: Rect, server: Uuid) {
+/// The panel of `server`, on `channel`'s page or (`None`) the overview.
+pub fn show(ui: &mut Ui, app: &mut AppCtx, rect: Rect, server: Uuid, channel: Option<Uuid>) {
     let theme = Theme::of(ui.ctx());
     let c = theme.c;
     let painter = ui.painter().clone();
     painter.rect_filled(rect, 0.0, c.panel);
     hairline_v(&painter, &theme, rect.left(), rect.top()..=rect.bottom());
     let own_seat = crate::screens::voice::session::own_seat(app, server);
+    let version = app.client.http().server_version();
     let data = app.client.with_state(|s| {
         let detail = s.detail(server)?;
         let me = s.me();
@@ -103,13 +114,45 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx, rect: Rect, server: Uuid) {
                 .find(|c| c.id == channel)
                 .map(|c| c.name.clone())
         };
-        let groups: Vec<(PresenceStatus, Vec<Entry>)> = s
+        // On a channel only who sees it (GEL-103: not who lacks
+        // `view_channels`), and a limited one says what it is limited to.
+        let shown = channel.and_then(|id| detail.channels.iter().find(|c| c.id == id));
+        let access = shown.and_then(|c| List::See.of(c));
+        let header = access.as_ref().map(|_| {
+            let summary =
+                super::access::summary(List::See, &access, &detail.roles, &detail.members);
+            gelabber_i18n::servers::channel_access_header(&summary)
+        });
+        let groups: Vec<(String, Vec<Entry>)> = s
             .member_groups(server)
             .into_iter()
-            .map(|(status, members)| {
-                let entries = members
+            .map(|mut group| {
+                if shown.is_some() {
+                    group.members.retain(|(m, _)| {
+                        super::access::sees(detail, m, &access, version.as_deref())
+                    });
+                }
+                group
+            })
+            .filter(|group| !group.members.is_empty())
+            .map(|group| {
+                let label = match group.heading {
+                    MemberHeading::Role(role) => role.name.clone(),
+                    MemberHeading::Presence(PresenceStatus::Idle) => {
+                        members::card_away().to_owned()
+                    }
+                    MemberHeading::Presence(PresenceStatus::Offline) => {
+                        gelabber_i18n::common::offline().to_owned()
+                    }
+                    // Do not disturb is grouped with Online (`presenceGroup`).
+                    MemberHeading::Presence(PresenceStatus::Online | PresenceStatus::Dnd) => {
+                        gelabber_i18n::common::online().to_owned()
+                    }
+                };
+                let entries = group
+                    .members
                     .into_iter()
-                    .map(|m| {
+                    .map(|(m, presence)| {
                         let own = me.filter(|u| u.id == m.user_id);
                         let occupant = if own.is_some() {
                             own_seat
@@ -125,6 +168,10 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx, rect: Rect, server: Uuid) {
                             .is_some_and(|l| l.values().any(|users| users.contains(&m.user_id)));
                         Entry {
                             id: m.user_id,
+                            presence,
+                            role: gelabber_client::rank::color_role(m, detail).map(|r| r.color),
+                            owner: m.user_id == detail.server.owner_id
+                                || m.role == gelabber_client::Role::Owner,
                             name: own.map_or_else(|| m.name.clone(), |u| u.name.clone()),
                             avatar: own
                                 .map_or_else(|| m.avatar_url.clone(), |u| u.avatar_url.clone()),
@@ -138,12 +185,17 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx, rect: Rect, server: Uuid) {
                         }
                     })
                     .collect();
-                (status, entries)
+                (label, entries)
             })
             .collect();
-        Some((detail.members.len(), groups, me.map(|m| m.id)))
+        let count = if access.is_some() {
+            groups.iter().map(|(_, entries)| entries.len()).sum()
+        } else {
+            detail.members.len()
+        };
+        Some((count, groups, me.map(|m| m.id), header))
     });
-    let Some((count, groups, me)) = data else {
+    let Some((count, groups, me, header)) = data else {
         return;
     };
 
@@ -192,7 +244,15 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx, rect: Rect, server: Uuid) {
                 .collect()
         })
         .collect();
-    let content_h: f32 = 14.0
+    // "Zugriff: {summary}" with the lock, wrapped, 14 above the groups.
+    let header = header.map(|h| {
+        let w = list.width() - 2.0 * 10.0 - 6.0 - 14.0 - 6.0;
+        let block = Block::wrapped(&child, &h, text::META, c.muted, w);
+        (h, block)
+    });
+    let header_h = header.as_ref().map_or(0.0, |(_, b)| 14.0 + b.height());
+    let content_h: f32 = header_h
+        + 14.0
         + texts
             .iter()
             .map(|t| 8.0 + 16.5 + 6.0 + t.iter().map(|x| x.row_h() + 2.0).sum::<f32>())
@@ -209,15 +269,30 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx, rect: Rect, server: Uuid) {
             let left = area.left() + 10.0;
             let right = area.right() - 10.0;
             let mut y = area.top() + 14.0;
-            for (gi, (status, entries)) in groups.iter().enumerate() {
+            if let Some((h, block)) = &header {
+                let at = Rect::from_min_size(
+                    pos2(left + 6.0, y),
+                    Vec2::new(right - left - 6.0, block.height()),
+                );
+                let lock_top = y + (text::META.line_px() - 14.0) / 2.0;
+                icons::paint(
+                    ui.painter(),
+                    Icon::Lock,
+                    pos2(at.left(), lock_top),
+                    14.0,
+                    c.muted,
+                );
+                block.paint(ui.painter(), pos2(at.left() + 14.0 + 6.0, y));
+                let mark = ui.interact(
+                    at,
+                    Id::unique(("member-access", server)),
+                    egui::Sense::hover(),
+                );
+                crate::widgets::announce(&mark, egui::Role::Label, h);
+                y += block.height() + 14.0;
+            }
+            for (gi, (label, entries)) in groups.iter().enumerate() {
                 y += if gi == 0 { 8.0 } else { 18.0 - 2.0 };
-                let label = match status {
-                    PresenceStatus::Online => gelabber_i18n::common::online(),
-                    PresenceStatus::Idle => members::card_away(),
-                    // Grouped with Online (`presenceGroup`); never a group.
-                    PresenceStatus::Dnd => gelabber_i18n::common::online(),
-                    PresenceStatus::Offline => gelabber_i18n::common::offline(),
-                };
                 let heading = Block::single(
                     ui,
                     &format!("{} — {}", label, entries.len()).to_uppercase(),
@@ -226,18 +301,19 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx, rect: Rect, server: Uuid) {
                 );
                 heading.paint(ui.painter(), pos2(left + 6.0, y));
                 y += 16.5 + 6.0;
-                let offline = *status == PresenceStatus::Offline;
                 for (e, text) in entries.iter().zip(&texts[gi]) {
+                    let offline = e.presence == PresenceStatus::Offline;
+                    let label = if e.owner {
+                        members::row_owner_profile_label(&e.name)
+                    } else {
+                        members::row_profile_label(&e.name)
+                    };
                     let h = text.row_h();
                     let row = Rect::from_min_size(pos2(left, y), Vec2::new(right - left, h));
                     y += h + 2.0;
                     let response = common::click(ui, row, Id::unique(("member-row", server, e.id)));
                     response.widget_info(|| {
-                        egui::WidgetInfo::labeled(
-                            egui::Role::Button,
-                            true,
-                            members::row_profile_label(&e.name),
-                        )
+                        egui::WidgetInfo::labeled(egui::Role::Button, true, label.clone())
                     });
                     if response.clicked() {
                         super::overlays::open_member(ui.ctx(), server, e.id);
@@ -247,7 +323,7 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx, rect: Rect, server: Uuid) {
                     if !ui.is_rect_visible(row) {
                         continue;
                     }
-                    let response = response.on_hover_text(members::row_profile_label(&e.name));
+                    let response = response.on_hover_text(&label);
                     let under = if response.hovered() {
                         common::fill(ui.painter(), row, theme.radius.md, c.hover);
                         c.hover
@@ -271,11 +347,20 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx, rect: Rect, server: Uuid) {
                         if offline { 0.55 } else { 1.0 },
                         under,
                     );
-                    common::presence_dot(ui.painter(), &theme, avatar, common::presence(*status));
+                    common::presence_dot(
+                        ui.painter(),
+                        &theme,
+                        avatar,
+                        common::presence(e.presence),
+                    );
                     let text_left = avatar.right() + 10.0;
                     let text_right = row.right() - 6.0 - 22.0 - 10.0;
                     let mut ty = row.center().y - text.lines_h / 2.0;
-                    let name_color = if offline { c.muted } else { c.text };
+                    // The role's colour where the theme reads it, else the
+                    // name's own with the role's dot after it (GEL-321).
+                    let role_name = e.role.and_then(|r| theme.role_name(r));
+                    let dot = e.role.filter(|_| role_name.is_none());
+                    let name_color = role_name.unwrap_or(if offline { c.muted } else { c.text });
                     let own = me == Some(e.id);
                     let small_style = TextStyle::new(11.0, 400.0, 1.5);
                     let du = own.then(|| {
@@ -287,17 +372,44 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx, rect: Rect, server: Uuid) {
                         )
                     });
                     let du_w = du.as_ref().map_or(0.0, Block::width);
+                    // `.role-name__dot`: 6px gap, 8px; `.member-owner`: 4px gap, 14px.
+                    let dot_w = if dot.is_some() { 6.0 + 8.0 } else { 0.0 };
+                    let crown_w = if e.owner { 4.0 + 14.0 } else { 0.0 };
                     let name = line(
                         ui,
                         &e.name,
                         text::BODY.weight(600.0),
                         name_color,
-                        text_right - text_left - du_w,
+                        text_right - text_left - du_w - dot_w - crown_w,
                     );
                     name.paint(ui.painter(), pos2(text_left, ty));
+                    let mut nx = text_left + name.width();
+                    let mid = ty + 21.0 / 2.0;
+                    if let Some(color) = dot {
+                        common::role_name_dot(
+                            ui.painter(),
+                            &theme,
+                            pos2(nx + 6.0 + 4.0, mid),
+                            color,
+                        );
+                        nx += dot_w;
+                    }
+                    if e.owner {
+                        let crown =
+                            Rect::from_min_size(pos2(nx + 4.0, mid - 7.0), Vec2::splat(14.0));
+                        icons::paint(ui.painter(), Icon::Crown, crown.min, 14.0, c.warning);
+                        let _ = ui
+                            .interact(
+                                crown,
+                                Id::unique(("member-owner", e.id)),
+                                egui::Sense::hover(),
+                            )
+                            .on_hover_text(roles::owner());
+                        nx += crown_w;
+                    }
                     if let Some(du) = du {
                         let top = baseline_top(text::BODY, ty, small_style);
-                        du.paint(ui.painter(), pos2(text_left + name.width(), top));
+                        du.paint(ui.painter(), pos2(nx, top));
                     }
                     ty += 21.0;
                     if let Some(status) = &e.status {
@@ -377,9 +489,71 @@ mod tests {
 
     use super::{Entry, RowText, text_width};
 
+    /// GEL-321: the owner's row says so; its crown carries "Inhaber".
+    #[test]
+    fn the_owner_is_marked() {
+        use crate::app::testkit::{FakeApi, HOME, launcher, wait_for_label, workspace};
+        let _config = crate::platform::paths::testing::TempConfig::new("members-owner");
+        let api = FakeApi::start(true, |method, path, _| workspace(method, path));
+        let mut harness = launcher(&api, &format!("/s/{HOME}"));
+        wait_for_label(&mut harness, "Profil von Lena, Inhaber");
+    }
+
+    /// GEL-99: a limited channel lists only who sees it, under what it is
+    /// limited to; an open channel and the overview list everyone.
+    #[test]
+    fn a_limited_channel_lists_who_sees_it() {
+        use crate::app::testkit::{
+            ALLGEMEIN, FakeApi, HOME, MODERATION, SPIELE, launcher, wait_for_label, workspace,
+        };
+        use egui_kittest::kittest::Queryable;
+        let _config = crate::platform::paths::testing::TempConfig::new("members-limited");
+        let api = FakeApi::start(true, |method, path, _| {
+            let mut reply = workspace(method, path)?;
+            if (method, path) == ("GET", &format!("/servers/{HOME}")) {
+                let members = reply.body["members"].as_array_mut().expect("members");
+                for (user, name, roles) in [
+                    (
+                        "00000000-0000-4000-8000-000000000038",
+                        "Jonas",
+                        serde_json::json!([MODERATION]),
+                    ),
+                    (
+                        "00000000-0000-4000-8000-000000000039",
+                        "Ada",
+                        serde_json::json!([]),
+                    ),
+                ] {
+                    members.push(serde_json::json!({
+                        "user_id": user, "name": name, "avatar_url": null,
+                        "joined_at": "2026-01-01T00:00:00Z", "status_text": null,
+                        "accent_color": null, "avatar_decoration": null, "role": "member",
+                        "role_ids": roles
+                    }));
+                }
+            }
+            Some(reply)
+        });
+        let header = "Zugriff: Moderation, Stammgäste";
+        let mut limited = launcher(&api, &format!("/s/{HOME}/c/{SPIELE}"));
+        wait_for_label(&mut limited, "Profil von Jonas");
+        limited.get_by_label(header);
+        limited.get_by_label("Profil von Lena, Inhaber");
+        assert!(limited.query_by_label("Profil von Ada").is_none());
+        drop(limited);
+        for page in [format!("/s/{HOME}/c/{ALLGEMEIN}"), format!("/s/{HOME}")] {
+            let mut open = launcher(&api, &page);
+            wait_for_label(&mut open, "Profil von Ada");
+            assert!(open.query_by_label(header).is_none(), "{page}");
+        }
+    }
+
     fn in_voice(live: bool) -> Entry {
         Entry {
             id: uuid::Uuid::nil(),
+            presence: gelabber_client::PresenceStatus::Online,
+            role: None,
+            owner: false,
             name: "Rafi".into(),
             avatar: None,
             status: Some("Viben".into()),

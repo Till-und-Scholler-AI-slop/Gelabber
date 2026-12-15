@@ -118,7 +118,7 @@ pub fn layout(ui: &Ui, shown: &[Shown], width: f32) -> Chips {
 
 /// Paints the chips at `origin`; returns the emoji clicked and whether it
 /// adds my reaction.
-/// Which chips a click toggles: any (I may write), only those I gave, or
+/// Which chips a click toggles: any (I may react), only those I gave, or
 /// none (a message's context, outside the loaded history).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Toggle {

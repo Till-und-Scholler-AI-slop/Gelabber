@@ -40,7 +40,7 @@ import {
   type VoiceFlags,
 } from "../voice/roster.ts";
 import { liveSentence } from "../voice/roomSummary.ts";
-import { can } from "../servers/permissions.ts";
+import { can, seesChannels } from "../servers/permissions.ts";
 import { useHoldMenu } from "./useHoldMenu.ts";
 import { rowMenuKeys } from "./rowMenuTrigger.ts";
 import { copyLink } from "./copyLink.ts";
@@ -62,6 +62,7 @@ import {
   useRovingRow,
 } from "./rowKeys.ts";
 import { sidebarRows, type Row, type SectionRow } from "../servers/rows.ts";
+import { usePreview } from "../servers/preview.ts";
 import {
   isPendingId,
   useDeleteCategory,
@@ -179,7 +180,7 @@ function sidebarRowHeight(row: SidebarRow | undefined, touch: boolean): number {
 }
 
 /**
- * The entries of the server menu: invite, notifications, creating channels
+ * The entries of the server menu: invite for those who may, notifications, creating channels
  * and categories for those who may, the settings (or the member list), and
  * for everyone but the owner, last and red, leaving.
  */
@@ -202,12 +203,18 @@ export function ServerMenuItems({
 }) {
   const t = useT(shell);
   const manageServer = can(server, "manage_server");
+  // A role preview shows the server as a member, but the user stays who
+  // they are: the owner cannot leave, and nothing leaves from a preview
+  // (GEL-110).
+  const preview = usePreview(server.id) !== null;
   return (
     <>
-      <button type="button" className="shell-menu-item" onClick={onInvite}>
-        <LinkIcon size={16} />
-        {t("serverMenu.invite")}
-      </button>
+      {can(server, "create_invites") ? (
+        <button type="button" className="shell-menu-item" onClick={onInvite}>
+          <LinkIcon size={16} />
+          {t("serverMenu.invite")}
+        </button>
+      ) : null}
       <button
         type="button"
         className="shell-menu-item"
@@ -244,7 +251,7 @@ export function ServerMenuItems({
         {manageServer ? <GearIcon size={16} /> : <UsersIcon size={16} />}
         {t(manageServer ? "serverMenu.settings" : "serverMenu.members")}
       </Link>
-      {server.role !== "owner" ? (
+      {server.role !== "owner" && !preview ? (
         <button
           type="button"
           className="shell-menu-item is-danger"
@@ -356,9 +363,11 @@ export function ChannelSidebar({
             />
           </nav>
         </details>
-        <IconButton label={t("serverMenu.invite")} onClick={invite}>
-          <LinkIcon />
-        </IconButton>
+        {can(server, "create_invites") ? (
+          <IconButton label={t("serverMenu.invite")} onClick={invite}>
+            <LinkIcon />
+          </IconButton>
+        ) : null}
       </header>
 
       <Link
@@ -540,6 +549,8 @@ export function ChannelList({
   }, [rows]);
 
   if (rows.length === 0) {
+    if (!seesChannels(server))
+      return <p className="sidebar-empty">{t("channels.noneVisible")}</p>;
     if (!manageChannels)
       return <p className="sidebar-empty">{t("channels.emptyMember")}</p>;
     return (
@@ -802,7 +813,7 @@ function SidebarRowMenu({
           },
           {
             kind: "item",
-            label: t("rowMenu.renameCategory"),
+            label: t("rowMenu.editCategory"),
             icon: "pencil",
             onSelect: () => onEditCategory(category),
           },

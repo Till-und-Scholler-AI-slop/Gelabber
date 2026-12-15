@@ -210,6 +210,8 @@ async fn stopping_fixture() -> (
                 s: Uuid::new_v4(),
                 c: channel,
                 g: false,
+                a: true,
+                v: true,
             },
             auth: TicketAuthorization {
                 session: Uuid::new_v4().simple().to_string().repeat(2),
@@ -759,6 +761,8 @@ async fn seat(
                 s: Uuid::new_v4(),
                 c: channel,
                 g: false,
+                a: true,
+                v: true,
             },
             auth: TicketAuthorization {
                 session: Uuid::new_v4().simple().to_string().repeat(2),

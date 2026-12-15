@@ -632,7 +632,7 @@ async fn deliver(
     let named = if targets.iter().all(|t| t.hide_content) {
         String::new()
     } else {
-        with_names(state, message).await?
+        with_names(state, message, server).await?
     };
     let users = |addressed: bool| {
         let mut users: Vec<Uuid> = targets
@@ -1410,10 +1410,30 @@ fn title_part(text: &str) -> String {
     }
 }
 
-/// The text with the mentions of people still around as names; the same
-/// for every recipient, so it is read once.
-async fn with_names(state: &AppState, message: &Message) -> Result<String, ApiError> {
+/// The text with the mentions of people still around, and of the server's
+/// roles (GEL-107), as names; the same for every recipient, so it is read
+/// once.
+async fn with_names(
+    state: &AppState,
+    message: &Message,
+    server: Option<Uuid>,
+) -> Result<String, ApiError> {
     let mut text = message.content.clone();
+    if let Some(server) = server
+        && text.contains("<@&")
+    {
+        let roles: Vec<(Uuid, String)> = sqlx::query_as(
+            "SELECT id, name FROM server_roles \
+             WHERE server_id=$1 AND strpos($2, '<@&' || id::text || '>') > 0",
+        )
+        .bind(server)
+        .bind(&text)
+        .fetch_all(&state.db)
+        .await?;
+        for (id, name) in roles {
+            text = text.replace(&format!("<@&{id}>"), &format!("@{name}"));
+        }
+    }
     if !message.mentions.is_empty() {
         let names: Vec<(Uuid, String)> =
             sqlx::query_as("SELECT id, name FROM users WHERE id=ANY($1)")
@@ -1442,17 +1462,27 @@ fn preview(locale: Locale, message: &Message, named: &str) -> String {
     }
 }
 
-/// Tokens of people no longer around as "@Unbekannt", whitespace folded.
+/// Tokens of people no longer around as "@Unbekannt", of roles not of the
+/// server as "@unbekannte Rolle", whitespace folded.
 fn readable(text: &str, locale: Locale) -> String {
     let mut out = String::with_capacity(text.len());
     let mut rest = text;
     while let Some(start) = rest.find("<@") {
         out.push_str(&rest[..start]);
         let after = &rest[start + 2..];
-        match after.find('>') {
-            Some(end) if Uuid::parse_str(&after[..end]).is_ok() => {
+        let token = after.find('>').map(|end| (end, &after[..end]));
+        let unknown = token.and_then(|(end, id)| match id.strip_prefix('&') {
+            Some(role) => Uuid::parse_str(role)
+                .is_ok()
+                .then(|| (end, i18n::unknown_role(locale))),
+            None => Uuid::parse_str(id)
+                .is_ok()
+                .then(|| (end, i18n::unknown_user(locale))),
+        });
+        match unknown {
+            Some((end, name)) => {
                 out.push('@');
-                out.push_str(i18n::unknown_user(locale));
+                out.push_str(name);
                 rest = &after[end + 1..];
             }
             _ => {
@@ -1706,6 +1736,16 @@ mod tests {
             "hi @Unbekannt !"
         );
         assert_eq!(readable("a <@x> b", Locale::De), "a <@x> b");
+        // GEL-107: a role that is not the server's (any more).
+        assert_eq!(
+            readable("an <@&0190f7a2-0000-7000-8000-00000000000a>", Locale::De),
+            "an @unbekannte Rolle"
+        );
+        assert_eq!(
+            readable("to <@&0190f7a2-0000-7000-8000-00000000000a>", Locale::En),
+            "to @unknown role"
+        );
+        assert_eq!(readable("a <@&x> b", Locale::De), "a <@&x> b");
         let long = "x".repeat(400);
         assert_eq!(cut(&long).chars().count(), PREVIEW_CHARS);
         assert!(cut(&long).ends_with('…'));

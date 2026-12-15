@@ -136,6 +136,7 @@ function DmChat({ dm }: { dm: DirectMessage }) {
               channelName={dm.peer.name}
               path={conversationPath({ dmId: dm.id })}
               canSend={!dm.request?.incoming && !dm.blocked}
+              canReact={!dm.request?.incoming && !dm.blocked}
               canSendFiles={!dm.request}
               composer={
                 dm.blocked ? (

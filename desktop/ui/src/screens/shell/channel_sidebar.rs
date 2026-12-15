@@ -50,13 +50,16 @@ pub fn show(
 ) {
     let theme = Theme::of(ui.ctx());
     let c = theme.c;
-    let Some((detail, can_manage, can_settings)) = app.client.with_state(|s| {
+    let version = app.client.http().server_version();
+    let Some((detail, can_manage, can_settings, can_invite, views)) = app.client.with_state(|s| {
         s.detail(server).map(|d| {
             let me = s.server(server).unwrap_or(&d.server);
             (
                 d.clone(),
                 me.can(Permission::ManageChannels),
                 me.can(Permission::ManageServer),
+                me.may_invite(version.as_deref()),
+                me.views_channels(version.as_deref()),
             )
         })
     }) else {
@@ -77,11 +80,13 @@ pub fn show(
     };
     let painter = ui.painter().clone();
 
-    // Header: menu button (name + chevron) and the invite button.
+    // Header: menu button (name + chevron) and, for those who may, the
+    // invite button; without it the menu button takes its place.
     let menu_open = state::with(ui.ctx(), |s| s.server_menu);
+    let invite_w = if can_invite { 30.0 + 2.0 } else { 0.0 };
     let button = Rect::from_min_max(
         pos2(rect.left() + 8.0, rect.top() + 6.5),
-        pos2(rect.right() - 1.0 - 6.0 - 30.0 - 2.0, rect.top() + 44.5),
+        pos2(rect.right() - 1.0 - 6.0 - invite_w, rect.top() + 44.5),
     );
     let response = common::click(ui, button, Id::unique(("server-menu", server)))
         .on_hover_text(&detail.server.name);
@@ -143,15 +148,16 @@ pub fn show(
         pos2(rect.right() - 1.0 - 6.0 - 30.0, rect.top() + 8.5),
         Vec2::new(30.0, 34.0),
     );
-    if shell_icon_button(
-        ui,
-        invite,
-        Icon::Link,
-        16.0,
-        shell::server_menu_invite(),
-        Id::unique("invite-button"),
-    )
-    .clicked()
+    if can_invite
+        && shell_icon_button(
+            ui,
+            invite,
+            Icon::Link,
+            16.0,
+            shell::server_menu_invite(),
+            Id::unique("invite-button"),
+        )
+        .clicked()
     {
         super::dialogs::open_invite(ui.ctx(), server, &detail.server.name);
     }
@@ -170,9 +176,12 @@ pub fn show(
             server,
             &detail.server.name,
             muted,
+            can_invite,
             can_manage,
             can_settings,
-            detail.server.role == gelabber_client::Role::Owner,
+            // A preview of the server as a role (GEL-110) leaves nothing.
+            detail.server.role == gelabber_client::Role::Owner
+                || app.client.with_state(|s| s.previewing(server)),
         );
     }
 
@@ -218,8 +227,12 @@ pub fn show(
     );
     if rows.is_empty() {
         // Who may create a channel gets the button, others are told the
-        // server has none for them (GEL-261).
-        let message = if can_manage {
+        // server has none for them (GEL-261), or that none of their roles
+        // lets them see channels (GEL-103).
+        let create = can_manage && views;
+        let message = if !views {
+            shell::channels_no_view()
+        } else if create {
             shell::channels_empty()
         } else {
             shell::channels_empty_member()
@@ -239,7 +252,7 @@ pub fn show(
             egui::Sense::hover(),
         );
         crate::widgets::announce(&said, egui::Role::Label, message);
-        if can_manage {
+        if create {
             let button = Button::new(shell::server_menu_create_channel())
                 .icon(Icon::Plus)
                 .small();
@@ -1142,20 +1155,23 @@ fn server_menu(
     server: Uuid,
     name: &str,
     muted: bool,
+    can_invite: bool,
     can_manage: bool,
     can_settings: bool,
-    owner: bool,
+    // No "Server verlassen": the owner's, or a preview's (GEL-110).
+    stays: bool,
 ) {
     /// The one red row.
     const LEAVE: u8 = 5;
-    let mut items: Vec<(Icon, &str, u8)> = vec![
-        (Icon::Link, shell::server_menu_invite(), 0),
-        (
-            if muted { Icon::BellOff } else { Icon::Bell },
-            shell::server_menu_notifications(),
-            1,
-        ),
-    ];
+    let mut items: Vec<(Icon, &str, u8)> = Vec::new();
+    if can_invite {
+        items.push((Icon::Link, shell::server_menu_invite(), 0));
+    }
+    items.push((
+        if muted { Icon::BellOff } else { Icon::Bell },
+        shell::server_menu_notifications(),
+        1,
+    ));
     if can_manage {
         items.push((Icon::Plus, shell::server_menu_create_channel(), 2));
         items.push((Icon::Plus, shell::server_menu_create_category(), 3));
@@ -1165,7 +1181,7 @@ fn server_menu(
     } else {
         items.push((Icon::Users, shell::server_menu_members(), 4));
     }
-    if !owner {
+    if !stays {
         items.push((Icon::ArrowRight, shell::server_menu_leave(), LEAVE));
     }
     let width = anchor.width().max(208.0);
@@ -1622,6 +1638,48 @@ mod tests {
         wait_for_path(&mut harness, "/");
     }
 
+    /// GEL-327: a member without `create_invites` gets neither the
+    /// header's invite button nor the menu's row; on a v0.18 server, which
+    /// has no such flag and lets everyone invite, they get both.
+    #[test]
+    fn a_member_without_create_invites_is_offered_no_invite() {
+        use egui::accesskit::Role;
+        use egui_kittest::kittest::Queryable;
+        use serde_json::json;
+
+        use crate::app::testkit::{
+            FakeApi, HOME, Reply, launcher, lena, member_workspace, wait_for_label,
+        };
+        use crate::platform::paths::testing::TempConfig;
+
+        let invites = |version: &'static str| {
+            let _config = TempConfig::new(&format!("server-menu-invite-{version}"));
+            let api = FakeApi::start(true, move |method, path, _| {
+                if (method, path) == ("GET", "/auth/session") {
+                    return Some(Reply::json(json!({
+                        "user": lena(), "csrf_token": "csrf", "operator": false,
+                        "server_version": version
+                    })));
+                }
+                let mut reply = member_workspace(method, path)?;
+                match path {
+                    "/servers" => reply.body[0]["permissions"] = json!([]),
+                    p if p == format!("/servers/{HOME}") => reply.body["permissions"] = json!([]),
+                    _ => {}
+                }
+                Some(reply)
+            });
+            let mut harness = launcher(&api, &format!("/s/{HOME}"));
+            wait_for_label(&mut harness, "allgemein");
+            click_role(&mut harness, Role::DisclosureTriangle, "Wohnzimmer");
+            wait_for_label(&mut harness, "Server verlassen");
+            harness.query_all_by_label("Leute einladen").count()
+        };
+        assert_eq!(invites("0.19.0"), 0);
+        // The header's button and the menu's first row.
+        assert_eq!(invites("0.18.2"), 2);
+    }
+
     /// The owner cannot leave their server, so their menu has no
     /// "Server verlassen".
     #[test]
@@ -1712,6 +1770,52 @@ mod tests {
         assert!(h.query_by_label("Kanal erstellen").is_none());
     }
 
+    /// GEL-103: a member none of whose roles holds `view_channels` reads
+    /// why the list is empty, with no button even where they manage
+    /// channels; with it the note stays the old one.
+    #[test]
+    fn a_member_without_view_channels_is_told_why() {
+        use egui_kittest::kittest::Queryable;
+        use serde_json::json;
+
+        use crate::app::testkit::{FakeApi, HOME, Reply, launcher, lena, member_workspace};
+        use crate::platform::paths::testing::TempConfig;
+
+        const WHY: &str = "Keine deiner Rollen erlaubt dir, Kanäle zu sehen. Frag jemanden, der den Server verwaltet.";
+        const NONE_FOR_YOU: &str = "Für dich gibt es hier noch keine Kanäle.";
+        for (flags, note) in [
+            (&["create_invites"][..], WHY),
+            (&["create_invites", "manage_channels"][..], WHY),
+            (&["create_invites", "view_channels"][..], NONE_FOR_YOU),
+        ] {
+            let _config = TempConfig::new("sidebar-no-view");
+            let empty = no_channels(member_workspace);
+            let api = FakeApi::start(true, move |method, path, body| {
+                if (method, path) == ("GET", "/auth/session") {
+                    return Some(Reply::json(json!({
+                        "user": lena(), "csrf_token": "csrf", "operator": false,
+                        "server_version": "0.19.0"
+                    })));
+                }
+                let mut reply = empty(method, path, body)?;
+                let servers = match reply.body.as_array_mut() {
+                    Some(list) => list.iter_mut().collect(),
+                    None => vec![&mut reply.body],
+                };
+                for server in servers {
+                    if server.get("permissions").is_some() {
+                        server["permissions"] = json!(flags);
+                    }
+                }
+                Some(reply)
+            });
+            let mut h = launcher(&api, &format!("/s/{HOME}"));
+            settle(&mut h);
+            assert!(h.query_by_label(note).is_some(), "{flags:?}");
+            assert!(h.query_by_label("Kanal erstellen").is_none(), "{flags:?}");
+        }
+    }
+
     /// A channel limited to roles shows a lock in its row and in the
     /// header, named "Nur für bestimmte Rollen"; others none.
     #[test]
@@ -1789,7 +1893,7 @@ mod tests {
         use crate::Launcher;
         use crate::app::testkit::{
             ALLGEMEIN, FakeApi, HOME, Reply, click, click_role, focused_label, launcher, press_at,
-            wait_for_label, wait_for_path, wait_until_idle, workspace,
+            wait_for, wait_for_label, wait_for_path, wait_until_idle, workspace,
         };
         use crate::platform::paths::testing::TempConfig;
 
@@ -1939,7 +2043,11 @@ mod tests {
             let mut h = open(&api);
             hover_row(&mut h);
             click(&mut h, MORE);
-            wait_for_label(&mut h, "Kanal bearbeiten");
+            // The menu's row; the channel's start has a button so named.
+            wait_for(&mut h, "the menu", |h| {
+                h.query_by_role_and_label(Role::MenuItem, "Kanal bearbeiten")
+                    .is_some()
+            });
             let top = |label: &str| h.get_by_role_and_label(Role::MenuItem, label).rect().top();
             assert!(top("Beitreten") < top("Kanal bearbeiten"));
             assert!(top("Kanal bearbeiten") < top("Kanal löschen"));
@@ -1948,7 +2056,11 @@ mod tests {
             wait_for_path(&mut h, &page(VOICE));
             assert_eq!(call(&mut h).join_attempts(), 1);
             wait_until_idle(&mut h);
-            assert!(h.query_by_label("Kanal bearbeiten").is_none(), "closed");
+            assert!(
+                h.query_by_role_and_label(Role::MenuItem, "Kanal bearbeiten")
+                    .is_none(),
+                "closed"
+            );
         }
 
         #[test]
@@ -2020,7 +2132,10 @@ mod tests {
                 items.iter().all(|item| join.top() <= item.rect().top()),
                 "the join comes first"
             );
-            assert!(h.query_by_label("Kanal bearbeiten").is_none());
+            assert!(
+                h.query_by_role_and_label(Role::MenuItem, "Kanal bearbeiten")
+                    .is_none()
+            );
         }
 
         #[test]
@@ -2039,7 +2154,11 @@ mod tests {
             assert!(h.query_by_label(JOIN).is_none());
             // Those who manage channels keep their menu, without the join.
             click(&mut h, MORE);
-            wait_for_label(&mut h, "Kanal bearbeiten");
+            // The menu's row; the channel's start has a button so named.
+            wait_for(&mut h, "the menu", |h| {
+                h.query_by_role_and_label(Role::MenuItem, "Kanal bearbeiten")
+                    .is_some()
+            });
             assert!(h.query_by_label("Beitreten").is_none());
             h.key_press(egui::Key::Escape);
             h.run_steps(3);

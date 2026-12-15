@@ -1,6 +1,6 @@
 //! Access changes take effect at once (v0.10 roles, #516 §3). A write that
 //! can change what members may do or see (the base role's flags, a role's
-//! flags, deleting a role, a member's roles, a channel's roles) runs inside
+//! flags, deleting a role, a member's roles, a channel's role lists) runs inside
 //! the exclusive server lock as:
 //!
 //! 1. `before = snapshot(tx)`
@@ -27,53 +27,66 @@ use crate::state::AppState;
 
 use super::permissions::{Permission, Permissions};
 
-/// What every non-owner member of a server may do and where they may talk:
-/// their effective flags and the ids of the voice rooms visible to them.
-/// Text channels are left to the recheck. The owner always holds everything
-/// and is left out.
+/// What every non-owner member of a server may do and where they may talk.
+/// Text channels are left to the recheck and to each write. The owner always
+/// holds everything and is left out.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct Snapshot(HashMap<Uuid, (Permissions, HashSet<Uuid>)>);
+pub struct Snapshot(HashMap<Uuid, Access>);
+
+/// One member's part of a [`Snapshot`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Access {
+    /// Their effective flags.
+    flags: Permissions,
+    /// The voice rooms visible to them.
+    sees: HashSet<Uuid>,
+    /// The voice rooms whose "who speaks" list lets them speak (GEL-92),
+    /// whether they see them or hold `speak` or not.
+    talks: HashSet<Uuid>,
+}
 
 impl Snapshot {
-    /// Members who held `JoinVoice` or `GoLive` before and lack it after.
-    fn lost_voice_rights(&self, after: &Snapshot) -> Vec<Uuid> {
-        const VOICE: [Permission; 2] = [Permission::JoinVoice, Permission::GoLive];
+    /// The members whose access after the change fails `lost(before, after)`.
+    fn losing(&self, after: &Snapshot, lost: impl Fn(&Access, &Access) -> bool) -> Vec<Uuid> {
         self.0
             .iter()
-            .filter(|(user, (before, _))| {
-                after.0.get(*user).is_some_and(|(now, _)| {
-                    VOICE
-                        .iter()
-                        .any(|flag| before.contains(*flag) && !now.contains(*flag))
-                })
-            })
+            .filter(|(user, before)| after.0.get(*user).is_some_and(|now| lost(before, now)))
             .map(|(user, _)| *user)
             .collect()
     }
 
-    /// Members who saw a voice room before and do not after.
+    /// Members who held one of the [`Permissions::VOICE_SEAT`] flags before
+    /// and lack it after.
+    fn lost_voice_rights(&self, after: &Snapshot) -> Vec<Uuid> {
+        self.losing(after, |before, now| {
+            Permissions::VOICE_SEAT
+                .iter()
+                .any(|flag| before.flags.contains(flag) && !now.flags.contains(flag))
+        })
+    }
+
+    /// Members who saw a voice room before and do not after, and members
+    /// with `speak` who could speak in a voice room before and cannot after.
+    /// Without `speak` their ticket never allowed the microphone.
     fn lost_voice_rooms(&self, after: &Snapshot) -> Vec<Uuid> {
-        self.0
-            .iter()
-            .filter(|(user, (_, saw))| {
-                after
-                    .0
-                    .get(*user)
-                    .is_some_and(|(_, sees)| !saw.is_subset(sees))
-            })
-            .map(|(user, _)| *user)
-            .collect()
+        self.losing(after, |before, now| {
+            !before.sees.is_subset(&now.sees)
+                || (before.flags.contains(Permission::Speak) && !before.talks.is_subset(&now.talks))
+        })
     }
 }
 
 /// Reads the [`Snapshot`] in one query. Run it inside the exclusive server
 /// lock, before and after the write.
 pub async fn snapshot(db: &mut PgConnection, server_id: Uuid) -> Result<Snapshot, ApiError> {
-    let rows: Vec<(Uuid, i32, Vec<Uuid>)> = sqlx::query_as(
+    let rows: Vec<(Uuid, i32, Vec<Uuid>, Vec<Uuid>)> = sqlx::query_as(
         "SELECT m.user_id, server_member_bits(m.server_id, m.user_id), \
              ARRAY(SELECT c.id FROM channels c \
                     WHERE c.server_id = $1 AND c.kind = 'voice' \
-                      AND channel_visible_to(c.id, m.user_id)) \
+                      AND channel_visible_to(c.id, m.user_id)), \
+             ARRAY(SELECT c.id FROM channels c \
+                    WHERE c.server_id = $1 AND c.kind = 'voice' \
+                      AND channel_talks_to(c.id, m.user_id)) \
          FROM server_members m JOIN servers s ON s.id = m.server_id \
          WHERE m.server_id = $1 AND m.user_id <> s.owner_id",
     )
@@ -82,24 +95,27 @@ pub async fn snapshot(db: &mut PgConnection, server_id: Uuid) -> Result<Snapshot
     .await?;
     Ok(Snapshot(
         rows.into_iter()
-            .map(|(user, bits, channels)| {
-                (
-                    user,
-                    (Permissions::from(bits), channels.into_iter().collect()),
-                )
+            .map(|(user, bits, sees, talks)| {
+                let access = Access {
+                    flags: Permissions::from(bits),
+                    sees: sees.into_iter().collect(),
+                    talks: talks.into_iter().collect(),
+                };
+                (user, access)
             })
             .collect(),
     ))
 }
 
 /// Cuts the voice access the change took away, before the commit: members
-/// who lost `JoinVoice` or `GoLive`, and members who lost sight of a voice
-/// room, seated in it or not. Both rotate the member's media authority and
-/// leave their seats (`revoke_voice_access`). The rotation also voids an
-/// unused ticket and a media connection without a gateway seat, which the
-/// media service checks by authority alone. Text topics are left to the
-/// recheck that [`announce`] starts. A grant cuts nothing: tickets and
-/// seats already given stay.
+/// who lost one of the [`Permissions::VOICE_SEAT`] flags, members who lost
+/// sight of a voice room, and members with `speak` who may no longer speak
+/// in one by its list, seated in it or not. All rotate the member's
+/// media authority and leave their seats (`revoke_voice_access`). The
+/// rotation also voids an unused ticket and a media connection without a
+/// gateway seat, which the media service checks by authority alone. Text
+/// topics are left to the recheck that [`announce`] starts. A grant cuts
+/// nothing: tickets and seats already given stay.
 pub async fn after_change(
     state: &AppState,
     server_id: Uuid,
@@ -116,8 +132,9 @@ pub async fn after_change(
     state.gateway.revoke_voice_access(&users, server_id).await
 }
 
-/// Whether a former owner, now a plain member after a transfer, lacks
-/// `JoinVoice` or `GoLive` or no longer sees one of the server's voice rooms.
+/// Whether a former owner, now a plain member after a transfer, lacks one
+/// of the [`Permissions::VOICE_SEAT`] flags, no longer sees one of the
+/// server's voice rooms or may no longer speak in one by its list.
 /// [`snapshot`] leaves the owner out, so a transfer asks this instead. Run it
 /// inside the exclusive server lock, after the write.
 pub async fn former_owner_lost_voice(
@@ -125,18 +142,16 @@ pub async fn former_owner_lost_voice(
     server_id: Uuid,
     user_id: Uuid,
 ) -> Result<bool, ApiError> {
-    let voice = Permissions::NONE
-        .with(Permission::JoinVoice)
-        .with(Permission::GoLive);
     Ok(sqlx::query_scalar(
         "SELECT (server_member_bits($1, $2) & $3) <> $3 \
              OR EXISTS (SELECT 1 FROM channels c \
                          WHERE c.server_id = $1 AND c.kind = 'voice' \
-                           AND NOT channel_visible_to(c.id, $2))",
+                           AND NOT (channel_visible_to(c.id, $2) \
+                                    AND channel_talks_to(c.id, $2)))",
     )
     .bind(server_id)
     .bind(user_id)
-    .bind(voice.bits())
+    .bind(Permissions::VOICE_SEAT.bits())
     .fetch_one(db)
     .await?)
 }
@@ -206,29 +221,62 @@ mod tests {
     }
 
     fn snap(entries: &[(u128, Permissions, &[u128])]) -> Snapshot {
+        talking(
+            &entries
+                .iter()
+                .map(|(user, bits, seen)| (*user, *bits, *seen, &[][..]))
+                .collect::<Vec<_>>(),
+        )
+    }
+
+    /// [`snap`] with the rooms each member may speak in.
+    fn talking(entries: &[(u128, Permissions, &[u128], &[u128])]) -> Snapshot {
+        let ids = |rooms: &[u128]| rooms.iter().map(|c| uid(*c)).collect();
         Snapshot(
             entries
                 .iter()
-                .map(|(user, bits, seen)| {
-                    (uid(*user), (*bits, seen.iter().map(|c| uid(*c)).collect()))
+                .map(|(user, flags, sees, talks)| {
+                    let access = Access {
+                        flags: *flags,
+                        sees: ids(sees),
+                        talks: ids(talks),
+                    };
+                    (uid(*user), access)
                 })
                 .collect(),
         )
     }
 
     #[test]
-    fn voice_rights_lost_are_join_voice_or_go_live() {
+    fn voice_rights_lost_are_join_voice_speak_camera_or_go_live() {
         let full = Permissions::DEFAULT_MEMBER;
         let no_live = Permissions::NONE
             .with(Permission::SendMessages)
             .with(Permission::JoinVoice);
-        let before = snap(&[(1, full, &[]), (2, full, &[]), (3, no_live, &[])]);
+        let without = |flag| full.minus(Permissions::NONE.with(flag));
+        let before = snap(&[
+            (1, full, &[]),
+            (2, full, &[]),
+            (3, no_live, &[]),
+            (4, full, &[]),
+            (5, full, &[]),
+            (6, full, &[]),
+        ]);
         let after = snap(&[
             (1, no_live, &[]),
             (2, full.with(Permission::ManageServer), &[]),
             (3, Permissions::NONE.with(Permission::JoinVoice), &[]),
+            (4, without(Permission::Speak), &[]),
+            (5, without(Permission::Camera), &[]),
+            (6, without(Permission::VoiceActivity), &[]),
         ]);
-        assert_eq!(before.lost_voice_rights(&after), vec![uid(1)]);
+        let mut lost = before.lost_voice_rights(&after);
+        lost.sort_unstable();
+        assert_eq!(
+            lost,
+            vec![uid(1), uid(4), uid(5)],
+            "voice activity is the clients' alone"
+        );
         assert!(
             after.lost_voice_rights(&before).is_empty(),
             "gains cut nothing"
@@ -240,6 +288,24 @@ mod tests {
         let bits = Permissions::DEFAULT_MEMBER;
         let before = snap(&[(1, bits, &[10, 11]), (2, bits, &[10]), (9, bits, &[10])]);
         let after = snap(&[(1, bits, &[11]), (2, bits, &[10, 11])]);
+        assert_eq!(before.lost_voice_rooms(&after), vec![uid(1)]);
+        assert_eq!(after.lost_voice_rooms(&before), vec![uid(2)], "reversed");
+    }
+
+    #[test]
+    fn lost_speaking_rooms_count_only_with_speak() {
+        let bits = Permissions::DEFAULT_MEMBER;
+        let listener = bits.minus(Permissions::NONE.with(Permission::Speak));
+        let before = talking(&[
+            (1, bits, &[10], &[10, 11]),
+            (2, bits, &[10], &[10]),
+            (3, listener, &[10], &[10]),
+        ]);
+        let after = talking(&[
+            (1, bits, &[10], &[11]),
+            (2, bits, &[10], &[10, 11]),
+            (3, listener, &[10], &[]),
+        ]);
         assert_eq!(before.lost_voice_rooms(&after), vec![uid(1)]);
         assert_eq!(after.lost_voice_rooms(&before), vec![uid(2)], "reversed");
     }

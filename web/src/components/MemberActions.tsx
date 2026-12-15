@@ -1,5 +1,5 @@
 // Kick / ban of a member. Hidden unless the caller holds `moderate_members`
-// and the target is not the owner or themselves. Never one click away:
+// and ranks above the target (GEL-317), so never the owner or themselves. Never one click away:
 // both sit behind a disclosure or a menu, and both ask first.
 
 import { useRef, useState } from "react";
@@ -8,9 +8,9 @@ import { useSession } from "../auth/session.ts";
 import { useT } from "../i18n/catalog.ts";
 import { common } from "../i18n/catalogs/common.ts";
 import { members } from "../i18n/catalogs/members.ts";
-import { can } from "../servers/permissions.ts";
 import { useBanMember, useKickMember } from "../servers/queries.ts";
-import type { Member, Server } from "../servers/types.ts";
+import { mayModerate } from "../servers/roles.ts";
+import type { Member, ServerDetail } from "../servers/types.ts";
 import { confirmAction } from "./confirm.ts";
 import { ChevronIcon, MoreIcon } from "./Icons.tsx";
 import { Button } from "./ui/Button.tsx";
@@ -19,20 +19,20 @@ import { Popover } from "./ui/Popover.tsx";
 import "./memberActions.css";
 
 type ModerationProps = {
-  server: Pick<Server, "id" | "role" | "permissions">;
+  server: Pick<
+    ServerDetail,
+    "id" | "role" | "permissions" | "owner_id" | "members" | "roles"
+  >;
   member: Member;
 };
 
 function useModeration({ server, member }: ModerationProps) {
   const t = useT(members);
   const tc = useT(common);
-  const me = useSession((s) => s.user?.id);
+  const me = useSession((s) => s.user?.id ?? "");
   const kickMember = useKickMember(server.id);
   const banMember = useBanMember(server.id);
-  const allowed =
-    can(server, "moderate_members") &&
-    member.role !== "owner" &&
-    member.user_id !== me;
+  const allowed = mayModerate(server, me, member);
   return {
     allowed,
     // Without a session stamp the row is not dropped optimistically, so the

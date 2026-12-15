@@ -3,7 +3,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import {
   minorOf,
   reportServerVersion,
-  serverDedupesSends,
+  serverAtLeast,
   useServerVersion,
   versionNotice,
 } from "./serverVersion.ts";
@@ -48,8 +48,7 @@ describe("server version", () => {
     expect(useServerVersion.getState().server).toBe("0.15.0");
   });
 
-  // GEL-306: only a server that recognises a repeated nonce gets a send
-  // whose answer was lost again.
+  // A version gate: false while the server named no version it can read.
   it.each([
     [null, false],
     ["custom", false],
@@ -57,8 +56,8 @@ describe("server version", () => {
     ["0.18.0", true],
     ["v0.18.0-rc.1", true],
     ["1.0.0", true],
-  ] as const)("server %s dedupes sends: %s", (server, dedupes) => {
+  ] as const)("server %s is v0.18 or later: %s", (server, later) => {
     useServerVersion.setState({ server });
-    expect(serverDedupesSends()).toBe(dedupes);
+    expect(serverAtLeast(0, 18)).toBe(later);
   });
 });

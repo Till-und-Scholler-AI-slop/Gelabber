@@ -1,17 +1,46 @@
-// Mentions (issue #241). On the wire a user is `<@user-id>`, so a rename does
-// not break old messages; the composer shows `@Name` and swaps both ways.
-// `@everyone` (all members) and `@here` (members online) stay as written.
-// The server decides who is mentioned (backend/api/src/messages/mentions.rs) and
-// sends the result with the message as `mentions` / `mention_everyone`.
+// Mentions (issue #241). On the wire a user is `<@user-id>` and a role
+// `<@&role-id>` (GEL-107), so a rename does not break old messages; the
+// composer shows `@Name` and swaps both ways. `@everyone` (all members) and
+// `@here` (members online) stay as written. The server decides who is
+// mentioned (backend/api/src/messages/mentions.rs) and sends the result with
+// the message as `mentions` / `mention_everyone` / `mention_roles`.
 import { translate } from "../i18n/catalog.ts";
 import { chat } from "../i18n/catalogs/chat.ts";
+import type { RoleColor, ServerDetail } from "../servers/types.ts";
 import { linkLengthAt } from "./markdown.ts";
 import type { Message } from "./types.ts";
 
 export type MentionMember = { id: string; name: string };
 
+/** A server role as mentions use it (GEL-107). */
+export type MentionRole = {
+  id: string;
+  name: string;
+  color: RoleColor;
+  /** Anyone may mention it; else only who may use `@everyone`. */
+  mentionable: boolean;
+  /** The members holding it, by user id. */
+  holders: readonly string[];
+};
+
+/** The server's roles for mentions. */
+export function mentionRoles(
+  server: Pick<ServerDetail, "roles" | "members">,
+): MentionRole[] {
+  return server.roles.map((role) => ({
+    id: role.id,
+    name: role.name,
+    color: role.color,
+    mentionable: role.mentionable,
+    holders: server.members
+      .filter((m) => m.role_ids.includes(role.id))
+      .map((m) => m.user_id),
+  }));
+}
+
+/** `<@id>` of a user, `<@&id>` of a role. */
 const TOKEN =
-  /<@([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})>/gi;
+  /<@(&?)([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})>/gi;
 const KEYWORD = /(^|[^\p{L}\p{N}_@/-])@(everyone|here)(?![\p{L}\p{N}_@-])/gu;
 
 /** Whether the message mentions `me`, as the server resolved it. */
@@ -26,6 +55,7 @@ export function mentionsMe(
 export type TextPart =
   | { kind: "text"; text: string }
   | { kind: "user"; id: string; name: string | null }
+  | { kind: "role"; id: string; name: string | null }
   | { kind: "everyone" | "here" };
 
 /** Message text split into plain runs and mentions, for rendering. Code
@@ -33,8 +63,10 @@ export type TextPart =
 export function splitMentions(
   content: string,
   members: readonly MentionMember[],
+  roles: readonly MentionMember[] = [],
 ): TextPart[] {
   const names = new Map(members.map((m) => [m.id.toLowerCase(), m.name]));
+  const roleNames = new Map(roles.map((r) => [r.id.toLowerCase(), r.name]));
   const parts: TextPart[] = [];
   const pushText = (text: string) => {
     if (!text) return;
@@ -51,19 +83,23 @@ export function splitMentions(
       const index = match.index ?? 0;
       // Escaped with a backslash (`\<@id>`, `\@here`): text, as the
       // server reads it. The keyword match starts one character early.
-      const start = match[1] ? index : index + (match[2]?.length ?? 0);
+      const start = match[2] ? index : index + (match[3]?.length ?? 0);
       if (/(^|[^\\])(\\\\)*\\$/.test(text.slice(0, start))) continue;
       // Inside a link (`https://x.org/?q=@here`): part of the link.
       if (links.some(([from, to]) => start >= from && start < to)) continue;
-      if (match[1]) {
+      if (match[2]) {
         pushText(text.slice(at, index));
-        const id = match[1].toLowerCase();
-        parts.push({ kind: "user", id, name: names.get(id) ?? null });
+        const id = match[2].toLowerCase();
+        parts.push(
+          match[1]
+            ? { kind: "role", id, name: roleNames.get(id) ?? null }
+            : { kind: "user", id, name: names.get(id) ?? null },
+        );
       } else {
         // The keyword alternative also matched the character before it.
-        const lead = match[2] ?? "";
+        const lead = match[3] ?? "";
         pushText(text.slice(at, index) + lead);
-        parts.push({ kind: match[3] as "everyone" | "here" });
+        parts.push({ kind: match[4] as "everyone" | "here" });
       }
       at = index + match[0].length;
     }
@@ -114,56 +150,78 @@ function codeSegments(content: string): string[] {
 
 const escape = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
-/** What the composer shows: `@Name` for every token of a known member. */
+/** The name of each token's user and role, by `<@id>` / `<@&id>`. */
+function tokenNames(
+  members: readonly MentionMember[],
+  roles: readonly MentionMember[],
+): Map<string, string> {
+  return new Map([
+    ...members.map((m) => [`<@${m.id.toLowerCase()}>`, m.name] as const),
+    ...roles.map((r) => [`<@&${r.id.toLowerCase()}>`, r.name] as const),
+  ]);
+}
+
+/** What the composer shows: `@Name` for every token of a known member or
+ * role. */
 export function fromWire(
   content: string,
   members: readonly MentionMember[],
+  roles: readonly MentionMember[] = [],
 ): string {
-  const names = new Map(members.map((m) => [m.id.toLowerCase(), m.name]));
-  return content.replace(TOKEN, (token, id: string) => {
-    const name = names.get(id.toLowerCase());
+  const names = tokenNames(members, roles);
+  return content.replace(TOKEN, (token) => {
+    const name = names.get(token.toLowerCase());
     return name ? `@${name}` : token;
   });
 }
 
 /** Text for a preview or a notification: every token as `@Name`, one
- * of somebody no longer around as "@Unbekannt". */
+ * of somebody no longer around as "@Unbekannt", of a role no longer there
+ * as "@unbekannte Rolle". */
 export function readableMentions(
   content: string,
   members: readonly MentionMember[],
+  roles: readonly MentionMember[] = [],
 ): string {
-  return fromWire(content, members).replace(
+  return fromWire(content, members, roles).replace(
     TOKEN,
-    `@${translate(chat, "mention.unknown")}`,
+    (_, role: string) =>
+      `@${translate(chat, role ? "mention.unknownRole" : "mention.unknown")}`,
   );
 }
 
 /** Who each `@Name` of `content` names, from its tokens: an edit keeps the
- * person it mentioned even where two members share the name. */
+ * person or role it mentioned even where two share the name. */
 export function namesIn(
   content: string,
   members: readonly MentionMember[],
+  roles: readonly MentionMember[] = [],
 ): Map<string, string> {
-  const names = new Map(members.map((m) => [m.id.toLowerCase(), m.name]));
+  const names = tokenNames(members, roles);
   const picked = new Map<string, string>();
-  for (const [, id] of content.matchAll(TOKEN)) {
-    const name = names.get(id.toLowerCase());
+  for (const [token, , id] of content.matchAll(TOKEN)) {
+    const name = names.get(token.toLowerCase());
     if (name) picked.set(name, id);
   }
   return picked;
 }
 
-/** What is sent: every `@Name` of a member becomes their token. Longer names
- * first, so `@Ada Lovelace` is not taken for `@Ada`. Code stays as typed.
- * `picked` names who was chosen from the suggestions for a name; a name two
- * members share and nobody picked stays text rather than mention the wrong
- * one. A member called "everyone" or "here" never hides the keyword. */
+/** What is sent: every `@Name` of a member or role becomes its token.
+ * Longer names first, so `@Ada Lovelace` is not taken for `@Ada`. Code stays
+ * as typed. `picked` names who was chosen from the suggestions for a name; a
+ * name two share (members, or a member and a role) that nobody picked stays
+ * text rather than mention the wrong one. A member or role called
+ * "everyone" or "here" never hides the keyword. */
 export function toWire(
   text: string,
   members: readonly MentionMember[],
+  roles: readonly MentionMember[] = [],
   picked: ReadonlyMap<string, string> = new Map(),
 ): string {
-  const named = members
+  const named = [
+    ...members.map((m) => ({ ...m, token: `<@${m.id}>` })),
+    ...roles.map((r) => ({ ...r, token: `<@&${r.id}>` })),
+  ]
     .filter((m) => m.name.trim())
     .filter((m) => !/^(everyone|here)$/i.test(m.name))
     .sort((a, b) => b.name.length - a.name.length);
@@ -173,20 +231,21 @@ export function toWire(
     "gu",
   );
   const byName = new Map<string, string | null>();
-  for (const member of named) {
+  for (const entry of named) {
     // Seen before: the name is ambiguous.
-    byName.set(member.name, byName.has(member.name) ? null : member.id);
+    byName.set(entry.name, byName.has(entry.name) ? null : entry.token);
   }
   for (const [name, id] of picked) {
-    if (named.some((m) => m.id === id && m.name === name)) byName.set(name, id);
+    const entry = named.find((m) => m.id === id && m.name === name);
+    if (entry) byName.set(name, entry.token);
   }
   return codeSegments(text)
     .map((segment, index) =>
       index % 2
         ? segment
         : segment.replace(pattern, (whole, lead: string, name: string) => {
-            const id = byName.get(name);
-            return id ? `${lead}<@${id}>` : whole;
+            const token = byName.get(name);
+            return token ? `${lead}${token}` : whole;
           }),
     )
     .join("");
@@ -205,34 +264,53 @@ export function mentionAt(
 }
 
 export type Suggestion =
-  { kind: "user"; id: string; name: string } | { kind: "everyone" | "here" };
+  | { kind: "user"; id: string; name: string }
+  | { kind: "role"; id: string; name: string; color: RoleColor }
+  | { kind: "everyone" | "here" };
 
-/** Members whose name starts with the query come first, then those that
- * contain it; `@everyone` / `@here` where the conversation has them. */
-export function mentionSuggestions(
+/** Names that start with the query first, then those that contain it. */
+function matching<T extends { name: string }>(
   query: string,
-  members: readonly MentionMember[],
-  options: { me?: string; keywords: boolean; limit?: number },
-): Suggestion[] {
+  list: readonly T[],
+): T[] {
   const q = query.toLocaleLowerCase();
-  const others = members.filter((m) => m.id !== options.me);
-  const starts = others.filter((m) => m.name.toLocaleLowerCase().startsWith(q));
-  const contains = others.filter(
+  const starts = list.filter((m) => m.name.toLocaleLowerCase().startsWith(q));
+  const contains = list.filter(
     (m) =>
       !m.name.toLocaleLowerCase().startsWith(q) &&
       m.name.toLocaleLowerCase().includes(q),
   );
-  const users: Suggestion[] = [...starts, ...contains].map((m) => ({
-    kind: "user",
-    id: m.id,
-    name: m.name,
-  }));
+  return [...starts, ...contains];
+}
+
+/** Members, then roles, then `@everyone` / `@here`. `keywords`: the author
+ * may use `@everyone` / `@here`, and so mention every role; otherwise only
+ * roles anyone may mention are offered (GEL-107). */
+export function mentionSuggestions(
+  query: string,
+  members: readonly MentionMember[],
+  options: {
+    me?: string;
+    keywords: boolean;
+    roles?: readonly MentionRole[];
+    limit?: number;
+  },
+): Suggestion[] {
+  const q = query.toLocaleLowerCase();
+  const users: Suggestion[] = matching(
+    query,
+    members.filter((m) => m.id !== options.me),
+  ).map((m) => ({ kind: "user", id: m.id, name: m.name }));
+  const roles: Suggestion[] = matching(
+    query,
+    (options.roles ?? []).filter((r) => r.mentionable || options.keywords),
+  ).map((r) => ({ kind: "role", id: r.id, name: r.name, color: r.color }));
   const keywords: Suggestion[] = options.keywords
     ? (["everyone", "here"] as const)
         .filter((word) => word.startsWith(q))
         .map((kind) => ({ kind }))
     : [];
-  return [...users, ...keywords].slice(0, options.limit ?? 8);
+  return [...users, ...roles, ...keywords].slice(0, options.limit ?? 8);
 }
 
 /** The draft after picking `pick` for the `@…` at `start`, and the caret. */
@@ -241,7 +319,8 @@ export function insertMention(
   at: { start: number; query: string },
   pick: Suggestion,
 ): { text: string; caret: number } {
-  const word = pick.kind === "user" ? pick.name : pick.kind;
+  const word =
+    pick.kind === "user" || pick.kind === "role" ? pick.name : pick.kind;
   const end = at.start + 1 + at.query.length;
   const inserted = `@${word} `;
   const rest = text.slice(end).replace(/^ /, "");

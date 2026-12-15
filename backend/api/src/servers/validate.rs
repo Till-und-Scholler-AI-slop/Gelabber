@@ -15,11 +15,18 @@ pub const INVITE_EXPIRES_HOURS_MAX: i64 = 24 * 365;
 pub const ROLE_NAME_MAX: usize = 32;
 /// Custom roles per server, and role ids per assignment.
 pub const ROLES_MAX: usize = 50;
+/// Single members a limited channel is opened to (GEL-99).
+pub const ACCESS_MEMBERS_MAX: usize = 200;
 /// Names of the two fixed roles, in German and English. A custom role may
 /// not take one (compared ignoring case).
 pub const RESERVED_ROLE_NAMES: [&str; 4] = ["Alle Mitglieder", "All members", "Inhaber", "Owner"];
-/// The six role colours, as stored in `server_roles.color`.
-pub const ROLE_COLORS: [&str; 6] = ["amber", "blue", "green", "pink", "violet", "coral"];
+/// The role colours, as stored in `server_roles.color`, in swatch order.
+/// `none` is a role without colour (GEL-323); the first six are all a
+/// server before v0.19 knows.
+pub const ROLE_COLORS: [&str; 13] = [
+    "amber", "blue", "green", "pink", "violet", "coral", "red", "yellow", "lime", "teal", "indigo",
+    "fuchsia", "none",
+];
 
 /// Server and category names: trimmed, 1–100 characters, no control chars.
 pub fn name(raw: &str, errors: &mut FieldErrors) -> Option<String> {
@@ -150,7 +157,7 @@ pub fn role_name(raw: &str, errors: &mut FieldErrors) -> Option<String> {
     Some(value.to_owned())
 }
 
-/// One of the six role colours. A missing colour is `invalid` too.
+/// One of [`ROLE_COLORS`]. A missing colour is `invalid` too.
 pub fn role_color(raw: Option<&str>, errors: &mut FieldErrors) -> Option<&'static str> {
     match raw.and_then(|raw| ROLE_COLORS.into_iter().find(|color| *color == raw)) {
         Some(color) => Some(color),
@@ -161,25 +168,60 @@ pub fn role_color(raw: Option<&str>, errors: &mut FieldErrors) -> Option<&'stati
     }
 }
 
-/// Role ids of an assignment or a channel's access: duplicates collapse,
-/// first occurrence kept; more than [`ROLES_MAX`] or a malformed id is
-/// `invalid`. Whether they are roles of the server is checked against the
-/// database.
-pub fn role_ids(raw: &[String], errors: &mut FieldErrors) -> Option<Vec<Uuid>> {
-    let mut ids: Vec<Uuid> = Vec::with_capacity(raw.len().min(ROLES_MAX));
+/// Role ids of an assignment or a channel's role list, from the body field
+/// `field`: duplicates collapse, first occurrence kept; more than
+/// [`ROLES_MAX`] or a malformed id is `invalid`. Whether they are roles of
+/// the server is checked against the database.
+pub fn role_ids(
+    raw: &[String],
+    field: &'static str,
+    errors: &mut FieldErrors,
+) -> Option<Vec<Uuid>> {
+    ids(raw, field, ROLES_MAX, errors)
+}
+
+/// The single members of a channel's sight list (`member_ids`, GEL-99), as
+/// [`role_ids`] with at most [`ACCESS_MEMBERS_MAX`]. Whether they are
+/// members of the server is checked against the database.
+pub fn member_ids(raw: &[String], errors: &mut FieldErrors) -> Option<Vec<Uuid>> {
+    ids(raw, "member_ids", ACCESS_MEMBERS_MAX, errors)
+}
+
+fn ids(
+    raw: &[String],
+    field: &'static str,
+    max: usize,
+    errors: &mut FieldErrors,
+) -> Option<Vec<Uuid>> {
+    let mut ids: Vec<Uuid> = Vec::with_capacity(raw.len().min(max));
     for value in raw {
         let Ok(id) = value.trim().parse::<Uuid>() else {
-            errors.insert("role_ids", "invalid");
+            errors.insert(field, "invalid");
             return None;
         };
         if !ids.contains(&id) {
             ids.push(id);
         }
-        if ids.len() > ROLES_MAX {
-            errors.insert("role_ids", "invalid");
+        if ids.len() > max {
+            errors.insert(field, "invalid");
             return None;
         }
     }
+    Some(ids)
+}
+
+/// The channels a category's lists go to (GEL-95), sorted, duplicates gone.
+/// Missing or a malformed id is `invalid`; whether they are channels of the
+/// category is checked against the database.
+pub fn channel_ids(raw: Option<&[String]>, errors: &mut FieldErrors) -> Option<Vec<Uuid>> {
+    let parsed: Option<Vec<Uuid>> =
+        raw.and_then(|raw| raw.iter().map(|id| id.trim().parse().ok()).collect());
+    let Some(mut ids) = parsed else {
+        errors.insert("channel_ids", "invalid");
+        return None;
+    };
+    ids.sort_unstable();
+    ids.dedup();
     Some(ids)
 }
 
@@ -319,14 +361,13 @@ mod tests {
         for color in ROLE_COLORS {
             assert_eq!(run(|e| role_color(Some(color), e)).0, Some(color));
         }
-        assert_eq!(
-            run(|e| role_color(Some("red"), e)).1.get("color"),
-            Some(&"invalid")
-        );
-        assert_eq!(
-            run(|e| role_color(Some("Blue"), e)).1.get("color"),
-            Some(&"invalid")
-        );
+        for raw in ["Blue", "black", "None", "", "#e0a04a"] {
+            assert_eq!(
+                run(|e| role_color(Some(raw), e)).1.get("color"),
+                Some(&"invalid"),
+                "{raw:?}"
+            );
+        }
         assert_eq!(
             run(|e| role_color(None, e)).1.get("color"),
             Some(&"invalid")
@@ -337,23 +378,50 @@ mod tests {
     fn role_ids_collapse_duplicates_and_cap_the_count() {
         let (a, b) = (Uuid::from_u128(1), Uuid::from_u128(2));
         let raw = [a.to_string(), b.to_string(), a.to_string()];
-        assert_eq!(run(|e| role_ids(&raw, e)).0, Some(vec![a, b]));
-        assert_eq!(run(|e| role_ids(&[], e)).0, Some(vec![]));
+        assert_eq!(run(|e| role_ids(&raw, "role_ids", e)).0, Some(vec![a, b]));
+        assert_eq!(run(|e| role_ids(&[], "role_ids", e)).0, Some(vec![]));
         assert_eq!(
-            run(|e| role_ids(&["nope".to_owned()], e)).1.get("role_ids"),
+            run(|e| role_ids(&["nope".to_owned()], "role_ids", e))
+                .1
+                .get("role_ids"),
             Some(&"invalid")
         );
         let many: Vec<String> = (0..=ROLES_MAX as u128)
             .map(|n| Uuid::from_u128(n).to_string())
             .collect();
         assert_eq!(
-            run(|e| role_ids(&many[..ROLES_MAX], e))
+            run(|e| role_ids(&many[..ROLES_MAX], "role_ids", e))
                 .0
                 .map(|ids| ids.len()),
             Some(ROLES_MAX)
         );
         assert_eq!(
-            run(|e| role_ids(&many, e)).1.get("role_ids"),
+            run(|e| role_ids(&many, "role_ids", e)).1.get("role_ids"),
+            Some(&"invalid")
+        );
+    }
+
+    #[test]
+    fn member_ids_collapse_duplicates_and_cap_at_200() {
+        let (a, b) = (Uuid::from_u128(1), Uuid::from_u128(2));
+        let raw = [b.to_string(), a.to_string(), b.to_string()];
+        assert_eq!(run(|e| member_ids(&raw, e)).0, Some(vec![b, a]));
+        let many: Vec<String> = (0..=200u128)
+            .map(|n| Uuid::from_u128(n).to_string())
+            .collect();
+        assert_eq!(
+            run(|e| member_ids(&many[..200], e)).0.map(|ids| ids.len()),
+            Some(200),
+            "200 is the documented limit"
+        );
+        assert_eq!(
+            run(|e| member_ids(&many, e)).1.get("member_ids"),
+            Some(&"invalid")
+        );
+        assert_eq!(
+            run(|e| member_ids(&["nope".to_owned()], e))
+                .1
+                .get("member_ids"),
             Some(&"invalid")
         );
     }

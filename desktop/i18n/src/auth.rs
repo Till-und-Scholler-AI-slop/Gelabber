@@ -317,6 +317,14 @@ crate::strings! {
         | "You can’t send messages in this conversation.";
     error_blocks_full = "Du blockierst schon so viele Leute wie möglich."
         | "You already block as many people as you can.";
+    error_role_hierarchy = "Das geht nur bei Rollen und Mitgliedern unter deiner höchsten Rolle."
+        | "You can only do this for roles and members ranked below your highest role.";
+    error_permission_not_held = "Du kannst nur Rechte vergeben, die du selbst hast."
+        | "You can only grant permissions you hold yourself.";
+    error_own_manage_server = "Du kannst dir „Server verwalten“ nicht selbst wegnehmen."
+        | "You cannot take “Manage server” away from yourself.";
+    error_administrator_owner_only = "Nur der Inhaber kann „Administrator“ vergeben oder wegnehmen."
+        | "Only the owner can grant or take away “Administrator”.";
     error_update_required = "Diese Version von Gelabber ist zu alt für diesen Server. Bitte lade die neue Version herunter."
         | "This version of Gelabber is too old for this server. Please download the new version.";
     field_error_self = "Das bist du selbst." | "That is you.";

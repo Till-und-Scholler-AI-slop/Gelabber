@@ -285,6 +285,29 @@ describe("a failed channel edit", () => {
     ]);
   });
 
+  it("keeps Nur Inhaber limited at once, sends it, and puts the access back (GEL-99)", async () => {
+    const reply = held();
+    const bodies: unknown[] = [];
+    respond = (_url, init) => {
+      bodies.push(JSON.parse(String(init.body)));
+      return reply.promise;
+    };
+    const observer = new MutationObserver(
+      client,
+      updateChannelOptions(client, "s1"),
+    );
+    // Empty lists with the flag: only the owner and administrators.
+    const patch = { limited: true, role_ids: [], member_ids: [] };
+    const done = observer.mutate({ id: "spiele", patch }).catch(() => null);
+    await vi.waitFor(() =>
+      expect(cachedDetail().channels[1]).toMatchObject(patch),
+    );
+    expect(bodies).toEqual([patch]);
+    reply.resolve(failure());
+    await done;
+    expect(cachedDetail().channels[1]!.limited).toBe(false);
+  });
+
   it("does not undo a later rename of the same channel", async () => {
     const first = held();
     const second = held();
@@ -384,7 +407,7 @@ describe("a failed category rename", () => {
       updateCategoryOptions(client, "s1"),
     );
     const done = observer
-      .mutate({ id: "talk", name: " Plaudern " })
+      .mutate({ id: "talk", patch: { name: " Plaudern " } })
       .catch(() => null);
     await vi.waitFor(() =>
       expect(cachedDetail().categories[0]!.name).toBe("Plaudern"),
@@ -410,8 +433,10 @@ describe("a failed category rename", () => {
     holdEach(first, second);
     const a = new MutationObserver(client, updateCategoryOptions(client, "s1"));
     const b = new MutationObserver(client, updateCategoryOptions(client, "s1"));
-    const doneA = a.mutate({ id: "talk", name: "Eins" }).catch(() => null);
-    const doneB = b.mutate({ id: "talk", name: "Zwei" });
+    const doneA = a
+      .mutate({ id: "talk", patch: { name: "Eins" } })
+      .catch(() => null);
+    const doneB = b.mutate({ id: "talk", patch: { name: "Zwei" } });
     await vi.waitFor(() =>
       expect(cachedDetail().categories[0]!.name).toBe("Zwei"),
     );
@@ -543,6 +568,8 @@ const role = (id: string): ServerRole => ({
   color: "blue",
   permissions: [],
   position: 0,
+  hoist: false,
+  mentionable: false,
   created_at,
 });
 
@@ -558,7 +585,7 @@ describe.each([
     kind: "category",
     field: "categories",
     options: createCategoryOptions,
-    input: "Neu",
+    input: { name: "Neu" },
     row: (id: string) => category(id),
   },
   {
@@ -577,7 +604,10 @@ describe.each([
     // the new row.
     const rows = () => ids(cachedDetail()[field]);
     const holding = (...created: string[]) =>
-      json({ ...detail, [field]: [...detail[field], ...created.map(row)] });
+      json({
+        ...detail,
+        [field]: [...detail[field], ...created.map((id) => row(id))],
+      });
     const read = () =>
       client
         .fetchQuery({

@@ -75,6 +75,18 @@ export function formatNumber(
   ).format(value);
 }
 
+/** "A, B und C" / "A, B and C". */
+export function formatList(items: readonly string[]): string {
+  return cached(
+    "list",
+    undefined,
+    () =>
+      new Intl.ListFormat(intlLocale(currentLocale()), {
+        type: "conjunction",
+      }),
+  ).format(items);
+}
+
 /** Sort order for names people read, as the interface's language sorts. */
 export function compareNames(a: string, b: string): number {
   return cached(

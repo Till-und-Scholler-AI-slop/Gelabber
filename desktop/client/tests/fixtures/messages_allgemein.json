@@ -16,7 +16,8 @@
       "attachments": [],
       "reactions": [],
       "mentions": [],
-      "mention_everyone": false
+      "mention_everyone": false,
+      "mention_roles": []
     },
     {
       "id": "00000000-0000-4000-8000-000000000014",
@@ -34,7 +35,8 @@
       "attachments": [],
       "reactions": [],
       "mentions": [],
-      "mention_everyone": false
+      "mention_everyone": false,
+      "mention_roles": []
     },
     {
       "id": "00000000-0000-4000-8000-000000000015",
@@ -52,7 +54,8 @@
       "attachments": [],
       "reactions": [],
       "mentions": [],
-      "mention_everyone": false
+      "mention_everyone": false,
+      "mention_roles": []
     },
     {
       "id": "00000000-0000-4000-8000-000000000017",
@@ -70,7 +73,8 @@
       "attachments": [],
       "reactions": [],
       "mentions": [],
-      "mention_everyone": false
+      "mention_everyone": false,
+      "mention_roles": []
     },
     {
       "id": "00000000-0000-4000-8000-000000000019",
@@ -88,7 +92,8 @@
       "attachments": [],
       "reactions": [],
       "mentions": [],
-      "mention_everyone": false
+      "mention_everyone": false,
+      "mention_roles": []
     },
     {
       "id": "00000000-0000-4000-8000-000000000020",
@@ -107,6 +112,7 @@
       "reactions": [],
       "mentions": [],
       "mention_everyone": false,
+      "mention_roles": [],
       "reply": {
         "id": "00000000-0000-4000-8000-000000000015",
         "deleted": false,
@@ -133,7 +139,8 @@
       "attachments": [],
       "reactions": [],
       "mentions": [],
-      "mention_everyone": false
+      "mention_everyone": false,
+      "mention_roles": []
     },
     {
       "id": "00000000-0000-4000-8000-000000000023",
@@ -165,7 +172,8 @@
         }
       ],
       "mentions": [],
-      "mention_everyone": false
+      "mention_everyone": false,
+      "mention_roles": []
     },
     {
       "id": "00000000-0000-4000-8000-000000000024",
@@ -183,7 +191,8 @@
       "attachments": [],
       "reactions": [],
       "mentions": [],
-      "mention_everyone": false
+      "mention_everyone": false,
+      "mention_roles": []
     },
     {
       "id": "00000000-0000-4000-8000-000000000025",
@@ -201,7 +210,8 @@
       "attachments": [],
       "reactions": [],
       "mentions": [],
-      "mention_everyone": false
+      "mention_everyone": false,
+      "mention_roles": []
     }
   ],
   "has_more": false

@@ -65,8 +65,20 @@ fn readable_sends<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Vec<StoredSe
     let values = Vec::<serde_json::Value>::deserialize(d)?;
     Ok(values
         .into_iter()
-        .filter_map(|v| serde_json::from_value(v).ok())
+        .filter_map(|mut v| {
+            uncertain_as_sending(&mut v);
+            serde_json::from_value(v).ok()
+        })
         .collect())
+}
+
+/// A v0.18 app kept a bind whose answer got lost as `uncertain`. The
+/// server answers its nonce again with the message it saved, so it comes
+/// back as one that was on its way (remove in v0.20).
+fn uncertain_as_sending(send: &mut serde_json::Value) {
+    if send.pointer("/status/uncertain").is_some() {
+        send["status"] = "sending".into();
+    }
 }
 
 /// `Place` of lastPlace.ts, as it stores it.
@@ -372,6 +384,47 @@ mod tests {
             .push(serde_json::json!({"status": "teleported"}));
         let back: Stored = serde_json::from_value(json).unwrap();
         assert_eq!(back.accounts[&user].outbox, [send]);
+    }
+
+    /// A send a v0.18 app kept as `uncertain` comes back as one that was on
+    /// its way, so it goes again with its nonce (remove in v0.20).
+    #[test]
+    fn an_uncertain_send_of_an_older_app_goes_again() {
+        let send = gelabber_client::PendingMessage::new(
+            Uuid::new_v4(),
+            "Hallo".into(),
+            chrono::Utc::now(),
+        )
+        .stored();
+        let user = Uuid::new_v4();
+        let mut json = serde_json::to_value(Stored {
+            accounts: HashMap::from([(
+                user,
+                Account {
+                    outbox: vec![send.clone()],
+                    ..Account::default()
+                },
+            )]),
+            ..Stored::default()
+        })
+        .unwrap();
+        // As v0.18 wrote `SendStatus::Uncertain(error)`.
+        let lost = gelabber_client::ApiError::network(
+            gelabber_client::NetworkFault::Interrupted,
+            "restart",
+        );
+        json["accounts"][user.to_string()]["outbox"][0]["status"] =
+            serde_json::json!({ "uncertain": lost });
+        let back: Stored = serde_json::from_value(json).unwrap();
+        let [kept] = back.accounts[&user].outbox.as_slice() else {
+            panic!("{:?}", back.accounts[&user].outbox);
+        };
+        assert_eq!(kept.status, gelabber_client::SendStatus::Sending);
+        assert_eq!(kept.nonce, send.nonce);
+        assert_eq!(
+            gelabber_client::PendingMessage::restored(kept.clone()).status,
+            gelabber_client::SendStatus::Queued
+        );
     }
 
     /// The off-screen check compares physical pixels with physical pixels.

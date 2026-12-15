@@ -2,32 +2,51 @@
 // Voice uses the own-protocol room, not LiveKit.
 
 import { useParams } from "@tanstack/react-router";
-import { useEffect, useMemo, type ReactNode } from "react";
+import { useEffect, useMemo, useState, type ReactNode } from "react";
 
 import { useUserId } from "../auth/scope.ts";
-import { HashIcon, LockIcon, SpeakerIcon } from "../components/Icons.tsx";
+import {
+  HashIcon,
+  LinkIcon,
+  LockIcon,
+  PencilIcon,
+  SpeakerIcon,
+} from "../components/Icons.tsx";
 import { LoadError } from "../components/LoadError.tsx";
 import { NoAccess } from "../components/NoAccess.tsx";
 import { MemberPanel, MemberPanelToggle } from "../components/MemberPanel.tsx";
+import { AuthorColors } from "../components/messagePaneContext.ts";
 import { MessagePane } from "../components/MessagePane.tsx";
 import "../components/chat.css";
 import { Redirect } from "../components/Redirect.tsx";
+import { ChannelDialog } from "../components/ServerDialogs.tsx";
 import { TypingBar } from "../components/TypingBar.tsx";
 import { VoiceChatFrame } from "../components/VoiceChat.tsx";
 import { useVoiceChatLink } from "../components/useVoiceChatLink.ts";
+import { Button } from "../components/ui/Button.tsx";
 import { MainSkeleton, SkeletonRows } from "../components/ui/Skeleton.tsx";
 import { useT } from "../i18n/catalog.ts";
+import { chat } from "../i18n/catalogs/chat.ts";
 import { roles as rolesCatalog } from "../i18n/catalogs/roles.ts";
 import { servers } from "../i18n/catalogs/servers.ts";
 import { VoiceRoomPart } from "../voice/voiceRoomPart.ts";
 import { LiveHint } from "../voice/LiveHint.tsx";
 import { conversationPath } from "../messages/appLinks.ts";
+import { mentionRoles } from "../messages/mentions.ts";
 import { peekMessageJump, useMessageJump } from "../messages/messageJump.ts";
 import { channelPlace, usePlaceTitle } from "../messages/unreadIndicators.ts";
+import { channelStart, type ChannelStart } from "../servers/channelStart.ts";
+import { promptInvite } from "../servers/invitePrompt.ts";
 import { useLastChannel } from "../servers/lastChannel.ts";
+import { usePreview } from "../servers/preview.ts";
 import { can } from "../servers/permissions.ts";
 import { useServer } from "../servers/queries.ts";
-import { membersWhoSee } from "../servers/roles.ts";
+import {
+  membersWhoSee,
+  nameColor,
+  onlyRolesNote,
+  talksIn,
+} from "../servers/roles.ts";
 import { channelOrder } from "../servers/rows.ts";
 import type { Channel, ServerDetail } from "../servers/types.ts";
 import { useTypingInput } from "../ws/useLive.ts";
@@ -135,7 +154,7 @@ export function ChannelPage() {
           </div>
         </div>
       )}
-      <MemberPanel server={server} />
+      <MemberPanel server={server} channel={channel} />
     </div>
   );
 }
@@ -224,7 +243,23 @@ function TextChat({
   actions: ReactNode;
 }) {
   const voice = channel.kind === "voice";
-  const canWrite = can(server, "send_messages");
+  const userId = useUserId();
+  const tr = useT(rolesCatalog);
+  // A role preview (GEL-110) shows where the role would write, and sends
+  // nothing.
+  const preview = usePreview(server.id) !== null;
+  // A text channel may let only some roles write (GEL-92); a voice
+  // channel's list is who speaks, and its chat follows `send_messages`.
+  const talk = voice ? null : talksIn(server, userId, channel);
+  const held = can(server, "send_messages");
+  const writes = held && (talk === null || talk.talks);
+  const readOnlyNote =
+    held && talk && !talk.talks
+      ? onlyRolesNote("write", talk.roles)
+      : preview && writes
+        ? tr("preview.composer")
+        : undefined;
+  const canWrite = writes && !preview;
   const typing = useTypingInput(server.id, channel.id, canWrite);
   const members = useMemo(
     () => server.members.map((m) => ({ id: m.user_id, name: m.name })),
@@ -240,31 +275,99 @@ function TextChat({
       })),
     [server, channel],
   );
-  return (
-    <MessagePane
-      key={channel.id}
-      title={title}
-      notice={notice}
-      actions={actions}
-      channelId={channel.id}
-      channelName={channel.name}
-      path={conversationPath({ serverId: server.id, channelId: channel.id })}
-      voice={voice}
-      canSend={canWrite}
-      canSendFiles={can(server, "send_files")}
-      canModerate={can(server, "manage_messages")}
-      canMentionEveryone={can(server, "mention_everyone")}
-      members={members}
-      mentionable={mentionable}
-      notify={{
-        scope: "channel",
-        id: channel.id,
-        name: voice ? channel.name : `#${channel.name}`,
-        serverId: server.id,
+  const roles = useMemo(() => mentionRoles(server), [server]);
+  // "Kanal bearbeiten" at the start opens the dialog the row menu opens.
+  const [editing, setEditing] = useState(false);
+  const start = (empty: boolean) => (
+    <ChannelStartLines
+      start={channelStart(server, channel, empty)}
+      onEdit={() => setEditing(true)}
+      onInvite={() => {
+        if (userId) promptInvite({ userId, id: server.id, name: server.name });
       }}
-      footer={<TypingBar channelId={channel.id} members={server.members} />}
-      onDraftChange={typing.onChange}
-      onDraftStop={typing.stop}
     />
+  );
+  // Author names take their highest role's colour (GEL-321).
+  const authorColors = useMemo(
+    () =>
+      new Map(
+        server.members.flatMap((m) => {
+          const color = nameColor(m, server);
+          return color ? [[m.user_id, color] as const] : [];
+        }),
+      ),
+    [server],
+  );
+  return (
+    <AuthorColors.Provider value={authorColors}>
+      <MessagePane
+        key={channel.id}
+        title={title}
+        notice={notice}
+        actions={actions}
+        channelId={channel.id}
+        channelName={channel.name}
+        path={conversationPath({ serverId: server.id, channelId: channel.id })}
+        voice={voice}
+        canSend={canWrite}
+        readOnlyNote={readOnlyNote}
+        preview={preview ? { writes } : undefined}
+        canReact={!preview && can(server, "add_reactions")}
+        canSendFiles={!preview && can(server, "send_files")}
+        canModerate={can(server, "manage_messages")}
+        canMentionEveryone={can(server, "mention_everyone")}
+        members={members}
+        mentionable={mentionable}
+        roles={roles}
+        notify={{
+          scope: "channel",
+          id: channel.id,
+          name: voice ? channel.name : `#${channel.name}`,
+          serverId: server.id,
+        }}
+        start={start}
+        footer={<TypingBar channelId={channel.id} members={server.members} />}
+        onDraftChange={typing.onChange}
+        onDraftStop={typing.stop}
+      />
+      <ChannelDialog
+        server={server}
+        state={editing ? { mode: "edit", channel } : null}
+        onClose={() => setEditing(false)}
+      />
+    </AuthorColors.Provider>
+  );
+}
+
+/** Under "Anfang des Kanals." (GEL-103): whom a limited channel is for,
+ * and "Leute einladen" and "Kanal bearbeiten" for who may. */
+function ChannelStartLines({
+  start,
+  onEdit,
+  onInvite,
+}: {
+  start: ChannelStart;
+  onEdit: () => void;
+  onInvite: () => void;
+}) {
+  const t = useT(chat);
+  return (
+    <>
+      {start.audience ? <p>{start.audience}</p> : null}
+      {start.invite || start.edit ? (
+        <div className="lr-history-start__actions">
+          {start.invite ? (
+            <Button size="sm" icon={<LinkIcon size={16} />} onClick={onInvite}>
+              {t("start.invite")}
+            </Button>
+          ) : null}
+          {start.edit ? (
+            <Button size="sm" icon={<PencilIcon size={16} />} onClick={onEdit}>
+              {t("start.edit")}
+            </Button>
+          ) : null}
+        </div>
+      ) : null}
+    </>
   );
 }

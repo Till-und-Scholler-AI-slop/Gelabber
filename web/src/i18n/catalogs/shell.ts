@@ -88,7 +88,8 @@ export const shell = defineCatalog(
     "userPanel.signOut": "Abmelden",
     "userPanel.reload": "Neu laden",
     "userPanel.reloadInCallTitle": "Während des Anrufs neu laden?",
-    "userPanel.reloadInCallMessage": "Der Anruf bricht kurz ab, danach trittst du ihm wieder bei.",
+    "userPanel.reloadInCallMessage":
+      "Der Anruf bricht kurz ab, danach trittst du ihm wieder bei.",
     "userPanel.status": "Statustext",
     "userPanel.saving": "Speichert…",
     "userPanel.operator": "Betrieb",
@@ -162,6 +163,8 @@ export const shell = defineCatalog(
     "channels.label": "Kanäle",
     "channels.empty": "Noch keine Kanäle.",
     "channels.emptyMember": "Für dich gibt es hier noch keine Kanäle.",
+    "channels.noneVisible":
+      "Keine deiner Rollen erlaubt dir, Kanäle zu sehen. Frag jemanden, der den Server verwaltet.",
     "channels.emptyCategory": "Leer",
     "channels.holdHintManage":
       "Gedrückt halten für Bearbeiten, Benachrichtigungen oder Löschen.",
@@ -182,7 +185,7 @@ export const shell = defineCatalog(
     "channels.deleteCategory.confirm": "Kategorie löschen",
     "rowMenu.categoryLabel": "Kategorie {name}",
     "rowMenu.createChannelHere": "Kanal hier erstellen",
-    "rowMenu.renameCategory": "Kategorie umbenennen",
+    "rowMenu.editCategory": "Kategorie bearbeiten",
     "rowMenu.editChannel": "Kanal bearbeiten",
     "rowMenu.join": "Beitreten",
     "rowMenu.copyLink": "Link kopieren",
@@ -380,7 +383,8 @@ export const shell = defineCatalog(
     "userPanel.signOut": "Sign out",
     "userPanel.reload": "Reload",
     "userPanel.reloadInCallTitle": "Reload during the call?",
-    "userPanel.reloadInCallMessage": "The call drops for a moment, then you rejoin it.",
+    "userPanel.reloadInCallMessage":
+      "The call drops for a moment, then you rejoin it.",
     "userPanel.status": "Status text",
     "userPanel.saving": "Saving…",
     "userPanel.operator": "Operations",
@@ -453,6 +457,8 @@ export const shell = defineCatalog(
     "channels.label": "Channels",
     "channels.empty": "No channels yet.",
     "channels.emptyMember": "There are no channels for you here yet.",
+    "channels.noneVisible":
+      "None of your roles lets you view channels. Ask someone who manages the server.",
     "channels.emptyCategory": "Empty",
     "channels.holdHintManage":
       "Press and hold to edit, set notifications or delete.",
@@ -471,7 +477,7 @@ export const shell = defineCatalog(
     "channels.deleteCategory.confirm": "Delete category",
     "rowMenu.categoryLabel": "Category {name}",
     "rowMenu.createChannelHere": "Create channel here",
-    "rowMenu.renameCategory": "Rename category",
+    "rowMenu.editCategory": "Edit category",
     "rowMenu.editChannel": "Edit channel",
     "rowMenu.join": "Join",
     "rowMenu.copyLink": "Copy link",

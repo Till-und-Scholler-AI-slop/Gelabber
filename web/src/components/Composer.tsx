@@ -79,6 +79,8 @@ export function Composer({
   channelId,
   channelName,
   canSend,
+  readOnlyNote,
+  preview = false,
   canSendFiles,
   mention,
   voice = false,
@@ -94,6 +96,12 @@ export function Composer({
   channelId: string;
   channelName: string;
   canSend: boolean;
+  /** Why the user does not write here, in place of the field; by default
+   * "Du kannst in diesem Kanal nicht schreiben." */
+  readOnlyNote?: string;
+  /** A role preview where the role would write (GEL-110): the field shows,
+   * disabled, above `readOnlyNote`. Only where `canSend` is false. */
+  preview?: boolean;
   canSendFiles: boolean;
   /** Before the name in "Message to …": nothing for a voice channel's chat. */
   mention: "#" | "@" | "";
@@ -208,7 +216,7 @@ export function Composer({
     };
   }, [canSend]);
   useLayoutEffect(() => draftHeight.current?.fit(), [draft, canSend]);
-  const { members } = useMentions();
+  const { members, roles } = useMentions();
   // A paste over the limit, held back until the user says what to do with
   // it. The next edit or send drops it, and so does another conversation.
   const [pasted, setPasted] = useState<{
@@ -225,7 +233,7 @@ export function Composer({
     );
   });
   // The field shows `@Name`; what is sent and counted is `<@id>`.
-  const wire = toWire(draft, members, suggestions.picked);
+  const wire = toWire(draft, members, roles, suggestions.picked);
   const error = draft.length === 0 ? null : validateContent(wire);
   const remaining = CONTENT_MAX - Array.from(normalisedLength(wire)).length;
   const emptyText = draft.trim().length === 0;
@@ -377,7 +385,7 @@ export function Composer({
   // here, after anything written since, which must not be lost.
   useImperativeHandle(handle, () => ({
     takeBack: (attempt) => {
-      const text = fromWire(attempt.content, members);
+      const text = fromWire(attempt.content, members, roles);
       setDraft(draft.trim() ? `${draft}\n${text}` : text);
       setPasted(null);
       addFiles(attempt.files);
@@ -386,9 +394,7 @@ export function Composer({
     },
   }));
   // Queued ones go by themselves once the connection is back.
-  const unsent = attempts.filter(
-    (attempt) => attempt.status === "failed" || attempt.status === "uncertain",
-  );
+  const unsent = attempts.filter((attempt) => attempt.status === "failed");
 
   const insertText = (text: string) => {
     const input = composerInput.current;
@@ -460,7 +466,33 @@ export function Composer({
   };
 
   if (!canSend) {
-    return <p className="lr-composer-readonly">{t("composer.readOnly")}</p>;
+    const note = (
+      <p className="lr-composer-readonly">
+        {readOnlyNote ?? t("composer.readOnly")}
+      </p>
+    );
+    if (!preview) return note;
+    const placeholder = voice
+      ? t("composer.message")
+      : t("composer.messageTo", { target: `${mention}${channelName}` });
+    return (
+      <div className="lr-composer lr-composer--preview">
+        <FieldShell className="lr-composer-field">
+          <div className="lr-composer-row">
+            <Textarea
+              bare
+              disabled
+              rows={1}
+              aria-label={t("composer.messageTo", {
+                target: `${mention}${channelName}`,
+              })}
+              placeholder={placeholder}
+            />
+          </div>
+        </FieldShell>
+        {note}
+      </div>
+    );
   }
 
   return (

@@ -78,7 +78,7 @@ import { SkeletonRows } from "./ui/Skeleton.tsx";
 import { useAfterSkeleton } from "./ui/useAfterSkeleton.ts";
 import { OpenImage } from "./openImage.ts";
 import { MentionContext } from "./mentionContext.ts";
-import { type MentionMember } from "../messages/mentions.ts";
+import { type MentionMember, type MentionRole } from "../messages/mentions.ts";
 import { NotificationBell } from "./NotificationSettingsDialog.tsx";
 import type { NotificationTarget } from "./notificationTarget.ts";
 import { useMuteClock } from "../messages/notificationSettings.ts";
@@ -106,6 +106,7 @@ import { useDebouncedValue } from "./useDebouncedValue.ts";
 import { isMac, keyNames, searchKey } from "./shellShortcuts.ts";
 
 const NO_MEMBERS: readonly MentionMember[] = [];
+const NO_ROLES: readonly MentionRole[] = [];
 const NO_PLACES: readonly Place[] = [];
 // The key names follow the language, so they are read at render time.
 const mac = isMac();
@@ -118,6 +119,9 @@ export function MessagePane({
   channelName,
   path,
   canSend,
+  readOnlyNote,
+  preview,
+  canReact,
   canSendFiles = false,
   canModerate = false,
   canMentionEveryone = false,
@@ -125,8 +129,10 @@ export function MessagePane({
   voice = false,
   members = NO_MEMBERS,
   mentionable,
+  roles = NO_ROLES,
   notify,
   peer,
+  start,
   footer,
   composer: composerSlot,
   onDraftChange,
@@ -143,6 +149,16 @@ export function MessagePane({
   /** The conversation's address (`appLinks.conversationPath`). */
   path: string;
   canSend: boolean;
+  /** Why the user does not write here, where `canSend` is false and the
+   * channel says why (GEL-92). */
+  readOnlyNote?: string;
+  /** A role preview (GEL-110): no row changes anything, the user's own
+   * messages and reactions included; where the role `writes`, the
+   * composer's field shows, disabled, over `readOnlyNote`. */
+  preview?: { writes: boolean };
+  /** May add reactions; in a server channel `add_reactions`, which a
+   * member can hold without `send_messages` (GEL-329). */
+  canReact: boolean;
   canSendFiles?: boolean;
   canModerate?: boolean;
   /** Offer `@everyone` / `@here` in a server channel's suggestions. */
@@ -156,10 +172,15 @@ export function MessagePane({
   /** Who the `@…` suggestions offer, when not all of `members`: in a
    * channel limited to roles, those who can read it. */
   mentionable?: readonly MentionMember[];
+  /** The server's roles, for role mentions (GEL-107). */
+  roles?: readonly MentionRole[];
   /** The bell in the header: notification settings of this conversation. */
   notify?: NotificationTarget;
   /** A DM's other person, shown where its history begins. */
   peer?: { name: string; avatar_url: string | null };
+  /** Under the line where a server channel's history begins (GEL-103):
+   * whom it is for and the next step; `empty` while it has no messages. */
+  start?: (empty: boolean) => ReactNode;
   footer?: ReactNode;
   /** In place of the composer: a message request's answer bar (#563). */
   composer?: ReactNode;
@@ -471,7 +492,9 @@ export function MessagePane({
   useEffect(() => useMessageJump.subscribe(() => takeJump()), []);
   // ↑ in the empty composer.
   const editLastOwn = () => {
-    const id = canSend ? editLast(channelId, items, user?.id, members) : null;
+    const id = canSend
+      ? editLast(channelId, items, user?.id, members, roles)
+      : null;
     if (id) goTo(id);
     return id !== null;
   };
@@ -553,10 +576,11 @@ export function MessagePane({
     () => ({
       members,
       mentionable: mentionable ?? members,
+      roles,
       me: user?.id,
       keywords: mention === "#" && canMentionEveryone,
     }),
-    [members, mentionable, user?.id, mention, canMentionEveryone],
+    [members, mentionable, roles, user?.id, mention, canMentionEveryone],
   );
 
   return (
@@ -683,10 +707,14 @@ export function MessagePane({
                           voice={voice}
                           channelName={channelName}
                           peer={peer}
-                        />
+                        >
+                          {start?.(items.length === 0)}
+                        </HistoryStart>
                       }
                       canModerate={canModerate}
+                      readOnly={preview !== undefined}
                       canSend={canSend}
+                      canReact={canReact}
                       hasOlder={Boolean(hasNextPage)}
                       loadingOlder={isFetchingNextPage}
                       reading={reading}
@@ -719,10 +747,12 @@ export function MessagePane({
                             message={message}
                             continued={false}
                             canSend={canSend}
+                            canReact={canReact}
                             mine={message.author.id === user?.id}
                             canDelete={
                               message.author.id === user?.id || canModerate
                             }
+                            readOnly={preview !== undefined}
                             onEdit={saveEdit(contextEdit, message.id)}
                             onDelete={async (skipConfirm) => {
                               if (
@@ -752,10 +782,12 @@ export function MessagePane({
                             message={message}
                             continued={false}
                             canSend={canSend}
+                            canReact={canReact}
                             mine={message.author.id === user?.id}
                             canDelete={
                               message.author.id === user?.id || canModerate
                             }
+                            readOnly={preview !== undefined}
                             onEdit={saveEdit(contextEdit, message.id)}
                             onDelete={async (skipConfirm) => {
                               if (
@@ -824,6 +856,8 @@ export function MessagePane({
             channelId={channelId}
             channelName={channelName}
             canSend={canSend}
+            readOnlyNote={readOnlyNote}
+            preview={preview?.writes ?? false}
             canSendFiles={canSendFiles}
             mention={voice ? "" : mention}
             voice={voice}
@@ -848,7 +882,9 @@ export function MessageList({
   meId,
   newAfter,
   canModerate,
+  readOnly = false,
   canSend,
+  canReact,
   hasOlder,
   loadingOlder,
   reading,
@@ -875,7 +911,10 @@ export function MessageList({
    *  `undefined` while the read state is not known yet. */
   newAfter: ReadMark | null | undefined;
   canModerate: boolean;
+  /** A role preview (GEL-110): no row changes anything. */
+  readOnly?: boolean;
   canSend: boolean;
+  canReact: boolean;
   hasOlder: boolean;
   loadingOlder: boolean;
   /** A read of the history is in flight, an older page or not. */
@@ -1095,7 +1134,9 @@ export function MessageList({
                   arrival={arrived.get(message.id)}
                   mine={message.author.id === meId}
                   canSend={canSend}
+                  canReact={canReact}
                   canDelete={message.author.id === meId || canModerate}
+                  readOnly={readOnly}
                   attempt={attempts.get(message.id)}
                   onEdit={saveEdit(edit, message.id)}
                   onDelete={async (skipConfirm) => {
@@ -1165,11 +1206,14 @@ function HistoryStart({
   voice,
   channelName,
   peer,
+  children,
 }: {
   mention: "#" | "@";
   voice: boolean;
   channelName: string;
   peer?: { name: string; avatar_url: string | null };
+  /** A server channel's own lines, under the start line. */
+  children?: ReactNode;
 }) {
   const t = useT(chat);
   if (mention === "@")
@@ -1189,6 +1233,7 @@ function HistoryStart({
         {channelName}
       </h2>
       <p>{t(voice ? "list.startOfVoiceChat" : "list.startOfChannel")}</p>
+      {children}
     </div>
   );
 }

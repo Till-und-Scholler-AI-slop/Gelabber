@@ -32,6 +32,8 @@ crate::strings! {
         | "Undeafen";
     controls_muted = "Stumm"
         | "Muted";
+    controls_speak_not_allowed = "Du darfst in diesem Server nicht sprechen."
+        | "You may not speak in this server.";
     controls_deafened = "Taub"
         | "Deafened";
     controls_ptt_badge = "PTT"
@@ -230,6 +232,10 @@ crate::strings! {
         | "Switch here";
     room_no_permission = "Keine Berechtigung für Sprachkanäle."
         | "No permission for voice channels.";
+    /// A voice channel's page during a preview (GEL-110), in place of
+    /// "Beitreten".
+    room_preview = "Vorschau: Sprachkanäle lassen sich nicht betreten."
+        | "Preview: voice channels can’t be joined.";
     room_test_microphone = "Mikrofon testen"
         | "Test microphone";
     room_ask_company = "Fehlt noch jemand?"
@@ -906,5 +912,18 @@ pub fn chat_preview_mentioned_label(author: &str, preview: &str) -> String {
     match get() {
         Locale::De => format!("Chat öffnen: {author} hat dich erwähnt: {preview}"),
         Locale::En => format!("Open chat: {author} mentioned you: {preview}"),
+    }
+}
+
+/// The locked microphone's hint in a voice channel that lets only some
+/// roles speak (GEL-92): `roles` in the server's role order; none left,
+/// only administrators.
+pub fn controls_speak_only_roles(roles: &[String]) -> String {
+    let names = crate::intl::and_list(roles);
+    match (get(), roles.is_empty()) {
+        (Locale::De, true) => "Nur Administratoren können hier sprechen.".to_owned(),
+        (Locale::De, false) => format!("Nur {names} können hier sprechen."),
+        (Locale::En, true) => "Only administrators can speak here.".to_owned(),
+        (Locale::En, false) => format!("Only {names} can speak here."),
     }
 }

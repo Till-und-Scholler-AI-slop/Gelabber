@@ -31,12 +31,14 @@ import { servers } from "../i18n/catalogs/servers.ts";
 import type { ProfileChange } from "../profile/changes.ts";
 import { randomUuid } from "../lib/uuid.ts";
 import * as remote from "./api.ts";
+import { endPreview, usePreviewLens } from "./preview.ts";
 import { effectivePermissions } from "./roles.ts";
 import { slugifyChannelName } from "./rules.ts";
 import type {
   Ban,
   Category,
   Channel,
+  CreateCategoryInput,
   CreateChannelInput,
   CreateInviteInput,
   CreateRoleInput,
@@ -44,9 +46,11 @@ import type {
   InvitePreview,
   Member,
   Permission,
+  RoleMembersChange,
   Server,
   ServerDetail,
   ServerRole,
+  UpdateCategoryInput,
   UpdateChannelInput,
   UpdateRoleInput,
   UpdateServerInput,
@@ -96,11 +100,27 @@ export function useServers() {
   });
 }
 
+/** A server's detail as the signed-in user sees it: through the lens of a
+ * role preview of it while one runs (GEL-110). */
 export function useServer(id: string | undefined) {
+  return useServerQuery(id, usePreviewLens());
+}
+
+/** A server's detail as the API sent it, never through a preview: the
+ * gateway subscribes to what the account itself reads (GEL-110). */
+export function useRawServer(id: string | undefined) {
+  return useServerQuery(id, undefined);
+}
+
+function useServerQuery(
+  id: string | undefined,
+  select: ((detail: ServerDetail) => ServerDetail) | undefined,
+) {
   const userId = useUserId();
   const generation = scopeGeneration();
   return useQuery({
     queryKey: serverKeys.detail(userId, generation, id ?? ""),
+    select,
     queryFn: ({ signal }) => remote.getServer(id ?? "", signal),
     enabled: userId.length > 0 && id !== undefined,
     staleTime: STALE_MS,
@@ -135,6 +155,7 @@ export function useServerNames(
     queryFn: ({ signal }) => remote.getServer(id, signal),
     enabled: userId.length > 0 && fetch,
     staleTime: STALE_MS,
+    select: usePreviewLens(),
   }).data;
 }
 
@@ -143,6 +164,7 @@ export function useServerNames(
 export function useServerDetails(ids: readonly string[]): ServerDetail[] {
   const userId = useUserId();
   const generation = scopeGeneration();
+  const lens = usePreviewLens();
   return useQueries({
     queries: ids.map((id) => ({
       queryKey: serverKeys.detail(userId, generation, id),
@@ -151,7 +173,8 @@ export function useServerDetails(ids: readonly string[]): ServerDetail[] {
       enabled: userId.length > 0,
       staleTime: STALE_MS,
     })),
-    combine: (results) => results.flatMap((result) => result.data ?? []),
+    combine: (results) =>
+      results.flatMap((result) => (result.data ? [lens(result.data)] : [])),
   });
 }
 
@@ -293,6 +316,8 @@ function removeServer(
   serverId: string,
   options: { keepDetail?: boolean; keepList?: boolean } = {},
 ): void {
+  // A server that went ends its preview (GEL-110).
+  endPreview(serverId);
   if (!options.keepList) {
     patchList(client, userId, generation, (servers) =>
       servers.filter((s) => s.id !== serverId),
@@ -745,17 +770,16 @@ export function useCreateCategory(serverId: string) {
 
 export function createCategoryOptions(client: QueryClient, serverId: string) {
   return mutationOptions({
-    mutationFn: (name: string) => remote.createCategory(serverId, name.trim()),
-    onMutate: (name) => {
+    mutationFn: (input: CreateCategoryInput) =>
+      remote.createCategory(serverId, { ...input, name: input.name.trim() }),
+    onMutate: (input) => {
       const stamp = takeStamp();
       if (!stamp) return;
       const tmp = tmpId();
-      const pending: Category = {
-        id: tmp,
-        server_id: serverId,
-        name: name.trim(),
-        created_at: now(),
-      };
+      const pending: Category = patchCategory(
+        { id: tmp, server_id: serverId, name: "", created_at: now() },
+        input,
+      );
       patchDetail(
         client,
         stamp.userId,
@@ -768,60 +792,132 @@ export function createCategoryOptions(client: QueryClient, serverId: string) {
       );
       return { ...stamp, tmp };
     },
-    onSuccess: (category, _name, ctx) => {
+    onSuccess: (category, _input, ctx) => {
       if (!stampHolds(ctx)) return;
       settleCreated(client, ctx, serverId, "categories", category);
     },
-    onError: (error, _name, ctx) => {
+    onError: (error, _input, ctx) => {
       if (!stampHolds(ctx)) return;
       patchDetail(client, ctx.userId, ctx.generation, serverId, (detail) => ({
         ...detail,
         categories: replaceRow(detail.categories, ctx.tmp, null),
       }));
+      // Read the roles again, so the dialog offers only those that exist.
+      if (staleRoles(error))
+        refetchServer(client, ctx.userId, ctx.generation, serverId);
       notifyError(error, translate(servers, "error.categoryNotCreated"));
     },
   });
 }
 
+/** A category as the PATCH will leave it, by the rules of a channel's
+ * lists without single members. */
+function patchCategory(c: Category, patch: UpdateCategoryInput): Category {
+  const { limited, role_ids, send_limited, send_role_ids } = {
+    ...c,
+    ...patchAccess(
+      { limited: c.limited ?? false, role_ids: c.role_ids ?? [] },
+      c,
+      patch,
+    ),
+  };
+  return {
+    ...c,
+    name: patch.name?.trim() ?? c.name,
+    limited,
+    role_ids,
+    send_limited,
+    send_role_ids,
+  };
+}
+
+/** A channel given the category's role lists by "Auch auf … übertragen":
+ * exactly them, so its single members go (GEL-99). */
+const alignChannel = (ch: Channel, category: Category): Channel => ({
+  ...ch,
+  limited: category.limited ?? false,
+  role_ids: category.role_ids ?? [],
+  member_ids: [],
+  send_limited: category.send_limited ?? false,
+  send_role_ids: category.send_role_ids ?? [],
+});
+
+/**
+ * Saves the category dialog (GEL-95): the PATCH when a field changed, then
+ * `channelIds` take the category's role lists. A failed rename puts the
+ * old name back; a failure that touched a role list reads the server again,
+ * since either step may have been saved.
+ */
 export function updateCategoryOptions(client: QueryClient, serverId: string) {
   return mutationOptions({
-    mutationFn: ({ id, name }: { id: string; name: string }) =>
-      remote.updateCategory(id, name.trim()),
-    onMutate: ({ id, name }) => {
+    mutationFn: async ({
+      id,
+      patch,
+      channelIds = [],
+    }: {
+      id: string;
+      patch: UpdateCategoryInput;
+      channelIds?: string[];
+    }) => {
+      const saved =
+        Object.keys(patch).length > 0
+          ? await remote.updateCategory(id, {
+              ...patch,
+              name: patch.name?.trim(),
+            })
+          : null;
+      if (channelIds.length > 0)
+        await remote.applyCategoryAccess(id, channelIds);
+      return saved;
+    },
+    onMutate: ({ id, patch, channelIds = [] }) => {
       const stamp = takeStamp();
       if (!stamp) return;
       const snap = snapshot(client, stamp.userId, stamp.generation, serverId);
+      const ours = new Set(channelIds);
       patchDetail(
         client,
         stamp.userId,
         stamp.generation,
         serverId,
-        (detail) => ({
-          ...detail,
-          categories: detail.categories.map((c) =>
-            c.id === id ? { ...c, name: name.trim() } : c,
-          ),
-        }),
+        (detail) => {
+          const was = detail.categories.find((c) => c.id === id);
+          const next = was ? patchCategory(was, patch) : null;
+          return {
+            ...detail,
+            categories: detail.categories.map((c) =>
+              c.id === id && next ? next : c,
+            ),
+            channels: detail.channels.map((ch) =>
+              ours.has(ch.id) && next ? alignChannel(ch, next) : ch,
+            ),
+          };
+        },
       );
       return { ...stamp, snap };
     },
-    onError: (error, { id, name }, ctx) => {
+    onError: (error, { id, patch, channelIds = [] }, ctx) => {
       if (!stampHolds(ctx)) return;
       // The old name comes back unless a later rename replaced ours.
       const was = ctx.snap.detail?.categories.find((c) => c.id === id);
-      if (was)
+      const name = patch.name?.trim();
+      if (was && name !== undefined)
         patchDetail(client, ctx.userId, ctx.generation, serverId, (detail) => ({
           ...detail,
           categories: detail.categories.map((c) =>
-            c.id === id && c.name === name.trim()
-              ? { ...c, name: was.name }
-              : c,
+            c.id === id && c.name === name ? { ...c, name: was.name } : c,
           ),
         }));
+      if (
+        patch.role_ids !== undefined ||
+        patch.send_role_ids !== undefined ||
+        channelIds.length > 0
+      )
+        refetchServer(client, ctx.userId, ctx.generation, serverId);
       notifyError(error, translate(servers, "error.categoryNotSaved"));
     },
     onSuccess: (category, _vars, ctx) => {
-      if (!stampHolds(ctx)) return;
+      if (!stampHolds(ctx) || !category) return;
       patchDetail(client, ctx.userId, ctx.generation, serverId, (detail) => ({
         ...detail,
         categories: detail.categories.map((c) =>
@@ -908,7 +1004,7 @@ export function createChannelOptions(client: QueryClient, serverId: string) {
       const stamp = takeStamp();
       if (!stamp) return;
       const tmp = tmpId();
-      const pending: Channel = {
+      const open: Channel = {
         id: tmp,
         server_id: serverId,
         category_id: input.category_id,
@@ -918,9 +1014,13 @@ export function createChannelOptions(client: QueryClient, serverId: string) {
             : input.name.trim(),
         kind: input.kind,
         created_at: now(),
-        limited: (input.role_ids?.length ?? 0) > 0,
-        role_ids: input.role_ids ?? [],
+        limited: false,
+        role_ids: [],
+        member_ids: [],
+        send_limited: false,
+        send_role_ids: [],
       };
+      const pending = { ...open, ...patchAccess(open, open, input) };
       patchDetail(
         client,
         stamp.userId,
@@ -969,9 +1069,34 @@ function patchChannel(ch: Channel, patch: UpdateChannelInput): Channel {
     next.name =
       ch.kind === "text" ? slugifyChannelName(patch.name) : patch.name.trim();
   if (patch.category_id !== undefined) next.category_id = patch.category_id;
-  if (patch.role_ids !== undefined) {
-    next.limited = patch.role_ids.length > 0;
-    next.role_ids = patch.role_ids;
+  return { ...next, ...patchAccess(ch, ch, patch) };
+}
+
+/** Who sees, writes or speaks as the server will store it: a list one of
+ * whose fields is given takes the given ones and keeps the others, and
+ * without its flag is limited when it holds roles or members (GEL-99). */
+function patchAccess(
+  see: Pick<Channel, "limited" | "role_ids" | "member_ids">,
+  talk: Pick<Channel, "send_limited" | "send_role_ids">,
+  patch: UpdateChannelInput,
+): Partial<Channel> {
+  const next: Partial<Channel> = {};
+  if (
+    patch.limited !== undefined ||
+    patch.role_ids !== undefined ||
+    patch.member_ids !== undefined
+  ) {
+    const role_ids = patch.role_ids ?? see.role_ids;
+    const member_ids = patch.member_ids ?? see.member_ids ?? [];
+    next.limited =
+      patch.limited ?? (role_ids.length > 0 || member_ids.length > 0);
+    next.role_ids = next.limited ? role_ids : [];
+    next.member_ids = next.limited ? member_ids : [];
+  }
+  if (patch.send_limited !== undefined || patch.send_role_ids !== undefined) {
+    const send_role_ids = patch.send_role_ids ?? talk.send_role_ids ?? [];
+    next.send_limited = patch.send_limited ?? send_role_ids.length > 0;
+    next.send_role_ids = next.send_limited ? send_role_ids : [];
   }
   return next;
 }
@@ -991,9 +1116,25 @@ function unpatchChannel(
   if (patch.name !== undefined && ch.name === ours.name) next.name = was.name;
   if (patch.category_id !== undefined && ch.category_id === ours.category_id)
     next.category_id = was.category_id;
-  if (patch.role_ids !== undefined && sameIds(ch.role_ids, ours.role_ids)) {
+  if (
+    (patch.limited !== undefined ||
+      patch.role_ids !== undefined ||
+      patch.member_ids !== undefined) &&
+    ch.limited === ours.limited &&
+    sameIds(ch.role_ids, ours.role_ids) &&
+    sameIds(ch.member_ids ?? [], ours.member_ids ?? [])
+  ) {
     next.limited = was.limited;
     next.role_ids = was.role_ids;
+    next.member_ids = was.member_ids;
+  }
+  if (
+    (patch.send_limited !== undefined || patch.send_role_ids !== undefined) &&
+    ch.send_limited === ours.send_limited &&
+    sameIds(ch.send_role_ids ?? [], ours.send_role_ids ?? [])
+  ) {
+    next.send_limited = was.send_limited;
+    next.send_role_ids = was.send_role_ids;
   }
   return next;
 }
@@ -1594,6 +1735,8 @@ export function createRoleOptions(client: QueryClient, serverId: string) {
               permissions: input.permissions ?? [],
               position:
                 Math.max(-1, ...detail.roles.map((role) => role.position)) + 1,
+              hoist: input.hoist ?? false,
+              mentionable: input.mentionable ?? false,
               created_at: now(),
             },
           ],
@@ -1614,6 +1757,74 @@ export function createRoleOptions(client: QueryClient, serverId: string) {
       }));
       notifyError(error, translate(servers, "error.roleNotCreated"));
     },
+  });
+}
+
+/** The detail with `copy`, the duplicate of role `sourceId`, ranked right
+ * below it and in its channels; as it was when it holds the copy already. */
+const withCopy =
+  (sourceId: string, copy: ServerRole) =>
+  (detail: ServerDetail): ServerDetail => {
+    const source = detail.roles.find((role) => role.id === sourceId);
+    if (!source || detail.roles.some((role) => role.id === copy.id))
+      return detail;
+    const next: ServerDetail = {
+      ...detail,
+      roles: [
+        ...detail.roles.map((role) =>
+          role.position > source.position
+            ? { ...role, position: role.position + 1 }
+            : role,
+        ),
+        { ...copy, position: source.position + 1 },
+      ],
+    };
+    return {
+      ...next,
+      channels: detail.channels.map((channel) => {
+        const sends = channel.send_role_ids ?? [];
+        if (!channel.role_ids.includes(sourceId) && !sends.includes(sourceId))
+          return channel;
+        return {
+          ...channel,
+          role_ids: channel.role_ids.includes(sourceId)
+            ? inRoleOrder(next, [...channel.role_ids, copy.id])
+            : channel.role_ids,
+          ...(sends.includes(sourceId)
+            ? { send_role_ids: inRoleOrder(next, [...sends, copy.id]) }
+            : {}),
+        };
+      }),
+    };
+  };
+
+/** Copies a role (GEL-323). The copy shows once the server answers: it has
+ * a place among the others no optimistic row could know. A read of the
+ * server in flight may have left before the copy was saved: it is made
+ * again, as for a created role. */
+export function duplicateRoleOptions(client: QueryClient, serverId: string) {
+  return mutationOptions({
+    mutationFn: ({ id, name }: { id: string; name: string }) =>
+      remote.duplicateRole(id, name),
+    onMutate: () => takeStamp(),
+    onSuccess: (copy, { id }, ctx) => {
+      if (!stampHolds(ctx)) return;
+      patchDetail(
+        client,
+        ctx.userId,
+        ctx.generation,
+        serverId,
+        withCopy(id, copy),
+      );
+      const queryKey = serverKeys.detail(ctx.userId, ctx.generation, serverId);
+      if (client.isFetching({ queryKey }) > 0)
+        void client.invalidateQueries(
+          { queryKey, refetchType: "all" },
+          { cancelRefetch: true, throwOnError: false },
+        );
+    },
+    onError: (error) =>
+      notifyError(error, translate(servers, "error.roleNotCreated")),
   });
 }
 
@@ -1650,6 +1861,10 @@ export function updateRoleOptions(
                   ...(patch.permissions !== undefined
                     ? { permissions: patch.permissions }
                     : {}),
+                  ...(patch.hoist !== undefined ? { hoist: patch.hoist } : {}),
+                  ...(patch.mentionable !== undefined
+                    ? { mentionable: patch.mentionable }
+                    : {}),
                 }
               : role,
           ),
@@ -1679,7 +1894,8 @@ export function updateRoleOptions(
   });
 }
 
-/** Members lose the role's flags; a channel limited to it stays limited. */
+/** Members lose the role's flags; a channel limited to it stays limited,
+ * for seeing and for writing or speaking. */
 const withoutRole =
   (id: string) =>
   (detail: ServerDetail): ServerDetail => ({
@@ -1691,8 +1907,14 @@ const withoutRole =
         : member,
     ),
     channels: detail.channels.map((channel) =>
-      channel.role_ids.includes(id)
-        ? { ...channel, role_ids: channel.role_ids.filter((r) => r !== id) }
+      channel.role_ids.includes(id) || channel.send_role_ids?.includes(id)
+        ? {
+            ...channel,
+            role_ids: channel.role_ids.filter((r) => r !== id),
+            ...(channel.send_role_ids
+              ? { send_role_ids: channel.send_role_ids.filter((r) => r !== id) }
+              : {}),
+          }
         : channel,
     ),
   });
@@ -1801,9 +2023,172 @@ export function setMemberRolesOptions(
   });
 }
 
+/** Each member holds the role or not as `holds` says, their roles in
+ * position order. */
+const withHolders =
+  (roleId: string, holds: (member: Member) => boolean) =>
+  (detail: ServerDetail): ServerDetail => ({
+    ...detail,
+    members: detail.members.map((member) => {
+      const held = member.role_ids.includes(roleId);
+      if (holds(member) === held) return member;
+      return {
+        ...member,
+        role_ids: held
+          ? member.role_ids.filter((id) => id !== roleId)
+          : inRoleOrder(detail, [...member.role_ids, roleId]),
+      };
+    }),
+  });
+
+/** The role or a member to add is gone: another admin deleted the role, or
+ * the member left, before this client heard of it. */
+function staleHolders(error: unknown): boolean {
+  return (
+    error instanceof ApiError &&
+    (error.code === "not_found" ||
+      (error.code === "validation_failed" && error.fields.add === "invalid"))
+  );
+}
+
+/** Gives one role to several members and takes it from others at once
+ * (GEL-88). A role write like the others, so it shares their burst. */
+export function setRoleMembersOptions(
+  client: QueryClient,
+  userId: string,
+  serverId: string,
+) {
+  const burst = roleBurst(client, userId, serverId);
+  return mutationOptions({
+    mutationKey: burst.mutationKey,
+    mutationFn: (change: RoleMembersChange) => remote.setRoleMembers(change),
+    onMutate: ({ roleId, add, remove }) => {
+      const stamp = takeStamp();
+      if (!stamp) return;
+      const snap = snapshot(client, stamp.userId, stamp.generation, serverId);
+      patchRoles(
+        client,
+        stamp.userId,
+        stamp.generation,
+        serverId,
+        withHolders(roleId, (member) =>
+          member.role_ids.includes(roleId)
+            ? !remove.includes(member.user_id)
+            : add.includes(member.user_id),
+        ),
+      );
+      return { ...stamp, snap };
+    },
+    onError: (error, _change, ctx) => {
+      if (!stampHolds(ctx)) return;
+      if (burst.failed())
+        restore(client, ctx.userId, ctx.generation, serverId, ctx.snap);
+      if (staleHolders(error))
+        refetchServer(client, ctx.userId, ctx.generation, serverId);
+      notifyError(error, translate(servers, "error.memberRolesNotSaved"));
+    },
+    onSuccess: (result, _change, ctx) => {
+      if (!stampHolds(ctx)) return;
+      if (burst.last()) {
+        const holders = new Set(result.user_ids);
+        patchRoles(
+          client,
+          ctx.userId,
+          ctx.generation,
+          serverId,
+          withHolders(result.role_id, (member) => holders.has(member.user_id)),
+        );
+      }
+      refetchList(client, ctx.userId, ctx.generation);
+    },
+    onSettled: (_data, _error, _change, ctx) => {
+      if (!stampHolds(ctx)) return;
+      settleBurst(client, ctx, serverId, burst.settled());
+    },
+  });
+}
+
+/** `ids` highest first: every role takes its index as its position, and
+ * each member's roles follow the new order. */
+const inOrder =
+  (ids: readonly string[]) =>
+  (detail: ServerDetail): ServerDetail => {
+    const index = new Map(ids.map((id, at) => [id, at]));
+    const reordered = {
+      ...detail,
+      roles: detail.roles.map((role) => ({
+        ...role,
+        position: index.get(role.id) ?? role.position,
+      })),
+    };
+    return {
+      ...reordered,
+      members: detail.members.map((member) => ({
+        ...member,
+        role_ids: inRoleOrder(reordered, member.role_ids),
+      })),
+    };
+  };
+
+/** Puts the roles in a new order, highest first (GEL-317): every custom
+ * role id once, as `moveRole` builds it. */
+export function reorderRolesOptions(
+  client: QueryClient,
+  userId: string,
+  serverId: string,
+) {
+  const burst = roleBurst(client, userId, serverId);
+  return mutationOptions({
+    mutationKey: burst.mutationKey,
+    mutationFn: (roleIds: string[]) => remote.reorderRoles(serverId, roleIds),
+    onMutate: (roleIds) => {
+      const stamp = takeStamp();
+      if (!stamp) return;
+      const snap = snapshot(client, stamp.userId, stamp.generation, serverId);
+      patchRoles(
+        client,
+        stamp.userId,
+        stamp.generation,
+        serverId,
+        inOrder(roleIds),
+      );
+      return { ...stamp, snap };
+    },
+    onError: (error, _ids, ctx) => {
+      if (!stampHolds(ctx)) return;
+      if (burst.failed())
+        restore(client, ctx.userId, ctx.generation, serverId, ctx.snap);
+      // A role was added or deleted elsewhere: the order was not complete.
+      if (staleRoles(error))
+        refetchServer(client, ctx.userId, ctx.generation, serverId);
+      notifyError(error, translate(servers, "error.memberRolesNotSaved"));
+    },
+    onSuccess: (roles, _ids, ctx) => {
+      if (!stampHolds(ctx)) return;
+      if (burst.last())
+        patchRoles(
+          client,
+          ctx.userId,
+          ctx.generation,
+          serverId,
+          inOrder(roles.map((role) => role.id)),
+        );
+    },
+    onSettled: (_data, _error, _ids, ctx) => {
+      if (!stampHolds(ctx)) return;
+      settleBurst(client, ctx, serverId, burst.settled());
+    },
+  });
+}
+
 export function useCreateRole(serverId: string) {
   const client = useQueryClient();
   return useMutation(createRoleOptions(client, serverId));
+}
+
+export function useDuplicateRole(serverId: string) {
+  const client = useQueryClient();
+  return useMutation(duplicateRoleOptions(client, serverId));
 }
 
 export function useUpdateRole(serverId: string) {
@@ -1819,6 +2204,16 @@ export function useDeleteRole(serverId: string) {
 export function useSetMemberRoles(serverId: string) {
   const client = useQueryClient();
   return useMutation(setMemberRolesOptions(client, useUserId(), serverId));
+}
+
+export function useSetRoleMembers(serverId: string) {
+  const client = useQueryClient();
+  return useMutation(setRoleMembersOptions(client, useUserId(), serverId));
+}
+
+export function useReorderRoles(serverId: string) {
+  const client = useQueryClient();
+  return useMutation(reorderRolesOptions(client, useUserId(), serverId));
 }
 
 /**

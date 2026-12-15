@@ -1,15 +1,75 @@
-// The member list as one flat run of rows (#613): each presence group's
-// heading, then its members. A virtual list mounts only the rows in view,
-// so a server with thousands of members online keeps a few dozen in the
-// page.
+// The member list as one flat run of rows (#613): each group's heading,
+// then its members. A virtual list mounts only the rows in view, so a
+// server with thousands of members online keeps a few dozen in the page.
 
-import type { PresenceGroup } from "../ws/live.ts";
+import { translate } from "../i18n/catalog.ts";
+import { shell } from "../i18n/catalogs/shell.ts";
+import { compareNames } from "../i18n/format.ts";
+import { groupRole, rolesInOrder } from "../servers/roles.ts";
+import type { Member, ServerDetail } from "../servers/types.ts";
+import type { PresenceStatus } from "../ws/protocol.ts";
+import { presenceGroup, type PresenceGroup } from "../ws/live.ts";
+
+/** A member as the list shows them: with their presence, which a role's
+ * group does not tell. */
+export type Listed<T> = { member: T; presence: PresenceGroup };
+
+export type MemberGroup<T> = {
+  /** `role:<id>` for a role shown apart, else the presence group. */
+  key: string;
+  label: string;
+  members: Listed<T>[];
+};
+
+type Groupable = Pick<Member, "user_id" | "name" | "role_ids">;
+
+/**
+ * The member list's groups (GEL-321): first the roles shown apart, by
+ * rank, each with the online and idle members whose highest such role it
+ * is; then Online, Abwesend and Offline with everyone else. Do not disturb
+ * (#590) counts as online. Members are by name within a group; empty
+ * groups are left out.
+ */
+export function groupMembers<T extends Groupable>(
+  members: readonly T[],
+  statusOf: (userId: string) => PresenceStatus,
+  server: Pick<ServerDetail, "roles">,
+): MemberGroup<T>[] {
+  const byRole = new Map<string, Listed<T>[]>();
+  const byPresence: Record<PresenceGroup, Listed<T>[]> = {
+    o: [],
+    i: [],
+    x: [],
+  };
+  for (const member of members) {
+    const presence = presenceGroup(statusOf(member.user_id));
+    const role = presence === "x" ? null : groupRole(member, server);
+    const listed = { member, presence };
+    if (!role) byPresence[presence].push(listed);
+    else if (byRole.has(role.id)) byRole.get(role.id)!.push(listed);
+    else byRole.set(role.id, [listed]);
+  }
+  const groups: MemberGroup<T>[] = [
+    ...rolesInOrder(server).map((role) => ({
+      key: `role:${role.id}`,
+      label: role.name,
+      members: byRole.get(role.id) ?? [],
+    })),
+    ...(["o", "i", "x"] as const).map((group) => ({
+      key: group,
+      label: translate(shell, `presence.${group}`),
+      members: byPresence[group],
+    })),
+  ];
+  for (const group of groups)
+    group.members.sort((a, b) => compareNames(a.member.name, b.member.name));
+  return groups.filter((group) => group.members.length > 0);
+}
 
 export type MemberListRow<T> =
   | {
       kind: "heading";
       key: string;
-      group: PresenceGroup;
       label: string;
       count: number;
       /** The list's first row: no gap above it. */
@@ -18,7 +78,7 @@ export type MemberListRow<T> =
   | {
       kind: "member";
       key: string;
-      group: PresenceGroup;
+      presence: PresenceGroup;
       member: T;
       /** 1-based among the members, headings not counted: what a screen
        * reader announces as "3 of 1000". */
@@ -26,24 +86,23 @@ export type MemberListRow<T> =
     };
 
 export function memberListRows<T extends { user_id: string }>(
-  groups: readonly { group: PresenceGroup; label: string; members: T[] }[],
+  groups: readonly MemberGroup<T>[],
 ): MemberListRow<T>[] {
   const rows: MemberListRow<T>[] = [];
   let position = 0;
-  for (const { group, label, members } of groups) {
+  for (const { key, label, members } of groups) {
     rows.push({
       kind: "heading",
-      key: `group:${group}`,
-      group,
+      key: `group:${key}`,
       label,
       count: members.length,
       first: rows.length === 0,
     });
-    for (const member of members)
+    for (const { member, presence } of members)
       rows.push({
         kind: "member",
         key: member.user_id,
-        group,
+        presence,
         member,
         position: ++position,
       });

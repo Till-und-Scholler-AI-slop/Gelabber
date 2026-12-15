@@ -7,13 +7,24 @@ use gelabber_shared::ticket::{self, TicketClaim};
 use serde_json::{Value, json};
 use std::time::Duration;
 use uuid::Uuid;
+/// A member who may speak and show a camera but not go live.
+fn claim(user: Uuid, server: Uuid, channel: Uuid) -> TicketClaim {
+    TicketClaim {
+        u: user,
+        s: server,
+        c: channel,
+        g: false,
+        a: true,
+        v: true,
+    }
+}
 async fn member(
     state: &gelabber_media::AppState,
     user: Uuid,
     server: Uuid,
     channel: Uuid,
 ) -> (String, authority::TestAuthority) {
-    ticketed(state, user, server, channel, false).await
+    ticketed(state, claim(user, server, channel)).await
 }
 /// A member whose ticket carries `go_live`, so it may share a screen.
 async fn streamer(
@@ -22,27 +33,18 @@ async fn streamer(
     server: Uuid,
     channel: Uuid,
 ) -> (String, authority::TestAuthority) {
-    ticketed(state, user, server, channel, true).await
+    let claim = TicketClaim {
+        g: true,
+        ..claim(user, server, channel)
+    };
+    ticketed(state, claim).await
 }
 async fn ticketed(
     state: &gelabber_media::AppState,
-    user: Uuid,
-    server: Uuid,
-    channel: Uuid,
-    go_live: bool,
+    claim: TicketClaim,
 ) -> (String, authority::TestAuthority) {
     let code = ticket::generate();
-    let lease = authority::mint(
-        &state.redis,
-        &code,
-        TicketClaim {
-            u: user,
-            s: server,
-            c: channel,
-            g: go_live,
-        },
-    )
-    .await;
+    let lease = authority::mint(&state.redis, &code, claim).await;
     (code, lease)
 }
 /// The request was refused with `code`: `forbidden` for what belongs to
@@ -161,9 +163,41 @@ async fn screen_and_its_sound_need_the_go_live_grant() {
     denied(&refused, "forbidden");
     let refused = peer.rpc(produce("sa", epoch, Some("any-parent"))).await;
     assert_eq!(refused["e"], "forbidden", "{refused}");
-    // Microphone and camera stay open to every member in the room.
+    // Microphone and camera follow their own grants.
     peer.ok(produce("a", Uuid::new_v4(), None)).await;
     peer.ok(produce("v", Uuid::new_v4(), None)).await;
+    peer.close().await;
+}
+#[tokio::test]
+async fn microphone_needs_the_speak_grant_and_camera_the_camera_grant() {
+    let (addr, state) = serve().await;
+    let (server, channel) = (Uuid::new_v4(), Uuid::new_v4());
+    let listener = TicketClaim {
+        a: false,
+        ..claim(Uuid::new_v4(), server, channel)
+    };
+    let (code, _lease) = ticketed(&state, listener).await;
+    let mut peer = Peer::join(addr, &code).await;
+    peer.transport("send").await;
+    denied(
+        &peer.rpc(produce("a", Uuid::new_v4(), None)).await,
+        "forbidden",
+    );
+    peer.ok(produce("v", Uuid::new_v4(), None)).await;
+    peer.close().await;
+
+    let camera_shy = TicketClaim {
+        v: false,
+        ..claim(Uuid::new_v4(), server, channel)
+    };
+    let (code, _lease) = ticketed(&state, camera_shy).await;
+    let mut peer = Peer::join(addr, &code).await;
+    peer.transport("send").await;
+    denied(
+        &peer.rpc(produce("v", Uuid::new_v4(), None)).await,
+        "forbidden",
+    );
+    peer.ok(produce("a", Uuid::new_v4(), None)).await;
     peer.close().await;
 }
 #[tokio::test]

@@ -8,7 +8,6 @@ import { useSession } from "../auth/store.ts";
 import type { GifPick } from "../gifs/api.ts";
 import { translate } from "../i18n/catalog.ts";
 import { chat } from "../i18n/catalogs/chat.ts";
-import { serverDedupesSends } from "../serverVersion.ts";
 
 import {
   storedSends,
@@ -16,7 +15,6 @@ import {
   unstoreSend,
   type StoredSend,
 } from "./outbox.ts";
-import { uncertainFailure } from "./sendFailure.ts";
 import type { Message, Reply } from "./types.ts";
 
 /** Stable empty list so a Zustand selector does not return a new `[]` every
@@ -29,11 +27,9 @@ export type SendStage = "presign" | "upload" | "bind";
  * - `sending`: a request is on its way;
  * - `queued`: not sent only because the connection is missing; it goes by
  *   itself, in creation order per channel, with the same nonce;
- * - `failed`: the server refused it, or it cannot go by itself;
- * - `uncertain`: it may be saved, and the server cannot tell a repeat
- *   (before v0.18); the history has to say.
+ * - `failed`: the server refused it, or it cannot go by itself.
  */
-export type SendStatus = "sending" | "queued" | "failed" | "uncertain";
+export type SendStatus = "sending" | "queued" | "failed";
 export type SendAttempt = {
   id: string;
   channelId: string;
@@ -341,30 +337,21 @@ export function forgetAttempt(id: string): void {
 }
 
 /** A stored send as it comes back after a reload (GEL-306): what was on its
- *  way is queued again, unless its bind may have been saved by a server
- *  that cannot tell a repeat; one whose files are lost cannot go by itself. */
+ *  way is queued again, with the same nonce; one whose files are lost
+ *  cannot go by itself. */
 function restoredState(
   send: StoredSend,
-  serverDedupes: boolean,
 ): Pick<SendAttempt, "status" | "error" | "retry"> {
   if (send.files.length > 0) {
     const lost = translate(chat, "send.filesLost", {
       names: send.files.join(", "),
     });
     return {
-      status: send.status === "uncertain" ? "uncertain" : "failed",
+      status: "failed",
       error: [send.error, lost].filter(Boolean).join(" "),
       retry: false,
     };
   }
-  const unclear = send.status === "sending" && send.stage === "bind";
-  // A server before v0.18 could save it twice (remove in v0.19).
-  if (unclear && !serverDedupes)
-    return {
-      status: "uncertain",
-      error: uncertainFailure(null, "bind"),
-      retry: false,
-    };
   if (send.status === "sending" || send.status === "queued")
     return { status: "queued", error: undefined, retry: false };
   return { status: send.status, error: send.error, retry: send.retry };
@@ -376,7 +363,6 @@ export function restorePendingMessages(): void {
   const user = useSession.getState().user;
   if (!stamp || user?.id !== stamp.userId) return;
   const author = { id: user.id, name: user.name, avatar_url: user.avatar_url };
-  const dedupes = serverDedupesSends();
   for (const send of storedSends(stamp.userId)) {
     if (usePendingMessages.getState().attempts[send.id]) continue;
     addPending(send.channelId, {
@@ -405,7 +391,7 @@ export function restorePendingMessages(): void {
       stage: send.files.length > 0 ? send.stage : "bind",
       uploadedIds: [],
       controller: new AbortController(),
-      ...restoredState(send, dedupes),
+      ...restoredState(send),
     });
   }
 }
