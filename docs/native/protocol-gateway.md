@@ -253,14 +253,14 @@ holds no longer depends on subscriptions (§6.1).
 
 | # | Frame | Condition |
 |---|---|---|
-| 0 | `{"op":"err","e":"not_found","s":S,"c":C}` and **stop** | server gone / not a member / channel not in server / limited channel the user does not see (not one of its roles or `member_ids`) / not a DM participant (unknown, foreign and hidden are indistinguishable) |
+| 0 | `{"op":"err","e":"not_found","s":S,"c":C}` and **stop** | server gone / not a member / channel not in server / channel the user does not see (a limited one without one of its roles or `member_ids`, or any one without `view_channels`) / not a DM participant (unknown, foreign and hidden are indistinguishable) |
 | 0' | `{"op":"err","e":"server_blocked","s":S,"c":C}` and **stop** | v0.10: the caller is a member, but an operator blocked S (REST answers `403 server_blocked`) |
 | 1 | zero or more `{"op":"e",…}` | resume replay: contiguous events `n+1 ..= head` |
 | 1' | `{"op":"gap","s":S,"c":C,"ep":E}` | resume impossible (see §2.3) — instead of 1 |
 | 2 | `{"op":"ok","s":S,"c":C,"n":HEAD,"ep":E,"v":VERSION}` | always (`c` omitted for server topic; `v`, the server's version, from v0.15) |
 | 3 | buffered live `e` frames that arrived during catch-up with `n > HEAD` (dups dropped); or `{"op":"resync"}` if any of them carries another epoch | |
 | 4 | `{"op":"p","s":S,"snap":[{"u":U,"st":"o"},…]}` | always — presence snapshot of S |
-| 5 | `{"op":"sig","t":"r","s":S,"snap":[{"u":U,"c":C,"m":true,"s":true},…]}` | always — voice occupancy snapshot of S, without seats in limited channels the user does not see |
+| 5 | `{"op":"sig","t":"r","s":S,"snap":[{"u":U,"c":C,"m":true,"s":true},…]}` | always — voice occupancy snapshot of S, without seats in channels the user does not see (limited ones, or all of them without `view_channels`) |
 
 Note: subscribing both `{s}` and `{s,c}` of the same server yields steps 4–5 twice; that is expected.
 

@@ -209,18 +209,22 @@ impl Membership {
     }
 
     /// Whether the caller may see the channel: the owner and administrators
-    /// see every channel, everybody else an unlimited one, one limited to a
-    /// role they hold or one opened to them alone (GEL-99). The same rule as
-    /// the SQL function `channel_visible_to`.
+    /// see every channel. Everybody else needs `view_channels` (GEL-103) and
+    /// then sees an unlimited channel, one limited to a role they hold or
+    /// one opened to them alone (GEL-99); without the flag they see none.
+    /// The same rule as the SQL function `channel_visible_to`; keep the two
+    /// identical.
     pub fn sees(&self, channel: &Channel) -> bool {
-        self.admitted(channel.limited, &channel.role_ids)
-            || channel.member_ids.contains(&self.user_id)
+        self.can(Permission::ViewChannels)
+            && (self.admitted(channel.limited, &channel.role_ids)
+                || channel.member_ids.contains(&self.user_id))
     }
 
     /// Whether the caller may see the category by its own list (GEL-95),
-    /// by the rule of [`Self::sees`]; a category has no single members.
+    /// by the rule of [`Self::sees`], `view_channels` included; a category
+    /// has no single members.
     pub fn sees_category(&self, category: &Category) -> bool {
-        self.admitted(category.limited, &category.role_ids)
+        self.can(Permission::ViewChannels) && self.admitted(category.limited, &category.role_ids)
     }
 
     /// Whether the channel's rule lets the caller write in it (text) or
@@ -272,6 +276,7 @@ impl Membership {
 fn denied_message(permission: Permission) -> &'static str {
     match permission {
         Permission::Administrator => "You need the administrator permission.",
+        Permission::ViewChannels => "You need the view_channels permission.",
         Permission::ManageServer => "You need the manage_server permission.",
         Permission::ManageChannels => "You need the manage_channels permission.",
         Permission::ManageMessages => "You need the manage_messages permission.",
@@ -697,6 +702,42 @@ mod tests {
         assert!(m.sees(&opened(vec![other, user])));
         assert!(!m.sees(&opened(vec![other])));
         assert!(!m.sees(&opened(vec![])));
+    }
+
+    #[test]
+    fn without_view_channels_sees_no_channel_and_no_category() {
+        let (owner, user) = (uid(1), uid(2));
+        let (role, other) = (uid(10), uid(11));
+        let base =
+            Permissions::DEFAULT_MEMBER.minus(Permissions::NONE.with(Permission::ViewChannels));
+        let mut m = membership(owner, user, base);
+        m.role_ids = vec![role];
+        let opened = Channel {
+            member_ids: vec![user],
+            ..channel(true, vec![])
+        };
+        assert!(!m.sees(&channel(false, vec![])), "not even an open one");
+        assert!(!m.sees(&channel(true, vec![role])));
+        assert!(!m.sees(&opened), "nor one opened to them alone");
+        assert!(!m.sees_category(&category(false, vec![])));
+        assert!(!m.sees_category(&category(true, vec![role])));
+
+        // A role with the flag brings each channel's own list back.
+        m.role_permissions = Permissions::NONE.with(Permission::ViewChannels);
+        assert!(m.sees(&channel(false, vec![])));
+        assert!(m.sees(&channel(true, vec![role])));
+        assert!(!m.sees(&channel(true, vec![other])));
+        assert!(m.sees(&opened));
+        assert!(m.sees_category(&category(false, vec![])));
+        assert!(!m.sees_category(&category(true, vec![other])));
+
+        let o = membership(owner, owner, base);
+        assert!(o.sees(&channel(true, vec![])));
+        assert!(o.sees_category(&category(true, vec![])));
+        let mut admin = membership(owner, uid(3), base);
+        admin.role_permissions = Permissions::NONE.with(Permission::Administrator);
+        assert!(admin.sees(&channel(true, vec![])));
+        assert!(admin.sees_category(&category(true, vec![])));
     }
 
     #[test]

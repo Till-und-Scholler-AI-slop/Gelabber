@@ -897,7 +897,7 @@ async fn sending_a_gif_needs_send_messages_before_klipy_is_asked(pool: PgPool) {
         .send(
             Method::PATCH,
             &format!("/api/servers/{server_id}"),
-            Some(json!({ "member_permissions": ["send_files", "join_voice", "go_live"] })),
+            Some(json!({ "member_permissions": ["view_channels", "send_files", "join_voice", "go_live"] })),
         )
         .await;
     assert_eq!(res.status, StatusCode::OK, "{}", res.body);

@@ -202,7 +202,7 @@ async fn send_files_is_required_to_presign_and_attach(pool: PgPool) {
         .send(
             Method::PATCH,
             &format!("/api/servers/{server_id}"),
-            Some(json!({ "member_permissions": ["send_messages", "join_voice"] })),
+            Some(json!({ "member_permissions": ["view_channels", "send_messages", "join_voice"] })),
         )
         .await;
     assert_eq!(stripped.status, StatusCode::OK, "{}", stripped.body);
@@ -1139,9 +1139,9 @@ async fn without_read_history_older_files_are_not_found(pool: PgPool) {
         status
     };
 
-    base(json!(["send_messages"])).await;
+    base(json!(["view_channels", "send_messages"])).await;
     assert_eq!(status_of(&mut member, &old).await, StatusCode::NOT_FOUND);
     assert_eq!(status_of(&mut member, &new).await, StatusCode::OK);
-    base(json!(["send_messages", "read_history"])).await;
+    base(json!(["view_channels", "send_messages", "read_history"])).await;
     assert_eq!(status_of(&mut member, &old).await, StatusCode::OK);
 }

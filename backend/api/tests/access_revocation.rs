@@ -785,7 +785,7 @@ async fn permission_extension_keeps_voice_but_reduction_revokes_it(pool: PgPool)
     let mut ws = connect(addr, &member).await;
     voice_join(&mut ws, sid, voice).await;
     let old = claim(&mut member, voice).await;
-    assert_eq!(owner.send(Method::PATCH, &format!("/api/servers/{sid}"), Some(json!({"member_permissions":["send_messages","send_files","join_voice","speak","camera","go_live","manage_channels"]}))).await.status, StatusCode::OK);
+    assert_eq!(owner.send(Method::PATCH, &format!("/api/servers/{sid}"), Some(json!({"member_permissions":["view_channels", "send_messages","send_files","join_voice","speak","camera","go_live","manage_channels"]}))).await.status, StatusCode::OK);
     send(
         &mut ws,
         json!({"op":"sig","t":"m","s":sid,"c":voice,"on":true}),
@@ -803,7 +803,7 @@ async fn permission_extension_keeps_voice_but_reduction_revokes_it(pool: PgPool)
             .send(
                 Method::PATCH,
                 &format!("/api/servers/{sid}"),
-                Some(json!({"member_permissions":["send_messages"]}))
+                Some(json!({"member_permissions":["view_channels", "send_messages"]}))
             )
             .await
             .status,
@@ -854,7 +854,7 @@ async fn role_permission_extension_keeps_voice_but_reduction_revokes_it(pool: Pg
             .send(
                 Method::PATCH,
                 &format!("/api/servers/{sid}"),
-                Some(json!({"member_permissions":["send_messages"]}))
+                Some(json!({"member_permissions":["view_channels", "send_messages"]}))
             )
             .await
             .status,
@@ -914,7 +914,7 @@ async fn losing_speak_or_camera_revokes_voice_but_voice_activity_does_not(pool: 
         .send(
             Method::PATCH,
             &format!("/api/servers/{sid}"),
-            Some(json!({"member_permissions":["send_messages"]})),
+            Some(json!({"member_permissions":["view_channels", "send_messages"]})),
         )
         .await;
     assert_eq!(res.status, StatusCode::OK, "{}", res.body);
@@ -1330,4 +1330,63 @@ async fn losing_speaking_on_another_process_leaves_a_speaking_seat(pool: PgPool)
     let left = until(&mut ws, |f| f["op"] == "sig" && f["t"] == "l").await;
     assert_eq!(left["u"], member.user_id(), "{left}");
     assert!(state.gateway.voice_snapshot(sid).await.unwrap().is_empty());
+}
+
+/// GEL-103: taking `view_channels` away, from "Alle Mitglieder" or from the
+/// role that gave it, leaves the voice seat, voids the ticket's authority
+/// and stops the text channel's events at once, though every voice flag
+/// stays.
+#[sqlx::test]
+async fn losing_view_channels_leaves_voice_and_the_channels(pool: PgPool) {
+    let (addr, state) = common::serve_ws(pool.clone()).await;
+    let mut owner = register(&state, "owner").await;
+    let mut member = register(&state, "member").await;
+    let (sid, text, voice, code) = server(&mut owner, "Blind").await;
+    join(&mut member, &code).await;
+    let key = member_authority_key(sid, member.user_id().parse().unwrap());
+    let sight = role(&mut owner, sid, "Sicht", json!(["view_channels"])).await;
+    let mut ws = connect(addr, &member).await;
+
+    let seated = async |ws: &mut Ws, member: &mut Client| {
+        subscribe(ws, sid, text).await;
+        voice_join(ws, sid, voice).await;
+        claim(member, voice).await["auth"]["member"].clone()
+    };
+    let cut = async |ws: &mut Ws, old: &Value| {
+        assert!(state.gateway.voice_snapshot(sid).await.unwrap().is_empty());
+        assert_ne!(redis_get(key.clone()).await.as_deref(), old.as_str());
+        publish(&state, sid, text).await;
+        let leaked = ws::within(ws, Duration::from_secs(1), |f| {
+            f["op"] == "e" && f["c"] == text.to_string()
+        })
+        .await;
+        assert_eq!(leaked, None, "event in a channel out of sight");
+    };
+
+    let old = seated(&mut ws, &mut member).await;
+    let res = owner
+        .send(
+            Method::PATCH,
+            &format!("/api/servers/{sid}"),
+            Some(json!({"member_permissions": [
+                "create_invites", "send_messages", "send_files", "add_reactions",
+                "embed_links", "read_history", "join_voice", "speak", "camera",
+                "voice_activity", "go_live",
+            ]})),
+        )
+        .await;
+    assert_eq!(res.status, StatusCode::OK, "{}", res.body);
+    cut(&mut ws, &old).await;
+
+    set_roles(&mut owner, sid, member.user_id(), json!([sight])).await;
+    let old = seated(&mut ws, &mut member).await;
+    let res = owner
+        .send(
+            Method::PATCH,
+            &format!("/api/roles/{sight}"),
+            Some(json!({"permissions": []})),
+        )
+        .await;
+    assert_eq!(res.status, StatusCode::OK, "{}", res.body);
+    cut(&mut ws, &old).await;
 }

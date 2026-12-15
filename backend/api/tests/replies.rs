@@ -237,7 +237,7 @@ async fn without_read_history_older_originals_stay_hidden(pool: PgPool) {
         .send(
             Method::PATCH,
             &format!("/api/servers/{sid}"),
-            Some(json!({ "member_permissions": ["send_messages", "add_reactions"] })),
+            Some(json!({ "member_permissions": ["view_channels", "send_messages", "add_reactions"] })),
         )
         .await;
     assert_eq!(res.status, StatusCode::OK, "{}", res.body);

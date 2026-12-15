@@ -104,12 +104,13 @@ async fn creating_a_server_makes_the_caller_owner_with_a_chat_and_a_voice_room(p
     let permissions = server["permissions"].as_array().unwrap();
     assert_eq!(
         permissions.len(),
-        17,
+        18,
         "owner holds every flag: {permissions:?}"
     );
     assert_eq!(
         server["member_permissions"],
         json!([
+            "view_channels",
             "create_invites",
             "send_messages",
             "send_files",
@@ -296,6 +297,7 @@ async fn invite_link_brings_a_signed_in_user_into_the_server(pool: PgPool) {
     assert_eq!(
         joined.body["permissions"],
         json!([
+            "view_channels",
             "create_invites",
             "send_messages",
             "send_files",
@@ -508,7 +510,7 @@ async fn without_create_invites_no_new_link_but_old_links_still_work(pool: PgPoo
         .send(
             Method::PATCH,
             &format!("/api/servers/{id}"),
-            Some(json!({ "member_permissions": ["send_messages"] })),
+            Some(json!({ "member_permissions": ["view_channels", "send_messages"] })),
         )
         .await;
     assert_eq!(res.status, StatusCode::OK, "{}", res.body);
@@ -913,17 +915,17 @@ async fn member_permission_flags_are_enforced_and_editable(pool: PgPool) {
         .send(
             Method::PATCH,
             &format!("/api/servers/{id}"),
-            Some(json!({ "member_permissions": ["send_messages", "manage_channels"] })),
+            Some(json!({ "member_permissions": ["view_channels", "send_messages", "manage_channels"] })),
         )
         .await;
     assert_eq!(res.status, StatusCode::OK, "{}", res.body);
     assert_eq!(
         res.body["member_permissions"],
-        json!(["manage_channels", "send_messages"]),
+        json!(["view_channels", "manage_channels", "send_messages"]),
         "canonical order, independent of input order"
     );
     assert_eq!(res.body["role"], "owner");
-    assert_eq!(res.body["permissions"].as_array().unwrap().len(), 17);
+    assert_eq!(res.body["permissions"].as_array().unwrap().len(), 18);
 
     let res = member
         .send(
@@ -937,7 +939,7 @@ async fn member_permission_flags_are_enforced_and_editable(pool: PgPool) {
     let mine = member.send(Method::GET, "/api/servers", None).await;
     assert_eq!(
         mine.body[0]["permissions"],
-        json!(["manage_channels", "send_messages"])
+        json!(["view_channels", "manage_channels", "send_messages"])
     );
     assert_eq!(mine.body[0]["role"], "member");
 
@@ -946,7 +948,7 @@ async fn member_permission_flags_are_enforced_and_editable(pool: PgPool) {
         .send(
             Method::PATCH,
             &format!("/api/servers/{id}"),
-            Some(json!({ "member_permissions": ["manage_server"] })),
+            Some(json!({ "member_permissions": ["view_channels", "manage_server"] })),
         )
         .await;
     assert_eq!(res.status, StatusCode::FORBIDDEN);
@@ -967,16 +969,16 @@ async fn member_permission_flags_are_enforced_and_editable(pool: PgPool) {
         .send(
             Method::PATCH,
             &format!("/api/servers/{id}"),
-            Some(json!({ "member_permissions": ["send_messages", "moderate_members"] })),
+            Some(json!({ "member_permissions": ["view_channels", "send_messages", "moderate_members"] })),
         )
         .await;
     assert_eq!(res.status, StatusCode::OK, "{}", res.body);
     assert_eq!(
         res.body["member_permissions"],
-        json!(["moderate_members", "send_messages"])
+        json!(["view_channels", "moderate_members", "send_messages"])
     );
 
-    // Empty set is allowed (read-only members); rename in the same patch.
+    // Empty set is allowed (members who see no channel); rename in the same patch.
     let res = owner
         .send(
             Method::PATCH,
@@ -1431,7 +1433,7 @@ async fn a_former_owner_without_voice_rights_is_detected(pool: PgPool) {
         .send(
             Method::PATCH,
             &format!("/api/servers/{id}"),
-            Some(json!({ "member_permissions": ["send_messages"] })),
+            Some(json!({ "member_permissions": ["view_channels", "send_messages"] })),
         )
         .await;
     assert_eq!(res.status, StatusCode::OK, "{}", res.body);
@@ -1536,7 +1538,7 @@ async fn a_rename_reaches_members_once(pool: PgPool) {
 
     for body in [
         json!({ "name": "Keller" }),
-        json!({ "name": "Dachboden", "member_permissions": ["send_messages"] }),
+        json!({ "name": "Dachboden", "member_permissions": ["view_channels", "send_messages"] }),
     ] {
         let res = owner
             .send(Method::PATCH, &format!("/api/servers/{id}"), Some(body))

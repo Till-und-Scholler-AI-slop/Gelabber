@@ -1152,7 +1152,9 @@ async fn without_embed_links_a_members_links_stay_plain(pool: PgPool) {
         .send(
             Method::PATCH,
             &format!("/api/servers/{server}"),
-            Some(json!({ "member_permissions": ["send_messages", "read_history"] })),
+            Some(
+                json!({ "member_permissions": ["view_channels", "send_messages", "read_history"] }),
+            ),
         )
         .await;
     assert_eq!(res.status, StatusCode::OK, "{}", res.body);

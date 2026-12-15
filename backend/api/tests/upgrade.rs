@@ -392,13 +392,14 @@ async fn a_server_upgrades_from_the_previous_release_with_its_rows(pool: PgPool)
     assert_eq!(
         role["permissions"],
         json!([
+            "view_channels",
             "manage_server",
             "send_messages",
             "add_reactions",
             "embed_links",
             "read_history"
         ]),
-        "a role that could write still reacts, previews links and reads the history; one without join_voice gains no voice flag: {role}"
+        "a role keeps seeing the channels; one that could write still reacts, previews links and reads the history; one without join_voice gains no voice flag: {role}"
     );
     assert_eq!(
         find(&server["members"], "user_id", BOB)["role_ids"],
@@ -410,6 +411,7 @@ async fn a_server_upgrades_from_the_previous_release_with_its_rows(pool: PgPool)
     assert_eq!(
         server["member_permissions"],
         json!([
+            "view_channels",
             "create_invites",
             "send_messages",
             "send_files",
@@ -422,7 +424,7 @@ async fn a_server_upgrades_from_the_previous_release_with_its_rows(pool: PgPool)
             "voice_activity",
             "go_live"
         ]),
-        "every server lets its members invite, react, preview links, read the history and, where they joined voice, speak with camera and voice activity after the upgrade: {server}"
+        "every server lets its members see the channels, invite, react, preview links, read the history and, where they joined voice, speak with camera and voice activity after the upgrade: {server}"
     );
     let listing = get(&mut ada, &format!("/api/servers/{SERVER}/listing")).await;
     assert_eq!(listing["listed"], true, "{listing}");

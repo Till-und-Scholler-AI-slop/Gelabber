@@ -8,7 +8,9 @@ use crate::common;
 
 use std::time::Duration;
 
+use axum::http::header::USER_AGENT;
 use axum::http::{Method, StatusCode};
+use gelabber_api::client_version::{SERVER_VERSION, minor_of};
 use gelabber_api::{AppState, EventKind, publish_channel};
 use gelabber_shared::ticket::member_authority_key;
 use serde_json::{Value, json};
@@ -344,7 +346,7 @@ async fn a_hidden_channel_is_not_found_everywhere(pool: PgPool) {
             Method::PATCH,
             &format!("/api/servers/{sid}"),
             Some(json!({"member_permissions": [
-                "send_messages", "send_files", "join_voice", "go_live",
+                "view_channels", "send_messages", "send_files", "join_voice", "go_live",
                 "manage_channels", "manage_messages",
             ]})),
         )
@@ -962,7 +964,7 @@ async fn go_live_through_a_role_reaches_the_ticket_and_the_gateway(pool: PgPool)
         .send(
             Method::PATCH,
             &format!("/api/servers/{sid}"),
-            Some(json!({"member_permissions": ["join_voice", "send_messages"]})),
+            Some(json!({"member_permissions": ["view_channels", "join_voice", "send_messages"]})),
         )
         .await;
     assert_eq!(res.status, StatusCode::OK, "{}", res.body);
@@ -1024,7 +1026,7 @@ async fn speak_and_camera_through_roles_reach_the_ticket_and_the_gateway(pool: P
         .send(
             Method::PATCH,
             &format!("/api/servers/{sid}"),
-            Some(json!({"member_permissions": ["join_voice", "send_messages"]})),
+            Some(json!({"member_permissions": ["view_channels", "join_voice", "send_messages"]})),
         )
         .await;
     assert_eq!(res.status, StatusCode::OK, "{}", res.body);
@@ -1534,7 +1536,7 @@ async fn who_writes_limits_messages_in_a_text_channel(pool: PgPool) {
         .send(
             Method::PATCH,
             &format!("/api/servers/{sid}"),
-            Some(json!({"member_permissions": ["join_voice", "add_reactions"]})),
+            Some(json!({"member_permissions": ["view_channels", "join_voice", "add_reactions"]})),
         )
         .await;
     assert_eq!(res.status, StatusCode::OK, "{}", res.body);
@@ -2449,4 +2451,177 @@ async fn single_members_in_a_limited_category(pool: PgPool) {
     let seen = detail(&mut bob, sid).await;
     assert!(!has(&seen["channels"], channel));
     assert!(!has(&seen["categories"], cat));
+}
+
+/// Every default flag of "Alle Mitglieder" but `view_channels` (GEL-103).
+fn blind_base() -> Value {
+    json!([
+        "create_invites",
+        "send_messages",
+        "send_files",
+        "add_reactions",
+        "embed_links",
+        "read_history",
+        "join_voice",
+        "speak",
+        "camera",
+        "voice_activity",
+        "go_live",
+    ])
+}
+
+/// GEL-103: without `view_channels` a member sees no channel and no
+/// category, not an open one and not one opened to them alone; every lookup
+/// is the 404 of a hidden channel and the voice roster shows no seat. A role
+/// with the flag brings back each channel's own list, and the owner and
+/// administrators see everything.
+#[sqlx::test]
+async fn without_view_channels_a_member_sees_no_channel(pool: PgPool) {
+    let (addr, state) = common::serve_ws(pool.clone()).await;
+    let Team {
+        mut ada,
+        mut bob,
+        mut cara,
+        sid,
+        text,
+    } = team(&state).await;
+    let bob_id: Uuid = bob.user_id().parse().unwrap();
+    let games = category(&mut ada, sid, "Spiele").await;
+    let empty = category(&mut ada, sid, "Leer").await;
+    let other = role(&mut ada, sid, "Andere").await;
+    let elsewhere = channel_in(&mut ada, sid, "andere", games, json!([other])).await;
+    let res = create_channel(
+        &mut ada,
+        sid,
+        json!({"name": "bob", "kind": "text", "limited": true, "role_ids": [],
+               "member_ids": [bob_id]}),
+    )
+    .await;
+    assert_eq!(res.status, StatusCode::CREATED, "{}", res.body);
+    let his = id(&res.body["id"]);
+    let voice = create_channel(&mut ada, sid, json!({"name": "Lobby", "kind": "voice"})).await;
+    let voice = id(&voice.body["id"]);
+    let res = ada
+        .send(
+            Method::PATCH,
+            &format!("/api/servers/{sid}"),
+            Some(json!({"member_permissions": blind_base()})),
+        )
+        .await;
+    assert_eq!(res.status, StatusCode::OK, "{}", res.body);
+    let sight = role(&mut ada, sid, "Sicht").await;
+    let res = ada
+        .send(
+            Method::PATCH,
+            &format!("/api/roles/{sight}"),
+            Some(json!({"permissions": ["view_channels"]})),
+        )
+        .await;
+    assert_eq!(res.status, StatusCode::OK, "{}", res.body);
+    set_roles(&mut ada, sid, cara.user_id(), json!([sight])).await;
+    // Ada sits in the open voice room for the roster below.
+    let _seat = join_voice(addr, &ada, sid, voice).await;
+
+    let blind = detail(&mut bob, sid).await;
+    assert_eq!(blind["channels"], json!([]), "{blind}");
+    assert_eq!(blind["categories"], json!([]), "{blind}");
+    for channel in [text, his] {
+        assert_eq!(read(&mut bob, channel).await, StatusCode::NOT_FOUND);
+        let res = bob
+            .send(
+                Method::POST,
+                &format!("/api/channels/{channel}/messages"),
+                Some(json!({"content": "hallo"})),
+            )
+            .await;
+        assert_eq!(res.status, StatusCode::NOT_FOUND, "{}", res.body);
+    }
+    let res = bob
+        .send(
+            Method::POST,
+            &format!("/api/channels/{voice}/media-ticket"),
+            None,
+        )
+        .await;
+    assert_eq!(res.status, StatusCode::NOT_FOUND, "{}", res.body);
+    let mut ws = connect(addr, &bob).await;
+    send(&mut ws, json!({"op": "s", "s": sid})).await;
+    let snap = until(&mut ws, |f| f["op"] == "sig" && f["t"] == "r").await;
+    assert!(!seated(&snap, ada.user_id()), "open room's seat: {snap}");
+    not_found(&mut ws, json!({"op": "s", "s": sid, "c": text}), text).await;
+    not_found(
+        &mut ws,
+        json!({"op": "sig", "t": "j", "s": sid, "c": voice}),
+        voice,
+    )
+    .await;
+
+    // Cara's role gives the flag back: each channel's list applies again.
+    let seen = detail(&mut cara, sid).await;
+    for channel in [text, voice] {
+        assert!(has(&seen["channels"], channel), "{seen}");
+    }
+    assert!(!has(&seen["channels"], elsewhere), "{seen}");
+    assert!(!has(&seen["channels"], his), "{seen}");
+    assert!(has(&seen["categories"], empty), "{seen}");
+    assert!(
+        !has(&seen["categories"], games),
+        "only a hidden channel in it"
+    );
+    assert_eq!(read(&mut cara, text).await, StatusCode::OK);
+
+    // The owner and an administrator see everything, the base role aside.
+    let all = detail(&mut ada, sid).await;
+    for channel in [text, voice, elsewhere, his] {
+        assert!(has(&all["channels"], channel), "{all}");
+    }
+    make_admin(&mut ada, sid, &bob).await;
+    let all = detail(&mut bob, sid).await;
+    for channel in [text, voice, elsewhere, his] {
+        assert!(has(&all["channels"], channel), "{all}");
+    }
+    for category in [games, empty] {
+        assert!(has(&all["categories"], category), "{all}");
+    }
+    subscribe(&mut ws, sid, text).await;
+}
+
+/// GEL-103: a desktop app before v0.19 does not know `view_channels` and
+/// leaves it out of every set it sends. The server keeps the stored flag, so
+/// such an app's change hides no channel; a current app means what it sends.
+#[sqlx::test]
+async fn an_app_before_view_channels_keeps_the_stored_flag(pool: PgPool) {
+    let state = common::state(pool.clone());
+    let Team {
+        mut ada,
+        mut bob,
+        sid,
+        text,
+        ..
+    } = team(&state).await;
+    let (major, minor) = minor_of(SERVER_VERSION).unwrap();
+    let agent = format!("Gelabber-Desktop/{major}.{}.0 (linux)", minor - 1);
+    let path = format!("/api/servers/{sid}");
+    let body = json!({"member_permissions": ["send_messages"]});
+
+    let res = ada
+        .send_with(Method::PATCH, &path, Some(body.clone()), |req| {
+            *req = std::mem::take(req).header(USER_AGENT, agent);
+        })
+        .await;
+    assert_eq!(res.status, StatusCode::OK, "{}", res.body);
+    assert!(
+        res.body["member_permissions"]
+            .as_array()
+            .unwrap()
+            .contains(&json!("view_channels")),
+        "{}",
+        res.body
+    );
+    assert!(has(&detail(&mut bob, sid).await["channels"], text));
+
+    let res = ada.send(Method::PATCH, &path, Some(body)).await;
+    assert_eq!(res.status, StatusCode::OK, "{}", res.body);
+    assert_eq!(res.body["member_permissions"], json!(["send_messages"]));
+    assert_eq!(detail(&mut bob, sid).await["channels"], json!([]));
 }

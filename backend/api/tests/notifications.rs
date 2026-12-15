@@ -147,7 +147,7 @@ async fn everyone_needs_the_right_and_stays_rare(pool: PgPool) {
         .send(
             Method::PATCH,
             &format!("/api/servers/{server}"),
-            Some(json!({"member_permissions":["send_messages","send_files","join_voice","go_live","mention_everyone"]})),
+            Some(json!({"member_permissions":["view_channels", "send_messages","send_files","join_voice","go_live","mention_everyone"]})),
         )
         .await;
     assert_eq!(granted.status, StatusCode::OK, "{}", granted.body);
@@ -366,7 +366,9 @@ async fn a_role_mention_needs_a_mentionable_role_or_the_right(pool: PgPool) {
         .send(
             Method::PATCH,
             &format!("/api/servers/{server}"),
-            Some(json!({"member_permissions":["send_messages","mention_everyone"]})),
+            Some(
+                json!({"member_permissions":["view_channels", "send_messages","mention_everyone"]}),
+            ),
         )
         .await;
     assert_eq!(granted.status, StatusCode::OK, "{}", granted.body);

@@ -259,11 +259,11 @@ async fn without_read_history_only_files_since_the_join(pool: PgPool) {
         assert_eq!(res.status, StatusCode::OK, "{}", res.body);
     };
 
-    base(json!(["send_messages"])).await;
+    base(json!(["view_channels", "send_messages"])).await;
     let (status, body) = shared(&mut bob, &server, "").await;
     assert_eq!(status, StatusCode::OK, "{body}");
     assert_eq!(names(&body), ["neu.pdf"]);
-    base(json!(["send_messages", "read_history"])).await;
+    base(json!(["view_channels", "send_messages", "read_history"])).await;
     let (_, body) = shared(&mut bob, &server, "").await;
     assert_eq!(names(&body), ["neu.pdf", "alt.pdf"]);
 }

@@ -266,7 +266,7 @@ async fn postgres_search_tracks_edits_deletes_and_pages_stably(pool: PgPool) {
         a.send(
             Method::PATCH,
             &format!("/api/servers/{sid}"),
-            Some(json!({"member_permissions":[]}))
+            Some(json!({"member_permissions":["view_channels"]}))
         )
         .await
         .status,
