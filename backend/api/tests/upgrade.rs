@@ -97,12 +97,13 @@ INSERT INTO user_blocks (blocker_id, blocked_id)
 VALUES ('00000000-0000-4000-8000-00000000000a', '00000000-0000-4000-8000-00000000000e');
 
 INSERT INTO servers (id, name, owner_id, member_permissions)
-VALUES ('00000000-0000-4000-8000-000000000101', 'Werkstatt', '00000000-0000-4000-8000-00000000000a', 60);
+VALUES ('00000000-0000-4000-8000-000000000101', 'Werkstatt', '00000000-0000-4000-8000-00000000000a', 261180);
 INSERT INTO server_members (server_id, user_id, joined_at) VALUES
   ('00000000-0000-4000-8000-000000000101', '00000000-0000-4000-8000-00000000000a', now() - interval '1 day'),
   ('00000000-0000-4000-8000-000000000101', '00000000-0000-4000-8000-00000000000b', now() - interval '1 day');
-INSERT INTO categories (id, server_id, name)
-VALUES ('00000000-0000-4000-8000-000000000102', '00000000-0000-4000-8000-000000000101', 'Drinnen');
+INSERT INTO categories (id, server_id, name, limited, send_limited)
+VALUES ('00000000-0000-4000-8000-000000000102', '00000000-0000-4000-8000-000000000101', 'Drinnen',
+        true, true);
 INSERT INTO channels (id, server_id, category_id, name, kind, limited) VALUES
   ('00000000-0000-4000-8000-000000000103', '00000000-0000-4000-8000-000000000101',
    '00000000-0000-4000-8000-000000000102', 'allgemein', 'text', false),
@@ -110,14 +111,27 @@ INSERT INTO channels (id, server_id, category_id, name, kind, limited) VALUES
    '00000000-0000-4000-8000-000000000102', 'Wohnzimmer', 'voice', false),
   ('00000000-0000-4000-8000-000000000105', '00000000-0000-4000-8000-000000000101',
    NULL, 'Stammtisch', 'text', true);
-INSERT INTO server_roles (id, server_id, name, color, permissions, position)
+UPDATE channels SET send_limited = true WHERE id = '00000000-0000-4000-8000-000000000104';
+INSERT INTO server_roles (id, server_id, name, color, permissions, position, hoist, mentionable)
 VALUES ('00000000-0000-4000-8000-000000000106', '00000000-0000-4000-8000-000000000101',
-        'Stammgäste', 'green', 5, 1);
+        'Stammgäste', 'teal', 145413, 1, true, true);
 INSERT INTO server_member_roles (server_id, user_id, role_id)
 VALUES ('00000000-0000-4000-8000-000000000101', '00000000-0000-4000-8000-00000000000b',
         '00000000-0000-4000-8000-000000000106');
 INSERT INTO channel_roles (server_id, channel_id, role_id)
 VALUES ('00000000-0000-4000-8000-000000000101', '00000000-0000-4000-8000-000000000105',
+        '00000000-0000-4000-8000-000000000106');
+INSERT INTO channel_access_members (server_id, channel_id, user_id)
+VALUES ('00000000-0000-4000-8000-000000000101', '00000000-0000-4000-8000-000000000105',
+        '00000000-0000-4000-8000-00000000000b');
+INSERT INTO channel_send_roles (server_id, channel_id, role_id)
+VALUES ('00000000-0000-4000-8000-000000000101', '00000000-0000-4000-8000-000000000104',
+        '00000000-0000-4000-8000-000000000106');
+INSERT INTO category_roles (server_id, category_id, role_id)
+VALUES ('00000000-0000-4000-8000-000000000101', '00000000-0000-4000-8000-000000000102',
+        '00000000-0000-4000-8000-000000000106');
+INSERT INTO category_send_roles (server_id, category_id, role_id)
+VALUES ('00000000-0000-4000-8000-000000000101', '00000000-0000-4000-8000-000000000102',
         '00000000-0000-4000-8000-000000000106');
 INSERT INTO invites (code, server_id, created_by, max_uses, uses)
 VALUES ('werkstatt', '00000000-0000-4000-8000-000000000101', '00000000-0000-4000-8000-00000000000a', 5, 1);
@@ -133,11 +147,13 @@ VALUES ('00000000-0000-4000-8000-000000000101', '00000000-0000-4000-8000-0000000
 INSERT INTO notification_settings (user_id, scope_kind, scope_id, level)
 VALUES ('00000000-0000-4000-8000-00000000000a', 'server', '00000000-0000-4000-8000-000000000101', 'mentions');
 
-INSERT INTO messages (id, channel_id, author_id, content, created_at, edited_at, mentions)
+INSERT INTO messages (id, channel_id, author_id, content, created_at, edited_at, mentions,
+                      mention_roles)
 VALUES ('00000000-0000-4000-8000-000000000201', '00000000-0000-4000-8000-000000000103',
-        '00000000-0000-4000-8000-00000000000a', 'Hallo <@00000000-0000-4000-8000-00000000000b>',
+        '00000000-0000-4000-8000-00000000000a',
+        'Hallo <@00000000-0000-4000-8000-00000000000b> und <@&00000000-0000-4000-8000-000000000106>',
         now() - interval '5 minutes', now() - interval '4 minutes',
-        '{00000000-0000-4000-8000-00000000000b}');
+        '{00000000-0000-4000-8000-00000000000b}', '{00000000-0000-4000-8000-000000000106}');
 INSERT INTO messages (id, channel_id, author_id, content, created_at, reply_to, client_nonce)
 VALUES ('00000000-0000-4000-8000-000000000202', '00000000-0000-4000-8000-000000000103',
         '00000000-0000-4000-8000-00000000000b', 'Der Plan', now() - interval '4 minutes',
@@ -388,7 +404,9 @@ async fn a_server_upgrades_from_the_previous_release_with_its_rows(pool: PgPool)
     }
     let role = find(&server["roles"], "id", ROLE);
     assert_eq!(role["name"], "Stammgäste", "{role}");
-    assert_eq!(role["color"], "green", "{role}");
+    assert_eq!(role["color"], "teal", "{role}");
+    assert_eq!(role["hoist"], true, "{role}");
+    assert_eq!(role["mentionable"], true, "{role}");
     assert_eq!(
         role["permissions"],
         json!([
@@ -399,7 +417,7 @@ async fn a_server_upgrades_from_the_previous_release_with_its_rows(pool: PgPool)
             "embed_links",
             "read_history"
         ]),
-        "a role keeps seeing the channels; one that could write still reacts, previews links and reads the history; one without join_voice gains no voice flag: {role}"
+        "{role}"
     );
     assert_eq!(
         find(&server["members"], "user_id", BOB)["role_ids"],
@@ -408,6 +426,17 @@ async fn a_server_upgrades_from_the_previous_release_with_its_rows(pool: PgPool)
     );
     assert_eq!(find(channels, "id", LIMITED)["role_ids"], json!([ROLE]));
     assert_eq!(find(channels, "id", LIMITED)["limited"], true);
+    assert_eq!(find(channels, "id", LIMITED)["member_ids"], json!([BOB]));
+    // Only the role speaks in the living room.
+    let voice = find(channels, "id", VOICE);
+    assert_eq!(voice["send_limited"], true, "{voice}");
+    assert_eq!(voice["send_role_ids"], json!([ROLE]), "{voice}");
+    // The category is the role's, and new channels in it take that over.
+    let category = find(&server["categories"], "id", CATEGORY);
+    assert_eq!(category["limited"], true, "{category}");
+    assert_eq!(category["role_ids"], json!([ROLE]), "{category}");
+    assert_eq!(category["send_limited"], true, "{category}");
+    assert_eq!(category["send_role_ids"], json!([ROLE]), "{category}");
     assert_eq!(
         server["member_permissions"],
         json!([
@@ -424,7 +453,7 @@ async fn a_server_upgrades_from_the_previous_release_with_its_rows(pool: PgPool)
             "voice_activity",
             "go_live"
         ]),
-        "every server lets its members see the channels, invite, react, preview links, read the history and, where they joined voice, speak with camera and voice activity after the upgrade: {server}"
+        "{server}"
     );
     let listing = get(&mut ada, &format!("/api/servers/{SERVER}/listing")).await;
     assert_eq!(listing["listed"], true, "{listing}");
@@ -446,6 +475,7 @@ async fn a_server_upgrades_from_the_previous_release_with_its_rows(pool: PgPool)
     let greeting = find(messages, "id", GREETING);
     assert!(greeting["edited_at"].is_string(), "{greeting}");
     assert_eq!(greeting["mentions"], json!([BOB]), "{greeting}");
+    assert_eq!(greeting["mention_roles"], json!([ROLE]), "{greeting}");
     let plan = find(messages, "id", PLAN);
     assert_eq!(plan["reply"]["id"], GREETING, "{plan}");
     let file = &plan["attachments"][0];
