@@ -69,9 +69,6 @@ export const chat = defineCatalog(
     "row.editFailed": "Änderung nicht gespeichert.",
     "row.sending": "Wird gesendet…",
     "row.notSent": "Nicht gesendet",
-    "row.unclear": "Status unklar – Verlauf prüfen",
-    "row.uncertainHint":
-      "Die Nachricht kann bereits gespeichert sein. Prüfe den Verlauf, bevor du sie erneut sendest.",
     "row.resend": "Erneut senden",
     "row.edit": "Bearbeiten",
     "row.discard": "Verwerfen",
@@ -143,8 +140,6 @@ export const chat = defineCatalog(
     // Sending.
     "send.running":
       "Dieser Sendeversuch läuft bereits oder ist nicht mehr vorhanden.",
-    "send.uncertain":
-      "Speicherstatus unbekannt. Bitte zuerst den Nachrichtenverlauf prüfen.",
     "send.wrongChannel": "Falscher Kanal für den Sendeversuch.",
     "send.presignFailed": "Dateifreigabe fehlgeschlagen.",
     "send.uploadFailed": "Dateiübertragung fehlgeschlagen.",
@@ -400,9 +395,6 @@ export const chat = defineCatalog(
     "row.editFailed": "Change not saved.",
     "row.sending": "Sending…",
     "row.notSent": "Not sent",
-    "row.unclear": "Status unclear – check the history",
-    "row.uncertainHint":
-      "The message may already be saved. Check the history before you send it again.",
     "row.resend": "Send again",
     "row.edit": "Edit",
     "row.discard": "Discard",
@@ -461,8 +453,6 @@ export const chat = defineCatalog(
     "composer.draftTooLong": "The text is too long for one message.",
 
     "send.running": "This send is already running or no longer exists.",
-    "send.uncertain":
-      "Unclear whether it was saved. Check the message history first.",
     "send.wrongChannel": "Wrong channel for this send.",
     "send.presignFailed": "Preparing the upload failed.",
     "send.uploadFailed": "File upload failed.",

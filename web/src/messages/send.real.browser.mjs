@@ -168,11 +168,16 @@ try {
     "PASS real app parallel late failure → navigation → exact retry, no duplicate",
   );
 
-  // Real POST commits, but its proxy response is lost/replaced by 504.
+  // Real POST commits, but its proxy response is lost/replaced by 504: the
+  // send waits for the connection and goes again with its nonce, which the
+  // server answers with the message it saved.
   let ambiguousPosts = 0;
+  let resent;
+  const repeated = new Promise((resolve) => {
+    resent = resolve;
+  });
   await owner.page.route(messageRoute, async (route) => {
-    if (route.request().method() === "POST") {
-      ambiguousPosts++;
+    if (route.request().method() === "POST" && ++ambiguousPosts === 1) {
       const response = await route.fetch();
       assert.equal(response.status(), 201);
       await route.fulfill({
@@ -183,35 +188,15 @@ try {
       return;
     }
     await route.continue();
+    if (route.request().method() === "POST") resent();
   });
   await send(owner.page, "committed behind gateway timeout");
-  await owner.page
-    .getByText("Die Nachricht kann bereits gespeichert sein.", { exact: false })
-    .waitFor();
-  assert.equal(
-    await owner.page
-      .getByRole("button", { name: "Erneut senden", exact: true })
-      .count(),
-    0,
-  );
-  const rejected = await owner.page.evaluate(async () => {
+  await repeated;
+  await owner.page.waitForFunction(async () => {
     const { usePendingMessages } = await import("/src/messages/pending.ts");
-    const { sendMessageAttempt } = await import("/src/messages/queries.ts");
-    const { useSession } = await import("/src/auth/session.ts");
-    const attempt = Object.values(usePendingMessages.getState().attempts)[0];
-    if (attempt.status !== "uncertain") return false;
-    try {
-      await sendMessageAttempt(attempt.channelId, useSession.getState().user, {
-        content: attempt.content,
-        attemptId: attempt.id,
-      });
-      return false;
-    } catch {
-      return true;
-    }
+    return Object.keys(usePendingMessages.getState().attempts).length === 0;
   });
-  assert(rejected);
-  assert.equal(ambiguousPosts, 1);
+  assert.equal(ambiguousPosts, 2);
   const committed = await apiCall(
     owner.page,
     `/channels/${channelId}/messages`,
@@ -222,12 +207,9 @@ try {
     ).length,
     1,
   );
-  await owner.page
-    .getByRole("button", { name: "Verwerfen", exact: true })
-    .click();
   await owner.page.unroute(messageRoute);
   console.log(
-    "PASS real upstream POST201 then proxy504: uncertain outcome, no offered or executable duplicate retry",
+    "PASS real upstream POST201 then proxy504: queued, sent again with its nonce, saved once",
   );
 
   let gets = 0,

@@ -113,20 +113,15 @@ export function sendFailure(
 
 /** What becomes of a send that did not go through (GEL-306):
  * - `queued`: only the connection was missing; it goes by itself once there
- *   is one, with the same nonce;
- * - `uncertain`: the message may be saved, and the server cannot tell a
- *   repeat of it (before v0.18), so it is not sent again;
+ *   is one, with the same nonce, which the server answers with the message
+ *   it saved, should the lost answer have hidden that it did;
  * - `failed`: the server's answer is final. */
-export type SendOutcome = "queued" | "uncertain" | "failed";
+export type SendOutcome = "queued" | "failed";
 
 /** Gateway and proxy answers: the API itself did not answer. */
 const NO_ANSWER_STATUS: readonly number[] = [408, 502, 503, 504];
 
-export function sendOutcome(
-  error: unknown,
-  stage: SendStage,
-  serverDedupes: boolean,
-): SendOutcome {
+export function sendOutcome(error: unknown): SendOutcome {
   // The API's own answer about the GIF service comes before it saves
   // anything (`resolve_gif`), and waiting for the connection cannot help.
   const answered =
@@ -136,20 +131,7 @@ export function sendOutcome(
     !answered &&
     error instanceof ApiError &&
     (error.status === 0 || NO_ANSWER_STATUS.includes(error.status));
-  // A bind that left and got no clear answer may have saved the message.
-  const unclear =
-    stage === "bind" &&
-    !answered &&
-    (lost || !(error instanceof ApiError) || error.status >= 500);
-  // A server before v0.18 could save it twice (remove in v0.19).
-  if (unclear && !serverDedupes) return "uncertain";
   return lost ? "queued" : "failed";
-}
-
-/** The stage's text for a send whose answer was lost (it may have been
- * saved), with a server fault's reference. */
-export function uncertainFailure(error: unknown, stage: SendStage): string {
-  return withReference(translate(chat, generic[stage]), error);
 }
 
 function withReference(text: string, error: unknown): string {

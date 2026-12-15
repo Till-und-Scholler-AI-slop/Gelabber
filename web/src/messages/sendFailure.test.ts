@@ -4,12 +4,7 @@ import { ApiError, type FieldErrors } from "../api/client.ts";
 import { errorMessage, fieldMessage } from "../auth/rules.ts";
 import { formatTime } from "../i18n/format.ts";
 import { setLocale } from "../i18n/locale.ts";
-import {
-  sendFailure,
-  sendOutcome,
-  uncertainFailure,
-  uploadRetryHelps,
-} from "./sendFailure.ts";
+import { sendFailure, sendOutcome, uploadRetryHelps } from "./sendFailure.ts";
 
 /** The row's text alone. */
 const sendFailureText = (...args: Parameters<typeof sendFailure>) =>
@@ -259,15 +254,6 @@ describe("sendFailure: reason and retry (GEL-216)", () => {
       });
   });
 
-  it("names a lost answer's reference too", () => {
-    expect(
-      uncertainFailure(fault(503, "internal", "0123456789abcdef"), "bind"),
-    ).toBe("Nachricht speichern fehlgeschlagen. Referenz: 0123456789abcdef");
-    expect(uncertainFailure(new Error("offline"), "bind")).toBe(
-      "Nachricht speichern fehlgeschlagen.",
-    );
-  });
-
   it("offers a new upload only where the files were lost, not refused", () => {
     // Expired, gone or of the wrong size: uploading again can work.
     expect(
@@ -298,40 +284,23 @@ describe("sendOutcome", () => {
   const network = new ApiError("network", 0, "Network error.");
   const timeout = new ApiError("timeout", 0, "Request timed out.");
 
-  it.each(["presign", "upload", "bind"] as const)(
-    "queues a %s that got no answer from the API",
-    (stage) => {
-      for (const error of [
-        network,
-        timeout,
-        refused(408, "internal"),
-        refused(502, "internal"),
-        refused(503, "internal"),
-        refused(504, "internal"),
-      ])
-        expect(sendOutcome(error, stage, true)).toBe("queued");
-    },
-  );
-
-  it("queues an upload that got no answer from any server", () => {
-    expect(sendOutcome(network, "presign", false)).toBe("queued");
-    expect(sendOutcome(network, "upload", false)).toBe("queued");
-  });
-
-  it("keeps a bind without an answer uncertain against a server that cannot tell a repeat", () => {
+  // A bind among them too: the server answers its nonce again with the
+  // message it saved, should the lost answer have hidden that it did.
+  it("queues a send that got no answer from the API", () => {
     for (const error of [
       network,
       timeout,
       refused(408, "internal"),
-      refused(500, "internal"),
+      refused(502, "internal"),
+      refused(503, "internal"),
       refused(504, "internal"),
-      new Error("garbled"),
     ])
-      expect(sendOutcome(error, "bind", false)).toBe("uncertain");
+      expect(sendOutcome(error)).toBe("queued");
   });
 
-  it("calls a server fault at bind final once the server tells a repeat", () => {
-    expect(sendOutcome(refused(500, "internal"), "bind", true)).toBe("failed");
+  it("calls a server fault or an unreadable answer final", () => {
+    expect(sendOutcome(refused(500, "internal"))).toBe("failed");
+    expect(sendOutcome(new Error("garbled"))).toBe("failed");
   });
 
   it.each([
@@ -343,8 +312,6 @@ describe("sendOutcome", () => {
     refused(502, "upstream_unavailable"),
     refused(503, "upstream_quota"),
   ])("never queues the answer $status $code", (error) => {
-    for (const stage of ["presign", "upload", "bind"] as const)
-      for (const dedupes of [true, false])
-        expect(sendOutcome(error, stage, dedupes)).toBe("failed");
+    expect(sendOutcome(error)).toBe("failed");
   });
 });

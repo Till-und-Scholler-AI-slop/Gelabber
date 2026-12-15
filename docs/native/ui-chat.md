@@ -299,7 +299,7 @@ If content is empty and there is no GIF, an empty `.lr-message-text` is still re
 | Mentions me (not mine; `mentions` contains my id or `mention_everyone`) | bg mentioned (`#28261f`/`#f0eae1`), left inset bar 2px `--lr-warning` (full row height, at x 0); hover bg `#302b22`/`#ede6da` | `chat.css:2072-2079`, `MessageRow.tsx:91` |
 | Jump highlight | alpha accent 14% bg, 2s | §4 |
 | Sending (`tmp:` id) | body, attachments and GIF at opacity 0.7; time replaced by status "Wird gesendet…" (§18) | `chat.css:418-423` |
-| Failed / uncertain | bg `#211b1c`/`#f2e6e1`, inset left bar 3px `--lr-danger-bg`; hover `#251c1c`/`#f0dfda`; upload badges hidden | `chat.css:444-451,502-504` |
+| Failed | bg `#211b1c`/`#f2e6e1`, inset left bar 3px `--lr-danger-bg`; hover `#251c1c`/`#f0dfda`; upload badges hidden | `chat.css:444-451,502-504` |
 | Live arrival | row animates from opacity 0, translateY +3px over 180ms enter ease | `chat.css:426-438` |
 | Own message confirmed by server | body/attachments/GIF animate opacity 0.7 → 1 over 180ms | `chat.css:429-443` |
 
@@ -513,8 +513,8 @@ v0.14 servers in v0.16.
 
 `MessageRow.tsx:540-598`, `chat.css:452-510`.
 - Sending: in place of the time: inline-flex gap 5, font 400 12px/1.4 muted: spinner (10x10 circle, 2px border currentColor with transparent right side, rotating 0.8s linear) + "Wird gesendet…". Appears only after 400ms.
-- Failed: `WarningIcon` 13 + "Nicht gesendet" (or "Status unklar – Verlauf prüfen"), colour `--lr-danger`, 600.
-- Failure block (margin-top 6, 500→400 13px/1.35 muted): error text (+ " Die Nachricht kann bereits gespeichert sein. Prüfe den Verlauf, bevor du sie erneut sendest." when uncertain); buttons row (wrap, gap 6, margin-top 6): `sm secondary` "Erneut senden" (failed only, and only where the attempt's `retry` says sending the same again can help: not after a refusal that would repeat, such as no permission, a channel that is gone, a message too long or a file the server refused), `sm ghost` "Bearbeiten" (not GIF), `sm ghost` "Verwerfen".
+- Failed: `WarningIcon` 13 + "Nicht gesendet", colour `--lr-danger`, 600.
+- Failure block (margin-top 6, 500→400 13px/1.35 muted): error text; buttons row (wrap, gap 6, margin-top 6): `sm secondary` "Erneut senden" (failed only, and only where the attempt's `retry` says sending the same again can help: not after a refusal that would repeat, such as no permission, a channel that is gone, a message too long or a file the server refused), `sm ghost` "Bearbeiten" (not GIF), `sm ghost` "Verwerfen".
 - Above the composer field, `.lr-send-summary` (alert): flex gap 8, margin-bottom 8, padding 6 10, radius 5, bg send-summary mix, inset left bar 3px `--lr-danger-bg`, font 500 13px/1.35 text: `WarningIcon` 14 (danger) + "1 Nachricht nicht gesendet" / "{n} Nachrichten nicht gesendet" + button "Anzeigen" (600, underlined offset 2) (`Composer.tsx:341-353`, `chat.css:1623-1648`).
 
 ---
@@ -689,7 +689,7 @@ All: viewBox 24x24, `fill none`, `stroke currentColor`, stroke-width 2 (in viewB
 ## 27. German strings (verbatim)
 
 Pane/list: "Suchen", "In dieser Unterhaltung suchen", "Wörter oder eine Phrase in Anführungszeichen", "Strg F", "Lesestatus nicht gespeichert.", "Erneut versuchen", "Nachrichten", "Ältere Nachrichten…", "Nachrichten konnten nicht geladen werden.", "Ältere Nachrichten konnten nicht geladen werden.", "Erneut laden", "Wird geladen…", "Anfang des Kanals.", "Anfang der Unterhaltung.", "Dieser Kanal ist für {summary}.", "Dieser Kanal ist nur für den Inhaber.", "Kanal bearbeiten", "Leute einladen", "Noch keine Nachrichten. Schreib die erste.", "Heute", "Gestern", "Neu", "Neue Nachrichten", "Ungelesene Nachrichten", "1 neue Nachricht", "{n} neue Nachrichten", " seit {time}", "Springen", "Als gelesen markieren", "Esc", "Zu den neuesten Nachrichten".
-Row: "(bearbeitet)", "Bearbeitet am {full}", "Antworten", "Nachricht bearbeiten", "Weitere Aktionen", "Reaktion hinzufügen", "Wird gesendet…", "Nicht gesendet", "Status unklar – Verlauf prüfen", " Die Nachricht kann bereits gespeichert sein. Prüfe den Verlauf, bevor du sie erneut sendest.", "Erneut senden", "Bearbeiten", "Verwerfen", "Diesen Kanal oder diese Unterhaltung gibt es nicht mehr, oder du hast keinen Zugriff mehr.", "Die Nachricht ist zu lang.", "Referenz: {reference}", "Die ursprüngliche Nachricht wurde gelöscht.", "GIF", "Anhang", "Esc bricht ab · Enter speichert", "Abbrechen", "Speichern".
+Row: "(bearbeitet)", "Bearbeitet am {full}", "Antworten", "Nachricht bearbeiten", "Weitere Aktionen", "Reaktion hinzufügen", "Wird gesendet…", "Nicht gesendet", "Erneut senden", "Bearbeiten", "Verwerfen", "Diesen Kanal oder diese Unterhaltung gibt es nicht mehr, oder du hast keinen Zugriff mehr.", "Die Nachricht ist zu lang.", "Referenz: {reference}", "Die ursprüngliche Nachricht wurde gelöscht.", "GIF", "Anhang", "Esc bricht ab · Enter speichert", "Abbrechen", "Speichern".
 Menu: "Reagieren", "Mit {e} reagieren", "Reaktion {e} entfernen", "Andere Reaktion auswählen", "Text kopieren", "Löschen", "Löschen (Umschalt: ohne Nachfrage)", "Nachricht von {author}", "Text kopiert.", "Der Text konnte nicht kopiert werden.", "Nachricht löschen?", "Nachricht von {name} löschen?", "Das lässt sich nicht rückgängig machen.".
 Content: "Kopieren", "Kopiert", "Kopieren nicht möglich", "Spoiler anzeigen", "@Unbekannt", "Alle, die gerade online waren".
 Attachments/previews: "{file} vergrößern", "Bild konnte nicht geladen werden.", "Herunterladen", "Download gestartet", "Wird hochgeladen…", "Wartet", "Vorschau wird geladen…", "Vorschau nicht verfügbar.", "Vorschau: {name}", "Bild vergrößern", "Vorschauen entfernen", "Video abspielen", "▶", "Schließen".

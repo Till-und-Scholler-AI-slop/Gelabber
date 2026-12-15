@@ -121,10 +121,8 @@ describe("getNotice", () => {
     expect(init.method ?? "GET").toBe("GET");
   });
 
-  it("is no notice when there is none, or the server is older (404)", async () => {
+  it("is no notice when there is none", async () => {
     answer(200, { notice: null });
-    await expect(getNotice()).resolves.toBeNull();
-    answer(404, { error: "not_found", message: "Not found" });
     await expect(getNotice()).resolves.toBeNull();
   });
 

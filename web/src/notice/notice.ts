@@ -3,7 +3,7 @@
 // it. Every publish makes a new notice with a new id, so a changed notice
 // shows again to whoever closed the one before.
 
-import { ApiError, api } from "../api/client.ts";
+import { api } from "../api/client.ts";
 import { reportMalformed } from "../api/wire.ts";
 import { translate } from "../i18n/catalog.ts";
 import { shell } from "../i18n/catalogs/shell.ts";
@@ -64,17 +64,10 @@ export function parseNotice(value: unknown): Notice | null {
 
 /**
  * `GET /api/notice`: the active notice, or `null` when there is none. A
- * server before v0.18 answers 404 (remove in v0.19), and a notice whose end
- * has passed on this device's clock is none either.
+ * notice whose end has passed on this device's clock is none either.
  */
 export async function getNotice(signal?: AbortSignal): Promise<Notice | null> {
-  let body: { notice?: unknown };
-  try {
-    body = await api<{ notice?: unknown }>("/notice", { signal });
-  } catch (error) {
-    if (error instanceof ApiError && error.status === 404) return null;
-    throw error;
-  }
+  const body = await api<{ notice?: unknown }>("/notice", { signal });
   const notice = body?.notice == null ? null : parseNotice(body.notice);
   return notice && !noticeOver(notice, Date.now()) ? notice : null;
 }

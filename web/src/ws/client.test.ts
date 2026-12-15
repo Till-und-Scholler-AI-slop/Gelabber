@@ -758,11 +758,11 @@ describe("gateway client", () => {
       socket?.closeWith(TOO_MANY_CONNECTIONS, "too_many_connections");
     };
 
-    it("announces that it understands the limit's close code", () => {
-      expect(gatewayUrl()).toBe("/ws?caps=limit");
+    it("opens the gateway on the page's host", () => {
+      expect(gatewayUrl()).toBe("/ws");
       vi.stubGlobal("location", { protocol: "https:", host: "chat.test" });
       try {
-        expect(gatewayUrl()).toBe("wss://chat.test/ws?caps=limit");
+        expect(gatewayUrl()).toBe("wss://chat.test/ws");
       } finally {
         vi.unstubAllGlobals();
       }
