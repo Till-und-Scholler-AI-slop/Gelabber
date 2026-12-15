@@ -86,6 +86,7 @@ type RowProps = {
   canSend?: boolean;
   canReact?: boolean;
   canDelete?: boolean;
+  readOnly?: boolean;
 };
 
 function rowElement(
@@ -96,6 +97,7 @@ function rowElement(
     canSend = true,
     canReact = true,
     canDelete = true,
+    readOnly = false,
   }: RowProps = {},
   onEdit: () => void = () => {},
 ) {
@@ -108,6 +110,7 @@ function rowElement(
         canSend={canSend}
         canReact={canReact}
         canDelete={canDelete}
+        readOnly={readOnly}
         onEdit={onEdit}
         onDelete={onDelete}
       />
@@ -744,6 +747,47 @@ describe("hover bar", () => {
         .toBeVisible();
       expect(deleteButton()).toBeUndefined();
     });
+  });
+});
+
+// GEL-110: in a role preview of the server, nothing in a row changes
+// anything, the user's own message included.
+describe("a row in a role preview", () => {
+  beforeEach(() => {
+    sent.api.mockReset();
+    sent.api.mockImplementation(() => new Promise(() => {}));
+  });
+
+  it("keeps my reaction, my message and my picture's alt text as they are", async () => {
+    const { screen, more, menu } = await renderRow(
+      {
+        ...message,
+        reactions: [{ emoji: "👍", user_ids: ["u1"] }],
+        attachments: [
+          {
+            id: "a1",
+            filename: "hund.png",
+            content_type: "image/png",
+            size: 1000,
+          },
+        ],
+      },
+      { readOnly: true },
+    );
+    const chip = screen.getByRole("button", {
+      name: "👍: 1 Reaktion, du hast reagiert",
+    });
+    await expect.element(chip).toBeDisabled();
+    expect(
+      screen
+        .getByRole("button", { name: "Alt-Text hinzufügen: hund.png" })
+        .query(),
+    ).toBeNull();
+    await userEvent.click(more);
+    await expect.element(menu).toBeVisible();
+    for (const action of ["Bearbeiten", "Löschen", "Antworten"])
+      expect(menu.getByRole("menuitem", { name: action }).query()).toBeNull();
+    expect(sent.api).not.toHaveBeenCalled();
   });
 });
 

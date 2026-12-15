@@ -311,7 +311,7 @@ function TextChat({
         voice={voice}
         canSend={canWrite}
         readOnlyNote={readOnlyNote}
-        preview={preview && writes}
+        preview={preview ? { writes } : undefined}
         canReact={!preview && can(server, "add_reactions")}
         canSendFiles={!preview && can(server, "send_files")}
         canModerate={can(server, "manage_messages")}

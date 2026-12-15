@@ -35,6 +35,7 @@ vi.mock("../components/MessagePane.tsx", () => ({
     channelName: string;
     canSend: boolean;
     readOnlyNote?: string;
+    preview?: { writes: boolean };
     canReact: boolean;
     start?: (empty: boolean) => ReactNode;
   }) => (
@@ -47,6 +48,9 @@ vi.mock("../components/MessagePane.tsx", () => ({
         <p>{props.readOnlyNote ?? "Ohne Grund"}</p>
       )}
       {props.canReact ? <button type="button">Reagieren</button> : null}
+      {props.preview ? (
+        <p>Zeilen nur ansehen{props.preview.writes ? ", schreibt" : ""}</p>
+      ) : null}
     </>
   ),
 }));
@@ -363,6 +367,9 @@ describe("a text channel that lets only some roles write", () => {
       expect(
         page.getByRole("button", { name: "Reagieren" }).query(),
       ).toBeNull();
+      await expect
+        .element(page.getByText("Zeilen nur ansehen, schreibt"))
+        .toBeVisible();
     });
 
     it("says who writes where the role does not", async () => {
@@ -372,10 +379,15 @@ describe("a text channel that lets only some roles write", () => {
       await expect
         .element(page.getByText("Nur Moderation können hier schreiben."))
         .toBeVisible();
+      // The rows change nothing either, the owner's own included.
+      await expect
+        .element(page.getByText("Zeilen nur ansehen", { exact: true }))
+        .toBeVisible();
 
       // Ended: the owner writes again.
       endPreview();
       await expect.element(field()).toBeVisible();
+      expect(page.getByText(/^Zeilen nur ansehen/).query()).toBeNull();
     });
   });
 });

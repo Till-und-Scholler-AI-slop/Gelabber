@@ -29,12 +29,15 @@ export function EmojiPickerLoader({
 export function ReactionBar({
   message,
   canReact,
+  readOnly = false,
   reaction,
   addSlot,
 }: {
   message: Message;
   /** May add reactions; taking one's own back needs nothing. */
   canReact: boolean;
+  /** A role preview (GEL-110): the chips only show, one's own as well. */
+  readOnly?: boolean;
   reaction: Reacting;
   /** The row's hover toolbar; the add button renders there when given. */
   addSlot?: HTMLElement | null;
@@ -81,7 +84,7 @@ export function ReactionBar({
               { emoji, count: user_ids.length },
             )}
             title={who ? who[0]!.toUpperCase() + who.slice(1) : undefined}
-            disabled={!mine && !canReact}
+            disabled={readOnly || (!mine && !canReact)}
             aria-disabled={busy || undefined}
             onClick={(event) => {
               const focused = document.activeElement === event.currentTarget;

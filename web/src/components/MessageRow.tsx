@@ -97,6 +97,9 @@ type MessageRowProps = {
   /** May add reactions (`add_reactions`); independent of `canSend`. */
   canReact: boolean;
   canDelete: boolean;
+  /** A role preview (GEL-110): nothing in the row changes anything, not
+   * even the user's own reactions, messages or alt texts. */
+  readOnly?: boolean;
   /** The send attempt of a `tmp:` row. */
   attempt?: SendAttempt;
   /** `failed` runs if the server turns the change down. */
@@ -162,13 +165,17 @@ function MessageRowContent({
   continued,
   arrival,
   mine,
-  canSend,
-  canReact,
-  canDelete,
+  canSend: sends,
+  canReact: reacts,
+  canDelete: deletes,
+  readOnly = false,
   attempt,
   onEdit,
   onDelete,
 }: MessageRowProps) {
+  const canSend = sends && !readOnly;
+  const canReact = reacts && !readOnly;
+  const canDelete = deletes && !readOnly;
   const t = useT(chat);
   const tc = useT(common);
   const pending = isPendingId(message.id);
@@ -578,7 +585,7 @@ function MessageRowContent({
           <AttachmentList
             attachments={message.attachments ?? []}
             editAlt={
-              mine && !pending
+              mine && !pending && !readOnly
                 ? { messageId: message.id, channelId: message.channel_id }
                 : undefined
             }
@@ -592,6 +599,7 @@ function MessageRowContent({
           <ReactionBar
             message={message}
             canReact={canReact}
+            readOnly={readOnly}
             reaction={reaction}
             addSlot={reactionSlot}
           />
@@ -722,7 +730,7 @@ function MessageRowContent({
           <AttachmentList
             attachments={message.attachments ?? []}
             editAlt={
-              mine && !pending
+              mine && !pending && !readOnly
                 ? { messageId: message.id, channelId: message.channel_id }
                 : undefined
             }
@@ -742,6 +750,7 @@ function MessageRowContent({
           <ReactionBar
             message={message}
             canReact={canReact}
+            readOnly={readOnly}
             reaction={reaction}
             addSlot={reactionSlot}
           />
