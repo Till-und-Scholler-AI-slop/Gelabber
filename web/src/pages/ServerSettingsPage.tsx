@@ -62,7 +62,7 @@ import { copyText } from "../servers/clipboard.ts";
 import { inviteLine } from "../servers/inviteText.ts";
 import { lastChannelsFor, useLastChannel } from "../servers/lastChannel.ts";
 import { can } from "../servers/permissions.ts";
-import { previewDetail, startPreview } from "../servers/preview.ts";
+import { previewDetail, startPreview, usePreview } from "../servers/preview.ts";
 import { channelOrder } from "../servers/rows.ts";
 import {
   useBans,
@@ -252,7 +252,12 @@ function useCurrentSection(
 function Settings({ server }: { server: ServerDetail }) {
   const t = useT(serverSettings);
   const { data: directory } = useDirectoryStatus();
-  const sections = serverSettingsSections(server, directory?.enabled);
+  // A preview of the server as a role (GEL-110) shows a member's
+  // settings, which change nothing: no "Server verlassen".
+  const previewed = usePreview(server.id) !== null;
+  const sections = serverSettingsSections(server, directory?.enabled).filter(
+    (id) => !previewed || id !== "gefahrenzone",
+  );
   const shows = (id: SectionId) => sections.includes(id);
   const scroller = useRef<HTMLDivElement>(null);
   const nav = useRef<HTMLElement>(null);
@@ -323,7 +328,7 @@ function Settings({ server }: { server: ServerDetail }) {
             onManageRoles={() => jump("rollen")}
           />
           {shows("sperren") ? <BansSection server={server} /> : null}
-          <DangerSection server={server} />
+          {shows("gefahrenzone") ? <DangerSection server={server} /> : null}
         </div>
       </div>
     </div>
