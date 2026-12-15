@@ -8,7 +8,6 @@ export const landing = defineCatalog(
   "landing",
   {
     "nav.label": "Hauptnavigation",
-    "nav.beta": "Beta",
     "nav.features": "Funktionen",
     "nav.host": "Selbst hosten",
     "nav.signIn": "Anmelden",
@@ -18,7 +17,7 @@ export const landing = defineCatalog(
     // A non-breaking hyphen (U+2011): the line does not break after "4K-".
     "hero.title": "Voicechat mit 4K‑Streams für alle.",
     "hero.lead":
-      "Alle im Kanal können gleichzeitig live sein, mit bis zu 60 FPS. Kostenlos und Open Source.",
+      "Alle im Kanal können gleichzeitig live sein, mit bis zu 60 FPS. Kostenlos, Open Source und noch in der Beta.",
     "hero.download": "Herunterladen",
     "hero.downloadWindows": "Für Windows herunterladen",
     "hero.downloadLinux": "Für Linux herunterladen",
@@ -208,7 +207,6 @@ export const landing = defineCatalog(
   },
   {
     "nav.label": "Main navigation",
-    "nav.beta": "Beta",
     "nav.features": "Features",
     "nav.host": "Self-hosting",
     "nav.signIn": "Sign in",
@@ -217,7 +215,7 @@ export const landing = defineCatalog(
 
     "hero.title": "Voice chat with 4K streams for everyone.",
     "hero.lead":
-      "Everyone in the channel can be live at the same time, at up to 60 FPS. Free and open source.",
+      "Everyone in the channel can be live at the same time, at up to 60 FPS. Free, open source and still in beta.",
     "hero.download": "Download",
     "hero.downloadWindows": "Download for Windows",
     "hero.downloadLinux": "Download for Linux",
