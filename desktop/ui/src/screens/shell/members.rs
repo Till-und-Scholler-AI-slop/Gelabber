@@ -103,6 +103,7 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx, rect: Rect, server: Uuid, channel: Op
     painter.rect_filled(rect, 0.0, c.panel);
     hairline_v(&painter, &theme, rect.left(), rect.top()..=rect.bottom());
     let own_seat = crate::screens::voice::session::own_seat(app, server);
+    let version = app.client.http().server_version();
     let data = app.client.with_state(|s| {
         let detail = s.detail(server)?;
         let me = s.me();
@@ -113,10 +114,10 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx, rect: Rect, server: Uuid, channel: Op
                 .find(|c| c.id == channel)
                 .map(|c| c.name.clone())
         };
-        // A limited channel: only who sees it, and what it is limited to.
-        let access = channel
-            .and_then(|id| detail.channels.iter().find(|c| c.id == id))
-            .and_then(|c| List::See.of(c));
+        // On a channel only who sees it (GEL-103: not who lacks
+        // `view_channels`), and a limited one says what it is limited to.
+        let shown = channel.and_then(|id| detail.channels.iter().find(|c| c.id == id));
+        let access = shown.and_then(|c| List::See.of(c));
         let header = access.as_ref().map(|_| {
             let summary =
                 super::access::summary(List::See, &access, &detail.roles, &detail.members);
@@ -126,10 +127,10 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx, rect: Rect, server: Uuid, channel: Op
             .member_groups(server)
             .into_iter()
             .map(|mut group| {
-                if access.is_some() {
-                    group
-                        .members
-                        .retain(|(m, _)| super::access::sees(detail, m, &access));
+                if shown.is_some() {
+                    group.members.retain(|(m, _)| {
+                        super::access::sees(detail, m, &access, version.as_deref())
+                    });
                 }
                 group
             })

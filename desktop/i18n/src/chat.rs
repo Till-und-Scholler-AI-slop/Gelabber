@@ -30,6 +30,9 @@ crate::strings! {
     list_start_of_channel = "Anfang des Kanals." | "Start of the channel.";
     list_start_of_voice_chat = "Anfang des Chats dieses Sprachkanals."
         | "Start of this voice channel’s chat.";
+    list_start_owner_only = "Dieser Kanal ist nur für den Inhaber." | "This channel is only for the owner.";
+    list_start_edit_channel = "Kanal bearbeiten" | "Edit channel";
+    list_start_invite = "Leute einladen" | "Invite people";
     day_today = "Heute" | "Today";
     day_yesterday = "Gestern" | "Yesterday";
     delete_title_own = "Nachricht löschen?" | "Delete message?";
@@ -257,6 +260,15 @@ pub fn pane_unread_since(when: &str) -> String {
     match get() {
         Locale::De => format!("seit {when}"),
         Locale::En => format!("since {when}"),
+    }
+}
+
+/// "Dieser Kanal ist für {summary}.": the start of a limited channel,
+/// with its roles and single members as "Zugriff" names them (GEL-103).
+pub fn list_start_for(summary: &str) -> String {
+    match get() {
+        Locale::De => format!("Dieser Kanal ist für {summary}."),
+        Locale::En => format!("This channel is for {summary}."),
     }
 }
 

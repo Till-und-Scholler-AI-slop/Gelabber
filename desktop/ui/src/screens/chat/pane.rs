@@ -18,6 +18,7 @@ use super::mentions::{Member, Suggestion};
 use super::place::Place;
 use super::reactions;
 use super::row::{self, RowAction, RowCx, SendState};
+use super::start_note::{Audience, StartAction, StartNote};
 use super::time;
 use crate::icons::{self, Icon};
 use crate::images::Images;
@@ -42,20 +43,46 @@ const FOLD: f32 = 32.0;
 /// Where the conversation's history begins.
 #[derive(Clone, Debug)]
 pub enum Start {
-    Channel(String),
-    /// The chat of a voice channel (GEL-211).
-    VoiceChat(String),
+    /// A server channel, or the chat of a voice channel (`voice`, GEL-211).
+    Channel {
+        name: String,
+        voice: bool,
+        note: StartNote,
+    },
     Dm {
         name: String,
         avatar: Option<String>,
     },
 }
 
+/// "Dieser Kanal ist für …" (GEL-103), wrapped to `width`.
+fn audience_block(ui: &Ui, audience: &Audience, width: f32) -> Block {
+    let c = Theme::of(ui.ctx()).c;
+    Block::wrapped(ui, &audience.line(), text::UI.weight(400.0), c.muted, width)
+}
+
+/// Above the start's buttons: the column's gap and their row's margin.
+const START_ACTIONS_GAP: f32 = 4.0 + 8.0;
+
 impl Start {
-    fn height(&self) -> f32 {
+    /// Its height in a list whose rows are `width` wide inside their
+    /// padding.
+    fn height(&self, ui: &Ui, width: f32) -> f32 {
+        let lines = 25.0 + 4.0 + 17.55;
         match self {
-            Start::Channel(_) | Start::VoiceChat(_) => 24.0 + 25.0 + 4.0 + 17.55 + 8.0,
-            Start::Dm { .. } => 24.0 + 64.0 + 8.0 + 4.0 + 25.0 + 4.0 + 17.55 + 8.0,
+            Start::Channel { note, .. } => {
+                let audience = note
+                    .audience
+                    .as_ref()
+                    .map_or(0.0, |a| 4.0 + audience_block(ui, a, width).height());
+                let actions = if note.actions.is_empty() {
+                    0.0
+                } else {
+                    START_ACTIONS_GAP + crate::theme::control::SM
+                };
+                24.0 + lines + audience + actions + 8.0
+            }
+            Start::Dm { .. } => 24.0 + 64.0 + 8.0 + 4.0 + lines + 8.0,
         }
     }
 }
@@ -234,6 +261,8 @@ pub enum ListAction {
     MarkReadNow,
     /// "Zurück zur vorherigen Stelle".
     Back,
+    /// A button of the history start (GEL-103).
+    Start(StartAction),
 }
 
 /// A row of the list: a loaded message or my own pending send.
@@ -546,10 +575,12 @@ fn row_key(cx: &RowCx, item: &Item, width: f32) -> u64 {
     h.finish()
 }
 
-fn pre_height(item: &Item, start: &Start) -> f32 {
+/// What goes above the row: the history start (`start_h` tall), the day
+/// and "Neu" dividers.
+fn pre_height(item: &Item, start_h: f32) -> f32 {
     let mut h = 0.0;
     if item.start {
-        h += start.height();
+        h += start_h;
     }
     if item.day.is_some() {
         h += DAY_DIVIDER;
@@ -659,6 +690,7 @@ pub fn show(ui: &mut Ui, rect: Rect, input: &ListInput, pane: &mut PaneState) ->
     }
 
     let width = rect.width();
+    let start_h = input.start.height(ui, width - 2.0 * input.pad_x);
     // Heights: cached per row, recomputed when the row changed.
     let mut heights = Vec::with_capacity(items.len());
     let mut raw = Vec::with_capacity(items.len());
@@ -683,7 +715,7 @@ pub fn show(ui: &mut Ui, rect: Rect, input: &ListInput, pane: &mut PaneState) ->
         if let Some(fold) = item.fold {
             let h = if fold == Fold::Hidden { 0.0 } else { FOLD };
             raw.push(h);
-            heights.push((pre_height(item, &input.start) + h).round());
+            heights.push((pre_height(item, start_h) + h).round());
             continue;
         }
         let cx = make_cx(item);
@@ -701,7 +733,7 @@ pub fn show(ui: &mut Ui, rect: Rect, input: &ListInput, pane: &mut PaneState) ->
         // The virtualizer rounds every measured item (`Math.round`), so
         // items start on whole pixels.
         raw.push(h);
-        heights.push((pre_height(item, &input.start) + h).round());
+        heights.push((pre_height(item, start_h) + h).round());
     }
     let content_h: f32 = heights.iter().sum();
     let top_row = if error.is_some() && loaded {
@@ -779,7 +811,7 @@ pub fn show(ui: &mut Ui, rect: Rect, input: &ListInput, pane: &mut PaneState) ->
     {
         pane.opened = true;
         pane.stick = false;
-        pane.anchor = Some((target, offset - pre_height(&items[i], &input.start)));
+        pane.anchor = Some((target, offset - pre_height(&items[i], start_h)));
     }
     // Hold the row that was on top in place (older pages, rows above
     // changing height); at the end, stay at the end.
@@ -817,7 +849,7 @@ pub fn show(ui: &mut Ui, rect: Rect, input: &ListInput, pane: &mut PaneState) ->
             // Only as far as the message needs: a move that leaves the list
             // where it is does not unpin it from its end.
             Scroll::Show(i) => {
-                let top = starts[i] + pre_height(&items[i], &input.start);
+                let top = starts[i] + pre_height(&items[i], start_h);
                 let bottom = starts[i] + heights[i];
                 if top < pane.offset {
                     top
@@ -860,7 +892,7 @@ pub fn show(ui: &mut Ui, rect: Rect, input: &ListInput, pane: &mut PaneState) ->
         .position(|(s, h)| s + h > view_top);
     pane.anchor = first_visible.map(|i| (items[i].msg.id, starts[i] - view_top));
     pane.top = first_visible.map(|i| {
-        let message = starts[i] + pre_height(&items[i], &input.start);
+        let message = starts[i] + pre_height(&items[i], start_h);
         (items[i].msg.id, message - view_top)
     });
     // Older history when the top rows come into view; while the rows do
@@ -945,7 +977,7 @@ pub fn show(ui: &mut Ui, rect: Rect, input: &ListInput, pane: &mut PaneState) ->
         }
         if hovered_id.is_none() {
             for (i, item) in items.iter().enumerate() {
-                let row_top = y0 + starts[i] + pre_height(item, &input.start);
+                let row_top = y0 + starts[i] + pre_height(item, start_h);
                 let row_bottom = y0 + starts[i] + heights[i];
                 if p.y >= row_top && p.y < row_bottom {
                     hovered_id = Some(item.msg.id);
@@ -964,6 +996,17 @@ pub fn show(ui: &mut Ui, rect: Rect, input: &ListInput, pane: &mut PaneState) ->
     let mut new_bar = None;
     let layer = child.layer_id();
     let mut drawn: Vec<Drawn> = Vec::new();
+    // The history start's buttons come before the list's Tab stop, as
+    // what is drawn above the rows does.
+    let start_shown = items.first().is_some_and(|item| item.start)
+        && starts[0] + start_h >= view_top - 20.0
+        && starts[0] <= view_bottom + 20.0;
+    if start_shown
+        && let Some(action) =
+            paint_start(&mut child, pos2(rect.left(), y0 + starts[0]), width, input)
+    {
+        actions.push(ListAction::Start(action));
+    }
     list_keys::start(ui.ctx(), &mut pane.keys, &keys);
     for (i, item) in items.iter().enumerate() {
         let top = starts[i];
@@ -973,14 +1016,7 @@ pub fn show(ui: &mut Ui, rect: Rect, input: &ListInput, pane: &mut PaneState) ->
         }
         let mut y = y0 + top;
         if item.start {
-            paint_start(
-                &child,
-                &input.start,
-                pos2(rect.left(), y),
-                input.pad_x,
-                input.images,
-            );
-            y += input.start.height();
+            y += start_h;
         }
         if let Some(label) = &item.day {
             paint_day(&child, label, pos2(rect.left(), y), width);
@@ -1135,8 +1171,11 @@ pub fn show(ui: &mut Ui, rect: Rect, input: &ListInput, pane: &mut PaneState) ->
             .request_repaint_after(std::time::Duration::from_millis(100));
     }
     // With older history still to come, the list is not empty.
-    if items.is_empty() && !has_more {
-        paint_empty(ui, rect, &input.start, input.pad_x, input.images);
+    if items.is_empty()
+        && !has_more
+        && let Some(action) = paint_empty(ui, rect, start_h, input)
+    {
+        actions.push(ListAction::Start(action));
     }
 
     // The unread bar over the top of the list.
@@ -1282,26 +1321,29 @@ fn paint_skeleton(ui: &Ui, rect: Rect) {
     }
 }
 
-/// The history's start, `pad_x` in (`.lr-history-start`, as the rows).
-fn paint_start(ui: &Ui, start: &Start, at: egui::Pos2, pad_x: f32, images: &Images) {
+/// The history's start, `pad_x` in (`.lr-history-start`, as the rows), in
+/// a list `width` wide; under the first line whom a limited channel is for
+/// and its buttons (GEL-103). The button pressed.
+fn paint_start(ui: &mut Ui, at: egui::Pos2, width: f32, input: &ListInput) -> Option<StartAction> {
     let theme = Theme::of(ui.ctx());
     let c = theme.c;
-    let x = at.x + pad_x;
+    let x = at.x + input.pad_x;
     let mut y = at.y + 24.0;
-    match start {
-        Start::Channel(name) | Start::VoiceChat(name) => {
-            let icon = if matches!(start, Start::VoiceChat(_)) {
-                Icon::Speaker
+    let label = match &input.start {
+        Start::Channel { name, voice, .. } => {
+            let (icon, label) = if *voice {
+                (Icon::Speaker, texts::list_start_of_voice_chat())
             } else {
-                Icon::Hash
+                (Icon::Hash, texts::list_start_of_channel())
             };
             icons::paint(ui.painter(), icon, pos2(x, y + 2.5), 20.0, c.muted);
             Block::single(ui, name, text::TITLE, c.text).paint(ui.painter(), pos2(x + 26.0, y));
+            label
         }
         Start::Dm { name, avatar } => {
             row::paint_avatar(
                 ui,
-                images,
+                input.images,
                 Rect::from_min_size(pos2(x, y), Vec2::splat(64.0)),
                 name,
                 avatar.as_deref(),
@@ -1309,15 +1351,43 @@ fn paint_start(ui: &Ui, start: &Start, at: egui::Pos2, pad_x: f32, images: &Imag
             );
             y += 64.0 + 8.0 + 4.0;
             Block::single(ui, name, text::TITLE, c.text).paint(ui.painter(), pos2(x, y));
+            texts::list_start_of_dm()
         }
-    }
-    y += 25.0 + 4.0;
-    let label = match start {
-        Start::Channel(_) => texts::list_start_of_channel(),
-        Start::VoiceChat(_) => texts::list_start_of_voice_chat(),
-        Start::Dm { .. } => texts::list_start_of_dm(),
     };
-    Block::single(ui, label, text::UI.weight(400.0), c.muted).paint(ui.painter(), pos2(x, y));
+    y += 25.0 + 4.0;
+    let first = Block::single(ui, label, text::UI.weight(400.0), c.muted);
+    first.paint(ui.painter(), pos2(x, y));
+    y += first.height();
+    let Start::Channel { note, .. } = &input.start else {
+        return None;
+    };
+    if let Some(audience) = &note.audience {
+        y += 4.0;
+        let block = audience_block(ui, audience, width - 2.0 * input.pad_x);
+        block.paint(ui.painter(), pos2(x, y));
+        let said = ui.interact(
+            Rect::from_min_size(pos2(x, y), block.size()),
+            egui::Id::unique("gelabber-start-audience"),
+            Sense::hover(),
+        );
+        crate::widgets::announce(&said, egui::Role::Label, &audience.line());
+        y += block.height();
+    }
+    y += START_ACTIONS_GAP;
+    let mut pressed = None;
+    let mut left = x;
+    for action in &note.actions {
+        let button = Button::new(action.label()).small();
+        let size = vec2(button.natural_width(ui), crate::theme::control::SM);
+        if ui
+            .put(Rect::from_min_size(pos2(left, y), size), button)
+            .clicked()
+        {
+            pressed = Some(*action);
+        }
+        left += size.x + 8.0;
+    }
+    pressed
 }
 
 fn paint_day(ui: &Ui, label: &str, at: egui::Pos2, width: f32) {
@@ -1359,7 +1429,10 @@ fn paint_new(ui: &Ui, at: egui::Pos2, width: f32) {
     block.paint(ui.painter(), pos2(text_x, at.y + 6.0));
 }
 
-fn paint_empty(ui: &Ui, rect: Rect, start: &Start, pad_x: f32, images: &Images) {
+/// "Noch keine Nachrichten. Schreib die erste." at the bottom of `rect`,
+/// the history start (`start_h` tall) above it. The start's button
+/// pressed.
+fn paint_empty(ui: &mut Ui, rect: Rect, start_h: f32, input: &ListInput) -> Option<StartAction> {
     let theme = Theme::of(ui.ctx());
     let c = theme.c;
     let note = Block::single(
@@ -1371,13 +1444,8 @@ fn paint_empty(ui: &Ui, rect: Rect, start: &Start, pad_x: f32, images: &Images) 
     let bottom = rect.bottom() - 16.0;
     let note_top = bottom - note.height();
     note.paint(ui.painter(), pos2(rect.left() + 20.0, note_top));
-    paint_start(
-        ui,
-        start,
-        pos2(rect.left(), note_top - start.height()),
-        pad_x,
-        images,
-    );
+    let at = pos2(rect.left(), note_top - start_h);
+    paint_start(ui, at, rect.width(), input)
 }
 
 fn paint_unread_bar(

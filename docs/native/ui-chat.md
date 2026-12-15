@@ -202,8 +202,12 @@ No breakpoint in this spec changes between 1280 and 1600; all `max-width: 800/64
 - Container: flex column, align start, gap 4, padding 24 20 8.
 - Server channel: `h2` flex gap 6, font 600 20px / 1.25, colour text: `HashIcon` 20px muted + channel name. `p` "Anfang des Kanals." font 13px / 1.35 weight 400, muted.
 - DM: Avatar size `lg` = 64px circle, initials 20px/600 (`index.css:1293-1296`), margin-bottom 8 (+ the 4 gap); `h2` peer name (no icon); `p` "Anfang der Unterhaltung."
-- Height (server): 24 + 25 + 4 + 17.55 + 8 ≈ 78.5.
+- Height (server): 24 + 25 + 4 + 17.55 + 8 ≈ 78.5, plus what follows.
 - Chat of a voice channel: `SpeakerIcon` 20px in place of the hash, `p` "Anfang des Chats dieses Sprachkanals."; padding 24 16 8 in the column.
+- (GEL-103) Under that line, in a server channel or a voice channel's chat:
+  - A limited channel: `p` "Dieser Kanal ist für {summary}." in the same style (wraps to the row width; + 4 gap + its height), `{summary}` the role names by position, then the single members' names, joined with ", ", as the channel dialog's "Zugriff" reads them; with neither left "Dieser Kanal ist nur für den Inhaber.". Nothing for an open channel or a DM.
+  - A row of sm secondary buttons (`control::SM` 32 tall, gap 8, margin-top 8 + the 4 gap): **"Kanal bearbeiten"** for whoever manages channels (`manage_channels`, the owner and administrators), which opens the channel dialog the channel row's menu opens; **"Leute einladen"** in an empty channel (no message, none older) while the user is the server's only member and may invite (`create_invites`; a server before v0.19 lets everyone), which opens the invite dialog the server menu opens. No row without either.
+  - Desktop: `chat/start_note.rs` (`StartNote::of`, a pure function of the server, the channel, whether it is empty and the server's version).
 
 ### 4.2 Empty channel
 
@@ -684,7 +688,7 @@ All: viewBox 24x24, `fill none`, `stroke currentColor`, stroke-width 2 (in viewB
 
 ## 27. German strings (verbatim)
 
-Pane/list: "Suchen", "In dieser Unterhaltung suchen", "Wörter oder eine Phrase in Anführungszeichen", "Strg F", "Lesestatus nicht gespeichert.", "Erneut versuchen", "Nachrichten", "Ältere Nachrichten…", "Nachrichten konnten nicht geladen werden.", "Ältere Nachrichten konnten nicht geladen werden.", "Erneut laden", "Wird geladen…", "Anfang des Kanals.", "Anfang der Unterhaltung.", "Noch keine Nachrichten. Schreib die erste.", "Heute", "Gestern", "Neu", "Neue Nachrichten", "Ungelesene Nachrichten", "1 neue Nachricht", "{n} neue Nachrichten", " seit {time}", "Springen", "Als gelesen markieren", "Esc", "Zu den neuesten Nachrichten".
+Pane/list: "Suchen", "In dieser Unterhaltung suchen", "Wörter oder eine Phrase in Anführungszeichen", "Strg F", "Lesestatus nicht gespeichert.", "Erneut versuchen", "Nachrichten", "Ältere Nachrichten…", "Nachrichten konnten nicht geladen werden.", "Ältere Nachrichten konnten nicht geladen werden.", "Erneut laden", "Wird geladen…", "Anfang des Kanals.", "Anfang der Unterhaltung.", "Dieser Kanal ist für {summary}.", "Dieser Kanal ist nur für den Inhaber.", "Kanal bearbeiten", "Leute einladen", "Noch keine Nachrichten. Schreib die erste.", "Heute", "Gestern", "Neu", "Neue Nachrichten", "Ungelesene Nachrichten", "1 neue Nachricht", "{n} neue Nachrichten", " seit {time}", "Springen", "Als gelesen markieren", "Esc", "Zu den neuesten Nachrichten".
 Row: "(bearbeitet)", "Bearbeitet am {full}", "Antworten", "Nachricht bearbeiten", "Weitere Aktionen", "Reaktion hinzufügen", "Wird gesendet…", "Nicht gesendet", "Status unklar – Verlauf prüfen", " Die Nachricht kann bereits gespeichert sein. Prüfe den Verlauf, bevor du sie erneut sendest.", "Erneut senden", "Bearbeiten", "Verwerfen", "Diesen Kanal oder diese Unterhaltung gibt es nicht mehr, oder du hast keinen Zugriff mehr.", "Die Nachricht ist zu lang.", "Referenz: {reference}", "Die ursprüngliche Nachricht wurde gelöscht.", "GIF", "Anhang", "Esc bricht ab · Enter speichert", "Abbrechen", "Speichern".
 Menu: "Reagieren", "Mit {e} reagieren", "Reaktion {e} entfernen", "Andere Reaktion auswählen", "Text kopieren", "Löschen", "Löschen (Umschalt: ohne Nachfrage)", "Nachricht von {author}", "Text kopiert.", "Der Text konnte nicht kopiert werden.", "Nachricht löschen?", "Nachricht von {name} löschen?", "Das lässt sich nicht rückgängig machen.".
 Content: "Kopieren", "Kopiert", "Kopieren nicht möglich", "Spoiler anzeigen", "@Unbekannt", "Alle, die gerade online waren".

@@ -1,5 +1,6 @@
 use super::mentions::{self, Member};
 use super::pane::Start;
+use super::start_note::StartNote;
 use super::{Conversation, chat_state, denied, ensure_workspace, notice, show_conversation};
 use crate::app::AppCtx;
 use crate::theme::Theme;
@@ -53,6 +54,10 @@ fn server_conversation(
             .iter()
             .find(|c| c.id == channel && c.kind == kind);
         let can = |p| detail.server.can(p);
+        // No message yet, and none older to load (GEL-103).
+        let empty = s
+            .messages(channel)
+            .is_none_or(|h| h.messages.is_empty() && h.pending.is_empty() && !h.has_more);
         Some(ch.map(|ch| {
             // A text channel's "Schreiben" list (GEL-92); a voice channel's
             // list is about speaking, its chat follows `send_messages`.
@@ -67,10 +72,10 @@ fn server_conversation(
                 server: Some(server),
                 title: ch.name.clone(),
                 mention: '#',
-                start: if voice_chat.is_some() {
-                    Start::VoiceChat(ch.name.clone())
-                } else {
-                    Start::Channel(ch.name.clone())
+                start: Start::Channel {
+                    name: ch.name.clone(),
+                    voice: voice_chat.is_some(),
+                    note: StartNote::of(detail, ch, empty, version.as_deref()),
                 },
                 can_send: can(Permission::SendMessages) && only_roles.is_none(),
                 only_roles,
@@ -87,11 +92,15 @@ fn server_conversation(
                     .collect(),
                 peer: None,
                 muted: s.read.get(&channel).is_some_and(|r| r.is_muted(now)),
-                mentionable: crate::screens::shell::access::members_who_see(detail, ch)
-                    .into_iter()
-                    .map(|m| Member::person(m.user_id, m.name.clone()))
-                    .chain(mentions::offered_roles(detail))
-                    .collect(),
+                mentionable: crate::screens::shell::access::members_who_see(
+                    detail,
+                    ch,
+                    version.as_deref(),
+                )
+                .into_iter()
+                .map(|m| Member::person(m.user_id, m.name.clone()))
+                .chain(mentions::offered_roles(detail))
+                .collect(),
                 limited: ch.limited,
                 request: None,
                 closed: None,

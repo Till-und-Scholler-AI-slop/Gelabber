@@ -1442,7 +1442,7 @@ pub(super) mod tests {
         let (mut p, _api, log) = Panel::serving();
         let moderation = Choice::Role(p.role());
         p.join(&[p.role()], &[p.role()]);
-        p.flags_mut(Choice::Base).push(view);
+        assert!(p.shows(Choice::Base, view), "on since the update");
         p.flags_mut(moderation).push(view);
         p.flip(lena, &[], Choice::Base, view, false);
         assert_eq!(

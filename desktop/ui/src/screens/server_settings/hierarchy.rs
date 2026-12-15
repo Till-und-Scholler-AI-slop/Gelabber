@@ -558,6 +558,12 @@ mod tests {
                 .permissions
                 .push(flag);
         };
+        // Wohnzimmer with "Kanäle sehen" off on "Alle Mitglieder".
+        let server = |kai: &[&str], mia: &[&str]| {
+            let mut s = server(kai, mia);
+            s.server.member_permissions.retain(|p| *p != view);
+            s
+        };
         let regulars = Choice::Role(id(STAMMGAESTE));
         // Kai and Mia see channels through Stammgäste alone.
         let mut s = server(&[STAMMGAESTE], &[STAMMGAESTE]);
