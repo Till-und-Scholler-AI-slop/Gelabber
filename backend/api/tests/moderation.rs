@@ -144,7 +144,7 @@ async fn manage_messages_lets_a_member_delete_foreign_rows(pool: PgPool) {
             Method::PATCH,
             &format!("/api/servers/{server_id}"),
             Some(json!({
-                "member_permissions": ["send_messages", "manage_messages"]
+                "member_permissions": ["view_channels", "send_messages", "manage_messages"]
             })),
         )
         .await;
@@ -498,7 +498,7 @@ async fn kick_and_ban_reach_only_members_ranked_below(pool: PgPool) {
         .send(
             Method::PATCH,
             &format!("/api/servers/{server_id}"),
-            Some(json!({ "member_permissions": ["moderate_members", "send_messages"] })),
+            Some(json!({ "member_permissions": ["view_channels", "moderate_members", "send_messages"] })),
         )
         .await;
     assert_eq!(res.status, StatusCode::OK, "{}", res.body);
@@ -564,7 +564,7 @@ async fn manage_server_alone_cannot_moderate(pool: PgPool) {
         .send(
             Method::PATCH,
             &format!("/api/servers/{server_id}"),
-            Some(json!({ "member_permissions": ["manage_server", "send_messages"] })),
+            Some(json!({ "member_permissions": ["view_channels", "manage_server", "send_messages"] })),
         )
         .await;
     assert_eq!(granted.status, StatusCode::OK, "{}", granted.body);

@@ -597,7 +597,7 @@ pub fn workspace(method: &str, path: &str) -> Option<Reply> {
         "id": HOME, "name": "Wohnzimmer", "owner_id": LENA, "icon_url": null,
         "created_at": "2026-01-01T00:00:00Z", "role": "owner",
         "permissions": ["manage_server", "create_invites", "manage_channels", "join_voice"],
-        "blocked": false, "member_permissions": ["create_invites"]
+        "blocked": false, "member_permissions": ["view_channels", "create_invites"]
     });
     let category = |n: u8, name: &str| {
         json!({"id": format!("00000000-0000-4000-8000-0000000000b{n}"), "server_id": HOME,

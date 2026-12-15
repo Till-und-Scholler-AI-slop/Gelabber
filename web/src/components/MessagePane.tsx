@@ -131,6 +131,7 @@ export function MessagePane({
   roles = NO_ROLES,
   notify,
   peer,
+  start,
   footer,
   composer: composerSlot,
   onDraftChange,
@@ -172,6 +173,9 @@ export function MessagePane({
   notify?: NotificationTarget;
   /** A DM's other person, shown where its history begins. */
   peer?: { name: string; avatar_url: string | null };
+  /** Under the line where a server channel's history begins (GEL-103):
+   * whom it is for and the next step; `empty` while it has no messages. */
+  start?: (empty: boolean) => ReactNode;
   footer?: ReactNode;
   /** In place of the composer: a message request's answer bar (#563). */
   composer?: ReactNode;
@@ -698,7 +702,9 @@ export function MessagePane({
                           voice={voice}
                           channelName={channelName}
                           peer={peer}
-                        />
+                        >
+                          {start?.(items.length === 0)}
+                        </HistoryStart>
                       }
                       canModerate={canModerate}
                       canSend={canSend}
@@ -1187,11 +1193,14 @@ function HistoryStart({
   voice,
   channelName,
   peer,
+  children,
 }: {
   mention: "#" | "@";
   voice: boolean;
   channelName: string;
   peer?: { name: string; avatar_url: string | null };
+  /** A server channel's own lines, under the start line. */
+  children?: ReactNode;
 }) {
   const t = useT(chat);
   if (mention === "@")
@@ -1211,6 +1220,7 @@ function HistoryStart({
         {channelName}
       </h2>
       <p>{t(voice ? "list.startOfVoiceChat" : "list.startOfChannel")}</p>
+      {children}
     </div>
   );
 }

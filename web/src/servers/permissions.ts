@@ -1,14 +1,16 @@
-// The seventeen coarse flags (issue #4, `moderate_members` since v0.10,
+// The eighteen coarse flags (issue #4, `moderate_members` since v0.10,
 // `administrator` since GEL-319, `create_invites` since GEL-327,
 // `add_reactions`, `embed_links` and `read_history` since GEL-329, `speak`,
-// `camera` and `voice_activity` since GEL-84), in the API's canonical order, with the key of the copy the settings page shows
-// (`serverSettings` `permission.<key>.label` / `.hint`). Mirrors
-// `backend/api/src/servers/permissions.rs`.
+// `camera` and `voice_activity` since GEL-84, `view_channels` since
+// GEL-103), in the API's canonical order, with the key of the copy the
+// settings page shows (`serverSettings` `permission.<key>.label` / `.hint`).
+// Mirrors `backend/api/src/servers/permissions.rs`.
 
 import type { Permission, Server } from "./types.ts";
 
 export const PERMISSIONS = [
   { id: "administrator", key: "administrator" },
+  { id: "view_channels", key: "viewChannels" },
   { id: "manage_server", key: "manageServer" },
   { id: "moderate_members", key: "moderateMembers" },
   { id: "create_invites", key: "createInvites" },
@@ -56,4 +58,12 @@ export function can(
 export function normalisePermissions(set: Iterable<Permission>): Permission[] {
   const wanted = new Set(set);
   return ALL_PERMISSIONS.filter((p) => wanted.has(p));
+}
+
+/** Whether the signed-in user sees any channel at all (GEL-103): the owner,
+ * administrators and who holds `view_channels`. */
+export function seesChannels(
+  server: Pick<Server, "role" | "permissions">,
+): boolean {
+  return can(server, "view_channels") || can(server, "administrator");
 }

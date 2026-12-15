@@ -3096,7 +3096,8 @@ mod tests {
         assert!(harness.query_by_role_and_label(Role::Link, link).is_some());
         click_role(&mut harness, Role::Link, link);
         wait_for(&mut harness, "server settings", |h| {
-            h.query_by_label("Kanal bearbeiten").is_none()
+            h.query_by_role_and_label(Role::Heading, "Kanal bearbeiten")
+                .is_none()
         });
         let location = harness
             .state_mut()

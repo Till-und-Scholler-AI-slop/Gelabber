@@ -40,7 +40,7 @@ import {
   type VoiceFlags,
 } from "../voice/roster.ts";
 import { liveSentence } from "../voice/roomSummary.ts";
-import { can } from "../servers/permissions.ts";
+import { can, seesChannels } from "../servers/permissions.ts";
 import { useHoldMenu } from "./useHoldMenu.ts";
 import { rowMenuKeys } from "./rowMenuTrigger.ts";
 import { copyLink } from "./copyLink.ts";
@@ -544,6 +544,8 @@ export function ChannelList({
   }, [rows]);
 
   if (rows.length === 0) {
+    if (!seesChannels(server))
+      return <p className="sidebar-empty">{t("channels.noneVisible")}</p>;
     if (!manageChannels)
       return <p className="sidebar-empty">{t("channels.emptyMember")}</p>;
     return (

@@ -136,6 +136,7 @@ async fn a_member_holds_the_union_of_the_base_role_and_their_roles(pool: PgPool)
     assert_eq!(
         mine.body[0]["permissions"],
         json!([
+            "view_channels",
             "create_invites",
             "send_messages",
             "send_files",
@@ -155,9 +156,10 @@ async fn a_member_holds_the_union_of_the_base_role_and_their_roles(pool: PgPool)
     let regulars = insert_role(&pool, sid, "Stammgäste", 0, 0).await;
     assign(&pool, sid, bob, moderation).await;
     assign(&pool, sid, bob, regulars).await;
-    assert_eq!(member_bits(&pool, sid, bob).await, 130108 | 64 | 256);
+    assert_eq!(member_bits(&pool, sid, bob).await, 261180 | 64 | 256);
 
     let union = json!([
+        "view_channels",
         "moderate_members",
         "create_invites",
         "manage_messages",
@@ -178,6 +180,7 @@ async fn a_member_holds_the_union_of_the_base_role_and_their_roles(pool: PgPool)
     assert_eq!(
         mine.body[0]["member_permissions"],
         json!([
+            "view_channels",
             "create_invites",
             "send_messages",
             "send_files",
@@ -206,11 +209,12 @@ async fn a_member_holds_the_union_of_the_base_role_and_their_roles(pool: PgPool)
         .execute(&pool)
         .await
         .unwrap();
-    assert_eq!(member_bits(&pool, sid, bob).await, 130108);
+    assert_eq!(member_bits(&pool, sid, bob).await, 261180);
     let mine = member.send(Method::GET, "/api/servers", None).await;
     assert_eq!(
         mine.body[0]["permissions"],
         json!([
+            "view_channels",
             "create_invites",
             "send_messages",
             "send_files",
@@ -224,6 +228,65 @@ async fn a_member_holds_the_union_of_the_base_role_and_their_roles(pool: PgPool)
             "go_live"
         ])
     );
+}
+
+/// GEL-103: `channel_visible_to` keeps the rule of `Membership::sees`.
+/// Without `view_channels` from the base role or a role a member sees no
+/// channel, not an open one and not one opened to them alone; the owner and
+/// administrators see every channel all the same.
+#[sqlx::test]
+async fn channel_visible_to_needs_view_channels(pool: PgPool) {
+    let (owner, member, server) = owner_and_member(&pool).await;
+    let sid = uuid(&server["id"]);
+    let ada: Uuid = owner.user_id().parse().unwrap();
+    let bob: Uuid = member.user_id().parse().unwrap();
+    let channel = |kind: &str| {
+        let found = server["channels"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|c| c["kind"] == kind)
+            .unwrap();
+        uuid(&found["id"])
+    };
+    let (open, his) = (channel("text"), channel("voice"));
+    limit(&pool, sid, his, &[]).await;
+    sqlx::query(
+        "INSERT INTO channel_access_members (server_id, channel_id, user_id) VALUES ($1, $2, $3)",
+    )
+    .bind(sid)
+    .bind(his)
+    .bind(bob)
+    .execute(&pool)
+    .await
+    .unwrap();
+    assert!(visible(&pool, his, bob).await, "opened to him alone");
+    let view_channels = Permission::ViewChannels as i32;
+    sqlx::query("UPDATE servers SET member_permissions = member_permissions & ~$2 WHERE id = $1")
+        .bind(sid)
+        .bind(view_channels)
+        .execute(&pool)
+        .await
+        .unwrap();
+    assert!(!visible(&pool, open, bob).await, "not even an open one");
+    assert!(!visible(&pool, his, bob).await, "nor his own");
+    assert!(visible(&pool, open, ada).await, "the owner");
+    assert!(visible(&pool, his, ada).await, "the owner");
+
+    let sight = insert_role(&pool, sid, "Sicht", view_channels, 1).await;
+    assign(&pool, sid, bob, sight).await;
+    assert!(visible(&pool, open, bob).await, "from a role");
+    assert!(visible(&pool, his, bob).await, "from a role");
+
+    sqlx::query("DELETE FROM server_member_roles WHERE role_id = $1")
+        .bind(sight)
+        .execute(&pool)
+        .await
+        .unwrap();
+    let admins = insert_role(&pool, sid, "Admins", Permission::Administrator as i32, 0).await;
+    assign(&pool, sid, bob, admins).await;
+    assert!(visible(&pool, open, bob).await, "an administrator");
+    assert!(visible(&pool, his, bob).await, "an administrator");
 }
 
 #[sqlx::test]
@@ -249,7 +312,7 @@ async fn channels_carry_their_access_and_the_visibility_rule_holds(pool: PgPool)
     assert!(!visible(&pool, cid, bob).await);
     assert_eq!(
         member_bits(&pool, sid, bob).await,
-        130108,
+        261180,
         "visibility is no permission"
     );
 
@@ -763,6 +826,7 @@ async fn member_roles_are_replaced_and_checked(pool: PgPool) {
     assert_eq!(
         detail.body["permissions"],
         json!([
+            "view_channels",
             "moderate_members",
             "create_invites",
             "send_messages",
@@ -809,6 +873,7 @@ async fn member_roles_are_replaced_and_checked(pool: PgPool) {
     assert_eq!(
         mine.body[0]["permissions"],
         json!([
+            "view_channels",
             "create_invites",
             "send_messages",
             "send_files",
@@ -947,7 +1012,7 @@ async fn role_and_assignment_changes_announce_an_access_change(pool: PgPool) {
         .send(
             Method::PATCH,
             &format!("/api/servers/{sid}"),
-            Some(json!({ "member_permissions": ["send_messages"] })),
+            Some(json!({ "member_permissions": ["view_channels", "send_messages"] })),
         )
         .await;
     assert_eq!(res.status, StatusCode::OK);
@@ -1149,7 +1214,7 @@ async fn a_member_grants_only_flags_they_hold(pool: PgPool) {
         .send(
             Method::PATCH,
             &format!("/api/servers/{sid}"),
-            Some(json!({ "member_permissions": ["send_messages", "mention_everyone"] })),
+            Some(json!({ "member_permissions": ["view_channels", "send_messages", "mention_everyone"] })),
         )
         .await;
     refused(&res, "permission_not_held");
@@ -1159,6 +1224,7 @@ async fn a_member_grants_only_flags_they_hold(pool: PgPool) {
     assert_eq!(
         res.body["member_permissions"],
         json!([
+            "view_channels",
             "create_invites",
             "send_messages",
             "send_files",
@@ -1176,7 +1242,7 @@ async fn a_member_grants_only_flags_they_hold(pool: PgPool) {
         .send(
             Method::PATCH,
             &format!("/api/servers/{sid}"),
-            Some(json!({ "member_permissions": ["send_messages", "join_voice"] })),
+            Some(json!({ "member_permissions": ["view_channels", "send_messages", "join_voice"] })),
         )
         .await;
     assert_eq!(res.status, StatusCode::OK, "{}", res.body);
@@ -1184,7 +1250,7 @@ async fn a_member_grants_only_flags_they_hold(pool: PgPool) {
         .send(
             Method::PATCH,
             &format!("/api/servers/{sid}"),
-            Some(json!({ "member_permissions": ["send_messages", "mention_everyone"] })),
+            Some(json!({ "member_permissions": ["view_channels", "send_messages", "mention_everyone"] })),
         )
         .await;
     assert_eq!(res.status, StatusCode::OK, "{}", res.body);
@@ -1329,7 +1395,7 @@ async fn nobody_takes_manage_server_from_themselves(pool: PgPool) {
 
     // With manage_server from "Alle Mitglieder" too, "Rechte" may go; then
     // the base role carries it and keeps it.
-    let base = json!(["manage_server", "send_messages"]);
+    let base = json!(["view_channels", "manage_server", "send_messages"]);
     let res = owner
         .send(
             Method::PATCH,
@@ -1346,7 +1412,7 @@ async fn nobody_takes_manage_server_from_themselves(pool: PgPool) {
         .send(
             Method::PATCH,
             &format!("/api/servers/{sid}"),
-            Some(json!({ "member_permissions": ["send_messages"] })),
+            Some(json!({ "member_permissions": ["view_channels", "send_messages"] })),
         )
         .await;
     refused(&res, "own_manage_server");
@@ -1360,7 +1426,7 @@ async fn nobody_takes_manage_server_from_themselves(pool: PgPool) {
         .send(
             Method::PATCH,
             &format!("/api/servers/{sid}"),
-            Some(json!({ "member_permissions": ["send_messages"] })),
+            Some(json!({ "member_permissions": ["view_channels", "send_messages"] })),
         )
         .await;
     assert_eq!(res.status, StatusCode::OK, "{}", res.body);
@@ -1492,7 +1558,7 @@ async fn a_member_orders_only_roles_below_their_own(pool: PgPool) {
         .send(
             Method::PATCH,
             &format!("/api/servers/{sid}"),
-            Some(json!({ "member_permissions": ["manage_server"] })),
+            Some(json!({ "member_permissions": ["view_channels", "manage_server"] })),
         )
         .await;
     assert_eq!(res.status, StatusCode::OK, "{}", res.body);
@@ -2259,7 +2325,7 @@ async fn an_administrator_holds_every_flag_and_sees_every_channel(pool: PgPool) 
     limit(&pool, sid, cid, &[regulars]).await;
     let admins = insert_role(&pool, sid, "Admins", Permission::Administrator as i32, 0).await;
     assert!(!visible(&pool, cid, bob).await);
-    assert_eq!(member_bits(&pool, sid, bob).await, 130108);
+    assert_eq!(member_bits(&pool, sid, bob).await, 261180);
 
     assign(&pool, sid, bob, admins).await;
     assert!(visible(&pool, cid, bob).await, "limited to another role");

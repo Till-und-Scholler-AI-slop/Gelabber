@@ -211,7 +211,7 @@ async fn removal_requires_read_but_does_not_require_write(pool: PgPool) {
         a.send(
             Method::PATCH,
             &format!("/api/servers/{server}"),
-            Some(json!({"member_permissions":["join_voice"]}))
+            Some(json!({"member_permissions":["view_channels", "join_voice"]}))
         )
         .await
         .status,
@@ -258,7 +258,11 @@ async fn reacting_needs_add_reactions_and_not_send_messages(pool: PgPool) {
         assert_eq!(res.status, StatusCode::OK, "{}", res.body);
     };
 
-    base(&mut a, json!(["add_reactions", "read_history"])).await;
+    base(
+        &mut a,
+        json!(["view_channels", "add_reactions", "read_history"]),
+    )
+    .await;
     let reacted = b.send(Method::PUT, &path(&m, "😀"), None).await;
     assert_eq!(reacted.status, StatusCode::OK, "{}", reacted.body);
     let written = b
@@ -270,7 +274,11 @@ async fn reacting_needs_add_reactions_and_not_send_messages(pool: PgPool) {
         .await;
     assert_eq!(written.status, StatusCode::FORBIDDEN, "still read-only");
 
-    base(&mut a, json!(["send_messages", "read_history"])).await;
+    base(
+        &mut a,
+        json!(["view_channels", "send_messages", "read_history"]),
+    )
+    .await;
     let refused = b.send(Method::PUT, &path(&m, "👍"), None).await;
     assert_eq!(refused.status, StatusCode::FORBIDDEN, "{}", refused.body);
     assert_eq!(

@@ -552,6 +552,14 @@ Server menu popup (`ChannelSidebar.tsx:220-278`, `index.css:713-748`, `shell.css
   (`ChannelSidebar.tsx:109-141`).
 - Empty server: `<p>` "Noch keine Kanäle." (`ChannelSidebar.tsx:464-466`), style
   `.sidebar-empty`: padding 24px 22px, 14px, line-height 1.6, `--lr-muted`.
+  A member without `manage_channels` reads "Für dich gibt es hier noch keine
+  Kanäle." instead (GEL-261), and one who sees no channel because none of
+  their roles, "Alle Mitglieder" included, holds `view_channels` (GEL-103; not
+  the owner or an administrator; a server before v0.19 or one that has not
+  named its version shows its channels to everyone) reads "Keine deiner Rollen
+  erlaubt dir, Kanäle zu sehen. Frag jemanden, der den Server verwaltet." in
+  the same style, without the "Kanal erstellen" button even where they manage
+  channels (desktop `Server::views_channels`).
 
 ### 5.5 Category row and section heading (`ChannelSidebar.tsx:779-865`, `index.css:788-817`)
 
@@ -695,7 +703,7 @@ not rendered (`display:none`, `chat.css:2002-2006`); the choice is remembered
 | Voice line (optional) | margin-top 3, 11px weight 400, line-height 1.4 (15.4), `--lr-muted`, WRAPS (`overflow-wrap:anywhere`, no ellipsis, `index.css:1524-1531`): voice channel name (fallback "Im Sprachkanal"), or `"Live in <channel>"` / "Live" |
 | Right column | 22 wide, flex column centred, gap 5, `--lr-muted`: `VoiceStateIcons` (a 32px-wide box overflowing the 22px column, right-aligned, two 14×14 slots 2px apart: slot 1 `MicOffIcon` 14 if muted/deafened else `SpeakerIcon` 14 if in voice; slot 2 `HeadsetOffIcon` 14 if deafened; title "In <ch>" / "Stumm in <ch>" / "Taub in <ch>"), then `LiveIcon` 20 if live |
 | Offline row | avatar opacity .55, name `--lr-muted` |
-| Limited channel (GEL-99) | on the page of a limited channel (text, or voice where the list shows) only the members who see it (`seesChannel`: owner, administrators, holders of one of its roles, its single members; desktop `access::sees`), and the heading's count counts them. Above the groups, 14 under the list's top, a header `LockIcon` 14 `--lr-muted` + 6 + "Zugriff: {summary}" (12px `--lr-muted`, wraps), the summary as the channel dialog's "Zugriff" reads it (role names by position, then single members; "Nur Inhaber" with neither); 14 below it. An open channel and the overview keep the full list without the header |
+| Limited channel (GEL-99) | on the page of a limited channel (text, or voice where the list shows) only the members who see it (`seesChannel`: owner, administrators, holders of one of its roles, its single members; desktop `access::sees`), and the heading's count counts them. On any channel's page a member without `view_channels` (GEL-103, from v0.19) sees no channel and is left out, an open channel's list included. Above the groups, 14 under the list's top, a header `LockIcon` 14 `--lr-muted` + 6 + "Zugriff: {summary}" (12px `--lr-muted`, wraps), the summary as the channel dialog's "Zugriff" reads it (role names by position, then single members; "Nur Inhaber" with neither); 14 below it. An open channel and the overview keep the full list without the header |
 
 Row heights: name only → 42; with status → 49 (4+21+2+18+4); with voice line →
 47.4 (4+21+3+15.4+4); with status AND voice line → 67.4. Row pitch adds 2px.
@@ -861,7 +869,7 @@ The file has 61 icons (`Icons.tsx:21-580`); the rest belong to other areas.
 | Unread a11y | `<n> Benachrichtigungen`, Mehr als 99 Benachrichtigungen, Ungelesene Nachrichten |
 | Sidebar header | `Menü für <Server>`, Stummgeschaltet, (stummgeschaltet), Einladen |
 | Server menu | Einladen, Benachrichtigungen…, Kanal erstellen, Kategorie erstellen, Servereinstellungen, Mitglieder |
-| Sidebar | Kanäle, Übersicht, Sprachkanäle, Leer, Noch keine Kanäle., Entwurf, Live, Jemand, Dein Profil, Profil und Lautstärke, Lokal stummgeschaltet, stumm, taub, `<name> · verbunden` |
+| Sidebar | Kanäle, Übersicht, Sprachkanäle, Leer, Noch keine Kanäle., Für dich gibt es hier noch keine Kanäle., Keine deiner Rollen erlaubt dir, Kanäle zu sehen. Frag jemanden, der den Server verwaltet., Entwurf, Live, Jemand, Dein Profil, Profil und Lautstärke, Lokal stummgeschaltet, stumm, taub, `<name> · verbunden` |
 | Row actions | Kanal in „<Kategorie>“ erstellen, Aktionen für Kategorie „<Kategorie>“, #<name> bearbeiten, <name> beitreten, Aktionen für #<name>, Aktionen für <Person>; menu: Beitreten, Als gelesen markieren, Stummschalten, Stummschaltung aufheben, Benachrichtigungen, Benachrichtigungseinstellungen…, Kanal bearbeiten, Kanal löschen, Kanal hier erstellen, Kategorie bearbeiten, Kategorie löschen, Alle Direktnachrichten als gelesen markieren |
 | Delete confirms | `Kanal „<name>“ löschen?` / Alle Nachrichten darin werden gelöscht. / Kanal löschen; `Kategorie „<name>“ löschen?` / Die Kanäle darin bleiben erhalten. / Kategorie löschen |
 | Home sidebar | Gelabber; Keine Server. Erstelle einen über + in der Serverleiste oder öffne einen Einladungslink. |

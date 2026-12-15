@@ -7,7 +7,9 @@ use gelabber_i18n::{common, roles as role_texts, server_settings as texts, serve
 use uuid::Uuid;
 
 use super::super::PERMISSIONS;
-use super::super::hierarchy::{own_manage_off, switch_lock, target_flags, voice_losses};
+use super::super::hierarchy::{
+    SightLoss, own_manage_off, sight_loss, switch_lock, target_flags, voice_losses,
+};
 use super::{
     Ahead, Choice, Flip, Roles, SETTLE_SECS, SWITCH_QUESTION, Toggle, Undo, Write,
     toggle_permission,
@@ -25,8 +27,9 @@ fn permission_label(flag: Permission) -> &'static str {
 }
 
 /// A switch flipped, or "Rückgängig" flipping one back: switching
-/// `administrator` on (GEL-319), switching off a voice right that people in
-/// voice would lose, or `manage_server` on a role the actor holds, asks
+/// `administrator` on (GEL-319), switching off `view_channels` where
+/// members would then see no channel (GEL-103), a voice right that people
+/// in voice would lose, or `manage_server` on a role the actor holds, asks
 /// first; anything else writes at once.
 pub(super) fn request(
     ctx: &egui::Context,
@@ -47,6 +50,17 @@ pub(super) fn request(
             )),
             _ => None,
         }
+    } else if let Some(loss) = sight_loss(shown, flip.target, flip.flag) {
+        let message = match loss {
+            SightLoss::Base => texts::roles_view_off_base_message().to_owned(),
+            SightLoss::Members(n) => texts::roles_view_off_message(n as u64),
+        };
+        Some(Confirm::danger(
+            SWITCH_QUESTION,
+            texts::roles_view_off_title(),
+            Some(&message),
+            texts::roles_view_off_confirm(),
+        ))
     } else {
         match voice_losses(shown, in_voice, flip.target, flip.flag) {
             0 if own_manage_off(actor, shown, flip.target, flip.flag) => Some(Confirm::danger(
@@ -1413,6 +1427,62 @@ pub(super) mod tests {
         p.flip(lena, &[KAI, MIA], moderation, Permission::JoinVoice, true);
         assert_eq!(p.question(), None);
         assert!(p.shows(moderation, Permission::JoinVoice));
+    }
+
+    /// GEL-103: switching "Kanäle sehen" off on "Alle Mitglieder" always
+    /// asks, cancelling keeps it. On Moderation it asks only while members
+    /// would then see no channel, counting them: Kai and Mia hold it
+    /// through Moderation alone, Lena owns the server. "Ausschalten" sends.
+    #[test]
+    fn switching_off_view_channels_asks_who_then_sees_nothing() {
+        let _de = gelabber_i18n::on_this_thread(gelabber_i18n::Locale::De);
+        let lena: Uuid = crate::app::testkit::LENA.parse().unwrap();
+        let view = Permission::ViewChannels;
+        let title = "„Kanäle sehen“ ausschalten?".to_owned();
+        let (mut p, _api, log) = Panel::serving();
+        let moderation = Choice::Role(p.role());
+        p.join(&[p.role()], &[p.role()]);
+        assert!(p.shows(Choice::Base, view), "on since the update");
+        p.flags_mut(moderation).push(view);
+        p.flip(lena, &[], Choice::Base, view, false);
+        assert_eq!(
+            p.question(),
+            Some((
+                title.clone(),
+                Some(
+                    "Mitglieder ohne eine Rolle mit „Kanäle sehen“ sehen dann keinen Kanal mehr, auch neue Mitglieder."
+                        .to_owned()
+                )
+            ))
+        );
+        p.reply(false);
+        assert!(p.shows(Choice::Base, view), "cancel keeps it");
+        assert!(p.r.writes.is_empty(), "cancel sends nothing");
+        // "Alle Mitglieder" still gives it: nobody loses sight.
+        p.flip(lena, &[], moderation, view, false);
+        assert_eq!(p.question(), None);
+        p.settled();
+
+        p.r = Roles::default();
+        p.flags_mut(Choice::Base).retain(|f| *f != view);
+        p.flip(lena, &[], moderation, view, false);
+        assert_eq!(
+            p.question(),
+            Some((
+                title,
+                Some("2 Mitglieder sehen dann keinen Kanal mehr.".to_owned())
+            ))
+        );
+        p.reply(true);
+        assert!(!p.shows(moderation, view));
+        p.settled();
+        let path = format!("/roles/{}", p.role());
+        assert_eq!(
+            sent(&log, &path).last(),
+            Some(&serde_json::json!({"permissions": [
+                "moderate_members", "manage_messages", "mention_everyone"
+            ]}))
+        );
     }
 
     /// Kai manages the server through Stammgäste and Moderation: switching

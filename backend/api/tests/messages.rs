@@ -416,7 +416,7 @@ async fn send_messages_is_required_to_post_and_edit(pool: PgPool) {
         .send(
             Method::PATCH,
             &format!("/api/servers/{server_id}"),
-            Some(json!({ "member_permissions": ["send_files", "join_voice", "go_live"] })),
+            Some(json!({ "member_permissions": ["view_channels", "send_files", "join_voice", "go_live"] })),
         )
         .await;
     assert_eq!(stripped.status, StatusCode::OK, "{}", stripped.body);
@@ -562,7 +562,7 @@ async fn in_flight_moderator_delete_rechecks_manage_messages(pool: PgPool) {
         .send(
             Method::PATCH,
             &format!("/api/servers/{server_id}"),
-            Some(json!({ "member_permissions": ["send_messages", "manage_messages"] })),
+            Some(json!({ "member_permissions": ["view_channels", "send_messages", "manage_messages"] })),
         )
         .await;
     assert_eq!(granted.status, StatusCode::OK, "{}", granted.body);
@@ -577,7 +577,8 @@ async fn in_flight_moderator_delete_rechecks_manage_messages(pool: PgPool) {
         !delete.is_finished(),
         "the delete waits for the server's row"
     );
-    sqlx::query("UPDATE servers SET member_permissions=0 WHERE id=$1")
+    // view_channels (131072) alone: the member still sees the channel.
+    sqlx::query("UPDATE servers SET member_permissions=131072 WHERE id=$1")
         .bind(server_id)
         .execute(&mut *revoke)
         .await
@@ -1071,7 +1072,7 @@ async fn without_read_history_a_member_reads_from_their_join(pool: PgPool) {
             .await;
         assert_eq!(res.status, StatusCode::OK, "{}", res.body);
     };
-    base(json!(["send_messages", "add_reactions"])).await;
+    base(json!(["view_channels", "send_messages", "add_reactions"])).await;
 
     let get = async |client: &mut Client, path: String| {
         let res = client.send(Method::GET, &path, None).await;
@@ -1106,7 +1107,13 @@ async fn without_read_history_a_member_reads_from_their_join(pool: PgPool) {
     let res = member.send(Method::PUT, &react(new_id), None).await;
     assert_eq!(res.status, StatusCode::OK, "{}", res.body);
 
-    base(json!(["send_messages", "add_reactions", "read_history"])).await;
+    base(json!([
+        "view_channels",
+        "send_messages",
+        "add_reactions",
+        "read_history"
+    ]))
+    .await;
     let (_, page) = get(&mut member, history).await;
     assert_eq!(ids(&page), [old_id, new_id]);
     let (status, around) = get(&mut member, context(old_id)).await;

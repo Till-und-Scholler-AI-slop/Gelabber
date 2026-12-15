@@ -25,6 +25,7 @@ mod place;
 mod reactions;
 mod row;
 mod search;
+mod start_note;
 pub mod time;
 
 mod actions;
@@ -831,6 +832,11 @@ fn show_conversation(ui: &mut Ui, app: &mut AppCtx, conv: Conversation) -> bool 
                 jump_to(chat, client, channel, id, from);
             }
             ListAction::Back => go_back(chat, client, channel),
+            ListAction::Start(action) => {
+                if let Some(server) = conv.server {
+                    start_note::run(ui.ctx(), app, server, channel, action);
+                }
+            }
             ListAction::Row(RowAction::Invite(action)) => match action {
                 invite_card::InviteAction::Join(code) => chat.invites.join(client, &code),
                 invite_card::InviteAction::Open(server) => {

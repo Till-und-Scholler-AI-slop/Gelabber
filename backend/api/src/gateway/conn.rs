@@ -935,15 +935,16 @@ async fn write_reply(
     Ok(())
 }
 
-/// The limited channels of `server_id` that `user_id` cannot see. Their
-/// seats leave the voice roster, so nobody learns who sits or is live there.
+/// The channels of `server_id` that `user_id` cannot see, open ones
+/// included without `view_channels` (GEL-103). Their seats leave the voice
+/// roster, so nobody learns who sits or is live there.
 async fn hidden_rooms(
     db: &mut sqlx::PgConnection,
     server_id: Uuid,
     user_id: Uuid,
 ) -> Result<HashSet<Uuid>, ApiError> {
     Ok(sqlx::query_scalar(
-        "SELECT id FROM channels WHERE server_id = $1 AND limited AND NOT channel_visible_to(id, $2)",
+        "SELECT id FROM channels WHERE server_id = $1 AND NOT channel_visible_to(id, $2)",
     )
     .bind(server_id)
     .bind(user_id)

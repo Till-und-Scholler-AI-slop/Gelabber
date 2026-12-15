@@ -50,7 +50,7 @@ function server(members: Member[], roles: ServerRole[] = []): ServerDetail {
     created_at: at,
     role: "member",
     permissions: [],
-    member_permissions: [],
+    member_permissions: ["view_channels"],
     categories: [],
     channels: [],
     members,

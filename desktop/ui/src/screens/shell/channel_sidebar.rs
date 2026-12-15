@@ -51,7 +51,7 @@ pub fn show(
     let theme = Theme::of(ui.ctx());
     let c = theme.c;
     let version = app.client.http().server_version();
-    let Some((detail, can_manage, can_settings, can_invite)) = app.client.with_state(|s| {
+    let Some((detail, can_manage, can_settings, can_invite, views)) = app.client.with_state(|s| {
         s.detail(server).map(|d| {
             let me = s.server(server).unwrap_or(&d.server);
             (
@@ -59,6 +59,7 @@ pub fn show(
                 me.can(Permission::ManageChannels),
                 me.can(Permission::ManageServer),
                 me.may_invite(version.as_deref()),
+                me.views_channels(version.as_deref()),
             )
         })
     }) else {
@@ -224,8 +225,12 @@ pub fn show(
     );
     if rows.is_empty() {
         // Who may create a channel gets the button, others are told the
-        // server has none for them (GEL-261).
-        let message = if can_manage {
+        // server has none for them (GEL-261), or that none of their roles
+        // lets them see channels (GEL-103).
+        let create = can_manage && views;
+        let message = if !views {
+            shell::channels_no_view()
+        } else if create {
             shell::channels_empty()
         } else {
             shell::channels_empty_member()
@@ -245,7 +250,7 @@ pub fn show(
             egui::Sense::hover(),
         );
         crate::widgets::announce(&said, egui::Role::Label, message);
-        if can_manage {
+        if create {
             let button = Button::new(shell::server_menu_create_channel())
                 .icon(Icon::Plus)
                 .small();
@@ -1762,6 +1767,52 @@ mod tests {
         assert!(h.query_by_label("Kanal erstellen").is_none());
     }
 
+    /// GEL-103: a member none of whose roles holds `view_channels` reads
+    /// why the list is empty, with no button even where they manage
+    /// channels; with it the note stays the old one.
+    #[test]
+    fn a_member_without_view_channels_is_told_why() {
+        use egui_kittest::kittest::Queryable;
+        use serde_json::json;
+
+        use crate::app::testkit::{FakeApi, HOME, Reply, launcher, lena, member_workspace};
+        use crate::platform::paths::testing::TempConfig;
+
+        const WHY: &str = "Keine deiner Rollen erlaubt dir, Kanäle zu sehen. Frag jemanden, der den Server verwaltet.";
+        const NONE_FOR_YOU: &str = "Für dich gibt es hier noch keine Kanäle.";
+        for (flags, note) in [
+            (&["create_invites"][..], WHY),
+            (&["create_invites", "manage_channels"][..], WHY),
+            (&["create_invites", "view_channels"][..], NONE_FOR_YOU),
+        ] {
+            let _config = TempConfig::new("sidebar-no-view");
+            let empty = no_channels(member_workspace);
+            let api = FakeApi::start(true, move |method, path, body| {
+                if (method, path) == ("GET", "/auth/session") {
+                    return Some(Reply::json(json!({
+                        "user": lena(), "csrf_token": "csrf", "operator": false,
+                        "server_version": "0.19.0"
+                    })));
+                }
+                let mut reply = empty(method, path, body)?;
+                let servers = match reply.body.as_array_mut() {
+                    Some(list) => list.iter_mut().collect(),
+                    None => vec![&mut reply.body],
+                };
+                for server in servers {
+                    if server.get("permissions").is_some() {
+                        server["permissions"] = json!(flags);
+                    }
+                }
+                Some(reply)
+            });
+            let mut h = launcher(&api, &format!("/s/{HOME}"));
+            settle(&mut h);
+            assert!(h.query_by_label(note).is_some(), "{flags:?}");
+            assert!(h.query_by_label("Kanal erstellen").is_none(), "{flags:?}");
+        }
+    }
+
     /// A channel limited to roles shows a lock in its row and in the
     /// header, named "Nur für bestimmte Rollen"; others none.
     #[test]
@@ -1839,7 +1890,7 @@ mod tests {
         use crate::Launcher;
         use crate::app::testkit::{
             ALLGEMEIN, FakeApi, HOME, Reply, click, click_role, focused_label, launcher, press_at,
-            wait_for_label, wait_for_path, wait_until_idle, workspace,
+            wait_for, wait_for_label, wait_for_path, wait_until_idle, workspace,
         };
         use crate::platform::paths::testing::TempConfig;
 
@@ -1989,7 +2040,11 @@ mod tests {
             let mut h = open(&api);
             hover_row(&mut h);
             click(&mut h, MORE);
-            wait_for_label(&mut h, "Kanal bearbeiten");
+            // The menu's row; the channel's start has a button so named.
+            wait_for(&mut h, "the menu", |h| {
+                h.query_by_role_and_label(Role::MenuItem, "Kanal bearbeiten")
+                    .is_some()
+            });
             let top = |label: &str| h.get_by_role_and_label(Role::MenuItem, label).rect().top();
             assert!(top("Beitreten") < top("Kanal bearbeiten"));
             assert!(top("Kanal bearbeiten") < top("Kanal löschen"));
@@ -1998,7 +2053,11 @@ mod tests {
             wait_for_path(&mut h, &page(VOICE));
             assert_eq!(call(&mut h).join_attempts(), 1);
             wait_until_idle(&mut h);
-            assert!(h.query_by_label("Kanal bearbeiten").is_none(), "closed");
+            assert!(
+                h.query_by_role_and_label(Role::MenuItem, "Kanal bearbeiten")
+                    .is_none(),
+                "closed"
+            );
         }
 
         #[test]
@@ -2070,7 +2129,10 @@ mod tests {
                 items.iter().all(|item| join.top() <= item.rect().top()),
                 "the join comes first"
             );
-            assert!(h.query_by_label("Kanal bearbeiten").is_none());
+            assert!(
+                h.query_by_role_and_label(Role::MenuItem, "Kanal bearbeiten")
+                    .is_none()
+            );
         }
 
         #[test]
@@ -2089,7 +2151,11 @@ mod tests {
             assert!(h.query_by_label(JOIN).is_none());
             // Those who manage channels keep their menu, without the join.
             click(&mut h, MORE);
-            wait_for_label(&mut h, "Kanal bearbeiten");
+            // The menu's row; the channel's start has a button so named.
+            wait_for(&mut h, "the menu", |h| {
+                h.query_by_role_and_label(Role::MenuItem, "Kanal bearbeiten")
+                    .is_some()
+            });
             assert!(h.query_by_label("Beitreten").is_none());
             h.key_press(egui::Key::Escape);
             h.run_steps(3);

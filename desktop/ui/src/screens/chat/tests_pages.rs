@@ -1618,3 +1618,80 @@ fn only_the_roles_of_the_list_write() {
         assert!(!chip.accesskit_node().is_disabled(), "{case}");
     }
 }
+
+/// GEL-103: the start of #spiele, limited to Moderation and Stammgäste,
+/// says whom it is for. Lena, its owner and Wohnzimmer's only member, gets
+/// "Kanal bearbeiten", which opens the channel dialog, and in the empty
+/// channel "Leute einladen", which opens the invite dialog. #allgemein,
+/// open and with a message, names nobody and offers no invite.
+#[test]
+fn the_start_of_a_limited_channel_says_whom_it_is_for() {
+    use crate::app::testkit::{
+        ALLGEMEIN, HOME, SPIELE, click_node, click_role, focused_label, wait_for,
+    };
+    use egui::accesskit::Role;
+    use egui_kittest::kittest::NodeT;
+    const FOR: &str = "Dieser Kanal ist für Moderation, Stammgäste.";
+    let _config = TempConfig::new("channel-start");
+    let api = FakeApi::start(true, |method, path, _| {
+        if (method, path) == ("GET", &format!("/channels/{ALLGEMEIN}/messages")) {
+            return Some(Reply::json(
+                json!({"messages": [history_message(1, "Hallo")], "has_more": false}),
+            ));
+        }
+        workspace(method, path)
+    });
+    let invites = |h: &egui_kittest::Harness<'_, crate::setup::Launcher>| {
+        h.query_all_by_label("Leute einladen").count()
+    };
+
+    let mut harness = launcher(&api, &format!("/s/{HOME}/c/{ALLGEMEIN}"));
+    wait_for_label(&mut harness, "Hallo");
+    harness.run_steps(2);
+    assert!(
+        harness
+            .query_by_label_contains("Dieser Kanal ist")
+            .is_none()
+    );
+    assert!(
+        harness
+            .query_by_role_and_label(Role::Button, "Kanal bearbeiten")
+            .is_some()
+    );
+    assert_eq!(invites(&harness), 1, "the sidebar's button alone");
+    // Tab reaches the start's button, which is not one of the list's rows.
+    let reached = (0..200).any(|_| {
+        harness.key_press(egui::Key::Tab);
+        harness.run_steps(1);
+        focused_label(&harness).as_deref() == Some("Kanal bearbeiten")
+    });
+    assert!(reached, "Tab never reached „Kanal bearbeiten“");
+
+    let mut harness = launcher(&api, &format!("/s/{HOME}/c/{SPIELE}"));
+    wait_for_label(&mut harness, FOR);
+    assert_eq!(invites(&harness), 2, "the sidebar's and the start's");
+    click_role(&mut harness, Role::Button, "Kanal bearbeiten");
+    wait_for(&mut harness, "the channel dialog", |h| {
+        h.query_by_role_and_label(Role::Heading, "Kanal bearbeiten")
+            .is_some()
+    });
+    harness.key_press(egui::Key::Escape);
+    wait_for(&mut harness, "the dialog closed", |h| {
+        h.query_by_role_and_label(Role::Heading, "Kanal bearbeiten")
+            .is_none()
+    });
+    // The start's button lies right of the sidebar's.
+    click_node(&mut harness, "the start's invite", |h| {
+        h.query_all_by_label("Leute einladen")
+            .max_by(|a, b| {
+                let x =
+                    |n: &egui_kittest::Node<'_>| n.accesskit_node().bounding_box().map(|r| r.x0);
+                x(a).partial_cmp(&x(b)).unwrap()
+            })
+            .map(|n| n.accesskit_node().locate().0)
+    });
+    wait_for(&mut harness, "the invite dialog", |h| {
+        h.query_by_role_and_label(Role::Heading, "Zu Wohnzimmer einladen")
+            .is_some()
+    });
+}

@@ -57,6 +57,8 @@ const SERVER: ServerDetail = {
 const orders: unknown[] = [];
 /** Each `PATCH /api/roles/{id}`: the role id and the body. */
 const patches: [string, unknown][] = [];
+/** Each `PATCH /api/servers/s1`: the body ("Alle Mitglieder"'s flags). */
+const serverPatches: unknown[] = [];
 /** The server the test starts from; a role PATCH answers with its role. */
 let detail = SERVER;
 /** Each `POST /api/roles/{id}/duplicate`: the role id and the body. */
@@ -69,6 +71,7 @@ const holdersOf = new Map<string, string[]>();
 beforeEach(() => {
   orders.length = 0;
   patches.length = 0;
+  serverPatches.length = 0;
   duplicates.length = 0;
   detail = SERVER;
   memberWrites.length = 0;
@@ -91,6 +94,11 @@ beforeEach(() => {
           ...SERVER.roles.find((r) => r.id === id)!,
           position,
         }));
+      }
+      if (path === "/api/servers/s1" && init.method === "PATCH") {
+        const patch = JSON.parse(String(init.body)) as object;
+        serverPatches.push(patch);
+        body = { ...detail, ...patch };
       }
       const roleId = /^\/api\/roles\/([^/]+)$/.exec(path)?.[1];
       if (roleId && init.method === "PATCH") {
@@ -300,6 +308,70 @@ it("asks before switching off Server verwalten on one's own role", async () => {
   });
   await dialog.getByRole("button", { name: "Abschalten" }).click();
   await expect.poll(() => patches).toEqual([["r-guest", { permissions: [] }]]);
+});
+
+// GEL-103: Moderation, Gäste and Stammgäste may see channels, "Alle
+// Mitglieder" too. Max holds Moderation; Mira and Tom hold only Gäste, Kai
+// also Stammgäste.
+const SEEING: ServerDetail = {
+  ...LIVE,
+  member_permissions: ["view_channels"],
+  roles: LIVE.roles.map((r) =>
+    r.id === "r-guest" || r.id === "r-reg" || r.id === "r-mod"
+      ? { ...r, permissions: [...r.permissions, "view_channels"] }
+      : r,
+  ),
+};
+
+it("always asks before switching off Kanäle sehen on Alle Mitglieder", async () => {
+  await renderEditor(SEEING, "base");
+
+  await switchOf("Kanäle sehen").click();
+  const dialog = page.getByRole("alertdialog", {
+    name: "„Kanäle sehen“ ausschalten?",
+  });
+  await expect
+    .element(dialog)
+    .toHaveAccessibleDescription(
+      "Mitglieder ohne eine Rolle mit „Kanäle sehen“ sehen dann keinen Kanal mehr, auch neue Mitglieder.",
+    );
+  await dialog.getByRole("button", { name: "Abbrechen" }).click();
+  await vi.waitFor(() => expect(useConfirm.getState().pending).toBeNull());
+  await expect.element(switchOf("Kanäle sehen")).toBeChecked();
+  expect(serverPatches).toEqual([]);
+
+  await switchOf("Kanäle sehen").click();
+  await dialog.getByRole("button", { name: "Ausschalten" }).click();
+  await expect.poll(() => serverPatches).toEqual([{ member_permissions: [] }]);
+});
+
+it("asks on a role only when members would then see no channel", async () => {
+  const closed = { ...SEEING, member_permissions: [] };
+  await renderEditor(closed, "r-guest");
+
+  await switchOf("Kanäle sehen").click();
+  const dialog = page.getByRole("alertdialog", {
+    name: "„Kanäle sehen“ ausschalten?",
+  });
+  // Mira and Tom; Kai keeps it through Stammgäste.
+  await expect
+    .element(dialog)
+    .toHaveAccessibleDescription("2 Mitglieder sehen dann keinen Kanal mehr.");
+  await dialog.getByRole("button", { name: "Ausschalten" }).click();
+  await expect
+    .poll(() => patches)
+    .toEqual([["r-guest", { permissions: ["go_live"] }]]);
+});
+
+it("does not ask on a role whose holders still see the channels", async () => {
+  // Kai, the only one in Stammgäste, keeps it through Gäste.
+  await renderEditor({ ...SEEING, member_permissions: [] }, "r-reg");
+
+  await switchOf("Kanäle sehen").click();
+  await expect
+    .poll(() => patches)
+    .toEqual([["r-reg", { permissions: ["go_live"] }]]);
+  expect(useConfirm.getState().pending).toBeNull();
 });
 
 it("undoes the last switch and the last colour once", async () => {

@@ -226,7 +226,18 @@ pub fn summary(
     let Some(held) = selection else {
         return list.everyone().to_owned();
     };
-    let names: Vec<&str> = in_order(roles)
+    let names = names(held, roles, members);
+    if names.is_empty() {
+        list.none_left().to_owned()
+    } else {
+        names.join(", ")
+    }
+}
+
+/// Whom a limited list names: its roles by position, then its single
+/// members; roles deleted and members gone are left out.
+pub fn names<'a>(held: &Access, roles: &'a [ServerRole], members: &'a [Member]) -> Vec<&'a str> {
+    in_order(roles)
         .into_iter()
         .filter(|r| held.roles.contains(&r.id))
         .map(|r| r.name.as_str())
@@ -236,12 +247,7 @@ pub fn summary(
                 .filter_map(|id| members.iter().find(|m| m.user_id == *id))
                 .map(|m| m.name.as_str()),
         )
-        .collect();
-    if names.is_empty() {
-        list.none_left().to_owned()
-    } else {
-        names.join(", ")
-    }
+        .collect()
 }
 
 /// One of the dialog's lists: what it opened with and what it holds now.
@@ -396,43 +402,75 @@ fn administrator(detail: &ServerDetail, member: &Member) -> bool {
         .any(|r| r.permissions.contains(&Permission::Administrator))
 }
 
+/// Whether the member holds `view_channels` (GEL-103) through "Alle
+/// Mitglieder" or one of their roles. A server before v0.19 has no such
+/// flag and shows its channels to everyone; one that has not named its
+/// version yet counts as such. Serves v0.18 servers; remove in v0.20.
+fn views_channels(detail: &ServerDetail, member: &Member, version: Option<&str>) -> bool {
+    let has = |flags: &[Permission]| flags.contains(&Permission::ViewChannels);
+    !version.is_some_and(|v| gelabber_client::version::at_least(v, 0, 19))
+        || has(&detail.server.member_permissions)
+        || member
+            .role_ids
+            .iter()
+            .filter_map(|id| detail.role(*id))
+            .any(|r| has(&r.permissions))
+}
+
 /// Whether the member may see a channel with this access (`seesChannel`,
-/// the server's `Membership::sees`): the owner and administrators always,
-/// everyone an open channel, a limited one needs one of its roles or to
-/// be one of its single members (GEL-99).
-pub fn sees(detail: &ServerDetail, member: &Member, selection: &Selection) -> bool {
-    let Some(access) = selection else {
+/// the server's `Membership::sees`) on a server of `version`: the owner
+/// and administrators always; everyone else needs `view_channels`
+/// (GEL-103), and then sees an open channel, and a limited one through
+/// one of its roles or as one of its single members (GEL-99).
+pub fn sees(
+    detail: &ServerDetail,
+    member: &Member,
+    selection: &Selection,
+    version: Option<&str>,
+) -> bool {
+    if owner(detail, member) || administrator(detail, member) {
         return true;
-    };
-    owner(detail, member)
-        || access.roles.iter().any(|id| member.role_ids.contains(id))
-        || access.members.contains(&member.user_id)
-        || administrator(detail, member)
+    }
+    views_channels(detail, member, version)
+        && selection.as_ref().is_none_or(|access| {
+            access.roles.iter().any(|id| member.role_ids.contains(id))
+                || access.members.contains(&member.user_id)
+        })
 }
 
 /// Who sees a channel with this access, in the detail's order.
-pub fn who_sees<'a>(detail: &'a ServerDetail, selection: &Selection) -> Vec<&'a Member> {
+pub fn who_sees<'a>(
+    detail: &'a ServerDetail,
+    selection: &Selection,
+    version: Option<&str>,
+) -> Vec<&'a Member> {
     detail
         .members
         .iter()
-        .filter(|m| sees(detail, m, selection))
+        .filter(|m| sees(detail, m, selection, version))
         .collect()
 }
 
 /// Who sees the channel: the `@…` suggestions offer them, the member list
 /// shows them (`membersWhoSee`).
-pub fn members_who_see<'a>(detail: &'a ServerDetail, channel: &Channel) -> Vec<&'a Member> {
-    who_sees(detail, &List::See.of(channel))
+pub fn members_who_see<'a>(
+    detail: &'a ServerDetail,
+    channel: &Channel,
+    version: Option<&str>,
+) -> Vec<&'a Member> {
+    who_sees(detail, &List::See.of(channel), version)
 }
 
 /// Whom the search of "Einzelne Mitglieder" offers: members whose name
-/// holds `query` and who do not see the channel already (the owner,
-/// administrators, holders of a chosen role, those added). Nobody while
-/// the channel is open.
+/// holds `query` and who do not see the channel yet but would once added
+/// (not the owner, administrators, holders of a chosen role or those
+/// added; nor who lacks `view_channels`, GEL-103). Nobody while the
+/// channel is open.
 pub fn addable<'a>(
     detail: &'a ServerDetail,
     selection: &Selection,
     query: &str,
+    version: Option<&str>,
 ) -> Vec<&'a Member> {
     if selection.is_none() {
         return Vec::new();
@@ -440,7 +478,11 @@ pub fn addable<'a>(
     detail
         .members
         .iter()
-        .filter(|m| !sees(detail, m, selection) && matches(&m.name, query))
+        .filter(|m| {
+            views_channels(detail, m, version)
+                && !sees(detail, m, selection, version)
+                && matches(&m.name, query)
+        })
         .collect()
 }
 
@@ -454,8 +496,12 @@ pub enum Mark {
 
 /// "Sehen den Kanal": who sees the channel with this access, the owner
 /// first, then the administrators, then the rest, each by name.
-pub fn seen_by<'a>(detail: &'a ServerDetail, selection: &Selection) -> Vec<(&'a Member, Mark)> {
-    let mut list: Vec<(&Member, Mark)> = who_sees(detail, selection)
+pub fn seen_by<'a>(
+    detail: &'a ServerDetail,
+    selection: &Selection,
+    version: Option<&str>,
+) -> Vec<(&'a Member, Mark)> {
+    let mut list: Vec<(&Member, Mark)> = who_sees(detail, selection, version)
         .into_iter()
         .map(|m| {
             let mark = if owner(detail, m) {
@@ -748,7 +794,8 @@ pub fn single_members(
         if query.trim().is_empty() {
             return;
         }
-        let offered = addable(detail, value, query);
+        let version = app.client.http().server_version();
+        let offered = addable(detail, value, query, version.as_deref());
         if offered.is_empty() {
             let b = Block::wrapped(
                 ui,
@@ -798,14 +845,15 @@ const SEEN_ROWS: usize = 50;
 /// "Sehen den Kanal" with the count (GEL-99): who sees the channel with
 /// the dialog's choice, as it changes, the owner marked with the crown and
 /// administrators by name; at most [`SEEN_ROWS`] rows, then "und {n}
-/// weitere". Open to everyone it says "Alle {n} Mitglieder".
+/// weitere". Open, and seen by every member, it says "Alle {n} Mitglieder".
 pub fn seen_by_list(ui: &mut Ui, app: &AppCtx, id: Id, detail: &ServerDetail, value: &Selection) {
     let c = Theme::of(ui.ctx()).c;
+    let version = app.client.http().server_version();
     ui.vertical(|ui| {
         ui.spacing_mut().item_spacing.y = 6.0;
-        let seeing = seen_by(detail, value);
+        let seeing = seen_by(detail, value, version.as_deref());
         heading(ui, servers::channel_seen_by(), Some(seeing.len()), None);
-        if value.is_none() {
+        if value.is_none() && seeing.len() == detail.members.len() {
             let all = servers::channel_seen_by_all(detail.members.len() as u64);
             let b = Block::wrapped(ui, &all, text::BODY, c.muted, ui.available_width());
             crate::widgets::announce(&text::show(ui, &b), egui::Role::Label, &all);
@@ -963,6 +1011,8 @@ mod tests {
     const LENA: u128 = 100;
     const JONAS: u128 = 101;
     const ADA: u128 = 102;
+    /// A server with `view_channels` (GEL-103).
+    const V19: Option<&str> = Some("0.19.0");
 
     /// Wohnzimmer: Lena owns it, Jonas holds Moderation (1), Ada no role;
     /// Stammgäste (2) is second. The channel is limited to
@@ -975,7 +1025,7 @@ mod tests {
         let mut detail: ServerDetail = serde_json::from_value(serde_json::json!({
             "id": Uuid::nil(), "name": "Wohnzimmer", "owner_id": id(LENA),
             "icon_url": null, "created_at": "2026-01-01T00:00:00Z", "role": "owner",
-            "blocked": false, "member_permissions": [], "permissions": [],
+            "blocked": false, "member_permissions": ["view_channels"], "permissions": [],
             "roles": [], "categories": [], "channels": [],
             "members": [
                 {"user_id": id(LENA), "name": "Lena", "avatar_url": null,
@@ -1354,7 +1404,7 @@ mod tests {
     #[test]
     fn only_who_sees_a_limited_channel_is_offered() {
         let names = |d: &ServerDetail, c: &Channel| {
-            members_who_see(d, c)
+            members_who_see(d, c, V19)
                 .into_iter()
                 .map(|m| m.name.clone())
                 .collect::<Vec<_>>()
@@ -1380,6 +1430,45 @@ mod tests {
         assert_eq!(names(&d, &c), ["Lena", "Jonas", "Ada"]);
     }
 
+    /// GEL-103: without `view_channels` a member sees no channel, an open
+    /// one and their single-member access included, and is not offered as
+    /// a single member; a role can give it back. The owner and
+    /// administrators always see. A server before v0.19, or one that has
+    /// not named its version, has no such flag and lets everyone see.
+    #[test]
+    fn without_view_channels_a_member_sees_no_channel() {
+        let names = |d: &ServerDetail, c: &Channel, version| {
+            members_who_see(d, c, version)
+                .into_iter()
+                .map(|m| m.name.clone())
+                .collect::<Vec<_>>()
+        };
+        let (mut d, open) = detail(&[], &[], false);
+        d.server.member_permissions.clear();
+        assert_eq!(names(&d, &open, V19), ["Lena"]);
+        assert_eq!(names(&d, &open, Some("0.20.1")), ["Lena"]);
+        assert_eq!(names(&d, &open, Some("0.18.4")), ["Lena", "Jonas", "Ada"]);
+        assert_eq!(names(&d, &open, None), ["Lena", "Jonas", "Ada"]);
+        let (_, single) = detail(&[id(1)], &[id(ADA)], true);
+        assert_eq!(names(&d, &single, V19), ["Lena"]);
+        assert!(addable(&d, &List::See.of(&single), "", V19).is_empty());
+        // Moderation gives it to Jonas.
+        d.roles
+            .iter_mut()
+            .find(|r| r.id == id(1))
+            .unwrap()
+            .permissions
+            .push(Permission::ViewChannels);
+        assert_eq!(names(&d, &open, V19), ["Lena", "Jonas"]);
+        assert_eq!(names(&d, &single, V19), ["Lena", "Jonas"]);
+        // An administrator needs no `view_channels`.
+        let mut admin = role(7, "Admins", 2);
+        admin.permissions = vec![Permission::Administrator];
+        d.roles.push(admin);
+        d.members[2].role_ids = vec![id(7)];
+        assert_eq!(names(&d, &open, V19), ["Lena", "Jonas", "Ada"]);
+    }
+
     /// "Einzelne Mitglieder" offers only who does not see the channel yet,
     /// by name; "Sehen den Kanal" lists the owner, the administrators, then
     /// the rest, each marked (GEL-99).
@@ -1388,18 +1477,18 @@ mod tests {
         let (mut d, _) = detail(&[], &[], false);
         let names =
             |list: Vec<&Member>| list.into_iter().map(|m| m.name.clone()).collect::<Vec<_>>();
-        assert!(addable(&d, &None, "").is_empty(), "nobody while open");
-        assert_eq!(names(addable(&d, &only(&[1], &[]), "")), ["Ada"]);
-        assert_eq!(names(addable(&d, &only(&[], &[]), " JO ")), ["Jonas"]);
-        assert!(addable(&d, &only(&[1], &[ADA]), "").is_empty());
-        assert!(addable(&d, &only(&[], &[]), "x").is_empty());
+        assert!(addable(&d, &None, "", V19).is_empty(), "nobody while open");
+        assert_eq!(names(addable(&d, &only(&[1], &[]), "", V19)), ["Ada"]);
+        assert_eq!(names(addable(&d, &only(&[], &[]), " JO ", V19)), ["Jonas"]);
+        assert!(addable(&d, &only(&[1], &[ADA]), "", V19).is_empty());
+        assert!(addable(&d, &only(&[], &[]), "x", V19).is_empty());
 
         let mut admin = role(7, "Admins", 2);
         admin.permissions = vec![Permission::Administrator];
         d.roles.push(admin);
         d.members[2].role_ids = vec![id(7)];
         let seen = |s: &Selection| {
-            seen_by(&d, s)
+            seen_by(&d, s, V19)
                 .into_iter()
                 .map(|(m, mark)| (m.name.clone(), mark))
                 .collect::<Vec<_>>()

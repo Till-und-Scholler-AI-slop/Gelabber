@@ -232,13 +232,13 @@ async fn the_chat_asks_for_the_rights_of_a_text_channel(pool: PgPool) {
     say(&mut ada, &voice, "hallo").await;
 
     // May write, may not join the call.
-    member_permissions(&mut ada, &server, json!(["send_messages"])).await;
+    member_permissions(&mut ada, &server, json!(["view_channels", "send_messages"])).await;
     let written = say(&mut bob, &voice, "ich lese nur mit").await;
     assert_eq!(written["content"], "ich lese nur mit");
 
     // May join the call, may not write: reads, and is refused as in a text
     // channel.
-    member_permissions(&mut ada, &server, json!(["join_voice"])).await;
+    member_permissions(&mut ada, &server, json!(["view_channels", "join_voice"])).await;
     let page = history(&mut bob, &voice).await;
     assert_eq!(page.status, StatusCode::OK, "{}", page.body);
     assert_eq!(page.body["messages"].as_array().unwrap().len(), 2);

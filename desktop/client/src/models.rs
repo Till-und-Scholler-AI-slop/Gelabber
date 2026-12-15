@@ -443,6 +443,9 @@ pub enum Permission {
     /// Every other flag and every channel, limited ones included
     /// (GEL-319). Only the owner switches it, on custom roles only.
     Administrator,
+    /// See channels at all; without it a member sees none, single-member
+    /// access included (GEL-103).
+    ViewChannels,
     ManageServer,
     ManageChannels,
     ManageMessages,
@@ -476,8 +479,9 @@ pub enum Permission {
 
 impl Permission {
     /// The canonical order the server serialises (`servers/permissions.rs`).
-    pub const ALL: [Permission; 17] = [
+    pub const ALL: [Permission; 18] = [
         Self::Administrator,
+        Self::ViewChannels,
         Self::ManageServer,
         Self::ModerateMembers,
         Self::CreateInvites,
@@ -588,6 +592,18 @@ impl Server {
         self.can(Permission::AddReactions)
             || (self.can(Permission::SendMessages)
                 && !server_version.is_some_and(|v| crate::version::at_least(v, 0, 19)))
+    }
+
+    /// Whether the caller sees channels at all (GEL-103): the owner and
+    /// administrators always, everyone else through `view_channels`. A
+    /// server before v0.19 has no such flag and shows its channels to
+    /// everyone; one that has not named its version yet counts as such.
+    /// Serves v0.18 servers; remove in v0.20.
+    pub fn views_channels(&self, server_version: Option<&str>) -> bool {
+        self.role == Role::Owner
+            || self.can(Permission::Administrator)
+            || self.can(Permission::ViewChannels)
+            || !server_version.is_some_and(|v| crate::version::at_least(v, 0, 19))
     }
 
     /// What the caller may do in the call's voice channel (GEL-84), where
