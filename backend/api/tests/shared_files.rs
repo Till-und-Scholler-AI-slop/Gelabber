@@ -7,6 +7,7 @@ use crate::common;
 use axum::http::header::USER_AGENT;
 use axum::http::{Method, StatusCode};
 use common::Client;
+use gelabber_api::client_version::{SERVER_VERSION, minor_of};
 use serde_json::{Value, json};
 use sqlx::PgPool;
 use uuid::Uuid;
@@ -210,9 +211,12 @@ async fn files_of_voice_channel_chats_are_shared(pool: PgPool) {
     assert_eq!(body[0]["channel_id"], lounge.as_str());
     assert_eq!(body[0]["message_id"], message.as_str());
 
+    // The oldest desktop app the server still serves: the previous minor.
+    let (major, minor) = minor_of(SERVER_VERSION).unwrap();
+    let agent = format!("Gelabber-Desktop/{major}.{}.0 (linux)", minor - 1);
     let desktop = |builder: &mut axum::http::request::Builder| {
         let taken = std::mem::take(builder);
-        *builder = taken.header(USER_AGENT, "Gelabber-Desktop/0.17.0 (linux)");
+        *builder = taken.header(USER_AGENT, agent.as_str());
     };
     let path = format!("/api/servers/{server}/attachments");
     let app = bob.send_with(Method::GET, &path, None, desktop).await;
