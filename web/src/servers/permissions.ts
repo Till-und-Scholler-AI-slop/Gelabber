@@ -59,3 +59,11 @@ export function normalisePermissions(set: Iterable<Permission>): Permission[] {
   const wanted = new Set(set);
   return ALL_PERMISSIONS.filter((p) => wanted.has(p));
 }
+
+/** Whether the signed-in user sees any channel at all (GEL-103): the owner,
+ * administrators and who holds `view_channels`. */
+export function seesChannels(
+  server: Pick<Server, "role" | "permissions">,
+): boolean {
+  return can(server, "view_channels") || can(server, "administrator");
+}

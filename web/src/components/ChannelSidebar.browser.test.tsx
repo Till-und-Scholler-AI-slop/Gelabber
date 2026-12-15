@@ -176,7 +176,14 @@ describe("channel list, as read out", () => {
 });
 
 describe("empty channel list", () => {
-  const empty: ServerDetail = { ...server, categories: [], channels: [] };
+  // A member who may see channels (GEL-103), of which there are none.
+  const empty: ServerDetail = {
+    ...server,
+    permissions: ["view_channels"],
+    member_permissions: ["view_channels"],
+    categories: [],
+    channels: [],
+  };
 
   async function renderEmpty(manageChannels: boolean) {
     const noop = () => {};
