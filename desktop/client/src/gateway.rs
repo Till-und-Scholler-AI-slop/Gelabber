@@ -87,8 +87,8 @@ pub enum GatewayEvent {
 /// (`docs/native/protocol-gateway.md` §1.5).
 pub const SESSION_ENDED: u16 = 4401;
 
-/// The close code that says the account has too many sockets open (GEL-541);
-/// the server sends it only to a client that names `limit` in its `caps`.
+/// The close code that says the account has too many sockets open (GEL-541):
+/// the server closes every socket over the account's limit with it.
 pub const TOO_MANY_CONNECTIONS: u16 = 4429;
 
 /// What [`GatewayEvent::Refused`] says after a [`TOO_MANY_CONNECTIONS`] close.
@@ -885,10 +885,7 @@ impl Failure {
 
 async fn connect(http: Http) -> Result<Socket, Failure> {
     let mut request = http
-        // `limit`: over the account's socket limit, a v0.17 server closes
-        // with TOO_MANY_CONNECTIONS rather than answer 429 (GEL-541); from
-        // v0.18 every socket gets the close. remove in v0.19.
-        .ws_url("/ws?caps=limit")
+        .ws_url("/ws")
         .into_client_request()
         .map_err(|e| Failure::Refused(e.to_string()))?;
     let cookies = http.cookie_header();
@@ -1533,7 +1530,7 @@ mod tests {
         };
 
         let uri = upgrades.recv_timeout(wait).unwrap();
-        assert!(uri.ends_with("/ws?caps=limit"), "{uri}");
+        assert!(uri.ends_with("/ws"), "{uri}");
         until(&limited);
         // The backoff's first retry is immediate; the long delay is not.
         assert!(upgrades.recv_timeout(Duration::from_millis(500)).is_err());

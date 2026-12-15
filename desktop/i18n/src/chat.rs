@@ -52,11 +52,8 @@ crate::strings! {
     row_edit_failed = "Änderung nicht gespeichert." | "Change not saved.";
     row_sending = "Wird gesendet…" | "Sending…";
     row_not_sent = "Nicht gesendet" | "Not sent";
-    row_unclear = "Status unklar – Verlauf prüfen" | "Status unclear – check the history";
     /// A send that waits for the connection; it goes by itself (GEL-306).
     row_queued = "Wird gesendet, sobald die Verbindung steht" | "Will be sent once connected";
-    row_uncertain_hint = "Die Nachricht kann bereits gespeichert sein. Prüfe den Verlauf, bevor du sie erneut sendest."
-        | "The message may already be saved. Check the history before you send it again.";
     row_resend = "Erneut senden" | "Send again";
     row_edit = "Bearbeiten" | "Edit";
     row_discard = "Verwerfen" | "Discard";
@@ -94,8 +91,6 @@ crate::strings! {
     // Sending.
     send_running = "Dieser Sendeversuch läuft bereits oder ist nicht mehr vorhanden."
         | "This send is already running or no longer exists.";
-    send_uncertain = "Speicherstatus unbekannt. Bitte zuerst den Nachrichtenverlauf prüfen."
-        | "Unclear whether it was saved. Check the message history first.";
     send_wrong_channel = "Falscher Kanal für den Sendeversuch." | "Wrong channel for this send.";
     send_presign_failed = "Dateifreigabe fehlgeschlagen." | "Preparing the upload failed.";
     send_upload_failed = "Dateiübertragung fehlgeschlagen." | "File upload failed.";

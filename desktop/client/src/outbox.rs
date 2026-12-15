@@ -23,7 +23,7 @@ pub(crate) enum Delivery {
     Sent,
     /// The connection is missing: it waits, and the queue behind it too.
     Queued,
-    /// Failed for good, uncertain or gone: the next one may go.
+    /// Failed for good or gone: the next one may go.
     Stopped,
 }
 
@@ -40,15 +40,6 @@ pub(crate) struct Outbox {
 }
 
 impl Client {
-    /// Whether the server drops a repeated nonce (v0.18 on), so a send
-    /// whose answer was lost can go again without showing up twice.
-    /// Servers before v0.18 do not (remove in v0.19).
-    pub(crate) fn server_dedupes(&self) -> bool {
-        self.http()
-            .server_version()
-            .is_some_and(|v| crate::version::at_least(&v, 0, 18))
-    }
-
     /// Sends the queued rows one after another. One the connection stops
     /// again ends the round: the rest stay queued for the next.
     pub(crate) fn flush_outbox(&self) {
@@ -125,7 +116,6 @@ impl Client {
     /// a restart, while `user` is the one signed in; queued ones go out.
     /// Rows already there stay as they are.
     pub fn restore_outbox(&self, user: Uuid, stored: Vec<StoredSend>) {
-        let dedupe = self.server_dedupes();
         let queued = self.write(|s| {
             if s.me().map(|u| u.id) != Some(user) {
                 return false;
@@ -133,7 +123,7 @@ impl Client {
             for row in stored {
                 let history = s.channel_mut(row.channel_id);
                 if history.pending.iter().all(|p| p.nonce != row.nonce) {
-                    history.pending.push(PendingMessage::restored(row, dedupe));
+                    history.pending.push(PendingMessage::restored(row));
                 }
             }
             s.has_queued()
@@ -400,28 +390,22 @@ mod tests {
         assert_eq!(contents, [Some("eins".into()), Some("zwei".into())]);
     }
 
-    /// A bind whose answer was lost is sent again only to a server that
-    /// drops a repeated nonce; before v0.18 it stays "Status unklar".
+    /// A bind whose answer was lost goes again with its nonce, also while
+    /// the server named no version: every server this app meets drops a
+    /// repeated nonce.
     #[test]
-    fn a_lost_answer_is_sent_again_only_where_the_server_drops_repeats() {
-        for version in [Some("0.17.2"), None] {
-            let api = Api::start(version, 503);
-            let client = signed_in(&api.url);
-            client.send_message(DM, "eins", None);
-            wait("eins is uncertain", || {
-                pending(&client)
-                    .iter()
-                    .any(|p| matches!(p.status, SendStatus::Uncertain(_)))
-            });
-            api.answer(201);
-            client.on_gateway(GatewayEvent::Ready);
-            settle(&client);
-            assert_eq!(api.binds().len(), 1, "{version:?}: {:?}", api.binds());
-            assert!(matches!(
-                pending(&client)[0].status,
-                SendStatus::Uncertain(_)
-            ));
-        }
+    fn a_lost_answer_is_sent_again_with_its_nonce() {
+        let api = Api::start(None, 503);
+        let client = signed_in(&api.url);
+        client.send_message(DM, "eins", None);
+        wait("eins waits", || {
+            statuses(&client) == [("eins".into(), SendStatus::Queued)]
+        });
+        let nonce = pending(&client)[0].nonce;
+        api.answer(201);
+        client.on_gateway(GatewayEvent::Ready);
+        wait("eins went", || pending(&client).is_empty());
+        assert_eq!(sent(&api), [(Some("eins".into()), Some(nonce))]);
     }
 
     /// A send the server refused keeps its error and is not sent again.

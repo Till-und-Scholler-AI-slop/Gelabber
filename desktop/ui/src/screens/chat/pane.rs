@@ -650,9 +650,6 @@ pub fn show(ui: &mut Ui, rect: Rect, input: &ListInput, pane: &mut PaneState) ->
                     retry: failure.retry,
                 }
             }
-            SendStatus::Uncertain(_) => SendState::Uncertain {
-                error: row::failure_line(p).text,
-            },
         };
         if sending && (input.now - p.created_at).num_milliseconds() < 400 {
             ui.ctx()

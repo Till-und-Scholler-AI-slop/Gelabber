@@ -494,83 +494,48 @@ fn api(status: u16, code: &str, fields: serde_json::Value) -> ApiError {
     }
 }
 
-/// GEL-306: a send the missing connection stopped waits for it, an
-/// answer is final, and a bind whose answer was lost waits only where
-/// the server drops a repeated nonce; elsewhere it stays uncertain.
+/// GEL-306: a send the missing connection stopped waits for it, a bind
+/// whose answer was lost too (the server drops a repeated nonce), and an
+/// answer is final.
 #[test]
 fn a_send_without_connection_waits_and_an_answer_is_final() {
     let at = chrono::Utc::now();
     let none = serde_json::Value::Null;
-    let lost = ApiError::network(crate::NetworkFault::Interrupted, "connection reset");
-    let refused = ApiError::network(crate::NetworkFault::Unreachable, "connection refused");
-    for dedupe in [true, false] {
-        // Before the bind nothing can be saved.
-        assert_eq!(
-            SendStatus::after(SendStage::Upload, lost.clone(), dedupe, at),
-            SendStatus::Queued
-        );
-        assert_eq!(
-            SendStatus::after(
-                SendStage::Presign,
-                api(503, "internal", none.clone()),
-                dedupe,
-                at
-            ),
-            SendStatus::Queued
-        );
-        // No connection came about: the bind never left.
-        assert_eq!(
-            SendStatus::after(SendStage::Bind, refused.clone(), dedupe, at),
-            SendStatus::Queued
-        );
-        for (status, code) in [
-            (403, "forbidden"),
-            (422, "validation_failed"),
-            (429, "rate_limited"),
-            (502, "upstream_unavailable"),
-        ] {
-            let after =
-                SendStatus::after(SendStage::Bind, api(status, code, none.clone()), dedupe, at);
-            assert!(
-                matches!(after, SendStatus::Failed(SendError::Request { .. })),
-                "{status} {code}: {after:?}"
-            );
-        }
-    }
     for error in [
-        lost.clone(),
+        ApiError::network(crate::NetworkFault::Interrupted, "connection reset"),
+        ApiError::network(crate::NetworkFault::Unreachable, "connection refused"),
         api(408, "internal", none.clone()),
         api(502, "internal", none.clone()),
         api(503, "internal", none.clone()),
         api(504, "internal", none.clone()),
     ] {
         assert_eq!(
-            SendStatus::after(SendStage::Bind, error.clone(), true, at),
+            SendStatus::after(error.clone(), at),
             SendStatus::Queued,
             "{error:?}"
         );
+    }
+    for (status, code) in [
+        (403, "forbidden"),
+        (422, "validation_failed"),
+        (429, "rate_limited"),
+        (500, "internal"),
+        // The API asks the GIF service before it saves anything.
+        (502, "upstream_unavailable"),
+        (503, "upstream_quota"),
+    ] {
+        let error = api(status, code, none.clone());
         assert_eq!(
-            SendStatus::after(SendStage::Bind, error.clone(), false, at),
-            SendStatus::Uncertain(error)
+            SendStatus::after(error.clone(), at),
+            SendStatus::Failed(SendError::Request { error, at }),
+            "{status} {code}"
         );
     }
-    // A server fault at the bind: sending it again is safe only where
-    // the server recognises the nonce.
-    let fault = api(500, "internal", none);
-    assert_eq!(
-        SendStatus::after(SendStage::Bind, fault.clone(), false, at),
-        SendStatus::Uncertain(fault.clone())
-    );
-    assert_eq!(
-        SendStatus::after(SendStage::Bind, fault.clone(), true, at),
-        SendStatus::Failed(SendError::Request { error: fault, at })
-    );
 }
 
 /// GEL-306: what the app keeps across a restart comes back queued (a
-/// bind on its way only where the server recognises the nonce), failed
-/// and uncertain ones as they were, and one with files failed, naming
-/// them, with its text.
+/// bind on its way too: the server recognises the nonce), failed ones as
+/// they were, and one with files failed, naming them, with its text.
 #[test]
 fn a_kept_send_comes_back_queued_or_as_it_was_and_without_its_files() {
     let at = chrono::Utc::now();
@@ -581,7 +546,6 @@ fn a_kept_send_comes_back_queued_or_as_it_was_and_without_its_files() {
         ..PendingMessage::new(id(100), format!("Nachricht {n}"), at)
     };
     let forbidden = api(403, "forbidden", serde_json::Value::Null);
-    let lost = ApiError::network(crate::NetworkFault::Interrupted, "connection reset");
     let mut with_files = row(3, SendStatus::Queued);
     with_files.stage = SendStage::Upload;
     with_files.files = ["a.png", "b.pdf"]
@@ -603,41 +567,21 @@ fn a_kept_send_comes_back_queued_or_as_it_was_and_without_its_files() {
                 at,
             }),
         ),
-        row(5, SendStatus::Uncertain(lost.clone())),
     ];
     let kept: Vec<StoredSend> = rows.iter().map(PendingMessage::stored).collect();
     let json = serde_json::to_string(&kept).unwrap();
     let back: Vec<StoredSend> = serde_json::from_str(&json).unwrap();
     assert_eq!(back, kept);
-    let restored = |dedupe| -> Vec<PendingMessage> {
-        back.iter()
-            .cloned()
-            .map(|s| PendingMessage::restored(s, dedupe))
-            .collect()
-    };
-    let statuses = |rows: Vec<PendingMessage>| -> Vec<SendStatus> {
-        rows.into_iter().map(|p| p.status).collect()
-    };
+    let again: Vec<PendingMessage> = back.into_iter().map(PendingMessage::restored).collect();
     let files_lost = SendStatus::Failed(SendError::FilesLost(vec!["a.png".into(), "b.pdf".into()]));
     let refused = SendStatus::Failed(SendError::Request {
         error: forbidden,
         at,
     });
     assert_eq!(
-        statuses(restored(true)),
-        [
-            SendStatus::Queued,
-            SendStatus::Queued,
-            files_lost.clone(),
-            refused.clone(),
-            SendStatus::Uncertain(lost.clone()),
-        ]
+        again.iter().map(|p| p.status.clone()).collect::<Vec<_>>(),
+        [SendStatus::Queued, SendStatus::Queued, files_lost, refused]
     );
-    let old = restored(false);
-    assert!(matches!(old[1].status, SendStatus::Uncertain(_)));
-    assert_eq!(old[0].status, SendStatus::Queued);
-    assert_eq!(old[2].status, files_lost);
-    let again = restored(true);
     assert_eq!(again[2].content, "Nachricht 3");
     assert!(again[2].files.is_empty());
     assert_eq!(
@@ -662,35 +606,8 @@ fn a_live_echo_settles_a_queued_send() {
 }
 
 #[test]
-fn a_lost_bind_answer_leaves_the_send_uncertain() {
+fn a_pending_send_names_its_stage_and_its_uploads() {
     let none = serde_json::Value::Null;
-    let lost = ApiError::network(crate::NetworkFault::Interrupted, "connection reset");
-    assert!(send_uncertain(SendStage::Bind, &lost));
-    assert!(send_uncertain(
-        SendStage::Bind,
-        &api(502, "internal", none.clone())
-    ));
-    assert!(send_uncertain(
-        SendStage::Bind,
-        &api(408, "internal", none.clone())
-    ));
-    // A refusal is an answer: the message was not saved.
-    assert!(!send_uncertain(
-        SendStage::Bind,
-        &api(403, "forbidden", none.clone())
-    ));
-    // The API asks the GIF service before it saves anything.
-    assert!(!send_uncertain(
-        SendStage::Bind,
-        &api(502, "upstream_unavailable", none.clone())
-    ));
-    assert!(!send_uncertain(
-        SendStage::Bind,
-        &api(503, "upstream_quota", none.clone())
-    ));
-    // Before the bind nothing can be saved yet.
-    assert!(!send_uncertain(SendStage::Upload, &lost));
-    assert!(!send_uncertain(SendStage::Presign, &lost));
     assert_eq!(
         SendStage::Bind.failed(),
         "Nachricht speichern fehlgeschlagen."
