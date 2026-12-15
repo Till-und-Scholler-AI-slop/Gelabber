@@ -85,7 +85,7 @@ import {
   EMPTY_OCCUPANCY,
   useVoiceRoster,
 } from "../voice/roster.ts";
-import { joinCall } from "../voice/joinChannel.ts";
+import { canJoinVoice, joinCall } from "../voice/joinChannel.ts";
 import { useVoice } from "../voice/session.ts";
 import { useLiveWatchers } from "../voice/useLiveWatchers.ts";
 import { currentCall, joinToWatch } from "../voice/watchLive.ts";
@@ -320,7 +320,7 @@ function CallRow({
               {t("overview.open")}
             </Button>
           </>
-        ) : can(server, "join_voice") ? (
+        ) : canJoinVoice(server) ? (
           <Button
             size="sm"
             variant="primary"

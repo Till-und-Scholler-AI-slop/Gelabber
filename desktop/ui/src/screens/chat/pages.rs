@@ -54,6 +54,8 @@ fn server_conversation(
             .iter()
             .find(|c| c.id == channel && c.kind == kind);
         let can = |p| detail.server.can(p);
+        // A preview of the server sends and changes nothing (GEL-110).
+        let preview = s.previewing(server);
         // No message yet, and none older to load (GEL-103).
         let empty = s
             .messages(channel)
@@ -67,6 +69,7 @@ fn server_conversation(
                 }
                 _ => None,
             };
+            let writes = can(Permission::SendMessages) && only_roles.is_none();
             Conversation {
                 channel,
                 server: Some(server),
@@ -77,10 +80,12 @@ fn server_conversation(
                     voice: voice_chat.is_some(),
                     note: StartNote::of(detail, ch, empty, version.as_deref()),
                 },
-                can_send: can(Permission::SendMessages) && only_roles.is_none(),
+                can_send: writes && !preview,
                 only_roles,
-                can_react: detail.server.may_react(version.as_deref()),
-                can_send_files: can(Permission::SendFiles),
+                preview,
+                preview_writes: preview && writes,
+                can_react: detail.server.may_react(version.as_deref()) && !preview,
+                can_send_files: can(Permission::SendFiles) && !preview,
                 can_moderate: can(Permission::ManageMessages),
                 can_everyone: can(Permission::MentionEveryone),
                 // Names in messages resolve against every member and role.
@@ -175,6 +180,8 @@ pub fn dm_page(ui: &mut Ui, app: &mut AppCtx, channel: Uuid) {
             },
             can_send: !dm.blocked,
             only_roles: None,
+            preview: false,
+            preview_writes: false,
             can_react: !dm.blocked,
             can_send_files: dm.request.is_none(),
             can_moderate: false,

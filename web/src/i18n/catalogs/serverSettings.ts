@@ -169,6 +169,13 @@ export const serverSettings = defineCatalog(
     "roles.full": "Ein Server hat höchstens {max} Rollen.",
     "roles.filter": "Rollen filtern",
     "roles.noMatch": "Keine Rolle passt zu „{query}“",
+    "roles.viewAs": "Als diese Rolle ansehen",
+    "roles.reachLabel": "Kanäle von „{name}“",
+    "roles.reachSees": "Sieht",
+    "roles.reachUnlocks": "Schaltet frei",
+    "roles.reachWrites": "Darf schreiben in",
+    "roles.reachSpeaks": "Darf sprechen in",
+    "roles.reachNone": "Keine Kanäle",
 
     "invites.hint":
       "Alle aktiven Links. Neue Links erstellt, wer das Recht „Einladen“ hat.",
@@ -430,6 +437,13 @@ export const serverSettings = defineCatalog(
     "roles.full": "A server has at most {max} roles.",
     "roles.filter": "Filter roles",
     "roles.noMatch": "No role matches “{query}”",
+    "roles.viewAs": "View as this role",
+    "roles.reachLabel": "Channels of “{name}”",
+    "roles.reachSees": "Sees",
+    "roles.reachUnlocks": "Unlocks",
+    "roles.reachWrites": "May write in",
+    "roles.reachSpeaks": "May speak in",
+    "roles.reachNone": "No channels",
 
     "invites.hint":
       "All active links. Anyone with the “Create invites” permission can create links.",

@@ -85,7 +85,7 @@ fn lost(ui: &mut Ui, app: &mut AppCtx, rect: Rect, call: gelabber_call::LostCall
         vec2(width, 36.0),
     );
     if ui.put(retry, Button::new(label)).clicked() {
-        session::join(ui.ctx(), app, server, channel);
+        session::retry(ui.ctx(), app, server, channel);
     }
     // A server or path problem: the diagnostics say more (GEL-237).
     let mut end = retry.left();
@@ -204,11 +204,13 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx, rect: Rect) {
     let left = rect.left() + 16.0;
     let right = rect.right() - 16.0;
 
+    // The running call's rights, as the API sent them: a preview of the
+    // server (GEL-110) leaves the call as it is.
     let (channel_name, server_name, can_live) = app.client.with_state(|s| {
         (
             s.channel(channel).map(|c| c.name.clone()),
-            s.server(server).map(|v| v.name.clone()),
-            s.server(server)
+            s.raw_server(server).map(|v| v.name.clone()),
+            s.raw_server(server)
                 .is_none_or(|v| v.can(gelabber_client::Permission::GoLive)),
         )
     });
@@ -1077,12 +1079,13 @@ fn settings_arrow(
 }
 
 /// The roles that speak in the call's channel, for the locked
-/// microphone's hint (GEL-92).
+/// microphone's hint (GEL-92). The running call's own, as the API sent
+/// it: a preview of the server (GEL-110) leaves the call as it is.
 fn only_roles(app: &AppCtx, server: Uuid, channel: Uuid) -> Vec<String> {
     app.client
         .with_state(|s| {
             let me = s.me()?.id;
-            match s.detail(server)?.talks_in(channel, me) {
+            match s.raw_detail(server)?.talks_in(channel, me) {
                 gelabber_client::Talk::Only(roles) => Some(roles),
                 gelabber_client::Talk::Yes => None,
             }
@@ -1240,7 +1243,7 @@ fn status(
         let width = Block::single(ui, label, text::UI.weight(600.0), c.text).width() + 34.0;
         let r = Rect::from_min_size(pos2(head.right() - width, cy - 18.0), vec2(width, 36.0));
         if ui.put(r, Button::new(label)).clicked() {
-            session::join(ui.ctx(), app, server, channel);
+            session::retry(ui.ctx(), app, server, channel);
         }
         link_right = r.left() - 8.0;
     }

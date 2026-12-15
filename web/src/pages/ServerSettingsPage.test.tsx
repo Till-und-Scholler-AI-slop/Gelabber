@@ -26,6 +26,7 @@ const fixture = vi.hoisted(() => ({
   requestCount: undefined as number | undefined,
   user: null as { id: string } | null,
   invites: [] as Invite[],
+  preview: null as { server: string; roles: string[] } | null,
 }));
 // Static markup reads a store's initial state: hand the page the user.
 vi.mock("../auth/session.ts", async (importOriginal) => {
@@ -43,10 +44,17 @@ vi.mock("../auth/scope.ts", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../auth/scope.ts")>()),
   useUserId: () => fixture.user?.id ?? "",
 }));
+// Static markup reads a store's initial state: hand the page the preview.
+vi.mock("../servers/preview.ts", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../servers/preview.ts")>()),
+  usePreview: (serverId: string | undefined) =>
+    fixture.preview?.server === serverId ? fixture.preview : null,
+}));
 vi.mock("@tanstack/react-router", () => ({
   Link: ({ children }: { children: ReactNode }) => <a href="#">{children}</a>,
   useNavigate: () => vi.fn(),
   useParams: () => ({ serverId: "s1" }),
+  useRouterState: () => undefined,
 }));
 vi.mock("../servers/queries.ts", () => {
   const mutation = () => ({ isPending: false, mutate: vi.fn() });
@@ -315,6 +323,20 @@ describe("server settings page", () => {
     expect(html).toContain(
       "Eine Rolle bündelt Rechte. Wer mehrere Rollen hat, bekommt die Rechte aller zusammen.",
     );
+  });
+
+  it("offers no Gefahrenzone during a role preview (GEL-110)", () => {
+    fixture.user = { id: "lena" };
+    try {
+      expect(page([])).toContain("Server verlassen");
+      fixture.preview = { server: "s1", roles: [] };
+      const html = page([]);
+      expect(anchors(html)).toEqual(["Mitglieder"]);
+      expect(html).not.toContain("Server verlassen");
+    } finally {
+      fixture.user = null;
+      fixture.preview = null;
+    }
   });
 
   it("tells why Speichern waits while the name is unchanged", () => {

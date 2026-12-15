@@ -492,13 +492,21 @@ pub fn actions(ui: &mut Ui, app: &mut AppCtx, room: &Room, left: f32, top: f32) 
         }
         x = join_toggles(ui, app, join.rect.right() + 8.0, row.center().y);
     } else {
-        let p = Block::single(
-            ui,
-            texts::room_no_permission(),
-            text::UI.weight(400.0),
-            c.muted,
-        );
+        let why = if room.preview {
+            texts::room_preview()
+        } else {
+            texts::room_no_permission()
+        };
+        let p = Block::single(ui, why, text::UI.weight(400.0), c.muted);
         common::paint_mid(ui.painter(), &p, x, row.center().y);
+        // Read out, as the web's text is.
+        let at = Rect::from_min_size(pos2(x, row.center().y - p.height() / 2.0), p.size());
+        let said = ui.interact(
+            at,
+            Id::unique(("voice-no-join", room.channel)),
+            Sense::hover(),
+        );
+        crate::widgets::announce(&said, egui::Role::Label, why);
         x += p.width() + 8.0;
     }
     let mic = Rect::from_min_size(pos2(x, row.center().y - 18.0), Vec2::splat(36.0));

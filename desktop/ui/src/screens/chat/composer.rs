@@ -144,6 +144,10 @@ pub struct ComposerInput<'a> {
     /// Without `can_send`, the roles that write here (GEL-92): the note
     /// names them instead of saying one cannot write.
     pub only_roles: Option<&'a [String]>,
+    /// Without `can_send` only because a preview of the server as a role
+    /// runs (GEL-110): the role writes here, and the note says nothing is
+    /// sent.
+    pub preview: bool,
     pub can_send_files: bool,
     pub gifs: Gifs,
     pub members: &'a [Member],
@@ -467,6 +471,7 @@ pub fn show(
         crate::toasts::set_anchor(ui.ctx(), r);
         let note = match input.only_roles {
             Some(roles) => texts::composer_only_roles(roles),
+            None if input.preview => texts::composer_preview().to_owned(),
             None => texts::composer_read_only().to_owned(),
         };
         Block::single(ui, &note, TextStyle::new(13.0, 400.0, 1.5), c.muted)
@@ -1344,6 +1349,7 @@ mod tests {
                     bottom: BOTTOM,
                     can_send: true,
                     only_roles: None,
+                    preview: false,
                     can_send_files,
                     gifs: Gifs::Unknown,
                     members,
@@ -1625,6 +1631,7 @@ mod tests {
                     bottom: BOTTOM,
                     can_send: true,
                     only_roles: None,
+                    preview: false,
                     can_send_files: true,
                     gifs: Gifs::Unknown,
                     members: &members,
@@ -1841,6 +1848,7 @@ mod tests {
             bottom: BOTTOM,
             can_send: true,
             only_roles: None,
+            preview: false,
             can_send_files: true,
             gifs: Gifs::Unknown,
             members,

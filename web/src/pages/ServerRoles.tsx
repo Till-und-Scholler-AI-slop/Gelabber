@@ -1,5 +1,6 @@
 // Server settings, v0.10 roles (#516): the "Rollen" editor (list and
-// panel); a custom role's panel also lists who holds it (GEL-88). Every
+// panel); a custom role's panel also lists who holds it (GEL-88), which
+// channels it opens and "Als diese Rolle ansehen" (GEL-110). Every
 // change saves at once, optimistic like the permission switches before it.
 
 import { useQueryClient } from "@tanstack/react-query";
@@ -24,8 +25,10 @@ import { Field } from "../components/Field.tsx";
 import {
   ChevronIcon,
   CloseIcon,
+  HashIcon,
   LockIcon,
   PlusIcon,
+  SpeakerIcon,
 } from "../components/Icons.tsx";
 import { RoleDot } from "../components/RoleDot.tsx";
 import { confirmAction } from "../components/confirm.ts";
@@ -53,6 +56,7 @@ import {
   useUpdateRole,
   useUpdateServer,
 } from "../servers/queries.ts";
+import { roleReach } from "../servers/preview.ts";
 import { ROLE_NAME_MAX } from "../servers/rules.ts";
 import {
   BASE_ROLE,
@@ -94,6 +98,7 @@ import {
   type RoleNameField,
 } from "../servers/roles.ts";
 import type {
+  Channel,
   Member,
   Permission,
   RoleColor,
@@ -247,9 +252,13 @@ type PanelTab = "settings" | "members";
 export function RolesEditor({
   server,
   initial,
+  onViewAs,
 }: {
   server: ServerDetail;
   initial?: string;
+  /** "Als diese Rolle ansehen" (GEL-110): starts a preview of the server as
+   * a member with these roles; absent, the button is not offered. */
+  onViewAs?: (roles: string[]) => void;
 }) {
   const t = useT(serverSettings);
   const tr = useT(rolesCatalog);
@@ -463,11 +472,16 @@ export function RolesEditor({
             onTab={setTab}
             duplicating={duplicate.isPending}
             onDuplicate={full ? null : () => void duplicateRole(role)}
+            onViewAs={onViewAs && (() => onViewAs([role.id]))}
           />
         ) : selected === OWNER_ROLE ? (
           <OwnerPanel />
         ) : (
-          <BasePanel server={server} status={status} />
+          <BasePanel
+            server={server}
+            status={status}
+            onViewAs={onViewAs && (() => onViewAs([]))}
+          />
         )}
         <InlineStatus status={status.status} />
       </div>
@@ -557,10 +571,13 @@ function OwnerPanel() {
 function BasePanel({
   server,
   status,
+  onViewAs,
 }: {
   server: ServerDetail;
   status: Status;
+  onViewAs: (() => void) | undefined;
 }) {
+  const t = useT(serverSettings);
   const tr = useT(rolesCatalog);
   const userId = useUserId();
   const update = useUpdateServer(server.id);
@@ -575,7 +592,16 @@ function BasePanel({
 
   return (
     <>
-      <PanelHeader title={tr("base")} />
+      <PanelHeader
+        title={tr("base")}
+        action={
+          onViewAs ? (
+            <Button size="sm" onClick={onViewAs}>
+              {t("roles.viewAs")}
+            </Button>
+          ) : undefined
+        }
+      />
       <PermissionSwitches
         flags={MEMBER_PERMISSIONS}
         checked={(permission) => current.has(permission)}
@@ -584,6 +610,7 @@ function BasePanel({
         }
         onToggle={toggle}
       />
+      <RoleReachLists server={server} role={BASE_ROLE} name={tr("base")} />
     </>
   );
 }
@@ -597,6 +624,7 @@ function CustomRolePanel({
   onTab,
   duplicating,
   onDuplicate,
+  onViewAs,
 }: {
   server: ServerDetail;
   role: ServerRole;
@@ -607,6 +635,7 @@ function CustomRolePanel({
   duplicating: boolean;
   /** `null` while the server has the most roles it may. */
   onDuplicate: (() => void) | null;
+  onViewAs: (() => void) | undefined;
 }) {
   const t = useT(serverSettings);
   const tc = useT(common);
@@ -760,6 +789,11 @@ function CustomRolePanel({
         title={role.name}
         action={
           <div className="roles-editor__actions">
+            {onViewAs ? (
+              <Button size="sm" onClick={onViewAs}>
+                {t("roles.viewAs")}
+              </Button>
+            ) : null}
             <Button
               size="sm"
               disabled={Boolean(copyBlocked) || !onDuplicate || duplicating}
@@ -937,10 +971,67 @@ function CustomRolePanel({
               disabled={locked}
               onToggle={toggle}
             />
+            <RoleReachLists server={server} role={role.id} name={role.name} />
           </>
         )}
       </div>
     </>
+  );
+}
+
+type ReachList = "reachSees" | "reachUnlocks" | "reachWrites" | "reachSpeaks";
+
+/**
+ * Which channels a role opens (GEL-110), as its preview shows the server:
+ * those it unlocks (for "Alle Mitglieder" those it sees), and for a custom
+ * role the limited ones it may write or speak in.
+ */
+function RoleReachLists({
+  server,
+  role,
+  name,
+}: {
+  server: ServerDetail;
+  role: string;
+  name: string;
+}) {
+  const t = useT(serverSettings);
+  const reach = roleReach(server, role);
+  const lists: { key: ReachList; channels: Channel[] }[] =
+    role === BASE_ROLE
+      ? [{ key: "reachSees", channels: reach.sees }]
+      : [
+          { key: "reachUnlocks", channels: reach.sees },
+          { key: "reachWrites", channels: reach.writes },
+          { key: "reachSpeaks", channels: reach.speaks },
+        ];
+  return (
+    <section
+      className="roles-editor__group roles-reach"
+      aria-label={t("roles.reachLabel", { name })}
+    >
+      {lists.map(({ key, channels }) => (
+        <div key={key} className="roles-reach__list">
+          <h4 className="roles-editor__label">{t(`roles.${key}`)}</h4>
+          {channels.length > 0 ? (
+            <ul aria-label={t(`roles.${key}`)}>
+              {channels.map((channel) => (
+                <li key={channel.id}>
+                  {channel.kind === "voice" ? (
+                    <SpeakerIcon size={14} />
+                  ) : (
+                    <HashIcon size={14} />
+                  )}
+                  {channel.name}
+                </li>
+              ))}
+            </ul>
+          ) : (
+            <p className="roles-editor__text">{t("roles.reachNone")}</p>
+          )}
+        </div>
+      ))}
+    </section>
   );
 }
 

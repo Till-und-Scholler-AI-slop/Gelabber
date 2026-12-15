@@ -249,6 +249,8 @@ crate::strings! {
     user_panel_feedback = "Feedback geben" | "Give feedback";
     /// The item's accessible suffix while a reply is unread.
     user_panel_feedback_unread = "neue Antwort auf dein Feedback" | "new reply to your feedback";
+    /// Ends the preview of a server as a role (GEL-110).
+    preview_end = "Beenden" | "End";
 }
 
 /// "Du wurdest aus Lounge entfernt." (web `removed.kickedFrom`).
@@ -634,5 +636,14 @@ pub fn error_too_large(max: usize) -> String {
     match get() {
         Locale::De => format!("mehr als {max} Bytes"),
         Locale::En => format!("more than {max} bytes"),
+    }
+}
+
+/// The banner over a server previewed as `role` (GEL-110); "Alle
+/// Mitglieder" for the base role alone.
+pub fn preview_as(role: &str) -> String {
+    match get() {
+        Locale::De => format!("Vorschau als {role}"),
+        Locale::En => format!("Preview as {role}"),
     }
 }

@@ -120,6 +120,7 @@ export function MessagePane({
   path,
   canSend,
   readOnlyNote,
+  preview,
   canReact,
   canSendFiles = false,
   canModerate = false,
@@ -151,6 +152,10 @@ export function MessagePane({
   /** Why the user does not write here, where `canSend` is false and the
    * channel says why (GEL-92). */
   readOnlyNote?: string;
+  /** A role preview (GEL-110): no row changes anything, the user's own
+   * messages and reactions included; where the role `writes`, the
+   * composer's field shows, disabled, over `readOnlyNote`. */
+  preview?: { writes: boolean };
   /** May add reactions; in a server channel `add_reactions`, which a
    * member can hold without `send_messages` (GEL-329). */
   canReact: boolean;
@@ -707,6 +712,7 @@ export function MessagePane({
                         </HistoryStart>
                       }
                       canModerate={canModerate}
+                      readOnly={preview !== undefined}
                       canSend={canSend}
                       canReact={canReact}
                       hasOlder={Boolean(hasNextPage)}
@@ -746,6 +752,7 @@ export function MessagePane({
                             canDelete={
                               message.author.id === user?.id || canModerate
                             }
+                            readOnly={preview !== undefined}
                             onEdit={saveEdit(contextEdit, message.id)}
                             onDelete={async (skipConfirm) => {
                               if (
@@ -780,6 +787,7 @@ export function MessagePane({
                             canDelete={
                               message.author.id === user?.id || canModerate
                             }
+                            readOnly={preview !== undefined}
                             onEdit={saveEdit(contextEdit, message.id)}
                             onDelete={async (skipConfirm) => {
                               if (
@@ -849,6 +857,7 @@ export function MessagePane({
             channelName={channelName}
             canSend={canSend}
             readOnlyNote={readOnlyNote}
+            preview={preview?.writes ?? false}
             canSendFiles={canSendFiles}
             mention={voice ? "" : mention}
             voice={voice}
@@ -873,6 +882,7 @@ export function MessageList({
   meId,
   newAfter,
   canModerate,
+  readOnly = false,
   canSend,
   canReact,
   hasOlder,
@@ -901,6 +911,8 @@ export function MessageList({
    *  `undefined` while the read state is not known yet. */
   newAfter: ReadMark | null | undefined;
   canModerate: boolean;
+  /** A role preview (GEL-110): no row changes anything. */
+  readOnly?: boolean;
   canSend: boolean;
   canReact: boolean;
   hasOlder: boolean;
@@ -1124,6 +1136,7 @@ export function MessageList({
                   canSend={canSend}
                   canReact={canReact}
                   canDelete={message.author.id === meId || canModerate}
+                  readOnly={readOnly}
                   attempt={attempts.get(message.id)}
                   onEdit={saveEdit(edit, message.id)}
                   onDelete={async (skipConfirm) => {

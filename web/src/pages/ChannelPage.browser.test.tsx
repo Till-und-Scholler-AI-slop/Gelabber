@@ -35,6 +35,7 @@ vi.mock("../components/MessagePane.tsx", () => ({
     channelName: string;
     canSend: boolean;
     readOnlyNote?: string;
+    preview?: { writes: boolean };
     canReact: boolean;
     start?: (empty: boolean) => ReactNode;
   }) => (
@@ -47,6 +48,9 @@ vi.mock("../components/MessagePane.tsx", () => ({
         <p>{props.readOnlyNote ?? "Ohne Grund"}</p>
       )}
       {props.canReact ? <button type="button">Reagieren</button> : null}
+      {props.preview ? (
+        <p>Zeilen nur ansehen{props.preview.writes ? ", schreibt" : ""}</p>
+      ) : null}
     </>
   ),
 }));
@@ -65,6 +69,7 @@ import { InvitePromptHost } from "../components/InviteDialog.tsx";
 import { Toasts } from "../components/Toasts.tsx";
 import { useToasts } from "../components/toasts.ts";
 import { dismissInvitePrompt } from "../servers/invitePrompt.ts";
+import { endPreview, startPreview } from "../servers/preview.ts";
 import { serverKeys } from "../servers/queries.ts";
 import type { Channel, ServerDetail } from "../servers/types.ts";
 import { Gateway } from "../ws/client.ts";
@@ -337,6 +342,53 @@ describe("a text channel that lets only some roles write", () => {
     served = limitedTo(["r-mod"], [], ["add_reactions"]);
     await mount("allgemein");
     await expect.element(page.getByText("Ohne Grund")).toBeVisible();
+  });
+
+  // GEL-110: the owner looks at the channel as a role would, and sends
+  // nothing from it.
+  describe("in a role preview of the server", () => {
+    afterEach(() => endPreview());
+    const owned = (): ServerDetail => ({
+      ...limitedTo(["r-mod"], []),
+      owner_id: "lena",
+      role: "owner",
+      permissions: ["administrator"],
+      member_permissions: ["view_channels", "send_messages", "add_reactions"],
+    });
+
+    it("shows the field a role writes in as off, and nothing to react with", async () => {
+      served = owned();
+      startPreview({ server: "s1", roles: ["r-mod"] });
+      await mount("allgemein");
+      await expect
+        .element(page.getByText("Vorschau: Hier wird nichts gesendet."))
+        .toBeVisible();
+      expect(field().query()).toBeNull();
+      expect(
+        page.getByRole("button", { name: "Reagieren" }).query(),
+      ).toBeNull();
+      await expect
+        .element(page.getByText("Zeilen nur ansehen, schreibt"))
+        .toBeVisible();
+    });
+
+    it("says who writes where the role does not", async () => {
+      served = owned();
+      startPreview({ server: "s1", roles: [] });
+      await mount("allgemein");
+      await expect
+        .element(page.getByText("Nur Moderation können hier schreiben."))
+        .toBeVisible();
+      // The rows change nothing either, the owner's own included.
+      await expect
+        .element(page.getByText("Zeilen nur ansehen", { exact: true }))
+        .toBeVisible();
+
+      // Ended: the owner writes again.
+      endPreview();
+      await expect.element(field()).toBeVisible();
+      expect(page.getByText(/^Zeilen nur ansehen/).query()).toBeNull();
+    });
   });
 });
 

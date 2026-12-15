@@ -44,6 +44,7 @@ import {
   useServers,
 } from "../servers/queries.ts";
 import { useLeaveFromMenu } from "../servers/leave.ts";
+import { usePreview } from "../servers/preview.ts";
 import type { Server } from "../servers/types.ts";
 import { railCallLines, railCalls, railMarker } from "../voice/railCalls.ts";
 import { liveSentence } from "../voice/roomSummary.ts";
@@ -1062,6 +1063,9 @@ function ServerTile({
   // focus back; a tile that never invited renders no dialog.
   const [invited, setInvited] = useState(false);
   const leave = useLeaveFromMenu();
+  // A role preview of the server (GEL-110) changes nothing: no invite and
+  // no leaving, as in the channel list's menu.
+  const previewed = usePreview(server.id) !== null;
   // On a phone the menu opens from the drawer: it goes first, so the dialog
   // is not stacked on top of it (as in ChannelSidebar).
   const fromDrawer = (open: () => void) => {
@@ -1177,14 +1181,18 @@ function ServerTile({
               <span>{label}</span>
             ) : undefined
           }
-          extra={serverEntries(server, {
-            invite: () =>
-              fromDrawer(() => {
-                setInvited(true);
-                setInviting(true);
-              }),
-            leave: () => fromDrawer(() => void leave(server)),
-          })}
+          extra={
+            previewed
+              ? []
+              : serverEntries(server, {
+                  invite: () =>
+                    fromDrawer(() => {
+                      setInvited(true);
+                      setInviting(true);
+                    }),
+                  leave: () => fromDrawer(() => void leave(server)),
+                })
+          }
         />
       ) : null}
       {invited

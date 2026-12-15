@@ -80,6 +80,7 @@ export function Composer({
   channelName,
   canSend,
   readOnlyNote,
+  preview = false,
   canSendFiles,
   mention,
   voice = false,
@@ -98,6 +99,9 @@ export function Composer({
   /** Why the user does not write here, in place of the field; by default
    * "Du kannst in diesem Kanal nicht schreiben." */
   readOnlyNote?: string;
+  /** A role preview where the role would write (GEL-110): the field shows,
+   * disabled, above `readOnlyNote`. Only where `canSend` is false. */
+  preview?: boolean;
   canSendFiles: boolean;
   /** Before the name in "Message to …": nothing for a voice channel's chat. */
   mention: "#" | "@" | "";
@@ -462,10 +466,32 @@ export function Composer({
   };
 
   if (!canSend) {
-    return (
+    const note = (
       <p className="lr-composer-readonly">
         {readOnlyNote ?? t("composer.readOnly")}
       </p>
+    );
+    if (!preview) return note;
+    const placeholder = voice
+      ? t("composer.message")
+      : t("composer.messageTo", { target: `${mention}${channelName}` });
+    return (
+      <div className="lr-composer lr-composer--preview">
+        <FieldShell className="lr-composer-field">
+          <div className="lr-composer-row">
+            <Textarea
+              bare
+              disabled
+              rows={1}
+              aria-label={t("composer.messageTo", {
+                target: `${mention}${channelName}`,
+              })}
+              placeholder={placeholder}
+            />
+          </div>
+        </FieldShell>
+        {note}
+      </div>
     );
   }
 

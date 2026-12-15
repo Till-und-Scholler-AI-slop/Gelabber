@@ -18,17 +18,19 @@ vi.mock("@tanstack/react-router", async (importOriginal) => ({
     </a>
   ),
 }));
+const callServer = vi.hoisted(() => ({
+  data: {
+    id: "s1",
+    role: "member",
+    permissions: ["join_voice", "speak", "video", "stream"],
+    members: [{ user_id: "lena", name: "Lena" }],
+    channels: [{ id: "sofa", name: "Sofa" }],
+  },
+}));
 vi.mock("../servers/queries.ts", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../servers/queries.ts")>()),
-  useServer: () => ({
-    data: {
-      id: "s1",
-      role: "member",
-      permissions: ["join_voice", "speak", "video", "stream"],
-      members: [{ user_id: "lena", name: "Lena" }],
-      channels: [{ id: "sofa", name: "Sofa" }],
-    },
-  }),
+  useServer: () => callServer,
+  useRawServer: () => callServer,
 }));
 
 import { useSession } from "../auth/store.ts";

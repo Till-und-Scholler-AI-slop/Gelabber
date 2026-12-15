@@ -2,7 +2,7 @@
 // bans, leave, transfer and delete. Open to every member; `serverSettingsSections`
 // says who sees which section and row; transfer and deletion need the owner.
 
-import { useNavigate, useParams } from "@tanstack/react-router";
+import { useNavigate, useParams, useRouterState } from "@tanstack/react-router";
 import {
   useEffect,
   useId,
@@ -62,6 +62,8 @@ import { copyText } from "../servers/clipboard.ts";
 import { inviteLine } from "../servers/inviteText.ts";
 import { lastChannelsFor, useLastChannel } from "../servers/lastChannel.ts";
 import { can } from "../servers/permissions.ts";
+import { previewDetail, startPreview, usePreview } from "../servers/preview.ts";
+import { channelOrder } from "../servers/rows.ts";
 import {
   useBans,
   useDeleteServer,
@@ -250,7 +252,12 @@ function useCurrentSection(
 function Settings({ server }: { server: ServerDetail }) {
   const t = useT(serverSettings);
   const { data: directory } = useDirectoryStatus();
-  const sections = serverSettingsSections(server, directory?.enabled);
+  // A preview of the server as a role (GEL-110) shows a member's
+  // settings, which change nothing: no "Server verlassen".
+  const previewed = usePreview(server.id) !== null;
+  const sections = serverSettingsSections(server, directory?.enabled).filter(
+    (id) => !previewed || id !== "gefahrenzone",
+  );
   const shows = (id: SectionId) => sections.includes(id);
   const scroller = useRef<HTMLDivElement>(null);
   const nav = useRef<HTMLElement>(null);
@@ -321,7 +328,7 @@ function Settings({ server }: { server: ServerDetail }) {
             onManageRoles={() => jump("rollen")}
           />
           {shows("sperren") ? <BansSection server={server} /> : null}
-          <DangerSection server={server} />
+          {shows("gefahrenzone") ? <DangerSection server={server} /> : null}
         </div>
       </div>
     </div>
@@ -517,13 +524,39 @@ function IconRow({ server }: { server: ServerDetail }) {
 /** Roles: the list and the chosen role's panel; each change saves at once. */
 function RolesSection({ server }: { server: ServerDetail }) {
   const t = useT(serverSettings);
+  const navigate = useNavigate();
+  const userId = useUserId();
+  const lastChannel = useLastChannel(
+    (s) => lastChannelsFor(s.byUser, userId)[server.id],
+  );
+  // "Beenden" of a role preview comes back to the role it showed (GEL-110).
+  const initial = useRouterState({
+    select: (s) => s.location.state.rolesEditor,
+  });
+  /** "Als diese Rolle ansehen": the preview starts in the channel the user
+   * had open, where the role sees it, else in the role's first channel,
+   * else on the server's page. */
+  const viewAs = (roles: string[]) => {
+    const view = previewDetail(server, roles, userId);
+    const channel =
+      view.channels.find((c) => c.id === lastChannel) ?? channelOrder(view)[0];
+    startPreview({ server: server.id, roles });
+    void navigate(
+      channel
+        ? {
+            to: "/s/$serverId/c/$channelId",
+            params: { serverId: server.id, channelId: channel.id },
+          }
+        : { to: "/s/$serverId", params: { serverId: server.id } },
+    );
+  };
   return (
     <Section
       id="rollen"
       hint={t("roles.hint")}
       className="server-settings-section--roles"
     >
-      <RolesEditor server={server} />
+      <RolesEditor server={server} initial={initial} onViewAs={viewAs} />
     </Section>
   );
 }

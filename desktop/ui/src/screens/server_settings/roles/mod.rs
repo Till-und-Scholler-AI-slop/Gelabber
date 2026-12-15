@@ -9,6 +9,7 @@ mod list;
 mod members;
 mod panel;
 mod picker;
+mod reach;
 mod switches;
 mod writes;
 
@@ -489,6 +490,14 @@ pub(crate) fn dot(painter: &Painter, center: Pos2, fill: Option<Color32>, theme:
 }
 
 impl Roles {
+    /// Chooses `role` (`None`: "Alle Mitglieder") on its settings, as the
+    /// end of a preview of it does (GEL-110).
+    pub(crate) fn choose(&mut self, role: Option<Uuid>) {
+        self.chosen = Some(role.map_or(Choice::Base, Choice::Role));
+        self.tab = Tab::Settings;
+        self.adding = None;
+    }
+
     /// Custom roles as the list shows them: without those being deleted,
     /// in the order ahead of the server where one was sent.
     fn ordered(&self, roles: &[ServerRole]) -> Vec<ServerRole> {

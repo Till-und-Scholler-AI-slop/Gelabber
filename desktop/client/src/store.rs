@@ -26,6 +26,7 @@ use uuid::Uuid;
 use crate::gateway::GatewayStatus;
 use crate::http::ApiError;
 use crate::models::*;
+use crate::preview::Preview;
 
 /// Remote typing entries expire after the last `on: true` (`TYPING_TTL_MS`).
 pub const TYPING_TTL: Duration = Duration::from_millis(6_000);
@@ -389,6 +390,9 @@ pub struct State {
     /// and dropped.
     pub(crate) notice_reads_sent: u64,
     pub(crate) notice_read_written: u64,
+    /// The server as a role would see it (GEL-110), while that preview
+    /// runs; never kept, and gone with the account's data.
+    pub(crate) preview: Option<Preview>,
 }
 
 impl State {
@@ -452,12 +456,87 @@ impl State {
         self.ops.get(key)
     }
 
+    /// The server's list entry, as the screens read it: during a preview
+    /// of it (GEL-110) the previewed member's.
     pub fn server(&self, id: Uuid) -> Option<&Server> {
+        match self.previewed(id) {
+            Some(shown) => Some(&shown.server),
+            None => self.raw_server(id),
+        }
+    }
+
+    /// The server's detail, as the screens read it: during a preview of it
+    /// (GEL-110) as the previewed member would get it
+    /// ([`crate::preview::preview_detail`]).
+    pub fn detail(&self, id: Uuid) -> Option<&ServerDetail> {
+        self.previewed(id).or_else(|| self.raw_detail(id))
+    }
+
+    /// The server's list entry as the API sent it, for what acts as the
+    /// signed-in user whatever a preview shows: the call's rights.
+    pub fn raw_server(&self, id: Uuid) -> Option<&Server> {
         self.servers.iter().find(|s| s.id == id)
     }
 
-    pub fn detail(&self, id: Uuid) -> Option<&ServerDetail> {
+    /// The server's detail as the API sent it (see [`Self::raw_server`]).
+    pub fn raw_detail(&self, id: Uuid) -> Option<&ServerDetail> {
         self.server_details.get(&id)
+    }
+
+    /// The running preview (GEL-110), whichever server it shows.
+    pub fn preview(&self) -> Option<&Preview> {
+        self.preview.as_ref()
+    }
+
+    /// Whether a preview of `server` runs: nothing there is sent or
+    /// changed (GEL-110).
+    pub fn previewing(&self, server: Uuid) -> bool {
+        self.preview.as_ref().is_some_and(|p| p.server == server)
+    }
+
+    fn previewed(&self, server: Uuid) -> Option<&ServerDetail> {
+        self.preview
+            .as_ref()
+            .filter(|p| p.server == server)
+            .map(|p| &p.shown)
+    }
+
+    /// Starts a preview of `server` as "Alle Mitglieder" and `roles`
+    /// (GEL-110), in place of a running one.
+    pub(crate) fn start_preview(&mut self, server: Uuid, roles: Vec<Uuid>) {
+        let Some(detail) = self.server_details.get(&server) else {
+            return;
+        };
+        self.preview = Some(Preview {
+            server,
+            roles,
+            shown: detail.clone(),
+        });
+        self.relens();
+    }
+
+    /// Makes the running preview's detail afresh from the server's, after
+    /// every write; it ends when the server, one of its roles or the
+    /// account is gone.
+    pub(crate) fn relens(&mut self) {
+        let Some(preview) = self.preview.as_ref() else {
+            return;
+        };
+        let me = self.me().map(|u| u.id);
+        let shown = self
+            .server_details
+            .get(&preview.server)
+            .filter(|d| preview.roles.iter().all(|id| d.role(*id).is_some()))
+            .zip(me)
+            .map(|(detail, me)| crate::preview::preview_detail(detail, &preview.roles, me));
+        match shown {
+            Some(shown) => {
+                if let Some(preview) = self.preview.as_mut() {
+                    preview.shown = shown;
+                }
+            }
+            None => self.preview = None,
+        }
     }
 
     /// A channel of any loaded server.
