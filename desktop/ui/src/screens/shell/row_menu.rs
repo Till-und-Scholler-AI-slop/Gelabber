@@ -468,6 +468,9 @@ fn entries(app: &AppCtx, owner: &Owner) -> Vec<Entry> {
         }
         Owner::Server(id, _) => {
             let version = app.client.http().server_version();
+            // A preview of the server as a role (GEL-110) changes nothing:
+            // no invite and no leaving, as in the channel list's menu.
+            let previewing = app.client.with_state(|s| s.previewing(*id));
             let (owner, can_invite) = app.client.with_state(|s| {
                 s.server(*id).map_or((false, false), |me| {
                     (
@@ -476,8 +479,10 @@ fn entries(app: &AppCtx, owner: &Owner) -> Vec<Entry> {
                     )
                 })
             });
-            out.push(Entry::Leaf(Leaf::Separator));
-            out.extend(server_entries(owner, can_invite));
+            if !previewing {
+                out.push(Entry::Leaf(Leaf::Separator));
+                out.extend(server_entries(owner, can_invite));
+            }
         }
         // `listingMenuActions`: "Melden" always, also to members, and
         // "Anfrage zurückziehen" while a request waits.
@@ -1139,6 +1144,57 @@ mod tests {
                 ),
             })
             .collect()
+    }
+
+    /// A rail menu of a server previewed as a role (GEL-110) offers no
+    /// invite and no leaving, also to its owner.
+    #[test]
+    fn a_previewed_server_offers_no_invite_and_no_leaving() {
+        use crate::app::testkit::{FakeApi, HOME, launcher, wait_for_label, workspace};
+        use crate::app::{AppCtx, Nav, Session};
+        use crate::platform::paths::testing::TempConfig;
+
+        let _config = TempConfig::new("preview-rail-menu");
+        let api = FakeApi::start(true, |method: &str, path: &str, _: &str| {
+            workspace(method, path)
+        });
+        let mut h = launcher(
+            &api,
+            &format!("/s/{HOME}/c/{}", crate::app::testkit::ALLGEMEIN),
+        );
+        wait_for_label(&mut h, "spiele");
+        let app = h.state_mut().app().expect("the app");
+        let (client, call) = (app.client().clone(), app.call().clone());
+        let images = crate::images::Images::new(client.clone());
+        let mut nav = Nav::new("/");
+        let mut signed_in = Session::new();
+        let mut toasts = crate::toasts::Toasts::default();
+        let app = AppCtx {
+            client: &client,
+            call: &call,
+            images: &images,
+            nav: &mut nav,
+            session: &mut signed_in,
+            account_mail: None,
+            toasts: &mut toasts,
+            public_pages: None,
+        };
+        let home: Uuid = HOME.parse().expect("an id");
+        let menu = |app: &AppCtx| outline(&entries(app, &Owner::Server(home, "Wohnzimmer".into())));
+
+        let own = menu(&app);
+        assert!(own.iter().any(|e| e == "Leute einladen"), "{own:?}");
+        assert!(!own.iter().any(|e| e == "Server verlassen"), "{own:?}");
+
+        client.start_preview(home, vec![]);
+        let previewed = menu(&app);
+        assert!(
+            !previewed
+                .iter()
+                .any(|e| e == "Leute einladen" || e == "Server verlassen"),
+            "{previewed:?}"
+        );
+        client.end_preview();
     }
 
     /// Design review F6 and F22 (GEL-512): a voice channel's mute and level

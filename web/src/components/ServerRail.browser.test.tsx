@@ -66,17 +66,27 @@ vi.mock("../messages/notificationSettings.ts", async (importOriginal) => ({
 vi.mock("./navigationDrawer.ts", () => ({
   useNavigationDrawer: () => ({ open: false, keepOpen: undefined }),
 }));
-// A menu shows only whose it is and what heads it (`intro`).
+// A menu shows only whose it is, what heads it (`intro`) and the labels
+// of the server's own entries (`extra`).
 vi.mock("./RowMenu.tsx", () => ({
   NotificationRowMenu: ({
     target,
     intro,
+    extra = [],
   }: {
     target: { id: string };
     intro?: ReactNode;
+    extra?: { label?: string }[];
   }) => (
     <div className="menu" data-for={target.id}>
       {intro ? <div className="menu-intro">{intro}</div> : null}
+      {extra.map((entry, index) =>
+        entry.label ? (
+          <span key={index} className="menu-extra">
+            {entry.label}
+          </span>
+        ) : null,
+      )}
     </div>
   ),
 }));
@@ -94,6 +104,7 @@ vi.mock("../servers/api.ts", async (importOriginal) => ({
 
 import { scopeGeneration } from "../auth/scope.ts";
 import { useLastChannel } from "../servers/lastChannel.ts";
+import { endPreview, startPreview } from "../servers/preview.ts";
 import { serverKeys } from "../servers/queries.ts";
 import { applyVoiceSnap, resetVoiceRoster } from "../voice/roster.ts";
 import { IDLE_VOICE, useVoice } from "../voice/voiceStore.ts";
@@ -209,7 +220,10 @@ beforeEach(() => {
   useVoice.setState({ ...IDLE_VOICE });
   useLastChannel.setState({ byUser: {} });
 });
-afterEach(() => vi.useRealTimers());
+afterEach(() => {
+  vi.useRealTimers();
+  endPreview();
+});
 
 describe("a server tile on the rail", () => {
   it("shows a speaker while someone is in a voice channel, the on-air sign while someone is live, and nothing otherwise", async () => {
@@ -471,6 +485,30 @@ describe("a server tile on the rail", () => {
     await userEvent.click(tile("Lesekreis")!, { button: "right" });
     await expect.poll(() => menu(lesekreis.id)).not.toBeNull();
     expect(menu(lesekreis.id)?.querySelector(".menu-intro")).toBeNull();
+  });
+
+  // GEL-110: a role preview changes nothing, from the rail neither.
+  it("offers no invite and no leaving while the server is previewed", async () => {
+    const manager = { ...wohnzimmer, permissions: ["create_invites" as const] };
+    await mount(
+      <ServerList servers={[manager, lesekreis]} activeId={undefined} />,
+    );
+    const extra = (id: string) =>
+      [
+        ...(document
+          .querySelector(`.menu[data-for="${id}"]`)
+          ?.querySelectorAll(".menu-extra") ?? []),
+      ].map((entry) => entry.textContent);
+    await userEvent.click(tile("Wohnzimmer")!, { button: "right" });
+    await expect
+      .poll(() => extra(manager.id))
+      .toEqual(["Leute einladen", "Server verlassen"]);
+
+    startPreview({ server: manager.id, roles: [] });
+    await expect.poll(() => extra(manager.id)).toEqual([]);
+    // Another server's menu stays as it is.
+    await userEvent.click(tile("Lesekreis")!, { button: "right" });
+    await expect.poll(() => extra(lesekreis.id)).toEqual(["Server verlassen"]);
   });
 
   it("leads to the overview once the channel it remembered is gone", async () => {

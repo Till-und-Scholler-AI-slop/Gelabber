@@ -10,6 +10,9 @@ import type { VoiceState } from "./session.ts";
 const fixture = vi.hoisted(() => ({
   voice: {} as VoiceState,
   server: undefined as ServerDetail | undefined,
+  /** What a role preview of the server shows (GEL-110): `useServer` hands
+   * it out, `useRawServer` the server as the API sent it. */
+  previewed: undefined as ServerDetail | undefined,
   requestedServer: undefined as string | undefined,
   roster: {} as Record<string, Record<string, VoiceFlags>>,
   live: {} as Record<
@@ -51,6 +54,10 @@ vi.mock("../auth/session.ts", () => signedIn);
 vi.mock("../auth/store.ts", () => signedIn);
 vi.mock("../servers/queries.ts", () => ({
   useServer: (id: string | undefined) => {
+    fixture.requestedServer = id;
+    return { data: fixture.previewed ?? fixture.server };
+  },
+  useRawServer: (id: string | undefined) => {
     fixture.requestedServer = id;
     return { data: fixture.server };
   },
@@ -228,6 +235,7 @@ beforeEach(() => {
     b: { stage: { bob: { s: true } } },
   };
   fixture.server = undefined;
+  fixture.previewed = undefined;
   fixture.requestedServer = undefined;
   fixture.width = null;
   // A desktop browser: the capture controls depend on what the client can do.
@@ -733,6 +741,18 @@ describe("active media UI", () => {
     fixture.server.permissions = ["go_live"];
     expect(entry(menu(), "Live gehen")).not.toContain("aria-disabled");
     expect(entry(menu(), "Live gehen")).toContain("Sehen alle im Sprachkanal");
+  });
+  it("keeps the running call's own rights during a role preview (GEL-110)", () => {
+    Object.assign(fixture.voice, {
+      status: "joined",
+      serverId: "a",
+      channelId: "stage",
+      channelName: "Voice A",
+    });
+    fixture.server = { ...server, permissions: ["go_live"] };
+    fixture.previewed = { ...server, permissions: [] };
+    const html = renderToStaticMarkup(<VoiceSessionControls />);
+    expect(control(html, "Live gehen")).not.toContain("opacity-50");
   });
   it("adds one speaker for the Live's sound while a Live plays", () => {
     Object.assign(fixture.voice, {

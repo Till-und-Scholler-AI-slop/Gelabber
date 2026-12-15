@@ -293,6 +293,10 @@ mod tests {
         assert!(!session::join(&ctx, &mut app, id(HOME), id(VOICE)));
         session::ask(&ctx, &mut app, session::Join::new(id(HOME), id(VOICE)));
         assert_eq!(call.join_attempts(), 0);
+        // "Erneut versuchen" of the user's own call joins again as the
+        // user: the preview leaves the call as it is.
+        session::retry(&ctx, &mut app, id(HOME), id(VOICE));
+        assert_eq!(call.join_attempts(), 1);
 
         client.end_preview();
         assert!(session::can_join(&app, id(HOME)));

@@ -63,6 +63,20 @@ pub fn join(ctx: &egui::Context, app: &mut AppCtx, server: Uuid, channel: Uuid) 
     true
 }
 
+/// "Erneut versuchen" for the user's own failed or lost call: it joins
+/// again as the user, by the user's own rights, so a preview of the
+/// server as a role (GEL-110) holds it back no more than it holds back
+/// the running call.
+pub fn retry(ctx: &egui::Context, app: &mut AppCtx, server: Uuid, channel: Uuid) {
+    let allowed = app.client.with_state(|s| {
+        s.raw_server(server)
+            .is_none_or(|v| v.can(Permission::JoinVoice))
+    });
+    if allowed {
+        offer(ctx, app, Join::new(server, channel));
+    }
+}
+
 /// [`join`], and the channel's page opens with it, as "Beitreten" on the
 /// page leaves the user there.
 pub fn join_and_open(ctx: &egui::Context, app: &mut AppCtx, server: Uuid, channel: Uuid) {
@@ -100,6 +114,11 @@ pub fn ask(ctx: &egui::Context, app: &mut AppCtx, join: Join) {
     if app.client.with_state(|s| s.previewing(join.server)) {
         return;
     }
+    offer(ctx, app, join);
+}
+
+/// [`ask`] without the preview's refusal.
+fn offer(ctx: &egui::Context, app: &mut AppCtx, join: Join) {
     let here = app.call.with_state(joined);
     match app.client.with_state(|s| s.seat_elsewhere(here)) {
         Some((_, channel)) => {

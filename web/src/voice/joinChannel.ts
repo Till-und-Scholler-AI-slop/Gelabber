@@ -52,6 +52,19 @@ export function joinChannel(
 export function joinCall(input: CallInput, joined?: () => void): void {
   // A role preview sends nothing, a call included (GEL-110).
   if (previewing(input.serverId)) return;
+  offerJoin(input, joined);
+}
+
+/**
+ * "Erneut versuchen" for the user's own failed or lost call: it joins
+ * again as the user, so a role preview of its server holds it back no
+ * more than it holds back the running call (GEL-110).
+ */
+export function retryCall(input: CallInput): void {
+  offerJoin(input);
+}
+
+function offerJoin(input: CallInput, joined?: () => void): void {
   const self = useSession.getState().user?.id;
   const state = useVoice.getState();
   const here =

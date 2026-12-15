@@ -4,7 +4,12 @@ const session = vi.hoisted(() => ({ joinVoice: vi.fn() }));
 vi.mock("./session.ts", () => session);
 
 import { endPreview, startPreview } from "../servers/preview.ts";
-import { canJoinVoice, joinCall, joinChannel } from "./joinChannel.ts";
+import {
+  canJoinVoice,
+  joinCall,
+  joinChannel,
+  retryCall,
+} from "./joinChannel.ts";
 
 beforeEach(() => session.joinVoice.mockClear());
 afterEach(() => endPreview());
@@ -51,5 +56,15 @@ describe("joining a voice channel", () => {
     startPreview({ server: "s2", roles: [] });
     expect(joinChannel(owner, sofa)).toBe(true);
     expect(session.joinVoice).toHaveBeenCalledTimes(1);
+  });
+
+  // The call bar's "Erneut versuchen": the user's own call, which a
+  // preview leaves as it is.
+  it("tries the own call again while its server is previewed", () => {
+    startPreview({ server: "s1", roles: [] });
+    retryCall({ serverId: "s1", channelId: "sofa", channelName: "Sofa" });
+    expect(session.joinVoice.mock.calls).toEqual([
+      [{ serverId: "s1", channelId: "sofa", channelName: "Sofa" }],
+    ]);
   });
 });

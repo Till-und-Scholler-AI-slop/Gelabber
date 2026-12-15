@@ -20,6 +20,7 @@ vi.mock("./session.ts", () => ({
 }));
 vi.mock("../servers/queries.ts", () => ({
   useServer: () => ({ data: { permissions: ["go_live"] } }),
+  useRawServer: () => ({ data: { permissions: ["go_live"] } }),
 }));
 vi.mock("@tanstack/react-router", () => ({
   Link: ({ children }: { children: ReactNode }) => <a>{children}</a>,

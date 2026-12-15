@@ -25,6 +25,7 @@ vi.mock("./session.ts", () => ({
 }));
 vi.mock("../servers/queries.ts", () => ({
   useServer: () => ({ data: { permissions: ["go_live"] } }),
+  useRawServer: () => ({ data: { permissions: ["go_live"] } }),
 }));
 // VoiceRoom reads the user through session.ts, useUserId through store.ts,
 // so both hand out the same one.

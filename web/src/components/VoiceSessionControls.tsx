@@ -7,7 +7,7 @@ import { voice as texts } from "../i18n/catalogs/voice.ts";
 import { compareNames } from "../i18n/format.ts";
 import { pageZoom } from "../interface/zoom.ts";
 import { can } from "../servers/permissions.ts";
-import { useServer } from "../servers/queries.ts";
+import { useRawServer } from "../servers/queries.ts";
 import {
   dismissLostCall,
   leaveVoice,
@@ -15,7 +15,7 @@ import {
   useVoice,
   type VoiceState,
 } from "../voice/session.ts";
-import { joinCall } from "../voice/joinChannel.ts";
+import { retryCall } from "../voice/joinChannel.ts";
 import { hasActiveMedia } from "../voice/voiceStore.ts";
 import { HoldToTalk, VoiceControls } from "./VoiceControls.tsx";
 import {
@@ -81,7 +81,9 @@ export function VoiceSessionControls() {
   // Leaving, the bar slides away as it was, not emptied by the leave.
   const [voice] = useLastOpen(visible, [session] as const);
   const presence = usePresence(visible, dockRef);
-  const { data: server } = useServer(voice.serverId ?? undefined);
+  // The running call's own rights, as the API sent them: a role preview
+  // of the server leaves the call as it is (GEL-110).
+  const { data: server } = useRawServer(voice.serverId ?? undefined);
   const [dismissed, setDismissed] = useState<ReadonlySet<string>>(new Set());
   useCallShortcuts(session.status === "joined");
   const lost = voice.status !== "joined" ? voice.lostCall : null;
@@ -173,7 +175,7 @@ export function VoiceSessionControls() {
             {lostCallDiagnosable(lost.cause) ? <LostCallDetails /> : null}
             <Button
               onClick={() =>
-                joinCall({
+                retryCall({
                   serverId: lost.serverId,
                   channelId: lost.channelId,
                   channelName: lost.channelName,
@@ -348,7 +350,7 @@ function CallStatus({
       {voice.connection === "failed" ? (
         <Button
           onClick={() =>
-            joinCall({
+            retryCall({
               serverId: joined.serverId,
               channelId: joined.channelId,
               channelName: channel,
