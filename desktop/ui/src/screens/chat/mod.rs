@@ -308,6 +308,12 @@ struct Conversation {
     /// leaves this account out although it holds `send_messages` (GEL-92):
     /// the composer names them.
     only_roles: Option<Vec<String>>,
+    /// A preview of the server as a role runs (GEL-110): nothing is sent
+    /// or changed, and the messages take no actions.
+    preview: bool,
+    /// The previewed role writes here: the composer says nothing is sent
+    /// instead of why one cannot write.
+    preview_writes: bool,
     /// Add reactions: `Server::may_react` in a server (GEL-329), no flag
     /// in a DM. Taking one's own away needs none.
     can_react: bool,
@@ -528,6 +534,7 @@ fn show_conversation(ui: &mut Ui, app: &mut AppCtx, conv: Conversation) -> bool 
         bottom: if column { 12.0 } else { composer::BOTTOM },
         can_send: conv.can_send,
         only_roles: conv.only_roles.as_deref(),
+        preview: conv.preview_writes,
         can_send_files: conv.can_send_files,
         gifs,
         members: &conv.members,
@@ -625,6 +632,7 @@ fn show_conversation(ui: &mut Ui, app: &mut AppCtx, conv: Conversation) -> bool 
             can_send: conv.can_send,
             can_react: conv.can_react,
             can_moderate: conv.can_moderate,
+            actions: !conv.preview,
             start: conv.start.clone(),
             now,
             images: app.images,
@@ -692,6 +700,7 @@ fn show_conversation(ui: &mut Ui, app: &mut AppCtx, conv: Conversation) -> bool 
             can_send: conv.can_send,
             can_react: conv.can_react,
             can_moderate: conv.can_moderate,
+            actions: !conv.preview,
             start: conv.start.clone(),
             now,
             images: app.images,

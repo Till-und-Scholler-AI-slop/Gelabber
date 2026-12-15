@@ -179,7 +179,9 @@ pub fn show(
             can_invite,
             can_manage,
             can_settings,
-            detail.server.role == gelabber_client::Role::Owner,
+            // A preview of the server as a role (GEL-110) leaves nothing.
+            detail.server.role == gelabber_client::Role::Owner
+                || app.client.with_state(|s| s.previewing(server)),
         );
     }
 
@@ -1156,7 +1158,8 @@ fn server_menu(
     can_invite: bool,
     can_manage: bool,
     can_settings: bool,
-    owner: bool,
+    // No "Server verlassen": the owner's, or a preview's (GEL-110).
+    stays: bool,
 ) {
     /// The one red row.
     const LEAVE: u8 = 5;
@@ -1178,7 +1181,7 @@ fn server_menu(
     } else {
         items.push((Icon::Users, shell::server_menu_members(), 4));
     }
-    if !owner {
+    if !stays {
         items.push((Icon::ArrowRight, shell::server_menu_leave(), LEAVE));
     }
     let width = anchor.width().max(208.0);

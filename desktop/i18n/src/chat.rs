@@ -72,6 +72,9 @@ crate::strings! {
 
     // Composer.
     composer_read_only = "Du kannst in diesem Kanal nicht schreiben." | "You can’t write in this channel.";
+    /// The composer of a channel the previewed role writes in (GEL-110):
+    /// nothing is sent during a preview.
+    composer_preview = "Vorschau: Hier wird nichts gesendet." | "Preview: nothing is sent here.";
     composer_show_unsent = "Anzeigen" | "Show";
     /// The reply strip: `{name}` goes into the `<b>` piece.
     composer_reply_to = "Antwort an <b>{name}</b>" | "Replying to <b>{name}</b>";

@@ -36,9 +36,7 @@ fn entries(app: &AppCtx, server: Uuid) -> (Vec<Entry>, bool, Option<(Uuid, Uuid)
                 .and_then(|d| d.members.iter().find(|m| m.user_id == *u))
                 .map_or(texts::people_someone().to_owned(), |m| m.name.clone())
         };
-        let allowed = s
-            .server(server)
-            .is_none_or(|v| v.can(gelabber_client::Permission::JoinVoice));
+        let allowed = super::session::may_join(s, server);
         let mut out: Vec<Entry> = s
             .live
             .get(&server)

@@ -505,15 +505,17 @@ impl Inner {
     /// What `server` lets this account do in a call in `channel` (GEL-84),
     /// once the server list holds it. Whether one speaks there also
     /// follows the channel's "Sprechen" list (GEL-92) once the server's
-    /// channels are loaded; until then the list holds nobody back.
+    /// channels are loaded; until then the list holds nobody back. A
+    /// preview of the server (GEL-110) does not change the running call:
+    /// it reads the server as the API sent it.
     pub(crate) fn rights_in(&self, server: Uuid, channel: Uuid) -> Option<VoiceRights> {
         let version = self.client.http().server_version();
         self.client.with_state(|s| {
-            let talk = match (s.detail(server), s.me()) {
+            let talk = match (s.raw_detail(server), s.me()) {
                 (Some(detail), Some(me)) => detail.talks_in(channel, me.id),
                 _ => Talk::Yes,
             };
-            s.server(server)
+            s.raw_server(server)
                 .map(|v| v.voice_rights(version.as_deref(), &talk))
         })
     }

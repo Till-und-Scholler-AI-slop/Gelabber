@@ -287,6 +287,20 @@ fn jump_offset(y: f32, content: f32, view: f32) -> f32 {
     (y - 64.0).min(content - view).max(0.0)
 }
 
+/// Where [`open_role`] leaves the role to choose.
+fn role_asked() -> Id {
+    Id::unique("gelabber-server-settings-role")
+}
+
+/// Opens Server settings › Rollen of `server` with `role` chosen (`None`:
+/// "Alle Mitglieder"), where "Beenden" of a preview goes back to
+/// (GEL-110).
+pub(crate) fn open_role(ctx: &egui::Context, app: &mut AppCtx, server: Uuid, role: Option<Uuid>) {
+    ctx.data_mut(|d| d.insert_temp(role_asked(), (server, role)));
+    app.nav
+        .navigate(&format!("/s/{server}/settings#server-settings-rollen"));
+}
+
 fn state(ctx: &egui::Context) -> Arc<Mutex<State>> {
     let id = Id::unique("gelabber-server-settings");
     ctx.data_mut(|d| {
@@ -346,12 +360,24 @@ pub fn page(ui: &mut Ui, app: &mut AppCtx, server: Uuid) {
             ..State::default()
         };
     }
+    // "Beenden" of a preview chose a role to come back to (GEL-110).
+    if let Some(role) = ctx.data_mut(|d| d.remove_temp::<(Uuid, Option<Uuid>)>(role_asked()))
+        && role.0 == server
+    {
+        s.roles.choose(role.1);
+        s.from_address = Some("rollen");
+    }
     let manage = detail.server.can(Permission::ManageServer);
     let moderate = detail.server.can(Permission::ModerateMembers);
     let owner = detail.server.role == Role::Owner;
     let directory = crate::screens::discover::answered(&ctx, app);
     let directory_on = directory == Some(true);
-    let shown = sections(&detail.server, directory);
+    let mut shown = sections(&detail.server, directory);
+    // A preview of the server as a role (GEL-110) shows a member's
+    // settings, which change nothing: no "Server verlassen".
+    if app.client.with_state(|s| s.previewing(server)) {
+        shown.retain(|id| *id != "gefahrenzone");
+    }
     let shows = |id: &str| shown.contains(&id);
     let languages = if directory_on && shows("verzeichnis") {
         crate::screens::discover::languages(&ctx, app)

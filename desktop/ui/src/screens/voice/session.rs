@@ -39,14 +39,16 @@ pub fn own_seat(app: &AppCtx, server: Uuid) -> Option<(Uuid, bool, bool)> {
 }
 
 /// Whether the signed-in user may join `server`'s voice channels; a server
-/// still loading counts as allowed, as its room does.
+/// still loading counts as allowed, as its room does. Never during a
+/// preview of the server as a role (GEL-110).
 pub fn can_join(app: &AppCtx, server: Uuid) -> bool {
     app.client.with_state(|s| may_join(s, server))
 }
 
-fn may_join(s: &State, server: Uuid) -> bool {
-    s.server(server)
-        .is_none_or(|v| v.can(Permission::JoinVoice))
+pub(crate) fn may_join(s: &State, server: Uuid) -> bool {
+    !s.previewing(server)
+        && s.server(server)
+            .is_none_or(|v| v.can(Permission::JoinVoice))
 }
 
 /// Joins `channel` on `server`, or moves the running call there (web
@@ -95,6 +97,9 @@ impl Join {
 /// otherwise the join starts. A rejoin nobody asked for (a start's, a new
 /// socket's) never asks.
 pub fn ask(ctx: &egui::Context, app: &mut AppCtx, join: Join) {
+    if app.client.with_state(|s| s.previewing(join.server)) {
+        return;
+    }
     let here = app.call.with_state(joined);
     match app.client.with_state(|s| s.seat_elsewhere(here)) {
         Some((_, channel)) => {
@@ -266,6 +271,9 @@ pub struct Room {
     pub elsewhere: bool,
     pub elsewhere_name: Option<String>,
     pub allowed: bool,
+    /// A preview of the server as a role runs (GEL-110): not `allowed`,
+    /// and the page says why.
+    pub preview: bool,
     pub can_live: bool,
     /// `create_invites`: an empty room asks for company (GEL-327).
     pub may_invite: bool,
@@ -361,6 +369,7 @@ pub fn build_for(
         elsewhere,
         elsewhere_name,
         allowed,
+        preview: s.previewing(server),
         can_live,
         may_invite,
         me,

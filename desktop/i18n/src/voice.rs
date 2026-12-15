@@ -232,6 +232,10 @@ crate::strings! {
         | "Switch here";
     room_no_permission = "Keine Berechtigung für Sprachkanäle."
         | "No permission for voice channels.";
+    /// A voice channel's page during a preview (GEL-110), in place of
+    /// "Beitreten".
+    room_preview = "Vorschau: Sprachkanäle lassen sich nicht betreten."
+        | "Preview: voice channels can’t be joined.";
     room_test_microphone = "Mikrofon testen"
         | "Test microphone";
     room_ask_company = "Fehlt noch jemand?"

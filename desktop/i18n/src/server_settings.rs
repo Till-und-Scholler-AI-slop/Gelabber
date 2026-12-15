@@ -148,6 +148,16 @@ crate::strings! {
     roles_members_none_found = "Niemand gefunden." | "Nobody found.";
     roles_members_limit = "Höchstens 50 auf einmal." | "At most 50 at once.";
     roles_members_confirm = "Hinzufügen" | "Add";
+    /// The role editor's button that previews the server as the role
+    /// (GEL-110).
+    roles_preview = "Als diese Rolle ansehen" | "View as this role";
+    /// The channels a custom role adds to "Alle Mitglieder" (GEL-110).
+    roles_reach_unlocks = "Schaltet frei" | "Unlocks";
+    /// The channels "Alle Mitglieder" sees (GEL-110).
+    roles_reach_sees = "Sieht" | "Sees";
+    roles_reach_writes = "Darf schreiben in" | "May write in";
+    roles_reach_speaks = "Darf sprechen in" | "May speak in";
+    roles_reach_none = "Keine Kanäle" | "No channels";
 
     invites_hint = "Alle aktiven Links. Neue Links erstellt, wer das Recht „Einladen“ hat."
         | "All active links. Anyone with the “Create invites” permission can create links.";

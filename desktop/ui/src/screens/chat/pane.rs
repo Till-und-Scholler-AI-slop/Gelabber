@@ -226,6 +226,9 @@ pub struct ListInput<'a> {
     pub can_send: bool,
     pub can_react: bool,
     pub can_moderate: bool,
+    /// The rows' bars, menus and reactions; off during a preview of the
+    /// server as a role (GEL-110), which changes nothing.
+    pub actions: bool,
     pub start: Start,
     pub now: DateTime<Utc>,
     pub images: &'a Images,
@@ -534,7 +537,7 @@ fn make_cx<'a>(item: &'a Item<'a>, input: &'a ListInput<'a>, snap: &'a Snap) -> 
                 .http
                 .gif_media_url(g.still.as_deref().unwrap_or(&g.url))
         }),
-        actions: true,
+        actions: input.actions,
         quick: input.quick,
         shift: input.shift,
         pad_x: input.pad_x,

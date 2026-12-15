@@ -14,6 +14,7 @@ pub mod network;
 pub mod oidc;
 mod outbox;
 pub mod presence;
+pub mod preview;
 pub mod rank;
 pub mod store;
 pub mod version;
@@ -31,6 +32,7 @@ pub use gateway::{FocusClaim, Gateway, GatewayConfig, GatewayEvent, GatewayStatu
 pub use http::{ApiError, Download, DownloadError, Http, LimitScope, error_message};
 pub use models::*;
 pub use network::NetworkFault;
+pub use preview::{Preview, preview_detail};
 pub use store::{
     ChannelMessages, Notice, OpState, OutgoingFile, PendingMessage, SendError, SendStatus, Session,
     SessionEnd, State, StoredSend, View, VoiceOccupant, VoiceSelf,
@@ -368,9 +370,27 @@ impl Client {
 
     /// Writes the state and repaints. Never call while holding [`Self::state`].
     fn write<R>(&self, change: impl FnOnce(&mut State) -> R) -> R {
-        let out = change(&mut self.inner.state.write());
+        let out = {
+            let mut state = self.inner.state.write();
+            let out = change(&mut state);
+            state.relens();
+            out
+        };
         self.repaint();
         out
+    }
+
+    /// Shows `server` as a member holding only "Alle Mitglieder" and
+    /// `roles` would see it (GEL-110), until [`Self::end_preview`]: what
+    /// the screens read of it ([`State::detail`]) is lensed. Nothing is
+    /// asked of the server.
+    pub fn start_preview(&self, server: uuid::Uuid, roles: Vec<uuid::Uuid>) {
+        self.write(|s| s.start_preview(server, roles));
+    }
+
+    /// Ends the running preview, whichever server it shows (GEL-110).
+    pub fn end_preview(&self) {
+        self.write(|s| s.preview = None);
     }
 
     /// The account the state belongs to now; see [`Self::write_in`].
@@ -383,7 +403,9 @@ impl Client {
     fn write_in<R>(&self, epoch: u64, change: impl FnOnce(&mut State) -> R) -> Option<R> {
         let out = {
             let mut state = self.inner.state.write();
-            (state.epoch == epoch).then(|| change(&mut state))
+            let out = (state.epoch == epoch).then(|| change(&mut state));
+            state.relens();
+            out
         };
         if out.is_some() {
             self.repaint();

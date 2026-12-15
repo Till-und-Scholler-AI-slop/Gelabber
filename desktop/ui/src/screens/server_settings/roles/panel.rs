@@ -81,6 +81,8 @@ pub(super) fn base_panel(
         };
         request(ui.ctx(), app, r, (actor, detail), in_voice, flip, true);
     }
+    ui.add_space(24.0);
+    super::reach::reach(ui, app, detail, None);
 }
 
 pub(super) fn custom_panel(
@@ -177,7 +179,11 @@ pub(super) fn custom_panel(
     );
     ui.add_space(16.0);
     match r.tab {
-        Tab::Settings => settings_tab(ui, app, r, (actor, detail), in_voice, role, offer),
+        Tab::Settings => {
+            settings_tab(ui, app, r, (actor, detail), in_voice, role, offer);
+            ui.add_space(24.0);
+            super::reach::reach(ui, app, detail, Some(role.id));
+        }
         Tab::Members => members_tab(ui, app, r, (actor, detail), role),
     }
     if let Some(i) = tab {
