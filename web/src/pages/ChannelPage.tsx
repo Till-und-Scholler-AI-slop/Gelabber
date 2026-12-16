@@ -51,6 +51,7 @@ import {
   talksIn,
 } from "../servers/roles.ts";
 import { channelOrder } from "../servers/rows.ts";
+import { timeoutSentence, useActiveTimeout } from "../servers/timeout.ts";
 import type { Channel, ServerDetail } from "../servers/types.ts";
 import { useTypingInput } from "../ws/useLive.ts";
 
@@ -256,13 +257,16 @@ function TextChat({
   const talk = voice ? null : talksIn(server, userId, channel);
   const held = can(server, "send_messages");
   const writes = held && (talk === null || talk.talks);
-  const readOnlyNote =
-    held && talk && !talk.talks
+  // A timeout (GEL-113) holds back writing and reacting until it ends.
+  const timeout = useActiveTimeout(server.timeout_until);
+  const readOnlyNote = timeout
+    ? timeoutSentence(timeout)
+    : held && talk && !talk.talks
       ? onlyRolesNote("write", talk.roles)
       : preview && writes
         ? tr("preview.composer")
         : undefined;
-  const canWrite = writes && !preview;
+  const canWrite = writes && !preview && !timeout;
   const typing = useTypingInput(server.id, channel.id, canWrite);
   const members = useMemo(
     () => server.members.map((m) => ({ id: m.user_id, name: m.name })),
@@ -319,8 +323,8 @@ function TextChat({
           canSend={canWrite}
           readOnlyNote={readOnlyNote}
           preview={preview ? { writes } : undefined}
-          canReact={!preview && can(server, "add_reactions")}
-          canSendFiles={!preview && can(server, "send_files")}
+          canReact={!preview && !timeout && can(server, "add_reactions")}
+          canSendFiles={!preview && !timeout && can(server, "send_files")}
           canModerate={can(server, "manage_messages")}
           canMentionEveryone={can(server, "mention_everyone")}
           members={members}

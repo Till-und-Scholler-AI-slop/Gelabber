@@ -4,6 +4,7 @@
 
 import { translate, type Catalog, type ParamValue } from "../i18n/catalog.ts";
 import { serverSettings } from "../i18n/catalogs/serverSettings.ts";
+import { formatUntil } from "../i18n/format.ts";
 import { PERMISSIONS } from "./permissions.ts";
 import type { AuditEntry, AuditKind, AuditValue } from "./types.ts";
 
@@ -37,6 +38,9 @@ type Action = {
   renamed?: Extract<Key, `audit.renamed.${string}`>;
   /** Fields that read differently for this action. */
   fields?: Record<string, Field>;
+  /** The field whose new value, a time, the sentence names as `{until}`;
+   * it gets no line of its own. */
+  until?: string;
 };
 
 const say = translate as (
@@ -100,6 +104,11 @@ const ACTIONS: Record<string, Action> = {
   "member.ban": { sentence: "audit.action.member.ban" },
   "member.unban": { sentence: "audit.action.member.unban" },
   "member.prune": { sentence: "audit.action.member.prune" },
+  "member.timeout": {
+    sentence: "audit.action.member.timeout",
+    until: "timeout_until",
+  },
+  "member.timeout_lift": { sentence: "audit.action.member.timeoutLift" },
   "role.create": { sentence: "audit.action.role.create" },
   "role.update": {
     sentence: "audit.action.role.update",
@@ -201,7 +210,12 @@ export type AuditText = {
 /** The sentence and change lines of an entry, in the interface's language. */
 export function auditText(entry: AuditEntry): AuditText {
   const action = own(ACTIONS, entry.action);
-  const changes = Object.entries(entry.changes ?? {});
+  const end = action?.until
+    ? own(entry.changes ?? {}, action.until)?.new
+    : undefined;
+  const changes = Object.entries(entry.changes ?? {}).filter(
+    ([name]) => name !== action?.until,
+  );
   const actor = personName(entry.actor);
   const lines = () =>
     changes.map(([name, change]) =>
@@ -231,6 +245,7 @@ export function auditText(entry: AuditEntry): AuditText {
       actor,
       user: personName(entry.user),
       target: entry.target?.name ?? t("audit.none"),
+      until: typeof end === "string" ? formatUntil(end) : t("audit.none"),
     }),
     changes: lines(),
   };

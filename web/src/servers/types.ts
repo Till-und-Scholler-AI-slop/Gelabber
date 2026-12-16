@@ -43,6 +43,12 @@ export type Server = {
   /** An operator blocked the server: it stays listed, but everything else
    * answers `403 server_blocked`. */
   blocked: boolean;
+  /** The end of the caller's own timeout here (GEL-113): until then they
+   * do not write, react or join voice, while `permissions` still lists
+   * what their roles grant. An end that has passed means nothing
+   * (`activeTimeout`). Absent from a server before v0.20 (remove in
+   * v0.21). */
+  timeout_until?: string | null;
 };
 
 /** A category carries a channel's two role lists (GEL-95): new channels in
@@ -97,6 +103,9 @@ export type Member = Pick<
   role: Role;
   /** The member's custom roles, by position. */
   role_ids: string[];
+  /** The end of the member's timeout (GEL-113), as on `Server`: sent to
+   * moderators for everyone, to anyone else only on their own row. */
+  timeout_until?: string | null;
 };
 
 /** The twelve colours a role can show (GEL-323). */

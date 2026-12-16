@@ -627,3 +627,13 @@ export function CrownIcon(props: IconProps) {
     </svg>
   );
 }
+
+/** A member's running timeout in the member list (GEL-113). */
+export function ClockIcon(props: IconProps) {
+  return (
+    <svg {...base(props)}>
+      <circle cx="12" cy="12" r="9" />
+      <path d="M12 7v5l3 2" />
+    </svg>
+  );
+}

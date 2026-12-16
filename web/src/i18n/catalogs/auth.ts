@@ -108,6 +108,8 @@ export const auth = defineCatalog(
     "error.mentionLimit":
       "Diese Nachricht hat mehr Erwähnungen, als dieser Server erlaubt.",
     "error.nameBlocked": "Dein Name ist auf diesem Server nicht erlaubt.",
+    // Only if the refusal came without its `until` (GEL-113).
+    "error.timedOut": "Du hast auf diesem Server eine Auszeit.",
 
     // Field names inside field messages (auth/rules.ts `FIELD_LABEL`).
     "fieldLabel.email": "E-Mail-Adresse",
@@ -470,6 +472,7 @@ export const auth = defineCatalog(
     "error.mentionLimit":
       "This message has more mentions than this server allows.",
     "error.nameBlocked": "Your name is not allowed on this server.",
+    "error.timedOut": "You have a timeout on this server.",
 
     "fieldLabel.email": "Email address",
     "fieldLabel.password": "Password",

@@ -18,6 +18,7 @@ import {
   formatWholeBytes,
 } from "../i18n/format.ts";
 import type { AttachmentLimits } from "../messages/rules.ts";
+import { timeoutSentence } from "../servers/timeout.ts";
 import type {
   AvatarDecoration,
   ProfileCard,
@@ -652,6 +653,8 @@ export function errorMessage(code: ApiErrorCode): string {
       return translate(auth, "error.mentionLimit");
     case "name_blocked":
       return translate(auth, "error.nameBlocked");
+    case "timed_out":
+      return translate(auth, "error.timedOut");
   }
 }
 
@@ -728,7 +731,8 @@ export function shownReference(
  * The copy of an API error, with what its body adds: a declined request to
  * join names the day from which the person may ask again, a declined
  * friend request when (GEL-265), a message over the server's mention limit
- * that limit (GEL-154); a server fault names its reference.
+ * that limit (GEL-154), a timeout its end (GEL-113); a server fault names
+ * its reference.
  */
 export function apiErrorMessage(
   error: ErrorCopy,
@@ -744,6 +748,10 @@ export function apiErrorMessage(
   const limit = error.body?.limit;
   if (error.code === "too_many_mentions" && typeof limit === "number") {
     return translate(auth, "error.tooManyMentions", { limit });
+  }
+  const until = error.body?.until;
+  if (error.code === "timed_out" && typeof until === "string") {
+    return timeoutSentence(until);
   }
   const reference = shownReference(error);
   if (reference) return translate(auth, "error.server", { reference });

@@ -3,6 +3,8 @@
 // here instead of naming a locale itself. Search folding
 // (`toLocaleLowerCase()`) stays locale-neutral and does not.
 
+import { translate } from "./catalog.ts";
+import { notifications } from "./catalogs/notifications.ts";
 import { currentLocale, intlLocale } from "./locale.ts";
 
 type DateInput = Date | number | string;
@@ -49,6 +51,24 @@ export function formatTime(
     options,
     () => new Intl.DateTimeFormat(intlLocale(currentLocale()), options),
   ).format(toDate(value));
+}
+
+/** "14:30 Uhr" today, else "Mi., 5. Nov., 14:30 Uhr" ("14:30", "Wed 5 Nov,
+ * 14:30" in English). */
+export function formatUntil(until: string): string {
+  const date = new Date(until);
+  const today = new Date();
+  const time = formatTime(date, { hour: "2-digit", minute: "2-digit" });
+  return date.toDateString() === today.toDateString()
+    ? translate(notifications, "until.today", { time })
+    : translate(notifications, "until.later", {
+        date: formatDate(date, {
+          weekday: "short",
+          day: "numeric",
+          month: "short",
+        }),
+        time,
+      });
 }
 
 /** "in 3 Tagen" / "in 3 days", "gestern" / "yesterday" with `numeric: "auto"`. */

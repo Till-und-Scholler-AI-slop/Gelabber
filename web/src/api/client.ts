@@ -94,7 +94,10 @@ export type ApiErrorCode =
    * says how many (GEL-154). */
   | "too_many_mentions"
   /** The person's name contains a word the server blocks (GEL-154). */
-  | "name_blocked";
+  | "name_blocked"
+  /** The caller has a timeout in the server; the body's `until` says
+   * until when (GEL-113). */
+  | "timed_out";
 
 export class ApiError extends Error {
   readonly code: ApiErrorCode;
@@ -492,6 +495,7 @@ const KNOWN_CODES: ReadonlySet<string> = new Set<ApiErrorCode>([
   "administrator_owner_only",
   "too_many_mentions",
   "name_blocked",
+  "timed_out",
 ]);
 
 function toErrorCode(raw: string | undefined): ApiErrorCode {

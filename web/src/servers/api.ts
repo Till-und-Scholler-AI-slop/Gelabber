@@ -199,6 +199,32 @@ export const banMember = (
     },
   });
 
+/** The lengths a timeout may have, in seconds (GEL-113): 60 seconds,
+ * 5 and 10 minutes, an hour, a day, a week. */
+export const TIMEOUT_SECONDS = [60, 300, 600, 3600, 86400, 604800] as const;
+export type TimeoutSeconds = (typeof TIMEOUT_SECONDS)[number];
+
+/** Who gets a timeout, for how long, and why if the moderator said so. */
+export type Timeout = Removal & { seconds: TimeoutSeconds };
+
+/** Sets or replaces the member's timeout; answers its end. */
+export const timeoutMember = (
+  serverId: string,
+  { memberId, seconds, reason }: Timeout,
+) => {
+  const why = reason?.trim();
+  return api<{ timeout_until: string }>(
+    `/servers/${serverId}/members/${memberId}/timeout`,
+    { method: "PUT", body: why ? { seconds, reason: why } : { seconds } },
+  );
+};
+
+/** Ends the member's timeout now; also fine when none runs. */
+export const liftTimeout = (serverId: string, memberId: string) =>
+  api<null>(`/servers/${serverId}/members/${memberId}/timeout`, {
+    method: "DELETE",
+  });
+
 /** The inactivity choices of "Remove inactive members" (GEL-126). */
 export const PRUNE_DAYS = [7, 30, 90] as const;
 export type PruneDays = (typeof PRUNE_DAYS)[number];

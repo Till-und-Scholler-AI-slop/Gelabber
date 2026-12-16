@@ -612,13 +612,23 @@ function onSig(event: SigEvent): void {
   }
 }
 
+/** Why the gateway refused a join, as the error the user is shown. A
+ * timeout's end is not in the frame: its sentence goes without it. */
+const JOIN_REFUSALS: readonly ApiErrorCode[] = [
+  "forbidden",
+  "not_found",
+  "bad_request",
+  "timed_out",
+];
+
 function onErr(err: ErrFrame): void {
   const pending = voice.awaitingJoin;
+  const refusal = JOIN_REFUSALS.find((code) => code === err.e);
   if (
     pending &&
     err.s === pending.serverId &&
     err.c === pending.channelId &&
-    (err.e === "forbidden" || err.e === "not_found" || err.e === "bad_request")
+    refusal
   ) {
     const state = useVoice.getState();
     if (state.channelId === pending.channelId) {
@@ -630,13 +640,7 @@ function onErr(err: ErrFrame): void {
         ...IDLE_VOICE,
         playbackBlocked: state.playbackBlocked,
       });
-      const code: ApiErrorCode =
-        err.e === "forbidden" ||
-        err.e === "not_found" ||
-        err.e === "bad_request"
-          ? err.e
-          : "bad_request";
-      voice.deps?.onError?.(new ApiError(code, 0, errorMessage(code)));
+      voice.deps?.onError?.(new ApiError(refusal, 0, errorMessage(refusal)));
     }
     return;
   }

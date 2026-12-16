@@ -3,7 +3,12 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 const session = vi.hoisted(() => ({ joinVoice: vi.fn() }));
 vi.mock("./session.ts", () => session);
 
+import { useSession } from "../auth/session.ts";
+import { scopeGeneration } from "../auth/scope.ts";
+import { useToasts } from "../components/toasts.ts";
+import { queryClient } from "../queryClient.ts";
 import { endPreview, startPreview } from "../servers/preview.ts";
+import { serverKeys } from "../servers/queries.ts";
 import {
   canJoinVoice,
   joinCall,
@@ -66,5 +71,44 @@ describe("joining a voice channel", () => {
     expect(session.joinVoice.mock.calls).toEqual([
       [{ serverId: "s1", channelId: "sofa", channelName: "Sofa" }],
     ]);
+  });
+});
+
+// GEL-113: a timeout keeps the user out of the server's calls until it ends.
+describe("joining during a timeout", () => {
+  afterEach(() => {
+    vi.useRealTimers();
+    queryClient.clear();
+    useToasts.setState({ toasts: [] });
+    useSession.setState({ status: "unknown", user: null });
+  });
+
+  it("says until when instead of joining, and joins once it ended", () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date(2026, 11, 16, 18, 0));
+    useSession.setState({
+      status: "authenticated",
+      user: { id: "lena", name: "Lena" } as never,
+    });
+    const membership = server("member", ["join_voice"]);
+    queryClient.setQueryData(
+      serverKeys.detail("lena", scopeGeneration(), "s1"),
+      {
+        ...membership,
+        timeout_until: new Date(2026, 11, 16, 18, 30).toISOString(),
+      },
+    );
+
+    joinChannel(membership, sofa);
+    joinCall({ serverId: "s1", channelId: "sofa", channelName: "Sofa" });
+    expect(session.joinVoice).not.toHaveBeenCalled();
+    // Said once: the same toast is not stacked.
+    expect(useToasts.getState().toasts.map((toast) => toast.message)).toEqual([
+      "Du hast eine Auszeit bis 18:30 Uhr.",
+    ]);
+
+    vi.setSystemTime(new Date(2026, 11, 16, 18, 30));
+    joinChannel(membership, sofa);
+    expect(session.joinVoice).toHaveBeenCalledTimes(1);
   });
 });

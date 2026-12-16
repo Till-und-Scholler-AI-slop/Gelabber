@@ -392,6 +392,38 @@ describe("a text channel that lets only some roles write", () => {
   });
 });
 
+// GEL-113: a timeout holds back writing and reacting until it ends, and
+// ends by itself, without the server being read again.
+describe("a member with a timeout", () => {
+  afterEach(() => vi.useRealTimers());
+  const field = () => page.getByRole("textbox", { name: "Nachricht" });
+  const react = () => page.getByRole("button", { name: "Reagieren" });
+
+  it("says until when in place of the field, and gives it back at the end", async () => {
+    vi.useFakeTimers({
+      toFake: ["setTimeout", "clearTimeout", "Date"],
+      shouldAdvanceTime: true,
+    });
+    vi.setSystemTime(new Date(2026, 11, 16, 18, 0));
+    served = {
+      ...server(["allgemein"]),
+      permissions: ["send_messages", "add_reactions"],
+      timeout_until: new Date(2026, 11, 16, 18, 30).toISOString(),
+    };
+    await mount("allgemein");
+    await expect
+      .element(page.getByText("Du hast eine Auszeit bis 18:30 Uhr."))
+      .toBeVisible();
+    expect(field().query()).toBeNull();
+    expect(react().query()).toBeNull();
+
+    await vi.advanceTimersByTimeAsync(30 * 60_000);
+    await expect.element(field()).toBeVisible();
+    await expect.element(react()).toBeVisible();
+    expect(page.getByText(/Auszeit/).query()).toBeNull();
+  });
+});
+
 // GEL-103: the start says whom a limited channel is for and offers the
 // next step.
 describe("the start of a channel", () => {

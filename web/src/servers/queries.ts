@@ -28,6 +28,7 @@ import {
 } from "../auth/scope.ts";
 import { notify, notifyError } from "../components/toasts.ts";
 import { translate } from "../i18n/catalog.ts";
+import { formatUntil } from "../i18n/format.ts";
 import { servers } from "../i18n/catalogs/servers.ts";
 import type { ProfileChange } from "../profile/changes.ts";
 import { randomUuid } from "../lib/uuid.ts";
@@ -344,6 +345,7 @@ function toListItem(detail: ServerDetail): Server {
     permissions,
     member_permissions,
     blocked,
+    timeout_until,
   } = detail;
   return {
     id,
@@ -355,6 +357,7 @@ function toListItem(detail: ServerDetail): Server {
     permissions,
     member_permissions,
     blocked,
+    timeout_until,
   };
 }
 
@@ -1563,6 +1566,80 @@ export function banMemberOptions(client: QueryClient, serverId: string) {
 export function useBanMember(serverId: string) {
   const client = useQueryClient();
   return useMutation(banMemberOptions(client, serverId));
+}
+
+/** Writes a member's timeout as the server answered it (GEL-113): its end,
+ * or `null` once lifted. Answers the member's name, for the toast. */
+function setMemberTimeout(
+  client: QueryClient,
+  ctx: { userId: string; generation: number },
+  serverId: string,
+  memberId: string,
+  until: string | null,
+): string | undefined {
+  patchDetail(client, ctx.userId, ctx.generation, serverId, (detail) => ({
+    ...detail,
+    members: detail.members.map((member) =>
+      member.user_id === memberId
+        ? { ...member, timeout_until: until }
+        : member,
+    ),
+  }));
+  return client
+    .getQueryData<ServerDetail>(
+      serverKeys.detail(ctx.userId, ctx.generation, serverId),
+    )
+    ?.members.find((member) => member.user_id === memberId)?.name;
+}
+
+/** Gives a member a timeout, or a new end for the one running. */
+export function useTimeoutMember(serverId: string) {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: (timeout: remote.Timeout) =>
+      remote.timeoutMember(serverId, timeout),
+    onMutate: () => takeStamp(),
+    onSuccess: ({ timeout_until }, { memberId }, ctx) => {
+      if (!stampHolds(ctx)) return;
+      const name = setMemberTimeout(
+        client,
+        ctx,
+        serverId,
+        memberId,
+        timeout_until,
+      );
+      if (name)
+        notify(
+          translate(servers, "member.timedOut", {
+            name,
+            time: formatUntil(timeout_until),
+          }),
+        );
+      refreshAudit(client, ctx, serverId);
+    },
+    onError: (error, _timeout, ctx) => {
+      if (!stampHolds(ctx)) return;
+      notifyError(error, translate(servers, "error.timeoutNotGiven"));
+    },
+  });
+}
+
+export function useLiftTimeout(serverId: string) {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: (memberId: string) => remote.liftTimeout(serverId, memberId),
+    onMutate: () => takeStamp(),
+    onSuccess: (_data, memberId, ctx) => {
+      if (!stampHolds(ctx)) return;
+      const name = setMemberTimeout(client, ctx, serverId, memberId, null);
+      if (name) notify(translate(servers, "member.timeoutLifted", { name }));
+      refreshAudit(client, ctx, serverId);
+    },
+    onError: (error, _memberId, ctx) => {
+      if (!stampHolds(ctx)) return;
+      notifyError(error, translate(servers, "error.timeoutNotLifted"));
+    },
+  });
 }
 
 /** How many members a prune would remove; read afresh each time the
