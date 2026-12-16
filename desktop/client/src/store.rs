@@ -390,6 +390,9 @@ pub struct State {
     /// and dropped.
     pub(crate) notice_reads_sent: u64,
     pub(crate) notice_read_written: u64,
+    /// Bumped by every `oc` and every recovery after a (re)connect: the
+    /// operator counts on screen read themselves again (GEL-172).
+    pub operator_changes: u64,
     /// The server as a role would see it (GEL-110), while that preview
     /// runs; never kept, and gone with the account's data.
     pub(crate) preview: Option<Preview>,

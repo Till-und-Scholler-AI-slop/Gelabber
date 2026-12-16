@@ -2244,6 +2244,24 @@ impl FeedbackStatus {
     };
 }
 
+// ------------------------------------------------------------------ operator
+
+/// What waits for the operators in `GET /api/operator` (GEL-172). The
+/// overview has more; only these two are read, which servers one minor
+/// version older send too.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize)]
+pub struct OperatorCounts {
+    pub open_reports: i64,
+    pub open_feedback: i64,
+}
+
+impl OperatorCounts {
+    /// Open reports and open feedback entries together.
+    pub fn open(self) -> i64 {
+        self.open_reports + self.open_feedback
+    }
+}
+
 /// Idee, Problem or Lob.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -2771,6 +2789,10 @@ pub enum ServerFrame {
     /// The user blocked or unblocked someone (#565): fetch the blocks.
     #[serde(rename = "bl")]
     Blocks,
+    /// What waits for the operators changed (GEL-172): fetch
+    /// `/operator` again. Only operator accounts get it.
+    #[serde(rename = "oc")]
+    OperatorCounts,
     /// Who announces the account's messages (GEL-125).
     #[serde(rename = "nf")]
     Notifiers {

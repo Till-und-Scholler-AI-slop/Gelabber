@@ -1121,6 +1121,15 @@ mod tests {
         }
     }
 
+    /// `oc` (GEL-172) carries nothing but its op.
+    #[test]
+    fn the_operator_counts_frame_decodes_like_the_server_sends_it() {
+        let text = r#"{"op":"oc"}"#;
+        let f: ServerFrame = serde_json::from_str(text).unwrap();
+        assert_eq!(f, ServerFrame::OperatorCounts);
+        assert_eq!(serde_json::to_string(&f).unwrap(), text);
+    }
+
     /// `pf` (GEL-278) as the server sends it reads as a profile; one whose
     /// profile does not read is not a frame, and an op this client does
     /// not know stays unknown whatever it carries.
