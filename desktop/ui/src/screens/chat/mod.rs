@@ -35,7 +35,7 @@ mod pages;
 use actions::{go_back, here, jump_to, pane_quick, row_action, settle_edit};
 use overlays::overlays;
 #[cfg(test)]
-use overlays::{MenuEntry, menu_entries};
+use overlays::{MenuEntry, MenuRights, menu_entries};
 pub use pages::{channel_page, dm_page, voice_chat};
 
 use std::collections::HashMap;
@@ -351,6 +351,9 @@ struct Conversation {
     can_react: bool,
     can_send_files: bool,
     can_moderate: bool,
+    /// `moderate_members` in a server: the message menu bans the author of
+    /// a message who is no member any more (GEL-121).
+    can_ban: bool,
     can_everyone: bool,
     /// The members and, in a server, its roles (GEL-107).
     members: Vec<Member>,
@@ -1074,6 +1077,8 @@ fn paint_typing(ui: &Ui, rect: Rect, text: &str) {
 mod tests_jumps;
 #[cfg(test)]
 mod tests_links;
+#[cfg(test)]
+mod tests_moderation;
 
 #[cfg(test)]
 mod tests;

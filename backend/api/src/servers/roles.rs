@@ -17,7 +17,7 @@
 //! and channel access, not its members, and ranks directly below it.
 //!
 //! A member's roles are set whole, one member at a time; a role's members
-//! change in bulk (GEL-88), up to [`ROLE_MEMBERS_MAX`] added or removed per
+//! change in bulk (GEL-88), up to [`validate::MEMBERS_MAX`] added or removed per
 //! call.
 //!
 //! Writes run inside the exclusive server lock. Those that can change access
@@ -60,9 +60,6 @@ pub fn router() -> Router<AppState> {
         .route("/api/roles/{id}/members", post(change_role_members))
         .route("/api/roles/{id}/duplicate", post(duplicate_role))
 }
-
-/// The most distinct members one [`change_role_members`] call may name.
-const ROLE_MEMBERS_MAX: usize = 50;
 
 /// The select list that builds a [`Role`] from `server_roles`.
 macro_rules! role_columns {
@@ -598,8 +595,8 @@ async fn change_role_members(
     actor.require(Permission::ManageServer)?;
 
     let mut errors = FieldErrors::new();
-    let add = distinct_ids(body.add.as_ref());
-    let remove = distinct_ids(body.remove.as_ref());
+    let add = validate::distinct_ids(body.add.as_ref());
+    let remove = validate::distinct_ids(body.remove.as_ref());
     if add.is_none() {
         errors.insert("add", "invalid");
     }
@@ -612,7 +609,7 @@ async fn change_role_members(
     let mut named = [add.as_slice(), remove.as_slice()].concat();
     named.sort_unstable();
     named.dedup();
-    if named.len() > ROLE_MEMBERS_MAX {
+    if named.len() > validate::MEMBERS_MAX {
         errors.insert("members", "too_many");
     }
     if add.iter().any(|id| remove.binary_search(id).is_ok()) {
@@ -694,22 +691,6 @@ async fn change_role_members(
         role_id,
         user_ids: holders,
     }))
-}
-
-/// The distinct ids in `raw`, a list of UUID strings, sorted; missing is
-/// none. `None` for any other shape.
-fn distinct_ids(raw: Option<&serde_json::Value>) -> Option<Vec<Uuid>> {
-    let Some(raw) = raw else {
-        return Some(Vec::new());
-    };
-    let mut ids = raw
-        .as_array()?
-        .iter()
-        .map(|value| value.as_str()?.trim().parse::<Uuid>().ok())
-        .collect::<Option<Vec<Uuid>>>()?;
-    ids.sort_unstable();
-    ids.dedup();
-    Some(ids)
 }
 
 /// Every holder of the role, by user id.

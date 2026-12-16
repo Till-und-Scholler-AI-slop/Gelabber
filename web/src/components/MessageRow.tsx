@@ -76,6 +76,7 @@ import { plainText } from "../messages/markdown.ts";
 import {
   AttemptActionsContext,
   AuthorColors,
+  BanAuthor,
   ConversationPath,
   FlagsToModerators,
   JumpTo,
@@ -351,6 +352,13 @@ function MessageRowContent({
   const canReport = !mine && !readOnly && !pending && !editing;
   const flags = useContext(FlagsToModerators);
   const canFlag = canReport && flags;
+  // An author who left the server (not in its member list) is banned from
+  // here; a member's row keeps its menu as it was (GEL-121).
+  const banAuthor = useContext(BanAuthor);
+  const canBanAuthor =
+    banAuthor !== null &&
+    canReport &&
+    !members.some((member) => member.id === message.author.id);
   const reply = asReply(message.reply);
   const [reactionSlot, setReactionSlot] = useState<HTMLSpanElement | null>(
     null,
@@ -396,6 +404,10 @@ function MessageRowContent({
                   id: message.id,
                   author: { id: message.author.id, name: message.author.name },
                 })
+            : undefined,
+          banAuthor: canBanAuthor
+            ? () =>
+                banAuthor({ id: message.author.id, name: message.author.name })
             : undefined,
           remove: showDelete ? onDelete : undefined,
         };

@@ -980,6 +980,31 @@ impl Serialize for DeleteMessages {
     }
 }
 
+/// The most accounts one bulk ban or kick takes (GEL-121), as the role
+/// assignment of several members (GEL-88).
+pub const BULK_MAX: usize = 50;
+
+/// What a bulk ban did (`POST /servers/{id}/bans`, GEL-121): each id
+/// either banned or refused (the caller, the owner, a member not ranked
+/// below the caller, an id with no account), each list sorted.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize)]
+pub struct BulkBan {
+    #[serde(default)]
+    pub banned: Vec<Uuid>,
+    #[serde(default)]
+    pub refused: Vec<Uuid>,
+}
+
+/// What a bulk kick did (`POST /servers/{id}/kicks`, GEL-121); a target
+/// who is no member is refused too.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize)]
+pub struct BulkKick {
+    #[serde(default)]
+    pub kicked: Vec<Uuid>,
+    #[serde(default)]
+    pub refused: Vec<Uuid>,
+}
+
 /// How a current member joined (GEL-166), from
 /// `GET /api/servers/{id}/members/joins`, for moderators. A member the
 /// list leaves out joined before v0.20, or by a way this client does not

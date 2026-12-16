@@ -100,6 +100,17 @@ pub(super) fn overlays(
             );
         // To the server's moderators: server channels only (GEL-136).
         let can_flag = can_report && conv.server.is_some();
+        // A former member's account (GEL-121): one whose messages stay
+        // after they left or were removed, and who could come back.
+        let ban_server = conv.server.filter(|server| {
+            conv.can_ban
+                && !mine
+                && !message.author.id.is_nil()
+                && client.with_state(|s| {
+                    s.detail(*server)
+                        .is_some_and(|d| !d.members.iter().any(|m| m.user_id == message.author.id))
+                })
+        });
         let reacted: Vec<String> = message
             .reactions
             .iter()
@@ -109,12 +120,15 @@ pub(super) fn overlays(
         let target = pane.menu_target.clone();
         let entries = menu_entries(
             &target,
-            conv.can_send,
-            can_edit,
-            !message.content.is_empty(),
-            can_report,
-            can_flag,
-            can_delete,
+            MenuRights {
+                reply: conv.can_send,
+                edit: can_edit,
+                text: !message.content.is_empty(),
+                report: can_report,
+                flag: can_flag,
+                ban: ban_server.is_some(),
+                delete: can_delete,
+            },
         );
         let mut chosen: Option<MenuChoice> = None;
         let open = crate::widgets::Popover::new(("message-menu", id), anchor)
@@ -268,6 +282,18 @@ pub(super) fn overlays(
                         name: message.author.name.clone(),
                         excerpt: gelabber_client::store::excerpt(&text),
                     });
+                }
+                MenuChoice::Entry(MenuEntry::BanAccount) => {
+                    if let Some(server) = ban_server {
+                        crate::screens::shell::overlays::ask(
+                            &ctx,
+                            crate::screens::shell::overlays::Question::ban(
+                                server,
+                                message.author.id,
+                                &message.author.name,
+                            ),
+                        );
+                    }
                 }
                 MenuChoice::Entry(MenuEntry::Delete) => {
                     if ctx.input(|i| i.modifiers.shift) {
@@ -553,6 +579,8 @@ pub(super) enum MenuEntry {
     Report,
     /// Someone else's message to the server's moderators (GEL-136).
     Flag,
+    /// The account of a former member, for a moderator (GEL-121).
+    BanAccount,
     Delete,
 }
 
@@ -574,32 +602,39 @@ impl MenuEntry {
             Self::CopyMessageLink => (Icon::Link, texts::place_link_copy()),
             Self::Report => (Icon::Warning, texts::menu_report()),
             Self::Flag => (Icon::Warning, texts::menu_flag()),
+            Self::BanAccount => (Icon::Lock, texts::menu_ban_account()),
             Self::Delete => (Icon::Trash, common::delete()),
         }
     }
 }
 
+/// Which rows the message's menu may show, besides those `target` decides.
+#[derive(Debug, Clone, Copy, Default)]
+pub(super) struct MenuRights {
+    pub reply: bool,
+    pub edit: bool,
+    /// The message has text to copy.
+    pub text: bool,
+    pub report: bool,
+    pub flag: bool,
+    pub ban: bool,
+    pub delete: bool,
+}
+
 /// The menu's rows below the quick reactions, in order.
-pub(super) fn menu_entries(
-    target: &row::MenuTarget,
-    can_reply: bool,
-    can_edit: bool,
-    has_text: bool,
-    can_report: bool,
-    can_flag: bool,
-    can_delete: bool,
-) -> Vec<MenuEntry> {
+pub(super) fn menu_entries(target: &row::MenuTarget, rights: MenuRights) -> Vec<MenuEntry> {
     [
         (target.selection.is_some(), MenuEntry::CopySelection),
         (target.link.is_some(), MenuEntry::CopyLink),
         (target.link.is_some(), MenuEntry::OpenLink),
-        (can_reply, MenuEntry::Reply),
-        (can_edit, MenuEntry::Edit),
-        (has_text, MenuEntry::CopyText),
+        (rights.reply, MenuEntry::Reply),
+        (rights.edit, MenuEntry::Edit),
+        (rights.text, MenuEntry::CopyText),
         (true, MenuEntry::CopyMessageLink),
-        (can_flag, MenuEntry::Flag),
-        (can_report, MenuEntry::Report),
-        (can_delete, MenuEntry::Delete),
+        (rights.flag, MenuEntry::Flag),
+        (rights.report, MenuEntry::Report),
+        (rights.ban, MenuEntry::BanAccount),
+        (rights.delete, MenuEntry::Delete),
     ]
     .into_iter()
     .filter_map(|(shown, entry)| shown.then_some(entry))

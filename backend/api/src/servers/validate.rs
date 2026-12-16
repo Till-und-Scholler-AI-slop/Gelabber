@@ -15,6 +15,9 @@ pub const INVITE_EXPIRES_HOURS_MAX: i64 = 24 * 365;
 pub const ROLE_NAME_MAX: usize = 32;
 /// Custom roles per server, and role ids per assignment.
 pub const ROLES_MAX: usize = 50;
+/// The most distinct members one bulk call names: a role's members (GEL-88),
+/// a bulk ban or kick (GEL-121).
+pub const MEMBERS_MAX: usize = 50;
 /// Single members a limited channel is opened to (GEL-99).
 pub const ACCESS_MEMBERS_MAX: usize = 200;
 /// Names of the two fixed roles, in German and English. A custom role may
@@ -207,6 +210,22 @@ fn ids(
             return None;
         }
     }
+    Some(ids)
+}
+
+/// The distinct ids in `raw`, a list of UUID strings, sorted; missing is
+/// none. `None` for any other shape.
+pub fn distinct_ids(raw: Option<&serde_json::Value>) -> Option<Vec<Uuid>> {
+    let Some(raw) = raw else {
+        return Some(Vec::new());
+    };
+    let mut ids = raw
+        .as_array()?
+        .iter()
+        .map(|value| value.as_str()?.trim().parse::<Uuid>().ok())
+        .collect::<Option<Vec<Uuid>>>()?;
+    ids.sort_unstable();
+    ids.dedup();
     Some(ids)
 }
 

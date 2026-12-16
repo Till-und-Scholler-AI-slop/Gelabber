@@ -13,6 +13,7 @@ use gelabber_client::{
 use gelabber_i18n::{common, members, server_settings as texts};
 use uuid::Uuid;
 
+use super::bulk::{Bulk, Rights};
 use super::{Load, State, list_top, roles, row_frame};
 use crate::app::AppCtx;
 use crate::icons::Icon;
@@ -63,6 +64,8 @@ pub(super) struct Members {
     /// The members listed when the joins were last asked for. One listed
     /// beside them joined since (`k: "j"`), and the joins are asked again.
     seen: HashSet<Uuid>,
+    /// The members selected and what is done with them (GEL-121).
+    pub(super) bulk: Bulk,
 }
 
 impl Query {
@@ -326,7 +329,19 @@ fn presence(p: PresenceStatus) -> Presence {
     }
 }
 
+/// Whether `actor` may moderate `member`: only members ranked below
+/// oneself (GEL-317), never the owner or oneself. The row's menu and its
+/// checkbox (GEL-121) follow it.
+fn ranked_below(actor: Option<Uuid>, member: &Member, detail: &ServerDetail) -> bool {
+    actor.is_some_and(|me| gelabber_client::rank::outranks_member(me, member.user_id, detail))
+}
+
 pub(super) fn section(ui: &mut Ui, app: &mut AppCtx, s: &mut State, detail: &ServerDetail) {
+    let rights = Rights::of(detail, app.client.http().server_version().as_deref());
+    let actor = me(app).map(|u| u.id);
+    s.members
+        .bulk
+        .settle(detail, |m| rights.any() && ranked_below(actor, m, detail));
     let joined = s.members.joined();
     let codes = joined
         .as_ref()
@@ -353,6 +368,7 @@ pub(super) fn section(ui: &mut Ui, app: &mut AppCtx, s: &mut State, detail: &Ser
         }
         ui.add_space(16.0);
     }
+    s.members.bulk.bar(ui, app, detail, rights);
     let shown: Vec<Member> = visible(
         &detail.members,
         joined.as_ref().unwrap_or(&HashMap::new()),
@@ -367,7 +383,7 @@ pub(super) fn section(ui: &mut Ui, app: &mut AppCtx, s: &mut State, detail: &Ser
     }
     list_top(ui);
     for m in &shown {
-        row(ui, app, s, detail, m, joined.as_ref());
+        row(ui, app, s, detail, m, joined.as_ref(), rights);
     }
 }
 
@@ -429,6 +445,7 @@ fn row(
     detail: &ServerDetail,
     m: &Member,
     joined: Option<&HashMap<Uuid, JoinedVia>>,
+    rights: Rights,
 ) {
     let manage = detail.server.can(Permission::ManageServer);
     let moderate = detail.server.can(Permission::ModerateMembers);
@@ -439,16 +456,24 @@ fn row(
     let status = app
         .client
         .with_state(|st| st.presence_of(detail.server.id, m.user_id));
-    let av = Rect::from_min_size(pos2(rect.left(), rect.top() + 11.5), vec2(32.0, 32.0));
+    let ranked_below = ranked_below(me_id, m, detail);
+    // The checkbox column (GEL-121) stays on rows without one, so the
+    // avatars line up.
+    let mut left = rect.left();
+    if rights.any() {
+        if ranked_below {
+            let check = Rect::from_min_size(pos2(left, rect.top() + 17.5), vec2(20.0, 20.0));
+            s.members.bulk.checkbox(ui, check, m);
+        }
+        left += 20.0 + 12.0;
+    }
+    let av = Rect::from_min_size(pos2(left, rect.top() + 11.5), vec2(32.0, 32.0));
     Avatar::new(&m.name)
         .image(m.avatar_url.as_deref(), app.images)
         .presence(Some(presence(status)))
         .paint(ui, av);
     let owner = m.role == Role::Owner;
-    // Only members ranked below oneself (GEL-317): never the owner or
-    // oneself.
-    let allowed = moderate
-        && me_id.is_some_and(|me| gelabber_client::rank::outranks_member(me, m.user_id, detail));
+    let allowed = moderate && ranked_below;
     // Without a "…" (the owner, oneself) its column stays, so the badge
     // and the chips line up.
     let menu_w = if moderate { 32.0 + 12.0 } else { 0.0 };

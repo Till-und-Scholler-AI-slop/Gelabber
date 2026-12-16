@@ -67,6 +67,9 @@ crate::strings! {
     menu_report = "Nachricht melden" | "Report message";
     /// To the server's moderators, not the operator (GEL-136).
     menu_flag = "An Moderation melden" | "Flag to moderators";
+    /// A moderator's ban of the author of a message who is no member any
+    /// more (GEL-121).
+    menu_ban_account = "Konto sperren" | "Ban account";
     /// The address of the link that was right-clicked (GEL-310: "Link
     /// kopieren" is the message's own link).
     menu_copy_link = "Linkadresse kopieren" | "Copy link address";

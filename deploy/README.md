@@ -615,6 +615,14 @@ While it is off, `GET /api/directory` answers `enabled: false`, the apps show no
 
 Migration 0035 adds the tables for this (`server_listings`, `server_join_requests`).
 
+## Bans
+
+A server ban applies to one account. `server_bans` stores the server, the account, who banned it, when and the optional reason; Gelabber stores no IP address and no device data for a ban. The banned account cannot join through an invite link, the directory or a join request.
+
+A second account of the same person is a new account and can join through any link that still works. A ban therefore deletes the invite links the banned account made, and the ban section in the server settings offers "Alle aktiven Einladungslinks widerrufen" to members who may manage the server. To keep a person off the whole instance, an operator disables the account under Betrieb → "Konten"; that, too, stops only that account.
+
+Moderators ban from a member's menu, from several selected members at once (up to 50, `POST /api/servers/{id}/bans`), from a join request and from the menu of a message by a former member. The single route `POST /api/servers/{id}/ban` stays for v0.19 clients.
+
 ## Account data
 
 Under Einstellungen → Sicherheit people see their signed-in devices, export their data and delete their account. There is nothing to turn on; the settings are how long an export is kept, how large it may get, and whether unused accounts are deleted.

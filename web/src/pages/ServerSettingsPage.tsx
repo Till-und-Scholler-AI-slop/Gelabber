@@ -87,6 +87,7 @@ import {
   useInvites,
   useLeaveServer,
   useMemberJoins,
+  useRevokeAllInvites,
   useRevokeInvite,
   useSaveServerSafety,
   useServer,
@@ -96,7 +97,7 @@ import {
   useUnbanMember,
   useUpdateServer,
 } from "../servers/queries.ts";
-import { mayModerate } from "../servers/roles.ts";
+import { SELECTION_MAX, mayModerate, maySelect } from "../servers/roles.ts";
 import { safetyFormOf, safetyInput, validateName } from "../servers/rules.ts";
 import type { DirectoryLanguage } from "../discover/types.ts";
 import type {
@@ -110,6 +111,7 @@ import { presenceOf, usePresenceStore } from "../ws/live.ts";
 import { sectionInView, type SectionJump } from "./sectionSpy.ts";
 import { AuditLog } from "./ServerAuditLog.tsx";
 import { JoinRequestQueue, ListingSettingsPanel } from "./ServerDirectory.tsx";
+import { MemberSelectionBar } from "./MemberSelection.tsx";
 import { PruneMembersButton } from "./PruneMembers.tsx";
 import { RolesEditor } from "./ServerRoles.tsx";
 import { SettingsCloseButton } from "./SettingsClose.tsx";
@@ -950,6 +952,20 @@ function MembersSection({
   // Whose name holds one of the server's blocked words (GEL-154).
   const { data: safety } = useServerSafety(server.id, manage || moderate);
   const flagged = new Set(safety?.flagged_members);
+  // Selected user ids (GEL-121). Only members still here and still
+  // selectable count, so one who left or rose above the caller drops out.
+  const [selected, setSelected] = useState<ReadonlySet<string>>(new Set());
+  const selectable = (member: Member) => maySelect(server, me ?? "", member);
+  const chosen = server.members.filter(
+    (member) => selected.has(member.user_id) && selectable(member),
+  );
+  const toggle = (userId: string) =>
+    setSelected((current) => {
+      const next = new Set(current);
+      if (!next.delete(userId)) next.add(userId);
+      return next;
+    });
+  const selects = server.members.some(selectable);
   return (
     <Section
       id="mitglieder"
@@ -1013,12 +1029,36 @@ function MembersSection({
         ) : null}
         {moderate ? <PruneMembersButton serverId={server.id} /> : null}
       </div>
+      {selects ? (
+        <MemberSelectionBar
+          server={server}
+          chosen={chosen}
+          onClear={() => setSelected(new Set())}
+        />
+      ) : null}
       {shown.length === 0 ? (
         <p className="settings-hint">{t("members.noMatch")}</p>
       ) : (
         <ul className="server-settings-list">
           {shown.map((member) => (
             <li key={member.user_id} className="server-settings-row">
+              {selects ? (
+                <span className="server-settings-row__check">
+                  {selectable(member) ? (
+                    <input
+                      type="checkbox"
+                      className="ui-check"
+                      aria-label={t("members.select", { name: member.name })}
+                      checked={chosen.includes(member)}
+                      disabled={
+                        !chosen.includes(member) &&
+                        chosen.length >= SELECTION_MAX
+                      }
+                      onChange={() => toggle(member.user_id)}
+                    />
+                  ) : null}
+                </span>
+              ) : null}
               <PresenceAvatar
                 name={member.name}
                 url={member.avatar_url}
@@ -1123,6 +1163,10 @@ function BansSection({ server }: { server: ServerDetail }) {
 
   return (
     <Section id="sperren" title={t("bans.title")} hint={t("bans.hint")}>
+      {/* A second account can still come in by a live link (GEL-121). */}
+      {can(server, "manage_server") && bans && bans.length > 0 ? (
+        <RevokeAllInvites serverId={server.id} />
+      ) : null}
       {isPending ? (
         <p className="settings-hint">{t("bans.loading")}</p>
       ) : error ? (
@@ -1176,6 +1220,48 @@ function BansSection({ server }: { server: ServerDetail }) {
         </ul>
       )}
     </Section>
+  );
+}
+
+/** "Alle aktiven Einladungslinks widerrufen", after a question, and how
+ * many it revoked. */
+function RevokeAllInvites({ serverId }: { serverId: string }) {
+  const t = useT(serverSettings);
+  const revokeAll = useRevokeAllInvites(serverId);
+  const status = useInlineStatus();
+  const revoke = async () => {
+    if (
+      !(await confirmAction({
+        title: t("bans.revokeInvitesTitle"),
+        message: t("bans.revokeInvitesMessage"),
+        confirmLabel: t("bans.revokeInvitesConfirm"),
+      }))
+    )
+      return;
+    status.clear();
+    revokeAll.mutate(undefined, {
+      onSuccess: (count) =>
+        status.show({
+          tone: count > 0 ? "success" : "neutral",
+          message:
+            count > 0
+              ? t("bans.invitesRevoked", { count })
+              : t("bans.noInvites"),
+        }),
+    });
+  };
+  return (
+    <div className="settings-actions">
+      <Button
+        variant="danger-outline"
+        pending={revokeAll.isPending}
+        pendingLabel={t("bans.revokeInvites")}
+        onClick={() => void revoke()}
+      >
+        {t("bans.revokeInvites")}
+      </Button>
+      <InlineStatus status={status.status} />
+    </div>
   );
 }
 

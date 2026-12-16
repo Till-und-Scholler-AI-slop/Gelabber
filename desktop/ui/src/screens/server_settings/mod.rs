@@ -3,6 +3,7 @@
 //! danger zone, each for whom [`sections`] shows it.
 
 mod audit;
+mod bulk;
 mod directory;
 mod flags;
 mod hierarchy;
@@ -217,6 +218,11 @@ struct State {
     /// A ban on its way; the list reloads once it is in.
     ban: Load<()>,
     unban: Load<()>,
+    /// "Alle aktiven Einladungslinks widerrufen" on its way (GEL-121): how
+    /// many it revoked.
+    revoke_all: Load<usize>,
+    /// The ban section's line: how the revoke went.
+    bans_status: Status,
     menu: Option<Uuid>,
     /// Who a kick/ban question is about.
     target: Option<Uuid>,
@@ -439,9 +445,10 @@ pub fn page(ui: &mut Ui, app: &mut AppCtx, server: Uuid) {
     let joins =
         shows("sperren") && version.is_some_and(|v| gelabber_client::version::at_least(&v, 0, 20));
     members::poll_joins(app, &mut s.members, &detail, joins);
+    let mut banned = s.members.bulk.poll(ui, app, &detail);
     roles::confirm_answers(ui, app, &mut s.roles, &detail);
     roles::poll(ui, app, &mut s.roles, &detail);
-    directory::poll_loads(
+    banned |= directory::poll_loads(
         ui,
         app,
         &mut s.directory,
@@ -449,6 +456,9 @@ pub fn page(ui: &mut Ui, app: &mut AppCtx, server: Uuid) {
         directory_on && shows("verzeichnis"),
         owner,
     );
+    if banned && shows("sperren") {
+        reload_bans(app, &mut s, server);
+    }
     audit::poll_loads(app, &mut s.audit, server, shows("protokoll"));
     flags::poll_loads(ui, app, &mut s.flags, server, shows("gemeldet"));
     // The anchors that count something, with what a screen reader says:
@@ -643,7 +653,7 @@ pub fn page(ui: &mut Ui, app: &mut AppCtx, server: Uuid) {
                 Some(texts::bans_hint()),
                 st,
             );
-            bans(&mut col, app, st);
+            bans(&mut col, app, st, manage);
         }
         if shows("protokoll") {
             section(
@@ -753,6 +763,7 @@ pub fn page(ui: &mut Ui, app: &mut AppCtx, server: Uuid) {
     {
         st.prune = None;
     }
+    st.members.bulk.dialog(&ctx, app, &detail);
     drop(s);
     if closing || close::escape(&ctx) {
         close::server_settings(&ctx, app, server);
@@ -859,6 +870,26 @@ fn poll_loads(
                 .failure(texts::error_invite_not_revoked(), None, &e),
         }
         reload_invites(app, s, id);
+    }
+    if let Some(true) = controls::answer(ui.ctx(), &format!("revoke-all:{id}")) {
+        let http = app.client.http().clone();
+        s.bans_status.clear();
+        s.revoke_all = Some(Pending::spawn(app.client, async move {
+            http.revoke_all_invites(id).await
+        }));
+    }
+    if let Some(r) = poll(&mut s.revoke_all) {
+        match r {
+            Ok(0) => s.bans_status.success(ui, texts::bans_revoke_all_none()),
+            Ok(n) => s.bans_status.success(ui, texts::bans_revoked_all(n)),
+            Err(e) => s.bans_status.error(
+                ui,
+                failure_message(&Failure::from_api(&e), chrono::Utc::now()),
+            ),
+        }
+        if invites {
+            reload_invites(app, s, id);
+        }
     }
     if let Some(r) = poll(&mut s.unban) {
         if let Err(e) = r {
@@ -1409,9 +1440,40 @@ fn invites(ui: &mut Ui, app: &mut AppCtx, s: &mut State, detail: &ServerDetail) 
     }
 }
 
-fn bans(ui: &mut Ui, app: &mut AppCtx, s: &mut State) {
+/// The ban list; `manage` (`manage_server`) offers, while someone is
+/// banned, to revoke every invite link (GEL-121).
+fn bans(ui: &mut Ui, app: &mut AppCtx, s: &mut State, manage: bool) {
     let theme = Theme::of(ui.ctx());
     let c = &theme.c;
+    let banned = s
+        .bans
+        .as_ref()
+        .is_some_and(|b| b.as_ref().is_ok_and(|l| !l.is_empty()));
+    if manage && banned {
+        controls::row(ui, 12.0, 36.0, |ui| {
+            let revoke = Button::new(texts::bans_revoke_all())
+                .small()
+                .variant(ButtonVariant::DangerOutline)
+                .pending(s.revoke_all.is_some().then_some(texts::bans_revoke_all()));
+            if ui.add(revoke).clicked()
+                && let Some(server) = s.server
+            {
+                controls::ask(
+                    ui.ctx(),
+                    Confirm::danger(
+                        &format!("revoke-all:{server}"),
+                        texts::bans_revoke_all_title(),
+                        Some(texts::bans_revoke_all_message()),
+                        texts::invites_revoke(),
+                    ),
+                );
+            }
+            if let Some((m, t)) = s.bans_status.current(ui) {
+                ui.add(crate::widgets::InlineStatus::new(Some(&m), t));
+            }
+        });
+        ui.add_space(14.0);
+    }
     match &s.bans {
         None => hint(ui, texts::bans_loading()),
         Some(Err(_)) => {
@@ -1565,6 +1627,9 @@ fn danger(ui: &mut Ui, _app: &mut AppCtx, s: &mut State, detail: &ServerDetail) 
         );
     }
 }
+
+#[cfg(test)]
+mod tests_moderation;
 
 #[cfg(test)]
 mod tests {
@@ -3213,7 +3278,17 @@ mod tests {
                 .find(|n| n.accesskit_node().role() == A11y::TextInput)
                 .map(id_of)
         };
-        assert_eq!(harness.query_all_by_role(A11y::CheckBox).count(), 8);
+        // The picker's boxes; the rows' own select their member (GEL-121).
+        let roles = |h: &egui_kittest::Harness<'_, crate::setup::Launcher>| {
+            h.query_all_by_role(A11y::CheckBox)
+                .filter(|n| {
+                    !n.accesskit_node()
+                        .label()
+                        .is_some_and(|l| l.ends_with(" auswählen"))
+                })
+                .count()
+        };
+        assert_eq!(roles(&harness), 8);
         click_node(&mut harness, "the search", search);
         let typed = |h: &mut egui_kittest::Harness<'_, crate::setup::Launcher>, text: &str| {
             h.query_all_by_label("Rollen suchen")
@@ -3223,9 +3298,7 @@ mod tests {
             h.run_steps(2);
         };
         typed(&mut harness, "STAMM");
-        wait_for(&mut harness, "one role left", |h| {
-            h.query_all_by_role(A11y::CheckBox).count() == 1
-        });
+        wait_for(&mut harness, "one role left", |h| roles(h) == 1);
         assert!(
             harness
                 .query_by_role_and_label(A11y::CheckBox, "Stammgäste")
@@ -3233,7 +3306,7 @@ mod tests {
         );
         typed(&mut harness, "x");
         wait_for_label(&mut harness, "Keine Rolle gefunden.");
-        assert_eq!(harness.query_all_by_role(A11y::CheckBox).count(), 0);
+        assert_eq!(roles(&harness), 0);
     }
 
     /// Sicherheit (GEL-154): Mitglieder marks the member whose name holds

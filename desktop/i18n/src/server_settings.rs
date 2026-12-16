@@ -185,6 +185,10 @@ crate::strings! {
     members_sort_newest = "Neueste zuerst" | "Newest first";
     members_sort_name = "Name A–Z" | "Name A–Z";
     members_role = "Rolle" | "Role";
+    /// The bar over the members selected (GEL-121).
+    members_bulk_assign = "Rollen zuweisen" | "Assign roles";
+    members_bulk_assign_submit = "Zuweisen" | "Assign";
+    members_bulk_clear = "Auswahl aufheben" | "Clear selection";
     members_role_all = "Alle Rollen" | "All roles";
     members_role_none = "Keine Rolle" | "No role";
     members_invite = "Einladung" | "Invite";
@@ -197,8 +201,16 @@ crate::strings! {
     members_via_unknown = "Unbekannt" | "Unknown";
 
     bans_title = "Gesperrte Konten" | "Banned accounts";
-    bans_hint = "Gesperrte Konten können auch mit einem Einladungslink nicht wieder beitreten."
-        | "Banned accounts can’t rejoin, not even with an invite link.";
+    /// What a ban does and does not stop (GEL-121).
+    bans_hint = "Eine Sperre gilt für das Konto. Gelabber speichert dafür keine IP-Adressen oder Gerätedaten. Mit einem zweiten Konto kann jemand über einen noch gültigen Einladungslink wieder beitreten."
+        | "A ban applies to the account. Gelabber keeps no IP addresses or device data for it. With a second account, someone can rejoin through an invite link that still works.";
+    /// Under the hint, for `manage_server` while someone is banned
+    /// (GEL-121).
+    bans_revoke_all = "Alle aktiven Einladungslinks widerrufen" | "Revoke all active invite links";
+    bans_revoke_all_title = "Alle aktiven Einladungslinks widerrufen?" | "Revoke all active invite links?";
+    bans_revoke_all_message = "Wer einen dieser Links hat, kann damit nicht mehr beitreten."
+        | "Anyone who has one of these links can no longer join with it.";
+    bans_revoke_all_none = "Keine aktiven Einladungslinks" | "No active invite links";
     bans_loading = "Lade Sperren…" | "Loading bans…";
     bans_load_failed = "Die Sperren konnten nicht geladen werden." | "The bans couldn’t be loaded.";
     bans_empty = "Niemand ist gesperrt." | "Nobody is banned.";
@@ -481,6 +493,82 @@ pub fn members_via_invite(code: &str, inviter: Option<&str>) -> String {
         (Locale::En, Some(name)) => format!("Invite {code} by {name}"),
         (Locale::De, None) => format!("Einladung {code}"),
         (Locale::En, None) => format!("Invite {code}"),
+    }
+}
+
+/// "{n} ausgewählt": the members selected (GEL-121).
+pub fn members_selected(count: usize) -> String {
+    let n = crate::intl::count(count as u64);
+    match get() {
+        Locale::De => format!("{n} ausgewählt"),
+        Locale::En => format!("{n} selected"),
+    }
+}
+
+/// A member row's checkbox (GEL-121).
+pub fn members_select(name: &str) -> String {
+    match get() {
+        Locale::De => format!("{name} auswählen"),
+        Locale::En => format!("Select {name}"),
+    }
+}
+
+/// "{n} Mitglieder sperren": the bulk ban's question (GEL-121).
+pub fn members_bulk_ban_title(count: usize) -> String {
+    let n = crate::intl::count(count as u64);
+    match get() {
+        Locale::De => plural(
+            count as u64,
+            "1 Mitglied sperren".to_owned(),
+            format!("{n} Mitglieder sperren"),
+        ),
+        Locale::En => plural(
+            count as u64,
+            "Ban 1 member".to_owned(),
+            format!("Ban {n} members"),
+        ),
+    }
+}
+
+/// "{n} Mitglieder entfernen": the bulk kick's question (GEL-121).
+pub fn members_bulk_kick_title(count: usize) -> String {
+    let n = crate::intl::count(count as u64);
+    match get() {
+        Locale::De => plural(
+            count as u64,
+            "1 Mitglied entfernen".to_owned(),
+            format!("{n} Mitglieder entfernen"),
+        ),
+        Locale::En => plural(
+            count as u64,
+            "Remove 1 member".to_owned(),
+            format!("Remove {n} members"),
+        ),
+    }
+}
+
+/// "Nicht möglich bei: {names}": whom a bulk call refused (GEL-121).
+pub fn members_bulk_refused(names: &str) -> String {
+    match get() {
+        Locale::De => format!("Nicht möglich bei: {names}"),
+        Locale::En => format!("Not possible for: {names}"),
+    }
+}
+
+/// "{n} Einladungslinks widerrufen" (GEL-121).
+pub fn bans_revoked_all(count: usize) -> String {
+    let n = crate::intl::count(count as u64);
+    match get() {
+        Locale::De => plural(
+            count as u64,
+            "1 Einladungslink widerrufen".to_owned(),
+            format!("{n} Einladungslinks widerrufen"),
+        ),
+        Locale::En => plural(
+            count as u64,
+            "1 invite link revoked".to_owned(),
+            format!("{n} invite links revoked"),
+        ),
     }
 }
 

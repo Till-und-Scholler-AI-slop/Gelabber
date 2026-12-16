@@ -25,13 +25,27 @@ struct Moderation<'a> {
 
 impl<'a> Moderation<'a> {
     fn new(user_id: Uuid, reason: Option<&'a str>) -> Self {
-        let reason = reason.map(str::trim).filter(|r| !r.is_empty());
         Self {
             user_id,
-            reason,
+            reason: given(reason),
             delete_messages_seconds: None,
         }
     }
+}
+
+/// The body of a bulk ban or kick (GEL-121): [`Moderation`] for several.
+#[derive(Serialize)]
+struct BulkModeration<'a> {
+    user_ids: &'a [Uuid],
+    #[serde(skip_serializing_if = "Option::is_none")]
+    reason: Option<&'a str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    delete_messages_seconds: Option<DeleteMessages>,
+}
+
+/// A moderation reason trimmed; a blank one is none and is left out.
+fn given(reason: Option<&str>) -> Option<&str> {
+    reason.map(str::trim).filter(|r| !r.is_empty())
 }
 
 /// Whom a friend request goes to (#563): someone the user can see, or the
@@ -526,6 +540,43 @@ impl Http {
         .await
     }
 
+    /// Bans `users` at once (GEL-121, from v0.20 on; at most
+    /// [`BULK_MAX`]): members ranked below the caller and accounts that are
+    /// no member. A refused one does not fail the call; `reason` and
+    /// `delete` as in [`Http::ban`].
+    pub async fn ban_many(
+        &self,
+        server: Uuid,
+        users: &[Uuid],
+        reason: Option<&str>,
+        delete: DeleteMessages,
+    ) -> Result<BulkBan> {
+        let body = BulkModeration {
+            user_ids: users,
+            reason: given(reason),
+            delete_messages_seconds: Some(delete),
+        };
+        self.send(Method::POST, &format!("/servers/{server}/bans"), &body)
+            .await
+    }
+
+    /// Removes `users` at once, as [`Http::ban_many`]; one who is no
+    /// member is refused.
+    pub async fn kick_many(
+        &self,
+        server: Uuid,
+        users: &[Uuid],
+        reason: Option<&str>,
+    ) -> Result<BulkKick> {
+        let body = BulkModeration {
+            user_ids: users,
+            reason: given(reason),
+            delete_messages_seconds: None,
+        };
+        self.send(Method::POST, &format!("/servers/{server}/kicks"), &body)
+            .await
+    }
+
     /// How many members [`Self::prune`] would remove now.
     pub async fn prunable(&self, server: Uuid, prune: Prune) -> Result<PruneCount> {
         self.get(&format!(
@@ -738,6 +789,22 @@ impl Http {
             &format!("/invites/{}", encode_component(code.trim())),
         )
         .await
+    }
+
+    /// Revokes every link of the server that still works (GEL-121,
+    /// `manage_server`): after a ban, so that a second account of the
+    /// banned person finds no way in. How many it revoked; one revoked
+    /// meanwhile by someone else is not counted.
+    pub async fn revoke_all_invites(&self, server: Uuid) -> Result<usize> {
+        let mut revoked = 0;
+        for invite in self.invites(server).await? {
+            match self.revoke_invite(&invite.code).await {
+                Ok(()) => revoked += 1,
+                Err(e) if e.code() == "not_found" => {}
+                Err(e) => return Err(e),
+            }
+        }
+        Ok(revoked)
     }
 
     /// Also `200` when already a member.
@@ -2022,6 +2089,99 @@ mod tests {
             assert_eq!(line, &format!("{want_line} HTTP/1.1"));
             assert_eq!(body, &want_body, "{line}");
         }
+    }
+
+    /// A bulk ban or kick (GEL-121) sends every id, the trimmed reason and,
+    /// for a ban, how far back messages go, and reads who was refused.
+    #[test]
+    fn bulk_moderation_sends_the_ids_and_reads_the_refused() {
+        let runtime = tokio::runtime::Runtime::new().unwrap();
+        let (base, seen) = fake_api(|line| {
+            let (done, refused) = (
+                "00000000-0000-0000-0000-000000000004",
+                "00000000-0000-0000-0000-000000000005",
+            );
+            let body = if line.contains("/bans ") {
+                format!(r#"{{"banned":["{done}"],"refused":["{refused}"]}}"#)
+            } else {
+                format!(r#"{{"kicked":["{done}"],"refused":[]}}"#)
+            };
+            ("200 OK", body)
+        });
+        let http = Http::new(&base).unwrap();
+        let server = Uuid::from_u128(1);
+        let users = [Uuid::from_u128(4), Uuid::from_u128(5)];
+        runtime.block_on(async {
+            let banned = http
+                .ban_many(server, &users, Some(" Spam "), DeleteMessages::LastHour)
+                .await
+                .unwrap();
+            assert_eq!(banned.banned, [users[0]]);
+            assert_eq!(banned.refused, [users[1]]);
+            let kicked = http.kick_many(server, &users, Some(" ")).await.unwrap();
+            assert_eq!(kicked.kicked, [users[0]]);
+            assert!(kicked.refused.is_empty());
+        });
+        let (s, a, b) = (
+            "00000000-0000-0000-0000-000000000001",
+            "00000000-0000-0000-0000-000000000004",
+            "00000000-0000-0000-0000-000000000005",
+        );
+        let expected = [
+            (
+                format!("POST /api/servers/{s}/bans HTTP/1.1"),
+                format!(
+                    r#"{{"user_ids":["{a}","{b}"],"reason":"Spam","delete_messages_seconds":3600}}"#
+                ),
+            ),
+            (
+                format!("POST /api/servers/{s}/kicks HTTP/1.1"),
+                format!(r#"{{"user_ids":["{a}","{b}"]}}"#),
+            ),
+        ];
+        assert_eq!(*seen.lock(), expected);
+    }
+
+    /// "Alle aktiven Einladungslinks widerrufen" (GEL-121) lists the links,
+    /// revokes each and counts them; one gone meanwhile is no failure.
+    #[test]
+    fn revoking_all_links_revokes_each_listed_one() {
+        let runtime = tokio::runtime::Runtime::new().unwrap();
+        let (base, seen) = fake_api(|line| {
+            if line.starts_with("GET ") {
+                let invite = |code: &str| {
+                    serde_json::json!({
+                        "code": code, "server_id": Uuid::from_u128(1),
+                        "created_by": Uuid::from_u128(4), "creator_name": "Ada",
+                        "creator_avatar_url": null, "uses": 0, "max_uses": null,
+                        "expires_at": null, "created_at": "2026-12-01T10:00:00Z"
+                    })
+                };
+                let list = serde_json::json!([invite("abc123"), invite("gone99")]);
+                return ("200 OK", list.to_string());
+            }
+            if line.contains("gone99") {
+                return (
+                    "404 Not Found",
+                    r#"{"error":"not_found","message":"x"}"#.to_owned(),
+                );
+            }
+            ("204 No Content", String::new())
+        });
+        let http = Http::new(&base).unwrap();
+        let revoked = runtime
+            .block_on(http.revoke_all_invites(Uuid::from_u128(1)))
+            .unwrap();
+        assert_eq!(revoked, 1);
+        let lines: Vec<String> = seen.lock().iter().map(|(l, _)| l.clone()).collect();
+        assert_eq!(
+            lines,
+            [
+                "GET /api/servers/00000000-0000-0000-0000-000000000001/invites HTTP/1.1",
+                "DELETE /api/invites/abc123 HTTP/1.1",
+                "DELETE /api/invites/gone99 HTTP/1.1",
+            ]
+        );
     }
 
     /// The role order goes whole to its route, highest first, and the

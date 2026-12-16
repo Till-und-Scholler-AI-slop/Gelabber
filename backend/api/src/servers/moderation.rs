@@ -1,15 +1,21 @@
 //! Kick, ban, unban (issue #15). They need `moderate_members` (v0.10; before,
 //! `manage_server`). Kick and ban reach only members ranked below the caller
 //! (GEL-317, [`membership::Rank`]); the owner reaches everyone. A ban row
-//! survives membership, so an invite cannot bring the user back. Pruning
-//! (GEL-126) kicks every inactive member the caller could kick one by one,
-//! sparing role holders unless asked; it bans nobody. A timeout (GEL-113)
-//! keeps a member ranked below the caller from writing, reacting and voice
-//! for a while (`Permissions::TIMEOUT`); like a ban it outlives the
-//! membership. Each of these writes server audit entries (GEL-140); kick,
-//! ban and timeout take an optional reason. A ban keeps its reason and can
-//! delete the member's last hour, day or week of messages in the server
-//! (GEL-118).
+//! survives membership, so an invite cannot bring the user back, and it
+//! reaches an account that is no member. Pruning (GEL-126) kicks every
+//! inactive member the caller could kick one by one, sparing role holders
+//! unless asked; it bans nobody. A timeout (GEL-113) keeps a member ranked
+//! below the caller from writing, reacting and voice for a while
+//! (`Permissions::TIMEOUT`); like a ban it outlives the membership. Each of
+//! these writes server audit entries (GEL-140); kick, ban and timeout take
+//! an optional reason. A ban keeps its reason and can delete the member's
+//! last hour, day or week of messages in the server (GEL-118).
+//!
+//! `POST .../bans` and `POST .../kicks` (GEL-121) ban or remove up to
+//! [`validate::MEMBERS_MAX`] accounts in one transaction. [`decide`] splits
+//! the targets into allowed and refused; a refused one does not fail the
+//! call but comes back in `refused`. The single `ban` and `kick` are the same
+//! steps for one target and answer its [`Refusal`] with an error.
 
 use axum::Router;
 use axum::extract::{Query, State};
@@ -18,7 +24,7 @@ use axum::response::Json;
 use axum::routing::{get, post, put};
 use chrono::{DateTime, TimeDelta, Utc};
 use serde::{Deserialize, Serialize};
-use sqlx::FromRow;
+use sqlx::{FromRow, PgConnection, Postgres, Transaction};
 use tracing::{info, warn};
 use uuid::Uuid;
 
@@ -32,13 +38,15 @@ use crate::servers::access;
 use crate::servers::audit::{self, Action, Changes, Entry};
 use crate::servers::membership::{self, Membership, Rank};
 use crate::servers::permissions::Permission;
+use crate::servers::validate;
 use crate::state::AppState;
 
 pub fn router() -> Router<AppState> {
     Router::new()
         .route("/api/servers/{id}/kick", post(kick_member))
+        .route("/api/servers/{id}/kicks", post(kick_members))
         .route("/api/servers/{id}/ban", post(ban_member))
-        .route("/api/servers/{id}/bans", get(list_bans))
+        .route("/api/servers/{id}/bans", get(list_bans).post(ban_members))
         .route(
             "/api/servers/{id}/prune",
             get(count_prunable).post(prune_members),
@@ -64,6 +72,31 @@ pub struct TargetBody {
     /// in the server, 0 or one of [`DELETE_WINDOWS`].
     #[serde(default)]
     pub delete_messages_seconds: i64,
+}
+
+/// A bulk ban or kick: [`TargetBody`] with a list of ids for `user_id`.
+#[derive(Debug, Deserialize)]
+pub struct TargetsBody {
+    /// Account ids, read by [`parse_targets`].
+    pub user_ids: Option<serde_json::Value>,
+    pub reason: Option<String>,
+    /// Ban only, as in [`TargetBody`].
+    #[serde(default)]
+    pub delete_messages_seconds: i64,
+}
+
+/// What a bulk ban did: the accounts banned and those refused, both sorted.
+#[derive(Debug, Serialize)]
+pub struct Banned {
+    pub banned: Vec<Uuid>,
+    pub refused: Vec<Uuid>,
+}
+
+/// What a bulk kick did: the members removed and those refused, both sorted.
+#[derive(Debug, Serialize)]
+pub struct Kicked {
+    pub kicked: Vec<Uuid>,
+    pub refused: Vec<Uuid>,
 }
 
 #[derive(Debug, Clone, Serialize, FromRow, PartialEq, Eq)]
@@ -133,8 +166,8 @@ pub struct TimeoutView {
 /// day, a week.
 const TIMEOUT_SECONDS: [i64; 6] = [60, 300, 600, 3600, 86400, 604800];
 
-/// What [`guard_target`] answers when the caller names themselves or the
-/// owner.
+/// What a refused [`Refusal::Caller`] or [`Refusal::Owner`] (kick, ban) and
+/// [`guard_target`] (timeout) answer when the caller names themselves or the owner.
 struct Refusals {
     own: &'static str,
     owner: &'static str,
@@ -160,47 +193,64 @@ fn parse_target(raw: &str) -> Result<Uuid, ApiError> {
     value.parse().map_err(|_| ApiError::NotFound)
 }
 
+/// The ids of a bulk call: missing or empty is `required`, anything but a
+/// list of UUID strings `invalid`, more than [`validate::MEMBERS_MAX`]
+/// distinct ids `too_many`.
+fn parse_targets(raw: Option<&serde_json::Value>) -> Result<Vec<Uuid>, ApiError> {
+    let code = match validate::distinct_ids(raw) {
+        None => "invalid",
+        Some(ids) if ids.is_empty() => "required",
+        Some(ids) if ids.len() > validate::MEMBERS_MAX => "too_many",
+        Some(ids) => return Ok(ids),
+    };
+    Err(ApiError::Validation(FieldErrors::from([(
+        "user_ids", code,
+    )])))
+}
+
+/// The server lock and the caller's membership, once they may moderate.
+async fn moderator(
+    state: &AppState,
+    server_id: Uuid,
+    user_id: Uuid,
+) -> Result<(Transaction<'_, Postgres>, Membership), ApiError> {
+    let mut tx =
+        membership::lock_server_bounded(&state.db, server_id, state.server_lock_wait).await?;
+    let actor = membership::load(&mut *tx, server_id, user_id).await?;
+    actor.require(Permission::ModerateMembers)?;
+    Ok((tx, actor))
+}
+
 async fn kick_member(
     State(state): State<AppState>,
     CurrentUser(user): CurrentUser,
     Id(server_id): Id,
     Body(body): Body<TargetBody>,
 ) -> Result<StatusCode, ApiError> {
-    let mut tx =
-        membership::lock_server_bounded(&state.db, server_id, state.server_lock_wait).await?;
-    let actor = membership::load(&mut *tx, server_id, user.id).await?;
-    actor.require(Permission::ModerateMembers)?;
+    let (mut tx, actor) = moderator(&state, server_id, user.id).await?;
     let target_id = parse_target(&body.user_id)?;
     let reason = audit::reason(body.reason.as_deref())?;
-    guard_target(&mut tx, &actor, target_id, &KICK_OR_BAN).await?;
-
-    let removed = sqlx::query("DELETE FROM server_members WHERE server_id = $1 AND user_id = $2")
-        .bind(server_id)
-        .bind(target_id)
-        .execute(&mut *tx)
-        .await?
-        .rows_affected()
-        > 0;
-    if !removed {
-        return Err(ApiError::NotFound);
-    }
-    audit::record(
-        &mut tx,
-        server_id,
-        user.id,
-        Entry::new(Action::MemberKick)
-            .user(target_id)
-            .reason(reason.as_deref()),
-    )
-    .await?;
-    info!(server_id = %server_id, user_id = %target_id, "member kicked");
-    after_removal(&state, &mut tx, server_id, target_id, "kicked").await?;
-    tx.commit().await?;
-    state
-        .gateway
-        .announce_recheck(Recheck::User(target_id))
-        .await;
+    let decision = decide(&mut tx, &actor, Removal::Kick, &[target_id]).await?;
+    decision.require_none_refused()?;
+    kick(&state, tx, &actor, &decision.allowed, reason.as_deref()).await?;
     Ok(StatusCode::NO_CONTENT)
+}
+
+async fn kick_members(
+    State(state): State<AppState>,
+    CurrentUser(user): CurrentUser,
+    Id(server_id): Id,
+    Body(body): Body<TargetsBody>,
+) -> Result<Json<Kicked>, ApiError> {
+    let (mut tx, actor) = moderator(&state, server_id, user.id).await?;
+    let target_ids = parse_targets(body.user_ids.as_ref())?;
+    let reason = audit::reason(body.reason.as_deref())?;
+    let decision = decide(&mut tx, &actor, Removal::Kick, &target_ids).await?;
+    kick(&state, tx, &actor, &decision.allowed, reason.as_deref()).await?;
+    Ok(Json(Kicked {
+        refused: decision.refused_ids(),
+        kicked: decision.allowed,
+    }))
 }
 
 async fn ban_member(
@@ -209,74 +259,286 @@ async fn ban_member(
     Id(server_id): Id,
     Body(body): Body<TargetBody>,
 ) -> Result<StatusCode, ApiError> {
-    let mut tx =
-        membership::lock_server_bounded(&state.db, server_id, state.server_lock_wait).await?;
-    let actor = membership::load(&mut *tx, server_id, user.id).await?;
-    actor.require(Permission::ModerateMembers)?;
+    let (mut tx, actor) = moderator(&state, server_id, user.id).await?;
     let target_id = parse_target(&body.user_id)?;
     let reason = audit::reason(body.reason.as_deref())?;
     let window = delete_window(body.delete_messages_seconds)?;
-    guard_target(&mut tx, &actor, target_id, &KICK_OR_BAN).await?;
-    ensure_user_exists(&mut tx, target_id).await?;
+    let decision = decide(&mut tx, &actor, Removal::Ban, &[target_id]).await?;
+    decision.require_none_refused()?;
+    ban(
+        &state,
+        tx,
+        &actor,
+        &decision.allowed,
+        reason.as_deref(),
+        window,
+    )
+    .await?;
+    Ok(StatusCode::NO_CONTENT)
+}
 
-    sqlx::query("DELETE FROM server_members WHERE server_id = $1 AND user_id = $2")
+async fn ban_members(
+    State(state): State<AppState>,
+    CurrentUser(user): CurrentUser,
+    Id(server_id): Id,
+    Body(body): Body<TargetsBody>,
+) -> Result<Json<Banned>, ApiError> {
+    let (mut tx, actor) = moderator(&state, server_id, user.id).await?;
+    let target_ids = parse_targets(body.user_ids.as_ref())?;
+    let reason = audit::reason(body.reason.as_deref())?;
+    let window = delete_window(body.delete_messages_seconds)?;
+    let decision = decide(&mut tx, &actor, Removal::Ban, &target_ids).await?;
+    ban(
+        &state,
+        tx,
+        &actor,
+        &decision.allowed,
+        reason.as_deref(),
+        window,
+    )
+    .await?;
+    Ok(Json(Banned {
+        refused: decision.refused_ids(),
+        banned: decision.allowed,
+    }))
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Removal {
+    Kick,
+    Ban,
+}
+
+/// Where a target stands, as [`decide`] reads it under the server lock.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Standing {
+    /// No account has this id.
+    NoAccount,
+    /// An account that is no member of the server.
+    Outsider,
+    Member(Rank),
+}
+
+/// Why a kick or ban does not reach a target.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Refusal {
+    Caller,
+    Owner,
+    /// A member not ranked below the caller (GEL-317).
+    Ranked,
+    /// A kick of someone who is no member, a ban of an id with no account.
+    Absent,
+}
+
+impl From<Refusal> for ApiError {
+    fn from(refusal: Refusal) -> Self {
+        match refusal {
+            Refusal::Caller => ApiError::Forbidden(KICK_OR_BAN.own),
+            Refusal::Owner => ApiError::Forbidden(KICK_OR_BAN.owner),
+            Refusal::Ranked => ApiError::RoleHierarchy,
+            Refusal::Absent => ApiError::NotFound,
+        }
+    }
+}
+
+/// The targets of one call, split; both lists sorted by id.
+#[derive(Debug, Default)]
+struct Decision {
+    allowed: Vec<Uuid>,
+    refused: Vec<(Uuid, Refusal)>,
+}
+
+impl Decision {
+    /// The single kick and ban answer a refused target with its error.
+    fn require_none_refused(&self) -> Result<(), ApiError> {
+        match self.refused.first() {
+            Some(&(_, refusal)) => Err(refusal.into()),
+            None => Ok(()),
+        }
+    }
+
+    fn refused_ids(&self) -> Vec<Uuid> {
+        self.refused.iter().map(|&(id, _)| id).collect()
+    }
+}
+
+/// Whom of `target_ids` the caller may kick or ban.
+async fn decide(
+    db: &mut PgConnection,
+    actor: &Membership,
+    removal: Removal,
+    target_ids: &[Uuid],
+) -> Result<Decision, ApiError> {
+    let rows: Vec<(Uuid, bool, bool, Option<i32>)> = sqlx::query_as(
+        "SELECT t.id, \
+                EXISTS (SELECT 1 FROM users u WHERE u.id = t.id), \
+                EXISTS (SELECT 1 FROM server_members m \
+                         WHERE m.server_id = $1 AND m.user_id = t.id), \
+                (SELECT min(r.position) FROM server_member_roles mr \
+                   JOIN server_roles r ON r.id = mr.role_id \
+                  WHERE mr.server_id = $1 AND mr.user_id = t.id) \
+           FROM unnest($2::uuid[]) AS t(id) \
+          ORDER BY t.id",
+    )
+    .bind(actor.server.id)
+    .bind(target_ids)
+    .fetch_all(db)
+    .await?;
+    let mut decision = Decision::default();
+    for (id, account, member, top) in rows {
+        let standing = match (account, member) {
+            (_, true) => Standing::Member(top.map_or(Rank::Base, Rank::Role)),
+            (true, false) => Standing::Outsider,
+            (false, false) => Standing::NoAccount,
+        };
+        match refusal(actor, removal, id, standing) {
+            Some(refusal) => decision.refused.push((id, refusal)),
+            None => decision.allowed.push(id),
+        }
+    }
+    Ok(decision)
+}
+
+/// Never the caller, never the owner, a member only when ranked below the
+/// caller; a kick needs a member, a ban an account.
+fn refusal(actor: &Membership, removal: Removal, id: Uuid, standing: Standing) -> Option<Refusal> {
+    if id == actor.user_id {
+        return Some(Refusal::Caller);
+    }
+    if id == actor.server.owner_id {
+        return Some(Refusal::Owner);
+    }
+    match (standing, removal) {
+        (Standing::Member(rank), _) if !actor.rank().outranks(rank) => Some(Refusal::Ranked),
+        (Standing::Member(_), _) | (Standing::Outsider, Removal::Ban) => None,
+        (Standing::Outsider, Removal::Kick) | (Standing::NoAccount, _) => Some(Refusal::Absent),
+    }
+}
+
+/// Removes `targets`, the members [`decide`] allowed, in the locked `tx`
+/// and commits it. Nobody to remove writes nothing.
+async fn kick(
+    state: &AppState,
+    mut tx: Transaction<'_, Postgres>,
+    actor: &Membership,
+    targets: &[Uuid],
+    reason: Option<&str>,
+) -> Result<(), ApiError> {
+    if targets.is_empty() {
+        return Ok(());
+    }
+    let server_id = actor.server.id;
+    sqlx::query("DELETE FROM server_members WHERE server_id = $1 AND user_id = ANY($2)")
         .bind(server_id)
-        .bind(target_id)
+        .bind(targets)
+        .execute(&mut *tx)
+        .await?;
+    audit::record_each(
+        &mut tx,
+        server_id,
+        actor.user_id,
+        Action::MemberKick,
+        targets,
+        reason,
+    )
+    .await?;
+    info!(server_id = %server_id, users = ?targets, "members kicked");
+    let channel_ids = channel_ids(&mut tx, server_id).await?;
+    after_removal_with(state, server_id, targets, &channel_ids, "kicked").await?;
+    tx.commit().await?;
+    state
+        .gateway
+        .announce_recheck(recheck(server_id, targets))
+        .await;
+    Ok(())
+}
+
+/// Bans `targets`, the accounts [`decide`] allowed, in the locked `tx` and
+/// commits it, then deletes each one's messages of `window`. Nobody to ban
+/// writes nothing.
+async fn ban(
+    state: &AppState,
+    mut tx: Transaction<'_, Postgres>,
+    actor: &Membership,
+    targets: &[Uuid],
+    reason: Option<&str>,
+    window: Option<TimeDelta>,
+) -> Result<(), ApiError> {
+    if targets.is_empty() {
+        return Ok(());
+    }
+    let server_id = actor.server.id;
+    sqlx::query("DELETE FROM server_members WHERE server_id = $1 AND user_id = ANY($2)")
+        .bind(server_id)
+        .bind(targets)
         .execute(&mut *tx)
         .await?;
     // A repeated ban keeps the first one's time, author and reason.
     sqlx::query(
-        "INSERT INTO server_bans (server_id, user_id, banned_by, reason) VALUES ($1, $2, $3, $4) \
+        "INSERT INTO server_bans (server_id, user_id, banned_by, reason) \
+         SELECT $1, unnest($2::uuid[]), $3, $4 \
          ON CONFLICT (server_id, user_id) DO NOTHING",
     )
     .bind(server_id)
-    .bind(target_id)
-    .bind(user.id)
-    .bind(reason.as_deref())
+    .bind(targets)
+    .bind(actor.user_id)
+    .bind(reason)
     .execute(&mut *tx)
     .await?;
-    let banned_at: DateTime<Utc> = sqlx::query_scalar(
-        "SELECT banned_at FROM server_bans WHERE server_id = $1 AND user_id = $2",
+    let banned_at: Vec<(Uuid, DateTime<Utc>)> = sqlx::query_as(
+        "SELECT user_id, banned_at FROM server_bans WHERE server_id = $1 AND user_id = ANY($2)",
     )
     .bind(server_id)
-    .bind(target_id)
-    .fetch_one(&mut *tx)
+    .bind(targets)
+    .fetch_all(&mut *tx)
     .await?;
     // Their links would let a second account of theirs back in, and once
     // banned they can no longer revoke them themselves.
-    sqlx::query("DELETE FROM invites WHERE server_id = $1 AND created_by = $2")
+    sqlx::query("DELETE FROM invites WHERE server_id = $1 AND created_by = ANY($2)")
         .bind(server_id)
-        .bind(target_id)
+        .bind(targets)
         .execute(&mut *tx)
         .await?;
     // A banned person's request to join, pending or declined, goes too.
-    sqlx::query("DELETE FROM server_join_requests WHERE server_id = $1 AND user_id = $2")
+    sqlx::query("DELETE FROM server_join_requests WHERE server_id = $1 AND user_id = ANY($2)")
         .bind(server_id)
-        .bind(target_id)
+        .bind(targets)
         .execute(&mut *tx)
         .await?;
-    audit::record(
+    audit::record_each(
         &mut tx,
         server_id,
-        user.id,
-        Entry::new(Action::MemberBan)
-            .user(target_id)
-            .reason(reason.as_deref()),
+        actor.user_id,
+        Action::MemberBan,
+        targets,
+        reason,
     )
     .await?;
-    info!(server_id = %server_id, user_id = %target_id, "member banned");
-    after_removal(&state, &mut tx, server_id, target_id, "banned").await?;
+    info!(server_id = %server_id, users = ?targets, "members banned");
+    let channel_ids = channel_ids(&mut tx, server_id).await?;
+    after_removal_with(state, server_id, targets, &channel_ids, "banned").await?;
     tx.commit().await?;
     state
         .gateway
-        .announce_recheck(Recheck::User(target_id))
+        .announce_recheck(recheck(server_id, targets))
         .await;
     // Outside the server lock: banned, they write nothing new here. Should
     // this fail, the ban holds and repeating it deletes the rest.
     if let Some(window) = window {
-        messages::delete_recent_in_server(&state, server_id, target_id, banned_at - window).await?;
+        for (user_id, at) in banned_at {
+            messages::delete_recent_in_server(state, server_id, user_id, at - window).await?;
+        }
     }
-    Ok(StatusCode::NO_CONTENT)
+    Ok(())
+}
+
+/// After a removal: the one target's sockets, or every socket bound to the
+/// server once for several.
+fn recheck(server_id: Uuid, targets: &[Uuid]) -> Recheck {
+    match targets {
+        [target] => Recheck::User(*target),
+        _ => Recheck::Server(server_id),
+    }
 }
 
 /// How many members [`prune_members`] would remove now.
@@ -318,7 +580,15 @@ async fn prune_members(
     .bind(params.days)
     .fetch_all(&mut *tx)
     .await?;
-    audit::record_each(&mut tx, server_id, user.id, Action::MemberPrune, &removed).await?;
+    audit::record_each(
+        &mut tx,
+        server_id,
+        user.id,
+        Action::MemberPrune,
+        &removed,
+        None,
+    )
+    .await?;
     info!(server_id = %server_id, count = removed.len(), days = params.days, "members pruned");
     if !removed.is_empty() {
         let channel_ids = channel_ids(&mut tx, server_id).await?;
@@ -426,10 +696,10 @@ async fn unban_member(
     Ok(StatusCode::NO_CONTENT)
 }
 
-/// Whom the caller may moderate: not themselves, not the owner, and a member
-/// only when ranked below the caller. Someone who is no member passes as
-/// `None`; a kick then finds nobody, a ban still bans them and a timeout
-/// answers `404`.
+/// Whom the caller may give a timeout or lift it from: not themselves, not
+/// the owner, and a member only when ranked below the caller. Someone who
+/// is no member passes as `None`, which the timeout answers with `404`.
+/// Kick and ban sort their targets with [`decide`].
 async fn guard_target(
     db: &mut sqlx::PgConnection,
     actor: &Membership,
@@ -544,18 +814,6 @@ async fn lift_timeout(
         access::announce(&state, server_id).await;
     }
     Ok(StatusCode::NO_CONTENT)
-}
-
-async fn ensure_user_exists(db: &mut sqlx::PgConnection, user_id: Uuid) -> Result<(), ApiError> {
-    let exists: bool = sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM users WHERE id = $1)")
-        .bind(user_id)
-        .fetch_one(db)
-        .await?;
-    if exists {
-        Ok(())
-    } else {
-        Err(ApiError::NotFound)
-    }
 }
 
 /// [`ApiError::Banned`], with the ban's reason, when `user_id` is banned

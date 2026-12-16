@@ -291,23 +291,25 @@ pub async fn record(
     Ok(())
 }
 
-/// One `action` entry per account in `users`, in one statement: a prune
-/// removes many members at once.
+/// One `action` entry per account in `users`, each with `reason`, in one
+/// statement: a prune, a bulk ban or kick removes many members at once.
 pub async fn record_each(
     conn: &mut PgConnection,
     server_id: Uuid,
     actor_id: Uuid,
     action: Action,
     users: &[Uuid],
+    reason: Option<&str>,
 ) -> Result<(), ApiError> {
     sqlx::query(
-        "INSERT INTO server_audit (server_id, actor_id, action, target_user) \
-         SELECT $1, $2, $3, user_id FROM unnest($4::uuid[]) AS t(user_id)",
+        "INSERT INTO server_audit (server_id, actor_id, action, target_user, reason) \
+         SELECT $1, $2, $3, user_id, $5 FROM unnest($4::uuid[]) AS t(user_id)",
     )
     .bind(server_id)
     .bind(actor_id)
     .bind(action.as_str())
     .bind(users)
+    .bind(reason)
     .execute(&mut *conn)
     .await?;
     Ok(())

@@ -225,6 +225,40 @@ export const liftTimeout = (serverId: string, memberId: string) =>
     method: "DELETE",
   });
 
+/** Several members at once (GEL-121), up to 50; the reason as for one. */
+export type BulkRemoval = { userIds: string[]; reason?: string };
+export type BulkBanInput = BulkRemoval & {
+  deleteMessagesSeconds: DeleteMessagesSeconds;
+};
+
+const bulkBody = ({ userIds, reason }: BulkRemoval) => {
+  const why = reason?.trim();
+  return why ? { user_ids: userIds, reason: why } : { user_ids: userIds };
+};
+
+/** Who was banned, and whom the server refused (owner, self, not ranked
+ * below the caller, no such account); both sorted. */
+export type BulkBanResult = { banned: string[]; refused: string[] };
+export type BulkKickResult = { kicked: string[]; refused: string[] };
+
+export const banMembers = (
+  serverId: string,
+  { deleteMessagesSeconds, ...removal }: BulkBanInput,
+) =>
+  api<BulkBanResult>(`/servers/${serverId}/bans`, {
+    method: "POST",
+    body: {
+      ...bulkBody(removal),
+      delete_messages_seconds: deleteMessagesSeconds,
+    },
+  });
+
+export const kickMembers = (serverId: string, removal: BulkRemoval) =>
+  api<BulkKickResult>(`/servers/${serverId}/kicks`, {
+    method: "POST",
+    body: bulkBody(removal),
+  });
+
 /** The inactivity choices of "Remove inactive members" (GEL-126). */
 export const PRUNE_DAYS = [7, 30, 90] as const;
 export type PruneDays = (typeof PRUNE_DAYS)[number];

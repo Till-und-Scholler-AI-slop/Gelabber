@@ -374,18 +374,38 @@ export function useAnswerJoinRequest(serverId: string) {
         : remote.declineJoinRequest(serverId, userId),
     onMutate: () => takeStamp(),
     onSuccess: (_answer, { userId }, stamp) => {
-      if (!stampHolds(stamp)) return;
       // Off the list before the buttons come back, so it is not answered twice.
-      client.setQueryData<JoinRequest[]>(
-        directoryKeys.requests(stamp.userId, stamp.generation, serverId),
-        (requests) => requests?.filter((request) => request.user_id !== userId),
-      );
+      if (stampHolds(stamp)) dropRequest(client, stamp, serverId, userId);
     },
     onSettled: (_answer, error, { accept }, stamp) => {
       if (!stampHolds(stamp)) return;
       settleJoinRequest(client, stamp, serverId, accept && !error);
     },
   });
+}
+
+function dropRequest(
+  client: QueryClient,
+  stamp: { userId: string; generation: number },
+  serverId: string,
+  userId: string,
+): void {
+  client.setQueryData<JoinRequest[]>(
+    directoryKeys.requests(stamp.userId, stamp.generation, serverId),
+    (requests) => requests?.filter((request) => request.user_id !== userId),
+  );
+}
+
+/** A banned requester's request is gone on the server too (GEL-121): off
+ * the queue at once, then the queue is read again. */
+export function useDropJoinRequest(serverId: string) {
+  const client = useQueryClient();
+  return (userId: string) => {
+    const stamp = takeStamp();
+    if (!stamp) return;
+    dropRequest(client, stamp, serverId, userId);
+    settleJoinRequest(client, stamp, serverId, false);
+  };
 }
 
 /** After an answer the queue is read again; an accepted request also adds a

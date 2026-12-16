@@ -22,6 +22,12 @@ export const FlagsToModerators = createContext(false);
  * which a message's copied link is built on; none outside a pane. */
 export const ConversationPath = createContext<string | null>(null);
 
+/** Bans the author of a message who is no member of the server any more
+ * (GEL-121): the moderator's, in a server channel; none elsewhere. */
+export const BanAuthor = createContext<
+  ((author: { id: string; name: string }) => void) | null
+>(null);
+
 /** What a row that was not sent offers besides "Verwerfen". */
 export type AttemptActions = {
   retry: (attempt: SendAttempt) => void;

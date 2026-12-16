@@ -686,20 +686,30 @@ fn the_editors_emoji_button_opens_the_picker() {
 
 #[test]
 fn menu_entries_follow_what_was_clicked() {
-    use super::{MenuEntry::*, menu_entries, row};
+    use super::{MenuEntry::*, MenuRights, menu_entries, row};
     let on = |link: Option<&str>, selection: Option<&str>| row::MenuTarget {
         link: link.map(str::to_owned),
         selection: selection.map(str::to_owned),
     };
+    let text = MenuRights {
+        text: true,
+        ..MenuRights::default()
+    };
+    // Someone else's message, as a member who may write.
+    let theirs = MenuRights {
+        reply: true,
+        report: true,
+        ..text
+    };
     assert_eq!(
         menu_entries(
             &on(Some("https://example.org"), Some("Plan")),
-            true,
-            true,
-            true,
-            false,
-            false,
-            true
+            MenuRights {
+                reply: true,
+                edit: true,
+                delete: true,
+                ..text
+            }
         ),
         [
             CopySelection,
@@ -715,23 +725,44 @@ fn menu_entries_follow_what_was_clicked() {
     // Someone else's message: in a server channel "An Moderation melden"
     // (GEL-136), then "Nachricht melden", before the moderator's "Löschen".
     assert_eq!(
-        menu_entries(&on(None, None), true, false, true, true, true, true),
+        menu_entries(
+            &on(None, None),
+            MenuRights {
+                flag: true,
+                delete: true,
+                ..theirs
+            }
+        ),
         [Reply, CopyText, CopyMessageLink, Flag, Report, Delete]
     );
     assert_eq!(
-        menu_entries(&on(None, None), true, false, true, true, false, false),
+        menu_entries(&on(None, None), theirs),
         [Reply, CopyText, CopyMessageLink, Report]
     );
+    // A former member's, to a moderator: "Konto sperren" after the reports
+    // and before "Löschen" (GEL-121).
     assert_eq!(
         menu_entries(
-            &on(None, Some("Plan")),
-            false,
-            false,
-            true,
-            false,
-            false,
-            false
+            &on(None, None),
+            MenuRights {
+                flag: true,
+                ban: true,
+                delete: true,
+                ..theirs
+            }
         ),
+        [
+            Reply,
+            CopyText,
+            CopyMessageLink,
+            Flag,
+            Report,
+            BanAccount,
+            Delete
+        ]
+    );
+    assert_eq!(
+        menu_entries(&on(None, Some("Plan")), text),
         [CopySelection, CopyText, CopyMessageLink]
     );
 }

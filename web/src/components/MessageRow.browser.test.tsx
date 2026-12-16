@@ -47,6 +47,7 @@ import { MentionContext } from "./mentionContext.ts";
 import {
   AttemptActionsContext,
   AuthorColors,
+  BanAuthor,
   ConversationPath,
   FlagsToModerators,
 } from "./messagePaneContext.ts";
@@ -383,6 +384,87 @@ describe("message menu", () => {
     await userEvent.click(menu.getByRole("menuitem", { name: "Löschen" }));
     await userEvent.keyboard("{/Shift}");
     expect(onDelete).toHaveBeenCalledExactlyOnceWith(true);
+  });
+});
+
+describe("„Konto sperren“ for a former member (GEL-121)", () => {
+  const bea = {
+    ...message,
+    author: { id: "u2", name: "Bea", avatar_url: null },
+  };
+  /** Bea's message in a server channel whose members are `members`; `ban`
+   * is the moderator's, none for anyone else. */
+  async function openMenu(
+    shown: Message,
+    members: string[],
+    ban: ((author: { id: string; name: string }) => void) | null,
+  ) {
+    const screen = await render(
+      <QueryClientProvider client={new QueryClient()}>
+        <MentionContext.Provider
+          value={{
+            members: members.map((id) => ({ id, name: id })),
+            mentionable: [],
+            roles: [],
+            me: "u1",
+            keywords: true,
+          }}
+        >
+          <BanAuthor.Provider value={ban}>
+            <MessageRow
+              message={shown}
+              continued={false}
+              mine={shown.author.id === "u1"}
+              canSend
+              canReact
+              canDelete
+              onEdit={() => {}}
+              onDelete={() => {}}
+            />
+          </BanAuthor.Provider>
+        </MentionContext.Provider>
+      </QueryClientProvider>,
+    );
+    await userEvent.click(
+      screen.getByRole("button", { name: "Weitere Aktionen" }),
+    );
+    const menu = page.getByRole("menu", {
+      name: `Nachricht von ${shown.author.name}`,
+    });
+    await expect.element(menu).toBeVisible();
+    return menu;
+  }
+  const entry = { name: "Konto sperren" } as const;
+
+  it("bans the author who left the server", async () => {
+    const ban = vi.fn();
+    const menu = await openMenu(bea, ["u1"], ban);
+    await userEvent.click(menu.getByRole("menuitem", entry));
+    expect(ban).toHaveBeenCalledExactlyOnceWith({ id: "u2", name: "Bea" });
+  });
+
+  it("is not offered for a member's message", async () => {
+    const menu = await openMenu(bea, ["u1", "u2"], vi.fn());
+    await expect
+      .element(menu.getByRole("menuitem", { name: "Nachricht melden" }))
+      .toBeVisible();
+    await expect
+      .element(menu.getByRole("menuitem", entry))
+      .not.toBeInTheDocument();
+  });
+
+  it("is not offered to someone who does not moderate", async () => {
+    const menu = await openMenu(bea, ["u1"], null);
+    await expect
+      .element(menu.getByRole("menuitem", entry))
+      .not.toBeInTheDocument();
+  });
+
+  it("is not offered for my own message", async () => {
+    const menu = await openMenu(message, [], vi.fn());
+    await expect
+      .element(menu.getByRole("menuitem", entry))
+      .not.toBeInTheDocument();
   });
 });
 

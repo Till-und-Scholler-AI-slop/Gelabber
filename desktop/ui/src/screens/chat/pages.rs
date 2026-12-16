@@ -91,6 +91,7 @@ fn server_conversation(
                 can_react: detail.server.may_react() && !preview && timed_out.is_none(),
                 can_send_files: can(Permission::SendFiles) && !preview,
                 can_moderate: can(Permission::ManageMessages),
+                can_ban: can(Permission::ModerateMembers) && !preview,
                 can_everyone: can(Permission::MentionEveryone),
                 // Names in messages resolve against every member and role.
                 members: detail
@@ -186,6 +187,7 @@ pub fn dm_page(ui: &mut Ui, app: &mut AppCtx, channel: Uuid) {
             can_react: !dm.blocked,
             can_send_files: dm.request.is_none(),
             can_moderate: false,
+            can_ban: false,
             can_everyone: false,
             mentionable: members.clone(),
             members,
