@@ -1,10 +1,12 @@
 //! Kick, ban, unban (issue #15). They need `moderate_members` (v0.10; before,
 //! `manage_server`). Kick and ban reach only members ranked below the caller
 //! (GEL-317, [`membership::Rank`]); the owner reaches everyone. A ban row
-//! survives membership, so an invite cannot bring the user back.
+//! survives membership, so an invite cannot bring the user back. Pruning
+//! (GEL-126) kicks every inactive member the caller could kick one by one,
+//! sparing role holders unless asked; it bans nobody.
 
 use axum::Router;
-use axum::extract::State;
+use axum::extract::{Query, State};
 use axum::http::StatusCode;
 use axum::response::Json;
 use axum::routing::{get, post};
@@ -19,7 +21,7 @@ use crate::error::{ApiError, FieldErrors};
 use crate::gateway::{EventKind, Recheck, publish_server};
 use crate::json::Body;
 use crate::path::{Id, Ids};
-use crate::servers::membership::{self, Membership};
+use crate::servers::membership::{self, Membership, Rank};
 use crate::servers::permissions::Permission;
 use crate::state::AppState;
 
@@ -28,6 +30,10 @@ pub fn router() -> Router<AppState> {
         .route("/api/servers/{id}/kick", post(kick_member))
         .route("/api/servers/{id}/ban", post(ban_member))
         .route("/api/servers/{id}/bans", get(list_bans))
+        .route(
+            "/api/servers/{id}/prune",
+            get(count_prunable).post(prune_members),
+        )
         .route(
             "/api/servers/{id}/bans/{user_id}",
             axum::routing::delete(unban_member),
@@ -50,6 +56,24 @@ pub struct Ban {
     pub banned_by: Option<Uuid>,
     pub banned_at: DateTime<Utc>,
 }
+
+/// Which members a prune removes: those inactive for `days`, one of
+/// [`PRUNE_DAYS`], and with `roles` also those holding a custom role.
+#[derive(Debug, Deserialize)]
+pub struct PruneParams {
+    #[serde(default)]
+    pub days: i32,
+    #[serde(default)]
+    pub roles: bool,
+}
+
+#[derive(Debug, Serialize)]
+pub struct PruneCount {
+    pub count: usize,
+}
+
+/// The choices the dialog offers.
+const PRUNE_DAYS: [i32; 3] = [7, 30, 90];
 
 fn parse_target(raw: &str) -> Result<Uuid, ApiError> {
     let value = raw.trim();
@@ -143,6 +167,101 @@ async fn ban_member(
         .announce_recheck(Recheck::User(target_id))
         .await;
     Ok(StatusCode::NO_CONTENT)
+}
+
+/// How many members [`prune_members`] would remove now.
+async fn count_prunable(
+    State(state): State<AppState>,
+    CurrentUser(user): CurrentUser,
+    Id(server_id): Id,
+    Query(params): Query<PruneParams>,
+) -> Result<Json<PruneCount>, ApiError> {
+    let mut conn = state.db.acquire().await?;
+    let actor = membership::load(&mut *conn, server_id, user.id).await?;
+    actor.require(Permission::ModerateMembers)?;
+    let targets = prune_targets(&mut conn, &actor, &params).await?;
+    Ok(Json(PruneCount {
+        count: targets.len(),
+    }))
+}
+
+async fn prune_members(
+    State(state): State<AppState>,
+    CurrentUser(user): CurrentUser,
+    Id(server_id): Id,
+    Body(params): Body<PruneParams>,
+) -> Result<Json<PruneCount>, ApiError> {
+    let mut tx =
+        membership::lock_server_bounded(&state.db, server_id, state.server_lock_wait).await?;
+    let actor = membership::load(&mut *tx, server_id, user.id).await?;
+    actor.require(Permission::ModerateMembers)?;
+    let targets = prune_targets(&mut tx, &actor, &params).await?;
+    // The server lock holds roles and membership still; activity it does
+    // not, so a member active since the count stays.
+    let removed: Vec<Uuid> = sqlx::query_scalar(
+        "DELETE FROM server_members WHERE server_id = $1 AND user_id = ANY($2) \
+           AND last_active_at < now() - make_interval(days => $3) \
+         RETURNING user_id",
+    )
+    .bind(server_id)
+    .bind(&targets)
+    .bind(params.days)
+    .fetch_all(&mut *tx)
+    .await?;
+    info!(server_id = %server_id, count = removed.len(), days = params.days, "members pruned");
+    if !removed.is_empty() {
+        let channel_ids = channel_ids(&mut tx, server_id).await?;
+        after_removal_with(&state, server_id, &removed, &channel_ids, "kicked").await?;
+    }
+    tx.commit().await?;
+    if !removed.is_empty() {
+        // One notice for all: every socket bound to the server is checked.
+        state
+            .gateway
+            .announce_recheck(Recheck::Server(server_id))
+            .await;
+    }
+    Ok(Json(PruneCount {
+        count: removed.len(),
+    }))
+}
+
+/// The members a prune removes: inactive for `days`, never the owner or the
+/// caller, only those the caller outranks (GEL-317), and role holders only
+/// with `roles`.
+async fn prune_targets(
+    db: &mut sqlx::PgConnection,
+    actor: &Membership,
+    params: &PruneParams,
+) -> Result<Vec<Uuid>, ApiError> {
+    if !PRUNE_DAYS.contains(&params.days) {
+        return Err(ApiError::Validation(FieldErrors::from([(
+            "days", "invalid",
+        )])));
+    }
+    let inactive: Vec<(Uuid, Option<i32>)> = sqlx::query_as(
+        "SELECT m.user_id, \
+                (SELECT min(r.position) FROM server_member_roles mr \
+                   JOIN server_roles r ON r.id = mr.role_id \
+                  WHERE mr.server_id = m.server_id AND mr.user_id = m.user_id) \
+           FROM server_members m JOIN servers s ON s.id = m.server_id \
+          WHERE m.server_id = $1 AND m.user_id <> s.owner_id AND m.user_id <> $2 \
+            AND m.last_active_at < now() - make_interval(days => $3)",
+    )
+    .bind(actor.server.id)
+    .bind(actor.user_id)
+    .bind(params.days)
+    .fetch_all(db)
+    .await?;
+    let rank = actor.rank();
+    Ok(inactive
+        .into_iter()
+        .filter(|(_, top)| {
+            let target = top.map_or(Rank::Base, Rank::Role);
+            (params.roles || target == Rank::Base) && rank.outranks(target)
+        })
+        .map(|(user_id, _)| user_id)
+        .collect())
 }
 
 async fn list_bans(

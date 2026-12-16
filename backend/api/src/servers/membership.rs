@@ -452,6 +452,22 @@ pub async fn revisions<'e, E: sqlx::Executor<'e, Database = sqlx::Postgres>>(
         .collect())
 }
 
+/// Mark the member active now, for pruning (GEL-126): a message sent, a
+/// reaction given, a voice room joined. Writes at most once an hour per
+/// member; a row it does not change it does not lock either.
+pub async fn touch(db: &mut PgConnection, server_id: Uuid, user_id: Uuid) -> Result<(), ApiError> {
+    sqlx::query(
+        "UPDATE server_members SET last_active_at = now() \
+         WHERE server_id = $1 AND user_id = $2 \
+           AND last_active_at < now() - interval '1 hour'",
+    )
+    .bind(server_id)
+    .bind(user_id)
+    .execute(db)
+    .await?;
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -665,6 +665,11 @@
   grid-template-columns: repeat(auto-fit, minmax(9rem, 1fr));
   gap: 12px;
 }
+/* Its own row under the filters, so its label never wraps. */
+.server-settings-members-prune {
+  grid-column: 1 / -1;
+  justify-self: start;
+}
 .server-settings-search {
   position: relative;
   grid-column: 1 / -1;

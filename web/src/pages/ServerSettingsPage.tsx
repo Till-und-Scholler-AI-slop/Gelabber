@@ -105,6 +105,7 @@ import type {
 import { presenceOf, usePresenceStore } from "../ws/live.ts";
 import { sectionInView, type SectionJump } from "./sectionSpy.ts";
 import { JoinRequestQueue, ListingSettingsPanel } from "./ServerDirectory.tsx";
+import { PruneMembersButton } from "./PruneMembers.tsx";
 import { RolesEditor } from "./ServerRoles.tsx";
 import { SettingsCloseButton } from "./SettingsClose.tsx";
 import { serverSettingsFallback } from "./settingsClose.ts";
@@ -980,6 +981,7 @@ function MembersSection({
             </Select>
           </FormField>
         ) : null}
+        {moderate ? <PruneMembersButton serverId={server.id} /> : null}
       </div>
       {shown.length === 0 ? (
         <p className="settings-hint">{t("members.noMatch")}</p>

@@ -25,7 +25,7 @@ import {
   takeStamp,
   useUserId,
 } from "../auth/scope.ts";
-import { notifyError } from "../components/toasts.ts";
+import { notify, notifyError } from "../components/toasts.ts";
 import { translate } from "../i18n/catalog.ts";
 import { servers } from "../i18n/catalogs/servers.ts";
 import type { ProfileChange } from "../profile/changes.ts";
@@ -80,6 +80,8 @@ export const serverKeys = {
       "safety",
       ...(id === undefined ? [] : [id]),
     ] as const,
+  prunable: (userId: string, generation: number, id: string) =>
+    ["user", userId, generation, "servers", "prunable", id] as const,
   invite: (userId: string, generation: number, code: string) =>
     ["user", userId, generation, "invite", code] as const,
 };
@@ -1471,7 +1473,25 @@ export function kickMemberOptions(client: QueryClient, serverId: string) {
       undoDropMember(client, ctx, serverId, memberId, error);
       notifyError(error, translate(servers, "error.memberNotKicked"));
     },
+    onSuccess: (_data, memberId, ctx) => {
+      if (!stampHolds(ctx)) return;
+      announceRemoval(ctx, memberId, "member.kicked");
+    },
   });
+}
+
+/** "{name} was removed" in the polite toast region, so a screen reader
+ * hears what the vanished row shows (GEL-126). The name comes from the
+ * list as it was before the row was dropped. */
+function announceRemoval(
+  ctx: { snap: Snapshot },
+  memberId: string,
+  key: "member.kicked" | "member.banned",
+): void {
+  const name = ctx.snap.detail?.members.find(
+    (member) => member.user_id === memberId,
+  )?.name;
+  if (name) notify(translate(servers, key, { name }));
 }
 
 export function useKickMember(serverId: string) {
@@ -1494,8 +1514,9 @@ export function banMemberOptions(client: QueryClient, serverId: string) {
       undoDropMember(client, ctx, serverId, memberId, error);
       notifyError(error, translate(servers, "error.memberNotBanned"));
     },
-    onSuccess: (_data, _memberId, ctx) => {
+    onSuccess: (_data, memberId, ctx) => {
       if (!stampHolds(ctx)) return;
+      announceRemoval(ctx, memberId, "member.banned");
       void client.invalidateQueries({
         queryKey: serverKeys.bans(ctx.userId, ctx.generation, serverId),
       });
@@ -1506,6 +1527,48 @@ export function banMemberOptions(client: QueryClient, serverId: string) {
 export function useBanMember(serverId: string) {
   const client = useQueryClient();
   return useMutation(banMemberOptions(client, serverId));
+}
+
+/** How many members a prune would remove; read afresh each time the
+ * dialog opens or its choice changes. */
+export function usePrunableCount(
+  serverId: string,
+  input: remote.PruneInput,
+  enabled: boolean,
+) {
+  const userId = useUserId();
+  const generation = scopeGeneration();
+  return useQuery({
+    queryKey: [
+      ...serverKeys.prunable(userId, generation, serverId),
+      input.days,
+      input.roles,
+    ],
+    queryFn: ({ signal }) => remote.countPrunable(serverId, input, signal),
+    enabled: userId.length > 0 && enabled,
+    staleTime: 0,
+  });
+}
+
+export function usePruneMembers(serverId: string) {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: (input: remote.PruneInput) =>
+      remote.pruneMembers(serverId, input),
+    onMutate: () => takeStamp(),
+    onSuccess: ({ count }, _input, ctx) => {
+      if (!stampHolds(ctx)) return;
+      notify(translate(servers, "member.pruned", { count }));
+      refetchServer(client, ctx.userId, ctx.generation, serverId);
+      void client.invalidateQueries({
+        queryKey: serverKeys.prunable(ctx.userId, ctx.generation, serverId),
+      });
+    },
+    onError: (error, _input, ctx) => {
+      if (!stampHolds(ctx)) return;
+      notifyError(error, translate(servers, "error.membersNotPruned"));
+    },
+  });
 }
 
 export function useUnbanMember(serverId: string) {

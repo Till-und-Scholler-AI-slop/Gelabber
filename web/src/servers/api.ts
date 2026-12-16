@@ -172,6 +172,30 @@ export const banMember = (serverId: string, userId: string) =>
     body: { user_id: userId },
   });
 
+/** The inactivity choices of "Remove inactive members" (GEL-126). */
+export const PRUNE_DAYS = [7, 30, 90] as const;
+export type PruneDays = (typeof PRUNE_DAYS)[number];
+/** Members inactive for `days`; holders of a custom role only with `roles`. */
+export type PruneInput = { days: PruneDays; roles: boolean };
+
+/** How many members `pruneMembers` would remove now. */
+export const countPrunable = (
+  serverId: string,
+  { days, roles }: PruneInput,
+  signal?: AbortSignal,
+) =>
+  api<{ count: number }>(
+    `/servers/${serverId}/prune?days=${days}&roles=${roles}`,
+    { signal },
+  );
+
+/** Removes them; a prune is a kick, so they may rejoin by invite. */
+export const pruneMembers = (serverId: string, input: PruneInput) =>
+  api<{ count: number }>(`/servers/${serverId}/prune`, {
+    method: "POST",
+    body: input,
+  });
+
 export const listBans = (serverId: string, signal?: AbortSignal) =>
   api<Ban[]>(`/servers/${serverId}/bans`, { signal });
 

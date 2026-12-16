@@ -246,6 +246,21 @@ crate::strings! {
     transfer_confirm_message = "Du kannst das nicht selbst rückgängig machen."
         | "You can’t undo this yourself.";
 
+    // Inaktive Mitglieder entfernen (web serverSettings prune.*, GEL-126).
+    prune_open = "Inaktive Mitglieder entfernen…" | "Remove inactive members…";
+    prune_title = "Inaktive Mitglieder entfernen" | "Remove inactive members";
+    prune_hint = "Entfernt Mitglieder, die in dieser Zeit keine Nachricht geschrieben, nicht reagiert und keinen Sprachkanal betreten haben. Mit einer Einladung können sie wieder beitreten."
+        | "Removes members who in that time sent no message, gave no reaction and joined no voice channel. They can rejoin with an invite.";
+    prune_days = "Zeitraum ohne Aktivität" | "Inactive for";
+    prune_roles = "Mitglieder mit Rollen einbeziehen" | "Include members with roles";
+    prune_roles_hint = "Nie den Inhaber, dich oder wer so hoch steht wie du oder höher."
+        | "Never the owner, you, or anyone ranked as high as you or higher.";
+    prune_counting = "Wird gezählt…" | "Counting…";
+    prune_count_failed = "Die Anzahl konnte nicht geladen werden." | "The count could not be loaded.";
+    prune_submit = "Entfernen" | "Remove";
+    prune_pending = "Wird entfernt…" | "Removing…";
+    prune_confirm_message = "Sie werden nicht gesperrt." | "They are not banned.";
+
     // Verzeichnis (web serverSettings directory.* and joinRequests.*, #520).
     section_directory = "Verzeichnis" | "Directory";
     directory_hint = "Ob und wie dein Server unter Entdecken erscheint."
@@ -580,6 +595,48 @@ pub fn members_roles_for(name: &str) -> String {
     match get() {
         Locale::De => format!("Rollen für {name}"),
         Locale::En => format!("Roles for {name}"),
+    }
+}
+
+/// "30 Tage": a choice of [`prune_days`].
+pub fn prune_day_option(days: u32) -> String {
+    match get() {
+        Locale::De => format!("{days} Tage"),
+        Locale::En => format!("{days} days"),
+    }
+}
+
+/// "Das entfernt 3 Mitglieder.": the prune dialog's count.
+pub fn prune_count(count: u64) -> String {
+    let n = crate::intl::count(count);
+    match get() {
+        Locale::De => plural(
+            count,
+            "Das entfernt 1 Mitglied.".to_owned(),
+            format!("Das entfernt {n} Mitglieder."),
+        ),
+        Locale::En => plural(
+            count,
+            "This removes 1 member.".to_owned(),
+            format!("This removes {n} members."),
+        ),
+    }
+}
+
+/// "3 Mitglieder entfernen?": the prune's confirmation.
+pub fn prune_confirm_title(count: u64) -> String {
+    let n = crate::intl::count(count);
+    match get() {
+        Locale::De => plural(
+            count,
+            "1 Mitglied entfernen?".to_owned(),
+            format!("{n} Mitglieder entfernen?"),
+        ),
+        Locale::En => plural(
+            count,
+            "Remove 1 member?".to_owned(),
+            format!("Remove {n} members?"),
+        ),
     }
 }
 
