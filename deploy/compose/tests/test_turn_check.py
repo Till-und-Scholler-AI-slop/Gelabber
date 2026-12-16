@@ -59,7 +59,7 @@ class TurnCheck(unittest.TestCase):
         same = 'TURN_USERNAME=gelabber TURN_PASSWORD=neu'
         result = self.run_check(same, same, coturn_status='exited')
         self.assertEqual(result.returncode, 1)
-        self.assertIn('coturn läuft nicht', result.stderr)
+        self.assertIn('coturn is not running', result.stderr)
 
     def test_restarting_or_paused_coturn_fails(self):
         # State.Running stays true in restart backoff; Status does not.
@@ -68,7 +68,7 @@ class TurnCheck(unittest.TestCase):
             with self.subTest(status=status):
                 result = self.run_check(same, same, coturn_status=status)
                 self.assertEqual(result.returncode, 1)
-                self.assertIn(f'coturn läuft nicht ({status})', result.stderr)
+                self.assertIn(f'coturn is not running ({status})', result.stderr)
 
     def test_xtrace_does_not_leak_values(self):
         result = self.run_check('TURN_PASSWORD=api-geheim',
@@ -79,7 +79,7 @@ class TurnCheck(unittest.TestCase):
     def test_without_bundled_coturn_only_hints(self):
         result = self.run_check('TURN_PASSWORD=x', '')
         self.assertEqual(result.returncode, 0)
-        self.assertIn('externen TURN', result.stdout)
+        self.assertIn('check your external TURN server', result.stdout)
 
 
 if __name__ == '__main__':
