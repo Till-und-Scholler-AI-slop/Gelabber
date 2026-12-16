@@ -1122,9 +1122,9 @@ function BansSection({ server }: { server: ServerDetail }) {
                     {formatDate(ban.banned_at, { dateStyle: "medium" })}
                   </time>
                   {" · "}
-                  {t("bans.bannedBy", {
-                    name: ban.banned_by_name ?? t("bans.deletedAccount"),
-                  })}
+                  {ban.banned_by_name
+                    ? t("bans.bannedBy", { name: ban.banned_by_name })
+                    : t("bans.bannedByDeleted")}
                 </span>
                 {ban.reason ? (
                   <span className="settings-hint server-settings-ban-reason">

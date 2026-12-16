@@ -821,7 +821,7 @@ describe("bans: when, by whom and why (GEL-118)", () => {
 
   it("names a deleted issuer's account as such, without a reason line", () => {
     expect(lines(page(["moderate_members"]), "Tom")).toEqual([
-      "13.09.2026 · Gesperrt von Gelöschtes Konto",
+      "13.09.2026 · Gesperrt von einem gelöschten Konto",
     ]);
   });
 
@@ -834,7 +834,7 @@ describe("bans: when, by whom and why (GEL-118)", () => {
         "Reason: Spam im Chat",
       ]);
       expect(lines(html, "Tom")).toEqual([
-        "13 Sept 2026 · Banned by Deleted account",
+        "13 Sept 2026 · Banned by a deleted account",
       ]);
     } finally {
       setLocale("de", { persist: false });
