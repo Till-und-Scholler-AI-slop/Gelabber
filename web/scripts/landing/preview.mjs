@@ -24,6 +24,15 @@ const SIZES = [
 ];
 /** Below this a visitor scrolls with a finger. */
 const isPhone = ({ width }) => width < 760;
+/** Phones upright, from the smallest to the widest window that shows the
+ * phone's page, as tall as the browser's own bars leave them. */
+const PHONES = [
+  { width: 320, height: 568 },
+  { width: 360, height: 640 },
+  { width: 390, height: 664 },
+  { width: 430, height: 739 },
+  { width: 759, height: 1000 },
+];
 
 const launch = (name) =>
   playwright[name].launch(
@@ -68,6 +77,17 @@ async function partAt(page, selector) {
     ),
   );
 }
+
+/** Scrolls until the app has risen to the window's middle. */
+const appAt = async (page) =>
+  openingAt(
+    page,
+    await page.evaluate(
+      () =>
+        document.querySelector(".lp-app").offsetTop /
+        (document.querySelector(".lp-opening").offsetHeight - innerHeight),
+    ),
+  );
 
 /** Reads until `good` holds, and fails with what was read last. */
 async function until(read, good, complaint) {
@@ -170,12 +190,7 @@ const CHECKS = {
       await openingAt(page, 0);
       const first = await look(page);
       assert.ok(first.cutOff && first.leans, JSON.stringify(first));
-      const rise = await page.evaluate(
-        () =>
-          document.querySelector(".lp-app").offsetTop /
-          (document.querySelector(".lp-opening").offsetHeight - innerHeight),
-      );
-      await openingAt(page, rise);
+      await appAt(page);
       const then = await look(page);
       assert.ok(!then.cutOff && !then.leans, JSON.stringify(then));
       assert.ok(
@@ -188,6 +203,103 @@ const CHECKS = {
     await openingAt(tall, 0);
     const { cutOff, leans } = await look(tall);
     assert.deepEqual({ cutOff, leans }, { cutOff: false, leans: false });
+  },
+
+  async "keeps the channels in a drawer on a phone"({ open }) {
+    for (const viewport of PHONES) {
+      const page = await open("/de/", { viewport, hasTouch: true });
+      await appAt(page);
+      const app = page.locator(".lp-app .ga");
+      const chat = app.locator('[data-channel-button="general"]');
+      const live = app.locator("[data-go-live]");
+      /** Opens the drawer and waits until it has come in. */
+      const openDrawer = async () => {
+        await app.locator("[data-menu]").tap();
+        await app.evaluate((element) =>
+          Promise.all(
+            element
+              .getAnimations({ subtree: true })
+              .filter((animation) => "transitionProperty" in animation)
+              .map(({ finished }) => finished),
+          ),
+        );
+        assert.ok(await chat.isVisible(), "the drawer stays shut");
+      };
+      const isShut = () => chat.waitFor({ state: "hidden" });
+      await isShut();
+      // A tap fails where something else covers what it aims at.
+      await live.tap();
+      await app
+        .locator('[data-pane="sofa"] [data-live-of="you"][data-front]')
+        .waitFor();
+      await live.tap();
+      await openDrawer();
+      await page.keyboard.press("Escape");
+      await isShut();
+      await openDrawer();
+      await chat.tap();
+      await app
+        .locator('[data-pane="general"] .ga-composer')
+        .waitFor({ state: "visible" });
+      await isShut();
+      await openDrawer();
+      // Beside the drawer lies the app; a tap there closes it.
+      const { x, y, width } = await app.boundingBox();
+      await page.touchscreen.tap(x + width - 12, y + 120);
+      await isShut();
+      await page.close();
+    }
+  },
+
+  async "stands its text above the picture on a phone"({ open }) {
+    for (const viewport of PHONES) {
+      const page = await open("/de/", { viewport, hasTouch: true });
+      await openingAt(page, 1);
+      const { bar, text, picture, note } = await page.evaluate(() => {
+        const box = (selector) => {
+          const { top, bottom } = document
+            .querySelector(selector)
+            .getBoundingClientRect();
+          return { top: Math.round(top), bottom: Math.round(bottom) };
+        };
+        return {
+          bar: box(".lp-bar"),
+          text: box(".lp-quality-text"),
+          picture: box(".lp-quality-frame"),
+          note: box(".lp-quality-note"),
+        };
+      });
+      const order = [
+        bar.bottom,
+        text.top,
+        text.bottom,
+        picture.top,
+        picture.bottom,
+        note.top,
+        note.bottom,
+        viewport.height,
+      ];
+      assert.deepEqual(
+        order,
+        [...order].sort((a, b) => a - b),
+        `${viewport.width}px wide`,
+      );
+      await page.close();
+    }
+  },
+
+  async "pins nothing in a window too low for the app"({ open }) {
+    const page = await open("/de/", {
+      viewport: { width: 844, height: 340 },
+      hasTouch: true,
+    });
+    const { app, pinned } = await page.evaluate(() => ({
+      app: document.querySelector(".lp-app .ga").offsetWidth,
+      pinned:
+        getComputedStyle(document.querySelector(".lp-stage")).position ===
+        "sticky",
+    }));
+    assert.ok(!pinned && app > 700, `${app}px wide, pinned: ${pinned}`);
   },
 
   async "moves the points with the mouse, and lets them rest"({ open }) {
@@ -307,6 +419,25 @@ const CHECKS = {
     await page.focus('.lp-quality input[type="range"]');
     await page.keyboard.press("ArrowLeft");
     assert.equal(Math.round(Number.parseFloat(await split())), 74);
+
+    // A phone shows a third of the picture: 427 of 1280 pixels.
+    const phone = await open("/de/", {
+      viewport: PHONE,
+      hasTouch: true,
+      deviceScaleFactor: 3,
+    });
+    await openingAt(phone, 1);
+    await until(
+      () => phone.$eval(".lp-quality-soft canvas", (canvas) => canvas.width),
+      (width) => width === 427,
+      "the soft side's width in pixels",
+    );
+    const sharp = await phone.$eval(
+      ".lp-quality-sharp canvas",
+      (canvas) => canvas.width,
+    );
+    assert.ok(sharp > 427 * 2, `the phone's sharp side is ${sharp}px wide`);
+    assert.ok(await phone.isVisible(".lp-quality-closer"));
   },
 
   async "holds push-to-talk with V and lets go"({ open }) {
@@ -355,6 +486,27 @@ const CHECKS = {
       await page.innerText("[data-screen]"),
       /gelabber-web-1 +4\.812MiB/,
     );
+  },
+
+  async "shows the terminal's last line on a phone"({ open }) {
+    for (const viewport of PHONES) {
+      const page = await open("/de/", {
+        viewport,
+        hasTouch: true,
+        reducedMotion: "reduce",
+      });
+      const { line, result } = await page.evaluate(() => ({
+        line: document.querySelector("[data-waiting]").getBoundingClientRect()
+          .bottom,
+        result: document.querySelector(".lp-result").getBoundingClientRect()
+          .top,
+      }));
+      assert.ok(
+        line > 0 && line <= result,
+        `${viewport.width}px wide: the line ends at ${line}px, the window starts at ${result}px`,
+      );
+      await page.close();
+    }
   },
 
   async "stands still for a visitor who wants no motion"({ open }) {

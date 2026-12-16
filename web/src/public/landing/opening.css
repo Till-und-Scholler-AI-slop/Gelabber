@@ -4,6 +4,11 @@
 .lp-opening {
   --app: min(var(--wide), (100svh - 130px) * 1.6);
 }
+@media (max-height: 439px) {
+  .lp-opening {
+    --app: min(var(--wide), 760px);
+  }
+}
 .lp-column {
   padding-top: clamp(36px, 8.4svh, 92px);
 }
@@ -76,11 +81,7 @@
   margin: 72px auto 0;
   aspect-ratio: 16 / 9;
   border-radius: 20px;
-  overflow: hidden;
-  background: #2a2a3d;
   color: #fff;
-  cursor: ew-resize;
-  touch-action: pan-y;
   user-select: none;
   --split: 50%;
   --said: 1;
@@ -88,11 +89,22 @@
 .lp-quality[hidden] {
   display: none;
 }
+.lp-quality-frame,
+.lp-quality-picture,
 .lp-quality-sharp,
 .lp-quality-soft {
   position: absolute;
   inset: 0;
+}
+.lp-quality-frame {
+  border-radius: inherit;
   overflow: hidden;
+  cursor: ew-resize;
+  touch-action: pan-y;
+}
+.lp-quality-picture {
+  overflow: hidden;
+  background: #2a2a3d;
 }
 .lp-quality-soft {
   clip-path: inset(0 calc(100% - var(--split)) 0 0);
@@ -109,6 +121,7 @@
 .lp-quality::after {
   position: absolute;
   inset: 0;
+  border-radius: inherit;
   background: linear-gradient(rgb(16 20 42 / 0.62), rgb(16 20 42 / 0) 58%);
   content: "";
   opacity: var(--said);
@@ -215,6 +228,12 @@
   text-align: center;
   text-shadow: 0 1px 3px rgb(10 12 24 / 0.9);
 }
+:root:not([data-motion]) .lp-quality-note {
+  top: calc(100% + 10px);
+  bottom: auto;
+  color: var(--lr-muted);
+  text-shadow: none;
+}
 /* Without a script there is nothing to compare: the sharp picture stays. */
 :root:not([data-motion])
   .lp-quality:not(:has(.lp-quality-soft [data-playing]))
@@ -265,40 +284,4 @@
 }
 [data-motion="on"] .lp-quality:not([data-open]) {
   pointer-events: none;
-}
-
-@media (max-width: 759px) {
-  .lp-opening {
-    --app: var(--width);
-  }
-  .lp-hero {
-    grid-template-columns: minmax(0, 1fr);
-  }
-  .lp-hero h1 {
-    font-size: clamp(2.7rem, 13.4vw, 4rem);
-  }
-  .lp-app {
-    margin-top: 32px;
-  }
-  .lp-actions .lp-button {
-    flex: 1 1 100%;
-  }
-  .lp-quality {
-    aspect-ratio: 3 / 4;
-  }
-  .lp-quality-text {
-    right: 20px;
-    left: 20px;
-  }
-  [data-motion="on"] .lp-quality-text {
-    top: 92px;
-  }
-  .lp-quality-tag {
-    padding: 7px 10px;
-    font-size: 14px;
-  }
-  .lp-quality-tag b {
-    display: block;
-    margin: 0;
-  }
 }

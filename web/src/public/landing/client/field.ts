@@ -23,8 +23,10 @@ type Point = {
 
 type Ring = { x: number; y: number; since: number; strength: number };
 
-/** The points' distance from each other, in px. */
-const SPACING = 46;
+/** The points' distance from each other, in px. A phone's page is mostly
+ * text, so they lie further apart there. */
+const SPACING = { desk: 46, phone: 62 };
+const phone = matchMedia("(max-width: 759px)");
 /** How far the pointer reaches, in px. */
 const REACH = 190;
 const STIFF = 34;
@@ -42,6 +44,7 @@ export function field(canvas: HTMLCanvasElement, first: () => DOMRect | null) {
   const context = canvas.getContext("2d");
   if (!context) return;
   const ctx = context;
+  let spacing = SPACING.desk;
   let width = 0;
   let height = 0;
   let points: Point[] = [];
@@ -63,18 +66,19 @@ export function field(canvas: HTMLCanvasElement, first: () => DOMRect | null) {
 
   function measure() {
     const ratio = Math.min(2, devicePixelRatio);
+    spacing = phone.matches ? SPACING.phone : SPACING.desk;
     width = canvas.clientWidth;
     height = canvas.clientHeight;
     canvas.width = Math.round(width * ratio);
     canvas.height = Math.round(height * ratio);
     ctx.setTransform(ratio, 0, 0, ratio, 0, 0);
     points = [];
-    const columns = Math.ceil(width / SPACING);
-    const rows = Math.ceil(height / SPACING) + 2;
+    const columns = Math.ceil(width / spacing);
+    const rows = Math.ceil(height / spacing) + 2;
     for (let i = 0; i < columns * rows; i++)
       points.push({
-        x: ((i % columns) + noise(i)) * SPACING,
-        y: (Math.floor(i / columns) + noise(i + 0.37)) * SPACING,
+        x: ((i % columns) + noise(i)) * spacing,
+        y: (Math.floor(i / columns) + noise(i + 0.37)) * spacing,
         depth: noise(i + 0.71) ** 2,
         dx: 0,
         dy: 0,
@@ -87,9 +91,9 @@ export function field(canvas: HTMLCanvasElement, first: () => DOMRect | null) {
 
   /** Where a point rests in the window at this scroll. */
   function home(point: Point): number {
-    const span = (Math.ceil(height / SPACING) + 2) * SPACING;
+    const span = (Math.ceil(height / spacing) + 2) * spacing;
     const y = point.y - scrollY * PARALLAX * (0.15 + point.depth * 0.85);
-    return (((y % span) + span) % span) - SPACING;
+    return (((y % span) + span) % span) - spacing;
   }
 
   function move(step: number, now: number): boolean {

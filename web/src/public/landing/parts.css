@@ -167,19 +167,19 @@
   color: var(--lr-muted);
   font-weight: 600;
 }
-.lp-ptt-state svg:nth-of-type(2),
-.lp-ptt-state span:nth-of-type(2),
-[data-talking] .lp-ptt-state svg:nth-of-type(1),
-[data-talking] .lp-ptt-state span:nth-of-type(1) {
+.lp-ptt-state > svg:nth-of-type(2),
+.lp-ptt-state > span:nth-of-type(2),
+[data-talking] .lp-ptt-state > svg:nth-of-type(1),
+[data-talking] .lp-ptt-state > span:nth-of-type(1) {
   display: none;
 }
 [data-talking] .lp-ptt-state {
   color: var(--lr-online-text);
 }
-[data-talking] .lp-ptt-state svg:nth-of-type(2) {
+[data-talking] .lp-ptt-state > svg:nth-of-type(2) {
   display: block;
 }
-[data-talking] .lp-ptt-state span:nth-of-type(2) {
+[data-talking] .lp-ptt-state > span:nth-of-type(2) {
   display: inline;
 }
 .lp-voice {
@@ -555,64 +555,5 @@
   }
   .lp-swatches {
     grid-template-columns: repeat(4, minmax(0, 1fr));
-  }
-}
-@media (max-width: 759px) {
-  .lp-part,
-  .lp-part-ptt,
-  .lp-part-noise {
-    grid-column: 1 / -1;
-  }
-  .lp-swatches {
-    grid-auto-columns: max-content;
-    grid-auto-flow: column;
-    grid-template-rows: auto auto;
-    grid-template-columns: none;
-    margin: 0 calc(-1 * var(--gutter));
-    padding: 0 var(--gutter) 8px;
-    overflow-x: auto;
-  }
-  .lp-swatches .lp-swatch {
-    padding-right: 14px;
-  }
-  .lp-machines {
-    grid-template-columns: minmax(0, 1fr);
-  }
-  .lp-squares {
-    --gap: 1px;
-  }
-  .lp-compare table,
-  .lp-compare tbody,
-  .lp-compare tr {
-    display: block;
-  }
-  .lp-compare thead {
-    display: none;
-  }
-  .lp-compare tr {
-    display: grid;
-    grid-template-columns: 1fr 1fr;
-    gap: 2px 16px;
-    padding: 16px 0;
-    border-bottom: 1px solid var(--lr-border);
-  }
-  .lp-compare :is(th, td),
-  .lp-compare :is(th, td):first-child {
-    width: auto;
-    padding: 0;
-    border: 0;
-  }
-  .lp-compare tbody th {
-    grid-column: 1 / -1;
-    margin-bottom: 6px;
-    color: var(--lr-muted);
-    font-size: 15px;
-  }
-  .lp-compare td::before {
-    display: block;
-    color: var(--lr-muted);
-    font-size: 13px;
-    font-weight: 450;
-    content: attr(data-who);
   }
 }

@@ -9,9 +9,14 @@ const LINE_MS = 130;
 const THINK_MS = 420;
 /** How long the containers take one by one; real ones need longer. */
 const TASK_MS = [90, 90, 90, 420, 260, 110, 110, 240, 130, 380, 260, 200];
+/** A finger scrolls past faster than a wheel, so a phone waits less. */
+const phone = matchMedia("(max-width: 759px)");
+const PHONE_PACE = 0.45;
 
 const pause = (ms: number) =>
-  new Promise<void>((resolve) => setTimeout(resolve, ms));
+  new Promise<void>((resolve) =>
+    setTimeout(resolve, phone.matches ? ms * PHONE_PACE : ms),
+  );
 
 export function terminal(root: HTMLElement) {
   const screen = root.querySelector<HTMLElement>("[data-screen]");
@@ -134,7 +139,7 @@ export function terminal(root: HTMLElement) {
       watcher.disconnect();
       void play(start);
     },
-    { threshold: 0.45 },
+    { threshold: phone.matches ? 0.2 : 0.45 },
   );
   if (reduced.matches) return;
   // Until then it waits at its first prompt.

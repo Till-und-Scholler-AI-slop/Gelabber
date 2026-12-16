@@ -4,6 +4,11 @@
 // a line divides it into 720p and 4K; and that rests too, the line free to
 // move. Where the window cuts the app off at first, the app leans back until
 // it has risen: there is more to see below.
+//
+// A phone has no room for text on the picture. There the app gives way, the
+// Live becomes as wide as the window, and the text stands above it. 720p
+// has about as many pixels as a phone's whole width, so the comparison comes
+// closer, until the car fills the picture and the difference shows.
 
 import type { Screen } from "./player.ts";
 import { play } from "./player.ts";
@@ -21,6 +26,12 @@ const TILT_DEG = 16;
 const REST = 0.55;
 const DIVE = 1;
 const DIVIDE = 0.6;
+/** On a phone there is less to grow, so it goes by faster. */
+const PHONE_PACE = 0.65;
+/** How much closer a phone looks, and at what: the car. */
+const CLOSER = 3;
+const CAR = 0.82;
+const phone = matchMedia("(max-width: 759px)");
 
 const between = (a: Box, b: Box, t: number): Box => ({
   x: a.x + (b.x - a.x) * t,
@@ -41,8 +52,11 @@ export function opening(section: HTMLElement, screens: Screen[]): Scene {
   const demo = one("[data-demo]");
   const hero = one(".lp-hero");
   const hint = one(".lp-hint");
+  const mira = one('[data-live-of="mira"]');
   const source = one('[data-live-of="mira"] canvas');
   const quality = one("[data-quality]");
+  const frame = one(".lp-quality-frame");
+  const shown = one(".lp-quality-picture");
   const line = one<HTMLInputElement>('.lp-quality input[type="range"]');
   const inDemo = screens.filter(({ canvas }) => demo.contains(canvas));
   const inQuality = screens.filter(({ canvas }) => quality.contains(canvas));
@@ -53,6 +67,19 @@ export function opening(section: HTMLElement, screens: Screen[]): Scene {
   if (soft) {
     soft.size = [1280, 720];
     soft.fps = 30;
+  }
+
+  /** Goes from the whole picture (0) to the car (1), on a phone. */
+  function approach(share: number) {
+    const close = phone.matches ? share : 0;
+    for (const screen of inQuality) {
+      screen.zoom = {
+        times: 1 + (CLOSER - 1) * close,
+        middle: 0.5 + (CAR - 0.5) * close,
+      };
+      if (screen !== soft && phone.matches)
+        screen.scale = Math.min(3, devicePixelRatio);
+    }
   }
 
   /** Where the visitor put the line, in percent; until then it is ours. */
@@ -71,10 +98,9 @@ export function opening(section: HTMLElement, screens: Screen[]): Scene {
     chosen = Number(line.value);
     divide(chosen);
   });
-  quality.addEventListener("pointerdown", (event) => {
-    if ((event.target as Element).closest("a")) return;
+  frame.addEventListener("pointerdown", (event) => {
     const drag = ({ clientX }: PointerEvent) => {
-      const box = quality.getBoundingClientRect();
+      const box = frame.getBoundingClientRect();
       chosen = Math.min(
         100,
         Math.max(0, ((clientX - box.left) / box.width) * 100),
@@ -83,11 +109,11 @@ export function opening(section: HTMLElement, screens: Screen[]): Scene {
       divide(chosen);
     };
     drag(event);
-    quality.setPointerCapture(event.pointerId);
-    quality.addEventListener("pointermove", drag);
-    const drop = () => quality.removeEventListener("pointermove", drag);
-    quality.addEventListener("pointerup", drop, { once: true });
-    quality.addEventListener("pointercancel", drop, { once: true });
+    frame.setPointerCapture(event.pointerId);
+    frame.addEventListener("pointermove", drag);
+    const drop = () => frame.removeEventListener("pointermove", drag);
+    frame.addEventListener("pointerup", drop, { once: true });
+    frame.addEventListener("pointercancel", drop, { once: true });
   });
 
   return {
@@ -102,16 +128,16 @@ export function opening(section: HTMLElement, screens: Screen[]): Scene {
     },
     /** Back to the still page of a visitor who wants no motion. */
     still() {
-      for (const element of [column, app, hero, quality])
+      for (const element of [column, app, hero, mira, quality, shown])
         element.removeAttribute("style");
       for (const screen of screens) screen.paused = false;
       quality.removeAttribute("data-open");
+      approach(1);
       divide(50);
     },
     show(progress: number) {
       const scrolled = progress * travel();
-      const height = stage.offsetHeight;
-      const width = stage.offsetWidth;
+      const pace = stage.offsetHeight * (phone.matches ? PHONE_PACE : 1);
       column.style.transform = `translateY(${-Math.min(scrolled, rise)}px)`;
       const lean = 1 - ease(share(scrolled, 0, rise * 0.94));
       app.style.transform =
@@ -121,8 +147,13 @@ export function opening(section: HTMLElement, screens: Screen[]): Scene {
       app.style.setProperty("--focus", (1 - lean).toFixed(3));
       hero.style.opacity = String(1 - share(scrolled, rise * 0.45, rise * 0.9));
 
-      const start = rise + REST * height;
-      const dive = ease(share(scrolled, start, start + DIVE * height));
+      const start = rise + REST * pace;
+      const dive = ease(share(scrolled, start, start + DIVE * pace));
+      column.style.opacity = phone.matches
+        ? String(1 - share(dive, 0, 0.6))
+        : "";
+      // The Live leaves its place in the app there, so none may stay behind.
+      mira.style.visibility = phone.matches && dive > 0 ? "hidden" : "";
       quality.hidden = dive === 0;
       quality.toggleAttribute("data-open", dive === 1);
       demo.inert = dive > 0;
@@ -134,7 +165,8 @@ export function opening(section: HTMLElement, screens: Screen[]): Scene {
         return;
       }
 
-      const from = stage.getBoundingClientRect();
+      const from = frame.getBoundingClientRect();
+      const { width, height } = from;
       const tile = (source.offsetWidth ? source : demo).getBoundingClientRect();
       const place: Box = {
         x: tile.left - from.left,
@@ -152,14 +184,12 @@ export function opening(section: HTMLElement, screens: Screen[]): Scene {
         "--picture",
         `translate(${picture.x}px, ${picture.y}px) scale(${picture.w / w})`,
       );
-      quality.style.clipPath =
-        dive < 1
-          ? `inset(${view.y}px ${width - view.x - view.w}px ${height - view.y - view.h}px ${view.x}px round ${(1 - dive) * 10}px)`
-          : "";
+      shown.style.clipPath = `inset(${view.y}px ${width - view.x - view.w}px ${height - view.y - view.h}px ${view.x}px round ${(1 - dive) * 10}px)`;
 
-      const divideAt = start + (DIVE - 0.12) * height;
-      const said = ease(share(scrolled, divideAt, divideAt + DIVIDE * height));
+      const divideAt = start + (DIVE - 0.12) * pace;
+      const said = ease(share(scrolled, divideAt, divideAt + DIVIDE * pace));
       quality.style.setProperty("--said", said.toFixed(3));
+      approach(ease(share(scrolled, start + 0.4 * pace, divideAt + pace / 2)));
       divide(chosen ?? Math.round(said * 500) / 10);
     },
   };

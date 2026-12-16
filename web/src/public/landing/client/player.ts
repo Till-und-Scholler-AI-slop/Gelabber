@@ -26,6 +26,10 @@ export type Screen = {
   fps: number;
   /** A fixed picture size instead of the canvas's own on this display. */
   size?: readonly [width: number, height: number];
+  /** Shows a part of the picture this many times larger: the canvas then
+   * has the pixels of that part only. `middle` is the part's middle, from
+   * the picture's top. */
+  zoom: { times: number; middle: number };
   /** Device pixels drawn per pixel of layout; lowered when drawing at full
    * size takes too long on this machine. */
   scale: number;
@@ -60,9 +64,12 @@ const watcher = new IntersectionObserver((entries) => {
 export const clock = () => performance.now() / 1000;
 
 function draw(screen: Screen, t: number) {
-  const { canvas } = screen;
+  const { canvas, zoom } = screen;
   let [width, height] = screen.size ?? [0, 0];
-  if (!screen.size) {
+  if (screen.size) {
+    width = Math.round(width / zoom.times);
+    height = Math.round(height / zoom.times);
+  } else {
     const wanted = canvas.clientWidth * screen.scale;
     width = Math.round(Math.min(MAX_WIDTH, wanted));
     height = Math.round((width * canvas.clientHeight) / canvas.clientWidth);
@@ -75,7 +82,11 @@ function draw(screen: Screen, t: number) {
   const ctx = canvas.getContext("2d", { alpha: false });
   if (!ctx) return;
   const before = performance.now();
-  screen.stream.draw(ctx, width, height, t);
+  const [whole, high] = [width * zoom.times, height * zoom.times];
+  ctx.save();
+  ctx.translate((width - whole) / 2, height / 2 - high * zoom.middle);
+  screen.stream.draw(ctx, whole, high, t);
+  ctx.restore();
   screen.cost += (performance.now() - before - screen.cost) * 0.1;
   if (!screen.size && screen.cost > TOO_SLOW_MS && screen.scale > MIN_SCALE) {
     screen.scale = Math.max(MIN_SCALE, screen.scale * 0.8);
@@ -132,6 +143,7 @@ export function screensIn(parent: ParentNode): Screen[] {
       stream: make(),
       fps: 30,
       scale: Math.min(2, devicePixelRatio),
+      zoom: { times: 1, middle: 0.5 },
       paused: false,
       onScreen: false,
       drawnAt: 0,

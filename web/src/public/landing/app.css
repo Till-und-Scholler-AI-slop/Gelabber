@@ -1,8 +1,8 @@
 /* The app in the landing page (AppDemo.tsx), in the theme's own tokens,
    corners and font, and the app's measures at 1280 × 800: 1em is 16 of its
    pixels, so the whole window scales with its width. In a large one the text
-   stops growing and the Lives get the room. Below 760 px it takes the
-   phone's layout. */
+   stops growing and the Lives get the room. Below 760 px it looks as the
+   app does on a phone (phone.css). */
 
 .ga {
   position: relative;
@@ -81,6 +81,10 @@
   text-transform: uppercase;
 }
 
+/* Opens the drawer on a phone. */
+.ga-menu {
+  display: none;
+}
 .ga-rail {
   grid-area: rail;
   display: flex;
@@ -720,135 +724,4 @@ canvas[data-stream]:not([data-playing]) {
 }
 .ga .ga-composer button:hover {
   color: var(--lr-text);
-}
-
-@media (max-width: 759px) {
-  .ga {
-    grid-template:
-      "rail side" auto
-      "main main" minmax(0, 1fr)
-      "bar bar" 3.75em / auto minmax(0, 1fr);
-    height: min(72svh, 520px);
-    font-size: 16px;
-  }
-  .ga :is(.ga-rail > svg, .ga-server, .ga-channels h3, .ga-members, .ga-user),
-  .ga :is(.ga-count, .ga-where, .ga-signal, .ga-people) {
-    display: none;
-  }
-  .ga-rail {
-    flex-direction: row;
-    gap: 0;
-    padding: 0 0.25em;
-    border-bottom: 1px solid var(--lr-border);
-  }
-  .ga-home {
-    width: 44px;
-    height: 44px;
-  }
-  .ga .ga-home {
-    padding: 5px;
-  }
-  .ga .ga-home::before {
-    top: auto;
-    bottom: -3px;
-    left: 50%;
-    width: 0;
-    height: 3px;
-    border-radius: 3px 3px 0 0;
-    transform: translateX(-50%);
-  }
-  .ga .ga-home[data-unread]::before {
-    width: 8px;
-  }
-  .ga .ga-home[aria-pressed="true"]::before {
-    width: 26px;
-  }
-  .ga-side {
-    min-width: 0;
-    border: 0;
-    border-bottom: 1px solid var(--lr-border);
-  }
-  .ga-channels {
-    display: flex;
-    gap: 0.25em;
-    overflow-x: auto;
-  }
-  .ga-channel {
-    width: auto;
-    height: 2.75em;
-  }
-  .ga-voice {
-    order: -1;
-  }
-  .ga-channel[data-unread]::before {
-    display: none;
-  }
-  .ga-head {
-    gap: 0.5em;
-    padding: 0 0.6em;
-  }
-  .ga-head-icon {
-    display: none;
-  }
-  .ga .ga-views button,
-  .ga .ga-cinema {
-    padding: 0 0.6em;
-  }
-  .ga-tiles {
-    gap: 0.5em;
-    padding: 0.6em;
-  }
-  .ga-foot {
-    padding: 0 0.6em;
-  }
-  .ga .ga-foot .ga-primary {
-    flex: 1;
-    height: 44px;
-  }
-  .ga[data-view="grid"] .ga-tiles {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-    grid-auto-rows: auto;
-    align-content: center;
-  }
-  .ga[data-view="grid"] .ga-tile {
-    aspect-ratio: 4 / 3;
-  }
-  .ga[data-view="grid"] .ga-tiles[data-tiles="3"] {
-    grid-auto-rows: minmax(0, 1fr);
-    align-content: stretch;
-  }
-  .ga[data-view="grid"] [data-tiles="3"] .ga-tile {
-    aspect-ratio: auto;
-  }
-  .ga[data-view="focus"] .ga-tiles {
-    grid-template-rows: minmax(0, 1fr) 16%;
-  }
-  .ga[data-view="focus"] .ga-live:not([data-front]) .ga-label,
-  .ga[data-view="focus"] .ga-person span,
-  .ga-eyes {
-    display: none;
-  }
-  .ga-label {
-    bottom: 0.4em;
-    left: 0.4em;
-    font-size: 0.8em;
-  }
-  .ga-bar {
-    justify-content: center;
-    padding: 0 0.5em;
-  }
-  .ga-controls {
-    width: 100%;
-    margin: 0;
-  }
-  .ga-controls .ga-go-live {
-    flex: 1;
-  }
-  .ga .ga-leave span {
-    display: none;
-  }
-  /* Safari zooms into fields with smaller text. */
-  .ga .ga-composer input {
-    font-size: 16px;
-  }
 }

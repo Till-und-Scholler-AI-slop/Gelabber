@@ -152,7 +152,7 @@ function car(
   ctx.font = "700 3.7px ui-monospace, Menlo, Consolas, monospace";
   ctx.textAlign = "center";
   ctx.textBaseline = "middle";
-  ctx.fillText("GE L 604", 0, -11.6);
+  ctx.fillText("GE L 604", 0, -11.6, 15.6);
   ctx.fillStyle = "#3a2531";
   ctx.beginPath();
   ctx.roundRect(-27, -7.6, 54, 3.6, 1.6);

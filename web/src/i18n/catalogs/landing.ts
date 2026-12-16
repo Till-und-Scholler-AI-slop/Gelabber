@@ -11,6 +11,7 @@ export const landing = defineCatalog(
     "nav.features": "Funktionen",
     "nav.host": "Selbst hosten",
     "nav.signIn": "Anmelden",
+    "nav.signUp": "Registrieren",
     "nav.download": "Herunterladen",
     "nav.scheme": "Zwischen hellem und dunklem Design wechseln",
 
@@ -26,6 +27,9 @@ export const landing = defineCatalog(
     "demo.label": "Gelabber zum Ausprobieren",
     "demo.hint":
       "Das kannst du bedienen. Klick einen Stream an, geh selbst live oder wechsle den Server.",
+    "demo.hintTouch":
+      "Das kannst du bedienen. Tipp auf einen Stream oder geh selbst live.",
+    "demo.menu": "Server und Kanäle",
     "demo.living": "Wohnzimmer",
     "demo.night": "Nachtschicht",
     "demo.textChannels": "Textkanäle",
@@ -53,6 +57,7 @@ export const landing = defineCatalog(
     "demo.leave": "Verlassen",
     "demo.join": "{room} beitreten",
     "demo.jump": "Leertaste oder Tippen: springen",
+    "demo.jumpTouch": "Tippen: springen",
     "demo.composer": "Nachricht an #{channel}",
     "demo.send": "Senden",
     "demo.typing": "{name} schreibt …",
@@ -82,6 +87,7 @@ export const landing = defineCatalog(
     "quality.body":
       "Bei Discord brauchst du dafür Nitro. Ohne Nitro endet ein Stream bei 720p und 30 FPS.",
     "quality.slider": "Trennlinie zwischen 720p und 4K verschieben",
+    "quality.closer": "Dreifach vergrößert.",
     "quality.note":
       "Dein Browser zeichnet beide Bilder gerade live: links 1280 × 720 Pixel mit 30 FPS, rechts in der Auflösung deines Bildschirms.",
 
@@ -92,6 +98,7 @@ export const landing = defineCatalog(
     "themes.pick": "Theme {name}",
     "ptt.title": "Push‑to‑Talk, auch mitten im Spiel.",
     "ptt.hold": "Halte V gedrückt",
+    "ptt.holdTouch": "Halte die Taste gedrückt",
     "ptt.open": "Alle hören dich",
     "noise.title": "Rauschunterdrückung auf deinem Rechner.",
     "noise.toggle": "Rauschunterdrückung",
@@ -206,6 +213,7 @@ export const landing = defineCatalog(
     "nav.features": "Features",
     "nav.host": "Self-hosting",
     "nav.signIn": "Sign in",
+    "nav.signUp": "Sign up",
     "nav.download": "Download",
     "nav.scheme": "Switch between light and dark",
 
@@ -220,6 +228,8 @@ export const landing = defineCatalog(
     "demo.label": "Gelabber to try out",
     "demo.hint":
       "This one works. Click a stream, go live yourself or switch servers.",
+    "demo.hintTouch": "This one works. Tap a stream or go live yourself.",
+    "demo.menu": "Servers and channels",
     "demo.living": "Living room",
     "demo.night": "Night shift",
     "demo.textChannels": "Text channels",
@@ -247,6 +257,7 @@ export const landing = defineCatalog(
     "demo.leave": "Leave",
     "demo.join": "Join {room}",
     "demo.jump": "Space or tap: jump",
+    "demo.jumpTouch": "Tap: jump",
     "demo.composer": "Message #{channel}",
     "demo.send": "Send",
     "demo.typing": "{name} is typing…",
@@ -275,6 +286,7 @@ export const landing = defineCatalog(
     "quality.body":
       "On Discord you need Nitro for that. Without Nitro, a stream stops at 720p and 30 FPS.",
     "quality.slider": "Move the line between 720p and 4K",
+    "quality.closer": "Magnified three times.",
     "quality.note":
       "Your browser is drawing both pictures live: 1280 × 720 pixels at 30 FPS on the left, your screen’s own resolution on the right.",
 
@@ -285,6 +297,7 @@ export const landing = defineCatalog(
     "themes.pick": "Theme {name}",
     "ptt.title": "Push-to-talk, even in the middle of a game.",
     "ptt.hold": "Hold V",
+    "ptt.holdTouch": "Hold the key",
     "ptt.open": "Everyone hears you",
     "noise.title": "Noise suppression on your own computer.",
     "noise.toggle": "Noise suppression",

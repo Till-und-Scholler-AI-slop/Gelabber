@@ -47,6 +47,7 @@ const SPEAKING: readonly (readonly [PersonId[], number])[] = [
 
 const MOVE = { duration: 420, easing: "cubic-bezier(0.2, 0.7, 0.1, 1)" };
 const reduced = matchMedia("(prefers-reduced-motion: reduce)");
+const phone = matchMedia("(max-width: 759px)");
 
 export function demo(root: HTMLElement) {
   const all = <E extends HTMLElement>(selector: string) => [
@@ -251,9 +252,10 @@ export function demo(root: HTMLElement) {
       else if (leaves) here(".ga-cinema")?.focus({ preventScroll: true });
     });
   for (const button of all("[data-channel-button]"))
-    button.addEventListener("click", () =>
-      go(button.dataset.channelButton ?? state.channel),
-    );
+    button.addEventListener("click", () => {
+      go(button.dataset.channelButton ?? state.channel);
+      closeDrawer();
+    });
   for (const button of all("[data-server-button]"))
     button.addEventListener("click", () => {
       const server = button.dataset.serverButton ?? "";
@@ -295,7 +297,33 @@ export function demo(root: HTMLElement) {
       one("[data-leave]").focus({ preventScroll: true });
     });
 
+  // On a phone the servers and channels lie in a drawer (phone.css), as in
+  // the app.
+  const menu = one("[data-menu]");
+  const slide = (open: boolean) => {
+    root.toggleAttribute("data-drawer", open);
+    menu.ariaExpanded = String(open);
+    for (const part of [menu, ...panes, one(".ga-bar")]) part.inert = open;
+  };
+  const closeDrawer = () => {
+    if (!root.hasAttribute("data-drawer")) return;
+    slide(false);
+    if (phone.matches) menu.focus({ preventScroll: true });
+  };
+  menu.addEventListener("click", () => {
+    slide(true);
+    one('[data-server-button][aria-pressed="true"]').focus({
+      preventScroll: true,
+    });
+  });
+  // A press beside the drawer meets its shade, which is the app's own.
+  root.addEventListener("click", ({ target }) => {
+    if (target === root) closeDrawer();
+  });
+  phone.addEventListener("change", closeDrawer);
+
   root.addEventListener("keydown", (event) => {
+    if (event.key === "Escape") closeDrawer();
     if (event.target instanceof HTMLInputElement) return;
     if (event.key === "Escape" && state.view === "cinema")
       here(".ga-exit")?.click();

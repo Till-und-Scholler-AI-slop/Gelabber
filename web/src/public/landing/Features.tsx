@@ -19,6 +19,7 @@ import type { Locale } from "../../i18n/locale.ts";
 import { BUILTIN_THEMES } from "../../theme/presets.ts";
 import type { LandingTexts } from "../text.ts";
 import { AppDemo, Avatar, ServerPicture } from "./AppDemo.tsx";
+import { ByHand } from "./ByHand.tsx";
 import { PEOPLE } from "./people.ts";
 
 function Part({
@@ -92,7 +93,9 @@ function PushToTalk({ text }: { text: LandingTexts }) {
       <span className="lp-ptt-state">
         <MicOffIcon size={20} />
         <MicIcon size={20} />
-        <span>{text("ptt.hold")}</span>
+        <span>
+          <ByHand mouse={text("ptt.hold")} touch={text("ptt.holdTouch")} />
+        </span>
         <span>{text("ptt.open")}</span>
       </span>
       <canvas className="lp-voice" data-voice="ptt" aria-hidden="true" />

@@ -18,6 +18,7 @@ import {
   HeadsetIcon,
   HeadsetOffIcon,
   LiveIcon,
+  MenuIcon,
   MicIcon,
   MicOffIcon,
   SendIcon,
@@ -26,6 +27,7 @@ import {
   TheaterIcon,
 } from "../../components/Icons.tsx";
 import type { LandingTexts } from "../text.ts";
+import { ByHand } from "./ByHand.tsx";
 import {
   type ChatId,
   PEOPLE,
@@ -202,7 +204,9 @@ function Stage({
           <Live key={id} id={id} watchers={people - 1} text={text} />
         ))}
         <Live id="you" watchers={people - 1} text={text}>
-          <span className="ga-jump">{text("demo.jump")}</span>
+          <span className="ga-jump">
+            <ByHand mouse={text("demo.jump")} touch={text("demo.jumpTouch")} />
+          </span>
         </Live>
         {others.map((id) => (
           <Person key={id} id={id} text={text} />
@@ -489,6 +493,15 @@ export function AppDemo({
       data-joined
       data-texts={scriptTexts(text)}
     >
+      <button
+        type="button"
+        className="ga-menu"
+        data-menu
+        aria-expanded={false}
+        aria-label={text("demo.menu")}
+      >
+        <MenuIcon />
+      </button>
       <Rail open={open} text={text} />
       <div className="ga-side">
         {SERVERS.map((server) => (

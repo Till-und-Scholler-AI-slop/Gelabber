@@ -10,6 +10,7 @@ import { language } from "../i18n/catalogs/language.ts";
 import { LOCALES, type Locale } from "../i18n/locale.ts";
 import { KEY, value } from "./keys.ts";
 import { AppDemo, LivePicture } from "./landing/AppDemo.tsx";
+import { ByHand } from "./landing/ByHand.tsx";
 import { Ending } from "./landing/Ending.tsx";
 import { Compare, Memory } from "./landing/Facts.tsx";
 import { Features, Themes } from "./landing/Features.tsx";
@@ -80,8 +81,11 @@ function Bar({ locale, text }: { locale: Locale; text: LandingTexts }) {
         <a className="lp-bar-sign-in" href="/login">
           {text("nav.signIn")}
         </a>
-        <a className="lp-bar-download" href="#download">
+        <a className="lp-bar-act lp-bar-download" href="#download">
           {text("nav.download")}
+        </a>
+        <a className="lp-bar-act lp-bar-sign-up" href="/register">
+          {text("nav.signUp")}
         </a>
       </div>
     </header>
@@ -117,24 +121,39 @@ function Opening({ text }: { text: LandingTexts }) {
           <div className="lp-app">
             <canvas className="lp-glow" data-glow aria-hidden="true" />
             <AppDemo text={text} label={text("demo.label")} />
-            <p className="lp-hint">{text("demo.hint")}</p>
+            <p className="lp-hint">
+              <ByHand
+                mouse={text("demo.hint")}
+                touch={text("demo.hintTouch")}
+              />
+            </p>
           </div>
         </div>
         <div className="lp-quality" data-quality>
-          <div className="lp-quality-sharp">
-            <LivePicture stream="drive" />
+          <div className="lp-quality-frame">
+            <div className="lp-quality-picture">
+              <div className="lp-quality-sharp">
+                <LivePicture stream="drive" />
+              </div>
+              <div className="lp-quality-soft" aria-hidden="true">
+                <canvas data-stream="drive" />
+              </div>
+            </div>
+            <div className="lp-quality-line" aria-hidden="true" />
+            <input
+              type="range"
+              min={0}
+              max={100}
+              defaultValue={50}
+              aria-label={text("quality.slider")}
+            />
+            <span className="lp-quality-tag lp-quality-low">
+              720p <b>{/* i18n-ok */}30 FPS</b> {/* i18n-ok */}
+            </span>
+            <span className="lp-quality-tag lp-quality-high">
+              4K <b>{/* i18n-ok */}60 FPS</b> {/* i18n-ok */}
+            </span>
           </div>
-          <div className="lp-quality-soft" aria-hidden="true">
-            <canvas data-stream="drive" />
-          </div>
-          <div className="lp-quality-line" aria-hidden="true" />
-          <input
-            type="range"
-            min={0}
-            max={100}
-            defaultValue={50}
-            aria-label={text("quality.slider")}
-          />
           <div className="lp-quality-text">
             <h2>{text("quality.title")}</h2>
             <p>
@@ -142,13 +161,10 @@ function Opening({ text }: { text: LandingTexts }) {
               <NoteMark id="streaming" />
             </p>
           </div>
-          <span className="lp-quality-tag lp-quality-low">
-            720p <b>{/* i18n-ok */}30 FPS</b> {/* i18n-ok */}
-          </span>
-          <span className="lp-quality-tag lp-quality-high">
-            4K <b>{/* i18n-ok */}60 FPS</b> {/* i18n-ok */}
-          </span>
-          <p className="lp-quality-note">{text("quality.note")}</p>
+          <p className="lp-quality-note">
+            <span className="lp-quality-closer">{text("quality.closer")} </span>
+            {text("quality.note")}
+          </p>
         </div>
       </div>
     </section>

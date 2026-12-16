@@ -85,19 +85,10 @@ const ROWS = [
   { id: "phone", us: false, them: true },
 ] as const;
 
-/** One side's answer. `who` names the side where the table's head is out of
- * sight (parts.css, narrow windows). */
-function Cell({
-  who,
-  good,
-  children,
-}: {
-  who: string;
-  good: boolean | null;
-  children: string;
-}) {
+/** One side's answer. */
+function Cell({ good, children }: { good: boolean | null; children: string }) {
   return (
-    <td data-who={who} data-good={good ?? undefined}>
+    <td data-good={good ?? undefined}>
       {good === true && <CheckIcon />}
       {good === false && <CloseIcon />}
       {children}
@@ -126,12 +117,8 @@ export function Compare({ text }: { text: LandingTexts }) {
                 {text(`compare.${row.id}`)}
                 {"note" in row && <NoteMark id={row.note} />}
               </th>
-              <Cell who="Gelabber" good={row.us}>
-                {text(`compare.${row.id}Us`)}
-              </Cell>
-              <Cell who={text("compare.discord")} good={row.them}>
-                {text(`compare.${row.id}Them`)}
-              </Cell>
+              <Cell good={row.us}>{text(`compare.${row.id}Us`)}</Cell>
+              <Cell good={row.them}>{text(`compare.${row.id}Them`)}</Cell>
             </tr>
           ))}
         </tbody>

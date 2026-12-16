@@ -8,6 +8,7 @@
 @import "./opening.css";
 @import "./parts.css";
 @import "./ending.css";
+@import "./phone.css";
 
 @font-face {
   font-family: "Gelabber Archivo";
@@ -44,10 +45,12 @@ body {
 /* The points behind everything (client/field.ts). */
 .lp-field {
   position: fixed;
-  inset: 0;
+  top: 0;
+  left: 0;
   z-index: -1;
   width: 100%;
-  height: 100%;
+  /* A phone's address bar comes and goes; the points stay where they are. */
+  height: 100lvh;
   pointer-events: none;
 }
 /* Text that lies on the points keeps them off its letters. */
@@ -234,7 +237,7 @@ main section p {
 .lp-bar-scheme:active svg {
   transform: rotate(180deg);
 }
-.lp-bar-download {
+.lp-bar-act {
   display: inline-flex;
   align-items: center;
   height: 32px;
@@ -246,12 +249,25 @@ main section p {
   font-weight: 600;
   transition: background-color 140ms;
 }
-.lp-bar-download:hover {
+.lp-bar-act:hover {
   background-color: color-mix(in srgb, var(--lr-text) 85%, var(--page));
+}
+.lp-bar-sign-up,
+.lp-quality-closer,
+.lp-by-touch {
+  display: none;
+}
+@media (pointer: coarse) {
+  .lp-by-mouse {
+    display: none;
+  }
+  .lp-by-touch {
+    display: inline;
+  }
 }
 /* Nobody can press these without a script. */
 :root:not([data-scripted])
-  :is(.lp-bar-scheme, .lp-terminal-keys, .lp-terminal-copy) {
+  :is(.lp-bar-scheme, .lp-terminal-keys, .lp-terminal-copy, .ga-menu) {
   visibility: hidden;
 }
 
@@ -317,7 +333,7 @@ main section p {
     width: 44px;
     height: 44px;
   }
-  .lp-bar-download {
+  .lp-bar-act {
     height: 44px;
     border: solid transparent;
     border-width: 4px 0;
@@ -363,26 +379,34 @@ main section p {
   }
 }
 @media (max-width: 759px) {
+  /* A phone has no desktop app to download: the bar offers the way in. The
+     language is in the footer, light and dark are among the themes. */
   .lp-bar {
     gap: 0;
   }
-  .lp-bar nav,
-  .lp-bar .lp-bar-sign-in {
+  .lp-bar :is(nav, .lp-bar-language, .lp-bar-scheme, .lp-bar-download) {
     display: none;
+  }
+  .lp-bar .lp-bar-sign-up {
+    display: inline-flex;
+  }
+  .lp-bar::before {
+    background: var(--page);
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+  }
+  main h2 {
+    font-size: min(2.1rem, 9.4vw);
   }
   .lp-footer nav {
     gap: 4px 24px;
   }
 }
-/* The smallest phones: the bubbles stand for the name, and the channel's tab
- * for its title. */
+/* The smallest phones: the bubbles stand for the name. */
 @media (max-width: 359px) {
   .lp-bar .public-brand {
     gap: 0;
     font-size: 0;
-  }
-  .ga-stage .ga-head strong {
-    display: none;
   }
 }
 @media (prefers-reduced-motion: reduce) {

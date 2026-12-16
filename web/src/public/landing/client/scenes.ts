@@ -19,7 +19,11 @@ export type Scene = {
 };
 
 const root = document.documentElement;
-const reduced = matchMedia("(prefers-reduced-motion: reduce)");
+/** A phone on its side is too low to pin an app in: there the page is the
+ * still one, and only its pictures play. */
+const wanted = matchMedia(
+  "(prefers-reduced-motion: no-preference) and (min-height: 440px)",
+);
 
 export function run(scenes: Scene[]) {
   const shown = new Map(scenes.map((scene) => [scene, 0]));
@@ -71,7 +75,7 @@ export function run(scenes: Scene[]) {
   function start() {
     cancelAnimationFrame(frame);
     frame = 0;
-    if (reduced.matches) {
+    if (!wanted.matches) {
       delete root.dataset.motion;
       for (const scene of scenes) {
         delete scene.section.dataset.progress;
@@ -94,7 +98,7 @@ export function run(scenes: Scene[]) {
   addEventListener("resize", () => {
     if (root.dataset.motion === "on") settle();
   });
-  reduced.addEventListener("change", start);
+  wanted.addEventListener("change", start);
   start();
   // Text that changes its font changes the layout under the scenes.
   void document.fonts.ready.then(() => {
