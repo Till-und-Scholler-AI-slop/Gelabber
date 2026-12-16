@@ -1412,8 +1412,8 @@ fn title_part(text: &str) -> String {
 
 /// The text with the mentions of people still around, and of the server's
 /// roles (GEL-107), as names; the same for every recipient, so it is read
-/// once.
-async fn with_names(
+/// once. Reports keep it too (`operator::reports`).
+pub(crate) async fn with_names(
     state: &AppState,
     message: &Message,
     server: Option<Uuid>,

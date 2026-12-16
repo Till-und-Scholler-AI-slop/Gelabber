@@ -378,7 +378,8 @@ async fn the_purge_removes_messages_files_reactions_and_the_row(pool: PgPool) {
         .await
         .unwrap();
     let report: Uuid = sqlx::query_scalar(
-        "INSERT INTO reports (server_id, reporter_id, reason) VALUES ($1, $2, 'spam') RETURNING id",
+        "INSERT INTO reports (target_kind, target_id, server_id, reporter_id, reason) \
+         VALUES ('server', $1, $1, $2, 'spam') RETURNING id",
     )
     .bind(sid)
     .bind(ada_id)
