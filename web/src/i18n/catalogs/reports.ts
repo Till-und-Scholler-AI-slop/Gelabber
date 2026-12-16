@@ -1,7 +1,9 @@
 import { defineCatalog } from "../catalog.ts";
 
 // Reporting a server, a message or a person to the operator (GEL-131): the
-// one dialog for all three and its entries in profiles.
+// one dialog for all three and its entries in profiles. Flagging a message
+// to the server's moderators with the same dialog, their list of open
+// flags, and the reporter's notice once a report was handled (GEL-136).
 export const reports = defineCatalog(
   "reports",
   {
@@ -29,6 +31,28 @@ export const reports = defineCatalog(
     sent: "Danke, die Meldung ist beim Betreiber.",
     done: "Danke, der Betreiber sieht es sich an.",
     "done.block": "{name} blockieren",
+    "title.flag": "An Moderation melden",
+    "lead.flag":
+      "Die Moderation dieses Servers sieht die Meldung, nicht der Betreiber.",
+    "sent.flag": "Danke, die Moderation sieht es sich an.",
+    "flags.count": {
+      one: "{count} offene Meldung",
+      other: "{count} offene Meldungen",
+    },
+    "flags.loading": "Meldungen werden geladen…",
+    "flags.loadFailed": "Die Meldungen konnten nicht geladen werden.",
+    "flags.empty": "Keine offenen Meldungen.",
+    "flags.by": "Gemeldet von {name}",
+    "flags.byGone": "Gemeldet von einem gelöschten Konto",
+    "flags.open": "Zur Nachricht",
+    "flags.deleted": "Gelöscht",
+    "flags.done": "Erledigt",
+    "flags.delete": "Nachricht löschen",
+    "notices.title": "Hinweise",
+    "notice.about": "Deine Meldung zu {name} wurde bearbeitet.",
+    "notice.message":
+      "Deine Meldung zur Nachricht von {name} wurde bearbeitet.",
+    "notices.dismiss": "Ausblenden",
   },
   {
     "action.report": "Report",
@@ -55,5 +79,25 @@ export const reports = defineCatalog(
     sent: "Thank you, the report has reached the operator.",
     done: "Thanks, the operator will look at it.",
     "done.block": "Block {name}",
+    "title.flag": "Flag to moderators",
+    "lead.flag": "This server’s moderators see this, not the operator.",
+    "sent.flag": "Thanks, the moderators will look at it.",
+    "flags.count": {
+      one: "{count} open flag",
+      other: "{count} open flags",
+    },
+    "flags.loading": "Loading flags…",
+    "flags.loadFailed": "The flags could not be loaded.",
+    "flags.empty": "No open flags.",
+    "flags.by": "Flagged by {name}",
+    "flags.byGone": "Flagged by a deleted account",
+    "flags.open": "Go to message",
+    "flags.deleted": "Deleted",
+    "flags.done": "Done",
+    "flags.delete": "Delete message",
+    "notices.title": "Notices",
+    "notice.about": "Your report about {name} was handled.",
+    "notice.message": "Your report about the message from {name} was handled.",
+    "notices.dismiss": "Dismiss",
   },
 );

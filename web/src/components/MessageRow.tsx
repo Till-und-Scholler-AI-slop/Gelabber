@@ -77,6 +77,7 @@ import {
   AttemptActionsContext,
   AuthorColors,
   ConversationPath,
+  FlagsToModerators,
   JumpTo,
 } from "./messagePaneContext.ts";
 import { RoleName } from "./RoleDot.tsx";
@@ -348,6 +349,8 @@ function MessageRowContent({
   // Someone else's message goes to the operator (GEL-131); a role preview
   // changes nothing, so it files nothing either.
   const canReport = !mine && !readOnly && !pending && !editing;
+  const flags = useContext(FlagsToModerators);
+  const canFlag = canReport && flags;
   const reply = asReply(message.reply);
   const [reactionSlot, setReactionSlot] = useState<HTMLSpanElement | null>(
     null,
@@ -374,6 +377,17 @@ function MessageRowContent({
           copy: message.content ? () => void copy() : undefined,
           copyLink: conversation
             ? () => void copyLink(conversation, message.id)
+            : undefined,
+          flag: canFlag
+            ? () =>
+                openReport({
+                  kind: "flag",
+                  id: message.id,
+                  author: { id: message.author.id, name: message.author.name },
+                  excerpt:
+                    fromWire(message.content, members, roles) ||
+                    message.attachments.map((file) => file.filename).join(", "),
+                })
             : undefined,
           report: canReport
             ? () =>

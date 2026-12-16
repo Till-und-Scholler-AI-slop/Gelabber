@@ -4,6 +4,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { Badge } from "../messages/notifyLevel.ts";
+import { reportKeys } from "../reports/queries.ts";
 import { sidebarRows } from "../servers/rows.ts";
 import type { Category, Channel, ServerDetail } from "../servers/types.ts";
 import { resetUserVolumesForTests } from "../voice/userVolume.ts";
@@ -408,10 +409,9 @@ describe("sidebar voice participant", () => {
 
 describe("server menu", () => {
   const noop = () => {};
-  /** The menu's entries: their text and whether they are red. */
-  const items = (detail: ServerDetail) =>
-    [
-      ...wrap(
+  const menu = (detail: ServerDetail, client = new QueryClient()) =>
+    renderToStaticMarkup(
+      <QueryClientProvider client={client}>
         <ServerMenuItems
           server={detail}
           muted={false}
@@ -419,9 +419,15 @@ describe("server menu", () => {
           onNotifications={noop}
           onCreateChannel={noop}
           onCreateCategory={noop}
+          onReport={noop}
           onLeave={noop}
-        />,
-      ).matchAll(
+        />
+      </QueryClientProvider>,
+    );
+  /** The menu's entries: their text and whether they are red. */
+  const items = (detail: ServerDetail) =>
+    [
+      ...menu(detail).matchAll(
         /<(?:button|a)[^>]*class="shell-menu-item([^"]*)"[^>]*>(.*?)<\/(?:button|a)>/g,
       ),
     ].map((match) => ({
@@ -439,9 +445,11 @@ describe("server menu", () => {
       "Leute einladen",
       "Benachrichtigungen…",
       "Mitglieder",
+      "Server melden",
       "Server verlassen",
     ]);
     expect(entries.map((entry) => entry.danger)).toEqual([
+      false,
       false,
       false,
       false,
@@ -454,8 +462,31 @@ describe("server menu", () => {
     expect(entries.map((entry) => entry.text)).toEqual([
       "Benachrichtigungen…",
       "Mitglieder",
+      "Server melden",
       "Server verlassen",
     ]);
+  });
+
+  it("offers Server melden to a member, not to the owner (GEL-136)", () => {
+    const texts = (role: ServerDetail["role"]) =>
+      items({ ...server, role, permissions: [] }).map((entry) => entry.text);
+    expect(texts("member")).toContain("Server melden");
+    expect(texts("owner")).not.toContain("Server melden");
+  });
+
+  it("counts the open flags beside the settings for their moderators (GEL-136)", () => {
+    const client = new QueryClient();
+    client.setQueryData(reportKeys.flagCount("", 0, "s1"), 3);
+    const moderator = { ...server, role: "member" as const };
+    expect(
+      menu({ ...moderator, permissions: ["manage_messages"] }, client),
+    ).toMatch(
+      /Mitglieder<span class="ui-badge[^"]*"><span aria-hidden="true">3<\/span><span class="sr-only">3 offene Meldungen<\/span>/,
+    );
+    // A member who does not moderate flags sees no count.
+    expect(menu({ ...moderator, permissions: [] }, client)).not.toContain(
+      "offene Meldungen",
+    );
   });
 
   it("has no Server verlassen for the owner", () => {

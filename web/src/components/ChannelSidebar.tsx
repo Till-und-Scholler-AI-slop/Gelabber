@@ -81,6 +81,7 @@ import {
   BellOffIcon,
   ChatIcon,
   ChevronIcon,
+  FlagIcon,
   GearIcon,
   HashIcon,
   HeadsetOffIcon,
@@ -96,6 +97,7 @@ import {
   UsersIcon,
 } from "./Icons.tsx";
 import { UserPanel } from "./UserPanel.tsx";
+import { Badge } from "./ui/Badge.tsx";
 import { Button } from "./ui/Button.tsx";
 import { MemberProfileDialog } from "./MemberProfileDialog.tsx";
 import { LocallyMutedIcon } from "./UserVolumeControl.tsx";
@@ -111,6 +113,9 @@ import {
 import "./shell.css";
 import { translate, useT } from "../i18n/catalog.ts";
 import { shell } from "../i18n/catalogs/shell.ts";
+import { reports } from "../i18n/catalogs/reports.ts";
+import { useFlagCount } from "../reports/queries.ts";
+import { openReport } from "../reports/reportTarget.ts";
 import { roles as rolesCatalog } from "../i18n/catalogs/roles.ts";
 import { compareNames } from "../i18n/format.ts";
 import { useCurrentLocale } from "../i18n/locale.ts";
@@ -180,9 +185,10 @@ function sidebarRowHeight(row: SidebarRow | undefined, touch: boolean): number {
 }
 
 /**
- * The entries of the server menu: invite for those who may, notifications, creating channels
- * and categories for those who may, the settings (or the member list), and
- * for everyone but the owner, last and red, leaving.
+ * The entries of the server menu: invite for those who may, notifications,
+ * creating channels and categories for those who may, the settings (or the
+ * member list) with the open flags for their moderators, and for everyone
+ * but the owner reporting the server and, last and red, leaving.
  */
 export function ServerMenuItems({
   server,
@@ -191,6 +197,7 @@ export function ServerMenuItems({
   onNotifications,
   onCreateChannel,
   onCreateCategory,
+  onReport,
   onLeave,
 }: {
   server: ServerDetail;
@@ -199,9 +206,12 @@ export function ServerMenuItems({
   onNotifications: () => void;
   onCreateChannel: () => void;
   onCreateCategory: () => void;
+  onReport: () => void;
   onLeave: () => void;
 }) {
   const t = useT(shell);
+  const tr = useT(reports);
+  const flags = useFlagCount(server);
   const manageServer = can(server, "manage_server");
   // A role preview shows the server as a member, but the user stays who
   // they are: the owner cannot leave, and nothing leaves from a preview
@@ -250,16 +260,30 @@ export function ServerMenuItems({
       >
         {manageServer ? <GearIcon size={16} /> : <UsersIcon size={16} />}
         {t(manageServer ? "serverMenu.settings" : "serverMenu.members")}
+        {flags > 0 ? (
+          <Badge tone="count" className="shell-menu-count">
+            <span aria-hidden="true">{flags}</span>
+            <span className="sr-only">
+              {tr("flags.count", { count: flags })}
+            </span>
+          </Badge>
+        ) : null}
       </Link>
       {server.role !== "owner" && !preview ? (
-        <button
-          type="button"
-          className="shell-menu-item is-danger"
-          onClick={onLeave}
-        >
-          <ArrowRightIcon size={16} />
-          {t("serverMenu.leave")}
-        </button>
+        <>
+          <button type="button" className="shell-menu-item" onClick={onReport}>
+            <FlagIcon size={16} />
+            {t("serverMenu.report")}
+          </button>
+          <button
+            type="button"
+            className="shell-menu-item is-danger"
+            onClick={onLeave}
+          >
+            <ArrowRightIcon size={16} />
+            {t("serverMenu.leave")}
+          </button>
+        </>
       ) : null}
     </>
   );
@@ -358,6 +382,15 @@ export function ChannelSidebar({
               }
               onCreateCategory={() =>
                 fromDrawer(() => setCategoryDialog({ mode: "create" }))
+              }
+              onReport={() =>
+                fromDrawer(() =>
+                  openReport({
+                    kind: "server",
+                    id: server.id,
+                    name: server.name,
+                  }),
+                )
               }
               onLeave={() => fromDrawer(() => void leave(server))}
             />

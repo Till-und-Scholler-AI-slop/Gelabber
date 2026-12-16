@@ -39,6 +39,10 @@
 .shell-menu-item[aria-current="page"] {
   background: var(--lr-selected);
 }
+/* The open flags beside the settings entry (GEL-136). */
+.shell-menu-count {
+  margin-left: auto;
+}
 .shell-menu-item.is-danger,
 .shell-menu-item.is-danger > svg {
   color: var(--lr-danger);

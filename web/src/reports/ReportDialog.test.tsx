@@ -61,6 +61,26 @@ describe("the report dialog", () => {
     expect(account).toContain("Er sieht das Profil so, wie es jetzt ist.");
   });
 
+  it("flags a message to the moderators, showing it (GEL-136)", () => {
+    const flag: ReportTarget = {
+      kind: "flag",
+      id: "m1",
+      author: { id: "bea", name: "Bea" },
+      excerpt: "Kauft billige Uhren!",
+    };
+    const html = text(dialog(flag));
+    expect(html).toContain("An Moderation melden");
+    expect(html).toContain(
+      "Die Moderation dieses Servers sieht die Meldung, nicht der Betreiber.",
+    );
+    expect(html).toContain("Bea Kauft billige Uhren!");
+    expect(html).not.toContain("Betreiber sieht");
+    setLocale("en", { persist: false });
+    expect(text(dialog(flag))).toContain(
+      "This server’s moderators see this, not the operator.",
+    );
+  });
+
   it("speaks English", () => {
     setLocale("en", { persist: false });
     const html = text(dialog(server));

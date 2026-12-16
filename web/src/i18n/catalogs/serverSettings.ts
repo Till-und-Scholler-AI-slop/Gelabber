@@ -350,6 +350,7 @@ export const serverSettings = defineCatalog(
 
     // Verzeichnis (discovery): the owner's listing and the join requests.
     "section.directory": "Verzeichnis",
+    "section.flags": "Gemeldete Nachrichten",
     "directory.hint": "Ob und wie dein Server unter Entdecken erscheint.",
     "directory.off": "Das Verzeichnis ist auf dieser Instanz ausgeschaltet.",
     "directory.loading": "Lade den Eintrag…",
@@ -745,6 +746,7 @@ export const serverSettings = defineCatalog(
     "danger.leave": "Leave server",
 
     "section.directory": "Directory",
+    "section.flags": "Flagged messages",
     "directory.hint": "Whether and how your server appears in Discover.",
     "directory.off": "The directory is switched off on this instance.",
     "directory.loading": "Loading the listing…",

@@ -14,6 +14,7 @@ vi.mock("../api/client.ts", async (importOriginal) => ({
 
 import { useSession } from "../auth/store.ts";
 import { ConfirmHost } from "../components/ConfirmHost.tsx";
+import { useToasts } from "../components/toasts.ts";
 import { ReportDialog } from "./ReportDialog.tsx";
 import type { ReportTarget } from "./types.ts";
 
@@ -27,7 +28,7 @@ beforeEach(() => {
         avatar_url: null,
         created_at: "2026-12-01T00:00:00Z",
       }));
-    if (path.endsWith("/reports"))
+    if (path.endsWith("/reports") || path.endsWith("/flags"))
       return { id: "r1", created_at: "2026-12-16T12:00:00Z" };
     return undefined;
   });
@@ -111,5 +112,28 @@ describe("reporting a message or a person", () => {
       method: "POST",
       body: { reason: "harassment" },
     });
+  });
+});
+
+describe("flagging a message to the moderators (GEL-136)", () => {
+  it("files it with the server's moderators and thanks in a toast", async () => {
+    const onClose = await report({
+      kind: "flag",
+      id: "m1",
+      author: { id: "bea", name: "Bea" },
+      excerpt: "Kauft billige Uhren!",
+    });
+    await expect.poll(() => onClose.mock.calls.length).toBe(1);
+    expect(sent.api).toHaveBeenCalledWith("/messages/m1/flags", {
+      method: "POST",
+      body: { reason: "harassment" },
+    });
+    expect(sent.api).not.toHaveBeenCalledWith(
+      "/messages/m1/reports",
+      expect.anything(),
+    );
+    expect(useToasts.getState().toasts.map((toast) => toast.message)).toContain(
+      "Danke, die Moderation sieht es sich an.",
+    );
   });
 });

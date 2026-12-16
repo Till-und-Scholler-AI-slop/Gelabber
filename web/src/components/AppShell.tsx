@@ -52,6 +52,7 @@ import { useT } from "../i18n/catalog.ts";
 import { shell } from "../i18n/catalogs/shell.ts";
 import { useOutbox } from "../messages/queries.ts";
 import { ReportHost } from "../reports/ReportDialog.tsx";
+import { useReportBridge } from "../reports/queries.ts";
 
 function AuthenticatedRealtime() {
   useAuthenticatedSubscriptions();
@@ -64,6 +65,7 @@ function AuthenticatedRealtime() {
   useBlocksBridge();
   useNoticeBridge();
   useOperatorBridge();
+  useReportBridge();
   return null;
 }
 
