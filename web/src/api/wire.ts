@@ -70,7 +70,8 @@ export const isMessage: Check<Message> = (value): value is Message =>
   // against edits and events; only an unsent message lacks one, and that is
   // built here, never checked.
   count(value.revision) &&
-  absentOr(value.created_order, count);
+  absentOr(value.created_order, count) &&
+  absentOr(value.dropped_mentions, texts);
 
 export const isServer: Check<Server> = (value): value is Server =>
   record(value) &&

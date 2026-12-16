@@ -8,7 +8,7 @@ import type { AvatarDecoration } from "../auth/types.ts";
 import { isDecoration } from "../components/profileStyle.ts";
 import { applyPeerProfile } from "../dms/queries.ts";
 import { applyAuthorProfile } from "../messages/queries.ts";
-import { applyMemberProfile } from "../servers/queries.ts";
+import { applyMemberProfile, serverKeys } from "../servers/queries.ts";
 import { profileKeys } from "./queries.ts";
 
 /** The parts of a profile that member rows, authors and DM peers show. */
@@ -53,7 +53,8 @@ export function parseProfileChange(raw: unknown): ProfileChange | null {
  * Shows `profile` wherever it is cached: the person's member rows, their
  * messages and replies, the DM with them. The same profile comes from every
  * shared server and from `pf`; applying it again changes nothing. Their
- * full card holds more than the frame carries; it is read again.
+ * full card holds more than the frame carries; it is read again, and so is
+ * whether a server's blocked words flag their new name (GEL-154).
  */
 export function applyProfileChanged(
   client: QueryClient,
@@ -67,5 +68,8 @@ export function applyProfileChanged(
   void client.invalidateQueries({
     queryKey: profileKeys.detail(userId, generation, profile.user_id),
     exact: true,
+  });
+  void client.invalidateQueries({
+    queryKey: serverKeys.safety(userId, generation),
   });
 }

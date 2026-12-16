@@ -1905,6 +1905,20 @@ describe("live profile changes (GEL-278)", () => {
     expect(shown(queryClient)).toEqual(updated);
   });
 
+  it('reads which names hold a blocked word again on {"k":"m"} (GEL-154)', () => {
+    const queryClient = seeded();
+    const safety = serverKeys.safety("user-a", 1, "s1");
+    queryClient.setQueryData(safety, {
+      mention_limit: null,
+      blocked_name_words: ["neu"],
+      flagged_members: [],
+    });
+
+    applyGatewayEvent(queryClient, "user-a", 1, changed());
+
+    expect(queryClient.getQueryState(safety)?.isInvalidated).toBe(true);
+  });
+
   it("shows a DM peer's new profile everywhere on pf", () => {
     const queryClient = seeded();
     const { gateway: ws, socket } = gateway();

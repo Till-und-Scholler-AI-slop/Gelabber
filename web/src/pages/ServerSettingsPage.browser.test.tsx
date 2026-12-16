@@ -6,7 +6,7 @@ import {
   createRouter,
   RouterProvider,
 } from "@tanstack/react-router";
-import { afterEach, beforeEach, expect, it } from "vitest";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { page } from "vitest/browser";
 import { render } from "vitest-browser-react";
 
@@ -45,6 +45,7 @@ beforeEach(() => {
 afterEach(() => {
   useLastChannel.setState({ byUser: {} });
   useSession.setState({ status: "anonymous", user: null });
+  vi.unstubAllGlobals();
 });
 
 /** The settings page of `server` at `/s/s1/settings`, as u1 sees it. */
@@ -122,4 +123,102 @@ it("filters the members as one types into the search (GEL-166)", async () => {
   await expect
     .element(page.getByText("Keine Mitglieder gefunden"))
     .toBeVisible();
+});
+
+/** Each `PUT /api/servers/s1/safety` body; `answer` says what it gets. */
+function stubSafety(answer: (body: unknown) => [number, unknown]) {
+  const puts: unknown[] = [];
+  vi.stubGlobal(
+    "fetch",
+    vi.fn((input: RequestInfo | URL, init: RequestInit = {}) => {
+      const path = new URL(String(input), location.href).pathname;
+      let status = 200;
+      let body: unknown = { csrf_token: "csrf" };
+      if (path === "/api/servers/s1/invites") body = [];
+      if (path === "/api/servers/s1/safety")
+        if (init.method === "PUT") {
+          const sent: unknown = JSON.parse(String(init.body));
+          puts.push(sent);
+          [status, body] = answer(sent);
+        } else
+          body = {
+            mention_limit: 20,
+            blocked_name_words: ["spam"],
+            flagged_members: [],
+          };
+      return Promise.resolve(
+        new Response(JSON.stringify(body), {
+          status,
+          headers: { "Content-Type": "application/json" },
+        }),
+      );
+    }),
+  );
+  return puts;
+}
+
+const safety = () => page.getByRole("region", { name: "Sicherheit" });
+const limitField = () =>
+  safety().getByRole("textbox", { name: "Erwähnungen pro Nachricht" });
+const wordsField = () =>
+  safety().getByRole("textbox", { name: "Gesperrte Wörter in Namen" });
+
+it("saves the limit and the words as the server stores them (GEL-154)", async () => {
+  const puts = stubSafety((sent) => [
+    200,
+    { ...(sent as object), flagged_members: [] },
+  ]);
+  await open({ ...SERVER, permissions: ["manage_server"] });
+
+  await expect.element(limitField()).toHaveValue("20");
+  await expect.element(wordsField()).toHaveValue("spam");
+  await limitField().fill("30");
+  await wordsField().fill(" Spam \n\nBOT\nspam");
+  await safety().getByRole("button", { name: "Speichern" }).click();
+
+  await expect.element(safety().getByText("Gespeichert.")).toBeVisible();
+  expect(puts).toEqual([
+    { mention_limit: 30, blocked_name_words: ["spam", "bot"] },
+  ]);
+  await expect.element(wordsField()).toHaveValue("spam\nbot");
+  // Empty is no limit.
+  await limitField().fill("");
+  await safety().getByRole("button", { name: "Speichern" }).click();
+  await expect
+    .poll(() => puts.at(-1))
+    .toEqual({
+      mention_limit: null,
+      blocked_name_words: ["spam", "bot"],
+    });
+});
+
+it("shows what keeps the safety settings from saving under the field (GEL-154)", async () => {
+  const puts = stubSafety(() => [
+    422,
+    {
+      error: "validation_failed",
+      message: "invalid",
+      fields: { blocked_name_words: "too_many" },
+    },
+  ]);
+  await open({ ...SERVER, permissions: ["manage_server"] });
+  await expect.element(limitField()).toHaveValue("20");
+
+  // Out of range: said before anything is sent.
+  await limitField().fill("3");
+  await safety().getByRole("button", { name: "Speichern" }).click();
+  await expect
+    .element(limitField())
+    .toHaveAccessibleDescription(
+      "Gib eine Zahl von 5 bis 100 ein oder lass das Feld leer.",
+    );
+  expect(puts).toEqual([]);
+
+  // The server's refusal, under the field it names.
+  await limitField().fill("5");
+  await safety().getByRole("button", { name: "Speichern" }).click();
+  await expect
+    .element(wordsField())
+    .toHaveAccessibleDescription("Höchstens 100 Wörter.");
+  expect(puts).toHaveLength(1);
 });

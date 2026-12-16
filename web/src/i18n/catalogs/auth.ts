@@ -102,6 +102,12 @@ export const auth = defineCatalog(
       "Du kannst dir „Server verwalten“ nicht selbst wegnehmen.",
     "error.administratorOwnerOnly":
       "Nur der Inhaber kann „Administrator“ vergeben oder wegnehmen.",
+    "error.tooManyMentions":
+      "Dieser Server erlaubt höchstens {limit} Erwähnungen pro Nachricht.",
+    // Only if the refusal came without its `limit`.
+    "error.mentionLimit":
+      "Diese Nachricht hat mehr Erwähnungen, als dieser Server erlaubt.",
+    "error.nameBlocked": "Dein Name ist auf diesem Server nicht erlaubt.",
 
     // Field names inside field messages (auth/rules.ts `FIELD_LABEL`).
     "fieldLabel.email": "E-Mail-Adresse",
@@ -133,6 +139,7 @@ export const auth = defineCatalog(
     "fieldLabel.roles": "Rollen",
     "fieldLabel.roleIds": "Zugriff",
     "fieldLabel.invitation": "Einladungscode",
+    "fieldLabel.blockedNameWords": "Gesperrte Wörter in Namen",
     "fieldLabel.details": "Details",
     "fieldLabel.reason": "Grund",
     "fieldLabel.description": "Beschreibung",
@@ -194,6 +201,11 @@ export const auth = defineCatalog(
       "Eine Nachricht kann höchstens 20 verschiedene Reaktionen haben.",
     "fieldError.roleIdsInvalid":
       "Eine Rolle wurde inzwischen gelöscht. Prüfe die Auswahl und speichere noch einmal.",
+    "fieldError.mentionLimitInvalid":
+      "Gib eine Zahl von 5 bis 100 ein oder lass das Feld leer.",
+    "fieldError.tooManyWords": "Höchstens 100 Wörter.",
+    "fieldError.wordTooLong": "Ein Wort darf höchstens 32 Zeichen haben.",
+    "fieldError.wordInvalid": "Ein Wort enthält Zeichen, die nicht erlaubt sind.",
 
     // A rate limit with a known wait (auth/useFormErrors.ts).
     "form.rateLimited": {
@@ -449,6 +461,11 @@ export const auth = defineCatalog(
       "You cannot take “Manage server” away from yourself.",
     "error.administratorOwnerOnly":
       "Only the owner can grant or take away “Administrator”.",
+    "error.tooManyMentions":
+      "This server allows at most {limit} mentions per message.",
+    "error.mentionLimit":
+      "This message has more mentions than this server allows.",
+    "error.nameBlocked": "Your name is not allowed on this server.",
 
     "fieldLabel.email": "Email address",
     "fieldLabel.password": "Password",
@@ -479,6 +496,7 @@ export const auth = defineCatalog(
     "fieldLabel.roles": "Roles",
     "fieldLabel.roleIds": "Access",
     "fieldLabel.invitation": "Invitation code",
+    "fieldLabel.blockedNameWords": "Blocked words in names",
     "fieldLabel.details": "Details",
     "fieldLabel.reason": "Reason",
     "fieldLabel.description": "Description",
@@ -537,6 +555,11 @@ export const auth = defineCatalog(
       "A message can have at most 20 different reactions.",
     "fieldError.roleIdsInvalid":
       "A role was deleted in the meantime. Check the selection and save again.",
+    "fieldError.mentionLimitInvalid":
+      "Enter a number from 5 to 100, or leave it empty.",
+    "fieldError.tooManyWords": "At most 100 words.",
+    "fieldError.wordTooLong": "A word can have at most 32 characters.",
+    "fieldError.wordInvalid": "A word contains characters that aren’t allowed.",
 
     "form.rateLimited": {
       one: "Too many attempts. Please wait {count} second.",
