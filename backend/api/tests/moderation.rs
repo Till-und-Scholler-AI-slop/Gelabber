@@ -727,3 +727,176 @@ async fn kick_revokes_the_socket_and_blocks_resubscribe(pool: PgPool) {
     let denied = recv_until(&mut ws, |f| f["op"] == "err").await;
     assert_eq!(denied["e"], "not_found");
 }
+
+/// Set back when `user` was last active in the server.
+async fn idle_for(pool: &PgPool, server_id: &str, user_id: &str, days: i32) {
+    sqlx::query(
+        "UPDATE server_members SET last_active_at = now() - make_interval(days => $3) \
+         WHERE server_id = $1::uuid AND user_id = $2::uuid",
+    )
+    .bind(server_id)
+    .bind(user_id)
+    .bind(days)
+    .execute(pool)
+    .await
+    .unwrap();
+}
+
+async fn prunable(
+    client: &mut Client,
+    server_id: &str,
+    days: i32,
+    roles: bool,
+) -> common::Response {
+    client
+        .send(
+            Method::GET,
+            &format!("/api/servers/{server_id}/prune?days={days}&roles={roles}"),
+            None,
+        )
+        .await
+}
+
+async fn prune(client: &mut Client, server_id: &str, days: i32, roles: bool) -> common::Response {
+    client
+        .send(
+            Method::POST,
+            &format!("/api/servers/{server_id}/prune"),
+            Some(json!({ "days": days, "roles": roles })),
+        )
+        .await
+}
+
+/// GEL-126: the preview counts what the prune removes; role holders only on
+/// request, never the owner; a pruned member may come back by invite.
+#[sqlx::test]
+async fn prune_removes_inactive_members_the_count_announced(pool: PgPool) {
+    let (mut owner, mut member) = two_users(pool.clone()).await;
+    let server = server_with_member(&mut owner, &mut member).await;
+    let server_id = server["id"].as_str().unwrap();
+    let mut other = third_member(pool.clone(), &mut owner, server_id).await;
+    let (owner_id, member_id, other_id) = (
+        me_id(&mut owner).await,
+        me_id(&mut member).await,
+        me_id(&mut other).await,
+    );
+    give_role(&mut owner, &mut other, server_id, "Gäste", json!([])).await;
+
+    // Everyone counts as active from the start.
+    let res = prunable(&mut owner, server_id, 7, true).await;
+    assert_eq!(res.status, StatusCode::OK, "{}", res.body);
+    assert_eq!(res.body["count"], 0);
+
+    for user in [&owner_id, &member_id, &other_id] {
+        idle_for(&pool, server_id, user, 40).await;
+    }
+    assert_eq!(
+        prunable(&mut owner, server_id, 90, true).await.body["count"],
+        0
+    );
+    assert_eq!(
+        prunable(&mut owner, server_id, 30, false).await.body["count"],
+        1
+    );
+    assert_eq!(
+        prunable(&mut owner, server_id, 30, true).await.body["count"],
+        2
+    );
+
+    let res = prune(&mut owner, server_id, 30, false).await;
+    assert_eq!(res.status, StatusCode::OK, "{}", res.body);
+    assert_eq!(res.body["count"], 1);
+    let detail = owner
+        .send(Method::GET, &format!("/api/servers/{server_id}"), None)
+        .await;
+    let members: Vec<&str> = detail.body["members"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|m| m["user_id"].as_str().unwrap())
+        .collect();
+    assert!(!members.contains(&member_id.as_str()), "{members:?}");
+    assert!(members.contains(&other_id.as_str()), "{members:?}");
+    assert!(members.contains(&owner_id.as_str()), "{members:?}");
+
+    // Not a ban.
+    invite_and_join(&mut owner, &mut member, server_id).await;
+    assert_eq!(
+        prunable(&mut owner, server_id, 7, false).await.body["count"],
+        0
+    );
+}
+
+/// GEL-126: a moderator prunes only whom they outrank, never themselves;
+/// activity keeps a member; everyone else is refused.
+#[sqlx::test]
+async fn prune_respects_rank_activity_and_permission(pool: PgPool) {
+    let (mut owner, mut member) = two_users(pool.clone()).await;
+    let server = server_with_member(&mut owner, &mut member).await;
+    let server_id = server["id"].as_str().unwrap();
+    let channel_id = text_channel_id(&server);
+    let mut other = third_member(pool.clone(), &mut owner, server_id).await;
+    let (owner_id, member_id, other_id) = (
+        me_id(&mut owner).await,
+        me_id(&mut member).await,
+        me_id(&mut other).await,
+    );
+
+    // Not a moderator yet.
+    for res in [
+        prunable(&mut member, server_id, 30, false).await,
+        prune(&mut member, server_id, 30, false).await,
+    ] {
+        assert_eq!(res.status, StatusCode::FORBIDDEN, "{}", res.body);
+    }
+    let res = prunable(&mut owner, server_id, 14, false).await;
+    assert_eq!(res.status, StatusCode::UNPROCESSABLE_ENTITY, "{}", res.body);
+    assert_eq!(res.body["fields"]["days"], "invalid");
+
+    // Cara holds a role above Bob's moderator role: the earlier one.
+    give_role(&mut owner, &mut other, server_id, "Leitung", json!([])).await;
+    give_role(
+        &mut owner,
+        &mut member,
+        server_id,
+        "Moderation",
+        json!(["moderate_members"]),
+    )
+    .await;
+    for user in [&owner_id, &member_id, &other_id] {
+        idle_for(&pool, server_id, user, 40).await;
+    }
+    assert_eq!(
+        prunable(&mut member, server_id, 30, true).await.body["count"],
+        0
+    );
+    assert_eq!(
+        prunable(&mut owner, server_id, 30, true).await.body["count"],
+        2
+    );
+
+    // A message and a reaction count as activity.
+    let posted = other
+        .send(
+            Method::POST,
+            &format!("/api/channels/{channel_id}/messages"),
+            Some(json!({ "content": "noch da" })),
+        )
+        .await;
+    assert_eq!(posted.status, StatusCode::CREATED, "{}", posted.body);
+    assert_eq!(
+        prunable(&mut owner, server_id, 30, true).await.body["count"],
+        1
+    );
+    let message = posted.body["id"].as_str().unwrap();
+    let reacted = member
+        .send(
+            Method::PUT,
+            &format!("/api/messages/{message}/reactions/%F0%9F%91%8D"),
+            None,
+        )
+        .await;
+    assert_eq!(reacted.status, StatusCode::OK, "{}", reacted.body);
+    let res = prune(&mut owner, server_id, 30, true).await;
+    assert_eq!(res.body["count"], 0, "{}", res.body);
+}

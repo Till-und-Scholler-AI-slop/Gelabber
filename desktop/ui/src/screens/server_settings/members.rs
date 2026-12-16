@@ -333,6 +333,25 @@ pub(super) fn section(ui: &mut Ui, app: &mut AppCtx, s: &mut State, detail: &Ser
         .unwrap_or_default();
     s.members.query.settle(&detail.roles, &codes);
     controls_bar(ui, &mut s.members.query, detail, &codes);
+    // A v0.19 server cannot prune (remove in v0.21).
+    let prunes = app
+        .client
+        .http()
+        .server_version()
+        .is_some_and(|v| gelabber_client::version::at_least(&v, 0, 20));
+    if prunes && detail.server.can(Permission::ModerateMembers) {
+        let open = ui
+            .add(
+                crate::widgets::Button::new(texts::prune_open())
+                    .variant(crate::widgets::ButtonVariant::DangerOutline)
+                    .small(),
+            )
+            .clicked();
+        if open {
+            s.prune = Some(super::prune::Dialog::default());
+        }
+        ui.add_space(16.0);
+    }
     let shown: Vec<Member> = visible(
         &detail.members,
         joined.as_ref().unwrap_or(&HashMap::new()),

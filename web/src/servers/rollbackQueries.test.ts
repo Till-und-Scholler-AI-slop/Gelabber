@@ -214,6 +214,27 @@ describe.each([
   });
 });
 
+describe("a kick or ban that succeeds", () => {
+  it.each([
+    ["kick", kickMemberOptions, "mira wurde entfernt"],
+    ["ban", banMemberOptions, "mira wurde gesperrt"],
+  ] as const)(
+    "%s names the member in a polite notice",
+    async (_name, options, notice) => {
+      clearToasts();
+      respond = () => json(null, 204);
+      const observer = new MutationObserver(client, options(client, "s1"));
+      await observer.mutate("mira");
+
+      expect(
+        useToasts
+          .getState()
+          .toasts.map((toast) => [toast.tone, toast.message] as const),
+      ).toEqual([["info", notice]]);
+    },
+  );
+});
+
 describe("a failed channel delete", () => {
   it("puts the channel back and keeps one created meanwhile", async () => {
     const reply = held();

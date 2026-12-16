@@ -307,6 +307,29 @@ export const serverSettings = defineCatalog(
     "transfer.pending": "Wird übergeben…",
     "transfer.confirmTitle": "„{server}“ an {name} übergeben?",
     "transfer.confirmMessage": "Du kannst das nicht selbst rückgängig machen.",
+
+    "prune.open": "Inaktive Mitglieder entfernen…",
+    "prune.title": "Inaktive Mitglieder entfernen",
+    "prune.hint":
+      "Entfernt Mitglieder, die in dieser Zeit keine Nachricht geschrieben, nicht reagiert und keinen Sprachkanal betreten haben. Mit einer Einladung können sie wieder beitreten.",
+    "prune.days": "Zeitraum ohne Aktivität",
+    "prune.dayOption": "{days} Tage",
+    "prune.roles": "Mitglieder mit Rollen einbeziehen",
+    "prune.rolesHint":
+      "Nie den Inhaber, dich oder wer so hoch steht wie du oder höher.",
+    "prune.counting": "Wird gezählt…",
+    "prune.countFailed": "Die Anzahl konnte nicht geladen werden.",
+    "prune.count": {
+      one: "Das entfernt 1 Mitglied.",
+      other: "Das entfernt {count} Mitglieder.",
+    },
+    "prune.submit": "Entfernen",
+    "prune.pending": "Wird entfernt…",
+    "prune.confirmTitle": {
+      one: "1 Mitglied entfernen?",
+      other: "{count} Mitglieder entfernen?",
+    },
+    "prune.confirmMessage": "Sie werden nicht gesperrt.",
   },
   {
     title: "Server settings",
@@ -599,5 +622,28 @@ export const serverSettings = defineCatalog(
     "transfer.pending": "Transferring…",
     "transfer.confirmTitle": "Transfer “{server}” to {name}?",
     "transfer.confirmMessage": "You can’t undo this yourself.",
+
+    "prune.open": "Remove inactive members…",
+    "prune.title": "Remove inactive members",
+    "prune.hint":
+      "Removes members who in that time sent no message, gave no reaction and joined no voice channel. They can rejoin with an invite.",
+    "prune.days": "Inactive for",
+    "prune.dayOption": "{days} days",
+    "prune.roles": "Include members with roles",
+    "prune.rolesHint":
+      "Never the owner, you, or anyone ranked as high as you or higher.",
+    "prune.counting": "Counting…",
+    "prune.countFailed": "The count could not be loaded.",
+    "prune.count": {
+      one: "This removes 1 member.",
+      other: "This removes {count} members.",
+    },
+    "prune.submit": "Remove",
+    "prune.pending": "Removing…",
+    "prune.confirmTitle": {
+      one: "Remove 1 member?",
+      other: "Remove {count} members?",
+    },
+    "prune.confirmMessage": "They are not banned.",
   },
 );

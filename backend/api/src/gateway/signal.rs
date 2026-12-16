@@ -103,6 +103,7 @@ async fn join(call: &mut Call<'_>) -> Result<(), ApiError> {
     } else {
         gateway.join_voice(conn, user, server, channel).await?
     };
+    membership::touch(&mut *call.db, server, user).await?;
     // Nobody there, not even this user on another device or a socket from
     // before a reconnect: a call begins, and those who asked hear of it by
     // push (#616).

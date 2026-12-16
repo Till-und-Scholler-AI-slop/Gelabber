@@ -634,6 +634,8 @@ Every route answers `404` for a server or role the caller is not part of, then `
 | `POST /api/servers/{id}/ban` | `banMember` (100) | `{user_id}` | `204` (idempotent) | as kick; `404` unknown user; someone who is no member can be banned without a rank check |
 | `GET /api/servers/{id}/bans` | `listBans` (106) | — | `200 Ban[]` | `manage_server` |
 | `DELETE /api/servers/{id}/bans/{user_id}` | `unbanMember` (109) | — | `204` | `manage_server`; `404` not banned |
+| `GET /api/servers/{id}/prune?days=30&roles=false` | `prunableCount` | — | `200 {count: number}` | v0.20 (GEL-126): how many members `POST …/prune` would remove now; `moderate_members`; `422 days: invalid` unless `days` is 7, 30 or 90 |
+| `POST /api/servers/{id}/prune` | `pruneMembers` | `{days: 7\|30\|90, roles?: bool}` | `200 {count: number}` removed | v0.20 (GEL-126): removes members not active (message, reaction, voice join) for `days`; never the owner, the caller, a member the caller does not outrank (§4.2a), and role holders only with `roles: true`. A prune is a kick: each removed member gets `kicked` and `{"k":"k"}`, and may rejoin with an invite. Errors as `GET` |
 
 Member list itself comes only inside `ServerDetail.members`; live changes arrive over `/ws`.
 
@@ -1121,6 +1123,7 @@ Set-Cookie: gelabber_csrf=c3…; Path=/; Max-Age=31536000; HttpOnly; SameSite=La
 | POST | /api/servers/{id}/kick, /api/servers/{id}/ban | yes | 4.3 |
 | GET | /api/servers/{id}/bans | yes | 4.3 |
 | DELETE | /api/servers/{id}/bans/{user_id} | yes | 4.3 |
+| GET, POST | /api/servers/{id}/prune | yes (v0.20) | 4.3 |
 | GET, POST | /api/dms | yes | 5 |
 | GET | /api/dms/{id} | yes | 5 |
 | GET | /api/dms/requests | yes | 5.2 (v0.11) |

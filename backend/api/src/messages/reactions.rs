@@ -165,6 +165,9 @@ async fn mutate(
         .await?
     };
     let changed = written.is_some();
+    if let (true, super::MessagingChannel::Server { member, .. }) = (add, &access) {
+        crate::servers::membership::touch(&mut tx, member.server.id, user).await?;
+    }
     // Only the open change of an open reaction goes out.
     let announce = written == Some(false);
     if announce {

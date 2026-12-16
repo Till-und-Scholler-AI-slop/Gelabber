@@ -434,6 +434,15 @@ impl Toasts {
                     card.widget_info(|| {
                         egui::WidgetInfo::labeled(egui::Role::Label, true, &toast.text)
                     });
+                    // A live node: screen readers announce it as it comes
+                    // (GEL-126), politely, an error at once.
+                    let live = if toast.error {
+                        egui::accesskit::Live::Assertive
+                    } else {
+                        egui::accesskit::Live::Polite
+                    };
+                    ui.ctx()
+                        .accesskit_node_builder(card.id, |node| node.set_live(live));
                     let close = Rect::from_min_size(
                         pos2(rect.right() - 9.0 - 32.0, rect.center().y - 16.0),
                         Vec2::splat(32.0),
