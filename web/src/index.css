@@ -383,6 +383,10 @@ summary {
   color: var(--lr-text);
   font-weight: 600;
 }
+/* A pause of joins (GEL-157): the same strip in the warning colour. */
+.lr-joins-pause-banner {
+  background: color-mix(in srgb, var(--lr-warning) 14%, var(--lr-bg));
+}
 /* A conversation header names its server only on a phone, where the rail
    is out of sight. */
 .lr-channel-title {

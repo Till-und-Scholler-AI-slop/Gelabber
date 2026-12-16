@@ -99,7 +99,14 @@ export type ApiErrorCode =
   | "name_blocked"
   /** The caller has a timeout in the server; the body's `until` says
    * until when (GEL-113). */
-  | "timed_out";
+  | "timed_out"
+  /** The caller is a new member still waiting in the server; the body's
+   * `until` says until when (GEL-157). */
+  | "waiting_period"
+  /** The server pauses joins right now (GEL-157). */
+  | "joins_paused"
+  /** A pause in a shared server holds back new direct messages (GEL-157). */
+  | "dms_paused";
 
 export class ApiError extends Error {
   readonly code: ApiErrorCode;
@@ -498,6 +505,9 @@ const KNOWN_CODES: ReadonlySet<string> = new Set<ApiErrorCode>([
   "too_many_mentions",
   "name_blocked",
   "timed_out",
+  "waiting_period",
+  "joins_paused",
+  "dms_paused",
 ]);
 
 function toErrorCode(raw: string | undefined): ApiErrorCode {

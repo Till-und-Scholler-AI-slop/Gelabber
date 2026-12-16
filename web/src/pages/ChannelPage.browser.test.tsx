@@ -440,6 +440,43 @@ describe("a member with a timeout", () => {
   });
 });
 
+// GEL-157: a new member's waiting period holds back writing and reacting
+// like a timeout, counts down by the clock and ends by itself.
+describe("a new member who waits", () => {
+  afterEach(() => vi.useRealTimers());
+  const field = () => page.getByRole("textbox", { name: "Nachricht" });
+  const react = () => page.getByRole("button", { name: "Reagieren" });
+
+  it("says how long in place of the field, and gives it back at the end", async () => {
+    vi.useFakeTimers({
+      toFake: ["setTimeout", "clearTimeout", "Date"],
+      shouldAdvanceTime: true,
+    });
+    vi.setSystemTime(new Date(2026, 11, 16, 18, 0));
+    served = {
+      ...server(["allgemein"]),
+      permissions: ["send_messages", "add_reactions"],
+      waiting_until: new Date(2026, 11, 16, 18, 5).toISOString(),
+    };
+    await mount("allgemein");
+    await expect
+      .element(page.getByText("Du kannst in 5 Minuten schreiben."))
+      .toBeVisible();
+    expect(field().query()).toBeNull();
+    expect(react().query()).toBeNull();
+
+    await vi.advanceTimersByTimeAsync(60_000);
+    await expect
+      .element(page.getByText("Du kannst in 4 Minuten schreiben."))
+      .toBeVisible();
+
+    await vi.advanceTimersByTimeAsync(4 * 60_000);
+    await expect.element(field()).toBeVisible();
+    await expect.element(react()).toBeVisible();
+    expect(page.getByText(/Du kannst in/).query()).toBeNull();
+  });
+});
+
 // GEL-103: the start says whom a limited channel is for and offers the
 // next step.
 describe("the start of a channel", () => {

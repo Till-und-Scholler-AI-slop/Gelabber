@@ -28,7 +28,7 @@ import { voice as texts } from "../i18n/catalogs/voice.ts";
 import { roles as rolesCatalog } from "../i18n/catalogs/roles.ts";
 import { can } from "../servers/permissions.ts";
 import { usePreview } from "../servers/preview.ts";
-import { timeoutSentence, useActiveTimeout } from "../servers/timeout.ts";
+import { holdSentence, useActiveHold } from "../servers/timeout.ts";
 import type { ServerDetail } from "../servers/types.ts";
 import { InviteDialog } from "../components/InviteDialog.tsx";
 import { MemberProfileDialog } from "../components/MemberProfileDialog.tsx";
@@ -139,9 +139,10 @@ export function VoiceRoom({
 }) {
   const t = useT(texts);
   const tr = useT(rolesCatalog);
-  // A timeout (GEL-113) says until when in place of "Beitreten".
-  const timeout = useActiveTimeout(server.timeout_until);
-  const allowed = canJoinVoice(server) && !timeout;
+  // A timeout (GEL-113) or a waiting period (GEL-157) says until when in
+  // place of "Beitreten".
+  const hold = useActiveHold(server);
+  const allowed = canJoinVoice(server) && !hold;
   const preview = usePreview(server.id) !== null;
   /** In a role preview: whether the role itself may join. */
   const roleJoins = preview && can(server, "join_voice");
@@ -562,7 +563,7 @@ export function VoiceRoom({
             </p>
           ) : (
             <p className="voice-room-muted voice-room-denied">
-              {timeout ? timeoutSentence(timeout) : t("room.noPermission")}
+              {hold ? holdSentence(hold) : t("room.noPermission")}
             </p>
           )}
           {allowed || roleJoins ? (

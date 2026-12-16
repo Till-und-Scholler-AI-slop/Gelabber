@@ -423,6 +423,7 @@ describe("server menu", () => {
           onNotifications={noop}
           onCreateChannel={noop}
           onCreateCategory={noop}
+          onPauseJoins={noop}
           onReport={noop}
           onLeave={noop}
         />
@@ -505,6 +506,19 @@ describe("server menu", () => {
       "Kanal erstellen",
       "Kategorie erstellen",
       "Servereinstellungen",
+      "Beitritte pausieren…",
     ]);
+  });
+
+  it("offers Beitritte pausieren to moderators only (GEL-157)", () => {
+    const texts = (permissions: ServerDetail["permissions"]) =>
+      items({ ...server, role: "member", permissions }).map(
+        (entry) => entry.text,
+      );
+    expect(texts(["moderate_members"])).toContain("Beitritte pausieren…");
+    expect(texts(["manage_server"])).toContain("Beitritte pausieren…");
+    expect(texts(["create_invites", "manage_messages"])).not.toContain(
+      "Beitritte pausieren…",
+    );
   });
 });

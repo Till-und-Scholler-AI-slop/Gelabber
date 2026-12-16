@@ -11,7 +11,7 @@ import { queryClient } from "../queryClient.ts";
 import { can } from "../servers/permissions.ts";
 import { previewing } from "../servers/preview.ts";
 import { readServer } from "../servers/queries.ts";
-import { activeTimeout, timeoutSentence } from "../servers/timeout.ts";
+import { activeHold, holdSentence } from "../servers/timeout.ts";
 import type { Server } from "../servers/types.ts";
 import { useVoiceRoster } from "./roster.ts";
 import { seatElsewhere, type Seat } from "./seatElsewhere.ts";
@@ -68,15 +68,13 @@ export function retryCall(input: CallInput): void {
 
 function offerJoin(input: CallInput, joined?: () => void): void {
   const self = useSession.getState().user?.id;
-  // A timeout in the server (GEL-113) keeps the user out of its calls: it
-  // says until when instead of joining.
-  const timeout = self
-    ? activeTimeout(
-        readServer(queryClient, self, input.serverId)?.timeout_until,
-      )
+  // A timeout (GEL-113) or a waiting period (GEL-157) in the server keeps
+  // the user out of its calls: it says until when instead of joining.
+  const hold = self
+    ? activeHold(readServer(queryClient, self, input.serverId))
     : null;
-  if (timeout) {
-    notify(timeoutSentence(timeout));
+  if (hold) {
+    notify(holdSentence(hold));
     return;
   }
   const state = useVoice.getState();

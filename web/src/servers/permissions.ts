@@ -67,3 +67,7 @@ export function seesChannels(
 ): boolean {
   return can(server, "view_channels") || can(server, "administrator");
 }
+
+/** Who may pause joins to the server and resume them (GEL-157). */
+export const mayPauseJoins = (server: Pick<Server, "role" | "permissions">) =>
+  can(server, "manage_server") || can(server, "moderate_members");

@@ -10,6 +10,7 @@ import type { AuditEntry, AuditKind, AuditValue } from "./types.ts";
 
 type Key = keyof typeof serverSettings.de & string;
 type FieldKey = Extract<Key, `audit.field.${string}`>;
+type SentenceKey = Extract<Key, `audit.action.${string}`>;
 
 /** The kinds in the order the filter offers them. */
 export const AUDIT_KINDS = [
@@ -30,11 +31,19 @@ type Field = {
   show?: "set" | "permissions" | "order";
   /** The words for a string value, such as a colour's name. */
   name?: (value: string) => string;
+  /** The words for a number, such as "1 Stunde" for 60 minutes. */
+  amount?: (value: number) => string;
 };
 
 type Action = {
   /** `{actor}`, and `{user}` and `{target}` where the action has them. */
-  sentence: Extract<Key, `audit.action.${string}`>;
+  sentence: SentenceKey;
+  /** Picks the sentence by the new values of the changes; the fields it
+   * reads get no line of their own. */
+  pick?: {
+    fields: readonly string[];
+    sentence: (next: (field: string) => AuditValue | undefined) => SentenceKey;
+  };
   /** For an edit that only renamed: `{old}` and `{new}`. */
   renamed?: Extract<Key, `audit.renamed.${string}`>;
   /** Fields that read differently for this action. */
@@ -77,6 +86,12 @@ const permissionName = (permission: string) => {
   return key ? t(key) : permission;
 };
 
+/** "5 Minuten" for a choice the Safety section offers, else the number. */
+const choiceName = (prefix: "safety.wait" | "safety.age") => (n: number) => {
+  const key = `${prefix}${n}`;
+  return Object.hasOwn(serverSettings.de, key) ? t(key as Key) : String(n);
+};
+
 /** Every field an edit names, by its name in `changes`. */
 const FIELDS: Record<string, Field> = {
   name: { label: "audit.field.name" },
@@ -97,6 +112,14 @@ const FIELDS: Record<string, Field> = {
   join_mode: { label: "audit.field.joinMode", name: joinModeName },
   mention_limit: { label: "audit.field.mentionLimit" },
   blocked_name_words: { label: "audit.field.blockedNameWords", show: "set" },
+  wait_minutes: {
+    label: "audit.field.waitMinutes",
+    amount: choiceName("safety.wait"),
+  },
+  min_account_age_days: {
+    label: "audit.field.minAccountAgeDays",
+    amount: choiceName("safety.age"),
+  },
 };
 
 /** Each action the API writes (`backend/api/src/servers/audit.rs`). */
@@ -154,6 +177,25 @@ const ACTIONS: Record<string, Action> = {
     sentence: "audit.action.message.reactionRemove",
   },
   "message.reaction_clear": { sentence: "audit.action.message.reactionClear" },
+  // A pause of joins (GEL-157): until when, and whether DMs too.
+  "server.joins_pause": {
+    sentence: "audit.action.server.joinsPause",
+    until: "joins_paused_until",
+    pick: {
+      fields: ["dms_paused"],
+      sentence: (next) => {
+        const dms = next("dms_paused") === true;
+        if (typeof next("joins_paused_until") === "string")
+          return dms
+            ? "audit.action.server.joinsPauseDms"
+            : "audit.action.server.joinsPause";
+        return dms
+          ? "audit.action.server.joinsPauseOpenDms"
+          : "audit.action.server.joinsPauseOpen";
+      },
+    },
+  },
+  "server.joins_resume": { sentence: "audit.action.server.joinsResume" },
 };
 
 /** A table's row; a name such as `constructor` is no row. */
@@ -168,7 +210,7 @@ export function personName(person: AuditEntry["actor"]): string {
 function value(field: Field | undefined, raw: AuditValue): string {
   if (raw === null) return t("audit.none");
   if (typeof raw === "boolean") return t(raw ? "audit.on" : "audit.off");
-  if (typeof raw === "number") return String(raw);
+  if (typeof raw === "number") return field?.amount?.(raw) ?? String(raw);
   const name = field?.name ?? ((text: string) => text);
   return Array.isArray(raw) ? raw.map(name).join(", ") : name(raw);
 }
@@ -219,7 +261,7 @@ export function auditText(entry: AuditEntry): AuditText {
     ? own(entry.changes ?? {}, action.until)?.new
     : undefined;
   const changes = Object.entries(entry.changes ?? {}).filter(
-    ([name]) => name !== action?.until,
+    ([name]) => name !== action?.until && !action?.pick?.fields.includes(name),
   );
   const actor = personName(entry.actor);
   const lines = () =>
@@ -245,8 +287,11 @@ export function auditText(entry: AuditEntry): AuditText {
       }),
       changes: [],
     };
+  const sentence = action.pick
+    ? action.pick.sentence((field) => own(entry.changes ?? {}, field)?.new)
+    : action.sentence;
   return {
-    sentence: t(action.sentence, {
+    sentence: t(sentence, {
       actor,
       user: personName(entry.user),
       target: entry.target?.name ?? t("audit.none"),

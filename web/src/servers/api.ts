@@ -11,6 +11,7 @@ import {
   wholeRows,
 } from "../api/wire.ts";
 import type {
+  AccountAgeDays,
   AuditFilter,
   AuditPage,
   Ban,
@@ -22,6 +23,7 @@ import type {
   CreateRoleInput,
   Invite,
   InvitePreview,
+  JoinsPause,
   MemberRoles,
   RoleMembers,
   RoleMembersChange,
@@ -34,6 +36,7 @@ import type {
   UpdateChannelInput,
   UpdateRoleInput,
   UpdateServerInput,
+  WaitMinutes,
 } from "./types.ts";
 
 /** A server row the server answered with, whole, or the request fails. */
@@ -330,6 +333,33 @@ export const putSafety = (serverId: string, input: ServerSafetyInput) =>
     method: "PUT",
     body: input,
   });
+
+/** The choices of Sicherheit's waiting period and account age (GEL-157). */
+export const WAIT_MINUTES = [
+  5, 10, 60, 1440,
+] as const satisfies readonly WaitMinutes[];
+export const ACCOUNT_AGE_DAYS = [
+  1, 7,
+] as const satisfies readonly AccountAgeDays[];
+
+/** How long a pause of joins lasts, in hours (GEL-157); `null` until a
+ * moderator resumes joins. */
+export const PAUSE_HOURS = [1, 6, 24, null] as const;
+export type PauseHours = (typeof PAUSE_HOURS)[number];
+export type PauseInput = { hours: PauseHours; dms: boolean };
+
+/** Needs `manage_server` or `moderate_members`; replaces a running pause
+ * and answers the new one. */
+export const pauseJoins = (serverId: string, input: PauseInput) =>
+  api<JoinsPause>(`/servers/${serverId}/joins-pause`, {
+    method: "PUT",
+    body: input,
+  });
+
+/** Needs `manage_server` or `moderate_members`; also fine when no pause
+ * runs. */
+export const resumeJoins = (serverId: string) =>
+  api<null>(`/servers/${serverId}/joins-pause`, { method: "DELETE" });
 
 /** Needs `manage_server`; the role lands after the others. */
 export const createRole = (serverId: string, input: CreateRoleInput) =>

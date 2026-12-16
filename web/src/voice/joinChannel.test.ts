@@ -111,4 +111,32 @@ describe("joining during a timeout", () => {
     joinChannel(membership, sofa);
     expect(session.joinVoice).toHaveBeenCalledTimes(1);
   });
+
+  // GEL-157: a new member's waiting period keeps them out the same way.
+  it("says how long a new member still waits instead of joining", () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date(2026, 11, 16, 18, 0));
+    useSession.setState({
+      status: "authenticated",
+      user: { id: "lena", name: "Lena" } as never,
+    });
+    const membership = server("member", ["join_voice"]);
+    queryClient.setQueryData(
+      serverKeys.detail("lena", scopeGeneration(), "s1"),
+      {
+        ...membership,
+        waiting_until: new Date(2026, 11, 16, 18, 10).toISOString(),
+      },
+    );
+
+    joinChannel(membership, sofa);
+    expect(session.joinVoice).not.toHaveBeenCalled();
+    expect(useToasts.getState().toasts.map((toast) => toast.message)).toEqual([
+      "Du kannst in 10 Minuten schreiben.",
+    ]);
+
+    vi.setSystemTime(new Date(2026, 11, 16, 18, 10));
+    joinChannel(membership, sofa);
+    expect(session.joinVoice).toHaveBeenCalledTimes(1);
+  });
 });

@@ -1530,6 +1530,20 @@ describe("voice session", () => {
     ]);
   });
 
+  // GEL-157: and of a new member still in the server's waiting period.
+  it("ends a join the gateway refuses for a waiting period, saying so", () => {
+    const { emitErr, errors } = install();
+    joinVoice({ serverId: "srv", channelId: "voice", channelName: "Lounge" });
+    emitErr({ op: "err", e: "waiting_period", s: "srv", c: "voice" });
+    expect(useVoice.getState().status).toBe("idle");
+    expect(errors).toEqual([
+      expect.objectContaining({
+        code: "waiting_period",
+        message: "Du kannst auf diesem Server bald schreiben.",
+      }),
+    ]);
+  });
+
   it("drops users who left while the socket was down", () => {
     const { emitSig, emitReady } = install();
     joinVoice({ serverId: "srv", channelId: "voice", channelName: "Lounge" });

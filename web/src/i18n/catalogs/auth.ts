@@ -110,6 +110,12 @@ export const auth = defineCatalog(
     "error.nameBlocked": "Dein Name ist auf diesem Server nicht erlaubt.",
     // Only if the refusal came without its `until` (GEL-113).
     "error.timedOut": "Du hast auf diesem Server eine Auszeit.",
+    // Only if the refusal came without its `until` (GEL-157).
+    "error.waitingPeriod": "Du kannst auf diesem Server bald schreiben.",
+    "error.joinsPaused":
+      "Dieser Server nimmt gerade keine neuen Mitglieder auf.",
+    "error.dmsPaused":
+      "Neue Direktnachrichten sind auf einem Server, den ihr teilt, gerade pausiert.",
 
     // Field names inside field messages (auth/rules.ts `FIELD_LABEL`).
     "fieldLabel.email": "E-Mail-Adresse",
@@ -328,6 +334,8 @@ export const auth = defineCatalog(
 
     // /invite/$code
     "invite.loadFailed": "Einladung konnte nicht geladen werden",
+    // The server pauses joins (GEL-157); "Erneut versuchen" stays.
+    "invite.joinsPausedTitle": "Beitritt gerade pausiert",
     "invite.toServers": "Zu deinen Servern",
     "invite.toServer": "Zum Server",
     "invite.join": "Beitreten",
@@ -484,6 +492,10 @@ export const auth = defineCatalog(
       "This message has more mentions than this server allows.",
     "error.nameBlocked": "Your name is not allowed on this server.",
     "error.timedOut": "You have a timeout on this server.",
+    "error.waitingPeriod": "You can write in this server soon.",
+    "error.joinsPaused": "This server is not accepting new members right now.",
+    "error.dmsPaused":
+      "New direct messages are paused right now in a server you share.",
 
     "fieldLabel.email": "Email address",
     "fieldLabel.password": "Password",
@@ -681,6 +693,7 @@ export const auth = defineCatalog(
     "verify.signInForNew": "Sign in to get a new one.",
 
     "invite.loadFailed": "The invite couldn’t be loaded",
+    "invite.joinsPausedTitle": "Joining is paused",
     "invite.toServers": "Go to your servers",
     "invite.toServer": "Go to server",
     "invite.join": "Join",

@@ -132,6 +132,29 @@ describe("invite page", () => {
     }
   });
 
+  it("says the server takes nobody new while joins are paused, from preview or join (GEL-157)", () => {
+    fixture.preview = failed("joins_paused");
+    let html = renderToStaticMarkup(<InvitePage />);
+    expect(html).toContain("<h1>Beitritt gerade pausiert</h1>");
+    expect(html).toContain(
+      "Dieser Server nimmt gerade keine neuen Mitglieder auf.",
+    );
+    // The pause ends: trying again later can work.
+    expect(html).toContain(">Erneut versuchen</button>");
+
+    fixture.preview = loaded();
+    fixture.join = {
+      error: new ApiError("joins_paused", 403, "paused"),
+      isPending: false,
+      mutate: () => {},
+    };
+    html = renderToStaticMarkup(<InvitePage />);
+    expect(html).toContain(
+      "Dieser Server nimmt gerade keine neuen Mitglieder auf.",
+    );
+    expect(html).toContain('<h1 id="invite-server-name">Spieleabend</h1>');
+  });
+
   it("asks for a new link when this one is dead", () => {
     for (const code of ["not_found", "invite_invalid"] as const) {
       fixture.preview = failed(code);

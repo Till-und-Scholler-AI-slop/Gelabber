@@ -68,7 +68,7 @@ import {
 } from "../discover/queries.ts";
 import { FlaggedMessages } from "../reports/FlaggedMessages.tsx";
 import { useFlagCount } from "../reports/queries.ts";
-import { inviteUrl } from "../servers/api.ts";
+import { ACCOUNT_AGE_DAYS, inviteUrl, WAIT_MINUTES } from "../servers/api.ts";
 import { copyText } from "../servers/clipboard.ts";
 import { inviteLine } from "../servers/inviteText.ts";
 import { lastChannelsFor, useLastChannel } from "../servers/lastChannel.ts";
@@ -101,11 +101,13 @@ import { SELECTION_MAX, mayModerate, maySelect } from "../servers/roles.ts";
 import { safetyFormOf, safetyInput, validateName } from "../servers/rules.ts";
 import type { DirectoryLanguage } from "../discover/types.ts";
 import type {
+  AccountAgeDays,
   Invite,
   Member,
   MemberJoin,
   ServerDetail,
   ServerSafetyInput,
+  WaitMinutes,
 } from "../servers/types.ts";
 import { presenceOf, usePresenceStore } from "../ws/live.ts";
 import { sectionInView, type SectionJump } from "./sectionSpy.ts";
@@ -787,14 +789,19 @@ function SafetyForm({
     parsed.errors !== undefined ||
     parsed.input.mention_limit !== saved.mention_limit ||
     parsed.input.blocked_name_words.join("\n") !==
-      saved.blocked_name_words.join("\n");
+      saved.blocked_name_words.join("\n") ||
+    form.wait_minutes !== saved.wait_minutes ||
+    form.min_account_age_days !== saved.min_account_age_days;
   const unchanged = !dirty && !save.isPending && !status.status;
   const unchangedId = `${ids}-unchanged`;
   const wordsId = `${ids}-words`;
   const wordsError = errors.fields.blocked_name_words;
   const wordsHint = t("safety.blockedWordsHint");
 
-  const edit = (field: keyof typeof form, value: string) => {
+  const edit = <K extends keyof typeof form>(
+    field: K,
+    value: (typeof form)[K],
+  ) => {
     setForm((current) => ({ ...current, [field]: value }));
     clearField(field);
   };
@@ -854,6 +861,30 @@ function SafetyForm({
           className="resize-y"
         />
       </FormField>
+      <SafetyChoice
+        id={`${ids}-wait`}
+        label={t("safety.waitMinutes")}
+        hint={t("safety.waitMinutesHint")}
+        choices={WAIT_MINUTES.map((value) => ({
+          value,
+          label: t(WAIT_LABEL[value]),
+        }))}
+        value={form.wait_minutes}
+        onChange={(value) => edit("wait_minutes", value)}
+        error={errors.fields.wait_minutes}
+      />
+      <SafetyChoice
+        id={`${ids}-age`}
+        label={t("safety.accountAge")}
+        hint={t("safety.accountAgeHint")}
+        choices={ACCOUNT_AGE_DAYS.map((value) => ({
+          value,
+          label: t(AGE_LABEL[value]),
+        }))}
+        value={form.min_account_age_days}
+        onChange={(value) => edit("min_account_age_days", value)}
+        error={errors.fields.min_account_age_days}
+      />
       <FormError message={errors.form} reference={errors.reference} />
       <div className="settings-actions">
         <SubmitButton
@@ -872,6 +903,63 @@ function SafetyForm({
         <InlineStatus status={status.status} />
       </div>
     </form>
+  );
+}
+
+const WAIT_LABEL = {
+  5: "safety.wait5",
+  10: "safety.wait10",
+  60: "safety.wait60",
+  1440: "safety.wait1440",
+} as const satisfies Record<WaitMinutes, keyof typeof serverSettings.de>;
+
+const AGE_LABEL = {
+  1: "safety.age1",
+  7: "safety.age7",
+} as const satisfies Record<AccountAgeDays, keyof typeof serverSettings.de>;
+
+/** A Sicherheit setting that is off or one of a few values (GEL-157). */
+function SafetyChoice<T extends number>({
+  id,
+  label,
+  hint,
+  choices,
+  value,
+  onChange,
+  error,
+}: {
+  id: string;
+  label: string;
+  hint: string;
+  choices: { value: T; label: string }[];
+  value: T | null;
+  onChange: (value: T | null) => void;
+  error?: string;
+}) {
+  const t = useT(serverSettings);
+  return (
+    <FormField id={id} label={label} hint={hint} error={error}>
+      <Select
+        id={id}
+        value={value === null ? "" : String(value)}
+        invalid={Boolean(error)}
+        aria-describedby={fieldDescription(id, { error, hint })}
+        onChange={(event) =>
+          onChange(
+            choices.find(
+              (choice) => String(choice.value) === event.target.value,
+            )?.value ?? null,
+          )
+        }
+      >
+        <option value="">{t("safety.off")}</option>
+        {choices.map((choice) => (
+          <option key={choice.value} value={String(choice.value)}>
+            {choice.label}
+          </option>
+        ))}
+      </Select>
+    </FormField>
   );
 }
 

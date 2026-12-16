@@ -176,6 +176,30 @@ export const servers = defineCatalog(
     // A member's timeout (GEL-113); `{time}` is its end, with the date when
     // it is not today.
     "timeout.own": "Du hast eine Auszeit bis {time}.",
+    // A new member's waiting period (GEL-157); `{when}` is "in 4 Minuten".
+    "waiting.own": "Du kannst {when} schreiben.",
+    // A pause of joins (GEL-157): the server menu's dialog and the strip
+    // over the server; `{time}` is its end, with the date when not today.
+    "pause.title": "Beitritte pausieren",
+    "pause.message":
+      "Solange die Pause läuft, kommt niemand neu auf den Server: keine Einladungen, kein Beitritt über das Verzeichnis und keine Beitrittsanfragen.",
+    "pause.length": "Wie lange",
+    "pause.hours1": "1 Stunde",
+    "pause.hours6": "6 Stunden",
+    "pause.hours24": "24 Stunden",
+    "pause.open": "Bis zum Fortsetzen",
+    "pause.dms":
+      "Auch neue Direktnachrichten zwischen Mitgliedern pausieren, die nicht befreundet sind",
+    "pause.submit": "Pausieren",
+    "pause.until": "Beitritte pausiert bis {time}",
+    "pause.untilDms":
+      "Beitritte und neue Direktnachrichten pausiert bis {time}",
+    "pause.untilResumed": "Beitritte pausiert, bis du sie fortsetzt",
+    "pause.untilResumedDms":
+      "Beitritte und neue Direktnachrichten pausiert, bis du sie fortsetzt",
+    "pause.resume": "Fortsetzen",
+    "error.joinsNotPaused": "Beitritte nicht pausiert.",
+    "error.joinsNotResumed": "Beitritte nicht fortgesetzt.",
     "timeout.mark": "Auszeit bis {time}",
     "member.timedOut": "{name} hat eine Auszeit bis {time}",
     "member.timeoutLifted": "Auszeit von {name} aufgehoben",
@@ -346,6 +370,26 @@ export const servers = defineCatalog(
     "member.kicked": "{name} was removed",
     "member.banned": "{name} was banned",
     "timeout.own": "You have a timeout until {time}.",
+    "waiting.own": "You can write {when}.",
+    "pause.title": "Pause joins",
+    "pause.message":
+      "While the pause runs, nobody new gets into the server: no invites, no joining from the directory and no join requests.",
+    "pause.length": "For how long",
+    "pause.hours1": "1 hour",
+    "pause.hours6": "6 hours",
+    "pause.hours24": "24 hours",
+    "pause.open": "Until resumed",
+    "pause.dms":
+      "Also pause new direct messages between members who are not friends",
+    "pause.submit": "Pause",
+    "pause.until": "Joins paused until {time}",
+    "pause.untilDms": "Joins and new direct messages paused until {time}",
+    "pause.untilResumed": "Joins paused until you resume them",
+    "pause.untilResumedDms":
+      "Joins and new direct messages paused until you resume them",
+    "pause.resume": "Resume",
+    "error.joinsNotPaused": "Joins not paused.",
+    "error.joinsNotResumed": "Joins not resumed.",
     "timeout.mark": "Timeout until {time}",
     "member.timedOut": "{name} has a timeout until {time}",
     "member.timeoutLifted": "{name}’s timeout lifted",

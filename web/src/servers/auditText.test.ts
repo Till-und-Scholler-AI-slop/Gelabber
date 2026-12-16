@@ -145,6 +145,59 @@ describe("an audit entry's text", () => {
     expect(auditText(all).sentence).toBe("Ada removed all 😀 reactions");
   });
 
+  // GEL-157: a pause of joins says until when and whether DMs too.
+  it("says until when joins were paused, with DMs, and who resumed them", () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date(2026, 11, 16, 9, 0));
+    const paused = (until: string | null, dms: boolean) =>
+      entry({
+        action: "server.joins_pause",
+        changes: {
+          joins_paused_until: { old: null, new: until },
+          dms_paused: { old: false, new: dms },
+        },
+      });
+    const at = new Date(2026, 11, 16, 15, 0).toISOString();
+    expect(auditText(paused(at, false))).toEqual({
+      sentence: "Ada hat Beitritte bis 15:00 Uhr pausiert",
+      changes: [],
+    });
+    expect(auditText(paused(at, true)).sentence).toBe(
+      "Ada hat Beitritte und neue Direktnachrichten bis 15:00 Uhr pausiert",
+    );
+    expect(auditText(paused(null, false)).sentence).toBe(
+      "Ada hat Beitritte pausiert, bis sie fortgesetzt werden",
+    );
+    const resumed = entry({ action: "server.joins_resume" });
+    expect(auditText(resumed)).toEqual({
+      sentence: "Ada hat Beitritte fortgesetzt",
+      changes: [],
+    });
+
+    setLocale("en", { persist: false });
+    expect(auditText(paused(at, true)).sentence).toBe(
+      "Ada paused joins and new direct messages until 15:00",
+    );
+    expect(auditText(paused(null, false)).sentence).toBe(
+      "Ada paused joins until they are resumed",
+    );
+    expect(auditText(resumed).sentence).toBe("Ada resumed joins");
+  });
+
+  it("names the waiting period and account age a safety change set (GEL-157)", () => {
+    const changed = entry({
+      action: "server.safety",
+      changes: {
+        wait_minutes: { old: null, new: 60 },
+        min_account_age_days: { old: 1, new: 7 },
+      },
+    });
+    expect(auditText(changed).changes).toEqual([
+      "Wartezeit für neue Mitglieder: keine → 1 Stunde",
+      "Mindestalter des Kontos: 1 Tag → 7 Tage",
+    ]);
+  });
+
   it("says Gelöschtes Konto for a deleted actor or member", () => {
     const kick = entry({ action: "member.kick", actor: null, user: null });
     expect(auditText(kick).sentence).toBe(
