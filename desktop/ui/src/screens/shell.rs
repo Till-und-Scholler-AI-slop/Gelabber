@@ -831,7 +831,7 @@ mod tests {
                 overlays::ConfirmAction::Ban {
                     server,
                     user: b,
-                    reason: String::new(),
+                    moderation: overlays::confirm::Moderation::ban(),
                 },
             ),
         );

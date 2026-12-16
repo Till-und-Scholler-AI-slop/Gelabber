@@ -332,6 +332,10 @@ export const auth = defineCatalog(
     "invite.alreadyMember": "Du bist bereits Mitglied von",
     "invite.invitedTo": "Einladung zu",
     "invite.bannedTitle": "Kein Zutritt",
+    // Under "Kein Zutritt": why, if given, and who can lift it (GEL-118).
+    "invite.bannedReason": "Grund: {reason}",
+    "invite.bannedLift":
+      "Nur die Moderatoren dieses Servers können die Sperre aufheben.",
     "invite.deadTitle": "Einladung nicht nutzbar",
     "invite.notFound":
       "Dieser Einladungslink existiert nicht oder wurde widerrufen.",
@@ -670,6 +674,8 @@ export const auth = defineCatalog(
     "invite.alreadyMember": "You’re already a member of",
     "invite.invitedTo": "Invitation to",
     "invite.bannedTitle": "No entry",
+    "invite.bannedReason": "Reason: {reason}",
+    "invite.bannedLift": "Only this server’s moderators can lift the ban.",
     "invite.deadTitle": "Invite can’t be used",
     "invite.notFound": "This invite link doesn’t exist or has been revoked.",
     "invite.askForNew": "Ask for a new link.",

@@ -191,6 +191,7 @@ mod tests {
             request_id: None,
             scope: None,
             limit: None,
+            reason: None,
         }
     }
 

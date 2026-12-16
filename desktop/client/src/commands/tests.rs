@@ -603,6 +603,7 @@ fn a_member_permissions_refusal_is_said_unless_a_newer_write_was_taken() {
         request_id: None,
         scope: None,
         limit: None,
+        reason: None,
     };
     let said = |client: &Client| {
         client

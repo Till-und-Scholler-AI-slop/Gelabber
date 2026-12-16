@@ -1536,8 +1536,7 @@ export function useKickMember(serverId: string) {
 
 export function banMemberOptions(client: QueryClient, serverId: string) {
   return mutationOptions({
-    mutationFn: (removal: remote.Removal) =>
-      remote.banMember(serverId, removal),
+    mutationFn: (ban: remote.BanInput) => remote.banMember(serverId, ban),
     onMutate: ({ memberId }) => {
       const stamp = takeStamp();
       if (!stamp) return;

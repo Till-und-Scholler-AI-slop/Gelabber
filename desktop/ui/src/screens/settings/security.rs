@@ -1264,6 +1264,7 @@ mod tests {
             request_id: None,
             scope: None,
             limit: None,
+            reason: None,
         };
         assert_eq!(
             export_request_error(&refusal("rate_limited", Some(5.0 * 3600.0 - 10.0))),

@@ -1,8 +1,8 @@
 use crate::Client;
 use crate::http::ApiError;
 use crate::models::{
-    CategoryPatch, ChannelKind, ChannelLists, ChannelPatch, NewRole, Permission, RolePatch, Server,
-    ServerPatch,
+    CategoryPatch, ChannelKind, ChannelLists, ChannelPatch, DeleteMessages, NewRole, Permission,
+    RolePatch, Server, ServerPatch,
 };
 use crate::store::{Notice, OpState, State};
 use uuid::Uuid;
@@ -273,12 +273,13 @@ impl Client {
     }
 
     /// A ban; once through, "{name} wurde gesperrt" (GEL-126). `reason` as
-    /// in [`Self::kick`].
-    pub fn ban(&self, server: Uuid, user: Uuid, reason: String) {
+    /// in [`Self::kick`]; `delete` deletes the member's recent messages in
+    /// the server too (GEL-118).
+    pub fn ban(&self, server: Uuid, user: Uuid, reason: String, delete: DeleteMessages) {
         let http = self.http().clone();
         let announce = self.removal_notice(server, user, gelabber_i18n::servers::member_banned);
         self.server_change(format!("ban:{user}"), server, async move {
-            http.ban(server, user, Some(&reason)).await?;
+            http.ban(server, user, Some(&reason), delete).await?;
             announce();
             Ok(())
         });

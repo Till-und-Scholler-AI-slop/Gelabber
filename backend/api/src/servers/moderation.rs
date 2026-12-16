@@ -4,16 +4,18 @@
 //! survives membership, so an invite cannot bring the user back. Pruning
 //! (GEL-126) kicks every inactive member the caller could kick one by one,
 //! sparing role holders unless asked; it bans nobody. Each of these writes
-//! server audit entries (GEL-140); kick and ban take an optional reason.
+//! server audit entries (GEL-140); kick and ban take an optional reason. A
+//! ban keeps its reason and can delete the member's last hour, day or week
+//! of messages in the server (GEL-118).
 
 use axum::Router;
 use axum::extract::{Query, State};
 use axum::http::StatusCode;
 use axum::response::Json;
 use axum::routing::{get, post};
-use chrono::{DateTime, Utc};
+use chrono::{DateTime, TimeDelta, Utc};
 use serde::{Deserialize, Serialize};
-use sqlx::{FromRow, PgPool};
+use sqlx::FromRow;
 use tracing::{info, warn};
 use uuid::Uuid;
 
@@ -21,6 +23,7 @@ use crate::auth::session::CurrentUser;
 use crate::error::{ApiError, FieldErrors};
 use crate::gateway::{EventKind, Recheck, publish_server};
 use crate::json::Body;
+use crate::messages;
 use crate::path::{Id, Ids};
 use crate::servers::audit::{self, Action, Entry};
 use crate::servers::membership::{self, Membership, Rank};
@@ -46,8 +49,13 @@ pub fn router() -> Router<AppState> {
 pub struct TargetBody {
     #[serde(default)]
     pub user_id: String,
-    /// Why, for the audit log (GEL-140). Optional, up to 500 characters.
+    /// Why, for the audit log (GEL-140) and the ban (GEL-118). Optional, up
+    /// to 500 characters.
     pub reason: Option<String>,
+    /// Ban only: how far back from the ban to delete the member's messages
+    /// in the server, 0 or one of [`DELETE_WINDOWS`].
+    #[serde(default)]
+    pub delete_messages_seconds: i64,
 }
 
 #[derive(Debug, Clone, Serialize, FromRow, PartialEq, Eq)]
@@ -58,7 +66,10 @@ pub struct Ban {
     /// `None` once the account that issued the ban was deleted; the ban
     /// stays (migration 0034).
     pub banned_by: Option<Uuid>,
+    /// `None` once that account was deleted.
+    pub banned_by_name: Option<String>,
     pub banned_at: DateTime<Utc>,
+    pub reason: Option<String>,
 }
 
 /// Which members a prune removes: those inactive for `days`, one of
@@ -78,6 +89,24 @@ pub struct PruneCount {
 
 /// The choices the dialog offers.
 const PRUNE_DAYS: [i32; 3] = [7, 30, 90];
+
+/// How far back a ban may delete messages, in seconds: an hour, a day, a
+/// week. The ban dialog offers these.
+const DELETE_WINDOWS: [i64; 3] = [3600, 86_400, 604_800];
+
+/// The ban's message window: `None` for 0, deleting nothing.
+fn delete_window(seconds: i64) -> Result<Option<TimeDelta>, ApiError> {
+    if seconds == 0 {
+        return Ok(None);
+    }
+    if !DELETE_WINDOWS.contains(&seconds) {
+        return Err(ApiError::Validation(FieldErrors::from([(
+            "delete_messages_seconds",
+            "invalid",
+        )])));
+    }
+    Ok(Some(TimeDelta::seconds(seconds)))
+}
 
 fn parse_target(raw: &str) -> Result<Uuid, ApiError> {
     let value = raw.trim();
@@ -144,6 +173,7 @@ async fn ban_member(
     actor.require(Permission::ModerateMembers)?;
     let target_id = parse_target(&body.user_id)?;
     let reason = audit::reason(body.reason.as_deref())?;
+    let window = delete_window(body.delete_messages_seconds)?;
     guard_target(&mut tx, &actor, target_id).await?;
     ensure_user_exists(&mut tx, target_id).await?;
 
@@ -152,14 +182,23 @@ async fn ban_member(
         .bind(target_id)
         .execute(&mut *tx)
         .await?;
+    // A repeated ban keeps the first one's time, author and reason.
     sqlx::query(
-        "INSERT INTO server_bans (server_id, user_id, banned_by) VALUES ($1, $2, $3) \
+        "INSERT INTO server_bans (server_id, user_id, banned_by, reason) VALUES ($1, $2, $3, $4) \
          ON CONFLICT (server_id, user_id) DO NOTHING",
     )
     .bind(server_id)
     .bind(target_id)
     .bind(user.id)
+    .bind(reason.as_deref())
     .execute(&mut *tx)
+    .await?;
+    let banned_at: DateTime<Utc> = sqlx::query_scalar(
+        "SELECT banned_at FROM server_bans WHERE server_id = $1 AND user_id = $2",
+    )
+    .bind(server_id)
+    .bind(target_id)
+    .fetch_one(&mut *tx)
     .await?;
     // Their links would let a second account of theirs back in, and once
     // banned they can no longer revoke them themselves.
@@ -190,6 +229,11 @@ async fn ban_member(
         .gateway
         .announce_recheck(Recheck::User(target_id))
         .await;
+    // Outside the server lock: banned, they write nothing new here. Should
+    // this fail, the ban holds and repeating it deletes the rest.
+    if let Some(window) = window {
+        messages::delete_recent_in_server(&state, server_id, target_id, banned_at - window).await?;
+    }
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -297,8 +341,10 @@ async fn list_bans(
     let member = membership::load(&state.db, server_id, user.id).await?;
     member.require(Permission::ModerateMembers)?;
     let rows = sqlx::query_as::<_, Ban>(
-        "SELECT b.user_id, u.name, u.avatar_url, b.banned_by, b.banned_at \
+        "SELECT b.user_id, u.name, u.avatar_url, b.banned_by, \
+                banner.name AS banned_by_name, b.banned_at, b.reason \
          FROM server_bans b JOIN users u ON u.id = b.user_id \
+         LEFT JOIN users banner ON banner.id = b.banned_by AND banner.deleted_at IS NULL \
          WHERE b.server_id = $1 \
          ORDER BY b.banned_at, b.user_id",
     )
@@ -373,15 +419,23 @@ async fn ensure_user_exists(db: &mut sqlx::PgConnection, user_id: Uuid) -> Resul
     }
 }
 
-pub async fn is_banned(db: &PgPool, server_id: Uuid, user_id: Uuid) -> Result<bool, ApiError> {
-    let banned: bool = sqlx::query_scalar(
-        "SELECT EXISTS (SELECT 1 FROM server_bans WHERE server_id = $1 AND user_id = $2)",
-    )
-    .bind(server_id)
-    .bind(user_id)
-    .fetch_one(db)
-    .await?;
-    Ok(banned)
+/// [`ApiError::Banned`], with the ban's reason, when `user_id` is banned
+/// from the server.
+pub async fn require_not_banned<'e, E: sqlx::Executor<'e, Database = sqlx::Postgres>>(
+    db: E,
+    server_id: Uuid,
+    user_id: Uuid,
+) -> Result<(), ApiError> {
+    let ban: Option<Option<String>> =
+        sqlx::query_scalar("SELECT reason FROM server_bans WHERE server_id = $1 AND user_id = $2")
+            .bind(server_id)
+            .bind(user_id)
+            .fetch_optional(db)
+            .await?;
+    match ban {
+        Some(reason) => Err(ApiError::Banned { reason }),
+        None => Ok(()),
+    }
 }
 
 pub(super) async fn after_removal(

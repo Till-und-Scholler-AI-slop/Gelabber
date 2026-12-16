@@ -270,7 +270,8 @@ fn a_channels_menu_copies_its_link() {
 }
 
 /// An invite of this instance in a message shows a card: "Beitreten",
-/// which joins and opens the server; a dead link and a ban say so.
+/// which joins and opens the server; a dead link and a ban say so, the
+/// ban with its reason and who can lift it (GEL-118).
 #[test]
 fn invite_links_show_a_card_to_join() {
     let _config = TempConfig::new("links-invite-card");
@@ -289,7 +290,10 @@ fn invite_links_show_a_card_to_join() {
         move |method, path| match (method, path) {
             ("GET", "/invites/abc") => Some(Reply::json(preview(false))),
             ("GET", "/invites/weg") => Some(Reply::error(404, "not_found")),
-            ("GET", "/invites/bann") => Some(Reply::error(403, "banned")),
+            ("GET", "/invites/bann") => Some(Reply::status(
+                403,
+                json!({"error": "banned", "message": "banned", "reason": "Spam"}),
+            )),
             ("POST", "/invites/abc/join") => {
                 let servers = workspace("GET", "/servers").expect("servers");
                 Some(Reply::json(servers.body[0].clone()))
@@ -301,6 +305,8 @@ fn invite_links_show_a_card_to_join() {
     wait_for_label(&mut harness, "Spieleabend");
     wait_for_label(&mut harness, "Einladung ungültig");
     wait_for_label(&mut harness, "Kein Zutritt");
+    harness.get_by_label("Grund: Spam");
+    harness.get_by_label("Nur die Moderatoren dieses Servers können die Sperre aufheben.");
     harness.get_by_label("12 Mitglieder");
     // The link stays in the text.
     harness.get_by_role_and_label(Role::Link, &format!("{}/invite/abc", api.origin));

@@ -541,6 +541,7 @@ mod tests {
             request_id: None,
             scope: None,
             limit: None,
+            reason: None,
         }
     }
 
@@ -893,9 +894,10 @@ mod tests {
             message: String::new(),
             fields: serde_json::Value::Null,
             retry_after: None,
-            request_id: Some("9f2c41d07ab3e815".into()),
+            request_id: Some(Box::new("9f2c41d07ab3e815".into())),
             scope: None,
             limit: None,
+            reason: None,
         }
     }
 

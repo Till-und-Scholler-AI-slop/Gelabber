@@ -1411,6 +1411,33 @@ fn a_dead_invite_offers_no_retry() {
     }
 }
 
+/// A banned account sees why, when the ban has a reason, and that only
+/// the server's moderators can lift it; no new link to ask for (GEL-118).
+#[test]
+fn a_banned_account_sees_the_reason_and_who_can_lift_the_ban() {
+    for reason in [Some("Spam im Chat"), None] {
+        let _config = TempConfig::new("auth-invite-banned-reason");
+        let answer = move || {
+            let mut body = serde_json::json!({"error": "banned", "message": "banned"});
+            if let Some(reason) = reason {
+                body["reason"] = reason.into();
+            }
+            Reply::status(403, body)
+        };
+        let api = invite_page(answer, answer);
+        let mut harness = launcher(&api, "/invite/k7xm2pqrstuv");
+        let lift = "Nur die Moderatoren dieses Servers können die Sperre aufheben.";
+        wait_for(&mut harness, "the banned invite", |h| painted(h, lift));
+        assert!(painted(&harness, "Kein Zutritt"));
+        assert!(painted(&harness, "Du bist auf diesem Server gesperrt."));
+        assert!(!painted(&harness, "Frag nach einem neuen Link."));
+        match reason {
+            Some(_) => assert!(painted(&harness, "Grund: Spam im Chat")),
+            None => assert!(!painted(&harness, "Grund:")),
+        }
+    }
+}
+
 /// Before sign-in: "Deutsch · English" under the card (GEL-246).
 mod language_switch {
     use std::sync::{Arc, Mutex};

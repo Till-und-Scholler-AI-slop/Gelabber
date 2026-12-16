@@ -492,6 +492,7 @@ fn api(status: u16, code: &str, fields: serde_json::Value) -> ApiError {
         request_id: None,
         scope: None,
         limit: None,
+        reason: None,
     }
 }
 

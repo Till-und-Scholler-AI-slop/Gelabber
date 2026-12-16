@@ -18,6 +18,7 @@ use crate::app::AppCtx;
 use crate::icons::Icon;
 use crate::screens::settings::controls::{self, Confirm};
 use crate::screens::settings::me;
+use crate::screens::shell::overlays::confirm::Moderation;
 use crate::task::{Pending, poll};
 use crate::text::{self, Block};
 use crate::theme::Theme;
@@ -562,6 +563,7 @@ fn menu(ui: &mut Ui, s: &mut State, m: &Member, rect: Rect) {
                     texts::moderation_kick_title(&m.name),
                     Some(texts::moderation_kick_message()),
                     common::remove(),
+                    Moderation::kick(),
                 ),
             );
         }
@@ -575,6 +577,7 @@ fn menu(ui: &mut Ui, s: &mut State, m: &Member, rect: Rect) {
                     texts::moderation_ban_title(&m.name),
                     Some(texts::moderation_ban_message()),
                     texts::moderation_ban(),
+                    Moderation::ban(),
                 ),
             );
         }

@@ -68,7 +68,8 @@ pub enum ApiError {
     /// 410: the invite link exists but is expired or used up.
     InviteInvalid,
     /// 403: the caller is banned from this server (invite rejoin included).
-    Banned,
+    /// `reason` is the ban's, for the banned account alone (GEL-118).
+    Banned { reason: Option<String> },
     /// 429: a request window (auth / API / messages / uploads) is exhausted.
     RateLimited { retry_after: u64 },
     /// 429 `rate_limited` with `scope: "uploads"`: the hourly upload window
@@ -200,6 +201,9 @@ pub struct ErrorBody {
     /// The server's mention limit on `too_many_mentions`.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub limit: Option<u8>,
+    /// The ban's reason on `banned`, when it has one.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub reason: Option<String>,
     /// The failed request's id, on a 5xx only (set by `into_response`).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub request_id: Option<String>,
@@ -221,7 +225,7 @@ impl ApiError {
             Self::TokenInvalid => "token_invalid",
             Self::ThemeConflict => "theme_conflict",
             Self::InviteInvalid => "invite_invalid",
-            Self::Banned => "banned",
+            Self::Banned { .. } => "banned",
             Self::RateLimited { .. } | Self::UploadRateLimited { .. } => "rate_limited",
             Self::QuotaExceeded => "quota_exceeded",
             Self::Upstream(_) => "upstream_unavailable",
@@ -271,7 +275,7 @@ impl ApiError {
             Self::Csrf
             | Self::InsecureTransport
             | Self::Forbidden(_)
-            | Self::Banned
+            | Self::Banned { .. }
             | Self::EmailUnverified => StatusCode::FORBIDDEN,
             Self::NotFound => StatusCode::NOT_FOUND,
             Self::EmailTaken | Self::ThemeConflict => StatusCode::CONFLICT,
@@ -334,7 +338,7 @@ impl ApiError {
             Self::TokenInvalid => "This link has expired or has already been used.",
             Self::ThemeConflict => "Themes changed on another device. Reload and try again.",
             Self::InviteInvalid => "This invite link has expired or been used up.",
-            Self::Banned => "You are banned from this server.",
+            Self::Banned { .. } => "You are banned from this server.",
             Self::RateLimited { .. } => "Too many requests. Try again in a moment.",
             Self::UploadRateLimited { .. } => "Upload limit reached. Try again later.",
             Self::QuotaExceeded => "Daily upload quota reached.",
@@ -437,6 +441,10 @@ impl ApiError {
             Self::TooManyMentions { limit } => Some(*limit),
             _ => None,
         };
+        let reason = match self {
+            Self::Banned { reason } => reason.clone(),
+            _ => None,
+        };
         ErrorBody {
             error: self.code(),
             message: self.message(),
@@ -446,6 +454,7 @@ impl ApiError {
             servers,
             email,
             limit,
+            reason,
             request_id: None,
         }
     }

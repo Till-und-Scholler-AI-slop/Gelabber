@@ -133,6 +133,37 @@ describe("an invite in a message", () => {
     }
   });
 
+  it("tells a banned viewer why, and who can lift the ban (GEL-118)", async () => {
+    remote.previewInvite.mockRejectedValue(
+      new ApiError("banned", 403, "banned", {}, null, {
+        error: "banned",
+        reason: "Spam im Chat",
+      }),
+    );
+    let screen = await renderRow();
+    await expect.element(screen.getByText("Kein Zutritt")).toBeVisible();
+    await expect.element(screen.getByText("Grund: Spam im Chat")).toBeVisible();
+    await expect
+      .element(
+        screen.getByText(
+          "Nur die Moderatoren dieses Servers können die Sperre aufheben.",
+        ),
+      )
+      .toBeVisible();
+    await screen.unmount();
+
+    remote.previewInvite.mockRejectedValue(new ApiError("banned", 403, "x"));
+    screen = await renderRow();
+    await expect
+      .element(
+        screen.getByText(
+          "Nur die Moderatoren dieses Servers können die Sperre aufheben.",
+        ),
+      )
+      .toBeVisible();
+    expect(screen.container.textContent).not.toContain("Grund:");
+  });
+
   it("shows one card per invite, and none for another instance's", async () => {
     remote.previewInvite.mockResolvedValue({
       code: CODE,

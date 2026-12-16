@@ -874,13 +874,13 @@ fn poll_loads(
     }
     // Kick and ban answers, then the server detail reloads by itself.
     if let Some(user) = s.target {
-        if let Some((true, reason)) =
-            controls::answer_with_reason(ui.ctx(), &format!("kick:{user}"))
+        if let Some((true, moderation)) =
+            controls::answer_moderation(ui.ctx(), &format!("kick:{user}"))
         {
-            app.client.kick(id, user, reason);
+            app.client.kick(id, user, moderation.reason);
             s.target = None;
-        } else if let Some((true, reason)) =
-            controls::answer_with_reason(ui.ctx(), &format!("ban:{user}"))
+        } else if let Some((true, moderation)) =
+            controls::answer_moderation(ui.ctx(), &format!("ban:{user}"))
         {
             // Not the client's op: a list fetched beside it raced the ban.
             let http = app.client.http().clone();
@@ -888,7 +888,10 @@ fn poll_loads(
                 app.client
                     .removal_notice(id, user, gelabber_i18n::servers::member_banned);
             s.ban = Some(Pending::spawn(app.client, async move {
-                http.ban(id, user, Some(&reason)).await.map(|()| announce())
+                let delete = moderation.delete.unwrap_or_default();
+                http.ban(id, user, Some(&moderation.reason), delete)
+                    .await
+                    .map(|()| announce())
             }));
             s.target = None;
         }
@@ -1404,12 +1407,26 @@ fn bans(ui: &mut Ui, app: &mut AppCtx, s: &mut State) {
                     .image(b.avatar_url.as_deref(), app.images)
                     .presence(Some(Presence::Offline))
                     .paint(ui, av);
-                let nb = Block::single(ui, &b.name, text::UI, c.text);
-                nb.paint(
-                    ui.painter(),
-                    pos2(av.right() + 12.0, rect.top() + (55.0 - nb.height()) / 2.0),
-                );
                 let bw = Block::single(ui, texts::bans_unban(), text::UI, c.text).width() + 26.0;
+                let left = av.right() + 12.0;
+                let room = (rect.right() - bw - 12.0 - left).max(0.0);
+                let nb = crate::screens::shell::common::line(ui, &b.name, text::UI, c.text, room);
+                let about = ban_line(b);
+                let hb =
+                    crate::screens::shell::common::line(ui, &about, controls::HINT, c.muted, room);
+                let y = rect.top() + (55.0 - (nb.height() + 2.0 + hb.height())) / 2.0;
+                nb.paint(ui.painter(), pos2(left, y));
+                let at = pos2(left, y + nb.height() + 2.0);
+                hb.paint(ui.painter(), at);
+                // A long reason is cut; hovered, the line shows all of it.
+                let line = ui
+                    .interact(
+                        Rect::from_min_size(at, hb.size()),
+                        Id::unique(("ban-line", b.user_id)),
+                        Sense::hover(),
+                    )
+                    .on_hover_text(&about);
+                line.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Label, true, &about));
                 let br = Rect::from_min_size(
                     pos2(rect.right() - bw, rect.center().y - 16.5),
                     vec2(bw, 32.0),
@@ -1424,7 +1441,7 @@ fn bans(ui: &mut Ui, app: &mut AppCtx, s: &mut State) {
                                 message: Some(texts::bans_unban_message().into()),
                                 label: texts::bans_unban().into(),
                                 neutral: true,
-                                reason: None,
+                                moderation: None,
                             },
                         );
                     }
@@ -1432,6 +1449,22 @@ fn bans(ui: &mut Ui, app: &mut AppCtx, s: &mut State) {
             }
         }
     }
+}
+
+/// Under a banned account's name: when, by whom and why (GEL-118).
+fn ban_line(ban: &gelabber_client::Ban) -> String {
+    let by = match (&ban.banned_by_name, ban.banned_by) {
+        (Some(name), _) => Some(texts::bans_banned_by(name)),
+        (None, None) => Some(texts::bans_deleted_account().to_owned()),
+        // A v0.19 server names no one (remove in v0.21).
+        (None, Some(_)) => None,
+    };
+    let reason = ban.reason.as_deref().map(texts::bans_reason);
+    std::iter::once(crate::rules::format_day(ban.banned_at))
+        .chain(by)
+        .chain(reason)
+        .collect::<Vec<_>>()
+        .join(" · ")
 }
 
 /// Gefahrenzone (web `DangerSection`): for the owner one list of two rows,
@@ -1827,6 +1860,50 @@ mod tests {
             .map(|b| b.iter().map(|x| x.user_id).collect())
     }
 
+    /// A ban list row says when, by whom and why (GEL-118): a deleted
+    /// issuer reads as one, a ban without a reason names none, and a v0.19
+    /// server, which names no issuer, gets no "Gesperrt von".
+    #[test]
+    fn a_ban_row_says_when_by_whom_and_why() {
+        use crate::app::testkit::{FakeApi, HOME, LENA, Reply, launcher, wait_for_label};
+        use egui_kittest::kittest::Queryable;
+        use serde_json::json;
+        let _config = crate::platform::paths::testing::TempConfig::new("ban-rows");
+        let inner = with_jonas(std::sync::Arc::default(), std::sync::Arc::default());
+        let api = FakeApi::start(true, move |method, path, body| {
+            if method == "GET" && path == format!("/servers/{HOME}/bans") {
+                return Some(Reply::json(json!([
+                    {
+                        "user_id": JONAS, "name": "Jonas", "avatar_url": null,
+                        "banned_by": LENA, "banned_by_name": "Lena",
+                        "banned_at": "2026-01-02T12:00:00Z", "reason": "Spam im Chat"
+                    },
+                    {
+                        "user_id": "00000000-0000-4000-8000-000000000043", "name": "Mia",
+                        "avatar_url": null, "banned_by": null, "banned_by_name": null,
+                        "banned_at": "2026-03-04T12:00:00Z", "reason": null
+                    },
+                    {
+                        "user_id": "00000000-0000-4000-8000-000000000044", "name": "Tom",
+                        "avatar_url": null, "banned_by": LENA,
+                        "banned_at": "2026-05-06T12:00:00Z"
+                    }
+                ])));
+            }
+            inner(method, path, body)
+        });
+        let mut harness = launcher(
+            &api,
+            &format!("/s/{HOME}/settings#server-settings-mitglieder"),
+        );
+        wait_for_label(
+            &mut harness,
+            "2. Januar 2026 · Gesperrt von Lena · Grund: Spam im Chat",
+        );
+        harness.get_by_label("4. März 2026 · Gesperrt von einem gelöschten Konto");
+        harness.get_by_label("6. Mai 2026");
+    }
+
     /// The ban list is fetched after the ban, not beside it.
     #[test]
     fn a_ban_shows_in_the_ban_list() {
@@ -1921,9 +1998,10 @@ mod tests {
     }
 
     /// The ban question takes an optional reason, which goes with the ban
-    /// for the audit log (GEL-140).
+    /// for the audit log (GEL-140), and how far back the member's messages
+    /// are deleted, none unless chosen (GEL-118).
     #[test]
-    fn a_ban_sends_the_reason_typed() {
+    fn a_ban_sends_the_reason_typed_and_the_messages_chosen() {
         use crate::app::testkit::{FakeApi, HOME, launcher, wait_for, wait_for_label};
         use egui::accesskit::Role as A11y;
         use egui_kittest::kittest::{NodeT, Queryable};
@@ -1957,12 +2035,28 @@ mod tests {
             .expect("the reason")
             .type_text("Spam");
         harness.run_steps(2);
+        // The role editor's permission of that name lies under the dialog.
+        click_node(&mut harness, "the delete select", |h| {
+            h.query_all_by_label("Nachrichten löschen")
+                .last()
+                .map(id_of)
+        });
+        click_role(&mut harness, A11y::ListBoxOption, "Letzte 24 Stunden");
+        harness.run_steps(2);
+        assert!(
+            harness
+                .query_by_role_and_label(A11y::ListBoxOption, "Keine")
+                .is_none(),
+            "the list closed"
+        );
         click_role(&mut harness, A11y::Button, "Sperren");
         wait_for(&mut harness, "the ban", |_| !sent.lock().is_empty());
         let body: serde_json::Value = serde_json::from_str(&sent.lock()[0]).unwrap();
         assert_eq!(
             body,
-            serde_json::json!({"user_id": JONAS, "reason": "Spam"})
+            serde_json::json!({
+                "user_id": JONAS, "reason": "Spam", "delete_messages_seconds": 86400
+            })
         );
     }
 

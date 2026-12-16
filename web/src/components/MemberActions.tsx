@@ -1,7 +1,8 @@
 // Kick / ban of a member. Hidden unless the caller holds `moderate_members`
 // and ranks above the target (GEL-317), so never the owner or themselves. Never one click away:
 // both sit behind a disclosure or a menu, and both ask first, with room
-// for a reason the server's audit log keeps (GEL-140).
+// for a reason the server's audit log keeps (GEL-140). A ban can also delete
+// the member's recent messages in the server (GEL-118).
 
 import { useId, useRef, useState, type FormEvent } from "react";
 
@@ -10,6 +11,10 @@ import { useSession } from "../auth/session.ts";
 import { useT } from "../i18n/catalog.ts";
 import { common } from "../i18n/catalogs/common.ts";
 import { members } from "../i18n/catalogs/members.ts";
+import {
+  DELETE_MESSAGES_SECONDS,
+  type DeleteMessagesSeconds,
+} from "../servers/api.ts";
 import { useBanMember, useKickMember } from "../servers/queries.ts";
 import { mayModerate } from "../servers/roles.ts";
 import { REASON_MAX, validateReason } from "../servers/rules.ts";
@@ -17,6 +22,7 @@ import type { Member, ServerDetail } from "../servers/types.ts";
 import { ChevronIcon, MoreIcon } from "./Icons.tsx";
 import { Modal } from "./Modal.tsx";
 import { Button } from "./ui/Button.tsx";
+import { ChipGroup } from "./ui/ChipGroup.tsx";
 import { fieldDescription } from "./ui/fieldDescription.ts";
 import { FormField } from "./ui/FormField.tsx";
 import { IconButton } from "./ui/IconButton.tsx";
@@ -40,10 +46,11 @@ function useModeration({ server, member }: ModerationProps) {
   const banMember = useBanMember(server.id);
   const [asking, setAsking] = useState<Removal | null>(null);
   const allowed = mayModerate(server, me, member);
-  const remove = (reason: string) => {
+  const remove = ({ reason, deleteMessagesSeconds }: Answer) => {
     const removal = { memberId: member.user_id, reason };
     if (asking === "kick") kickMember.mutate(removal);
-    else if (asking === "ban") banMember.mutate(removal);
+    else if (asking === "ban")
+      banMember.mutate({ ...removal, deleteMessagesSeconds });
     setAsking(null);
   };
   return {
@@ -64,6 +71,20 @@ function useModeration({ server, member }: ModerationProps) {
   };
 }
 
+/** What the dialog asked: the reason, and for a ban how far back its
+ * messages go. A kick never sends the window. */
+type Answer = {
+  reason: string;
+  deleteMessagesSeconds: DeleteMessagesSeconds;
+};
+
+const DELETE_MESSAGES_LABEL = {
+  0: "moderation.deleteNone",
+  3600: "moderation.deleteHour",
+  86400: "moderation.deleteDay",
+  604800: "moderation.deleteWeek",
+} as const satisfies Record<DeleteMessagesSeconds, string>;
+
 const REMOVAL_TEXT = {
   kick: { title: "moderation.kickTitle", message: "moderation.kickMessage" },
   ban: { title: "moderation.banTitle", message: "moderation.banMessage" },
@@ -79,7 +100,7 @@ function RemovalDialog({
   removal: Removal | null;
   name: string;
   onClose: () => void;
-  onConfirm: (reason: string) => void;
+  onConfirm: (answer: Answer) => void;
 }) {
   const t = useT(members);
   const tc = useT(common);
@@ -106,12 +127,13 @@ function RemovalDialog({
         ) : null
       }
     >
-      {text ? (
+      {removal ? (
         <ReasonForm
           // A new question starts with an empty reason.
           key={removal}
           id={formId}
-          message={t(text.message)}
+          removal={removal}
+          message={t(REMOVAL_TEXT[removal].message)}
           messageId={messageId}
           onConfirm={onConfirm}
         />
@@ -122,26 +144,30 @@ function RemovalDialog({
 
 function ReasonForm({
   id,
+  removal,
   message,
   messageId,
   onConfirm,
 }: {
   id: string;
+  removal: Removal;
   message: string;
   messageId: string;
-  onConfirm: (reason: string) => void;
+  onConfirm: (answer: Answer) => void;
 }) {
   const t = useT(members);
   const fieldId = useId();
   const countId = `${fieldId}-count`;
   const [reason, setReason] = useState("");
+  const [deleteMessagesSeconds, setDeleteMessagesSeconds] =
+    useState<DeleteMessagesSeconds>(0);
   const [error, setError] = useState<string | null>(null);
   const hint = t("moderation.reasonHint");
   const onSubmit = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     const code = validateReason(reason);
     if (code) setError(fieldMessage("reason", code));
-    else onConfirm(reason);
+    else onConfirm({ reason, deleteMessagesSeconds });
   };
   return (
     <form
@@ -184,6 +210,24 @@ function ReasonForm({
           })}
         </p>
       </FormField>
+      {removal === "ban" ? (
+        <div className="ui-form-field">
+          <span className="ui-label" aria-hidden="true">
+            {t("moderation.deleteMessages")}
+          </span>
+          <ChipGroup
+            label={t("moderation.deleteMessages")}
+            options={DELETE_MESSAGES_SECONDS.map((seconds) => ({
+              value: String(seconds),
+              label: t(DELETE_MESSAGES_LABEL[seconds]),
+            }))}
+            value={String(deleteMessagesSeconds)}
+            onChange={(value) =>
+              setDeleteMessagesSeconds(Number(value) as DeleteMessagesSeconds)
+            }
+          />
+        </div>
+      ) : null}
     </form>
   );
 }

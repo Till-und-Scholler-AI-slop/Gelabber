@@ -82,13 +82,44 @@ it("sends a ban with the reason typed, trimmed", async () => {
     .toEqual([
       {
         path: "/api/servers/s1/ban",
-        body: { user_id: "jonas", reason: "Spam im Chat" },
+        body: {
+          user_id: "jonas",
+          reason: "Spam im Chat",
+          delete_messages_seconds: 0,
+        },
+      },
+    ]);
+});
+
+it("deletes the member's recent messages as far back as chosen (GEL-118)", async () => {
+  const dialog = await open("Sperren");
+  const choice = dialog.getByRole("radiogroup", {
+    name: "Nachrichten löschen",
+  });
+  await expect
+    .element(choice.getByRole("radio", { name: "Keine" }))
+    .toBeChecked();
+  for (const option of ["Letzte Stunde", "Letzte 7 Tage"])
+    await expect
+      .element(choice.getByRole("radio", { name: option }))
+      .toBeVisible();
+  await choice.getByRole("radio", { name: "Letzte 24 Stunden" }).click();
+  await dialog.getByRole("button", { name: "Sperren" }).click();
+
+  await expect
+    .poll(() => removals)
+    .toEqual([
+      {
+        path: "/api/servers/s1/ban",
+        body: { user_id: "jonas", delete_messages_seconds: 86400 },
       },
     ]);
 });
 
 it("sends a kick without a reason when none was typed", async () => {
   const dialog = await open("Vom Server entfernen");
+  // A kick deletes nothing: no choice, and no window in the request.
+  await expect.element(dialog.getByRole("radiogroup")).not.toBeInTheDocument();
   await dialog.getByRole("textbox").fill("   ");
   await dialog.getByRole("button", { name: "Entfernen" }).click();
 

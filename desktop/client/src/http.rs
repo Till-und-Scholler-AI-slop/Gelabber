@@ -30,6 +30,12 @@ pub fn upload_timeout(size: usize) -> Duration {
     UPLOAD_TIMEOUT + Duration::from_millis((size as u64).div_ceil(32))
 }
 
+/// A rare text of an [`ApiError`] behind one pointer, not two as a
+/// `Box<str>`: so `ApiError`, and the errors that wrap it, stay small
+/// enough to return (`clippy::result_large_err`).
+#[allow(clippy::box_collection)]
+pub type Thin = Box<String>;
+
 /// Serialized for the unsent messages the app keeps across a restart
 /// (`store::StoredSend`).
 #[derive(Debug, thiserror::Error, Clone, serde::Serialize, serde::Deserialize)]
@@ -50,15 +56,17 @@ pub enum ApiError {
         /// else its `Retry-After` header).
         retry_after: Option<f64>,
         /// The failed request's id (`request_id`, GEL-216); servers before
-        /// v0.17 send none. Boxed, so that `ApiError` stays small enough
-        /// to return.
-        request_id: Option<Box<str>>,
+        /// v0.17 send none.
+        request_id: Option<Thin>,
         /// Which limit a `429 rate_limited` hit (`scope`); only the hourly
         /// upload limit names one (GEL-227).
         scope: Option<LimitScope>,
         /// The server's mention limit a `422 too_many_mentions` names
         /// (`limit`, GEL-154).
         limit: Option<u16>,
+        /// The reason of the ban a `403 banned` names, shown only to the
+        /// banned account (`reason`, GEL-118).
+        reason: Option<Thin>,
     },
     #[error("{}", texts::error_decode(.0))]
     Decode(String),
@@ -107,7 +115,10 @@ impl ApiError {
         match self {
             Self::Api {
                 status, request_id, ..
-            } if *status >= 500 => request_id.as_deref().filter(|id| !id.is_empty()),
+            } if *status >= 500 => request_id
+                .as_deref()
+                .map(String::as_str)
+                .filter(|id| !id.is_empty()),
             _ => None,
         }
     }
@@ -133,6 +144,16 @@ impl ApiError {
     pub fn limit(&self) -> Option<u16> {
         match self {
             Self::Api { limit, .. } => *limit,
+            _ => None,
+        }
+    }
+
+    /// Why the caller is banned, on a `banned` that names a reason.
+    pub fn ban_reason(&self) -> Option<&str> {
+        match self {
+            Self::Api { code, reason, .. } if code == "banned" => {
+                reason.as_deref().map(String::as_str)
+            }
             _ => None,
         }
     }
@@ -870,6 +891,7 @@ impl Http {
                 request_id: None,
                 scope: None,
                 limit: None,
+                reason: None,
             })
         }
     }
@@ -1222,7 +1244,7 @@ fn envelope(status: StatusCode, bytes: &[u8], header_wait: Option<f64>) -> ApiEr
         request_id: value
             .get("request_id")
             .and_then(|v| v.as_str())
-            .map(Box::from),
+            .map(|id| Box::new(id.to_owned())),
         scope: value
             .get("scope")
             .and_then(|v| v.as_str())
@@ -1231,6 +1253,12 @@ fn envelope(status: StatusCode, bytes: &[u8], header_wait: Option<f64>) -> ApiEr
             .get("limit")
             .and_then(serde_json::Value::as_u64)
             .and_then(|n| u16::try_from(n).ok()),
+        reason: value
+            .get("reason")
+            .and_then(|v| v.as_str())
+            .map(str::trim)
+            .filter(|r| !r.is_empty())
+            .map(|r| Box::new(r.to_owned())),
     }
 }
 
@@ -1338,6 +1366,7 @@ mod tests {
             request_id: None,
             scope: None,
             limit: None,
+            reason: None,
         };
         assert_eq!(api("not_found").code(), "not_found");
         assert_eq!(api("weird").code(), "internal");
@@ -1408,6 +1437,27 @@ mod tests {
         );
         assert_eq!(other.scope(), None);
         assert_eq!(uploads.retry_after(), Some(1800.0));
+    }
+
+    /// A `banned` hands its reason on to the banned account; one without
+    /// a reason, or another error's `reason`, names none (GEL-118).
+    #[test]
+    fn a_ban_names_its_reason() {
+        let banned = |body: &[u8]| envelope(StatusCode::FORBIDDEN, body, None);
+        let with = banned(br#"{"error":"banned","message":"x","reason":"Spam im Chat"}"#);
+        assert_eq!(with.ban_reason(), Some("Spam im Chat"));
+        assert_eq!(
+            banned(br#"{"error":"banned","message":"x"}"#).ban_reason(),
+            None
+        );
+        assert_eq!(
+            banned(br#"{"error":"banned","reason":"  "}"#).ban_reason(),
+            None
+        );
+        assert_eq!(
+            banned(br#"{"error":"forbidden","reason":"x"}"#).ban_reason(),
+            None
+        );
     }
 
     /// A send over the server's mention limit names the limit; the
@@ -1744,6 +1794,7 @@ mod tests {
             request_id: None,
             scope: None,
             limit: None,
+            reason: None,
         };
         for code in [
             "oidc_unavailable",
@@ -1775,6 +1826,7 @@ mod tests {
             request_id: None,
             scope: None,
             limit: None,
+            reason: None,
         };
         let german = gelabber_i18n::on_this_thread(gelabber_i18n::Locale::De);
         for (code, text) in [
@@ -1928,6 +1980,7 @@ mod tests {
             request_id: None,
             scope: None,
             limit: None,
+            reason: None,
         };
         let german = gelabber_i18n::on_this_thread(gelabber_i18n::Locale::De);
         assert_eq!(api("owns_servers").code(), "owns_servers");

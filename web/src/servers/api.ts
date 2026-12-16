@@ -178,10 +178,25 @@ export const kickMember = (serverId: string, removal: Removal) =>
     body: removalBody(removal),
   });
 
-export const banMember = (serverId: string, removal: Removal) =>
+/** How far back a ban deletes the member's messages in the server, in
+ * seconds: none, the last hour, day or week (GEL-118). */
+export const DELETE_MESSAGES_SECONDS = [0, 3600, 86400, 604800] as const;
+export type DeleteMessagesSeconds = (typeof DELETE_MESSAGES_SECONDS)[number];
+
+export type BanInput = Removal & {
+  deleteMessagesSeconds: DeleteMessagesSeconds;
+};
+
+export const banMember = (
+  serverId: string,
+  { deleteMessagesSeconds, ...removal }: BanInput,
+) =>
   api<null>(`/servers/${serverId}/ban`, {
     method: "POST",
-    body: removalBody(removal),
+    body: {
+      ...removalBody(removal),
+      delete_messages_seconds: deleteMessagesSeconds,
+    },
   });
 
 /** The inactivity choices of "Remove inactive members" (GEL-126). */

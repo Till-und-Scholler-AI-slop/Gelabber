@@ -1,6 +1,7 @@
 // What someone pastes into "Einladungslink oder Code": a full link, a link
 // without "https://", a bare `/invite/<code>` path or just the code.
 
+import { ApiError } from "../api/client.ts";
 import { translate } from "../i18n/catalog.ts";
 import { servers } from "../i18n/catalogs/servers.ts";
 import { formatRelative } from "../i18n/format.ts";
@@ -77,4 +78,12 @@ export function inviteExpiry(
       numeric: "auto",
     }),
   });
+}
+
+/** The reason a moderator gave for the ban behind a `403 banned`, which
+ * only the banned account itself receives (GEL-118); null without one. */
+export function bannedReason(error: unknown): string | null {
+  if (!(error instanceof ApiError) || error.code !== "banned") return null;
+  const reason = error.body.reason;
+  return typeof reason === "string" && reason.trim() !== "" ? reason : null;
 }

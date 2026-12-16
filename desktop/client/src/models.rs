@@ -915,6 +915,45 @@ pub struct Ban {
     /// stays (v0.10).
     pub banned_by: Option<Uuid>,
     pub banned_at: Timestamp,
+    /// The name of whoever banned; `None` once that account was deleted,
+    /// and from a v0.19 server, which sends none (GEL-118).
+    #[serde(default)]
+    pub banned_by_name: Option<String>,
+    /// Why, as given with the ban (GEL-118).
+    #[serde(default)]
+    pub reason: Option<String>,
+}
+
+/// How far back a ban deletes the member's messages in the server
+/// (`delete_messages_seconds`, GEL-118); direct messages are never
+/// touched.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum DeleteMessages {
+    #[default]
+    None,
+    LastHour,
+    LastDay,
+    LastWeek,
+}
+
+impl DeleteMessages {
+    /// The choices in the order the ban question offers them.
+    pub const ALL: [Self; 4] = [Self::None, Self::LastHour, Self::LastDay, Self::LastWeek];
+
+    pub fn seconds(self) -> u32 {
+        match self {
+            Self::None => 0,
+            Self::LastHour => 3_600,
+            Self::LastDay => 86_400,
+            Self::LastWeek => 604_800,
+        }
+    }
+}
+
+impl Serialize for DeleteMessages {
+    fn serialize<S: serde::Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
+        s.serialize_u32(self.seconds())
+    }
 }
 
 /// How a current member joined (GEL-166), from

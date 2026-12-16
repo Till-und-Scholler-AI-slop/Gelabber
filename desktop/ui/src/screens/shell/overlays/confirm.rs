@@ -4,6 +4,7 @@
 //! cannot confirm it; a neutral one starts on its confirm button.
 
 use egui::{Rect, Ui, Vec2, pos2};
+use gelabber_client::DeleteMessages;
 use gelabber_i18n::{chat, common, members, server_settings};
 use url::Url;
 use uuid::Uuid;
@@ -11,24 +12,48 @@ use uuid::Uuid;
 use crate::app::AppCtx;
 use crate::links::Outside;
 use crate::route::Route;
-use crate::screens::settings::prefs;
+use crate::screens::settings::{controls, prefs};
 use crate::text;
-use crate::theme::Theme;
+use crate::theme::{Theme, space};
 use crate::widgets::{Button, Checkbox, Modal, TextField};
 
-/// What a "yes" does. A kick or ban carries the reason typed into the
-/// question, for the audit log (GEL-140).
+/// What a kick or ban question asks besides "yes": the reason, for the
+/// audit log (GEL-140) and the ban list, and for a ban how far back the
+/// member's messages are deleted (GEL-118).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Moderation {
+    pub reason: String,
+    /// `None` on a kick, which deletes nothing.
+    pub delete: Option<DeleteMessages>,
+}
+
+impl Moderation {
+    pub fn kick() -> Self {
+        Self::default()
+    }
+
+    /// Deletes no messages until another choice is made.
+    pub fn ban() -> Self {
+        Self {
+            delete: Some(DeleteMessages::None),
+            ..Self::default()
+        }
+    }
+}
+
+/// What a "yes" does. A kick or ban carries what was filled into the
+/// question.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ConfirmAction {
     Kick {
         server: Uuid,
         user: Uuid,
-        reason: String,
+        moderation: Moderation,
     },
     Ban {
         server: Uuid,
         user: Uuid,
-        reason: String,
+        moderation: Moderation,
     },
     DeleteChannel {
         server: Uuid,
@@ -96,7 +121,7 @@ impl Question {
             ConfirmAction::Kick {
                 server,
                 user,
-                reason: String::new(),
+                moderation: Moderation::kick(),
             },
         )
     }
@@ -120,7 +145,7 @@ impl Question {
             ConfirmAction::Ban {
                 server,
                 user,
-                reason: String::new(),
+                moderation: Moderation::ban(),
             },
         )
     }
@@ -162,17 +187,19 @@ pub fn open_link(ctx: &egui::Context, base: &Url, href: &str) {
 /// host took away from the dialog underneath.
 pub fn show(ui: &mut Ui, app: &mut AppCtx, q: &mut Question, escape: bool) -> bool {
     let ctx = ui.ctx().clone();
+    let mut escape = escape;
     let mut link_body;
-    let mut reason_body;
+    let mut moderation_body;
     let body: Option<&mut dyn FnMut(&mut Ui)> = match &mut q.action {
         ConfirmAction::OpenLink { link, trust } => {
             link_body = |ui: &mut Ui| outside(ui, link, trust);
             Some(&mut link_body)
         }
-        ConfirmAction::Kick { reason, .. } | ConfirmAction::Ban { reason, .. } => {
+        ConfirmAction::Kick { moderation, .. } | ConfirmAction::Ban { moderation, .. } => {
+            escape = escape_past_select(&ctx, moderation, escape);
             let id = q.title.clone();
-            reason_body = move |ui: &mut Ui| reason_field(ui, &id, reason);
-            Some(&mut reason_body)
+            moderation_body = move |ui: &mut Ui| moderation_fields(ui, &id, moderation);
+            Some(&mut moderation_body)
         }
         _ => None,
     };
@@ -252,17 +279,19 @@ pub fn dialog(
     ask(ctx, title, message, None, label, None, neutral, escape).map(|a| a == Answer::Confirm)
 }
 
-/// [`dialog`] for a kick or ban: a danger question with the optional
-/// reason field (at most [`REASON_MAX`] characters) under its message.
+/// [`dialog`] for a kick or ban: a danger question with, under its
+/// message, a ban's "Nachrichten löschen" and the optional reason field (at
+/// most [`REASON_MAX`] characters).
 pub fn moderation_dialog(
     ctx: &egui::Context,
     title: &str,
     message: Option<&str>,
     label: &str,
-    reason: &mut String,
+    moderation: &mut Moderation,
     escape: bool,
 ) -> Option<bool> {
-    let mut body = |ui: &mut Ui| reason_field(ui, title, reason);
+    let escape = escape_past_select(ctx, moderation, escape);
+    let mut body = |ui: &mut Ui| moderation_fields(ui, title, moderation);
     ask(
         ctx,
         title,
@@ -279,13 +308,72 @@ pub fn moderation_dialog(
 /// The longest reason the server takes (`REASON_MAX`, GEL-140).
 pub const REASON_MAX: usize = 500;
 
-/// The optional reason of a kick or ban, under the question's message.
-fn reason_field(ui: &mut Ui, title: &str, reason: &mut String) {
+/// The `Select` of how far back a ban deletes messages.
+const DELETE_SELECT: &str = "ban-delete-messages";
+
+/// Under the question's message: a ban's "Nachrichten löschen", then the
+/// optional reason.
+fn moderation_fields(ui: &mut Ui, title: &str, moderation: &mut Moderation) {
+    if let Some(delete) = &mut moderation.delete {
+        delete_field(ui, delete);
+    }
     ui.add_space(16.0);
-    let _ = TextField::new(("confirm-reason", title), reason)
+    let _ = TextField::new(("confirm-reason", title), &mut moderation.reason)
         .label(members::moderation_reason_label())
         .char_limit(REASON_MAX)
         .show(ui);
+}
+
+/// "Nachrichten löschen" over its `Select` (GEL-118).
+fn delete_field(ui: &mut Ui, delete: &mut DeleteMessages) {
+    let c = Theme::of(ui.ctx()).c;
+    let label = members::moderation_delete_messages();
+    ui.add_space(16.0);
+    text::label(ui, label, text::UI, c.text);
+    ui.add_space(space::S1_5);
+    let options: Vec<(String, String)> = DeleteMessages::ALL
+        .into_iter()
+        .map(|d| (d.seconds().to_string(), delete_label(d).to_owned()))
+        .collect();
+    let mut value = delete.seconds().to_string();
+    // The select's own response is not handed out; its id is the next
+    // automatic one.
+    let select_id = ui.next_auto_id();
+    if controls::select(ui, DELETE_SELECT, &options, &mut value)
+        && let Some(chosen) = DeleteMessages::ALL
+            .into_iter()
+            .find(|d| d.seconds().to_string() == value)
+    {
+        *delete = chosen;
+    }
+    ui.ctx()
+        .accesskit_node_builder(select_id, |node| node.set_label(label));
+}
+
+fn delete_label(delete: DeleteMessages) -> &'static str {
+    match delete {
+        DeleteMessages::None => members::moderation_delete_none(),
+        DeleteMessages::LastHour => members::moderation_delete_hour(),
+        DeleteMessages::LastDay => members::moderation_delete_day(),
+        DeleteMessages::LastWeek => members::moderation_delete_week(),
+    }
+}
+
+/// An open "Nachrichten löschen" list takes Esc before the question, like
+/// the web's native select; whether Esc still closes the question.
+/// `escape` is an Esc the host already took.
+fn escape_past_select(ctx: &egui::Context, moderation: &Moderation, escape: bool) -> bool {
+    if moderation.delete.is_none() {
+        return escape;
+    }
+    if controls::select_takes_escape(ctx, DELETE_SELECT) {
+        return false;
+    }
+    if escape && controls::select_open(ctx, DELETE_SELECT) {
+        controls::close_select(ctx, DELETE_SELECT);
+        return false;
+    }
+    escape
 }
 
 /// The answer to a question with two ways to go on (`ConfirmAnswer`).
@@ -401,13 +489,18 @@ fn run(ctx: &egui::Context, app: &mut AppCtx, action: &ConfirmAction) {
         ConfirmAction::Kick {
             server,
             user,
-            ref reason,
-        } => app.client.kick(server, user, reason.clone()),
+            ref moderation,
+        } => app.client.kick(server, user, moderation.reason.clone()),
         ConfirmAction::Ban {
             server,
             user,
-            ref reason,
-        } => app.client.ban(server, user, reason.clone()),
+            ref moderation,
+        } => app.client.ban(
+            server,
+            user,
+            moderation.reason.clone(),
+            moderation.delete.unwrap_or_default(),
+        ),
         ConfirmAction::DeleteChannel { server, channel } => {
             app.client.delete_channel(server, channel)
         }

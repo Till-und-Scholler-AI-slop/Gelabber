@@ -1156,8 +1156,96 @@ async fn delete_message(
         MessagingChannel::Server { member, .. } => Some(member.server.id),
         MessagingChannel::Dm { .. } => None,
     };
-    crate::push::recall(&state, &current, server);
+    crate::push::recall(&state, (&current).into(), server);
     Ok(StatusCode::NO_CONTENT)
+}
+
+/// How many messages one transaction of [`delete_recent_in_server`] deletes.
+const DELETE_BATCH: i64 = 200;
+
+/// A message [`delete_recent_in_server`] deleted.
+#[derive(FromRow)]
+struct Deleted {
+    id: Uuid,
+    created_at: DateTime<Utc>,
+    sender_only: bool,
+    author_name: String,
+    mentions_everyone: bool,
+    mentioned: Vec<Uuid>,
+    /// Some push of it may still be shown ([`crate::push::recall`]).
+    pushed: bool,
+}
+
+/// Deletes `author`'s messages in the server's channels written at or after
+/// `since` (a ban, GEL-118), each as [`delete_message`] does: a delete
+/// event for the channel and a recall of its pushes. One channel and up to
+/// [`DELETE_BATCH`] messages per transaction, so no channel lock is held
+/// long. The caller makes sure `author` writes nothing new there.
+pub(crate) async fn delete_recent_in_server(
+    state: &AppState,
+    server: Uuid,
+    author: Uuid,
+    since: DateTime<Utc>,
+) -> Result<(), ApiError> {
+    loop {
+        let mut tx = state.db.begin().await?;
+        let channel: Option<Uuid> = sqlx::query_scalar(
+            "SELECT m.channel_id FROM messages m JOIN channels c ON c.id = m.channel_id \
+             WHERE c.server_id = $1 AND m.author_id = $2 AND m.created_at >= $3 LIMIT 1",
+        )
+        .bind(server)
+        .bind(author)
+        .bind(since)
+        .fetch_optional(&mut *tx)
+        .await?;
+        let Some(channel) = channel else {
+            return Ok(());
+        };
+        delivery::lock_channel(&mut tx, channel).await?;
+        let deleted: Vec<Deleted> = sqlx::query_as(
+            "DELETE FROM messages m USING users u \
+             WHERE u.id = m.author_id AND m.id IN (SELECT id FROM messages \
+                 WHERE channel_id = $1 AND author_id = $2 AND created_at >= $3 LIMIT $4) \
+             RETURNING m.id, m.created_at, m.sender_only, u.name AS author_name, \
+                 m.mentions_everyone, m.mentions || m.hidden_mentions AS mentioned, \
+                 EXISTS (SELECT 1 FROM push_receipts r WHERE r.message_id = m.id) AS pushed",
+        )
+        .bind(channel)
+        .bind(author)
+        .bind(since)
+        .bind(DELETE_BATCH)
+        .fetch_all(&mut *tx)
+        .await?;
+        for message in deleted.iter().filter(|message| !message.sender_only) {
+            let revision = delivery::revision(&mut tx).await?;
+            delivery::enqueue(
+                &mut tx,
+                revision,
+                EventDraft {
+                    kind: EventKind::D,
+                    server_id: server,
+                    channel_id: Some(channel),
+                    entity_id: Some(message.id),
+                    delta: None,
+                },
+            )
+            .await?;
+        }
+        tx.commit().await?;
+        delivery::wake(state);
+        info!(%server, %channel, count = deleted.len(), "messages of a banned member deleted");
+        for message in deleted.into_iter().filter(|message| message.pushed) {
+            let recalled = crate::push::Recalled {
+                id: message.id,
+                channel_id: channel,
+                created_at: message.created_at,
+                author_name: message.author_name,
+                mention_everyone: message.mentions_everyone,
+                mentioned: message.mentioned,
+            };
+            crate::push::recall(state, recalled, Some(server));
+        }
+    }
 }
 
 async fn persist_event(

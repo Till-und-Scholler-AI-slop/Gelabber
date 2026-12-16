@@ -77,7 +77,7 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx, s: &mut State) {
         _ => None,
     };
     if let Some(failure) = dead_join.or(dead_load).filter(|_| s.preview.is_some()) {
-        dead(ui, app, &failure.code);
+        dead(ui, app, &failure);
         return;
     }
     match &s.preview {
@@ -270,7 +270,8 @@ fn expiry_text(left_ms: i64) -> String {
 }
 
 /// `DeadInvite`.
-fn dead(ui: &mut Ui, app: &mut AppCtx, code: &str) {
+fn dead(ui: &mut Ui, app: &mut AppCtx, failure: &Failure) {
+    let code = failure.code.as_str();
     let banned = code == "banned";
     let message = if code == "not_found" {
         auth::invite_not_found()
@@ -286,10 +287,18 @@ fn dead(ui: &mut Ui, app: &mut AppCtx, code: &str) {
                 auth::invite_dead_title()
             },
         );
+        let reason = failure
+            .ban_reason
+            .as_deref()
+            .map(auth::invite_banned_reason);
         let mut lines = vec![(message, false)];
-        // A new link to a server you may not enter, or one the operator
-        // blocked, would not help either.
-        if !banned && code != "server_blocked" {
+        if banned {
+            // A new link would not help: only the server's moderators can
+            // let the account back in (GEL-118).
+            lines.extend(reason.as_deref().map(|r| (r, false)));
+            lines.push((auth::invite_banned_lift(), true));
+        } else if code != "server_blocked" {
+            // Nor would one to a server the operator blocked.
             lines.push((auth::invite_ask_for_new(), true));
         }
         result_lines(ui, &lines);

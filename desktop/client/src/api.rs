@@ -18,12 +18,19 @@ struct Moderation<'a> {
     user_id: Uuid,
     #[serde(skip_serializing_if = "Option::is_none")]
     reason: Option<&'a str>,
+    /// A ban's only (GEL-118).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    delete_messages_seconds: Option<DeleteMessages>,
 }
 
 impl<'a> Moderation<'a> {
     fn new(user_id: Uuid, reason: Option<&'a str>) -> Self {
         let reason = reason.map(str::trim).filter(|r| !r.is_empty());
-        Self { user_id, reason }
+        Self {
+            user_id,
+            reason,
+            delete_messages_seconds: None,
+        }
     }
 }
 
@@ -472,14 +479,21 @@ impl Http {
         .await
     }
 
-    /// As [`Http::kick`].
-    pub async fn ban(&self, server: Uuid, user: Uuid, reason: Option<&str>) -> Result<()> {
-        self.send(
-            Method::POST,
-            &format!("/servers/{server}/ban"),
-            &Moderation::new(user, reason),
-        )
-        .await
+    /// As [`Http::kick`]; `delete` also deletes the member's recent
+    /// messages in the server (GEL-118).
+    pub async fn ban(
+        &self,
+        server: Uuid,
+        user: Uuid,
+        reason: Option<&str>,
+        delete: DeleteMessages,
+    ) -> Result<()> {
+        let body = Moderation {
+            delete_messages_seconds: Some(delete),
+            ..Moderation::new(user, reason)
+        };
+        self.send(Method::POST, &format!("/servers/{server}/ban"), &body)
+            .await
     }
 
     /// How many members [`Self::prune`] would remove now.
@@ -1767,7 +1781,8 @@ mod tests {
     /// The audit log (GEL-140): the filters set go in the query, the next
     /// page asks with `before` = the last `next`; an entry this client
     /// cannot read is left out. A kick or ban sends its reason trimmed, a
-    /// blank one not at all.
+    /// blank one not at all; a ban also how far back the member's messages
+    /// go (GEL-118).
     #[test]
     fn the_audit_log_pages_and_moderation_sends_its_reason() {
         let runtime = tokio::runtime::Runtime::new().unwrap();
@@ -1820,8 +1835,15 @@ mod tests {
             };
             assert_eq!(http.audit(server, &q).await.unwrap().next, None);
             http.kick(server, ada, Some("  Spam  ")).await.unwrap();
-            http.ban(server, ada, Some(" ")).await.unwrap();
-            http.ban(server, ada, None).await.unwrap();
+            http.ban(server, ada, Some(" "), DeleteMessages::None)
+                .await
+                .unwrap();
+            http.ban(server, ada, Some(" Spam "), DeleteMessages::LastDay)
+                .await
+                .unwrap();
+            http.ban(server, ada, None, DeleteMessages::LastWeek)
+                .await
+                .unwrap();
         });
         let s = "00000000-0000-0000-0000-000000000001";
         let u = "00000000-0000-0000-0000-000000000004";
@@ -1837,11 +1859,15 @@ mod tests {
             ),
             (
                 format!("POST /api/servers/{s}/ban"),
-                format!(r#"{{"user_id":"{u}"}}"#),
+                format!(r#"{{"user_id":"{u}","delete_messages_seconds":0}}"#),
             ),
             (
                 format!("POST /api/servers/{s}/ban"),
-                format!(r#"{{"user_id":"{u}"}}"#),
+                format!(r#"{{"user_id":"{u}","reason":"Spam","delete_messages_seconds":86400}}"#),
+            ),
+            (
+                format!("POST /api/servers/{s}/ban"),
+                format!(r#"{{"user_id":"{u}","delete_messages_seconds":604800}}"#),
             ),
         ];
         let seen = seen.lock();
