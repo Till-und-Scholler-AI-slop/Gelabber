@@ -349,6 +349,13 @@ export async function chatFaultScenarios(harness, f) {
         const c = await fresh(h, f, `E2E ${method} rollback`);
         const original = `E2E ${method} original`,
           foreign = `E2E ${method} foreign event`;
+        // Shown, the history is open and read: the rereads below are then
+        // the last ones of the page load, whenever they landed.
+        const saved = await h.step(`${method}-seed`, async () => {
+          const saved = await seed(f.owner, c.id, original);
+          await present(f.owner, original);
+          return saved;
+        });
         await h.step(`${method}-reread`, () => reread(f.owner, c.id));
         // Nothing reads the history again until the fault is answered.
         let rereads = 0;
@@ -359,12 +366,6 @@ export async function chatFaultScenarios(harness, f) {
           )
             rereads++;
         };
-        f.owner.page.on("request", counted);
-        const saved = await h.step(`${method}-seed`, async () => {
-          const saved = await seed(f.owner, c.id, original);
-          await present(f.owner, original);
-          return saved;
-        });
         const held = latch();
         const replied = latch();
         let entered = false;
@@ -387,6 +388,7 @@ export async function chatFaultScenarios(harness, f) {
           }
         });
         try {
+          f.owner.page.on("request", counted);
           await h.step(`${method}-act`, async () => {
             if (method === "PATCH") {
               // Message actions take pointer events only on a hovered row.
@@ -423,9 +425,10 @@ export async function chatFaultScenarios(harness, f) {
             await seed(f.member, c.id, foreign);
             await present(f.owner, foreign); // positive native WS control before rollback
           });
+          // The refusal's own reread (onError) is not counted.
+          f.owner.page.off("request", counted);
           held.release();
           await h.step(`${method}-reply`, () => replied.promise);
-          f.owner.page.off("request", counted);
           check(!routeError, "fixture-mutation-fault-response-not-delivered");
           check(rereads === 0, "fixture-history-reread-before-rollback", {
             method,
