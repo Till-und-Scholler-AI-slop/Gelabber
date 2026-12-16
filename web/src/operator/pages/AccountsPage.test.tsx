@@ -156,7 +156,7 @@ describe("Konten page", () => {
     };
     const html = render();
     expect(html).toContain(
-      'class="ui-badge ui-badge--danger" title="Lange nicht benutzt. Wird an diesem Tag gelöscht, wenn sich niemand anmeldet.">Löschung fällig am 15.01.2027',
+      'class="operator-due" title="Lange nicht benutzt. Wird an diesem Tag gelöscht, wenn sich niemand anmeldet.">Löschung fällig am 15.01.2027',
     );
     expect(html.match(/Löschung fällig am/g)).toHaveLength(1);
   });

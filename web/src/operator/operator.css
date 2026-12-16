@@ -271,6 +271,14 @@
   font: var(--lr-type-meta);
   overflow-wrap: anywhere;
 }
+/* When the retention rule deletes the account, under its status; a
+   badge would not wrap in the narrow status column. */
+.operator-due {
+  margin-top: 2px;
+  color: var(--lr-danger);
+  font: var(--lr-type-meta);
+  overflow-wrap: anywhere;
+}
 .operator-muted {
   color: var(--lr-muted);
 }

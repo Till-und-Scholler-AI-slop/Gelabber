@@ -200,14 +200,17 @@ export function AccountTable({
                   {t(`accounts.status.${account.status}`)}
                 </Badge>
                 {account.deletion_due_on ? (
-                  <Badge tone="danger" title={t("accounts.deletionDueHint")}>
+                  <div
+                    className="operator-due"
+                    title={t("accounts.deletionDueHint")}
+                  >
                     {t("accounts.deletionDue", {
                       date: formatDate(account.deletion_due_on, {
                         dateStyle: "medium",
                         timeZone: "UTC",
                       }),
                     })}
-                  </Badge>
+                  </div>
                 ) : null}
               </td>
               <td className="is-menu">

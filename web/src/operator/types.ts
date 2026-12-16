@@ -62,7 +62,8 @@ export type Account = {
   live_sessions: number;
   /**
    * The day (`YYYY-MM-DD`) the retention rule deletes the unused account;
-   * `null` while none is set or the rule is off. Older servers leave it out.
+   * `null` while none is set or the rule is off. Servers before v0.20 leave
+   * it out (remove in v0.21).
    */
   deletion_due_on?: string | null;
 };
