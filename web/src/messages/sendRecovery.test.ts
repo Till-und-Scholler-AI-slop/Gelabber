@@ -372,7 +372,8 @@ describe("durable send attempts with controlled HTTP responses", () => {
       {
         status: "failed",
         stage: "presign",
-        error: "Die Datei ist zu groß (max. 25 MB).",
+        // The answer names no limit, so the text invents none (GEL-614).
+        error: "Die Datei ist größer, als dieser Server erlaubt.",
         retry: false,
       },
     ]);

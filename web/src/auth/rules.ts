@@ -11,7 +11,13 @@ import type {
 } from "../api/client.ts";
 import { translate } from "../i18n/catalog.ts";
 import { auth } from "../i18n/catalogs/auth.ts";
-import { formatDate, formatRelative, formatTime } from "../i18n/format.ts";
+import {
+  formatDate,
+  formatRelative,
+  formatTime,
+  formatWholeBytes,
+} from "../i18n/format.ts";
+import type { AttachmentLimits } from "../messages/rules.ts";
 import type {
   AvatarDecoration,
   ProfileCard,
@@ -418,8 +424,14 @@ function labelled(field: string, sentence: LabelSentence): string {
 }
 
 /** Inline copy for a field code. Fields no form shows get a sentence
- * that names what failed. */
-export function fieldMessage(field: string, code: FieldCode): string {
+ * that names what failed. A file or message over the size limit names
+ * `limits` when the caller knows the server's; a refusal from the server
+ * itself does not say them (GEL-614). */
+export function fieldMessage(
+  field: string,
+  code: FieldCode,
+  limits?: AttachmentLimits,
+): string {
   switch (code) {
     case "required":
       // The API's `{"invitation":"required"}` (invitation_required).
@@ -434,14 +446,22 @@ export function fieldMessage(field: string, code: FieldCode): string {
         : labelled(field, "fieldError.tooShort");
     case "too_long":
       return field === "size"
-        ? translate(auth, "fieldError.fileTooLarge")
+        ? limits
+          ? translate(auth, "fieldError.fileTooLarge", {
+              max: formatWholeBytes(limits.file),
+            })
+          : translate(auth, "fieldError.fileTooLargeForServer")
         : field === "attachment_ids"
           ? translate(auth, "fieldError.tooManyFiles")
           : field.startsWith("attachment_ids.")
             ? translate(auth, "fieldError.tooManyPixels")
             : labelled(field, "fieldError.tooLong");
     case "too_large":
-      return translate(auth, "fieldError.tooLarge");
+      return limits
+        ? translate(auth, "fieldError.tooLarge", {
+            max: formatWholeBytes(limits.message),
+          })
+        : translate(auth, "fieldError.tooLargeForServer");
     case "mismatch":
       return translate(auth, "fieldError.mismatch");
     case "taken":
