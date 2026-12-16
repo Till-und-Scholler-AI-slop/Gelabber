@@ -491,8 +491,12 @@ async fn reporters_hear_that_the_operator_handled_their_report(pool: PgPool) {
     assert_eq!(res.status, StatusCode::OK, "{}", res.body);
     assert_eq!(res.body, json!([about_server, about_message]));
 
-    // Each closure mails Ben, in his language, and nobody else.
+    // Each closure mails Ben, in his language, and nobody else. The
+    // operator's mails about new reports (GEL-172, one or batched) come
+    // from filing them, not from a closure; a closure's mail to her would
+    // still say "bearbeitet".
     let mut sent = common::settled_mails(&mailer).await;
+    sent.retain(|mail| mail.to != "lena@example.test" || mail.subject.contains("bearbeitet"));
     sent.sort_by(|a, b| a.body.cmp(&b.body));
     let mails: Vec<(&str, &str)> = sent
         .iter()
