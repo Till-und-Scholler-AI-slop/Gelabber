@@ -145,15 +145,32 @@ async fn audit(client: &mut Client, sid: Uuid) -> Vec<(String, Value, Value)> {
         .collect()
 }
 
-/// The claim of a media ticket `client` gets for `room` now.
-async fn ticket(client: &mut Client, room: Uuid) -> Value {
-    let res = client
+async fn ask_ticket(client: &mut Client, room: Uuid) -> common::Response {
+    client
         .send(
             Method::POST,
             &format!("/api/channels/{room}/media-ticket"),
             None,
         )
-        .await;
+        .await
+}
+
+/// An app before v0.20 ignores `vr` and asks for a new ticket for the room
+/// it was taken out of when its media drops: it is refused, so it is not
+/// heard there without a seat in the member list.
+async fn assert_no_ticket(client: &mut Client, room: Uuid) {
+    let res = ask_ticket(client, room).await;
+    assert_eq!(res.status, StatusCode::FORBIDDEN, "{}", res.body);
+    assert_eq!(
+        res.body["message"], "A moderator took you out of this voice channel.",
+        "{}",
+        res.body
+    );
+}
+
+/// The claim of a media ticket `client` gets for `room` now.
+async fn ticket(client: &mut Client, room: Uuid) -> Value {
+    let res = ask_ticket(client, room).await;
     assert_eq!(res.status, StatusCode::OK, "{}", res.body);
     let mut redis = redis::Client::open(redis_url())
         .unwrap()
@@ -176,7 +193,7 @@ fn sig<'a>(t: &'a str, user: &'a str) -> impl Fn(&Value) -> bool + 'a {
 async fn a_moderator_disconnects_a_member_from_the_call(pool: PgPool) {
     let Team {
         mut ada,
-        bob,
+        mut bob,
         sid,
         lounge,
         ..
@@ -191,6 +208,7 @@ async fn a_moderator_disconnects_a_member_from_the_call(pool: PgPool) {
     let removed = until(&mut bob_ws, |f| f["op"] == "vr").await;
     assert_eq!(removed, json!({"op": "vr", "s": sid, "c": lounge}));
     until(&mut ada_ws, sig("l", bob.user_id())).await;
+    assert_no_ticket(&mut bob, lounge).await;
 
     // The seat is gone: nobody left to disconnect.
     let res = voice(&mut ada, sid, "disconnect", target).await;
@@ -204,6 +222,15 @@ async fn a_moderator_disconnects_a_member_from_the_call(pool: PgPool) {
             json!(lounge)
         )
     );
+
+    // Joining again brings the ticket back, also one asked for before the
+    // gateway has handled the join, as apps ask.
+    send(
+        &mut bob_ws,
+        json!({"op": "sig", "t": "j", "s": sid, "c": lounge}),
+    )
+    .await;
+    assert_eq!(ticket(&mut bob, lounge).await["c"], json!(lounge));
 }
 
 #[sqlx::test]
@@ -437,7 +464,7 @@ async fn voice_moderation_needs_moderate_members_and_a_lower_rank(pool: PgPool) 
 async fn a_moderator_moves_a_member_to_a_channel_they_may_join(pool: PgPool) {
     let Team {
         mut ada,
-        bob,
+        mut bob,
         sid,
         lounge,
         text,
@@ -494,6 +521,8 @@ async fn a_moderator_moves_a_member_to_a_channel_they_may_join(pool: PgPool) {
         json!({"op": "vr", "s": sid, "c": lounge, "to": stage})
     );
     until(&mut ada_ws, sig("l", &bob_id)).await;
+    assert_no_ticket(&mut bob, lounge).await;
+    assert_eq!(ticket(&mut bob, stage).await["c"], json!(stage));
 
     let moves: Vec<_> = audit(&mut ada, sid)
         .await

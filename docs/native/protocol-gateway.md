@@ -579,6 +579,15 @@ change, disconnect and move rotates the member's media generation after the
 commit, so the open media peer ends and the client's rebuilt seat gets a
 ticket with the new state. A moderator deafen does not mute.
 
+A disconnect or move also marks the channel it took the member out of
+(`gb:voice:removed:{user}:{channel}`, 10 minutes): `POST
+/api/channels/{channel}/media-ticket` answers `403 forbidden` ("A moderator
+took you out of this voice channel.") while the mark stands, and a gateway
+`j` for that channel removes it. The ticket waits up to 2 s for that `j`,
+since apps send it and then ask for the ticket at once. An app before
+v0.20 ignores `vr` and its own `l`; its media rebuild meets the refusal and
+its call ends, instead of staying audible without a seat (remove in v0.21).
+
 ### 5.3 Client-side roster (server-wide occupancy)
 
 `web/src/voice/roster.ts:218-268`, wired in `web/src/ws/useLive.ts:20-46` (file line numbers):
@@ -873,6 +882,8 @@ register and logout, which rotate it — `backend/api/src/auth/mod.rs:6-7`).
 Do not send `Sec-Fetch-Site: cross-site` (refused). Missing/mismatched → REST `csrf_invalid`.
 Requires session; server row locked; caller member with `JoinVoice`; channel
 kind voice (DM → 404; non-voice → 400 `"Media tickets are for voice channels."`).
+v0.20: `403 forbidden` for a channel a moderator took the caller out of,
+until they join it again (§5.2.1).
 
 Response 200:
 
