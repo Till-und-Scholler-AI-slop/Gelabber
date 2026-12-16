@@ -232,7 +232,7 @@ The cost is traffic: every attachment byte now passes through the API and your r
 
 1. `.env`: `ATTACHMENT_DELIVERY=proxy`. Keep `MINIO_API_BIND=127.0.0.1` (the default).
 2. `docker compose up -d api web`. Both need the setting: the API for the links, the web container for its Content-Security-Policy (its log says `uploads and attachments go through the API`). The API logs `attachments go through the API (ATTACHMENT_DELIVERY=proxy)` at startup.
-3. A proxy in front of the stack must let request bodies of 25 MiB through on `/api` (Nginx: `client_max_body_size 26m;`, its default is 1 MiB). Caddy has no limit by default.
+3. A proxy in front of the stack must let request bodies as large as the largest attachment through on `/api`: 25 MiB by default, `API_ATTACHMENT_MAX_MB` when set (see "Attachments"; Nginx: `client_max_body_size 26m;`, or one MiB above the setting, its default is 1 MiB). Caddy has no limit by default.
 4. In the app, upload a new image and check that it loads, then hard-reload (Ctrl+Shift+R) and check that an older one still loads.
 
 Switching from `redirect`: pages that are already open keep their cached redirects to the old MinIO URL for up to 30 minutes; if that URL was never reachable, nothing gets worse. Once every client has reloaded, the MinIO site in your Caddy and any published 9000/9001 can go. Switching back to `redirect` needs a reachable `MINIO_PUBLIC_ENDPOINT` again, and `docker compose up -d api web`.
@@ -241,7 +241,16 @@ Switching from `redirect`: pages that are already open keep their cached redirec
 
 How the bytes travel: see "MinIO on 443" (`ATTACHMENT_DELIVERY=redirect`, the default) and "Attachments through the API" (`proxy`). A picture that does not load shows "Bild konnte nicht geladen werden." with a retry and a download link instead of an empty box; if that happens for every picture, check the API's startup warnings about `MINIO_PUBLIC_ENDPOINT`.
 
-A message carries up to 10 files, at most 25 MiB each and 100 MiB together. Uploads count against a per-user daily quota, `API_UPLOAD_QUOTA_BYTES_PER_DAY` (default 1 GiB, `0` turns it off):
+A message carries up to 10 files, by default at most 25 MiB each and 100 MiB together.
+
+**Largest file.** `API_ATTACHMENT_MAX_MB` sets the largest file in MiB, from 1 to 1024 (default `25`; other values stop the API at start). A message may then hold 100 MiB or one file of that size, whichever is larger: with `API_ATTACHMENT_MAX_MB=500` a message takes up to 500 MiB. Change it in `.env` and recreate the API (`docker compose up -d --no-deps --force-recreate api`). The web and desktop apps read the limit from the server when a chat opens, refuse a larger file before uploading it and name the limit ("Die Datei ist zu groß (max. 500 MB)."); apps older than v0.20 still check against 25 MiB, so they refuse a larger file before the server is asked. Keep in mind:
+
+- A proxy in front of Gelabber must let a request body of that size through on `/api` (Nginx: `client_max_body_size` one MiB above the setting) with `ATTACHMENT_DELIVERY=proxy`, and on the MinIO host with `redirect`, where the browser uploads to MinIO directly. Caddy, including the bundled one, has no limit.
+- Uploads stay limited by the daily quota below; a file larger than the quota never goes up.
+- The upload link is valid for ten minutes from its signing; a large file on a slow line must start within that time.
+- The API reads a picture whole once to remove its metadata. It holds at most 50 MiB of pictures at a time for this, or one larger picture alone, so a raised limit costs the API up to the largest picture in memory, twice over while it strips one.
+
+Uploads count against a per-user daily quota, `API_UPLOAD_QUOTA_BYTES_PER_DAY` (default 1 GiB, `0` turns it off):
 
 - The size is reserved when the upload is signed.
 - An upload that never joins a message waits up to one hour for it (ten files go up one after another on slow lines), plus 15 minutes for an unfinished transfer. Only then is it removed: bytes that never arrived go back to the quota, bytes that did stay counted.
