@@ -911,6 +911,15 @@ fn failed_writes_name_what_did_not_happen() {
         gone_text("react:1"),
         Some("Die Nachricht gibt es nicht mehr.")
     );
+    // A moderator's removal of others' reactions (GEL-149).
+    assert_eq!(
+        failure_text("react_remove:1"),
+        Some("Reaktion nicht entfernt.")
+    );
+    assert_eq!(
+        gone_text("react_remove:1"),
+        Some("Die Nachricht gibt es nicht mehr.")
+    );
     assert_eq!(gone_text("delete:1"), None);
 }
 

@@ -1001,6 +1001,29 @@ impl Http {
         .await
     }
 
+    /// Takes `user`'s reaction off a server message (`manage_messages`,
+    /// GEL-149).
+    pub async fn remove_user_reaction(&self, id: Uuid, emoji: &str, user: Uuid) -> Result<Message> {
+        self.send_empty(
+            Method::DELETE,
+            &format!(
+                "/messages/{id}/reactions/{}/users/{user}",
+                encode_component(emoji)
+            ),
+        )
+        .await
+    }
+
+    /// Takes every reaction of `emoji` off a server message
+    /// (`manage_messages`, GEL-149).
+    pub async fn clear_reaction(&self, id: Uuid, emoji: &str) -> Result<Message> {
+        self.send_empty(
+            Method::DELETE,
+            &format!("/messages/{id}/reactions/{}/all", encode_component(emoji)),
+        )
+        .await
+    }
+
     // -------------------------------------------------------- read state
 
     /// Every text channel, voice channel chat (GEL-211) and DM.

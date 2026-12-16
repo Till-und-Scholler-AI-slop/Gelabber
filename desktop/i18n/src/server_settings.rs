@@ -357,6 +357,7 @@ crate::strings! {
     audit_kind_channel = "Kanäle" | "Channels";
     audit_kind_invite = "Einladungen" | "Invites";
     audit_kind_server = "Server" | "Server";
+    audit_kind_message = "Nachrichten" | "Messages";
     audit_loading = "Lade Audit-Log…" | "Loading the audit log…";
     audit_load_failed = "Das Audit-Log konnte nicht geladen werden."
         | "The audit log couldn’t be loaded.";
@@ -427,6 +428,12 @@ crate::strings! {
         | "{actor} changed the directory listing";
     audit_server_safety = "{actor} hat die Sicherheitseinstellungen geändert"
         | "{actor} changed the safety settings";
+    /// A moderator took reactions off a message (GEL-149); `{target}` is
+    /// the emoji.
+    audit_message_reaction_remove = "{actor} hat die Reaktion {target} von {user} entfernt"
+        | "{actor} removed {user}’s {target} reaction";
+    audit_message_reaction_clear = "{actor} hat alle Reaktionen {target} entfernt"
+        | "{actor} removed all {target} reactions";
     /// An action this app does not know yet (a newer server).
     audit_unknown = "{actor} hat etwas geändert" | "{actor} changed something";
     /// The changed fields' labels.

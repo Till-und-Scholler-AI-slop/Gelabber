@@ -186,6 +186,10 @@ pub(super) fn row_action(
             };
             pane.menu_target = target;
         }
+        RowAction::Reactions(id, emoji, anchor) => {
+            pane.menu = None;
+            pane.reaction_menu = Some((id, emoji, anchor));
+        }
         // The bar's "Löschen" (Shift on my own message), as the menu's.
         RowAction::Delete(id, skip) => {
             if skip {

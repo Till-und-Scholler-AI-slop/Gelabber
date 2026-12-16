@@ -177,6 +177,8 @@ crate::strings! {
     reactions_you = "du" | "you";
     reactions_not_saved = "Reaktion nicht gespeichert." | "Reaction not saved.";
     reactions_gone = "Die Nachricht gibt es nicht mehr." | "That message no longer exists.";
+    reactions_not_removed = "Reaktion nicht entfernt." | "Reaction not removed.";
+    reactions_remove_user = "Entfernen" | "Remove";
 
     // Mentions and typing.
     mention_list_label = "Erwähnen" | "Mention";
@@ -674,6 +676,14 @@ pub fn reactions_chip_label(emoji: &str, count: u64, mine: bool) -> String {
             format!("{emoji}: {count} reaction, you reacted"),
             format!("{emoji}: {count} reactions, you reacted"),
         ),
+    }
+}
+
+/// A moderator's "Alle {emoji}-Reaktionen entfernen" (GEL-149).
+pub fn reactions_remove_all(emoji: &str) -> String {
+    match get() {
+        Locale::De => format!("Alle {emoji}-Reaktionen entfernen"),
+        Locale::En => format!("Remove all {emoji} reactions"),
     }
 }
 

@@ -1137,6 +1137,8 @@ pub enum AuditKind {
     Channel,
     Invite,
     Server,
+    /// Reactions a moderator took off (GEL-149).
+    Message,
 }
 
 impl AuditKind {
@@ -1148,6 +1150,7 @@ impl AuditKind {
             Self::Channel => "channel",
             Self::Invite => "invite",
             Self::Server => "server",
+            Self::Message => "message",
         }
     }
 }

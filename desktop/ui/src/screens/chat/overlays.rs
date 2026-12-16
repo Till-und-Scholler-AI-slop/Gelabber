@@ -78,6 +78,59 @@ pub(super) fn overlays(
         }
     }
 
+    // A moderator's menu of one emoji's reactions (GEL-149): all of them,
+    // then each person's.
+    if let Some((id, emoji, anchor)) = pane.reaction_menu.clone() {
+        let users = client.with_state(|s| {
+            let message = s.messages(channel)?.get(id)?;
+            super::reactions::displayed(&message.reactions, me, None)
+                .into_iter()
+                .find(|r| r.emoji == emoji)
+                .map(|r| r.users)
+        });
+        let name_of = |user: Uuid| {
+            conv.members
+                .iter()
+                .find(|m| m.id == user && m.kind == mentions::Kind::Person)
+                .map(|m| m.name.clone())
+        };
+        let mut chosen: Option<Option<Uuid>> = None;
+        let open = users.and_then(|users| {
+            crate::widgets::Popover::new(("reaction-menu", id, &emoji), anchor)
+                .min_width(220.0)
+                .show(&ctx, |ui| {
+                    ui.spacing_mut().item_spacing = vec2(0.0, 0.0);
+                    let all = texts::reactions_remove_all(&emoji);
+                    if crate::widgets::menu_item(ui, Some(crate::icons::Icon::Trash), &all, true)
+                        .clicked()
+                    {
+                        chosen = Some(None);
+                    }
+                    ui.add_space(4.0);
+                    let (line, _) = ui
+                        .allocate_exact_size(vec2(ui.available_width(), 1.0), egui::Sense::hover());
+                    crate::widgets::rule_h(ui.painter(), c.border, line.x_range(), line.top());
+                    ui.add_space(4.0);
+                    for user in users {
+                        let name = match super::reactions::reactor_names(&[user], name_of, me) {
+                            name if name.is_empty() => texts::mention_unknown().to_owned(),
+                            name => name,
+                        };
+                        if reactor_row(ui, &name) {
+                            chosen = Some(Some(user));
+                        }
+                    }
+                })
+        });
+        if open.is_none() {
+            pane.reaction_menu = None;
+        }
+        if let Some(user) = chosen {
+            pane.reaction_menu = None;
+            client.remove_reactions(id, &emoji, user);
+        }
+    }
+
     // Message menu: quick reactions, what was clicked, reply, edit, copy,
     // report, delete.
     if pane.menu.is_none() {
@@ -639,6 +692,28 @@ pub(super) fn menu_entries(target: &row::MenuTarget, rights: MenuRights) -> Vec<
     .into_iter()
     .filter_map(|(shown, entry)| shown.then_some(entry))
     .collect()
+}
+
+/// One person in a moderator's menu of reactions: the name, then
+/// "Entfernen" at the end of the row.
+fn reactor_row(ui: &mut Ui, name: &str) -> bool {
+    let theme = Theme::of(ui.ctx());
+    let width = ui.available_width().max(220.0);
+    let (rect, _) = ui.allocate_exact_size(vec2(width, 36.0), egui::Sense::hover());
+    let mut row = ui.new_child(
+        egui::UiBuilder::new()
+            .max_rect(rect.shrink2(vec2(8.0, 0.0)))
+            .layout(egui::Layout::left_to_right(egui::Align::Center)),
+    );
+    let block = Block::single(&row, name, crate::text::UI, theme.c.text);
+    let (at, response) = row.allocate_exact_size(block.size(), egui::Sense::hover());
+    block.paint(row.painter(), at.min);
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Label, true, name));
+    row.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+        ui.add(Button::new(texts::reactions_remove_user()).small().ghost())
+            .clicked()
+    })
+    .inner
 }
 
 /// `.lr-message-menu-item`: gap 10, min-height 32, padding 0 10, icon 18.

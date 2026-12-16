@@ -143,6 +143,9 @@ pub struct PaneState {
     /// Who was picked for its names (`EditUi::picked`).
     pub saving_picked: HashMap<String, Uuid>,
     pub menu: Option<(Uuid, Rect)>,
+    /// A moderator's menu of one emoji's reactions (GEL-149): the message,
+    /// the emoji and its chip.
+    pub reaction_menu: Option<(Uuid, String, Rect)>,
     /// The card of a role whose chip was clicked (GEL-107), under the chip.
     pub role_card: Option<(Uuid, Rect)>,
     /// What the right click that opened the menu was on.
@@ -226,6 +229,8 @@ pub struct ListInput<'a> {
     pub can_send: bool,
     pub can_react: bool,
     pub can_moderate: bool,
+    /// Others' reactions come off from a chip's menu (GEL-149).
+    pub moderate_reactions: bool,
     /// The rows' bars, menus and reactions; off during a preview of the
     /// server as a role (GEL-110), which changes nothing.
     pub actions: bool,
@@ -505,6 +510,7 @@ fn make_cx<'a>(item: &'a Item<'a>, input: &'a ListInput<'a>, snap: &'a Snap) -> 
         can_send: input.can_send,
         can_react: input.can_react,
         can_delete: mine || input.can_moderate,
+        moderate_reactions: input.moderate_reactions,
         me: input.me,
         names: input.names,
         roles: input.roles,
