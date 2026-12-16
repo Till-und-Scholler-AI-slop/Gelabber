@@ -311,6 +311,11 @@ async fn the_account_routes_answer_401_and_404_like_the_area(pool: PgPool) {
             format!("/api/operator/accounts/{tom_id}/confirm"),
             None,
         ),
+        (
+            Method::POST,
+            format!("/api/operator/accounts/{tom_id}/delete"),
+            Some(json!({ "email": TOM, "note": "x", "servers": [] })),
+        ),
     ];
     for (method, path, body) in routes {
         let res = anonymous.send(method.clone(), &path, body.clone()).await;
@@ -1696,6 +1701,16 @@ async fn the_server_routes_answer_401_and_404_like_the_area(pool: PgPool) {
             format!("/api/operator/servers/{id}/unblock"),
             None,
         ),
+        (
+            Method::POST,
+            format!("/api/operator/servers/{id}/transfer"),
+            Some(json!({ "user_id": Uuid::new_v4(), "note": "x" })),
+        ),
+        (
+            Method::GET,
+            format!("/api/operator/servers/{id}/members"),
+            None,
+        ),
     ];
     for (method, path, body) in routes {
         let res = anonymous.send(method.clone(), &path, body.clone()).await;
@@ -2892,4 +2907,473 @@ async fn usage_counts_the_instance(pool: PgPool) {
             .await
             .unwrap();
     assert_eq!(audit, [("usage.read".to_owned(), json!({}))]);
+}
+
+// ---- Deleting accounts and handing servers over (GEL-179) ----
+
+const PIA: &str = "pia@example.test";
+
+/// Tom owns "Abend", where Ben and Pia are members, and "Keller", where he
+/// is alone. Every address is confirmed and Ben reads English. Mail is on
+/// from here on; the purge worker is off, so the only mails are the ones a
+/// test asks for.
+struct Owners {
+    state: AppState,
+    mailer: Mailer,
+    lena: Client,
+    tom: Client,
+    ben: Client,
+    pia: Client,
+    abend: Server,
+    keller: Server,
+}
+
+async fn owners(pool: &PgPool) -> Owners {
+    let mut plain = operator_state(pool.clone());
+    plain.workers.account_purge = None;
+    let lena = registered(&plain, LENA, "Lena").await;
+    let mut tom = registered(&plain, TOM, "Tom").await;
+    let mut ben = registered(&plain, BEN, "Ben").await;
+    let mut pia = registered(&plain, PIA, "Pia").await;
+    let abend = server_of(&mut tom, "Abend").await;
+    join_server(&mut ben, &abend.code).await;
+    join_server(&mut pia, &abend.code).await;
+    let keller = server_of(&mut tom, "Keller").await;
+    sqlx::query(
+        "UPDATE users SET email_verified_at = now(), \
+             locale = CASE WHEN email = $1 THEN 'en' ELSE 'de' END",
+    )
+    .bind(BEN)
+    .execute(pool)
+    .await
+    .unwrap();
+    let mut state = plain;
+    let mailer = Mailer::memory(&url::Url::parse("https://chat.example.org/").unwrap());
+    state.mail = Some(mailer.clone());
+    Owners {
+        lena: moved(&lena, &state),
+        tom: moved(&tom, &state),
+        ben: moved(&ben, &state),
+        pia: moved(&pia, &state),
+        state,
+        mailer,
+        abend,
+        keller,
+    }
+}
+
+async fn delete_account(op: &mut Client, id: &str, body: serde_json::Value) -> common::Response {
+    op.send(
+        Method::POST,
+        &format!("/api/operator/accounts/{id}/delete"),
+        Some(body),
+    )
+    .await
+}
+
+async fn owner_of(pool: &PgPool, server: &str) -> Option<String> {
+    sqlx::query_scalar::<_, Uuid>("SELECT owner_id FROM servers WHERE id = $1")
+        .bind(Uuid::parse_str(server).unwrap())
+        .fetch_optional(pool)
+        .await
+        .unwrap()
+        .map(|owner| owner.to_string())
+}
+
+async fn under_deletion(pool: &PgPool, user: &str) -> bool {
+    sqlx::query_scalar("SELECT deleted_at IS NOT NULL FROM users WHERE id = $1")
+        .bind(Uuid::parse_str(user).unwrap())
+        .fetch_one(pool)
+        .await
+        .unwrap()
+}
+
+/// Rows of `operator_audit` with one action, as (target_user,
+/// target_server, detail).
+async fn audit_of(
+    pool: &PgPool,
+    action: &str,
+) -> Vec<(Option<Uuid>, Option<Uuid>, serde_json::Value)> {
+    sqlx::query_as(
+        "SELECT target_user, target_server, detail FROM operator_audit \
+         WHERE action = $1 ORDER BY id",
+    )
+    .bind(action)
+    .fetch_all(pool)
+    .await
+    .unwrap()
+}
+
+#[sqlx::test]
+async fn an_operator_deletes_an_account_after_deciding_on_its_servers(pool: PgPool) {
+    let Owners {
+        mailer,
+        mut lena,
+        mut tom,
+        mut ben,
+        abend,
+        keller,
+        ..
+    } = owners(&pool).await;
+    let tom_id = tom.user_id().to_owned();
+    let ben_id = ben.user_id().to_owned();
+
+    let res = delete_account(
+        &mut lena,
+        &tom_id,
+        json!({
+            "email": " TOM@Example.test ",
+            "note": "Asked by mail",
+            "servers": [
+                { "id": keller.id, "action": "delete" },
+                { "id": abend.id, "action": "transfer", "to": ben_id },
+            ],
+        }),
+    )
+    .await;
+    assert_eq!(res.status, StatusCode::NO_CONTENT, "{}", res.body);
+
+    // Ben owns Abend, Tom left it, Keller is gone.
+    assert_eq!(owner_of(&pool, &abend.id).await, Some(ben_id.clone()));
+    assert_eq!(owner_of(&pool, &keller.id).await, None);
+    let detail = ben
+        .send(Method::GET, &format!("/api/servers/{}", abend.id), None)
+        .await;
+    assert_eq!(detail.status, StatusCode::OK, "{}", detail.body);
+    assert_eq!(detail.body["role"], "owner");
+    let members: Vec<&str> = detail.body["members"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|m| m["user_id"].as_str().unwrap())
+        .collect();
+    assert!(!members.contains(&tom_id.as_str()), "{members:?}");
+    // Tom is under deletion and signed out.
+    assert!(under_deletion(&pool, &tom_id).await);
+    let res = tom.send(Method::GET, "/api/me", None).await;
+    assert_eq!(res.status, StatusCode::UNAUTHORIZED, "{}", res.body);
+
+    let mut servers = vec![
+        json!({ "id": keller.id, "name": "Keller", "action": "delete" }),
+        json!({ "id": abend.id, "name": "Abend", "action": "transfer", "to": ben_id }),
+    ];
+    servers.sort_by_key(|server| server["id"].as_str().unwrap().to_owned());
+    assert_eq!(
+        audit_of(&pool, "accounts.delete").await,
+        [(
+            Some(Uuid::parse_str(&tom_id).unwrap()),
+            None,
+            json!({ "note": "Asked by mail", "servers": servers }),
+        )]
+    );
+    // The new owner hears of it in their language; Tom's deletion mail
+    // comes from the purge.
+    let sent = common::settled_mails(&mailer).await;
+    assert_eq!(sent.len(), 1, "{sent:?}");
+    assert_eq!(sent[0].to, BEN);
+    assert_eq!(
+        sent[0].subject,
+        "The server \u{201c}Abend\u{201d} is now yours"
+    );
+    assert!(
+        sent[0]
+            .body
+            .ends_with(&format!("\n\nhttps://chat.example.org/s/{}\n", abend.id)),
+        "{}",
+        sent[0].body
+    );
+}
+
+#[sqlx::test]
+async fn deleting_an_account_is_refused_until_everything_is_said(pool: PgPool) {
+    let Owners {
+        state,
+        mut lena,
+        tom,
+        ben,
+        abend,
+        keller,
+        ..
+    } = owners(&pool).await;
+    let tom_id = tom.user_id().to_owned();
+    let ben_id = ben.user_id().to_owned();
+    let lena_id = lena.user_id().to_owned();
+    let both = json!([
+        { "id": abend.id, "action": "transfer", "to": ben_id },
+        { "id": keller.id, "action": "delete" },
+    ]);
+    let body = |email: &str, note: &str, servers: &serde_json::Value| json!({ "email": email, "note": note, "servers": servers });
+
+    let res = delete_account(&mut lena, &lena_id, body(LENA, "x", &json!([]))).await;
+    assert_eq!(res.status, StatusCode::UNPROCESSABLE_ENTITY, "{}", res.body);
+    assert_eq!(res.body["fields"]["account"], "self");
+    let mut two = state.clone();
+    two.operators = Arc::new(HashSet::from([LENA.to_owned(), BEN.to_owned()]));
+    let res = delete_account(&mut moved(&lena, &two), &ben_id, body(BEN, "x", &json!([]))).await;
+    assert_eq!(res.status, StatusCode::FORBIDDEN, "{}", res.body);
+    let res = delete_account(
+        &mut lena,
+        &Uuid::new_v4().to_string(),
+        body(TOM, "x", &both),
+    )
+    .await;
+    assert_eq!(res.status, StatusCode::NOT_FOUND, "{}", res.body);
+
+    let res = delete_account(&mut lena, &tom_id, json!({ "servers": both })).await;
+    assert_eq!(res.status, StatusCode::UNPROCESSABLE_ENTITY, "{}", res.body);
+    assert_eq!(
+        res.body["fields"],
+        json!({ "email": "required", "note": "required" })
+    );
+    let res = delete_account(&mut lena, &tom_id, body(BEN, "x", &both)).await;
+    assert_eq!(res.body["fields"], json!({ "email": "wrong" }));
+    let res = delete_account(&mut lena, &tom_id, body(TOM, &"x".repeat(501), &both)).await;
+    assert_eq!(res.body["fields"], json!({ "note": "too_long" }));
+
+    // Each owned server once, no more: otherwise the dialog asks again.
+    let owned = json!([
+        { "id": abend.id, "name": "Abend", "member_count": 3 },
+        { "id": keller.id, "name": "Keller", "member_count": 1 },
+    ]);
+    for servers in [
+        json!([{ "id": abend.id, "action": "transfer", "to": ben_id }]),
+        json!([
+            { "id": abend.id, "action": "transfer", "to": ben_id },
+            { "id": keller.id, "action": "delete" },
+            { "id": Uuid::new_v4(), "action": "delete" },
+        ]),
+        json!([
+            { "id": abend.id, "action": "delete" },
+            { "id": abend.id, "action": "delete" },
+            { "id": keller.id, "action": "delete" },
+        ]),
+    ] {
+        let res = delete_account(&mut lena, &tom_id, body(TOM, "x", &servers)).await;
+        assert_eq!(res.status, StatusCode::CONFLICT, "{servers}: {}", res.body);
+        assert_eq!(res.body["error"], "owns_servers");
+        assert_eq!(res.body["servers"], owned);
+    }
+    // Only a member who can sign in takes a server over.
+    for to in [&lena_id, &tom_id] {
+        let servers = json!([
+            { "id": abend.id, "action": "transfer", "to": to },
+            { "id": keller.id, "action": "delete" },
+        ]);
+        let res = delete_account(&mut lena, &tom_id, body(TOM, "x", &servers)).await;
+        assert_eq!(res.status, StatusCode::UNPROCESSABLE_ENTITY, "{}", res.body);
+        assert_eq!(res.body["fields"], json!({ "servers": "not_member" }));
+    }
+    let res = delete_account(
+        &mut lena,
+        &tom_id,
+        body(TOM, "x", &json!([{ "id": abend.id, "action": "transfer" }])),
+    )
+    .await;
+    assert_eq!(res.status, StatusCode::BAD_REQUEST, "{}", res.body);
+
+    // Nothing happened, and nothing was recorded.
+    assert!(!under_deletion(&pool, &tom_id).await);
+    assert_eq!(owner_of(&pool, &abend.id).await, Some(tom_id.clone()));
+    assert_eq!(owner_of(&pool, &keller.id).await, Some(tom_id));
+    assert!(audit_of(&pool, "accounts.delete").await.is_empty());
+}
+
+async fn transfer(op: &mut Client, server: &str, body: serde_json::Value) -> common::Response {
+    operate(op, server, "transfer", Some(body)).await
+}
+
+#[sqlx::test]
+async fn an_operator_hands_a_server_to_a_member(pool: PgPool) {
+    let Owners {
+        mailer,
+        mut lena,
+        tom,
+        ben,
+        abend,
+        keller,
+        ..
+    } = owners(&pool).await;
+    let tom_id = tom.user_id().to_owned();
+    let ben_id = ben.user_id().to_owned();
+    let lena_id = lena.user_id().to_owned();
+
+    let res = transfer(&mut lena, &abend.id, json!({})).await;
+    assert_eq!(res.status, StatusCode::UNPROCESSABLE_ENTITY, "{}", res.body);
+    assert_eq!(
+        res.body["fields"],
+        json!({ "user_id": "required", "note": "required" })
+    );
+    let res = transfer(&mut lena, &abend.id, json!({ "user_id": "x", "note": "n" })).await;
+    assert_eq!(res.body["fields"], json!({ "user_id": "invalid" }));
+    let res = transfer(
+        &mut lena,
+        &abend.id,
+        json!({ "user_id": tom_id, "note": "n" }),
+    )
+    .await;
+    assert_eq!(res.body["fields"], json!({ "user_id": "invalid" }));
+    for (server, to) in [(&abend.id, &lena_id), (&keller.id, &ben_id)] {
+        let res = transfer(&mut lena, server, json!({ "user_id": to, "note": "n" })).await;
+        assert_eq!(res.status, StatusCode::UNPROCESSABLE_ENTITY, "{}", res.body);
+        assert_eq!(res.body["fields"], json!({ "user_id": "not_member" }));
+    }
+    // A disabled member cannot sign in to manage it.
+    sqlx::query("UPDATE users SET disabled_at = now() WHERE email = $1")
+        .bind(BEN)
+        .execute(&pool)
+        .await
+        .unwrap();
+    let res = transfer(
+        &mut lena,
+        &abend.id,
+        json!({ "user_id": ben_id, "note": "n" }),
+    )
+    .await;
+    assert_eq!(res.body["fields"], json!({ "user_id": "not_member" }));
+    sqlx::query("UPDATE users SET disabled_at = NULL WHERE email = $1")
+        .bind(BEN)
+        .execute(&pool)
+        .await
+        .unwrap();
+    let res = transfer(
+        &mut lena,
+        &Uuid::new_v4().to_string(),
+        json!({ "user_id": ben_id, "note": "n" }),
+    )
+    .await;
+    assert_eq!(res.status, StatusCode::NOT_FOUND, "{}", res.body);
+    assert!(audit_of(&pool, "servers.transfer").await.is_empty());
+    assert_eq!(owner_of(&pool, &abend.id).await, Some(tom_id.clone()));
+
+    // Blocked or not, the operators can hand it on.
+    let res = operate(
+        &mut lena,
+        &abend.id,
+        "block",
+        Some(json!({ "reason": "x" })),
+    )
+    .await;
+    assert_eq!(res.status, StatusCode::OK, "{}", res.body);
+    let res = transfer(
+        &mut lena,
+        &abend.id,
+        json!({ "user_id": ben_id, "note": "Tom asked" }),
+    )
+    .await;
+    assert_eq!(res.status, StatusCode::OK, "{}", res.body);
+    assert_eq!(res.body["owner"]["id"], ben_id.as_str());
+    assert_eq!(res.body["owner"]["email"], BEN);
+    assert_eq!(owner_of(&pool, &abend.id).await, Some(ben_id.clone()));
+    let tom_stays: bool = sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM server_members WHERE server_id = $1 AND user_id = $2)",
+    )
+    .bind(Uuid::parse_str(&abend.id).unwrap())
+    .bind(Uuid::parse_str(&tom_id).unwrap())
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert!(tom_stays);
+    assert_eq!(
+        audit_of(&pool, "servers.transfer").await,
+        [(
+            Some(Uuid::parse_str(&ben_id).unwrap()),
+            Some(Uuid::parse_str(&abend.id).unwrap()),
+            json!({ "note": "Tom asked", "from": tom_id, "to": ben_id }),
+        )]
+    );
+
+    // Both owners hear of it, each in their language.
+    let mut sent = common::settled_mails(&mailer).await;
+    sent.sort_by(|a, b| a.to.cmp(&b.to));
+    let sent: Vec<(&str, &str)> = sent
+        .iter()
+        .map(|mail| (mail.to.as_str(), mail.subject.as_str()))
+        .collect();
+    assert_eq!(
+        sent,
+        [
+            (BEN, "The server \u{201c}Abend\u{201d} is now yours"),
+            (
+                TOM,
+                "Der Server \u{201e}Abend\u{201c} hat einen neuen Eigentümer"
+            ),
+        ]
+    );
+}
+
+#[sqlx::test]
+async fn the_pickers_list_who_could_take_a_server_over(pool: PgPool) {
+    let Owners {
+        mut lena,
+        tom,
+        ben,
+        pia,
+        abend,
+        keller,
+        ..
+    } = owners(&pool).await;
+    let members = |server: &str, q: &str| format!("/api/operator/servers/{server}/members{q}");
+    let names = |res: &common::Response| -> Vec<String> {
+        res.body["members"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|m| m["name"].as_str().unwrap().to_owned())
+            .collect()
+    };
+
+    // Not the owner, by name.
+    let res = lena.send(Method::GET, &members(&abend.id, ""), None).await;
+    assert_eq!(res.status, StatusCode::OK, "{}", res.body);
+    assert_eq!(names(&res), ["Ben", "Pia"]);
+    assert_eq!(
+        res.body["members"][0],
+        json!({ "id": ben.user_id(), "name": "Ben", "email": BEN, "avatar_url": null })
+    );
+    let res = lena
+        .send(Method::GET, &members(&abend.id, "?q=PIA@"), None)
+        .await;
+    assert_eq!(names(&res), ["Pia"]);
+    let res = lena.send(Method::GET, &members(&keller.id, ""), None).await;
+    assert_eq!(names(&res), Vec::<String>::new());
+    // Nobody who cannot sign in.
+    sqlx::query("UPDATE users SET disabled_at = now() WHERE id = $1")
+        .bind(Uuid::parse_str(pia.user_id()).unwrap())
+        .execute(&pool)
+        .await
+        .unwrap();
+    let res = lena.send(Method::GET, &members(&abend.id, ""), None).await;
+    assert_eq!(names(&res), ["Ben"]);
+    let res = lena
+        .send(Method::GET, &members(&Uuid::new_v4().to_string(), ""), None)
+        .await;
+    assert_eq!(res.status, StatusCode::NOT_FOUND, "{}", res.body);
+    let audit = audit_of(&pool, "servers.members").await;
+    assert_eq!(audit.len(), 4);
+    assert_eq!(
+        audit[1],
+        (
+            None,
+            Some(Uuid::parse_str(&abend.id).unwrap()),
+            json!({ "q": "PIA@" })
+        )
+    );
+
+    // The servers of one account, for its deletion.
+    let owned = |owner: &str| format!("/api/operator/servers?owner={owner}");
+    let res = lena.send(Method::GET, &owned(tom.user_id()), None).await;
+    assert_eq!(res.status, StatusCode::OK, "{}", res.body);
+    let listed: Vec<(&str, i64)> = res.body["servers"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|s| (s["name"].as_str().unwrap(), s["members"].as_i64().unwrap()))
+        .collect();
+    assert_eq!(listed, [("Keller", 1), ("Abend", 3)]);
+    assert_eq!(res.body["total"], 2);
+    let res = lena.send(Method::GET, &owned(ben.user_id()), None).await;
+    assert_eq!(res.body["total"], 0);
+    let res = lena.send(Method::GET, &owned("x"), None).await;
+    assert_eq!(res.status, StatusCode::UNPROCESSABLE_ENTITY, "{}", res.body);
+    assert_eq!(res.body["fields"], json!({ "owner": "invalid" }));
 }

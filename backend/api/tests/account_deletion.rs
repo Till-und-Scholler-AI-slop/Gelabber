@@ -2,6 +2,8 @@
 
 use crate::common;
 
+use std::collections::HashSet;
+use std::sync::Arc;
 use std::time::Duration;
 
 use axum::http::{Method, StatusCode};
@@ -598,6 +600,49 @@ async fn the_purge_mails_the_old_address_in_its_language(pool: PgPool) {
     let last = sent.last().expect("a mail");
     assert_eq!(last.to, "ada@example.com");
     assert_eq!(last.subject, "Your Gelabber account has been deleted");
+}
+
+/// GEL-179: an operator's deletion is the same deletion. The person is
+/// signed out at once and leaves the servers, and the purge removes the
+/// account and mails its address in its language.
+#[sqlx::test]
+async fn an_operator_deletes_an_account_like_its_owner_does(pool: PgPool) {
+    let mut state = state(pool.clone());
+    state.operators = Arc::new(HashSet::from(["lena@example.com".to_owned()]));
+    let mut lena = signed_up(&state, "lena@example.com", "Lena").await;
+    let mut ada = signed_up(&state, "ada@example.com", "Ada").await;
+    let home = create_server(&mut lena, "Wohnzimmer").await;
+    let code = invite(&mut lena, &id_of(&home)).await;
+    join(&mut ada, &code).await;
+    sqlx::query("UPDATE users SET locale = 'en' WHERE email = 'ada@example.com'")
+        .execute(&pool)
+        .await
+        .unwrap();
+    let ada_id = Uuid::parse_str(ada.user_id()).unwrap();
+
+    let res = lena
+        .send(
+            Method::POST,
+            &format!("/api/operator/accounts/{ada_id}/delete"),
+            Some(json!({ "email": "ada@example.com", "note": "Asked by mail", "servers": [] })),
+        )
+        .await;
+    assert_eq!(res.status, StatusCode::NO_CONTENT, "{}", res.body);
+    let res = ada.send(Method::GET, "/api/me", None).await;
+    assert_eq!(res.status, StatusCode::UNAUTHORIZED, "{}", res.body);
+    let detail = lena
+        .send(Method::GET, &format!("/api/servers/{}", id_of(&home)), None)
+        .await;
+    assert_eq!(detail.body["members"].as_array().unwrap().len(), 1);
+
+    let mut mailed = state.clone();
+    let mailer = Mailer::memory(&url::Url::parse("https://chat.example.org/").unwrap());
+    mailed.mail = Some(mailer.clone());
+    purged(&mailed, ada_id).await;
+    let sent = common::settled_mails(&mailer).await;
+    assert_eq!(sent.len(), 1, "{sent:?}");
+    assert_eq!(sent[0].to, "ada@example.com");
+    assert_eq!(sent[0].subject, "Your Gelabber account has been deleted");
 }
 
 #[sqlx::test]

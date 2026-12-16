@@ -141,6 +141,14 @@ pub enum Mail {
         sent_on: chrono::DateTime<chrono::Utc>,
         text: String,
     },
+    /// An operator handed the server to another member (GEL-179): with
+    /// `to_you` to its new owner, otherwise to the former one. It links to
+    /// the server.
+    ServerTransferred {
+        server_id: uuid::Uuid,
+        server_name: String,
+        to_you: bool,
+    },
 }
 
 impl Mailer {
@@ -337,6 +345,7 @@ impl Mail {
             Self::FeedbackNotice { .. } => "feedback_notice",
             Self::FeedbackAnswered => "feedback_answered",
             Self::FeedbackReply { .. } => "feedback_reply",
+            Self::ServerTransferred { .. } => "server_transferred",
         }
     }
 }
