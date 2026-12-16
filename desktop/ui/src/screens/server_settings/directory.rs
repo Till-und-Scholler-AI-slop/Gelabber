@@ -16,6 +16,7 @@ use super::Load;
 use crate::app::AppCtx;
 use crate::rules::{Failure, FormErrors, failure_message};
 use crate::screens::auth::form_error;
+use crate::screens::measure;
 use crate::screens::settings::controls::{self, Status};
 use crate::task::{Pending, poll};
 use crate::text::{self, Block};
@@ -299,28 +300,46 @@ fn listing(
     let mut edited = false;
 
     if settings.delisted {
-        // `.server-directory-delisted`: padding 10 12, the warning tint.
+        // `.server-directory-delisted`: padding 10 12, the warning tint;
+        // under the note why and until when (GEL-176).
+        let top = ui.cursor().min;
+        let background = ui.painter().add(egui::Shape::Noop);
+        let inner = Rect::from_min_size(top + vec2(13.0, 11.0), vec2(width - 26.0, f32::INFINITY));
+        let mut note = ui.new_child(
+            UiBuilder::new()
+                .max_rect(inner)
+                .layout(egui::Layout::top_down(egui::Align::Min)),
+        );
+        note.spacing_mut().item_spacing = egui::Vec2::ZERO;
         let block = Block::wrapped(
-            ui,
+            &note,
             texts::directory_delisted(),
             text::BODY,
             c.text,
             width - 26.0,
         );
-        let (rect, response) = ui.allocate_exact_size(
-            vec2(width, layout_unit(block.height()) + 22.0),
+        let (rect, response) = note.allocate_exact_size(
+            vec2(width - 26.0, layout_unit(block.height())),
             Sense::hover(),
         );
-        let shown = snap(ui.ctx(), rect);
-        ui.painter().rect(
-            shown,
-            corner(theme.radius.md),
-            mix(c.bg, c.warning, 0.10),
-            Stroke::new(1.0, mix(c.bg, c.warning, 0.40)),
-            StrokeKind::Inside,
-        );
-        block.paint(ui.painter(), rect.min + vec2(13.0, 11.0));
+        block.paint(note.painter(), rect.min);
         crate::widgets::announce(&response, egui::Role::Label, texts::directory_delisted());
+        if let Some(delisting) = &settings.delisting {
+            // The form is the owner's, who got the mail to reply to.
+            measure::show(&mut note, app, delisting, true, c.text);
+        }
+        let rect = Rect::from_min_max(top, pos2(top.x + width, note.min_rect().bottom() + 11.0));
+        ui.painter().set(
+            background,
+            egui::epaint::RectShape::new(
+                snap(ui.ctx(), rect),
+                corner(theme.radius.md),
+                mix(c.bg, c.warning, 0.10),
+                Stroke::new(1.0, mix(c.bg, c.warning, 0.40)),
+                StrokeKind::Inside,
+            ),
+        );
+        ui.advance_cursor_after_rect(rect);
         ui.add_space(space::S5);
     }
 
@@ -950,8 +969,14 @@ mod tests {
         let mut harness = launcher(&api, &route());
         harness.set_size(egui::vec2(1280.0, 1400.0));
         open_section(&mut harness);
-        // The operator took it out: the note says so.
+        // The operator took it out: the note says so; a server before
+        // v0.20 names no measure, so no lines follow.
         harness.get_by_label("Der Betreiber hat diesen Server aus dem Verzeichnis genommen.");
+        assert!(
+            harness
+                .query_by_label_contains("Wende dich an den Betreiber")
+                .is_none()
+        );
         click_role(&mut harness, Role::Switch, "Im Verzeichnis zeigen");
         wait_until_idle(&mut harness);
         save(&mut harness);
@@ -969,6 +994,38 @@ mod tests {
             "Im Verzeichnis braucht der Server eine Beschreibung."
         ));
         assert!(described("Sprache", "Bitte eine Sprache wählen."));
+    }
+
+    /// Delisted, `delisting` as a v0.20 server sends it to whoever may
+    /// manage the server.
+    fn delisted(delisting: Value) -> Value {
+        let mut settings = settings(true, "Gemütlich.", json!("de"), true);
+        settings["delisting"] = delisting;
+        settings
+    }
+
+    const REVIEW: &str =
+        "Um eine Überprüfung zu bitten, antworte auf die E-Mail, die du dazu bekommen hast.";
+
+    /// The owner reads under the note why, whom to contact and how to ask
+    /// for a review (GEL-176).
+    #[test]
+    fn the_owner_reads_why_the_server_was_delisted() {
+        let _config = TempConfig::new("directory-delisting-owner");
+        let stand = owner(delisted(json!({"reason": "Werbung für Fremdseiten",
+            "until": null, "contact": "mailto:abuse@example.org"})));
+        let api = api(stand, Sent::default());
+        let mut harness = launcher(&api, &route());
+        harness.set_size(egui::vec2(1280.0, 1400.0));
+        open_section(&mut harness);
+        harness.get_by_label("Der Betreiber hat diesen Server aus dem Verzeichnis genommen.");
+        harness.get_by_label("Grund: Werbung für Fremdseiten");
+        harness.get_by_label("Wende dich an den Betreiber: abuse@example.org");
+        harness.get_by_label(REVIEW);
+        assert!(harness.query_by_label_contains("Bis ").is_none());
+        let recording = crate::platform::open_testing::Recording::start();
+        click_role(&mut harness, Role::Link, "abuse@example.org");
+        assert_eq!(recording.opened(), ["mailto:abuse@example.org"]);
     }
 
     /// GEL-219: switched off by the operator, Verzeichnis stays in the
