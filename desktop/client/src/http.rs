@@ -245,7 +245,7 @@ impl ApiError {
     }
 }
 
-const KNOWN_CODES: [&str; 52] = [
+const KNOWN_CODES: [&str; 55] = [
     "validation_failed",
     "bad_request",
     "unauthenticated",
@@ -298,6 +298,9 @@ const KNOWN_CODES: [&str; 52] = [
     "too_many_mentions",
     "name_blocked",
     "timed_out",
+    "waiting_period",
+    "joins_paused",
+    "dms_paused",
 ];
 
 /// The copy per error code, as web/src/auth/rules.ts (the auth catalog's
@@ -336,6 +339,9 @@ pub fn error_message(code: &str) -> &'static str {
         "account_disabled" => auth::error_account_disabled(),
         "server_blocked" => auth::error_server_blocked(),
         "timed_out" => auth::error_timed_out(),
+        "waiting_period" => auth::error_waiting_period(),
+        "joins_paused" => auth::error_joins_paused(),
+        "dms_paused" => auth::error_dms_paused(),
         "join_request_required" => auth::error_join_request_required(),
         "join_request_declined" => auth::error_join_request_declined(),
         "join_requests_full" => auth::error_join_requests_full(),
@@ -1397,6 +1403,10 @@ mod tests {
         };
         assert_eq!(api("not_found").code(), "not_found");
         assert_eq!(api("weird").code(), "internal");
+        // Raid protection's refusals (GEL-157).
+        for code in ["waiting_period", "joins_paused", "dms_paused"] {
+            assert_eq!(api(code).code(), code);
+        }
         assert_eq!(api("x").field("email"), Some("invalid"));
         assert_eq!(
             ApiError::network(crate::NetworkFault::Interrupted, "x").code(),

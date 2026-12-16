@@ -3361,7 +3361,67 @@ mod tests {
         let sent: serde_json::Value = serde_json::from_str(&logged(&log, "PUT", &path)[0]).unwrap();
         assert_eq!(
             sent,
-            serde_json::json!({"mention_limit": 20, "blocked_name_words": ["spam"]})
+            serde_json::json!({
+                "mention_limit": 20, "blocked_name_words": ["spam"],
+                "wait_minutes": null, "min_account_age_days": null
+            })
+        );
+    }
+
+    /// Raid protection (GEL-157): the waits the server holds are chosen,
+    /// and the ones picked go with the other safety fields.
+    #[test]
+    fn the_safety_section_saves_the_waits() {
+        use crate::app::testkit::{FakeApi, HOME, Reply, launcher, wait_for, wait_for_label};
+        use egui::accesskit::Role as A11y;
+        use egui_kittest::kittest::{NodeT, Queryable};
+        let _config = crate::platform::paths::testing::TempConfig::new("server-settings-waits");
+        let log = Log::default();
+        let seen = log.clone();
+        let inner = with_jonas(std::sync::Arc::default(), std::sync::Arc::default());
+        let api = FakeApi::start(true, move |method, path, body| {
+            if (method, path) == ("GET", "/auth/session") {
+                return Some(Reply::json(serde_json::json!({
+                    "user": crate::app::testkit::lena(), "csrf_token": "csrf",
+                    "operator": false, "server_version": "0.20.0"
+                })));
+            }
+            if path == format!("/servers/{HOME}/safety") {
+                seen.lock().push((method.into(), path.into(), body.into()));
+                return Some(Reply::json(serde_json::json!({
+                    "mention_limit": null, "blocked_name_words": [],
+                    "flagged_members": [], "wait_minutes": 60,
+                    "min_account_age_days": null, "joins_pause": null
+                })));
+            }
+            inner(method, path, body)
+        });
+        let mut harness = launcher(
+            &api,
+            &format!("/s/{HOME}/settings#server-settings-sicherheit"),
+        );
+        wait_for_label(&mut harness, "Konto muss älter sein als");
+        click(&mut harness, "Konto muss älter sein als");
+        click_role(&mut harness, A11y::ListBoxOption, "7 Tage");
+        click(&mut harness, "Wartezeit für neue Mitglieder");
+        click_role(&mut harness, A11y::ListBoxOption, "Aus");
+        // The section's own button, the only one with a change to save.
+        click_node(&mut harness, "the save", |h| {
+            h.query_all_by_role_and_label(A11y::Button, "Speichern")
+                .find(|n| !n.accesskit_node().is_disabled())
+                .map(id_of)
+        });
+        let path = format!("/servers/{HOME}/safety");
+        wait_for(&mut harness, "the save", |_| {
+            !logged(&log, "PUT", &path).is_empty()
+        });
+        let sent: serde_json::Value = serde_json::from_str(&logged(&log, "PUT", &path)[0]).unwrap();
+        assert_eq!(
+            sent,
+            serde_json::json!({
+                "mention_limit": null, "blocked_name_words": [],
+                "wait_minutes": null, "min_account_age_days": 7
+            })
         );
     }
 

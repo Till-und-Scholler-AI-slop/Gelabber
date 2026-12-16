@@ -273,6 +273,9 @@ pub fn error_message(code: &str) -> &'static str {
         "invitation_invalid" => auth::error_invitation_invalid(),
         "account_disabled" => auth::error_account_disabled(),
         "server_blocked" => auth::error_server_blocked(),
+        "waiting_period" => auth::error_waiting_period(),
+        "joins_paused" => auth::error_joins_paused(),
+        "dms_paused" => auth::error_dms_paused(),
         "join_request_required" => auth::error_join_request_required(),
         "join_request_declined" => auth::error_join_request_declined(),
         "join_requests_full" => auth::error_join_requests_full(),
@@ -349,8 +352,11 @@ pub struct SendFailure {
 }
 
 /// Refusals whose reason the text names; the same send fails again.
-const SEND_FINAL: [&str; 7] = [
+const SEND_FINAL: [&str; 8] = [
     "dm_not_allowed",
+    // Into one's own open request while a server both share pauses new
+    // direct messages (GEL-157).
+    "dms_paused",
     "message_request_limit",
     "message_request_pending",
     "blocked",
@@ -360,7 +366,9 @@ const SEND_FINAL: [&str; 7] = [
 ];
 
 /// Passing problems whose reason the text names; a retry can work.
-const SEND_PASSING: [&str; 4] = [
+const SEND_PASSING: [&str; 5] = [
+    // A new member's wait ends by itself (GEL-157).
+    "waiting_period",
     "upstream_unavailable",
     "upstream_quota",
     "unauthenticated",
@@ -1334,6 +1342,56 @@ mod tests {
         assert_eq!(
             error_message("name_blocked"),
             gelabber_client::error_message("name_blocked")
+        );
+    }
+
+    /// GEL-157: a join while the server pauses every way in, a direct
+    /// message while a shared server pauses them, and a write during the
+    /// waiting period each say why, here and in the client's table; a send
+    /// into one's own request is not offered again, one during the wait is.
+    #[test]
+    fn raid_protection_says_why() {
+        let now = chrono::Utc::now();
+        for (code, text) in [
+            (
+                "joins_paused",
+                "Dieser Server nimmt gerade keine neuen Mitglieder auf.",
+            ),
+            (
+                "dms_paused",
+                "Neue Direktnachrichten sind auf einem Server, den ihr teilt, gerade pausiert.",
+            ),
+            (
+                "waiting_period",
+                "Du kannst auf diesem Server bald schreiben.",
+            ),
+        ] {
+            let failure = Failure::from_api(&api(403, code, serde_json::json!({})));
+            assert_eq!(failure_message(&failure, now), text, "{code}");
+            assert_eq!(
+                error_message(code),
+                gelabber_client::error_message(code),
+                "{code}"
+            );
+        }
+        let send = |code| {
+            send_failure(
+                SendStage::Bind,
+                &api(403, code, serde_json::json!({})),
+                false,
+                now,
+            )
+        };
+        assert!(!send("dms_paused").retry);
+        assert!(send("waiting_period").retry);
+        let _english = gelabber_i18n::on_this_thread(gelabber_i18n::Locale::En);
+        assert_eq!(
+            error_message("joins_paused"),
+            "This server is not accepting new members right now."
+        );
+        assert_eq!(
+            send("dms_paused").text,
+            "New direct messages are paused right now in a server you share."
         );
     }
 

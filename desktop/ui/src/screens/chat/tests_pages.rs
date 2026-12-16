@@ -1859,6 +1859,82 @@ fn a_timeout_holds_back_writing_and_reacting() {
     }
 }
 
+/// GEL-157: during her waiting period as a new member Lena, who may write
+/// and react, reads when she can write instead of the composer and cannot
+/// join Jonas's 👍; a timeout that runs as well is said instead; once the
+/// wait ended she writes and reacts again.
+#[test]
+fn a_waiting_period_holds_back_writing_and_reacting() {
+    use crate::app::testkit::{ALLGEMEIN, HOME, lena};
+    use egui_kittest::kittest::NodeT;
+    let now = chrono::Utc::now();
+    let hour = chrono::Duration::hours(1);
+    for (waiting, timeout) in [
+        (now + hour, None),
+        (now + hour, Some(now + hour * 2)),
+        (now - chrono::Duration::minutes(1), None),
+    ] {
+        let _config = TempConfig::new("waiting-composer");
+        let api = FakeApi::start(true, move |method, path, _| {
+            match (method, path) {
+                ("GET", "/auth/session") => {
+                    return Some(Reply::json(json!({
+                        "user": lena(), "csrf_token": "csrf", "operator": false,
+                        "server_version": "0.20.0"
+                    })));
+                }
+                ("GET", p) if p == format!("/channels/{ALLGEMEIN}/messages") => {
+                    let mut message = history_message(1, "Hallo");
+                    message["reactions"] = json!([{"emoji": "👍", "user_ids": ["00000000-0000-4000-8000-00000000007c"]}]);
+                    return Some(Reply::json(
+                        json!({"messages": [message], "has_more": false}),
+                    ));
+                }
+                _ => {}
+            }
+            let mut reply = workspace(method, path)?;
+            let servers = match reply.body.as_array_mut() {
+                Some(list) => list.iter_mut().collect(),
+                None => vec![&mut reply.body],
+            };
+            for server in servers {
+                server["role"] = json!("member");
+                server["permissions"] = json!(["send_messages", "add_reactions"]);
+                server["waiting_until"] = json!(waiting);
+                server["timeout_until"] = json!(timeout);
+            }
+            Some(reply)
+        });
+        let mut harness = launcher(&api, &format!("/s/{HOME}/c/{ALLGEMEIN}"));
+        wait_for_label(&mut harness, "👍: 1 Reaktion");
+        harness.run_steps(2);
+        let note = match timeout {
+            Some(end) => Some(format!(
+                "Du hast eine Auszeit bis {}.",
+                crate::screens::chat::time::format_when(end, chrono::Utc::now())
+            )),
+            None if waiting > now => Some("Du kannst in 1 Stunde schreiben.".to_owned()),
+            None => None,
+        };
+        let held = note.is_some();
+        if let Some(note) = &note {
+            assert!(harness.query_by_label(note).is_some(), "{note}");
+        }
+        assert_eq!(
+            harness.query_by_label_contains("Du kannst").is_some(),
+            timeout.is_none() && held,
+            "{note:?}"
+        );
+        assert_eq!(
+            harness.query_by_label_contains("Nachricht an").is_none(),
+            held,
+            "{note:?}"
+        );
+        let chip = harness.get_by_label("👍: 1 Reaktion");
+        assert_eq!(chip.accesskit_node().is_disabled(), held, "{note:?}");
+    }
+}
+
 /// GEL-103: the start of #spiele, limited to Moderation and Stammgäste,
 /// says whom it is for. Lena, its owner and Wohnzimmer's only member, gets
 /// "Kanal bearbeiten", which opens the channel dialog, and in the empty

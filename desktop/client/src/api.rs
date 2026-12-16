@@ -577,6 +577,23 @@ impl Http {
             .await
     }
 
+    /// Pauses every way into `server` (GEL-157), replacing a running
+    /// pause; `manage_server` or `moderate_members`. Answers the pause.
+    pub async fn pause_joins(&self, server: Uuid, pause: PauseJoins) -> Result<JoinsPause> {
+        self.send(
+            Method::PUT,
+            &format!("/servers/{server}/joins-pause"),
+            &pause,
+        )
+        .await
+    }
+
+    /// Ends the pause; also answers when none runs.
+    pub async fn resume_joins(&self, server: Uuid) -> Result<()> {
+        self.send_empty(Method::DELETE, &format!("/servers/{server}/joins-pause"))
+            .await
+    }
+
     /// How many members [`Self::prune`] would remove now.
     pub async fn prunable(&self, server: Uuid, prune: Prune) -> Result<PruneCount> {
         self.get(&format!(
@@ -2205,6 +2222,67 @@ mod tests {
                 "DELETE /api/invites/gone99 HTTP/1.1",
             ]
         );
+    }
+
+    /// GEL-157: a pause of every way in is a PUT of its hours (`null`: no
+    /// end) and whether direct messages pause too, answering the pause;
+    /// resuming is a DELETE.
+    #[test]
+    fn a_pause_of_joins_is_put_and_resumed() {
+        let runtime = tokio::runtime::Runtime::new().unwrap();
+        let (base, seen) = fake_api(|line| {
+            if line.starts_with("PUT ") {
+                (
+                    "200 OK",
+                    r#"{"until":"2026-12-16T15:00:00Z","dms":true}"#.to_owned(),
+                )
+            } else {
+                ("204 No Content", String::new())
+            }
+        });
+        let http = Http::new(&base).unwrap();
+        let server = Uuid::from_u128(1);
+        runtime.block_on(async {
+            let pause = http
+                .pause_joins(
+                    server,
+                    PauseJoins {
+                        hours: Some(6),
+                        dms: true,
+                    },
+                )
+                .await
+                .unwrap();
+            assert_eq!(
+                pause,
+                JoinsPause {
+                    until: Some("2026-12-16T15:00:00Z".parse::<Timestamp>().unwrap()),
+                    dms: true
+                }
+            );
+            http.pause_joins(
+                server,
+                PauseJoins {
+                    hours: None,
+                    dms: false,
+                },
+            )
+            .await
+            .unwrap();
+            http.resume_joins(server).await.unwrap();
+        });
+        let path = "/api/servers/00000000-0000-0000-0000-000000000001/joins-pause";
+        let expected = [
+            (format!("PUT {path}"), r#"{"hours":6,"dms":true}"#),
+            (format!("PUT {path}"), r#"{"hours":null,"dms":false}"#),
+            (format!("DELETE {path}"), ""),
+        ];
+        let seen = seen.lock();
+        assert_eq!(seen.len(), expected.len(), "{seen:?}");
+        for ((line, body), (want_line, want_body)) in seen.iter().zip(expected) {
+            assert_eq!(line, &format!("{want_line} HTTP/1.1"));
+            assert_eq!(body, want_body, "{line}");
+        }
     }
 
     /// The role order goes whole to its route, highest first, and the

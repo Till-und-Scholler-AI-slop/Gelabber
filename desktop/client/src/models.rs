@@ -575,6 +575,16 @@ pub struct Server {
     /// servers before v0.20 send none.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub block: Option<Measure>,
+    /// The end of the caller's waiting period as a new member here
+    /// (GEL-157); read it through [`Server::hold`]. A v0.19 server sends
+    /// none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub waiting_until: Option<Timestamp>,
+    /// The pause of every way in (GEL-157), sent only to those who hold
+    /// `manage_server` or `moderate_members` while it runs; read it
+    /// through [`JoinsPause::running`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub joins_pause: Option<JoinsPause>,
 }
 
 /// The end of a timeout (GEL-113) while it lasts at `now`: until then the
@@ -598,7 +608,65 @@ pub struct Measure {
     pub contact: Option<String>,
 }
 
+/// Why the caller may not write, react or join voice in a server for now,
+/// and until when: a timeout (GEL-113) or the waiting period of a new
+/// member (GEL-157).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Hold {
+    Timeout(Timestamp),
+    Waiting(Timestamp),
+}
+
+impl Hold {
+    pub fn end(self) -> Timestamp {
+        match self {
+            Self::Timeout(end) | Self::Waiting(end) => end,
+        }
+    }
+}
+
+/// A pause of every way into a server (GEL-157): invites, the directory
+/// and join requests, and with `dms` new direct messages between members
+/// who are not friends.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct JoinsPause {
+    /// `None`: until a moderator resumes them.
+    pub until: Option<Timestamp>,
+    #[serde(default)]
+    pub dms: bool,
+}
+
+impl JoinsPause {
+    /// `pause` while it runs at `now`: a timed one ends at `until` by the
+    /// clock, without a word from the server.
+    pub fn running(pause: Option<Self>, now: Timestamp) -> Option<Self> {
+        pause.filter(|p| p.until.is_none_or(|end| end > now))
+    }
+}
+
+/// The body of `PUT /api/servers/{id}/joins-pause` (GEL-157).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+pub struct PauseJoins {
+    /// One of [`PauseJoins::HOURS`]; `None` until resumed.
+    pub hours: Option<u8>,
+    pub dms: bool,
+}
+
+impl PauseJoins {
+    /// The lengths the server takes, in the order the dialog offers them;
+    /// `None`: until resumed.
+    pub const HOURS: [Option<u8>; 4] = [Some(1), Some(6), Some(24), None];
+}
+
 impl Server {
+    /// What holds the caller back here at `now`; a timeout wins over the
+    /// waiting period. `None` from the end on.
+    pub fn hold(&self, now: Timestamp) -> Option<Hold> {
+        timeout_end(self.timeout_until, now)
+            .map(Hold::Timeout)
+            .or_else(|| timeout_end(self.waiting_until, now).map(Hold::Waiting))
+    }
+
     pub fn can(&self, permission: Permission) -> bool {
         self.permissions.contains(&permission)
     }
@@ -1093,6 +1161,25 @@ pub struct ServerSafety {
     /// The members whose name contains a blocked word.
     #[serde(default, deserialize_with = "lenient_vec")]
     pub flagged_members: Vec<Uuid>,
+    /// How long a new member waits before writing, reacting or joining
+    /// voice (GEL-157), one of [`ServerSafety::WAIT_MINUTES`]; `None`: no
+    /// wait.
+    #[serde(default)]
+    pub wait_minutes: Option<u16>,
+    /// How old an account must be before it writes, reacts or joins voice
+    /// here, one of [`ServerSafety::ACCOUNT_AGE_DAYS`]; `None`: any age.
+    #[serde(default)]
+    pub min_account_age_days: Option<u16>,
+    /// The running pause of every way in, as [`Server::joins_pause`].
+    #[serde(default)]
+    pub joins_pause: Option<JoinsPause>,
+}
+
+impl ServerSafety {
+    /// The waits the server takes, in the order the form offers them.
+    pub const WAIT_MINUTES: [u16; 4] = [5, 10, 60, 1440];
+    /// The account ages the server takes.
+    pub const ACCOUNT_AGE_DAYS: [u16; 2] = [1, 7];
 }
 
 /// The body of `PUT /servers/{id}/safety`.
@@ -1101,6 +1188,9 @@ pub struct ServerSafetyBody {
     /// `null` switches the limit off.
     pub mention_limit: Option<u16>,
     pub blocked_name_words: Vec<String>,
+    /// `null` switches each off (GEL-157).
+    pub wait_minutes: Option<u16>,
+    pub min_account_age_days: Option<u16>,
 }
 
 /// An instance cap the server applied to a sent or edited message

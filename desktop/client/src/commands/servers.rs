@@ -1,8 +1,8 @@
 use crate::Client;
 use crate::http::ApiError;
 use crate::models::{
-    CategoryPatch, ChannelKind, ChannelLists, ChannelPatch, DeleteMessages, NewRole, Permission,
-    RolePatch, Server, ServerPatch,
+    CategoryPatch, ChannelKind, ChannelLists, ChannelPatch, DeleteMessages, NewRole, PauseJoins,
+    Permission, RolePatch, Server, ServerPatch,
 };
 use crate::store::{Notice, OpState, State};
 use uuid::Uuid;
@@ -299,6 +299,23 @@ impl Client {
         let http = self.http().clone();
         self.server_change(format!("lift_timeout:{user}"), server, async move {
             http.lift_timeout(server, user).await
+        });
+    }
+
+    /// Pauses every way into `server` (GEL-157). The detail read again
+    /// shows the pause.
+    pub fn pause_joins(&self, server: Uuid, pause: PauseJoins) {
+        let http = self.http().clone();
+        self.server_change(format!("pause_joins:{server}"), server, async move {
+            http.pause_joins(server, pause).await
+        });
+    }
+
+    /// Ends the pause of `server`'s ways in (GEL-157).
+    pub fn resume_joins(&self, server: Uuid) {
+        let http = self.http().clone();
+        self.server_change(format!("resume_joins:{server}"), server, async move {
+            http.resume_joins(server).await
         });
     }
 

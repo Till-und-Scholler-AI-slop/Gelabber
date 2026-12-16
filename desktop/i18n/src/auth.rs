@@ -301,6 +301,20 @@ crate::strings! {
     /// that this client did not know of yet; once it does, the sentence
     /// names the end (`servers::timed_out_until`).
     error_timed_out = "Du hast in diesem Server eine Auszeit." | "You have a timeout in this server.";
+    /// A write, reaction or voice join during one's own waiting period as a
+    /// new member (GEL-157) that this client did not know of yet; once it
+    /// does, the sentence says when (`servers::waiting_until`).
+    error_waiting_period = "Du kannst auf diesem Server bald schreiben." | "You can write in this server soon.";
+    /// A join while the server pauses every way in (GEL-157).
+    error_joins_paused = "Dieser Server nimmt gerade keine neuen Mitglieder auf."
+        | "This server is not accepting new members right now.";
+    /// A new direct message, or one into one's own open request, while a
+    /// server both share pauses new direct messages (GEL-157).
+    error_dms_paused = "Neue Direktnachrichten sind auf einem Server, den ihr teilt, gerade pausiert."
+        | "New direct messages are paused right now in a server you share.";
+    /// The invite page's heading when the server pauses joins (GEL-157);
+    /// "Erneut versuchen" stays.
+    invite_joins_paused_title = "Beitritt gerade pausiert" | "Joining is paused";
     error_join_request_required = "Diesem Server trittst du nur auf Anfrage bei."
         | "This server can only be joined by request.";
     error_join_request_declined = "Deine Anfrage wurde nicht angenommen. Du kannst in ein paar Tagen wieder anfragen."

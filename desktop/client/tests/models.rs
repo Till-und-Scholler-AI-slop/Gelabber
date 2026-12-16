@@ -245,10 +245,157 @@ fn a_servers_safety() {
     let body = ServerSafetyBody {
         mention_limit: None,
         blocked_name_words: vec!["spam".into()],
+        wait_minutes: None,
+        min_account_age_days: None,
     };
     assert_eq!(
         serde_json::to_value(&body).unwrap(),
-        serde_json::json!({"mention_limit": null, "blocked_name_words": ["spam"]})
+        serde_json::json!({
+            "mention_limit": null, "blocked_name_words": ["spam"],
+            "wait_minutes": null, "min_account_age_days": null
+        })
+    );
+}
+
+/// GEL-157: the safety settings carry the two waits and the running
+/// pause, and the form sends the waits; a server before them sends none.
+#[test]
+fn a_servers_raid_protection() {
+    let safety: ServerSafety = serde_json::from_value(serde_json::json!({
+        "mention_limit": null, "blocked_name_words": [], "flagged_members": [],
+        "wait_minutes": 10, "min_account_age_days": 7,
+        "joins_pause": {"until": null, "dms": true},
+    }))
+    .unwrap();
+    assert_eq!(safety.wait_minutes, Some(10));
+    assert_eq!(safety.min_account_age_days, Some(7));
+    assert_eq!(
+        safety.joins_pause,
+        Some(JoinsPause {
+            until: None,
+            dms: true
+        })
+    );
+    let old: ServerSafety = serde_json::from_value(serde_json::json!({
+        "mention_limit": null, "blocked_name_words": [], "flagged_members": [],
+    }))
+    .unwrap();
+    assert_eq!(
+        (old.wait_minutes, old.min_account_age_days, old.joins_pause),
+        (None, None, None)
+    );
+    let body = ServerSafetyBody {
+        mention_limit: None,
+        blocked_name_words: vec![],
+        wait_minutes: Some(1440),
+        min_account_age_days: Some(1),
+    };
+    assert_eq!(
+        serde_json::to_value(&body).unwrap(),
+        serde_json::json!({
+            "mention_limit": null, "blocked_name_words": [],
+            "wait_minutes": 1440, "min_account_age_days": 1
+        })
+    );
+}
+
+/// GEL-157: the server names the caller's waiting period, and to its
+/// moderators the running pause; a v0.19 server sends neither, and `null`
+/// is none too.
+#[test]
+fn a_wait_and_a_pause_read_from_the_server() {
+    let end = "2026-12-16T15:00:00Z".parse::<Timestamp>().unwrap();
+    let mut detail = fixture("server_wohnzimmer");
+    let old: ServerDetail = serde_json::from_value(detail.clone()).unwrap();
+    assert_eq!(
+        (old.server.waiting_until, old.server.joins_pause),
+        (None, None)
+    );
+    detail["waiting_until"] = "2026-12-16T15:00:00Z".into();
+    detail["joins_pause"] = serde_json::json!({"until": "2026-12-16T15:00:00Z", "dms": false});
+    let new: ServerDetail = serde_json::from_value(detail).unwrap();
+    assert_eq!(new.server.waiting_until, Some(end));
+    assert_eq!(
+        new.server.joins_pause,
+        Some(JoinsPause {
+            until: Some(end),
+            dms: false
+        })
+    );
+    let mut servers = fixture("servers");
+    servers[0]["waiting_until"] = serde_json::Value::Null;
+    servers[0]["joins_pause"] = serde_json::Value::Null;
+    servers[1]["joins_pause"] = serde_json::json!({"until": null, "dms": true});
+    let servers: Vec<Server> = serde_json::from_value(servers).unwrap();
+    assert_eq!(
+        (servers[0].waiting_until, servers[0].joins_pause),
+        (None, None)
+    );
+    assert_eq!(
+        servers[1].joins_pause,
+        Some(JoinsPause {
+            until: None,
+            dms: true
+        })
+    );
+    let paused: JoinsPause =
+        serde_json::from_value(serde_json::json!({"until": null, "dms": true})).unwrap();
+    assert!(paused.dms);
+}
+
+/// GEL-157: what holds a member back ends at its end, and a timeout wins
+/// over the waiting period while both run.
+#[test]
+fn a_timeout_wins_over_the_wait() {
+    let now = "2026-12-16T12:00:00Z".parse::<Timestamp>().unwrap();
+    let hour = chrono::Duration::hours(1);
+    let mut server: Server = serde_json::from_value(fixture("servers")[0].clone()).unwrap();
+    assert_eq!(server.hold(now), None);
+    server.waiting_until = Some(now + hour);
+    assert_eq!(server.hold(now), Some(Hold::Waiting(now + hour)));
+    assert_eq!(server.hold(now + hour), None);
+    server.timeout_until = Some(now + hour * 2);
+    assert_eq!(server.hold(now), Some(Hold::Timeout(now + hour * 2)));
+    server.timeout_until = Some(now - hour);
+    assert_eq!(server.hold(now), Some(Hold::Waiting(now + hour)));
+}
+
+/// GEL-157: a timed pause runs until its end by the clock, an open one
+/// until it is resumed; the body asks for hours or for no end.
+#[test]
+fn a_pause_runs_until_its_end() {
+    let now = "2026-12-16T12:00:00Z".parse::<Timestamp>().unwrap();
+    let timed = JoinsPause {
+        until: Some(now),
+        dms: false,
+    };
+    let second = chrono::Duration::seconds(1);
+    assert_eq!(JoinsPause::running(Some(timed), now - second), Some(timed));
+    assert_eq!(JoinsPause::running(Some(timed), now), None);
+    let open = JoinsPause {
+        until: None,
+        dms: true,
+    };
+    assert_eq!(
+        JoinsPause::running(Some(open), now + chrono::Duration::days(30)),
+        Some(open)
+    );
+    assert_eq!(JoinsPause::running(None, now), None);
+    assert_eq!(
+        serde_json::to_value(PauseJoins {
+            hours: Some(6),
+            dms: true
+        })
+        .unwrap(),
+        serde_json::json!({"hours": 6, "dms": true})
+    );
+    assert_eq!(
+        serde_json::to_value(PauseJoins {
+            hours: None,
+            dms: false
+        })
+        .unwrap(),
+        serde_json::json!({"hours": null, "dms": false})
     );
 }
 

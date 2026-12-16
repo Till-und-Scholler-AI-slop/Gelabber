@@ -151,6 +151,8 @@ crate::strings! {
     server_menu_members = "Mitglieder" | "Members";
     server_menu_leave = "Server verlassen" | "Leave server";
     server_menu_report = "Server melden" | "Report server";
+    /// For `manage_server` or `moderate_members` (GEL-157).
+    server_menu_pause_joins = "Beitritte pausieren…" | "Pause joins…";
 
     channels_empty = "Noch keine Kanäle." | "No channels yet.";
     channels_empty_member = "Für dich gibt es hier noch keine Kanäle." | "There are no channels for you here yet.";

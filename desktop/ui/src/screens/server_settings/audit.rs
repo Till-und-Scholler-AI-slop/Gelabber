@@ -274,7 +274,7 @@ pub(super) struct Described {
 /// What each action says (the contract's table), keyed by `action`: its
 /// sentence, and for an edit the sentence of a rename, read when the name
 /// is all that changed.
-const PHRASES: [(&str, Text, Option<Text>); 29] = [
+const PHRASES: [(&str, Text, Option<Text>); 31] = [
     ("member.kick", texts::audit_member_kick, None),
     ("member.ban", texts::audit_member_ban, None),
     ("member.unban", texts::audit_member_unban, None),
@@ -332,6 +332,12 @@ const PHRASES: [(&str, Text, Option<Text>); 29] = [
         texts::audit_message_reaction_clear,
         None,
     ),
+    ("server.joins_pause", texts::audit_server_joins_pause, None),
+    (
+        "server.joins_resume",
+        texts::audit_server_joins_resume,
+        None,
+    ),
 ];
 
 /// How a changed field's values read.
@@ -345,11 +351,15 @@ enum Shape {
     Permissions,
     /// The listing's join mode, read by its label.
     JoinMode,
+    /// A choice of the Safety section, read by its label (GEL-157): the
+    /// waiting period in minutes, the account age in days.
+    Minutes,
+    Days,
 }
 
 /// Each changed field's label and shape, in the order the lines show; a
 /// field missing here reads by its own name, after these.
-const FIELDS: [(&str, Text, Shape); 18] = [
+const FIELDS: [(&str, Text, Shape); 20] = [
     ("name", texts::audit_field_name, Shape::Value),
     ("color", texts::audit_field_color, Shape::Value),
     ("category", texts::audit_field_category, Shape::Value),
@@ -384,10 +394,24 @@ const FIELDS: [(&str, Text, Shape); 18] = [
         texts::audit_field_blocked_name_words,
         Shape::Set,
     ),
+    (
+        "wait_minutes",
+        texts::audit_field_wait_minutes,
+        Shape::Minutes,
+    ),
+    (
+        "min_account_age_days",
+        texts::audit_field_min_account_age_days,
+        Shape::Days,
+    ),
 ];
 
 /// The changed field that holds a timeout's end.
 const TIMEOUT_UNTIL: &str = "timeout_until";
+/// The changed fields of a pause of every way in (GEL-157): its end
+/// (`null`: until resumed) and whether it covers direct messages.
+const PAUSED_UNTIL: &str = "joins_paused_until";
+const DMS_PAUSED: &str = "dms_paused";
 
 /// The sentence, the change lines and the reason of `e`.
 pub(super) fn describe(e: &AuditEntry) -> Described {
@@ -399,19 +423,41 @@ pub(super) fn describe(e: &AuditEntry) -> Described {
     let user = name(&e.user);
     let target = e.target.as_ref().map_or("", |t| t.name.as_str());
     let changes = e.changes.as_ref();
-    // A timeout's end is in its sentence (GEL-113), not a line of its own.
-    let timeout = e.action == "member.timeout";
-    let until = match changes.and_then(|c| c.get(TIMEOUT_UNTIL)) {
-        Some(AuditChange {
-            new: Some(AuditValue::Text(end)),
-            ..
-        }) if timeout => end.parse::<chrono::DateTime<chrono::Utc>>().map_or_else(
-            |_| end.clone(),
-            crate::screens::settings::feedback::message_time,
-        ),
-        _ => String::new(),
+    // A timeout's end (GEL-113) and a pause's end and reach (GEL-157) are
+    // in their sentence, not lines of their own.
+    let new = |field: &str| changes.and_then(|c| c.get(field)?.new.as_ref());
+    let end = |field: &str| match new(field) {
+        Some(AuditValue::Text(end)) => {
+            Some(end.parse::<chrono::DateTime<chrono::Utc>>().map_or_else(
+                |_| end.clone(),
+                crate::screens::settings::feedback::message_time,
+            ))
+        }
+        _ => None,
     };
-    let shown = |field: &str| !(timeout && field == TIMEOUT_UNTIL);
+    let pause = e.action == "server.joins_pause";
+    // The fields its sentence says; the first is the end.
+    let in_sentence: &[&str] = match e.action.as_str() {
+        "member.timeout" => &[TIMEOUT_UNTIL],
+        "server.joins_pause" => &[PAUSED_UNTIL, DMS_PAUSED],
+        _ => &[],
+    };
+    let until = in_sentence
+        .first()
+        .and_then(|field| end(field))
+        .unwrap_or_default();
+    // A pause's sentence says whether it ends and whether it covers direct
+    // messages.
+    let paused = pause.then(|| {
+        let dms = new(DMS_PAUSED) == Some(&AuditValue::Bool(true));
+        match (until.is_empty(), dms) {
+            (false, false) => texts::audit_server_joins_pause(),
+            (false, true) => texts::audit_server_joins_pause_dms(),
+            (true, false) => texts::audit_server_joins_pause_open(),
+            (true, true) => texts::audit_server_joins_pause_open_dms(),
+        }
+    });
+    let shown = |field: &str| !in_sentence.contains(&field);
     let renamed = changes.and_then(|c| match (c.len(), c.get("name")) {
         (
             1,
@@ -428,6 +474,7 @@ pub(super) fn describe(e: &AuditEntry) -> Described {
         (Some((_, says, _)), _) => (says(), change_lines(changes, shown)),
         (None, _) => (texts::audit_unknown(), change_lines(changes, shown)),
     };
+    let template = paused.unwrap_or(template);
     let (old, new) = renamed.unwrap_or_default();
     let sentence = fill(
         template,
@@ -490,10 +537,20 @@ fn change_line(label: &str, shape: Shape, change: &AuditChange) -> String {
     let diff = match shape {
         Shape::Set => set(str::to_owned),
         Shape::Permissions => set(permission_label),
-        Shape::Value | Shape::JoinMode => None,
+        Shape::Value | Shape::JoinMode | Shape::Minutes | Shape::Days => None,
+    };
+    let amount = |v: &Option<AuditValue>| match v {
+        Some(AuditValue::Other(n)) => n.as_u64().and_then(|n| u16::try_from(n).ok()),
+        _ => None,
     };
     let shown = |v: &Option<AuditValue>| match (shape, v) {
         (Shape::JoinMode, Some(AuditValue::Text(mode))) => join_mode_label(mode),
+        (Shape::Minutes, v) if let Some(name) = amount(v).and_then(super::safety::wait_name) => {
+            name.to_owned()
+        }
+        (Shape::Days, v) if let Some(name) = amount(v).and_then(super::safety::age_name) => {
+            name.to_owned()
+        }
         (_, v) => value(v),
     };
     let text =
@@ -779,6 +836,79 @@ mod tests {
         assert_eq!(describe(&all).sentence, "Ada removed all 👍 reactions");
     }
 
+    /// GEL-157: a pause of every way in says until when in its sentence,
+    /// or that it runs until resumed, and whether it covers direct
+    /// messages; resuming says so.
+    #[test]
+    fn a_pause_of_joins_says_its_end() {
+        let _de = gelabber_i18n::on_this_thread(gelabber_i18n::Locale::De);
+        let end = "2026-12-17T09:30:00Z";
+        let local = crate::screens::settings::feedback::message_time(end.parse().unwrap());
+        let pause = |until: serde_json::Value, dms: bool| {
+            entry(json!({
+                "action": "server.joins_pause",
+                "changes": {
+                    "joins_paused_until": {"old": null, "new": until},
+                    "dms_paused": {"old": false, "new": dms}
+                }
+            }))
+        };
+        assert_eq!(
+            lines(&pause(json!(end), false)),
+            (
+                format!("Ada hat Beitritte bis {local} pausiert"),
+                vec![],
+                None
+            )
+        );
+        assert_eq!(
+            lines(&pause(serde_json::Value::Null, true)),
+            (
+                "Ada hat Beitritte und neue Direktnachrichten pausiert, bis sie fortgesetzt werden"
+                    .into(),
+                vec![],
+                None
+            )
+        );
+        let resumed = entry(json!({"action": "server.joins_resume"}));
+        assert_eq!(
+            lines(&resumed),
+            ("Ada hat Beitritte fortgesetzt".into(), vec![], None)
+        );
+        let _en = gelabber_i18n::on_this_thread(gelabber_i18n::Locale::En);
+        let local = crate::screens::settings::feedback::message_time(end.parse().unwrap());
+        assert_eq!(
+            describe(&pause(json!(end), true)).sentence,
+            format!("Ada paused joins and new direct messages until {local}")
+        );
+        assert_eq!(
+            describe(&pause(serde_json::Value::Null, false)).sentence,
+            "Ada paused joins until they are resumed"
+        );
+        assert_eq!(describe(&resumed).sentence, "Ada resumed joins");
+    }
+
+    /// GEL-157: a change of the waits reads by the Safety section's labels;
+    /// a value it does not offer by its number.
+    #[test]
+    fn the_waits_read_by_their_labels() {
+        let _de = gelabber_i18n::on_this_thread(gelabber_i18n::Locale::De);
+        let e = entry(json!({
+            "action": "server.safety",
+            "changes": {
+                "wait_minutes": {"old": null, "new": 60},
+                "min_account_age_days": {"old": 7, "new": 3}
+            }
+        }));
+        assert_eq!(
+            lines(&e).1,
+            [
+                "Wartezeit für neue Mitglieder: keine → 1 Stunde",
+                "Mindestalter des Kontos: 7 Tage → 3",
+            ]
+        );
+    }
+
     /// The section on the page: the first page, "Mehr laden" with
     /// `before`, and a kind picked asks afresh with `kind`.
     #[test]
@@ -866,6 +996,8 @@ mod tests {
             "member.prune",
             "member.timeout",
             "member.timeout_lift",
+            "server.joins_pause",
+            "server.joins_resume",
             "role.create",
             "role.update",
             "role.delete",

@@ -1488,6 +1488,24 @@ fn a_dead_invite_offers_no_retry() {
     }
 }
 
+/// GEL-157: a server that pauses joins says so on the invite page, and
+/// "Erneut versuchen" stays: the pause ends.
+#[test]
+fn a_paused_server_says_it_takes_no_one_now() {
+    let _config = TempConfig::new("auth-invite-joins-paused");
+    let answer = || Reply::error(403, "joins_paused");
+    let api = invite_page(answer, answer);
+    let mut harness = launcher(&api, "/invite/k7xm2pqrstuv");
+    wait_for(&mut harness, "the paused invite", |h| {
+        painted(h, "Beitritt gerade pausiert")
+    });
+    assert!(painted(
+        &harness,
+        "Dieser Server nimmt gerade keine neuen Mitglieder auf."
+    ));
+    assert!(harness.query_by_label("Erneut versuchen").is_some());
+}
+
 /// A banned account sees why, when the ban has a reason, and that only
 /// the server's moderators can lift it; no new link to ask for (GEL-118).
 #[test]

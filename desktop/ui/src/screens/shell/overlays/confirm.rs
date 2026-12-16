@@ -4,8 +4,8 @@
 //! cannot confirm it; a neutral one starts on its confirm button.
 
 use egui::{Rect, Ui, Vec2, pos2};
-use gelabber_client::{DeleteMessages, Timeout};
-use gelabber_i18n::{chat, common, members, server_settings};
+use gelabber_client::{DeleteMessages, PauseJoins, Timeout};
+use gelabber_i18n::{chat, common, members, server_settings, servers};
 use url::Url;
 use uuid::Uuid;
 
@@ -62,6 +62,12 @@ pub enum ConfirmAction {
         user: Uuid,
         seconds: u32,
         reason: String,
+    },
+    /// A pause of every way into the server (GEL-157), for one of
+    /// [`PauseJoins::HOURS`].
+    PauseJoins {
+        server: Uuid,
+        pause: PauseJoins,
     },
     DeleteChannel {
         server: Uuid,
@@ -150,6 +156,24 @@ impl Question {
         )
     }
 
+    /// "Beitritte pausieren…" (GEL-157): how long, and whether new direct
+    /// messages pause too. Starts on an hour, without them.
+    pub fn pause_joins(server: Uuid) -> Self {
+        Self {
+            title: servers::pause_joins_title().into(),
+            message: Some(servers::pause_joins_message().into()),
+            label: servers::pause_joins_confirm().into(),
+            neutral: true,
+            action: ConfirmAction::PauseJoins {
+                server,
+                pause: PauseJoins {
+                    hours: Some(1),
+                    dms: false,
+                },
+            },
+        }
+    }
+
     /// `confirmBlock` (blocks/queries.ts, #565).
     pub fn block(user: Uuid, name: &str) -> Self {
         Self::danger(
@@ -215,6 +239,7 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx, q: &mut Question, escape: bool) -> bo
     let mut link_body;
     let mut moderation_body;
     let mut timeout_body;
+    let mut pause_body;
     let body: Option<&mut dyn FnMut(&mut Ui)> = match &mut q.action {
         ConfirmAction::OpenLink { link, trust } => {
             link_body = |ui: &mut Ui| outside(ui, link, trust);
@@ -239,6 +264,10 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx, q: &mut Question, escape: bool) -> bo
                     .show(ui);
             };
             Some(&mut timeout_body)
+        }
+        ConfirmAction::PauseJoins { pause, .. } => {
+            pause_body = |ui: &mut Ui| pause_fields(ui, pause);
+            Some(&mut pause_body)
         }
         _ => None,
     };
@@ -281,28 +310,72 @@ fn outside(ui: &mut Ui, link: &Outside, trust: &mut bool) {
     ui.add_space(16.0);
     // A long domain wraps like the address, so all of it stays in view.
     let label = chat::leave_trust(link.domain());
-    let mut job = text::job(&label, text::UI, c.text, Some(width - 28.0));
-    job.wrap.break_anywhere = true;
+    check_row(ui, "leave-trust-label", &label, trust, true);
+}
+
+/// A checkbox before its `label`, which wraps (anywhere with
+/// `break_anywhere`) and toggles it too.
+fn check_row(ui: &mut Ui, id: &str, label: &str, value: &mut bool, break_anywhere: bool) {
+    let c = Theme::of(ui.ctx()).c;
+    let width = ui.available_width();
+    let mut job = text::job(label, text::UI, c.text, Some(width - 28.0));
+    job.wrap.break_anywhere = break_anywhere;
     let block = text::Block::new(ui, job, text::UI);
     let height = block.height().max(21.0);
     let (row, _) = ui.allocate_exact_size(Vec2::new(width, height), egui::Sense::hover());
     let check = Rect::from_min_size(pos2(row.left(), row.top() + 0.5), Vec2::splat(20.0));
-    ui.put(check, Checkbox::new(trust).label(&label));
+    ui.put(check, Checkbox::new(value).label(label));
     block.paint(ui.painter(), pos2(row.left() + 28.0, row.top()));
     let hit = ui.interact(
         Rect::from_min_size(
             row.min + Vec2::new(28.0, 0.0),
             Vec2::new(block.width(), height),
         ),
-        egui::Id::unique("leave-trust-label"),
+        egui::Id::unique(id),
         egui::Sense::click(),
     );
     if hit.hovered() {
         ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
     }
     if hit.clicked() {
-        *trust = !*trust;
+        *value = !*value;
     }
+}
+
+/// The pause's lengths, one radio card each, and whether new direct
+/// messages pause too (GEL-157).
+fn pause_fields(ui: &mut Ui, pause: &mut PauseJoins) {
+    let theme = Theme::of(ui.ctx());
+    ui.add_space(16.0);
+    let label = text::Block::single(
+        ui,
+        servers::pause_joins_duration(),
+        text::UI.weight(600.0),
+        theme.c.text,
+    );
+    let shown = text::show(ui, &label);
+    crate::widgets::announce(&shown, egui::Role::Label, servers::pause_joins_duration());
+    ui.add_space(8.0);
+    ui.spacing_mut().item_spacing.y = 8.0;
+    for choice in PauseJoins::HOURS {
+        let name = match choice {
+            Some(1) => servers::pause_joins_1h(),
+            Some(6) => servers::pause_joins_6h(),
+            Some(_) => servers::pause_joins_24h(),
+            None => servers::pause_joins_until_resumed(),
+        };
+        if super::notify::radio_card(ui, name, None, pause.hours == choice, false) {
+            pause.hours = choice;
+        }
+    }
+    ui.add_space(8.0);
+    check_row(
+        ui,
+        "pause-joins-dms",
+        servers::pause_joins_dms(),
+        &mut pause.dms,
+        false,
+    );
 }
 
 /// The `ConfirmDialog` itself, for every confirm host: the answer once
@@ -583,6 +656,7 @@ fn run(ctx: &egui::Context, app: &mut AppCtx, action: &ConfirmAction) {
         } => app
             .client
             .timeout_member(server, user, seconds, reason.clone()),
+        ConfirmAction::PauseJoins { server, pause } => app.client.pause_joins(server, pause),
         ConfirmAction::DeleteChannel { server, channel } => {
             app.client.delete_channel(server, channel)
         }

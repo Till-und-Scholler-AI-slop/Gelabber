@@ -16,6 +16,7 @@ mod dm_sidebar;
 mod edges;
 pub mod friends;
 mod home;
+mod joins_pause;
 mod members;
 pub(crate) mod operator;
 pub mod operator_notice;
@@ -410,6 +411,7 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx) {
     voice::floating::show(ui, app, &route, page);
     call_bar(ui, app, screen, Some(cols));
     preview::banner(ui.ctx(), app, &route);
+    joins_pause::banner(ui.ctx(), app, &route);
     dialogs::show(ui, app);
     crate::screens::feedback::dialog::show(ui.ctx(), app);
     overlays::show(ui, app);
