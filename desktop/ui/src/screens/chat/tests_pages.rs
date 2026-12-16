@@ -699,6 +699,7 @@ fn menu_entries_follow_what_was_clicked() {
             true,
             false,
             false,
+            false,
             true
         ),
         [
@@ -715,12 +716,35 @@ fn menu_entries_follow_what_was_clicked() {
     // Someone else's message: in a server channel "An Moderation melden"
     // (GEL-136), then "Nachricht melden", before the moderator's "Löschen".
     assert_eq!(
-        menu_entries(&on(None, None), true, false, true, true, true, true),
+        menu_entries(&on(None, None), true, false, true, true, true, false, true),
         [Reply, CopyText, CopyMessageLink, Flag, Report, Delete]
     );
     assert_eq!(
-        menu_entries(&on(None, None), true, false, true, true, false, false),
+        menu_entries(
+            &on(None, None),
+            true,
+            false,
+            true,
+            true,
+            false,
+            false,
+            false
+        ),
         [Reply, CopyText, CopyMessageLink, Report]
+    );
+    // A former member's, to a moderator: "Konto sperren" after the reports
+    // and before "Löschen" (GEL-121).
+    assert_eq!(
+        menu_entries(&on(None, None), true, false, true, true, true, true, true),
+        [
+            Reply,
+            CopyText,
+            CopyMessageLink,
+            Flag,
+            Report,
+            BanAccount,
+            Delete
+        ]
     );
     assert_eq!(
         menu_entries(
@@ -728,6 +752,7 @@ fn menu_entries_follow_what_was_clicked() {
             false,
             false,
             true,
+            false,
             false,
             false,
             false

@@ -100,6 +100,17 @@ pub(super) fn overlays(
             );
         // To the server's moderators: server channels only (GEL-136).
         let can_flag = can_report && conv.server.is_some();
+        // A former member's account (GEL-121): one whose messages stay
+        // after they left or were removed, and who could come back.
+        let ban_server = conv.server.filter(|server| {
+            conv.can_ban
+                && !mine
+                && !message.author.id.is_nil()
+                && client.with_state(|s| {
+                    s.detail(*server)
+                        .is_some_and(|d| !d.members.iter().any(|m| m.user_id == message.author.id))
+                })
+        });
         let reacted: Vec<String> = message
             .reactions
             .iter()
@@ -114,6 +125,7 @@ pub(super) fn overlays(
             !message.content.is_empty(),
             can_report,
             can_flag,
+            ban_server.is_some(),
             can_delete,
         );
         let mut chosen: Option<MenuChoice> = None;
@@ -268,6 +280,18 @@ pub(super) fn overlays(
                         name: message.author.name.clone(),
                         excerpt: gelabber_client::store::excerpt(&text),
                     });
+                }
+                MenuChoice::Entry(MenuEntry::BanAccount) => {
+                    if let Some(server) = ban_server {
+                        crate::screens::shell::overlays::ask(
+                            &ctx,
+                            crate::screens::shell::overlays::Question::ban(
+                                server,
+                                message.author.id,
+                                &message.author.name,
+                            ),
+                        );
+                    }
                 }
                 MenuChoice::Entry(MenuEntry::Delete) => {
                     if ctx.input(|i| i.modifiers.shift) {
@@ -553,6 +577,8 @@ pub(super) enum MenuEntry {
     Report,
     /// Someone else's message to the server's moderators (GEL-136).
     Flag,
+    /// The account of a former member, for a moderator (GEL-121).
+    BanAccount,
     Delete,
 }
 
@@ -574,6 +600,7 @@ impl MenuEntry {
             Self::CopyMessageLink => (Icon::Link, texts::place_link_copy()),
             Self::Report => (Icon::Warning, texts::menu_report()),
             Self::Flag => (Icon::Warning, texts::menu_flag()),
+            Self::BanAccount => (Icon::Lock, texts::menu_ban_account()),
             Self::Delete => (Icon::Trash, common::delete()),
         }
     }
@@ -587,6 +614,7 @@ pub(super) fn menu_entries(
     has_text: bool,
     can_report: bool,
     can_flag: bool,
+    can_ban: bool,
     can_delete: bool,
 ) -> Vec<MenuEntry> {
     [
@@ -599,6 +627,7 @@ pub(super) fn menu_entries(
         (true, MenuEntry::CopyMessageLink),
         (can_flag, MenuEntry::Flag),
         (can_report, MenuEntry::Report),
+        (can_ban, MenuEntry::BanAccount),
         (can_delete, MenuEntry::Delete),
     ]
     .into_iter()

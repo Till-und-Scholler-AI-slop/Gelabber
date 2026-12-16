@@ -9,7 +9,7 @@ use gelabber_client::{
     ApiError, DirectoryLanguage, JoinMode, JoinRequest, Listing, ListingSettings,
     ListingSettingsBody, ServerDetail,
 };
-use gelabber_i18n::{common, server_settings as texts};
+use gelabber_i18n::{common, members as moderation, server_settings as texts};
 use uuid::Uuid;
 
 use super::Load;
@@ -17,7 +17,8 @@ use crate::app::AppCtx;
 use crate::rules::{Failure, FormErrors, failure_message};
 use crate::screens::auth::form_error;
 use crate::screens::measure;
-use crate::screens::settings::controls::{self, Status};
+use crate::screens::settings::controls::{self, Confirm, Status};
+use crate::screens::shell::overlays::confirm::Moderation;
 use crate::task::{Pending, poll};
 use crate::text::{self, Block};
 use crate::theme::{Theme, corner, mix, space};
@@ -31,8 +32,17 @@ const FORM_WIDTH: f32 = 560.0;
 /// The form's fields in focus order, for a refused save.
 const FIELDS: [&str; 4] = ["listed", "description", "language", "join_mode"];
 
-/// An answer to a request (accept or decline) on its way.
+/// An answer to a request on its way.
 type Answer = Pending<Result<(), ApiError>>;
+
+/// What a moderator does with a request.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Reply {
+    Accept,
+    Decline,
+    /// Bans the account, which also deletes its request (GEL-121).
+    Ban,
+}
 
 /// The listing form's draft.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -129,8 +139,10 @@ pub(super) struct Directory {
     seen: Option<u64>,
     /// The pending requests: from the queue just read, or the last `jq`.
     count: Option<i64>,
-    /// An answer in flight: whose request, and whether it accepts.
-    answer: Option<(Uuid, bool, Answer)>,
+    /// An answer in flight: whose request, and which.
+    answer: Option<(Uuid, Reply, Answer)>,
+    /// Whose request the ban question is about.
+    banning: Option<Uuid>,
     queue_status: Status,
     /// When the section opened: "vor 2 Stunden" needs no live clock.
     opened_at: Option<chrono::DateTime<chrono::Utc>>,
@@ -158,7 +170,8 @@ fn reload_requests(app: &AppCtx, d: &mut Directory, server: Uuid) {
 }
 
 /// Loads what the section shows and takes the answers; `shown` while the
-/// caller sees the section, `owner` for the listing form.
+/// caller sees the section, `owner` for the listing form. True once a ban
+/// went through, for the ban list.
 pub(super) fn poll_loads(
     ui: &Ui,
     app: &mut AppCtx,
@@ -166,10 +179,10 @@ pub(super) fn poll_loads(
     detail: &ServerDetail,
     shown: bool,
     owner: bool,
-) {
+) -> bool {
     let server = detail.server.id;
     if !shown {
-        return;
+        return false;
     }
     if d.opened_at.is_none() {
         d.opened_at = Some(chrono::Utc::now());
@@ -215,11 +228,29 @@ pub(super) fn poll_loads(
             Err(e) => d.errors.from_failure(&Failure::from_api(&e), &FIELDS),
         }
     }
+    // The ban question of a request: the same as a member's ban.
+    if let Some(user) = d.banning
+        && let Some((yes, moderation)) =
+            controls::answer_moderation(ui.ctx(), &format!("request-ban:{user}"))
+    {
+        d.banning = None;
+        if yes {
+            d.queue_status.clear();
+            let http = app.client.http().clone();
+            let pending = Pending::spawn(app.client, async move {
+                let delete = moderation.delete.unwrap_or_default();
+                http.ban(server, user, Some(&moderation.reason), delete)
+                    .await
+            });
+            d.answer = Some((user, Reply::Ban, pending));
+        }
+    }
+    let mut banned = false;
     let answered = d
         .answer
         .as_mut()
-        .and_then(|(user, accept, pending)| pending.take().map(|result| (*user, *accept, result)));
-    if let Some((user, accept, result)) = answered {
+        .and_then(|(user, reply, pending)| pending.take().map(|result| (*user, *reply, result)));
+    if let Some((user, reply, result)) = answered {
         d.answer = None;
         match result {
             Ok(()) => {
@@ -228,8 +259,10 @@ pub(super) fn poll_loads(
                     list.retain(|r| r.user_id != user);
                     d.count = Some(list.len() as i64);
                 }
-                if accept {
-                    app.client.refresh_server(server);
+                match reply {
+                    Reply::Accept => app.client.refresh_server(server),
+                    Reply::Ban => banned = true,
+                    Reply::Decline => {}
                 }
             }
             Err(e) => d.queue_status.error(
@@ -247,6 +280,7 @@ pub(super) fn poll_loads(
         ui.ctx()
             .request_repaint_after(std::time::Duration::from_millis(100));
     }
+    banned
 }
 
 /// The section's body under its heading: the owner's form, then the queue.
@@ -632,49 +666,72 @@ fn queue(ui: &mut Ui, app: &mut AppCtx, d: &mut Directory, detail: &ServerDetail
     let top = ui.cursor().min;
     crate::widgets::rule_h(ui.painter(), c.border, top.x..=top.x + width, top.y);
     ui.add_space(1.0);
-    let busy = d.answer.as_ref().map(|(user, accept, _)| (*user, *accept));
+    let busy = d.answer.as_ref().map(|(user, reply, _)| (*user, *reply));
     for request in &list {
-        if let Some(accept) = request_row(ui, app, request, now, busy, width) {
-            d.queue_status.clear();
-            let http = app.client.http().clone();
-            let user = request.user_id;
-            let pending = Pending::spawn(app.client, async move {
-                if accept {
-                    http.accept_join_request(server, user).await
-                } else {
-                    http.decline_join_request(server, user).await
-                }
-            });
-            d.answer = Some((user, accept, pending));
+        let user = request.user_id;
+        match request_row(ui, app, request, now, busy, width) {
+            Some(Reply::Ban) => {
+                d.banning = Some(user);
+                controls::ask(
+                    ui.ctx(),
+                    Confirm::moderation(
+                        &format!("request-ban:{user}"),
+                        moderation::moderation_ban_title(&request.name),
+                        Some(moderation::moderation_ban_message()),
+                        moderation::moderation_ban(),
+                        Moderation::ban(),
+                    ),
+                );
+            }
+            Some(reply) => {
+                d.queue_status.clear();
+                let http = app.client.http().clone();
+                let pending = Pending::spawn(app.client, async move {
+                    if reply == Reply::Accept {
+                        http.accept_join_request(server, user).await
+                    } else {
+                        http.decline_join_request(server, user).await
+                    }
+                });
+                d.answer = Some((user, reply, pending));
+            }
+            None => {}
         }
     }
 }
 
 /// One request: avatar, "Kai · vor 2 Stunden" and the message, then
-/// Annehmen and Ablehnen. `Some(accept)` when one was pressed.
+/// Annehmen, Ablehnen and Sperren (GEL-121). The one pressed.
 fn request_row(
     ui: &mut Ui,
     app: &AppCtx,
     request: &JoinRequest,
     now: chrono::DateTime<chrono::Utc>,
-    busy: Option<(Uuid, bool)>,
+    busy: Option<(Uuid, Reply)>,
     width: f32,
-) -> Option<bool> {
+) -> Option<Reply> {
     let theme = Theme::of(ui.ctx());
     let c = &theme.c;
     let accept_label = texts::join_requests_accept();
     let decline_label = texts::join_requests_decline();
-    let pending = |accept: bool| busy == Some((request.user_id, accept));
+    let ban_label = moderation::moderation_ban();
+    let pending = |reply: Reply| busy == Some((request.user_id, reply));
     let accept = Button::new(accept_label)
         .small()
         .primary()
         .disabled(busy.is_some())
-        .pending(pending(true).then_some(accept_label));
+        .pending(pending(Reply::Accept).then_some(accept_label));
     let decline = Button::new(decline_label)
         .small()
         .disabled(busy.is_some())
-        .pending(pending(false).then_some(decline_label));
-    let actions_w = accept.natural_width(ui) + 8.0 + decline.natural_width(ui);
+        .pending(pending(Reply::Decline).then_some(decline_label));
+    let ban = Button::new(ban_label)
+        .small()
+        .variant(crate::widgets::ButtonVariant::DangerOutline)
+        .disabled(busy.is_some())
+        .pending(pending(Reply::Ban).then_some(ban_label));
+    let actions_w =
+        accept.natural_width(ui) + 8.0 + decline.natural_width(ui) + 8.0 + ban.natural_width(ui);
     let text_w = (width - 32.0 - 12.0 - 12.0 - actions_w).max(40.0);
     // A request that came in since the section opened is clamped to it.
     let at = request.created_at.min(now);
@@ -708,28 +765,27 @@ fn request_row(
     if let Some(message) = &message {
         message.paint(&painter, pos2(x, y));
     }
-    let accept_w = accept.natural_width(ui);
-    let decline_w = decline.natural_width(ui);
-    let bx = left + width - actions_w;
-    let accept_rect = Rect::from_min_size(pos2(bx, mid - 16.0), vec2(accept_w, 32.0));
-    let decline_rect =
-        Rect::from_min_size(pos2(bx + accept_w + 8.0, mid - 16.0), vec2(decline_w, 32.0));
-    let accepted = ui.put(accept_rect, accept.width(accept_w));
-    let declined = ui.put(decline_rect, decline.width(decline_w));
-    // `aria-describedby` the person's name.
-    for response in [&accepted, &declined] {
+    let mut x = left + width - actions_w;
+    let mut place = |button: Button<'_>| {
+        let w = button.natural_width(ui);
+        let at = Rect::from_min_size(pos2(x, mid - 16.0), vec2(w, 32.0));
+        x += w + 8.0;
+        let response = ui.put(at, button.width(w));
+        // `aria-describedby` the person's name.
         let name = request.name.clone();
         ui.ctx()
             .accesskit_node_builder(response.id, |node| node.set_description(name));
-    }
+        response.clicked()
+    };
+    let pressed = [
+        (place(accept), Reply::Accept),
+        (place(decline), Reply::Decline),
+        (place(ban), Reply::Ban),
+    ];
     ui.allocate_rect(rect, Sense::hover());
-    if accepted.clicked() {
-        Some(true)
-    } else if declined.clicked() {
-        Some(false)
-    } else {
-        None
-    }
+    pressed
+        .into_iter()
+        .find_map(|(clicked, reply)| clicked.then_some(reply))
 }
 
 #[cfg(test)]
@@ -881,6 +937,12 @@ mod tests {
                     write();
                     answered.store(true, Ordering::SeqCst);
                     Some(Reply::status(204, Value::Null))
+                }
+                // A ban deletes the account's request too.
+                ("POST", p) if p == format!("{base}/ban") => {
+                    write();
+                    answered.store(true, Ordering::SeqCst);
+                    Some(Reply::json(Value::Null))
                 }
                 _ => workspace(method, path),
             }
@@ -1079,6 +1141,39 @@ mod tests {
             h.query_by_label("Annehmen").is_none()
         });
         assert!(sent_to(&sent, &accept).is_some());
+    }
+
+    /// "Sperren" on a request asks the member ban's question and bans the
+    /// account, which leaves the queue; the ban list is read again
+    /// (GEL-121).
+    #[test]
+    fn a_moderator_bans_the_account_of_a_request() {
+        let _config = TempConfig::new("directory-ban");
+        let sent = Sent::default();
+        let stand = Stand {
+            role: "member",
+            permissions: json!(["moderate_members"]),
+            directory: Some(true),
+            settings: settings(true, "Gemütlich.", json!("de"), false),
+        };
+        let api = api(stand, Arc::clone(&sent));
+        let mut harness = launcher(&api, &route());
+        open_section(&mut harness);
+        let bans = format!("GET /servers/{HOME}/bans");
+        let asked = |api: &FakeApi| api.seen.lock().iter().filter(|r| **r == bans).count();
+        wait_for(&mut harness, "the ban list", |_| asked(&api) == 1);
+        click_role(&mut harness, Role::Button, "Sperren");
+        crate::app::testkit::wait_for_label(&mut harness, "Kai sperren?");
+        harness.get_by_label("Nachrichten löschen");
+        click_last(&mut harness, Role::Button, "Sperren");
+        let ban = format!("POST /servers/{HOME}/ban");
+        wait_for(&mut harness, "the ban", |_| api.saw(&ban));
+        let body: Value = serde_json::from_str(&sent_to(&sent, &ban).unwrap()).unwrap();
+        assert_eq!(body, json!({"user_id": KAI, "delete_messages_seconds": 0}));
+        wait_for(&mut harness, "the row to go", |h| {
+            h.query_by_label("Annehmen").is_none()
+        });
+        wait_for(&mut harness, "the ban list again", |_| asked(&api) == 2);
     }
 
     /// Without the right, or while the status is not known (its check
