@@ -242,6 +242,35 @@ pub fn notification_text(
     }
 }
 
+/// An official message from the operators (GEL-191): titled by their
+/// conversation "{instance} (Operator)" in full, its text unless the
+/// account hides it, then only that a message came.
+pub fn operator_text(hide: bool, instance: &str, content: &str) -> NotificationText {
+    let body = if hide {
+        gelabber_i18n::app::notify_new_message().to_owned()
+    } else {
+        preview_text(
+            &crate::screens::chat::markdown::plain_text(content),
+            false,
+            false,
+        )
+    };
+    NotificationText {
+        title: gelabber_i18n::dms::operator_title(instance),
+        body,
+        title_many: None,
+        body_many: None,
+        no_count: hide,
+    }
+}
+
+/// The tag of the official messages' notification (GEL-191): one per
+/// account, under its prefix ([`tag_of`]), so a change of account takes
+/// it down with the rest.
+pub fn operator_tag(user: Uuid) -> String {
+    format!("{}operator", tag_of(user, None))
+}
+
 /// `createNotificationDedupe`: each message once per account.
 pub struct Dedupe {
     seen: HashSet<(Uuid, Uuid)>,

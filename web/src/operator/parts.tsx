@@ -23,6 +23,7 @@ import { ServerIconFace } from "../components/ServerIcon.tsx";
 import { tileInitials, tileTone } from "../components/initials.ts";
 import { isPlainClick } from "../components/plainClick.ts";
 import { Button } from "../components/ui/Button.tsx";
+import { Checkbox } from "../components/ui/Checkbox.tsx";
 import { IconButton } from "../components/ui/IconButton.tsx";
 import { Input } from "../components/ui/Input.tsx";
 import { useT } from "../i18n/catalog.ts";
@@ -233,17 +234,25 @@ export type ReasonRequest = {
   required: boolean;
   /** Also asks for an optional end, the API's `until` (GEL-176). */
   until?: boolean;
+  /** Also offers to send the notice as an official message in the app,
+   * the API's `message` (GEL-191). */
+  officialMessage?: boolean;
   confirmLabel: string;
   danger?: boolean;
-  /** Sends it, with the end as RFC 3339 in UTC or `null` for none; a throw
-   * keeps the dialog open with the error in it. */
-  submit: (text: string, until: string | null) => Promise<unknown>;
+  /** Sends it, with the end as RFC 3339 in UTC or `null` for none, and
+   * whether the official message was asked for; a throw keeps the dialog
+   * open with the error in it. */
+  submit: (
+    text: string,
+    until: string | null,
+    message: boolean,
+  ) => Promise<unknown>;
 };
 
 /**
- * Asks for a reason (blocking, delisting, disabling; with an optional end)
- * or a note (closing a report) and sends it. One line: the API refuses line
- * breaks in both.
+ * Asks for a reason (blocking, delisting, disabling; with an optional end
+ * and the offer of an official message) or a note (closing a report) and
+ * sends it. One line: the API refuses line breaks in both.
  */
 export function ReasonDialog({
   request,
@@ -286,6 +295,7 @@ function ReasonForm({
   const [text, setText] = useState("");
   /** The end as the `datetime-local` field holds it. */
   const [end, setEnd] = useState("");
+  const [message, setMessage] = useState(false);
   const [pending, setPending] = useState(false);
   const { errors, clearField, setFields, fromError } = useFormErrors(form);
   const id = `operator-${request.field}`;
@@ -307,7 +317,7 @@ function ReasonForm({
     }
     setPending(true);
     try {
-      await request.submit(value, until);
+      await request.submit(value, until, message);
       onClose();
     } catch (error) {
       fromError(error);
@@ -354,6 +364,13 @@ function ReasonForm({
             clearField("until");
           }}
           error={errors.fields.until}
+        />
+      ) : null}
+      {request.officialMessage ? (
+        <Checkbox
+          label={t("dialogs.officialMessage")}
+          checked={message}
+          onChange={(event) => setMessage(event.target.checked)}
         />
       ) : null}
       <FormError message={errors.form} reference={errors.reference} />

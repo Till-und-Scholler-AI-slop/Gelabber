@@ -120,6 +120,10 @@ crate::strings! {
         | "This file type isn’t allowed.";
     field_error_role_name_taken = "Diesen Namen hat schon eine Rolle."
         | "A role already has this name.";
+    // A display name ending in "(Operator)" (GEL-191): only the operators'
+    // official messages carry it.
+    field_error_name_reserved = "Namen, die auf „(Operator)“ enden, sind den Betreibern vorbehalten."
+        | "Names ending in “(Operator)” are reserved for the operators.";
     field_error_too_many_roles = "Ein Server hat höchstens 50 Rollen."
         | "A server has at most 50 roles.";
     field_error_reaction_limit = "Eine Nachricht kann höchstens 20 verschiedene Reaktionen haben."

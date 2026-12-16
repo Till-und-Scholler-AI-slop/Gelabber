@@ -86,6 +86,10 @@ export function MessageToasts() {
               }
               onClick={() => {
                 dismiss(toast.id);
+                if (toast.operator) {
+                  void navigate({ to: "/d/operator" });
+                  return;
+                }
                 if (toast.dm) {
                   void navigate({
                     to: "/d/$channelId",

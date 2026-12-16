@@ -26,6 +26,7 @@ import { DmChannelPage } from "./pages/DmChannelPage.tsx";
 import { DmIndexPage } from "./pages/DmIndexPage.tsx";
 import { FriendsPage } from "./friends/FriendsPage.tsx";
 import { RequestsPage } from "./friends/RequestsPage.tsx";
+import { OperatorConversationPage } from "./operatorMessages/OperatorConversation.tsx";
 import { validateFriendsSearch } from "./friends/search.ts";
 import { AppPlaceholder, AuthLayout } from "./pages/AuthLayout.tsx";
 import { ForgotPasswordPage } from "./pages/ForgotPasswordPage.tsx";
@@ -398,6 +399,13 @@ const dmRequestsRoute = createRoute({
   component: RequestsPage,
 });
 
+/** The operators' official messages (GEL-191): read-only. */
+const operatorMessagesRoute = createRoute({
+  getParentRoute: () => workspaceLayout,
+  path: "/d/operator",
+  component: OperatorConversationPage,
+});
+
 /**
  * Guard for the operator area: anyone who is not an operator, and every
  * unknown page, gets "not found", so the area is not confirmed to exist.
@@ -524,6 +532,7 @@ const routeTree = rootRoute.addChildren([
     dmIndexRoute,
     friendsRoute,
     dmRequestsRoute,
+    operatorMessagesRoute,
     dmRoute,
     operatorRoute,
     operatorPageRoute,

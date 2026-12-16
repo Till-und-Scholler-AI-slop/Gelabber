@@ -91,6 +91,33 @@ fn register_waits_out_a_rate_limit() {
     assert_cooldown(&mut harness);
 }
 
+/// A name ending in "(Operator)" is the operators' (GEL-191): the
+/// server's `{"name": "reserved"}` says so under the field.
+#[test]
+fn register_says_an_operator_name_is_reserved() {
+    let _config = TempConfig::new("auth-register-reserved");
+    let api = FakeApi::start(false, |method, at, _| {
+        (method == "POST" && at == "/auth/register").then(|| {
+            Reply::status(
+                422,
+                serde_json::json!({"error": "validation_failed", "message": "validation_failed",
+                                   "fields": {"name": "reserved"}}),
+            )
+        })
+    });
+    let mut harness = launcher(&api, "/register");
+    wait_for_label(&mut harness, "Name");
+    type_into(&mut harness, "Name", "gelabber.example.org (Operator)");
+    type_into(&mut harness, "E-Mail-Adresse", "lena@example.test");
+    type_into(&mut harness, "Passwort", "parity-pass-123");
+    click_role(&mut harness, Role::Button, "Registrieren");
+    // The field's description says why.
+    wait_for(&mut harness, "the reserved name", |h| {
+        input(h, "Name").accesskit_node().description().as_deref()
+            == Some("Namen, die auf „(Operator)“ enden, sind den Betreibern vorbehalten.")
+    });
+}
+
 #[test]
 fn forgot_password_waits_out_a_rate_limit() {
     let _config = TempConfig::new("auth-forgot-limit");

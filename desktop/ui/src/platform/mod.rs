@@ -424,6 +424,7 @@ impl Platform {
                 server_now: client.http().server_now(),
                 joined,
                 deafened,
+                operator_open: *app.nav().route() == crate::route::Route::OperatorMessages,
             },
         );
         if outcome.focus {

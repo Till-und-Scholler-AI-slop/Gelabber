@@ -49,11 +49,7 @@ export type AccountStatus = "active" | "pending" | "unconfirmed" | "disabled";
  * `due`: accounts the retention rule deletes (GEL-183).
  */
 export type AccountFilter =
-  | "all"
-  | "disabled"
-  | "pending"
-  | "unconfirmed"
-  | "due";
+  "all" | "disabled" | "pending" | "unconfirmed" | "due";
 
 export type Account = {
   id: string;
@@ -86,6 +82,19 @@ export type Account = {
    * it out (remove in v0.21).
    */
   deletion_due_on?: string | null;
+  /** How many official messages the operators sent it (GEL-191). Absent
+   * from a v0.19 server (remove in v0.21). */
+  messages_sent?: number;
+};
+
+/** An official message as the operators see it (GEL-191). */
+export type OperatorMessageSent = {
+  id: string;
+  /** Markdown, as in messages. */
+  content: string;
+  created_at: string;
+  /** The operator's address, or `system`. */
+  sent_by: string;
 };
 
 export type AccountPage = Page & { accounts: Account[] };
@@ -128,8 +137,13 @@ export type ServerAdminPage = Page & { servers: ServerAdmin[] };
 
 /** Blocking or delisting a server, disabling an account (GEL-176): the
  * reason is required, 1 to 500 characters; `until` is RFC 3339 in UTC, or
- * `null` for no end. */
-export type MeasureInput = { reason: string; until: string | null };
+ * `null` for no end. `message`: the notice also goes to the app as an
+ * official message (GEL-191); left out, it goes only by mail. */
+export type MeasureInput = {
+  reason: string;
+  until: string | null;
+  message?: true;
+};
 
 export type ServerQuery = {
   q?: string;

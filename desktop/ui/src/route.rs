@@ -23,6 +23,9 @@ pub enum Route {
     Friends,
     /// `/d/requests` (#563): incoming message requests.
     DmRequests,
+    /// `/d/operator` (GEL-191): the official messages from the operators,
+    /// read-only.
+    OperatorMessages,
     Dm(Uuid),
     Profile,
     NotFound(String),
@@ -141,6 +144,7 @@ impl Route {
             ["d"] => Self::Dms,
             ["d", "friends"] => Self::Friends,
             ["d", "requests"] => Self::DmRequests,
+            ["d", "operator"] => Self::OperatorMessages,
             ["d", c] => id(c).map_or_else(|| Self::NotFound(path.to_owned()), Self::Dm),
             ["s", s] => id(s).map_or_else(|| Self::NotFound(path.to_owned()), Self::Server),
             ["s", s, "settings"] => {
@@ -182,6 +186,7 @@ impl Route {
             Self::Dms => "/d".into(),
             Self::Friends => "/d/friends".into(),
             Self::DmRequests => "/d/requests".into(),
+            Self::OperatorMessages => "/d/operator".into(),
             Self::Dm(c) => format!("/d/{c}"),
             Self::Profile => "/profile".into(),
             Self::NotFound(p) => p.clone(),
@@ -232,6 +237,7 @@ mod tests {
             Route::Dms,
             Route::Friends,
             Route::DmRequests,
+            Route::OperatorMessages,
             Route::Dm(c),
             Route::Invite("abc".into()),
         ] {

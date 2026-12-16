@@ -78,7 +78,7 @@ pub(super) fn follow_route(ctx: &egui::Context, client: &gelabber_client::Client
     };
     let dms = matches!(
         route,
-        Route::Dms | Route::Friends | Route::DmRequests | Route::Dm(_)
+        Route::Dms | Route::Friends | Route::DmRequests | Route::OperatorMessages | Route::Dm(_)
     );
     s.overlay = match s.overlay.take() {
         Some(Overlay::Member(m)) if Some(m.server()) != server => None,

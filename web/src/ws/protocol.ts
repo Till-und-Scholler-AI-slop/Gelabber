@@ -198,6 +198,14 @@ export type AccountFrame =
       op: "oc";
     }
   | {
+      /** The account's official messages from the operators changed
+       * (GEL-191): fetch `/api/me/operator-messages` again. With `m` a new
+       * one arrived, to announce like a direct message; `m` is checked
+       * where it is applied. */
+      op: "om";
+      m?: unknown;
+    }
+  | {
       /** The call moved to another device of the account (GEL-304), to
        * channel `c` of server `s`: this socket lost its seat. */
       op: "vm";
@@ -284,6 +292,7 @@ export function decode(raw: string): ServerFrame | null {
     op === "pf" ||
     op === "nt" ||
     op === "oc" ||
+    op === "om" ||
     op === "vm"
   ) {
     if (op === "p") return presenceFrame(value as PresenceFrame);

@@ -1376,6 +1376,25 @@ impl Http {
         Ok(self.get::<NoticeAnswer>("/notice").await?.notice)
     }
 
+    // ---------------------------------------------------- operator messages
+
+    /// `GET /api/me/operator-messages` (GEL-191): the account's official
+    /// messages from the operators. A server before v0.20 has no such
+    /// route and answers 404, which means none (remove in v0.21).
+    pub async fn operator_messages(&self) -> Result<Option<OperatorMessages>> {
+        match self.get::<OperatorMessages>("/me/operator-messages").await {
+            Ok(answer) => Ok(Some(answer)),
+            Err(error) if error.status() == Some(404) => Ok(None),
+            Err(error) => Err(error),
+        }
+    }
+
+    /// `PUT /api/me/operator-messages/read` (GEL-191): all of them read.
+    pub async fn read_operator_messages(&self) -> Result<()> {
+        self.send_empty(Method::PUT, "/me/operator-messages/read")
+            .await
+    }
+
     pub async fn withdraw_request(&self, server: Uuid) -> Result<()> {
         self.send_empty(
             Method::DELETE,
@@ -1651,6 +1670,39 @@ mod tests {
         assert_eq!(up.kind, NoticeKind::Outage);
         assert_eq!(notice(ok(r#"{"notice":null}"#)).unwrap(), None);
         let failed = notice(
+            "HTTP/1.1 500 Internal Server Error\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+        );
+        assert_eq!(failed.unwrap_err().status(), Some(500));
+    }
+
+    /// `GET /api/me/operator-messages` (GEL-191): the conversation, and
+    /// none from a v0.19 server, which has no such route. Any other
+    /// failure stays one.
+    #[test]
+    fn official_messages_of_an_older_server_are_none() {
+        let runtime = tokio::runtime::Runtime::new().unwrap();
+        let read = |reply: &'static str| {
+            let (base, seen) = serve(reply);
+            let answer = runtime.block_on(Http::new(&base).unwrap().operator_messages());
+            let head = seen.lock()[0].clone();
+            assert!(head.starts_with("GET /api/me/operator-messages "), "{head}");
+            answer
+        };
+        let body = r#"{"instance":"gelabber.example.org","contact":null,"unread":1,"messages":[{"id":"00000000-0000-0000-0000-000000000007","content":"Hallo","created_at":"2026-12-16T10:00:00Z","read":false}]}"#;
+        let ok: &'static str = Box::leak(
+            format!(
+                "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                body.len()
+            )
+            .into_boxed_str(),
+        );
+        let messages = read(ok).unwrap().unwrap();
+        assert_eq!(messages.unread, 1);
+        assert_eq!(messages.messages[0].id, Uuid::from_u128(7));
+        let older =
+            read("HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
+        assert_eq!(older.unwrap(), None);
+        let failed = read(
             "HTTP/1.1 500 Internal Server Error\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
         );
         assert_eq!(failed.unwrap_err().status(), Some(500));

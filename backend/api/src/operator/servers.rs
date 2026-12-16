@@ -23,12 +23,13 @@ use super::access::Operator;
 use super::accounts::{PAGE, offset, search_pattern};
 use super::audit::{self, Action, Targets};
 use super::measure::{self, MeasureBody};
+use super::messages;
 use super::report_notices::{self, Addressed, ClosedBy};
 use crate::auth::validate;
 use crate::directory::state_of;
 use crate::error::{ApiError, FieldErrors};
 use crate::gateway::Recheck;
-use crate::i18n::Locale;
+use crate::i18n::{self, Locale};
 use crate::json::Body;
 use crate::mail::Mail;
 use crate::path::Id;
@@ -390,6 +391,13 @@ async fn delist(
     }
     report_notices::announce(&state, notices, ClosedBy::Operator).await;
     if !delisted && let Some(owner) = owner {
+        if imposed.message {
+            let kind = i18n::measure::Kind::Delisted {
+                server_name: &server.name,
+            };
+            let to = (server.owner.id, owner.1);
+            messages::after_measure(&state, &op, to, kind, &imposed).await;
+        }
         let notice = measure::notice(&state, &imposed);
         let mail = Mail::ServerDelisted {
             server_name: server.name.clone(),
@@ -492,6 +500,13 @@ async fn block(
 
     if let Some((members, channel_ids)) = removal {
         if let Some(owner) = owner {
+            if imposed.message {
+                let kind = i18n::measure::Kind::Blocked {
+                    server_name: &server.name,
+                };
+                let to = (server.owner.id, owner.1);
+                messages::after_measure(&state, &op, to, kind, &imposed).await;
+            }
             let mail = Mail::ServerBlocked {
                 server_name: server.name.clone(),
                 notice: measure::notice(&state, &imposed),

@@ -3,8 +3,9 @@
 //! session, `404` for anyone who is not an operator. The one route outside
 //! the area, `POST /api/servers/{id}/reports`, lives in [`reports`] beside
 //! the operators' side of reports, `GET /api/notice` in [`notice`]
-//! beside publishing it, and the reporters' notices that a report was
-//! handled in [`report_notices`].
+//! beside publishing it, the reporters' notices that a report was
+//! handled in [`report_notices`], and an account's official messages from
+//! the operators (`/api/me/operator-messages`) in [`messages`].
 
 pub mod access;
 pub mod accounts;
@@ -12,6 +13,7 @@ pub mod admission;
 pub mod audit;
 pub mod invitations;
 pub mod measure;
+pub mod messages;
 pub mod notice;
 pub mod report_mail;
 pub mod report_notices;
@@ -40,6 +42,7 @@ pub fn router() -> Router<AppState> {
         .route("/api/operator", get(overview))
         .merge(accounts::router())
         .merge(invitations::router())
+        .merge(messages::router())
         .merge(notice::router())
         .merge(report_mail::router())
         .merge(servers::router())

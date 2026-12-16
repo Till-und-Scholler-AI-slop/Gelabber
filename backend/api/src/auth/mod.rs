@@ -311,7 +311,7 @@ async fn register(
     transport_allowed(&state, &headers)?;
     let mut errors = FieldErrors::new();
     let email = validate::new_email(&body.email, &mut errors);
-    let name = validate::name(&body.name, &mut errors);
+    let name = validate::display_name(&body.name, None, &mut errors);
     let pw = validate::password(&body.password, &mut errors);
     let locale = match body.locale.as_deref() {
         Some(raw) => Locale::parse(raw).or_else(|| {

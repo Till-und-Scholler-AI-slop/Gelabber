@@ -89,6 +89,8 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx, rect: Rect, active: Option<Uuid>) {
     );
 
     let nav_bottom = friend_nav(ui, app, rect);
+    // The official messages, pinned above the conversations (GEL-191).
+    let nav_bottom = super::operator_messages::entry(ui, app, rect, nav_bottom);
     let dms = app.client.with_state(|s| s.dms.clone());
     let list = Rect::from_min_max(
         pos2(rect.left(), nav_bottom),

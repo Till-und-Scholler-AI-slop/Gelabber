@@ -1,5 +1,5 @@
 // What an operator can do to an account on the Konten page: write to it,
-// disable it (a dialog with a reason and an optional end, GEL-176) or
+// directly or officially (GEL-191), disable it (a dialog with a reason and an optional end, GEL-176) or
 // enable it again, delete it (GEL-179), and for an address that was never
 // confirmed, mail a new link or mark it confirmed (GEL-40). An operator's
 // account can be neither disabled nor deleted here: who is one is set by
@@ -12,6 +12,10 @@ import type { MenuEntry } from "../components/rowMenuEntries.ts";
 import { notify } from "../components/toasts.ts";
 import { translate } from "../i18n/catalog.ts";
 import { operator } from "../i18n/catalogs/operator.ts";
+import {
+  SendOfficialMessageDialog,
+  SentOfficialMessagesDialog,
+} from "./OfficialMessageDialogs.tsx";
 import { DeleteAccountDialog, type DeleteTarget } from "./OwnershipDialogs.tsx";
 import * as remote from "./api.ts";
 import { ReasonDialog, type ReasonRequest } from "./parts.tsx";
@@ -19,9 +23,10 @@ import { useOperatorOverview, useOperatorRefresh } from "./queries.ts";
 import {
   askThenRun,
   measureFields,
+  measureInput,
   useMessagePerson,
 } from "./serverActions.tsx";
-import type { Account } from "./types.ts";
+import type { Account, Person } from "./types.ts";
 
 export type AccountTarget = Pick<
   Account,
@@ -31,6 +36,9 @@ export type AccountTarget = Pick<
 export type AccountHandlers = {
   /** Absent for your own account. */
   message?: () => void;
+  /** An official message in the app (GEL-191); absent for your own
+   * account. */
+  official?: () => void;
   disable: () => void;
   enable: () => void;
   /** Absent while the instance sends no mail. */
@@ -41,7 +49,8 @@ export type AccountHandlers = {
 };
 
 /**
- * A row's menu. An unconfirmed address that is not disabled can get a new
+ * A row's menu. Any other account can be written to, directly or
+ * officially (GEL-191). An unconfirmed address that is not disabled can get a new
  * link, and be marked confirmed unless it is a pending registration. A
  * disabled account can be enabled; any other can be disabled unless it is
  * an operator's. Any account but an operator's can be deleted. Empty when
@@ -57,6 +66,12 @@ export function accountMenuEntries(
       kind: "item",
       label: translate(operator, "accounts.menu.message"),
       onSelect: on.message,
+    });
+  if (on.official)
+    entries.push({
+      kind: "item",
+      label: translate(operator, "accounts.menu.official"),
+      onSelect: on.official,
     });
   if (!account.email_verified && account.status !== "disabled") {
     const help: MenuEntry[] = [];
@@ -122,9 +137,12 @@ export function disableRequest(
     ...measureFields(),
     confirmLabel: translate(operator, "accounts.menu.disable"),
     danger: true,
-    submit: async (reason, until) => {
+    submit: async (reason, until, message) => {
       try {
-        await remote.disableAccount(account.id, { reason, until });
+        await remote.disableAccount(
+          account.id,
+          measureInput(reason, until, message),
+        );
       } finally {
         refresh();
       }
@@ -190,8 +208,11 @@ export function useAccountActions() {
   const mail = useOperatorOverview().data?.mail === true;
   const [request, setRequest] = useState<ReasonRequest | null>(null);
   const [deleting, setDeleting] = useState<DeleteTarget | null>(null);
+  const [writing, setWriting] = useState<Person | null>(null);
+  const [reading, setReading] = useState<Person | null>(null);
   const handlers = (account: AccountTarget): AccountHandlers => ({
     message: account.id !== me ? () => message(account.id) : undefined,
+    official: account.id !== me ? () => setWriting(account) : undefined,
     disable: () => setRequest(disableRequest(account, refresh)),
     enable: () => void enableAccount(account, refresh),
     resend: mail ? () => void resendConfirmation(account, refresh) : undefined,
@@ -200,9 +221,20 @@ export function useAccountActions() {
   });
   return {
     handlers,
+    /** The official messages sent to the account. */
+    showSent: setReading,
     dialog: (
       <>
         <ReasonDialog request={request} onClose={() => setRequest(null)} />
+        <SendOfficialMessageDialog
+          account={writing}
+          onClose={() => setWriting(null)}
+          onSent={refresh}
+        />
+        <SentOfficialMessagesDialog
+          account={reading}
+          onClose={() => setReading(null)}
+        />
         <DeleteAccountDialog
           account={deleting}
           onClose={() => setDeleting(null)}

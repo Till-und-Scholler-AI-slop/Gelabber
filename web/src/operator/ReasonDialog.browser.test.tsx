@@ -106,6 +106,22 @@ describe("the block dialog", () => {
     expect(fixture.notify).toHaveBeenCalledWith("Abend ist gesperrt.");
   });
 
+  // GEL-191: the notice may also go to the app as an official message.
+  it("sends the notice as an official message only when asked to", async () => {
+    const { dialog, reason, submit, onClose } = await blockDialog();
+    const official = dialog.getByRole("checkbox", {
+      name: "Auch als offizielle Nachricht in der App senden",
+    });
+    await expect.element(official).not.toBeChecked();
+    await userEvent.fill(reason, "Spam-Links");
+    await userEvent.click(official);
+    await userEvent.click(submit);
+    await vi.waitFor(() => expect(onClose).toHaveBeenCalled());
+    expect(fixture.requests.map((request) => request.body)).toEqual([
+      { reason: "Spam-Links", until: null, message: true },
+    ]);
+  });
+
   it("sends no end when none is set", async () => {
     const { reason, submit, onClose } = await blockDialog();
     await userEvent.fill(reason, "Spam-Links");

@@ -4,6 +4,7 @@
 import { useEffect } from "react";
 import { create } from "zustand";
 
+import { useOperatorUnread } from "../operatorMessages/queries.ts";
 import { useMediaSettings } from "../voice/settings.ts";
 import { outsideBadgeOf, sumBadges } from "./notifyLevel.ts";
 import { useMuteClock } from "./notificationSettings.ts";
@@ -154,7 +155,11 @@ export function useUnreadIndicators(): void {
   const { data } = useReadState();
   const dot = useMediaSettings((settings) => settings.unreadDot);
   const place = usePlace((state) => state.place);
-  const { count, any } = unreadMark(data ?? [], reading, now, dot);
+  const mark = unreadMark(data ?? [], reading, now, dot);
+  // Unread official messages count as direct messages (GEL-191).
+  const official = useOperatorUnread();
+  const count = mark.count + official;
+  const any = mark.any || official > 0;
   useEffect(() => {
     document.title = titleWith(place, { count, any });
   }, [place, count, any]);

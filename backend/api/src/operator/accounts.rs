@@ -32,6 +32,7 @@ use uuid::Uuid;
 use super::access::{self, Operator};
 use super::audit::{self, Action, Targets};
 use super::measure::{self, Imposed, MeasureBody};
+use super::messages;
 use super::servers::{note, recipient};
 use crate::account::deletion::{self, Handoff};
 use crate::auth::{self, session, validate};
@@ -76,6 +77,8 @@ pub struct Account {
     /// The day the retention rule deletes the unused account; `None` while
     /// none is set or the rule is off.
     pub deletion_due_on: Option<NaiveDate>,
+    /// Official messages the operators sent it (GEL-191).
+    pub messages_sent: i64,
 }
 
 #[derive(Debug, sqlx::FromRow)]
@@ -94,6 +97,7 @@ struct AccountRow {
     member_servers: i64,
     live_sessions: i64,
     retention_delete_on: Option<NaiveDate>,
+    messages_sent: i64,
 }
 
 impl AccountRow {
@@ -125,6 +129,7 @@ impl AccountRow {
             deletion_due_on: self
                 .retention_delete_on
                 .filter(|_| state.account_retention_days.is_some()),
+            messages_sent: self.messages_sent,
         }
     }
 }
@@ -140,7 +145,8 @@ macro_rules! account_select {
              (SELECT COUNT(*) FROM servers s WHERE s.owner_id = u.id) AS owned_servers, \
              (SELECT COUNT(*) FROM server_members m WHERE m.user_id = u.id) AS member_servers, \
              (SELECT COUNT(*) FROM sessions x \
-                 WHERE x.user_id = u.id AND x.expires_at > now()) AS live_sessions \
+                 WHERE x.user_id = u.id AND x.expires_at > now()) AS live_sessions, \
+             (SELECT COUNT(*) FROM operator_messages o WHERE o.user_id = u.id) AS messages_sent \
          FROM users u "
     };
 }
@@ -377,6 +383,10 @@ async fn disable(
     // and leases' own session checks end them even if this is lost.
     session::disconnect(&state, &revoked, session::EndReason::Disabled).await;
     if let Some(to) = to {
+        if imposed.message {
+            let kind = crate::i18n::measure::Kind::Disabled;
+            messages::after_measure(&state, &op, (id, to.1), kind, &imposed).await;
+        }
         let mail = Mail::AccountDisabled {
             notice: measure::notice(&state, &imposed),
         };

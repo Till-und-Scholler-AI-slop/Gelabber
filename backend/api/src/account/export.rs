@@ -31,8 +31,10 @@
 //! `profile/` images, their own messages per channel under `messages/`,
 //! `reactions.json`, the files they sent under `files/`, and their feedback
 //! with the replies to it in `feedback.json`, its images under `feedback/`
-//! (#542). Push endpoints, the password hash, session tokens, other
-//! people's messages and the names of operators are never part of it.
+//! (#542), and the official messages the operators sent them in
+//! `operator_messages.json` (GEL-191). Push endpoints, the password hash,
+//! session tokens, other people's messages and the names of operators are
+//! never part of it.
 
 use std::collections::HashSet;
 use std::fs::File;
@@ -608,6 +610,7 @@ impl Archive {
         self.messages()?;
         self.reactions()?;
         self.feedback()?;
+        self.operator_messages()?;
         Ok(())
     }
 
@@ -919,6 +922,29 @@ impl Archive {
         };
         self.json_stream("feedback.json", &entries)
     }
+
+    /// `operator_messages.json`: the official messages the operators sent
+    /// the person, oldest first, without who sent them.
+    fn operator_messages(&mut self) -> Result<(), ApiError> {
+        let db = self.db.clone();
+        let messages: Vec<OperatorMessageRow> = self.wait(
+            sqlx::query_as(
+                "SELECT content, created_at, read_at FROM operator_messages \
+                 WHERE user_id = $1 ORDER BY created_at, id",
+            )
+            .bind(self.user_id)
+            .fetch_all(&db),
+        )?;
+        self.json("operator_messages.json", &json!({ "messages": messages }))
+    }
+}
+
+/// One entry of `operator_messages.json`.
+#[derive(Serialize, FromRow)]
+struct OperatorMessageRow {
+    content: String,
+    created_at: DateTime<Utc>,
+    read_at: Option<DateTime<Utc>>,
 }
 
 /// Where a feedback image goes in the archive.

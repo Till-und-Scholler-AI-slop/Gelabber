@@ -2,6 +2,8 @@
 //! fake push service on loopback plays the browser vendor.
 use crate::common;
 
+use std::collections::HashSet;
+use std::sync::Arc;
 use std::time::Duration;
 
 use axum::extract::{Path, State};
@@ -1456,6 +1458,64 @@ async fn requests_ring_once(pool: PgPool) {
     settled(&state).await;
     post(&mut a, &dm, "marker").await;
     assert_eq!(browser.open(&next(&mut hits).await)["body"], "marker");
+}
+
+/// An official operator message (GEL-191) pushes like a DM, to anyone and
+/// with its text, where a DM from a stranger would be a message request:
+/// titled by the instance, opening the operators' conversation. An account
+/// that hides the content of its notifications gets no text.
+#[sqlx::test]
+async fn an_operator_message_pushes_to_anyone(pool: PgPool) {
+    let World {
+        state,
+        mut hits,
+        service,
+        ..
+    } = setup_at(pool, Some("https://chat.example.org")).await;
+    let mut operated = state.clone();
+    operated.operators = Arc::new(HashSet::from(["lena@test.example".to_owned()]));
+    let mut lena = user(&operated, "lena@test.example", "Lena").await;
+    // Cara shares no server and no friendship with anyone.
+    let mut cara = user(&state, "c@test.example", "Cara").await;
+    let browser = Browser::new(&service, "sub/cara");
+    subscribe(&mut cara, &browser).await;
+    let path = format!("/api/operator/accounts/{}/messages", cara.user_id());
+
+    let r = lena
+        .send(
+            Method::POST,
+            &path,
+            Some(json!({"content": "**Wartung** heute"})),
+        )
+        .await;
+    assert_eq!(r.status, StatusCode::CREATED, "{}", r.body);
+    let hit = next(&mut hits).await;
+    assert_eq!(hit.path, "sub/cara");
+    let payload = browser.open(&hit);
+    assert_eq!(payload["title"], "chat.example.org (Operator)");
+    assert_eq!(payload["body"], "**Wartung** heute");
+    assert_eq!(payload["path"], "/d/operator");
+    assert_eq!(payload["message"], r.body["id"]);
+    assert_eq!(
+        browser.message(&hit)["notification"]["navigate"],
+        "https://chat.example.org/d/operator"
+    );
+
+    let r = cara
+        .send(
+            Method::PUT,
+            "/api/notification-privacy",
+            Some(json!({"hide_content": true})),
+        )
+        .await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.body);
+    let r = lena
+        .send(Method::POST, &path, Some(json!({"content": "geheim"})))
+        .await;
+    assert_eq!(r.status, StatusCode::CREATED, "{}", r.body);
+    let payload = browser.open(&next(&mut hits).await);
+    assert_eq!(payload["title"], "chat.example.org (Operator)");
+    assert_eq!(payload["body"], "Neue offizielle Nachricht");
 }
 
 /// Nothing from someone the recipient blocks (#565): not their mentions,

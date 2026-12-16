@@ -139,6 +139,7 @@ pub fn export_readme(locale: Locale) -> &'static str {
              files/                  die Dateien, die du gesendet hast\n\
              feedback.json / feedback/\n\
              \x20                       dein Feedback und die Antworten darauf, mit Bildern\n\
+             operator_messages.json  die offiziellen Nachrichten der Betreiber an dich\n\
              \n\
              Nachrichten anderer Personen sind nicht enthalten. Die JSON-Dateien sind\n\
              UTF-8, alle Zeiten sind UTC (RFC 3339).\n"
@@ -158,6 +159,7 @@ pub fn export_readme(locale: Locale) -> &'static str {
              files/                  the files you sent\n\
              feedback.json / feedback/\n\
              \x20                       your feedback and the replies to it, with images\n\
+             operator_messages.json  the official messages the operators sent you\n\
              \n\
              Other people's messages are not included. The JSON files are UTF-8, and\n\
              all times are UTC (RFC 3339).\n"
@@ -259,6 +261,7 @@ mod tests {
                 "files/",
                 "feedback.json",
                 "feedback/",
+                "operator_messages.json",
                 "RFC 3339",
             ] {
                 assert!(readme.contains(part), "{locale:?} {part}");

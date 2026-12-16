@@ -4,6 +4,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { page, userEvent } from "vitest/browser";
 import { render } from "vitest-browser-react";
 
+import { ApiError } from "../api/client.ts";
 import type { ProfilePatch, User } from "../auth/types.ts";
 
 /** The signed-in user as the session store holds it; writes replace it. */
@@ -11,6 +12,8 @@ const session = vi.hoisted(() => ({
   user: undefined as User | undefined,
   render: undefined as ((user: User) => void) | undefined,
   patches: [] as ProfilePatch[],
+  /** What the next write fails with, if anything. */
+  refusal: undefined as Error | undefined,
 }));
 vi.mock("../auth/session.ts", () => ({
   claimProfileWrite: () => () => {},
@@ -18,6 +21,7 @@ vi.mock("../auth/session.ts", () => ({
     select({ pending: 0 }),
   updateProfile: async (patch: ProfilePatch) => {
     session.patches.push(patch);
+    if (session.refusal) throw session.refusal;
     const updated = { ...session.user!, ...patch } as User;
     if (patch.avatar_url === "") updated.avatar_url = null;
     session.user = updated;
@@ -67,6 +71,7 @@ async function renderForm(user: User) {
 
 beforeEach(() => {
   session.render = undefined;
+  session.refusal = undefined;
 });
 
 describe("profile settings", () => {
@@ -111,5 +116,21 @@ describe("profile settings", () => {
     await expect
       .element(form.getByText("Ungespeicherte Änderungen"))
       .not.toBeInTheDocument();
+  });
+
+  // GEL-191: only the operators' conversation is called "… (Operator)".
+  it("says why a name ending in (Operator) is refused", async () => {
+    session.refusal = new ApiError("validation_failed", 422, "", {
+      name: "reserved",
+    });
+    const { form } = await renderForm(ADA);
+    const name = form.getByRole("textbox", { name: "Name" });
+    await userEvent.fill(name, "Gelabber (Operator)");
+    await userEvent.click(form.getByRole("button", { name: "Speichern" }));
+    await expect
+      .element(name)
+      .toHaveAccessibleDescription(
+        /Namen, die auf „\(Operator\)“ enden, sind den Betreibern vorbehalten\./,
+      );
   });
 });

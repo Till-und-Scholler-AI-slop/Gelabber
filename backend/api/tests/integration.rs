@@ -44,6 +44,7 @@ mod notifications;
 mod oidc;
 mod operator;
 mod operator_measures;
+mod operator_messages;
 mod outbox_fairness;
 mod pictures;
 mod presence_mode;

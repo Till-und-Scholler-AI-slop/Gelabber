@@ -54,7 +54,9 @@ async fn update_me(
 ) -> Result<Json<User>, ApiError> {
     let mut errors = FieldErrors::new();
     let mut patch = ProfilePatch {
-        name: body.name.and_then(|raw| validate::name(&raw, &mut errors)),
+        name: body
+            .name
+            .and_then(|raw| validate::display_name(&raw, Some(&current.name), &mut errors)),
         avatar_url: body
             .avatar_url
             .and_then(|raw| validate::avatar_url(&raw, &mut errors)),

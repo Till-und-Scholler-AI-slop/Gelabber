@@ -213,10 +213,13 @@ export const auth = defineCatalog(
       "Gib eine Zahl von 5 bis 100 ein oder lass das Feld leer.",
     "fieldError.tooManyWords": "Höchstens 100 Wörter.",
     "fieldError.wordTooLong": "Ein Wort darf höchstens 32 Zeichen haben.",
-    "fieldError.wordInvalid": "Ein Wort enthält Zeichen, die nicht erlaubt sind.",
+    "fieldError.wordInvalid":
+      "Ein Wort enthält Zeichen, die nicht erlaubt sind.",
     // The end of an operator measure (GEL-176).
     "fieldError.untilInvalid": "Kein gültiger Zeitpunkt.",
     "fieldError.untilPast": "Das Ende muss in der Zukunft liegen.",
+    "fieldError.nameReserved":
+      "Namen, die auf „(Operator)“ enden, sind den Betreibern vorbehalten.",
 
     // A rate limit with a known wait (auth/useFormErrors.ts).
     "form.rateLimited": {
@@ -592,6 +595,8 @@ export const auth = defineCatalog(
     "fieldError.wordInvalid": "A word contains characters that aren’t allowed.",
     "fieldError.untilInvalid": "Not a valid time.",
     "fieldError.untilPast": "The end has to be in the future.",
+    "fieldError.nameReserved":
+      "Names ending in “(Operator)” are reserved for the operators.",
 
     "form.rateLimited": {
       one: "Too many attempts. Please wait {count} second.",

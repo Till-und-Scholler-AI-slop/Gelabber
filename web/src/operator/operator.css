@@ -343,6 +343,31 @@
   font: var(--lr-type-meta);
   overflow-wrap: anywhere;
 }
+/* How many official messages went to the account (GEL-191), under its
+   status: opens the list of them. */
+.operator-official-sent {
+  display: block;
+  margin-top: 2px;
+  color: var(--lr-muted);
+  font: var(--lr-type-meta);
+  text-align: start;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+.operator-official-sent:hover {
+  color: var(--lr-text);
+}
+.operator-official-list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--lr-space-4);
+}
+.operator-official-meta {
+  margin-bottom: 2px;
+  color: var(--lr-muted);
+  font: var(--lr-type-meta);
+  overflow-wrap: anywhere;
+}
 .operator-muted {
   color: var(--lr-muted);
 }

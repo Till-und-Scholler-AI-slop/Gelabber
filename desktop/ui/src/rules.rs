@@ -210,6 +210,8 @@ pub fn field_message(field: &str, code: &str) -> String {
         // Only a role's name is taken by name; an address by email.
         "taken" if field == "name" => auth::field_error_role_name_taken().into(),
         "taken" => auth::field_error_taken().into(),
+        // A display name ending in "(Operator)" (GEL-191).
+        "reserved" => auth::field_error_name_reserved().into(),
         "wrong" => auth::field_error_wrong().into(),
         "stale" => auth::field_error_stale().into(),
         "exclusive" => auth::field_error_exclusive().into(),

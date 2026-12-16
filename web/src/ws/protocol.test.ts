@@ -193,6 +193,13 @@ describe("ws protocol", () => {
       { op: "nt" },
       // What waits for the operators changed (GEL-172).
       { op: "oc" },
+      // An official message from the operators, or their read state
+      // (GEL-191).
+      { op: "om" },
+      {
+        op: "om",
+        m: { id: "m1", content: "Hallo", created_at: "2026-12-16T10:00:00Z" },
+      },
       // The call moved to another device of the account (GEL-304).
       { op: "vm", s: "srv", c: "voice" },
     ])
