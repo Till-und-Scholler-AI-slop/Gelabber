@@ -66,9 +66,8 @@ vi.mock("../servers/queries.ts", () => {
     useServer: () => ({ data: fixture.server, error: null }),
     useBans: () => ({ data: [] }),
     useInvites: () => ({ data: fixture.invites }),
-    useMemberJoins: (_serverId: string, enabled: boolean) => ({
-      data: enabled ? fixture.joins : undefined,
-    }),
+    // Like the real query: a disabled one still answers from its cache.
+    useMemberJoins: () => ({ data: fixture.joins }),
     useBanMember: mutation,
     useKickMember: mutation,
     useCreateRole: mutation,

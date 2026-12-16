@@ -8,6 +8,7 @@ use egui::{Id, Rect, Sense, Ui, UiBuilder, pos2, vec2};
 use gelabber_client::store::collation_key;
 use gelabber_client::{
     ApiError, JoinedVia, Member, MemberJoin, Permission, PresenceStatus, Role, ServerDetail,
+    ServerRole,
 };
 use gelabber_i18n::{common, server_settings as texts};
 use uuid::Uuid;
@@ -63,7 +64,43 @@ pub(super) struct Members {
     seen: HashSet<Uuid>,
 }
 
+impl Query {
+    /// Back to everyone where a choice no longer exists: a role deleted
+    /// meanwhile, or a code no current member joined with. The select
+    /// would show its first entry while the list still filtered by it.
+    fn settle(&mut self, roles: &[ServerRole], codes: &[String]) {
+        if let RoleFilter::Role(id) = self.role
+            && !roles.iter().any(|r| r.id == id)
+        {
+            self.role = RoleFilter::All;
+        }
+        if self.invite.as_ref().is_some_and(|c| !codes.contains(c)) {
+            self.invite = None;
+        }
+    }
+}
+
 impl Members {
+    /// Follows who is `listed` while the caller may read the joins
+    /// (`enabled`); true: ask for them (again). Without the right (lost
+    /// live, or a role preview) whatever was loaded is dropped, so the rows
+    /// and the invite filter no longer show it.
+    fn track(&mut self, listed: HashSet<Uuid>, enabled: bool) -> bool {
+        if !enabled {
+            self.joins = None;
+            self.joins_load = None;
+            self.seen.clear();
+            return false;
+        }
+        // Who left and comes back joined anew.
+        self.seen.retain(|id| listed.contains(id));
+        if listed.is_subset(&self.seen) {
+            return false;
+        }
+        self.seen = listed;
+        true
+    }
+
     /// How each member joined, once loaded.
     fn joined(&self) -> Option<HashMap<Uuid, JoinedVia>> {
         let joins = self.joins.as_ref()?.as_ref().ok()?;
@@ -103,12 +140,13 @@ fn visible<'a>(
     out
 }
 
-/// The invite codes members joined with, each once, A–Z.
-fn invite_codes(joined: &HashMap<Uuid, JoinedVia>) -> Vec<String> {
-    let mut codes: Vec<String> = joined
-        .values()
-        .filter_map(|via| match via {
-            JoinedVia::Invite { invite_code, .. } => Some(invite_code.clone()),
+/// The invite codes current members joined with, each once, A–Z. The
+/// joins can still hold someone kicked or gone since they were loaded.
+fn invite_codes(members: &[Member], joined: &HashMap<Uuid, JoinedVia>) -> Vec<String> {
+    let mut codes: Vec<String> = members
+        .iter()
+        .filter_map(|m| match joined.get(&m.user_id) {
+            Some(JoinedVia::Invite { invite_code, .. }) => Some(invite_code.clone()),
             _ => None,
         })
         .collect();
@@ -141,17 +179,11 @@ fn reload(app: &AppCtx, m: &mut Members, server: Uuid) {
 /// Loads how the members joined while `enabled` (moderators, from v0.20
 /// on), and again once someone joined.
 pub(super) fn poll_joins(app: &AppCtx, m: &mut Members, detail: &ServerDetail, enabled: bool) {
-    if !enabled {
-        return;
-    }
-    if let Some(r) = poll(&mut m.joins_load) {
+    if enabled && let Some(r) = poll(&mut m.joins_load) {
         m.joins = Some(r);
     }
     let listed: HashSet<Uuid> = detail.members.iter().map(|x| x.user_id).collect();
-    // Who left and comes back joined anew.
-    m.seen.retain(|id| listed.contains(id));
-    if !listed.is_subset(&m.seen) {
-        m.seen = listed;
+    if m.track(listed, enabled) {
         reload(app, m, detail.server.id);
     }
 }
@@ -295,16 +327,11 @@ fn presence(p: PresenceStatus) -> Presence {
 
 pub(super) fn section(ui: &mut Ui, app: &mut AppCtx, s: &mut State, detail: &ServerDetail) {
     let joined = s.members.joined();
-    let codes = joined.as_ref().map(invite_codes).unwrap_or_default();
-    // A code nobody joined with any more filters nothing.
-    if s.members
-        .query
-        .invite
+    let codes = joined
         .as_ref()
-        .is_some_and(|c| !codes.contains(c))
-    {
-        s.members.query.invite = None;
-    }
+        .map(|j| invite_codes(&detail.members, j))
+        .unwrap_or_default();
+    s.members.query.settle(&detail.roles, &codes);
     controls_bar(ui, &mut s.members.query, detail, &codes);
     let shown: Vec<Member> = visible(
         &detail.members,
@@ -653,8 +680,74 @@ mod tests {
         };
         assert_eq!(invite("abc123"), ["Jonas", "Kai"]);
         assert_eq!(invite("xyz789"), ["Mia"]);
-        assert_eq!(invite_codes(&joined()), ["abc123", "xyz789"]);
-        assert!(invite_codes(&HashMap::new()).is_empty());
+        assert_eq!(invite_codes(&members(), &joined()), ["abc123", "xyz789"]);
+        assert!(invite_codes(&members(), &HashMap::new()).is_empty());
+    }
+
+    /// Mia, the only one who came with xyz789, was kicked: her code is no
+    /// choice any more, and a filter set to it lets everyone through.
+    #[test]
+    fn a_code_only_a_departed_member_joined_with_is_dropped() {
+        let without_mia: Vec<Member> = members()
+            .into_iter()
+            .filter(|m| m.user_id != Uuid::from_u128(5))
+            .collect();
+        let codes = invite_codes(&without_mia, &joined());
+        assert_eq!(codes, ["abc123"]);
+        let mut query = Query {
+            invite: Some("xyz789".into()),
+            ..Query::default()
+        };
+        query.settle(&[], &codes);
+        assert_eq!(query.invite, None);
+        let mut kept = Query {
+            invite: Some("abc123".into()),
+            ..Query::default()
+        };
+        kept.settle(&[], &codes);
+        assert_eq!(kept.invite.as_deref(), Some("abc123"));
+    }
+
+    /// A role deleted while the filter names it: the list shows everyone,
+    /// as the select (which falls back to its first entry) says.
+    #[test]
+    fn a_deleted_role_no_longer_filters() {
+        let role: ServerRole = serde_json::from_value(serde_json::json!({
+            "id": MODERATION, "server_id": Uuid::from_u128(0x50), "name": "Moderation",
+            "color": "none", "permissions": [], "position": 0,
+            "created_at": "2026-01-01T00:00:00Z"
+        }))
+        .unwrap();
+        let mut query = Query {
+            role: RoleFilter::Role(STAMMGAESTE),
+            ..Query::default()
+        };
+        query.settle(std::slice::from_ref(&role), &[]);
+        assert_eq!(query.role, RoleFilter::All);
+        let mut kept = Query {
+            role: RoleFilter::Role(MODERATION),
+            ..Query::default()
+        };
+        kept.settle(&[role], &[]);
+        assert_eq!(kept.role, RoleFilter::Role(MODERATION));
+    }
+
+    /// Without the right to read them (lost live, or a role preview), the
+    /// loaded joins are gone, and come back once it returns.
+    #[test]
+    fn joins_go_with_the_right_to_read_them() {
+        let listed: HashSet<Uuid> = members().iter().map(|m| m.user_id).collect();
+        let mut m = Members::default();
+        assert!(m.track(listed.clone(), true), "the first visit asks");
+        m.joins = Some(Ok(vec![MemberJoin {
+            user_id: Uuid::from_u128(2),
+            via: invite("abc123"),
+        }]));
+        assert!(!m.track(listed.clone(), true), "nobody new: no second ask");
+        assert!(m.joined().is_some());
+        assert!(!m.track(listed.clone(), false));
+        assert!(m.joined().is_none());
+        assert!(m.track(listed, true), "the right is back: ask again");
     }
 
     #[test]

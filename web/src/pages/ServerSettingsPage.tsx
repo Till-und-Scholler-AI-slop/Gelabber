@@ -753,8 +753,11 @@ function MembersSection({
   const manage = can(server, "manage_server");
   const moderate = can(server, "moderate_members");
   const me = useSession((s) => s.user?.id);
-  // How each member joined: moderators only (GEL-166).
-  const { data: joins } = useMemberJoins(server.id, moderate);
+  // How each member joined: moderators only (GEL-166). A disabled query
+  // still answers from its cache, so a role preview or a lost right must
+  // not show what was loaded before.
+  const { data: cachedJoins } = useMemberJoins(server.id, moderate);
+  const joins = moderate ? cachedJoins : undefined;
   const [search, setSearch] = useState("");
   const [sort, setSort] = useState<MemberSort>("oldest");
   const [pickedRole, setRole] = useState("all");
