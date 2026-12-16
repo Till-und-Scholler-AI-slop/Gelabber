@@ -294,7 +294,7 @@
   display: flex;
   padding: 4px;
   border-radius: 12px;
-  background: color-mix(in srgb, var(--lr-text) 7%, transparent);
+  background: color-mix(in srgb, var(--lr-text) 5%, transparent);
 }
 .lp-choice button {
   flex: 1;

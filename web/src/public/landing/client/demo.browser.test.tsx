@@ -1,7 +1,7 @@
 // The app on the landing page (AppDemo.tsx) under the visitor's hands: the
 // markup as the page carries it, and the script that makes it answer.
 import { renderToStaticMarkup } from "react-dom/server";
-import { beforeEach, describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it, onTestFinished } from "vitest";
 import { page, userEvent } from "vitest/browser";
 
 import "../../public.css";
@@ -91,6 +91,26 @@ describe("the app on the landing page", () => {
     await userEvent.click(button("Night shift"));
     await userEvent.click(button("Living room"));
     await expect.element(page.getByPlaceholder("Message #games")).toBeVisible();
+  });
+
+  it("shuts a phone's drawer when the focus leaves the app", async () => {
+    // The menu button shows only once the page's script runs (early.ts).
+    document.documentElement.dataset.scripted = "";
+    onTestFinished(async () => {
+      delete document.documentElement.dataset.scripted;
+      await page.viewport(1280, 720);
+    });
+    await page.viewport(390, 844);
+    const after = document.createElement("button");
+    document.body.append(after);
+    const general = document.querySelector<HTMLElement>(
+      '[data-channel-button="general"]',
+    );
+    await userEvent.click(button("Servers and channels"));
+    await expect.element(general).toBeVisible();
+    after.focus();
+    await expect.element(general).not.toBeVisible();
+    expect(document.activeElement).toBe(after);
   });
 
   it("answers what you write in a channel", async () => {

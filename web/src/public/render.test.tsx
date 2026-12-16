@@ -193,6 +193,21 @@ describe("public page templates", () => {
   );
 
   it.each(["de", "en"] as const)(
+    "the %s landing page shows every text of its catalog",
+    (locale) => {
+      const html = decode(page(`${locale}/index.html`));
+      const missing = Object.entries(landing[locale]).filter(
+        ([, text]) =>
+          typeof text === "string" &&
+          // What a text leaves open is filled in on the page, and a link
+          // stands between the parts around it.
+          !text.split(/\{\w+\}|<\/?\w+>/).every((part) => html.includes(part)),
+      );
+      expect(missing).toEqual([]);
+    },
+  );
+
+  it.each(["de", "en"] as const)(
     "the %s landing page offers the app to download and in the browser",
     (locale) => {
       const html = page(`${locale}/index.html`);

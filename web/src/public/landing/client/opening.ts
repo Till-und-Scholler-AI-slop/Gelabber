@@ -63,7 +63,10 @@ export function opening(section: HTMLElement, screens: Screen[]): Scene {
   const soft = inQuality.find(({ canvas }) =>
     canvas.closest(".lp-quality-soft"),
   );
-  for (const screen of inQuality) screen.fps = 0;
+  for (const screen of inQuality) {
+    screen.fps = 0;
+    screen.scale = devicePixelRatio;
+  }
   if (soft) {
     soft.size = [1280, 720];
     soft.fps = 30;
@@ -72,14 +75,11 @@ export function opening(section: HTMLElement, screens: Screen[]): Scene {
   /** Goes from the whole picture (0) to the car (1), on a phone. */
   function approach(share: number) {
     const close = phone.matches ? share : 0;
-    for (const screen of inQuality) {
+    for (const screen of inQuality)
       screen.zoom = {
         times: 1 + (CLOSER - 1) * close,
         middle: 0.5 + (CAR - 0.5) * close,
       };
-      if (screen !== soft && phone.matches)
-        screen.scale = Math.min(3, devicePixelRatio);
-    }
   }
 
   /** Where the visitor put the line, in percent; until then it is ours. */
@@ -131,6 +131,8 @@ export function opening(section: HTMLElement, screens: Screen[]): Scene {
       for (const element of [column, app, hero, mira, quality, shown])
         element.removeAttribute("style");
       for (const screen of screens) screen.paused = false;
+      demo.inert = false;
+      quality.hidden = false;
       quality.removeAttribute("data-open");
       approach(1);
       divide(50);

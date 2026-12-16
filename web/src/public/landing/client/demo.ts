@@ -320,6 +320,11 @@ export function demo(root: HTMLElement) {
   root.addEventListener("click", ({ target }) => {
     if (target === root) closeDrawer();
   });
+  // Whoever tabs on out of the app leaves the drawer behind.
+  root.addEventListener("focusout", ({ relatedTarget }) => {
+    if (relatedTarget instanceof Node && !root.contains(relatedTarget))
+      slide(false);
+  });
   phone.addEventListener("change", closeDrawer);
 
   root.addEventListener("keydown", (event) => {

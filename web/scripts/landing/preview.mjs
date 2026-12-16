@@ -302,6 +302,31 @@ const CHECKS = {
     assert.ok(!pinned && app > 700, `${app}px wide, pinned: ${pinned}`);
   },
 
+  async "keeps the app and the comparison when the phone is turned"({ open }) {
+    const upright = { width: 390, height: 664 };
+    // At the top the comparison is still hidden; at 0.7 it covers the app.
+    for (const progress of [0, 0.7]) {
+      const page = await open("/de/", { viewport: upright, hasTouch: true });
+      await openingAt(page, progress);
+      await page.setViewportSize({ width: 844, height: 340 });
+      await page.waitForFunction(
+        () => !("motion" in document.documentElement.dataset),
+      );
+      assert.ok(await page.isVisible(".lp-quality"), "the comparison is gone");
+      await page.tap('.lp-app [data-channel-button="general"]');
+      await page
+        .locator('.lp-app [data-pane="general"] .ga-composer')
+        .waitFor({ state: "visible" });
+      await page.setViewportSize(upright);
+      await page.waitForFunction(
+        () => document.documentElement.dataset.motion === "on",
+      );
+      await openingAt(page, 1);
+      assert.ok(await page.isVisible(".lp-quality"));
+      await page.close();
+    }
+  },
+
   async "moves the points with the mouse, and lets them rest"({ open }) {
     const page = await open("/de/");
     const points = () =>
