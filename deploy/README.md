@@ -598,7 +598,7 @@ Migration 0035 adds the tables for this (`server_listings`, `server_join_request
 
 ## Account data
 
-Under Einstellungen → Sicherheit people see their signed-in devices, export their data and delete their account. There is nothing to turn on; the only settings are how long an export is kept and how large it may get.
+Under Einstellungen → Sicherheit people see their signed-in devices, export their data and delete their account. There is nothing to turn on; the settings are how long an export is kept, how large it may get, and whether unused accounts are deleted.
 
 **Signed-in devices.** Each session records a client (desktop app, Firefox, Chrome, Edge, Safari, another browser) and an operating system, read from the `User-Agent` of the request that signed in. Only these two codes are stored, never the `User-Agent` itself. Sessions from before the upgrade show as an unknown device until their next renewal fills them in. Signing out one device ends its sockets, media tickets and push notifications at once, as "Überall abmelden" does for all of them.
 
@@ -618,7 +618,21 @@ What happens and when:
 
 The logs record `account deleted, purge queued` and `account purged` with the user id, never the address. A purge that fails is logged (`account purge failed, will retry`) and retried on the next pass. Deleted data is still in backups made before the purge until those backups rotate out, and recent message bodies can stay in a channel's Redis replay log until it rolls over.
 
-Migration 0034 adds the device columns of `sessions`, `users.deleted_at` and `account_exports`, and makes `server_bans.banned_by` nullable (`ON DELETE SET NULL`), so a ban outlives the account that issued it. Migration 0036 adds the feedback tables, whose sender and author columns are set to empty in the same way when an account is purged. As with every migration, an older API binary does not start against the migrated database.
+**Deleting unused accounts** is off by default. `API_ACCOUNT_RETENTION_DAYS` turns it on: a whole number of days, at least `365`; any other value stops the API at start. Change it in `.env` and recreate the API (`docker compose up -d --no-deps --force-recreate api`).
+
+```sh
+API_ACCOUNT_RETENTION_DAYS=730
+```
+
+- The API stores the day of each account's last sign-in or session use (`users.last_seen_on`). Accounts that exist at the upgrade start at the day of migration 0065, so nobody is due before a whole period has passed after it.
+- Once an account has not been used for the period minus 30 days, it gets a deletion date: the end of the period, but at least 30 days away. With account mail on, it gets a mail in its language ("Your account will be deleted on {date}. Sign in to keep it.") and a second one 7 days before the date. A reminder that goes out late moves the date so that it still comes 7 days ahead, and an account is deleted only after both mails went out; a mail the relay refuses is sent again on the next pass. Without account mail, Betrieb → Konten shows the account as "Löschung fällig am …" (filter "Löschung fällig") for at least 30 days.
+- Signing in, or any use of a signed-in session, cancels the deletion. Nothing else is needed.
+- On the date, the account is deleted as described above. Each server it owns goes to the member with the highest role, then to the member who joined first, with a mail to the new owner as for an operator's transfer; a server without another member who can sign in is deleted.
+- Skipped, and their date cleared: operators, disabled accounts (a disabled account is an operator's ban, and deleting it would let the person register the address again) and accounts with a data export that is queued, being built or ready to download.
+- The worker runs every hour, on the database's date. Each pass sets at most 200 dates and deletes at most 50 accounts. The log records `unused account scheduled for deletion` with the date, `account used again, deletion cancelled`, the servers handed over or deleted, and `unused account deleted`, each with the user id, never the address.
+- Unsetting the variable stops the process; dates already set wait and are not shown in Betrieb until it is set again. State the period in your privacy policy (see `compose/legal/README.md`).
+
+Migration 0034 adds the device columns of `sessions`, `users.deleted_at` and `account_exports`, and makes `server_bans.banned_by` nullable (`ON DELETE SET NULL`), so a ban outlives the account that issued it. Migration 0036 adds the feedback tables, whose sender and author columns are set to empty in the same way when an account is purged. Migration 0065 adds `users.last_seen_on`, `retention_delete_on` and `retention_mails` for deleting unused accounts. As with every migration, an older API binary does not start against the migrated database.
 
 ## Backup
 

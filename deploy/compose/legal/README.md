@@ -25,6 +25,14 @@ writes their own. `.gitignore` keeps `*.html` in this folder out of commits.
   `.env`, not from a file. Without name, street, city and email it is not
   published.
 
+**Your privacy text** has to say how long account data is kept. By default
+an account stays until its owner or an operator deletes it. With
+`API_ACCOUNT_RETENTION_DAYS` set in `.env`, an account nobody signed in to or
+used for that many days is deleted, after warning mails 30 and 7 days before
+(without account mail, operators see it in Betrieb instead). Name the period
+in `privacy.*.html`, and change the text when you change the setting. More in
+`deploy/README.md` ("Account data").
+
 The pages are built only at start: after changing a file, run
 `docker compose restart web` (a changed value in `.env` needs
 `docker compose up -d web` instead), then check
