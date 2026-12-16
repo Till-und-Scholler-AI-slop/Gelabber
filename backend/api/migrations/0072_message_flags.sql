@@ -28,6 +28,15 @@ CREATE UNIQUE INDEX message_flags_one_open_per_reporter
 CREATE INDEX message_flags_open_idx
     ON message_flags (server_id, created_at) WHERE status = 'open';
 
+-- Whether `p_user` may see a flag on a message in `p_channel` of
+-- `p_server`: a moderator sees only the flags of channels they can see.
+-- Once the channel is gone, only the owner sees its flags.
+CREATE FUNCTION flag_visible_to(p_channel UUID, p_server UUID, p_user UUID) RETURNS BOOLEAN
+LANGUAGE sql STABLE AS $$
+  SELECT COALESCE(channel_visible_to(p_channel, p_user),
+                  EXISTS (SELECT 1 FROM servers WHERE id = p_server AND owner_id = p_user))
+$$;
+
 -- What a reporter is told once an operator closed their report or a
 -- moderator marked their flag done: the target's kind and name, never the
 -- outcome. Kept until the reporter dismisses it.

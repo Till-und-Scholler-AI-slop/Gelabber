@@ -457,3 +457,83 @@ async fn moderators_hear_the_count_and_the_reporter_hears_it_was_handled(pool: P
     assert_eq!(res.status, StatusCode::CREATED, "{}", res.body);
     assert_ne!(res.body["id"], flag_id.as_str());
 }
+
+#[sqlx::test]
+async fn moderators_see_only_the_flags_of_channels_they_see(pool: PgPool) {
+    let state = common::ws_state(pool);
+    let addr = common::serve_ws_state(state.clone()).await;
+    let mut w = world(&state).await;
+    // "intern" is limited to Ben, Ali and Mia: Kai moderates members but
+    // does not see it.
+    let res = w
+        .tom
+        .send(
+            Method::POST,
+            &format!("/api/servers/{}/channels", w.server),
+            Some(
+                json!({ "name": "intern", "kind": "text", "limited": true, "role_ids": [],
+                         "member_ids": [w.ben.user_id(), w.ali.user_id(), w.mia.user_id()] }),
+            ),
+        )
+        .await;
+    assert_eq!(res.status, StatusCode::CREATED, "{}", res.body);
+    let intern = res.body["id"].as_str().unwrap().to_owned();
+    let mut tom_ws = connect(addr, &w.tom).await;
+    let mut mia_ws = connect(addr, &w.mia).await;
+    let mut kai_ws = connect(addr, &w.kai).await;
+    let s = w.server.clone();
+    let count = |n: i64| json!({ "op": "fl", "s": s, "n": n });
+
+    let hidden = post(&mut w.ali, &intern, "Nur für uns").await;
+    let res = flag(
+        &mut w.ben,
+        hidden["id"].as_str().unwrap(),
+        json!({ "reason": "spam" }),
+    )
+    .await;
+    assert_eq!(res.status, StatusCode::CREATED, "{}", res.body);
+    let hidden_flag = res.body["id"].as_str().unwrap().to_owned();
+    for ws in [&mut tom_ws, &mut mia_ws] {
+        assert_eq!(ws::until(ws, |f| f["op"] == "fl").await, count(1));
+    }
+    heard_no_flags(&mut w.kai, &mut kai_ws).await;
+    let res = flags(&mut w.kai, &w.server).await;
+    assert_eq!(res.status, StatusCode::OK, "{}", res.body);
+    assert_eq!(res.body, json!({ "total": 0, "flags": [] }));
+    let res = done(&mut w.kai, &hidden_flag).await;
+    assert_eq!(res.status, StatusCode::NOT_FOUND, "{}", res.body);
+    let res = flags(&mut w.mia, &w.server).await;
+    assert_eq!(res.body["total"], 1);
+    assert_eq!(res.body["flags"][0]["snapshot"]["content"], "Nur für uns");
+
+    // A flag in a channel everyone sees: each moderator hears the count
+    // they see.
+    let open = post(&mut w.ali, &w.text, "Kauft bei mir").await;
+    let res = flag(
+        &mut w.ben,
+        open["id"].as_str().unwrap(),
+        json!({ "reason": "spam" }),
+    )
+    .await;
+    assert_eq!(res.status, StatusCode::CREATED, "{}", res.body);
+    assert_eq!(ws::until(&mut kai_ws, |f| f["op"] == "fl").await, count(1));
+    for ws in [&mut tom_ws, &mut mia_ws] {
+        assert_eq!(ws::until(ws, |f| f["op"] == "fl").await, count(2));
+    }
+    let res = flags(&mut w.kai, &w.server).await;
+    assert_eq!(res.body["total"], 1);
+    assert_eq!(res.body["flags"][0]["snapshot"]["content"], "Kauft bei mir");
+
+    // Once "intern" is gone, only the owner still sees its flag.
+    let res = w
+        .tom
+        .send(Method::DELETE, &format!("/api/channels/{intern}"), None)
+        .await;
+    assert!(res.status.is_success(), "{}", res.body);
+    assert_eq!(flags(&mut w.mia, &w.server).await.body["total"], 1);
+    assert_eq!(flags(&mut w.tom, &w.server).await.body["total"], 2);
+    let res = done(&mut w.mia, &hidden_flag).await;
+    assert_eq!(res.status, StatusCode::NOT_FOUND, "{}", res.body);
+    let res = done(&mut w.tom, &hidden_flag).await;
+    assert_eq!(res.status, StatusCode::NO_CONTENT, "{}", res.body);
+}

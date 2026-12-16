@@ -8,11 +8,12 @@
 //! Flags share the reasons, the checks and the `report` rate limit with
 //! reports, and keep the same snapshot as a message report
 //! ([`reports::message_snapshot`]), which outlives edits and the deletion.
-//! Only the server's moderators see them, never the operator. The reporter
-//! is named to moderators only, and not to a moderator who wrote the
-//! flagged message. Every new flag and every flag marked done sends the
-//! open count to the moderators (`fl`); marking one done also tells its
-//! reporter (`rh`, [`report_notices`]).
+//! Only the server's moderators see them, never the operator, and each
+//! moderator only the flags of channels they can see (the SQL function
+//! `flag_visible_to`). The reporter is named to moderators only, and not to
+//! a moderator who wrote the flagged message. Every new flag and every flag
+//! marked done sends the open count to the moderators who see it (`fl`);
+//! marking one done also tells its reporter (`rh`, [`report_notices`]).
 
 use axum::extract::State;
 use axum::http::StatusCode;
@@ -119,7 +120,7 @@ async fn flag(
         return Ok((StatusCode::OK, Json(filed)));
     }
     info!(flag_id = %filed.id, %server_id, %message_id, "message flagged");
-    publish_count(&state, server_id).await;
+    publish_count(&state, server_id, channel_id).await;
     Ok((StatusCode::CREATED, Json(filed)))
 }
 
@@ -234,9 +235,9 @@ pub struct FlagPage {
     pub flags: Vec<Flag>,
 }
 
-/// `GET /api/servers/{id}/flags`: the open flags, oldest first, at most
-/// [`LISTED`]. `403` for a member who is no flag moderator, `404` for
-/// anyone else.
+/// `GET /api/servers/{id}/flags`: the open flags the caller sees, oldest
+/// first, at most [`LISTED`]. `403` for a member who is no flag moderator,
+/// `404` for anyone else.
 async fn list(
     State(state): State<AppState>,
     CurrentUser(user): CurrentUser,
@@ -248,7 +249,7 @@ async fn list(
             "You need the moderate_members or manage_messages permission.",
         ));
     }
-    let total = open_count(&state.db, server_id).await?;
+    let total = open_count(&state.db, server_id, user.id).await?;
     let rows: Vec<FlagRow> = sqlx::query_as(
         "SELECT f.id, f.message_id, f.channel_id, f.reporter_id, u.name AS reporter_name, \
              f.reason, f.details, f.created_at, \
@@ -257,6 +258,7 @@ async fn list(
              f.snapshot \
          FROM message_flags f LEFT JOIN users u ON u.id = f.reporter_id \
          WHERE f.server_id = $1 AND f.status = $2 \
+           AND flag_visible_to(f.channel_id, f.server_id, $3) \
          ORDER BY f.created_at, f.id LIMIT $4",
     )
     .bind(server_id)
@@ -273,28 +275,33 @@ async fn list(
 
 /// `POST /api/flags/{id}/done`: a flag moderator of the flag's server marks
 /// it done, `204`. A flag done already stays as it is and tells nobody
-/// again. An unknown flag, or one the caller may not handle, is `404`.
+/// again. An unknown flag, or one the caller may not handle or see, is
+/// `404`.
 async fn done(
     State(state): State<AppState>,
     CurrentUser(user): CurrentUser,
     Id(flag_id): Id,
 ) -> Result<StatusCode, ApiError> {
     let mut tx = state.db.begin().await?;
-    let (server_id, status, reporter_id, author_name): (
+    let (server_id, channel_id, status, reporter_id, author_name, visible): (
+        Uuid,
         Uuid,
         Status,
         Option<Uuid>,
         Option<String>,
+        bool,
     ) = sqlx::query_as(
-        "SELECT server_id, status, reporter_id, snapshot->'author'->>'name' \
+        "SELECT server_id, channel_id, status, reporter_id, snapshot->'author'->>'name', \
+             flag_visible_to(channel_id, server_id, $2) \
              FROM message_flags WHERE id = $1 FOR UPDATE",
     )
     .bind(flag_id)
+    .bind(user.id)
     .fetch_optional(&mut *tx)
     .await?
     .ok_or(ApiError::NotFound)?;
     let member = membership::load(&mut *tx, server_id, user.id).await?;
-    if !moderates_flags(&member) {
+    if !visible || !moderates_flags(&member) {
         return Err(ApiError::NotFound);
     }
     if status == Status::Done {
@@ -323,38 +330,54 @@ async fn done(
     tx.commit().await?;
     info!(%flag_id, %server_id, by = %user.id, "flag done");
     report_notices::announce(&state, notice.into_iter().collect(), ClosedBy::Moderator).await;
-    publish_count(&state, server_id).await;
+    publish_count(&state, server_id, channel_id).await;
     Ok(StatusCode::NO_CONTENT)
 }
 
-async fn open_count(db: &PgPool, server_id: Uuid) -> Result<i64, ApiError> {
+/// The open flags of the server that `user` sees.
+async fn open_count(db: &PgPool, server_id: Uuid, user: Uuid) -> Result<i64, ApiError> {
     Ok(sqlx::query_scalar(
-        "SELECT count(*) FROM message_flags WHERE server_id = $1 AND status = $2",
+        "SELECT count(*) FROM message_flags \
+         WHERE server_id = $1 AND status = $2 AND flag_visible_to(channel_id, server_id, $3)",
     )
     .bind(server_id)
     .bind(Status::Open)
+    .bind(user)
     .fetch_one(db)
     .await?)
 }
 
-/// After the commit: the server's open flag count to every flag moderator
-/// (`fl`). Best effort; a client catches up on its next read.
-async fn publish_count(state: &AppState, server_id: Uuid) {
+/// After the commit: to every flag moderator who sees the flags of
+/// `channel_id`, the open count they see (`fl`). Best effort; a client
+/// catches up on its next read.
+async fn publish_count(state: &AppState, server_id: Uuid, channel_id: Uuid) {
     let found = async {
-        let n = open_count(&state.db, server_id).await?;
         let holders = access::holders(&state.db, server_id, Permissions::FLAG_MODERATION).await?;
-        Ok::<_, ApiError>((n, holders))
+        let counts: Vec<(Uuid, i64)> = sqlx::query_as(
+            "SELECT h.id, (SELECT count(*) FROM message_flags f \
+                            WHERE f.server_id = $1 AND f.status = $2 \
+                              AND flag_visible_to(f.channel_id, f.server_id, h.id)) \
+             FROM unnest($3::uuid[]) AS h(id) \
+             WHERE flag_visible_to($4, $1, h.id)",
+        )
+        .bind(server_id)
+        .bind(Status::Open)
+        .bind(&holders)
+        .bind(channel_id)
+        .fetch_all(&state.db)
+        .await?;
+        Ok::<_, ApiError>(counts)
     }
     .await;
-    let (n, holders) = match found {
-        Ok(found) => found,
+    let counts = match found {
+        Ok(counts) => counts,
         Err(error) => {
             debug!(error = error.code(), %server_id, "flag count not announced");
             return;
         }
     };
-    let frame = UserFrame::Flags { s: server_id, n };
-    for holder in holders {
+    for (holder, n) in counts {
+        let frame = UserFrame::Flags { s: server_id, n };
         if let Err(error) = state.gateway.publish_user(holder, &frame).await {
             debug!(error = error.code(), %server_id, "flag count not announced");
         }
