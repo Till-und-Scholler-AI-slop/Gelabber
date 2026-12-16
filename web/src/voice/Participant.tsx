@@ -1,7 +1,8 @@
 // One person in a voice room: a card with their avatar, or their camera in
 // its place; on the channel's stage a camera tile or a chip in the row of
 // people without one, and in a call without pictures a tile of its own.
-// "…", a long press or a right click opens their volume and profile.
+// "…", a long press or a right click opens their volume and profile, and
+// for a moderator who outranks them what a moderator does (GEL-145).
 
 import {
   useEffect,
@@ -27,6 +28,10 @@ import {
   UserVolumeControl,
 } from "../components/UserVolumeControl.tsx";
 import { userVolumeOf, useUserVolumes } from "./userVolume.ts";
+import {
+  ParticipantModeration,
+  type VoiceModeration,
+} from "./ParticipantModeration.tsx";
 import { createLongPress } from "./stage.ts";
 import { VoiceTile } from "./VoiceTile.tsx";
 import "./room.css";
@@ -53,6 +58,9 @@ export function Participant({
   fallbackAvatar,
   muted,
   deafened,
+  modMuted,
+  modDeafened,
+  moderation,
   speaking,
   media,
   camera,
@@ -76,6 +84,11 @@ export function Participant({
   fallbackAvatar: string | null;
   muted: boolean;
   deafened: boolean;
+  /** Muted, deafened by a moderator for everyone (GEL-145). */
+  modMuted: boolean;
+  modDeafened: boolean;
+  /** Set where the viewer may moderate them: their menu offers it. */
+  moderation?: VoiceModeration;
   speaking: boolean;
   media: string | null;
   camera: CameraTile | null;
@@ -107,13 +120,17 @@ export function Participant({
   // Someone who leaves mid-press opens nothing.
   useEffect(() => press.up, [press]);
   const name = member?.name ?? (self ? fallbackName : t("people.member"));
-  const status = deafened
-    ? t("participant.deafened")
-    : muted
-      ? t("participant.muted")
-      : speaking
-        ? t("participant.speaking")
-        : t("participant.present");
+  const status = modDeafened
+    ? t("moderation.deafened")
+    : deafened
+      ? t("participant.deafened")
+      : modMuted
+        ? t("moderation.muted")
+        : muted
+          ? t("participant.muted")
+          : speaking
+            ? t("participant.speaking")
+            : t("participant.present");
   const stripState = strip?.live ? "live" : strip?.watching ? "watching" : null;
   const profile = () => {
     if (press.consumeClick()) return;
@@ -127,6 +144,8 @@ export function Participant({
         inVoice
         muted={muted}
         deafened={deafened}
+        modMuted={modMuted}
+        modDeafened={modDeafened}
         channelName={channelName}
       />
     </span>
@@ -262,6 +281,9 @@ export function Participant({
               setMenu(false);
               onProfile(id);
             }}
+            moderation={moderation}
+            modMuted={modMuted}
+            modDeafened={modDeafened}
           />
         </>
       ) : null}
@@ -276,6 +298,9 @@ function ParticipantMenu({
   userId,
   name,
   onProfile,
+  moderation,
+  modMuted,
+  modDeafened,
 }: {
   open: boolean;
   onClose: () => void;
@@ -283,6 +308,9 @@ function ParticipantMenu({
   userId: string;
   name: string;
   onProfile: () => void;
+  moderation?: VoiceModeration;
+  modMuted: boolean;
+  modDeafened: boolean;
 }) {
   const t = useT(voice);
   // A bottom sheet shows the name as its title already.
@@ -308,6 +336,15 @@ function ParticipantMenu({
       >
         {t("participant.viewProfile")}
       </Button>
+      {moderation ? (
+        <ParticipantModeration
+          moderation={moderation}
+          userId={userId}
+          modMuted={modMuted}
+          modDeafened={modDeafened}
+          onDone={onClose}
+        />
+      ) : null}
     </Popover>
   );
 }

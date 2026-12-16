@@ -27,6 +27,7 @@ import { useT } from "../i18n/catalog.ts";
 import { voice as texts } from "../i18n/catalogs/voice.ts";
 import { roles as rolesCatalog } from "../i18n/catalogs/roles.ts";
 import { can } from "../servers/permissions.ts";
+import { mayModerate } from "../servers/roles.ts";
 import { usePreview } from "../servers/preview.ts";
 import { holdSentence, useActiveHold } from "../servers/timeout.ts";
 import type { ServerDetail } from "../servers/types.ts";
@@ -65,6 +66,7 @@ import {
   EMPTY_OCCUPANCY,
   EMPTY_WATCHES,
   useVoiceRoster,
+  type VoiceFlags,
 } from "./roster.ts";
 import { canJoinVoice, joinChannel } from "./joinChannel.ts";
 import { useSpeakingUsers } from "./speaking.ts";
@@ -114,6 +116,9 @@ type StageTile = {
   mirror?: boolean;
   speaking?: boolean;
 };
+
+/** What a person's card shows of their microphone and headset. */
+type PersonFlags = Omit<VoiceFlags, "channelId">;
 
 /** Empty seats before joining while nobody is in the room; with people
  * in it, one. */
@@ -188,7 +193,13 @@ export function VoiceRoom({
   if (here && me && !occupants.some(([id]) => id === me)) {
     occupants.push([
       me,
-      { channelId, muted: voice.muted, deafened: voice.deafened },
+      {
+        channelId,
+        muted: voice.muted,
+        deafened: voice.deafened,
+        modMuted: voice.modMuted,
+        modDeafened: voice.modDeafened,
+      },
     ]);
   }
 
@@ -212,11 +223,11 @@ export function VoiceRoom({
       : (members.get(id)?.name ?? t("people.member"));
   const shares: StageTile[] = [];
   const cameras = new Map<string, StageTile>();
-  const speaks = (id: string, flags: { muted: boolean; deafened: boolean }) =>
+  const speaks = (id: string, flags: PersonFlags) =>
     speakingUsers[id] === true &&
     !(id === me && here
-      ? voice.muted || voice.deafened
-      : flags.muted || flags.deafened);
+      ? voice.muted || voice.deafened || voice.modMuted
+      : flags.muted || flags.deafened || flags.modMuted);
   // Pictures only inside: a Live is watched in the room.
   for (const [id, flags] of here ? occupants : []) {
     const pubs = voice.participants[id]?.pubs ?? [];
@@ -481,16 +492,25 @@ export function VoiceRoom({
   // A phone's tiles below the floor: the cards, with the page scrolling.
   const peopleCards = narrow && !peopleStageFits(peopleRects);
 
-  const person = (id: string, flags: { muted: boolean; deafened: boolean }) => {
+  const person = (id: string, flags: PersonFlags) => {
     const camera = cameras.get(id);
+    const member = members.get(id);
     return {
       id,
-      member: members.get(id),
+      member,
       self: id === me,
       fallbackName: user?.name ?? t("names.you"),
       fallbackAvatar: id === me ? (user?.avatar_url ?? null) : null,
       muted: id === me && here ? voice.muted : flags.muted,
       deafened: id === me && here ? voice.deafened : flags.deafened,
+      modMuted: (id === me && here ? voice.modMuted : flags.modMuted) ?? false,
+      modDeafened:
+        (id === me && here ? voice.modDeafened : flags.modDeafened) ?? false,
+      // GEL-145: whom the viewer may moderate, as for kick and ban.
+      moderation:
+        member && me && id !== me && mayModerate(server, me, member)
+          ? { server, channelId }
+          : undefined,
       speaking: speaks(id, flags),
       media: isLive(id) ? t("live.badge") : camera ? t("room.cameraOn") : null,
       pinned,
@@ -500,7 +520,7 @@ export function VoiceRoom({
     };
   };
   const flagsOf = new Map(occupants);
-  const noFlags = { muted: false, deafened: false };
+  const noFlags: PersonFlags = { muted: false, deafened: false };
   /** The people as cards: before joining, alone in the call, and on a
    * phone whose stage would be too small. */
   const cards = (
@@ -863,7 +883,8 @@ const COMPACT_HEADER = 640;
  * with, as this device keeps them; in a call elsewhere, that call's, which a
  * switch keeps. The call bar's names, icons and rule. Where the server
  * (GEL-84) or the channel (GEL-92) lets the user only listen, the
- * microphone shows muted and locked. */
+ * microphone shows muted and locked, as both do while a moderator muted or
+ * deafened the user in the call (GEL-145). */
 function JoinAudioToggles({
   server,
   channelId,
@@ -874,8 +895,11 @@ function JoinAudioToggles({
   const t = useT(texts);
   const chosen = useMediaSettings((s) => s.voiceInput);
   const policy = voicePolicy(server, chosen, channelTalk(server, channelId));
-  const mayspeak = policy.speak;
   const joined = useVoice((s) => s.status === "joined");
+  const modMuted = useVoice((s) => s.modMuted) && joined;
+  const modDeafened = useVoice((s) => s.modDeafened) && joined;
+  const mayspeak = policy.speak && !modMuted;
+  const lockHint = modMuted ? t("moderation.muted") : speakLockHint(policy);
   const callMuted = useVoice((s) => s.muted || s.deafened);
   const callDeafened = useVoice((s) => s.deafened);
   const keptMuted = useMediaSettings((s) => s.joinMuted || s.joinDeafened);
@@ -900,23 +924,36 @@ function JoinAudioToggles({
           label={t("controls.mute")}
           pressed
           aria-disabled="true"
-          aria-description={speakLockHint(policy)}
-          title={speakLockHint(policy)}
+          aria-description={lockHint}
+          title={lockHint}
           icon={<MicOffIcon size={18} />}
           className="voice-room-join-toggle"
         />
       )}
-      <IconButton
-        variant="secondary"
-        label={t("controls.deafen")}
-        pressed={deafened}
-        title={t(deafened ? "controls.undeafen" : "controls.deafen")}
-        icon={
-          deafened ? <HeadsetOffIcon size={18} /> : <HeadsetIcon size={18} />
-        }
-        onClick={() => toggleDeafen()}
-        className="voice-room-join-toggle"
-      />
+      {modDeafened ? (
+        <IconButton
+          variant="secondary"
+          label={t("controls.deafen")}
+          pressed
+          aria-disabled="true"
+          aria-description={t("moderation.deafened")}
+          title={t("moderation.deafened")}
+          icon={<HeadsetOffIcon size={18} />}
+          className="voice-room-join-toggle"
+        />
+      ) : (
+        <IconButton
+          variant="secondary"
+          label={t("controls.deafen")}
+          pressed={deafened}
+          title={t(deafened ? "controls.undeafen" : "controls.deafen")}
+          icon={
+            deafened ? <HeadsetOffIcon size={18} /> : <HeadsetIcon size={18} />
+          }
+          onClick={() => toggleDeafen()}
+          className="voice-room-join-toggle"
+        />
+      )}
     </>
   );
 }

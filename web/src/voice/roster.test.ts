@@ -30,6 +30,8 @@ describe("voice roster", () => {
       channelId: "voice",
       muted: false,
       deafened: false,
+      modMuted: false,
+      modDeafened: false,
     });
     applyVoiceMute("s1", "u1", true);
     expect(voiceOf(useVoiceRoster.getState().byServer, "s1", "u1")?.muted).toBe(
@@ -40,6 +42,8 @@ describe("voice roster", () => {
       channelId: "voice",
       muted: true,
       deafened: true,
+      modMuted: false,
+      modDeafened: false,
     });
     applyVoiceLeave("s1", "u1");
     expect(voiceOf(useVoiceRoster.getState().byServer, "s1", "u1")).toBeNull();
@@ -137,6 +141,8 @@ describe("voice roster", () => {
       channelId: "lounge",
       muted: true,
       deafened: false,
+      modMuted: false,
+      modDeafened: false,
     });
     applyVoiceSig({
       op: "sig",
@@ -145,6 +151,56 @@ describe("voice roster", () => {
       snap: [],
     });
     expect(useVoiceRoster.getState().byServer.s1).toEqual({});
+  });
+
+  it("keeps what a moderator set apart from the person's own choice (GEL-145)", () => {
+    const flags = (u: string) =>
+      voiceOf(useVoiceRoster.getState().byServer, "s1", u);
+    applyVoiceSnap("s1", [
+      { u: "u1", c: "voice", sm: true },
+      { u: "u2", c: "voice", m: true, sd: true },
+    ]);
+    expect(flags("u1")).toMatchObject({ muted: false, modMuted: true });
+    expect(flags("u2")).toMatchObject({
+      muted: true,
+      deafened: false,
+      modMuted: false,
+      modDeafened: true,
+    });
+    const sig = (t: "sm" | "sd", on: boolean) =>
+      applyVoiceSig({ op: "sig", t, s: "s1", c: "voice", u: "u1", on });
+    sig("sm", false);
+    sig("sd", true);
+    expect(flags("u1")).toMatchObject({
+      muted: false,
+      deafened: false,
+      modMuted: false,
+      modDeafened: true,
+    });
+    // Their own unmute lifts nothing a moderator set.
+    applyVoiceSig({
+      op: "sig",
+      t: "d",
+      s: "s1",
+      c: "voice",
+      u: "u1",
+      on: false,
+    });
+    expect(flags("u1")?.modDeafened).toBe(true);
+    // A join, also into another channel, says what holds.
+    applyVoiceSig({
+      op: "sig",
+      t: "j",
+      s: "s1",
+      c: "other",
+      u: "u1",
+      sm: true,
+    });
+    expect(flags("u1")).toMatchObject({
+      channelId: "other",
+      modMuted: true,
+      modDeafened: false,
+    });
   });
 
   it("applies live sig frames, including join flags", () => {

@@ -389,7 +389,7 @@ export function syncMicState(): void {
 
 export function applyLocalAudio(): void {
   const state = useVoice.getState();
-  const micOff = state.muted || state.deafened;
+  const micOff = state.muted || state.deafened || state.modMuted;
   // Push-to-talk with its key up silences the track only: the producer
   // stays resumed, so pressing the key needs no round trip to the server.
   const silent = micOff || !pushToTalkOpen();

@@ -262,6 +262,51 @@ export const kickMembers = (serverId: string, removal: BulkRemoval) =>
     body: bulkBody(removal),
   });
 
+/** What a moderator set for a member's voice in the server (GEL-145). */
+export type VoiceMutes = { muted: boolean; deafened: boolean };
+
+/** Voice moderation (GEL-145) needs `moderate_members` and a rank above
+ * the member's. Takes the member's seat in the server's voice. */
+export const disconnectVoice = (serverId: string, userId: string) =>
+  api<null>(`/servers/${serverId}/voice/disconnect`, {
+    method: "POST",
+    body: { user_id: userId },
+  });
+
+/** Moves the member's seat to `channelId`, a voice channel of the server. */
+export const moveVoice = (
+  serverId: string,
+  userId: string,
+  channelId: string,
+) =>
+  api<null>(`/servers/${serverId}/voice/move`, {
+    method: "POST",
+    body: { user_id: userId, channel_id: channelId },
+  });
+
+/** Mutes or deafens the member for everyone, or lifts it; answers what
+ * holds now. */
+export const muteVoice = (
+  serverId: string,
+  userId: string,
+  change: Partial<VoiceMutes>,
+) =>
+  api<VoiceMutes>(`/servers/${serverId}/voice/mute`, {
+    method: "POST",
+    body: { user_id: userId, ...change },
+  });
+
+/** The voice channels the member may be moved to, the current one too. */
+export const voiceDestinations = (
+  serverId: string,
+  userId: string,
+  signal?: AbortSignal,
+) =>
+  api<{ channel_ids: string[] }>(
+    `/servers/${serverId}/voice/destinations?user_id=${encodeURIComponent(userId)}`,
+    { signal },
+  );
+
 /** The inactivity choices of "Remove inactive members" (GEL-126). */
 export const PRUNE_DAYS = [7, 30, 90] as const;
 export type PruneDays = (typeof PRUNE_DAYS)[number];

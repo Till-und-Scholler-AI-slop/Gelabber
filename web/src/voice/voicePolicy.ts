@@ -96,6 +96,12 @@ export function callVoicePolicy(): VoicePolicy {
   );
 }
 
+/** Whether the call may capture and send the microphone: its server and
+ * channel let the user speak and no moderator muted them (GEL-145). */
+export function callMayCapture(): boolean {
+  return callVoicePolicy().speak && !useVoice.getState().modMuted;
+}
+
 /** Why the microphone is locked: the channel's roles, or the server. */
 export function speakLockHint(policy: VoicePolicy): string {
   return policy.speakers

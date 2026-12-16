@@ -119,6 +119,7 @@ import { reports } from "../i18n/catalogs/reports.ts";
 import { useFlagCount } from "../reports/queries.ts";
 import { openReport } from "../reports/reportTarget.ts";
 import { roles as rolesCatalog } from "../i18n/catalogs/roles.ts";
+import { voice as voiceCatalog } from "../i18n/catalogs/voice.ts";
 import { compareNames } from "../i18n/format.ts";
 import { useCurrentLocale } from "../i18n/locale.ts";
 import { trailingMarks } from "./channelRowMarks.ts";
@@ -959,14 +960,21 @@ export function ParticipantRowView({
   onOpenProfile: (memberId: string) => void;
 }) {
   const t = useT(shell);
+  const tv = useT(voiceCatalog);
   const me = useSession((s) => s.user?.id);
   const self = row.member.user_id === me;
   const { member, flags, live } = row;
-  const state = flags.deafened
-    ? t("participant.deafened")
-    : flags.muted
-      ? t("participant.muted")
-      : null;
+  // What a moderator closed for everyone (GEL-145) before the own choice.
+  const headsetOff = flags.deafened || flags.modDeafened;
+  const state = flags.modDeafened
+    ? tv("moderation.deafened")
+    : flags.deafened
+      ? t("participant.deafened")
+      : flags.modMuted
+        ? tv("moderation.muted")
+        : flags.muted
+          ? t("participant.muted")
+          : null;
   const speaking =
     useSpeaking(serverId, flags.channelId, member.user_id) && state === null;
   return (
@@ -1016,11 +1024,7 @@ export function ParticipantRowView({
       {self ? null : <LocallyMutedIcon userId={row.member.user_id} />}
       {state ? (
         <span className="sidebar-participant-state" title={state}>
-          {flags.deafened ? (
-            <HeadsetOffIcon size={13} />
-          ) : (
-            <MicOffIcon size={13} />
-          )}
+          {headsetOff ? <HeadsetOffIcon size={13} /> : <MicOffIcon size={13} />}
           <span className="sr-only">{state}</span>
         </span>
       ) : null}

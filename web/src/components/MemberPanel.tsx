@@ -489,6 +489,8 @@ function MemberRow({
           inVoice={flags !== null}
           muted={flags?.muted ?? false}
           deafened={flags?.deafened ?? false}
+          modMuted={flags?.modMuted ?? false}
+          modDeafened={flags?.modDeafened ?? false}
           channelName={flags ? names.get(flags.channelId) : undefined}
         />
         {isLive && (
@@ -513,7 +515,9 @@ function flagsFor(
     session.serverId === serverId &&
     session.channelId
   ) {
+    // What a moderator set comes with the gateway's roster (GEL-145).
     return {
+      ...voiceOf(roster, serverId, userId),
       channelId: session.channelId,
       muted: session.muted,
       deafened: session.deafened,

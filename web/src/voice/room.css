@@ -163,6 +163,15 @@
 .voice-stage .voice-room-participant-marks .voice-state-icons svg {
   color: #f39b98;
 }
+/* Set by a moderator for everyone (GEL-145): the alarm's colour, apart
+   from the person's own mute. */
+.voice-state-icons .voice-state-icons-moderator,
+.voice-stage
+  .voice-room-participant-marks
+  .voice-state-icons
+  .voice-state-icons-moderator {
+  color: var(--lr-danger);
+}
 .voice-stage
   > .voice-room-participant.has-video
   > .voice-room-participant-more {
@@ -711,6 +720,17 @@ html[data-compact-rooms="true"] .voice-room-seat {
   justify-content: flex-start;
   width: calc(100% + 2 * var(--lr-space-3));
   margin: 8px calc(-1 * var(--lr-space-3)) 0;
+}
+/* GEL-145: a moderator's entries. Disconnect reads as the one that ends
+   something; the channels to move to sit under their heading. */
+.voice-participant-profile.is-danger {
+  color: var(--lr-danger);
+}
+.voice-participant-section {
+  display: block;
+  margin-top: 10px;
+  color: var(--lr-muted);
+  font: var(--lr-type-ui);
 }
 /* Free seats before joining: an empty chair, not a person. A seat is a way
    in for the pointer: its label is "Beitreten", a button that takes the
