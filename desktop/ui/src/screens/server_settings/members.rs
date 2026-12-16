@@ -10,7 +10,7 @@ use gelabber_client::{
     ApiError, JoinedVia, Member, MemberJoin, Permission, PresenceStatus, Role, ServerDetail,
     ServerRole,
 };
-use gelabber_i18n::{common, server_settings as texts};
+use gelabber_i18n::{common, members, server_settings as texts};
 use uuid::Uuid;
 
 use super::{Load, State, list_top, roles, row_frame};
@@ -514,12 +514,37 @@ fn row(
     );
     join_line(ui, m, joined, pos2(name_left, y + nb.height() + 2.0), width);
     if allowed {
-        menu(ui, s, m, rect);
+        let timeout =
+            crate::timeout::offered(app.client.http().server_version().as_deref()).then(|| {
+                let now = app.client.http().server_now();
+                crate::timeout::active(ui.ctx(), m.timeout_until, now).is_some()
+            });
+        if menu(ui, s, detail.server.id, m, rect, timeout) {
+            app.client.lift_timeout(detail.server.id, m.user_id);
+        }
     }
 }
 
-/// The "…" at the row's end and its Entfernen / Sperren menu.
-fn menu(ui: &mut Ui, s: &mut State, m: &Member, rect: Rect) {
+/// A choice of the moderation menu.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Pick {
+    Timeout,
+    Lift,
+    Kick,
+    Ban,
+}
+
+/// The "…" at the row's end and its menu: "Auszeit …" where the server
+/// gives timeouts (`timeout`, whether one runs: also "Auszeit aufheben",
+/// GEL-113), Entfernen, Sperren. Whether "Auszeit aufheben" was chosen.
+fn menu(
+    ui: &mut Ui,
+    s: &mut State,
+    server: Uuid,
+    m: &Member,
+    rect: Rect,
+    timeout: Option<bool>,
+) -> bool {
     let br = Rect::from_min_size(
         pos2(rect.right() - 32.0, rect.top() + 11.5),
         vec2(32.0, 32.0),
@@ -539,7 +564,7 @@ fn menu(ui: &mut Ui, s: &mut State, m: &Member, rect: Rect) {
         };
     }
     if s.menu != Some(m.user_id) {
-        return;
+        return false;
     }
     let shown = Popover::new(("member-menu", m.user_id), br)
         .align_end()
@@ -548,12 +573,36 @@ fn menu(ui: &mut Ui, s: &mut State, m: &Member, rect: Rect) {
         .show(ui.ctx(), |ui| {
             use crate::screens::shell::overlays::profile::member_menu_item;
             ui.spacing_mut().item_spacing.y = 0.0;
-            let kick = member_menu_item(ui, texts::moderation_kick(), false).clicked();
-            let ban = member_menu_item(ui, texts::moderation_ban(), true).clicked();
-            (kick, ban)
+            let mut items = Vec::new();
+            if timeout.is_some() {
+                items.push((Pick::Timeout, members::moderation_timeout(), false));
+            }
+            if timeout == Some(true) {
+                items.push((Pick::Lift, members::moderation_timeout_lift(), false));
+            }
+            items.push((Pick::Kick, texts::moderation_kick(), false));
+            items.push((Pick::Ban, texts::moderation_ban(), true));
+            let mut picked = None;
+            for (pick, label, danger) in items {
+                if member_menu_item(ui, label, danger).clicked() {
+                    picked = Some(pick);
+                }
+            }
+            picked
         });
     match shown {
-        Some((true, _)) => {
+        Some(Some(Pick::Timeout)) => {
+            s.menu = None;
+            crate::screens::shell::overlays::ask(
+                ui.ctx(),
+                crate::screens::shell::overlays::Question::timeout(server, m.user_id, &m.name),
+            );
+        }
+        Some(Some(Pick::Lift)) => {
+            s.menu = None;
+            return true;
+        }
+        Some(Some(Pick::Kick)) => {
             s.menu = None;
             s.target = Some(m.user_id);
             controls::ask(
@@ -567,7 +616,7 @@ fn menu(ui: &mut Ui, s: &mut State, m: &Member, rect: Rect) {
                 ),
             );
         }
-        Some((_, true)) => {
+        Some(Some(Pick::Ban)) => {
             s.menu = None;
             s.target = Some(m.user_id);
             controls::ask(
@@ -581,9 +630,10 @@ fn menu(ui: &mut Ui, s: &mut State, m: &Member, rect: Rect) {
                 ),
             );
         }
-        Some(_) => {}
+        Some(None) => {}
         None => s.menu = None,
     }
+    false
 }
 
 #[cfg(test)]

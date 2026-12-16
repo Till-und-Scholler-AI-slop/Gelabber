@@ -567,6 +567,18 @@ pub struct Server {
     /// An operator blocked the server: it stays in the list, everything
     /// else answers `403 server_blocked`.
     pub blocked: bool,
+    /// The end of the caller's own timeout here (GEL-113), sent while it
+    /// lasts; read it through [`timeout_end`]. A v0.19 server sends none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub timeout_until: Option<Timestamp>,
+}
+
+/// The end of a timeout (GEL-113) while it lasts at `now`: until then the
+/// member does not write, react or join voice in that server. `None`
+/// without one and from its end on; the server compares with its own
+/// clock, so clients rerender at that moment without asking.
+pub fn timeout_end(until: Option<Timestamp>, now: Timestamp) -> Option<Timestamp> {
+    until.filter(|end| *end > now)
 }
 
 impl Server {
@@ -917,6 +929,11 @@ pub struct Member {
     pub role: Role,
     /// The member's custom roles, by position.
     pub role_ids: Vec<Uuid>,
+    /// The end of the member's timeout (GEL-113, [`timeout_end`]): sent for
+    /// every member to those who hold `moderate_members`, else only on
+    /// one's own row.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub timeout_until: Option<Timestamp>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -1009,6 +1026,27 @@ pub struct Prune {
 impl Prune {
     /// The choices the dialog offers, as on the web.
     pub const DAYS: [u32; 3] = [7, 30, 90];
+}
+
+/// The body of `PUT /api/servers/{id}/members/{user_id}/timeout`
+/// (GEL-113): how long, and the optional reason for the audit log.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct Timeout {
+    pub seconds: u32,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub reason: Option<String>,
+}
+
+impl Timeout {
+    /// The lengths the server takes, in the order the dialog offers them:
+    /// 60 seconds, 5 and 10 minutes, an hour, a day, a week.
+    pub const SECONDS: [u32; 6] = [60, 300, 600, 3600, 86_400, 604_800];
+}
+
+/// The answer to a timeout: its end.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
+pub struct TimeoutSet {
+    pub timeout_until: Timestamp,
 }
 
 /// `GET` and `POST /api/servers/{id}/prune`: how many it would remove, or did.

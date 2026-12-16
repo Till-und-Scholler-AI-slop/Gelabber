@@ -390,9 +390,12 @@ pub fn member_dialog(ui: &mut Ui, app: &mut AppCtx, d: &mut MemberDialog) -> boo
         me: bool,
         room: Option<(Uuid, String)>,
         moderate: bool,
+        /// The member's timeout runs (GEL-113): "Auszeit aufheben".
+        timed_out: bool,
         busy: bool,
         dm: Option<Uuid>,
     }
+    let now = app.client.http().server_now();
     let data = app.client.with_state(|s| {
         let m = detail.members.iter().find(|m| m.user_id == d.member)?;
         let me = s.me().map(|u| u.id);
@@ -447,9 +450,15 @@ pub fn member_dialog(ui: &mut Ui, app: &mut AppCtx, d: &mut MemberDialog) -> boo
                 && me.is_some_and(|me| {
                     gelabber_client::rank::outranks_member(me, m.user_id, &detail)
                 }),
-            busy: [format!("kick:{}", m.user_id), format!("ban:{}", m.user_id)]
+            timed_out: crate::timeout::active(&ctx, m.timeout_until, now).is_some(),
+            busy: ["kick", "ban", "timeout", "lift_timeout"]
                 .iter()
-                .any(|k| matches!(s.op(k), Some(OpState::Pending))),
+                .any(|kind| {
+                    matches!(
+                        s.op(&format!("{kind}:{}", m.user_id)),
+                        Some(OpState::Pending)
+                    )
+                }),
             dm: s.dms.iter().find(|x| x.peer.id == m.user_id).map(|x| x.id),
         })
     });
@@ -483,6 +492,8 @@ pub fn member_dialog(ui: &mut Ui, app: &mut AppCtx, d: &mut MemberDialog) -> boo
     let mut done = false;
     let mut go: Option<String> = None;
     let mut ask: Option<Question> = None;
+    let mut lift = false;
+    let timeouts = crate::timeout::offered(app.client.http().server_version().as_deref());
     let member = detail.members.iter().find(|m| m.user_id == d.member);
     let first = crate::widgets::field::mounted(&ctx, egui::Id::unique("gelabber-member-open"));
     let output = Modal::new("member-profile", &title).show(
@@ -594,13 +605,17 @@ pub fn member_dialog(ui: &mut Ui, app: &mut AppCtx, d: &mut MemberDialog) -> boo
                 }
             });
             if data.moderate {
-                moderation(ui, d, &data.name, data.busy, &mut ask);
+                let timeout = timeouts.then_some(data.timed_out);
+                lift = moderation(ui, d, &data.name, data.busy, timeout, &mut ask);
             }
         },
         None,
     );
     if let Some(q) = ask {
         super::ask(&ctx, q);
+    }
+    if lift {
+        app.client.lift_timeout(d.server, d.member);
     }
     if let Some(href) = go {
         app.nav.navigate(&href);
@@ -610,14 +625,17 @@ pub fn member_dialog(ui: &mut Ui, app: &mut AppCtx, d: &mut MemberDialog) -> boo
 }
 
 /// `.member-moderation`: a hairline, the caps summary with its chevron,
-/// then the two small buttons when open.
+/// then the small buttons when open: "Auszeit …" where the server gives
+/// timeouts (`timeout`, whether one runs: also "Auszeit aufheben",
+/// GEL-113), kick and ban. Whether "Auszeit aufheben" was pressed.
 fn moderation(
     ui: &mut Ui,
     d: &mut MemberDialog,
     name: &str,
     busy: bool,
+    timeout: Option<bool>,
     ask: &mut Option<Question>,
-) {
+) -> bool {
     let theme = Theme::of(ui.ctx());
     let c = theme.c;
     let width = ui.available_width();
@@ -658,10 +676,14 @@ fn moderation(
         d.moderation = !d.moderation;
     }
     if !d.moderation {
-        return;
+        return false;
     }
     ui.add_space(8.0 - 22.0);
     super::row(ui, 32.0, 8.0, |ui| {
+        let small = |label| Button::new(label).size(ButtonSize::Sm).disabled(busy);
+        let give = timeout.map(|_| ui.add(small(members::moderation_timeout())));
+        let lift =
+            (timeout == Some(true)).then(|| ui.add(small(members::moderation_timeout_lift())));
         let kick = ui.add(
             Button::new(members::moderation_kick())
                 .variant(ButtonVariant::DangerOutline)
@@ -680,7 +702,11 @@ fn moderation(
         if ban.clicked() {
             *ask = Some(Question::ban(d.server, d.member, name));
         }
-    });
+        if give.is_some_and(|b| b.clicked()) {
+            *ask = Some(Question::timeout(d.server, d.member, name));
+        }
+        lift.is_some_and(|b| b.clicked())
+    })
 }
 
 /// `.member-menu__item` of `MemberActionsMenu`: 36 high, padding 0 12,

@@ -2474,7 +2474,13 @@ impl Session {
             let st = self.st.lock();
             (st.awaiting_join, st.awaiting_screen)
         };
-        if awaiting_join && matches!(code, "forbidden" | "not_found" | "bad_request") {
+        // `timed_out`: a timeout this client did not know of yet (GEL-113).
+        if awaiting_join
+            && matches!(
+                code,
+                "forbidden" | "not_found" | "bad_request" | "timed_out"
+            )
+        {
             let current = inner.media.session.lock().take();
             if let Some(current) = current {
                 current.stop();
@@ -4834,6 +4840,27 @@ mod tests {
         assert!(session.stopped.load(Ordering::Acquire));
         // Out of the call, push-to-talk no longer holds the microphone shut.
         assert!(call.inner.read(|s| s.push_to_talk_open));
+    }
+
+    /// GEL-113: the gateway refuses the join for a timeout this client did
+    /// not know of yet: the call ends and says so.
+    #[test]
+    fn a_join_refused_for_a_timeout_ends_the_call() {
+        let _de = gelabber_i18n::on_this_thread(gelabber_i18n::Locale::De);
+        let call = offline();
+        let session = session(&call);
+        session.st.lock().awaiting_join = true;
+        call.on_gateway(&GatewayEvent::Frame(ServerFrame::Err {
+            e: "timed_out".into(),
+            s: Some(session.server),
+            c: Some(session.channel),
+        }));
+        assert!(call.inner.media.current().is_none());
+        assert!(session.stopped.load(Ordering::Acquire));
+        assert_eq!(
+            call.take_notices(),
+            ["Du hast in diesem Server eine Auszeit."]
+        );
     }
 
     /// GEL-304: a move to another device ends the call as "Verlassen"

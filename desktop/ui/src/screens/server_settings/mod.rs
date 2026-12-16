@@ -2089,6 +2089,85 @@ mod tests {
         );
     }
 
+    /// GEL-113: from Jonas's menu a timeout of the length chosen goes to
+    /// the server; while it runs, the menu offers to lift it.
+    #[test]
+    fn a_timeout_is_given_and_lifted_from_the_menu() {
+        use crate::app::testkit::{FakeApi, HOME, Reply, launcher, wait_for, wait_for_label};
+        use egui::accesskit::Role as A11y;
+        use egui_kittest::kittest::Queryable;
+        use serde_json::json;
+        let _config = crate::platform::paths::testing::TempConfig::new("timeout-menu");
+        let sent = std::sync::Arc::new(parking_lot::Mutex::new(Vec::<(String, String)>::new()));
+        let until = std::sync::Arc::new(parking_lot::Mutex::new(None::<String>));
+        let inner = with_jonas(std::sync::Arc::default(), std::sync::Arc::default());
+        let (log, end) = (sent.clone(), until.clone());
+        let api = FakeApi::start(true, move |method, path, body| {
+            let timeout = format!("/servers/{HOME}/members/{JONAS}/timeout");
+            match (method, path) {
+                ("GET", "/auth/session") => {
+                    return Some(Reply::json(json!({
+                        "user": crate::app::testkit::lena(), "csrf_token": "csrf",
+                        "operator": false, "server_version": "0.20.0"
+                    })));
+                }
+                ("PUT", p) if p == timeout => {
+                    log.lock().push((method.to_owned(), body.to_owned()));
+                    let at = (chrono::Utc::now() + chrono::Duration::hours(1)).to_rfc3339();
+                    *end.lock() = Some(at.clone());
+                    return Some(Reply::json(json!({"timeout_until": at})));
+                }
+                ("DELETE", p) if p == timeout => {
+                    log.lock().push((method.to_owned(), body.to_owned()));
+                    *end.lock() = None;
+                    return Some(Reply::status(204, serde_json::Value::Null));
+                }
+                _ => {}
+            }
+            let mut reply = inner(method, path, body)?;
+            if let Some(members) = reply.body["members"].as_array_mut() {
+                for m in members.iter_mut().filter(|m| m["user_id"] == JONAS) {
+                    m["timeout_until"] = json!(*end.lock());
+                }
+            }
+            Some(reply)
+        });
+        let mut harness = launcher(
+            &api,
+            &format!("/s/{HOME}/settings#server-settings-mitglieder"),
+        );
+        wait_for_label(&mut harness, "Aktionen für Jonas");
+        click(&mut harness, "Aktionen für Jonas");
+        wait_for_label(&mut harness, "Auszeit …");
+        assert!(harness.query_by_label("Auszeit aufheben").is_none());
+        click_role(&mut harness, A11y::Button, "Auszeit …");
+        wait_for_label(&mut harness, "Auszeit für Jonas");
+        click_role(&mut harness, A11y::RadioButton, "1 Stunde");
+        click_role(&mut harness, A11y::Button, "Auszeit geben");
+        wait_for(&mut harness, "the timeout", |_| !sent.lock().is_empty());
+        assert_eq!(sent.lock()[0].0, "PUT");
+        assert_eq!(
+            serde_json::from_str::<serde_json::Value>(&sent.lock()[0].1).unwrap(),
+            json!({"seconds": 3600})
+        );
+        // The detail read again has its end: the menu offers to lift it.
+        let client = harness.state_mut().app().expect("app").client().clone();
+        wait_for(&mut harness, "the end in the detail", |_| {
+            client.with_state(|s| {
+                s.detail(HOME.parse().unwrap()).is_some_and(|d| {
+                    d.members
+                        .iter()
+                        .any(|m| m.user_id.to_string() == JONAS && m.timeout_until.is_some())
+                })
+            })
+        });
+        click(&mut harness, "Aktionen für Jonas");
+        wait_for_label(&mut harness, "Auszeit aufheben");
+        click_role(&mut harness, A11y::Button, "Auszeit aufheben");
+        wait_for(&mut harness, "the lift", |_| sent.lock().len() == 2);
+        assert_eq!(sent.lock()[1].0, "DELETE");
+    }
+
     /// Back on the page, the invites are fetched again.
     #[test]
     fn a_new_visit_loads_the_lists_again() {

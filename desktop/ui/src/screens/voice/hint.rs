@@ -233,14 +233,16 @@ pub fn join_to_watch(
 ) {
     app.nav.navigate(&format!("/s/{server}/c/{channel}"));
     match app.call.with_state(session::joined) {
-        None => session::ask(
-            ctx,
-            app,
-            session::Join {
-                watch: Some(people.to_vec()),
-                ..session::Join::new(server, channel)
-            },
-        ),
+        None => {
+            session::ask(
+                ctx,
+                app,
+                session::Join {
+                    watch: Some(people.to_vec()),
+                    ..session::Join::new(server, channel)
+                },
+            );
+        }
         Some(here) if here == (server, channel) => {
             for user in people {
                 app.call.watch(*user, true);

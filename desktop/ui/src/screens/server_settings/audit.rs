@@ -273,11 +273,17 @@ pub(super) struct Described {
 /// What each action says (the contract's table), keyed by `action`: its
 /// sentence, and for an edit the sentence of a rename, read when the name
 /// is all that changed.
-const PHRASES: [(&str, Text, Option<Text>); 25] = [
+const PHRASES: [(&str, Text, Option<Text>); 27] = [
     ("member.kick", texts::audit_member_kick, None),
     ("member.ban", texts::audit_member_ban, None),
     ("member.unban", texts::audit_member_unban, None),
     ("member.prune", texts::audit_member_prune, None),
+    ("member.timeout", texts::audit_member_timeout, None),
+    (
+        "member.timeout_lift",
+        texts::audit_member_timeout_lift,
+        None,
+    ),
     ("role.create", texts::audit_role_create, None),
     (
         "role.update",
@@ -369,6 +375,9 @@ const FIELDS: [(&str, Text, Shape); 18] = [
     ),
 ];
 
+/// The changed field that holds a timeout's end.
+const TIMEOUT_UNTIL: &str = "timeout_until";
+
 /// The sentence, the change lines and the reason of `e`.
 pub(super) fn describe(e: &AuditEntry) -> Described {
     let deleted = texts::audit_deleted_account();
@@ -379,6 +388,19 @@ pub(super) fn describe(e: &AuditEntry) -> Described {
     let user = name(&e.user);
     let target = e.target.as_ref().map_or("", |t| t.name.as_str());
     let changes = e.changes.as_ref();
+    // A timeout's end is in its sentence (GEL-113), not a line of its own.
+    let timeout = e.action == "member.timeout";
+    let until = match changes.and_then(|c| c.get(TIMEOUT_UNTIL)) {
+        Some(AuditChange {
+            new: Some(AuditValue::Text(end)),
+            ..
+        }) if timeout => end.parse::<chrono::DateTime<chrono::Utc>>().map_or_else(
+            |_| end.clone(),
+            crate::screens::settings::feedback::message_time,
+        ),
+        _ => String::new(),
+    };
+    let shown = |field: &str| !(timeout && field == TIMEOUT_UNTIL);
     let renamed = changes.and_then(|c| match (c.len(), c.get("name")) {
         (
             1,
@@ -392,8 +414,8 @@ pub(super) fn describe(e: &AuditEntry) -> Described {
     let phrase = PHRASES.iter().find(|(action, _, _)| *action == e.action);
     let (template, lines) = match (phrase, renamed) {
         (Some((_, _, Some(rename))), Some(_)) => (rename(), Vec::new()),
-        (Some((_, says, _)), _) => (says(), change_lines(changes)),
-        (None, _) => (texts::audit_unknown(), change_lines(changes)),
+        (Some((_, says, _)), _) => (says(), change_lines(changes, shown)),
+        (None, _) => (texts::audit_unknown(), change_lines(changes, shown)),
     };
     let (old, new) = renamed.unwrap_or_default();
     let sentence = fill(
@@ -404,6 +426,7 @@ pub(super) fn describe(e: &AuditEntry) -> Described {
             ("target", target),
             ("old", old),
             ("new", new),
+            ("until", &until),
         ],
     );
     Described {
@@ -413,9 +436,12 @@ pub(super) fn describe(e: &AuditEntry) -> Described {
     }
 }
 
-/// One line per changed field: those [`FIELDS`] knows in its order, then
-/// the others by name.
-fn change_lines(changes: Option<&std::collections::BTreeMap<String, AuditChange>>) -> Vec<String> {
+/// One line per changed field that is `shown`: those [`FIELDS`] knows in
+/// its order, then the others by name.
+fn change_lines(
+    changes: Option<&std::collections::BTreeMap<String, AuditChange>>,
+    shown: impl Fn(&str) -> bool,
+) -> Vec<String> {
     let Some(changes) = changes else {
         return Vec::new();
     };
@@ -426,7 +452,7 @@ fn change_lines(changes: Option<&std::collections::BTreeMap<String, AuditChange>
     });
     let unknown = changes
         .iter()
-        .filter(|(field, _)| !FIELDS.iter().any(|(f, _, _)| f == field))
+        .filter(|(field, _)| !FIELDS.iter().any(|(f, _, _)| f == field) && shown(field))
         .map(|(field, change)| change_line(field, Shape::Value, change));
     known.chain(unknown).collect()
 }
@@ -676,6 +702,44 @@ mod tests {
         );
     }
 
+    /// GEL-113: a timeout says until when in its sentence, in local time,
+    /// with its reason; a lifted one names whose it was.
+    #[test]
+    fn a_timeout_says_its_end() {
+        let _de = gelabber_i18n::on_this_thread(gelabber_i18n::Locale::De);
+        let end = "2026-12-17T09:30:00Z";
+        let local = crate::screens::settings::feedback::message_time(end.parse().unwrap());
+        let bob = json!({"id": Uuid::from_u128(2), "name": "Bob", "avatar_url": null});
+        let e = entry(json!({
+            "action": "member.timeout", "user": bob, "reason": "Spam",
+            "changes": {"timeout_until": {"old": null, "new": end}}
+        }));
+        assert_eq!(
+            lines(&e),
+            (
+                format!("Ada hat Bob eine Auszeit bis {local} gegeben"),
+                vec![],
+                Some("Grund: Spam".into())
+            )
+        );
+        let lifted = entry(json!({"action": "member.timeout_lift", "user": bob}));
+        assert_eq!(
+            lines(&lifted),
+            (
+                "Ada hat die Auszeit von Bob aufgehoben".into(),
+                vec![],
+                None
+            )
+        );
+        let _en = gelabber_i18n::on_this_thread(gelabber_i18n::Locale::En);
+        let local = crate::screens::settings::feedback::message_time(end.parse().unwrap());
+        assert_eq!(
+            describe(&e).sentence,
+            format!("Ada gave Bob a timeout until {local}")
+        );
+        assert_eq!(describe(&lifted).sentence, "Ada lifted Bob’s timeout");
+    }
+
     /// The section on the page: the first page, "Mehr laden" with
     /// `before`, and a kind picked asks afresh with `kind`.
     #[test]
@@ -754,6 +818,8 @@ mod tests {
             "member.ban",
             "member.unban",
             "member.prune",
+            "member.timeout",
+            "member.timeout_lift",
             "role.create",
             "role.update",
             "role.delete",

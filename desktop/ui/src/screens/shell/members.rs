@@ -31,6 +31,8 @@ struct Entry {
     status: Option<String>,
     voice: Option<(String, bool, bool)>,
     live: bool,
+    /// The end of the member's timeout (GEL-113): the clock after the name.
+    timeout: Option<chrono::DateTime<chrono::Utc>>,
 }
 
 impl Entry {
@@ -104,6 +106,7 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx, rect: Rect, server: Uuid, channel: Op
     hairline_v(&painter, &theme, rect.left(), rect.top()..=rect.bottom());
     let own_seat = crate::screens::voice::session::own_seat(app, server);
     let version = app.client.http().server_version();
+    let now = app.client.http().server_now();
     let data = app.client.with_state(|s| {
         let detail = s.detail(server)?;
         let me = s.me();
@@ -182,6 +185,7 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx, rect: Rect, server: Uuid, channel: Op
                                 (names(ch).unwrap_or_default(), muted, deaf)
                             }),
                             live,
+                            timeout: crate::timeout::active(ui.ctx(), m.timeout_until, now),
                         }
                     })
                     .collect();
@@ -375,12 +379,13 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx, rect: Rect, server: Uuid, channel: Op
                     // `.role-name__dot`: 6px gap, 8px; `.member-owner`: 4px gap, 14px.
                     let dot_w = if dot.is_some() { 6.0 + 8.0 } else { 0.0 };
                     let crown_w = if e.owner { 4.0 + 14.0 } else { 0.0 };
+                    let clock_w = if e.timeout.is_some() { 4.0 + 14.0 } else { 0.0 };
                     let name = line(
                         ui,
                         &e.name,
                         text::BODY.weight(600.0),
                         name_color,
-                        text_right - text_left - du_w - dot_w - crown_w,
+                        text_right - text_left - du_w - dot_w - crown_w - clock_w,
                     );
                     name.paint(ui.painter(), pos2(text_left, ty));
                     let mut nx = text_left + name.width();
@@ -406,6 +411,21 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx, rect: Rect, server: Uuid, channel: Op
                             )
                             .on_hover_text(roles::owner());
                         nx += crown_w;
+                    }
+                    if let Some(end) = e.timeout {
+                        let clock =
+                            Rect::from_min_size(pos2(nx + 4.0, mid - 7.0), Vec2::splat(14.0));
+                        paint_clock(ui.painter(), clock, c.danger);
+                        let mark = crate::timeout::mark(end);
+                        let hover = ui
+                            .interact(
+                                clock,
+                                Id::unique(("member-timeout", e.id)),
+                                egui::Sense::hover(),
+                            )
+                            .on_hover_text(&mark);
+                        crate::widgets::announce(&hover, egui::Role::Image, &mark);
+                        nx += clock_w;
                     }
                     if let Some(du) = du {
                         let top = baseline_top(text::BODY, ty, small_style);
@@ -482,6 +502,16 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx, rect: Rect, server: Uuid, channel: Op
         });
 }
 
+/// A clock face in `rect`: the timeout's mark (GEL-113). The icon set,
+/// generated from the web's, has no clock.
+fn paint_clock(painter: &egui::Painter, rect: Rect, color: egui::Color32) {
+    let stroke = egui::Stroke::new(1.5, color);
+    let center = rect.center();
+    painter.circle_stroke(center, rect.width() / 2.0 - 1.5, stroke);
+    painter.line_segment([center, center - Vec2::new(0.0, 3.5)], stroke);
+    painter.line_segment([center, center + Vec2::new(2.5, 1.5)], stroke);
+}
+
 #[cfg(test)]
 mod tests {
     use std::cell::RefCell;
@@ -497,6 +527,54 @@ mod tests {
         let api = FakeApi::start(true, |method, path, _| workspace(method, path));
         let mut harness = launcher(&api, &format!("/s/{HOME}"));
         wait_for_label(&mut harness, "Profil von Lena, Inhaber");
+    }
+
+    /// GEL-113: a member whose timeout runs carries the clock, named by
+    /// its end; one whose timeout ended does not.
+    #[test]
+    fn a_timeout_is_marked() {
+        use crate::app::testkit::{FakeApi, HOME, launcher, wait_for_label, workspace};
+        use egui_kittest::kittest::Queryable;
+        let _config = crate::platform::paths::testing::TempConfig::new("members-timeout");
+        let now = chrono::Utc::now();
+        let (running, ended) = (
+            now + chrono::Duration::hours(1),
+            now - chrono::Duration::hours(1),
+        );
+        let api = FakeApi::start(true, move |method, path, _| {
+            let mut reply = workspace(method, path)?;
+            if path == format!("/servers/{HOME}") {
+                let member = |id: &str, name: &str, until: chrono::DateTime<chrono::Utc>| {
+                    serde_json::json!({
+                        "user_id": id, "name": name, "avatar_url": null,
+                        "joined_at": "2026-01-02T00:00:00Z", "status_text": null,
+                        "accent_color": null, "avatar_decoration": null, "role": "member",
+                        "role_ids": [], "timeout_until": until
+                    })
+                };
+                let members = reply.body["members"].as_array_mut()?;
+                members.push(member(
+                    "00000000-0000-4000-8000-00000000007c",
+                    "Jonas",
+                    running,
+                ));
+                members.push(member("00000000-0000-4000-8000-00000000007d", "Kai", ended));
+            }
+            Some(reply)
+        });
+        let mut harness = launcher(&api, &format!("/s/{HOME}"));
+        wait_for_label(&mut harness, "Profil von Kai");
+        let mark = |end| {
+            format!(
+                "Auszeit bis {}",
+                crate::screens::chat::time::format_when(end, chrono::Utc::now())
+            )
+        };
+        wait_for_label(&mut harness, &mark(running));
+        assert_eq!(
+            harness.query_all_by_label_contains("Auszeit bis").count(),
+            1
+        );
     }
 
     /// GEL-99: a limited channel lists only who sees it, under what it is
@@ -559,6 +637,7 @@ mod tests {
             status: Some("Viben".into()),
             voice: Some(("Lernen 1 a bubensahne".into(), false, false)),
             live,
+            timeout: None,
         }
     }
 

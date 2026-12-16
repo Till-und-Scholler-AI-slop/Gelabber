@@ -364,6 +364,11 @@ crate::strings! {
     audit_member_unban = "{actor} hat {user} entsperrt" | "{actor} unbanned {user}";
     audit_member_prune = "{actor} hat {user} wegen Inaktivität entfernt"
         | "{actor} removed {user} for inactivity";
+    /// `{until}` is the timeout's end (GEL-113).
+    audit_member_timeout = "{actor} hat {user} eine Auszeit bis {until} gegeben"
+        | "{actor} gave {user} a timeout until {until}";
+    audit_member_timeout_lift = "{actor} hat die Auszeit von {user} aufgehoben"
+        | "{actor} lifted {user}’s timeout";
     audit_role_create = "{actor} hat die Rolle „{target}“ erstellt"
         | "{actor} created the role “{target}”";
     audit_role_update = "{actor} hat die Rolle „{target}“ geändert"

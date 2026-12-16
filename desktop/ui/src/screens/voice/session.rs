@@ -54,13 +54,10 @@ pub(crate) fn may_join(s: &State, server: Uuid) -> bool {
 /// Joins `channel` on `server`, or moves the running call there (web
 /// voice/joinChannel.ts): what "Beitreten" and the free seats on the
 /// channel's page do, and its row in the channel list. Without the
-/// permission it does nothing and returns `false`.
+/// permission, or during one's own timeout there, it does not join and
+/// returns `false`.
 pub fn join(ctx: &egui::Context, app: &mut AppCtx, server: Uuid, channel: Uuid) -> bool {
-    if !can_join(app, server) {
-        return false;
-    }
-    ask(ctx, app, Join::new(server, channel));
-    true
+    can_join(app, server) && ask(ctx, app, Join::new(server, channel))
 }
 
 /// "Erneut versuchen" for the user's own failed or lost call: it joins
@@ -109,16 +106,22 @@ impl Join {
 /// GEL-304): while the account sits in a call on another device, a
 /// question offers to move that call here, to join as well or not at all;
 /// otherwise the join starts. A rejoin nobody asked for (a start's, a new
-/// socket's) never asks.
-pub fn ask(ctx: &egui::Context, app: &mut AppCtx, join: Join) {
-    if app.client.with_state(|s| s.previewing(join.server)) {
-        return;
-    }
-    offer(ctx, app, join);
+/// socket's) never asks. Whether the join goes on.
+pub fn ask(ctx: &egui::Context, app: &mut AppCtx, join: Join) -> bool {
+    !app.client.with_state(|s| s.previewing(join.server)) && offer(ctx, app, join)
 }
 
-/// [`ask`] without the preview's refusal.
-fn offer(ctx: &egui::Context, app: &mut AppCtx, join: Join) {
+/// [`ask`] without the preview's refusal. During one's own timeout in the
+/// server (GEL-113) it says until when instead of joining.
+fn offer(ctx: &egui::Context, app: &mut AppCtx, join: Join) -> bool {
+    let now = app.client.http().server_now();
+    let until = app
+        .client
+        .with_state(|s| s.raw_server(join.server).and_then(|v| v.timeout_until));
+    if let Some(end) = crate::timeout::active(ctx, until, now) {
+        app.toasts.error(crate::timeout::sentence(end));
+        return false;
+    }
     let here = app.call.with_state(joined);
     match app.client.with_state(|s| s.seat_elsewhere(here)) {
         Some((_, channel)) => {
@@ -130,6 +133,7 @@ fn offer(ctx: &egui::Context, app: &mut AppCtx, join: Join) {
         }
         None => start(app, &join, false),
     }
+    true
 }
 
 /// Starts `join`; `move_here` takes the call from the account's other

@@ -144,6 +144,9 @@ pub struct ComposerInput<'a> {
     /// Without `can_send`, the roles that write here (GEL-92): the note
     /// names them instead of saying one cannot write.
     pub only_roles: Option<&'a [String]>,
+    /// Without `can_send` because of one's own timeout (GEL-113): the note
+    /// says until when.
+    pub timeout: Option<chrono::DateTime<chrono::Utc>>,
     /// Without `can_send` only because a preview of the server as a role
     /// runs (GEL-110): the role writes here, and the note says nothing is
     /// sent.
@@ -471,10 +474,11 @@ pub fn show(
         );
         ui.painter().rect_filled(r, corner(7.0), c.panel);
         crate::toasts::set_anchor(ui.ctx(), r);
-        let note = match input.only_roles {
-            Some(roles) => texts::composer_only_roles(roles),
-            None if input.preview => texts::composer_preview().to_owned(),
-            None => texts::composer_read_only().to_owned(),
+        let note = match (input.timeout, input.only_roles) {
+            (Some(end), _) => crate::timeout::sentence(end),
+            (None, Some(roles)) => texts::composer_only_roles(roles),
+            (None, None) if input.preview => texts::composer_preview().to_owned(),
+            (None, None) => texts::composer_read_only().to_owned(),
         };
         Block::single(ui, &note, TextStyle::new(13.0, 400.0, 1.5), c.muted)
             .paint(ui.painter(), pos2(r.left() + 14.0, r.top() + 12.0));
@@ -1354,6 +1358,7 @@ mod tests {
                     bottom: BOTTOM,
                     can_send: true,
                     only_roles: None,
+                    timeout: None,
                     preview: false,
                     can_send_files,
                     gifs: Gifs::Unknown,
@@ -1637,6 +1642,7 @@ mod tests {
                     bottom: BOTTOM,
                     can_send: true,
                     only_roles: None,
+                    timeout: None,
                     preview: false,
                     can_send_files: true,
                     gifs: Gifs::Unknown,
@@ -1855,6 +1861,7 @@ mod tests {
             bottom: BOTTOM,
             can_send: true,
             only_roles: None,
+            timeout: None,
             preview: false,
             can_send_files: true,
             gifs: Gifs::Unknown,

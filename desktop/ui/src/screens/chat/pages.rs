@@ -46,6 +46,7 @@ fn server_conversation(
     };
     // None: the server is not loaded yet; Some(None): no such channel of
     // that kind.
+    let ctx = ui.ctx().clone();
     let conversation = app.client.with_state(|s| {
         let detail = s.detail(server)?;
         let me = s.me().map(|u| u.id).unwrap_or_default();
@@ -70,6 +71,9 @@ fn server_conversation(
                 _ => None,
             };
             let writes = can(Permission::SendMessages) && only_roles.is_none();
+            // One's own timeout holds back writing and reacting (GEL-113).
+            let timed_out = crate::timeout::active(&ctx, detail.server.timeout_until, now);
+            let timeout = timed_out.filter(|_| writes && !preview);
             Conversation {
                 channel,
                 server: Some(server),
@@ -80,11 +84,14 @@ fn server_conversation(
                     voice: voice_chat.is_some(),
                     note: StartNote::of(detail, ch, empty, version.as_deref()),
                 },
-                can_send: writes && !preview,
+                can_send: writes && !preview && timeout.is_none(),
                 only_roles,
+                timeout,
                 preview,
                 preview_writes: preview && writes,
-                can_react: detail.server.may_react(version.as_deref()) && !preview,
+                can_react: detail.server.may_react(version.as_deref())
+                    && !preview
+                    && timed_out.is_none(),
                 can_send_files: can(Permission::SendFiles) && !preview,
                 can_moderate: can(Permission::ManageMessages),
                 can_everyone: can(Permission::MentionEveryone),
@@ -180,6 +187,7 @@ pub fn dm_page(ui: &mut Ui, app: &mut AppCtx, channel: Uuid) {
             },
             can_send: !dm.blocked,
             only_roles: None,
+            timeout: None,
             preview: false,
             preview_writes: false,
             can_react: !dm.blocked,
