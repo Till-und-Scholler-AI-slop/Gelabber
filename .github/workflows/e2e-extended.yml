@@ -120,7 +120,8 @@ jobs:
     # initdb writes the settings into postgresql.conf (initdb -c).
     services: &services
       postgres:
-        image: postgres:19.0-alpine3.24
+        # AWS's copy of the official image: Docker Hub limits the runners (GEL-621).
+        image: public.ecr.aws/docker/library/postgres:19.0-alpine3.24
         env:
           POSTGRES_USER: gelabber
           POSTGRES_PASSWORD: gelabber
@@ -135,7 +136,7 @@ jobs:
           --health-timeout 3s
           --health-retries 10
       redis:
-        image: redis:8.10.3-alpine
+        image: public.ecr.aws/docker/library/redis:8.10.3-alpine
         ports:
           - 6379:6379
         options: >-
