@@ -149,6 +149,19 @@ export type AccountFrame =
       n: number;
     }
   | {
+      /** The open flags of server `s` changed (GEL-136); `n` are open.
+       * Only its flag moderators get it. */
+      op: "fl";
+      s: string;
+      n: number;
+    }
+  | {
+      /** One of the account's reports was handled (GEL-136): the notice
+       * `n`, checked where it is applied. */
+      op: "rh";
+      n: unknown;
+    }
+  | {
       /** Friends or friend requests changed (#563): fetch them again. */
       op: "fr";
     }
@@ -262,6 +275,8 @@ export function decode(raw: string): ServerFrame | null {
     op === "pm" ||
     op === "jn" ||
     op === "jq" ||
+    op === "fl" ||
+    op === "rh" ||
     op === "fr" ||
     op === "mr" ||
     op === "bl" ||

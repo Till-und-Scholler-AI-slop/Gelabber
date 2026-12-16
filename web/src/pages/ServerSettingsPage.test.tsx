@@ -285,6 +285,7 @@ describe("server settings sections", () => {
       "rollen",
       "einladungen",
       "sicherheit",
+      "gemeldet",
       "mitglieder",
       "sperren",
       "protokoll",
@@ -302,6 +303,7 @@ describe("server settings sections", () => {
       "gefahrenzone",
     ]);
     expect(sections(["moderate_members"])).toEqual([
+      "gemeldet",
       "mitglieder",
       "sperren",
       "protokoll",
@@ -319,17 +321,37 @@ describe("server settings sections", () => {
       "Rollen",
       "Einladungen",
       "Sicherheit",
+      "Gemeldete Nachrichten",
       "Mitglieder",
       "Sperren",
       "Audit-Log",
       "Gefahrenzone",
     ]);
     expect(anchors(page(["moderate_members"]))).toEqual([
+      "Gemeldete Nachrichten",
       "Mitglieder",
       "Sperren",
       "Audit-Log",
       "Gefahrenzone",
     ]);
+  });
+
+  // GEL-136: flags go to whoever may act on a message or its author.
+  it("show Gemeldete Nachrichten only to flag moderators", () => {
+    expect(sections(["manage_messages"])).toContain("gemeldet");
+    expect(sections(["moderate_members"])).toContain("gemeldet");
+    expect(sections([], true)).toContain("gemeldet");
+    expect(sections(["manage_server", "send_messages"])).not.toContain(
+      "gemeldet",
+    );
+    expect(anchors(page(["manage_messages"]))).toEqual([
+      "Gemeldete Nachrichten",
+      "Mitglieder",
+      "Gefahrenzone",
+    ]);
+    expect(anchors(page(["send_messages"]))).not.toContain(
+      "Gemeldete Nachrichten",
+    );
   });
 });
 
@@ -1215,6 +1237,7 @@ describe("server settings Verzeichnis", () => {
       "einladungen",
       "sicherheit",
       "verzeichnis",
+      "gemeldet",
       "mitglieder",
       "sperren",
       "protokoll",
@@ -1222,6 +1245,7 @@ describe("server settings Verzeichnis", () => {
     ]);
     expect(sections(["moderate_members"])).toEqual([
       "verzeichnis",
+      "gemeldet",
       "mitglieder",
       "sperren",
       "protokoll",
@@ -1250,6 +1274,7 @@ describe("server settings Verzeichnis", () => {
       "Einladungen",
       "Sicherheit",
       "Verzeichnis",
+      "Gemeldete Nachrichten",
       "Mitglieder",
       "Sperren",
       "Audit-Log",
@@ -1386,7 +1411,9 @@ describe("server settings Verzeichnis", () => {
     fixture.requestCount = 1;
     fixture.listing = listing({ delisted: true });
     const body = text(owner());
-    expect(body).toContain("Invites Safety Directory 1 1 open request Members");
+    expect(body).toContain(
+      "Invites Safety Directory 1 1 open request Flagged messages Members",
+    );
     expect(body).toContain("Show in the directory");
     expect(body).toContain("31 / 300 characters");
     expect(body).toContain("Joining Open Anyone can join straight away.");

@@ -98,6 +98,8 @@ pub(super) fn overlays(
             && crate::screens::shell::overlays::report::reports_people(
                 client.http().server_version().as_deref(),
             );
+        // To the server's moderators: server channels only (GEL-136).
+        let can_flag = can_report && conv.server.is_some();
         let reacted: Vec<String> = message
             .reactions
             .iter()
@@ -111,6 +113,7 @@ pub(super) fn overlays(
             can_edit,
             !message.content.is_empty(),
             can_report,
+            can_flag,
             can_delete,
         );
         let mut chosen: Option<MenuChoice> = None;
@@ -256,6 +259,14 @@ pub(super) fn overlays(
                         message: id,
                         author: message.author.id,
                         name: message.author.name.clone(),
+                    });
+                }
+                MenuChoice::Entry(MenuEntry::Flag) => {
+                    let text = mentions::from_wire(&message.content, &conv.members);
+                    chat.requests.push(super::ChatRequest::Flag {
+                        message: id,
+                        name: message.author.name.clone(),
+                        excerpt: gelabber_client::store::excerpt(&text),
                     });
                 }
                 MenuChoice::Entry(MenuEntry::Delete) => {
@@ -540,6 +551,8 @@ pub(super) enum MenuEntry {
     CopyMessageLink,
     /// Someone else's message to the operator (GEL-131).
     Report,
+    /// Someone else's message to the server's moderators (GEL-136).
+    Flag,
     Delete,
 }
 
@@ -560,6 +573,7 @@ impl MenuEntry {
             Self::CopyText => (Icon::Copy, texts::menu_copy_text()),
             Self::CopyMessageLink => (Icon::Link, texts::place_link_copy()),
             Self::Report => (Icon::Warning, texts::menu_report()),
+            Self::Flag => (Icon::Warning, texts::menu_flag()),
             Self::Delete => (Icon::Trash, common::delete()),
         }
     }
@@ -572,6 +586,7 @@ pub(super) fn menu_entries(
     can_edit: bool,
     has_text: bool,
     can_report: bool,
+    can_flag: bool,
     can_delete: bool,
 ) -> Vec<MenuEntry> {
     [
@@ -582,6 +597,7 @@ pub(super) fn menu_entries(
         (can_edit, MenuEntry::Edit),
         (has_text, MenuEntry::CopyText),
         (true, MenuEntry::CopyMessageLink),
+        (can_flag, MenuEntry::Flag),
         (can_report, MenuEntry::Report),
         (can_delete, MenuEntry::Delete),
     ]

@@ -1,5 +1,6 @@
 // `/s/$serverId/settings`: name, roles, invites, spam limits, the
-// directory, members, bans, the audit log, leave, transfer and delete.
+// directory, flagged messages, members, bans, the audit log, leave,
+// transfer and delete.
 // Open to every member; `serverSettingsSections` says who sees which
 // section and row; transfer and deletion need the owner.
 
@@ -28,6 +29,7 @@ import { apiErrorMessage, fieldMessage, fieldMessages } from "../auth/rules.ts";
 import { useFormErrors } from "../auth/useFormErrors.ts";
 import { useT } from "../i18n/catalog.ts";
 import { common } from "../i18n/catalogs/common.ts";
+import { reports } from "../i18n/catalogs/reports.ts";
 import { serverSettings } from "../i18n/catalogs/serverSettings.ts";
 import { formatDate } from "../i18n/format.ts";
 import { Avatar } from "../components/Avatar.tsx";
@@ -64,6 +66,8 @@ import {
   useDirectoryStatus,
   useJoinRequestCount,
 } from "../discover/queries.ts";
+import { FlaggedMessages } from "../reports/FlaggedMessages.tsx";
+import { useFlagCount } from "../reports/queries.ts";
 import { inviteUrl } from "../servers/api.ts";
 import { copyText } from "../servers/clipboard.ts";
 import { inviteLine } from "../servers/inviteText.ts";
@@ -147,6 +151,7 @@ const SECTION_LABEL = {
   protokoll: "section.audit",
   gefahrenzone: "section.danger",
   verzeichnis: "section.directory",
+  gemeldet: "section.flags",
 } as const satisfies Record<SectionId, string>;
 
 const sectionId = (id: SectionId) => `server-settings-${id}`;
@@ -290,6 +295,21 @@ function Settings({ server }: { server: ServerDetail }) {
   const [current, jump] = useCurrentSection(sections, scroller, nav);
   // Only read here: the queue in the section loads it, `jq` keeps it current.
   const { data: requestCount } = useJoinRequestCount(server.id, false);
+  const tr = useT(reports);
+  // Read with the list in its section, like the requests.
+  const flagCount = useFlagCount(server, false);
+  /** What waits in a section, as its anchor's count and how it is read. */
+  const waiting: Partial<Record<SectionId, { n: number; label: string }>> = {
+    verzeichnis: requestCount
+      ? {
+          n: requestCount,
+          label: t("joinRequests.count", { count: requestCount }),
+        }
+      : undefined,
+    gemeldet: flagCount
+      ? { n: flagCount, label: tr("flags.count", { count: flagCount }) }
+      : undefined,
+  };
   const userId = useUserId();
   const lastChannel = useLastChannel(
     (s) => lastChannelsFor(s.byUser, userId)[server.id],
@@ -324,12 +344,10 @@ function Settings({ server }: { server: ServerDetail }) {
               }}
             >
               {t(SECTION_LABEL[id])}
-              {id === "verzeichnis" && requestCount ? (
+              {waiting[id] ? (
                 <Badge tone="count">
-                  <span aria-hidden="true">{requestCount}</span>
-                  <span className="sr-only">
-                    {t("joinRequests.count", { count: requestCount })}
-                  </span>
+                  <span aria-hidden="true">{waiting[id].n}</span>
+                  <span className="sr-only">{waiting[id].label}</span>
                 </Badge>
               ) : null}
             </a>
@@ -350,6 +368,11 @@ function Settings({ server }: { server: ServerDetail }) {
               // Switched off by the operator: only a note (GEL-219).
               <Section id="verzeichnis" hint={t("directory.off")} />
             )
+          ) : null}
+          {shows("gemeldet") ? (
+            <Section id="gemeldet">
+              <FlaggedMessages server={server} />
+            </Section>
           ) : null}
           <MembersSection
             server={server}

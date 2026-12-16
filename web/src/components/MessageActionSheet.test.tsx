@@ -51,6 +51,20 @@ describe("message action sheet", () => {
     expect(html.indexOf("<hr")).toBeLessThan(html.indexOf("Nachricht melden"));
   });
 
+  it("puts An Moderation melden before Nachricht melden (GEL-136)", () => {
+    const html = renderToStaticMarkup(
+      <MessageActionItems
+        actions={{ copy: noop, flag: noop, report: noop }}
+        onDone={noop}
+      />,
+    );
+    expect(labels(html)).toEqual([
+      "Text kopieren",
+      "An Moderation melden",
+      "Nachricht melden",
+    ]);
+  });
+
   it("leaves out what the viewer may not do", () => {
     const html = renderToStaticMarkup(
       <MessageActionItems actions={{ copy: noop }} onDone={noop} />,

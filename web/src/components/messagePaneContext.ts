@@ -14,6 +14,10 @@ export const AuthorColors = createContext<ReadonlyMap<string, PaletteColor>>(
   new Map(),
 );
 
+/** Rows of a server channel, whose messages can be flagged to the
+ * server's moderators (GEL-136); a DM has none. */
+export const FlagsToModerators = createContext(false);
+
 /** The address of the pane's conversation (`appLinks.conversationPath`),
  * which a message's copied link is built on; none outside a pane. */
 export const ConversationPath = createContext<string | null>(null);

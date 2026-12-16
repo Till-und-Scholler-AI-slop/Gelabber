@@ -27,6 +27,7 @@ mod dms;
 mod feedback;
 mod feedback_operator;
 mod feedback_public;
+mod flags;
 mod friends;
 mod gateway;
 mod gifs;

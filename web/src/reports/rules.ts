@@ -2,6 +2,8 @@
 // (`backend/api/src/operator/reports.rs`).
 
 import type { FieldCode } from "../api/client.ts";
+import { can } from "../servers/permissions.ts";
+import type { Server } from "../servers/types.ts";
 import type { ReportReason } from "./types.ts";
 
 /** The longest details of a report (operator's `reports::DETAILS_MAX`). */
@@ -28,4 +30,12 @@ export function validateReportDetails(
     return "invalid";
   if (value.length === 0 && reason === "other") return "required";
   return null;
+}
+
+/** Who sees a server's flags and marks them done (GEL-136): the owner,
+ * `moderate_members` or `manage_messages` (`administrator` holds both). */
+export function isFlagModerator(
+  server: Pick<Server, "role" | "permissions"> | undefined,
+): boolean {
+  return can(server, "moderate_members") || can(server, "manage_messages");
 }

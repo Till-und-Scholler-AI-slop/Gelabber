@@ -150,6 +150,7 @@ crate::strings! {
     server_menu_settings = "Servereinstellungen" | "Server settings";
     server_menu_members = "Mitglieder" | "Members";
     server_menu_leave = "Server verlassen" | "Leave server";
+    server_menu_report = "Server melden" | "Report server";
 
     channels_empty = "Noch keine Kanäle." | "No channels yet.";
     channels_empty_member = "Für dich gibt es hier noch keine Kanäle." | "There are no channels for you here yet.";

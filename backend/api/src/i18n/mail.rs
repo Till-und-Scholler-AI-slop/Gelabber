@@ -133,6 +133,9 @@ fn german(mail: &Mail, base: &str, instance: &str) -> (String, String) {
                 ),
             )
         }
+        Mail::ReportHandled { kind, name } => {
+            super::reports::handled_mail(Locale::De, base, instance, *kind, name)
+        }
     }
 }
 
@@ -255,6 +258,9 @@ fn english(mail: &Mail, base: &str, instance: &str) -> (String, String) {
                 ),
             )
         }
+        Mail::ReportHandled { kind, name } => {
+            super::reports::handled_mail(Locale::En, base, instance, *kind, name)
+        }
     }
 }
 
@@ -267,7 +273,7 @@ mod tests {
     /// the instance, not by way of a link.
     const INSTANCE: &str = "gelabber.example.net";
 
-    fn mails() -> [Mail; 14] {
+    fn mails() -> [Mail; 16] {
         [
             Mail::ConfirmEmail {
                 token: "abc".into(),
@@ -318,6 +324,14 @@ mod tests {
             Mail::ReportNotice {
                 count: 3,
                 link: format!("{BASE}/operator/reports"),
+            },
+            Mail::ReportHandled {
+                kind: crate::operator::reports::Kind::Server,
+                name: "Keller".into(),
+            },
+            Mail::ReportHandled {
+                kind: crate::operator::reports::Kind::Message,
+                name: "Tom".into(),
             },
         ]
     }

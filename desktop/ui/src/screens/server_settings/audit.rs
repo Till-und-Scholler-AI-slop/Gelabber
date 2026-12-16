@@ -695,6 +695,11 @@ mod tests {
                     "operator": false, "server_version": "0.20.0"
                 })));
             }
+            // A v0.20 server also answers the flags above (GEL-136); an
+            // error there would grow that section after the jump.
+            if (method, path) == ("GET", &*format!("/servers/{HOME}/flags")) {
+                return Some(Reply::json(json!({"total": 0, "flags": []})));
+            }
             if !(method == "GET" && path == format!("/servers/{HOME}/audit")) {
                 return workspace(method, path);
             }

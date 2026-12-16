@@ -124,6 +124,18 @@ describe("ws protocol", () => {
     });
   });
 
+  it("accepts the reports' account frames (GEL-136)", () => {
+    expect(decode('{"op":"fl","s":"srv","n":2}')).toEqual({
+      op: "fl",
+      s: "srv",
+      n: 2,
+    });
+    expect(decode('{"op":"rh","n":{"id":"n1"}}')).toEqual({
+      op: "rh",
+      n: { id: "n1" },
+    });
+  });
+
   it("resumes with last seq and drops duplicates", () => {
     expect(resumeFrame({ s: "srv", c: "ch" }, 9)).toEqual({
       op: "s",

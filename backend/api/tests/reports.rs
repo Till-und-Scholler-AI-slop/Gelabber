@@ -387,3 +387,153 @@ async fn every_kind_counts_against_the_report_limit(pool: PgPool) {
         assert_eq!(res.status, StatusCode::TOO_MANY_REQUESTS, "{path}");
     }
 }
+
+/// The frames `client`'s socket got before the `ns` it asks for now, which
+/// reaches the account after anything published to it earlier.
+async fn heard_before_now(client: &mut Client, ws: &mut common::ws::Ws) -> Vec<Value> {
+    let res = client
+        .send(
+            Method::PUT,
+            "/api/notification-privacy",
+            Some(json!({ "hide_content": false })),
+        )
+        .await;
+    assert_eq!(res.status, StatusCode::OK, "{}", res.body);
+    common::ws::until_skipping(ws, |f| f["op"] == "ns").await.1
+}
+
+#[sqlx::test]
+async fn reporters_hear_that_the_operator_handled_their_report(pool: PgPool) {
+    let mut state = common::ws_state(pool.clone());
+    state.operators = Arc::new(HashSet::from([LENA.to_owned()]));
+    let mut lena = registered(&state, LENA, "Lena").await;
+    let mut tom = registered(&state, "tom@example.test", "Tom").await;
+    let mut ben = registered(&state, "ben@example.test", "Ben").await;
+    let abend = server_of(&mut tom, "Abend").await;
+    join(&mut ben, &abend.code).await;
+    let message = post(&mut tom, &abend.text, "Kauft bei mir").await;
+    let id = message["id"].as_str().unwrap();
+    // From here on account mail is on; every address is confirmed.
+    sqlx::query("UPDATE users SET email_verified_at = now()")
+        .execute(&pool)
+        .await
+        .unwrap();
+    let mailer =
+        gelabber_api::mail::Mailer::memory(&url::Url::parse("https://chat.example.org/").unwrap());
+    state.mail = Some(mailer.clone());
+    for client in [&mut lena, &mut tom, &mut ben] {
+        client.app = gelabber_api::app(state.clone());
+    }
+    let addr = common::serve_ws_state(state.clone()).await;
+    let mut ben_ws = common::ws::connect(addr, &ben).await;
+    common::ws::registered(&mut ben_ws).await;
+    let mut tom_ws = common::ws::connect(addr, &tom).await;
+    common::ws::registered(&mut tom_ws).await;
+
+    let res = report(
+        &mut ben,
+        &format!("/api/messages/{id}/reports"),
+        json!({ "reason": "spam" }),
+    )
+    .await;
+    assert_eq!(res.status, StatusCode::CREATED, "{}", res.body);
+    let message_report = res.body["id"].as_str().unwrap().to_owned();
+    let res = report(
+        &mut ben,
+        &format!("/api/servers/{}/reports", abend.id),
+        json!({ "reason": "spam" }),
+    )
+    .await;
+    assert_eq!(res.status, StatusCode::CREATED, "{}", res.body);
+
+    // Closing the message report: Ben hears it, Tom, who wrote it, does not.
+    let res = lena
+        .send(
+            Method::POST,
+            &format!("/api/operator/reports/{message_report}/resolve"),
+            Some(json!({ "status": "actioned", "note": "gelöscht" })),
+        )
+        .await;
+    assert_eq!(res.status, StatusCode::OK, "{}", res.body);
+    let heard = common::ws::until(&mut ben_ws, |f| f["op"] == "rh").await;
+    let about_message = heard["n"].clone();
+    assert_eq!(about_message["target_kind"], "message");
+    assert_eq!(about_message["target_name"], "Tom");
+    // No outcome, no note.
+    assert_eq!(
+        about_message
+            .as_object()
+            .unwrap()
+            .keys()
+            .collect::<Vec<_>>(),
+        ["created_at", "id", "target_kind", "target_name"]
+    );
+
+    // Delisting the server closes Ben's server report: a second notice.
+    let res = lena
+        .send(
+            Method::POST,
+            &format!("/api/operator/servers/{}/delist", abend.id),
+            Some(json!({})),
+        )
+        .await;
+    assert_eq!(res.status, StatusCode::OK, "{}", res.body);
+    let heard = common::ws::until(&mut ben_ws, |f| f["op"] == "rh").await;
+    let about_server = heard["n"].clone();
+    assert_eq!(about_server["target_kind"], "server");
+    assert_eq!(about_server["target_name"], "Abend");
+
+    let heard = heard_before_now(&mut tom, &mut tom_ws).await;
+    assert!(!heard.iter().any(|f| f["op"] == "rh"), "{heard:?}");
+    let res = tom.send(Method::GET, "/api/report-notices", None).await;
+    assert_eq!(res.body, json!([]));
+    let res = ben.send(Method::GET, "/api/report-notices", None).await;
+    assert_eq!(res.status, StatusCode::OK, "{}", res.body);
+    assert_eq!(res.body, json!([about_server, about_message]));
+
+    // Each closure mails Ben, in his language, and nobody else. The
+    // operator's mails about new reports (GEL-172, one or batched) come
+    // from filing them, not from a closure; a closure's mail to her would
+    // still say "bearbeitet".
+    let mut sent = common::settled_mails(&mailer).await;
+    sent.retain(|mail| mail.to != "lena@example.test" || mail.subject.contains("bearbeitet"));
+    sent.sort_by(|a, b| a.body.cmp(&b.body));
+    let mails: Vec<(&str, &str)> = sent
+        .iter()
+        .map(|mail| (mail.to.as_str(), mail.subject.as_str()))
+        .collect();
+    assert_eq!(
+        mails,
+        [
+            ("ben@example.test", "Deine Meldung wurde bearbeitet"),
+            ("ben@example.test", "Deine Meldung wurde bearbeitet"),
+        ]
+    );
+    assert!(
+        sent[0]
+            .body
+            .contains("Deine Meldung zu Abend wurde bearbeitet.")
+    );
+    assert!(
+        sent[1]
+            .body
+            .contains("Deine Meldung zur Nachricht von Tom wurde bearbeitet.")
+    );
+
+    // Only Ben dismisses his notices, each once.
+    let dismiss = |id: &Value| format!("/api/report-notices/{}", id.as_str().unwrap());
+    let res = tom
+        .send(Method::DELETE, &dismiss(&about_message["id"]), None)
+        .await;
+    assert_eq!(res.status, StatusCode::NOT_FOUND, "{}", res.body);
+    let res = ben
+        .send(Method::DELETE, &dismiss(&about_message["id"]), None)
+        .await;
+    assert_eq!(res.status, StatusCode::NO_CONTENT, "{}", res.body);
+    let res = ben
+        .send(Method::DELETE, &dismiss(&about_message["id"]), None)
+        .await;
+    assert_eq!(res.status, StatusCode::NOT_FOUND, "{}", res.body);
+    let res = ben.send(Method::GET, "/api/report-notices", None).await;
+    assert_eq!(res.body, json!([about_server]));
+}

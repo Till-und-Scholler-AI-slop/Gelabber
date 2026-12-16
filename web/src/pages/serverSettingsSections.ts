@@ -2,6 +2,7 @@
 // sees which (mirrored natively in `server_settings/mod.rs`). Later packages
 // add their line here.
 
+import { isFlagModerator } from "../reports/rules.ts";
 import { can } from "../servers/permissions.ts";
 import type { Member, Server, ServerDetail } from "../servers/types.ts";
 
@@ -14,7 +15,8 @@ export type SectionId =
   | "sperren"
   | "protokoll"
   | "gefahrenzone"
-  | "verzeichnis";
+  | "verzeichnis"
+  | "gemeldet";
 
 /**
  * The sections the caller sees, in page order. `manage_server` edits the
@@ -25,7 +27,9 @@ export type SectionId =
  * `moderate_members` (the join requests) see Verzeichnis, after
  * Einladungen, once the instance answered whether it runs a directory:
  * switched off, the section only says so (GEL-219). `directory` is that
- * answer, `undefined` while unknown or after a failed check.
+ * answer, `undefined` while unknown or after a failed check. Flag
+ * moderators (`moderate_members` or `manage_messages`) see the flagged
+ * messages after it (GEL-136).
  */
 export function serverSettingsSections(
   server: Pick<Server, "role" | "permissions">,
@@ -38,6 +42,7 @@ export function serverSettingsSections(
       ? (["allgemein", "rollen", "einladungen", "sicherheit"] as const)
       : []),
     ...(directory !== undefined && moderate ? (["verzeichnis"] as const) : []),
+    ...(isFlagModerator(server) ? (["gemeldet"] as const) : []),
     "mitglieder",
     ...(moderate ? (["sperren"] as const) : []),
     ...(manage || moderate ? (["protokoll"] as const) : []),

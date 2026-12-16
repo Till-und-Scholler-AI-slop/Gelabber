@@ -218,7 +218,7 @@ All on non-safe methods unless noted; windows are in-process per API node. Value
 | `gif` | user | 30 / min, **also on GET** | `/api/gifs/trending`, `/api/gifs/search`, GIF sends |
 | `gif_media` | user | 240 / min, GET | `/api/gifs/media` |
 | account mail | address | 5 / hour (silently not sent) | register, login of unverified, password-reset; v0.13: `POST /api/auth/verify-email/resend`, and `POST /api/operator/accounts/{id}/resend-confirmation`, which answers `429` instead (§4.6). Confirmation links share one budget whoever asks; reset links have their own |
-| `report` | user | 10 / hour → `429 rate_limited`, shared by all three routes | `POST /api/servers/{id}/reports` (v0.10), `POST /api/messages/{id}/reports`, `POST /api/users/{id}/reports` (v0.20) |
+| `report` | user | 10 / hour → `429 rate_limited`, shared by all four routes | `POST /api/servers/{id}/reports` (v0.10), `POST /api/messages/{id}/reports`, `POST /api/users/{id}/reports`, `POST /api/messages/{id}/flags` (v0.20) |
 | `mail_invite` | invited address | 5 / hour (silently not sent; the invitation is still created) | `POST /api/operator/invitations` with `send_mail` (v0.10) |
 | `dir_join` | user | 10 / hour → `429 rate_limited`, shared by both routes | `POST /api/directory/listings/{id}/join` and `/request` (v0.10, §4.7) |
 | `dir_search` | user | 60 / min → `429 rate_limited`, **also on GET** | `GET /api/directory/listings` (v0.10, §4.7) |
@@ -688,6 +688,25 @@ A message or person report always stores a snapshot of what the caller saw, whic
 
 Each person has at most one open report per server, message or person; a closed one lets them report it again. Blocking, delisting or deleting a server acts on its server reports only (§4.6); a message report from its channels keeps the server in its snapshot.
 
+Flagging a message to the server's moderators (v0.20, GEL-136, `servers/flags.rs`). A flag goes to the server's **flag moderators**, never to the operator: the owner and every member holding `moderate_members` or `manage_messages` (either one; `administrator` holds both).
+
+| Method & path | Who | Request | Success | Errors |
+|---|---|---|---|---|
+| `POST /api/messages/{id}/flags` | whoever reads the message in a server channel | as a report: `{"reason", "details"?}` | `201 {"id", "created_at"}`; when the caller already has an open flag on this message: `200` with that one | `404` a DM message, a message the caller cannot read, or unknown/unparseable id; `403 server_blocked`; `429 rate_limited` (`report`, counted before validation); `422` field `target: self` (own message), and the report fields |
+| `GET /api/servers/{id}/flags` | flag moderators | — | `200 {"total": int, "flags": Flag[]}`: the open flags in channels the caller can see (`view_channels`, limited channels; a deleted channel's flags only for the owner), oldest first, at most 100; `total` counts every such open flag | `404` not a member; `403 forbidden` a member who is no flag moderator; `403 server_blocked` |
+| `POST /api/flags/{id}/done` | flag moderators of the flag's server | — | `204`; the flag is done (`handled_by`, `handled_at`). A flag done already answers `204` and tells nobody again | `404` unknown flag, the caller is no flag moderator there, or cannot see the flag's channel; `403 server_blocked` |
+
+`Flag`: `{"id", "message_id", "channel_id", "reporter": {"id", "name"}|null, "reason", "details", "created_at", "message_exists": bool, "snapshot"}`. `snapshot` is the message snapshot above, kept through edits and the deletion; `message_exists` is false once the message is gone. `reporter` is `null` once the reporter's account is gone, and for a moderator who wrote the flagged message: the flagged author never learns who flagged it. "Nachricht löschen" in the clients is the message delete route (§6, `manage_messages`) followed by `POST /api/flags/{id}/done`. After a new flag and after a flag is marked done, every flag moderator who can see the flag's channel gets `fl` with the open count they see (protocol-gateway §3); marking one done also leaves a report notice for its reporter.
+
+Report notices (v0.20, GEL-136, `operator/report_notices.rs`): the reporter hears that a report or flag was handled, never how.
+
+| Method & path | Request | Success | Errors |
+|---|---|---|---|
+| `GET /api/report-notices` | — | `200 ReportNotice[]`, newest first, at most 100 | 401 |
+| `DELETE /api/report-notices/{id}` | none (CSRF) | `204`; the notice is dismissed | `404` unknown, or someone else's |
+
+`ReportNotice`: `{"id", "target_kind": "server" \| "message" \| "account", "target_name", "created_at"}`; no outcome, status or note. A notice is created for the reporter (if their account still exists) when an operator resolves a report (§4.6), when delisting or blocking a server closes its open server reports, and when a flag moderator marks a flag done. `target_name` is the server's name (the listing snapshot's once the server is gone), the message author's name from the snapshot, or the person's name from the snapshot. The reported server's owner, the author and the reported person get none. Each new notice goes to the reporter's sockets as `rh` (protocol-gateway §3). For an operator's closure, not a flag, a reporter whose account has a confirmed address also gets a mail in the account's language with the notice's sentence (best effort, the `mail_notice` budget).
+
 ### 4.6 Operator area "Betrieb" (v0.10, web only)
 
 `/api/operator/*` serves the web pages under `/operator` (v0.17; the old `/betrieb/<page>` addresses forward there). A client without a session gets `401`, an account that is not an operator `404` on every one of these routes. The native app has no operator pages: for an operator (`SessionResponse.operator`) its user menu entry "Betrieb" opens `<instance origin>/betrieb/<page>` in the system browser, with `page` one of `einladungen`, `konten`, `server`, `meldungen`, `feedback`, `auslastung`: the old addresses, which servers of v0.16 know and v0.17 forwards to `/operator/<page>` (`invites`, `accounts`, `servers`, `reports`, `feedback`, `usage`). From v0.18 it opens `/operator/<page>`.
@@ -709,7 +728,7 @@ Each person has at most one open report per server, message or person; a closed 
 | `POST /api/operator/servers/{id}/transfer` (v0.20) | `{"user_id", "note"}`; `note` 1..=500 | `200 ServerAdmin`; the member becomes the owner, the former owner stays a member, also for a blocked server. `422` fields `user_id: required \| invalid \| not_member` (`invalid` also for the current owner), `note`. The new and the former owner get a mail. Audit `servers.transfer` |
 | `GET /api/operator/servers/{id}/members` (v0.20) | `?q=` | `200 {"members": [{"id", "name", "email", "avatar_url"}]}`: the members who could own the server (not its owner, neither disabled nor under deletion), by name, 50 at most; `q` matches name or address. Audit `servers.members` |
 | `GET /api/operator/reports` | `?status=open\|closed&offset=` | `200 {"reports": Report[], "total": int}`. `Report`: `{"id", "kind": "server" \| "message" \| "account" (v0.20), "target_id" (v0.20; the server, message or account id), "server": ReportedServer\|null (null unless `kind` is `server`), "reporter", "reason", "details", "status", "created_at", "resolved_at", "resolved_by", "resolution_note", "snapshot"}` with `snapshot` as in §4.5. `open_reports` of `GET /api/operator` counts every kind; `open_reports` of `ServerAdmin` and `filter=reported` count server reports |
-| `POST /api/operator/reports/{id}/resolve` | `{"status": "dismissed" \| "actioned", "note"?}` | `200 Report`, for every kind. It changes nothing on the server, message or account. Its audit row names the server of a server report and the person of a person report |
+| `POST /api/operator/reports/{id}/resolve` | `{"status": "dismissed" \| "actioned", "note"?}` | `200 Report`, for every kind. It changes nothing on the server, message or account. Its audit row names the server of a server report and the person of a person report. v0.20: the reporter gets a report notice and a mail (§4.5) |
 | `GET /api/operator/usage` | — | `200` counts of accounts, servers, messages, storage and live use |
 
 The shapes and every error are in `backend/api/src/operator/` and issue #517. An account under deletion (§3.4) is in neither the account list nor the usage counts, and disabling or enabling it answers `404`. Every successful call writes a row of the operator audit (deploy/README.md, "Betrieb"), except `GET /api/operator` and disabling an account that is disabled already. A call that changes nothing else records `"changed": false` in the row's `detail`.
@@ -1165,6 +1184,10 @@ Set-Cookie: gelabber_csrf=c3…; Path=/; Max-Age=31536000; HttpOnly; SameSite=La
 | GET | /api/push/key; POST, DELETE /api/push/subscriptions | browser | 13 |
 | POST | /api/servers/{id}/reports | yes (v0.10) | 4.5 |
 | POST | /api/messages/{id}/reports, /api/users/{id}/reports | yes (v0.20) | 4.5 |
+| POST | /api/messages/{id}/flags, /api/flags/{id}/done | yes (v0.20) | 4.5 |
+| GET | /api/servers/{id}/flags | yes (v0.20) | 4.5 |
+| GET | /api/report-notices | yes (v0.20) | 4.5 |
+| DELETE | /api/report-notices/{id} | yes (v0.20) | 4.5 |
 | GET, POST, DELETE | /api/operator, /api/operator/* | operator pages only (v0.10) | 4.6 |
 | GET | /api/auth/providers, /api/auth/methods | yes (v0.10) | 2.3 |
 | POST | /api/auth/oidc/{provider}/start, /api/auth/oidc/pending, /api/auth/oidc/complete | yes (v0.10) | 2.3 |

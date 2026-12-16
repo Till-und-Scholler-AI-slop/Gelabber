@@ -6,7 +6,8 @@
 //! `membership::load` answers `403 server_blocked` to everything except
 //! leaving and deleting it. Blocking ends every member's seat and
 //! subscriptions at once (`err server_blocked`). Delisting and blocking
-//! both close the server's open reports as `actioned`.
+//! both close the server's open reports as `actioned`, and their reporters
+//! get a notice (`report_notices`).
 
 use axum::extract::{Query, State};
 use axum::response::Json;
@@ -20,6 +21,7 @@ use uuid::Uuid;
 use super::access::Operator;
 use super::accounts::{PAGE, offset, search_pattern};
 use super::audit::{self, Action, Targets};
+use super::report_notices::{self, Addressed, ClosedBy};
 use crate::auth::validate;
 use crate::directory::state_of;
 use crate::error::{ApiError, FieldErrors};
@@ -290,21 +292,24 @@ async fn lock(conn: &mut PgConnection, id: Uuid) -> Result<Option<(bool, bool)>,
     .await?)
 }
 
-/// Closes the server's open reports as `actioned` by `op`. Returns how many.
+/// Closes the server's open reports as `actioned` by `op`. Returns how many
+/// and the notices for their reporters, which [`report_notices::announce`]
+/// sends after the commit.
 async fn action_reports(
     conn: &mut PgConnection,
     server_id: Uuid,
     op: &Operator,
-) -> Result<u64, ApiError> {
-    Ok(sqlx::query(
+) -> Result<(usize, Vec<Addressed>), ApiError> {
+    let ids: Vec<Uuid> = sqlx::query_scalar(
         "UPDATE reports SET status = 'actioned', resolved_by = $2, resolved_at = now() \
-         WHERE server_id = $1 AND status = 'open'",
+         WHERE server_id = $1 AND status = 'open' RETURNING id",
     )
     .bind(server_id)
     .bind(op.user.id)
-    .execute(&mut *conn)
-    .await?
-    .rows_affected())
+    .fetch_all(&mut *conn)
+    .await?;
+    let notices = report_notices::for_reports(conn, &ids).await?;
+    Ok((ids.len(), notices))
 }
 
 fn server_target(id: Uuid) -> Targets {
@@ -371,7 +376,7 @@ async fn delist(
             .execute(&mut *tx)
             .await?;
     }
-    let reports = action_reports(&mut tx, id, &op).await?;
+    let (reports, notices) = action_reports(&mut tx, id, &op).await?;
     audit::record(
         &mut tx,
         &op,
@@ -385,6 +390,7 @@ async fn delist(
     if reports > 0 {
         super::counts_changed(&state);
     }
+    report_notices::announce(&state, notices, ClosedBy::Operator).await;
     Ok(Json(server))
 }
 
@@ -448,7 +454,7 @@ async fn block(
         let channel_ids = moderation::channel_ids(&mut tx, id).await?;
         Some((members, channel_ids))
     };
-    let reports = action_reports(&mut tx, id, &op).await?;
+    let (reports, notices) = action_reports(&mut tx, id, &op).await?;
     audit::record(
         &mut tx,
         &op,
@@ -462,6 +468,7 @@ async fn block(
     if reports > 0 {
         super::counts_changed(&state);
     }
+    report_notices::announce(&state, notices, ClosedBy::Operator).await;
 
     if let Some((members, channel_ids)) = removal {
         // The block holds whatever happens here: `membership::load` refuses

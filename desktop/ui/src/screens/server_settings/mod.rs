@@ -4,6 +4,7 @@
 
 mod audit;
 mod directory;
+mod flags;
 mod hierarchy;
 mod members;
 mod prune;
@@ -131,12 +132,13 @@ const PERMISSIONS: [(Permission, Text, Text); 18] = [
 ];
 
 /// Each section's label; the ids stay German, as the web's URL fragments.
-const SECTIONS: [(&str, Text); 9] = [
+const SECTIONS: [(&str, Text); 10] = [
     ("allgemein", texts::section_general),
     ("rollen", texts::section_roles),
     ("einladungen", texts::section_invites),
     ("sicherheit", texts::section_safety),
     ("verzeichnis", texts::section_directory),
+    ("gemeldet", texts::section_flags),
     ("mitglieder", texts::section_members),
     ("sperren", texts::section_bans),
     ("protokoll", texts::section_audit),
@@ -153,7 +155,9 @@ const SECTIONS: [(&str, Text); 9] = [
 /// Verzeichnis, after Einladungen, once the instance answered whether it
 /// runs a directory: switched off, the section only says so (GEL-219).
 /// `directory` is that answer. Either right shows the audit log (GEL-140).
-/// The owner holds every right, as the web's `can`.
+/// The owner holds every right, as the web's `can`. Flag moderators
+/// (GEL-136: the owner, `moderate_members` or `manage_messages`) see
+/// Gemeldete Nachrichten, after Verzeichnis.
 fn sections(server: &Server, directory: Option<bool>) -> Vec<&'static str> {
     let manage = server.can(Permission::ManageServer);
     let moderate = server.role == Role::Owner || server.can(Permission::ModerateMembers);
@@ -163,6 +167,9 @@ fn sections(server: &Server, directory: Option<bool>) -> Vec<&'static str> {
     }
     if directory.is_some() && moderate {
         out.push("verzeichnis");
+    }
+    if server.moderates_flags() {
+        out.push("gemeldet");
     }
     out.push("mitglieder");
     if moderate {
@@ -238,6 +245,8 @@ struct State {
     safety: safety::Safety,
     /// Audit-Log: the entries read so far and the filters.
     audit: audit::Audit,
+    /// Gemeldete Nachrichten (GEL-136).
+    flags: flags::Flags,
 }
 
 /// How far below the anchor row a heading may sit and still count as
@@ -407,7 +416,8 @@ pub fn page(ui: &mut Ui, app: &mut AppCtx, server: Uuid) {
     let safety_served = safety::served(app.client.http().server_version().as_deref());
     // Sicherheit (GEL-154) and the audit log (GEL-140) came with v0.20.
     if !safety_served {
-        shown.retain(|id| !matches!(*id, "sicherheit" | "protokoll"));
+        // Flags came with v0.20 as well (remove in v0.21).
+        shown.retain(|id| !matches!(*id, "sicherheit" | "protokoll" | "gemeldet"));
     }
     let shows = |id: &str| shown.contains(&id);
     let languages = if directory_on && shows("verzeichnis") {
@@ -440,7 +450,24 @@ pub fn page(ui: &mut Ui, app: &mut AppCtx, server: Uuid) {
         owner,
     );
     audit::poll_loads(app, &mut s.audit, server, shows("protokoll"));
-    let requests = s.directory.pending();
+    flags::poll_loads(ui, app, &mut s.flags, server, shows("gemeldet"));
+    // The anchors that count something, with what a screen reader says:
+    // the open requests, the open flags.
+    type Said = fn(u64) -> String;
+    let counts: [(&str, Option<u64>, Said); 2] = [
+        (
+            "verzeichnis",
+            s.directory.pending(),
+            texts::join_requests_count,
+        ),
+        ("gemeldet", s.flags.open(), texts::flags_count),
+    ];
+    let badge = |id: &str| {
+        counts
+            .iter()
+            .find(|(b, ..)| *b == id)
+            .and_then(|(_, n, said)| Some(((*n)?, *said)))
+    };
     safety::poll_loads(
         ui,
         app,
@@ -482,20 +509,18 @@ pub fn page(ui: &mut Ui, app: &mut AppCtx, server: Uuid) {
         let mut x = nav.left() + 32.0;
         for (id, label) in &ids {
             let b = Block::single(ui, label, text::UI, c.muted);
-            // Verzeichnis counts the open requests in a badge, 6px after it.
-            let badge = requests
-                .filter(|_| *id == "verzeichnis")
-                .map_or(0.0, |n| 6.0 + count_width(ui, n));
+            // A count in a badge, 6px after the label.
+            let count = badge(id);
+            let badge_w = count.map_or(0.0, |(n, _)| 6.0 + count_width(ui, n));
             let r = Rect::from_min_size(
                 pos2(x, nav.top() + 8.0),
-                vec2(b.width() + badge + 24.0, 32.0),
+                vec2(b.width() + badge_w + 24.0, 32.0),
             );
             let wid = Id::unique(("gelabber-server-nav", *id));
             let response = ui.interact(r, wid, Sense::click());
             response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Link, true, *label));
-            if let Some(n) = requests.filter(|_| *id == "verzeichnis") {
-                let count = texts::join_requests_count(n);
-                ctx.accesskit_node_builder(wid, |node| node.set_description(count));
+            if let Some((n, said)) = count {
+                ctx.accesskit_node_builder(wid, |node| node.set_description(said(n)));
             }
             if response.clicked() {
                 st.scroll_to = Some(id);
@@ -602,6 +627,10 @@ pub fn page(ui: &mut Ui, app: &mut AppCtx, server: Uuid) {
                 st,
             );
         }
+        if shows("gemeldet") {
+            section(&mut col, "gemeldet", texts::section_flags(), None, st);
+            flags::section(&mut col, app, &mut st.flags, &detail);
+        }
         let title = texts::members_title(detail.members.len());
         let hint = manage.then(texts::members_hint);
         section(&mut col, "mitglieder", &title, hint, st);
@@ -690,7 +719,7 @@ pub fn page(ui: &mut Ui, app: &mut AppCtx, server: Uuid) {
                 c.muted
             }),
         );
-        if let Some(n) = requests.filter(|_| *id == "verzeichnis") {
+        if let Some((n, _)) = badge(id) {
             crate::widgets::count_badge(
                 ui.painter(),
                 ui,
@@ -3251,6 +3280,7 @@ mod tests {
                 "rollen",
                 "einladungen",
                 "sicherheit",
+                "gemeldet",
                 "mitglieder",
                 "sperren",
                 "protokoll",
@@ -3265,6 +3295,7 @@ mod tests {
                 "einladungen",
                 "sicherheit",
                 "verzeichnis",
+                "gemeldet",
                 "mitglieder",
                 "sperren",
                 "protokoll",
@@ -3288,6 +3319,7 @@ mod tests {
             sections(&member(&["moderate_members"]), Some(true)),
             [
                 "verzeichnis",
+                "gemeldet",
                 "mitglieder",
                 "sperren",
                 "protokoll",
@@ -3296,13 +3328,20 @@ mod tests {
         );
         assert_eq!(
             sections(&member(&["moderate_members"]), None),
-            ["mitglieder", "sperren", "protokoll", "gefahrenzone"]
+            [
+                "gemeldet",
+                "mitglieder",
+                "sperren",
+                "protokoll",
+                "gefahrenzone"
+            ]
         );
         // Switched off, it stays to say so (GEL-219); unknown, it waits.
         assert_eq!(
             sections(&member(&["moderate_members"]), Some(false)),
             [
                 "verzeichnis",
+                "gemeldet",
                 "mitglieder",
                 "sperren",
                 "protokoll",
@@ -3323,12 +3362,20 @@ mod tests {
             sections(&server("owner", &[]), Some(true)),
             [
                 "verzeichnis",
+                "gemeldet",
                 "mitglieder",
                 "sperren",
                 "protokoll",
                 "gefahrenzone"
             ]
         );
+        // Flagged messages (GEL-136): `manage_messages` alone is enough;
+        // `manage_server` alone is not.
+        assert_eq!(
+            sections(&member(&["manage_messages"]), Some(true)),
+            ["gemeldet", "mitglieder", "gefahrenzone"]
+        );
+        assert!(!sections(&member(&["manage_server"]), None).contains(&"gemeldet"));
     }
 
     /// The page is called what the server menu's entry to it says

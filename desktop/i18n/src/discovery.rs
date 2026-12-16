@@ -2,8 +2,9 @@
 //! the page, its sidebar, the rows and their actions, the request dialog
 //! and the toast of an accepted request. The report dialog, which also
 //! reports a message or a person (GEL-131), keeps its texts here too
-//! (web/src/i18n/catalogs/reports.ts). Language names are the API's
-//! endonyms, not catalog strings.
+//! (web/src/i18n/catalogs/reports.ts), as do the flag to a server's
+//! moderators and the notices of handled reports (GEL-136). Language names
+//! are the API's endonyms, not catalog strings.
 
 use crate::{Locale, get, plural};
 
@@ -53,6 +54,13 @@ crate::strings! {
     report_title_message = "Nachricht melden" | "Report message";
     report_thanks = "Danke, der Betreiber sieht es sich an."
         | "Thanks, the operator will look at it.";
+    flag_title = "An Moderation melden" | "Flag to moderators";
+    flag_lead = "Die Moderation dieses Servers sieht die Meldung, nicht der Betreiber."
+        | "This server's moderators see this, not the operator.";
+    flag_sent = "Danke, die Moderation sieht es sich an."
+        | "Thanks, the moderators will look at it.";
+    notices_title = "Hinweise" | "Notices";
+    notices_dismiss = "Ausblenden" | "Dismiss";
 }
 
 /// `row.meta`: "Deutsch · 48 Mitglieder"; `members` is [`row_members`].
@@ -144,6 +152,23 @@ pub fn report_block(name: &str) -> String {
     }
 }
 
+/// `notice.server` and `notice.account`: a report about the server or
+/// person `name` was handled (GEL-136).
+pub fn notice_named(name: &str) -> String {
+    match get() {
+        Locale::De => format!("Deine Meldung zu {name} wurde bearbeitet."),
+        Locale::En => format!("Your report about {name} was handled."),
+    }
+}
+
+/// `notice.message`: a report about a message of `name` was handled.
+pub fn notice_message(name: &str) -> String {
+    match get() {
+        Locale::De => format!("Deine Meldung zur Nachricht von {name} wurde bearbeitet."),
+        Locale::En => format!("Your report about the message from {name} was handled."),
+    }
+}
+
 /// `toasts.joined`: a request to join was accepted.
 pub fn toasts_joined(name: &str) -> String {
     match get() {
@@ -170,6 +195,10 @@ mod tests {
         );
         assert_eq!(row_members(1), "1 Mitglied");
         assert_eq!(report_block("Jonas"), "Jonas blockieren");
+        assert_eq!(
+            notice_named("Filmclub"),
+            "Deine Meldung zu Filmclub wurde bearbeitet."
+        );
         drop(_de);
         let _en = on_this_thread(Locale::En);
         assert_eq!(
@@ -178,5 +207,9 @@ mod tests {
         );
         assert_eq!(row_members(1_234), "1,234 members");
         assert_eq!(report_title_account("Jonas"), "Report Jonas");
+        assert_eq!(
+            notice_message("Jonas"),
+            "Your report about the message from Jonas was handled."
+        );
     }
 }

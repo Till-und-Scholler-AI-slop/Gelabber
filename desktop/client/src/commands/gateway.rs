@@ -236,6 +236,8 @@ impl Client {
                 self.spawn(async move { this.joined(s).await });
             }
             ServerFrame::JoinRequests { s, n } => self.write(|st| st.set_join_requests(s, n)),
+            ServerFrame::Flags { s, n } => self.write(|st| st.set_flags(s, n)),
+            ServerFrame::ReportHandled { n } => self.report_handled(n),
             ServerFrame::Friends => self.load_friends(),
             ServerFrame::MessageRequests => self.load_dm_requests(),
             ServerFrame::Blocks => self.blocks_changed(),
@@ -412,6 +414,9 @@ impl Client {
         self.load_notice();
         // Likewise a count's `oc`.
         self.write(|s| s.operator_changes += 1);
+        // So were handled reports and new flags.
+        self.load_report_notices();
+        self.reload_flag_counts();
         let http = self.http().clone();
         let epoch = self.epoch();
         let (servers, dms, unread) = tokio::join!(http.servers(), http.dms(), http.unread());

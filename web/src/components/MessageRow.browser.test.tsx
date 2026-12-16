@@ -48,6 +48,7 @@ import {
   AttemptActionsContext,
   AuthorColors,
   ConversationPath,
+  FlagsToModerators,
 } from "./messagePaneContext.ts";
 import { MessageRow } from "./MessageRow.tsx";
 
@@ -299,6 +300,51 @@ describe("message menu", () => {
       kind: "message",
       id: "m1",
       author: { id: "u2", name: "Bea" },
+    });
+  });
+
+  it("flags someone else's message in a server channel to its moderators (GEL-136)", async () => {
+    useReportTarget.setState({ target: null });
+    const bea = {
+      ...message,
+      author: { id: "u2", name: "Bea", avatar_url: null },
+    };
+    const menuOf = async (inServer: boolean) => {
+      const row = rowElement(bea, () => {}, { mine: false, canDelete: false });
+      const screen = await render(
+        <FlagsToModerators.Provider value={inServer}>
+          {row}
+        </FlagsToModerators.Provider>,
+      );
+      await userEvent.click(
+        screen.getByRole("button", { name: "Weitere Aktionen" }),
+      );
+      const menu = page.getByRole("menu", { name: "Nachricht von Bea" });
+      await expect.element(menu).toBeVisible();
+      return { screen, menu };
+    };
+    // A DM has no moderators: only the operator's report.
+    const dm = await menuOf(false);
+    await expect
+      .element(dm.menu.getByRole("menuitem", { name: "Nachricht melden" }))
+      .toBeVisible();
+    await expect
+      .element(dm.menu.getByRole("menuitem", { name: "An Moderation melden" }))
+      .not.toBeInTheDocument();
+    await dm.screen.unmount();
+
+    const channel = await menuOf(true);
+    await expect
+      .element(channel.menu.getByRole("menuitem", { name: "Nachricht melden" }))
+      .toBeVisible();
+    await userEvent.click(
+      channel.menu.getByRole("menuitem", { name: "An Moderation melden" }),
+    );
+    expect(useReportTarget.getState().target).toEqual({
+      kind: "flag",
+      id: "m1",
+      author: { id: "u2", name: "Bea" },
+      excerpt: "Treffen wir uns um acht?",
     });
   });
 

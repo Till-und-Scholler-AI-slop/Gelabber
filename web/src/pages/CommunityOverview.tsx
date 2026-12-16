@@ -52,6 +52,7 @@ import {
   type MentionRole,
 } from "../messages/mentions.ts";
 import { previewText } from "../messages/notify.ts";
+import { ReportNotices } from "../reports/ReportNotices.tsx";
 import { requestMessageJump } from "../messages/messageJump.ts";
 import { useSendMessage } from "../messages/queries.ts";
 import { useMarkManyRead, useReadState } from "../messages/readState.ts";
@@ -94,9 +95,9 @@ import "./overview.css";
 
 /**
  * The server's front door (GEL-69, GEL-75): the sidebar has the channels,
- * the member list who is online, the call bar the call; here are who is in
- * which call with the way in, the Lives, what was missed and what was
- * shared.
+ * the member list who is online, the call bar the call; here are the
+ * account's handled reports (GEL-136), who is in which call with the way
+ * in, the Lives, what was missed and what was shared.
  */
 export function CommunityOverview({ server }: { server: ServerDetail }) {
   const t = useT(servers);
@@ -114,6 +115,7 @@ export function CommunityOverview({ server }: { server: ServerDetail }) {
         </div>
         <div className="community-overview__body">
           <div className="overview-main">
+            <ReportNotices />
             <Greeting server={server} missed={missed} />
             <Calls server={server} />
             <Streams server={server} />

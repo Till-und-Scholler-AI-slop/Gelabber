@@ -270,6 +270,7 @@ impl Client {
             self.load_blocks();
             // Before the socket: an outage may keep it from opening.
             self.load_notice();
+            self.load_report_notices();
             self.ensure_gateway();
             self.activity();
             self.sync_topics();
