@@ -8,8 +8,8 @@ use egui_kittest::kittest::Queryable;
 use serde_json::{Value, json};
 
 use crate::app::testkit::{
-    ALLGEMEIN, FakeApi, HOME, Reply, click, click_role, launcher, wait_for, wait_for_label,
-    wait_for_path, wait_until_idle, workspace,
+    ALLGEMEIN, FakeApi, HOME, Reply, click, click_role, launcher, press_at, wait_for,
+    wait_for_label, wait_for_path, wait_until_idle, workspace,
 };
 use crate::platform::open_testing::Recording;
 use crate::platform::paths::testing::TempConfig;
@@ -333,4 +333,38 @@ fn a_members_invite_card_opens_the_server() {
     click_role(&mut harness, Role::Button, "Öffnen");
     wait_for_path(&mut harness, &format!("/s/{HOME}"));
     assert!(!api.saw("POST /invites/abc/join"));
+}
+
+/// GEL-161: a long domain wraps under its checkbox instead of running out
+/// of the dialog, and all of its label trusts it.
+#[test]
+fn a_long_domain_wraps_and_its_whole_label_trusts_it() {
+    const DOMAIN: &str =
+        "gelabber-login-check.a-very-long-subdomain-to-push-the-rest.evil-example.example";
+    let _config = TempConfig::new("links-long-domain");
+    let opened = Recording::start();
+    let href = format!("https://{DOMAIN}/");
+    let content = format!("Hier: {href}");
+    let api = api_with(move |_| content.clone(), |_, _| None);
+    let mut harness = launcher(&api, &format!("/s/{HOME}/c/{ALLGEMEIN}"));
+    wait_for_label(&mut harness, &href);
+    wait_until_idle(&mut harness);
+    click_role(&mut harness, Role::Link, &href);
+    wait_for_label(&mut harness, LEAVE);
+    wait_until_idle(&mut harness);
+    let label = format!("{DOMAIN} immer vertrauen");
+    let check = harness.get_by_role_and_label(Role::CheckBox, &label).rect();
+    // The label's second line, below the checkbox.
+    press_at(
+        &mut harness,
+        egui::pos2(check.right() + 20.0, check.bottom() + 8.0),
+    );
+    click(&mut harness, "Link öffnen");
+    wait_for(&mut harness, "the browser", |_| {
+        opened.opened() == [href.as_str()]
+    });
+    assert_eq!(
+        prefs::get(&harness.ctx).trusted_domains,
+        [DOMAIN.to_owned()]
+    );
 }

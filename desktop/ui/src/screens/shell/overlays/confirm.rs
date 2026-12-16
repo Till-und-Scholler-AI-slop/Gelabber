@@ -196,16 +196,20 @@ fn outside(ui: &mut Ui, link: &Outside, trust: &mut bool) {
     let address = text::show(ui, &text::Block::new(ui, job, text::BODY));
     crate::widgets::announce(&address, egui::Role::Label, link.href());
     ui.add_space(16.0);
+    // A long domain wraps like the address, so all of it stays in view.
     let label = chat::leave_trust(link.domain());
-    let (row, _) = ui.allocate_exact_size(Vec2::new(width, 21.0), egui::Sense::hover());
-    let check = Rect::from_min_size(pos2(row.left(), row.center().y - 10.0), Vec2::splat(20.0));
+    let mut job = text::job(&label, text::UI, c.text, Some(width - 28.0));
+    job.wrap.break_anywhere = true;
+    let block = text::Block::new(ui, job, text::UI);
+    let height = block.height().max(21.0);
+    let (row, _) = ui.allocate_exact_size(Vec2::new(width, height), egui::Sense::hover());
+    let check = Rect::from_min_size(pos2(row.left(), row.top() + 0.5), Vec2::splat(20.0));
     ui.put(check, Checkbox::new(trust).label(&label));
-    let block = text::Block::single(ui, &label, text::UI, c.text);
     block.paint(ui.painter(), pos2(row.left() + 28.0, row.top()));
     let hit = ui.interact(
         Rect::from_min_size(
             row.min + Vec2::new(28.0, 0.0),
-            Vec2::new(block.width(), 21.0),
+            Vec2::new(block.width(), height),
         ),
         egui::Id::unique("leave-trust-label"),
         egui::Sense::click(),
