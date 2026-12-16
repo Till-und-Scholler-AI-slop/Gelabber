@@ -8,11 +8,12 @@ use egui_kittest::kittest::Queryable;
 use serde_json::{Value, json};
 
 use crate::app::testkit::{
-    ALLGEMEIN, FakeApi, HOME, Reply, click, click_role, launcher, wait_for, wait_for_label,
-    wait_for_path, wait_until_idle, workspace,
+    ALLGEMEIN, FakeApi, HOME, Reply, click, click_role, launcher, press_at, wait_for,
+    wait_for_label, wait_for_path, wait_until_idle, workspace,
 };
 use crate::platform::open_testing::Recording;
 use crate::platform::paths::testing::TempConfig;
+use crate::screens::settings::prefs;
 
 /// "musik" of the stand-in's server.
 const MUSIK: &str = "00000000-0000-4000-8000-0000000000c4";
@@ -82,36 +83,101 @@ fn copied(ctx: &egui::Context) -> Option<String> {
 }
 
 /// A link to a message of this instance opens that message in its
-/// channel, inside the app; a link elsewhere still goes to the browser.
+/// channel, inside the app, without asking.
 #[test]
 fn a_link_to_this_instance_opens_in_the_app() {
     let _config = TempConfig::new("links-in-app");
     let opened = Recording::start();
     let api = api_with(
-        |origin| {
-            format!("Hört mal: {origin}/s/{HOME}/c/{MUSIK}?m={HIT} oder https://example.org/plan")
-        },
+        |origin| format!("Hört mal: {origin}/s/{HOME}/c/{MUSIK}?m={HIT}"),
         |_, _| None,
     );
     let link = format!("{}/s/{HOME}/c/{MUSIK}?m={HIT}", api.origin);
     let mut harness = launcher(&api, &format!("/s/{HOME}/c/{ALLGEMEIN}"));
     wait_for_label(&mut harness, &link);
     wait_until_idle(&mut harness);
-    click_role(&mut harness, Role::Link, "https://example.org/plan");
-    wait_for(&mut harness, "the browser", |_| {
-        opened.opened() == ["https://example.org/plan"]
-    });
     click_role(&mut harness, Role::Link, &link);
     wait_for_path(&mut harness, &format!("/s/{HOME}/c/{MUSIK}"));
     wait_for_label(&mut harness, "Das Lied von gestern");
     wait_for_label(&mut harness, "Zu den neuesten Nachrichten");
-    assert_eq!(opened.opened(), ["https://example.org/plan"]);
+    assert!(harness.query_by_label(LEAVE).is_none());
+    assert!(opened.opened().is_empty());
     // The address keeps the channel alone.
     let href = harness
         .state_mut()
         .app()
         .map(|app| app.nav().location().href());
     assert_eq!(href, Some(format!("/s/{HOME}/c/{MUSIK}")));
+}
+
+/// The question before a link to another site.
+const LEAVE: &str = "Gelabber verlassen?";
+const PLAN: &str = "https://example.org/plan";
+
+/// The stand-in with a message that links to another site.
+fn api_with_plan() -> FakeApi {
+    api_with(|_| format!("Der Plan: {PLAN}"), |_, _| None)
+}
+
+/// GEL-161: a link to another site asks first and opens nothing until
+/// asked to; Esc cancels, Enter opens it, and the domain stays untrusted.
+#[test]
+fn a_link_to_another_site_asks_before_it_opens() {
+    let _config = TempConfig::new("links-leave");
+    let opened = Recording::start();
+    let api = api_with_plan();
+    let mut harness = launcher(&api, &format!("/s/{HOME}/c/{ALLGEMEIN}"));
+    wait_for_label(&mut harness, PLAN);
+    wait_until_idle(&mut harness);
+    click_role(&mut harness, Role::Link, PLAN);
+    wait_for_label(&mut harness, LEAVE);
+    assert!(
+        harness
+            .query_by_label("example.org immer vertrauen")
+            .is_some()
+    );
+    harness.key_press(egui::Key::Escape);
+    wait_for(&mut harness, "the question closed", |h| {
+        h.query_by_label(LEAVE).is_none()
+    });
+    assert!(opened.opened().is_empty());
+    click_role(&mut harness, Role::Link, PLAN);
+    wait_for_label(&mut harness, LEAVE);
+    harness.key_press(egui::Key::Enter);
+    wait_for(&mut harness, "the browser", |_| opened.opened() == [PLAN]);
+    wait_for(&mut harness, "the question closed", |h| {
+        h.query_by_label(LEAVE).is_none()
+    });
+    assert!(prefs::get(&harness.ctx).trusted_domains.is_empty());
+}
+
+/// GEL-161: "example.org immer vertrauen" and "Link öffnen" open the link
+/// and keep the domain, whose links open directly from then on.
+#[test]
+fn a_trusted_domain_opens_without_asking() {
+    let _config = TempConfig::new("links-trust");
+    let opened = Recording::start();
+    let api = api_with_plan();
+    let mut harness = launcher(&api, &format!("/s/{HOME}/c/{ALLGEMEIN}"));
+    wait_for_label(&mut harness, PLAN);
+    wait_until_idle(&mut harness);
+    click_role(&mut harness, Role::Link, PLAN);
+    wait_for_label(&mut harness, LEAVE);
+    click_role(&mut harness, Role::CheckBox, "example.org immer vertrauen");
+    click(&mut harness, "Link öffnen");
+    wait_for(&mut harness, "the browser", |_| opened.opened() == [PLAN]);
+    assert_eq!(
+        prefs::get(&harness.ctx).trusted_domains,
+        ["example.org".to_owned()]
+    );
+    wait_for(&mut harness, "the question closed", |h| {
+        h.query_by_label(LEAVE).is_none()
+    });
+    click_role(&mut harness, Role::Link, PLAN);
+    wait_for(&mut harness, "the browser again", |_| {
+        opened.opened() == [PLAN, PLAN]
+    });
+    assert!(harness.query_by_label(LEAVE).is_none());
 }
 
 /// A message link into a voice channel opens its chat at the message.
@@ -267,4 +333,38 @@ fn a_members_invite_card_opens_the_server() {
     click_role(&mut harness, Role::Button, "Öffnen");
     wait_for_path(&mut harness, &format!("/s/{HOME}"));
     assert!(!api.saw("POST /invites/abc/join"));
+}
+
+/// GEL-161: a long domain wraps under its checkbox instead of running out
+/// of the dialog, and all of its label trusts it.
+#[test]
+fn a_long_domain_wraps_and_its_whole_label_trusts_it() {
+    const DOMAIN: &str =
+        "gelabber-login-check.a-very-long-subdomain-to-push-the-rest.evil-example.example";
+    let _config = TempConfig::new("links-long-domain");
+    let opened = Recording::start();
+    let href = format!("https://{DOMAIN}/");
+    let content = format!("Hier: {href}");
+    let api = api_with(move |_| content.clone(), |_, _| None);
+    let mut harness = launcher(&api, &format!("/s/{HOME}/c/{ALLGEMEIN}"));
+    wait_for_label(&mut harness, &href);
+    wait_until_idle(&mut harness);
+    click_role(&mut harness, Role::Link, &href);
+    wait_for_label(&mut harness, LEAVE);
+    wait_until_idle(&mut harness);
+    let label = format!("{DOMAIN} immer vertrauen");
+    let check = harness.get_by_role_and_label(Role::CheckBox, &label).rect();
+    // The label's second line, below the checkbox.
+    press_at(
+        &mut harness,
+        egui::pos2(check.right() + 20.0, check.bottom() + 8.0),
+    );
+    click(&mut harness, "Link öffnen");
+    wait_for(&mut harness, "the browser", |_| {
+        opened.opened() == [href.as_str()]
+    });
+    assert_eq!(
+        prefs::get(&harness.ctx).trusted_domains,
+        [DOMAIN.to_owned()]
+    );
 }

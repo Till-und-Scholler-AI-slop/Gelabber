@@ -70,6 +70,11 @@ crate::strings! {
     menu_open_link = "Link öffnen" | "Open link";
     menu_delete_hint = "Löschen (Umschalt: ohne Nachfrage)" | "Delete (Shift: without asking)";
 
+    // The question before a link to another site opens (GEL-161).
+    leave_title = "Gelabber verlassen?" | "Leave Gelabber?";
+    leave_message = "Dieser Link führt zu einer anderen Website:" | "This link leads to another site:";
+    leave_open = "Link öffnen" | "Open link";
+
     // Composer.
     composer_read_only = "Du kannst in diesem Kanal nicht schreiben." | "You can’t write in this channel.";
     /// The composer of a channel the previewed role writes in (GEL-110):
@@ -251,6 +256,14 @@ crate::strings! {
     /// Manual presence (#590), web shell `presence.d`, `presence.v`.
     presence_dnd = "Nicht stören" | "Do not disturb";
     presence_invisible = "Unsichtbar" | "Invisible";
+}
+
+/// The question's checkbox: links to `domain` open without asking.
+pub fn leave_trust(domain: &str) -> String {
+    match get() {
+        Locale::De => format!("{domain} immer vertrauen"),
+        Locale::En => format!("Always trust {domain}"),
+    }
 }
 
 /// "seit {when}", after the unread bar's count.

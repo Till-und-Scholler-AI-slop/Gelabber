@@ -134,6 +134,9 @@ pub struct Prefs {
     /// The operator's notice closed last (GEL-308): hidden while it is
     /// the one up; a new notice has a new id and shows.
     pub notice_dismissed: Option<uuid::Uuid>,
+    /// Domains whose links open without asking (GEL-161; the web's
+    /// `localStorage["gelabber.trustedDomains"]`), sorted, each once.
+    pub trusted_domains: Vec<String>,
 }
 
 impl Default for Prefs {
@@ -187,6 +190,7 @@ impl Default for Prefs {
             locale: None,
             whats_new_seen: None,
             notice_dismissed: None,
+            trusted_domains: Vec::new(),
         }
     }
 }
@@ -282,6 +286,16 @@ impl Prefs {
                 .get("noticeDismissed")
                 .and_then(Value::as_str)
                 .and_then(|id| id.parse().ok()),
+            trusted_domains: v
+                .get("trustedDomains")
+                .and_then(Value::as_array)
+                .into_iter()
+                .flatten()
+                .filter_map(Value::as_str)
+                .fold(Vec::new(), |mut list, domain| {
+                    crate::links::trust(&mut list, domain);
+                    list
+                }),
         }
     }
 
@@ -332,6 +346,7 @@ impl Prefs {
         put("liveFloatCorner", json!(self.live_float_corner));
         put("liveFloatSize", json!(self.live_float_size));
         put("liveFloat", json!(self.live_float));
+        put("trustedDomains", json!(self.trusted_domains));
         if let Some(theme) = &self.theme {
             put("theme", serde_json::to_value(theme).unwrap_or(Value::Null));
         }
@@ -498,6 +513,7 @@ mod tests {
             locale: Some(gelabber_i18n::Locale::En),
             whats_new_seen: Some("0.17.0".into()),
             notice_dismissed: Some(uuid::Uuid::from_u128(7)),
+            trusted_domains: vec!["a.example".into(), "example.org".into()],
             ..Prefs::default()
         };
         assert_eq!(Prefs::from_json(&p.to_json()), p);
@@ -527,6 +543,19 @@ mod tests {
         assert_eq!(partial.live_float_corner, "top-right");
         assert_eq!(partial.live_float_size, "small");
         assert!(partial.voice_chat_preview);
+        assert!(partial.trusted_domains.is_empty());
+    }
+
+    /// GEL-161: a stored list reads sorted and without repeats; what is not
+    /// a list of strings is left out.
+    #[test]
+    fn trusted_domains_read_sorted_and_once() {
+        let read = |v: Value| Prefs::from_json(&json!({ "trustedDomains": v })).trusted_domains;
+        assert_eq!(
+            read(json!(["b.example", 7, "a.example", "b.example"])),
+            ["a.example", "b.example"]
+        );
+        assert!(read(json!("example.org")).is_empty());
     }
 
     /// GEL-204: what an older version stored says nothing about the two
