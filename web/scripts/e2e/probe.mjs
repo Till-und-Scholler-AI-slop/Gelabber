@@ -156,6 +156,17 @@ export function instrument({ relay }) {
     );
     state.outgoingSources.set(detail.k, { ...detail, pc });
   });
+  // A read the gateway started has landed (announceRead, useRealtime.ts):
+  // counted on the socket it belongs to, the one open now.
+  window.addEventListener?.("gelabber:realtime-read", ({ detail }) => {
+    const socket = state.sockets.findLast(
+      (item) => item.plane === "gateway" && item.ws.readyState === 1,
+    );
+    if (!socket) return;
+    if (detail?.round === true) socket.recoveryRounds++;
+    if (typeof detail?.channel === "string")
+      socket.firstReads.add(detail.channel);
+  });
   const Socket = window.WebSocket;
   state.NativeSocket = Socket;
   window.WebSocket = class extends Socket {
@@ -178,14 +189,12 @@ export function instrument({ relay }) {
         liveOff: 0,
         pendingMedia: new Map(),
         mediaRpc: [],
-        openedAt: null,
+        // Recovery rounds that landed, and channels whose first-subscribe
+        // read landed, on this socket.
+        recoveryRounds: 0,
+        firstReads: new Set(),
       };
       state.sockets.push(item);
-      // A new gateway socket starts the app's recovery round
-      // (attachRealtimeRecovery); scenarios wait it out from here.
-      super.addEventListener("open", () => {
-        item.openedAt = Date.now();
-      });
       super.addEventListener("message", (event) => {
         try {
           const frame = JSON.parse(event.data);
