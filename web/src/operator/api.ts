@@ -23,6 +23,7 @@ import type {
   ReportQuery,
   ResolveReportInput,
   ServerAdmin,
+  ServerReport,
   ServerAdminPage,
   ServerQuery,
   TransferCandidate,
@@ -113,14 +114,34 @@ export const listTransferCandidates = (
     { signal },
   );
 
-export const listReports = (query: ReportQuery, signal?: AbortSignal) =>
-  api<ReportPage>(`/operator/reports${searchOf(query)}`, { signal });
+/** A report as a v0.19 server sends it: always a server's, without `kind`
+ *  and `target_id` (remove in v0.21). */
+type WireReport =
+  | Report
+  | (Omit<ServerReport, "kind" | "target_id"> & {
+      kind?: undefined;
+      target_id?: undefined;
+    });
 
-export const resolveReport = (id: string, input: ResolveReportInput) =>
-  api<Report>(`/operator/reports/${id}/resolve`, {
-    method: "POST",
-    body: input,
-  });
+const fromWire = (report: WireReport): Report =>
+  report.kind
+    ? report
+    : { ...report, kind: "server", target_id: report.server.id };
+
+export const listReports = async (query: ReportQuery, signal?: AbortSignal) => {
+  const page = await api<
+    Omit<ReportPage, "reports"> & { reports: WireReport[] }
+  >(`/operator/reports${searchOf(query)}`, { signal });
+  return { ...page, reports: page.reports.map(fromWire) };
+};
+
+export const resolveReport = async (id: string, input: ResolveReportInput) =>
+  fromWire(
+    await api<WireReport>(`/operator/reports/${id}/resolve`, {
+      method: "POST",
+      body: input,
+    }),
+  );
 
 export const listInvitations = (query: InvitationQuery, signal?: AbortSignal) =>
   api<InvitationPage>(`/operator/invitations${searchOf(query)}`, { signal });
