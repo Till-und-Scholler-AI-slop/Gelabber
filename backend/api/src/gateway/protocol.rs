@@ -13,6 +13,7 @@ use uuid::Uuid;
 
 use crate::auth::user::ProfileSummary;
 use crate::i18n::Locale;
+use crate::operator::report_notices::ReportNotice;
 
 /// Redis Pub/Sub channel / replay-key prefix. Keep it short.
 pub const REDIS_PREFIX: &str = "gb:";
@@ -692,6 +693,14 @@ pub enum ServerFrame {
     /// the accounts that answer them.
     #[serde(rename = "jq")]
     JoinRequests { s: Uuid, n: i64 },
+    /// Server `s` has `n` open flagged messages now (GEL-136). Only to the
+    /// accounts that handle them (`servers::flags`).
+    #[serde(rename = "fl")]
+    Flags { s: Uuid, n: i64 },
+    /// One of the account's reports or flags was handled (GEL-136): show
+    /// the notice `n`. Only to the reporter's sockets.
+    #[serde(rename = "rh")]
+    ReportHandled { n: ReportNotice },
     /// The account's friends or friend requests changed (issue #563): fetch
     /// `/api/friends` again. Only to the two accounts concerned.
     #[serde(rename = "fr")]
@@ -1014,6 +1023,10 @@ pub enum UserFrame {
     Joined { s: Uuid },
     #[serde(rename = "jq")]
     JoinRequests { s: Uuid, n: i64 },
+    #[serde(rename = "fl")]
+    Flags { s: Uuid, n: i64 },
+    #[serde(rename = "rh")]
+    ReportHandled { n: ReportNotice },
     #[serde(rename = "fr")]
     Friends,
     #[serde(rename = "mr")]
@@ -1042,6 +1055,8 @@ impl From<UserFrame> for ServerFrame {
             UserFrame::PresenceMode { m, u } => Self::PresenceMode { m, u },
             UserFrame::Joined { s } => Self::Joined { s },
             UserFrame::JoinRequests { s, n } => Self::JoinRequests { s, n },
+            UserFrame::Flags { s, n } => Self::Flags { s, n },
+            UserFrame::ReportHandled { n } => Self::ReportHandled { n },
             UserFrame::Friends => Self::Friends,
             UserFrame::MessageRequests => Self::MessageRequests,
             UserFrame::Blocks => Self::Blocks,
@@ -1620,8 +1635,8 @@ mod tests {
         assert_eq!(serde_json::to_string(&S::Dnd).unwrap(), r#""d""#);
     }
 
-    /// The directory's frames survive Redis and reach the socket as `jn`
-    /// and `jq`.
+    /// The directory's and the reports' frames survive Redis and reach the
+    /// socket as `jn`, `jq`, `fl` and `rh`.
     #[test]
     fn join_frames_wire_format() {
         let s = Uuid::from_u128(1);
@@ -1633,6 +1648,21 @@ mod tests {
             (
                 super::UserFrame::JoinRequests { s, n: 3 },
                 r#"{"op":"jq","s":"00000000-0000-0000-0000-000000000001","n":3}"#,
+            ),
+            (
+                super::UserFrame::Flags { s, n: 2 },
+                r#"{"op":"fl","s":"00000000-0000-0000-0000-000000000001","n":2}"#,
+            ),
+            (
+                super::UserFrame::ReportHandled {
+                    n: super::ReportNotice {
+                        id: Uuid::from_u128(2),
+                        target_kind: crate::operator::reports::Kind::Message,
+                        target_name: "Tom".into(),
+                        created_at: "2026-12-16T10:00:00Z".parse().unwrap(),
+                    },
+                },
+                r#"{"op":"rh","n":{"id":"00000000-0000-0000-0000-000000000002","target_kind":"message","target_name":"Tom","created_at":"2026-12-16T10:00:00Z"}}"#,
             ),
             (super::UserFrame::Friends, r#"{"op":"fr"}"#),
             (super::UserFrame::MessageRequests, r#"{"op":"mr"}"#),

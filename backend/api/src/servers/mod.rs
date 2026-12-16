@@ -12,6 +12,7 @@
 pub mod access;
 pub mod audit;
 pub mod channel;
+pub mod flags;
 pub mod icon;
 pub mod invite;
 pub mod joins;
@@ -59,6 +60,7 @@ pub fn router() -> Router<AppState> {
         .route("/api/servers/{id}/transfer", post(transfer_server))
         .merge(audit::router())
         .merge(channel::router())
+        .merge(flags::router())
         .merge(icon::router())
         .merge(invite::router())
         .merge(joins::router())

@@ -362,8 +362,9 @@ async fn the_purge_removes_messages_files_reactions_and_the_row(pool: PgPool) {
         .await;
     assert_eq!(res.status, StatusCode::OK, "{}", res.body);
 
-    // Rows the purge must leave: a ban she issued, a report she filed and
-    // the beta invitation she used. And an identity, which goes.
+    // Rows the purge must leave: a ban she issued, a report and a flag she
+    // filed and the beta invitation she used. An identity and a notice
+    // that one of her reports was handled go.
     sqlx::query("INSERT INTO server_bans (server_id, user_id, banned_by) VALUES ($1, $2, $3)")
         .bind(sid)
         .bind(cara_id)
@@ -384,6 +385,24 @@ async fn the_purge_removes_messages_files_reactions_and_the_row(pool: PgPool) {
     .bind(sid)
     .bind(ada_id)
     .fetch_one(&pool)
+    .await
+    .unwrap();
+    let flag: Uuid = sqlx::query_scalar(
+        "INSERT INTO message_flags \
+             (server_id, channel_id, message_id, reporter_id, reason, snapshot) \
+         VALUES ($1, gen_random_uuid(), gen_random_uuid(), $2, 'spam', '{}') RETURNING id",
+    )
+    .bind(sid)
+    .bind(ada_id)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    sqlx::query(
+        "INSERT INTO report_notices (user_id, target_kind, target_name) \
+         VALUES ($1, 'server', 'Keller')",
+    )
+    .bind(ada_id)
+    .execute(&pool)
     .await
     .unwrap();
     let invitation: Uuid = sqlx::query_scalar(
@@ -431,6 +450,10 @@ async fn the_purge_removes_messages_files_reactions_and_the_row(pool: PgPool) {
         (
             "SELECT COUNT(*) FROM sessions WHERE user_id = $1",
             "sessions",
+        ),
+        (
+            "SELECT COUNT(*) FROM report_notices WHERE user_id = $1",
+            "report notices",
         ),
     ] {
         assert_eq!(count(&pool, sql, ada_id).await, 0, "{what}");
@@ -486,6 +509,13 @@ async fn the_purge_removes_messages_files_reactions_and_the_row(pool: PgPool) {
             .await
             .unwrap();
     assert_eq!(reporter, Some(None));
+    let flagger: Option<Option<Uuid>> =
+        sqlx::query_scalar("SELECT reporter_id FROM message_flags WHERE id = $1")
+            .bind(flag)
+            .fetch_optional(&pool)
+            .await
+            .unwrap();
+    assert_eq!(flagger, Some(None));
     let used_by: Option<Option<Uuid>> =
         sqlx::query_scalar("SELECT used_by FROM beta_invitations WHERE id = $1")
             .bind(invitation)

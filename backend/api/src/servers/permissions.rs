@@ -147,9 +147,18 @@ impl Permissions {
     /// seat, so the member rejoins with a ticket that matches. Not
     /// `voice_activity`: only the clients enforce it.
     pub const VOICE_SEAT: Permissions = Permissions(16 | 16384 | 32768 | 32);
+    /// Either flag makes a member one of the server's flag moderators
+    /// (GEL-136): `moderate_members` or `manage_messages`.
+    pub const FLAG_MODERATION: Permissions =
+        Permissions(Permission::ModerateMembers as i32 | Permission::ManageMessages as i32);
 
     pub fn contains(self, permission: Permission) -> bool {
         self.0 & permission as i32 != 0
+    }
+
+    /// Whether the set holds at least one flag of `any`.
+    pub fn intersects(self, any: Permissions) -> bool {
+        self.0 & any.0 != 0
     }
 
     /// The flags a holder of this set acts with: all of them with
@@ -214,6 +223,13 @@ impl Permissions {
             }
         }
         Ok(set)
+    }
+}
+
+/// The set of one flag.
+impl From<Permission> for Permissions {
+    fn from(permission: Permission) -> Self {
+        Self::NONE.with(permission)
     }
 }
 

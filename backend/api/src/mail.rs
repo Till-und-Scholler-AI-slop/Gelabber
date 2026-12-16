@@ -2,7 +2,8 @@
 //! notice for a registration with a known address, beta invitations
 //! (#517), the notice after an account was deleted and the one when a data
 //! export is ready (#519), the warning before an unused account is deleted
-//! (GEL-183), and the mails around feedback (#542).
+//! (GEL-183), the mails around feedback (#542), and the one that tells a
+//! reporter an operator handled their report (GEL-136).
 //!
 //! Mail goes to the operator's SMTP relay (`SMTP_*`), plain text, in the
 //! account's language (`crate::i18n::mail` holds the texts). Sending runs in
@@ -161,6 +162,13 @@ pub enum Mail {
     ReportNotice {
         count: i64,
         link: String,
+    },
+    /// To a reporter: an operator closed their report about `name`, a
+    /// server, the message from `name` or the person `name` (GEL-136).
+    /// It never says how.
+    ReportHandled {
+        kind: crate::operator::reports::Kind,
+        name: String,
     },
 }
 
@@ -361,6 +369,7 @@ impl Mail {
             Self::FeedbackReply { .. } => "feedback_reply",
             Self::ServerTransferred { .. } => "server_transferred",
             Self::ReportNotice { .. } => "report_notice",
+            Self::ReportHandled { .. } => "report_handled",
         }
     }
 }

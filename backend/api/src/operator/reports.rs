@@ -11,7 +11,8 @@
 //! Blocking or delisting a server closes its open server reports as
 //! `actioned` (`operator::servers`). A new report and every close tell the
 //! operators' sockets ([`super::counts_changed`]); a new one also sends the
-//! report mails that are due ([`super::report_mail`]).
+//! report mails that are due ([`super::report_mail`]). Every closure tells
+//! the reporter ([`super::report_notices`]).
 
 use std::time::Duration;
 
@@ -28,6 +29,7 @@ use uuid::Uuid;
 use super::access::Operator;
 use super::accounts::{PAGE, offset};
 use super::audit::{self, Action, Targets};
+use super::report_notices::{self, ClosedBy};
 use crate::auth::session::CurrentUser;
 use crate::auth::user::{PublicProfile, public_profile};
 use crate::auth::validate;
@@ -61,7 +63,7 @@ pub fn router() -> axum::Router<AppState> {
 }
 
 /// What a report is about (`reports.target_kind`).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, sqlx::Type)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, sqlx::Type)]
 #[serde(rename_all = "lowercase")]
 #[sqlx(type_name = "text", rename_all = "lowercase")]
 pub enum Kind {
@@ -115,17 +117,18 @@ pub struct NewReport {
     pub snapshot: Option<serde_json::Value>,
 }
 
-/// The reason and the trimmed details, or the field errors.
-fn checked(report: &NewReport) -> Result<(&'static str, String), ApiError> {
+/// The reason and the trimmed details of a report or a flag
+/// (`servers::flags`), or the field errors.
+pub(crate) fn checked(
+    reason: &str,
+    details: Option<&str>,
+) -> Result<(&'static str, String), ApiError> {
     let mut errors = FieldErrors::new();
-    let reason = REASONS
-        .iter()
-        .copied()
-        .find(|reason| *reason == report.reason);
+    let reason = REASONS.iter().copied().find(|known| *known == reason);
     if reason.is_none() {
         errors.insert("reason", "invalid");
     }
-    let details = report.details.as_deref().unwrap_or_default().trim();
+    let details = details.unwrap_or_default().trim();
     if details.chars().count() > DETAILS_MAX {
         errors.insert("details", "too_long");
     } else if validate::has_control(details) {
@@ -142,7 +145,7 @@ fn checked(report: &NewReport) -> Result<(&'static str, String), ApiError> {
 /// unchanged. The caller has checked that the reporter may see the target;
 /// an unknown server or reporter is `404`.
 pub async fn file(conn: &mut PgConnection, report: NewReport) -> Result<(Uuid, bool), ApiError> {
-    let (reason, details) = checked(&report)?;
+    let (reason, details) = checked(&report.reason, report.details.as_deref())?;
     let target = report.target;
     // The open report may be closed between the insert and the read; then
     // the next insert goes through.
@@ -209,9 +212,9 @@ pub fn rate_limit(state: &AppState, user: Uuid) -> Result<(), ApiError> {
 #[derive(Debug, Deserialize)]
 pub struct CreateBody {
     #[serde(default)]
-    reason: Option<String>,
+    pub(crate) reason: Option<String>,
     #[serde(default)]
-    details: Option<String>,
+    pub(crate) details: Option<String>,
 }
 
 #[derive(Debug, Serialize)]
@@ -258,7 +261,7 @@ struct SnapshotChannel {
     name: Option<String>,
 }
 
-/// A reported message as the reporter read it.
+/// A reported or flagged message as the reporter read it.
 #[derive(Debug, Serialize)]
 struct MessageSnapshot {
     message_id: Uuid,
@@ -330,8 +333,8 @@ impl From<PublicProfile> for AccountSnapshot {
     }
 }
 
-/// `422` field `target: self`: nobody reports themselves.
-fn reported_self() -> ApiError {
+/// `422` field `target: self`: nobody reports or flags themselves.
+pub(crate) fn reported_self() -> ApiError {
     ApiError::Validation(FieldErrors::from([("target", "self")]))
 }
 
@@ -349,14 +352,7 @@ async fn report_message(
     if message.author.id == user.id {
         return Err(reported_self());
     }
-    // Names, not ids: the operator may share no server with them.
-    let server = match &access {
-        MessagingChannel::Server { member, .. } => Some(member.server.id),
-        MessagingChannel::Dm { .. } => None,
-    };
-    let content = crate::push::with_names(&state, &message, server).await?;
-    let snapshot = serde_json::to_value(MessageSnapshot::new(&access, message, content))
-        .expect("a snapshot is plain JSON");
+    let snapshot = message_snapshot(&state, &access, message).await?;
     submit(
         &state,
         Target::Message(message_id),
@@ -365,6 +361,25 @@ async fn report_message(
         Some(snapshot),
     )
     .await
+}
+
+/// The [`MessageSnapshot`] of `message`, read through `access`, as a report
+/// or a flag (`servers::flags`) stores it. Mentions become names: the
+/// operator may share no server with the people named.
+pub(crate) async fn message_snapshot(
+    state: &AppState,
+    access: &MessagingChannel,
+    message: Message,
+) -> Result<serde_json::Value, ApiError> {
+    let server = match access {
+        MessagingChannel::Server { member, .. } => Some(member.server.id),
+        MessagingChannel::Dm { .. } => None,
+    };
+    let content = crate::push::with_names(state, &message, server).await?;
+    Ok(
+        serde_json::to_value(MessageSnapshot::new(access, message, content))
+            .expect("a snapshot is plain JSON"),
+    )
 }
 
 /// `POST /api/users/{id}/reports`: like the server route, for someone else
@@ -728,7 +743,8 @@ fn resolution(body: &ResolveBody) -> Result<(&'static str, Option<String>), ApiE
 /// "dismissed"|"actioned","note"?}`: closes an open report of any kind. It
 /// changes nothing on the server, message or account; blocking, delisting
 /// and disabling have their own routes. The audit row names the server of
-/// a server report and the account of an account report.
+/// a server report and the account of an account report. The reporter gets
+/// a notice ([`report_notices`]).
 async fn resolve(
     State(state): State<AppState>,
     op: Operator,
@@ -775,6 +791,7 @@ async fn resolve(
         json!({ "status": status, "note": note }),
     )
     .await?;
+    let notices = report_notices::for_reports(&mut tx, &[id]).await?;
     let row: ReportRow = sqlx::query_as(concat!(report_select!(), "WHERE r.id = $2"))
         .bind(op.user.id)
         .bind(id)
@@ -782,22 +799,13 @@ async fn resolve(
         .await?;
     tx.commit().await?;
     super::counts_changed(&state);
+    report_notices::announce(&state, notices, ClosedBy::Operator).await;
     Ok(Json(row.into()))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    fn new(reason: &str, details: Option<&str>) -> NewReport {
-        NewReport {
-            target: Target::Server(Uuid::nil()),
-            reporter_id: Uuid::nil(),
-            reason: reason.to_owned(),
-            details: details.map(str::to_owned),
-            snapshot: None,
-        }
-    }
 
     fn fields(result: Result<impl std::fmt::Debug, ApiError>) -> FieldErrors {
         match result {
@@ -809,31 +817,22 @@ mod tests {
     #[test]
     fn reports_take_the_known_reasons_and_bounded_details() {
         for reason in REASONS.into_iter().filter(|reason| *reason != "other") {
-            assert_eq!(
-                checked(&new(reason, None)).unwrap(),
-                (reason, String::new())
-            );
+            assert_eq!(checked(reason, None).unwrap(), (reason, String::new()));
         }
         assert_eq!(
-            checked(&new("other", Some("  Werbung\nüberall  "))).unwrap(),
+            checked("other", Some("  Werbung\nüberall  ")).unwrap(),
             ("other", "Werbung\nüberall".to_owned())
         );
-        assert_eq!(fields(checked(&new("abuse", None)))["reason"], "invalid");
-        assert_eq!(fields(checked(&new("", None)))["reason"], "invalid");
-        assert_eq!(fields(checked(&new("other", None)))["details"], "required");
+        assert_eq!(fields(checked("abuse", None))["reason"], "invalid");
+        assert_eq!(fields(checked("", None))["reason"], "invalid");
+        assert_eq!(fields(checked("other", None))["details"], "required");
+        assert_eq!(fields(checked("other", Some("   ")))["details"], "required");
+        assert!(checked("spam", Some(&"ä".repeat(DETAILS_MAX))).is_ok());
         assert_eq!(
-            fields(checked(&new("other", Some("   "))))["details"],
-            "required"
-        );
-        assert!(checked(&new("spam", Some(&"ä".repeat(DETAILS_MAX)))).is_ok());
-        assert_eq!(
-            fields(checked(&new("spam", Some(&"x".repeat(DETAILS_MAX + 1)))))["details"],
+            fields(checked("spam", Some(&"x".repeat(DETAILS_MAX + 1))))["details"],
             "too_long"
         );
-        assert_eq!(
-            fields(checked(&new("spam", Some("a\0b"))))["details"],
-            "invalid"
-        );
+        assert_eq!(fields(checked("spam", Some("a\0b")))["details"], "invalid");
     }
 
     #[test]
