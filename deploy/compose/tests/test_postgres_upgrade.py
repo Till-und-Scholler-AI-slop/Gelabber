@@ -15,27 +15,37 @@ import unittest
 ROOT = Path(__file__).resolve().parents[2]
 SCRIPT = ROOT / 'postgres-upgrade.sh'
 
+# `config --images` lists every service's image, or the named services' only;
+# the observability overlay's postgres-monitor-init runs the postgres image
+# too. `run` refuses an image reference with a line break, as Docker does.
 FAKE_DOCKER = """#!/bin/sh
 printf '%s\\n' "$*" >> "$DOCKER_LOG"
+for last; do :; done
 case "$1 $2" in
-  'compose config') printf '%s\\n' caddy:2 "$COMPOSE_POSTGRES" redis:8 ;;
+  'compose config')
+    if [ "$last" = postgres ]; then echo "$COMPOSE_POSTGRES"
+    else printf '%s\\n' caddy:2 "$COMPOSE_POSTGRES" redis:8 $EXTRA_IMAGES; fi ;;
   'compose ps') echo postgres-id ;;
   'inspect --format') echo gelabber_postgres_data ;;
-  'run --rm') echo "$VOLUME_STATE" ;;
+  'run --rm')
+    for arg; do case "$arg" in postgres:*'
+'*) echo 'docker: invalid reference format' >&2; exit 125 ;; esac; done
+    echo "$VOLUME_STATE" ;;
   *) ;;
 esac
 """
 
 
 class PostgresUpgrade(unittest.TestCase):
-    def run_script(self, compose_postgres, volume_state):
+    def run_script(self, compose_postgres, volume_state, extra_images=''):
         with tempfile.TemporaryDirectory() as tmp:
             fake = Path(tmp) / 'docker'
             fake.write_text(FAKE_DOCKER)
             fake.chmod(0o755)
             log = Path(tmp) / 'log'
             env = dict(os.environ, PATH=f'{tmp}:{os.environ["PATH"]}', DOCKER_LOG=str(log),
-                       COMPOSE_POSTGRES=compose_postgres, VOLUME_STATE=volume_state)
+                       COMPOSE_POSTGRES=compose_postgres, VOLUME_STATE=volume_state,
+                       EXTRA_IMAGES=extra_images)
             result = subprocess.run(['sh', str(SCRIPT)], env=env, cwd=tmp, capture_output=True,
                                     text=True, timeout=30)
             calls = log.read_text().splitlines() if log.exists() else []
@@ -57,6 +67,14 @@ class PostgresUpgrade(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn('Nothing to do', result.stdout)
         self.assertFalse([call for call in calls if ' stop ' in f' {call} '], calls)
+
+    def test_observability_overlay_does_not_confuse_the_image(self):
+        """COMPOSE_FILE with compose.observability.yaml names the postgres
+        image twice (GEL-187)."""
+        result, calls = self.run_script('postgres:19.0-alpine3.24', 'new',
+                                        extra_images='postgres:19.0-alpine3.24')
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn('Nothing to do', result.stdout)
 
     def test_volume_without_a_cluster_stops_nothing(self):
         result, calls = self.run_script('postgres:19.0-alpine3.24', 'none')
