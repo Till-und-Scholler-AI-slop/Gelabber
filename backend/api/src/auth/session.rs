@@ -41,7 +41,16 @@ pub async fn create(
     .bind(device.os)
     .execute(db)
     .await?;
+    used(db, user_id).await;
     Ok(raw)
+}
+
+/// [`crate::account::retention::seen`] after a sign-in or renewal, which a
+/// failure here must not fail.
+async fn used(db: &PgPool, user_id: Uuid) {
+    if let Err(err) = crate::account::retention::seen(db, user_id).await {
+        warn!(error = err.code(), %user_id, "account use not recorded");
+    }
 }
 
 const SESSION_ROW: &str = "SELECT u.id, u.email, u.name, u.avatar_url, u.created_at, u.bio, \
@@ -171,7 +180,8 @@ pub async fn hold_for_seat(db: &PgPool, hash: &[u8]) -> Result<Option<DateTime<U
 ///
 /// The same write moves `last_used_at`, so "last active" is accurate to one
 /// renewal step. A row still on the `unknown` device (issued before devices
-/// were recorded) takes `device`, the one of the request that renews it.
+/// were recorded) takes `device`, the one of the request that renews it. A
+/// renewal also counts as a use of the account (`account::retention`).
 pub async fn touch(
     state: &AppState,
     hash: &[u8],
@@ -194,20 +204,25 @@ pub async fn touch(
         state.session_ttl,
     );
     // Both CASEs read the row as it was, so the client guards the OS too.
-    Ok(sqlx::query_scalar(
+    let renewed: Option<(DateTime<Utc>, Uuid)> = sqlx::query_as(
         "UPDATE sessions SET expires_at = GREATEST(expires_at, $2), last_used_at = now(), \
              device_client = CASE WHEN device_client = 'unknown' AND $3::text IS NOT NULL \
                  THEN $3 ELSE device_client END, \
              device_os = CASE WHEN device_client = 'unknown' AND $3::text IS NOT NULL \
                  THEN $4 ELSE device_os END \
-         WHERE token_hash = $1 AND expires_at > now() RETURNING expires_at",
+         WHERE token_hash = $1 AND expires_at > now() RETURNING expires_at, user_id",
     )
     .bind(hash)
     .bind(target)
     .bind(device.map(|device| device.client))
     .bind(device.map(|device| device.os))
     .fetch_optional(&state.db)
-    .await?)
+    .await?;
+    let Some((expires_at, user_id)) = renewed else {
+        return Ok(None);
+    };
+    used(&state.db, user_id).await;
+    Ok(Some(expires_at))
 }
 
 /// [`touch`] for the request extractors: a failed renewal must not fail a

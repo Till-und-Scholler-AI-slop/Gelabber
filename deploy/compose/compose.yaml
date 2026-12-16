@@ -161,6 +161,8 @@ services:
       API_EXPORT_RETENTION_HOURS: ${API_EXPORT_RETENTION_HOURS:-}
       # Largest export archive in bytes; empty: 10737418240 (10 GiB).
       API_EXPORT_MAX_BYTES: ${API_EXPORT_MAX_BYTES:-}
+      # Days after which unused accounts are deleted, at least 365; empty: never.
+      API_ACCOUNT_RETENTION_DAYS: ${API_ACCOUNT_RETENTION_DAYS:-}
     expose:
       - "8080"
     depends_on:

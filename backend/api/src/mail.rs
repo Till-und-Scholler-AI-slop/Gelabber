@@ -1,7 +1,8 @@
 //! Outgoing account mail (#195): address confirmation, password reset, the
 //! notice for a registration with a known address, beta invitations
 //! (#517), the notice after an account was deleted and the one when a data
-//! export is ready (#519), and the mails around feedback (#542).
+//! export is ready (#519), the warning before an unused account is deleted
+//! (GEL-183), and the mails around feedback (#542).
 //!
 //! Mail goes to the operator's SMTP relay (`SMTP_*`), plain text, in the
 //! account's language (`crate::i18n::mail` holds the texts). Sending runs in
@@ -114,6 +115,12 @@ pub enum Mail {
     /// download needs the account's session.
     ExportReady {
         expires_at: chrono::DateTime<chrono::Utc>,
+    },
+    /// The account was not used for the retention period and is deleted on
+    /// `delete_on` unless someone signs in (GEL-183). Sent 30 days and again
+    /// 7 days before; it links to the sign-in page and carries no token.
+    RetentionWarning {
+        delete_on: chrono::NaiveDate,
     },
     /// A visitor sent the public feedback form with this address (#542);
     /// `link` confirms the entry. It never quotes the visitor's text.
@@ -341,6 +348,7 @@ impl Mail {
             Self::ProviderConnected { .. } => "provider_connected",
             Self::AccountDeleted => "account_deleted",
             Self::ExportReady { .. } => "export_ready",
+            Self::RetentionWarning { .. } => "retention_warning",
             Self::FeedbackConfirm { .. } => "feedback_confirm",
             Self::FeedbackNotice { .. } => "feedback_notice",
             Self::FeedbackAnswered => "feedback_answered",

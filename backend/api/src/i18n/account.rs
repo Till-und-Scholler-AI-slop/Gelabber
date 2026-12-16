@@ -1,9 +1,10 @@
 //! Mail about the account's lifecycle (#519), in the recipient's [`Locale`]:
-//! the notice after an account was deleted and the one when a data export
-//! is ready, plus the export's `README.txt`. Like every account mail, the
+//! the notice after an account was deleted, the one when a data export is
+//! ready and the warning before an unused account is deleted (GEL-183), plus
+//! the export's `README.txt`. Like every account mail, the
 //! texts never repeat what someone typed.
 
-use chrono::{DateTime, Utc};
+use chrono::{DateTime, NaiveDate, Utc};
 
 use super::Locale;
 
@@ -71,6 +72,49 @@ pub fn export_ready(
                      {base}/settings/security\n\n\
                      It is available until {until} and is deleted afterwards.\n\n\
                      Didn't ask for an export? Then sign in and change your password.\n"
+                ),
+            )
+        }
+    }
+}
+
+/// Subject and body of the warning that an account nobody used for the
+/// retention period is deleted on `delete_on`. It links to the sign-in
+/// page; signing in is all it takes to keep the account.
+pub fn retention_warning(
+    locale: Locale,
+    base: &str,
+    instance: &str,
+    delete_on: NaiveDate,
+) -> (String, String) {
+    match locale {
+        Locale::De => {
+            let date = delete_on.format("%d.%m.%Y");
+            (
+                format!("Dein Gelabber-Konto wird am {date} gelöscht"),
+                format!(
+                    "Hallo,\n\n\
+                     du hast dein Gelabber-Konto auf {instance} lange nicht benutzt. \
+                     Dein Konto wird am {date} gelöscht. Melde dich an, um es zu \
+                     behalten.\n\n\
+                     {base}/login\n\n\
+                     Einmal anmelden genügt. Sonst werden mit dem Konto auch deine \
+                     Nachrichten, Dateien und Direktnachrichten gelöscht.\n"
+                ),
+            )
+        }
+        Locale::En => {
+            let date = delete_on.format("%d/%m/%Y");
+            (
+                format!("Your Gelabber account will be deleted on {date}"),
+                format!(
+                    "Hi,\n\n\
+                     You haven't used your Gelabber account on {instance} for a long \
+                     time. Your account will be deleted on {date}. Sign in to keep \
+                     it.\n\n\
+                     {base}/login\n\n\
+                     Signing in once is enough. Otherwise your messages, files and \
+                     direct messages are deleted with the account.\n"
                 ),
             )
         }
@@ -167,6 +211,39 @@ mod tests {
             en_body.contains("until 18/11/2026, 14:05 UTC and"),
             "{en_body}"
         );
+    }
+
+    #[test]
+    fn retention_warning_names_the_date_and_links_to_sign_in() {
+        let date = NaiveDate::from_ymd_opt(2027, 3, 1).unwrap();
+        let base = "https://chat.example.org";
+        let (de_subject, de_body) = retention_warning(Locale::De, base, "chat.example.org", date);
+        let (en_subject, en_body) = retention_warning(Locale::En, base, "chat.example.org", date);
+        assert_eq!(
+            de_subject,
+            "Dein Gelabber-Konto wird am 01.03.2027 gelöscht"
+        );
+        assert_eq!(
+            en_subject,
+            "Your Gelabber account will be deleted on 01/03/2027"
+        );
+        assert!(
+            de_body.contains(
+                "Dein Konto wird am 01.03.2027 gelöscht. Melde dich an, um es zu behalten."
+            ),
+            "{de_body}"
+        );
+        assert!(
+            en_body.contains("Your account will be deleted on 01/03/2027. Sign in to keep it."),
+            "{en_body}"
+        );
+        for body in [&de_body, &en_body] {
+            assert!(
+                body.contains("\n\nhttps://chat.example.org/login\n\n"),
+                "{body}"
+            );
+            assert!(!body.contains("token"), "{body}");
+        }
     }
 
     #[test]

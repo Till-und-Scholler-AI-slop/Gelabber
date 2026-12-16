@@ -80,6 +80,9 @@ fn german(mail: &Mail, base: &str, instance: &str) -> (String, String) {
         Mail::ExportReady { expires_at } => {
             super::account::export_ready(Locale::De, base, instance, *expires_at)
         }
+        Mail::RetentionWarning { delete_on } => {
+            super::account::retention_warning(Locale::De, base, instance, *delete_on)
+        }
         Mail::FeedbackConfirm { link } => super::feedback::confirm(Locale::De, instance, link),
         Mail::FeedbackNotice {
             kind,
@@ -175,6 +178,9 @@ fn english(mail: &Mail, base: &str, instance: &str) -> (String, String) {
         Mail::ExportReady { expires_at } => {
             super::account::export_ready(Locale::En, base, instance, *expires_at)
         }
+        Mail::RetentionWarning { delete_on } => {
+            super::account::retention_warning(Locale::En, base, instance, *delete_on)
+        }
         Mail::FeedbackConfirm { link } => super::feedback::confirm(Locale::En, instance, link),
         Mail::FeedbackNotice {
             kind,
@@ -213,7 +219,7 @@ mod tests {
     /// the instance, not by way of a link.
     const INSTANCE: &str = "gelabber.example.net";
 
-    fn mails() -> [Mail; 11] {
+    fn mails() -> [Mail; 12] {
         [
             Mail::ConfirmEmail {
                 token: "abc".into(),
@@ -237,6 +243,9 @@ mod tests {
                 sender: "Tom (tom@example.org)".into(),
                 excerpt: "Es hakt".into(),
                 link: format!("{BASE}/operator/feedback?entry=abc"),
+            },
+            Mail::RetentionWarning {
+                delete_on: chrono::NaiveDate::from_ymd_opt(2027, 3, 1).unwrap(),
             },
             Mail::FeedbackAnswered,
             Mail::FeedbackReply {

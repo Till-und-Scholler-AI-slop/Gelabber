@@ -11,6 +11,7 @@ mod access_revocation;
 mod account_deletion;
 mod account_export;
 mod account_mail;
+mod account_retention;
 mod account_security;
 mod alt_text;
 mod attachments;

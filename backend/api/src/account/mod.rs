@@ -10,9 +10,13 @@
 //! `/api/me/export` requests a data export and tells its state; the archive
 //! is built in the background ([`export`]) and downloaded from
 //! `/api/me/export/download` by the signed-in account only.
+//!
+//! With `API_ACCOUNT_RETENTION_DAYS` set, an account nobody used for that
+//! long is warned and then deleted the same way ([`retention`]).
 
 pub mod deletion;
 pub mod export;
+pub mod retention;
 
 use std::time::SystemTime;
 
