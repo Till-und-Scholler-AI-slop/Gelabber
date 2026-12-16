@@ -246,6 +246,23 @@ fn block_button(ui: &mut Ui, app: &mut AppCtx, user: uuid::Uuid, name: &str, hei
     }
 }
 
+/// "Melden" (GEL-131): the person goes to the operator, in the report
+/// dialog that takes the profile's place.
+fn report_button(ui: &mut Ui, user: Uuid, name: &str, height: f32) {
+    let button = Button::new(members::profile_report())
+        .ghost()
+        .height(height);
+    if ui.add(button).clicked() {
+        super::open_report(
+            ui.ctx(),
+            super::report::Target::Account {
+                id: user,
+                name: name.to_owned(),
+            },
+        );
+    }
+}
+
 /// `.lr-primary` height: one 21px line, padding 12, a 1px border.
 const PRIMARY_H: f32 = 2.0 + 24.0 + 21.0;
 
@@ -567,6 +584,10 @@ pub fn member_dialog(ui: &mut Ui, app: &mut AppCtx, d: &mut MemberDialog) -> boo
                 if !data.me {
                     friend_button(ui, app, d.member, primary.rect.height());
                     block_button(ui, app, d.member, &data.name, primary.rect.height());
+                    if super::report::reports_people(app.client.http().server_version().as_deref())
+                    {
+                        report_button(ui, d.member, &data.name, primary.rect.height());
+                    }
                 }
                 if close_button(ui, primary.rect.height()).clicked() {
                     done = true;
@@ -723,6 +744,9 @@ pub fn user_dialog(ui: &mut Ui, app: &mut AppCtx, d: &mut UserDialog) -> bool {
             actions(ui, 36.0, |ui| {
                 friend_button(ui, app, d.user, 36.0);
                 block_button(ui, app, d.user, &person.name, 36.0);
+                if super::report::reports_people(app.client.http().server_version().as_deref()) {
+                    report_button(ui, d.user, &person.name, 36.0);
+                }
                 let close = close_button(ui, 36.0);
                 if first {
                     close.request_focus();
@@ -861,6 +885,8 @@ mod tests {
         });
         super::super::open_member(&ctx, HOME.parse().unwrap(), LENA.parse().unwrap());
         wait_for_label(&mut harness, "Dein Profil");
+        // Nobody reports themselves (GEL-131).
+        assert!(harness.query_by_label("Melden").is_none());
         assert_eq!(
             dd_of(&harness, "Konto erstellt"),
             Some(date("2026-01-01T00:00:00Z"))
@@ -893,13 +919,18 @@ mod tests {
     }
 
     /// Lena opens Jonas, who is no friend and not blocked: in German the
-    /// four actions are wider than the dialog. They wrap onto a second
+    /// five actions are wider than the dialog. They wrap onto a second
     /// row 12 below (`.member-profile__actions`), keep their height, and
     /// none reaches past the body's 24px padding (GEL-39).
     #[test]
     fn the_actions_wrap_inside_the_dialog() {
         let _config = TempConfig::new("member-profile-wrap");
         let api = FakeApi::start(true, |method, path, _| match (method, path) {
+            // A v0.20 server, which takes reports of people (GEL-131).
+            ("GET", "/auth/session") => Some(Reply::json(json!({
+                "user": crate::app::testkit::lena(), "csrf_token": "csrf",
+                "operator": false, "server_version": "0.20.0"
+            }))),
             ("GET", p) if p == format!("/servers/{HOME}") => {
                 let mut detail = workspace(method, path)?.body;
                 detail["members"].as_array_mut()?.push(json!({
@@ -951,6 +982,7 @@ mod tests {
             button("Nachricht senden")[0],
             button("Freund hinzufügen")[0],
             button("Blockieren")[0],
+            button("Melden")[0],
             *footer,
         ];
         let first = actions[0];

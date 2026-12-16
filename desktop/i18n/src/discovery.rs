@@ -1,7 +1,9 @@
 //! The server directory "Entdecken" (web/src/i18n/catalogs/discovery.ts):
-//! the page, its sidebar, the rows and their actions, the request and
-//! report dialogs and the toast of an accepted request. Language names are
-//! the API's endonyms, not catalog strings.
+//! the page, its sidebar, the rows and their actions, the request dialog
+//! and the toast of an accepted request. The report dialog, which also
+//! reports a message or a person (GEL-131), keeps its texts here too
+//! (web/src/i18n/catalogs/reports.ts). Language names are the API's
+//! endonyms, not catalog strings.
 
 use crate::{Locale, get, plural};
 
@@ -48,6 +50,9 @@ crate::strings! {
     report_sending = "Wird gesendet…" | "Sending…";
     report_sent = "Danke, die Meldung ist beim Betreiber."
         | "Thank you, the report has reached the operator.";
+    report_title_message = "Nachricht melden" | "Report message";
+    report_thanks = "Danke, der Betreiber sieht es sich an."
+        | "Thanks, the operator will look at it.";
 }
 
 /// `row.meta`: "Deutsch · 48 Mitglieder"; `members` is [`row_members`].
@@ -97,6 +102,48 @@ pub fn report_lead(name: &str) -> String {
     }
 }
 
+/// `title.account`: the person `name`.
+pub fn report_title_account(name: &str) -> String {
+    match get() {
+        Locale::De => format!("{name} melden"),
+        Locale::En => format!("Report {name}"),
+    }
+}
+
+/// `lead.message`: a message of `name`.
+pub fn report_lead_message(name: &str) -> String {
+    match get() {
+        Locale::De => format!(
+            "Meldung zur Nachricht von {name}. Sie geht an den Betreiber. Er sieht die Nachricht so, wie sie jetzt ist, auch wenn sie später geändert oder gelöscht wird."
+        ),
+        Locale::En => format!(
+            "Report about a message from {name}. It goes to the operator, who sees the message as it is now, even if it is edited or deleted later."
+        ),
+    }
+}
+
+/// `lead.account`: the person `name`.
+pub fn report_lead_account(name: &str) -> String {
+    match get() {
+        Locale::De => format!(
+            "Meldung zu {name}. Sie geht an den Betreiber. Er sieht das Profil so, wie es jetzt ist."
+        ),
+        Locale::En => {
+            format!(
+                "Report about {name}. It goes to the operator, who sees the profile as it is now."
+            )
+        }
+    }
+}
+
+/// `report.block`: after a report of a message or a person.
+pub fn report_block(name: &str) -> String {
+    match get() {
+        Locale::De => format!("{name} blockieren"),
+        Locale::En => format!("Block {name}"),
+    }
+}
+
 /// `toasts.joined`: a request to join was accepted.
 pub fn toasts_joined(name: &str) -> String {
     match get() {
@@ -122,6 +169,7 @@ mod tests {
             "Deutsch · 48 Mitglieder"
         );
         assert_eq!(row_members(1), "1 Mitglied");
+        assert_eq!(report_block("Jonas"), "Jonas blockieren");
         drop(_de);
         let _en = on_this_thread(Locale::En);
         assert_eq!(
@@ -129,5 +177,6 @@ mod tests {
             "You are now a member of Filmclub."
         );
         assert_eq!(row_members(1_234), "1,234 members");
+        assert_eq!(report_title_account("Jonas"), "Report Jonas");
     }
 }

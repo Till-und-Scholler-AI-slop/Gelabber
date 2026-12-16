@@ -64,6 +64,7 @@ crate::strings! {
     menu_react = "Reagieren" | "React";
     menu_other_reaction = "Andere Reaktion auswählen" | "Choose another reaction";
     menu_copy_text = "Text kopieren" | "Copy text";
+    menu_report = "Nachricht melden" | "Report message";
     /// The address of the link that was right-clicked (GEL-310: "Link
     /// kopieren" is the message's own link).
     menu_copy_link = "Linkadresse kopieren" | "Copy link address";

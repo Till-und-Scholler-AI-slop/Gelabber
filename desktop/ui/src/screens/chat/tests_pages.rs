@@ -697,6 +697,7 @@ fn menu_entries_follow_what_was_clicked() {
             true,
             true,
             true,
+            false,
             true
         ),
         [
@@ -710,12 +711,18 @@ fn menu_entries_follow_what_was_clicked() {
             Delete
         ]
     );
+    // Someone else's message: "Nachricht melden" before the moderator's
+    // "Löschen".
     assert_eq!(
-        menu_entries(&on(None, None), true, false, true, false),
-        [Reply, CopyText, CopyMessageLink]
+        menu_entries(&on(None, None), true, false, true, true, true),
+        [Reply, CopyText, CopyMessageLink, Report, Delete]
     );
     assert_eq!(
-        menu_entries(&on(None, Some("Plan")), false, false, true, false),
+        menu_entries(&on(None, None), true, false, true, true, false),
+        [Reply, CopyText, CopyMessageLink, Report]
+    );
+    assert_eq!(
+        menu_entries(&on(None, Some("Plan")), false, false, true, false, false),
         [CopySelection, CopyText, CopyMessageLink]
     );
 }

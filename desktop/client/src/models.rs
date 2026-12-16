@@ -1905,7 +1905,8 @@ pub struct JoinRequest {
     pub created_at: Timestamp,
 }
 
-/// The reasons of operator's `POST /api/servers/{id}/reports`.
+/// The reasons of a report: operator's `POST /api/servers/{id}/reports`,
+/// `/api/messages/{id}/reports` and `/api/users/{id}/reports`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum ReportReason {
@@ -1917,7 +1918,7 @@ pub enum ReportReason {
     Other,
 }
 
-/// `POST /api/servers/{id}/reports`.
+/// The body of every report route.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ReportBody {
     pub reason: ReportReason,

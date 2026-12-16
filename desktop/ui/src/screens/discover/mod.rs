@@ -2,8 +2,8 @@
 //! docs/design/v0.10/directory.png): the servers their owners put in the
 //! directory, the language filter in the sidebar column, a search kept in
 //! the address, one row per server with its button and "…" menu, and the
-//! request and report dialogs. Only while the instance runs a directory
-//! (`GET /api/directory`).
+//! request dialog; "Melden" opens the shell's report dialog. Only while the
+//! instance runs a directory (`GET /api/directory`).
 
 mod dialogs;
 #[cfg(test)]
@@ -97,7 +97,6 @@ struct State {
     request: Option<dialogs::RequestForm>,
     /// A request whose dialog closed while it was being sent.
     request_sent: Option<(Uuid, Answer<gelabber_client::RequestAnswer>)>,
-    report: Option<dialogs::ReportForm>,
 }
 
 fn shared(ctx: &egui::Context) -> Arc<Mutex<State>> {
@@ -497,7 +496,7 @@ pub fn page(ui: &mut Ui, app: &mut AppCtx, search: &DiscoverSearch) {
         s.list.stale |= s.list.read_at.is_none_or(|at| at.elapsed() >= STALE);
     }
     follow_search(ui, app, s, search);
-    take_answers(&ctx, app, s, search);
+    take_answers(app, s, search);
     // The rows wait for the status, as the route's `beforeLoad` does: off,
     // the page is not found and reads nothing.
     let on = s.status.value.as_ref().is_some_and(|v| v.enabled);
@@ -543,7 +542,7 @@ pub fn page(ui: &mut Ui, app: &mut AppCtx, search: &DiscoverSearch) {
 }
 
 /// What finished since the last frame: the rows, a join, a withdrawal.
-fn take_answers(ctx: &egui::Context, app: &mut AppCtx, s: &mut State, search: &DiscoverSearch) {
+fn take_answers(app: &mut AppCtx, s: &mut State, search: &DiscoverSearch) {
     let done = s
         .list
         .request
@@ -623,7 +622,7 @@ fn take_answers(ctx: &egui::Context, app: &mut AppCtx, s: &mut State, search: &D
             }
         }
     }
-    dialogs::take_answers(ctx, app, s);
+    dialogs::take_answers(s);
 }
 
 fn content(
@@ -986,12 +985,6 @@ fn draw_row(
     // Last: the placed button and "…" moved the cursor to their bottom.
     ui.allocate_rect(rect, Sense::hover());
     (response, more)
-}
-
-/// The row menu's "Melden".
-pub fn open_report(ctx: &egui::Context, server: Uuid, name: &str) {
-    with(ctx, |s| dialogs::open_report(s, server, name));
-    ctx.request_repaint();
 }
 
 /// The row menu's "Anfrage zurückziehen"; one at a time, as the web's

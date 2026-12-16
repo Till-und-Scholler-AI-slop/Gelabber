@@ -1211,6 +1211,20 @@ impl Http {
             .await
     }
 
+    /// `POST /api/messages/{id}/reports` (GEL-131): a message the caller
+    /// can read, not their own.
+    pub async fn report_message(&self, message: Uuid, body: &ReportBody) -> Result<ReportFiled> {
+        self.send(Method::POST, &format!("/messages/{message}/reports"), body)
+            .await
+    }
+
+    /// `POST /api/users/{id}/reports` (GEL-131): a person whose profile
+    /// the caller can see, not themselves.
+    pub async fn report_user(&self, user: Uuid, body: &ReportBody) -> Result<ReportFiled> {
+        self.send(Method::POST, &format!("/users/{user}/reports"), body)
+            .await
+    }
+
     pub async fn listing_settings(&self, server: Uuid) -> Result<ListingSettings> {
         self.get(&format!("/servers/{server}/listing")).await
     }
@@ -1635,6 +1649,14 @@ mod tests {
                 http.report_listing(server, &report).await.unwrap().id,
                 Uuid::from_u128(4)
             );
+            assert_eq!(
+                http.report_message(message, &report).await.unwrap().id,
+                Uuid::from_u128(4)
+            );
+            assert_eq!(
+                http.report_user(kai, &report).await.unwrap().id,
+                Uuid::from_u128(4)
+            );
             assert!(http.listing_settings(server).await.unwrap().listed);
             let form = ListingSettingsBody {
                 listed: true,
@@ -1665,6 +1687,14 @@ mod tests {
             (format!("DELETE /api/directory/listings/{s}/request"), ""),
             (
                 format!("POST /api/servers/{s}/reports"),
+                r#"{"reason":"other","details":"Werbung"}"#,
+            ),
+            (
+                format!("POST /api/messages/{m}/reports"),
+                r#"{"reason":"other","details":"Werbung"}"#,
+            ),
+            (
+                format!("POST /api/users/{u}/reports"),
                 r#"{"reason":"other","details":"Werbung"}"#,
             ),
             (format!("GET /api/servers/{s}/listing"), ""),
