@@ -75,6 +75,7 @@ use crate::previews::{self, LinkPreview, urls::preview_urls};
 use crate::servers::channel::{self, ChannelKind};
 use crate::servers::membership::{self, Membership};
 use crate::servers::permissions::Permission;
+use crate::servers::safety::{self, Safety};
 use crate::state::AppState;
 
 use self::replies::Reader;
@@ -155,6 +156,16 @@ pub struct Message {
     /// links still in it show ([`previews::own_text_only`]).
     #[serde(skip)]
     pub own_text: bool,
+}
+
+/// The answer to a send or an edit: the message, and the instance caps
+/// it met (GEL-154), left out when none.
+#[derive(Debug, Serialize)]
+struct Written {
+    #[serde(flatten)]
+    message: Message,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    dropped_mentions: Vec<mentions::Dropped>,
 }
 
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]
@@ -434,6 +445,8 @@ async fn send_message(
     let content = content.expect("validated");
     let attachment_ids = attachment_ids.expect("validated");
     let descriptions = descriptions.expect("validated");
+    // Before anything is spent: the uploads stay, no `@everyone` is used.
+    within_mention_limit(&state.db, &access, &content).await?;
     if descriptions
         .iter()
         .any(|(id, _)| !attachment_ids.contains(id))
@@ -653,7 +666,31 @@ async fn send_message(
             },
         );
     }
-    Ok((StatusCode::CREATED, Json(message)).into_response())
+    let written = Written {
+        message,
+        dropped_mentions: mentioned.dropped,
+    };
+    Ok((StatusCode::CREATED, Json(written)).into_response())
+}
+
+/// `422 too_many_mentions` for a server message naming more users and
+/// roles than the server allows (GEL-154); DMs have no limit.
+async fn within_mention_limit(
+    db: &PgPool,
+    access: &MessagingChannel,
+    content: &str,
+) -> Result<(), ApiError> {
+    let MessagingChannel::Server { member, .. } = access else {
+        return Ok(());
+    };
+    let named = mentions::parse(content).named;
+    // No limit is that low: most messages need no read.
+    if named <= usize::from(safety::MENTION_LIMIT_MIN) {
+        return Ok(());
+    }
+    Safety::load(db, member.server.id)
+        .await?
+        .allow_mentions(named, safety::exempt(member))
 }
 
 /// `attachments` with the alt texts just written.
@@ -685,7 +722,7 @@ async fn update_message(
     Id(message_id): Id,
     headers: HeaderMap,
     Body(body): Body<UpdateBody>,
-) -> Result<Json<Message>, ApiError> {
+) -> Result<Response, ApiError> {
     let (access, current) = message_for(&state.db, message_id, user.id).await?;
     if current.author.id != user.id {
         return Err(ApiError::Forbidden("You can only edit your own messages."));
@@ -733,7 +770,7 @@ async fn update_message(
     });
 
     if content == current.content && !texts_change {
-        return Ok(Json(current));
+        return Ok(Json(current).into_response());
     }
     // Alt texts only, also with the text sent along unchanged (the desktop
     // app does, for servers from before #575).
@@ -747,8 +784,10 @@ async fn update_message(
             &descriptions,
         )
         .await
-        .map(Json);
+        .map(|message| Json(message).into_response());
     }
+    // Before the mentions are resolved, which may use an `@everyone`.
+    within_mention_limit(&state.db, &access, &content).await?;
 
     // An edit names its mentions anew. Only a mention still unread counts:
     // one added to a message the user has read stays read.
@@ -808,7 +847,7 @@ async fn update_message(
             &descriptions,
         )
         .await
-        .map(Json);
+        .map(|message| Json(message).into_response());
     }
     // Only a new text marks the message edited; alt texts alone do not.
     // The text is everyone's now, also for an author who kept their own
@@ -883,7 +922,11 @@ async fn update_message(
             },
         );
     }
-    Ok(Json(message))
+    let written = Written {
+        message,
+        dropped_mentions: mentioned.dropped,
+    };
+    Ok(Json(written).into_response())
 }
 
 /// An edit of alt texts only: the text, its mentions and previews stay as

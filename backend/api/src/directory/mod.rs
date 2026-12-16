@@ -39,6 +39,7 @@ use crate::limits::{DIRECTORY_JOIN_PER_HOUR, DIRECTORY_SEARCH_PER_MIN, HOUR, MIN
 use crate::path::Id;
 use crate::servers::ServerView;
 use crate::servers::joins::{self, JoinedVia};
+use crate::servers::safety::Safety;
 use crate::servers::{self, membership};
 use crate::state::AppState;
 
@@ -381,6 +382,9 @@ async fn join(
         if listing.join_mode() != JoinMode::Open {
             return Err(ApiError::JoinRequestRequired);
         }
+        Safety::load(&mut *tx, server_id)
+            .await?
+            .allow_name(&user.name)?;
         joins::insert_member(&mut tx, server_id, user.id, &JoinedVia::Directory).await?;
         sqlx::query("DELETE FROM server_join_requests WHERE server_id = $1 AND user_id = $2")
             .bind(server_id)
@@ -440,6 +444,11 @@ async fn request(
     if is_member(&mut tx, server_id, user.id).await? {
         return Err(ApiError::AlreadyMember);
     }
+    // A moderator may still accept a request filed before the word was
+    // blocked: that is their decision.
+    Safety::load(&mut *tx, server_id)
+        .await?
+        .allow_name(&user.name)?;
 
     // The existing row: whether it is pending, and for a declined one the
     // seconds left of its cooldown (0 once it is over).
