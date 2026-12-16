@@ -168,20 +168,39 @@ pub fn show(
         rect.top() + 51.0,
     );
 
+    // The open flags for their moderators (GEL-136), beside the entry to
+    // the settings.
+    let flags = if detail.server.moderates_flags() {
+        app.client.load_flag_count(server);
+        app.client
+            .with_state(|s| s.flags.get(&server).map(|f| f.pending))
+            .filter(|n| *n > 0)
+            .map(|n| n.min(i64::from(u32::MAX)) as u32)
+    } else {
+        None
+    };
     if menu_open {
+        let owner = detail.server.role == gelabber_client::Role::Owner;
+        // A preview of the server as a role (GEL-110) leaves nothing.
+        let previewing = app.client.with_state(|s| s.previewing(server));
         server_menu(
             ui,
             app,
             button,
             server,
             &detail.server.name,
-            muted,
-            can_invite,
-            can_manage,
-            can_settings,
-            // A preview of the server as a role (GEL-110) leaves nothing.
-            detail.server.role == gelabber_client::Role::Owner
-                || app.client.with_state(|s| s.previewing(server)),
+            ServerMenu {
+                muted,
+                can_invite,
+                can_manage,
+                can_settings,
+                stays: owner || previewing,
+                // Everyone but the owner (GEL-136), from v0.20.
+                reports: !owner
+                    && !previewing
+                    && super::overlays::report::reports_people(version.as_deref()),
+                flags,
+            },
         );
     }
 
@@ -1145,6 +1164,20 @@ pub fn shell_icon_button_stop(
     response
 }
 
+/// What the server menu offers.
+struct ServerMenu {
+    muted: bool,
+    can_invite: bool,
+    can_manage: bool,
+    can_settings: bool,
+    /// No "Server verlassen": the owner's, or a preview's (GEL-110).
+    stays: bool,
+    /// "Server melden" (GEL-136).
+    reports: bool,
+    /// The open flags, counted beside the entry to the settings.
+    flags: Option<u32>,
+}
+
 /// The server menu under the name (`.shell-menu`): 208 wide at least,
 /// 36px items with muted icons.
 #[allow(clippy::too_many_arguments)]
@@ -1154,15 +1187,22 @@ fn server_menu(
     anchor: Rect,
     server: Uuid,
     name: &str,
-    muted: bool,
-    can_invite: bool,
-    can_manage: bool,
-    can_settings: bool,
-    // No "Server verlassen": the owner's, or a preview's (GEL-110).
-    stays: bool,
+    menu: ServerMenu,
 ) {
     /// The one red row.
     const LEAVE: u8 = 5;
+    const REPORT: u8 = 6;
+    /// The entry to the settings, which counts the open flags.
+    const SETTINGS: u8 = 4;
+    let ServerMenu {
+        muted,
+        can_invite,
+        can_manage,
+        can_settings,
+        stays,
+        reports,
+        flags,
+    } = menu;
     let mut items: Vec<(Icon, &str, u8)> = Vec::new();
     if can_invite {
         items.push((Icon::Link, shell::server_menu_invite(), 0));
@@ -1177,9 +1217,12 @@ fn server_menu(
         items.push((Icon::Plus, shell::server_menu_create_category(), 3));
     }
     if can_settings {
-        items.push((Icon::Gear, shell::server_menu_settings(), 4));
+        items.push((Icon::Gear, shell::server_menu_settings(), SETTINGS));
     } else {
-        items.push((Icon::Users, shell::server_menu_members(), 4));
+        items.push((Icon::Users, shell::server_menu_members(), SETTINGS));
+    }
+    if reports {
+        items.push((Icon::Warning, shell::server_menu_report(), REPORT));
     }
     if !stays {
         items.push((Icon::ArrowRight, shell::server_menu_leave(), LEAVE));
@@ -1191,7 +1234,21 @@ fn server_menu(
             let mut picked = None;
             ui.spacing_mut().item_spacing.y = 2.0;
             for (icon, label, action) in &items {
-                if menu_row(ui, *icon, label, width - 18.0, *action == LEAVE).clicked() {
+                let count = flags.filter(|_| *action == SETTINGS);
+                let row = menu_row(ui, *icon, label, width - 18.0, *action == LEAVE);
+                if let Some(n) = count {
+                    crate::widgets::count_badge(
+                        ui.painter(),
+                        ui,
+                        pos2(row.rect.right() - 10.0, row.rect.center().y + 9.0),
+                        n,
+                        None,
+                    );
+                    let said = gelabber_i18n::server_settings::flags_count(u64::from(n));
+                    ui.ctx()
+                        .accesskit_node_builder(row.id, |node| node.set_description(said));
+                }
+                if row.clicked() {
                     picked = Some(*action);
                 }
             }
@@ -1223,6 +1280,13 @@ fn server_menu(
                 LEAVE => {
                     super::overlays::ask(ui.ctx(), super::overlays::Question::leave(server, name))
                 }
+                REPORT => super::overlays::open_report(
+                    ui.ctx(),
+                    super::overlays::report::Target::Server {
+                        id: server,
+                        name: name.to_owned(),
+                    },
+                ),
                 _ => app.nav.navigate(&format!("/s/{server}/settings")),
             }
         }

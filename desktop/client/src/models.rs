@@ -574,6 +574,19 @@ impl Server {
         self.permissions.contains(&permission)
     }
 
+    /// Whether the caller sees and answers the flags of messages here
+    /// (GEL-136): the owner, `moderate_members` or `manage_messages`.
+    pub fn moderates_flags(&self) -> bool {
+        self.role == Role::Owner
+            || [
+                Permission::Administrator,
+                Permission::ModerateMembers,
+                Permission::ManageMessages,
+            ]
+            .iter()
+            .any(|p| self.can(*p))
+    }
+
     /// Whether the caller may create invite links here (GEL-327). A server
     /// before v0.19 has no `create_invites` and lets every member invite;
     /// one that has not named its version yet counts as such, and refuses
@@ -2034,6 +2047,99 @@ pub struct ReportFiled {
     pub created_at: Timestamp,
 }
 
+/// An id and a name: a flag's reporter, a snapshot's server.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Named {
+    pub id: Uuid,
+    pub name: String,
+}
+
+/// The channel of a message snapshot; a DM's has no name.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SnapshotChannel {
+    pub id: Uuid,
+    #[serde(default)]
+    pub name: Option<String>,
+}
+
+/// A reported or flagged message as the reporter read it (GEL-131): it
+/// outlives edits and the message's deletion.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct MessageSnapshot {
+    pub message_id: Uuid,
+    pub author: Author,
+    /// The text, mentions as names.
+    pub content: String,
+    /// The file names, in order.
+    #[serde(default)]
+    pub attachments: Vec<String>,
+    pub created_at: Timestamp,
+    #[serde(default)]
+    pub edited_at: Option<Timestamp>,
+    #[serde(default)]
+    pub server: Option<Named>,
+    pub channel: SnapshotChannel,
+}
+
+/// An open flag of a message to the server's moderators (GEL-136).
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Flag {
+    pub id: Uuid,
+    pub message_id: Uuid,
+    pub channel_id: Uuid,
+    /// `None` once the reporter's account is gone.
+    #[serde(default)]
+    pub reporter: Option<Named>,
+    pub reason: ReportReason,
+    #[serde(default)]
+    pub details: String,
+    pub created_at: Timestamp,
+    /// The message is still there: "Zur Nachricht" leads to it.
+    pub message_exists: bool,
+    pub snapshot: MessageSnapshot,
+}
+
+/// `GET /api/servers/{id}/flags`: the open flags, oldest first, at most
+/// 100; `total` counts all of them.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct FlagList {
+    pub total: i64,
+    pub flags: Vec<Flag>,
+}
+
+/// What a handled report was about.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum ReportTargetKind {
+    Server,
+    Message,
+    Account,
+    /// A kind a later server adds: named as a server is.
+    #[serde(other)]
+    Other,
+}
+
+/// The reporter's notice that a report was handled (GEL-136), from
+/// `GET /api/report-notices` and the frame `rh`. It names no outcome.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct ReportNotice {
+    pub id: Uuid,
+    pub target_kind: ReportTargetKind,
+    pub target_name: String,
+    pub created_at: Timestamp,
+}
+
+impl ReportNotice {
+    /// "Deine Meldung zu {name} wurde bearbeitet." in the current language.
+    pub fn text(&self) -> String {
+        use gelabber_i18n::discovery as texts;
+        match self.target_kind {
+            ReportTargetKind::Message => texts::notice_message(&self.target_name),
+            _ => texts::notice_named(&self.target_name),
+        }
+    }
+}
+
 // ------------------------------------------------------------------- account
 
 /// The app or browser of a session (`auth/device.rs`).
@@ -2780,6 +2886,13 @@ pub enum ServerFrame {
     /// the owner and holders of `moderate_members` get it.
     #[serde(rename = "jq")]
     JoinRequests { s: Uuid, n: i64 },
+    /// The open flags of `s` changed (GEL-136); `n` is their number now.
+    /// Only the server's flag moderators get it.
+    #[serde(rename = "fl")]
+    Flags { s: Uuid, n: i64 },
+    /// One of the account's reports was handled (GEL-136).
+    #[serde(rename = "rh")]
+    ReportHandled { n: ReportNotice },
     /// Friends or friend requests changed (#563): fetch `/friends` again.
     #[serde(rename = "fr")]
     Friends,

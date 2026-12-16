@@ -447,7 +447,7 @@ fn a_queue_frame_sets_the_count() {
     let count = client.with_state(|s| s.join_requests.get(&home).copied());
     assert_eq!(
         count,
-        Some(crate::store::JoinRequestCount {
+        Some(crate::store::QueueCount {
             pending: 3,
             changes: 2
         })
@@ -458,6 +458,53 @@ fn a_queue_frame_sets_the_count() {
     // A server that goes takes its count along.
     client.write(|s| s.forget_server(home));
     assert!(client.with_state(|s| s.join_requests.is_empty()));
+}
+
+/// `fl` sets a server's open-flag count, as `jq` does, without a toast;
+/// `rh` adds its notice first in the list and toasts it once, even when
+/// the frame comes twice (GEL-136).
+#[test]
+fn report_frames_set_the_flag_count_and_add_a_notice() {
+    let _de = gelabber_i18n::on_this_thread(gelabber_i18n::Locale::De);
+    let (url, seen) = broken_server();
+    let client = Client::new(&url).unwrap();
+    signed_in(&client, Uuid::from_u128(5));
+    let home = Uuid::from_u128(7);
+    client.on_gateway(GatewayEvent::Frame(ServerFrame::Flags { s: home, n: 2 }));
+    assert_eq!(
+        client.with_state(|s| s.flags.get(&home).copied()),
+        Some(crate::store::QueueCount {
+            pending: 2,
+            changes: 1
+        })
+    );
+    assert!(client.take_notices().is_empty());
+
+    let notice = |id: u128, kind: &str, name: &str| -> ReportNotice {
+        serde_json::from_value(serde_json::json!({
+            "id": Uuid::from_u128(id), "target_kind": kind, "target_name": name,
+            "created_at": "2026-12-16T10:00:00Z"
+        }))
+        .unwrap()
+    };
+    client.write(|s| s.report_notices = vec![notice(20, "server", "Filmclub")]);
+    let handled = notice(21, "message", "Jonas");
+    for _ in 0..2 {
+        client.on_gateway(GatewayEvent::Frame(ServerFrame::ReportHandled {
+            n: handled.clone(),
+        }));
+    }
+    let ids: Vec<Uuid> = client.with_state(|s| s.report_notices.iter().map(|n| n.id).collect());
+    assert_eq!(ids, [Uuid::from_u128(21), Uuid::from_u128(20)]);
+    let toasts = client.take_notices();
+    assert!(
+        matches!(toasts.as_slice(), [Notice::Info(text)]
+            if text == "Deine Meldung zur Nachricht von Jonas wurde bearbeitet."),
+        "{toasts:?}"
+    );
+    assert!(seen.lock().is_empty(), "{:?}", seen.lock());
+    client.write(|s| s.forget_server(home));
+    assert!(client.with_state(|s| s.flags.is_empty()));
 }
 
 /// A fake API: the session route hands out a CSRF token, `answer`

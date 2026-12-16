@@ -275,6 +275,18 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx) {
                     name,
                 },
             ),
+            ChatRequest::Flag {
+                message,
+                name,
+                excerpt,
+            } => open_report(
+                &ctx,
+                report::Target::Flag {
+                    id: message,
+                    name,
+                    excerpt,
+                },
+            ),
         }
     }
     let state = shared(&ctx);

@@ -1254,6 +1254,34 @@ impl Http {
             .await
     }
 
+    /// `POST /api/messages/{id}/flags` (GEL-136): a message of someone
+    /// else in a server channel, to that server's moderators.
+    pub async fn flag_message(&self, message: Uuid, body: &ReportBody) -> Result<ReportFiled> {
+        self.send(Method::POST, &format!("/messages/{message}/flags"), body)
+            .await
+    }
+
+    /// The open flags of a server, oldest first (flag moderators only).
+    pub async fn flags(&self, server: Uuid) -> Result<FlagList> {
+        self.get(&format!("/servers/{server}/flags")).await
+    }
+
+    /// Marks a flag done; again is no error.
+    pub async fn flag_done(&self, flag: Uuid) -> Result<()> {
+        self.send_empty(Method::POST, &format!("/flags/{flag}/done"))
+            .await
+    }
+
+    /// The account's notices of handled reports, newest first (GEL-136).
+    pub async fn report_notices(&self) -> Result<Vec<ReportNotice>> {
+        self.get("/report-notices").await
+    }
+
+    pub async fn dismiss_report_notice(&self, id: Uuid) -> Result<()> {
+        self.send_empty(Method::DELETE, &format!("/report-notices/{id}"))
+            .await
+    }
+
     pub async fn listing_settings(&self, server: Uuid) -> Result<ListingSettings> {
         self.get(&format!("/servers/{server}/listing")).await
     }
@@ -1647,7 +1675,7 @@ mod tests {
                 ["POST", path] if path.ends_with("/request") => {
                     ("201 Created", r#"{"request":"pending"}"#.to_owned())
                 }
-                ["POST", path] if path.ends_with("/reports") => (
+                ["POST", path] if path.ends_with("/reports") || path.ends_with("/flags") => (
                     "201 Created",
                     r#"{"id":"00000000-0000-0000-0000-000000000004","created_at":"2026-11-10T10:00:00Z"}"#
                         .to_owned(),
@@ -1655,6 +1683,16 @@ mod tests {
                 [_, path] if path.ends_with("/listing") => (
                     "200 OK",
                     r#"{"listed":true,"description":"Filme.","language":"de","join_mode":"open","delisted":false,"listed_at":"2026-11-10T10:00:00Z"}"#
+                        .to_owned(),
+                ),
+                ["GET", path] if path.ends_with("/flags") => (
+                    "200 OK",
+                    r#"{"total":1,"flags":[{"id":"00000000-0000-0000-0000-000000000008","message_id":"00000000-0000-0000-0000-000000000006","channel_id":"00000000-0000-0000-0000-000000000002","reporter":{"id":"00000000-0000-0000-0000-000000000003","name":"Kai"},"reason":"spam","details":"","created_at":"2026-11-10T10:00:00Z","message_exists":false,"snapshot":{"message_id":"00000000-0000-0000-0000-000000000006","author":{"id":"00000000-0000-0000-0000-000000000007","name":"Jonas","avatar_url":null},"content":"Kauft Uhren!","attachments":["uhr.png"],"created_at":"2026-11-10T09:00:00Z","edited_at":null,"server":{"id":"00000000-0000-0000-0000-000000000001","name":"Wohnzimmer"},"channel":{"id":"00000000-0000-0000-0000-000000000002","name":"allgemein"}}}]}"#
+                        .to_owned(),
+                ),
+                ["GET", "/api/report-notices"] => (
+                    "200 OK",
+                    r#"[{"id":"00000000-0000-0000-0000-000000000009","target_kind":"server","target_name":"Filmclub","created_at":"2026-11-10T10:00:00Z"}]"#
                         .to_owned(),
                 ),
                 ["GET", path] if path.ends_with("/join-requests") => (
@@ -1693,6 +1731,23 @@ mod tests {
                 http.report_user(kai, &report).await.unwrap().id,
                 Uuid::from_u128(4)
             );
+            assert_eq!(
+                http.flag_message(message, &report).await.unwrap().id,
+                Uuid::from_u128(4)
+            );
+            let flags = http.flags(server).await.unwrap();
+            assert_eq!(flags.total, 1);
+            assert_eq!(flags.flags[0].reporter.as_ref().unwrap().name, "Kai");
+            assert!(!flags.flags[0].message_exists);
+            assert_eq!(flags.flags[0].snapshot.author.name, "Jonas");
+            assert_eq!(
+                flags.flags[0].snapshot.channel.name.as_deref(),
+                Some("allgemein")
+            );
+            http.flag_done(Uuid::from_u128(8)).await.unwrap();
+            let notices = http.report_notices().await.unwrap();
+            assert_eq!(notices[0].target_kind, ReportTargetKind::Server);
+            http.dismiss_report_notice(notices[0].id).await.unwrap();
             assert!(http.listing_settings(server).await.unwrap().listed);
             let form = ListingSettingsBody {
                 listed: true,
@@ -1732,6 +1787,20 @@ mod tests {
             (
                 format!("POST /api/users/{u}/reports"),
                 r#"{"reason":"other","details":"Werbung"}"#,
+            ),
+            (
+                format!("POST /api/messages/{m}/flags"),
+                r#"{"reason":"other","details":"Werbung"}"#,
+            ),
+            (format!("GET /api/servers/{s}/flags"), ""),
+            (
+                "POST /api/flags/00000000-0000-0000-0000-000000000008/done".to_owned(),
+                "",
+            ),
+            ("GET /api/report-notices".to_owned(), ""),
+            (
+                "DELETE /api/report-notices/00000000-0000-0000-0000-000000000009".to_owned(),
+                "",
             ),
             (format!("GET /api/servers/{s}/listing"), ""),
             (

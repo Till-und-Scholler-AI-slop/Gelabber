@@ -1105,6 +1105,29 @@ mod tests {
         );
     }
 
+    /// The report frames of GEL-136, as the contract spells them: `fl`
+    /// carries a server's open flags, `rh` a handled report's notice. A
+    /// kind this client does not know still reads, named as a server is.
+    #[test]
+    fn report_frames_decode_like_the_server_sends_them() {
+        let fl = r#"{"op":"fl","s":"00000000-0000-0000-0000-000000000001","n":2}"#;
+        let f: ServerFrame = serde_json::from_str(fl).unwrap();
+        assert_eq!(f, ServerFrame::Flags { s: id(1), n: 2 });
+        let rh = r#"{"op":"rh","n":{"id":"00000000-0000-0000-0000-000000000002","target_kind":"message","target_name":"Jonas","created_at":"2026-12-16T10:00:00Z"}}"#;
+        let f: ServerFrame = serde_json::from_str(rh).unwrap();
+        let ServerFrame::ReportHandled { n } = f else {
+            panic!("{f:?}");
+        };
+        assert_eq!(n.id, id(2));
+        assert_eq!(n.target_kind, crate::ReportTargetKind::Message);
+        assert_eq!(n.target_name, "Jonas");
+        let later = r#"{"op":"rh","n":{"id":"00000000-0000-0000-0000-000000000002","target_kind":"channel","target_name":"x","created_at":"2026-12-16T10:00:00Z"}}"#;
+        let f: ServerFrame = serde_json::from_str(later).unwrap();
+        assert!(
+            matches!(f, ServerFrame::ReportHandled { ref n } if n.target_kind == crate::ReportTargetKind::Other)
+        );
+    }
+
     /// The friend, message request and block frames (#563, #565) carry
     /// nothing but their op.
     #[test]

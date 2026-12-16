@@ -273,6 +273,13 @@ pub enum ChatRequest {
         author: Uuid,
         name: String,
     },
+    /// The message menu's "An Moderation melden" (GEL-136): `name` is the
+    /// author's, `excerpt` the text in one line.
+    Flag {
+        message: Uuid,
+        name: String,
+        excerpt: String,
+    },
 }
 
 /// Opens `channel` at `message` when its page shows next: a loaded

@@ -218,11 +218,12 @@ pub enum Notice {
     },
 }
 
-/// A server's pending requests to join, as the last `jq` said.
+/// A server's open queue for its moderators, as the last frame said: the
+/// requests to join (`jq`) or the flagged messages (`fl`, GEL-136).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct JoinRequestCount {
+pub struct QueueCount {
     pub pending: i64,
-    /// Bumped by every `jq`, so a queue on screen reads itself again even
+    /// Bumped by every frame, so a queue on screen reads itself again even
     /// when the number stayed (one answered, one new).
     pub changes: u64,
 }
@@ -348,7 +349,12 @@ pub struct State {
     pub live_started: Vec<LiveStart>,
     /// server → its pending requests to join, from `jq` (owner and
     /// `moderate_members` only); absent until the first frame.
-    pub join_requests: HashMap<Uuid, JoinRequestCount>,
+    pub join_requests: HashMap<Uuid, QueueCount>,
+    /// server → its open flags (GEL-136), for its flag moderators: seeded
+    /// by `GET /servers/{id}/flags`, then set by `fl`.
+    pub flags: HashMap<Uuid, QueueCount>,
+    /// The account's notices of handled reports, newest first (GEL-136).
+    pub report_notices: Vec<ReportNotice>,
     /// The account's signed-in devices (`load_devices`); `None` until read.
     pub devices: Option<Vec<DeviceSession>>,
     /// The account's data export (`load_export`); `None` until read.
@@ -865,6 +871,7 @@ impl State {
             self.voice_self = VoiceSelf::default();
         }
         self.join_requests.remove(&server);
+        self.flags.remove(&server);
     }
 
     /// An operator blocked the server (`markServerBlocked`): everything of
@@ -893,6 +900,22 @@ impl State {
         let count = self.join_requests.entry(server).or_default();
         count.pending = pending;
         count.changes += 1;
+    }
+
+    /// `fl`: the number of a server's open flags changed.
+    pub fn set_flags(&mut self, server: Uuid, open: i64) {
+        let count = self.flags.entry(server).or_default();
+        count.pending = open;
+        count.changes += 1;
+    }
+
+    /// `rh`: a report was handled; false when the notice is known already.
+    pub fn add_report_notice(&mut self, notice: ReportNotice) -> bool {
+        if self.report_notices.iter().any(|n| n.id == notice.id) {
+            return false;
+        }
+        self.report_notices.insert(0, notice);
+        true
     }
 
     // ----------------------------------------------------------- presence

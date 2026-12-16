@@ -302,6 +302,16 @@ crate::strings! {
 
     // Sicherheit (web serverSettings safety.*, GEL-154).
     section_safety = "Sicherheit" | "Safety";
+    section_flags = "Gemeldete Nachrichten" | "Flagged messages";
+    flags_loading = "Meldungen werden geladen…" | "Loading flags…";
+    flags_load_failed = "Die Meldungen konnten nicht geladen werden."
+        | "The flags could not be loaded.";
+    flags_by_deleted = "Gemeldet von einem gelöschten Konto" | "Flagged by a deleted account";
+    flags_empty = "Keine offenen Meldungen." | "No open flags.";
+    flags_go = "Zur Nachricht" | "Go to message";
+    flags_deleted = "Gelöscht" | "Deleted";
+    flags_done = "Erledigt" | "Done";
+    flags_delete = "Nachricht löschen" | "Delete message";
     safety_mention_label = "Erwähnungen pro Nachricht" | "Mentions per message";
     safety_mention_hint = "Leer lassen für kein Limit. 5 bis 100. Mitglieder mit „Server verwalten“ oder „Mitglieder moderieren“ sind ausgenommen."
         | "Leave empty for no limit. 5 to 100. Members with “Manage server” or “Moderate members” are exempt.";
@@ -761,6 +771,26 @@ pub fn directory_description_count(length: usize, max: usize) -> String {
     match get() {
         Locale::De => format!("{length} / {max} Zeichen"),
         Locale::En => format!("{length} / {max} characters"),
+    }
+}
+
+/// Who flagged the message: "Gemeldet von {name}" (GEL-136).
+pub fn flags_by(name: &str) -> String {
+    match get() {
+        Locale::De => format!("Gemeldet von {name}"),
+        Locale::En => format!("Flagged by {name}"),
+    }
+}
+
+/// The open flags' badge for screen readers: "1 offene Meldung"
+/// (GEL-136).
+pub fn flags_count(count: u64) -> String {
+    match get() {
+        Locale::De => format!(
+            "{count} {}",
+            plural(count, "offene Meldung", "offene Meldungen")
+        ),
+        Locale::En => format!("{count} {}", plural(count, "open flag", "open flags")),
     }
 }
 

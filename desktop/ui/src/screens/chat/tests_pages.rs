@@ -698,6 +698,7 @@ fn menu_entries_follow_what_was_clicked() {
             true,
             true,
             false,
+            false,
             true
         ),
         [
@@ -711,18 +712,26 @@ fn menu_entries_follow_what_was_clicked() {
             Delete
         ]
     );
-    // Someone else's message: "Nachricht melden" before the moderator's
-    // "Löschen".
+    // Someone else's message: in a server channel "An Moderation melden"
+    // (GEL-136), then "Nachricht melden", before the moderator's "Löschen".
     assert_eq!(
-        menu_entries(&on(None, None), true, false, true, true, true),
-        [Reply, CopyText, CopyMessageLink, Report, Delete]
+        menu_entries(&on(None, None), true, false, true, true, true, true),
+        [Reply, CopyText, CopyMessageLink, Flag, Report, Delete]
     );
     assert_eq!(
-        menu_entries(&on(None, None), true, false, true, true, false),
+        menu_entries(&on(None, None), true, false, true, true, false, false),
         [Reply, CopyText, CopyMessageLink, Report]
     );
     assert_eq!(
-        menu_entries(&on(None, Some("Plan")), false, false, true, false, false),
+        menu_entries(
+            &on(None, Some("Plan")),
+            false,
+            false,
+            true,
+            false,
+            false,
+            false
+        ),
         [CopySelection, CopyText, CopyMessageLink]
     );
 }
