@@ -8,6 +8,7 @@ import type {
   AccountPage,
   AccountQuery,
   CreateInvitationInput,
+  DeleteAccountInput,
   FeedbackQuery,
   Invitation,
   InvitationPage,
@@ -24,6 +25,8 @@ import type {
   ServerAdmin,
   ServerAdminPage,
   ServerQuery,
+  TransferCandidate,
+  TransferServerInput,
   Usage,
 } from "./types.ts";
 
@@ -65,6 +68,11 @@ export const resendConfirmation = (id: string) =>
 export const confirmAccount = (id: string) =>
   api<Account>(`/operator/accounts/${id}/confirm`, { method: "POST" });
 
+/** Deletes the account as its owner would, after handing over or deleting
+ * each of its servers; `409 owns_servers` when `servers` misses one. */
+export const deleteAccount = (id: string, input: DeleteAccountInput) =>
+  api<null>(`/operator/accounts/${id}/delete`, { method: "POST", body: input });
+
 export const listServerAdmins = (query: ServerQuery, signal?: AbortSignal) =>
   api<ServerAdminPage>(`/operator/servers${searchOf(query)}`, { signal });
 
@@ -86,6 +94,24 @@ export const blockServer = (id: string, reason: string) =>
 
 export const unblockServer = (id: string) =>
   api<ServerAdmin>(`/operator/servers/${id}/unblock`, { method: "POST" });
+
+/** The member becomes the owner; the former owner stays a member. */
+export const transferServer = (id: string, input: TransferServerInput) =>
+  api<ServerAdmin>(`/operator/servers/${id}/transfer`, {
+    method: "POST",
+    body: input,
+  });
+
+/** The members who could own the server, by name, 50 at most. */
+export const listTransferCandidates = (
+  id: string,
+  q: string | undefined,
+  signal?: AbortSignal,
+) =>
+  api<{ members: TransferCandidate[] }>(
+    `/operator/servers/${id}/members${searchOf({ q })}`,
+    { signal },
+  );
 
 export const listReports = (query: ReportQuery, signal?: AbortSignal) =>
   api<ReportPage>(`/operator/reports${searchOf(query)}`, { signal });

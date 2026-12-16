@@ -24,17 +24,14 @@ use axum::response::{IntoResponse, Json, Redirect, Response};
 use axum::routing::{delete, get};
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
-use tracing::{info, warn};
+use tracing::info;
 
-use crate::auth::session::{self, CurrentSession, CurrentUser};
+use crate::auth::session::{CurrentSession, CurrentUser};
 use crate::auth::{self, LogoutResponse, Redacted, user, validate};
-use crate::directory;
 use crate::error::{ApiError, FieldErrors};
-use crate::gateway::Recheck;
 use crate::json::Body;
 use crate::limits::{self, Guesser};
 use crate::password;
-use crate::servers::moderation;
 use crate::state::AppState;
 use crate::storage::{ObjectBody, StoreError};
 
@@ -105,45 +102,10 @@ async fn delete_me(
         }
     }
 
-    let removed = deletion::mark_deleted(&state.db, user_id).await?;
-    session::disconnect(&state, &removed.sessions, session::EndReason::Deleted).await;
-    // Other members see the person leave each server at once (`k: "x"`).
-    if !removed.servers.is_empty() {
-        let mut conn = state.db.acquire().await?;
-        for &server_id in &removed.servers {
-            let left = match moderation::channel_ids(&mut conn, server_id).await {
-                Ok(channels) => {
-                    moderation::after_removal_with(
-                        &state,
-                        server_id,
-                        &[user_id],
-                        &channels,
-                        "deleted",
-                    )
-                    .await
-                }
-                Err(err) => Err(err),
-            };
-            if let Err(err) = left {
-                warn!(error = err.code(), %server_id, %user_id, "removal after account deletion failed");
-            }
-        }
-    }
-    // Whoever answers those queues hears the smaller count (`jq`).
-    for &server_id in &removed.requests {
-        directory::requests::publish_queue(&state, server_id).await;
-    }
-    for &friend in &removed.friends {
-        crate::dms::publish(&state, friend, crate::gateway::protocol::UserFrame::Friends).await;
-    }
-    state.gateway.announce_recheck(Recheck::User(user_id)).await;
-    deletion::wake(&state);
-    info!(
-        %user_id,
-        sessions = removed.sessions.len(),
-        servers = removed.servers.len(),
-        "account deleted, purge queued"
-    );
+    let mut tx = state.db.begin().await?;
+    let removed = deletion::mark_deleted(&mut tx, user_id).await?;
+    tx.commit().await?;
+    deletion::finish(&state, user_id, &removed).await;
 
     let (cookies, csrf_token) = auth::signed_out_cookies(&state);
     Ok((

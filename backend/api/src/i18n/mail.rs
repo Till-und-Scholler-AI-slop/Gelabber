@@ -94,6 +94,18 @@ fn german(mail: &Mail, base: &str, instance: &str) -> (String, String) {
             sent_on,
             text,
         } => super::feedback::reply(Locale::De, base, instance, *kind, *sent_on, text),
+        Mail::ServerTransferred {
+            server_id,
+            server_name,
+            to_you,
+        } => super::servers::transferred(
+            Locale::De,
+            base,
+            instance,
+            *server_id,
+            server_name,
+            *to_you,
+        ),
     }
 }
 
@@ -177,6 +189,18 @@ fn english(mail: &Mail, base: &str, instance: &str) -> (String, String) {
             sent_on,
             text,
         } => super::feedback::reply(Locale::En, base, instance, *kind, *sent_on, text),
+        Mail::ServerTransferred {
+            server_id,
+            server_name,
+            to_you,
+        } => super::servers::transferred(
+            Locale::En,
+            base,
+            instance,
+            *server_id,
+            server_name,
+            *to_you,
+        ),
     }
 }
 
@@ -189,7 +213,7 @@ mod tests {
     /// the instance, not by way of a link.
     const INSTANCE: &str = "gelabber.example.net";
 
-    fn mails() -> [Mail; 9] {
+    fn mails() -> [Mail; 11] {
         [
             Mail::ConfirmEmail {
                 token: "abc".into(),
@@ -219,6 +243,16 @@ mod tests {
                 kind: crate::feedback::Kind::Idea,
                 sent_on: chrono::Utc::now(),
                 text: "Danke".into(),
+            },
+            Mail::ServerTransferred {
+                server_id: uuid::Uuid::nil(),
+                server_name: "Keller".into(),
+                to_you: true,
+            },
+            Mail::ServerTransferred {
+                server_id: uuid::Uuid::nil(),
+                server_name: "Keller".into(),
+                to_you: false,
             },
         ]
     }

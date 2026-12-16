@@ -1,9 +1,9 @@
 // What an operator can do to an account on the Konten page: write to it,
-// disable it (a dialog with an optional reason) or enable it again, and for
-// an address that was never confirmed, mail a new link or mark it confirmed
-// (GEL-40). An operator's account cannot be disabled here: who is one is
-// set by the deployment. The menus are data, so tests can choose their
-// entries.
+// disable it (a dialog with an optional reason) or enable it again, delete
+// it (GEL-179), and for an address that was never confirmed, mail a new
+// link or mark it confirmed (GEL-40). An operator's account can be neither
+// disabled nor deleted here: who is one is set by the deployment. The menus
+// are data, so tests can choose their entries.
 
 import { useState } from "react";
 
@@ -12,6 +12,7 @@ import type { MenuEntry } from "../components/rowMenuEntries.ts";
 import { notify } from "../components/toasts.ts";
 import { translate } from "../i18n/catalog.ts";
 import { operator } from "../i18n/catalogs/operator.ts";
+import { DeleteAccountDialog, type DeleteTarget } from "./OwnershipDialogs.tsx";
 import * as remote from "./api.ts";
 import { ReasonDialog, type ReasonRequest } from "./parts.tsx";
 import { useOperatorOverview, useOperatorRefresh } from "./queries.ts";
@@ -20,7 +21,7 @@ import type { Account } from "./types.ts";
 
 export type AccountTarget = Pick<
   Account,
-  "id" | "name" | "status" | "operator" | "email_verified"
+  "id" | "name" | "email" | "status" | "operator" | "email_verified"
 >;
 
 export type AccountHandlers = {
@@ -31,13 +32,16 @@ export type AccountHandlers = {
   /** Absent while the instance sends no mail. */
   resend?: () => void;
   confirm: () => void;
+  /** Absent for your own account. */
+  remove?: () => void;
 };
 
 /**
  * A row's menu. An unconfirmed address that is not disabled can get a new
- * link, and be marked confirmed unless it is a pending registration. A disabled account can be enabled; any
- * other can be disabled unless it is an operator's. Empty when nothing
- * applies.
+ * link, and be marked confirmed unless it is a pending registration. A
+ * disabled account can be enabled; any other can be disabled unless it is
+ * an operator's. Any account but an operator's can be deleted. Empty when
+ * nothing applies.
  */
 export function accountMenuEntries(
   account: Pick<AccountTarget, "status" | "operator" | "email_verified">,
@@ -85,9 +89,19 @@ export function accountMenuEntries(
             danger: true,
             onSelect: on.disable,
           };
-  if (change) {
+  const remove: MenuEntry | null =
+    on.remove && !account.operator
+      ? {
+          kind: "item",
+          label: translate(operator, "accounts.menu.delete"),
+          danger: true,
+          onSelect: on.remove,
+        }
+      : null;
+  const lasting = [change, remove].filter((entry) => entry !== null);
+  if (lasting.length > 0) {
     if (entries.length > 0) entries.push({ kind: "separator" });
-    entries.push(change);
+    entries.push(...lasting);
   }
   return entries;
 }
@@ -173,15 +187,25 @@ export function useAccountActions() {
   const message = useMessagePerson();
   const mail = useOperatorOverview().data?.mail === true;
   const [request, setRequest] = useState<ReasonRequest | null>(null);
+  const [deleting, setDeleting] = useState<DeleteTarget | null>(null);
   const handlers = (account: AccountTarget): AccountHandlers => ({
     message: account.id !== me ? () => message(account.id) : undefined,
     disable: () => setRequest(disableRequest(account, refresh)),
     enable: () => void enableAccount(account, refresh),
     resend: mail ? () => void resendConfirmation(account, refresh) : undefined,
     confirm: () => void confirmAddress(account, refresh),
+    remove: account.id !== me ? () => setDeleting(account) : undefined,
   });
   return {
     handlers,
-    dialog: <ReasonDialog request={request} onClose={() => setRequest(null)} />,
+    dialog: (
+      <>
+        <ReasonDialog request={request} onClose={() => setRequest(null)} />
+        <DeleteAccountDialog
+          account={deleting}
+          onClose={() => setDeleting(null)}
+        />
+      </>
+    ),
   };
 }

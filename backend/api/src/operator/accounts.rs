@@ -4,6 +4,10 @@
 //! and disabling ends its sessions, sockets and media tickets at once. The
 //! servers it owns stay as they are.
 //!
+//! Operators can also delete an account (GEL-179), the way its owner does
+//! in the settings (`account::deletion`), after handing each server it owns
+//! to a member or deleting it.
+//!
 //! An account whose address was never confirmed (GEL-40) gets a new
 //! confirmation mail here, or its address marked confirmed once the operator
 //! checked with its owner. Marking it confirmed vouches for whoever chose
@@ -11,21 +15,25 @@
 //! (`auth::oidc::link`, case 5).
 
 use axum::extract::{Query, State};
+use axum::http::StatusCode;
 use axum::response::Json;
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 use sqlx::PgConnection;
-use tracing::info;
+use tracing::{info, warn};
 use uuid::Uuid;
 
 use super::access::{self, Operator};
 use super::audit::{self, Action, Targets};
+use super::servers::{mail_transferred, note, recipient};
+use crate::account::deletion;
 use crate::auth::{self, session, validate};
 use crate::error::{ApiError, FieldErrors};
 use crate::json::Body;
 use crate::limits::{self, MailBudget};
 use crate::path::Id;
+use crate::servers;
 use crate::state::AppState;
 
 /// Rows per page of the list.
@@ -588,10 +596,180 @@ async fn confirm(
     Ok(Json(account))
 }
 
+/// What becomes of one server the account owns.
+#[derive(Debug, Clone, Copy, Deserialize)]
+#[serde(tag = "action", rename_all = "lowercase")]
+pub enum ServerChoice {
+    /// Hand it to the member `to`.
+    Transfer {
+        id: Uuid,
+        to: Uuid,
+    },
+    Delete {
+        id: Uuid,
+    },
+}
+
+impl ServerChoice {
+    fn server(self) -> Uuid {
+        match self {
+            Self::Transfer { id, .. } | Self::Delete { id } => id,
+        }
+    }
+}
+
+#[derive(Debug, Deserialize)]
+pub struct DeleteBody {
+    #[serde(default)]
+    email: String,
+    #[serde(default)]
+    note: Option<String>,
+    /// One choice per server the account owns.
+    #[serde(default)]
+    servers: Vec<ServerChoice>,
+}
+
+/// `POST /api/operator/accounts/{id}/delete`: deletes the account the way
+/// `DELETE /api/me` does, with a note for the audit trail and the account's
+/// address typed as a confirmation (`422 {"email": "wrong"}`). Operators
+/// cannot delete themselves nor each other, as with disabling.
+///
+/// `servers` says, for each server the account owns, whether it goes to a
+/// member (`transfer`, `to` a member who can sign in, otherwise
+/// `422 {"servers": "not_member"}`) or is deleted. A list that does not
+/// name each of them once answers `409 owns_servers` with the servers, so
+/// the dialog can ask again. The servers, the account's first phase and the
+/// audit row commit together; after that the members of each server hear of
+/// it, a new owner gets [`crate::mail::Mail::ServerTransferred`], and the
+/// purge mails the account's address as for a deletion of its own.
+async fn delete(
+    State(state): State<AppState>,
+    op: Operator,
+    Id(id): Id,
+    Body(body): Body<DeleteBody>,
+) -> Result<StatusCode, ApiError> {
+    let mut tx = state.db.begin().await?;
+    let (email, verified): (String, bool) = sqlx::query_as(
+        "SELECT email, email_verified_at IS NOT NULL FROM users \
+         WHERE id = $1 AND deleted_at IS NULL",
+    )
+    .bind(id)
+    .fetch_optional(&mut *tx)
+    .await?
+    .ok_or(ApiError::NotFound)?;
+    if id == op.user.id {
+        return Err(ApiError::Validation(FieldErrors::from([(
+            "account", "self",
+        )])));
+    }
+    if access::is_operator_address(&state, &email, verified) {
+        return Err(ApiError::Forbidden(
+            "Operators are set in API_OPERATOR_EMAILS.",
+        ));
+    }
+    let mut errors = FieldErrors::new();
+    let typed = body.email.trim();
+    if typed.is_empty() {
+        errors.insert("email", "required");
+    } else if validate::canonical(typed) != validate::canonical(&email) {
+        errors.insert("email", "wrong");
+    }
+    let note = note(body.note.as_deref(), &mut errors);
+    validate::finish(errors)?;
+
+    // In id order, the order every server lock is taken in here.
+    let mut choices = body.servers;
+    choices.sort_by_key(|choice| choice.server());
+    let owned = deletion::owned_servers(&mut tx, id).await?;
+    let mut owned_ids: Vec<Uuid> = owned.iter().map(|server| server.id).collect();
+    owned_ids.sort_unstable();
+    if choices.iter().map(|choice| choice.server()).ne(owned_ids) {
+        return Err(ApiError::OwnsServers(owned));
+    }
+
+    let mut removals = Vec::new();
+    let mut handed = Vec::new();
+    let mut detail = Vec::new();
+    for choice in choices {
+        let server_id = choice.server();
+        let locked: Option<(String, Uuid, Option<String>)> =
+            sqlx::query_as("SELECT name, owner_id, icon_url FROM servers WHERE id = $1 FOR UPDATE")
+                .bind(server_id)
+                .fetch_optional(&mut *tx)
+                .await?;
+        // Deleted or handed on since the list was read: ask again.
+        let Some((name, _, icon_url)) = locked.filter(|(_, owner, _)| *owner == id) else {
+            return Err(ApiError::OwnsServers(
+                deletion::owned_servers(&mut tx, id).await?,
+            ));
+        };
+        match choice {
+            ServerChoice::Delete { .. } => {
+                removals.push(servers::remove(&mut tx, server_id, icon_url.as_deref()).await?);
+                detail.push(json!({ "id": server_id, "name": name, "action": "delete" }));
+            }
+            ServerChoice::Transfer { to, .. } => {
+                let usable =
+                    to != id && servers::hand_over(&mut tx, server_id, to).await?.is_some();
+                if !usable {
+                    return Err(ApiError::Validation(FieldErrors::from([(
+                        "servers",
+                        "not_member",
+                    )])));
+                }
+                detail
+                    .push(json!({ "id": server_id, "name": name, "action": "transfer", "to": to }));
+                handed.push((server_id, name, to, recipient(&mut tx, to).await?));
+            }
+        }
+    }
+    // Under deletion meanwhile: gone, as far as the console is concerned.
+    let removed = deletion::mark_deleted(&mut tx, id)
+        .await
+        .map_err(|err| match err {
+            ApiError::Unauthenticated => ApiError::NotFound,
+            err => err,
+        })?;
+    audit::record(
+        &mut tx,
+        &op,
+        Action::AccountsDelete,
+        Targets {
+            user: Some(id),
+            ..Targets::default()
+        },
+        json!({ "note": note, "servers": detail }),
+    )
+    .await?;
+    tx.commit().await?;
+
+    for removal in removals {
+        // The server is gone whatever happens here; this ends what its
+        // members still hold open.
+        if let Err(err) = removal.revoke(&state).await {
+            warn!(
+                error = err.code(),
+                "members of a deleted server not removed"
+            );
+        }
+        removal.finish(&state).await;
+    }
+    for (server_id, name, to, new_owner) in handed {
+        servers::announce_owner(&state, server_id, id, to).await;
+        if let Some(new_owner) = new_owner {
+            mail_transferred(&state, new_owner, server_id, &name, true);
+        }
+    }
+    deletion::finish(&state, id, &removed).await;
+    info!(user_id = %id, operator_id = %op.user.id, "account deleted by an operator");
+    Ok(StatusCode::NO_CONTENT)
+}
+
 pub fn router() -> axum::Router<AppState> {
     use axum::routing::{get, post};
     axum::Router::new()
         .route("/api/operator/accounts", get(list))
+        .route("/api/operator/accounts/{id}/delete", post(delete))
         .route("/api/operator/accounts/{id}/disable", post(disable))
         .route("/api/operator/accounts/{id}/enable", post(enable))
         .route(

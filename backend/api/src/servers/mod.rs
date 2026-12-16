@@ -477,29 +477,74 @@ async fn delete_server(
     let member = membership::load_even_blocked(&mut *tx, server_id, user.id).await?;
     member.require_owner()?;
 
+    let deleted = remove(&mut tx, server_id, member.server.icon_url.as_deref()).await?;
+    deleted.revoke(&state).await?;
+    tx.commit().await?;
+    deleted.finish(&state).await;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+/// A server [`remove`] deleted in a transaction not committed yet: what
+/// its members held, for after the commit.
+pub(crate) struct ServerRemoval {
+    server_id: Uuid,
+    members: Vec<Uuid>,
+    channel_ids: Vec<Uuid>,
+    icon: Option<String>,
+}
+
+/// Deletes the server in the caller's transaction, which holds its row
+/// exclusively, and queues its icon at `icon_url` for removal.
+pub(crate) async fn remove(
+    tx: &mut sqlx::PgConnection,
+    server_id: Uuid,
+    icon_url: Option<&str>,
+) -> Result<ServerRemoval, ApiError> {
     let members: Vec<Uuid> =
         sqlx::query_scalar("SELECT user_id FROM server_members WHERE server_id = $1")
             .bind(server_id)
             .fetch_all(&mut *tx)
             .await?;
-    let channel_ids = moderation::channel_ids(&mut tx, server_id).await?;
-    moderation::after_removal_with(&state, server_id, &members, &channel_ids, "not_found").await?;
-    let icon =
-        icon::schedule_removal(&mut tx, server_id, member.server.icon_url.as_deref()).await?;
+    let channel_ids = moderation::channel_ids(tx, server_id).await?;
+    let icon = icon::schedule_removal(tx, server_id, icon_url).await?;
     sqlx::query("DELETE FROM servers WHERE id = $1")
         .bind(server_id)
         .execute(&mut *tx)
         .await?;
-    tx.commit().await?;
-    if let Some(key) = icon {
-        crate::avatars::discard(&state, &key).await;
+    Ok(ServerRemoval {
+        server_id,
+        members,
+        channel_ids,
+        icon,
+    })
+}
+
+impl ServerRemoval {
+    /// Every member loses their seat and subscriptions (`err not_found`).
+    /// The owner's route runs this before its commit, so a failure keeps
+    /// the server.
+    pub(crate) async fn revoke(&self, state: &AppState) -> Result<(), ApiError> {
+        moderation::after_removal_with(
+            state,
+            self.server_id,
+            &self.members,
+            &self.channel_ids,
+            "not_found",
+        )
+        .await
     }
-    state
-        .gateway
-        .announce_recheck(Recheck::Server(server_id))
-        .await;
-    info!(server_id = %server_id, "server deleted");
-    Ok(StatusCode::NO_CONTENT)
+
+    /// After the commit: the icon goes and every socket rechecks.
+    pub(crate) async fn finish(self, state: &AppState) {
+        if let Some(key) = self.icon {
+            crate::avatars::discard(state, &key).await;
+        }
+        state
+            .gateway
+            .announce_recheck(Recheck::Server(self.server_id))
+            .await;
+        info!(server_id = %self.server_id, "server deleted");
+    }
 }
 
 /// Members can leave; the owner cannot and must transfer the server
@@ -578,6 +623,29 @@ async fn transfer_server(
         _ => Err("invalid"),
     }
     .map_err(|code| ApiError::Validation(FieldErrors::from([("user_id", code)])))?;
+    let server = hand_over(&mut tx, server_id, target_id)
+        .await?
+        .ok_or(ApiError::NotFound)?;
+    // The former owner now holds only the base role and their own roles.
+    if access::former_owner_lost_voice(&mut tx, server_id, user.id).await? {
+        state
+            .gateway
+            .revoke_voice_access(&[user.id], server_id)
+            .await?;
+    }
+    tx.commit().await?;
+    announce_owner(&state, server_id, user.id, target_id).await;
+    Ok(Json(Membership { server, ..member }.into()))
+}
+
+/// Makes `target_id` the owner of `server_id`, in the caller's transaction,
+/// which holds the server row exclusively. `None` when the target is no
+/// member or cannot sign in. The former owner stays a member.
+pub(crate) async fn hand_over(
+    tx: &mut sqlx::PgConnection,
+    server_id: Uuid,
+    target_id: Uuid,
+) -> Result<Option<ServerRow>, ApiError> {
     let is_member: bool = sqlx::query_scalar(
         "SELECT EXISTS (SELECT 1 FROM server_members WHERE server_id = $1 AND user_id = $2)",
     )
@@ -588,43 +656,40 @@ async fn transfer_server(
     // An account under deletion has left every server already; one that is
     // being deleted right now is waited for. A disabled account cannot sign
     // in to manage the server, so it is refused like a non-member.
-    if !is_member || !account_usable(&mut tx, target_id).await? {
-        return Err(ApiError::NotFound);
+    if !is_member || !account_usable(tx, target_id).await? {
+        return Ok(None);
     }
+    Ok(Some(
+        sqlx::query_as::<_, ServerRow>(
+            "UPDATE servers SET owner_id = $2, updated_at = now() WHERE id = $1 \
+             RETURNING id, name, owner_id, member_permissions, icon_url, created_at",
+        )
+        .bind(server_id)
+        .bind(target_id)
+        .fetch_one(&mut *tx)
+        .await?,
+    ))
+}
 
-    let server = sqlx::query_as::<_, ServerRow>(
-        "UPDATE servers SET owner_id = $2, updated_at = now() WHERE id = $1 \
-         RETURNING id, name, owner_id, member_permissions, icon_url, created_at",
-    )
-    .bind(server_id)
-    .bind(target_id)
-    .fetch_one(&mut *tx)
-    .await?;
-    // The former owner now holds only the base role and their own roles.
-    if access::former_owner_lost_voice(&mut tx, server_id, user.id).await? {
-        state
-            .gateway
-            .revoke_voice_access(&[user.id], server_id)
-            .await?;
-    }
-    tx.commit().await?;
+/// After a [`hand_over`] committed: every socket of the server rechecks,
+/// and members learn the new owner (`k: "o"`).
+pub(crate) async fn announce_owner(state: &AppState, server_id: Uuid, from: Uuid, to: Uuid) {
     state
         .gateway
         .announce_recheck(Recheck::Server(server_id))
         .await;
     if let Err(err) = publish_server(
-        &state,
+        state,
         server_id,
         EventKind::E,
         None,
-        Some(serde_json::json!({ "k": "o", "owner_id": target_id })),
+        Some(serde_json::json!({ "k": "o", "owner_id": to })),
     )
     .await
     {
         warn!(error = err.code(), %server_id, "ownership event not published");
     }
-    info!(server_id = %server_id, from = %user.id, to = %target_id, "server ownership transferred");
-    Ok(Json(Membership { server, ..member }.into()))
+    info!(server_id = %server_id, %from, %to, "server ownership transferred");
 }
 
 /// Key-share locks the account's row until commit unless it is under

@@ -1,6 +1,6 @@
 //! `/api/operator/servers`: the page "Server". Operators list every server
-//! of the instance, take one out of the directory or let it back in, and
-//! block or unblock it.
+//! of the instance, take one out of the directory or let it back in, block
+//! or unblock it, and hand it to one of its members (GEL-179).
 //!
 //! A blocked server stays in its members' list (`blocked: true`), but
 //! `membership::load` answers `403 server_blocked` to everything except
@@ -14,7 +14,7 @@ use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 use sqlx::PgConnection;
-use tracing::warn;
+use tracing::{info, warn};
 use uuid::Uuid;
 
 use super::access::Operator;
@@ -24,9 +24,11 @@ use crate::auth::validate;
 use crate::directory::state_of;
 use crate::error::{ApiError, FieldErrors};
 use crate::gateway::Recheck;
+use crate::i18n::Locale;
 use crate::json::Body;
+use crate::mail::Mail;
 use crate::path::Id;
-use crate::servers::{membership, moderation};
+use crate::servers::{self, access, membership, moderation};
 use crate::state::AppState;
 
 /// Longest reason for delisting or blocking (the column's check).
@@ -40,6 +42,8 @@ pub fn router() -> axum::Router<AppState> {
         .route("/api/operator/servers/{id}/relist", post(relist))
         .route("/api/operator/servers/{id}/block", post(block))
         .route("/api/operator/servers/{id}/unblock", post(unblock))
+        .route("/api/operator/servers/{id}/transfer", post(transfer))
+        .route("/api/operator/servers/{id}/members", get(members))
 }
 
 /// The owner, so the operator can write to them.
@@ -131,8 +135,9 @@ macro_rules! server_select {
 }
 
 /// The list's search (`$1`, an `ILIKE` pattern or NULL: server name, owner
-/// name or owner address) and filter (`$2`). `listed` matches
-/// [`state_of`]: the owner has it listed and no operator delisted it.
+/// name or owner address), filter (`$2`) and owner (`$3`, or NULL).
+/// `listed` matches [`state_of`]: the owner has it listed and no operator
+/// delisted it.
 macro_rules! server_filter {
     () => {
         "WHERE ($1::text IS NULL OR s.name ILIKE $1 ESCAPE '\\' \
@@ -143,7 +148,8 @@ macro_rules! server_filter {
              WHEN 'reported' THEN EXISTS (SELECT 1 FROM reports r \
                  WHERE r.server_id = s.id AND r.status = 'open') \
              WHEN 'blocked' THEN s.blocked_at IS NOT NULL \
-             ELSE true END "
+             ELSE true END \
+           AND ($3::uuid IS NULL OR s.owner_id = $3) "
     };
 }
 
@@ -183,6 +189,7 @@ pub struct ListParams {
     q: Option<String>,
     filter: Option<String>,
     offset: Option<String>,
+    owner: Option<String>,
 }
 
 #[derive(Debug, Serialize)]
@@ -191,8 +198,9 @@ pub struct ServerPage {
     pub total: i64,
 }
 
-/// `GET /api/operator/servers?q=&filter=all|listed|reported|blocked&offset=`:
-/// newest first, [`PAGE`] at a time.
+/// `GET /api/operator/servers?q=&filter=all|listed|reported|blocked&owner=&offset=`:
+/// newest first, [`PAGE`] at a time. `owner` keeps the servers of one
+/// account, all of them on one page, for deleting it.
 async fn list(
     State(state): State<AppState>,
     op: Operator,
@@ -205,6 +213,13 @@ async fn list(
         None
     });
     let offset = offset(params.offset.as_deref(), &mut errors);
+    let owner = match params.owner.as_deref().map(str::trim) {
+        None | Some("") => None,
+        Some(raw) => raw.parse::<Uuid>().ok().or_else(|| {
+            errors.insert("owner", "invalid");
+            None
+        }),
+    };
     validate::finish(errors)?;
     let filter = filter.expect("validated");
 
@@ -214,31 +229,38 @@ async fn list(
     ))
     .bind(&pattern)
     .bind(filter.as_str())
+    .bind(owner)
     .fetch_one(&state.db)
     .await?;
     let rows: Vec<ServerRow> = sqlx::query_as(concat!(
         server_select!(),
         server_filter!(),
-        "ORDER BY s.created_at DESC, s.id DESC LIMIT $3 OFFSET $4"
+        "ORDER BY s.created_at DESC, s.id DESC LIMIT $4 OFFSET $5"
     ))
     .bind(&pattern)
     .bind(filter.as_str())
-    .bind(PAGE)
+    .bind(owner)
+    // `LIMIT NULL`: the deletion dialog must name every server of the owner.
+    .bind(owner.is_none().then_some(PAGE))
     .bind(offset)
     .fetch_all(&state.db)
     .await?;
 
+    let mut detail = json!({
+        "q": params.q.as_deref().map(str::trim).unwrap_or_default(),
+        "filter": filter.as_str(),
+        "offset": offset,
+    });
+    if let Some(owner) = owner {
+        detail["owner"] = json!(owner);
+    }
     let mut conn = state.db.acquire().await?;
     audit::record(
         &mut conn,
         &op,
         Action::ServersList,
         Targets::default(),
-        json!({
-            "q": params.q.as_deref().map(str::trim).unwrap_or_default(),
-            "filter": filter.as_str(),
-            "offset": offset,
-        }),
+        detail,
     )
     .await?;
     Ok(Json(ServerPage {
@@ -292,19 +314,35 @@ fn server_target(id: Uuid) -> Targets {
     }
 }
 
-/// A reason: trimmed, at most [`REASON_MAX`] characters, no control
-/// characters. Empty is `None`, which `required` refuses.
+/// A reason or note: trimmed, at most [`REASON_MAX`] characters, no
+/// control characters. Empty is `None`, which `required` refuses. `Err` is
+/// the field's error code.
+fn text(raw: Option<&str>, required: bool) -> Result<Option<&str>, &'static str> {
+    let text = raw.map(str::trim).filter(|text| !text.is_empty());
+    match text {
+        None if required => Err("required"),
+        Some(text) if text.chars().count() > REASON_MAX => Err("too_long"),
+        Some(text) if text.chars().any(char::is_control) => Err("invalid"),
+        _ => Ok(text),
+    }
+}
+
+/// A [`text`] in the field `reason`.
 fn reason(raw: Option<&str>, required: bool) -> Result<Option<String>, ApiError> {
-    let reason = raw.map(str::trim).filter(|reason| !reason.is_empty());
-    let error = match reason {
-        None if required => Some("required"),
-        Some(reason) if reason.chars().count() > REASON_MAX => Some("too_long"),
-        Some(reason) if reason.chars().any(char::is_control) => Some("invalid"),
-        _ => None,
-    };
-    match error {
-        Some(code) => Err(ApiError::Validation(FieldErrors::from([("reason", code)]))),
-        None => Ok(reason.map(str::to_owned)),
+    text(raw, required)
+        .map(|reason| reason.map(str::to_owned))
+        .map_err(|code| ApiError::Validation(FieldErrors::from([("reason", code)])))
+}
+
+/// The required `note` of a transfer or an account deletion, for the audit
+/// trail. Its error goes into `errors`.
+pub(super) fn note(raw: Option<&str>, errors: &mut FieldErrors) -> String {
+    match text(raw, true) {
+        Ok(note) => note.unwrap_or_default().to_owned(),
+        Err(code) => {
+            errors.insert("note", code);
+            String::new()
+        }
     }
 }
 
@@ -462,6 +500,190 @@ async fn unblock(
     let server = load(&mut tx, id).await?;
     tx.commit().await?;
     Ok(Json(server))
+}
+
+/// One member who could take a server over, for the operator's picker.
+#[derive(Debug, Serialize, sqlx::FromRow)]
+pub struct Candidate {
+    pub id: Uuid,
+    pub name: String,
+    pub email: String,
+    pub avatar_url: Option<String>,
+}
+
+#[derive(Debug, Serialize)]
+pub struct Candidates {
+    pub members: Vec<Candidate>,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct MembersParams {
+    q: Option<String>,
+}
+
+/// `GET /api/operator/servers/{id}/members?q=`: the members who could own
+/// the server, by name, [`PAGE`] at most: not its owner, and able to sign
+/// in (neither under deletion nor disabled). `q` matches name or address.
+async fn members(
+    State(state): State<AppState>,
+    op: Operator,
+    Id(id): Id,
+    Query(params): Query<MembersParams>,
+) -> Result<Json<Candidates>, ApiError> {
+    let mut errors = FieldErrors::new();
+    let pattern = search_pattern(params.q.as_deref(), &mut errors);
+    validate::finish(errors)?;
+    let mut conn = state.db.acquire().await?;
+    let owner: Uuid = sqlx::query_scalar("SELECT owner_id FROM servers WHERE id = $1")
+        .bind(id)
+        .fetch_optional(&mut *conn)
+        .await?
+        .ok_or(ApiError::NotFound)?;
+    let members: Vec<Candidate> = sqlx::query_as(
+        "SELECT u.id, u.name, u.email, u.avatar_url \
+         FROM server_members m JOIN users u ON u.id = m.user_id \
+         WHERE m.server_id = $1 AND m.user_id <> $2 \
+           AND u.deleted_at IS NULL AND u.disabled_at IS NULL \
+           AND ($3::text IS NULL \
+             OR u.name ILIKE $3 ESCAPE '\\' OR u.email ILIKE $3 ESCAPE '\\') \
+         ORDER BY u.name, u.id LIMIT $4",
+    )
+    .bind(id)
+    .bind(owner)
+    .bind(&pattern)
+    .bind(PAGE)
+    .fetch_all(&mut *conn)
+    .await?;
+    audit::record(
+        &mut conn,
+        &op,
+        Action::ServersMembers,
+        server_target(id),
+        json!({ "q": params.q.as_deref().map(str::trim).unwrap_or_default() }),
+    )
+    .await?;
+    Ok(Json(Candidates { members }))
+}
+
+#[derive(Debug, Deserialize)]
+pub struct TransferBody {
+    #[serde(default)]
+    user_id: Option<String>,
+    #[serde(default)]
+    note: Option<String>,
+}
+
+/// `POST /api/operator/servers/{id}/transfer` with the new owner and a
+/// required note. The new owner must be a member who can sign in
+/// (`422 {"user_id": "not_member"}` otherwise); the former owner stays a
+/// member, as with the owner's own transfer. Unlike that route this one
+/// also hands over a blocked server: the block limits what the owner may
+/// do, not the operators. After the commit the new owner and the former
+/// one get [`Mail::ServerTransferred`].
+async fn transfer(
+    State(state): State<AppState>,
+    op: Operator,
+    Id(id): Id,
+    Body(body): Body<TransferBody>,
+) -> Result<Json<ServerAdmin>, ApiError> {
+    let mut errors = FieldErrors::new();
+    let raw = body.user_id.as_deref().map(str::trim).unwrap_or_default();
+    let target = match raw.parse::<Uuid>() {
+        _ if raw.is_empty() => Err("required"),
+        Ok(target) => Ok(target),
+        Err(_) => Err("invalid"),
+    }
+    .map_err(|code| errors.insert("user_id", code))
+    .ok();
+    let note = note(body.note.as_deref(), &mut errors);
+    validate::finish(errors)?;
+    let target = target.expect("validated");
+
+    let mut tx = state.db.begin().await?;
+    let (name, from): (String, Uuid) =
+        sqlx::query_as("SELECT name, owner_id FROM servers WHERE id = $1 FOR UPDATE")
+            .bind(id)
+            .fetch_optional(&mut *tx)
+            .await?
+            .ok_or(ApiError::NotFound)?;
+    if target == from {
+        return Err(ApiError::Validation(FieldErrors::from([(
+            "user_id", "invalid",
+        )])));
+    }
+    if servers::hand_over(&mut tx, id, target).await?.is_none() {
+        return Err(ApiError::Validation(FieldErrors::from([(
+            "user_id",
+            "not_member",
+        )])));
+    }
+    // The former owner now holds only the base role and their own roles.
+    if access::former_owner_lost_voice(&mut tx, id, from).await? {
+        state.gateway.revoke_voice_access(&[from], id).await?;
+    }
+    audit::record(
+        &mut tx,
+        &op,
+        Action::ServersTransfer,
+        Targets {
+            user: Some(target),
+            server: Some(id),
+            ..Targets::default()
+        },
+        json!({ "note": note, "from": from, "to": target }),
+    )
+    .await?;
+    let new_owner = recipient(&mut tx, target).await?;
+    let former_owner = recipient(&mut tx, from).await?;
+    let server = load(&mut tx, id).await?;
+    tx.commit().await?;
+
+    servers::announce_owner(&state, id, from, target).await;
+    if let Some(to) = new_owner {
+        mail_transferred(&state, to, id, &name, true);
+    }
+    if let Some(to) = former_owner {
+        mail_transferred(&state, to, id, &name, false);
+    }
+    Ok(Json(server))
+}
+
+/// The address and language of an account not under deletion.
+pub(super) async fn recipient(
+    conn: &mut PgConnection,
+    user_id: Uuid,
+) -> Result<Option<(String, Locale)>, ApiError> {
+    Ok(
+        sqlx::query_as("SELECT email, locale FROM users WHERE id = $1 AND deleted_at IS NULL")
+            .bind(user_id)
+            .fetch_optional(&mut *conn)
+            .await?,
+    )
+}
+
+/// Sends [`Mail::ServerTransferred`] after the response, while account
+/// mail is on.
+pub(super) fn mail_transferred(
+    state: &AppState,
+    (email, locale): (String, Locale),
+    server_id: Uuid,
+    server_name: &str,
+    to_you: bool,
+) {
+    let Some(mailer) = state.mail.clone() else {
+        return;
+    };
+    let mail = Mail::ServerTransferred {
+        server_id,
+        server_name: server_name.to_owned(),
+        to_you,
+    };
+    mailer.clone().spawn(async move {
+        match mailer.send(&email, &mail, locale).await {
+            Ok(()) => info!(%server_id, kind = mail.kind(), "server mail sent"),
+            Err(err) => warn!(%server_id, kind = mail.kind(), error = %err, "server mail failed"),
+        }
+    });
 }
 
 #[cfg(test)]

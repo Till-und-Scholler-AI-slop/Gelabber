@@ -87,6 +87,29 @@ describe("server row menu", () => {
     expect(pick(entries, "Server sperren").danger).toBe(true);
   });
 
+  it("hands the server to a member where the page can (GEL-179)", () => {
+    const on = { ...handlers(), transfer: vi.fn() };
+    const entries = serverMenuEntries(server, on);
+    expect(labels(entries)).toEqual([
+      "Inhaber anschreiben",
+      "Inhaberschaft übertragen",
+      "separator",
+      "Aus dem Verzeichnis nehmen",
+      "Server sperren",
+    ]);
+    pick(entries, "Inhaberschaft übertragen").onSelect();
+    expect(on.transfer).toHaveBeenCalledOnce();
+    // Your own server: nobody to write to, but it can still change hands.
+    expect(
+      labels(serverMenuEntries(server, { ...on, message: undefined })),
+    ).toEqual([
+      "Inhaberschaft übertragen",
+      "separator",
+      "Aus dem Verzeichnis nehmen",
+      "Server sperren",
+    ]);
+  });
+
   it("allows a delisted server again and lifts a block", () => {
     const on = handlers();
     const entries = serverMenuEntries(

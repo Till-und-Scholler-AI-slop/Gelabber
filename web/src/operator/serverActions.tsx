@@ -1,7 +1,8 @@
 // What an operator can do to a server, from the Server page and from a
-// report: write to its owner, take it out of the directory or allow it
-// again, block it or lift the block. Each change asks first; blocking asks
-// for a reason. The menus are data, so tests can choose their entries.
+// report: write to its owner, hand it to a member (GEL-179), take it out of
+// the directory or allow it again, block it or lift the block. Each change
+// asks first; blocking asks for a reason, a transfer for a note. The menus
+// are data, so tests can choose their entries.
 
 import { useQueryClient } from "@tanstack/react-query";
 import { useNavigate } from "@tanstack/react-router";
@@ -15,6 +16,10 @@ import { notify, notifyError } from "../components/toasts.ts";
 import { findCachedDm, useOpenDm } from "../dms/queries.ts";
 import { translate } from "../i18n/catalog.ts";
 import { operator } from "../i18n/catalogs/operator.ts";
+import {
+  TransferServerDialog,
+  type TransferTarget,
+} from "./OwnershipDialogs.tsx";
 import * as remote from "./api.ts";
 import { ReasonDialog, type ReasonRequest } from "./parts.tsx";
 import { useOperatorRefresh } from "./queries.ts";
@@ -30,6 +35,8 @@ export type ServerTarget = {
 export type ServerHandlers = {
   /** Absent when there is nobody to write to (the owner is you). */
   message?: () => void;
+  /** Absent where the page does not hand servers over (a report). */
+  transfer?: () => void;
   delist: () => void;
   relist: () => void;
   block: () => void;
@@ -47,6 +54,12 @@ export function serverMenuEntries(
       kind: "item",
       label: translate(operator, "servers.menu.message"),
       onSelect: on.message,
+    });
+  if (on.transfer)
+    entries.push({
+      kind: "item",
+      label: translate(operator, "servers.menu.transfer"),
+      onSelect: on.transfer,
     });
   if (entries.length > 0) entries.push({ kind: "separator" });
   entries.push(
@@ -275,14 +288,17 @@ export function useMessagePerson() {
 }
 
 /**
- * The server actions of a page plus the reason dialog they open; the page
- * renders `dialog` once. `ask` opens any reason dialog (a report's note).
+ * The server actions of a page plus the dialogs they open; the page renders
+ * `dialog` once. `ask` opens any reason dialog (a report's note).
  */
 export function useServerActions() {
   const me = useSession((state) => state.user?.id);
   const refresh = useOperatorRefresh();
   const message = useMessagePerson();
   const [request, setRequest] = useState<ReasonRequest | null>(null);
+  const [transferring, setTransferring] = useState<TransferTarget | null>(null);
+  /** With the owner (the Server page), the owner can be written to and the
+   * server handed over. */
   const handlers = (
     server: ServerTarget,
     ownerId?: string,
@@ -291,6 +307,7 @@ export function useServerActions() {
       ownerId !== undefined && ownerId !== me
         ? () => message(ownerId)
         : undefined,
+    transfer: ownerId !== undefined ? () => setTransferring(server) : undefined,
     delist: () => void delistServer(server, refresh),
     relist: () => void relistServer(server, refresh),
     block: () => setRequest(blockRequest(server, refresh)),
@@ -300,6 +317,14 @@ export function useServerActions() {
     handlers,
     refresh,
     ask: setRequest,
-    dialog: <ReasonDialog request={request} onClose={() => setRequest(null)} />,
+    dialog: (
+      <>
+        <ReasonDialog request={request} onClose={() => setRequest(null)} />
+        <TransferServerDialog
+          server={transferring}
+          onClose={() => setTransferring(null)}
+        />
+      </>
+    ),
   };
 }

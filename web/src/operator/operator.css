@@ -711,3 +711,32 @@
     margin-left: 0;
   }
 }
+
+/* The servers of an account being deleted (GEL-179): each with its choice
+   and, for a transfer, the member picker. */
+.operator-owned {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+}
+.operator-owned-list {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  margin-top: 4px;
+}
+.operator-owned-server {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding-top: 12px;
+  border-top: 1px solid var(--lr-border);
+}
+.operator-owned-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
