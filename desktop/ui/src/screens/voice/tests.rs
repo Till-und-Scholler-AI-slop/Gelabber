@@ -65,6 +65,8 @@ fn state() -> State {
         channel_id: SOFA,
         muted,
         deafened: false,
+        moderator_muted: false,
+        moderator_deafened: false,
     };
     s.voice
         .insert(SERVER, [(JONAS, seat(false)), (MIRA, seat(true))].into());
@@ -212,6 +214,46 @@ fn who_watches_each_live() {
     assert_eq!(outside.watchers[&MIRA], (vec![JONAS], vec![]));
 }
 
+/// GEL-145: the owner with `moderate_members` may moderate the others in
+/// the room, never herself; without the flag nobody. A moderator's mute
+/// and deafen read on the tile apart from the person's own.
+#[test]
+fn who_may_be_moderated_and_how_it_reads() {
+    let mut s = state();
+    let room = session::build(&s, &joined(), SERVER, SOFA).expect("room");
+    assert!(room.occupants.iter().all(|p| !p.moderate), "no flag");
+    s.server_details
+        .get_mut(&SERVER)
+        .unwrap()
+        .server
+        .permissions
+        .push(gelabber_client::Permission::ModerateMembers);
+    let mira = s.voice.get_mut(&SERVER).unwrap().get_mut(&MIRA).unwrap();
+    mira.moderator_muted = true;
+    let room = session::build(&s, &joined(), SERVER, SOFA).expect("room");
+    let moderated: Vec<(&str, bool)> = room
+        .occupants
+        .iter()
+        .map(|p| (p.name.as_str(), p.moderate))
+        .collect();
+    assert_eq!(
+        moderated,
+        [("Lena", false), ("Jonas", true), ("Mira", true)]
+    );
+    let mira = room.person(MIRA).unwrap();
+    assert_eq!(mira.status(), "Von einem Moderator stummgeschaltet");
+    assert!(mira.mic_off() && !mira.speaking);
+    // The own seat reads the call's flags.
+    let call = CallState {
+        moderator_deafened: true,
+        ..joined()
+    };
+    let room = session::build(&s, &call, SERVER, SOFA).expect("room");
+    let lena = room.person(LENA).unwrap();
+    assert!(lena.headset_off() && !lena.deafened);
+    assert_eq!(lena.status(), "Von einem Moderator taub geschaltet");
+}
+
 // The interface in egui_kittest: the call bar, tiles and the overview.
 #[path = "tests_drawn.rs"]
 mod drawn;
@@ -223,6 +265,10 @@ mod rights;
 // "Hierher holen" before a join (GEL-304).
 #[path = "tests_move.rs"]
 mod moving;
+
+// Disconnect, mute, deafen and move by a moderator (GEL-145).
+#[path = "tests_moderation.rs"]
+mod moderation;
 
 // The floating view off the call's page (GEL-147).
 #[path = "tests_floating.rs"]

@@ -274,7 +274,7 @@ pub(super) struct Described {
 /// What each action says (the contract's table), keyed by `action`: its
 /// sentence, and for an edit the sentence of a rename, read when the name
 /// is all that changed.
-const PHRASES: [(&str, Text, Option<Text>); 31] = [
+const PHRASES: [(&str, Text, Option<Text>); 37] = [
     ("member.kick", texts::audit_member_kick, None),
     ("member.ban", texts::audit_member_ban, None),
     ("member.unban", texts::audit_member_unban, None),
@@ -283,6 +283,28 @@ const PHRASES: [(&str, Text, Option<Text>); 31] = [
     (
         "member.timeout_lift",
         texts::audit_member_timeout_lift,
+        None,
+    ),
+    (
+        "member.voice_disconnect",
+        texts::audit_member_voice_disconnect,
+        None,
+    ),
+    ("member.voice_move", texts::audit_member_voice_move, None),
+    ("member.voice_mute", texts::audit_member_voice_mute, None),
+    (
+        "member.voice_unmute",
+        texts::audit_member_voice_unmute,
+        None,
+    ),
+    (
+        "member.voice_deafen",
+        texts::audit_member_voice_deafen,
+        None,
+    ),
+    (
+        "member.voice_undeafen",
+        texts::audit_member_voice_undeafen,
         None,
     ),
     ("role.create", texts::audit_role_create, None),
@@ -998,6 +1020,12 @@ mod tests {
             "member.timeout_lift",
             "server.joins_pause",
             "server.joins_resume",
+            "member.voice_disconnect",
+            "member.voice_move",
+            "member.voice_mute",
+            "member.voice_unmute",
+            "member.voice_deafen",
+            "member.voice_undeafen",
             "role.create",
             "role.update",
             "role.delete",

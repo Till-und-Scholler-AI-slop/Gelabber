@@ -50,6 +50,9 @@ impl Client {
                     ..current
                 };
                 if let Some(me) = me {
+                    // A moderator's mute and deafen hold in the whole
+                    // server (GEL-145): the gateway's echo says them again.
+                    let held = s.voice.get(&server).and_then(|r| r.get(&me)).copied();
                     s.apply_sig(&SigFrame {
                         t: SigKind::J,
                         s: server,
@@ -61,6 +64,8 @@ impl Client {
                         d: Some(current.deafened),
                         snap: None,
                         replay: false,
+                        sm: held.is_some_and(|o| o.moderator_muted),
+                        sd: held.is_some_and(|o| o.moderator_deafened),
                         w: None,
                     });
                 }
@@ -90,6 +95,37 @@ impl Client {
                 this.sync_topics();
                 this.notify(Notice::Info(gelabber_i18n::voice::call_moved_away().into()));
             }
+        });
+    }
+
+    /// A moderator took this socket's seat in `channel` (`vr`, GEL-145):
+    /// the gateway dropped it already, so it goes here without a leave,
+    /// and a notice says so; with `to` the call joins there next. A frame
+    /// for a seat this device no longer holds changes nothing.
+    pub(super) fn voice_removed(&self, server: Uuid, channel: Uuid, to: Option<Uuid>) {
+        self.voice_queue(move |this| {
+            let named = this.write(|s| {
+                if (s.voice_self.server, s.voice_self.channel) != (Some(server), Some(channel)) {
+                    return None;
+                }
+                s.voice_self = VoiceSelf {
+                    muted: s.voice_self.muted,
+                    deafened: s.voice_self.deafened,
+                    ..VoiceSelf::default()
+                };
+                let name = s
+                    .channel(to.unwrap_or(channel))
+                    .map(|c| c.name.clone())
+                    .unwrap_or_else(|| gelabber_i18n::voice::call_voice_channel().to_owned());
+                Some(name)
+            });
+            let Some(name) = named else { return };
+            this.sync_topics();
+            use gelabber_i18n::voice;
+            this.notify(Notice::Info(match to {
+                Some(_) => voice::moderator_moved_you(&name),
+                None => voice::moderator_disconnected_you(&name),
+            }));
         });
     }
 
@@ -151,6 +187,8 @@ impl Client {
                         d: None,
                         snap: None,
                         replay: false,
+                        sm: false,
+                        sd: false,
                         w: None,
                     });
                 }

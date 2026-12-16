@@ -16,6 +16,7 @@ use super::{volume, window};
 use crate::app::AppCtx;
 use crate::icons::{self, Icon};
 use crate::screens::shell::common::{self, line};
+use crate::task::{Pending, poll};
 use crate::text::{self, Block, TextStyle};
 use crate::theme::{Theme, corner};
 use crate::widgets::{Popover, snap};
@@ -36,7 +37,10 @@ fn menu_open(ctx: &egui::Context, user: Uuid) -> bool {
 }
 
 /// The participant menu (`ParticipantMenu`): the name, the volume and
-/// "Profil ansehen"; width 288, padding 12, under the "…" at its end.
+/// "Profil ansehen"; for a moderator who ranks above the person also
+/// "Für alle stummschalten", "Für alle taub schalten", "Verschieben nach …"
+/// with its channels, and "Trennen" (GEL-145). Width 288, padding 12,
+/// under the "…" at its end.
 pub fn participant_menu(ui: &mut Ui, app: &mut AppCtx, room: &Room) {
     let Some((user, anchor)) = ui
         .ctx()
@@ -46,10 +50,10 @@ pub fn participant_menu(ui: &mut Ui, app: &mut AppCtx, room: &Room) {
         return;
     };
     let Some(person) = room.person(user).cloned() else {
-        ui.ctx()
-            .data_mut(|d| d.insert_temp(menu_id(), None::<(Uuid, Rect)>));
+        close_menu(ui.ctx());
         return;
     };
+    let destinations = move_destinations(ui.ctx(), app, room, user);
     let call = app.call.clone();
     let shown = Popover::new(("voice-participant", user), anchor)
         .align_end()
@@ -61,7 +65,7 @@ pub fn participant_menu(ui: &mut Ui, app: &mut AppCtx, room: &Room) {
             let inner = 288.0 - 2.0 - 24.0;
             let mut child = ui.new_child(egui::UiBuilder::new().max_rect(Rect::from_min_size(
                 ui.cursor().min + vec2(3.0, 0.0),
-                vec2(inner, 400.0),
+                vec2(inner, 800.0),
             )));
             let name = Block::wrapped(
                 &child,
@@ -83,20 +87,233 @@ pub fn participant_menu(ui: &mut Ui, app: &mut AppCtx, room: &Room) {
                 left,
                 inner + 24.0,
             );
+            let chosen = if profile.clicked() {
+                Some(MenuChoice::Profile)
+            } else if person.moderate {
+                moderation_rows(&mut child, &person, destinations.as_deref(), left, inner)
+            } else {
+                None
+            };
             let used = child.min_rect();
             ui.allocate_exact_size(vec2(288.0 - 18.0, used.height() + 3.0), Sense::hover());
-            if profile.clicked() {
-                open_profile(ui.ctx(), room.server, &person);
-            }
-            profile.clicked()
+            chosen
         });
-    match shown {
-        Some(true) | None => {
-            ui.ctx()
-                .data_mut(|d| d.insert_temp(menu_id(), None::<(Uuid, Rect)>));
+    let server = room.server;
+    let close = match shown {
+        None => true,
+        Some(None) => false,
+        Some(Some(MenuChoice::Profile)) => {
+            open_profile(ui.ctx(), server, &person);
+            true
         }
-        Some(false) => {}
+        Some(Some(MenuChoice::Mute(on))) => {
+            app.client.voice_mute(server, user, on);
+            true
+        }
+        Some(Some(MenuChoice::Deafen(on))) => {
+            app.client.voice_deafen(server, user, on);
+            true
+        }
+        Some(Some(MenuChoice::MoveList)) => {
+            toggle_move_list(ui.ctx(), app, server, user);
+            false
+        }
+        Some(Some(MenuChoice::Move(channel))) => {
+            app.client.voice_move(server, user, channel);
+            true
+        }
+        Some(Some(MenuChoice::Disconnect)) => {
+            app.client.voice_disconnect(server, user);
+            true
+        }
+    };
+    if close {
+        close_menu(ui.ctx());
     }
+}
+
+fn close_menu(ctx: &egui::Context) {
+    ctx.data_mut(|d| {
+        d.insert_temp(menu_id(), None::<(Uuid, Rect)>);
+        d.insert_temp(move_id(), None::<MoveSlot>);
+    });
+}
+
+/// What a press in the participant menu asks for.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum MenuChoice {
+    Profile,
+    Mute(bool),
+    Deafen(bool),
+    /// Opens or closes the list of "Verschieben nach …".
+    MoveList,
+    Move(Uuid),
+    Disconnect,
+}
+
+/// The moderator's rows (GEL-145) under a rule: mute and deafen for
+/// everyone or their lifting, "Verschieben nach …" with the channels
+/// (`None` while closed, empty while they load), "Trennen".
+fn moderation_rows(
+    ui: &mut Ui,
+    person: &Person,
+    destinations: Option<&[Destination]>,
+    left: f32,
+    inner: f32,
+) -> Option<MenuChoice> {
+    let theme = Theme::of(ui.ctx());
+    let width = inner + 24.0;
+    ui.add_space(4.0);
+    let y = ui.cursor().min.y;
+    crate::widgets::rule_h(ui.painter(), theme.c.border, left..=left + width, y);
+    ui.add_space(5.0);
+    let mut chosen = None;
+    // The channels stand in from the rows they belong to.
+    let mut row = |ui: &mut Ui, label: &str, choice: MenuChoice, indent: f32| {
+        if super::chips::ghost_row(ui, label, left + indent, width - indent).clicked() {
+            chosen = Some(choice);
+        }
+    };
+    if person.moderator_muted {
+        row(
+            ui,
+            texts::participant_unmute_everyone(),
+            MenuChoice::Mute(false),
+            0.0,
+        );
+    } else {
+        row(
+            ui,
+            texts::participant_mute_everyone(),
+            MenuChoice::Mute(true),
+            0.0,
+        );
+    }
+    if person.moderator_deafened {
+        row(
+            ui,
+            texts::participant_undeafen_everyone(),
+            MenuChoice::Deafen(false),
+            0.0,
+        );
+    } else {
+        row(
+            ui,
+            texts::participant_deafen_everyone(),
+            MenuChoice::Deafen(true),
+            0.0,
+        );
+    }
+    row(ui, texts::participant_move_to(), MenuChoice::MoveList, 0.0);
+    match destinations {
+        None => {}
+        Some([Destination::Loading]) => note_row(ui, texts::participant_move_loading(), left),
+        Some([]) => note_row(ui, texts::participant_move_none(), left),
+        Some(list) => {
+            for destination in list {
+                if let Destination::Channel(id, name) = destination {
+                    row(ui, name, MenuChoice::Move(*id), 12.0);
+                }
+            }
+        }
+    }
+    row(
+        ui,
+        texts::participant_disconnect(),
+        MenuChoice::Disconnect,
+        0.0,
+    );
+    chosen
+}
+
+/// A line of the menu that is no button: 32 high, the label muted.
+fn note_row(ui: &mut Ui, label: &str, left: f32) {
+    let theme = Theme::of(ui.ctx());
+    let top = ui.cursor().min.y;
+    let (rect, _) =
+        ui.allocate_exact_size(vec2(ui.available_width().max(1.0), 32.0), Sense::hover());
+    let block = Block::single(ui, label, text::UI, theme.c.muted);
+    common::paint_mid(ui.painter(), &block, left + 24.0, top + 16.0);
+    let read = ui.interact(rect, Id::unique(("voice-menu-note", label)), Sense::hover());
+    crate::widgets::announce(&read, egui::Role::Label, label);
+}
+
+/// A channel "Verschieben nach …" offers, or the list still loading.
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum Destination {
+    Loading,
+    Channel(Uuid, String),
+}
+
+/// The open list of "Verschieben nach …" of the menu's person: the
+/// channels the server names, without the room they are in; one the
+/// client does not know is left out.
+struct MoveList {
+    user: Uuid,
+    loading: Option<Pending<Result<Vec<Uuid>, gelabber_client::ApiError>>>,
+    channels: Option<Vec<Uuid>>,
+}
+
+type MoveSlot = std::sync::Arc<parking_lot::Mutex<MoveList>>;
+
+fn move_id() -> Id {
+    Id::unique("gelabber-voice-move-list")
+}
+
+fn toggle_move_list(ctx: &egui::Context, app: &AppCtx, server: Uuid, user: Uuid) {
+    let open = ctx
+        .data(|d| d.get_temp::<Option<MoveSlot>>(move_id()))
+        .flatten()
+        .is_some_and(|slot| slot.lock().user == user);
+    if open {
+        ctx.data_mut(|d| d.insert_temp(move_id(), None::<MoveSlot>));
+        return;
+    }
+    let http = app.client.http().clone();
+    let loading = Pending::spawn(app.client, async move {
+        http.voice_destinations(server, user).await
+    });
+    let slot: MoveSlot = std::sync::Arc::new(parking_lot::Mutex::new(MoveList {
+        user,
+        loading: Some(loading),
+        channels: None,
+    }));
+    ctx.data_mut(|d| d.insert_temp(move_id(), Some(slot)));
+}
+
+/// The rows of the open list for `user`, `None` while it is closed; a
+/// list that could not be read says why in a toast and offers nothing.
+fn move_destinations(
+    ctx: &egui::Context,
+    app: &mut AppCtx,
+    room: &Room,
+    user: Uuid,
+) -> Option<Vec<Destination>> {
+    let slot = ctx
+        .data(|d| d.get_temp::<Option<MoveSlot>>(move_id()))
+        .flatten()?;
+    let mut list = slot.lock();
+    if list.user != user {
+        return None;
+    }
+    match poll(&mut list.loading) {
+        Some(Ok(channels)) => list.channels = Some(channels),
+        Some(Err(error)) => {
+            app.toasts.api_error(&error);
+            list.channels = Some(Vec::new());
+        }
+        None => {}
+    }
+    let Some(channels) = &list.channels else {
+        return Some(vec![Destination::Loading]);
+    };
+    Some(app.client.with_state(|s| {
+        channels
+            .iter()
+            .filter(|id| **id != room.channel)
+            .filter_map(|id| Some(Destination::Channel(*id, s.channel(*id)?.name.clone())))
+            .collect()
+    }))
 }
 
 /// `MemberProfileDialog` of `p`, when there is a member to show.
@@ -195,29 +412,26 @@ fn marks(
         }
     }
     if speaker {
+        look::state_icons(
+            painter,
+            &theme,
+            pos2(x, center_y - 7.0),
+            14.0,
+            p,
+            Some(theme.c.online),
+            mark,
+        );
+        x += 30.0 + 4.0;
+    } else if p.mic_off() || p.headset_off() {
         x = look::state_icons(
             painter,
             &theme,
             pos2(x, center_y - 7.0),
-            p.muted,
-            p.deafened,
-            true,
+            14.0,
+            p,
+            None,
             mark,
         ) + 4.0;
-    } else if p.muted || p.deafened {
-        icons::paint(painter, Icon::MicOff, pos2(x, center_y - 7.0), 14.0, mark);
-        x += 14.0;
-        if p.deafened {
-            icons::paint(
-                painter,
-                Icon::HeadsetOff,
-                pos2(x + 2.0, center_y - 7.0),
-                14.0,
-                mark,
-            );
-            x += 16.0;
-        }
-        x += 4.0;
     }
     (x - start - 4.0).max(0.0)
 }
@@ -225,7 +439,9 @@ fn marks(
 /// Whether `p` has marks on a picture or chip (`:has(...)`).
 fn has_marks(ctx: &egui::Context, p: &Person) -> bool {
     let lv = volume::level(ctx, p.id);
-    p.muted || p.deafened || (!p.me && (lv.muted || (lv.volume - 1.0).abs() > f64::EPSILON))
+    p.mic_off()
+        || p.headset_off()
+        || (!p.me && (lv.muted || (lv.volume - 1.0).abs() > f64::EPSILON))
 }
 
 /// A person card (`.voice-room-participant`, not staged): 16:10, the 64px
@@ -386,8 +602,9 @@ fn marks_width(ui: &Ui, p: &Person) -> f32 {
     if !p.me && lv.muted {
         parts.push(16.0);
     }
-    if p.muted || p.deafened {
-        parts.push(if p.deafened { 30.0 } else { 14.0 });
+    let states = usize::from(p.mic_off()) + usize::from(p.headset_off());
+    if states > 0 {
+        parts.push(16.0 * states as f32 - 2.0);
     }
     if parts.is_empty() {
         0.0
@@ -730,32 +947,15 @@ pub fn person_tile(ui: &mut Ui, app: &mut AppCtx, rect: Rect, server: Uuid, p: &
             x += volume::muted_mark(&painter, x, cy, c.muted) + 4.0;
         }
     }
-    if p.muted || p.deafened {
-        icons::paint(
-            &painter,
-            Icon::MicOff,
-            pos2(x, cy - icon / 2.0),
-            icon,
-            c.muted,
-        );
-        if p.deafened {
-            icons::paint(
-                &painter,
-                Icon::HeadsetOff,
-                pos2(x + icon + 2.0, cy - icon / 2.0),
-                icon,
-                c.muted,
-            );
-        }
-    } else if p.speaking {
-        icons::paint(
-            &painter,
-            Icon::Speaker,
-            pos2(x, cy - icon / 2.0),
-            icon,
-            c.online_text,
-        );
-    }
+    look::state_icons(
+        &painter,
+        &theme,
+        pos2(x, cy - icon / 2.0),
+        icon,
+        p,
+        p.speaking.then_some(c.online_text),
+        c.muted,
+    );
     avatar_button(ui, avatar, id.with("avatar"), server, p);
     // The name is the profile's button too (`.voice-room-profile-name`).
     if p.member {

@@ -171,7 +171,10 @@ impl Client {
             GatewayEvent::Frame(frame) => {
                 let voice = matches!(
                     frame,
-                    ServerFrame::Sig(_) | ServerFrame::Err { .. } | ServerFrame::VoiceMoved { .. }
+                    ServerFrame::Sig(_)
+                        | ServerFrame::Err { .. }
+                        | ServerFrame::VoiceMoved { .. }
+                        | ServerFrame::VoiceRemoved { .. }
                 );
                 let event = voice.then(|| GatewayEvent::Frame(frame.clone()));
                 self.on_frame(frame);
@@ -249,6 +252,7 @@ impl Client {
             ServerFrame::OperatorMessages { m } => self.operator_messages_changed(m),
             ServerFrame::OperatorCounts => self.write(|s| s.operator_changes += 1),
             ServerFrame::VoiceMoved { .. } => self.voice_moved(),
+            ServerFrame::VoiceRemoved { s, c, to } => self.voice_removed(s, c, to),
             _ => {}
         }
     }

@@ -577,6 +577,66 @@ impl Http {
             .await
     }
 
+    /// Ends `user`'s seat in `server`'s voice (GEL-145, moderators).
+    pub async fn voice_disconnect(&self, server: Uuid, user: Uuid) -> Result<()> {
+        self.send(
+            Method::POST,
+            &format!("/servers/{server}/voice/disconnect"),
+            &json!({"user_id": user}),
+        )
+        .await
+    }
+
+    /// Moves `user`'s seat to `channel` (GEL-145, moderators).
+    pub async fn voice_move(&self, server: Uuid, user: Uuid, channel: Uuid) -> Result<()> {
+        self.send(
+            Method::POST,
+            &format!("/servers/{server}/voice/move"),
+            &json!({"user_id": user, "channel_id": channel}),
+        )
+        .await
+    }
+
+    /// Mutes or deafens `user` for everyone in `server`, or lifts it
+    /// (GEL-145, moderators); a flag left out stays.
+    pub async fn voice_mute(
+        &self,
+        server: Uuid,
+        user: Uuid,
+        muted: Option<bool>,
+        deafened: Option<bool>,
+    ) -> Result<VoiceMute> {
+        let mut body = json!({"user_id": user});
+        if let Some(muted) = muted {
+            body["muted"] = muted.into();
+        }
+        if let Some(deafened) = deafened {
+            body["deafened"] = deafened.into();
+        }
+        self.send(
+            Method::POST,
+            &format!("/servers/{server}/voice/mute"),
+            &body,
+        )
+        .await
+    }
+
+    /// The voice channels a moderator may move `user` to (GEL-145), the
+    /// one they sit in included.
+    pub async fn voice_destinations(&self, server: Uuid, user: Uuid) -> Result<Vec<Uuid>> {
+        #[derive(serde::Deserialize)]
+        struct Destinations {
+            #[serde(default)]
+            channel_ids: Vec<Uuid>,
+        }
+        let answer: Destinations = self
+            .get(&format!(
+                "/servers/{server}/voice/destinations?user_id={user}"
+            ))
+            .await?;
+        Ok(answer.channel_ids)
+    }
+
     /// Pauses every way into `server` (GEL-157), replacing a running
     /// pause; `manage_server` or `moderate_members`. Answers the pause.
     pub async fn pause_joins(&self, server: Uuid, pause: PauseJoins) -> Result<JoinsPause> {
@@ -2274,6 +2334,75 @@ mod tests {
                 "DELETE /api/invites/gone99 HTTP/1.1",
             ]
         );
+    }
+
+    /// Voice moderation (GEL-145): each action's route and body, a mute
+    /// with only the flag it changes, and the destinations read.
+    #[test]
+    fn voice_moderation_goes_to_its_routes() {
+        let runtime = tokio::runtime::Runtime::new().unwrap();
+        let (base, seen) = fake_api(|line| {
+            if line.starts_with("GET ") {
+                let body = serde_json::json!({"channel_ids": [Uuid::from_u128(3)]});
+                ("200 OK", body.to_string())
+            } else if line.contains("/voice/mute") {
+                ("200 OK", r#"{"muted":true,"deafened":false}"#.into())
+            } else {
+                ("204 No Content", String::new())
+            }
+        });
+        let http = Http::new(&base).unwrap();
+        let (server, ada, kino) = (Uuid::from_u128(1), Uuid::from_u128(4), Uuid::from_u128(3));
+        runtime.block_on(async {
+            http.voice_disconnect(server, ada).await.unwrap();
+            http.voice_move(server, ada, kino).await.unwrap();
+            let state = http
+                .voice_mute(server, ada, Some(true), None)
+                .await
+                .unwrap();
+            assert_eq!(
+                state,
+                VoiceMute {
+                    muted: true,
+                    deafened: false
+                }
+            );
+            http.voice_mute(server, ada, None, Some(false))
+                .await
+                .unwrap();
+            assert_eq!(http.voice_destinations(server, ada).await.unwrap(), [kino]);
+        });
+        let s = "00000000-0000-0000-0000-000000000001";
+        let u = "00000000-0000-0000-0000-000000000004";
+        let c = "00000000-0000-0000-0000-000000000003";
+        let expected = [
+            (
+                format!("POST /api/servers/{s}/voice/disconnect"),
+                format!(r#"{{"user_id":"{u}"}}"#),
+            ),
+            (
+                format!("POST /api/servers/{s}/voice/move"),
+                format!(r#"{{"channel_id":"{c}","user_id":"{u}"}}"#),
+            ),
+            (
+                format!("POST /api/servers/{s}/voice/mute"),
+                format!(r#"{{"muted":true,"user_id":"{u}"}}"#),
+            ),
+            (
+                format!("POST /api/servers/{s}/voice/mute"),
+                format!(r#"{{"deafened":false,"user_id":"{u}"}}"#),
+            ),
+            (
+                format!("GET /api/servers/{s}/voice/destinations?user_id={u}"),
+                String::new(),
+            ),
+        ];
+        let seen = seen.lock();
+        assert_eq!(seen.len(), expected.len(), "{seen:?}");
+        for ((line, body), (want_line, want_body)) in seen.iter().zip(expected) {
+            assert_eq!(line, &format!("{want_line} HTTP/1.1"));
+            assert_eq!(body, &want_body, "{line}");
+        }
     }
 
     /// GEL-157: a pause of every way in is a PUT of its hours (`null`: no

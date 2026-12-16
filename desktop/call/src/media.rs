@@ -139,12 +139,19 @@ pub(crate) fn join(
     let client = inner.client().clone();
     let Some(me) = me(&client) else { return };
     let previous = inner.media.session.lock().take();
-    let (current, same) = inner.read(|s| {
+    let (current, same, moderated) = inner.read(|s| {
         (
             s.channel
                 .is_some()
                 .then_some((s.muted, s.deafened, s.pre_deafen_muted)),
             s.server == Some(server) && s.channel == Some(channel),
+            // A moderator's mute and deafen hold in the whole server
+            // (GEL-145); the join's echo says them again.
+            if s.channel.is_some() && s.server == Some(server) {
+                (s.moderator_muted, s.moderator_deafened)
+            } else {
+                (false, false)
+            },
         )
     });
     let kept = kept.unwrap_or_else(|| {
@@ -172,6 +179,8 @@ pub(crate) fn join(
             muted,
             deafened,
             pre_deafen_muted,
+            moderator_muted: moderated.0,
+            moderator_deafened: moderated.1,
             devices: std::mem::take(&mut s.devices),
             push_to_talk_open: s.push_to_talk_open,
             ..CallState::default()
@@ -380,6 +389,30 @@ pub(crate) fn rights_changed(
         spawn(inner, async move { session.stop_video(Kind::V).await });
     }
     if (after.speak && !before.speak) || (after.camera && !before.camera) {
+        let generation = session.seats.load(Ordering::Acquire);
+        session.schedule_rebuild(generation);
+    }
+}
+
+/// The call after a moderator's mute or deafen of this account changed
+/// (GEL-145), `before` and `after` as (muted, deafened). A mute closes the
+/// microphone and takes it off the seat, a deafen silences every voice as
+/// the media server stops sending them. Lifted, a new seat's ticket
+/// carries the right again, as in [`rights_changed`]. The server renews
+/// the seat on each change too: those revocations do not count towards
+/// giving up the call.
+pub(crate) fn moderation_changed(inner: &Arc<Inner>, before: (bool, bool), after: (bool, bool)) {
+    let Some(session) = inner.media.current() else {
+        return;
+    };
+    session.st.lock().revocations.clear();
+    apply_local_audio(inner);
+    session.publish_participants();
+    if after.0 && !before.0 {
+        let session = session.clone();
+        spawn(inner, async move { session.drop_microphone().await });
+    }
+    if (before.0 && !after.0) || (before.1 && !after.1) {
         let generation = session.seats.load(Ordering::Acquire);
         session.schedule_rebuild(generation);
     }
@@ -1275,9 +1308,7 @@ impl Session {
             None => self.capture_microphone().await,
         };
         if let Some(mic) = mic {
-            let paused = self
-                .inner()
-                .is_some_and(|i| i.read(|s| s.muted || s.deafened));
+            let paused = self.inner().is_some_and(|i| i.read(CallState::mic_closed));
             self.apply_local_audio();
             match seat.publish(Kind::A, &mic, None, paused).await {
                 Ok(()) => self.announce(Kind::A, true),
@@ -1496,8 +1527,9 @@ impl Session {
     /// The chosen input (else the system's), then the capture on it; the
     /// source and the input it runs on.
     async fn open_microphone(&self) -> Option<Result<(core::Source, String), String>> {
-        // One who may not speak listens: no microphone is captured (GEL-84).
-        if !self.inner()?.read(|s| s.rights.speak) {
+        // One who may not speak listens: no microphone is captured (GEL-84),
+        // nor while a moderator mutes the account (GEL-145).
+        if !self.inner()?.read(|s| s.rights.speak && !s.moderator_muted) {
             return None;
         }
         let engine = self.engine()?;
@@ -1554,9 +1586,7 @@ impl Session {
         };
         self.apply_local_audio();
         if let Some(seat) = self.seat() {
-            let paused = self
-                .inner()
-                .is_some_and(|i| i.read(|s| s.muted || s.deafened));
+            let paused = self.inner().is_some_and(|i| i.read(CallState::mic_closed));
             match seat.publish(Kind::A, &mic, None, paused).await {
                 Ok(()) => self.announce(Kind::A, true),
                 Err(e) => self.mic_not_sent(&seat, &e),
@@ -1619,9 +1649,7 @@ impl Session {
         }
         self.apply_local_audio();
         if let Some(seat) = self.seat() {
-            let paused = self
-                .inner()
-                .is_some_and(|i| i.read(|s| s.muted || s.deafened));
+            let paused = self.inner().is_some_and(|i| i.read(CallState::mic_closed));
             if let Err(e) = seat.publish(Kind::A, &local, None, paused).await {
                 self.mic_not_sent(&seat, &e);
             }
@@ -2222,7 +2250,8 @@ impl Session {
         // Read and set as one step: push-to-talk calls this on the UI
         // thread, a replaced microphone on the runtime.
         let _gating = self.gating.lock();
-        let (muted, deafened) = inner.read(|s| (s.muted, s.deafened));
+        // A moderator's mute closes it whatever the person chose (GEL-145).
+        let (muted, deafened) = inner.read(|s| (s.muted || s.moderator_muted, s.deafened));
         let switches = logic::mic_switches(muted, deafened, inner.gate_open());
         // A microphone being replaced may still be the one sending.
         let mics: Vec<core::Source> = {
@@ -2241,7 +2270,7 @@ impl Session {
     fn apply_volumes(&self) {
         let Some(inner) = self.inner() else { return };
         let Some(seat) = self.seat() else { return };
-        let deafened = inner.read(|s| s.deafened);
+        let deafened = inner.read(CallState::headset_closed);
         let settings = inner.settings();
         // Set and kept under one hold of `consumers`, as `set_paused` does:
         // two callers at once (the UI, the push-to-talk timer) leave what
@@ -2555,13 +2584,20 @@ impl Session {
                     users
                         .iter()
                         .filter(|(_, o)| o.channel_id == self.channel)
-                        .map(|(u, o)| (*u, o.muted, o.deafened))
+                        .map(|(u, o)| (*u, o.muted || o.moderator_muted, o.deafened))
                         .collect()
                 })
                 .unwrap_or_default()
         });
-        let (own_muted, own_deafened, own_camera, own_live, own_live_audio) =
-            inner.read(|s| (s.muted, s.deafened, s.camera, s.live, s.live_audio));
+        let (own_muted, own_deafened, own_camera, own_live, own_live_audio) = inner.read(|s| {
+            (
+                s.muted || s.moderator_muted,
+                s.deafened,
+                s.camera,
+                s.live,
+                s.live_audio,
+            )
+        });
         let st = self.st.lock();
         let mut people: Vec<Participant> = Vec::new();
         let mut others: Vec<(Uuid, bool, bool)> =
@@ -2872,7 +2908,7 @@ impl Session {
         }
         let (muted, held, mic, device) = inner.read(|s| {
             (
-                s.muted || s.deafened,
+                s.mic_closed(),
                 // Push-to-talk's key is up (its gate is open otherwise).
                 !s.push_to_talk_open,
                 s.mic,
@@ -2905,7 +2941,7 @@ impl Session {
         let Some(inner) = self.inner() else { return };
         let Some(engine) = self.engine() else { return };
         let now = Instant::now();
-        let (muted, deafened) = inner.read(|s| (s.muted, s.deafened));
+        let (muted, deafened) = inner.read(|s| (s.muted || s.moderator_muted, s.deafened));
         let mut levels: Vec<(Uuid, f64)> = Vec::new();
         // The capture's level in dB (`logic::input_db`), for the notice of a
         // microphone that sends no sound; `None` while nothing measures it.
@@ -3913,7 +3949,7 @@ impl Seat {
         let Some(inner) = self.session.upgrade().and_then(|s| s.inner()) else {
             return;
         };
-        let (muted, deafened) = inner.read(|s| (s.muted, s.deafened));
+        let (muted, deafened) = inner.read(|s| (s.muted || s.moderator_muted, s.deafened));
         let paused = logic::mic_switches(muted, deafened, true).paused;
         self.set_paused(Kind::A, paused).await;
     }
@@ -4149,7 +4185,7 @@ impl Seat {
             }
         };
         let settings = inner.settings();
-        let deafened = inner.read(|s| s.deafened);
+        let deafened = inner.read(CallState::headset_closed);
         let kind = if media == "video" { "video" } else { "audio" };
         let paused = event["paused"].as_bool().unwrap_or(false);
         let mut sink = None;
@@ -5151,6 +5187,8 @@ mod tests {
             d: None,
             snap: None,
             replay: false,
+            sm: false,
+            sd: false,
             w: None,
         });
         assert_eq!(watch_frames(&sent, 1), vec![(ada, true)]);
@@ -5167,6 +5205,8 @@ mod tests {
             d: None,
             snap: None,
             replay: false,
+            sm: false,
+            sd: false,
             w: None,
         });
         // A marker behind it in the queue: whatever came is in by then.
@@ -5199,6 +5239,8 @@ mod tests {
             d: None,
             snap: None,
             replay: false,
+            sm: false,
+            sd: false,
             w: None,
         }
     }

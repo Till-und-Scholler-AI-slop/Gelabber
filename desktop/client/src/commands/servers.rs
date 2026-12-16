@@ -302,6 +302,51 @@ impl Client {
         });
     }
 
+    /// A moderator ends `user`'s seat in `server`'s voice (GEL-145).
+    pub fn voice_disconnect(&self, server: Uuid, user: Uuid) {
+        let http = self.http().clone();
+        self.voice_moderation(format!("voice_disconnect:{user}"), async move {
+            http.voice_disconnect(server, user).await
+        });
+    }
+
+    /// A moderator moves `user`'s seat in `server` to `channel` (GEL-145).
+    pub fn voice_move(&self, server: Uuid, user: Uuid, channel: Uuid) {
+        let http = self.http().clone();
+        self.voice_moderation(format!("voice_move:{user}"), async move {
+            http.voice_move(server, user, channel).await
+        });
+    }
+
+    /// A moderator mutes `user` for everyone in `server`, or lifts it
+    /// (GEL-145); the gateway's `sm` shows it.
+    pub fn voice_mute(&self, server: Uuid, user: Uuid, muted: bool) {
+        let http = self.http().clone();
+        self.voice_moderation(format!("voice_mute:{user}"), async move {
+            http.voice_mute(server, user, Some(muted), None).await
+        });
+    }
+
+    /// As [`Self::voice_mute`] for deafen (`sd`).
+    pub fn voice_deafen(&self, server: Uuid, user: Uuid, deafened: bool) {
+        let http = self.http().clone();
+        self.voice_moderation(format!("voice_deafen:{user}"), async move {
+            http.voice_mute(server, user, None, Some(deafened)).await
+        });
+    }
+
+    /// The request of a voice moderation; a refusal toasts (`failure_text`).
+    fn voice_moderation<T: Send + 'static>(
+        &self,
+        op: String,
+        work: impl Future<Output = Result<T, ApiError>> + Send + 'static,
+    ) {
+        let this = self.clone();
+        self.spawn(async move {
+            this.op(&op, work).await;
+        });
+    }
+
     /// Pauses every way into `server` (GEL-157). The detail read again
     /// shows the pause.
     pub fn pause_joins(&self, server: Uuid, pause: PauseJoins) {

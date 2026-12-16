@@ -21,6 +21,8 @@ impl State {
                             channel_id: e.c,
                             muted: e.m,
                             deafened: e.d,
+                            moderator_muted: e.sm,
+                            moderator_deafened: e.sd,
                         },
                     )
                 })
@@ -59,6 +61,8 @@ impl State {
                         channel_id: channel,
                         muted: sig.m.or(previous.map(|p| p.muted)).unwrap_or(false),
                         deafened: sig.d.or(previous.map(|p| p.deafened)).unwrap_or(false),
+                        moderator_muted: sig.sm,
+                        moderator_deafened: sig.sd,
                     },
                 );
             }
@@ -99,6 +103,16 @@ impl State {
                     if o.deafened {
                         o.muted = true;
                     }
+                }
+            }
+            SigKind::Sm => {
+                if let Some(o) = roster.get_mut(&user) {
+                    o.moderator_muted = sig.on == Some(true);
+                }
+            }
+            SigKind::Sd => {
+                if let Some(o) = roster.get_mut(&user) {
+                    o.moderator_deafened = sig.on == Some(true);
                 }
             }
             SigKind::P if sig.k == Some(TrackKind::S) => {

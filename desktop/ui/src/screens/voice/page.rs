@@ -544,7 +544,8 @@ fn join_toggles(ui: &mut Ui, app: &mut AppCtx, mut x: f32, cy: f32) -> f32 {
     let c = theme.c;
     let in_call = app.call.with_state(session::joined).is_some();
     let (mic_off, deafened) = if in_call {
-        app.call.with_state(|s| (s.muted || s.deafened, s.deafened))
+        app.call
+            .with_state(|s| (s.mic_closed(), s.headset_closed()))
     } else {
         let p = crate::screens::settings::prefs::get(ui.ctx());
         (p.join_muted || p.join_deafened, p.join_deafened)
@@ -1106,7 +1107,8 @@ fn watch_strip(
             cy - 18.0..=cy + 18.0,
         );
         x += 9.0;
-        let off_mic = state.muted || state.deafened;
+        let off_mic = state.mic_closed();
+        let off_headset = state.headset_closed();
         for (icon, label, off, which) in [
             (
                 if off_mic { Icon::MicOff } else { Icon::Mic },
@@ -1115,13 +1117,13 @@ fn watch_strip(
                 0,
             ),
             (
-                if state.deafened {
+                if off_headset {
                     Icon::HeadsetOff
                 } else {
                     Icon::Headset
                 },
                 texts::controls_deafen(),
-                state.deafened,
+                off_headset,
                 1,
             ),
         ] {

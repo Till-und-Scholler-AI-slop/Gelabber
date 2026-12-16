@@ -186,6 +186,8 @@ pub fn occupants(
                 channel_id: channel,
                 muted: call.muted,
                 deafened: call.deafened,
+                moderator_muted: call.moderator_muted,
+                moderator_deafened: call.moderator_deafened,
             };
             match out.iter_mut().find(|(u, _)| *u == me) {
                 Some(entry) => entry.1 = own,
@@ -220,6 +222,12 @@ pub struct Person {
     pub member: bool,
     pub muted: bool,
     pub deafened: bool,
+    /// Muted or deafened for everyone by a moderator (GEL-145).
+    pub moderator_muted: bool,
+    pub moderator_deafened: bool,
+    /// The viewer may disconnect, mute, deafen and move this person
+    /// (GEL-145): `moderate_members` and a higher rank, never oneself.
+    pub moderate: bool,
     pub speaking: bool,
     pub live: bool,
     pub camera: bool,
@@ -254,10 +262,26 @@ impl Person {
         }
     }
 
-    /// `Taub` / `Stumm` / `Spricht` / `Im Raum`.
+    /// The microphone sends nothing: muted, deafened, or muted by a
+    /// moderator.
+    pub fn mic_off(&self) -> bool {
+        self.muted || self.deafened || self.moderator_muted
+    }
+
+    /// Hears nobody: deafened, or deafened by a moderator.
+    pub fn headset_off(&self) -> bool {
+        self.deafened || self.moderator_deafened
+    }
+
+    /// `Taub` / `Stumm` / `Spricht` / `Im Raum`, or a moderator's deafen
+    /// or mute (GEL-145).
     pub fn state(&self) -> &'static str {
-        if self.deafened {
+        if self.moderator_deafened {
+            texts::moderator_deafened()
+        } else if self.deafened {
             texts::participant_deafened()
+        } else if self.moderator_muted {
+            texts::moderator_muted()
         } else if self.muted {
             texts::participant_muted()
         } else if self.speaking {
@@ -372,6 +396,12 @@ pub fn build(s: &State, call: &CallState, server: Uuid, channel: Uuid) -> Option
     let mut seats = occupants(s, call, server, channel, false);
     seats.sort_by_key(|(u, _)| *u);
     let participant = |u: Uuid| call.participants.iter().find(|p| p.user == u);
+    // Voice moderation (GEL-145) as kicking: only members ranked below
+    // oneself.
+    let moderates = |u: Uuid| {
+        detail.server.can(Permission::ModerateMembers)
+            && me.is_some_and(|me| gelabber_client::rank::outranks_member(me, u, detail))
+    };
     let mut room = Room {
         server,
         channel,
@@ -415,7 +445,12 @@ pub fn build(s: &State, call: &CallState, server: Uuid, channel: Uuid) -> Option
                 p.is_some_and(|p| p.live.is_some())
             };
         let live = live_order.contains(&id) || sharing;
-        let speaks = speaking(call, id, flags.muted, flags.deafened);
+        let speaks = speaking(
+            call,
+            id,
+            flags.muted || flags.moderator_muted,
+            flags.deafened,
+        );
         room.occupants.push(Person {
             id,
             name: name.clone(),
@@ -424,6 +459,9 @@ pub fn build(s: &State, call: &CallState, server: Uuid, channel: Uuid) -> Option
             member: member.is_some(),
             muted: flags.muted,
             deafened: flags.deafened,
+            moderator_muted: flags.moderator_muted,
+            moderator_deafened: flags.moderator_deafened,
+            moderate: !own && member.is_some() && moderates(id),
             speaking: speaks,
             live,
             camera,
@@ -555,6 +593,9 @@ mod tests {
             member: true,
             muted: false,
             deafened: false,
+            moderator_muted: false,
+            moderator_deafened: false,
+            moderate: false,
             speaking: true,
             live: false,
             camera: true,

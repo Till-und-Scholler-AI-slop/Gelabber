@@ -6,6 +6,7 @@
 use egui::epaint::{CircleShape, Shadow};
 use egui::{Color32, Painter, Pos2, Rect, Stroke, StrokeKind, Ui, Vec2, pos2};
 
+use super::session::Person;
 use crate::icons::{self, Icon};
 use crate::images::Images;
 use crate::screens::shell::common;
@@ -111,29 +112,39 @@ pub fn avatar(
     common::avatar(ui, images, rect, name, url, font, 1.0, under);
 }
 
-/// `VoiceStateIcons` in a row from `min`: slot one the mic-off mark, or
-/// the green speaker when `speaker`; slot two the headset-off mark. 14px
-/// slots, gap 2. Returns the right edge.
+/// The voice state from `min` (`VoiceStateIcons`), `size` square with 2
+/// between: the closed microphone, else the `speaker` colour's speaker
+/// where one is shown, then the closed headset. A moderator's mute or
+/// deafen (GEL-145) is marked in the danger colour, the person's own in
+/// `mark`. Returns the right edge of the last mark (`min.x` without any).
 pub fn state_icons(
     painter: &Painter,
     theme: &Theme,
     min: Pos2,
-    muted: bool,
-    deafened: bool,
-    speaker: bool,
-    color: Color32,
+    size: f32,
+    p: &Person,
+    speaker: Option<Color32>,
+    mark: Color32,
 ) -> f32 {
-    let off = muted || deafened;
-    if off {
-        icons::paint(painter, Icon::MicOff, min, 14.0, color);
-    } else if speaker {
-        icons::paint(painter, Icon::Speaker, min, 14.0, theme.c.online);
+    let held = |by_moderator: bool| if by_moderator { theme.c.danger } else { mark };
+    let mut shown: Vec<(Icon, Color32)> = Vec::new();
+    if p.mic_off() {
+        shown.push((Icon::MicOff, held(p.moderator_muted)));
+    } else if let Some(color) = speaker {
+        shown.push((Icon::Speaker, color));
     }
-    let second = pos2(min.x + 16.0, min.y);
-    if deafened {
-        icons::paint(painter, Icon::HeadsetOff, second, 14.0, color);
+    if p.headset_off() {
+        shown.push((Icon::HeadsetOff, held(p.moderator_deafened)));
     }
-    second.x + 14.0
+    let mut x = min.x;
+    for (i, (icon, color)) in shown.into_iter().enumerate() {
+        if i > 0 {
+            x += 2.0;
+        }
+        icons::paint(painter, icon, pos2(x, min.y), size, color);
+        x += size;
+    }
+    x
 }
 
 /// A dashed circle (`border: 1.5px dashed`), as Chromium dashes a round
