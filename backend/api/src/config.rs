@@ -95,6 +95,9 @@ pub const APP_PUBLIC_URL: &str = "APP_PUBLIC_URL";
 pub const RUST_LOG: &str = "RUST_LOG";
 /// Comma-separated addresses of the instance operators (v0.10 "Betrieb").
 pub const API_OPERATOR_EMAILS: &str = "API_OPERATOR_EMAILS";
+/// Where people affected by an operator's block, delisting or disabling
+/// turn to object (GEL-176): `mailto:<address>` or an `https://` URL.
+pub const API_OPERATOR_CONTACT: &str = "API_OPERATOR_CONTACT";
 /// `open` (default) or `invitation`: who may create an account.
 pub const API_REGISTRATION: &str = "API_REGISTRATION";
 /// Sign-in with Google (OpenID Connect). Both client values set: on.
@@ -217,6 +220,9 @@ pub struct Config {
     /// `API_OPERATOR_EMAILS`, each in the form addresses are counted under
     /// (`auth::validate::canonical`). Empty: the instance has no operator.
     pub operators: HashSet<String>,
+    /// `API_OPERATOR_CONTACT`. `None`: clients and mails point to the
+    /// instance's imprint instead.
+    pub operator_contact: Option<OperatorContact>,
     /// `API_REGISTRATION`.
     pub registration: RegistrationMode,
     /// Sign-in through OpenID Connect. `None` (off) unless a provider's
@@ -233,6 +239,34 @@ pub struct Config {
     /// `API_ACCOUNT_RETENTION_DAYS`: accounts unused this long are deleted.
     /// `None` (default): never. At least 365.
     pub account_retention_days: Option<u32>,
+}
+
+/// Whom people affected by an operator's measure contact
+/// (`API_OPERATOR_CONTACT`), as it was configured.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum OperatorContact {
+    /// `mailto:<address>` with an ASCII domain; the address also answers
+    /// replies to the mail about the measure.
+    Mail(String),
+    /// An `https://` page, such as a contact form.
+    Web(String),
+}
+
+impl OperatorContact {
+    /// The configured value: `mailto:<address>` or the URL.
+    pub fn uri(&self) -> String {
+        match self {
+            Self::Mail(address) => format!("mailto:{address}"),
+            Self::Web(url) => url.clone(),
+        }
+    }
+
+    /// What a text shows: the address of a `mailto:`, or the URL.
+    pub fn label(&self) -> &str {
+        match self {
+            Self::Mail(address) | Self::Web(address) => address,
+        }
+    }
 }
 
 /// Who may create an account (`API_REGISTRATION`).
@@ -715,6 +749,7 @@ impl Config {
         let public_url = parse_public_url(&get, cookie_secure)?;
         let mail = parse_mail(&get, public_url.as_ref())?;
         let operators = parse_operators(&get)?;
+        let operator_contact = parse_operator_contact(&get)?;
         let registration = match get(API_REGISTRATION) {
             Some(raw) => match raw.trim().to_ascii_lowercase().as_str() {
                 "open" => RegistrationMode::Open,
@@ -815,6 +850,7 @@ impl Config {
             mail,
             public_url,
             operators,
+            operator_contact,
             registration,
             oidc,
             directory,
@@ -868,6 +904,44 @@ fn parse_operators(get: &impl Fn(&str) -> Option<String>) -> Result<HashSet<Stri
         operators.insert(crate::auth::validate::canonical(&email));
     }
     Ok(operators)
+}
+
+/// `API_OPERATOR_CONTACT`: `mailto:` with one address that mail can be
+/// sent to (it becomes the mails' `Reply-To`), or an `https://` URL with a
+/// host. Anything else fails startup: a contact nobody can reach would leave
+/// the people a measure affects without one.
+fn parse_operator_contact(
+    get: &impl Fn(&str) -> Option<String>,
+) -> Result<Option<OperatorContact>, ConfigError> {
+    let Some(raw) = get(API_OPERATOR_CONTACT) else {
+        return Ok(None);
+    };
+    let value = raw.trim();
+    let refused = || {
+        invalid(
+            API_OPERATOR_CONTACT,
+            &raw,
+            "expected mailto:<address> or an https:// URL",
+        )
+    };
+    if let Some(address) = value.strip_prefix("mailto:") {
+        // A host name, so no `?subject=` or `#` rides along into Reply-To.
+        let host_name = address.rsplit_once('@').is_some_and(|(_, domain)| {
+            domain.contains('.')
+                && domain
+                    .chars()
+                    .all(|c| c.is_ascii_alphanumeric() || c == '.' || c == '-')
+        });
+        if !host_name || address.parse::<lettre::Address>().is_err() {
+            return Err(refused());
+        }
+        return Ok(Some(OperatorContact::Mail(address.to_owned())));
+    }
+    url::Url::parse(value)
+        .ok()
+        .filter(|url| url.scheme() == "https" && url.host_str().is_some())
+        .ok_or_else(refused)?;
+    Ok(Some(OperatorContact::Web(value.to_owned())))
 }
 
 /// `OIDC_GOOGLE_*`. Both client values unset: off. Needs `APP_PUBLIC_URL`,
@@ -2400,6 +2474,46 @@ mod tests {
             .unwrap()
             .operators;
         assert!(operators.contains("ada@xn--bcher-kva.de"), "{operators:?}");
+    }
+
+    #[test]
+    fn the_operator_contact_is_a_mail_address_or_an_https_page() {
+        assert_eq!(base(&[]).unwrap().operator_contact, None);
+        let contact = |raw| base(&[(API_OPERATOR_CONTACT, raw)]).map(|c| c.operator_contact);
+        assert_eq!(
+            contact(" mailto:abuse@example.org ").unwrap(),
+            Some(OperatorContact::Mail("abuse@example.org".into()))
+        );
+        assert_eq!(
+            contact("https://example.org/kontakt").unwrap(),
+            Some(OperatorContact::Web("https://example.org/kontakt".into()))
+        );
+        for raw in [
+            "abuse@example.org",
+            "mailto:",
+            "mailto:abuse",
+            "mailto:a b@example.org",
+            "mailto:abuse@example.org?subject=x",
+            "http://example.org/kontakt",
+            "https://",
+            "javascript:alert(1)",
+            "ftp://example.org",
+        ] {
+            let err = contact(raw).unwrap_err();
+            assert!(
+                matches!(
+                    &err,
+                    ConfigError::Invalid {
+                        key: API_OPERATOR_CONTACT,
+                        ..
+                    }
+                ),
+                "{raw}: {err}"
+            );
+        }
+        let mail = OperatorContact::Mail("abuse@example.org".into());
+        assert_eq!(mail.uri(), "mailto:abuse@example.org");
+        assert_eq!(mail.label(), "abuse@example.org");
     }
 
     #[test]

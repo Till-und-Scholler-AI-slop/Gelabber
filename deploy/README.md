@@ -497,6 +497,16 @@ API_OPERATOR_EMAILS=lena@example.org,tom@example.org
 - With account mail on, an address counts only once its account has confirmed it. With mail off, nothing proves who owns an address: whoever registers a listed address first holds operator rights. Register operator accounts before you list them, and keep mail on for a public instance.
 - Removing an address from the list and recreating the API takes the rights away. Nobody can grant them in the app, and operators cannot disable each other.
 
+**Contact for objections** is set with `API_OPERATOR_CONTACT`:
+
+```sh
+API_OPERATOR_CONTACT=mailto:abuse@example.org
+```
+
+- Either `mailto:` with one address, or an `https://` page such as a contact form. Any other value stops the API at start.
+- People whose server is blocked or delisted, or whose account is disabled, see it next to the reason and the end date, and so does the mail they get about it. Without it, the apps and the mail point to the imprint (`/de/impressum`, `/en/imprint`; see "Public pages").
+- Replies to that mail go to the `mailto:` address, or else to the first address of `API_OPERATOR_EMAILS` in alphabetical order.
+
 **Registration** is set with `API_REGISTRATION`:
 
 - `open` (default): anyone may register; invitation codes are ignored.
