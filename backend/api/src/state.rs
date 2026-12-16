@@ -104,6 +104,8 @@ pub struct AppState {
     pub(crate) export_worker_started: Arc<AtomicBool>,
     /// The sweeper of the public feedback form (`feedback::public`).
     pub(crate) feedback_worker_started: Arc<AtomicBool>,
+    /// The sweeper of old server audit entries (`servers::audit`).
+    pub(crate) audit_worker_started: Arc<AtomicBool>,
     pub(crate) presence_worker_started: Arc<AtomicBool>,
     /// How long one media ticket keeps the session's media authority
     /// renewed (`media::MEDIA_DEMAND`).
@@ -148,6 +150,9 @@ pub struct Workers {
     /// Sweep of the public feedback form's pending entries
     /// (`feedback::public`).
     pub feedback_sweep: Option<Duration>,
+    /// Removal of server audit entries older than 90 days
+    /// (`servers::audit`).
+    pub audit_sweep: Option<Duration>,
 }
 
 impl Workers {
@@ -163,6 +168,7 @@ impl Workers {
             presence_modes: None,
             last_call: None,
             feedback_sweep: None,
+            audit_sweep: None,
         }
     }
 }
@@ -179,6 +185,7 @@ impl Default for Workers {
             presence_modes: Some(crate::presence::SWEEP_EVERY),
             last_call: Some(crate::push::last_call::SWEEP_EVERY),
             feedback_sweep: Some(crate::feedback::public::SWEEP_EVERY),
+            audit_sweep: Some(crate::servers::audit::SWEEP_EVERY),
         }
     }
 }
@@ -198,6 +205,7 @@ pub enum Worker {
     PresenceModes,
     LastCall,
     FeedbackSweep,
+    AuditSweep,
 }
 
 /// The background workers that finished a pass in this process; a pass
@@ -369,6 +377,7 @@ impl AppState {
             account_export: Arc::new(tokio::sync::Notify::new()),
             export_worker_started: Arc::new(AtomicBool::new(false)),
             feedback_worker_started: Arc::new(AtomicBool::new(false)),
+            audit_worker_started: Arc::new(AtomicBool::new(false)),
             presence_worker_started: Arc::new(AtomicBool::new(false)),
             media_demand: crate::media::MEDIA_DEMAND,
             server_lock_wait: crate::servers::membership::SERVER_LOCK_WAIT,

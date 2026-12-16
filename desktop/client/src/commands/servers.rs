@@ -260,23 +260,25 @@ impl Client {
         });
     }
 
-    /// A kick; once through, "{name} wurde entfernt" (GEL-126).
-    pub fn kick(&self, server: Uuid, user: Uuid) {
+    /// A kick; once through, "{name} wurde entfernt" (GEL-126). `reason`
+    /// goes to the audit log (GEL-140); blank is none.
+    pub fn kick(&self, server: Uuid, user: Uuid, reason: String) {
         let http = self.http().clone();
         let announce = self.removal_notice(server, user, gelabber_i18n::servers::member_kicked);
         self.server_change(format!("kick:{user}"), server, async move {
-            http.kick(server, user).await?;
+            http.kick(server, user, Some(&reason)).await?;
             announce();
             Ok(())
         });
     }
 
-    /// A ban; once through, "{name} wurde gesperrt" (GEL-126).
-    pub fn ban(&self, server: Uuid, user: Uuid) {
+    /// A ban; once through, "{name} wurde gesperrt" (GEL-126). `reason` as
+    /// in [`Self::kick`].
+    pub fn ban(&self, server: Uuid, user: Uuid, reason: String) {
         let http = self.http().clone();
         let announce = self.removal_notice(server, user, gelabber_i18n::servers::member_banned);
         self.server_change(format!("ban:{user}"), server, async move {
-            http.ban(server, user).await?;
+            http.ban(server, user, Some(&reason)).await?;
             announce();
             Ok(())
         });

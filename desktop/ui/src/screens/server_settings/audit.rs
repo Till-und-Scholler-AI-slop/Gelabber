@@ -1,0 +1,778 @@
+//! Server settings "Audit-Log" (GEL-140): the server's management actions,
+//! newest first, in pages of 50, filtered by person and kind. An entry
+//! reads as one sentence from [`PHRASES`], its changed fields as lines from
+//! [`FIELDS`], then its reason and time.
+
+use egui::{Id, Rect, Sense, Ui, UiBuilder, pos2, vec2};
+use gelabber_client::{
+    AuditChange, AuditEntry, AuditKind, AuditPage, AuditQuery, AuditValue, Permission, ServerDetail,
+};
+use gelabber_i18n::{Text, common, server_settings as texts};
+use uuid::Uuid;
+
+use super::Load;
+use crate::app::AppCtx;
+use crate::screens::settings::controls;
+use crate::task::{Pending, poll};
+use crate::text::{self, TextStyle};
+use crate::theme::Theme;
+use crate::widgets::{Avatar, Button};
+
+/// The section's state, afresh on every visit.
+#[derive(Default)]
+pub(super) struct Audit {
+    actor: Option<Uuid>,
+    kind: Option<AuditKind>,
+    /// The pages read so far, in order.
+    entries: Vec<AuditEntry>,
+    /// The `before` of the next page; `None` on the last.
+    next: Option<i64>,
+    /// Whether the first page of the current filters came.
+    loaded: bool,
+    load: Load<AuditPage>,
+    /// The last page asked for failed.
+    failed: bool,
+}
+
+impl Audit {
+    /// Asks for the page after `before` (`None`: the first).
+    fn fetch(&mut self, app: &AppCtx, server: Uuid, before: Option<i64>) {
+        let q = AuditQuery {
+            actor: self.actor,
+            kind: self.kind,
+            before,
+        };
+        let http = app.client.http().clone();
+        self.failed = false;
+        self.load = Some(Pending::spawn_abortable(app.client, async move {
+            http.audit(server, &q).await
+        }));
+    }
+
+    /// New filters: the list starts over, a page still on its way is
+    /// dropped.
+    fn filter(&mut self, app: &AppCtx, server: Uuid, actor: Option<Uuid>, kind: Option<AuditKind>) {
+        *self = Self {
+            actor,
+            kind,
+            ..Self::default()
+        };
+        self.fetch(app, server, None);
+    }
+}
+
+/// Reads the first page once the section shows, and the answers.
+pub(super) fn poll_loads(app: &AppCtx, a: &mut Audit, server: Uuid, shown: bool) {
+    if shown && !a.loaded && !a.failed && a.load.is_none() {
+        a.fetch(app, server, None);
+    }
+    match poll(&mut a.load) {
+        Some(Ok(page)) => {
+            a.entries.extend(page.entries);
+            a.next = page.next;
+            a.loaded = true;
+        }
+        Some(Err(_)) => a.failed = true,
+        None => {}
+    }
+}
+
+/// The filter row, the entries and "Mehr laden".
+pub(super) fn section(ui: &mut Ui, app: &mut AppCtx, a: &mut Audit, detail: &ServerDetail) {
+    let server = detail.server.id;
+    filters(ui, app, a, detail);
+    ui.add_space(16.0);
+    if !a.loaded {
+        if a.failed {
+            failed(ui, app, a, server, None);
+        } else {
+            controls::hint(ui, texts::audit_loading());
+        }
+        return;
+    }
+    if a.entries.is_empty() {
+        let empty = if a.actor.is_some() || a.kind.is_some() {
+            texts::audit_empty_filtered()
+        } else {
+            texts::audit_empty()
+        };
+        controls::hint(ui, empty);
+        return;
+    }
+    super::list_top(ui);
+    for e in &a.entries {
+        row(ui, app, e);
+    }
+    let Some(next) = a.next else {
+        return;
+    };
+    ui.add_space(16.0);
+    if a.failed {
+        failed(ui, app, a, server, Some(next));
+    } else {
+        let loading = a.load.is_some();
+        let label = if loading {
+            texts::audit_more_loading()
+        } else {
+            texts::audit_more()
+        };
+        if ui
+            .add_enabled(!loading, Button::new(label).small())
+            .clicked()
+        {
+            a.fetch(app, server, Some(next));
+        }
+    }
+}
+
+/// A page that did not come, with "Erneut versuchen".
+fn failed(ui: &mut Ui, app: &AppCtx, a: &mut Audit, server: Uuid, before: Option<i64>) {
+    controls::hint(ui, texts::audit_load_failed());
+    ui.add_space(8.0);
+    if ui.add(Button::new(common::try_again()).small()).clicked() {
+        a.fetch(app, server, before);
+    }
+}
+
+/// Person ("Alle" and the members by name) and kind, side by side.
+fn filters(ui: &mut Ui, app: &AppCtx, a: &mut Audit, detail: &ServerDetail) {
+    let theme = Theme::of(ui.ctx());
+    let gap = 16.0;
+    let width = ((ui.available_width() - gap) / 2.0).max(0.0);
+    let top = ui.cursor().min;
+    let label_h = text::UI.line_px() + 6.0;
+
+    let mut people: Vec<(String, String)> = detail
+        .members
+        .iter()
+        .map(|m| (m.user_id.to_string(), m.name.clone()))
+        .collect();
+    people.sort_by_key(|(_, name)| name.to_lowercase());
+    people.insert(0, (String::new(), texts::audit_filter_all().to_owned()));
+    let mut actor = a.actor.map(|u| u.to_string()).unwrap_or_default();
+
+    let kinds: Vec<(String, String)> = std::iter::once((String::new(), texts::audit_filter_all()))
+        .chain(
+            KINDS
+                .iter()
+                .map(|(k, label)| (k.as_str().to_owned(), label())),
+        )
+        .map(|(k, l)| (k, l.to_owned()))
+        .collect();
+    let mut kind = a.kind.map(|k| k.as_str().to_owned()).unwrap_or_default();
+
+    let mut changed = false;
+    for (i, (name, id, options, value)) in [
+        (
+            texts::audit_filter_person(),
+            "audit-person",
+            &people,
+            &mut actor,
+        ),
+        (texts::audit_filter_kind(), "audit-kind", &kinds, &mut kind),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let left = top.x + i as f32 * (width + gap);
+        controls::paint(ui, pos2(left, top.y), name, text::UI, theme.c.text);
+        let field = Rect::from_min_size(pos2(left, top.y + label_h), vec2(width, 37.0));
+        controls::place(ui, UiBuilder::new().max_rect(field), |ui| {
+            let select = ui.next_auto_id();
+            changed |= controls::select(ui, id, options, value);
+            ui.ctx()
+                .accesskit_node_builder(select, |node| node.set_label(name));
+        });
+    }
+    ui.advance_cursor_after_rect(Rect::from_min_size(
+        top,
+        vec2(2.0 * width + gap, label_h + 37.0),
+    ));
+    if changed {
+        let actor = actor.parse().ok();
+        let kind = KINDS.iter().map(|(k, _)| *k).find(|k| k.as_str() == kind);
+        a.filter(app, detail.server.id, actor, kind);
+    }
+}
+
+/// The kind filter's options.
+const KINDS: [(AuditKind, Text); 6] = [
+    (AuditKind::Member, texts::audit_kind_member),
+    (AuditKind::Role, texts::audit_kind_role),
+    (AuditKind::Category, texts::audit_kind_category),
+    (AuditKind::Channel, texts::audit_kind_channel),
+    (AuditKind::Invite, texts::audit_kind_invite),
+    (AuditKind::Server, texts::audit_kind_server),
+];
+
+/// One entry: the actor's avatar, then its lines and its time.
+fn row(ui: &mut Ui, app: &AppCtx, e: &AuditEntry) {
+    let theme = Theme::of(ui.ctx());
+    let c = &theme.c;
+    let width = ui.available_width();
+    let top = ui.cursor().min;
+    let pad = 12.0;
+    let indent = 32.0 + 12.0;
+    let deleted = texts::audit_deleted_account();
+    let avatar = Rect::from_min_size(pos2(top.x, top.y + pad), vec2(32.0, 32.0));
+    match &e.actor {
+        Some(p) => Avatar::new(&p.name)
+            .image(p.avatar_url.as_deref(), app.images)
+            .paint(ui, avatar),
+        None => Avatar::new(deleted).paint(ui, avatar),
+    }
+    let column = Rect::from_min_size(
+        pos2(top.x + indent, top.y + pad),
+        vec2((width - indent).max(0.0), f32::INFINITY),
+    );
+    let mut col = ui.new_child(
+        UiBuilder::new()
+            .max_rect(column)
+            .layout(egui::Layout::top_down(egui::Align::Min)),
+    );
+    col.spacing_mut().item_spacing = egui::Vec2::ZERO;
+    let described = describe(e);
+    let mut lines: Vec<(&str, TextStyle, egui::Color32)> =
+        vec![(described.sentence.as_str(), text::UI, c.text)];
+    lines.extend(
+        described
+            .changes
+            .iter()
+            .map(|l| (l.as_str(), text::BODY, c.muted)),
+    );
+    if let Some(reason) = &described.reason {
+        lines.push((reason.as_str(), text::BODY, c.muted));
+    }
+    let time = crate::screens::settings::feedback::message_time(e.created_at);
+    lines.push((time.as_str(), text::META, c.muted));
+    let w = column.width();
+    for (i, (s, style, color)) in lines.into_iter().enumerate() {
+        if i > 0 {
+            col.add_space(2.0);
+        }
+        let rect = controls::paragraph(&mut col, s, style, color, w);
+        let read = col.interact(rect, Id::unique(("audit-line", e.id, i)), Sense::hover());
+        crate::widgets::announce(&read, egui::Role::Label, s);
+    }
+    let bottom = col.min_rect().bottom().max(avatar.bottom()) + pad;
+    let rect = Rect::from_min_max(top, pos2(top.x + width, bottom));
+    crate::widgets::rule_h(ui.painter(), c.border, rect.x_range(), rect.bottom() - 1.0);
+    ui.advance_cursor_after_rect(rect);
+}
+
+/// What an entry says.
+#[derive(Debug, PartialEq, Eq)]
+pub(super) struct Described {
+    pub sentence: String,
+    /// One line per changed field.
+    pub changes: Vec<String>,
+    /// "Grund: …".
+    pub reason: Option<String>,
+}
+
+/// What each action says (the contract's table), keyed by `action`: its
+/// sentence, and for an edit the sentence of a rename, read when the name
+/// is all that changed.
+const PHRASES: [(&str, Text, Option<Text>); 25] = [
+    ("member.kick", texts::audit_member_kick, None),
+    ("member.ban", texts::audit_member_ban, None),
+    ("member.unban", texts::audit_member_unban, None),
+    ("member.prune", texts::audit_member_prune, None),
+    ("role.create", texts::audit_role_create, None),
+    (
+        "role.update",
+        texts::audit_role_update,
+        Some(texts::audit_role_rename),
+    ),
+    ("role.delete", texts::audit_role_delete, None),
+    ("role.reorder", texts::audit_role_reorder, None),
+    ("role.assign", texts::audit_role_assign, None),
+    ("role.unassign", texts::audit_role_unassign, None),
+    ("category.create", texts::audit_category_create, None),
+    (
+        "category.update",
+        texts::audit_category_update,
+        Some(texts::audit_category_rename),
+    ),
+    ("category.sync", texts::audit_category_sync, None),
+    ("category.delete", texts::audit_category_delete, None),
+    ("channel.create", texts::audit_channel_create, None),
+    (
+        "channel.update",
+        texts::audit_channel_update,
+        Some(texts::audit_channel_rename),
+    ),
+    ("channel.delete", texts::audit_channel_delete, None),
+    ("invite.create", texts::audit_invite_create, None),
+    ("invite.revoke", texts::audit_invite_revoke, None),
+    (
+        "server.update",
+        texts::audit_server_update,
+        Some(texts::audit_server_rename),
+    ),
+    ("server.icon", texts::audit_server_icon, None),
+    ("server.icon_remove", texts::audit_server_icon_remove, None),
+    ("server.transfer", texts::audit_server_transfer, None),
+    ("server.listing", texts::audit_server_listing, None),
+    ("server.safety", texts::audit_server_safety, None),
+];
+
+/// How a changed field's values read.
+#[derive(Clone, Copy)]
+enum Shape {
+    /// "old → new".
+    Value,
+    /// A set of names: what was added and what was taken away.
+    Set,
+    /// [`Shape::Set`] of permission names, read by their labels.
+    Permissions,
+    /// The listing's join mode, read by its label.
+    JoinMode,
+}
+
+/// Each changed field's label and shape, in the order the lines show; a
+/// field missing here reads by its own name, after these.
+const FIELDS: [(&str, Text, Shape); 18] = [
+    ("name", texts::audit_field_name, Shape::Value),
+    ("color", texts::audit_field_color, Shape::Value),
+    ("category", texts::audit_field_category, Shape::Value),
+    (
+        "permissions",
+        texts::audit_field_permissions,
+        Shape::Permissions,
+    ),
+    ("hoist", texts::audit_field_hoist, Shape::Value),
+    ("mentionable", texts::audit_field_mentionable, Shape::Value),
+    ("order", texts::audit_field_order, Shape::Value),
+    ("limited", texts::audit_field_limited, Shape::Value),
+    ("roles", texts::audit_field_roles, Shape::Set),
+    (
+        "send_limited",
+        texts::audit_field_send_limited,
+        Shape::Value,
+    ),
+    ("send_roles", texts::audit_field_send_roles, Shape::Set),
+    ("members", texts::audit_field_members, Shape::Set),
+    ("listed", texts::audit_field_listed, Shape::Value),
+    ("description", texts::audit_field_description, Shape::Value),
+    ("language", texts::audit_field_language, Shape::Value),
+    ("join_mode", texts::audit_field_join_mode, Shape::JoinMode),
+    (
+        "mention_limit",
+        texts::audit_field_mention_limit,
+        Shape::Value,
+    ),
+    (
+        "blocked_name_words",
+        texts::audit_field_blocked_name_words,
+        Shape::Set,
+    ),
+];
+
+/// The sentence, the change lines and the reason of `e`.
+pub(super) fn describe(e: &AuditEntry) -> Described {
+    let deleted = texts::audit_deleted_account();
+    let name = |p: &Option<gelabber_client::AuditPerson>| {
+        p.as_ref().map_or(deleted, |p| p.name.as_str()).to_owned()
+    };
+    let actor = name(&e.actor);
+    let user = name(&e.user);
+    let target = e.target.as_ref().map_or("", |t| t.name.as_str());
+    let changes = e.changes.as_ref();
+    let renamed = changes.and_then(|c| match (c.len(), c.get("name")) {
+        (
+            1,
+            Some(AuditChange {
+                old: Some(AuditValue::Text(old)),
+                new: Some(AuditValue::Text(new)),
+            }),
+        ) => Some((old.as_str(), new.as_str())),
+        _ => None,
+    });
+    let phrase = PHRASES.iter().find(|(action, _, _)| *action == e.action);
+    let (template, lines) = match (phrase, renamed) {
+        (Some((_, _, Some(rename))), Some(_)) => (rename(), Vec::new()),
+        (Some((_, says, _)), _) => (says(), change_lines(changes)),
+        (None, _) => (texts::audit_unknown(), change_lines(changes)),
+    };
+    let (old, new) = renamed.unwrap_or_default();
+    let sentence = fill(
+        template,
+        &[
+            ("actor", &actor),
+            ("user", &user),
+            ("target", target),
+            ("old", old),
+            ("new", new),
+        ],
+    );
+    Described {
+        sentence,
+        changes: lines,
+        reason: e.reason.as_deref().map(texts::audit_reason),
+    }
+}
+
+/// One line per changed field: those [`FIELDS`] knows in its order, then
+/// the others by name.
+fn change_lines(changes: Option<&std::collections::BTreeMap<String, AuditChange>>) -> Vec<String> {
+    let Some(changes) = changes else {
+        return Vec::new();
+    };
+    let known = FIELDS.iter().filter_map(|(field, label, shape)| {
+        changes
+            .get(*field)
+            .map(|change| change_line(label(), *shape, change))
+    });
+    let unknown = changes
+        .iter()
+        .filter(|(field, _)| !FIELDS.iter().any(|(f, _, _)| f == field))
+        .map(|(field, change)| change_line(field, Shape::Value, change));
+    known.chain(unknown).collect()
+}
+
+/// "Farbe: #ff0000 → #00ff00", "Berechtigungen: +Kanäle verwalten,
+/// −Mitglieder moderieren".
+fn change_line(label: &str, shape: Shape, change: &AuditChange) -> String {
+    let set = |name: fn(&str) -> String| -> Option<String> {
+        let (Some(AuditValue::List(old)), Some(AuditValue::List(new))) = (&change.old, &change.new)
+        else {
+            return None;
+        };
+        let added = new
+            .iter()
+            .filter(|n| !old.contains(n))
+            .map(|n| format!("+{}", name(n)));
+        let removed = old
+            .iter()
+            .filter(|o| !new.contains(o))
+            .map(|o| format!("\u{2212}{}", name(o)));
+        let parts: Vec<String> = added.chain(removed).collect();
+        (!parts.is_empty()).then(|| parts.join(", "))
+    };
+    let diff = match shape {
+        Shape::Set => set(str::to_owned),
+        Shape::Permissions => set(permission_label),
+        Shape::Value | Shape::JoinMode => None,
+    };
+    let shown = |v: &Option<AuditValue>| match (shape, v) {
+        (Shape::JoinMode, Some(AuditValue::Text(mode))) => join_mode_label(mode),
+        (_, v) => value(v),
+    };
+    let text =
+        diff.unwrap_or_else(|| format!("{} \u{2192} {}", shown(&change.old), shown(&change.new)));
+    format!("{label}: {text}")
+}
+
+/// A value as a line shows it.
+fn value(v: &Option<AuditValue>) -> String {
+    match v {
+        None => texts::audit_none().to_owned(),
+        Some(AuditValue::Bool(true)) => texts::audit_on().to_owned(),
+        Some(AuditValue::Bool(false)) => texts::audit_off().to_owned(),
+        Some(AuditValue::Text(s)) if s.is_empty() => texts::audit_none().to_owned(),
+        Some(AuditValue::Text(s)) => s.clone(),
+        Some(AuditValue::List(l)) if l.is_empty() => texts::audit_none().to_owned(),
+        Some(AuditValue::List(l)) => l.join(", "),
+        Some(AuditValue::Other(v)) => v.to_string(),
+    }
+}
+
+/// A permission by its label in the roles editor; an unknown one by its
+/// name.
+fn permission_label(name: &str) -> String {
+    serde_json::from_value::<Permission>(serde_json::Value::String(name.to_owned()))
+        .ok()
+        .and_then(|p| super::PERMISSIONS.iter().find(|(q, _, _)| *q == p))
+        .map_or_else(|| name.to_owned(), |(_, label, _)| label().to_owned())
+}
+
+/// "Offen" or "Auf Anfrage"; an unknown mode by its value.
+fn join_mode_label(mode: &str) -> String {
+    match mode {
+        "open" => texts::directory_join_open().to_owned(),
+        "request" => texts::directory_join_request().to_owned(),
+        other => other.to_owned(),
+    }
+}
+
+/// `template` with each `{key}` of `values` put in, in one pass: a name
+/// that itself holds `{user}` stays as it is.
+fn fill(template: &str, values: &[(&str, &str)]) -> String {
+    let mut out = String::with_capacity(template.len() + 32);
+    let mut rest = template;
+    while let Some(open) = rest.find('{') {
+        out.push_str(&rest[..open]);
+        let after = &rest[open + 1..];
+        let hit = after.find('}').and_then(|end| {
+            let key = &after[..end];
+            values
+                .iter()
+                .find(|(k, _)| *k == key)
+                .map(|(_, v)| (end, *v))
+        });
+        match hit {
+            Some((end, v)) => {
+                out.push_str(v);
+                rest = &after[end + 1..];
+            }
+            None => {
+                out.push('{');
+                rest = after;
+            }
+        }
+    }
+    out.push_str(rest);
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    fn entry(v: serde_json::Value) -> AuditEntry {
+        let mut base = json!({
+            "id": 1, "action": "channel.update",
+            "actor": {"id": Uuid::from_u128(1), "name": "Ada", "avatar_url": null},
+            "user": null, "target": null, "changes": null, "reason": null,
+            "created_at": "2026-12-16T10:00:00Z"
+        });
+        for (k, val) in v.as_object().unwrap() {
+            base[k] = val.clone();
+        }
+        serde_json::from_value(base).unwrap()
+    }
+
+    fn lines(e: &AuditEntry) -> (String, Vec<String>, Option<String>) {
+        let d = describe(e);
+        (d.sentence, d.changes, d.reason)
+    }
+
+    /// A rename alone reads as one sentence, in either language.
+    #[test]
+    fn a_rename_is_one_sentence() {
+        let _de = gelabber_i18n::on_this_thread(gelabber_i18n::Locale::De);
+        let e = entry(json!({
+            "target": {"id": Uuid::from_u128(5), "name": "chat"},
+            "changes": {"name": {"old": "allgemein", "new": "chat"}}
+        }));
+        assert_eq!(
+            lines(&e),
+            ("Ada hat #allgemein in #chat umbenannt".into(), vec![], None)
+        );
+        let _en = gelabber_i18n::on_this_thread(gelabber_i18n::Locale::En);
+        assert_eq!(describe(&e).sentence, "Ada renamed #allgemein to #chat");
+    }
+
+    /// An edit of more than the name: "changed" and one line per field,
+    /// permissions as added and taken away by their labels, an unknown
+    /// field by its name.
+    #[test]
+    fn an_edit_lists_its_fields() {
+        let _de = gelabber_i18n::on_this_thread(gelabber_i18n::Locale::De);
+        let e = entry(json!({
+            "action": "role.update",
+            "target": {"id": Uuid::from_u128(5), "name": "Mods"},
+            "changes": {
+                "zeta": {"old": 1, "new": 2},
+                "permissions": {
+                    "old": ["moderate_members", "send_messages", "fly"],
+                    "new": ["send_messages", "manage_channels", "fly"]
+                },
+                "color": {"old": "#ff0000", "new": null},
+                "name": {"old": "Mod", "new": "Mods"},
+                "hoist": {"old": false, "new": true}
+            }
+        }));
+        assert_eq!(
+            lines(&e),
+            (
+                "Ada hat die Rolle „Mods“ geändert".into(),
+                vec![
+                    "Name: Mod \u{2192} Mods".into(),
+                    "Farbe: #ff0000 \u{2192} keine".into(),
+                    "Berechtigungen: +Kanäle verwalten, \u{2212}Mitglieder moderieren".into(),
+                    "Getrennt anzeigen: aus \u{2192} an".into(),
+                    "zeta: 1 \u{2192} 2".into(),
+                ],
+                None
+            )
+        );
+        let _en = gelabber_i18n::on_this_thread(gelabber_i18n::Locale::En);
+        assert_eq!(
+            describe(&e).changes[2],
+            "Permissions: +Manage channels, \u{2212}Moderate members"
+        );
+    }
+
+    /// A spam limit is a number; the blocked words read as added and
+    /// removed.
+    #[test]
+    fn a_safety_change_lists_the_limit_and_the_words() {
+        let _de = gelabber_i18n::on_this_thread(gelabber_i18n::Locale::De);
+        let e = entry(json!({
+            "action": "server.safety",
+            "changes": {
+                "mention_limit": {"old": null, "new": 20},
+                "blocked_name_words": {"old": ["bo"], "new": ["bo", "spam"]}
+            }
+        }));
+        assert_eq!(
+            lines(&e),
+            (
+                "Ada hat die Sicherheitseinstellungen geändert".into(),
+                vec![
+                    "Erwähnungen pro Nachricht: keine \u{2192} 20".into(),
+                    "Gesperrte Wörter in Namen: +spam".into(),
+                ],
+                None
+            )
+        );
+    }
+
+    /// A newer server's action falls back to a generic sentence, its
+    /// changes still listed.
+    #[test]
+    fn an_unknown_action_still_reads() {
+        let _de = gelabber_i18n::on_this_thread(gelabber_i18n::Locale::De);
+        let e = entry(json!({
+            "action": "emoji.create",
+            "changes": {"name": {"old": null, "new": "party"}}
+        }));
+        assert_eq!(
+            lines(&e),
+            (
+                "Ada hat etwas geändert".into(),
+                vec!["Name: keine \u{2192} party".into()],
+                None
+            )
+        );
+    }
+
+    /// Deleted accounts read as "Gelöschtes Konto"; a ban says its reason.
+    #[test]
+    fn deleted_accounts_and_the_reason() {
+        let _de = gelabber_i18n::on_this_thread(gelabber_i18n::Locale::De);
+        let e = entry(json!({
+            "action": "member.ban", "actor": null, "user": null, "reason": "Spam"
+        }));
+        assert_eq!(
+            lines(&e),
+            (
+                "Gelöschtes Konto hat Gelöschtes Konto gesperrt".into(),
+                vec![],
+                Some("Grund: Spam".into())
+            )
+        );
+        let e = entry(json!({
+            "action": "role.assign",
+            "user": {"id": Uuid::from_u128(2), "name": "Bob {actor}", "avatar_url": null},
+            "target": {"id": Uuid::from_u128(5), "name": "Mods"}
+        }));
+        assert_eq!(
+            describe(&e).sentence,
+            "Ada hat Bob {actor} die Rolle „Mods“ gegeben"
+        );
+    }
+
+    /// The section on the page: the first page, "Mehr laden" with
+    /// `before`, and a kind picked asks afresh with `kind`.
+    #[test]
+    fn the_section_pages_and_filters() {
+        use crate::app::testkit::{
+            FakeApi, HOME, Reply, click, click_role, launcher, query, wait_for, wait_for_label,
+            workspace,
+        };
+        use egui::accesskit::Role as A11y;
+        use egui_kittest::kittest::Queryable;
+        let _config = crate::platform::paths::testing::TempConfig::new("audit-section");
+        let api = FakeApi::start(true, |method, path, _| {
+            // The audit log came with v0.20 (GEL-140).
+            if (method, path) == ("GET", "/auth/session") {
+                return Some(Reply::json(json!({
+                    "user": crate::app::testkit::lena(), "csrf_token": "csrf",
+                    "operator": false, "server_version": "0.20.0"
+                })));
+            }
+            if !(method == "GET" && path == format!("/servers/{HOME}/audit")) {
+                return workspace(method, path);
+            }
+            let q = query();
+            let (id, name, next) = if q.contains("before=73") {
+                (72, "alt", json!(null))
+            } else if q.contains("kind=channel") {
+                (80, "gefiltert", json!(null))
+            } else {
+                (90, "chat", json!(73))
+            };
+            Some(Reply::json(json!({
+                "entries": [{
+                    "id": id, "action": "channel.create",
+                    "actor": {"id": Uuid::from_u128(1), "name": "Ada", "avatar_url": null},
+                    "user": null, "target": {"id": null, "name": name},
+                    "changes": null, "reason": null, "created_at": "2026-12-16T10:00:00Z"
+                }],
+                "next": next
+            })))
+        });
+        let mut harness = launcher(
+            &api,
+            &format!("/s/{HOME}/settings#server-settings-protokoll"),
+        );
+        wait_for_label(&mut harness, "Ada hat #chat erstellt");
+        assert!(api.asked(&format!("GET /api/servers/{HOME}/audit")));
+        click_role(&mut harness, A11y::Button, "Mehr laden");
+        wait_for_label(&mut harness, "Ada hat #alt erstellt");
+        assert!(api.asked(&format!("GET /api/servers/{HOME}/audit?before=73")));
+        assert!(harness.query_by_label("Ada hat #chat erstellt").is_some());
+        assert!(
+            harness.query_by_label("Mehr laden").is_none(),
+            "the last page"
+        );
+        click(&mut harness, "Art");
+        click_role(&mut harness, A11y::ListBoxOption, "Kanäle");
+        wait_for(&mut harness, "the filtered page", |h| {
+            h.query_by_label("Ada hat #gefiltert erstellt").is_some()
+                && h.query_by_label("Ada hat #chat erstellt").is_none()
+        });
+        assert!(api.asked(&format!("GET /api/servers/{HOME}/audit?kind=channel")));
+    }
+
+    /// Every action the server writes (GEL-140's contract) has its own
+    /// sentence.
+    #[test]
+    fn every_action_has_a_sentence() {
+        let _de = gelabber_i18n::on_this_thread(gelabber_i18n::Locale::De);
+        for action in [
+            "member.kick",
+            "member.ban",
+            "member.unban",
+            "member.prune",
+            "role.create",
+            "role.update",
+            "role.delete",
+            "role.reorder",
+            "role.assign",
+            "role.unassign",
+            "category.create",
+            "category.update",
+            "category.sync",
+            "category.delete",
+            "channel.create",
+            "channel.update",
+            "channel.delete",
+            "invite.create",
+            "invite.revoke",
+            "server.update",
+            "server.icon",
+            "server.icon_remove",
+            "server.transfer",
+            "server.listing",
+            "server.safety",
+        ] {
+            let e = entry(json!({"action": action}));
+            assert_ne!(describe(&e).sentence, "Ada hat etwas geändert", "{action}");
+        }
+    }
+}

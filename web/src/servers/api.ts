@@ -7,9 +7,12 @@ import {
   isServer,
   isServerDetail,
   whole,
+  wholeAuditPage,
   wholeRows,
 } from "../api/wire.ts";
 import type {
+  AuditFilter,
+  AuditPage,
   Ban,
   Category,
   Channel,
@@ -160,16 +163,25 @@ export const joinInvite = (code: string) =>
     method: "POST",
   }).then(wholeServer);
 
-export const kickMember = (serverId: string, userId: string) =>
+/** Who leaves the server, and why if the moderator said so. */
+export type Removal = { memberId: string; reason?: string };
+
+/** A blank reason is left out: the API stores none. */
+const removalBody = ({ memberId, reason }: Removal) => {
+  const why = reason?.trim();
+  return why ? { user_id: memberId, reason: why } : { user_id: memberId };
+};
+
+export const kickMember = (serverId: string, removal: Removal) =>
   api<null>(`/servers/${serverId}/kick`, {
     method: "POST",
-    body: { user_id: userId },
+    body: removalBody(removal),
   });
 
-export const banMember = (serverId: string, userId: string) =>
+export const banMember = (serverId: string, removal: Removal) =>
   api<null>(`/servers/${serverId}/ban`, {
     method: "POST",
-    body: { user_id: userId },
+    body: removalBody(removal),
   });
 
 /** The inactivity choices of "Remove inactive members" (GEL-126). */
@@ -195,6 +207,30 @@ export const pruneMembers = (serverId: string, input: PruneInput) =>
     method: "POST",
     body: input,
   });
+
+/** Needs `manage_server` or `moderate_members`; fifty entries a page. */
+export function auditPath(
+  serverId: string,
+  filter: AuditFilter,
+  before: number | undefined,
+): string {
+  const search = new URLSearchParams();
+  if (filter.actor) search.set("actor", filter.actor);
+  if (filter.kind) search.set("kind", filter.kind);
+  if (before !== undefined) search.set("before", String(before));
+  const query = search.toString();
+  return `/servers/${serverId}/audit${query ? `?${query}` : ""}`;
+}
+
+export const listAudit = (
+  serverId: string,
+  filter: AuditFilter,
+  before: number | undefined,
+  signal?: AbortSignal,
+): Promise<AuditPage> =>
+  api<unknown>(auditPath(serverId, filter, before), { signal }).then(
+    wholeAuditPage,
+  );
 
 export const listBans = (serverId: string, signal?: AbortSignal) =>
   api<Ban[]>(`/servers/${serverId}/bans`, { signal });

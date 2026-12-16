@@ -306,3 +306,46 @@ export type RoleMembers = {
   role_id: string;
   user_ids: string[];
 };
+
+/** The kinds of the audit log's filter (GEL-140): the part of an
+ * action before the dot. */
+export type AuditKind =
+  "member" | "role" | "category" | "channel" | "invite" | "server";
+
+/** Someone an audit entry names; `null` in its place once the account was
+ * deleted. */
+export type AuditPerson = {
+  id: string;
+  name: string;
+  avatar_url: string | null;
+};
+
+/** A field's value before or after an edit. */
+export type AuditValue = string | number | boolean | null | string[];
+
+/** One management action of a server, as `GET /servers/{id}/audit` lists
+ * it (GEL-140). */
+export type AuditEntry = {
+  id: number;
+  /** `<kind>.<verb>`; a newer server may send one this client lacks. */
+  action: string;
+  /** Who did it; `null` once that account was deleted. */
+  actor: AuditPerson | null;
+  /** The account acted on: `null` when the action names none, or names a
+   * deleted one. */
+  user: AuditPerson | null;
+  /** The channel, category, role or invite, named as it was then. An
+   * invite has no id; its name is the code. */
+  target: { id: string | null; name: string } | null;
+  /** On edits only: each changed field. */
+  changes: Record<string, { old: AuditValue; new: AuditValue }> | null;
+  reason: string | null;
+  created_at: string;
+};
+
+/** Newest first; `next` is the `before` of the following page, `null` on
+ * the last. */
+export type AuditPage = { entries: AuditEntry[]; next: number | null };
+
+/** The audit log's filter: one person, one kind, or both. */
+export type AuditFilter = { actor?: string; kind?: AuditKind };

@@ -49,6 +49,10 @@ export const members = defineCatalog(
     "moderation.banTitle": "{name} sperren?",
     "moderation.banMessage":
       "Sie können nicht wieder beitreten, auch nicht mit einem Einladungslink.",
+    // An optional reason, shown in the server's audit log (GEL-140).
+    "moderation.reason": "Grund (freiwillig)",
+    "moderation.reasonHint": "Steht im Audit-Log des Servers.",
+    "moderation.reasonCount": "{length} / {max} Zeichen",
   },
   {
     "toggle.label": "Member list",
@@ -93,5 +97,8 @@ export const members = defineCatalog(
     "moderation.kickMessage": "They can rejoin with a new invite link.",
     "moderation.banTitle": "Ban {name}?",
     "moderation.banMessage": "They can’t rejoin, not even with an invite link.",
+    "moderation.reason": "Reason (optional)",
+    "moderation.reasonHint": "Shown in the server’s audit log.",
+    "moderation.reasonCount": "{length} / {max} characters",
   },
 );

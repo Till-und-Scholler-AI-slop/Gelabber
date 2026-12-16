@@ -320,6 +320,113 @@ crate::strings! {
         | "The settings couldn’t be loaded.";
     /// The marker on a member whose name holds a blocked word.
     safety_flagged = "Name enthält ein gesperrtes Wort" | "Name contains a blocked word";
+    // Audit-Log (GEL-140): who did what in the server, newest first.
+    section_audit = "Audit-Log" | "Audit log";
+    audit_hint = "Wer im Server was verwaltet hat, neueste Einträge zuerst. Einträge bleiben 90 Tage."
+        | "Who managed what in the server, newest entries first. Entries are kept for 90 days.";
+    audit_filter_person = "Person" | "Person";
+    audit_filter_kind = "Art" | "Kind";
+    audit_filter_all = "Alle" | "All";
+    audit_kind_member = "Mitglieder" | "Members";
+    audit_kind_role = "Rollen" | "Roles";
+    audit_kind_category = "Kategorien" | "Categories";
+    audit_kind_channel = "Kanäle" | "Channels";
+    audit_kind_invite = "Einladungen" | "Invites";
+    audit_kind_server = "Server" | "Server";
+    audit_loading = "Lade Audit-Log…" | "Loading the audit log…";
+    audit_load_failed = "Das Audit-Log konnte nicht geladen werden."
+        | "The audit log couldn’t be loaded.";
+    audit_empty = "Noch keine Einträge." | "No entries yet.";
+    audit_empty_filtered = "Keine Einträge für diese Filter." | "No entries match these filters.";
+    audit_more = "Mehr laden" | "Load more";
+    audit_more_loading = "Lädt…" | "Loading…";
+    audit_deleted_account = "Gelöschtes Konto" | "Deleted account";
+    audit_on = "an" | "on";
+    audit_off = "aus" | "off";
+    audit_none = "keine" | "none";
+    /// One sentence per action; `{old}` and `{new}` are the names of a
+    /// rename.
+    audit_member_kick = "{actor} hat {user} vom Server entfernt"
+        | "{actor} removed {user} from the server";
+    audit_member_ban = "{actor} hat {user} gesperrt" | "{actor} banned {user}";
+    audit_member_unban = "{actor} hat {user} entsperrt" | "{actor} unbanned {user}";
+    audit_member_prune = "{actor} hat {user} wegen Inaktivität entfernt"
+        | "{actor} removed {user} for inactivity";
+    audit_role_create = "{actor} hat die Rolle „{target}“ erstellt"
+        | "{actor} created the role “{target}”";
+    audit_role_update = "{actor} hat die Rolle „{target}“ geändert"
+        | "{actor} changed the role “{target}”";
+    audit_role_rename = "{actor} hat die Rolle „{old}“ in „{new}“ umbenannt"
+        | "{actor} renamed the role “{old}” to “{new}”";
+    audit_role_delete = "{actor} hat die Rolle „{target}“ gelöscht"
+        | "{actor} deleted the role “{target}”";
+    audit_role_reorder = "{actor} hat die Rollen neu geordnet" | "{actor} reordered the roles";
+    audit_role_assign = "{actor} hat {user} die Rolle „{target}“ gegeben"
+        | "{actor} gave {user} the role “{target}”";
+    audit_role_unassign = "{actor} hat {user} die Rolle „{target}“ genommen"
+        | "{actor} took the role “{target}” from {user}";
+    audit_category_create = "{actor} hat die Kategorie „{target}“ erstellt"
+        | "{actor} created the category “{target}”";
+    audit_category_update = "{actor} hat die Kategorie „{target}“ geändert"
+        | "{actor} changed the category “{target}”";
+    audit_category_rename = "{actor} hat die Kategorie „{old}“ in „{new}“ umbenannt"
+        | "{actor} renamed the category “{old}” to “{new}”";
+    audit_category_sync = "{actor} hat den Zugriff der Kategorie „{target}“ auf ihre Kanäle übertragen"
+        | "{actor} applied the access of the category “{target}” to its channels";
+    audit_category_delete = "{actor} hat die Kategorie „{target}“ gelöscht"
+        | "{actor} deleted the category “{target}”";
+    audit_channel_create = "{actor} hat #{target} erstellt" | "{actor} created #{target}";
+    audit_channel_update = "{actor} hat #{target} geändert" | "{actor} changed #{target}";
+    audit_channel_rename = "{actor} hat #{old} in #{new} umbenannt"
+        | "{actor} renamed #{old} to #{new}";
+    audit_channel_delete = "{actor} hat #{target} gelöscht" | "{actor} deleted #{target}";
+    audit_invite_create = "{actor} hat die Einladung {target} erstellt"
+        | "{actor} created the invite {target}";
+    audit_invite_revoke = "{actor} hat die Einladung {target} widerrufen"
+        | "{actor} revoked the invite {target}";
+    audit_server_update = "{actor} hat die Servereinstellungen geändert"
+        | "{actor} changed the server settings";
+    audit_server_rename = "{actor} hat den Server „{old}“ in „{new}“ umbenannt"
+        | "{actor} renamed the server “{old}” to “{new}”";
+    audit_server_icon = "{actor} hat das Serverbild geändert"
+        | "{actor} changed the server picture";
+    audit_server_icon_remove = "{actor} hat das Serverbild entfernt"
+        | "{actor} removed the server picture";
+    audit_server_transfer = "{actor} hat den Server an {user} übergeben"
+        | "{actor} transferred the server to {user}";
+    audit_server_listing = "{actor} hat den Verzeichniseintrag geändert"
+        | "{actor} changed the directory listing";
+    audit_server_safety = "{actor} hat die Sicherheitseinstellungen geändert"
+        | "{actor} changed the safety settings";
+    /// An action this app does not know yet (a newer server).
+    audit_unknown = "{actor} hat etwas geändert" | "{actor} changed something";
+    /// The changed fields' labels.
+    audit_field_name = "Name" | "Name";
+    audit_field_color = "Farbe" | "Colour";
+    audit_field_permissions = "Berechtigungen" | "Permissions";
+    audit_field_hoist = "Getrennt anzeigen" | "Shown separately";
+    audit_field_mentionable = "Erwähnbar" | "Mentionable";
+    audit_field_order = "Reihenfolge" | "Order";
+    audit_field_limited = "Nur für bestimmte Rollen" | "Limited to certain roles";
+    audit_field_send_limited = "Schreiben eingeschränkt" | "Writing limited";
+    audit_field_roles = "Rollen" | "Roles";
+    audit_field_send_roles = "Rollen, die schreiben dürfen" | "Roles that may write";
+    audit_field_category = "Kategorie" | "Category";
+    audit_field_members = "Mitglieder" | "Members";
+    audit_field_listed = "Im Verzeichnis" | "In the directory";
+    audit_field_description = "Beschreibung" | "Description";
+    audit_field_language = "Sprache" | "Language";
+    audit_field_join_mode = "Beitritt" | "Joining";
+    audit_field_mention_limit = "Erwähnungen pro Nachricht" | "Mentions per message";
+    audit_field_blocked_name_words = "Gesperrte Wörter in Namen" | "Blocked words in names";
+}
+
+/// "Grund: {reason}": a kick's or ban's reason in the audit log.
+pub fn audit_reason(reason: &str) -> String {
+    match get() {
+        Locale::De => format!("Grund: {reason}"),
+        Locale::En => format!("Reason: {reason}"),
+    }
 }
 
 /// The hint under "Jeder darf diese Rolle erwähnen" (GEL-107): who reaches

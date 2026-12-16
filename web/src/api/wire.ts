@@ -10,6 +10,8 @@ import type { Message, MessagePage } from "../messages/types.ts";
 import type { ReadState } from "../messages/readState.ts";
 import type { ReadSync } from "../ws/protocol.ts";
 import type {
+  AuditEntry,
+  AuditPage,
   Category,
   Channel,
   Member,
@@ -157,6 +159,53 @@ export const isServerDetail: Check<ServerDetail> = (
   listOf((value as Fields).channels, isChannel) &&
   listOf((value as Fields).members, isMember) &&
   listOf((value as Fields).roles, isRole);
+
+const isAuditPerson = (value: unknown) =>
+  value === null ||
+  (record(value) &&
+    text(value.id) &&
+    text(value.name) &&
+    textOrNull(value.avatar_url));
+
+const isAuditValue = (value: unknown) =>
+  value === null ||
+  text(value) ||
+  count(value) ||
+  flag(value) ||
+  texts(value);
+
+const isAuditChanges = (value: unknown) =>
+  value === null ||
+  (record(value) &&
+    Object.values(value).every(
+      (change) =>
+        record(change) && isAuditValue(change.old) && isAuditValue(change.new),
+    ));
+
+const isAuditEntry: Check<AuditEntry> = (value): value is AuditEntry =>
+  record(value) &&
+  count(value.id) &&
+  text(value.action) &&
+  isAuditPerson(value.actor) &&
+  isAuditPerson(value.user) &&
+  (value.target === null ||
+    (record(value.target) &&
+      textOrNull(value.target.id) &&
+      text(value.target.name))) &&
+  isAuditChanges(value.changes) &&
+  textOrNull(value.reason) &&
+  text(value.created_at);
+
+/** A page of the audit log with its whole entries; the others are
+ *  reported and left out. */
+export function wholeAuditPage(value: unknown): AuditPage {
+  if (!record(value) || !countOrNull(value.next))
+    throw malformed("audit page", value);
+  return {
+    entries: wholeRows(value.entries, isAuditEntry, "audit entry"),
+    next: value.next as number | null,
+  };
+}
 
 export const isReadSync: Check<ReadSync> = (value): value is ReadSync =>
   record(value) &&

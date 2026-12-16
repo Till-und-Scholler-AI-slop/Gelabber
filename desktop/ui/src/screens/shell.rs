@@ -828,7 +828,11 @@ mod tests {
                 "Lena sperren?",
                 None,
                 "Sperren",
-                overlays::ConfirmAction::Ban { server, user: b },
+                overlays::ConfirmAction::Ban {
+                    server,
+                    user: b,
+                    reason: String::new(),
+                },
             ),
         );
         // The same account again keeps it.

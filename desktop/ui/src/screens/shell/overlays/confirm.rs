@@ -14,18 +14,21 @@ use crate::route::Route;
 use crate::screens::settings::prefs;
 use crate::text;
 use crate::theme::Theme;
-use crate::widgets::{Button, Checkbox, Modal};
+use crate::widgets::{Button, Checkbox, Modal, TextField};
 
-/// What a "yes" does.
+/// What a "yes" does. A kick or ban carries the reason typed into the
+/// question, for the audit log (GEL-140).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ConfirmAction {
     Kick {
         server: Uuid,
         user: Uuid,
+        reason: String,
     },
     Ban {
         server: Uuid,
         user: Uuid,
+        reason: String,
     },
     DeleteChannel {
         server: Uuid,
@@ -90,7 +93,11 @@ impl Question {
             members::moderation_kick_title(name),
             Some(members::moderation_kick_message()),
             common::remove(),
-            ConfirmAction::Kick { server, user },
+            ConfirmAction::Kick {
+                server,
+                user,
+                reason: String::new(),
+            },
         )
     }
 
@@ -110,7 +117,11 @@ impl Question {
             members::moderation_ban_title(name),
             Some(members::moderation_ban_message()),
             members::moderation_ban(),
-            ConfirmAction::Ban { server, user },
+            ConfirmAction::Ban {
+                server,
+                user,
+                reason: String::new(),
+            },
         )
     }
 
@@ -152,10 +163,16 @@ pub fn open_link(ctx: &egui::Context, base: &Url, href: &str) {
 pub fn show(ui: &mut Ui, app: &mut AppCtx, q: &mut Question, escape: bool) -> bool {
     let ctx = ui.ctx().clone();
     let mut link_body;
+    let mut reason_body;
     let body: Option<&mut dyn FnMut(&mut Ui)> = match &mut q.action {
         ConfirmAction::OpenLink { link, trust } => {
             link_body = |ui: &mut Ui| outside(ui, link, trust);
             Some(&mut link_body)
+        }
+        ConfirmAction::Kick { reason, .. } | ConfirmAction::Ban { reason, .. } => {
+            let id = q.title.clone();
+            reason_body = move |ui: &mut Ui| reason_field(ui, &id, reason);
+            Some(&mut reason_body)
         }
         _ => None,
     };
@@ -233,6 +250,42 @@ pub fn dialog(
     escape: bool,
 ) -> Option<bool> {
     ask(ctx, title, message, None, label, None, neutral, escape).map(|a| a == Answer::Confirm)
+}
+
+/// [`dialog`] for a kick or ban: a danger question with the optional
+/// reason field (at most [`REASON_MAX`] characters) under its message.
+pub fn moderation_dialog(
+    ctx: &egui::Context,
+    title: &str,
+    message: Option<&str>,
+    label: &str,
+    reason: &mut String,
+    escape: bool,
+) -> Option<bool> {
+    let mut body = |ui: &mut Ui| reason_field(ui, title, reason);
+    ask(
+        ctx,
+        title,
+        message,
+        Some(&mut body),
+        label,
+        None,
+        false,
+        escape,
+    )
+    .map(|a| a == Answer::Confirm)
+}
+
+/// The longest reason the server takes (`REASON_MAX`, GEL-140).
+pub const REASON_MAX: usize = 500;
+
+/// The optional reason of a kick or ban, under the question's message.
+fn reason_field(ui: &mut Ui, title: &str, reason: &mut String) {
+    ui.add_space(16.0);
+    let _ = TextField::new(("confirm-reason", title), reason)
+        .label(members::moderation_reason_label())
+        .char_limit(REASON_MAX)
+        .show(ui);
 }
 
 /// The answer to a question with two ways to go on (`ConfirmAnswer`).
@@ -345,8 +398,16 @@ fn in_server(route: &Route, server: Uuid) -> bool {
 
 fn run(ctx: &egui::Context, app: &mut AppCtx, action: &ConfirmAction) {
     match *action {
-        ConfirmAction::Kick { server, user } => app.client.kick(server, user),
-        ConfirmAction::Ban { server, user } => app.client.ban(server, user),
+        ConfirmAction::Kick {
+            server,
+            user,
+            ref reason,
+        } => app.client.kick(server, user, reason.clone()),
+        ConfirmAction::Ban {
+            server,
+            user,
+            ref reason,
+        } => app.client.ban(server, user, reason.clone()),
         ConfirmAction::DeleteChannel { server, channel } => {
             app.client.delete_channel(server, channel)
         }

@@ -12,14 +12,16 @@ export type SectionId =
   | "sicherheit"
   | "mitglieder"
   | "sperren"
+  | "protokoll"
   | "gefahrenzone"
   | "verzeichnis";
 
 /**
  * The sections the caller sees, in page order. `manage_server` edits the
  * server and its spam limits (Sicherheit, GEL-154); `moderate_members`
- * kicks, bans and so sees the ban list;
- * everyone sees the members and can leave. The owner (the listing) and
+ * kicks, bans and so sees the ban list; either reads the audit log
+ * (Protokoll, GEL-140); everyone sees the members and can leave. The
+ * owner (the listing) and
  * `moderate_members` (the join requests) see Verzeichnis, after
  * Einladungen, once the instance answered whether it runs a directory:
  * switched off, the section only says so (GEL-219). `directory` is that
@@ -38,6 +40,7 @@ export function serverSettingsSections(
     ...(directory !== undefined && moderate ? (["verzeichnis"] as const) : []),
     "mitglieder",
     ...(moderate ? (["sperren"] as const) : []),
+    ...(manage || moderate ? (["protokoll"] as const) : []),
     "gefahrenzone",
   ];
 }

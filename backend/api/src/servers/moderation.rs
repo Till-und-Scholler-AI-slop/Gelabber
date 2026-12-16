@@ -3,7 +3,8 @@
 //! (GEL-317, [`membership::Rank`]); the owner reaches everyone. A ban row
 //! survives membership, so an invite cannot bring the user back. Pruning
 //! (GEL-126) kicks every inactive member the caller could kick one by one,
-//! sparing role holders unless asked; it bans nobody.
+//! sparing role holders unless asked; it bans nobody. Each of these writes
+//! server audit entries (GEL-140); kick and ban take an optional reason.
 
 use axum::Router;
 use axum::extract::{Query, State};
@@ -21,6 +22,7 @@ use crate::error::{ApiError, FieldErrors};
 use crate::gateway::{EventKind, Recheck, publish_server};
 use crate::json::Body;
 use crate::path::{Id, Ids};
+use crate::servers::audit::{self, Action, Entry};
 use crate::servers::membership::{self, Membership, Rank};
 use crate::servers::permissions::Permission;
 use crate::state::AppState;
@@ -44,6 +46,8 @@ pub fn router() -> Router<AppState> {
 pub struct TargetBody {
     #[serde(default)]
     pub user_id: String,
+    /// Why, for the audit log (GEL-140). Optional, up to 500 characters.
+    pub reason: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, FromRow, PartialEq, Eq)]
@@ -96,6 +100,7 @@ async fn kick_member(
     let actor = membership::load(&mut *tx, server_id, user.id).await?;
     actor.require(Permission::ModerateMembers)?;
     let target_id = parse_target(&body.user_id)?;
+    let reason = audit::reason(body.reason.as_deref())?;
     guard_target(&mut tx, &actor, target_id).await?;
 
     let removed = sqlx::query("DELETE FROM server_members WHERE server_id = $1 AND user_id = $2")
@@ -108,6 +113,15 @@ async fn kick_member(
     if !removed {
         return Err(ApiError::NotFound);
     }
+    audit::record(
+        &mut tx,
+        server_id,
+        user.id,
+        Entry::new(Action::MemberKick)
+            .user(target_id)
+            .reason(reason.as_deref()),
+    )
+    .await?;
     info!(server_id = %server_id, user_id = %target_id, "member kicked");
     after_removal(&state, &mut tx, server_id, target_id, "kicked").await?;
     tx.commit().await?;
@@ -129,6 +143,7 @@ async fn ban_member(
     let actor = membership::load(&mut *tx, server_id, user.id).await?;
     actor.require(Permission::ModerateMembers)?;
     let target_id = parse_target(&body.user_id)?;
+    let reason = audit::reason(body.reason.as_deref())?;
     guard_target(&mut tx, &actor, target_id).await?;
     ensure_user_exists(&mut tx, target_id).await?;
 
@@ -159,6 +174,15 @@ async fn ban_member(
         .bind(target_id)
         .execute(&mut *tx)
         .await?;
+    audit::record(
+        &mut tx,
+        server_id,
+        user.id,
+        Entry::new(Action::MemberBan)
+            .user(target_id)
+            .reason(reason.as_deref()),
+    )
+    .await?;
     info!(server_id = %server_id, user_id = %target_id, "member banned");
     after_removal(&state, &mut tx, server_id, target_id, "banned").await?;
     tx.commit().await?;
@@ -208,6 +232,7 @@ async fn prune_members(
     .bind(params.days)
     .fetch_all(&mut *tx)
     .await?;
+    audit::record_each(&mut tx, server_id, user.id, Action::MemberPrune, &removed).await?;
     info!(server_id = %server_id, count = removed.len(), days = params.days, "members pruned");
     if !removed.is_empty() {
         let channel_ids = channel_ids(&mut tx, server_id).await?;
@@ -291,15 +316,24 @@ async fn unban_member(
     let member = membership::load(&state.db, server_id, user.id).await?;
     member.require(Permission::ModerateMembers)?;
 
+    let mut tx = state.db.begin().await?;
     let deleted = sqlx::query("DELETE FROM server_bans WHERE server_id = $1 AND user_id = $2")
         .bind(server_id)
         .bind(target_id)
-        .execute(&state.db)
+        .execute(&mut *tx)
         .await?
         .rows_affected();
     if deleted == 0 {
         return Err(ApiError::NotFound);
     }
+    audit::record(
+        &mut tx,
+        server_id,
+        user.id,
+        Entry::new(Action::MemberUnban).user(target_id),
+    )
+    .await?;
+    tx.commit().await?;
     info!(server_id = %server_id, user_id = %target_id, "member unbanned");
     Ok(StatusCode::NO_CONTENT)
 }

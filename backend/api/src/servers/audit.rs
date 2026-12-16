@@ -1,0 +1,560 @@
+//! The server audit log (GEL-140, `server_audit`). Every management action
+//! of a server writes one entry through [`record`], on the transaction that
+//! makes the change, so the log never names something that rolled back.
+//! The owner and members with `manage_server` or `moderate_members` read it
+//! newest first, in pages of [`PAGE`]. The sweeper ([`start`]) deletes
+//! entries older than [`KEEP_DAYS`] days. Operator actions have their own
+//! trail (`operator::audit`).
+
+use std::sync::atomic::Ordering;
+use std::time::Duration;
+
+use axum::Router;
+use axum::extract::{Query, State};
+use axum::response::Json;
+use axum::routing::get;
+use chrono::{DateTime, Utc};
+use serde::{Deserialize, Serialize};
+use serde_json::{Map, Value};
+use sqlx::{FromRow, PgConnection, PgPool};
+use tracing::{info, warn};
+use uuid::Uuid;
+
+use crate::auth::session::CurrentUser;
+use crate::auth::validate::has_control;
+use crate::error::{ApiError, FieldErrors};
+use crate::path::Id;
+use crate::servers::membership;
+use crate::servers::permissions::Permission;
+use crate::state::{AppState, Worker};
+
+/// Entries per page.
+pub const PAGE: i64 = 50;
+/// How long an entry is kept.
+pub const KEEP_DAYS: i32 = 90;
+/// How often the sweeper runs.
+pub(crate) const SWEEP_EVERY: Duration = Duration::from_secs(60 * 60);
+/// The longest reason a kick or ban takes, in characters.
+pub const REASON_MAX: usize = 500;
+
+pub fn router() -> Router<AppState> {
+    Router::new().route("/api/servers/{id}/audit", get(list))
+}
+
+/// What happened. Stored as text, `<kind>.<verb>` ([`Action::as_str`]);
+/// clients phrase each one and filter by the part before the dot
+/// ([`Kind`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Action {
+    MemberKick,
+    MemberBan,
+    MemberUnban,
+    /// Removed for inactivity (GEL-126): one entry per member.
+    MemberPrune,
+    RoleCreate,
+    RoleUpdate,
+    RoleDelete,
+    RoleReorder,
+    /// A member got a role: the member is the user, the role the target.
+    RoleAssign,
+    /// A member lost a role, likewise.
+    RoleUnassign,
+    CategoryCreate,
+    CategoryUpdate,
+    CategoryDelete,
+    /// A category's access copied onto its channels.
+    CategorySync,
+    ChannelCreate,
+    ChannelUpdate,
+    ChannelDelete,
+    InviteCreate,
+    InviteRevoke,
+    /// The name or the base role's permissions.
+    ServerUpdate,
+    /// An icon set or replaced.
+    ServerIcon,
+    ServerIconRemove,
+    ServerTransfer,
+    /// The directory listing (GEL-219).
+    ServerListing,
+    /// The spam limits (GEL-154).
+    ServerSafety,
+}
+
+impl Action {
+    pub const ALL: [Action; 25] = [
+        Self::MemberKick,
+        Self::MemberBan,
+        Self::MemberUnban,
+        Self::MemberPrune,
+        Self::RoleCreate,
+        Self::RoleUpdate,
+        Self::RoleDelete,
+        Self::RoleReorder,
+        Self::RoleAssign,
+        Self::RoleUnassign,
+        Self::CategoryCreate,
+        Self::CategoryUpdate,
+        Self::CategoryDelete,
+        Self::CategorySync,
+        Self::ChannelCreate,
+        Self::ChannelUpdate,
+        Self::ChannelDelete,
+        Self::InviteCreate,
+        Self::InviteRevoke,
+        Self::ServerUpdate,
+        Self::ServerIcon,
+        Self::ServerIconRemove,
+        Self::ServerTransfer,
+        Self::ServerListing,
+        Self::ServerSafety,
+    ];
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::MemberKick => "member.kick",
+            Self::MemberBan => "member.ban",
+            Self::MemberUnban => "member.unban",
+            Self::MemberPrune => "member.prune",
+            Self::RoleCreate => "role.create",
+            Self::RoleUpdate => "role.update",
+            Self::RoleDelete => "role.delete",
+            Self::RoleReorder => "role.reorder",
+            Self::RoleAssign => "role.assign",
+            Self::RoleUnassign => "role.unassign",
+            Self::CategoryCreate => "category.create",
+            Self::CategoryUpdate => "category.update",
+            Self::CategoryDelete => "category.delete",
+            Self::CategorySync => "category.sync",
+            Self::ChannelCreate => "channel.create",
+            Self::ChannelUpdate => "channel.update",
+            Self::ChannelDelete => "channel.delete",
+            Self::InviteCreate => "invite.create",
+            Self::InviteRevoke => "invite.revoke",
+            Self::ServerUpdate => "server.update",
+            Self::ServerIcon => "server.icon",
+            Self::ServerIconRemove => "server.icon_remove",
+            Self::ServerTransfer => "server.transfer",
+            Self::ServerListing => "server.listing",
+            Self::ServerSafety => "server.safety",
+        }
+    }
+}
+
+/// The filter "kind of action": the part of [`Action::as_str`] before the
+/// dot.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Kind {
+    Member,
+    Role,
+    Category,
+    Channel,
+    Invite,
+    Server,
+}
+
+impl Kind {
+    const ALL: [Kind; 6] = [
+        Self::Member,
+        Self::Role,
+        Self::Category,
+        Self::Channel,
+        Self::Invite,
+        Self::Server,
+    ];
+
+    fn as_str(self) -> &'static str {
+        match self {
+            Self::Member => "member",
+            Self::Role => "role",
+            Self::Category => "category",
+            Self::Channel => "channel",
+            Self::Invite => "invite",
+            Self::Server => "server",
+        }
+    }
+
+    fn parse(raw: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|kind| kind.as_str() == raw)
+    }
+}
+
+/// The fields an edit changed, `{"<field>": {"old": …, "new": …}}`. A field
+/// whose value stayed is left out.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Changes(Map<String, Value>);
+
+impl Changes {
+    pub fn field<T: Serialize + PartialEq>(mut self, field: &str, old: T, new: T) -> Self {
+        if old != new {
+            self.0.insert(
+                field.to_owned(),
+                serde_json::json!({ "old": old, "new": new }),
+            );
+        }
+        self
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
+}
+
+/// One entry before it is written. The acting account and the server come
+/// with [`record`].
+#[derive(Debug, Clone, PartialEq)]
+pub struct Entry<'a> {
+    pub action: Action,
+    /// The account acted on: kicked, banned, given a role, made owner.
+    pub user: Option<Uuid>,
+    /// The channel, category, role or invite acted on, with its name at the
+    /// time, so the entry outlives it.
+    pub target: Option<(Option<Uuid>, &'a str)>,
+    /// `Some` for an edit; an edit that changed nothing writes no entry.
+    pub changes: Option<Changes>,
+    pub reason: Option<&'a str>,
+}
+
+impl<'a> Entry<'a> {
+    pub fn new(action: Action) -> Self {
+        Self {
+            action,
+            user: None,
+            target: None,
+            changes: None,
+            reason: None,
+        }
+    }
+
+    pub fn user(mut self, user_id: Uuid) -> Self {
+        self.user = Some(user_id);
+        self
+    }
+
+    pub fn target(mut self, id: Uuid, name: &'a str) -> Self {
+        self.target = Some((Some(id), name));
+        self
+    }
+
+    /// A target without an id of its own, such as an invite's code.
+    pub fn named(mut self, name: &'a str) -> Self {
+        self.target = Some((None, name));
+        self
+    }
+
+    pub fn changes(mut self, changes: Changes) -> Self {
+        self.changes = Some(changes);
+        self
+    }
+
+    pub fn reason(mut self, reason: Option<&'a str>) -> Self {
+        self.reason = reason;
+        self
+    }
+}
+
+/// Writes `entry` on `conn`, the transaction of the change it describes.
+pub async fn record(
+    conn: &mut PgConnection,
+    server_id: Uuid,
+    actor_id: Uuid,
+    entry: Entry<'_>,
+) -> Result<(), ApiError> {
+    if entry.changes.as_ref().is_some_and(Changes::is_empty) {
+        return Ok(());
+    }
+    let (target_id, target_name) = entry.target.unzip();
+    sqlx::query(
+        "INSERT INTO server_audit (server_id, actor_id, action, target_user, target_id, \
+             target_name, changes, reason) \
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8)",
+    )
+    .bind(server_id)
+    .bind(actor_id)
+    .bind(entry.action.as_str())
+    .bind(entry.user)
+    .bind(target_id.flatten())
+    .bind(target_name)
+    .bind(entry.changes.map(|changes| Value::Object(changes.0)))
+    .bind(entry.reason)
+    .execute(&mut *conn)
+    .await?;
+    Ok(())
+}
+
+/// One `action` entry per account in `users`, in one statement: a prune
+/// removes many members at once.
+pub async fn record_each(
+    conn: &mut PgConnection,
+    server_id: Uuid,
+    actor_id: Uuid,
+    action: Action,
+    users: &[Uuid],
+) -> Result<(), ApiError> {
+    sqlx::query(
+        "INSERT INTO server_audit (server_id, actor_id, action, target_user) \
+         SELECT $1, $2, $3, user_id FROM unnest($4::uuid[]) AS t(user_id)",
+    )
+    .bind(server_id)
+    .bind(actor_id)
+    .bind(action.as_str())
+    .bind(users)
+    .execute(&mut *conn)
+    .await?;
+    Ok(())
+}
+
+/// The optional reason of a kick or ban, as typed: trimmed, `None` when
+/// blank, at most [`REASON_MAX`] characters and no control characters but
+/// line breaks and tabs.
+pub fn reason(raw: Option<&str>) -> Result<Option<String>, ApiError> {
+    let Some(text) = raw.map(str::trim).filter(|text| !text.is_empty()) else {
+        return Ok(None);
+    };
+    let code = if text.chars().count() > REASON_MAX {
+        "too_long"
+    } else if has_control(text) {
+        "invalid"
+    } else {
+        return Ok(Some(text.to_owned()));
+    };
+    Err(ApiError::Validation(FieldErrors::from([("reason", code)])))
+}
+
+#[derive(Debug, Deserialize)]
+struct ListParams {
+    actor: Option<String>,
+    kind: Option<String>,
+    before: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
+pub struct Person {
+    pub id: Uuid,
+    pub name: String,
+    pub avatar_url: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
+pub struct Target {
+    pub id: Option<Uuid>,
+    pub name: String,
+}
+
+/// One entry as clients get it. `actor` is `null` once that account was
+/// deleted; so is `user` when the action names an account.
+#[derive(Debug, Clone, Serialize, PartialEq)]
+pub struct AuditEntry {
+    pub id: i64,
+    pub action: String,
+    pub actor: Option<Person>,
+    pub user: Option<Person>,
+    pub target: Option<Target>,
+    pub changes: Option<Value>,
+    pub reason: Option<String>,
+    pub created_at: DateTime<Utc>,
+}
+
+/// A page, newest first. `next` is the `before` of the following page,
+/// `null` on the last.
+#[derive(Debug, Clone, Serialize, PartialEq)]
+pub struct AuditPage {
+    pub entries: Vec<AuditEntry>,
+    pub next: Option<i64>,
+}
+
+#[derive(FromRow)]
+struct Row {
+    id: i64,
+    action: String,
+    actor_id: Option<Uuid>,
+    actor_name: Option<String>,
+    actor_avatar: Option<String>,
+    user_id: Option<Uuid>,
+    user_name: Option<String>,
+    user_avatar: Option<String>,
+    target_id: Option<Uuid>,
+    target_name: Option<String>,
+    changes: Option<Value>,
+    reason: Option<String>,
+    created_at: DateTime<Utc>,
+}
+
+fn person(id: Option<Uuid>, name: Option<String>, avatar_url: Option<String>) -> Option<Person> {
+    Some(Person {
+        id: id?,
+        name: name?,
+        avatar_url,
+    })
+}
+
+impl From<Row> for AuditEntry {
+    fn from(row: Row) -> Self {
+        Self {
+            id: row.id,
+            action: row.action,
+            actor: person(row.actor_id, row.actor_name, row.actor_avatar),
+            user: person(row.user_id, row.user_name, row.user_avatar),
+            target: row.target_name.map(|name| Target {
+                id: row.target_id,
+                name,
+            }),
+            changes: row.changes,
+            reason: row.reason,
+            created_at: row.created_at,
+        }
+    }
+}
+
+async fn list(
+    State(state): State<AppState>,
+    CurrentUser(user): CurrentUser,
+    Id(server_id): Id,
+    Query(params): Query<ListParams>,
+) -> Result<Json<AuditPage>, ApiError> {
+    let member = membership::load(&state.db, server_id, user.id).await?;
+    if !member.can(Permission::ManageServer) && !member.can(Permission::ModerateMembers) {
+        return Err(ApiError::Forbidden(
+            "You need the manage_server or moderate_members permission.",
+        ));
+    }
+
+    let mut errors = FieldErrors::new();
+    let actor = params.actor.as_deref().and_then(|raw| {
+        let parsed = raw.parse::<Uuid>().ok();
+        if parsed.is_none() {
+            errors.insert("actor", "invalid");
+        }
+        parsed
+    });
+    let kind = params.kind.as_deref().and_then(|raw| {
+        let parsed = Kind::parse(raw);
+        if parsed.is_none() {
+            errors.insert("kind", "invalid");
+        }
+        parsed
+    });
+    let before = params.before.as_deref().and_then(|raw| {
+        let parsed = raw.parse::<i64>().ok().filter(|id| *id > 0);
+        if parsed.is_none() {
+            errors.insert("before", "invalid");
+        }
+        parsed
+    });
+    crate::auth::validate::finish(errors)?;
+
+    let rows = sqlx::query_as::<_, Row>(
+        "SELECT a.id, a.action, \
+                ua.id AS actor_id, ua.name AS actor_name, ua.avatar_url AS actor_avatar, \
+                ut.id AS user_id, ut.name AS user_name, ut.avatar_url AS user_avatar, \
+                a.target_id, a.target_name, a.changes, a.reason, a.created_at \
+         FROM server_audit a \
+         LEFT JOIN users ua ON ua.id = a.actor_id AND ua.deleted_at IS NULL \
+         LEFT JOIN users ut ON ut.id = a.target_user AND ut.deleted_at IS NULL \
+         WHERE a.server_id = $1 \
+           AND ($2::uuid IS NULL OR a.actor_id = $2) \
+           AND ($3::text IS NULL OR a.action LIKE $3 || '.%') \
+           AND ($4::bigint IS NULL OR a.id < $4) \
+         ORDER BY a.id DESC \
+         LIMIT $5",
+    )
+    .bind(server_id)
+    .bind(actor)
+    .bind(kind.map(Kind::as_str))
+    .bind(before)
+    .bind(PAGE + 1)
+    .fetch_all(&state.db)
+    .await?;
+
+    let mut entries: Vec<AuditEntry> = rows.into_iter().map(AuditEntry::from).collect();
+    let next = if entries.len() as i64 > PAGE {
+        entries.truncate(PAGE as usize);
+        entries.last().map(|entry| entry.id)
+    } else {
+        None
+    };
+    Ok(Json(AuditPage { entries, next }))
+}
+
+/// Starts the sweeper once per process: every [`SWEEP_EVERY`] it deletes
+/// entries older than [`KEEP_DAYS`] days. The first sweep comes one
+/// interval after the start.
+pub fn start(state: AppState) {
+    let Some(every) = state.workers.audit_sweep else {
+        return;
+    };
+    if state.audit_worker_started.swap(true, Ordering::AcqRel) {
+        return;
+    }
+    tokio::spawn(async move {
+        loop {
+            tokio::time::sleep(every).await;
+            if state.db.is_closed() {
+                break;
+            }
+            match sweep(&state.db).await {
+                Ok(_) => state.worker_passes.finished(Worker::AuditSweep),
+                Err(err) => warn!(error = ?err, "audit sweep failed"),
+            }
+        }
+    });
+}
+
+/// One sweep. Returns how many entries were deleted.
+pub async fn sweep(db: &PgPool) -> Result<u64, ApiError> {
+    let deleted = sqlx::query(
+        "DELETE FROM server_audit WHERE created_at < now() - make_interval(days => $1)",
+    )
+    .bind(KEEP_DAYS)
+    .execute(db)
+    .await?
+    .rows_affected();
+    if deleted > 0 {
+        info!(deleted, "audit sweep");
+    }
+    Ok(deleted)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn actions_are_stored_as_kind_dot_verb() {
+        let names: std::collections::HashSet<_> = Action::ALL.iter().map(|a| a.as_str()).collect();
+        assert_eq!(names.len(), Action::ALL.len());
+        for name in names {
+            let (kind, verb) = name.split_once('.').expect(name);
+            assert!(Kind::parse(kind).is_some(), "{name} has no filter kind");
+            assert!(!verb.is_empty() && !verb.contains('.'), "{name}");
+        }
+    }
+
+    #[test]
+    fn changes_keep_only_fields_that_changed() {
+        let changes = Changes::default()
+            .field("name", "allgemein", "chat")
+            .field("limited", false, false);
+        assert_eq!(
+            Value::Object(changes.0),
+            serde_json::json!({ "name": { "old": "allgemein", "new": "chat" } })
+        );
+        assert!(Changes::default().field("hoist", true, true).is_empty());
+    }
+
+    #[test]
+    fn a_reason_is_trimmed_bounded_and_optional() {
+        assert_eq!(reason(None).unwrap(), None);
+        assert_eq!(reason(Some("   ")).unwrap(), None);
+        assert_eq!(reason(Some(" spam ")).unwrap().as_deref(), Some("spam"));
+        assert!(reason(Some(&"ä".repeat(REASON_MAX))).is_ok());
+        assert!(matches!(
+            reason(Some(&"ä".repeat(REASON_MAX + 1))),
+            Err(ApiError::Validation(_))
+        ));
+        assert!(matches!(
+            reason(Some("bad\u{0}")),
+            Err(ApiError::Validation(_))
+        ));
+    }
+}

@@ -43,6 +43,7 @@ use crate::path::{Id, Ids};
 use crate::state::AppState;
 
 use super::access;
+use super::audit::{self, Action, Changes, Entry};
 use super::channel;
 use super::membership::{self, Role as MemberRole};
 use super::permissions::{NEW_FLAGS_SINCE, Permission, Permissions};
@@ -251,6 +252,13 @@ async fn create_role(
     .bind(body.mentionable.unwrap_or(false))
     .fetch_one(&mut *tx)
     .await?;
+    audit::record(
+        &mut tx,
+        server_id,
+        user.id,
+        Entry::new(Action::RoleCreate).target(role.id, &role.name),
+    )
+    .await?;
     tx.commit().await?;
     info!(server_id = %server_id, role_id = %role.id, "role created");
     access::publish_changed(&state, server_id).await;
@@ -353,6 +361,25 @@ async fn update_role(
         let after = access::snapshot(&mut tx, server_id).await?;
         access::after_change(&state, server_id, before, &after).await?;
     }
+    let changes = Changes::default()
+        .field("name", &current.name, &role.name)
+        .field(
+            "color",
+            audit_color(&current.color),
+            audit_color(&role.color),
+        )
+        .field("permissions", current.permissions, role.permissions)
+        .field("hoist", current.hoist, role.hoist)
+        .field("mentionable", current.mentionable, role.mentionable);
+    audit::record(
+        &mut tx,
+        server_id,
+        user.id,
+        Entry::new(Action::RoleUpdate)
+            .target(role.id, &role.name)
+            .changes(changes),
+    )
+    .await?;
     tx.commit().await?;
     if flags_changed {
         info!(server_id = %server_id, role_id = %role_id, permissions = %role.permissions, "role permissions changed");
@@ -421,6 +448,13 @@ async fn duplicate_role(
             .execute(&mut *tx)
             .await?;
     }
+    audit::record(
+        &mut tx,
+        server_id,
+        user.id,
+        Entry::new(Action::RoleCreate).target(role.id, &role.name),
+    )
+    .await?;
     tx.commit().await?;
     info!(server_id = %server_id, role_id = %role.id, source = %role_id, "role duplicated");
     access::publish_changed(&state, server_id).await;
@@ -450,6 +484,13 @@ async fn delete_role(
     membership::require_still_manages(&mut tx, server_id, user.id).await?;
     let after = access::snapshot(&mut tx, server_id).await?;
     access::after_change(&state, server_id, &before, &after).await?;
+    audit::record(
+        &mut tx,
+        server_id,
+        user.id,
+        Entry::new(Action::RoleDelete).target(role.id, &role.name),
+    )
+    .await?;
     tx.commit().await?;
     info!(server_id = %server_id, role_id = %role_id, "role deleted");
     access::announce(&state, server_id).await;
@@ -517,6 +558,22 @@ async fn set_member_roles(
     membership::require_still_manages(&mut tx, server_id, user.id).await?;
     let after = access::snapshot(&mut tx, server_id).await?;
     access::after_change(&state, server_id, &before, &after).await?;
+    for role in roles.iter().filter(changed) {
+        let action = if role_ids.contains(&role.id) {
+            Action::RoleAssign
+        } else {
+            Action::RoleUnassign
+        };
+        audit::record(
+            &mut tx,
+            server_id,
+            user.id,
+            Entry::new(action)
+                .user(target_id)
+                .target(role.id, &role.name),
+        )
+        .await?;
+    }
     let role_ids = membership::load(&mut *tx, server_id, target_id)
         .await?
         .role_ids;
@@ -618,6 +675,21 @@ async fn change_role_members(
     membership::require_still_manages(&mut tx, server_id, user.id).await?;
     let after = access::snapshot(&mut tx, server_id).await?;
     access::after_change(&state, server_id, &before, &after).await?;
+    let changed = added
+        .iter()
+        .map(|id| (Action::RoleAssign, id))
+        .chain(removed.iter().map(|id| (Action::RoleUnassign, id)));
+    for (action, member_id) in changed {
+        audit::record(
+            &mut tx,
+            server_id,
+            user.id,
+            Entry::new(action)
+                .user(*member_id)
+                .target(role.id, &role.name),
+        )
+        .await?;
+    }
     let holders = role_holders(&mut tx, role_id).await?;
     tx.commit().await?;
     info!(server_id = %server_id, role_id = %role_id, added = added.len(), removed = removed.len(), "role members changed");
@@ -702,10 +774,27 @@ async fn reorder_roles(
     .execute(&mut *tx)
     .await?;
     let roles = list(&mut *tx, server_id).await?;
+    let names = |roles: &[Role]| -> Vec<String> { roles.iter().map(|r| r.name.clone()).collect() };
+    audit::record(
+        &mut tx,
+        server_id,
+        user.id,
+        Entry::new(Action::RoleReorder).changes(Changes::default().field(
+            "order",
+            names(&current),
+            names(&roles),
+        )),
+    )
+    .await?;
     tx.commit().await?;
     info!(server_id = %server_id, roles = roles.len(), "roles reordered");
     access::publish_changed(&state, server_id).await;
     Ok(Json(roles))
+}
+
+/// A role's colour as the audit log shows it: `null` for none.
+fn audit_color(color: &str) -> Option<&str> {
+    (color != "none").then_some(color)
 }
 
 /// The ids in `raw` when they are exactly the ids of `roles`, each once, in
