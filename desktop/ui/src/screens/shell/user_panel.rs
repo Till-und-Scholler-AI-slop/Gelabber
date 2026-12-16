@@ -140,6 +140,8 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx, rect: Rect, context: Option<Uuid>) {
     // on the avatar and the entry while a reply is unread.
     let feedback = crate::screens::feedback::enabled(ui.ctx(), app) == Some(true);
     let unread = feedback && crate::screens::feedback::unread(ui.ctx(), app) > 0;
+    // Operators (GEL-172): the same dot while reports or feedback wait.
+    let open = super::operator::open(ui.ctx(), app);
     // An update that waits for a click: its entry, and the same dot.
     let waiting = update::setup_view(ui.ctx()).and_then(|v| v.waiting().cloned());
 
@@ -149,6 +151,9 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx, rect: Rect, context: Option<Uuid>) {
     let mut profile_label = name.clone();
     if unread {
         profile_label = format!("{profile_label}, {}", shell::user_panel_feedback_unread());
+    }
+    if open > 0 {
+        profile_label = format!("{profile_label}, {}", shell::user_panel_operator_open(open));
     }
     if waiting.is_some() {
         profile_label = format!("{profile_label}, {}", gelabber_i18n::app::update_ready());
@@ -180,7 +185,7 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx, rect: Rect, context: Option<Uuid>) {
         under,
     );
     common::presence_dot(&painter, &theme, avatar, presence);
-    if unread || waiting.is_some() {
+    if unread || open > 0 || waiting.is_some() {
         // `.user-panel-avatar > .unread-dot`: top and right -1px, with a
         // 2px ring in the panel's colour.
         let center = pos2(avatar.right() + 1.0 - 4.0, avatar.top() - 1.0 + 4.0);
@@ -232,6 +237,7 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx, rect: Rect, context: Option<Uuid>) {
             Entries {
                 feedback,
                 unread,
+                open,
                 update: waiting,
             },
         );
@@ -292,10 +298,14 @@ impl MenuItem {
 
 /// The account menu's entries, in the web's order (`AccountMenu`):
 /// "Profil bearbeiten", "Feedback geben" while the instance takes feedback,
-/// "Betrieb" for operators, the app's own update that waits and "Instanz
-/// wechseln …", and after a line "Abmelden". No "Einstellungen": the gear
-/// is beside the avatar.
-fn menu_items(operator: bool, feedback: bool, update: Option<&Notice>) -> Vec<(MenuItem, String)> {
+/// "Betrieb" for operators (`Some` with what is open there), the app's own
+/// update that waits and "Instanz wechseln …", and after a line
+/// "Abmelden". No "Einstellungen": the gear is beside the avatar.
+fn menu_items(
+    operator: Option<i64>,
+    feedback: bool,
+    update: Option<&Notice>,
+) -> Vec<(MenuItem, String)> {
     let mut items = vec![(
         MenuItem::Profile,
         shell::user_panel_edit_profile().to_owned(),
@@ -303,8 +313,13 @@ fn menu_items(operator: bool, feedback: bool, update: Option<&Notice>) -> Vec<(M
     if feedback {
         items.push((MenuItem::Feedback, shell::user_panel_feedback().to_owned()));
     }
-    if operator {
-        items.push((MenuItem::Operator, shell::user_panel_operator().to_owned()));
+    if let Some(open) = operator {
+        let label = if open > 0 {
+            shell::user_panel_operator_open(open)
+        } else {
+            shell::user_panel_operator().to_owned()
+        };
+        items.push((MenuItem::Operator, label));
     }
     // The update and "Instanz wechseln …" are the desktop app's own.
     if let Some(notice) = update
@@ -347,6 +362,8 @@ fn account_step(key: egui::Key, at: usize, count: usize) -> Option<Option<usize>
 struct Entries {
     feedback: bool,
     unread: bool,
+    /// Open reports and feedback entries, for operators.
+    open: i64,
     /// An update that waits for a click ([`update::SetupView::waiting`]).
     update: Option<Notice>,
 }
@@ -364,7 +381,7 @@ fn account_menu(
     top: f32,
     width: f32,
     items: &[(MenuItem, String)],
-    unread: bool,
+    entries: &Entries,
 ) -> Option<MenuItem> {
     let theme = Theme::of(ui.ctx());
     let c = theme.c;
@@ -394,8 +411,13 @@ fn account_menu(
         }
         let item = Rect::from_min_size(pos2(left, y), Vec2::new(width, ITEM_H));
         let response = common::click(ui, item, item_id(*action));
-        let dotted = unread && *action == MenuItem::Feedback;
-        let name = if dotted {
+        let dotted = match action {
+            MenuItem::Feedback => entries.unread,
+            // Its name says the count already.
+            MenuItem::Operator => entries.open > 0,
+            _ => false,
+        };
+        let name = if dotted && *action == MenuItem::Feedback {
             feedback_label.as_str()
         } else {
             label.as_str()
@@ -418,10 +440,14 @@ fn account_menu(
         }
         if dotted {
             // `.unread-dot` with `margin-left: auto`: at the entry's right
-            // padding, centred on the line.
+            // padding, centred on the line, before the browser's mark.
+            let mut right = item.right() - 10.0;
+            if action.opens_browser() {
+                right -= external::ROOM;
+            }
             crate::screens::feedback::dialog::dot(
                 ui.painter(),
-                pos2(item.right() - 10.0 - 4.0, item.center().y),
+                pos2(right - 4.0, item.center().y),
                 c.accent,
             );
         }
@@ -809,7 +835,7 @@ fn account_popover(
     }
     let changed = draft.text.trim() != current;
     let items = menu_items(
-        app.session.operator(),
+        app.session.operator().then_some(entries.open),
         entries.feedback,
         entries.update.as_ref(),
     );
@@ -910,14 +936,7 @@ fn account_popover(
             }
             let menu_top = card.top() + card_h + 4.0;
             let chosen = mode_menu(ui, card.left(), menu_top, width, mode.mode, draft.asking);
-            let picked = account_menu(
-                ui,
-                card.left(),
-                menu_top + modes_h,
-                width,
-                &items,
-                entries.unread,
-            );
+            let picked = account_menu(ui, card.left(), menu_top + modes_h, width, &items, &entries);
             (save, chosen, picked)
         });
     match out {
@@ -1143,8 +1162,8 @@ mod tests {
     #[test]
     fn the_menu_keeps_the_web_order() {
         use super::MenuItem::*;
-        let order = |operator, feedback| -> Vec<super::MenuItem> {
-            super::menu_items(operator, feedback, None)
+        let order = |operator: bool, feedback| -> Vec<super::MenuItem> {
+            super::menu_items(operator.then_some(0), feedback, None)
                 .into_iter()
                 .map(|(item, _)| item)
                 .collect()
@@ -1162,6 +1181,90 @@ mod tests {
             order(true, true),
             [Profile, Feedback, Operator, SwitchServer, SignOut]
         );
+    }
+
+    /// "Betrieb" says how many reports and feedback entries are open
+    /// (GEL-172), and nothing while none are.
+    #[test]
+    fn betrieb_counts_what_is_open() {
+        let _locale = gelabber_i18n::on_this_thread(gelabber_i18n::Locale::De);
+        let label = |open| {
+            super::menu_items(Some(open), false, None)
+                .into_iter()
+                .find(|(item, _)| *item == super::MenuItem::Operator)
+                .map(|(_, label)| label)
+        };
+        assert_eq!(label(0).as_deref(), Some("Betrieb"));
+        assert_eq!(label(3).as_deref(), Some("Betrieb (3 offen)"));
+        let _locale = gelabber_i18n::on_this_thread(gelabber_i18n::Locale::En);
+        assert_eq!(label(1).as_deref(), Some("Operations (1 open)"));
+    }
+
+    /// An operator sees what waits in Betrieb (GEL-172): the dot on the
+    /// avatar and the entry, the count in both names; `oc` reads the
+    /// counts again at once, and with none open the dot goes. The overview's other
+    /// fields are not read.
+    #[test]
+    fn open_reports_and_feedback_show_for_operators() {
+        use std::sync::Arc;
+
+        use crate::app::testkit::HOME;
+
+        let _config = TempConfig::new("menu-operator-open");
+        let open = Arc::new(parking_lot::Mutex::new((2, 1)));
+        let answer = open.clone();
+        let api = FakeApi::with_gateway(true, move |method, path, _| match (method, path) {
+            ("GET", "/auth/session") => Some(Reply::json(serde_json::json!({
+                "user": crate::app::testkit::lena(), "csrf_token": "csrf", "operator": true
+            }))),
+            ("GET", "/operator") => Some(Reply::json(serde_json::json!({
+                "registration": "open", "mail": true, "mail_failing": false,
+                "open_reports": answer.lock().0, "open_feedback": answer.lock().1,
+                "report_mail": true, "warnings": [{"text": "MinIO", "docs": "deploy/README.md"}]
+            }))),
+            _ => crate::app::testkit::workspace(method, path),
+        });
+        let started = std::time::Instant::now();
+        let mut harness = launcher(&api, &format!("/s/{HOME}"));
+        wait_for_label(&mut harness, "Lena, Betrieb (3 offen)");
+        open_menu(&mut harness);
+        assert_eq!(
+            entries(&harness),
+            [
+                "Profil bearbeiten",
+                "Betrieb (3 offen)",
+                "Instanz wechseln …",
+                "Abmelden"
+            ]
+        );
+
+        wait_for(&mut harness, "the gateway", |_| {
+            api.gateway.subscribed(HOME, None)
+        });
+        *open.lock() = (0, 0);
+        api.gateway.push(serde_json::json!({"op": "oc"}));
+        wait_for_label(&mut harness, "Betrieb");
+        // Brought by `oc`: every read so far came after `started`, so the
+        // minute's read could not have.
+        assert!(started.elapsed() < super::super::operator::STALE);
+        assert!(harness.query_by_label_contains("offen").is_none());
+        let name = account_button(&harness, "Lena").and_then(|n| n.accesskit_node().label());
+        assert_eq!(name.as_deref(), Some("Lena"));
+    }
+
+    /// Everyone else never asks for the operator's counts.
+    #[test]
+    fn others_never_read_the_operator_counts() {
+        use crate::app::testkit::HOME;
+
+        let _config = TempConfig::new("menu-operator-none");
+        let api = operator_api(false);
+        let mut harness = launcher(&api, &format!("/s/{HOME}"));
+        open_menu(&mut harness);
+        wait_for_label(&mut harness, "Abmelden");
+        assert!(!api.saw("GET /operator"));
+        let name = account_button(&harness, "Lena").and_then(|n| n.accesskit_node().label());
+        assert_eq!(name.as_deref(), Some("Lena"));
     }
 
     /// `accountStep`: round the ends, ↑ on the first back to the field.

@@ -253,6 +253,15 @@ crate::strings! {
     preview_end = "Beenden" | "End";
 }
 
+/// "Betrieb (3 offen)": the user menu's way to the operator area while
+/// `count` reports and feedback entries are open (GEL-172).
+pub fn user_panel_operator_open(count: i64) -> String {
+    match get() {
+        Locale::De => format!("Betrieb ({count} offen)"),
+        Locale::En => format!("Operations ({count} open)"),
+    }
+}
+
 /// "Du wurdest aus Lounge entfernt." (web `removed.kickedFrom`).
 pub fn removed_kicked_from(server: &str) -> String {
     match get() {
