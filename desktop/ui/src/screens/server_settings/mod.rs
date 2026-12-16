@@ -394,6 +394,10 @@ pub fn page(ui: &mut Ui, app: &mut AppCtx, server: Uuid) {
     if app.client.with_state(|s| s.previewing(server)) {
         shown.retain(|id| *id != "gefahrenzone");
     }
+    let safety_served = safety::served(app.client.http().server_version().as_deref());
+    if !safety_served {
+        shown.retain(|id| *id != "sicherheit");
+    }
     let shows = |id: &str| shown.contains(&id);
     let languages = if directory_on && shows("verzeichnis") {
         crate::screens::discover::languages(&ctx, app)
@@ -425,7 +429,13 @@ pub fn page(ui: &mut Ui, app: &mut AppCtx, server: Uuid) {
         owner,
     );
     let requests = s.directory.pending();
-    safety::poll_loads(ui, app, &mut s.safety, server, manage || moderate || owner);
+    safety::poll_loads(
+        ui,
+        app,
+        &mut s.safety,
+        server,
+        safety_served && (manage || moderate || owner),
+    );
 
     // The anchor row: sticky at the top of the page's scroller, as the web's
     // `.server-settings-nav` in `.settings-scroll`, so a scroll offset, a
@@ -2871,6 +2881,12 @@ mod tests {
         let seen = log.clone();
         let inner = with_jonas(std::sync::Arc::default(), std::sync::Arc::default());
         let api = FakeApi::start(true, move |method, path, body| {
+            if (method, path) == ("GET", "/auth/session") {
+                return Some(Reply::json(serde_json::json!({
+                    "user": crate::app::testkit::lena(), "csrf_token": "csrf",
+                    "operator": false, "server_version": "0.20.0"
+                })));
+            }
             if path == format!("/servers/{HOME}/safety") {
                 seen.lock().push((method.into(), path.into(), body.into()));
                 return Some(Reply::json(serde_json::json!({
@@ -2906,6 +2922,44 @@ mod tests {
             sent,
             serde_json::json!({"mention_limit": 20, "blocked_name_words": ["spam"]})
         );
+    }
+
+    /// A v0.19 server has no `/safety` (GEL-154): no Sicherheit, no read,
+    /// the rest of the page as before. Remove in v0.21.
+    #[test]
+    fn a_v0_19_server_shows_no_safety() {
+        use crate::app::testkit::{FakeApi, HOME, Reply, launcher, wait_for_label};
+        use egui::accesskit::Role as A11y;
+        use egui_kittest::kittest::{NodeT, Queryable};
+        let _config = crate::platform::paths::testing::TempConfig::new("server-settings-no-safety");
+        let log = Log::default();
+        let seen = log.clone();
+        let inner = with_jonas(std::sync::Arc::default(), std::sync::Arc::default());
+        let api = FakeApi::start(true, move |method, path, body| {
+            if (method, path) == ("GET", "/auth/session") {
+                return Some(Reply::json(serde_json::json!({
+                    "user": crate::app::testkit::lena(), "csrf_token": "csrf",
+                    "operator": false, "server_version": "0.19.0"
+                })));
+            }
+            if path == format!("/servers/{HOME}/safety") {
+                seen.lock().push((method.into(), path.into(), body.into()));
+                return Some(Reply::error(404, "not_found"));
+            }
+            inner(method, path, body)
+        });
+        let mut harness = launcher(&api, &format!("/s/{HOME}/settings"));
+        wait_for_label(&mut harness, "Einladungen");
+        harness.run_steps(8);
+        assert!(
+            harness
+                .query_all_by_label("Sicherheit")
+                .all(|n| n.accesskit_node().role() != A11y::Link)
+        );
+        assert!(logged(&log, "GET", &format!("/servers/{HOME}/safety")).is_empty());
+        assert!(!safety::served(None));
+        assert!(!safety::served(Some("0.19.3")));
+        assert!(safety::served(Some("0.20.0")));
     }
 
     /// `serverSettingsSections`: who sees which section, with the

@@ -131,6 +131,12 @@ fn reload(app: &crate::app::AppCtx, s: &mut Safety, server: Uuid) {
 
 /// Reads the limits once the page opens, for whom may (`reads`:
 /// `manage_server` or `moderate_members`), and takes the answers.
+/// Whether the server of `version` has `/safety` (v0.20); one that named
+/// none yet counts as old. Serves v0.19 servers; remove in v0.21.
+pub(super) fn served(version: Option<&str>) -> bool {
+    version.is_some_and(|v| gelabber_client::version::at_least(v, 0, 20))
+}
+
 pub(super) fn poll_loads(
     ui: &Ui,
     app: &crate::app::AppCtx,
