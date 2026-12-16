@@ -599,53 +599,35 @@ impl Server {
             .any(|p| self.can(*p))
     }
 
-    /// Whether the caller may create invite links here (GEL-327). A server
-    /// before v0.19 has no `create_invites` and lets every member invite;
-    /// one that has not named its version yet counts as such, and refuses
-    /// a link it does not allow. Serves v0.18 servers; remove in v0.20.
-    pub fn may_invite(&self, server_version: Option<&str>) -> bool {
+    /// Whether the caller may create invite links here (GEL-327).
+    pub fn may_invite(&self) -> bool {
         self.can(Permission::CreateInvites)
-            || !server_version.is_some_and(|v| crate::version::at_least(v, 0, 19))
     }
 
     /// Whether the caller may add a reaction here (GEL-329); taking one's
-    /// own away needs no flag. A server before v0.19 has no
-    /// `add_reactions` and lets react whoever may write; one that has not
-    /// named its version yet counts as such.
-    /// Serves v0.18 servers; remove in v0.20.
-    pub fn may_react(&self, server_version: Option<&str>) -> bool {
+    /// own away needs no flag.
+    pub fn may_react(&self) -> bool {
         self.can(Permission::AddReactions)
-            || (self.can(Permission::SendMessages)
-                && !server_version.is_some_and(|v| crate::version::at_least(v, 0, 19)))
     }
 
     /// Whether the caller sees channels at all (GEL-103): the owner and
-    /// administrators always, everyone else through `view_channels`. A
-    /// server before v0.19 has no such flag and shows its channels to
-    /// everyone; one that has not named its version yet counts as such.
-    /// Serves v0.18 servers; remove in v0.20.
-    pub fn views_channels(&self, server_version: Option<&str>) -> bool {
+    /// administrators always, everyone else through `view_channels`.
+    pub fn views_channels(&self) -> bool {
         self.role == Role::Owner
             || self.can(Permission::Administrator)
             || self.can(Permission::ViewChannels)
-            || !server_version.is_some_and(|v| crate::version::at_least(v, 0, 19))
     }
 
     /// What the caller may do in the call's voice channel (GEL-84), where
     /// `channel` says whether they talk there ([`ServerDetail::talks_in`],
-    /// GEL-92). A server before v0.19 has no `speak`, `camera` or
-    /// `voice_activity` and lets whoever may join speak, show the camera
-    /// and use voice activity; one that has not named its version yet
-    /// counts as such. Serves v0.18 servers; remove in v0.20.
-    pub fn voice_rights(&self, server_version: Option<&str>, channel: &Talk) -> VoiceRights {
-        let old = !server_version.is_some_and(|v| crate::version::at_least(v, 0, 19));
-        let held = |flag| self.can(flag) || (old && self.can(Permission::JoinVoice));
-        let speak = held(Permission::Speak);
+    /// GEL-92).
+    pub fn voice_rights(&self, channel: &Talk) -> VoiceRights {
+        let speak = self.can(Permission::Speak);
         VoiceRights {
             speak: speak && channel.talks(),
             speak_limited: speak && !channel.talks(),
-            camera: held(Permission::Camera),
-            voice_activity: held(Permission::VoiceActivity),
+            camera: self.can(Permission::Camera),
+            voice_activity: self.can(Permission::VoiceActivity),
         }
     }
 }
@@ -694,8 +676,8 @@ impl ServerDetail {
     /// Whether `me`, the signed-in user, talks in `channel` (GEL-92, the
     /// server's rule): the owner and holders of `administrator` always,
     /// everyone in a channel not `send_limited`, else holders of one of
-    /// its `send_role_ids`. A channel this detail does not list, or one
-    /// from a server before v0.19, which sends no list, holds nobody back.
+    /// its `send_role_ids`. A channel this detail does not list holds
+    /// nobody back.
     pub fn talks_in(&self, channel: Uuid, me: Uuid) -> Talk {
         let Some(channel) = self
             .channels
@@ -842,13 +824,11 @@ pub struct ServerRole {
     pub permissions: Vec<Permission>,
     pub position: i32,
     /// "In der Mitgliederliste getrennt anzeigen" (GEL-321): online holders
-    /// are listed under the role. A v0.18 server sends none; remove the
-    /// default in v0.20.
+    /// are listed under the role.
     #[serde(default)]
     pub hoist: bool,
     /// "Jeder darf diese Rolle erwähnen" (GEL-107): `<@&id>` reaches its
     /// holders whoever writes it, not only who holds `mention_everyone`.
-    /// A v0.18 server sends none; remove the default in v0.20.
     #[serde(default)]
     pub mentionable: bool,
     pub created_at: Timestamp,
@@ -862,8 +842,7 @@ pub struct Category {
     pub created_at: Timestamp,
     /// Who sees it, as a channel's `limited` and `role_ids` (GEL-95). New
     /// channels in it start with its lists; channels already in it keep
-    /// theirs. A v0.18 server sends none of the four fields, and the
-    /// category is open; remove the defaults in v0.20.
+    /// theirs.
     #[serde(default)]
     pub limited: bool,
     #[serde(default)]
@@ -901,15 +880,13 @@ pub struct Channel {
     /// The roles a limited channel is for; empty when it is not limited.
     pub role_ids: Vec<Uuid>,
     /// The single members a limited channel is opened to besides its roles
-    /// (GEL-99), by user id; empty when it is not limited. A v0.18 server
-    /// sends none; remove the default in v0.20.
+    /// (GEL-99), by user id; empty when it is not limited.
     #[serde(default)]
     pub member_ids: Vec<Uuid>,
     /// Only the owner, administrators and holders of one of
     /// `send_role_ids` write in it (a text channel) or speak in it (a voice
     /// channel; GEL-92), whoever else sees it. It stays limited when its
-    /// last role is deleted. A v0.18 server sends neither field, and holds
-    /// nobody back; remove the defaults in v0.20.
+    /// last role is deleted.
     #[serde(default)]
     pub send_limited: bool,
     /// The roles of a `send_limited` channel; empty when it is not.
@@ -1260,9 +1237,8 @@ pub struct ChannelPatch {
 /// (`send_limited`, `send_role_ids`, GEL-92). A list is touched when any
 /// of its fields is given; an absent field keeps what the channel has
 /// (create: nothing). A flag left out follows the ids: none open the list.
-/// From v0.19 a client sends every field of a list that changed, so
-/// `limited: true` with no ids is "Nur Inhaber" (GEL-99); a v0.18 server
-/// reads only the role ids, where `[]` opens the list.
+/// A client sends every field of a list that changed, so `limited: true`
+/// with no ids is "Nur Inhaber" (GEL-99).
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct ChannelLists {
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -1502,7 +1478,7 @@ pub struct Message {
     #[serde(default)]
     pub mention_everyone: bool,
     /// The roles the message mentioned with effect (GEL-107), in text
-    /// order. A v0.18 server sends none; remove the default in v0.20.
+    /// order.
     #[serde(default, deserialize_with = "lenient_vec")]
     pub mention_roles: Vec<Uuid>,
     #[serde(default, skip_serializing_if = "Option::is_none")]

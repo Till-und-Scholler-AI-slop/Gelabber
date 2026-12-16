@@ -15,7 +15,6 @@ use parking_lot::Mutex;
 use uuid::Uuid;
 
 use crate::app::AppCtx;
-use crate::route::OLD_OPERATOR_PAGES;
 use crate::screens::auth::layout;
 use crate::task::{Pending, poll};
 use crate::theme::space;
@@ -40,16 +39,9 @@ pub fn is_page(page: Option<&str>) -> bool {
 }
 
 /// The web client's address of `page` (the default page for `None`) that
-/// the browser opens: the old `/betrieb/<page>`, the only one a server one
-/// minor version older knows, and which a newer one forwards. remove in
-/// v0.18: then every server knows `/operator/<page>`.
+/// the browser opens.
 pub fn web_path(page: Option<&str>) -> String {
-    let page = page.unwrap_or(DEFAULT_PAGE);
-    let old = OLD_OPERATOR_PAGES
-        .iter()
-        .find(|(_, new)| *new == page)
-        .map_or(page, |(old, _)| old);
-    format!("/betrieb/{old}")
+    format!("/operator/{}", page.unwrap_or(DEFAULT_PAGE))
 }
 
 /// Opens `path` of the server's web client (e.g. [`web_path`]) in the
@@ -195,20 +187,16 @@ mod tests {
         }
     }
 
-    /// The browser gets the old address of every page, which servers one
-    /// minor version older still serve and newer ones forward.
+    /// The browser gets the page's `/operator/<page>` address.
     #[test]
-    fn the_browser_opens_the_old_address() {
-        assert_eq!(super::web_path(None), "/betrieb/server");
-        for (page, old) in [
-            ("invites", "/betrieb/einladungen"),
-            ("accounts", "/betrieb/konten"),
-            ("servers", "/betrieb/server"),
-            ("reports", "/betrieb/meldungen"),
-            ("feedback", "/betrieb/feedback"),
-            ("usage", "/betrieb/auslastung"),
-        ] {
-            assert_eq!(super::web_path(Some(page)), old, "{page}");
+    fn the_browser_opens_the_operator_address() {
+        assert_eq!(super::web_path(None), "/operator/servers");
+        for page in super::PAGES {
+            assert_eq!(
+                super::web_path(Some(page)),
+                format!("/operator/{page}"),
+                "{page}"
+            );
         }
     }
 }

@@ -162,7 +162,7 @@ impl Client {
                     nonce: Some(nonce),
                 };
                 // A repeated nonce answers 200 with the message saved
-                // before (v0.18 on): the same as a 201 here.
+                // before: the same as a 201 here.
                 http.create_message(channel, &body)
                     .await
                     .map_err(|e| (SendStage::Bind, e))

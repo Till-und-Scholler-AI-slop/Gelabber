@@ -479,8 +479,7 @@ fn greet(
     let mark = ui.interact(tag, Id::unique("overview-all-read"), egui::Sense::hover());
     crate::widgets::announce(&mark, egui::Role::Label, label);
     bottom = bottom.max(tag.bottom());
-    let version = app.client.http().server_version();
-    if detail.members.len() == 1 && detail.server.may_invite(version.as_deref()) {
+    if detail.members.len() == 1 && detail.server.may_invite() {
         bottom = alone(ui, theme, detail, left, bottom + 10.0, width);
     }
     bottom

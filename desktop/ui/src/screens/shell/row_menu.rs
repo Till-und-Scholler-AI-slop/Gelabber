@@ -467,16 +467,12 @@ fn entries(app: &AppCtx, owner: &Owner) -> Vec<Entry> {
             ));
         }
         Owner::Server(id, _) => {
-            let version = app.client.http().server_version();
             // A preview of the server as a role (GEL-110) changes nothing:
             // no invite and no leaving, as in the channel list's menu.
             let previewing = app.client.with_state(|s| s.previewing(*id));
             let (owner, can_invite) = app.client.with_state(|s| {
                 s.server(*id).map_or((false, false), |me| {
-                    (
-                        me.role == gelabber_client::Role::Owner,
-                        me.may_invite(version.as_deref()),
-                    )
+                    (me.role == gelabber_client::Role::Owner, me.may_invite())
                 })
             });
             if !previewing {

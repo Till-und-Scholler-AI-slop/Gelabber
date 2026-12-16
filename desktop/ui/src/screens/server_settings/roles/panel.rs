@@ -10,8 +10,7 @@ use super::members::{members_tab, shown_holders};
 use super::switches::{permission_row, switches};
 use super::writes::{request, write_color, write_toggle};
 use super::{
-    Choice, Flip, NameField, Offer, Roles, Tab, Toggle, Write, color_name, duplicate_name,
-    may_create,
+    Choice, Flip, NameField, Roles, Tab, Toggle, Write, color_name, duplicate_name, may_create,
 };
 use crate::app::AppCtx;
 use crate::rules::{FormErrors, ROLE_NAME_MAX, field_message, validate_role_name};
@@ -42,15 +41,14 @@ pub(super) fn group_label(ui: &mut Ui, label: &str) {
     ui.add_space(8.0);
 }
 
-pub(super) fn owner_panel(ui: &mut Ui, offer: Offer) {
+pub(super) fn owner_panel(ui: &mut Ui) {
     let theme = Theme::of(ui.ctx());
     panel_header(ui, role_texts::owner(), 0.0);
     ui.add_space(16.0);
     let w = ui.available_width();
     controls::paragraph(ui, texts::roles_owner_text(), text::BODY, theme.c.muted, w);
     ui.add_space(16.0);
-    let offered = |p| offer.shows(p);
-    switches(ui, "owner", offered, |_| true, |_| None, |_| None, true);
+    switches(ui, "owner", |_| true, |_| true, |_| None, |_| None, true);
 }
 
 pub(super) fn base_panel(
@@ -59,7 +57,6 @@ pub(super) fn base_panel(
     r: &mut Roles,
     (actor, detail): (Uuid, &ServerDetail),
     in_voice: &HashSet<Uuid>,
-    offer: Offer,
 ) {
     panel_header(ui, role_texts::base(), 0.0);
     ui.add_space(16.0);
@@ -68,7 +65,7 @@ pub(super) fn base_panel(
     if let Some(flag) = switches(
         ui,
         "base",
-        |p| p != Permission::Administrator && offer.shows(p),
+        |p| p != Permission::Administrator,
         |p| current.contains(&p),
         |_| None,
         |p| switch_lock(actor, Choice::Base, p, detail),
@@ -92,18 +89,13 @@ pub(super) fn custom_panel(
     (actor, detail): (Uuid, &ServerDetail),
     in_voice: &HashSet<Uuid>,
     role: &ServerRole,
-    offer: Offer,
 ) {
     let delete_locked = delete_lock(actor, role, detail);
     let duplicate_locked = duplicate_lock(actor, role, detail);
     let label = texts::roles_delete();
     let button_w = |label: &str| Block::single(ui, label, text::UI, Color32::WHITE).width() + 26.0;
     let bw = button_w(label);
-    let dw = if offer.duplicate {
-        button_w(texts::roles_duplicate()) + 8.0
-    } else {
-        0.0
-    };
+    let dw = button_w(texts::roles_duplicate()) + 8.0;
     let header = panel_header(ui, &role.name, bw + dw);
     let br = Rect::from_min_size(pos2(header.right() - bw, header.top()), vec2(bw, 32.0));
     let delete = controls::place(ui, UiBuilder::new().max_rect(br), |ui| {
@@ -115,28 +107,26 @@ pub(super) fn custom_panel(
         )
         .clicked()
     });
-    if offer.duplicate {
-        let dr = Rect::from_min_size(pos2(br.left() - dw, header.top()), vec2(dw - 8.0, 32.0));
-        let blocked = duplicate_locked.is_some() || !may_create(r, detail);
-        let clicked = controls::place(ui, UiBuilder::new().max_rect(dr), |ui| {
-            let button = Button::new(texts::roles_duplicate())
-                .small()
-                .variant(ButtonVariant::Outline)
-                .disabled(blocked);
-            match duplicate_locked {
-                Some(lock) => ui
-                    .add(button.unavailable_focusable())
-                    .on_hover_text(lock.note()),
-                None => ui.add(button),
-            }
-            .clicked()
-        });
-        if clicked && !blocked {
-            r.reset_line();
-            let name = duplicate_name(&detail.roles, &role.name);
-            r.track(app, detail.server.id, Write::Create(name.clone()));
-            app.client.duplicate_role(detail.server.id, role.id, name);
+    let dr = Rect::from_min_size(pos2(br.left() - dw, header.top()), vec2(dw - 8.0, 32.0));
+    let blocked = duplicate_locked.is_some() || !may_create(r, detail);
+    let clicked = controls::place(ui, UiBuilder::new().max_rect(dr), |ui| {
+        let button = Button::new(texts::roles_duplicate())
+            .small()
+            .variant(ButtonVariant::Outline)
+            .disabled(blocked);
+        match duplicate_locked {
+            Some(lock) => ui
+                .add(button.unavailable_focusable())
+                .on_hover_text(lock.note()),
+            None => ui.add(button),
         }
+        .clicked()
+    });
+    if clicked && !blocked {
+        r.reset_line();
+        let name = duplicate_name(&detail.roles, &role.name);
+        r.track(app, detail.server.id, Write::Create(name.clone()));
+        app.client.duplicate_role(detail.server.id, role.id, name);
     }
     // Why the role or its deletion is off: a role ranked too high, or one
     // whose deletion would take the actor's own `manage_server`.
@@ -180,7 +170,7 @@ pub(super) fn custom_panel(
     ui.add_space(16.0);
     match r.tab {
         Tab::Settings => {
-            settings_tab(ui, app, r, (actor, detail), in_voice, role, offer);
+            settings_tab(ui, app, r, (actor, detail), in_voice, role);
             ui.add_space(24.0);
             super::reach::reach(ui, app, detail, Some(role.id));
         }
@@ -200,7 +190,6 @@ fn settings_tab(
     (actor, detail): (Uuid, &ServerDetail),
     in_voice: &HashSet<Uuid>,
     role: &ServerRole,
-    offer: Offer,
 ) {
     let server = detail.server.id;
     let locked = role_lock(actor, role, detail).is_some();
@@ -293,7 +282,7 @@ fn settings_tab(
     // "Farbe": the swatches as a radio group.
     group_label(ui, texts::roles_color_label());
     let current = r.color(role);
-    if let Some(color) = swatches(ui, role.id, current, offer.colors, locked)
+    if let Some(color) = swatches(ui, role.id, current, locked)
         && color != current
     {
         write_color(app, r, server, role.id, color, Some(current));
@@ -364,7 +353,7 @@ fn settings_tab(
     if let Some(flag) = switches(
         ui,
         role.id,
-        |p| offer.shows(p),
+        |_| true,
         |p| flags.contains(&p),
         fixed,
         lock,
@@ -383,22 +372,16 @@ fn settings_tab(
 /// in as many rows as the width needs; the chosen one gets a ring,
 /// `disabled` ones are faded. "Keine Farbe" is an empty circle with a
 /// stroke across. Returns the one clicked.
-fn swatches(
-    ui: &mut Ui,
-    role: Uuid,
-    current: RoleColor,
-    colors: &[RoleColor],
-    disabled: bool,
-) -> Option<RoleColor> {
+fn swatches(ui: &mut Ui, role: Uuid, current: RoleColor, disabled: bool) -> Option<RoleColor> {
     let theme = Theme::of(ui.ctx());
     let c = &theme.c;
     let width = ui.available_width();
     let per_row = (((width + 10.0) / 36.0).floor() as usize).max(1);
-    let rows = colors.len().div_ceil(per_row);
+    let rows = RoleColor::ALL.len().div_ceil(per_row);
     let height = rows as f32 * 36.0 - 10.0;
     let (area, _) = ui.allocate_exact_size(vec2(width, height), Sense::hover());
     let mut picked = None;
-    for (i, color) in colors.iter().copied().enumerate() {
+    for (i, color) in RoleColor::ALL.into_iter().enumerate() {
         let rect = Rect::from_min_size(
             pos2(
                 area.left() + (i % per_row) as f32 * 36.0,

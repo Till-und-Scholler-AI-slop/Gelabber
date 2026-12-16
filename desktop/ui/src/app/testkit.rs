@@ -659,7 +659,7 @@ pub fn member_workspace(method: &str, path: &str) -> Option<Reply> {
         _ => return Some(reply),
     };
     server["role"] = json!("member");
-    server["permissions"] = json!(["create_invites"]);
+    server["permissions"] = json!(["view_channels", "create_invites"]);
     Some(reply)
 }
 

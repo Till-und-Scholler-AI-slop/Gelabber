@@ -1524,8 +1524,8 @@ mod tests {
     }
 
     /// "Betrieb" is in the menu for operators only, after the profile, and
-    /// opens the servers page in the browser, at its old address (see
-    /// `operator::web_path`); the app stays where it was.
+    /// opens the servers page in the browser (see `operator::web_path`);
+    /// the app stays where it was.
     #[test]
     fn betrieb_shows_for_operators_and_opens_the_browser() {
         use crate::app::testkit::HOME;
@@ -1562,7 +1562,10 @@ mod tests {
         assert_eq!(description(&harness, "Profil bearbeiten"), None);
         click_role(&mut harness, Role::MenuItem, "Betrieb");
         wait_for(&mut harness, "the browser", |_| !opened.opened().is_empty());
-        assert_eq!(opened.opened(), [format!("{}/betrieb/server", api.origin)]);
+        assert_eq!(
+            opened.opened(),
+            [format!("{}/operator/servers", api.origin)]
+        );
         harness.run_steps(3);
         assert!(harness.query_by_label("Abmelden").is_none());
         let route = harness.state_mut().app().unwrap().nav().route().clone();
@@ -1650,8 +1653,7 @@ mod tests {
     }
 
     /// `/operator/{page}`: operators get the hand-off card, which opens the
-    /// same page in the browser at its old address, the only one a server
-    /// one minor version older knows; anyone else meets "not found".
+    /// same page in the browser; anyone else meets "not found".
     #[test]
     fn betrieb_in_the_app_hands_off_to_the_browser() {
         let _config = TempConfig::new("route-operator");
@@ -1663,7 +1665,7 @@ mod tests {
         wait_for(&mut harness, "the browser", |_| !opened.opened().is_empty());
         assert_eq!(
             opened.opened(),
-            [format!("{}/betrieb/meldungen", api.origin)]
+            [format!("{}/operator/reports", api.origin)]
         );
 
         let api = operator_api(false);

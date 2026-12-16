@@ -56,17 +56,12 @@ pub struct StartNote {
 }
 
 impl StartNote {
-    /// The start of `channel` for the signed-in user (`detail.server`) on a
-    /// server of `version`, `empty` while it has no message: whom it is
+    /// The start of `channel` for the signed-in user (`detail.server`),
+    /// `empty` while it has no message: whom it is
     /// for when limited; "Kanal bearbeiten" for whoever manages channels;
     /// "Leute einladen" in an empty channel while the user is the server's
     /// only member and may invite.
-    pub fn of(
-        detail: &ServerDetail,
-        channel: &Channel,
-        empty: bool,
-        version: Option<&str>,
-    ) -> Self {
+    pub fn of(detail: &ServerDetail, channel: &Channel, empty: bool) -> Self {
         let audience = List::See.of(channel).map(|held| {
             let names = access::names(&held, &detail.roles, &detail.members);
             if names.is_empty() {
@@ -82,10 +77,7 @@ impl StartNote {
         let alone = detail.members.len() == 1;
         let actions = [
             (manages, StartAction::EditChannel),
-            (
-                empty && alone && me.may_invite(version),
-                StartAction::Invite,
-            ),
+            (empty && alone && me.may_invite(), StartAction::Invite),
         ]
         .into_iter()
         .filter_map(|(shown, action)| shown.then_some(action))
@@ -123,8 +115,6 @@ mod tests {
     use super::*;
     use crate::app::testkit::{HOME, LENA, SPIELE, workspace};
 
-    const V19: Option<&str> = Some("0.19.0");
-
     /// Wohnzimmer as Lena, its owner and only member, sees it.
     fn wohnzimmer() -> ServerDetail {
         serde_json::from_value(workspace("GET", &format!("/servers/{HOME}")).unwrap().body).unwrap()
@@ -158,7 +148,7 @@ mod tests {
         let d = wohnzimmer();
         let spiele = channel(&d, "spiele");
         assert_eq!(spiele.id.to_string(), SPIELE);
-        let audience = StartNote::of(&d, &spiele, false, V19).audience.unwrap();
+        let audience = StartNote::of(&d, &spiele, false).audience.unwrap();
         assert_eq!(
             audience.line(),
             "Dieser Kanal ist für Moderation, Stammgäste."
@@ -167,25 +157,25 @@ mod tests {
         let mut with_lena = spiele.clone();
         with_lena.member_ids = vec![LENA.parse().unwrap()];
         assert_eq!(
-            StartNote::of(&d, &with_lena, false, V19).audience,
+            StartNote::of(&d, &with_lena, false).audience,
             Some(Audience::Names("Moderation, Stammgäste, Lena".into()))
         );
         // Nobody left: the owner's.
         let mut owner_only = spiele.clone();
         owner_only.role_ids.clear();
-        let audience = StartNote::of(&d, &owner_only, false, V19).audience.unwrap();
+        let audience = StartNote::of(&d, &owner_only, false).audience.unwrap();
         assert_eq!(audience, Audience::OwnerOnly);
         assert_eq!(audience.line(), "Dieser Kanal ist nur für den Inhaber.");
         // A deleted role is not named; none left reads the same.
         let mut gone = d.clone();
         gone.roles.clear();
         assert_eq!(
-            StartNote::of(&gone, &spiele, false, V19).audience,
+            StartNote::of(&gone, &spiele, false).audience,
             Some(Audience::OwnerOnly)
         );
         // An open channel says nothing.
         assert_eq!(
-            StartNote::of(&d, &channel(&d, "allgemein"), false, V19).audience,
+            StartNote::of(&d, &channel(&d, "allgemein"), false).audience,
             None
         );
     }
@@ -195,7 +185,7 @@ mod tests {
         let d = wohnzimmer();
         let allgemein = channel(&d, "allgemein");
         let edit = |d: &ServerDetail| {
-            StartNote::of(d, &allgemein, false, V19)
+            StartNote::of(d, &allgemein, false)
                 .actions
                 .contains(&StartAction::EditChannel)
         };
@@ -209,27 +199,26 @@ mod tests {
     fn invite_is_offered_in_an_empty_channel_of_a_server_of_one() {
         let d = wohnzimmer();
         let allgemein = channel(&d, "allgemein");
-        let invite = |d: &ServerDetail, empty, version| {
-            StartNote::of(d, &allgemein, empty, version)
+        let invite = |d: &ServerDetail, empty| {
+            StartNote::of(d, &allgemein, empty)
                 .actions
                 .contains(&StartAction::Invite)
         };
-        assert!(invite(&d, true, V19));
+        assert!(invite(&d, true));
         assert_eq!(
-            StartNote::of(&d, &allgemein, true, V19).actions,
+            StartNote::of(&d, &allgemein, true).actions,
             [StartAction::EditChannel, StartAction::Invite]
         );
-        assert!(!invite(&d, false, V19), "a message was written");
+        assert!(!invite(&d, false), "a message was written");
         let mut two = d.clone();
         two.members.push(two.members[0].clone());
         two.members[1].user_id = Uuid::from_u128(0x4b);
-        assert!(!invite(&two, true, V19), "someone else is here");
-        // Without `create_invites`; a v0.18 server lets everyone invite.
+        assert!(!invite(&two, true), "someone else is here");
+        // Without `create_invites`.
         let mut shy = d.clone();
         shy.server
             .permissions
             .retain(|p| *p != Permission::CreateInvites);
-        assert!(!invite(&shy, true, V19));
-        assert!(invite(&shy, true, Some("0.18.4")));
+        assert!(!invite(&shy, true));
     }
 }

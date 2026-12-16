@@ -509,14 +509,12 @@ impl Inner {
     /// preview of the server (GEL-110) does not change the running call:
     /// it reads the server as the API sent it.
     pub(crate) fn rights_in(&self, server: Uuid, channel: Uuid) -> Option<VoiceRights> {
-        let version = self.client.http().server_version();
         self.client.with_state(|s| {
             let talk = match (s.raw_detail(server), s.me()) {
                 (Some(detail), Some(me)) => detail.talks_in(channel, me.id),
                 _ => Talk::Yes,
             };
-            s.raw_server(server)
-                .map(|v| v.voice_rights(version.as_deref(), &talk))
+            s.raw_server(server).map(|v| v.voice_rights(&talk))
         })
     }
 
