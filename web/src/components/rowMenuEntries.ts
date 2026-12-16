@@ -32,6 +32,9 @@ export type LeafEntry =
       /** Shown dimmed and does nothing, e.g. marking read with nothing
        * unread. */
       disabled?: boolean;
+      /** What choosing it does, at the end of the line, e.g. "Entfernen"
+       * beside a name. */
+      action?: string;
       onSelect: () => void;
     }
   | { kind: "radio"; label: string; checked: boolean; onSelect: () => void }

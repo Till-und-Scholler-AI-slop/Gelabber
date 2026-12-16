@@ -43,6 +43,12 @@
 .shell-menu-count {
   margin-left: auto;
 }
+/* "Entfernen" beside a name (GEL-149). */
+.shell-menu-action {
+  margin-left: auto;
+  flex-shrink: 0;
+  color: var(--lr-danger);
+}
 .shell-menu-item.is-danger,
 .shell-menu-item.is-danger > svg {
   color: var(--lr-danger);

@@ -14,25 +14,43 @@ export type ReactionIntent = {
   scope: ScopeStamp;
 };
 
-/** Only the current user's vote is optimistic; content and other votes stay live. */
+/** A moderator taking `emoji` off a message (GEL-149): the reaction of
+ *  `of`, or everyone's when `of` is `null`. */
+export type ReactionRemoval = {
+  emoji: string;
+  of: string | null;
+  scope: ScopeStamp;
+};
+
+/** Only the current user's vote and removal are optimistic; content and
+ *  other votes stay live. */
 export function displayedReactions(
   reactions: Reaction[],
   userId: string,
   intent?: ReactionIntent,
+  removal?: ReactionRemoval,
 ): Reaction[] {
   const result = reactions.map((reaction) => ({
     ...reaction,
     user_ids: [...new Set(reaction.user_ids)],
   }));
-  if (!intent || intent.scope.userId !== userId) return result;
-  let row = result.find((reaction) => reaction.emoji === intent.emoji);
-  if (!row && intent.add) {
-    row = { emoji: intent.emoji, user_ids: [] };
-    result.push(row);
+  if (intent && intent.scope.userId === userId) {
+    const { emoji, add } = intent;
+    let row = result.find((reaction) => reaction.emoji === emoji);
+    if (!row && add) {
+      row = { emoji, user_ids: [] };
+      result.push(row);
+    }
+    if (row) {
+      row.user_ids = row.user_ids.filter((id) => id !== userId);
+      if (add) row.user_ids.push(userId);
+    }
   }
-  if (row) {
-    row.user_ids = row.user_ids.filter((id) => id !== userId);
-    if (intent.add) row.user_ids.push(userId);
+  if (removal && removal.scope.userId === userId) {
+    const { emoji, of } = removal;
+    const row = result.find((reaction) => reaction.emoji === emoji);
+    if (row)
+      row.user_ids = row.user_ids.filter((id) => of !== null && id !== of);
   }
   return result.filter((reaction) => reaction.user_ids.length > 0);
 }
@@ -80,16 +98,50 @@ export function reactionMutationOptions(
         },
       ).then(wholeMessage);
     },
-    onSuccess: (message: Message, intent: ReactionIntent) => {
-      if (stampHolds(intent.scope)) {
+    ...answered(client, channelId, "reactions.notSaved"),
+  };
+}
+
+/** A moderator's removal (`manage_messages`, GEL-149). */
+export function removalMutationOptions(
+  client: QueryClient,
+  channelId: string,
+  messageId: string,
+) {
+  return {
+    mutationFn: async (removal: ReactionRemoval) => {
+      if (!stampHolds(removal.scope) || messageId.startsWith("tmp:"))
+        throw new DOMException("Session changed", "AbortError");
+      const path = `/messages/${messageId}/reactions/${encodeURIComponent(removal.emoji)}`;
+      return api<unknown>(
+        removal.of === null
+          ? `${path}/all`
+          : `${path}/users/${encodeURIComponent(removal.of)}`,
+        { method: "DELETE" },
+      ).then(wholeMessage);
+    },
+    ...answered(client, channelId, "reactions.notRemoved"),
+  };
+}
+
+/** What a vote's or a removal's answer does to the cache: the message
+ *  replaces its older revisions; a failure says `failed` and reloads. */
+function answered(
+  client: QueryClient,
+  channelId: string,
+  failed: "reactions.notSaved" | "reactions.notRemoved",
+) {
+  return {
+    onSuccess: (message: Message, { scope }: { scope: ScopeStamp }) => {
+      if (stampHolds(scope)) {
         applyMessageEdited(
           client,
-          intent.scope.userId,
-          intent.scope.generation,
+          scope.userId,
+          scope.generation,
           channelId,
           message,
         );
-        const prefix = ["user", intent.scope.userId, intent.scope.generation];
+        const prefix = ["user", scope.userId, scope.generation];
         const update = (row: Message) =>
           row.id === message.id &&
           (row.revision ?? 0) <= (message.revision ?? 0)
@@ -109,18 +161,18 @@ export function reactionMutationOptions(
           );
       }
     },
-    onError: (error: Error, intent: ReactionIntent) => {
-      if (!stampHolds(intent.scope)) return;
+    onError: (error: Error, { scope }: { scope: ScopeStamp }) => {
+      if (!stampHolds(scope)) return;
       // The message, its conversation or your access to it is gone.
       notifyError(
         error,
-        translate(chat, "reactions.notSaved"),
+        translate(chat, failed),
         translate(chat, "reactions.gone"),
       );
       void client.invalidateQueries({
         queryKey: messageKeys.channel(
-          intent.scope.userId,
-          intent.scope.generation,
+          scope.userId,
+          scope.generation,
           channelId,
         ),
       });

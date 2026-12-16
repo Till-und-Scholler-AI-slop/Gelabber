@@ -125,6 +125,26 @@ describe("an audit entry's text", () => {
     expect(auditText(lifted).sentence).toBe("Ada lifted Bob’s timeout");
   });
 
+  it("says whose reaction a moderator removed, or that all of one emoji went (GEL-149)", () => {
+    const one = entry({
+      action: "message.reaction_remove",
+      user: bob,
+      target: { id: "m1", name: "😀" },
+    });
+    const all = entry({
+      action: "message.reaction_clear",
+      target: { id: "m1", name: "😀" },
+    });
+    expect(auditText(one)).toEqual({
+      sentence: "Ada hat die Reaktion 😀 von Bob entfernt",
+      changes: [],
+    });
+    expect(auditText(all).sentence).toBe("Ada hat alle Reaktionen 😀 entfernt");
+    setLocale("en", { persist: false });
+    expect(auditText(one).sentence).toBe("Ada removed Bob’s 😀 reaction");
+    expect(auditText(all).sentence).toBe("Ada removed all 😀 reactions");
+  });
+
   it("says Gelöschtes Konto for a deleted actor or member", () => {
     const kick = entry({ action: "member.kick", actor: null, user: null });
     expect(auditText(kick).sentence).toBe(

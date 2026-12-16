@@ -89,6 +89,7 @@ type RowProps = {
   canSend?: boolean;
   canReact?: boolean;
   canDelete?: boolean;
+  canModerate?: boolean;
   readOnly?: boolean;
 };
 
@@ -100,6 +101,7 @@ function rowElement(
     canSend = true,
     canReact = true,
     canDelete = true,
+    canModerate = false,
     readOnly = false,
   }: RowProps = {},
   onEdit: () => void = () => {},
@@ -113,6 +115,7 @@ function rowElement(
         canSend={canSend}
         canReact={canReact}
         canDelete={canDelete}
+        canModerate={canModerate}
         readOnly={readOnly}
         onEdit={onEdit}
         onDelete={onDelete}
@@ -686,6 +689,84 @@ describe("reactions (GEL-181)", () => {
     );
     await expect.element(dialog).not.toBeInTheDocument();
     expect(sent.api).toHaveBeenCalledTimes(2);
+  });
+});
+
+describe("removing others' reactions (GEL-149)", () => {
+  beforeEach(() => {
+    sent.api.mockReset();
+    // A request that stays open.
+    sent.api.mockImplementation(() => new Promise(() => {}));
+  });
+
+  const reacted: Message = {
+    ...message,
+    author: { id: "u2", name: "Bob", avatar_url: null },
+    reactions: [{ emoji: "😀", user_ids: ["u2", "u3"] }],
+  };
+  const named = (props: RowProps) => (
+    <MentionContext.Provider
+      value={{
+        members: [
+          { id: "u2", name: "Bob" },
+          { id: "u3", name: "Cleo" },
+        ],
+        mentionable: [],
+        roles: [],
+        me: "u1",
+        keywords: false,
+      }}
+    >
+      {rowElement(reacted, () => {}, { mine: false, ...props })}
+    </MentionContext.Provider>
+  );
+  const chip = () => page.getByRole("button", { name: /^😀/ });
+  const reactionMenu = page.getByRole("menu", { name: "Reaktionen 😀" });
+
+  it("a right click on a chip lists who reacted; „Entfernen“ takes one person's reaction away", async () => {
+    await render(named({ canModerate: true }));
+    await userEvent.click(chip(), { button: "right" });
+    await expect.element(reactionMenu).toBeVisible();
+    // Not the message's own menu as well.
+    await expect
+      .element(page.getByRole("menu", { name: "Nachricht von Bob" }))
+      .not.toBeInTheDocument();
+    const entries = reactionMenu.getByRole("menuitem");
+    expect(entries.elements().map((entry) => entry.textContent)).toEqual([
+      "Alle 😀-Reaktionen entfernen",
+      "BobEntfernen",
+      "CleoEntfernen",
+    ]);
+    await userEvent.click(reactionMenu.getByRole("menuitem", { name: /Cleo/ }));
+    expect(sent.api).toHaveBeenCalledTimes(1);
+    expect(sent.api.mock.calls[0]).toEqual([
+      "/messages/m1/reactions/%F0%9F%98%80/users/u3",
+      { method: "DELETE" },
+    ]);
+    // At once, before the answer: only Bob's is left.
+    await expect.element(chip()).toHaveAccessibleName("😀: 1 Reaktion");
+  });
+
+  it("„Alle 😀-Reaktionen entfernen“ takes the whole chip away", async () => {
+    await render(named({ canModerate: true }));
+    await userEvent.click(chip(), { button: "right" });
+    await userEvent.click(
+      reactionMenu.getByRole("menuitem", {
+        name: "Alle 😀-Reaktionen entfernen",
+      }),
+    );
+    expect(sent.api.mock.calls[0]).toEqual([
+      "/messages/m1/reactions/%F0%9F%98%80/all",
+      { method: "DELETE" },
+    ]);
+    await expect.element(chip()).not.toBeInTheDocument();
+  });
+
+  it("without „Nachrichten verwalten“ a right click opens no reaction menu", async () => {
+    await render(named({}));
+    await userEvent.click(chip(), { button: "right" });
+    await expect.element(reactionMenu).not.toBeInTheDocument();
+    expect(sent.api).not.toHaveBeenCalled();
   });
 });
 

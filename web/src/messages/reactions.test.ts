@@ -13,6 +13,7 @@ import {
   displayedReactions,
   reactionMutationOptions,
   reactorNames,
+  removalMutationOptions,
 } from "./reactions.ts";
 import type { Message, MessagePage } from "./types.ts";
 
@@ -135,6 +136,59 @@ describe("separate reaction intent overlay", () => {
         scope: s,
       }),
     ).toEqual(canonical);
+  });
+  it("a moderator's removal hides another user's vote or the whole emoji at once (GEL-149)", () => {
+    const canonical = [
+      { emoji: "❤️", user_ids: ["other", "third"] },
+      { emoji: "👍", user_ids: ["other"] },
+    ];
+    const s = takeStamp()!;
+    expect(
+      displayedReactions(canonical, "me", undefined, {
+        emoji: "❤️",
+        of: "other",
+        scope: s,
+      }),
+    ).toEqual([
+      { emoji: "❤️", user_ids: ["third"] },
+      { emoji: "👍", user_ids: ["other"] },
+    ]);
+    expect(
+      displayedReactions(canonical, "me", undefined, {
+        emoji: "❤️",
+        of: null,
+        scope: s,
+      }),
+    ).toEqual([{ emoji: "👍", user_ids: ["other"] }]);
+    expect(
+      displayedReactions(canonical, "new-account", undefined, {
+        emoji: "❤️",
+        of: null,
+        scope: s,
+      }),
+    ).toEqual(canonical);
+  });
+  it("a moderator's removal asks for one user's reaction or all of the emoji, and applies the answer", async () => {
+    const paths: string[] = [];
+    const answer = row(3, "text", [{ emoji: "👍", user_ids: ["other"] }]);
+    vi.stubGlobal(
+      "fetch",
+      vi.fn((input: RequestInfo | URL, init: RequestInit = {}) => {
+        paths.push(`${init.method} ${String(input)}`);
+        return Promise.resolve(json(answer));
+      }),
+    );
+    const observer = new MutationObserver(
+      client,
+      removalMutationOptions(client, "chat", "one"),
+    );
+    await observer.mutate({ emoji: "❤️", of: "other", scope: takeStamp()! });
+    await observer.mutate({ emoji: "❤️", of: null, scope: takeStamp()! });
+    expect(paths).toEqual([
+      "DELETE /api/messages/one/reactions/%E2%9D%A4%EF%B8%8F/users/other",
+      "DELETE /api/messages/one/reactions/%E2%9D%A4%EF%B8%8F/all",
+    ]);
+    expect(cached()?.[0]).toEqual(answer);
   });
   it("a failed click cannot roll back an intervening edit or another user's reaction", async () => {
     const late = held();
