@@ -161,6 +161,8 @@ pub struct ComposerInput<'a> {
     pub mentionable: &'a [Member],
     /// The conversation page's height: the draft grows up to half of it.
     pub page_height: f32,
+    /// The server's largest file and message (GEL-614).
+    pub limits: gelabber_client::AttachmentLimits,
 }
 
 /// What the composer asks for.
@@ -1160,7 +1162,7 @@ pub fn show(
             }
             if resp.clicked() {
                 let file = files::text_file(&state.draft);
-                let note = files::add_files(&mut state.files, vec![file]);
+                let note = files::add_files(&mut state.files, vec![file], input.limits);
                 // A file that does not fit leaves the draft as it is.
                 if note.is_none() {
                     state.draft.clear();
@@ -1266,14 +1268,17 @@ pub fn show(
     // Read (and a picture encoded) on a worker: a large file must not stop
     // the window, and one over the limit is not read at all.
     if !sources.is_empty() {
-        state
-            .loading
-            .push(files::load(ui.ctx(), sources, chrono::Utc::now()));
+        state.loading.push(files::load(
+            ui.ctx(),
+            sources,
+            chrono::Utc::now(),
+            input.limits,
+        ));
     }
     while let Some(done) = state.loading.first().and_then(|l| l.lock().take()) {
         state.loading.remove(0);
         let (next, mut notes) = done;
-        if let Some(note) = files::add_files(&mut state.files, next) {
+        if let Some(note) = files::add_files(&mut state.files, next, input.limits) {
             notes.push(note);
         }
         state.set_file_error((!notes.is_empty()).then(|| notes.join(" ")));
@@ -1358,6 +1363,7 @@ mod tests {
                     unsent: 0,
                     mentionable: members,
                     page_height: 400.0,
+                    limits: Default::default(),
                 };
                 let pane = ui.max_rect();
                 let _ = show(ui, pane, &mut state.borrow_mut(), &input);
@@ -1640,6 +1646,7 @@ mod tests {
                     unsent: 0,
                     mentionable: &members,
                     page_height: 300.0,
+                    limits: Default::default(),
                 };
                 let pane = ui.max_rect();
                 for action in show(ui, pane, &mut state.borrow_mut(), &input) {
@@ -1857,6 +1864,7 @@ mod tests {
             unsent: 0,
             mentionable: members,
             page_height,
+            limits: Default::default(),
         }
     }
 

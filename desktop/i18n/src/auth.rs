@@ -86,14 +86,14 @@ crate::strings! {
 
     // Field codes without a parameter (rules.rs `field_message`).
     field_error_file_empty = "Die Datei ist leer." | "The file is empty.";
-    field_error_file_too_large = "Die Datei ist zu groß (max. 25 MB)."
-        | "The file is too large (max. 25 MB).";
+    field_error_file_too_large_for_server = "Die Datei ist größer, als dieser Server erlaubt."
+        | "The file is larger than this server allows.";
     field_error_too_many_files = "Höchstens 10 Dateien pro Nachricht."
         | "At most 10 files per message.";
     field_error_too_many_pixels = "Das Bild hat zu viele Pixel (max. 16384 px pro Seite, 64 Megapixel)."
         | "The image has too many pixels (max. 16384 px per side, 64 megapixels).";
-    field_error_too_large = "Alle Dateien zusammen sind zu groß (max. 100 MB)."
-        | "All files together are too large (max. 100 MB).";
+    field_error_too_large_for_server = "Alle Dateien zusammen sind größer, als dieser Server erlaubt."
+        | "All files together are larger than this server allows.";
     field_error_mismatch = "Der Inhalt der Datei passt nicht zu ihrem Typ."
         | "The file’s content doesn’t match its type.";
     field_error_taken = "Diese E-Mail-Adresse ist schon registriert."
@@ -403,6 +403,23 @@ pub fn field_error_required(label: &str) -> String {
     match get() {
         Locale::De => format!("{label}: Angabe fehlt."),
         Locale::En => format!("{label}: required."),
+    }
+}
+
+/// `fieldError.fileTooLarge`: a file over the server's limit, `max` as
+/// "100 MB" (GEL-614).
+pub fn field_error_file_too_large(max: &str) -> String {
+    match get() {
+        Locale::De => format!("Die Datei ist zu groß (max. {max})."),
+        Locale::En => format!("The file is too large (max. {max})."),
+    }
+}
+
+/// `fieldError.tooLarge`: a message's files over the server's limit.
+pub fn field_error_too_large(max: &str) -> String {
+    match get() {
+        Locale::De => format!("Alle Dateien zusammen sind zu groß (max. {max})."),
+        Locale::En => format!("All files together are too large (max. {max})."),
     }
 }
 

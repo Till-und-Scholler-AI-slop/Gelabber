@@ -4,14 +4,53 @@
 pub use crate::auth::validate::finish;
 use crate::error::FieldErrors;
 
-/// Per file: the ticket named 8–25 MB; 25 MiB is the ceiling.
-pub const SIZE_MAX: i64 = 25 * 1024 * 1024;
+const MIB: i64 = 1024 * 1024;
+
+/// The largest file and the largest message, all its files together, in
+/// bytes (GEL-614). The operator sets the file (`API_ATTACHMENT_MAX_MB`);
+/// the message follows so that one file of that size always fits. The
+/// clients read both from `GET /api/me/upload-quota`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct AttachmentLimits {
+    file: i64,
+    message: i64,
+}
+
+impl AttachmentLimits {
+    /// Without the setting: 25 MiB a file, 100 MiB a message.
+    pub const DEFAULT_FILE_MB: u64 = 25;
+    /// 1 GiB: the desktop app holds a download in memory before saving it.
+    pub const FILE_MB_MAX: u64 = 1024;
+    const MESSAGE_FLOOR: i64 = 100 * MIB;
+
+    /// `mb` is at most [`Self::FILE_MB_MAX`]; the config refuses more.
+    pub fn from_file_mb(mb: u64) -> Self {
+        let file = mb.min(Self::FILE_MB_MAX) as i64 * MIB;
+        Self {
+            file,
+            message: file.max(Self::MESSAGE_FLOOR),
+        }
+    }
+
+    pub fn file(self) -> i64 {
+        self.file
+    }
+
+    pub fn message(self) -> i64 {
+        self.message
+    }
+}
+
+impl Default for AttachmentLimits {
+    fn default() -> Self {
+        Self::from_file_mb(Self::DEFAULT_FILE_MB)
+    }
+}
+
 pub const FILENAME_MAX: usize = 255;
-/// Files per message (issue #255). Constants, not configuration: the web
-/// client mirrors them in `rules.ts` and would otherwise disagree.
+/// Files per message (issue #255). A constant, not configuration: the
+/// clients mirror it and would otherwise disagree.
 pub const ATTACHMENTS_MAX: usize = 10;
-/// All files of one message together.
-pub const MESSAGE_SIZE_MAX: i64 = 100 * 1024 * 1024;
 
 /// Source code and other plain text is stored as `text/plain`; the file
 /// name keeps its extension. `text/html` and SVG are never accepted.
@@ -113,12 +152,12 @@ pub fn content_type(raw: &str, errors: &mut FieldErrors) -> Option<String> {
     Some(value.to_owned())
 }
 
-pub fn size(raw: i64, errors: &mut FieldErrors) -> Option<i64> {
+pub fn size(raw: i64, limits: AttachmentLimits, errors: &mut FieldErrors) -> Option<i64> {
     if raw <= 0 {
         errors.insert("size", "required");
         return None;
     }
-    if raw > SIZE_MAX {
+    if raw > limits.file() {
         errors.insert("size", "too_long");
         return None;
     }
@@ -248,13 +287,27 @@ mod tests {
 
     #[test]
     fn size_bounds() {
-        assert_eq!(run(|e| size(1, e)).0, Some(1));
-        assert_eq!(run(|e| size(SIZE_MAX, e)).0, Some(SIZE_MAX));
-        assert_eq!(run(|e| size(0, e)).1.get("size"), Some(&"required"));
+        let limits = AttachmentLimits::default();
+        let max = 25 * MIB;
+        assert_eq!(run(|e| size(1, limits, e)).0, Some(1));
+        assert_eq!(run(|e| size(max, limits, e)).0, Some(max));
+        assert_eq!(run(|e| size(0, limits, e)).1.get("size"), Some(&"required"));
         assert_eq!(
-            run(|e| size(SIZE_MAX + 1, e)).1.get("size"),
+            run(|e| size(max + 1, limits, e)).1.get("size"),
             Some(&"too_long")
         );
+        let larger = AttachmentLimits::from_file_mb(100);
+        assert_eq!(run(|e| size(90 * MIB, larger, e)).0, Some(90 * MIB));
+    }
+
+    #[test]
+    fn one_file_of_the_largest_size_always_fits_a_message() {
+        let default = AttachmentLimits::default();
+        assert_eq!((default.file(), default.message()), (25 * MIB, 100 * MIB));
+        let small = AttachmentLimits::from_file_mb(5);
+        assert_eq!((small.file(), small.message()), (5 * MIB, 100 * MIB));
+        let large = AttachmentLimits::from_file_mb(500);
+        assert_eq!((large.file(), large.message()), (500 * MIB, 500 * MIB));
     }
 
     #[test]

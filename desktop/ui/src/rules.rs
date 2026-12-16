@@ -4,7 +4,7 @@
 use std::collections::BTreeMap;
 
 use gelabber_client::store::SendStage;
-use gelabber_client::{ApiError, NetworkFault};
+use gelabber_client::{ApiError, AttachmentLimits, NetworkFault};
 use gelabber_i18n::{auth, chat};
 
 use crate::screens::chat::time::format_clock;
@@ -165,6 +165,18 @@ fn labelled(field: &str, sentence: fn(&str) -> String) -> String {
     }
 }
 
+/// `fieldMessage(field, code, limits)`: a file or message over the size
+/// limit names the server's `limits` (GEL-614); any other code as
+/// [`field_message`], which names none, as the server's own refusal says
+/// none.
+pub fn attachment_message(field: &str, code: &str, limits: AttachmentLimits) -> String {
+    match (field, code) {
+        ("size", "too_long") => auth::field_error_file_too_large(&format_quota_bytes(limits.file)),
+        (_, "too_large") => auth::field_error_too_large(&format_quota_bytes(limits.message)),
+        _ => field_message(field, code),
+    }
+}
+
 /// `fieldMessage(field, code)`.
 pub fn field_message(field: &str, code: &str) -> String {
     match code {
@@ -175,13 +187,13 @@ pub fn field_message(field: &str, code: &str) -> String {
         "required" => labelled(field, auth::field_error_required),
         "too_short" if field == "password" => auth::field_error_password_too_short(PASSWORD_MIN),
         "too_short" => labelled(field, auth::field_error_too_short),
-        "too_long" if field == "size" => auth::field_error_file_too_large().into(),
+        "too_long" if field == "size" => auth::field_error_file_too_large_for_server().into(),
         "too_long" if field == "attachment_ids" => auth::field_error_too_many_files().into(),
         "too_long" if field.starts_with("attachment_ids.") => {
             auth::field_error_too_many_pixels().into()
         }
         "too_long" => labelled(field, auth::field_error_too_long),
-        "too_large" => auth::field_error_too_large().into(),
+        "too_large" => auth::field_error_too_large_for_server().into(),
         "mismatch" => auth::field_error_mismatch().into(),
         // Only a role's name is taken by name; an address by email.
         "taken" if field == "name" => auth::field_error_role_name_taken().into(),
@@ -1600,6 +1612,8 @@ mod tests {
             used: 320 * MIB,
             limit: Some(1024 * MIB),
             resets_at,
+            file_max: None,
+            message_max: None,
         };
         assert_eq!(
             upload_quota_line(&quota),

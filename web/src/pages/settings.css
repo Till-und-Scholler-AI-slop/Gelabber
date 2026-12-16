@@ -658,6 +658,32 @@
   font-family: ui-monospace, "SF Mono", Menlo, monospace;
   font-size: 13px;
 }
+/* Members (GEL-166): the search over the whole width, the selects beside
+   each other, two to a line on a phone. */
+.server-settings-members-tools {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(9rem, 1fr));
+  gap: 12px;
+}
+.server-settings-search {
+  position: relative;
+  grid-column: 1 / -1;
+}
+.server-settings-search svg {
+  position: absolute;
+  top: 50%;
+  left: 12px;
+  translate: 0 -50%;
+  color: var(--lr-muted);
+  pointer-events: none;
+}
+.server-settings-search .ui-field {
+  width: 100%;
+  padding-left: 38px;
+}
+.server-settings-joined {
+  border-radius: var(--lr-radius-sm);
+}
 
 /* Audio and video reuse the in-call form. */
 .settings-area .media-settings-form {

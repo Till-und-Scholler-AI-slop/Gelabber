@@ -6,6 +6,9 @@
 //! gives none of it back. The day is the UTC date, read from the database
 //! clock that the reservation uses, so `resets_at` is the next UTC
 //! midnight. `limit` is `null` where the operator turned the quota off.
+//! `file_max` and `message_max` (v0.20, GEL-614) are the largest file and
+//! the largest message in bytes; clients assume 25 and 100 MiB without
+//! them.
 
 use axum::Router;
 use axum::extract::State;
@@ -27,6 +30,8 @@ struct UploadQuota {
     used: i64,
     limit: Option<u64>,
     resets_at: DateTime<Utc>,
+    file_max: i64,
+    message_max: i64,
 }
 
 async fn read(
@@ -50,9 +55,12 @@ async fn read(
         0 => None,
         cap => Some(cap),
     };
+    let attachments = state.limits.attachments;
     Ok(Json(UploadQuota {
         used,
         limit,
         resets_at,
+        file_max: attachments.file(),
+        message_max: attachments.message(),
     }))
 }

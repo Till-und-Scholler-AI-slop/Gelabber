@@ -1414,6 +1414,55 @@ fn devices_export_and_deletion() {
     assert_eq!(bans[0].banned_by, None);
 }
 
+/// How members joined (GEL-166), as `GET /servers/{id}/members/joins`
+/// answers: the invite's fields only on an invite, its inviter gone once
+/// the account was deleted, and a way this client does not know left
+/// out, so that member reads "Unbekannt".
+#[test]
+fn member_joins_say_how_each_member_came() {
+    use serde_json::json;
+    let user = |n: u8| format!("00000000-0000-0000-0000-0000000000{n:02}");
+    let Lenient(joins): Lenient<MemberJoin> = serde_json::from_value(json!([
+        {"user_id": user(1), "via": "invite", "invite_code": "abc123",
+         "invited_by": {"id": user(9), "name": "Lena"}},
+        {"user_id": user(2), "via": "invite", "invite_code": "abc123", "invited_by": null},
+        {"user_id": user(3), "via": "directory", "invite_code": null, "invited_by": null},
+        {"user_id": user(4), "via": "request", "invite_code": null, "invited_by": null},
+        {"user_id": user(5), "via": "created", "invite_code": null, "invited_by": null},
+        {"user_id": user(6), "via": "carrier_pigeon", "invite_code": null, "invited_by": null}
+    ]))
+    .unwrap();
+    let vias: Vec<(String, JoinedVia)> = joins
+        .into_iter()
+        .map(|j| (j.user_id.to_string(), j.via))
+        .collect();
+    assert_eq!(
+        vias,
+        [
+            (
+                user(1),
+                JoinedVia::Invite {
+                    invite_code: "abc123".into(),
+                    invited_by: Some(Inviter {
+                        id: user(9).parse().unwrap(),
+                        name: "Lena".into()
+                    })
+                }
+            ),
+            (
+                user(2),
+                JoinedVia::Invite {
+                    invite_code: "abc123".into(),
+                    invited_by: None
+                }
+            ),
+            (user(3), JoinedVia::Directory),
+            (user(4), JoinedVia::Request),
+            (user(5), JoinedVia::Created),
+        ]
+    );
+}
+
 /// Feedback (#542): the person's entries as `feedback/mod.rs` serialises
 /// them, the status, and the bodies the app sends.
 #[test]
@@ -1556,4 +1605,29 @@ fn blocked_dms_and_the_block_list() {
     )
     .unwrap();
     assert_eq!(list[0].name, "Jonas");
+}
+
+/// GEL-614: the upload quota names the server's attachment limits; one of
+/// a server before v0.20 names none and the defaults hold, 25 and 100 MiB.
+#[test]
+fn the_upload_quota_names_the_attachment_limits() {
+    const MIB: u64 = 1024 * 1024;
+    let old: UploadQuota = serde_json::from_value(serde_json::json!({
+        "used": 0, "limit": null, "resets_at": "2026-12-17T00:00:00Z"
+    }))
+    .unwrap();
+    assert_eq!(
+        old.attachment_limits(),
+        AttachmentLimits {
+            file: 25 * MIB,
+            message: 100 * MIB
+        }
+    );
+    let json = serde_json::json!({
+        "used": 0, "limit": null, "resets_at": "2026-12-17T00:00:00Z",
+        "file_max": 100 * MIB, "message_max": 100 * MIB
+    });
+    let new: UploadQuota = serde_json::from_value(json.clone()).unwrap();
+    assert_eq!(new.attachment_limits().file, 100 * MIB);
+    assert_eq!(serde_json::to_value(&new).unwrap(), json);
 }

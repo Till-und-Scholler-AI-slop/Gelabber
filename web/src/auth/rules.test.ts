@@ -258,6 +258,30 @@ describe("copy in English", () => {
     );
     expect(errorMessage("bad_request")).toBe(errorMessage("internal"));
   });
+
+  it("a file over the limit names the server's own limit (GEL-614)", () => {
+    const mib = 1024 * 1024;
+    const limits = { file: 100 * mib, message: 400 * mib };
+    expect(fieldMessage("size", "too_long", limits)).toBe(
+      "Die Datei ist zu groß (max. 100 MB).",
+    );
+    expect(fieldMessage("attachment_ids", "too_large", limits)).toBe(
+      "Alle Dateien zusammen sind zu groß (max. 400 MB).",
+    );
+    expect(fieldMessage("size", "too_long")).toBe(
+      "Die Datei ist größer, als dieser Server erlaubt.",
+    );
+    setLocale("en", { persist: false });
+    expect(fieldMessage("size", "too_long", limits)).toBe(
+      "The file is too large (max. 100 MB).",
+    );
+    expect(
+      fieldMessage("size", "too_long", { file: 1024 * mib, message: 0 }),
+    ).toBe("The file is too large (max. 1 GB).");
+    expect(fieldMessage("attachment_ids", "too_large")).toBe(
+      "All files together are larger than this server allows.",
+    );
+  });
 });
 
 describe("admission and operator codes (#517)", () => {

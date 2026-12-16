@@ -20,6 +20,7 @@ use crate::gateway::protocol::UserFrame;
 use crate::path::{Id, Ids};
 use crate::servers;
 use crate::servers::access;
+use crate::servers::joins::{self, JoinedVia};
 use crate::servers::membership;
 use crate::servers::permissions::Permission;
 use crate::state::AppState;
@@ -116,11 +117,7 @@ async fn accept(
     // A ban deletes the request itself; this is the race with one.
     let joined = !banned && !already;
     if joined {
-        sqlx::query("INSERT INTO server_members (server_id, user_id) VALUES ($1, $2)")
-            .bind(server_id)
-            .bind(requester)
-            .execute(&mut *tx)
-            .await?;
+        joins::insert_member(&mut tx, server_id, requester, &JoinedVia::Request).await?;
     }
     tx.commit().await?;
 

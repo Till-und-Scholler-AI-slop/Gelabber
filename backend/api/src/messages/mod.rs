@@ -470,6 +470,7 @@ async fn send_message(
     if let Err(err) = attachments::check_uploads(
         &state.db,
         &state.store,
+        state.limits.attachments,
         channel_id,
         user.id,
         &attachment_ids,
