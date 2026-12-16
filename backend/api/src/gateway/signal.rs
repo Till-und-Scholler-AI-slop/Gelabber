@@ -279,6 +279,7 @@ async fn reject(call: &mut Call<'_>, err: ApiError) -> Result<(), ApiError> {
         ApiError::Forbidden(_) => "forbidden",
         ApiError::BadRequest(_) => "bad_request",
         ApiError::ServerBlocked => "server_blocked",
+        ApiError::TimedOut { .. } => "timed_out",
         other => return Err(other),
     };
     send_err(call.out, code, Some(call.server_id), Some(call.channel_id)).await
