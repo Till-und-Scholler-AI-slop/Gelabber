@@ -1370,6 +1370,24 @@ describe("server settings Verzeichnis", () => {
     );
   });
 
+  it("tells the owner why, until when and whom to ask (GEL-176)", () => {
+    fixture.listing = listing({
+      delisted: true,
+      delisting: {
+        reason: "Beschreibung passt nicht",
+        until: null,
+        contact: "https://example.org/kontakt",
+      },
+    });
+    const html = owner();
+    expect(html).toContain('<a href="https://example.org/kontakt"');
+    const body = text(html);
+    expect(body).toContain(
+      "Der Betreiber hat diesen Server aus dem Verzeichnis genommen. Grund: Beschreibung passt nicht Wende dich an den Betreiber: https://example.org/kontakt Um eine Überprüfung zu bitten, antworte auf die E-Mail, die du dazu bekommen hast.",
+    );
+    expect(body).not.toContain("Bis ");
+  });
+
   it("lists the requests with Annehmen and Ablehnen", () => {
     const html = owner();
     expect(html).toContain(">Beitrittsanfragen</h3>");
