@@ -97,14 +97,24 @@ pub async fn waiters_or(pool: &PgPool, kind: Wait, count: i64, ended: impl Fn() 
 pub const CSRF: &str = "gelabber_csrf";
 
 pub fn state(pool: PgPool) -> AppState {
-    let config = Config::from_source(|key| match key {
-        "API_ALLOW_MEMORY_STORE" => Some("true".to_owned()),
-        // Previews fetch in the background; tests/previews.rs turns them on.
-        "API_LINK_PREVIEWS" => Some("false".to_owned()),
-        "DATABASE_URL" => Some("postgres://unused:unused@127.0.0.1:1/unused".to_owned()),
-        "REDIS_URL" => Some(redis_url()),
-        "API_SESSION_TTL_HOURS" => Some("2".to_owned()),
-        _ => None,
+    state_with(pool, &[])
+}
+
+/// [`state`] with some settings in place of the test defaults.
+pub fn state_with(pool: PgPool, settings: &[(&str, &str)]) -> AppState {
+    let config = Config::from_source(|key| {
+        if let Some((_, value)) = settings.iter().find(|(name, _)| *name == key) {
+            return Some((*value).to_owned());
+        }
+        match key {
+            "API_ALLOW_MEMORY_STORE" => Some("true".to_owned()),
+            // Previews fetch in the background; tests/previews.rs turns them on.
+            "API_LINK_PREVIEWS" => Some("false".to_owned()),
+            "DATABASE_URL" => Some("postgres://unused:unused@127.0.0.1:1/unused".to_owned()),
+            "REDIS_URL" => Some(redis_url()),
+            "API_SESSION_TTL_HOURS" => Some("2".to_owned()),
+            _ => None,
+        }
     })
     .expect("test config");
     AppState::with_pool(&config, pool).expect("state")
@@ -329,7 +339,8 @@ impl Client {
         let response = self.app.clone().oneshot(request).await.unwrap();
         let status = response.status();
         let headers = response.headers().clone();
-        let bytes = to_bytes(response.into_body(), 8 << 20)
+        // As large as an attachment may be (`API_ATTACHMENT_MAX_MB`).
+        let bytes = to_bytes(response.into_body(), 1 << 30)
             .await
             .unwrap()
             .to_vec();

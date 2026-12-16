@@ -1606,3 +1606,28 @@ fn blocked_dms_and_the_block_list() {
     .unwrap();
     assert_eq!(list[0].name, "Jonas");
 }
+
+/// GEL-614: the upload quota names the server's attachment limits; one of
+/// a server before v0.20 names none and the defaults hold, 25 and 100 MiB.
+#[test]
+fn the_upload_quota_names_the_attachment_limits() {
+    const MIB: u64 = 1024 * 1024;
+    let old: UploadQuota = serde_json::from_value(serde_json::json!({
+        "used": 0, "limit": null, "resets_at": "2026-12-17T00:00:00Z"
+    }))
+    .unwrap();
+    assert_eq!(
+        old.attachment_limits(),
+        AttachmentLimits {
+            file: 25 * MIB,
+            message: 100 * MIB
+        }
+    );
+    let json = serde_json::json!({
+        "used": 0, "limit": null, "resets_at": "2026-12-17T00:00:00Z",
+        "file_max": 100 * MIB, "message_max": 100 * MIB
+    });
+    let new: UploadQuota = serde_json::from_value(json.clone()).unwrap();
+    assert_eq!(new.attachment_limits().file, 100 * MIB);
+    assert_eq!(serde_json::to_value(&new).unwrap(), json);
+}

@@ -95,3 +95,17 @@ export function compareNames(a: string, b: string): number {
     () => new Intl.Collator(intlLocale(currentLocale())),
   ).compare(a, b);
 }
+
+const KIB = 1024;
+const MIB = 1024 * KIB;
+const GIB = 1024 * MIB;
+
+/** A quota or limit: "320 MB", "1 GB", "1,5 GB", "12 KB", whole units
+ *  below a gigabyte. */
+export function formatWholeBytes(bytes: number): string {
+  if (bytes >= GIB)
+    return `${formatNumber(bytes / GIB, { maximumFractionDigits: 1, useGrouping: false })} GB`;
+  if (bytes >= MIB || bytes === 0)
+    return `${formatNumber(Math.round(bytes / MIB), { useGrouping: false })} MB`;
+  return `${formatNumber(Math.max(1, Math.round(bytes / KIB)), { useGrouping: false })} KB`;
+}

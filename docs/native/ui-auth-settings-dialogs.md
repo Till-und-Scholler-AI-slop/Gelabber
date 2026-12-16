@@ -387,8 +387,8 @@ Field limits (`auth/rules.ts:8-15`): password 8–128 chars; name ≤64 (trimmed
 |---|---|
 | required | "{Label}: Angabe fehlt." (invitation: "Zum Registrieren brauchst du eine Einladung."; size: "Die Datei ist leer.") |
 | too_short | password: "Mindestens 8 Zeichen." else "{Label}: zu kurz." |
-| too_long | "{Label}: zu lang." (size: "Die Datei ist zu groß (max. 25 MB)."; attachment_ids: "Höchstens 10 Dateien pro Nachricht."; attachment_ids.N: "Das Bild hat zu viele Pixel (max. 16384 px pro Seite, 64 Megapixel).") |
-| too_large | "Alle Dateien zusammen sind zu groß (max. 100 MB)." |
+| too_long | "{Label}: zu lang." (size: "Die Datei ist zu groß (max. {limit})." with the server's limit, such as "25 MB", or "Die Datei ist größer, als dieser Server erlaubt." when the server refused it; attachment_ids: "Höchstens 10 Dateien pro Nachricht."; attachment_ids.N: "Das Bild hat zu viele Pixel (max. 16384 px pro Seite, 64 Megapixel).") |
+| too_large | "Alle Dateien zusammen sind zu groß (max. {limit})." with the server's message limit, or "Alle Dateien zusammen sind größer, als dieser Server erlaubt." when the server refused it |
 | mismatch | "Der Inhalt der Datei passt nicht zu ihrem Typ." |
 | exclusive / unavailable / not_editable | "Ein GIF wird ohne Text und Anhang gesendet." / "GIFs sind auf diesem Server nicht eingerichtet." / "Ein GIF lässt sich nicht bearbeiten." |
 | taken | "Diese E-Mail-Adresse ist schon registriert." |

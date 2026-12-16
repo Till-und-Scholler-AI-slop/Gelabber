@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { ApiError } from "../api/client.ts";
 import { putPresigned, uploadTimeoutMs } from "./api.ts";
-import { SIZE_MAX } from "./rules.ts";
+import { DEFAULT_ATTACHMENT_LIMITS } from "./rules.ts";
 
 afterEach(() => {
   vi.unstubAllGlobals();
@@ -18,7 +18,8 @@ describe("uploadTimeoutMs", () => {
   it("gives a large file time on a slow uplink", () => {
     expect(uploadTimeoutMs(0)).toBe(120_000);
     // 25 MiB at 512 kbit/s takes about 7 minutes.
-    expect(uploadTimeoutMs(SIZE_MAX)).toBeGreaterThan((SIZE_MAX * 8) / 512);
+    const size = DEFAULT_ATTACHMENT_LIMITS.file;
+    expect(uploadTimeoutMs(size)).toBeGreaterThan((size * 8) / 512);
   });
 });
 

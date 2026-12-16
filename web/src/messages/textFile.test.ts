@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { validateAttachment } from "./rules.ts";
+import { DEFAULT_ATTACHMENT_LIMITS, validateAttachment } from "./rules.ts";
 import { pasteTooLong, textFile } from "./textFile.ts";
 
 describe("a text as a file", () => {
@@ -10,7 +10,7 @@ describe("a text as a file", () => {
     expect(file.type).toBe("text/plain");
     expect(await file.text()).toBe("Zeile 1\nZeile 2\nä");
     expect(file.size).toBe(18);
-    expect(validateAttachment(file)).toBeNull();
+    expect(validateAttachment(file, DEFAULT_ATTACHMENT_LIMITS)).toBeNull();
   });
 
   it("counts a paste as the message would be counted", () => {

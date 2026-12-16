@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import {
   CONTENT_MAX,
-  SIZE_MAX,
+  DEFAULT_ATTACHMENT_LIMITS as limits,
   decodeText,
   inferContentType,
   normaliseContent,
@@ -36,21 +36,30 @@ describe("attachment limits (mirror of backend/api/src/attachments/validate.rs)"
 
   it("rejects type and size the API would reject", () => {
     expect(
-      validateAttachment({
-        name: "x.exe",
-        type: "application/x-msdownload",
-        size: 10,
-      }),
+      validateAttachment(
+        {
+          name: "x.exe",
+          type: "application/x-msdownload",
+          size: 10,
+        },
+        limits,
+      ),
     ).toEqual({ field: "content_type", code: "invalid" });
     expect(
-      validateAttachment({
-        name: "big.png",
-        type: "image/png",
-        size: SIZE_MAX + 1,
-      }),
+      validateAttachment(
+        {
+          name: "big.png",
+          type: "image/png",
+          size: limits.file + 1,
+        },
+        limits,
+      ),
     ).toEqual({ field: "size", code: "too_long" });
     expect(
-      validateAttachment({ name: "ok.png", type: "image/png", size: 12 }),
+      validateAttachment(
+        { name: "ok.png", type: "image/png", size: 12 },
+        limits,
+      ),
     ).toBeNull();
   });
 });
@@ -81,16 +90,31 @@ describe("attachment types and limits (#255)", () => {
       { name: "logo.svg", type: "image/svg+xml", size: 4 },
       { name: "page.htm", type: "", size: 4 },
     ])
-      expect(validateAttachment(file)?.field).toBe("content_type");
+      expect(validateAttachment(file, limits)?.field).toBe("content_type");
   });
 
   it("limits a message to ten files and 100 MB together", () => {
     const small = { size: 1 };
-    expect(validateAttachmentSet(Array(10).fill(small))).toBeNull();
-    expect(validateAttachmentSet(Array(11).fill(small))?.code).toBe("too_long");
+    expect(validateAttachmentSet(Array(10).fill(small), limits)).toBeNull();
+    expect(validateAttachmentSet(Array(11).fill(small), limits)?.code).toBe(
+      "too_long",
+    );
     expect(
-      validateAttachmentSet(Array(5).fill({ size: 21 * 1024 * 1024 }))?.code,
+      validateAttachmentSet(Array(5).fill({ size: 21 * 1024 * 1024 }), limits)
+        ?.code,
     ).toBe("too_large");
+  });
+
+  it("takes the server's limits where it sets larger ones (GEL-614)", () => {
+    const mib = 1024 * 1024;
+    const larger = { file: 100 * mib, message: 100 * mib };
+    const film = { name: "film.mp4", type: "video/mp4", size: 90 * mib };
+    expect(validateAttachment(film, limits)?.code).toBe("too_long");
+    expect(validateAttachment(film, larger)).toBeNull();
+    expect(validateAttachmentSet([film], larger)).toBeNull();
+    expect(
+      validateAttachment({ ...film, size: 100 * mib + 1 }, larger)?.code,
+    ).toBe("too_long");
   });
 });
 

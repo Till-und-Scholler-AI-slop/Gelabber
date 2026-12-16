@@ -145,12 +145,16 @@ export const auth = defineCatalog(
     "fieldError.passwordTooShort": "Mindestens {min} Zeichen.",
     "fieldError.tooShort": "{label}: zu kurz.",
     "fieldError.fileEmpty": "Die Datei ist leer.",
-    "fieldError.fileTooLarge": "Die Datei ist zu groß (max. 25 MB).",
+    "fieldError.fileTooLarge": "Die Datei ist zu groß (max. {max}).",
+    "fieldError.fileTooLargeForServer":
+      "Die Datei ist größer, als dieser Server erlaubt.",
     "fieldError.tooManyFiles": "Höchstens 10 Dateien pro Nachricht.",
     "fieldError.tooManyPixels":
       "Das Bild hat zu viele Pixel (max. 16384 px pro Seite, 64 Megapixel).",
     "fieldError.tooLong": "{label}: zu lang.",
-    "fieldError.tooLarge": "Alle Dateien zusammen sind zu groß (max. 100 MB).",
+    "fieldError.tooLarge": "Alle Dateien zusammen sind zu groß (max. {max}).",
+    "fieldError.tooLargeForServer":
+      "Alle Dateien zusammen sind größer, als dieser Server erlaubt.",
     "fieldError.mismatch": "Der Inhalt der Datei passt nicht zu ihrem Typ.",
     "fieldError.taken": "Diese E-Mail-Adresse ist schon registriert.",
     "fieldError.wrong": "Das Passwort stimmt nicht.",
@@ -486,12 +490,16 @@ export const auth = defineCatalog(
     "fieldError.passwordTooShort": "At least {min} characters.",
     "fieldError.tooShort": "{label}: too short.",
     "fieldError.fileEmpty": "The file is empty.",
-    "fieldError.fileTooLarge": "The file is too large (max. 25 MB).",
+    "fieldError.fileTooLarge": "The file is too large (max. {max}).",
+    "fieldError.fileTooLargeForServer":
+      "The file is larger than this server allows.",
     "fieldError.tooManyFiles": "At most 10 files per message.",
     "fieldError.tooManyPixels":
       "The image has too many pixels (max. 16384 px per side, 64 megapixels).",
     "fieldError.tooLong": "{label}: too long.",
-    "fieldError.tooLarge": "All files together are too large (max. 100 MB).",
+    "fieldError.tooLarge": "All files together are too large (max. {max}).",
+    "fieldError.tooLargeForServer":
+      "All files together are larger than this server allows.",
     "fieldError.mismatch": "The file’s content doesn’t match its type.",
     "fieldError.taken": "This email address is already registered.",
     "fieldError.wrong": "The password is wrong.",
