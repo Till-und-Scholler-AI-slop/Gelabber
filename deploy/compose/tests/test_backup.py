@@ -131,7 +131,9 @@ class Backup(unittest.TestCase):
 
     def assert_failed_with_writers_stopped(self, result):
         self.assertNotEqual(result.returncode, 0)
-        self.assertIn('Backup fehlgeschlagen', result.stderr.decode())
+        stderr = result.stderr.decode()
+        self.assertIn('Backup failed. Check the partial backup', stderr)
+        self.assertIn('docker compose start minio api web media', stderr)
         calls = self.calls()
         self.assertIn('compose stop api web media', calls)
         self.assertIn('compose stop minio', calls)

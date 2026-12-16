@@ -14,7 +14,7 @@ App: `http://localhost` (Caddy :80). Data and MinIO on `127.0.0.1` only. Set the
 
 Since v0.6 (#188) the stack no longer starts with known values:
 
-- **No default passwords.** `POSTGRES_PASSWORD`, `MINIO_ROOT_PASSWORD`, `MINIO_APP_PASSWORD` and `TURN_PASSWORD` (plus `GRAFANA_ADMIN_PASSWORD` with observability) must be set in `.env`; otherwise `docker compose` stops with a message. Generate one with `openssl rand -hex 24`. `POSTGRES_PASSWORD` only applies when the database volume is created; an existing volume keeps its password until you change it with `ALTER USER gelabber PASSWORD '…'`.
+- **No default passwords.** `POSTGRES_PASSWORD`, `MINIO_ROOT_PASSWORD`, `MINIO_APP_PASSWORD` and `TURN_PASSWORD` (plus `GRAFANA_ADMIN_PASSWORD` and `POSTGRES_MONITOR_PASSWORD` with observability) must be set in `.env`; otherwise `docker compose` stops with a message. Generate one with `openssl rand -hex 24`. `POSTGRES_PASSWORD` only applies when the database volume is created; an existing volume keeps its password until you change it with `ALTER USER gelabber PASSWORD '…'`.
 - **With `API_COOKIE_SECURE=true`** (that is, behind TLS) the API refuses to start while one of these passwords is still a former repository default (`gelabber`, `gelabbergelabber`, `gelabberturn`, `change-me…`). Change the password first (Postgres as above, MinIO and TURN in `.env`), then restart.
 - **The API has no MinIO root access** (#196). The one-shot service `minio-init` signs in as root, creates the bucket and the user `MINIO_APP_USER` (default `gelabber-api`) with a policy for `MINIO_BUCKET` only (read, write, delete objects; no other bucket, no admin API), and exits. The API gets only that user (`MINIO_ACCESS_KEY` / `MINIO_SECRET_KEY` in the container); the root credentials stay in `minio` and `minio-init`. A leaked API environment therefore exposes the attachments, not the whole MinIO instance. Upgrading an existing install: see "MinIO user" below.
 - **Plain HTTP on this machine only.** The bundled Caddy listens on `127.0.0.1` by default. Without `API_COOKIE_SECURE=true` the API signs in only on `localhost`/`127.0.0.1`; other machines get `insecure_transport`, because the session cookie would otherwise cross the network unencrypted. For other machines put TLS in front (your own Caddy, see below) and set `API_COOKIE_SECURE=true`. For a trusted test network only: `API_ALLOW_PLAIN_HTTP=true`. In this mode browser tabs do not coordinate sign-in and sign-out with each other, and browsers allow microphone, camera and screen share only in a secure context, so voice and video in the browser need TLS (the desktop app uses native media).
@@ -730,7 +730,27 @@ docker compose -f compose.yaml -f compose.observability.yaml up -d
 # Homelab: a third -f compose.homelab.yaml
 ```
 
-Grafana 13.3.1: `http://127.0.0.1:3000/d/gelabber/gelabber` (user `GRAFANA_ADMIN_USER`, default `admin`, with the `GRAFANA_ADMIN_PASSWORD` from `.env`; anonymous viewer). File: `deploy/compose/grafana/dashboards/gelabber.json`. Prometheus v3.16.0: `http://127.0.0.1:9090`, scrapes `api:8080/metrics` and `media:8081/metrics`. Not behind Caddy. Process tracing is JSON on stdout (`RUST_LOG`), no Jaeger.
+Grafana 13.3.1: `http://127.0.0.1:3000/d/gelabber/gelabber` (user `GRAFANA_ADMIN_USER`, default `admin`, with the `GRAFANA_ADMIN_PASSWORD` from `.env`; anonymous viewer). File: `deploy/compose/grafana/dashboards/gelabber.json`. Prometheus v3.16.0: `http://127.0.0.1:9090`, scrapes `api:8080/metrics`, `media:8081/metrics` and the exporters below. Not behind Caddy. Process tracing is JSON on stdout (`RUST_LOG`), no Jaeger.
+
+The overlay needs `GRAFANA_ADMIN_PASSWORD` and `POSTGRES_MONITOR_PASSWORD` in `.env` (`openssl rand -hex 24` each). An instance that already runs the overlay adds `POSTGRES_MONITOR_PASSWORD` before its next `up`; Compose stops with a message until it is set. Besides Prometheus and Grafana it starts:
+
+- `node-exporter` (v1.13.1): host CPU, memory and free disk space. It reads the host's root file system read-only (`/:/host:ro,rslave`) and reports the host's mount points. Docker volumes live in `/var/lib/docker`, so the free space of the file system holding it is the space left for PostgreSQL and MinIO.
+- `postgres-exporter` (v0.21.1): connections, transactions and database size. It logs in as `gelabber_monitor`, a role with `pg_monitor` that reads statistics and no table. `postgres-monitor-init` creates the role on every `up` and sets its password from `POSTGRES_MONITOR_PASSWORD`; it changes no data. Without the overlay the role is never created. To remove it later: `docker compose exec postgres sh -c 'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -c "DROP ROLE gelabber_monitor"'`.
+- `minio-metrics-init`: writes the token Prometheus sends to MinIO's bucket metrics into the volume `minio_metrics_token`. The MinIO API is public, so its metrics stay behind this token. MinIO counts bucket usage in the background, so the bucket size appears a few minutes after the first start.
+
+The "Gelabber" dashboard shows, besides the SFU and API panels:
+
+| Panel | Shows |
+| --- | --- |
+| Host CPU | Share of CPU time the host is busy, all cores together. |
+| Host memory | Used and total memory of the host. |
+| Free disk / Free disk space | Free share and free bytes per host file system. Orange below 20 percent, red below 10. |
+| Postgres connections | Open connections and `max_connections`. |
+| Postgres transactions/s | Commits and rollbacks per second in the app database. |
+| Database size | Size of the app database on disk. |
+| MinIO bucket size | Bytes stored in each bucket (attachments). |
+
+Check free disk first when a backup fails: `backup.sh` writes the dump and the MinIO archive to `deploy/compose/backups/` on the host.
 
 An error the server caused shows a reference in the app ("Referenz: 9f2c41d07ab3e815"). It is the `request_id` of that request's lines in the API log, the error line and the access line, so `docker compose logs api | grep 9f2c41d07ab3e815` finds them. Every answer also carries the id in its `x-request-id` header.
 
