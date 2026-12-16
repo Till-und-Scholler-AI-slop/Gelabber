@@ -144,10 +144,10 @@ export function announceOperatorMessage(
   if (decision.sound) cue();
   if (decision.toast)
     useMessageToasts.getState().push({
-      // A DM's toast leads to `/d/<channelId>`: here the operators' page.
       channelId: OPERATOR_CONVERSATION,
       serverId: OPERATOR_CONVERSATION,
       dm: true,
+      operator: true,
       channelLabel: translate(dms, "operator.official"),
       author: title,
       authorAvatar: null,
