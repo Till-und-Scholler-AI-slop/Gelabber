@@ -62,6 +62,12 @@ export const chat = defineCatalog(
     "link.copy": "Link kopieren",
     "link.copied": "Link kopiert.",
     "link.copyFailed": "Der Link konnte nicht kopiert werden.",
+    // Before a link to another site opens (GEL-161). `domain` is the
+    // domain without "www.".
+    "leave.title": "Gelabber verlassen?",
+    "leave.message": "Dieser Link führt zu einer anderen Website:",
+    "leave.trust": "{domain} immer vertrauen",
+    "leave.open": "Link öffnen",
     "inviteCard.open": "Öffnen",
     "inviteCard.invalid": "Einladung ungültig",
     "inviteCard.loadFailed": "Die Einladung konnte nicht geladen werden.",
@@ -388,6 +394,10 @@ export const chat = defineCatalog(
     "link.copy": "Copy link",
     "link.copied": "Link copied.",
     "link.copyFailed": "Couldn’t copy the link.",
+    "leave.title": "Leave Gelabber?",
+    "leave.message": "This link leads to another site:",
+    "leave.trust": "Always trust {domain}",
+    "leave.open": "Open link",
     "inviteCard.open": "Open",
     "inviteCard.invalid": "Invalid invite",
     "inviteCard.loadFailed": "Couldn’t load the invite.",
