@@ -394,6 +394,11 @@ pub(super) fn receives(
     {
         return Err(SfuError::Forbidden);
     }
+    // Muted by one: their microphone reaches nobody. It is taken, not
+    // refused, because apps before v0.20 send it on every seat.
+    if pubn.kind == SourceKind::Mic && pubn.peer.authority.claim.m {
+        return Err(SfuError::Forbidden);
+    }
     match pubn.kind {
         SourceKind::Mic | SourceKind::Camera => Ok(None),
         SourceKind::Screen | SourceKind::ScreenAudio => peer

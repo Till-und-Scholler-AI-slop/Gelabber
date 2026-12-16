@@ -189,11 +189,13 @@ async fn publish(call: &mut Call<'_>) -> Result<(), ApiError> {
             return reject(call, err).await;
         }
         if track == TrackKind::A {
-            // GEL-145: muted for everyone by a moderator.
+            // GEL-145: muted for everyone by a moderator, the seat shows no
+            // microphone. Ignored, not refused: an app before v0.20 does
+            // not know the mute, and a refusal while it waits for its own
+            // join ends its call.
             let moderated = voice_moderation::load(&mut *call.db, call.server_id, call.user.id);
             if moderated.await?.muted {
-                let err = ApiError::Forbidden("A moderator muted you.");
-                return reject(call, err).await;
+                return Ok(());
             }
             let channel = match load_channel(&mut *call.db, call.server_id, call.channel_id).await {
                 Ok(channel) => channel,

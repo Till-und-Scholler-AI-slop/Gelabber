@@ -6,13 +6,14 @@
 use crate::common;
 
 use std::net::SocketAddr;
+use std::time::Duration;
 
 use axum::http::{Method, StatusCode};
 use serde_json::{Value, json};
 use sqlx::PgPool;
 use uuid::Uuid;
 
-use common::ws::{Ws, connect, send, until};
+use common::ws::{Ws, connect, send, until, within};
 use common::{Client, redis_url};
 
 /// The owner Ada with the members Bob and Cara, and the server's voice
@@ -256,11 +257,25 @@ async fn a_moderator_mute_and_deafen_hold_in_the_call_and_across_a_rejoin(pool: 
         Some(json!(true)),
         "{roster}"
     );
-    // Bob's microphone is refused, and his ticket may not speak.
+    // Bob's microphone is ignored, not refused: an app before v0.20 that
+    // does not know the mute would lose its call over a refusal. The frame
+    // after it answers, so it was handled, and the room saw nothing.
     send(&mut bob_ws, microphone.clone()).await;
-    let refused = until(&mut bob_ws, |f| f["op"] == "err").await;
-    assert_eq!(refused["e"], "forbidden");
-    assert_eq!(ticket(&mut bob, lounge).await["a"], false);
+    send(
+        &mut bob_ws,
+        json!({"op": "sig", "t": "r", "s": sid, "c": lounge}),
+    )
+    .await;
+    let answer = until(&mut bob_ws, |f| f["op"] == "err").await;
+    assert_eq!(answer["e"], "bad_request", "{answer}");
+    assert_eq!(
+        within(&mut ada_ws, Duration::from_millis(500), sig("p", &bob_id)).await,
+        None
+    );
+    // His ticket still sends, as old apps do, but marks him muted: the
+    // media service forwards his microphone to nobody.
+    let claim = ticket(&mut bob, lounge).await;
+    assert_eq!((&claim["a"], &claim["m"]), (&json!(true), &json!(true)));
 
     // A rejoin keeps it: Bob's own join answer and the room's join event.
     send(
@@ -319,7 +334,10 @@ async fn a_moderator_mute_and_deafen_hold_in_the_call_and_across_a_rejoin(pool: 
     send(&mut bob_ws, microphone).await;
     until(&mut ada_ws, sig("p", &bob_id)).await;
     let claim = ticket(&mut bob, lounge).await;
-    assert_eq!((&claim["a"], &claim["h"]), (&json!(true), &json!(true)));
+    assert_eq!(
+        (&claim["a"], &claim["h"], &claim["m"]),
+        (&json!(true), &json!(true), &json!(false))
+    );
 
     let actions: Vec<String> = audit(&mut ada, sid)
         .await

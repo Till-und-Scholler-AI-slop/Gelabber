@@ -152,6 +152,18 @@ async fn stopping_fixture() -> (
     Arc<Publication>,
     mpsc::Receiver<ServerFrame>,
 ) {
+    fixture_of(false).await
+}
+
+/// [`stopping_fixture`] whose owner a moderator muted (`m`) or not.
+async fn fixture_of(
+    muted: bool,
+) -> (
+    Arc<Sfu>,
+    Arc<Peer>,
+    Arc<Publication>,
+    mpsc::Receiver<ServerFrame>,
+) {
     let config = Config::from_source(|key| match key {
         "REDIS_URL" => Some(std::env::var(key).expect("isolated REDIS_URL required")),
         "MEDIA_ICE_BIND" => Some("127.0.0.1:0".into()),
@@ -213,6 +225,7 @@ async fn stopping_fixture() -> (
                 a: true,
                 v: true,
                 h: true,
+                m: muted,
             },
             auth: TicketAuthorization {
                 session: Uuid::new_v4().simple().to_string().repeat(2),
@@ -300,6 +313,7 @@ impl Viewer {
         let channel = owner.authority.claim.c;
         let mut authority = owner.authority.clone();
         authority.claim.h = hears;
+        authority.claim.m = false;
         authority.claim.u = Uuid::new_v4();
         authority.auth.member = Uuid::new_v4();
         authority.auth.session = Uuid::new_v4().simple().to_string().repeat(2);
@@ -478,6 +492,25 @@ async fn a_deafened_viewer_receives_no_microphone() {
         sfu.leave(viewer.id, channel).await;
         viewer.revoke(&sfu).await;
     }
+}
+
+/// A microphone a moderator muted (GEL-145) is taken, so an app that does
+/// not know the mute keeps its seat, but it reaches no one.
+#[tokio::test]
+async fn a_muted_microphone_reaches_no_one() {
+    let (sfu, owner, publication, _owner_events) = fixture_of(true).await;
+    let channel = owner.authority.claim.c;
+    let room = sfu.room(channel).await.unwrap();
+    let listener = Viewer::join_hearing(&sfu, &owner, &room, 16, true).await;
+    {
+        let data = room.data.lock().await;
+        assert!(matches!(
+            attach::receives(&data.peers[&listener.id], &publication),
+            Err(SfuError::Forbidden)
+        ));
+    }
+    sfu.leave(listener.id, channel).await;
+    listener.revoke(&sfu).await;
 }
 
 /// Authority that lapses while a pass creates its consumers: none of them
@@ -802,6 +835,7 @@ async fn seat(
                 a: true,
                 v: true,
                 h: true,
+                m: false,
             },
             auth: TicketAuthorization {
                 session: Uuid::new_v4().simple().to_string().repeat(2),

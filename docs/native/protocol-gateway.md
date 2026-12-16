@@ -357,7 +357,7 @@ these ops and drops anything else (`web/src/ws/protocol.ts:139-167`).
 | `bad_request` | none, or s+c for sig | unparseable frame, >16 KiB, sig missing fields/`t:"r"`, sig `p/u/m/d` without a seat in that room, `sa` without `s` published, non-voice channel join | if it matches a pending voice join → abort join (§7.3) | `conn.rs:115,333`, `signal.rs:45-47,121-128,188-196,217-221` |
 | `internal` | none | server error handling a frame | ignore | `conn.rs:144-147` |
 | `not_found` | s, c? | subscribe/typing/sig on unknown/foreign server/channel; also sent when a membership recheck drops access to server `s` | pending voice join → abort | `conn.rs:388-408`, `hub.rs:772` |
-| `forbidden` | s, c | sig join without `join_voice` permission; sig `p` with `k:"s"`/`"sa"` without `go_live`, `k:"a"` without `speak` or where the room's "who speaks" list (`send_role_ids`) leaves the member out, `k:"v"` without `camera` (v0.19, GEL-84, GEL-92); `k:"a"` while muted for everyone by a moderator (v0.20, GEL-145) | join abort, or Live refused (§7.3) | `signal.rs:198-232` |
+| `forbidden` | s, c | sig join without `join_voice` permission; sig `p` with `k:"s"`/`"sa"` without `go_live`, `k:"a"` without `speak` or where the room's "who speaks" list (`send_role_ids`) leaves the member out, `k:"v"` without `camera` (v0.19, GEL-84, GEL-92) | join abort, or Live refused (§7.3) | `signal.rs:198-232` |
 | `kicked` | s | this account was kicked from server `s` | leave server (§6.3) | `hub.rs:475-515`, `moderation.rs:83` |
 | `banned` | s | banned from server `s` | leave server (§6.3) | `moderation.rs:120` |
 | `timed_out` | s, c | v0.20 (GEL-113): sig join, or sig `p`, while the caller has a timeout in `s` (REST answers `403 timed_out` with `until`). Clients before v0.20 ignore the code; their media ticket gets `403 timed_out` and ends the join | join abort with "Du hast eine Auszeit bis {Zeit}.", or the source refused | `signal.rs` (`reject`) |
@@ -567,9 +567,14 @@ processes the change travels on the account channel as
 `{"op":"vf","s","f":{"muted","deafened"}}` and a removal as
 `{"op":"vr","s","c"[,"to"]}`; sockets never see `vf`.
 
-Enforcement is in the media path: the ticket's `a` is false while muted,
-its `h` ("may hear", absent = yes) false while deafened, and the SFU creates
-no microphone or screen-audio consumer for a peer whose `h` is false. Every
+Enforcement is in the media path: the ticket's `m` (absent = no) is true
+while muted and its `h` ("may hear", absent = yes) false while deafened. The
+SFU takes a muted peer's microphone but creates no consumer of it for
+anyone, and creates no microphone or screen-audio consumer for a peer whose
+`h` is false. `a` stays what `speak` allows: an app before v0.20 sends its
+microphone on every seat and rebuilds the seat when it is refused. For the
+same reason the gateway ignores `sig p k:"a"` from a muted member (no `p`,
+no error) instead of answering `forbidden`. Every
 change, disconnect and move rotates the member's media generation after the
 commit, so the open media peer ends and the client's rebuilt seat gets a
 ticket with the new state. A moderator deafen does not mute.

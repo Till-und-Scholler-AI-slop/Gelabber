@@ -5801,8 +5801,9 @@ describe("GEL-304: a call moved to another device of the account", () => {
 describe("GEL-145: a moderator in the call", () => {
   /** What the server holds for the user, read when a ticket is minted. */
   let held = { muted: false, deafened: false };
-  const install = () =>
-    installCall({ grants: () => ({ a: !held.muted, v: true }) });
+  // The media server takes a muted microphone and forwards it to nobody
+  // (apps before v0.20 send it), so only the client keeps it unsent.
+  const install = () => installCall({ grants: () => ({ a: true, v: true }) });
   const self = (sig: Partial<SigEvent>): SigEvent => ({
     op: "sig",
     t: "j",

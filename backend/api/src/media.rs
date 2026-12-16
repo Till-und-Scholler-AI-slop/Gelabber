@@ -79,9 +79,12 @@ async fn issue_ticket(
             c: channel.id,
             g: member.can(Permission::GoLive),
             // The channel's "who speaks" list on top of the flag (GEL-92).
-            a: member.can(Permission::Speak) && member.talks_in(&channel) && !moderated.muted,
+            a: member.can(Permission::Speak) && member.talks_in(&channel),
             v: member.can(Permission::Camera),
             h: !moderated.deafened,
+            // Not `a`: an app before v0.20 sends its microphone on every seat
+            // and would rebuild the seat on each refusal (GEL-145).
+            m: moderated.muted,
         },
         &session,
         state.media_ticket_ttl,
@@ -587,6 +590,7 @@ mod tests {
             a: true,
             v: true,
             h: true,
+            m: false,
         };
         let (code, _) = mint(
             &state.redis,

@@ -29,6 +29,11 @@ pub struct TicketClaim {
     /// `a`.
     #[serde(default = "yes")]
     pub h: bool,
+    /// A moderator muted the caller for everyone (GEL-145): the media
+    /// service takes their microphone, as apps that do not know the mute
+    /// send it, but forwards it to nobody. Absent means no.
+    #[serde(default)]
+    pub m: bool,
 }
 
 fn yes() -> bool {
@@ -85,6 +90,7 @@ mod tests {
             a: true,
             v: true,
             h: true,
+            m: false,
         };
         let raw = encode(&claim).unwrap();
         assert_eq!(decode(&raw).unwrap(), claim);
@@ -101,6 +107,7 @@ mod tests {
             a: false,
             v: false,
             h: false,
+            m: false,
         };
         let raw = encode(&claim).unwrap();
         assert_eq!(decode(&raw).unwrap(), claim);
@@ -117,6 +124,7 @@ mod tests {
         assert!(claim.a, "a ticket from before GEL-84 may speak");
         assert!(claim.v, "a ticket from before GEL-84 may show a camera");
         assert!(claim.h, "a ticket from before GEL-145 may hear");
+        assert!(!claim.m, "a ticket from before GEL-145 is not muted");
     }
 }
 
@@ -196,6 +204,7 @@ mod authorization_tests {
                 a: true,
                 v: false,
                 h: true,
+                m: false,
             },
             auth: TicketAuthorization {
                 session: "a".repeat(64),
