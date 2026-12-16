@@ -1,8 +1,9 @@
 // Numbers, sizes and dates of the operator pages, in the interface's
-// language (through i18n/format.ts).
+// language (through i18n/format.ts), and the paths they link to.
 
 import { formatNumber, formatRelative } from "../i18n/format.ts";
 import { currentLocale, intlLocale } from "../i18n/locale.ts";
+import type { MessageReportSnapshot } from "./types.ts";
 
 const BYTE_UNITS = [
   "byte",
@@ -89,4 +90,14 @@ export function formatLanguage(code: string): string {
   } catch {
     return code;
   }
+}
+
+/** Where a reported message was, to read it in its conversation. */
+export function conversationPath(
+  snapshot: Pick<MessageReportSnapshot, "message_id" | "server" | "channel">,
+): string {
+  const m = encodeURIComponent(snapshot.message_id);
+  return snapshot.server
+    ? `/s/${snapshot.server.id}/c/${snapshot.channel.id}?m=${m}`
+    : `/d/${snapshot.channel.id}?m=${m}`;
 }

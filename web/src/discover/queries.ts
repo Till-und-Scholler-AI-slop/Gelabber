@@ -37,7 +37,6 @@ import type {
   ListingPage,
   ListingQuery,
   ListingSettingsInput,
-  ReportInput,
 } from "./types.ts";
 
 export const directoryKeys = {
@@ -230,19 +229,6 @@ export function useWithdrawRequest() {
     onError: (_error, _serverId, stamp) => {
       if (stampHolds(stamp)) refreshDirectory(client, stamp);
     },
-  });
-}
-
-/** "Melden": goes to the operator; nothing in the directory changes. */
-export function useReportListing() {
-  return useMutation({
-    mutationFn: ({
-      serverId,
-      input,
-    }: {
-      serverId: string;
-      input: ReportInput;
-    }) => remote.reportListing(serverId, input),
   });
 }
 

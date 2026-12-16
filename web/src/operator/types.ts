@@ -124,15 +124,19 @@ export type ReportReason =
 export type ReportStatus = "open" | "dismissed" | "actioned";
 export type ReportListStatus = "open" | "closed";
 
-export type Report = {
+/** A reported server as it is now (kind `server` only). */
+export type ReportedServer = {
   id: string;
-  server: {
-    id: string;
-    name: string;
-    icon_url: string | null;
-    blocked: boolean;
-    directory: DirectoryState;
-  };
+  name: string;
+  icon_url: string | null;
+  blocked: boolean;
+  directory: DirectoryState;
+};
+
+type ReportFields = {
+  id: string;
+  /** The server, message or account id; the target may be gone since. */
+  target_id: string;
   /** `null` once the reporting account is gone. */
   reporter: Person | null;
   reason: ReportReason;
@@ -142,21 +146,66 @@ export type Report = {
   resolved_at: string | null;
   resolved_by: Person | null;
   resolution_note: string | null;
+};
+
+/** A report on a server, a message or a person (GEL-131). */
+export type Report = ServerReport | MessageReport | AccountReport;
+
+export type ServerReport = ReportFields & {
+  kind: "server";
+  server: ReportedServer;
   /**
    * The directory listing as the reporter saw it when filing; `null` when
    * the report did not come from a listing.
    */
-  snapshot: ReportSnapshot | null;
+  snapshot: ListingReportSnapshot | null;
+};
+
+export type MessageReport = ReportFields & {
+  kind: "message";
+  server: null;
+  snapshot: MessageReportSnapshot;
+};
+
+export type AccountReport = ReportFields & {
+  kind: "account";
+  server: null;
+  snapshot: AccountReportSnapshot;
 };
 
 /** What a listing showed when it was reported (`reports.snapshot`). */
-export type ReportSnapshot = {
+export type ListingReportSnapshot = {
   name: string;
   icon_url: string | null;
   description: string;
   /** An ISO 639-1 code from the directory's list. */
   language: string;
   join_mode: "open" | "request";
+};
+
+/** A message as it was when reported, kept after an edit or deletion. */
+export type MessageReportSnapshot = {
+  message_id: string;
+  author: { id: string; name: string; avatar_url: string | null };
+  content: string;
+  /** File names, in order. */
+  attachments: string[];
+  created_at: string;
+  edited_at: string | null;
+  /** `null` in a DM. */
+  server: { id: string; name: string } | null;
+  /** `name` is `null` in a DM. */
+  channel: { id: string; name: string | null };
+};
+
+/** A profile card as it was when reported. */
+export type AccountReportSnapshot = {
+  id: string;
+  name: string;
+  avatar_url: string | null;
+  bio: string | null;
+  pronouns: string | null;
+  status_text: string | null;
 };
 
 export type ReportPage = Page & { reports: Report[] };

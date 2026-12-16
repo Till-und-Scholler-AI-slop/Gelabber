@@ -1,9 +1,11 @@
+import { useSession } from "../auth/store.ts";
 import { BlockButton } from "../blocks/BlockButton.tsx";
 import { FriendButton } from "../friends/FriendButton.tsx";
 import { useUserProfile } from "../profile/queries.ts";
 import { useT } from "../i18n/catalog.ts";
 import { common } from "../i18n/catalogs/common.ts";
 import { members } from "../i18n/catalogs/members.ts";
+import { ReportButton } from "../reports/ReportButton.tsx";
 import type { PresenceStatus } from "../ws/protocol.ts";
 import { GhostButton, Modal } from "./Modal.tsx";
 import { ProfileCardView, type CardPerson } from "./ProfileCard.tsx";
@@ -28,6 +30,7 @@ export function UserProfileDialog({
 }) {
   const { data: card } = useUserProfile(userId, open);
   const person = withCard(known, card, userId);
+  const self = useSession((state) => state.user?.id) === userId;
   const t = useT(members);
   const tc = useT(common);
   return (
@@ -40,7 +43,12 @@ export function UserProfileDialog({
         <ProfileCardView person={person} presence={presence} />
         <div className="member-profile__actions">
           <FriendButton userId={userId} />
-          <BlockButton userId={userId} name={person.name} />
+          {self ? null : (
+            <>
+              <BlockButton userId={userId} name={person.name} />
+              <ReportButton userId={userId} name={person.name} />
+            </>
+          )}
           <GhostButton onClick={onClose}>{tc("close")}</GhostButton>
         </div>
       </div>

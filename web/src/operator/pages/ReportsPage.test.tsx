@@ -2,20 +2,28 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { translate } from "../../i18n/catalog.ts";
-import { discovery } from "../../i18n/catalogs/discovery.ts";
 import { operator } from "../../i18n/catalogs/operator.ts";
+import { reports } from "../../i18n/catalogs/reports.ts";
 import { setLocale } from "../../i18n/locale.ts";
-import type { Report, ReportPage, ReportQuery } from "../types.ts";
+import type {
+  AccountReport,
+  MessageReport,
+  Report,
+  ReportPage,
+  ReportQuery,
+  ServerReport,
+} from "../types.ts";
 
 const fixture = vi.hoisted(() => ({
   result: {} as { data?: unknown; isError?: boolean },
   queries: [] as unknown[],
   chips: [] as { options: { value: string; label: string }[] }[],
+  navigate: vi.fn(),
 }));
 
 vi.mock("@tanstack/react-router", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@tanstack/react-router")>()),
-  useNavigate: () => vi.fn(),
+  useNavigate: () => fixture.navigate,
 }));
 vi.mock("@tanstack/react-query", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@tanstack/react-query")>()),
@@ -43,10 +51,13 @@ vi.mock("../../components/ui/ChipGroup.tsx", () => ({
   },
 }));
 
+import { conversationPath } from "../format.ts";
 import { ListingSnapshot, ReportsPage } from "./ReportsPage.tsx";
 
-const report = (overrides: Partial<Report> = {}): Report => ({
+const report = (overrides: Partial<ServerReport> = {}): ServerReport => ({
   id: "r1",
+  kind: "server",
+  target_id: "s1",
   server: {
     id: "s1",
     name: "Filmclub",
@@ -65,6 +76,39 @@ const report = (overrides: Partial<Report> = {}): Report => ({
   snapshot: null,
   ...overrides,
 });
+const messageReport = (
+  snapshot: Partial<MessageReport["snapshot"]> = {},
+): MessageReport => ({
+  ...report({ id: "r3", reason: "harassment", details: "" }),
+  kind: "message",
+  target_id: "m1",
+  server: null,
+  snapshot: {
+    message_id: "m1",
+    author: { id: "bea", name: "Bea", avatar_url: null },
+    content: "Du bist so dumm.",
+    attachments: ["beweis.png", "notiz.txt"],
+    created_at: "2026-11-03T18:05:00Z",
+    edited_at: null,
+    server: { id: "s1", name: "Filmclub" },
+    channel: { id: "c1", name: "allgemein" },
+    ...snapshot,
+  },
+});
+const accountReport = (): AccountReport => ({
+  ...report({ id: "r4", reason: "spam", details: "" }),
+  kind: "account",
+  target_id: "bea",
+  server: null,
+  snapshot: {
+    id: "bea",
+    name: "Bea",
+    avatar_url: null,
+    bio: "Billige Uhren unter uhren.example",
+    pronouns: "sie/ihr",
+    status_text: null,
+  },
+});
 const page = (reports: Report[]) =>
   ({ reports, total: reports.length }) satisfies ReportPage;
 
@@ -72,6 +116,7 @@ beforeEach(() => {
   fixture.result = {};
   fixture.queries = [];
   fixture.chips = [];
+  fixture.navigate.mockClear();
 });
 afterEach(() => setLocale("de", { persist: false }));
 
@@ -119,7 +164,7 @@ describe("Meldungen page", () => {
     };
     const html = render();
     const body = text(html);
-    expect(body).toContain("Server Grund Details Gemeldet von Wann Aktionen");
+    expect(body).toContain("Betrifft Grund Details Gemeldet von Wann Aktionen");
     expect(body).toContain(
       "Fi Filmclub Spam Lauter Werbelinks im Kanal #allgemein. Tom vor 5 Minuten",
     );
@@ -195,7 +240,7 @@ describe("Meldungen page", () => {
       setLocale(locale, { persist: false });
       for (const reason of reasons)
         expect(translate(operator, `reports.reason.${reason}`)).toBe(
-          translate(discovery, `report.reasons.${reason}`),
+          translate(reports, `reasons.${reason}`),
         );
     }
   });
@@ -246,6 +291,54 @@ describe("Meldungen page", () => {
     expect(listing("request")).toMatch(
       /^Directory listing at the time of the report \(3 Nov 2026, \d\d:05\) Name Filmclub Description .* Language German Joining On request$/,
     );
+  });
+
+  it("shows a reported message as it was, where it was, and the way there", () => {
+    fixture.result = {
+      data: page([
+        messageReport({ edited_at: "2026-11-03T18:07:00Z" }),
+        messageReport({
+          server: null,
+          channel: { id: "d1", name: null },
+          attachments: [],
+        }),
+      ]),
+    };
+    const html = render();
+    const body = text(html);
+    expect(body).toMatch(
+      /B Bea Nachricht in Filmclub · #allgemein Belästigung – keine Angabe Nachricht zur Zeit der Meldung \(.+\) Gesendet 03\.11\.2026, \d\d:05 \(bearbeitet\) Text Du bist so dumm\. Anhänge beweis\.png, notiz\.txt Zur Unterhaltung Tom/,
+    );
+    expect(body).toContain("B Bea Nachricht in einer Direktnachricht");
+    expect(html).toContain('href="/s/s1/c/c1?m=m1"');
+    expect(html).toContain('href="/d/d1?m=m1"');
+    expect(html).toContain('aria-label="Aktionen für die Meldung zu Bea"');
+    // Not hidden behind a toggle, as a listing is: it is the evidence.
+    expect(html).not.toContain("Eintrag im Verzeichnis anzeigen");
+  });
+
+  it("shows a reported profile as it was", () => {
+    fixture.result = { data: page([accountReport()]) };
+    const body = text(render());
+    expect(body).toMatch(
+      /B Bea Profil Spam – keine Angabe Profil zur Zeit der Meldung \(.+\) Pronomen sie\/ihr Status – keine Angabe Über mich Billige Uhren unter uhren\.example Tom/,
+    );
+    setLocale("en", { persist: false });
+    expect(text(render())).toMatch(
+      /Bea Profile Spam .* Profile at the time of the report \(.+\) Pronouns sie\/ihr Status .* About me Billige Uhren/,
+    );
+  });
+
+  it("links a message in a channel and in a DM to its conversation", () => {
+    const { snapshot } = messageReport();
+    expect(conversationPath(snapshot)).toBe("/s/s1/c/c1?m=m1");
+    expect(
+      conversationPath({
+        ...snapshot,
+        server: null,
+        channel: { id: "d1", name: null },
+      }),
+    ).toBe("/d/d1?m=m1");
   });
 
   it("has a load error", () => {

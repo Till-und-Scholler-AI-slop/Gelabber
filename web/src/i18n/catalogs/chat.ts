@@ -95,6 +95,7 @@ export const chat = defineCatalog(
     "menu.removeReaction": "Reaktion {emoji} entfernen",
     "menu.otherReaction": "Andere Reaktion auswählen",
     "menu.copyText": "Text kopieren",
+    "menu.report": "Nachricht melden",
     "menu.deleteHint": "Löschen (Umschalt: ohne Nachfrage)",
 
     // Composer.
@@ -426,6 +427,7 @@ export const chat = defineCatalog(
     "menu.removeReaction": "Remove reaction {emoji}",
     "menu.otherReaction": "Choose another reaction",
     "menu.copyText": "Copy text",
+    "menu.report": "Report message",
     "menu.deleteHint": "Delete (Shift: without asking)",
 
     "composer.readOnly": "You can’t write in this channel.",

@@ -265,6 +265,14 @@
 .operator-snapshot-toggle {
   display: block;
 }
+/* Under a reported person: a message's place, or "Profil". */
+.operator-report-place {
+  display: block;
+  margin-top: 2px;
+  font: var(--lr-type-meta);
+  font-weight: 400;
+  overflow-wrap: anywhere;
+}
 /* A closed report's outcome, under its filing time. */
 .operator-resolution {
   margin-top: 2px;

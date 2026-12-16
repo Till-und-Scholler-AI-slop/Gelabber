@@ -28,7 +28,8 @@ export function OperatorArea({
     case "reports":
       return <ReportsPage />;
     case "accounts":
-      return <AccountsPage />;
+      // "Zum Konto" from a person's report searches for their name.
+      return <AccountsPage key={q ?? ""} q={q} />;
     case "invites":
       return <InvitationsPage />;
     case "feedback":

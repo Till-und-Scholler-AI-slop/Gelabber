@@ -5,6 +5,7 @@ import { chat } from "../i18n/catalogs/chat.ts";
 import { common } from "../i18n/catalogs/common.ts";
 import {
   CopyIcon,
+  FlagIcon,
   LinkIcon,
   PencilIcon,
   PlusIcon,
@@ -26,6 +27,8 @@ export type MessageActions = {
   copy?: () => void;
   /** The message's address, to send someone. */
   copyLink?: () => void;
+  /** To the operator: only someone else's message. */
+  report?: () => void;
   /** `skipConfirm` with Shift held, as on desktop. */
   remove?: (skipConfirm: boolean) => void;
 };
@@ -55,7 +58,7 @@ function moveFocus(event: KeyboardEvent<HTMLElement>) {
 
 /**
  * The entries: a row of quick reactions, then reply, edit, copy the text
- * and the link, and delete last. `mine` marks the reactions the viewer
+ * and the link, then report and delete last. `mine` marks the reactions the viewer
  * already gave; picking one of those takes it back. Every entry closes the
  * menu through `onDone`.
  */
@@ -131,20 +134,21 @@ export function MessageActionItems({
       {row(t("row.edit"), <PencilIcon size={18} />, actions.edit)}
       {row(t("menu.copyText"), <CopyIcon size={18} />, actions.copy)}
       {row(t("link.copy"), <LinkIcon size={18} />, actions.copyLink)}
+      {actions.report || actions.remove ? (
+        <hr className="lr-message-menu-divider" />
+      ) : null}
+      {row(t("menu.report"), <FlagIcon size={18} />, actions.report)}
       {actions.remove ? (
-        <>
-          <hr className="lr-message-menu-divider" />
-          <button
-            type="button"
-            role="menuitem"
-            className="lr-message-menu-item is-danger"
-            title={t("menu.deleteHint")}
-            onClick={(event) => run(() => actions.remove?.(event.shiftKey))()}
-          >
-            <TrashIcon size={18} />
-            {tc("delete")}
-          </button>
-        </>
+        <button
+          type="button"
+          role="menuitem"
+          className="lr-message-menu-item is-danger"
+          title={t("menu.deleteHint")}
+          onClick={(event) => run(() => actions.remove?.(event.shiftKey))()}
+        >
+          <TrashIcon size={18} />
+          {tc("delete")}
+        </button>
       ) : null}
     </div>
   );

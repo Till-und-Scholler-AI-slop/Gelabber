@@ -81,6 +81,7 @@ import {
 } from "./messagePaneContext.ts";
 import { RoleName } from "./RoleDot.tsx";
 import { copyLink } from "./copyLink.ts";
+import { openReport } from "../reports/reportTarget.ts";
 import { InviteCards } from "./InviteCard.tsx";
 import { formatClock, formatFull, formatWhen } from "./messageTime.ts";
 import { translate, useT } from "../i18n/catalog.ts";
@@ -344,6 +345,9 @@ function MessageRowContent({
   const showEdit = mine && canSend && !pending && !editing && !gif;
   const offerReactions = canReact && !pending && !editing;
   const canReply = canSend && !pending && !editing;
+  // Someone else's message goes to the operator (GEL-131); a role preview
+  // changes nothing, so it files nothing either.
+  const canReport = !mine && !readOnly && !pending && !editing;
   const reply = asReply(message.reply);
   const [reactionSlot, setReactionSlot] = useState<HTMLSpanElement | null>(
     null,
@@ -371,6 +375,14 @@ function MessageRowContent({
           copyLink: conversation
             ? () => void copyLink(conversation, message.id)
             : undefined,
+          report: canReport
+            ? () =>
+                openReport({
+                  kind: "message",
+                  id: message.id,
+                  author: { id: message.author.id, name: message.author.name },
+                })
+            : undefined,
           remove: showDelete ? onDelete : undefined,
         };
   const hasMenu =
@@ -380,6 +392,7 @@ function MessageRowContent({
       canReply ||
       showEdit ||
       showDelete ||
+      canReport ||
       conversation !== null ||
       Boolean(message.content));
   const myReactions = message.reactions

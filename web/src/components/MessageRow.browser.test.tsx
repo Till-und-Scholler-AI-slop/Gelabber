@@ -26,6 +26,7 @@ vi.mock("../messages/types.ts", async (original) => ({
 }));
 
 import { useSession } from "../auth/store.ts";
+import { useReportTarget } from "../reports/reportTarget.ts";
 import {
   bindEmojiUsageAccount,
   recordEmojiUse,
@@ -274,6 +275,51 @@ describe("message menu", () => {
     await expect.element(menu).toBeVisible();
     await expect
       .element(menu.getByRole("menuitem", { name: "Link kopieren" }))
+      .not.toBeInTheDocument();
+  });
+
+  it("reports someone else's message from „Nachricht melden“", async () => {
+    useReportTarget.setState({ target: null });
+    const bea = {
+      ...message,
+      author: { id: "u2", name: "Bea", avatar_url: null },
+    };
+    const screen = await render(
+      rowElement(bea, () => {}, { mine: false, canDelete: false }),
+    );
+    await userEvent.click(
+      screen.getByRole("button", { name: "Weitere Aktionen" }),
+    );
+    await userEvent.click(
+      page
+        .getByRole("menu", { name: "Nachricht von Bea" })
+        .getByRole("menuitem", { name: "Nachricht melden" }),
+    );
+    expect(useReportTarget.getState().target).toEqual({
+      kind: "message",
+      id: "m1",
+      author: { id: "u2", name: "Bea" },
+    });
+  });
+
+  it("offers no report for my own message", async () => {
+    const { more, menu } = await renderRow();
+    await userEvent.click(more);
+    await expect.element(menu).toBeVisible();
+    await expect
+      .element(menu.getByRole("menuitem", { name: "Nachricht melden" }))
+      .not.toBeInTheDocument();
+  });
+
+  it("offers no report in a role preview", async () => {
+    const { more, menu } = await renderRow(
+      { ...message, author: { id: "u2", name: "Ada", avatar_url: null } },
+      { mine: false, readOnly: true },
+    );
+    await userEvent.click(more);
+    await expect.element(menu).toBeVisible();
+    await expect
+      .element(menu.getByRole("menuitem", { name: "Nachricht melden" }))
       .not.toBeInTheDocument();
   });
 

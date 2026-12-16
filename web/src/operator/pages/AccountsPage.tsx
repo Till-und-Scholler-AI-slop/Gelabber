@@ -40,9 +40,9 @@ const STATUS_TONE = {
   disabled: "danger",
 } as const satisfies Record<AccountStatus, string>;
 
-export function AccountsPage() {
+export function AccountsPage({ q }: { q?: string }) {
   const t = useT(operator);
-  const [input, setInput] = useState("");
+  const [input, setInput] = useState(q ?? "");
   const search = useDebouncedValue(input.trim(), SEARCH_DEBOUNCE_MS);
   const [filter, setFilter] = useState<AccountFilter>("all");
   const [offset, setOffset, settle] = usePaging(`${filter}\n${search}`);
