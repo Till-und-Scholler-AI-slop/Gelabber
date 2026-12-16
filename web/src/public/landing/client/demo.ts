@@ -217,6 +217,16 @@ export function demo(root: HTMLElement) {
   const here = (selector: string) =>
     paneOf(state.channel).querySelector<HTMLElement>(selector);
 
+  // Safari leaves a clicked button without the focus. Here it gets it as in
+  // other browsers, or the space bar would scroll the page, not play.
+  root.addEventListener(
+    "click",
+    ({ target }) =>
+      (target as Element)
+        .closest<HTMLElement>("button:not(:focus)")
+        ?.focus({ preventScroll: true }),
+    true,
+  );
   for (const button of all("[data-watch]"))
     button.addEventListener("click", () => {
       const person = button.dataset.watch as PersonId;

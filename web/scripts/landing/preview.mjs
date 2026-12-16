@@ -6,7 +6,7 @@
 //   node scripts/landing/preview.mjs checks [chromium|firefox|webkit …]
 //       uses the page as visitors do, in the browsers Playwright installed
 // GELABBER_PARITY_BROWSER names another Chromium binary.
-/* global process, console, document, getComputedStyle, innerWidth, innerHeight, requestAnimationFrame, scrollTo, scrollY */
+/* global process, console, document, addEventListener, getComputedStyle, IntersectionObserver, setTimeout, innerWidth, innerHeight, requestAnimationFrame, scrollTo, scrollY */
 import { strict as assert } from "node:assert";
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
@@ -67,6 +67,18 @@ async function partAt(page, selector) {
       (scene) => document.querySelector(scene).dataset.progress,
     ),
   );
+}
+
+/** Reads until `good` holds, and fails with what was read last. */
+async function until(read, good, complaint) {
+  const end = Date.now() + 15_000;
+  for (;;) {
+    const now = await read();
+    if (good(now)) return now;
+    if (Date.now() > end)
+      assert.fail(`${complaint}: ${String(now).slice(0, 80)}`);
+    await new Promise((resolve) => setTimeout(resolve, 20));
+  }
 }
 
 async function frames(origin, directory) {
@@ -196,7 +208,7 @@ const CHECKS = {
     const before = await rest();
     await page.mouse.move(200, 300);
     await page.mouse.move(420, 330, { steps: 8 });
-    assert.notEqual(await points(), before, "the points ignore the mouse");
+    await until(points, (now) => now !== before, "the points ignore the mouse");
     assert.equal(await rest(), before, "the points don't return");
   },
 
@@ -215,11 +227,20 @@ const CHECKS = {
       page.$eval('[data-live-of="you"] canvas', (canvas) => canvas.toDataURL());
     const before = await picture();
     await page.keyboard.press("Space");
-    await page.waitForTimeout(200);
-    assert.notEqual(await picture(), before, "the game stands still");
-    const top = await page.evaluate(() => scrollY);
+    await until(picture, (now) => now !== before, "the game stands still");
+    // The space bar is the game's: the browser must not scroll with it.
+    await page.evaluate(() => {
+      const root = document.documentElement;
+      addEventListener("keydown", ({ defaultPrevented }) => {
+        root.dataset.spaceTaken = String(defaultPrevented);
+      });
+    });
     await page.keyboard.press("Space");
-    assert.equal(await page.evaluate(() => scrollY), top, "space scrolled");
+    assert.equal(
+      await page.getAttribute("html", "data-space-taken"),
+      "true",
+      "space scrolls the page",
+    );
   },
 
   async "puts the app beside the themes into the one you pick"({ open }) {
@@ -260,9 +281,7 @@ const CHECKS = {
     );
     const noisy = await jagged();
     await page.click("[data-noise]");
-    await page.waitForTimeout(250);
-    const clean = await jagged();
-    assert.ok(clean < noisy * 0.8, `${noisy} before, ${clean} after`);
+    await until(jagged, (now) => now < noisy * 0.8, `${noisy} before, then`);
   },
 
   async "compares 720p with the screen's own resolution"({ open }) {
@@ -294,7 +313,17 @@ const CHECKS = {
     const page = await open("/de/");
     await partAt(page, ".lp-part-ptt");
     const pressed = () => page.getAttribute("[data-ptt]", "aria-pressed");
-    await page.waitForTimeout(100);
+    // V only talks while the key is in view. The page's own observer is the
+    // older one, so it has heard by the time this one does.
+    await page.$eval(
+      "[data-ptt]",
+      (key) =>
+        new Promise((resolve) => {
+          new IntersectionObserver(([entry]) => {
+            if (entry.isIntersecting) resolve();
+          }).observe(key);
+        }),
+    );
     await page.keyboard.down("v");
     assert.equal(await pressed(), "true");
     await page.keyboard.up("v");
