@@ -81,6 +81,9 @@ struct ChatState {
     /// The account data's epoch the GIF status was asked in, and when that
     /// ask was seen to fail.
     gifs_asked: Option<(u64, Option<std::time::Instant>)>,
+    /// The account data's epoch the upload quota, with the server's
+    /// attachment limits (GEL-614), was asked in.
+    limits_asked: Option<u64>,
     /// The conversation shown last and the frame it was shown in.
     shown: Option<(Uuid, u64)>,
     /// The signed-in account all of this belongs to.
@@ -139,6 +142,13 @@ fn ensure_workspace(client: &Client, chat: &mut ChatState) {
         std::time::Instant::now(),
     ) {
         client.load_gif_status();
+    }
+    // The composer's limits come with the upload quota; until it is here,
+    // or when it fails, the defaults, and the server refuses the rest.
+    let unknown = client.with_state(|s| s.upload_quota.is_none() && s.op("upload_quota").is_none());
+    if unknown && chat.limits_asked != Some(epoch) {
+        chat.limits_asked = Some(epoch);
+        client.load_upload_quota();
     }
 }
 
@@ -543,6 +553,12 @@ fn show_conversation(ui: &mut Ui, app: &mut AppCtx, conv: Conversation) -> bool 
         unsent,
         mentionable: &conv.mentionable,
         page_height: page.height(),
+        limits: client.with_state(|s| {
+            s.upload_quota
+                .as_ref()
+                .map(gelabber_client::UploadQuota::attachment_limits)
+                .unwrap_or_default()
+        }),
     };
     let composer_state = chat.composers.entry(channel).or_default();
     // A message request (#563): the peer's waits for an answer in a bar

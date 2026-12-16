@@ -2,13 +2,12 @@
 //! `validateAttachmentSet`, `inferContentType`; Composer.tsx `addFiles`;
 //! messages/clipboard.ts for pasted pictures), mirroring the API's checks.
 
-use gelabber_client::OutgoingFile;
+use gelabber_client::{AttachmentLimits, OutgoingFile};
 
-/// `SIZE_MAX`, `FILENAME_MAX`, `ATTACHMENTS_MAX`, `MESSAGE_SIZE_MAX`.
-const SIZE_MAX: usize = 25 * 1024 * 1024;
+/// `FILENAME_MAX`, `ATTACHMENTS_MAX`; the sizes are the server's
+/// [`AttachmentLimits`] (GEL-614).
 const FILENAME_MAX: usize = 255;
 const ATTACHMENTS_MAX: usize = 10;
-const MESSAGE_SIZE_MAX: usize = 100 * 1024 * 1024;
 
 const ALLOWED_TYPES: [&str; 23] = [
     "image/jpeg",
@@ -119,7 +118,10 @@ pub fn infer_content_type(name: &str, given: &str) -> String {
 }
 
 /// `validateAttachment`: the field and code the API would give, or `None`.
-pub fn validate_attachment(file: &OutgoingFile) -> Option<(&'static str, &'static str)> {
+pub fn validate_attachment(
+    file: &OutgoingFile,
+    limits: AttachmentLimits,
+) -> Option<(&'static str, &'static str)> {
     let name = file
         .filename
         .rsplit(['/', '\\'])
@@ -143,18 +145,21 @@ pub fn validate_attachment(file: &OutgoingFile) -> Option<(&'static str, &'stati
     if size == 0 {
         return Some(("size", "required"));
     }
-    if size > SIZE_MAX {
+    if size as u64 > limits.file {
         return Some(("size", "too_long"));
     }
     None
 }
 
 /// `validateAttachmentSet`: one message's files together.
-pub fn validate_attachment_set(sizes: &[usize]) -> Option<(&'static str, &'static str)> {
+pub fn validate_attachment_set(
+    sizes: &[usize],
+    limits: AttachmentLimits,
+) -> Option<(&'static str, &'static str)> {
     if sizes.len() > ATTACHMENTS_MAX {
         return Some(("attachment_ids", "too_long"));
     }
-    if sizes.iter().sum::<usize>() > MESSAGE_SIZE_MAX {
+    if sizes.iter().sum::<usize>() as u64 > limits.message {
         return Some(("attachment_ids", "too_large"));
     }
     None
@@ -164,7 +169,11 @@ pub fn validate_attachment_set(sizes: &[usize]) -> Option<(&'static str, &'stati
 /// would go over the message's limits; the note names every file left
 /// out ("<name> ist leer.", "<name>: <reason>", "Nicht angehängt: a, b.
 /// <reason>").
-pub fn add_files(files: &mut Vec<OutgoingFile>, next: Vec<OutgoingFile>) -> Option<String> {
+pub fn add_files(
+    files: &mut Vec<OutgoingFile>,
+    next: Vec<OutgoingFile>,
+    limits: AttachmentLimits,
+) -> Option<String> {
     let mut notes = Vec::new();
     let mut over: Vec<(String, Vec<String>)> = Vec::new();
     for mut candidate in next {
@@ -173,19 +182,19 @@ pub fn add_files(files: &mut Vec<OutgoingFile>, next: Vec<OutgoingFile>) -> Opti
             notes.push(gelabber_i18n::chat::composer_empty(&candidate.filename));
             continue;
         }
-        if let Some((field, code)) = validate_attachment(&candidate) {
+        if let Some((field, code)) = validate_attachment(&candidate, limits) {
             notes.push(format!(
                 "{}: {}",
                 candidate.filename,
-                crate::rules::field_message(field, code)
+                crate::rules::attachment_message(field, code, limits)
             ));
             continue;
         }
         // A smaller file further on may still fit under the size limit.
         let mut sizes: Vec<usize> = files.iter().map(|f| f.data.len()).collect();
         sizes.push(candidate.data.len());
-        if let Some((field, code)) = validate_attachment_set(&sizes) {
-            let reason = crate::rules::field_message(field, code);
+        if let Some((field, code)) = validate_attachment_set(&sizes, limits) {
+            let reason = crate::rules::attachment_message(field, code, limits);
             match over.iter_mut().find(|(r, _)| *r == reason) {
                 Some((_, names)) => names.push(candidate.filename),
                 None => over.push((reason, vec![candidate.filename])),
@@ -229,12 +238,13 @@ pub enum Source {
 pub type Loaded = (Vec<OutgoingFile>, Vec<String>);
 pub type Loading = std::sync::Arc<parking_lot::Mutex<Option<Loaded>>>;
 
-/// Reads `sources` on a worker thread; a file over [`SIZE_MAX`] by its size
-/// on disk is named, not read, and folders are named once, not opened.
+/// Reads `sources` on a worker thread; a file over `limits` by its size on
+/// disk is named, not read, and folders are named once, not opened.
 pub fn load(
     ctx: &egui::Context,
     sources: Vec<Source>,
     now: chrono::DateTime<chrono::Utc>,
+    limits: AttachmentLimits,
 ) -> Loading {
     let slot = Loading::default();
     let out = slot.clone();
@@ -251,9 +261,9 @@ pub fn load(
                         .map(|n| n.to_string_lossy().into_owned())
                         .unwrap_or_default();
                     match std::fs::metadata(&path) {
-                        Ok(meta) if meta.len() > SIZE_MAX as u64 => notes.push(format!(
+                        Ok(meta) if meta.len() > limits.file => notes.push(format!(
                             "{filename}: {}",
-                            crate::rules::field_message("size", "too_long")
+                            crate::rules::attachment_message("size", "too_long", limits)
                         )),
                         Ok(meta) if meta.is_dir() => folder = true,
                         Ok(meta) if meta.is_file() => {
@@ -322,6 +332,12 @@ pub fn pasted_image(
 mod tests {
     use super::*;
 
+    const MIB: usize = 1024 * 1024;
+    const DEFAULT: AttachmentLimits = AttachmentLimits {
+        file: 25 * 1024 * 1024,
+        message: 100 * 1024 * 1024,
+    };
+
     fn file(name: &str, size: usize) -> OutgoingFile {
         OutgoingFile {
             filename: name.into(),
@@ -351,6 +367,7 @@ mod tests {
                 file("leer.txt", 0),
                 file("ok.txt", 10),
             ],
+            DEFAULT,
         );
         assert_eq!(
             note.as_deref(),
@@ -359,10 +376,38 @@ mod tests {
         assert_eq!(files.len(), 1);
         assert_eq!(files[0].content_type, "text/plain");
         let mut files = Vec::new();
-        let note = add_files(&mut files, vec![file("gross.zip", SIZE_MAX + 1)]);
+        let note = add_files(&mut files, vec![file("gross.zip", 25 * MIB + 1)], DEFAULT);
         assert_eq!(
             note.as_deref(),
             Some("gross.zip: Die Datei ist zu groß (max. 25 MB).")
+        );
+    }
+
+    /// GEL-614: the server's own limit decides, and the note names it.
+    #[test]
+    fn the_servers_limit_decides_and_is_named() {
+        let larger = AttachmentLimits {
+            file: 100 * MIB as u64,
+            message: 100 * MIB as u64,
+        };
+        let mut files = Vec::new();
+        let note = add_files(&mut files, vec![file("film.mp4", 90 * MIB)], larger);
+        assert_eq!(note, None);
+        assert_eq!(files.len(), 1);
+        let note = add_files(
+            &mut Vec::new(),
+            vec![file("film.mp4", 100 * MIB + 1)],
+            larger,
+        );
+        assert_eq!(
+            note.as_deref(),
+            Some("film.mp4: Die Datei ist zu groß (max. 100 MB).")
+        );
+        let _english = gelabber_i18n::on_this_thread(gelabber_i18n::Locale::En);
+        let note = add_files(&mut Vec::new(), vec![file("film.mp4", 90 * MIB)], DEFAULT);
+        assert_eq!(
+            note.as_deref(),
+            Some("film.mp4: The file is too large (max. 25 MB).")
         );
     }
 
@@ -371,12 +416,16 @@ mod tests {
     #[test]
     fn empty_files_and_folders_are_left_out_with_their_reason() {
         let mut files = Vec::new();
-        let note = add_files(&mut files, vec![file("notiz.xyz", 0), file("ok.txt", 1)]);
+        let note = add_files(
+            &mut files,
+            vec![file("notiz.xyz", 0), file("ok.txt", 1)],
+            DEFAULT,
+        );
         assert_eq!(note.as_deref(), Some("notiz.xyz ist leer."));
         assert_eq!(files.len(), 1);
         {
             let _english = gelabber_i18n::on_this_thread(gelabber_i18n::Locale::En);
-            let note = add_files(&mut Vec::new(), vec![file("leer.txt", 0)]);
+            let note = add_files(&mut Vec::new(), vec![file("leer.txt", 0)], DEFAULT);
             assert_eq!(note.as_deref(), Some("leer.txt is empty."));
         }
 
@@ -397,6 +446,7 @@ mod tests {
                 Source::Path(dir.join("ok.txt")),
             ],
             chrono::Utc::now(),
+            DEFAULT,
         );
         let (loaded, mut notes) = loop {
             if let Some(done) = loading.lock().take() {
@@ -405,7 +455,7 @@ mod tests {
             std::thread::yield_now();
         };
         let mut files = Vec::new();
-        notes.extend(add_files(&mut files, loaded));
+        notes.extend(add_files(&mut files, loaded, DEFAULT));
         std::fs::remove_dir_all(&dir).unwrap();
         assert_eq!(
             notes,
@@ -425,7 +475,7 @@ mod tests {
         assert_eq!(file.content_type, "text/plain");
         assert_eq!(*file.data, "Zeile 1\nZeile 2\nä".as_bytes());
         assert!(file.description.is_none());
-        assert_eq!(validate_attachment(&file), None);
+        assert_eq!(validate_attachment(&file, DEFAULT), None);
     }
 
     #[test]
@@ -434,6 +484,7 @@ mod tests {
         let note = add_files(
             &mut files,
             vec![file("a.txt", 1), file("b.txt", 1), file("c.txt", 1)],
+            DEFAULT,
         );
         assert_eq!(
             note.as_deref(),
@@ -445,6 +496,7 @@ mod tests {
         let note = add_files(
             &mut files,
             vec![file("b.zip", 25 * 1024 * 1024), file("c.zip", 1024)],
+            DEFAULT,
         );
         assert_eq!(
             note.as_deref(),
@@ -459,7 +511,7 @@ mod tests {
         let now = "2026-11-05T14:30:00Z".parse().unwrap();
         let file = pasted_image(&image, now).expect("png");
         assert_eq!(file.filename, "Bild-20261105-143000.png");
-        assert_eq!(validate_attachment(&file), None);
+        assert_eq!(validate_attachment(&file, DEFAULT), None);
         assert_eq!(crate::images::decode(&file.data).unwrap().size, [2, 2]);
     }
 }

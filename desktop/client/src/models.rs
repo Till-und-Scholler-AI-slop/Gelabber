@@ -1932,11 +1932,53 @@ impl ExportStatus {
 /// `GET /api/me/upload-quota` (GEL-227): the bytes uploaded on this UTC
 /// day (reserved and stored, deleted files included), the daily limit
 /// (`None`: no limit) and the next UTC midnight, when it starts again.
+/// Since v0.20 also the largest file and message in bytes (GEL-614); a
+/// server before v0.20 names neither (`Option`: remove in v0.21).
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct UploadQuota {
     pub used: u64,
     pub limit: Option<u64>,
     pub resets_at: Timestamp,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub file_max: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub message_max: Option<u64>,
+}
+
+impl UploadQuota {
+    /// The limits this answer names, else the defaults.
+    pub fn attachment_limits(&self) -> AttachmentLimits {
+        let default = AttachmentLimits::default();
+        AttachmentLimits {
+            file: self.file_max.unwrap_or(default.file),
+            message: self.message_max.unwrap_or(default.message),
+        }
+    }
+}
+
+/// The largest file and the largest message, all its files together, in
+/// bytes: the server's `API_ATTACHMENT_MAX_MB` (GEL-614), named in
+/// [`UploadQuota`] (web messages/rules.ts `AttachmentLimits`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct AttachmentLimits {
+    pub file: u64,
+    pub message: u64,
+}
+
+impl AttachmentLimits {
+    /// The most a server lets an operator set (the API's
+    /// `AttachmentLimits::FILE_MB_MAX`).
+    pub const FILE_CEILING: u64 = 1024 * 1024 * 1024;
+}
+
+/// Without the setting, and on a server before v0.20.
+impl Default for AttachmentLimits {
+    fn default() -> Self {
+        Self {
+            file: 25 * 1024 * 1024,
+            message: 100 * 1024 * 1024,
+        }
+    }
 }
 
 /// How often the page reads a building export again (web `EXPORT_POLL_MS`).

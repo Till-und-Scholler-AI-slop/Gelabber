@@ -331,8 +331,10 @@ pub enum Download {
 impl Download {
     pub const fn max_bytes(self) -> usize {
         match self {
-            // An attachment's limit (attachments/validate.rs `SIZE_MAX`).
-            Self::Image | Self::File => 25 * 1024 * 1024,
+            // An attachment's limit without the operator's setting.
+            Self::Image => 25 * 1024 * 1024,
+            // The largest attachment any server allows (GEL-614).
+            Self::File => crate::AttachmentLimits::FILE_CEILING as usize,
             Self::Text => 100 * 1024,
         }
     }
@@ -1789,12 +1791,13 @@ mod tests {
         }
     }
 
-    /// The export goes to disk as it comes, past what an attachment may
-    /// be; an error answer keeps its code and leaves no file behind.
+    /// The export goes to disk as it comes, past the caps of what is held
+    /// in memory; an error answer keeps its code and leaves no file behind.
     #[test]
     fn a_download_to_a_file_has_no_cap() {
         let runtime = tokio::runtime::Runtime::new().unwrap();
-        let size = Download::File.max_bytes() + 1;
+        // Past a picture's cap; `Download::File`'s 1 GiB would take seconds.
+        let size = Download::Image.max_bytes() + 1;
         let (base, seen) = serve(move |head| {
             if head.starts_with("GET /api/me/export/download ") {
                 ok_body(size)
