@@ -35,6 +35,7 @@ pub(super) struct Rights {
 
 impl Rights {
     pub(super) fn of(detail: &ServerDetail, version: Option<&str>) -> Self {
+        // A v0.19 server bans and removes one member per call (remove in v0.21).
         let bulk = version.is_some_and(|v| gelabber_client::version::at_least(v, 0, 20));
         Self {
             remove: bulk && detail.server.can(Permission::ModerateMembers),
