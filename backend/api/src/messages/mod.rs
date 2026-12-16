@@ -598,6 +598,9 @@ async fn send_message(
         attachments::describe(&mut tx, row.id, &descriptions).await?;
         with_descriptions(bound, &descriptions)
     };
+    if let MessagingChannel::Server { member, .. } = &access {
+        crate::servers::membership::touch(&mut tx, member.server.id, user.id).await?;
+    }
     let mut message = row.into_message(&user);
     message.attachments = bound;
     message.nonce = body.nonce;
