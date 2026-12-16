@@ -917,6 +917,39 @@ pub struct Ban {
     pub banned_at: Timestamp,
 }
 
+/// How a current member joined (GEL-166), from
+/// `GET /api/servers/{id}/members/joins`, for moderators. A member the
+/// list leaves out joined before v0.20, or by a way this client does not
+/// know: "Unbekannt".
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct MemberJoin {
+    pub user_id: Uuid,
+    #[serde(flatten)]
+    pub via: JoinedVia,
+}
+
+/// `via`, with the invite's fields only where they mean something.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "via", rename_all = "snake_case")]
+pub enum JoinedVia {
+    Invite {
+        invite_code: String,
+        /// `None` once the inviter's account was deleted.
+        invited_by: Option<Inviter>,
+    },
+    Directory,
+    /// An accepted join request.
+    Request,
+    /// Created the server.
+    Created,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Inviter {
+    pub id: Uuid,
+    pub name: String,
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Invite {
     pub code: String,

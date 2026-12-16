@@ -1,0 +1,697 @@
+//! Server settings › Mitglieder: the search, sort and filters over the
+//! member list (GEL-166), and a row per member with its join date, for
+//! moderators how it joined, its roles and the moderation menu.
+
+use std::collections::{HashMap, HashSet};
+
+use egui::{Id, Rect, Sense, Ui, UiBuilder, pos2, vec2};
+use gelabber_client::store::collation_key;
+use gelabber_client::{
+    ApiError, JoinedVia, Member, MemberJoin, Permission, PresenceStatus, Role, ServerDetail,
+};
+use gelabber_i18n::{common, server_settings as texts};
+use uuid::Uuid;
+
+use super::{Load, State, list_top, roles, row_frame};
+use crate::app::AppCtx;
+use crate::icons::Icon;
+use crate::screens::settings::controls::{self, Confirm};
+use crate::screens::settings::me;
+use crate::task::{Pending, poll};
+use crate::text::{self, Block};
+use crate::theme::Theme;
+use crate::widgets::tooltip::{Side, Tooltip};
+use crate::widgets::{Avatar, Badge, BadgeTone, IconButton, Popover, Presence, TextField};
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+enum Sort {
+    /// The server's own order: who joined first, then by user id.
+    #[default]
+    Oldest,
+    Newest,
+    /// Name A–Z, ties by user id.
+    Name,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+enum RoleFilter {
+    #[default]
+    All,
+    /// No custom role.
+    NoRole,
+    Role(Uuid),
+}
+
+/// What the moderator asked the list for.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+struct Query {
+    search: String,
+    sort: Sort,
+    role: RoleFilter,
+    /// Only who joined with this invite code.
+    invite: Option<String>,
+}
+
+/// The section's state: the query, and how each member joined.
+#[derive(Default)]
+pub(super) struct Members {
+    query: Query,
+    joins: Option<Result<Vec<MemberJoin>, ApiError>>,
+    joins_load: Load<Vec<MemberJoin>>,
+    /// The members listed when the joins were last asked for. One listed
+    /// beside them joined since (`k: "j"`), and the joins are asked again.
+    seen: HashSet<Uuid>,
+}
+
+impl Members {
+    /// How each member joined, once loaded.
+    fn joined(&self) -> Option<HashMap<Uuid, JoinedVia>> {
+        let joins = self.joins.as_ref()?.as_ref().ok()?;
+        Some(joins.iter().map(|j| (j.user_id, j.via.clone())).collect())
+    }
+}
+
+/// The members `query` keeps, in its order. `joined` is how each member
+/// joined, for the invite filter; a member it leaves out has no code.
+fn visible<'a>(
+    members: &'a [Member],
+    joined: &HashMap<Uuid, JoinedVia>,
+    query: &Query,
+) -> Vec<&'a Member> {
+    let search = query.search.trim().to_lowercase();
+    let mut out: Vec<&Member> = members
+        .iter()
+        .filter(|m| m.name.to_lowercase().contains(&search))
+        .filter(|m| match query.role {
+            RoleFilter::All => true,
+            RoleFilter::NoRole => m.role_ids.is_empty(),
+            RoleFilter::Role(id) => m.role_ids.contains(&id),
+        })
+        .filter(|m| match &query.invite {
+            None => true,
+            Some(code) => matches!(
+                joined.get(&m.user_id),
+                Some(JoinedVia::Invite { invite_code, .. }) if invite_code == code
+            ),
+        })
+        .collect();
+    match query.sort {
+        Sort::Oldest => out.sort_by_key(|m| (m.joined_at, m.user_id)),
+        Sort::Newest => out.sort_by_key(|m| std::cmp::Reverse((m.joined_at, m.user_id))),
+        Sort::Name => out.sort_by_cached_key(|m| (collation_key(&m.name), m.user_id)),
+    }
+    out
+}
+
+/// The invite codes members joined with, each once, A–Z.
+fn invite_codes(joined: &HashMap<Uuid, JoinedVia>) -> Vec<String> {
+    let mut codes: Vec<String> = joined
+        .values()
+        .filter_map(|via| match via {
+            JoinedVia::Invite { invite_code, .. } => Some(invite_code.clone()),
+            _ => None,
+        })
+        .collect();
+    codes.sort();
+    codes.dedup();
+    codes
+}
+
+/// How a member joined, as the row says it; `None`: before v0.20.
+fn source(via: Option<&JoinedVia>) -> String {
+    match via {
+        Some(JoinedVia::Invite {
+            invite_code,
+            invited_by,
+        }) => texts::members_via_invite(invite_code, invited_by.as_ref().map(|i| i.name.as_str())),
+        Some(JoinedVia::Directory) => texts::members_via_directory().into(),
+        Some(JoinedVia::Request) => texts::members_via_request().into(),
+        Some(JoinedVia::Created) => texts::members_via_created().into(),
+        None => texts::members_via_unknown().into(),
+    }
+}
+
+fn reload(app: &AppCtx, m: &mut Members, server: Uuid) {
+    let http = app.client.http().clone();
+    m.joins_load = Some(Pending::spawn(app.client, async move {
+        http.member_joins(server).await
+    }));
+}
+
+/// Loads how the members joined while `enabled` (moderators, from v0.20
+/// on), and again once someone joined.
+pub(super) fn poll_joins(app: &AppCtx, m: &mut Members, detail: &ServerDetail, enabled: bool) {
+    if !enabled {
+        return;
+    }
+    if let Some(r) = poll(&mut m.joins_load) {
+        m.joins = Some(r);
+    }
+    let listed: HashSet<Uuid> = detail.members.iter().map(|x| x.user_id).collect();
+    // Who left and comes back joined anew.
+    m.seen.retain(|id| listed.contains(id));
+    if !listed.is_subset(&m.seen) {
+        m.seen = listed;
+        reload(app, m, detail.server.id);
+    }
+}
+
+/// A select with its label over it, in `at`.
+fn labelled_select(
+    ui: &mut Ui,
+    at: Rect,
+    id: &str,
+    label: &str,
+    options: &[(String, String)],
+    value: &mut String,
+) -> bool {
+    let theme = Theme::of(ui.ctx());
+    controls::place(
+        ui,
+        UiBuilder::new()
+            .max_rect(at)
+            .layout(egui::Layout::top_down(egui::Align::Min)),
+        |ui| {
+            let b = controls::paint(ui, ui.cursor().min, label, text::META, theme.c.muted);
+            ui.add_space(b.height() + 4.0);
+            let select = ui.next_auto_id();
+            let changed = controls::select(ui, id, options, value);
+            ui.ctx()
+                .accesskit_node_builder(select, |node| node.set_label(label));
+            changed
+        },
+    )
+}
+
+/// The search field, then Sortierung, Rolle and, for moderators who see
+/// invite codes, Einladung side by side.
+fn controls_bar(ui: &mut Ui, query: &mut Query, detail: &ServerDetail, codes: &[String]) {
+    let search = texts::members_search();
+    TextField::new(
+        ("server-members-search", detail.server.id),
+        &mut query.search,
+    )
+    .name(search)
+    .placeholder(search)
+    .show(ui);
+    ui.add_space(12.0);
+
+    let sorts = [
+        (Sort::Oldest, "oldest", texts::members_sort_oldest()),
+        (Sort::Newest, "newest", texts::members_sort_newest()),
+        (Sort::Name, "name", texts::members_sort_name()),
+    ];
+    let sort_options: Vec<(String, String)> = sorts
+        .iter()
+        .map(|(_, key, label)| ((*key).into(), (*label).into()))
+        .collect();
+    let mut sort = sorts
+        .iter()
+        .find(|(s, ..)| *s == query.sort)
+        .map_or_else(String::new, |(_, key, _)| (*key).into());
+
+    let role_options: Vec<(String, String)> = [
+        (String::new(), texts::members_role_all().to_owned()),
+        ("none".into(), texts::members_role_none().to_owned()),
+    ]
+    .into_iter()
+    .chain(
+        detail
+            .roles
+            .iter()
+            .map(|r| (r.id.to_string(), r.name.clone())),
+    )
+    .collect();
+    let mut role = match query.role {
+        RoleFilter::All => String::new(),
+        RoleFilter::NoRole => "none".into(),
+        RoleFilter::Role(id) => id.to_string(),
+    };
+
+    let invite_options: Vec<(String, String)> =
+        std::iter::once((String::new(), texts::members_invite_all().to_owned()))
+            .chain(codes.iter().map(|c| (c.clone(), c.clone())))
+            .collect();
+    let mut invite = query.invite.clone().unwrap_or_default();
+
+    let columns = if codes.is_empty() { 2.0 } else { 3.0 };
+    let gap = 12.0;
+    let width = (ui.available_width() - gap * (columns - 1.0)) / columns;
+    let height = text::META.line_px() + 4.0 + 37.0;
+    let top = ui.cursor().min;
+    let column =
+        |i: f32| Rect::from_min_size(pos2(top.x + i * (width + gap), top.y), vec2(width, height));
+    if labelled_select(
+        ui,
+        column(0.0),
+        "server-members-sort",
+        texts::members_sort(),
+        &sort_options,
+        &mut sort,
+    ) {
+        query.sort = sorts
+            .iter()
+            .find(|(_, key, _)| *key == sort)
+            .map_or(Sort::Oldest, |(s, ..)| *s);
+    }
+    if labelled_select(
+        ui,
+        column(1.0),
+        "server-members-role",
+        texts::members_role(),
+        &role_options,
+        &mut role,
+    ) {
+        query.role = match role.as_str() {
+            "" => RoleFilter::All,
+            "none" => RoleFilter::NoRole,
+            id => id.parse().map_or(RoleFilter::All, RoleFilter::Role),
+        };
+    }
+    if !codes.is_empty()
+        && labelled_select(
+            ui,
+            column(2.0),
+            "server-members-invite",
+            texts::members_invite(),
+            &invite_options,
+            &mut invite,
+        )
+    {
+        query.invite = (!invite.is_empty()).then_some(invite);
+    }
+    ui.advance_cursor_after_rect(Rect::from_min_size(top, vec2(ui.available_width(), height)));
+    ui.add_space(16.0);
+}
+
+fn presence(p: PresenceStatus) -> Presence {
+    match p {
+        PresenceStatus::Online => Presence::Online,
+        PresenceStatus::Idle => Presence::Away,
+        PresenceStatus::Dnd => Presence::Dnd,
+        PresenceStatus::Offline => Presence::Offline,
+    }
+}
+
+pub(super) fn section(ui: &mut Ui, app: &mut AppCtx, s: &mut State, detail: &ServerDetail) {
+    let joined = s.members.joined();
+    let codes = joined.as_ref().map(invite_codes).unwrap_or_default();
+    // A code nobody joined with any more filters nothing.
+    if s.members
+        .query
+        .invite
+        .as_ref()
+        .is_some_and(|c| !codes.contains(c))
+    {
+        s.members.query.invite = None;
+    }
+    controls_bar(ui, &mut s.members.query, detail, &codes);
+    let shown: Vec<Member> = visible(
+        &detail.members,
+        joined.as_ref().unwrap_or(&HashMap::new()),
+        &s.members.query,
+    )
+    .into_iter()
+    .cloned()
+    .collect();
+    if shown.is_empty() {
+        super::hint(ui, texts::members_none_match());
+        return;
+    }
+    list_top(ui);
+    for m in &shown {
+        row(ui, app, s, detail, m, joined.as_ref());
+    }
+}
+
+/// "Beigetreten am 03.05.2026", focusable for its exact time, then how the
+/// member joined when `joined` is loaded; painted at `at` and no wider
+/// than `width`.
+fn join_line(
+    ui: &mut Ui,
+    m: &Member,
+    joined: Option<&HashMap<Uuid, JoinedVia>>,
+    at: egui::Pos2,
+    width: f32,
+) {
+    let theme = Theme::of(ui.ctx());
+    let c = &theme.c;
+    let date = texts::members_joined(&super::medium_date(m.joined_at));
+    let db = crate::screens::shell::common::line(ui, &date, controls::HINT, c.muted, width);
+    db.paint(ui.painter(), at);
+    let rect = Rect::from_min_size(at, db.size());
+    let id = Id::unique(("gelabber-member-joined", m.user_id));
+    let response = ui.interact(rect, id, Sense::focusable_noninteractive());
+    let exact = crate::screens::chat::time::format_full(m.joined_at);
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Label, true, &date));
+    ui.ctx()
+        .accesskit_node_builder(id, |node| node.set_description(exact.clone()));
+    if response.has_focus() && crate::widgets::keyboard_focus(ui.ctx()) {
+        crate::widgets::focus_ring(ui.painter(), rect.expand(2.0), 4.0, &theme);
+    }
+    Tooltip::new(&exact).on_hover_or_focus(&response, Side::Above);
+    let Some(joined) = joined else {
+        return;
+    };
+    let how = source(joined.get(&m.user_id));
+    let left = width - db.width();
+    if left <= 0.0 {
+        return;
+    }
+    let sb = crate::screens::shell::common::line(
+        ui,
+        &format!(" · {how}"),
+        controls::HINT,
+        c.muted,
+        left,
+    );
+    let at = pos2(rect.right(), at.y);
+    sb.paint(ui.painter(), at);
+    let read = ui.interact(
+        Rect::from_min_size(at, sb.size()),
+        Id::unique(("gelabber-member-source", m.user_id)),
+        Sense::hover(),
+    );
+    crate::widgets::announce(&read, egui::Role::Label, &how);
+}
+
+fn row(
+    ui: &mut Ui,
+    app: &mut AppCtx,
+    s: &mut State,
+    detail: &ServerDetail,
+    m: &Member,
+    joined: Option<&HashMap<Uuid, JoinedVia>>,
+) {
+    let manage = detail.server.can(Permission::ManageServer);
+    let moderate = detail.server.can(Permission::ModerateMembers);
+    let theme = Theme::of(ui.ctx());
+    let c = &theme.c;
+    let me_id = me(app).map(|u| u.id);
+    let rect = row_frame(ui);
+    let status = app
+        .client
+        .with_state(|st| st.presence_of(detail.server.id, m.user_id));
+    let av = Rect::from_min_size(pos2(rect.left(), rect.top() + 11.5), vec2(32.0, 32.0));
+    Avatar::new(&m.name)
+        .image(m.avatar_url.as_deref(), app.images)
+        .presence(Some(presence(status)))
+        .paint(ui, av);
+    let owner = m.role == Role::Owner;
+    // Only members ranked below oneself (GEL-317): never the owner or
+    // oneself.
+    let allowed = moderate
+        && me_id.is_some_and(|me| gelabber_client::rank::outranks_member(me, m.user_id, detail));
+    // Without a "…" (the owner, oneself) its column stays, so the badge
+    // and the chips line up.
+    let menu_w = if moderate { 32.0 + 12.0 } else { 0.0 };
+    let mid = rect.top() + 27.5;
+    let mut right = rect.right() - menu_w;
+    if owner {
+        let label = texts::members_owner();
+        let badge_w = Block::single(ui, &label.to_uppercase(), text::CAPS, c.text).width() + 12.0;
+        let badge = Rect::from_min_size(pos2(right - badge_w, mid - 10.0), vec2(badge_w, 20.0));
+        controls::place(ui, UiBuilder::new().max_rect(badge), |ui| {
+            ui.add(Badge::new(label).tone(BadgeTone::Accent))
+        });
+        right = badge.left() - 12.0;
+    } else {
+        // The chips, then the "+" for managers (`.role-chips`, gap 8).
+        if manage {
+            let pr = Rect::from_min_size(pos2(right - 24.0, mid - 12.0), vec2(24.0, 24.0));
+            if let roles::Picked::Manage = roles::picker(ui, app, &mut s.roles, detail, m, pr) {
+                s.scroll_to = Some("rollen");
+            }
+            right = pr.left() - 12.0;
+        }
+        let held = roles::held(&s.roles, detail, m);
+        if !held.is_empty() {
+            let widths: Vec<f32> = held
+                .iter()
+                .map(|(name, color)| roles::chip_width(ui, name, *color))
+                .collect();
+            let total = widths.iter().sum::<f32>() + 8.0 * (widths.len() - 1) as f32;
+            let mut x = right - total;
+            for ((name, color), w) in held.iter().zip(&widths) {
+                let chip = Rect::from_min_size(pos2(x, mid - 12.0), vec2(*w, 24.0));
+                roles::chip(ui, chip, name, *color);
+                x += w + 8.0;
+            }
+            right -= total + 12.0;
+        }
+    }
+    // The name over the join line, as the invite rows' code over theirs.
+    let nb = Block::single(ui, &m.name, text::UI, c.text);
+    let name_left = av.right() + 12.0;
+    let width = (right - name_left).max(0.0);
+    let line_h = controls::HINT.line_px();
+    let y = rect.top() + (55.0 - (nb.height() + 2.0 + line_h)) / 2.0;
+    let clip = Rect::from_min_max(
+        pos2(name_left, rect.top()),
+        pos2(name_left + width, rect.bottom()),
+    );
+    nb.paint(
+        &ui.painter().with_clip_rect(clip.intersect(ui.clip_rect())),
+        pos2(name_left, y),
+    );
+    join_line(ui, m, joined, pos2(name_left, y + nb.height() + 2.0), width);
+    if allowed {
+        menu(ui, s, m, rect);
+    }
+}
+
+/// The "…" at the row's end and its Entfernen / Sperren menu.
+fn menu(ui: &mut Ui, s: &mut State, m: &Member, rect: Rect) {
+    let br = Rect::from_min_size(
+        pos2(rect.right() - 32.0, rect.top() + 11.5),
+        vec2(32.0, 32.0),
+    );
+    let resp = ui.add(
+        IconButton::new(Icon::More, &texts::moderation_menu_label(&m.name))
+            .size(32.0)
+            .icon_size(18.0)
+            .pressed(false)
+            .at(br),
+    );
+    if resp.clicked() {
+        s.menu = if s.menu == Some(m.user_id) {
+            None
+        } else {
+            Some(m.user_id)
+        };
+    }
+    if s.menu != Some(m.user_id) {
+        return;
+    }
+    let shown = Popover::new(("member-menu", m.user_id), br)
+        .align_end()
+        // `.member-menu`: min-width 200 inside the 8px padding.
+        .min_width(218.0)
+        .show(ui.ctx(), |ui| {
+            use crate::screens::shell::overlays::profile::member_menu_item;
+            ui.spacing_mut().item_spacing.y = 0.0;
+            let kick = member_menu_item(ui, texts::moderation_kick(), false).clicked();
+            let ban = member_menu_item(ui, texts::moderation_ban(), true).clicked();
+            (kick, ban)
+        });
+    match shown {
+        Some((true, _)) => {
+            s.menu = None;
+            s.target = Some(m.user_id);
+            controls::ask(
+                ui.ctx(),
+                Confirm::danger(
+                    &format!("kick:{}", m.user_id),
+                    texts::moderation_kick_title(&m.name),
+                    Some(texts::moderation_kick_message()),
+                    common::remove(),
+                ),
+            );
+        }
+        Some((_, true)) => {
+            s.menu = None;
+            s.target = Some(m.user_id);
+            controls::ask(
+                ui.ctx(),
+                Confirm::danger(
+                    &format!("ban:{}", m.user_id),
+                    texts::moderation_ban_title(&m.name),
+                    Some(texts::moderation_ban_message()),
+                    texts::moderation_ban(),
+                ),
+            );
+        }
+        Some(_) => {}
+        None => s.menu = None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use gelabber_client::Inviter;
+
+    const STAMMGAESTE: Uuid = Uuid::from_u128(0x51);
+    const MODERATION: Uuid = Uuid::from_u128(0x52);
+
+    fn member(n: u128, name: &str, joined: &str, roles: &[Uuid]) -> Member {
+        serde_json::from_value(serde_json::json!({
+            "user_id": Uuid::from_u128(n), "name": name, "avatar_url": null,
+            "joined_at": joined, "status_text": null, "accent_color": null,
+            "avatar_decoration": null, "role": if n == 1 { "owner" } else { "member" },
+            "role_ids": roles
+        }))
+        .unwrap()
+    }
+
+    /// Lena made the server; Jonas and Kai came with abc123, Mia with
+    /// xyz789, Örjan from the directory, Ben on the same day as Kai.
+    fn members() -> Vec<Member> {
+        vec![
+            member(1, "Lena", "2026-01-01T00:00:00Z", &[]),
+            member(2, "Jonas", "2026-02-01T00:00:00Z", &[MODERATION]),
+            member(4, "Kai", "2026-03-01T00:00:00Z", &[STAMMGAESTE]),
+            member(3, "Ben", "2026-03-01T00:00:00Z", &[]),
+            member(5, "Mia", "2026-04-01T00:00:00Z", &[STAMMGAESTE, MODERATION]),
+            member(6, "Örjan", "2026-05-01T00:00:00Z", &[]),
+        ]
+    }
+
+    fn invite(code: &str) -> JoinedVia {
+        JoinedVia::Invite {
+            invite_code: code.into(),
+            invited_by: Some(Inviter {
+                id: Uuid::from_u128(1),
+                name: "Lena".into(),
+            }),
+        }
+    }
+
+    fn joined() -> HashMap<Uuid, JoinedVia> {
+        HashMap::from([
+            (Uuid::from_u128(1), JoinedVia::Created),
+            (Uuid::from_u128(2), invite("abc123")),
+            (Uuid::from_u128(4), invite("abc123")),
+            (Uuid::from_u128(5), invite("xyz789")),
+            (Uuid::from_u128(6), JoinedVia::Directory),
+        ])
+    }
+
+    fn names(query: Query) -> Vec<String> {
+        let members = members();
+        visible(&members, &joined(), &query)
+            .into_iter()
+            .map(|m| m.name.clone())
+            .collect()
+    }
+
+    #[test]
+    fn the_default_lists_the_oldest_first() {
+        // Kai and Ben joined at the same moment: by user id.
+        assert_eq!(
+            names(Query::default()),
+            ["Lena", "Jonas", "Ben", "Kai", "Mia", "Örjan"]
+        );
+    }
+
+    #[test]
+    fn newest_first_and_by_name() {
+        let newest = Query {
+            sort: Sort::Newest,
+            ..Query::default()
+        };
+        assert_eq!(
+            names(newest),
+            ["Örjan", "Mia", "Kai", "Ben", "Jonas", "Lena"]
+        );
+        // Örjan sorts as Orjan, as the web's `localeCompare` has it.
+        let by_name = Query {
+            sort: Sort::Name,
+            ..Query::default()
+        };
+        assert_eq!(
+            names(by_name),
+            ["Ben", "Jonas", "Kai", "Lena", "Mia", "Örjan"]
+        );
+    }
+
+    #[test]
+    fn the_search_finds_part_of_a_name_in_any_case() {
+        let search = |s: &str| {
+            names(Query {
+                search: s.into(),
+                ..Query::default()
+            })
+        };
+        assert_eq!(search("  NA "), ["Lena", "Jonas"]);
+        assert_eq!(search("örj"), ["Örjan"]);
+        assert_eq!(search(""), names(Query::default()));
+        assert!(search("zz").is_empty());
+    }
+
+    #[test]
+    fn the_role_filter_keeps_holders_or_those_without_a_role() {
+        let role = |role| {
+            names(Query {
+                role,
+                ..Query::default()
+            })
+        };
+        assert_eq!(role(RoleFilter::Role(STAMMGAESTE)), ["Kai", "Mia"]);
+        assert_eq!(role(RoleFilter::Role(MODERATION)), ["Jonas", "Mia"]);
+        // The owner without a custom role counts as one without a role.
+        assert_eq!(role(RoleFilter::NoRole), ["Lena", "Ben", "Örjan"]);
+    }
+
+    #[test]
+    fn the_invite_filter_keeps_who_joined_with_the_code() {
+        let invite = |code: &str| {
+            names(Query {
+                invite: Some(code.into()),
+                ..Query::default()
+            })
+        };
+        assert_eq!(invite("abc123"), ["Jonas", "Kai"]);
+        assert_eq!(invite("xyz789"), ["Mia"]);
+        assert_eq!(invite_codes(&joined()), ["abc123", "xyz789"]);
+        assert!(invite_codes(&HashMap::new()).is_empty());
+    }
+
+    #[test]
+    fn the_filters_combine() {
+        let query = Query {
+            search: "a".into(),
+            sort: Sort::Name,
+            role: RoleFilter::Role(STAMMGAESTE),
+            invite: Some("abc123".into()),
+        };
+        assert_eq!(names(query), ["Kai"]);
+        let none = Query {
+            search: "Mia".into(),
+            invite: Some("abc123".into()),
+            ..Query::default()
+        };
+        assert!(names(none).is_empty());
+    }
+
+    #[test]
+    fn a_row_says_how_the_member_joined() {
+        let _english = gelabber_i18n::on_this_thread(gelabber_i18n::Locale::En);
+        assert_eq!(source(Some(&invite("abc123"))), "Invite abc123 by Lena");
+        let gone = JoinedVia::Invite {
+            invite_code: "abc123".into(),
+            invited_by: None,
+        };
+        assert_eq!(source(Some(&gone)), "Invite abc123");
+        assert_eq!(source(Some(&JoinedVia::Directory)), "Directory");
+        assert_eq!(source(Some(&JoinedVia::Request)), "Join request");
+        assert_eq!(source(Some(&JoinedVia::Created)), "Created the server");
+        assert_eq!(source(None), "Unknown");
+        let _german = gelabber_i18n::on_this_thread(gelabber_i18n::Locale::De);
+        assert_eq!(source(Some(&invite("abc123"))), "Einladung abc123 von Lena");
+        assert_eq!(
+            texts::members_joined("03.05.2026"),
+            "Beigetreten am 03.05.2026"
+        );
+    }
+}

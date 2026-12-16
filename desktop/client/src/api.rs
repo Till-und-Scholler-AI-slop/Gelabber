@@ -470,6 +470,14 @@ impl Http {
             .map(|Lenient(v)| v)
     }
 
+    /// How each current member joined (GEL-166, `moderate_members`, from
+    /// v0.20 on).
+    pub async fn member_joins(&self, server: Uuid) -> Result<Vec<MemberJoin>> {
+        self.get(&format!("/servers/{server}/members/joins"))
+            .await
+            .map(|Lenient(v)| v)
+    }
+
     pub async fn unban(&self, server: Uuid, user: Uuid) -> Result<()> {
         self.send_empty(Method::DELETE, &format!("/servers/{server}/bans/{user}"))
             .await
