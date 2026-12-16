@@ -102,6 +102,7 @@ export function AccountsPage({ q }: { q?: string }) {
             menu={(account) =>
               accountMenuEntries(account, actions.handlers(account))
             }
+            onShowSent={actions.showSent}
           />
           <Pager offset={offset} total={data.total} onOffset={setOffset} />
         </>
@@ -114,9 +115,12 @@ export function AccountsPage({ q }: { q?: string }) {
 export function AccountTable({
   accounts,
   menu,
+  onShowSent,
 }: {
   accounts: Account[];
   menu: (account: Account) => ReturnType<typeof accountMenuEntries>;
+  /** Opens the official messages sent to the account (GEL-191). */
+  onShowSent: (account: Account) => void;
 }) {
   const t = useT(operator);
   const column = {
@@ -215,6 +219,17 @@ export function AccountTable({
                       }),
                     })}
                   </div>
+                ) : null}
+                {account.messages_sent ? (
+                  <button
+                    type="button"
+                    className="operator-official-sent"
+                    onClick={() => onShowSent(account)}
+                  >
+                    {t("accounts.officialSent", {
+                      count: account.messages_sent,
+                    })}
+                  </button>
                 ) : null}
               </td>
               <td className="is-menu">

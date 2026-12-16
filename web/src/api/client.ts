@@ -32,7 +32,10 @@ export type FieldCode =
   /** The person picked to own a server is no member who can sign in. */
   | "not_member"
   /** A time that has to lie ahead, such as a measure's end (GEL-176). */
-  | "past";
+  | "past"
+  /** A name only the operators' conversation may carry: one ending in
+   * "(Operator)" (GEL-191). */
+  | "reserved";
 
 export type FieldErrors = Partial<Record<string, FieldCode>>;
 

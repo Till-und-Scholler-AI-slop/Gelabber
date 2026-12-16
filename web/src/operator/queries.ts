@@ -60,6 +60,15 @@ export const operatorKeys = {
     ["user", userId, generation, "operator", "feedback", query] as const,
   feedbackEntry: (userId: string, generation: number, id: string) =>
     ["user", userId, generation, "operator", "feedbackEntry", id] as const,
+  officialMessages: (userId: string, generation: number, accountId: string) =>
+    [
+      "user",
+      userId,
+      generation,
+      "operator",
+      "officialMessages",
+      accountId,
+    ] as const,
 };
 
 /** The reports badge refreshes this often while the area is open. */
@@ -220,6 +229,21 @@ export function useOperatorFeedbackEntry(id: string | undefined) {
     // A deleted entry stays deleted; say so at once.
     retry: (count, error) =>
       count < 2 && !(error instanceof ApiError && error.code === "not_found"),
+  });
+}
+
+/** The official messages sent to an account (GEL-191); idle without one. */
+export function useOfficialMessages(accountId: string | null) {
+  const { userId, generation, enabled } = useOperatorScope();
+  return useQuery({
+    queryKey: operatorKeys.officialMessages(
+      userId,
+      generation,
+      accountId ?? "",
+    ),
+    queryFn: ({ signal }) =>
+      remote.listOfficialMessages(accountId ?? "", signal),
+    enabled: enabled && accountId !== null,
   });
 }
 

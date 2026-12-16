@@ -23,6 +23,7 @@ import { forgetDm, useDm, useDms } from "../dms/queries.ts";
 import { useT } from "../i18n/catalog.ts";
 import { dms as dmsCatalog } from "../i18n/catalogs/dms.ts";
 import { friends as friendsCatalog } from "../i18n/catalogs/friends.ts";
+import { OperatorConversationEntry } from "../operatorMessages/OperatorConversation.tsx";
 
 export function DmIndexPage() {
   const t = useT(dmsCatalog);
@@ -89,6 +90,7 @@ export function DmIndexPage() {
               {start}
             </div>
             <FriendNav />
+            <OperatorConversationEntry />
             <nav aria-label={t("list.label")} className="dm-index-rows">
               {dms.map((dm) => (
                 <DmRow key={dm.id} dm={dm} active={false} />
@@ -107,7 +109,12 @@ export function DmIndexPage() {
   // "Anfragen" is reached from here on a phone even without conversations.
   return (
     <div className="dm-index">
-      {drawer ? <FriendNav /> : null}
+      {drawer ? (
+        <>
+          <FriendNav />
+          <OperatorConversationEntry />
+        </>
+      ) : null}
       <div className="dm-index-hint">
         <h1>{t("index.empty")}</h1>
         <p>{t("index.emptyHint")}</p>

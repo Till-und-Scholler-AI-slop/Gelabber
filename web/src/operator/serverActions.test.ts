@@ -269,7 +269,7 @@ describe("server actions", () => {
       until: true,
       confirmLabel: "Aus dem Verzeichnis nehmen",
     });
-    await request.submit("Irreführend", "2027-01-31T23:00:00.000Z");
+    await request.submit("Irreführend", "2027-01-31T23:00:00.000Z", false);
     expect(fixture.api.delistServer).toHaveBeenCalledWith("s1", {
       reason: "Irreführend",
       until: "2027-01-31T23:00:00.000Z",
@@ -320,7 +320,7 @@ describe("server actions", () => {
       until: true,
       danger: true,
     });
-    await request.submit("Spam-Links", null);
+    await request.submit("Spam-Links", null, false);
     expect(fixture.api.blockServer).toHaveBeenCalledWith("s1", {
       reason: "Spam-Links",
       until: null,
@@ -333,7 +333,7 @@ describe("server actions", () => {
     const refresh = vi.fn();
     fixture.api.blockServer.mockRejectedValueOnce(new Error("422"));
     await expect(
-      blockRequest(server, refresh).submit("x", null),
+      blockRequest(server, refresh).submit("x", null, false),
     ).rejects.toThrow();
     expect(fixture.notify).not.toHaveBeenCalled();
     expect(refresh).toHaveBeenCalledOnce();
@@ -347,11 +347,11 @@ describe("server actions", () => {
       field: "note",
       required: false,
     });
-    await request.submit("", null);
+    await request.submit("", null, false);
     expect(fixture.api.resolveReport).toHaveBeenLastCalledWith("r1", {
       status: "dismissed",
     });
-    await request.submit("Kein Verstoß", null);
+    await request.submit("Kein Verstoß", null, false);
     expect(fixture.api.resolveReport).toHaveBeenLastCalledWith("r1", {
       status: "dismissed",
       note: "Kein Verstoß",

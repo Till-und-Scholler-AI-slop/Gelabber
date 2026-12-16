@@ -17,6 +17,7 @@ import { useFriendsBridge } from "../friends/queries.ts";
 import { NoticeBanner } from "../notice/NoticeBanner.tsx";
 import { useNoticeBridge } from "../notice/queries.ts";
 import { useOperatorBridge } from "../operator/queries.ts";
+import { useOperatorInboxBridge } from "../operatorMessages/queries.ts";
 import { FeedbackDialog } from "../feedback/FeedbackDialog.tsx";
 import { FloatingLiveHost } from "../voice/FloatingLiveHost.tsx";
 import { useVoice } from "../voice/session.ts";
@@ -65,6 +66,7 @@ function AuthenticatedRealtime() {
   useBlocksBridge();
   useNoticeBridge();
   useOperatorBridge();
+  useOperatorInboxBridge();
   useReportBridge();
   return null;
 }

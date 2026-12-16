@@ -38,6 +38,7 @@ import { dms as dmsCatalog } from "../i18n/catalogs/dms.ts";
 import { friends as friendsCatalog } from "../i18n/catalogs/friends.ts";
 import { shell } from "../i18n/catalogs/shell.ts";
 import { useDmRequests, useFriends } from "../friends/queries.ts";
+import { OperatorConversationEntry } from "../operatorMessages/OperatorConversation.tsx";
 import "../friends/friends.css";
 
 const ROW_PX = 48;
@@ -83,6 +84,7 @@ export function DmSidebar({
         />
       </header>
       <FriendNav />
+      <OperatorConversationEntry />
       {dms.length === 0 ? (
         <div className="sidebar-empty sidebar-empty-action">
           <p>{t("sidebar.empty")}</p>

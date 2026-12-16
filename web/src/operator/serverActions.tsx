@@ -24,7 +24,7 @@ import {
 import * as remote from "./api.ts";
 import { ReasonDialog, type ReasonRequest } from "./parts.tsx";
 import { useOperatorRefresh } from "./queries.ts";
-import type { DirectoryState, Report } from "./types.ts";
+import type { DirectoryState, MeasureInput, Report } from "./types.ts";
 
 export type ServerTarget = {
   id: string;
@@ -219,8 +219,9 @@ export function unblockServer(server: ServerTarget, refresh: () => void) {
   });
 }
 
-/** The reason field and the end of a measure's dialog (GEL-176): the
- * person affected reads the reason, so it is required. */
+/** The reason field, the end and the official message of a measure's
+ * dialog (GEL-176, GEL-191): the person affected reads the reason, so it
+ * is required. */
 export const measureFields = () =>
   ({
     label: translate(operator, "dialogs.reason"),
@@ -228,7 +229,15 @@ export const measureFields = () =>
     field: "reason",
     required: true,
     until: true,
+    officialMessage: true,
   }) as const;
+
+/** What a measure's dialog sends: `message` only when it was asked for. */
+export const measureInput = (
+  reason: string,
+  until: string | null,
+  message: boolean,
+): MeasureInput => ({ reason, until, ...(message ? { message } : {}) });
 
 /** The dialog that takes a server out of the directory. */
 export function delistRequest(
@@ -241,9 +250,12 @@ export function delistRequest(
     message: translate(operator, "dialogs.delistMessage"),
     ...measureFields(),
     confirmLabel: translate(operator, "servers.menu.delist"),
-    submit: async (reason, until) => {
+    submit: async (reason, until, message) => {
       try {
-        await remote.delistServer(server.id, { reason, until });
+        await remote.delistServer(
+          server.id,
+          measureInput(reason, until, message),
+        );
       } finally {
         refresh();
       }
@@ -264,9 +276,12 @@ export function blockRequest(
     ...measureFields(),
     confirmLabel: translate(operator, "servers.menu.block"),
     danger: true,
-    submit: async (reason, until) => {
+    submit: async (reason, until, message) => {
       try {
-        await remote.blockServer(server.id, { reason, until });
+        await remote.blockServer(
+          server.id,
+          measureInput(reason, until, message),
+        );
       } finally {
         refresh();
       }

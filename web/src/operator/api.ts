@@ -18,6 +18,7 @@ import type {
   OperatorFeedback,
   OperatorFeedbackMessage,
   OperatorFeedbackPage,
+  OperatorMessageSent,
   OperatorOverview,
   OperatorPreferences,
   Place,
@@ -87,6 +88,21 @@ export const resendConfirmation = (id: string) =>
   api<Account>(`/operator/accounts/${id}/resend-confirmation`, {
     method: "POST",
   });
+
+/** Sends the account an official message (GEL-191); `422 {"content": …}`
+ * for an empty or too long one. */
+export const sendOfficialMessage = (id: string, content: string) =>
+  api<OperatorMessageSent>(`/operator/accounts/${id}/messages`, {
+    method: "POST",
+    body: { content },
+  });
+
+/** The official messages sent to the account, newest first, 100 at most. */
+export const listOfficialMessages = (id: string, signal?: AbortSignal) =>
+  api<{ messages: OperatorMessageSent[] }>(
+    `/operator/accounts/${id}/messages`,
+    { signal },
+  );
 
 /** Marks the address confirmed, after checking with its owner. */
 export const confirmAccount = (id: string) =>

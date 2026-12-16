@@ -507,6 +507,8 @@ export function fieldMessage(
       return field === "until"
         ? translate(auth, "fieldError.untilPast")
         : labelled(field, "fieldError.invalid");
+    case "reserved":
+      return translate(auth, "fieldError.nameReserved");
     case "limit":
       // Only a message's reactions have this limit: 20 different emoji.
       return field === "emoji"
