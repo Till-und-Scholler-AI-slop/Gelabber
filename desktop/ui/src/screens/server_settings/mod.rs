@@ -2002,6 +2002,12 @@ mod tests {
             "{dates:?}"
         );
         assert_eq!(asked.load(Ordering::SeqCst), 1);
+        // A v0.20 server prunes (GEL-126).
+        assert!(
+            harness
+                .query_by_label("Inaktive Mitglieder entfernen…")
+                .is_some()
+        );
         wait_for(&mut harness, "the server's topic", |_| {
             api.gateway.subscribed(HOME, None)
         });
@@ -2014,8 +2020,9 @@ mod tests {
         assert_eq!(asked.load(Ordering::SeqCst), 2);
     }
 
-    /// A v0.19 server has no join list: the page does not ask for it and
-    /// the rows show only the date.
+    /// A v0.19 server has no join list and no prune: the page does not ask
+    /// for the list, the rows show only the date, and there is no "Inaktive
+    /// Mitglieder entfernen…".
     #[test]
     fn an_older_server_is_not_asked_how_members_joined() {
         use crate::app::testkit::{HOME, launcher, wait_for};
@@ -2033,6 +2040,12 @@ mod tests {
         });
         assert_eq!(asked.load(Ordering::SeqCst), 0);
         assert!(harness.query_by_label("Hat den Server erstellt").is_none());
+        // Nor can it prune (GEL-126): no button whose count would 404.
+        assert!(
+            harness
+                .query_by_label("Inaktive Mitglieder entfernen…")
+                .is_none()
+        );
     }
 
     /// "Neuen Link erstellen" opens the shell's invite dialog: it asks for
