@@ -158,10 +158,13 @@ async fn an_unused_account_is_warned_once_and_reminded_once(pool: PgPool) {
         sent[0].body
     );
 
-    // A week before the date, the reminder, once.
+    // A week before the date, the reminder, once. Time passes for both
+    // days: the date stays the end of the period.
+    unused_for(&pool, tom, 357).await;
     due_in(&pool, tom, 8).await;
     pass(&state).await;
     assert_eq!(mailer.outbox().len(), 1);
+    unused_for(&pool, tom, 358).await;
     due_in(&pool, tom, 7).await;
     pass(&state).await;
     pass(&state).await;
@@ -267,6 +270,61 @@ async fn using_a_session_keeps_the_account(pool: PgPool) {
     let res = tom.send(Method::GET, "/api/me", None).await;
     assert_eq!(res.status, StatusCode::OK, "{}", res.body);
     assert_eq!(schedule(&pool, tom_id).await, (None, 0));
+}
+
+#[sqlx::test]
+async fn using_a_session_at_its_end_keeps_the_account(pool: PgPool) {
+    let state = state(pool.clone(), Some(memory()));
+    let mut tom = registered(&state, TOM, "Tom").await;
+    let tom_id = id(&tom);
+    unused_for(&pool, tom_id, 340).await;
+    pass(&state).await;
+    assert!(schedule(&pool, tom_id).await.0.is_some());
+
+    // An end that cannot move, as at `API_SESSION_TTL_HOURS`: the request
+    // renews nothing and still counts as a use.
+    sqlx::query("UPDATE sessions SET expires_at = now() + interval '14 days' WHERE user_id = $1")
+        .bind(tom_id)
+        .execute(&pool)
+        .await
+        .unwrap();
+    let res = tom.send(Method::GET, "/api/me", None).await;
+    assert_eq!(res.status, StatusCode::OK, "{}", res.body);
+    assert_eq!(schedule(&pool, tom_id).await, (None, 0));
+    let seen: NaiveDate = sqlx::query_scalar("SELECT last_seen_on FROM users WHERE id = $1")
+        .bind(tom_id)
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert_eq!(seen, today(&pool).await);
+}
+
+#[sqlx::test]
+async fn registering_a_pending_address_again_starts_afresh(pool: PgPool) {
+    let state = state(pool.clone(), Some(memory()));
+    let mut first = Client::from_state(state.clone());
+    first.bootstrap().await;
+    let res = first.register(TOM, PASSWORD, "Tom").await;
+    assert_eq!(res.status, StatusCode::ACCEPTED, "{}", res.body);
+    let tom: Uuid = sqlx::query_scalar("SELECT id FROM users WHERE email = $1")
+        .bind(TOM)
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    unused_for(&pool, tom, 400).await;
+    pass(&state).await;
+    assert!(schedule(&pool, tom).await.0.is_some());
+
+    // Someone registers the address again: a new registration, not one
+    // the next pass deletes before its link is used.
+    let mut again = Client::from_state(state.clone());
+    again.bootstrap().await;
+    let res = again.register(TOM, PASSWORD, "Tom").await;
+    assert_eq!(res.status, StatusCode::ACCEPTED, "{}", res.body);
+    assert_eq!(schedule(&pool, tom).await, (None, 0));
+    pass(&state).await;
+    assert_eq!(schedule(&pool, tom).await, (None, 0));
+    assert!(!deleted(&pool, tom).await);
 }
 
 async fn server_of(owner: &mut Client, name: &str) -> (Uuid, String) {

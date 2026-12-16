@@ -121,9 +121,10 @@ fn next(
     let target = if held || !due {
         Schedule::NONE
     } else {
+        // A longer period set since moves the date with it, never closer.
         let mut delete_on = now
             .delete_on
-            .unwrap_or_else(|| end.max(today + Days::new(NOTICE_DAYS)));
+            .map_or_else(|| end.max(today + Days::new(NOTICE_DAYS)), |on| on.max(end));
         let mut mails = now.mails;
         if rule.mail && mails == 0 {
             delete_on = delete_on.max(today + Days::new(NOTICE_DAYS));
@@ -342,11 +343,13 @@ async fn delete_due(state: &AppState, rule: Rule, today: NaiveDate) -> Result<()
     let due: Vec<Uuid> = sqlx::query_scalar(
         "SELECT id FROM users \
          WHERE deleted_at IS NULL AND retention_delete_on <= $1 AND ($2 OR retention_mails = 2) \
+           AND last_seen_on <= $4 \
          ORDER BY retention_delete_on, id LIMIT $3",
     )
     .bind(today)
     .bind(!rule.mail)
     .bind(DELETIONS)
+    .bind(today - Days::new(rule.days.into()))
     .fetch_all(&state.db)
     .await?;
     for user_id in due {
@@ -374,6 +377,7 @@ async fn delete(
         .collect();
     owned.sort_unstable();
     let mut handoff = Handoff::default();
+    let mut servers = Vec::new();
     for server_id in owned {
         let Some(server) = deletion::lock_owned(&mut tx, server_id, user_id).await? else {
             continue;
@@ -385,13 +389,10 @@ async fn delete(
                 break;
             }
         }
-        match heir {
-            Some(to) => info!(%user_id, %server_id, %to, "server of an unused account handed over"),
-            None => {
-                handoff.remove(&mut tx, &server).await?;
-                info!(%user_id, %server_id, "server of an unused account deleted, no member left");
-            }
+        if heir.is_none() {
+            handoff.remove(&mut tx, &server).await?;
         }
+        servers.push((server_id, heir));
     }
     let account: Option<Account> = sqlx::query_as(concat!(
         account_select!(),
@@ -414,6 +415,14 @@ async fn delete(
     };
     let removed = deletion::mark_deleted(&mut tx, user_id).await?;
     tx.commit().await?;
+    for (server_id, heir) in servers {
+        match heir {
+            Some(to) => info!(%user_id, %server_id, %to, "server of an unused account handed over"),
+            None => {
+                info!(%user_id, %server_id, "server of an unused account deleted, no member left")
+            }
+        }
+    }
     handoff.finish(state, user_id).await;
     deletion::finish(state, user_id, &removed).await;
     info!(
@@ -550,6 +559,29 @@ mod tests {
         assert_eq!(
             next(longer, day("2026-12-10"), seen, false, warned),
             Some(Schedule::NONE)
+        );
+    }
+
+    #[test]
+    fn a_longer_period_moves_a_date_set_before_never_closer() {
+        let seen = day("2026-01-01");
+        let longer = Rule { days: 380, ..RULE };
+        // The end moved from 2027-01-01 to 2027-01-16.
+        assert_eq!(
+            next(longer, day("2026-12-20"), seen, false, at("2027-01-01", 1)),
+            Some(at("2027-01-16", 1))
+        );
+        assert!(!deletable(
+            longer,
+            day("2027-01-01"),
+            seen,
+            false,
+            at("2027-01-01", 2)
+        ));
+        let shorter = Rule { days: 365, ..RULE };
+        assert_eq!(
+            next(shorter, day("2026-12-20"), seen, false, at("2027-01-16", 1)),
+            None
         );
     }
 

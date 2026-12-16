@@ -136,6 +136,8 @@ const DEFAULT_EXPORT_MAX_BYTES: u64 = 10 * 1024 * 1024 * 1024;
 /// A year: the warnings start 30 days before, and an account used once a
 /// year never gets one.
 const MIN_ACCOUNT_RETENTION_DAYS: u32 = 365;
+/// Ten years, as for sessions: the dates the worker reckons stay in range.
+const MAX_ACCOUNT_RETENTION_DAYS: u32 = 3650;
 
 #[derive(Debug, Clone)]
 pub struct Config {
@@ -730,6 +732,13 @@ impl Config {
                         API_ACCOUNT_RETENTION_DAYS,
                         &raw,
                         "must be at least 365 days; leave it empty to keep accounts",
+                    ));
+                }
+                if days > MAX_ACCOUNT_RETENTION_DAYS {
+                    return Err(invalid(
+                        API_ACCOUNT_RETENTION_DAYS,
+                        &raw,
+                        "must be at most 3650 days; leave it empty to keep accounts",
                     ));
                 }
                 Some(days)
@@ -2574,7 +2583,7 @@ mod tests {
     }
 
     #[test]
-    fn account_retention_is_off_unless_set_to_a_year_or_more() {
+    fn account_retention_is_off_unless_set_between_one_and_ten_years() {
         let days = |raw: &'static str| {
             base(&[(API_ACCOUNT_RETENTION_DAYS, raw)]).map(|config| config.account_retention_days)
         };
@@ -2582,7 +2591,8 @@ mod tests {
         assert_eq!(days("").unwrap(), None);
         assert_eq!(days("365").unwrap(), Some(365));
         assert_eq!(days(" 730 ").unwrap(), Some(730));
-        for raw in ["364", "0", "-365", "a year", "365.5"] {
+        assert_eq!(days("3650").unwrap(), Some(3650));
+        for raw in ["364", "0", "-365", "a year", "365.5", "3651", "4294967295"] {
             assert!(
                 matches!(
                     days(raw),
