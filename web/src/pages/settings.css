@@ -645,6 +645,11 @@
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+/* A ban's reason keeps its line breaks and wraps a long word (GEL-118). */
+.server-settings-ban-reason {
+  overflow-wrap: anywhere;
+  white-space: pre-line;
+}
 .server-settings-row__actions {
   display: flex;
   gap: 8px;

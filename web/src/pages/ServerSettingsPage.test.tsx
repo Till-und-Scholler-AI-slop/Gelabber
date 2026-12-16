@@ -11,6 +11,7 @@ import type {
 import { setLocale } from "../i18n/locale.ts";
 
 import type {
+  Ban,
   Invite,
   Member,
   MemberJoin,
@@ -32,6 +33,7 @@ const fixture = vi.hoisted(() => ({
   preview: null as { server: string; roles: string[] } | null,
   safety: undefined as ServerSafety | undefined,
   prunable: undefined as number | undefined,
+  bans: [] as Ban[],
 }));
 // Static markup reads a store's initial state: hand the page the user.
 vi.mock("../auth/session.ts", async (importOriginal) => {
@@ -67,7 +69,7 @@ vi.mock("../servers/queries.ts", () => {
     isPendingId: (id: string) => id.startsWith("tmp:"),
     readServer: vi.fn(),
     useServer: () => ({ data: fixture.server, error: null }),
-    useBans: () => ({ data: [] }),
+    useBans: () => ({ data: fixture.bans }),
     useAuditLog: () => ({ data: undefined, isPending: true }),
     useInvites: () => ({ data: fixture.invites }),
     // Like the real query: a disabled one still answers from its cache.
@@ -767,6 +769,73 @@ describe("members: when and how each joined (GEL-166)", () => {
       expect(line(html, "Jonas")).toBe(
         "Joined 13 Sept 2026 · Invite abc123 by Lena",
       );
+    } finally {
+      setLocale("de", { persist: false });
+    }
+  });
+});
+
+describe("bans: when, by whom and why (GEL-118)", () => {
+  const ban = (overrides: Partial<Ban>): Ban => ({
+    user_id: "mira",
+    name: "Mira",
+    avatar_url: null,
+    banned_by: "lena",
+    banned_at: "2026-09-13T00:00:00Z",
+    banned_by_name: "Lena",
+    reason: null,
+    ...overrides,
+  });
+  beforeEach(() => {
+    fixture.bans = [
+      ban({ reason: "Spam im Chat" }),
+      ban({
+        user_id: "tom",
+        name: "Tom",
+        banned_by: null,
+        banned_by_name: null,
+      }),
+    ];
+  });
+  afterEach(() => {
+    fixture.bans = [];
+  });
+  /** The row's lines under the name, tags stripped. */
+  const lines = (html: string, name: string) =>
+    [
+      ...(new RegExp(
+        `>${name}</span>((?:<span class="settings-hint[^"]*">.*?</span>)+)</div>`,
+      )
+        .exec(html)?.[1]
+        .matchAll(/<span class="settings-hint[^"]*">(.*?)<\/span>/g) ?? []),
+    ].map((match) => match[1].replace(/<[^>]+>/g, ""));
+
+  it("shows the date, who banned and the reason given", () => {
+    const html = page(["moderate_members"]);
+    expect(lines(html, "Mira")).toEqual([
+      "13.09.2026 · Gesperrt von Lena",
+      "Grund: Spam im Chat",
+    ]);
+    expect(html).toContain('<time dateTime="2026-09-13T00:00:00Z">');
+  });
+
+  it("names a deleted issuer's account as such, without a reason line", () => {
+    expect(lines(page(["moderate_members"]), "Tom")).toEqual([
+      "13.09.2026 · Gesperrt von Gelöschtes Konto",
+    ]);
+  });
+
+  it("speaks English", () => {
+    setLocale("en", { persist: false });
+    try {
+      const html = page(["moderate_members"]);
+      expect(lines(html, "Mira")).toEqual([
+        "13 Sept 2026 · Banned by Lena",
+        "Reason: Spam im Chat",
+      ]);
+      expect(lines(html, "Tom")).toEqual([
+        "13 Sept 2026 · Banned by Deleted account",
+      ]);
     } finally {
       setLocale("de", { persist: false });
     }

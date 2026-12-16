@@ -1115,7 +1115,23 @@ function BansSection({ server }: { server: ServerDetail }) {
           {bans.map((ban) => (
             <li key={ban.user_id} className="server-settings-row">
               <PresenceAvatar name={ban.name} url={ban.avatar_url} status="x" />
-              <span className="server-settings-row__name">{ban.name}</span>
+              <div className="server-settings-row__main">
+                <span className="server-settings-row__name">{ban.name}</span>
+                <span className="settings-hint">
+                  <time dateTime={ban.banned_at}>
+                    {formatDate(ban.banned_at, { dateStyle: "medium" })}
+                  </time>
+                  {" · "}
+                  {t("bans.bannedBy", {
+                    name: ban.banned_by_name ?? t("bans.deletedAccount"),
+                  })}
+                </span>
+                {ban.reason ? (
+                  <span className="settings-hint server-settings-ban-reason">
+                    {t("bans.reason", { reason: ban.reason })}
+                  </span>
+                ) : null}
+              </div>
               <Button
                 size="sm"
                 onClick={async () => {

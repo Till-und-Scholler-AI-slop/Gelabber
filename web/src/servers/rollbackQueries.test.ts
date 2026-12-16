@@ -168,8 +168,10 @@ describe.each([
     holdEach(first, second);
     const a = new MutationObserver(client, options(client, "s1"));
     const b = new MutationObserver(client, options(client, "s1"));
-    const doneA = a.mutate({ memberId: "mira" }).catch(() => null);
-    const doneB = b.mutate({ memberId: "tom" });
+    const doneA = a
+      .mutate({ memberId: "mira", deleteMessagesSeconds: 0 })
+      .catch(() => null);
+    const doneB = b.mutate({ memberId: "tom", deleteMessagesSeconds: 0 });
     await vi.waitFor(() =>
       expect(userIds(cachedDetail().members)).toEqual(["lena", "jonas"]),
     );
@@ -186,7 +188,9 @@ describe.each([
     const reply = held();
     holdEach(reply);
     const observer = new MutationObserver(client, options(client, "s1"));
-    const done = observer.mutate({ memberId: "mira" }).catch(() => null);
+    const done = observer
+      .mutate({ memberId: "mira", deleteMessagesSeconds: 0 })
+      .catch(() => null);
     await vi.waitFor(() =>
       expect(userIds(cachedDetail().members)).not.toContain("mira"),
     );
@@ -208,7 +212,9 @@ describe.each([
   it("does not bring back a member who had left already", async () => {
     respond = notFound;
     const observer = new MutationObserver(client, options(client, "s1"));
-    await observer.mutate({ memberId: "mira" }).catch(() => null);
+    await observer
+      .mutate({ memberId: "mira", deleteMessagesSeconds: 0 })
+      .catch(() => null);
 
     expect(userIds(cachedDetail().members)).toEqual(["lena", "jonas", "tom"]);
   });
@@ -224,7 +230,7 @@ describe("a kick or ban that succeeds", () => {
       clearToasts();
       respond = () => json(null, 204);
       const observer = new MutationObserver(client, options(client, "s1"));
-      await observer.mutate({ memberId: "mira" });
+      await observer.mutate({ memberId: "mira", deleteMessagesSeconds: 0 });
 
       expect(
         useToasts

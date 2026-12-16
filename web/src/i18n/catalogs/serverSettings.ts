@@ -245,6 +245,10 @@ export const serverSettings = defineCatalog(
     "bans.unbanMessage":
       "Ein Beitritt per Einladungslink ist dann wieder möglich.",
     "bans.unban": "Entsperren",
+    // Under each banned account: when, by whom and why (GEL-118).
+    "bans.bannedBy": "Gesperrt von {name}",
+    "bans.deletedAccount": "Gelöschtes Konto",
+    "bans.reason": "Grund: {reason}",
 
     // Audit-Log (GEL-140): who changed what. Each action's sentence names
     // {actor}, and {user} or {target} where the action has one.
@@ -653,6 +657,9 @@ export const serverSettings = defineCatalog(
     "bans.unbanTitle": "Let {name} back in?",
     "bans.unbanMessage": "They can then join again with an invite link.",
     "bans.unban": "Unban",
+    "bans.bannedBy": "Banned by {name}",
+    "bans.deletedAccount": "Deleted account",
+    "bans.reason": "Reason: {reason}",
 
     "section.audit": "Audit log",
     "audit.hint":

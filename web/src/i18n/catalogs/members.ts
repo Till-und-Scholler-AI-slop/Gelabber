@@ -53,6 +53,12 @@ export const members = defineCatalog(
     "moderation.reason": "Grund (freiwillig)",
     "moderation.reasonHint": "Steht im Audit-Log des Servers.",
     "moderation.reasonCount": "{length} / {max} Zeichen",
+    // How far back a ban deletes the member's messages (GEL-118).
+    "moderation.deleteMessages": "Nachrichten löschen",
+    "moderation.deleteNone": "Keine",
+    "moderation.deleteHour": "Letzte Stunde",
+    "moderation.deleteDay": "Letzte 24 Stunden",
+    "moderation.deleteWeek": "Letzte 7 Tage",
   },
   {
     "toggle.label": "Member list",
@@ -100,5 +106,10 @@ export const members = defineCatalog(
     "moderation.reason": "Reason (optional)",
     "moderation.reasonHint": "Shown in the server’s audit log.",
     "moderation.reasonCount": "{length} / {max} characters",
+    "moderation.deleteMessages": "Delete messages",
+    "moderation.deleteNone": "None",
+    "moderation.deleteHour": "Last hour",
+    "moderation.deleteDay": "Last 24 hours",
+    "moderation.deleteWeek": "Last 7 days",
   },
 );

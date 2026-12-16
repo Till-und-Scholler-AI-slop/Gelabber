@@ -24,7 +24,7 @@ import { auth } from "../i18n/catalogs/auth.ts";
 import { common } from "../i18n/catalogs/common.ts";
 import { desktopAppLink } from "../pwa/desktopApp.ts";
 import { useInstallation } from "../pwa/install.ts";
-import { inviteExpiry } from "../servers/inviteCode.ts";
+import { bannedReason, inviteExpiry } from "../servers/inviteCode.ts";
 import { useInvitePreview, useJoinInvite } from "../servers/queries.ts";
 import type { InvitePreview } from "../servers/types.ts";
 
@@ -61,7 +61,10 @@ export function InvitePage() {
   if (!preview.data || (joinFailure && DEAD_INVITE.includes(joinFailure))) {
     const failure = joinFailure ?? errorCode(preview.error);
     return DEAD_INVITE.includes(failure) ? (
-      <DeadInvite code={failure} />
+      <DeadInvite
+        code={failure}
+        reason={bannedReason(join.error) ?? bannedReason(preview.error)}
+      />
     ) : (
       <section className="lr-auth-card">
         <h1>{t("invite.loadFailed")}</h1>
@@ -180,7 +183,14 @@ function InviteServer({ preview }: { preview: InvitePreview }) {
   );
 }
 
-function DeadInvite({ code }: { code: ApiErrorCode }) {
+function DeadInvite({
+  code,
+  reason,
+}: {
+  code: ApiErrorCode;
+  /** Why the visitor is banned, if the moderator said. */
+  reason: string | null;
+}) {
   const t = useT(auth);
   return (
     <section className="lr-auth-card">
@@ -193,7 +203,12 @@ function DeadInvite({ code }: { code: ApiErrorCode }) {
         </p>
         {/* A new link to a server you may not enter, or one the operator
             blocked, would not help either. */}
-        {code === "banned" || code === "server_blocked" ? null : (
+        {code === "banned" ? (
+          <>
+            {reason ? <p>{t("invite.bannedReason", { reason })}</p> : null}
+            <p className="auth-quiet">{t("invite.bannedLift")}</p>
+          </>
+        ) : code === "server_blocked" ? null : (
           <p className="auth-quiet">{t("invite.askForNew")}</p>
         )}
       </div>

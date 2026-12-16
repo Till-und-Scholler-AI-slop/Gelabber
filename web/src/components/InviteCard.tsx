@@ -9,6 +9,7 @@ import { useT } from "../i18n/catalog.ts";
 import { auth } from "../i18n/catalogs/auth.ts";
 import { chat } from "../i18n/catalogs/chat.ts";
 import { inviteCodesIn, ownOrigin } from "../messages/appLinks.ts";
+import { bannedReason } from "../servers/inviteCode.ts";
 import { useInvitePreview, useJoinInvite } from "../servers/queries.ts";
 import { initials, tileTone } from "./initials.ts";
 import { ServerIconFace } from "./ServerIcon.tsx";
@@ -55,14 +56,24 @@ function InviteCard({ code }: { code: string }) {
   if (preview.isPending)
     return <div className="lr-invite-card is-loading" aria-hidden="true" />;
   const dead = deadInvite(join.error) ?? deadInvite(preview.error);
+  if (dead === "banned") {
+    const reason = bannedReason(join.error) ?? bannedReason(preview.error);
+    return (
+      <div className="lr-invite-card is-quiet">
+        <span className="lr-invite-card-text">
+          <strong>{ta("invite.bannedTitle")}</strong>
+          {reason ? <span>{ta("invite.bannedReason", { reason })}</span> : null}
+          <span>{ta("invite.bannedLift")}</span>
+        </span>
+      </div>
+    );
+  }
   if (dead || !preview.data)
     return (
       <p className="lr-invite-card is-quiet">
-        {dead === "banned"
-          ? ta("invite.bannedTitle")
-          : dead === "invalid"
-            ? t("inviteCard.invalid")
-            : t("inviteCard.loadFailed")}
+        {dead === "invalid"
+          ? t("inviteCard.invalid")
+          : t("inviteCard.loadFailed")}
       </p>
     );
 

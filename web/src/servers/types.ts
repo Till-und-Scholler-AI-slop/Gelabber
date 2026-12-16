@@ -238,6 +238,10 @@ export type Ban = {
   /** Who issued the ban; `null` once their account is deleted. */
   banned_by: string | null;
   banned_at: string;
+  /** The issuer's name; `null` once their account is deleted (GEL-118). */
+  banned_by_name: string | null;
+  /** Why, if the moderator said (GEL-118). */
+  reason: string | null;
 };
 
 /** How a member joined (GEL-166), from `GET /servers/{id}/members/joins`,

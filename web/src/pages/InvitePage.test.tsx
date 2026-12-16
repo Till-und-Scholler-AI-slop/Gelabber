@@ -144,6 +144,44 @@ describe("invite page", () => {
     expect(renderToStaticMarkup(<InvitePage />)).toContain("Kein Zutritt");
   });
 
+  it("tells a banned account why, and who can lift the ban (GEL-118)", () => {
+    const banned = (body: Record<string, unknown>) =>
+      new ApiError("banned", 403, "banned", {}, null, {
+        error: "banned",
+        ...body,
+      });
+    fixture.preview = {
+      ...failed("banned"),
+      error: banned({ reason: "Spam" }),
+    };
+    let html = renderToStaticMarkup(<InvitePage />);
+    expect(html).toContain("<h1>Kein Zutritt</h1>");
+    expect(html).toContain("<p>Grund: Spam</p>");
+    expect(html).toContain(
+      "Nur die Moderatoren dieses Servers können die Sperre aufheben.",
+    );
+    expect(html).not.toContain("Frag nach einem neuen Link.");
+
+    // Without a reason, no reason line; the join's answer counts as well.
+    fixture.preview = loaded();
+    fixture.join = { error: banned({}), isPending: false, mutate: () => {} };
+    html = renderToStaticMarkup(<InvitePage />);
+    expect(html).toContain("<h1>Kein Zutritt</h1>");
+    expect(html).not.toContain("Grund:");
+    expect(html).toContain(
+      "Nur die Moderatoren dieses Servers können die Sperre aufheben.",
+    );
+
+    fixture.join = {
+      error: banned({ reason: "Beleidigungen" }),
+      isPending: false,
+      mutate: () => {},
+    };
+    expect(renderToStaticMarkup(<InvitePage />)).toContain(
+      "<p>Grund: Beleidigungen</p>",
+    );
+  });
+
   it("turns a join that finds the link used up into that state", () => {
     fixture.preview = loaded();
     fixture.join = {
