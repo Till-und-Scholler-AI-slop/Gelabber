@@ -14,6 +14,7 @@ import { operator } from "../../i18n/catalogs/operator.ts";
 import { OperatorPageFrame } from "../OperatorPageFrame.tsx";
 import { formatBytes, formatCount } from "../format.ts";
 import {
+  AppLink,
   Pager,
   RowMenuButton,
   SEARCH_DEBOUNCE_MS,
@@ -167,7 +168,7 @@ export function ServerTable({
               <DirectoryCell directory={server.directory} />
             </td>
             <td data-label={column.reports} className="is-number">
-              <ReportCount count={server.open_reports} />
+              <ReportCount server={server.id} count={server.open_reports} />
             </td>
             <td className="is-menu">
               <RowMenuButton
@@ -194,16 +195,20 @@ function DirectoryCell({ directory }: { directory: ServerAdmin["directory"] }) {
   return <Badge>{t(`servers.directory.${directory}`)}</Badge>;
 }
 
-/** Red when there is anything open, as in the reference. */
-function ReportCount({ count }: { count: number }) {
+/** Red when there is anything open, as in the reference, and the way to
+ * those reports. */
+function ReportCount({ server, count }: { server: string; count: number }) {
   const t = useT(operator);
   if (count === 0) return <>{formatCount(0)}</>;
   return (
-    <>
+    <AppLink
+      className="operator-count-link"
+      href={`/operator/reports?server=${server}`}
+    >
       <Badge tone="count" className="operator-count" aria-hidden="true">
         {count > 99 ? "99+" : formatCount(count)}
       </Badge>
       <span className="sr-only">{t("nav.reportsLabel", { count })}</span>
-    </>
+    </AppLink>
   );
 }

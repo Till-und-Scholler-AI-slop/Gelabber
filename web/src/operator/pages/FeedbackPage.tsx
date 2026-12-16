@@ -44,7 +44,7 @@ import {
 } from "../feedbackActions.ts";
 import { formatWhen } from "../format.ts";
 import { usePaging } from "../paging.ts";
-import { Pager, RowMenuButton } from "../parts.tsx";
+import { AppLink, Pager, RowMenuButton } from "../parts.tsx";
 import {
   useOperatorFeedback,
   useOperatorFeedbackEntry,
@@ -335,17 +335,26 @@ function TechnicalDetails({ entry }: { entry: OperatorFeedback }) {
     <div className="operator-snapshot operator-feedback-details">
       <p className="operator-snapshot-title">{t("feedback.details")}</p>
       <dl>
-        {technicalDetails(entry.context).map((row) => (
+        {technicalDetails(entry).map((row) => (
           <div key={row.label}>
             <dt>{row.label}</dt>
             <dd>
+              {row.link ? (
+                <>
+                  <AppLink className="operator-place" href={row.link.href}>
+                    {row.link.text}
+                  </AppLink>{" "}
+                </>
+              ) : null}
               {row.value === null ? (
                 <>
                   <span aria-hidden="true">{t("cell.none")}</span>
                   <span className="sr-only">{t("cell.noneLabel")}</span>
                 </>
               ) : row.code ? (
-                <code>{row.value}</code>
+                <code className={row.link ? "operator-muted" : undefined}>
+                  {row.value}
+                </code>
               ) : (
                 row.value
               )}

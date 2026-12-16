@@ -510,6 +510,15 @@ impl MinioConfig {
     }
 }
 
+/// A setting that works but needs fixing. The API logs `text` at start and
+/// the operators' console shows it (GEL-172) with a link to `docs`, a path
+/// in the repository with its anchor.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct StartupWarning {
+    pub text: String,
+    pub docs: &'static str,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ConfigError {
     Missing(&'static str),
@@ -536,6 +545,28 @@ impl std::error::Error for ConfigError {}
 impl Config {
     pub fn from_env() -> Result<Self, ConfigError> {
         Self::from_source(|key| std::env::var(key).ok())
+    }
+
+    /// What the API warns about at start, in that order.
+    pub fn startup_warnings(&self) -> Vec<StartupWarning> {
+        let Some(minio) = self.minio.as_ref() else {
+            return Vec::new();
+        };
+        let mut warnings: Vec<StartupWarning> = minio
+            .public_endpoint_warnings(self.cookie_secure)
+            .into_iter()
+            .map(|text| StartupWarning {
+                text,
+                docs: "deploy/README.md#minio-on-443",
+            })
+            .collect();
+        if minio.root_credentials {
+            warnings.push(StartupWarning {
+                text: "signed in to MinIO as root (MINIO_ROOT_USER): set MINIO_APP_PASSWORD and update deploy/compose so the API uses its bucket-scoped user (deploy/README.md, MinIO user)".to_owned(),
+                docs: "deploy/README.md#minio-user",
+            });
+        }
+        warnings
     }
 
     /// Builds the config from an arbitrary lookup so tests do not have to

@@ -36,6 +36,7 @@ vi.mock("../queries.ts", () => ({
     return { refetch: vi.fn(), ...fixture.result };
   },
   useOperatorRefresh: () => vi.fn(),
+  useOperatorOverview: () => ({ data: undefined }),
 }));
 // The chips' values are the API's filters; record what the page offers.
 vi.mock("../../components/ui/ChipGroup.tsx", () => ({
@@ -136,6 +137,11 @@ describe("Server page", () => {
     );
     expect(body).toContain("Fi Filmclub Ada 48 6,8 GB – Nicht im Verzeichnis");
     expect(body).toContain("2 2 offene Meldungen");
+    // The count leads to those reports; nothing to follow at zero.
+    expect(html).toContain(
+      '<a class="operator-count-link" href="/operator/reports?server=s1">',
+    );
+    expect(html).not.toContain("server=s2");
     expect(body).toContain("Sp Spieleabend Tom 12 340 MB Entfernt 0");
     expect(html).toContain('title="ada@example.test"');
     expect(html).toContain('aria-label="Aktionen für Filmclub"');

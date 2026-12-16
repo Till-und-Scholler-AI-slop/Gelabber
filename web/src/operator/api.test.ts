@@ -6,7 +6,15 @@ vi.mock("../api/client.ts", () => ({
   api: vi.fn(async () => fixture.body),
 }));
 
-import { listReports, resolveReport } from "./api.ts";
+import { api } from "../api/client.ts";
+import {
+  getFeedback,
+  getOverview,
+  listFeedback,
+  listReports,
+  resolveReport,
+  updatePreferences,
+} from "./api.ts";
 
 // A report as a v0.19 server sends it: no `kind`, no `target_id`.
 const v019Report = {
@@ -63,5 +71,83 @@ describe("reports of a v0.19 server", () => {
     };
     fixture.body = { reports: [message], total: 1 };
     expect((await listReports({ status: "open" })).reports[0]).toEqual(message);
+  });
+});
+
+describe("what a server before GEL-172 leaves out", () => {
+  beforeEach(() => {
+    fixture.body = undefined;
+    vi.mocked(api).mockClear();
+  });
+
+  it("an overview without warnings and report mail has none", async () => {
+    fixture.body = {
+      registration: "open",
+      mail: true,
+      mail_failing: false,
+      open_reports: 1,
+      open_feedback: 0,
+    };
+    expect(await getOverview()).toMatchObject({
+      report_mail: null,
+      warnings: [],
+    });
+    const warnings = [{ text: "MinIO als root", docs: "deploy/README.md#x" }];
+    fixture.body = {
+      ...(fixture.body as object),
+      report_mail: false,
+      warnings,
+    };
+    expect(await getOverview()).toMatchObject({ report_mail: false, warnings });
+  });
+
+  it("a reported server without member is not the operator's", async () => {
+    fixture.body = { reports: [v019Report], total: 1 };
+    const [report] = (await listReports({ status: "open" })).reports;
+    expect(report?.server?.member).toBe(false);
+    fixture.body = {
+      reports: [
+        {
+          ...v019Report,
+          kind: "server",
+          target_id: "s1",
+          server: { ...v019Report.server, member: true },
+        },
+      ],
+      total: 1,
+    };
+    const [member] = (await listReports({ status: "open" })).reports;
+    expect(member?.server?.member).toBe(true);
+  });
+
+  it("a feedback entry without place has none", async () => {
+    const entry = { id: "f1", context: { page: "/s/s1" } };
+    fixture.body = entry;
+    expect((await getFeedback("f1")).place).toBeNull();
+    fixture.body = { entries: [entry], total: 1 };
+    expect((await listFeedback({})).entries[0]?.place).toBeNull();
+  });
+});
+
+describe("reports of one server", () => {
+  it("ask the API for that server only", async () => {
+    fixture.body = { reports: [], total: 0 };
+    await listReports({ status: "closed", server: "s1" });
+    expect(vi.mocked(api).mock.calls.at(-1)?.[0]).toBe(
+      "/operator/reports?status=closed&server=s1",
+    );
+  });
+});
+
+describe("the report mail", () => {
+  it("is switched for this operator through its route", async () => {
+    fixture.body = { report_mail: false };
+    expect(await updatePreferences({ report_mail: false })).toEqual({
+      report_mail: false,
+    });
+    expect(vi.mocked(api)).toHaveBeenLastCalledWith("/operator/preferences", {
+      method: "PATCH",
+      body: { report_mail: false },
+    });
   });
 });

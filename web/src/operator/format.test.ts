@@ -6,6 +6,8 @@ import {
   formatCount,
   formatLanguage,
   formatWhen,
+  placePath,
+  reportedServerPath,
 } from "./format.ts";
 
 // Intl puts a no-break space between number and unit.
@@ -64,5 +66,47 @@ describe("operator formats", () => {
     expect(formatLanguage("zz")).toBe("zz");
     setLocale("en", { persist: false });
     expect(formatLanguage("de")).toBe("German");
+  });
+});
+
+describe("Server öffnen from a report", () => {
+  const server = {
+    id: "s1",
+    name: "Film & Kino",
+    member: false,
+    directory: "off" as const,
+    blocked: false,
+  };
+
+  it("opens the server for a member, listed or not", () => {
+    expect(reportedServerPath({ ...server, member: true })).toBe("/s/s1");
+    expect(
+      reportedServerPath({ ...server, member: true, directory: "listed" }),
+    ).toBe("/s/s1");
+  });
+
+  it("else finds the listing in the directory by name", () => {
+    expect(reportedServerPath({ ...server, directory: "listed" })).toBe(
+      "/discover?q=Film%20%26%20Kino",
+    );
+  });
+
+  it("leads nowhere for a server the directory does not show", () => {
+    expect(reportedServerPath(server)).toBeNull();
+    expect(reportedServerPath({ ...server, directory: "delisted" })).toBeNull();
+    // The directory leaves blocked servers out.
+    expect(
+      reportedServerPath({ ...server, directory: "listed", blocked: true }),
+    ).toBeNull();
+  });
+});
+
+describe("the place of a feedback entry", () => {
+  it("is the channel, or the server alone", () => {
+    const server = { id: "s1", name: "Lobby" };
+    expect(
+      placePath({ server, channel: { id: "c1", name: "allgemein" } }),
+    ).toBe("/s/s1/c/c1");
+    expect(placePath({ server, channel: null })).toBe("/s/s1");
   });
 });

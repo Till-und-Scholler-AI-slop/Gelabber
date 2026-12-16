@@ -93,6 +93,11 @@ export const shell = defineCatalog(
     "userPanel.status": "Statustext",
     "userPanel.saving": "Speichert…",
     "userPanel.operator": "Betrieb",
+    "userPanel.operatorOpen": "Betrieb ({count} offen)",
+    "userPanel.operatorWaiting": {
+      one: "{count} offener Eintrag im Betrieb",
+      other: "{count} offene Einträge im Betrieb",
+    },
     "userPanel.feedback": "Feedback geben",
     "userPanel.feedbackUnread": "neue Antwort auf dein Feedback",
     "userPanel.desktopApp": "Desktop-App",
@@ -388,6 +393,11 @@ export const shell = defineCatalog(
     "userPanel.status": "Status text",
     "userPanel.saving": "Saving…",
     "userPanel.operator": "Operations",
+    "userPanel.operatorOpen": "Operations ({count} open)",
+    "userPanel.operatorWaiting": {
+      one: "{count} open item in Operations",
+      other: "{count} open items in Operations",
+    },
     "userPanel.feedback": "Give feedback",
     "userPanel.feedbackUnread": "new reply to your feedback",
     "userPanel.desktopApp": "Desktop app",

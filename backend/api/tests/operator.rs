@@ -74,7 +74,10 @@ async fn an_operator_gets_the_area_bootstrap(pool: PgPool) {
     assert_eq!(res.status, StatusCode::OK, "{}", res.body);
     assert_eq!(
         res.body,
-        json!({ "registration": "open", "mail": false, "mail_failing": false, "open_reports": 0, "open_feedback": 0 })
+        json!({
+            "registration": "open", "mail": false, "mail_failing": false,
+            "open_reports": 0, "open_feedback": 0, "report_mail": true, "warnings": [],
+        })
     );
 
     // Open reports are counted, closed ones are not.
@@ -116,7 +119,10 @@ async fn an_operator_gets_the_area_bootstrap(pool: PgPool) {
     assert_eq!(res.status, StatusCode::OK, "{}", res.body);
     assert_eq!(
         res.body,
-        json!({ "registration": "invitation", "mail": false, "mail_failing": false, "open_reports": 1, "open_feedback": 0 })
+        json!({
+            "registration": "invitation", "mail": false, "mail_failing": false,
+            "open_reports": 1, "open_feedback": 0, "report_mail": true, "warnings": [],
+        })
     );
     // The bootstrap writes no audit row.
     let rows: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM operator_audit")
@@ -2537,7 +2543,7 @@ async fn operators_list_and_resolve_reports(pool: PgPool) {
         row["server"],
         json!({
             "id": runde.id, "name": "Runde", "icon_url": null,
-            "blocked": false, "directory": "off",
+            "blocked": false, "directory": "off", "member": false,
         })
     );
     assert_eq!(
@@ -3403,4 +3409,304 @@ async fn the_pickers_list_who_could_take_a_server_over(pool: PgPool) {
     let res = lena.send(Method::GET, &owned("x"), None).await;
     assert_eq!(res.status, StatusCode::UNPROCESSABLE_ENTITY, "{}", res.body);
     assert_eq!(res.body["fields"], json!({ "owner": "invalid" }));
+}
+
+// ---- What waits for the operators (GEL-172) ----
+
+#[sqlx::test]
+async fn the_overview_shows_what_the_api_warned_about_at_start(pool: PgPool) {
+    let mut state = common::state_with(
+        pool,
+        &[
+            ("MINIO_ENDPOINT", "http://127.0.0.1:1"),
+            ("MINIO_PUBLIC_ENDPOINT", "https://files.example.test:9000"),
+            ("MINIO_ROOT_USER", "gelabber"),
+            ("MINIO_ROOT_PASSWORD", "private-root"),
+            ("MINIO_BUCKET", "gelabber"),
+        ],
+    );
+    state.operators = Arc::new(HashSet::from([LENA.to_owned()]));
+    let mut lena = registered(&state, LENA, "Lena").await;
+    let res = lena.send(Method::GET, "/api/operator", None).await;
+    assert_eq!(res.status, StatusCode::OK, "{}", res.body);
+    let warnings = res.body["warnings"].as_array().unwrap();
+    assert_eq!(warnings.len(), 2, "{warnings:?}");
+    assert!(
+        warnings[0]["text"]
+            .as_str()
+            .unwrap()
+            .starts_with("MINIO_PUBLIC_ENDPOINT uses port 9000 instead of 443"),
+        "{warnings:?}"
+    );
+    assert_eq!(warnings[0]["docs"], "deploy/README.md#minio-on-443");
+    assert_eq!(
+        warnings[1],
+        json!({
+            "text": "signed in to MinIO as root (MINIO_ROOT_USER): set MINIO_APP_PASSWORD and update deploy/compose so the API uses its bucket-scoped user (deploy/README.md, MinIO user)",
+            "docs": "deploy/README.md#minio-user",
+        })
+    );
+}
+
+async fn set_report_mail(client: &mut Client, body: serde_json::Value) -> common::Response {
+    client
+        .send(Method::PATCH, "/api/operator/preferences", Some(body))
+        .await
+}
+
+#[sqlx::test]
+async fn an_operator_turns_report_mails_off_and_on(pool: PgPool) {
+    let state = operator_state(pool.clone());
+    let mut lena = registered(&state, LENA, "Lena").await;
+    let mut tom = registered(&state, TOM, "Tom").await;
+
+    let res = set_report_mail(&mut lena, json!({ "report_mail": false })).await;
+    assert_eq!(res.status, StatusCode::OK, "{}", res.body);
+    assert_eq!(res.body, json!({ "report_mail": false }));
+    let res = lena.send(Method::GET, "/api/operator", None).await;
+    assert_eq!(res.body["report_mail"], false, "{}", res.body);
+
+    for body in [
+        json!({}),
+        json!({ "report_mail": "no" }),
+        json!({ "report_mail": null }),
+        json!({ "mail": true }),
+    ] {
+        let res = set_report_mail(&mut lena, body.clone()).await;
+        assert_eq!(res.status, StatusCode::UNPROCESSABLE_ENTITY, "{body}");
+        assert_eq!(res.body["fields"], json!({ "report_mail": "invalid" }));
+    }
+    let res = set_report_mail(&mut tom, json!({ "report_mail": false })).await;
+    assert_eq!(res.status, StatusCode::NOT_FOUND, "{}", res.body);
+    let res = lena.send(Method::GET, "/api/operator", None).await;
+    assert_eq!(res.body["report_mail"], false, "{}", res.body);
+
+    let res = set_report_mail(&mut lena, json!({ "report_mail": true })).await;
+    assert_eq!(res.status, StatusCode::OK, "{}", res.body);
+    assert_eq!(res.body, json!({ "report_mail": true }));
+    let res = lena.send(Method::GET, "/api/operator", None).await;
+    assert_eq!(res.body["report_mail"], true, "{}", res.body);
+}
+
+#[sqlx::test]
+async fn the_report_list_filters_by_server_and_names_the_operators_servers(pool: PgPool) {
+    let state = operator_state(pool.clone());
+    let mut lena = registered(&state, LENA, "Lena").await;
+    let mut tom = registered(&state, TOM, "Tom").await;
+    let mut ben = registered(&state, BEN, "Ben").await;
+    let abend = server_of(&mut tom, "Abend").await;
+    let runde = server_of(&mut tom, "Runde").await;
+    join_server(&mut lena, &abend.code).await;
+    join_server(&mut ben, &abend.code).await;
+    join_server(&mut ben, &runde.code).await;
+    for server in [&abend.id, &runde.id] {
+        let res = file_report(&mut ben, server, json!({ "reason": "spam" })).await;
+        assert_eq!(res.status, StatusCode::CREATED, "{}", res.body);
+    }
+    let res = file_report(&mut tom, &runde.id, json!({ "reason": "spam" })).await;
+    assert_eq!(res.status, StatusCode::CREATED, "{}", res.body);
+
+    let list = |query: String| {
+        let mut lena = moved(&lena, &state);
+        async move {
+            lena.send(Method::GET, &format!("/api/operator/reports{query}"), None)
+                .await
+        }
+    };
+    let res = list(String::new()).await;
+    assert_eq!(res.body["total"], 3, "{}", res.body);
+
+    let res = list(format!("?server={}", runde.id)).await;
+    assert_eq!(res.status, StatusCode::OK, "{}", res.body);
+    assert_eq!(res.body["total"], 2, "{}", res.body);
+    let reports = res.body["reports"].as_array().unwrap();
+    assert_eq!(reports.len(), 2);
+    for report in reports {
+        assert_eq!(report["server"]["id"], runde.id.as_str());
+        assert_eq!(report["server"]["member"], false);
+    }
+
+    let res = list(format!("?server={}", abend.id)).await;
+    assert_eq!(res.body["total"], 1, "{}", res.body);
+    assert_eq!(res.body["reports"][0]["server"]["id"], abend.id.as_str());
+    assert_eq!(res.body["reports"][0]["server"]["member"], true);
+
+    let res = list(format!("?status=closed&server={}", abend.id)).await;
+    assert_eq!(res.body["total"], 0, "{}", res.body);
+    let elsewhere = Uuid::new_v4();
+    let res = list(format!("?server={elsewhere}")).await;
+    assert_eq!(res.body["total"], 0, "{}", res.body);
+
+    let res = list("?server=nope".to_owned()).await;
+    assert_eq!(res.status, StatusCode::UNPROCESSABLE_ENTITY, "{}", res.body);
+    assert_eq!(res.body["fields"], json!({ "server": "invalid" }));
+
+    // The audit row of a filtered list names the server.
+    let servers: Vec<Option<Uuid>> = report_audit(&pool)
+        .await
+        .into_iter()
+        .map(|row| row.2)
+        .collect();
+    let (runde, abend) = (
+        Uuid::parse_str(&runde.id).ok(),
+        Uuid::parse_str(&abend.id).ok(),
+    );
+    assert_eq!(servers, [None, runde, abend, abend, Some(elsewhere)]);
+}
+
+#[sqlx::test]
+async fn operator_sockets_hear_when_reports_are_filed_and_closed(pool: PgPool) {
+    use gelabber_api::gateway::protocol::UserFrame;
+
+    let state = ws_operator_state(pool.clone());
+    let addr = common::serve_ws_state(state.clone()).await;
+    let mut lena = registered(&state, LENA, "Lena").await;
+    let mut tom = registered(&state, TOM, "Tom").await;
+    let mut ben = registered(&state, BEN, "Ben").await;
+    let abend = server_of(&mut tom, "Abend").await;
+    join_server(&mut ben, &abend.code).await;
+    let mut lena_ws = connect(addr, &lena).await;
+    let mut tom_ws = connect(addr, &tom).await;
+    ws::registered(&mut lena_ws).await;
+    ws::registered(&mut tom_ws).await;
+    let oc = |f: &serde_json::Value| f["op"] == "oc";
+
+    let filed = file_report(&mut ben, &abend.id, json!({ "reason": "spam" })).await;
+    assert_eq!(filed.status, StatusCode::CREATED, "{}", filed.body);
+    assert_eq!(ws::until(&mut lena_ws, oc).await, json!({ "op": "oc" }));
+
+    let id = filed.body["id"].as_str().unwrap();
+    let res = resolve_report(&mut lena, id, json!({ "status": "dismissed" })).await;
+    assert_eq!(res.status, StatusCode::OK, "{}", res.body);
+    ws::until(&mut lena_ws, oc).await;
+
+    // Blocking closes the open reports.
+    let filed = file_report(&mut ben, &abend.id, json!({ "reason": "spam" })).await;
+    assert_eq!(filed.status, StatusCode::CREATED, "{}", filed.body);
+    ws::until(&mut lena_ws, oc).await;
+    let res = operate(
+        &mut lena,
+        &abend.id,
+        "block",
+        Some(json!({ "reason": "Spam" })),
+    )
+    .await;
+    assert_eq!(res.status, StatusCode::OK, "{}", res.body);
+    ws::until(&mut lena_ws, oc).await;
+
+    // Tom is no operator: what came before a marker sent to him now holds
+    // no `oc`.
+    let tom_id = Uuid::parse_str(tom.user_id()).unwrap();
+    state
+        .gateway
+        .publish_user(tom_id, &UserFrame::Friends)
+        .await
+        .unwrap();
+    let (_, before) = ws::until_skipping(&mut tom_ws, |f| f["op"] == "fr").await;
+    assert!(!before.iter().any(oc), "{before:?}");
+}
+
+/// Mails go out in the background: once every mail task has ended,
+/// exactly `count` went out.
+async fn settled_mails(mailer: &Mailer, count: usize) -> Vec<gelabber_api::mail::Sent> {
+    let sent = common::settled_mails(mailer).await;
+    assert_eq!(sent.len(), count, "{sent:?}");
+    sent
+}
+
+/// Account mail on, the report mail worker off (the test runs each sweep),
+/// and Lena's and Kai's operator addresses confirmed. Registered before mail
+/// is on, so no confirmation mail is in the outbox.
+async fn with_report_mail(pool: &PgPool) -> (AppState, Mailer, [Client; 4]) {
+    const KAI: &str = "kai@example.test";
+    let plain = operator_state(pool.clone());
+    let clients = [
+        registered(&plain, LENA, "Lena").await,
+        registered(&plain, KAI, "Kai").await,
+        registered(&plain, TOM, "Tom").await,
+        registered(&plain, BEN, "Ben").await,
+    ];
+    sqlx::query("UPDATE users SET email_verified_at = now() WHERE email IN ($1, $2)")
+        .bind(LENA)
+        .bind(KAI)
+        .execute(pool)
+        .await
+        .unwrap();
+    let mut state = plain;
+    state.operators = Arc::new(HashSet::from([LENA.to_owned(), KAI.to_owned()]));
+    let mailer = Mailer::memory(&url::Url::parse("https://chat.example.org/").unwrap());
+    state.mail = Some(mailer.clone());
+    state.workers.report_mail = None;
+    let clients = clients.map(|client| moved(&client, &state));
+    (state, mailer, clients)
+}
+
+#[sqlx::test]
+async fn report_mails_go_out_at_most_once_per_window(pool: PgPool) {
+    use gelabber_api::operator::report_mail;
+
+    let (state, mailer, [lena, mut kai, mut tom, mut ben]) = with_report_mail(&pool).await;
+    let res = set_report_mail(&mut kai, json!({ "report_mail": false })).await;
+    assert_eq!(res.status, StatusCode::OK, "{}", res.body);
+    let abend = server_of(&mut tom, "Abend").await;
+    join_server(&mut ben, &abend.code).await;
+
+    // The first report mails at once.
+    let res = file_report(&mut ben, &abend.id, json!({ "reason": "spam" })).await;
+    assert_eq!(res.status, StatusCode::CREATED, "{}", res.body);
+    let sent = settled_mails(&mailer, 1).await;
+    assert_eq!(sent[0].to, LENA);
+    assert_eq!(sent[0].subject, "Neue Meldung");
+    assert!(
+        sent[0]
+            .body
+            .contains("\nhttps://chat.example.org/operator/reports\n"),
+        "{}",
+        sent[0].body
+    );
+
+    // The next one inside the window waits, also for the worker's sweep.
+    let res = file_report(&mut tom, &abend.id, json!({ "reason": "illegal" })).await;
+    assert_eq!(res.status, StatusCode::CREATED, "{}", res.body);
+    settled_mails(&mailer, 1).await;
+    report_mail::sweep(&state).await.unwrap();
+    settled_mails(&mailer, 1).await;
+
+    // Once the window has ended (all of it 15 minutes earlier), it goes out
+    // alone: one report since the last mail.
+    let lena_id = Uuid::parse_str(lena.user_id()).unwrap();
+    sqlx::query(
+        "UPDATE operator_preferences SET report_mail_at = report_mail_at - interval '15 minutes' \
+         WHERE user_id = $1",
+    )
+    .bind(lena_id)
+    .execute(&pool)
+    .await
+    .unwrap();
+    sqlx::query("UPDATE reports SET created_at = created_at - interval '15 minutes'")
+        .execute(&pool)
+        .await
+        .unwrap();
+    report_mail::sweep(&state).await.unwrap();
+    let sent = settled_mails(&mailer, 2).await;
+    assert_eq!(sent[1].to, LENA);
+    assert_eq!(sent[1].subject, "Neue Meldung");
+    report_mail::sweep(&state).await.unwrap();
+    settled_mails(&mailer, 2).await;
+
+    // Kai turned them off; on again, the report filed while off stays
+    // unmailed. Lena's window holds it back for her.
+    let res = ben
+        .send(
+            Method::POST,
+            &format!("/api/users/{}/reports", tom.user_id()),
+            Some(json!({ "reason": "harassment" })),
+        )
+        .await;
+    assert_eq!(res.status, StatusCode::CREATED, "{}", res.body);
+    settled_mails(&mailer, 2).await;
+    let res = set_report_mail(&mut kai, json!({ "report_mail": true })).await;
+    assert_eq!(res.status, StatusCode::OK, "{}", res.body);
+    report_mail::sweep(&state).await.unwrap();
+    settled_mails(&mailer, 2).await;
 }

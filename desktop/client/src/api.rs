@@ -1291,6 +1291,13 @@ impl Http {
         .await
     }
 
+    // ---------------------------------------------------------- operator
+
+    /// The operator overview's counts of what waits (operators only).
+    pub async fn operator_counts(&self) -> Result<OperatorCounts> {
+        self.get("/operator").await
+    }
+
     // ---------------------------------------------------------- feedback
 
     /// Whether the instance takes feedback, and the unread count of the

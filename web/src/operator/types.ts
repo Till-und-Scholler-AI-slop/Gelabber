@@ -16,7 +16,24 @@ export type OperatorOverview = {
   open_reports: number;
   /** Feedback entries with status `open`. */
   open_feedback: number;
+  /** This operator gets a mail per new report; `null` from a server that
+   * sends no report mail (v0.19). */
+  report_mail: boolean | null;
+  /** What the API warned about its configuration at start (GEL-172). */
+  warnings: StartupWarning[];
 };
+
+/** A configuration warning the API logged at start. */
+export type StartupWarning = {
+  /** The log line as written; it may name hosts. */
+  text: string;
+  /** Where the docs explain it: a path in the repository with an anchor,
+   * `deploy/README.md#minio-user`. */
+  docs: string;
+};
+
+/** `PATCH /api/operator/preferences`. */
+export type OperatorPreferences = { report_mail: boolean };
 
 export type Person = { id: string; name: string };
 
@@ -145,6 +162,8 @@ export type ReportedServer = {
   icon_url: string | null;
   blocked: boolean;
   directory: DirectoryState;
+  /** The operator reading the report is a member of the server. */
+  member: boolean;
 };
 
 type ReportFields = {
@@ -226,6 +245,8 @@ export type ReportPage = Page & { reports: Report[] };
 
 export type ReportQuery = {
   status?: ReportListStatus;
+  /** Only the reports on this server. */
+  server?: string;
   offset?: number;
 };
 
@@ -343,9 +364,18 @@ export type OperatorFeedback = {
   text: string;
   image: { url: string; content_type: string; size: number } | null;
   context: EntryContext;
+  /** The server and channel `context.page` names, while they exist. */
+  place: Place | null;
   /** The last word is the sender's: nobody has answered it yet. */
   awaiting_reply: boolean;
   messages: OperatorFeedbackMessage[];
+};
+
+/** Where in the app an entry was sent from: a server, and a channel of it
+ * unless the page was the server's own. */
+export type Place = {
+  server: { id: string; name: string };
+  channel: { id: string; name: string } | null;
 };
 
 export type OperatorFeedbackPage = Page & { entries: OperatorFeedback[] };

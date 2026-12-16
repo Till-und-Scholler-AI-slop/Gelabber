@@ -363,9 +363,15 @@ export function InvitationTable({
           return (
             <tr key={invitation.id}>
               <th scope="row" className="is-title is-link">
-                <code className="operator-link" title={invitation.link}>
+                <a
+                  className="operator-link"
+                  href={invitation.link}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  title={invitation.link}
+                >
                   {invitation.link}
-                </code>
+                </a>
               </th>
               <td data-label={column.email} className="is-email">
                 {invitation.email ?? (

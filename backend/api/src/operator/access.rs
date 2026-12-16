@@ -11,6 +11,7 @@ use crate::auth::session::CurrentSession;
 use crate::auth::user::User;
 use crate::auth::validate;
 use crate::error::ApiError;
+use crate::i18n::Locale;
 use crate::state::AppState;
 
 /// The signed-in operator. Rejects with `401 unauthenticated` without a
@@ -70,4 +71,34 @@ async fn email_verified(state: &AppState, user_id: Uuid) -> Result<bool, ApiErro
     .fetch_optional(&state.db)
     .await?
     .unwrap_or(false))
+}
+
+/// An operator's account, as the mails and frames to every operator reach
+/// it.
+#[derive(Debug, Clone)]
+pub struct OperatorAccount {
+    pub id: Uuid,
+    pub email: String,
+    pub locale: Locale,
+}
+
+/// The accounts of every operator: listed, enabled, not under deletion, and
+/// confirmed while mail is on ([`is_operator_address`]).
+pub async fn operator_accounts(state: &AppState) -> Result<Vec<OperatorAccount>, ApiError> {
+    if state.operators.is_empty() {
+        return Ok(Vec::new());
+    }
+    let canonical: Vec<String> = state.operators.iter().cloned().collect();
+    let rows: Vec<(Uuid, String, Locale, bool)> = sqlx::query_as(
+        "SELECT id, email, locale, email_verified_at IS NOT NULL FROM users \
+         WHERE lower(email) = ANY($1) AND disabled_at IS NULL AND deleted_at IS NULL",
+    )
+    .bind(&canonical)
+    .fetch_all(&state.db)
+    .await?;
+    Ok(rows
+        .into_iter()
+        .filter(|(_, email, _, verified)| is_operator_address(state, email, *verified))
+        .map(|(id, email, locale, _)| OperatorAccount { id, email, locale })
+        .collect())
 }

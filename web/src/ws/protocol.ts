@@ -180,6 +180,11 @@ export type AccountFrame =
       op: "nt";
     }
   | {
+      /** What waits for the operators changed (GEL-172): fetch
+       * `/api/operator` again. Every socket of every operator gets it. */
+      op: "oc";
+    }
+  | {
       /** The call moved to another device of the account (GEL-304), to
        * channel `c` of server `s`: this socket lost its seat. */
       op: "vm";
@@ -263,6 +268,7 @@ export function decode(raw: string): ServerFrame | null {
     op === "nf" ||
     op === "pf" ||
     op === "nt" ||
+    op === "oc" ||
     op === "vm"
   ) {
     if (op === "p") return presenceFrame(value as PresenceFrame);

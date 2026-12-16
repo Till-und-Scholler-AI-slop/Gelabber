@@ -179,6 +179,8 @@ describe("ws protocol", () => {
       },
       // The operator's notice changed (GEL-308).
       { op: "nt" },
+      // What waits for the operators changed (GEL-172).
+      { op: "oc" },
       // The call moved to another device of the account (GEL-304).
       { op: "vm", s: "srv", c: "voice" },
     ])

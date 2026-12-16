@@ -9,19 +9,32 @@ import { useNavigate } from "@tanstack/react-router";
 import { useId, useLayoutEffect, useRef, useState } from "react";
 
 import { Avatar } from "../../components/Avatar.tsx";
+import { CloseIcon } from "../../components/Icons.tsx";
 import { LoadError } from "../../components/LoadError.tsx";
-import { isPlainClick } from "../../components/plainClick.ts";
+import { notifyError } from "../../components/toasts.ts";
 import { Badge } from "../../components/ui/Badge.tsx";
 import { ChipGroup } from "../../components/ui/ChipGroup.tsx";
+import { IconButton } from "../../components/ui/IconButton.tsx";
 import { SkeletonRows } from "../../components/ui/Skeleton.tsx";
+import { Switch } from "../../components/ui/Switch.tsx";
 import { useT } from "../../i18n/catalog.ts";
 import { operator } from "../../i18n/catalogs/operator.ts";
 import { formatDate } from "../../i18n/format.ts";
 import { OperatorPageFrame } from "../OperatorPageFrame.tsx";
-import { conversationPath, formatLanguage, formatWhen } from "../format.ts";
+import * as remote from "../api.ts";
+import {
+  conversationPath,
+  formatLanguage,
+  formatWhen,
+  reportedServerPath,
+} from "../format.ts";
 import { usePaging } from "../paging.ts";
-import { Pager, RowMenuButton, ServerName } from "../parts.tsx";
-import { useOperatorReports } from "../queries.ts";
+import { AppLink, Pager, RowMenuButton, ServerName } from "../parts.tsx";
+import {
+  useOperatorAction,
+  useOperatorOverview,
+  useOperatorReports,
+} from "../queries.ts";
 import {
   dismissRequest,
   reportMenuEntries,
@@ -34,6 +47,7 @@ import type {
   MessageReportSnapshot,
   Report,
   ReportListStatus,
+  ServerReport,
 } from "../types.ts";
 
 const REPORT_FILTERS = [
@@ -41,12 +55,17 @@ const REPORT_FILTERS = [
   "closed",
 ] as const satisfies readonly ReportListStatus[];
 
-export function ReportsPage() {
+/** `server`: only that server's reports (`?server=`, from Server). */
+export function ReportsPage({ server }: { server?: string }) {
   const t = useT(operator);
   const navigate = useNavigate();
   const [status, setStatus] = useState<ReportListStatus>("open");
   const [offset, setOffset, settle] = usePaging(status);
-  const query = useOperatorReports({ status, offset: offset || undefined });
+  const query = useOperatorReports({
+    status,
+    server,
+    offset: offset || undefined,
+  });
   const actions = useServerActions();
   const data = query.data;
   settle(
@@ -54,6 +73,14 @@ export function ReportsPage() {
       ? { rows: data.reports.length, total: data.total }
       : undefined,
   );
+  // The filter names the server once a report of it was seen, and keeps the
+  // name on a tab without any.
+  const [serverName, setServerName] = useState<string>();
+  const seen = data?.reports.find(
+    (report): report is ServerReport =>
+      report.kind === "server" && report.server.id === server,
+  )?.server.name;
+  if (seen !== undefined && seen !== serverName) setServerName(seen);
 
   const handlers = (report: Report): ReportHandlers => {
     const dismiss = () =>
@@ -71,6 +98,7 @@ export function ReportsPage() {
           directory: report.server.directory,
           blocked: report.server.blocked,
         });
+        const path = reportedServerPath(report.server);
         return {
           open: () =>
             void navigate({
@@ -78,6 +106,7 @@ export function ReportsPage() {
               params: { page: "servers" },
               search: { q: report.server.name },
             }),
+          openServer: path ? () => void navigate({ href: path }) : undefined,
           dismiss,
           delist: server.delist,
           block: server.block,
@@ -104,6 +133,7 @@ export function ReportsPage() {
 
   return (
     <OperatorPageFrame page="reports">
+      <ReportMailSwitch />
       <div className="operator-toolbar">
         <ChipGroup
           label={t("reports.filterLabel")}
@@ -114,6 +144,17 @@ export function ReportsPage() {
           value={status}
           onChange={setStatus}
         />
+        {server ? (
+          <ServerFilter
+            name={serverName}
+            onClear={() =>
+              void navigate({
+                to: "/operator/$page",
+                params: { page: "reports" },
+              })
+            }
+          />
+        ) : null}
       </div>
       {query.isError && !data ? (
         <LoadError
@@ -136,6 +177,62 @@ export function ReportsPage() {
       )}
       {actions.dialog}
     </OperatorPageFrame>
+  );
+}
+
+/** "Server: Filmclub ×": the list shows one server's reports. */
+function ServerFilter({
+  name,
+  onClear,
+}: {
+  name: string | undefined;
+  onClear: () => void;
+}) {
+  const t = useT(operator);
+  const label = name
+    ? t("reports.serverFilter.named", { name })
+    : t("reports.serverFilter.unnamed");
+  return (
+    <span className="operator-filter">
+      {label}
+      <IconButton
+        size="xs"
+        label={t("reports.serverFilter.clear", { filter: label })}
+        icon={<CloseIcon size={14} />}
+        onClick={onClear}
+      />
+    </span>
+  );
+}
+
+/**
+ * "Mich per Mail über neue Meldungen informieren": only where the instance
+ * sends mail and the server knows the setting (not v0.19).
+ */
+function ReportMailSwitch() {
+  const t = useT(operator);
+  const overview = useOperatorOverview().data;
+  const update = useOperatorAction(remote.updatePreferences);
+  if (!overview?.mail || overview.report_mail === null) return null;
+  const checked = update.isPending
+    ? update.variables.report_mail
+    : overview.report_mail;
+  return (
+    <Switch
+      className="operator-report-mail"
+      label={t("reports.mail.label")}
+      description={t("reports.mail.description")}
+      checked={checked}
+      disabled={update.isPending}
+      onChange={(event) =>
+        update.mutate(
+          { report_mail: event.target.checked },
+          {
+            onError: (error) => notifyError(error, t("reports.mail.failed")),
+          },
+        )
+      }
+    />
   );
 }
 
@@ -343,8 +440,6 @@ export function MessageSnapshot({
   reportedAt: string;
 }) {
   const t = useT(operator);
-  const navigate = useNavigate();
-  const path = conversationPath(snapshot);
   return (
     <div className="operator-snapshot">
       <p className="operator-snapshot-title">
@@ -383,17 +478,12 @@ export function MessageSnapshot({
           </div>
         ) : null}
       </dl>
-      <a
+      <AppLink
         className="operator-more operator-snapshot-toggle"
-        href={path}
-        onClick={(event) => {
-          if (!isPlainClick(event)) return;
-          event.preventDefault();
-          void navigate({ href: path });
-        }}
+        href={conversationPath(snapshot)}
       >
         {t("reports.menu.open.message")}
-      </a>
+      </AppLink>
     </div>
   );
 }

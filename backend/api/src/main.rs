@@ -36,24 +36,18 @@ async fn main() -> ExitCode {
 
 async fn run() -> Result<(), Box<dyn std::error::Error>> {
     let config = Config::from_env()?;
-    if let Some(minio) = config.minio.as_ref() {
-        if minio.delivery == gelabber_api::config::AttachmentDelivery::Proxy {
-            info!("attachments go through the API (ATTACHMENT_DELIVERY=proxy)");
-        }
-        for warning in minio.public_endpoint_warnings(config.cookie_secure) {
-            tracing::warn!("{warning}");
-        }
-    }
     if config
         .minio
         .as_ref()
-        .is_some_and(|minio| minio.root_credentials)
+        .is_some_and(|minio| minio.delivery == gelabber_api::config::AttachmentDelivery::Proxy)
     {
-        tracing::warn!(
-            "signed in to MinIO as root (MINIO_ROOT_USER): set MINIO_APP_PASSWORD and update deploy/compose so the API uses its bucket-scoped user (deploy/README.md, MinIO user)"
-        );
+        info!("attachments go through the API (ATTACHMENT_DELIVERY=proxy)");
     }
     let state = AppState::from_config(&config)?;
+    // The operators' console shows the same lines (`GET /api/operator`).
+    for warning in state.startup_warnings.iter() {
+        tracing::warn!("{}", warning.text);
+    }
 
     // Schema first, traffic second. Compose only starts the API once
     // Postgres is healthy, so a failure here is a real misconfiguration.

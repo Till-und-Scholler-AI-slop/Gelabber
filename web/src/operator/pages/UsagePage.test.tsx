@@ -15,6 +15,7 @@ const fixture = vi.hoisted(() => ({
 
 vi.mock("../queries.ts", () => ({
   useOperatorUsage: () => ({ refetch: vi.fn(), ...fixture.result }),
+  useOperatorOverview: () => ({ data: undefined }),
 }));
 
 import { UsagePage } from "./UsagePage.tsx";

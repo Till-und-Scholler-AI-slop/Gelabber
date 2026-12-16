@@ -705,6 +705,11 @@ pub enum ServerFrame {
     /// blocked person is not told.
     #[serde(rename = "bl")]
     Blocks,
+    /// What waits for the operators changed (GEL-172): a report was filed
+    /// or closed, a feedback entry opened, was done or deleted. Fetch
+    /// `/api/operator` again. Only to the operators' sockets.
+    #[serde(rename = "oc")]
+    OperatorCounts,
     /// Who announces the account's messages (GEL-125): `front` the
     /// conversations its clients show in front, `native` whether a client
     /// that shows system notifications itself (the desktop app) is
@@ -1015,6 +1020,8 @@ pub enum UserFrame {
     MessageRequests,
     #[serde(rename = "bl")]
     Blocks,
+    #[serde(rename = "oc")]
+    OperatorCounts,
     #[serde(rename = "nf")]
     Notifiers { front: Vec<Uuid>, native: bool },
     #[serde(rename = "pf")]
@@ -1038,6 +1045,7 @@ impl From<UserFrame> for ServerFrame {
             UserFrame::Friends => Self::Friends,
             UserFrame::MessageRequests => Self::MessageRequests,
             UserFrame::Blocks => Self::Blocks,
+            UserFrame::OperatorCounts => Self::OperatorCounts,
             UserFrame::Notifiers { front, native } => Self::Notifiers { front, native },
             UserFrame::Profile { p } => Self::Profile { p },
             UserFrame::VoiceMoved { s, c, .. } => Self::VoiceMoved { s, c },
@@ -1629,6 +1637,7 @@ mod tests {
             (super::UserFrame::Friends, r#"{"op":"fr"}"#),
             (super::UserFrame::MessageRequests, r#"{"op":"mr"}"#),
             (super::UserFrame::Blocks, r#"{"op":"bl"}"#),
+            (super::UserFrame::OperatorCounts, r#"{"op":"oc"}"#),
         ] {
             let raw = serde_json::to_string(&frame).unwrap();
             assert_eq!(raw, wire);

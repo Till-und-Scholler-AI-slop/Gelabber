@@ -158,6 +158,7 @@ describe("report row menu", () => {
       icon_url: null,
       blocked: false,
       directory: "off" as const,
+      member: false,
     },
   };
   const on = () => ({
@@ -171,7 +172,7 @@ describe("report row menu", () => {
     const actions = on();
     const entries = reportMenuEntries(report, actions);
     expect(labels(entries)).toEqual([
-      "Zum Server",
+      "In Serverliste zeigen",
       "separator",
       "Erledigt ohne Folgen",
       "Aus dem Verzeichnis nehmen",
@@ -188,7 +189,28 @@ describe("report row menu", () => {
   it("leaves a closed report only the way to its server", () => {
     expect(
       labels(reportMenuEntries({ ...report, status: "dismissed" }, on())),
-    ).toEqual(["Zum Server"]);
+    ).toEqual(["In Serverliste zeigen"]);
+  });
+
+  it("offers Server öffnen beside the server list where it leads somewhere", () => {
+    const actions = { ...on(), openServer: vi.fn() };
+    const entries = reportMenuEntries(report, actions);
+    expect(labels(entries).slice(0, 3)).toEqual([
+      "In Serverliste zeigen",
+      "Server öffnen",
+      "separator",
+    ]);
+    pick(entries, "Server öffnen").onSelect();
+    expect(actions.openServer).toHaveBeenCalledOnce();
+    expect(actions.open).not.toHaveBeenCalled();
+    expect(
+      labels(reportMenuEntries({ ...report, status: "dismissed" }, actions)),
+    ).toEqual(["In Serverliste zeigen", "Server öffnen"]);
+    setLocale("en", { persist: false });
+    expect(labels(reportMenuEntries(report, actions)).slice(0, 2)).toEqual([
+      "Show in server list",
+      "Open server",
+    ]);
   });
 
   it("offers no block for a blocked server", () => {
