@@ -1274,11 +1274,10 @@ pub(crate) fn invite_line(invite: &Invite, now_ms: f64) -> String {
 fn invites(ui: &mut Ui, app: &mut AppCtx, s: &mut State, detail: &ServerDetail) {
     let theme = Theme::of(ui.ctx());
     let c = &theme.c;
-    let version = app.client.http().server_version();
     let may_invite = app.client.with_state(|s| {
         s.server(detail.server.id)
             .unwrap_or(&detail.server)
-            .may_invite(version.as_deref())
+            .may_invite()
     });
     controls::row(ui, 12.0, 36.0, |ui| {
         if may_invite && ui.add(Button::new(texts::invites_create())).clicked() {

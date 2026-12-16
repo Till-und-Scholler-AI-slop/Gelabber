@@ -46,28 +46,6 @@ pub enum Row {
     Role(Uuid),
 }
 
-/// What the server reads of a list.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Wire {
-    /// From v0.19: the list's flag, roles and members (GEL-99).
-    Explicit,
-    /// A v0.18 server, or one that has not named its version: only the
-    /// role ids, where `[]` opens the list. Remove in v0.20.
-    RoleIds,
-}
-
-impl Wire {
-    /// The wire of a server of `version`.
-    /// Serves v0.18 servers; remove in v0.20.
-    pub fn of(version: Option<&str>) -> Self {
-        if version.is_some_and(|v| gelabber_client::version::at_least(v, 0, 19)) {
-            Self::Explicit
-        } else {
-            Self::RoleIds
-        }
-    }
-}
-
 /// Which of a channel's lists a field edits: who sees it
 /// ("Zugriff"), or of those who writes in a text channel ("Schreiben") or
 /// speaks in a voice channel ("Sprechen", GEL-92). A category has
@@ -156,9 +134,8 @@ impl List {
 /// One click in the checklist (`toggleAccess`). "Alle Mitglieder" clears
 /// the roles and members; the "Nur Inhaber" row limits the list to nobody;
 /// a role is added or taken away. Unchecking the last role leaves the list
-/// limited (to its members, or to nobody), except on a v0.18 server, which
-/// reads no roles as everyone and so chooses "Alle Mitglieder" again.
-pub fn toggle(wire: Wire, selection: &Selection, row: Row) -> Selection {
+/// limited (to its members, or to nobody).
+pub fn toggle(selection: &Selection, row: Row) -> Selection {
     match (row, selection) {
         (Row::Everyone, _) => None,
         (Row::NoneLeft, _) => Some(Access::default()),
@@ -173,8 +150,7 @@ pub fn toggle(wire: Wire, selection: &Selection, row: Row) -> Selection {
             } else {
                 next.roles.push(id);
             }
-            let opens = wire == Wire::RoleIds && next.roles.is_empty() && next.members.is_empty();
-            (!opens).then_some(next)
+            Some(next)
         }
     }
 }
@@ -292,15 +268,8 @@ fn changed(edit: Edit, detail: &ServerDetail) -> Option<Selection> {
 /// when it changed (a new channel's always), then all its fields, so an owner-only channel never
 /// opens by an unasked `role_ids: []`. Roles deleted and members gone
 /// since the dialog opened drop out; the flag stays, so a list whose
-/// choices are all gone stays limited. A v0.18 server gets only role ids.
-pub fn request(wire: Wire, see: Edit, talk: Edit, detail: &ServerDetail) -> ChannelLists {
-    if wire == Wire::RoleIds {
-        return ChannelLists {
-            role_ids: legacy_role_ids(see, &detail.roles),
-            send_role_ids: legacy_role_ids(talk, &detail.roles),
-            ..ChannelLists::default()
-        };
-    }
+/// choices are all gone stays limited.
+pub fn request(see: Edit, talk: Edit, detail: &ServerDetail) -> ChannelLists {
     let mut out = ChannelLists::default();
     if let Some(see) = changed(see, detail) {
         out.limited = Some(see.is_some());
@@ -315,44 +284,8 @@ pub fn request(wire: Wire, see: Edit, talk: Edit, detail: &ServerDetail) -> Chan
     out
 }
 
-/// The `role_ids` a v0.18 server gets: `None` while the roles did not
-/// change, `[]` for "Alle Mitglieder", else the roles. Roles deleted since
-/// the dialog opened drop out; when all chosen roles are gone the ids go
-/// along, so the server refuses rather than the channel opening. Remove in
-/// v0.20.
-fn legacy_role_ids(edit: Edit, roles: &[ServerRole]) -> Option<Vec<Uuid>> {
-    let ids = |s: &Selection| s.as_ref().map(|a| a.roles.clone());
-    let edit = Edit {
-        initial: Some(edit.initial.unwrap_or(&None)),
-        ..edit
-    };
-    let live = |s: &Selection| {
-        s.as_ref().map(|a| Access {
-            roles: a
-                .roles
-                .iter()
-                .copied()
-                .filter(|id| roles.iter().any(|r| r.id == *id))
-                .collect(),
-            members: Vec::new(),
-        })
-    };
-    let (initial_live, access) = (live(edit.initial.unwrap_or(&None)), live(edit.value));
-    let unchanged = same(&initial_live, &access);
-    let gone = access.as_ref().is_some_and(|a| a.roles.is_empty())
-        && edit.value.as_ref().is_some_and(|s| !s.roles.is_empty());
-    if gone && !unchanged {
-        return ids(edit.value);
-    }
-    if unchanged {
-        return None;
-    }
-    Some(access.map(|a| a.roles).unwrap_or_default())
-}
-
 /// What the category dialog sends for its lists (`categoryRequest`,
-/// GEL-95): as [`request`] for a channel's, without single members. Only
-/// a v0.19 server shows them.
+/// GEL-95): as [`request`] for a channel's, without single members.
 pub fn category_request(see: Edit, talk: Edit, detail: &ServerDetail) -> CategoryPatch {
     let mut out = CategoryPatch::default();
     if let Some(see) = changed(see, detail) {
@@ -403,13 +336,10 @@ fn administrator(detail: &ServerDetail, member: &Member) -> bool {
 }
 
 /// Whether the member holds `view_channels` (GEL-103) through "Alle
-/// Mitglieder" or one of their roles. A server before v0.19 has no such
-/// flag and shows its channels to everyone; one that has not named its
-/// version yet counts as such. Serves v0.18 servers; remove in v0.20.
-fn views_channels(detail: &ServerDetail, member: &Member, version: Option<&str>) -> bool {
+/// Mitglieder" or one of their roles.
+fn views_channels(detail: &ServerDetail, member: &Member) -> bool {
     let has = |flags: &[Permission]| flags.contains(&Permission::ViewChannels);
-    !version.is_some_and(|v| gelabber_client::version::at_least(v, 0, 19))
-        || has(&detail.server.member_permissions)
+    has(&detail.server.member_permissions)
         || member
             .role_ids
             .iter()
@@ -418,20 +348,15 @@ fn views_channels(detail: &ServerDetail, member: &Member, version: Option<&str>)
 }
 
 /// Whether the member may see a channel with this access (`seesChannel`,
-/// the server's `Membership::sees`) on a server of `version`: the owner
+/// the server's `Membership::sees`): the owner
 /// and administrators always; everyone else needs `view_channels`
 /// (GEL-103), and then sees an open channel, and a limited one through
 /// one of its roles or as one of its single members (GEL-99).
-pub fn sees(
-    detail: &ServerDetail,
-    member: &Member,
-    selection: &Selection,
-    version: Option<&str>,
-) -> bool {
+pub fn sees(detail: &ServerDetail, member: &Member, selection: &Selection) -> bool {
     if owner(detail, member) || administrator(detail, member) {
         return true;
     }
-    views_channels(detail, member, version)
+    views_channels(detail, member)
         && selection.as_ref().is_none_or(|access| {
             access.roles.iter().any(|id| member.role_ids.contains(id))
                 || access.members.contains(&member.user_id)
@@ -439,26 +364,18 @@ pub fn sees(
 }
 
 /// Who sees a channel with this access, in the detail's order.
-pub fn who_sees<'a>(
-    detail: &'a ServerDetail,
-    selection: &Selection,
-    version: Option<&str>,
-) -> Vec<&'a Member> {
+pub fn who_sees<'a>(detail: &'a ServerDetail, selection: &Selection) -> Vec<&'a Member> {
     detail
         .members
         .iter()
-        .filter(|m| sees(detail, m, selection, version))
+        .filter(|m| sees(detail, m, selection))
         .collect()
 }
 
 /// Who sees the channel: the `@…` suggestions offer them, the member list
 /// shows them (`membersWhoSee`).
-pub fn members_who_see<'a>(
-    detail: &'a ServerDetail,
-    channel: &Channel,
-    version: Option<&str>,
-) -> Vec<&'a Member> {
-    who_sees(detail, &List::See.of(channel), version)
+pub fn members_who_see<'a>(detail: &'a ServerDetail, channel: &Channel) -> Vec<&'a Member> {
+    who_sees(detail, &List::See.of(channel))
 }
 
 /// Whom the search of "Einzelne Mitglieder" offers: members whose name
@@ -470,7 +387,6 @@ pub fn addable<'a>(
     detail: &'a ServerDetail,
     selection: &Selection,
     query: &str,
-    version: Option<&str>,
 ) -> Vec<&'a Member> {
     if selection.is_none() {
         return Vec::new();
@@ -479,9 +395,7 @@ pub fn addable<'a>(
         .members
         .iter()
         .filter(|m| {
-            views_channels(detail, m, version)
-                && !sees(detail, m, selection, version)
-                && matches(&m.name, query)
+            views_channels(detail, m) && !sees(detail, m, selection) && matches(&m.name, query)
         })
         .collect()
 }
@@ -496,12 +410,8 @@ pub enum Mark {
 
 /// "Sehen den Kanal": who sees the channel with this access, the owner
 /// first, then the administrators, then the rest, each by name.
-pub fn seen_by<'a>(
-    detail: &'a ServerDetail,
-    selection: &Selection,
-    version: Option<&str>,
-) -> Vec<(&'a Member, Mark)> {
-    let mut list: Vec<(&Member, Mark)> = who_sees(detail, selection, version)
+pub fn seen_by<'a>(detail: &'a ServerDetail, selection: &Selection) -> Vec<(&'a Member, Mark)> {
+    let mut list: Vec<(&Member, Mark)> = who_sees(detail, selection)
         .into_iter()
         .map(|m| {
             let mark = if owner(detail, m) {
@@ -541,7 +451,7 @@ pub fn lock(ui: &Ui, painter: &Painter, id: Id, x: f32, mid: f32) -> Rect {
 
 /// "Zugriff", "Schreiben" or "Sprechen": a `FormField` with a trigger
 /// drawn like the "Kategorie" select, which opens a checklist of everyone,
-/// who is left (from v0.19) and the roles, and the hint under it.
+/// who is left and the roles, and the hint under it.
 /// `roles_href` is Server settings > Rollen for whom it shows. True when
 /// that link was pressed.
 #[allow(clippy::too_many_arguments)]
@@ -550,7 +460,6 @@ pub fn field(
     id: Id,
     list: List,
     hint: &str,
-    wire: Wire,
     detail: &ServerDetail,
     roles_href: Option<&str>,
     value: &mut Selection,
@@ -607,11 +516,11 @@ pub fn field(
             let picked = Popover::new(id, rect)
                 .match_anchor_width()
                 .show(ui.ctx(), |ui| {
-                    checklist(ui, list, wire, &detail.roles, roles_href, value)
+                    checklist(ui, list, &detail.roles, roles_href, value)
                 });
             match picked {
                 None => open = false,
-                Some(Some(Pressed::Row(row))) => *value = toggle(wire, value, row),
+                Some(Some(Pressed::Row(row))) => *value = toggle(value, row),
                 Some(Some(Pressed::Roles)) => {
                     open = false;
                     to_roles = true;
@@ -632,13 +541,12 @@ enum Pressed {
 }
 
 /// `.channel-access__list`: a 36px checkbox row for everyone (muted dot),
-/// from v0.19 one for who is left ("Nur Inhaber", GEL-99), and one per role
+/// one for who is left ("Nur Inhaber", GEL-99), and one per role
 /// with its dot; under them where roles are made, a link to Server
 /// settings > Rollen for whom it shows (`roles_href`).
 fn checklist(
     ui: &mut Ui,
     list: List,
-    wire: Wire,
     roles: &[ServerRole],
     roles_href: Option<&str>,
     value: &Selection,
@@ -657,7 +565,7 @@ fn checklist(
         Some(c.muted),
         value.is_none(),
     ))
-    .chain((wire == Wire::Explicit).then_some((Row::NoneLeft, list.none_left(), None, none_left)))
+    .chain([(Row::NoneLeft, list.none_left(), None, none_left)])
     .chain(in_order(roles).into_iter().map(|r| {
         (
             Row::Role(r.id),
@@ -743,8 +651,7 @@ fn heading(ui: &mut Ui, label: &str, count: Option<usize>, hint: Option<&str>) {
     }
 }
 
-/// "Einzelne Mitglieder" (GEL-99), while the channel is limited on a
-/// server from v0.19: the members added apart from the roles, each with
+/// "Einzelne Mitglieder" (GEL-99), while the channel is limited: the members added apart from the roles, each with
 /// its remove button, and a search over the server's members that adds
 /// one; it offers only [`addable`] members. Enter adds the first match.
 pub fn single_members(
@@ -794,8 +701,7 @@ pub fn single_members(
         if query.trim().is_empty() {
             return;
         }
-        let version = app.client.http().server_version();
-        let offered = addable(detail, value, query, version.as_deref());
+        let offered = addable(detail, value, query);
         if offered.is_empty() {
             let b = Block::wrapped(
                 ui,
@@ -848,10 +754,9 @@ const SEEN_ROWS: usize = 50;
 /// weitere". Open, and seen by every member, it says "Alle {n} Mitglieder".
 pub fn seen_by_list(ui: &mut Ui, app: &AppCtx, id: Id, detail: &ServerDetail, value: &Selection) {
     let c = Theme::of(ui.ctx()).c;
-    let version = app.client.http().server_version();
     ui.vertical(|ui| {
         ui.spacing_mut().item_spacing.y = 6.0;
-        let seeing = seen_by(detail, value, version.as_deref());
+        let seeing = seen_by(detail, value);
         heading(ui, servers::channel_seen_by(), Some(seeing.len()), None);
         if value.is_none() && seeing.len() == detail.members.len() {
             let all = servers::channel_seen_by_all(detail.members.len() as u64);
@@ -1011,8 +916,6 @@ mod tests {
     const LENA: u128 = 100;
     const JONAS: u128 = 101;
     const ADA: u128 = 102;
-    /// A server with `view_channels` (GEL-103).
-    const V19: Option<&str> = Some("0.19.0");
 
     /// Wohnzimmer: Lena owns it, Jonas holds Moderation (1), Ada no role;
     /// Stammgäste (2) is second. The channel is limited to
@@ -1074,7 +977,6 @@ mod tests {
 
         let new = |see: &Selection, talk: &Selection| {
             request(
-                Wire::Explicit,
                 Edit {
                     initial: None,
                     value: see,
@@ -1106,21 +1008,6 @@ mod tests {
             (Some(true), Some(Vec::new()), Some(true)),
             "a deleted role drops out, the list stays limited"
         );
-        // A v0.18 server: only a limited list goes, as its role ids.
-        let old = request(
-            Wire::RoleIds,
-            Edit {
-                initial: None,
-                value: &only(&[1], &[]),
-            },
-            Edit {
-                initial: None,
-                value: &None,
-            },
-            &d,
-        );
-        assert_eq!(old.role_ids, Some(vec![id(1)]));
-        assert_eq!(old.send_role_ids, None);
     }
 
     /// GEL-95 with GEL-99: the category dialog sends a list's flag and
@@ -1208,44 +1095,27 @@ mod tests {
     /// `sameAccess`, with GEL-99's "Nur Inhaber" row and single members.
     #[test]
     fn the_checklist_follows_the_web() {
-        let w = Wire::Explicit;
-        assert_eq!(toggle(w, &None, Row::Everyone), None);
-        assert_eq!(toggle(w, &None, Row::Role(id(1))), only(&[1], &[]));
+        assert_eq!(toggle(&None, Row::Everyone), None);
+        assert_eq!(toggle(&None, Row::Role(id(1))), only(&[1], &[]));
         assert_eq!(
-            toggle(w, &only(&[1], &[]), Row::Role(id(2))),
+            toggle(&only(&[1], &[]), Row::Role(id(2))),
             only(&[1, 2], &[])
         );
         assert_eq!(
-            toggle(w, &only(&[1, 2], &[]), Row::Role(id(1))),
+            toggle(&only(&[1, 2], &[]), Row::Role(id(1))),
             only(&[2], &[])
         );
-        assert_eq!(toggle(w, &only(&[1], &[ADA]), Row::Everyone), None);
+        assert_eq!(toggle(&only(&[1], &[ADA]), Row::Everyone), None);
         // Unchecking the last role never opens the channel: "Nur Inhaber",
         // or the single members.
+        assert_eq!(toggle(&only(&[1], &[]), Row::Role(id(1))), only(&[], &[]));
         assert_eq!(
-            toggle(w, &only(&[1], &[]), Row::Role(id(1))),
-            only(&[], &[])
-        );
-        assert_eq!(
-            toggle(w, &only(&[1], &[ADA]), Row::Role(id(1))),
+            toggle(&only(&[1], &[ADA]), Row::Role(id(1))),
             only(&[], &[ADA])
         );
         // The "Nur Inhaber" row limits the list to nobody.
-        assert_eq!(toggle(w, &None, Row::NoneLeft), only(&[], &[]));
-        assert_eq!(
-            toggle(w, &only(&[1], &[ADA]), Row::NoneLeft),
-            only(&[], &[])
-        );
-        // A v0.18 server reads no roles as everyone: there the last role
-        // unchecked chooses "Alle Mitglieder" again.
-        assert_eq!(
-            toggle(Wire::RoleIds, &only(&[1], &[]), Row::Role(id(1))),
-            None
-        );
-        assert_eq!(Wire::of(Some("0.19.0")), Wire::Explicit);
-        assert_eq!(Wire::of(Some("0.18.4")), Wire::RoleIds);
-        assert_eq!(Wire::of(None), Wire::RoleIds);
-
+        assert_eq!(toggle(&None, Row::NoneLeft), only(&[], &[]));
+        assert_eq!(toggle(&only(&[1], &[ADA]), Row::NoneLeft), only(&[], &[]));
         // Single members: only into a limited list, once each; removing the
         // last leaves the roles.
         assert_eq!(add_member(&None, id(ADA)), None);
@@ -1305,9 +1175,8 @@ mod tests {
     fn the_dialog_sends_a_list_only_when_it_changed() {
         let (d, _) = detail(&[], &[], false);
         let open = None;
-        let send = |wire, initial: &Selection, value: &Selection| {
+        let send = |initial: &Selection, value: &Selection| {
             request(
-                wire,
                 Edit {
                     initial: Some(initial),
                     value,
@@ -1325,43 +1194,38 @@ mod tests {
             member_ids: Some(members.iter().map(|n| id(*n)).collect()),
             ..ChannelLists::default()
         };
-        let w = Wire::Explicit;
         // Unchanged: nothing, also for an owner-only channel.
-        assert_eq!(send(w, &None, &None), ChannelLists::default());
+        assert_eq!(send(&None, &None), ChannelLists::default());
         assert_eq!(
-            send(w, &only(&[], &[]), &only(&[], &[])),
+            send(&only(&[], &[]), &only(&[], &[])),
             ChannelLists::default()
         );
         assert_eq!(
-            send(w, &only(&[1, 2], &[ADA]), &only(&[2, 1], &[ADA])),
+            send(&only(&[1, 2], &[ADA]), &only(&[2, 1], &[ADA])),
             ChannelLists::default()
         );
         // Opened, limited to nobody, to roles and members: every field.
-        assert_eq!(send(w, &only(&[1], &[]), &None), see(false, &[], &[]));
+        assert_eq!(send(&only(&[1], &[]), &None), see(false, &[], &[]));
+        assert_eq!(send(&only(&[1], &[]), &only(&[], &[])), see(true, &[], &[]));
+        assert_eq!(send(&None, &only(&[1], &[ADA])), see(true, &[1], &[ADA]));
         assert_eq!(
-            send(w, &only(&[1], &[]), &only(&[], &[])),
-            see(true, &[], &[])
-        );
-        assert_eq!(send(w, &None, &only(&[1], &[ADA])), see(true, &[1], &[ADA]));
-        assert_eq!(
-            send(w, &only(&[1], &[]), &only(&[1], &[ADA])),
+            send(&only(&[1], &[]), &only(&[1], &[ADA])),
             see(true, &[1], &[ADA])
         );
         // A role deleted and a member gone meanwhile drop out; all gone,
         // the channel stays limited.
         assert_eq!(
-            send(w, &None, &only(&[1, 9], &[ADA, 999])),
+            send(&None, &only(&[1, 9], &[ADA, 999])),
             see(true, &[1], &[ADA])
         );
-        assert_eq!(send(w, &None, &only(&[9], &[999])), see(true, &[], &[]));
+        assert_eq!(send(&None, &only(&[9], &[999])), see(true, &[], &[]));
         // A role deleted before the dialog opened is no change.
         assert_eq!(
-            send(w, &only(&[1, 9], &[]), &only(&[1], &[])),
+            send(&only(&[1, 9], &[]), &only(&[1], &[])),
             ChannelLists::default()
         );
         // Who talks: its flag and roles only.
         let talk = request(
-            w,
             Edit {
                 initial: Some(&open),
                 value: &open,
@@ -1380,23 +1244,6 @@ mod tests {
                 ..ChannelLists::default()
             }
         );
-
-        // A v0.18 server gets the role ids alone, `[]` for everyone; all
-        // chosen roles gone, the ids go along so it refuses.
-        let old = |initial: &Selection, value: &Selection| send(Wire::RoleIds, initial, value);
-        let roles = |ids: &[u128]| ChannelLists {
-            role_ids: Some(ids.iter().map(|n| id(*n)).collect()),
-            ..ChannelLists::default()
-        };
-        assert_eq!(old(&None, &None), ChannelLists::default());
-        assert_eq!(
-            old(&only(&[1], &[]), &only(&[1], &[])),
-            ChannelLists::default()
-        );
-        assert_eq!(old(&only(&[1], &[]), &None), roles(&[]));
-        assert_eq!(old(&None, &only(&[1, 2], &[])), roles(&[1, 2]));
-        assert_eq!(old(&None, &only(&[1, 9], &[])), roles(&[1]));
-        assert_eq!(old(&None, &only(&[9], &[])), roles(&[9]));
     }
 
     /// `seesChannel` and `membersWhoSee`: the `@…` suggestions and the
@@ -1404,7 +1251,7 @@ mod tests {
     #[test]
     fn only_who_sees_a_limited_channel_is_offered() {
         let names = |d: &ServerDetail, c: &Channel| {
-            members_who_see(d, c, V19)
+            members_who_see(d, c)
                 .into_iter()
                 .map(|m| m.name.clone())
                 .collect::<Vec<_>>()
@@ -1433,25 +1280,21 @@ mod tests {
     /// GEL-103: without `view_channels` a member sees no channel, an open
     /// one and their single-member access included, and is not offered as
     /// a single member; a role can give it back. The owner and
-    /// administrators always see. A server before v0.19, or one that has
-    /// not named its version, has no such flag and lets everyone see.
+    /// administrators always see.
     #[test]
     fn without_view_channels_a_member_sees_no_channel() {
-        let names = |d: &ServerDetail, c: &Channel, version| {
-            members_who_see(d, c, version)
+        let names = |d: &ServerDetail, c: &Channel| {
+            members_who_see(d, c)
                 .into_iter()
                 .map(|m| m.name.clone())
                 .collect::<Vec<_>>()
         };
         let (mut d, open) = detail(&[], &[], false);
         d.server.member_permissions.clear();
-        assert_eq!(names(&d, &open, V19), ["Lena"]);
-        assert_eq!(names(&d, &open, Some("0.20.1")), ["Lena"]);
-        assert_eq!(names(&d, &open, Some("0.18.4")), ["Lena", "Jonas", "Ada"]);
-        assert_eq!(names(&d, &open, None), ["Lena", "Jonas", "Ada"]);
+        assert_eq!(names(&d, &open), ["Lena"]);
         let (_, single) = detail(&[id(1)], &[id(ADA)], true);
-        assert_eq!(names(&d, &single, V19), ["Lena"]);
-        assert!(addable(&d, &List::See.of(&single), "", V19).is_empty());
+        assert_eq!(names(&d, &single), ["Lena"]);
+        assert!(addable(&d, &List::See.of(&single), "").is_empty());
         // Moderation gives it to Jonas.
         d.roles
             .iter_mut()
@@ -1459,14 +1302,14 @@ mod tests {
             .unwrap()
             .permissions
             .push(Permission::ViewChannels);
-        assert_eq!(names(&d, &open, V19), ["Lena", "Jonas"]);
-        assert_eq!(names(&d, &single, V19), ["Lena", "Jonas"]);
+        assert_eq!(names(&d, &open), ["Lena", "Jonas"]);
+        assert_eq!(names(&d, &single), ["Lena", "Jonas"]);
         // An administrator needs no `view_channels`.
         let mut admin = role(7, "Admins", 2);
         admin.permissions = vec![Permission::Administrator];
         d.roles.push(admin);
         d.members[2].role_ids = vec![id(7)];
-        assert_eq!(names(&d, &open, V19), ["Lena", "Jonas", "Ada"]);
+        assert_eq!(names(&d, &open), ["Lena", "Jonas", "Ada"]);
     }
 
     /// "Einzelne Mitglieder" offers only who does not see the channel yet,
@@ -1477,18 +1320,18 @@ mod tests {
         let (mut d, _) = detail(&[], &[], false);
         let names =
             |list: Vec<&Member>| list.into_iter().map(|m| m.name.clone()).collect::<Vec<_>>();
-        assert!(addable(&d, &None, "", V19).is_empty(), "nobody while open");
-        assert_eq!(names(addable(&d, &only(&[1], &[]), "", V19)), ["Ada"]);
-        assert_eq!(names(addable(&d, &only(&[], &[]), " JO ", V19)), ["Jonas"]);
-        assert!(addable(&d, &only(&[1], &[ADA]), "", V19).is_empty());
-        assert!(addable(&d, &only(&[], &[]), "x", V19).is_empty());
+        assert!(addable(&d, &None, "").is_empty(), "nobody while open");
+        assert_eq!(names(addable(&d, &only(&[1], &[]), "")), ["Ada"]);
+        assert_eq!(names(addable(&d, &only(&[], &[]), " JO ")), ["Jonas"]);
+        assert!(addable(&d, &only(&[1], &[ADA]), "").is_empty());
+        assert!(addable(&d, &only(&[], &[]), "x").is_empty());
 
         let mut admin = role(7, "Admins", 2);
         admin.permissions = vec![Permission::Administrator];
         d.roles.push(admin);
         d.members[2].role_ids = vec![id(7)];
         let seen = |s: &Selection| {
-            seen_by(&d, s, V19)
+            seen_by(&d, s)
                 .into_iter()
                 .map(|(m, mark)| (m.name.clone(), mark))
                 .collect::<Vec<_>>()

@@ -1149,7 +1149,8 @@ fn a_click_on_a_search_hit_text_opens_it() {
     });
 }
 
-/// The workspace where Lena may write: the composer is there.
+/// The workspace where Lena may write, so the composer is there, and
+/// speak in a call.
 fn writable(api_name: &str) -> (TempConfig, FakeApi) {
     let config = TempConfig::new(api_name);
     let api = FakeApi::start(true, |method, path, _| {
@@ -1161,11 +1162,13 @@ fn writable(api_name: &str) -> (TempConfig, FakeApi) {
         {
             list.push(json!("send_messages"));
             list.push(json!("send_files"));
+            list.push(json!("speak"));
         }
         if let Some(list) = reply.body.as_array_mut() {
             for server in list {
                 if let Some(list) = server["permissions"].as_array_mut() {
                     list.push(json!("send_messages"));
+                    list.push(json!("speak"));
                 }
             }
         }
@@ -1518,18 +1521,15 @@ fn a_role_is_mentioned_and_its_chip_opens_its_card() {
 }
 
 /// GEL-329: whether Lena may join Jonas's 👍 follows `add_reactions`, also
-/// without `send_messages`. A server before v0.19, or one that has not
-/// named its version, has no such flag and lets react whoever may write.
+/// without `send_messages`.
 #[test]
 fn reacting_follows_add_reactions() {
     use crate::app::testkit::{ALLGEMEIN, HOME, lena};
     use egui_kittest::kittest::NodeT;
-    for (flags, version, may) in [
-        (&["add_reactions"][..], Some("0.19.0"), true),
-        (&["send_messages"][..], Some("0.19.0"), false),
-        (&["send_messages"][..], Some("0.18.3"), true),
-        (&["send_messages"][..], None, true),
-        (&[][..], None, false),
+    for (flags, may) in [
+        (&["add_reactions"][..], true),
+        (&["send_messages"][..], false),
+        (&[][..], false),
     ] {
         let _config = TempConfig::new("react-permission");
         let api = FakeApi::start(true, move |method, path, _| {
@@ -1537,7 +1537,7 @@ fn reacting_follows_add_reactions() {
                 ("GET", "/auth/session") => {
                     return Some(Reply::json(json!({
                         "user": lena(), "csrf_token": "csrf", "operator": false,
-                        "server_version": version
+                        "server_version": "0.19.0"
                     })));
                 }
                 ("GET", p) if p == format!("/channels/{ALLGEMEIN}/messages") => {
@@ -1566,11 +1566,7 @@ fn reacting_follows_add_reactions() {
         wait_for_label(&mut harness, "👍: 1 Reaktion");
         harness.run_steps(2);
         let chip = harness.get_by_label("👍: 1 Reaktion");
-        assert_eq!(
-            !chip.accesskit_node().is_disabled(),
-            may,
-            "{flags:?} on {version:?}"
-        );
+        assert_eq!(!chip.accesskit_node().is_disabled(), may, "{flags:?}");
     }
 }
 

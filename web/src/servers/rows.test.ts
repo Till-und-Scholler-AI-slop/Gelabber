@@ -30,7 +30,16 @@ const server: ServerDetail = {
 };
 
 function category(id: string, name: string): Category {
-  return { id, server_id: "s1", name, created_at: "2026-09-13T00:00:00Z" };
+  return {
+    id,
+    server_id: "s1",
+    name,
+    created_at: "2026-09-13T00:00:00Z",
+    limited: false,
+    role_ids: [],
+    send_limited: false,
+    send_role_ids: [],
+  };
 }
 
 function channel(

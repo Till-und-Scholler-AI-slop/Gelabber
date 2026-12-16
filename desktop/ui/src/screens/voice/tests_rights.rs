@@ -15,37 +15,28 @@ const MUTE: &str = "Stummschalten";
 const CAMERA: &str = "Kamera";
 const MAY_NOT_SPEAK: &str = "Du darfst in diesem Server nicht sprechen.";
 
-/// In the Wohnzimmer's call, with `flags` on a server of `version`: the
-/// microphone's control is locked or not, the camera's shown or not, and
-/// push-to-talk holds whatever the person chose. A server before v0.19, or
-/// one that has not named its version, lets whoever may join do all three.
+/// In the Wohnzimmer's call, with `flags`: the microphone's control is
+/// locked or not, the camera's shown or not, and push-to-talk holds
+/// whatever the person chose.
 #[test]
 fn the_call_follows_what_the_server_allows() {
-    for (flags, version, speak, camera, voice_activity) in [
-        (&["join_voice"][..], Some("0.19.0"), false, false, false),
-        (
-            &["join_voice", "speak"][..],
-            Some("0.19.0"),
-            true,
-            false,
-            false,
-        ),
+    for (flags, speak, camera, voice_activity) in [
+        (&["join_voice"][..], false, false, false),
+        (&["join_voice", "speak"][..], true, false, false),
         (
             &["join_voice", "speak", "camera", "voice_activity"][..],
-            Some("0.19.0"),
             true,
             true,
             true,
         ),
-        (&["join_voice"][..], None, true, true, true),
     ] {
-        let case = format!("{flags:?} on {version:?}");
+        let case = format!("{flags:?}");
         let _config = TempConfig::new("voice-rights");
         let api = FakeApi::start(true, move |method, path, _| {
             if (method, path) == ("GET", "/auth/session") {
                 return Some(Reply::json(json!({
                     "user": lena(), "csrf_token": "csrf", "operator": false,
-                    "server_version": version
+                    "server_version": "0.19.0"
                 })));
             }
             let mut reply = workspace(method, path)?;

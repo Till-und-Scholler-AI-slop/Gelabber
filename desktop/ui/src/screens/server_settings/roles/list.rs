@@ -7,8 +7,8 @@ use uuid::Uuid;
 use super::super::hierarchy::role_lock;
 use super::picker::matches;
 use super::{
-    Ahead, Choice, FILTER_FROM, Offer, Roles, Write, counts, dot, list_filter, may_create,
-    next_color, next_name,
+    Ahead, Choice, FILTER_FROM, Roles, Write, counts, dot, list_filter, may_create, next_color,
+    next_name,
 };
 use crate::app::AppCtx;
 use crate::icons::{self, Icon};
@@ -27,7 +27,6 @@ pub(super) fn side_list(
     (actor, detail): (Uuid, &ServerDetail),
     roles: &[ServerRole],
     chosen: Choice,
-    offer: Offer,
 ) {
     let theme = Theme::of(ui.ctx());
     let counts = counts(detail);
@@ -167,7 +166,7 @@ pub(super) fn side_list(
     {
         r.reset_line();
         let name = next_name(&detail.roles, texts::roles_new());
-        let color = next_color(&detail.roles, offer.colors);
+        let color = next_color(&detail.roles);
         r.track(app, server, Write::Create(name.clone()));
         app.client.create_role(
             server,

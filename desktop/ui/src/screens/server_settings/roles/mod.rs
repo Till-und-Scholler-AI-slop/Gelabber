@@ -324,57 +324,6 @@ fn counts(detail: &ServerDetail) -> HashMap<Uuid, usize> {
     counts
 }
 
-/// What the server takes of the editor. A server before v0.19 knows the
-/// first six colours, no "Keine Farbe" and no "Rolle duplizieren"
-/// (GEL-323), and none of [`NEW_IN_0_19`].
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-struct Offer {
-    /// The swatches, in order.
-    colors: &'static [RoleColor],
-    duplicate: bool,
-    /// The switches of [`NEW_IN_0_19`].
-    new_flags: bool,
-}
-
-/// The flags a server before v0.19 does not have: `create_invites`
-/// (GEL-327), the text flags (GEL-329), the voice flags (GEL-84) and
-/// `view_channels` (GEL-103). remove in v0.20
-const NEW_IN_0_19: [Permission; 8] = [
-    Permission::ViewChannels,
-    Permission::CreateInvites,
-    Permission::AddReactions,
-    Permission::EmbedLinks,
-    Permission::ReadHistory,
-    Permission::Speak,
-    Permission::Camera,
-    Permission::VoiceActivity,
-];
-
-impl Offer {
-    /// For the server of `version`; one that named none yet counts as old.
-    /// Serves v0.18 servers; remove in v0.20.
-    fn of(version: Option<&str>) -> Self {
-        if version.is_some_and(|v| gelabber_client::version::at_least(v, 0, 19)) {
-            Self {
-                colors: &RoleColor::ALL,
-                duplicate: true,
-                new_flags: true,
-            }
-        } else {
-            Self {
-                colors: &RoleColor::PALETTE[..6],
-                duplicate: false,
-                new_flags: false,
-            }
-        }
-    }
-
-    /// Whether the editor shows `flag`'s switch.
-    fn shows(self, flag: Permission) -> bool {
-        self.new_flags || !NEW_IN_0_19.contains(&flag)
-    }
-}
-
 /// From how many custom roles on the list has a filter (GEL-323).
 const FILTER_FROM: usize = 10;
 
@@ -391,13 +340,11 @@ fn may_create(r: &Roles, detail: &ServerDetail) -> bool {
     !r.writes.iter().any(|w| matches!(w, Write::Create(_))) && detail.roles.len() < ROLES_MAX
 }
 
-/// The colour for a new role: the first of `offered` with a colour that no
-/// role uses, else amber.
-fn next_color(roles: &[ServerRole], offered: &[RoleColor]) -> RoleColor {
-    offered
-        .iter()
-        .copied()
-        .filter(|c| c.hex().is_some())
+/// The colour for a new role: the first of the palette that no role uses,
+/// else amber.
+fn next_color(roles: &[ServerRole]) -> RoleColor {
+    RoleColor::PALETTE
+        .into_iter()
         .find(|c| !roles.iter().any(|r| r.color == *c))
         .unwrap_or(RoleColor::Amber)
 }
@@ -659,7 +606,6 @@ pub(super) fn editor(
     let stacked = width <= 640.0;
     let list_w = if stacked { width } else { 232.0 };
     let actor = crate::screens::settings::me(app).map_or(Uuid::nil(), |u| u.id);
-    let offer = Offer::of(app.client.http().server_version().as_deref());
     let shown = r.shown(detail);
     let roles = shown.roles.clone();
     // Who sits in the server's voice channels, by the roster.
@@ -684,7 +630,7 @@ pub(super) fn editor(
             .max_rect(side)
             .layout(egui::Layout::top_down(egui::Align::Min)),
         |ui| {
-            side_list(ui, app, r, (actor, &shown), &roles, chosen, offer);
+            side_list(ui, app, r, (actor, &shown), &roles, chosen);
             ui.min_rect()
         },
     );
@@ -708,11 +654,11 @@ pub(super) fn editor(
             match chosen {
                 Choice::Role(id) => {
                     if let Some(role) = roles.iter().find(|x| x.id == id) {
-                        custom_panel(ui, app, r, (actor, &shown), &in_voice, role, offer);
+                        custom_panel(ui, app, r, (actor, &shown), &in_voice, role);
                     }
                 }
-                Choice::Owner => owner_panel(ui, offer),
-                Choice::Base => base_panel(ui, app, r, (actor, &shown), &in_voice, offer),
+                Choice::Owner => owner_panel(ui),
+                Choice::Base => base_panel(ui, app, r, (actor, &shown), &in_voice),
             }
             // The status is always there (empty, no height), after the
             // panel's 16px gap.
@@ -781,16 +727,15 @@ mod tests {
             in_order(&roles, &HashSet::from([Uuid::from_u128(1)])).len(),
             1
         );
-        let offered = &RoleColor::ALL;
-        assert_eq!(next_color(&roles, offered), RoleColor::Amber);
-        assert_eq!(next_color(&[], offered), RoleColor::Amber);
+        assert_eq!(next_color(&roles), RoleColor::Amber);
+        assert_eq!(next_color(&[]), RoleColor::Amber);
         let all: Vec<ServerRole> = RoleColor::PALETTE
             .into_iter()
             .enumerate()
             .map(|(i, c)| role(i as u128 + 10, c.name(), c, i as i32))
             .collect();
-        assert_eq!(next_color(&all, offered), RoleColor::Amber);
-        assert_eq!(next_color(&all[..2], offered), RoleColor::Green);
+        assert_eq!(next_color(&all), RoleColor::Amber);
+        assert_eq!(next_color(&all[..2]), RoleColor::Green);
         assert_eq!(next_name(&roles, "Neue Rolle"), "Neue Rolle");
         let taken = vec![
             role(3, "neue rolle", RoleColor::Amber, 2),
@@ -819,13 +764,9 @@ mod tests {
     }
 
     /// GEL-323: "Neue Rolle" hands out the twelve colours in order and
-    /// never "Keine Farbe"; a v0.18 server gets the first six only, no
-    /// "Keine Farbe" and no duplicate.
+    /// never "Keine Farbe".
     #[test]
-    fn new_roles_take_the_palette_the_server_knows() {
-        let now = Offer::of(Some("0.19.0"));
-        assert_eq!(now.colors, RoleColor::ALL);
-        assert!(now.duplicate);
+    fn new_roles_take_the_twelve_colours_in_order() {
         let used = |colors: &[RoleColor]| -> Vec<ServerRole> {
             colors
                 .iter()
@@ -833,44 +774,19 @@ mod tests {
                 .map(|(i, c)| role(i as u128 + 10, c.name(), *c, i as i32))
                 .collect()
         };
-        let six = used(&RoleColor::PALETTE[..6]);
-        assert_eq!(next_color(&six, now.colors), RoleColor::Red);
+        assert_eq!(next_color(&used(&RoleColor::PALETTE[..6])), RoleColor::Red);
         let eleven = used(&RoleColor::ALL[..11]);
-        assert_eq!(next_color(&eleven, now.colors), RoleColor::Fuchsia);
+        assert_eq!(next_color(&eleven), RoleColor::Fuchsia);
         let without_fuchsia: Vec<RoleColor> = RoleColor::ALL
             .into_iter()
             .filter(|c| *c != RoleColor::Fuchsia)
             .collect();
+        assert_eq!(next_color(&used(&without_fuchsia)), RoleColor::Fuchsia);
         assert_eq!(
-            next_color(&used(&without_fuchsia), now.colors),
-            RoleColor::Fuchsia
-        );
-        assert_eq!(
-            next_color(&used(&RoleColor::ALL), now.colors),
+            next_color(&used(&RoleColor::ALL)),
             RoleColor::Amber,
             "all twelve used, and never none"
         );
-
-        for flag in NEW_IN_0_19 {
-            assert!(now.shows(flag), "{flag:?}");
-        }
-        for version in [Some("0.18.4"), Some("custom"), None] {
-            let old = Offer::of(version);
-            assert_eq!(old.colors, &RoleColor::PALETTE[..6], "{version:?}");
-            assert!(!old.colors.contains(&RoleColor::NoColor));
-            assert!(!old.duplicate);
-            // GEL-327, GEL-329, GEL-84, GEL-103: no "Einladen",
-            // "Reagieren", "Link-Vorschauen", "Verlauf lesen", "Sprechen",
-            // "Kamera", "Sprachaktivität" or "Kanäle sehen" for a server
-            // without those flags.
-            for flag in NEW_IN_0_19 {
-                assert!(!old.shows(flag), "{flag:?}");
-            }
-            assert!(old.shows(Permission::ManageServer));
-            assert!(old.shows(Permission::SendMessages));
-            assert!(old.shows(Permission::JoinVoice));
-            assert_eq!(next_color(&six, old.colors), RoleColor::Amber);
-        }
     }
 
     /// GEL-323: the copy is "{name} (Kopie)" in at most 32 characters, the

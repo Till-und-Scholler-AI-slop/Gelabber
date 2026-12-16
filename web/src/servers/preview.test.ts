@@ -42,6 +42,10 @@ const category = (id: string, rest: Partial<Category> = {}): Category => ({
   server_id: "s1",
   name: id,
   created_at,
+  limited: false,
+  role_ids: [],
+  send_limited: false,
+  send_role_ids: [],
   ...rest,
 });
 const role = (

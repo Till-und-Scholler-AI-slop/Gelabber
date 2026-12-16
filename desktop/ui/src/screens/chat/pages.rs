@@ -38,7 +38,6 @@ fn server_conversation(
     ensure_workspace(app.client, &mut chat.lock());
     app.client.open_server_channel(server, channel);
     let now = app.client.http().server_now();
-    let version = app.client.http().server_version();
     let kind = if voice_chat.is_some() {
         ChannelKind::Voice
     } else {
@@ -82,16 +81,14 @@ fn server_conversation(
                 start: Start::Channel {
                     name: ch.name.clone(),
                     voice: voice_chat.is_some(),
-                    note: StartNote::of(detail, ch, empty, version.as_deref()),
+                    note: StartNote::of(detail, ch, empty),
                 },
                 can_send: writes && !preview && timeout.is_none(),
                 only_roles,
                 timeout,
                 preview,
                 preview_writes: preview && writes,
-                can_react: detail.server.may_react(version.as_deref())
-                    && !preview
-                    && timed_out.is_none(),
+                can_react: detail.server.may_react() && !preview && timed_out.is_none(),
                 can_send_files: can(Permission::SendFiles) && !preview,
                 can_moderate: can(Permission::ManageMessages),
                 can_everyone: can(Permission::MentionEveryone),
@@ -104,15 +101,11 @@ fn server_conversation(
                     .collect(),
                 peer: None,
                 muted: s.read.get(&channel).is_some_and(|r| r.is_muted(now)),
-                mentionable: crate::screens::shell::access::members_who_see(
-                    detail,
-                    ch,
-                    version.as_deref(),
-                )
-                .into_iter()
-                .map(|m| Member::person(m.user_id, m.name.clone()))
-                .chain(mentions::offered_roles(detail))
-                .collect(),
+                mentionable: crate::screens::shell::access::members_who_see(detail, ch)
+                    .into_iter()
+                    .map(|m| Member::person(m.user_id, m.name.clone()))
+                    .chain(mentions::offered_roles(detail))
+                    .collect(),
                 limited: ch.limited,
                 request: None,
                 closed: None,

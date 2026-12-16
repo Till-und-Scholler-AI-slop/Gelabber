@@ -81,7 +81,18 @@ const server: ServerDetail = {
   permissions: [],
   member_permissions: [],
   blocked: false,
-  categories: [{ id: "cat", server_id: "s1", name: "Planung", created_at }],
+  categories: [
+    {
+      id: "cat",
+      server_id: "s1",
+      name: "Planung",
+      created_at,
+      limited: false,
+      role_ids: [],
+      send_limited: false,
+      send_role_ids: [],
+    },
+  ],
   // In the list: allgemein, "Sprachkanäle", wohnzimmer, "Planung", termine.
   channels: [
     channel("allgemein", null),

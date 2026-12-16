@@ -105,7 +105,6 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx, rect: Rect, server: Uuid, channel: Op
     painter.rect_filled(rect, 0.0, c.panel);
     hairline_v(&painter, &theme, rect.left(), rect.top()..=rect.bottom());
     let own_seat = crate::screens::voice::session::own_seat(app, server);
-    let version = app.client.http().server_version();
     let now = app.client.http().server_now();
     let data = app.client.with_state(|s| {
         let detail = s.detail(server)?;
@@ -131,9 +130,9 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx, rect: Rect, server: Uuid, channel: Op
             .into_iter()
             .map(|mut group| {
                 if shown.is_some() {
-                    group.members.retain(|(m, _)| {
-                        super::access::sees(detail, m, &access, version.as_deref())
-                    });
+                    group
+                        .members
+                        .retain(|(m, _)| super::access::sees(detail, m, &access));
                 }
                 group
             })
