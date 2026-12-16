@@ -3234,7 +3234,13 @@ mod tests {
         );
         assert_eq!(
             sections(&member(&["moderate_members"]), None),
-            ["gemeldet", "mitglieder", "sperren", "protokoll", "gefahrenzone"]
+            [
+                "gemeldet",
+                "mitglieder",
+                "sperren",
+                "protokoll",
+                "gefahrenzone"
+            ]
         );
         // Switched off, it stays to say so (GEL-219); unknown, it waits.
         assert_eq!(
