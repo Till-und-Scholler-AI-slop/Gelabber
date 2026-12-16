@@ -403,13 +403,10 @@ pub fn page(ui: &mut Ui, app: &mut AppCtx, server: Uuid) {
         shows("sperren"),
     );
     // How members joined: for who sees the bans, the same right (GEL-166).
-    // A v0.19 server has no such list; remove the version check in v0.21.
-    let joins = shows("sperren")
-        && app
-            .client
-            .http()
-            .server_version()
-            .is_some_and(|v| gelabber_client::version::at_least(&v, 0, 20));
+    let version = app.client.http().server_version();
+    // A v0.19 server has no such list (remove in v0.21).
+    let joins =
+        shows("sperren") && version.is_some_and(|v| gelabber_client::version::at_least(&v, 0, 20));
     members::poll_joins(app, &mut s.members, &detail, joins);
     roles::confirm_answers(ui, app, &mut s.roles, &detail);
     roles::poll(ui, app, &mut s.roles, &detail);
