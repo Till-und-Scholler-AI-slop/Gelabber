@@ -3373,6 +3373,18 @@ async fn the_pickers_list_who_could_take_a_server_over(pool: PgPool) {
     assert_eq!(res.body["total"], 2);
     let res = lena.send(Method::GET, &owned(ben.user_id()), None).await;
     assert_eq!(res.body["total"], 0);
+    // More than a page: the deletion dialog needs every one of them.
+    sqlx::query(
+        "INSERT INTO servers (name, owner_id) \
+         SELECT 'Viele ' || n, $1 FROM generate_series(1, 60) AS n",
+    )
+    .bind(Uuid::parse_str(ben.user_id()).unwrap())
+    .execute(&pool)
+    .await
+    .unwrap();
+    let res = lena.send(Method::GET, &owned(ben.user_id()), None).await;
+    assert_eq!(res.body["total"], 60);
+    assert_eq!(res.body["servers"].as_array().unwrap().len(), 60);
     let lists = audit_of(&pool, "servers.list").await;
     assert_eq!(
         lists[0].2,

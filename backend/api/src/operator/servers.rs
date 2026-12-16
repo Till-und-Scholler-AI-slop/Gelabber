@@ -200,7 +200,7 @@ pub struct ServerPage {
 
 /// `GET /api/operator/servers?q=&filter=all|listed|reported|blocked&owner=&offset=`:
 /// newest first, [`PAGE`] at a time. `owner` keeps the servers of one
-/// account, for deleting it.
+/// account, all of them on one page, for deleting it.
 async fn list(
     State(state): State<AppState>,
     op: Operator,
@@ -240,7 +240,8 @@ async fn list(
     .bind(&pattern)
     .bind(filter.as_str())
     .bind(owner)
-    .bind(PAGE)
+    // `LIMIT NULL`: the deletion dialog must name every server of the owner.
+    .bind(owner.is_none().then_some(PAGE))
     .bind(offset)
     .fetch_all(&state.db)
     .await?;
