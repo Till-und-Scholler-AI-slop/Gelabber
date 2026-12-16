@@ -366,7 +366,7 @@ it("bans the selected in one request and names whom the server refused (GEL-121)
   await expect.element(dialog.getByText("Jonas")).toBeVisible();
   await expect.element(dialog.getByText("Ada")).toBeVisible();
   await dialog
-    .getByRole("textbox", { name: "Grund (freiwillig)" })
+    .getByRole("textbox", { name: "Grund (optional)" })
     .fill(" Spam ");
   await dialog.getByRole("radio", { name: "Letzte Stunde" }).click();
   await dialog.getByRole("button", { name: "Sperren" }).click();
