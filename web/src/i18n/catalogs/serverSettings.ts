@@ -283,6 +283,10 @@ export const serverSettings = defineCatalog(
     "audit.action.member.kick": "{actor} hat {user} vom Server entfernt",
     "audit.action.member.ban": "{actor} hat {user} gesperrt",
     "audit.action.member.unban": "{actor} hat die Sperre von {user} aufgehoben",
+    "audit.action.member.timeout":
+      "{actor} hat {user} eine Auszeit bis {until} gegeben",
+    "audit.action.member.timeoutLift":
+      "{actor} hat die Auszeit von {user} aufgehoben",
     "audit.action.member.prune":
       "{actor} hat {user} wegen Inaktivität entfernt",
     "audit.action.role.create": "{actor} hat die Rolle {target} angelegt",
@@ -694,6 +698,9 @@ export const serverSettings = defineCatalog(
     "audit.action.member.kick": "{actor} removed {user} from the server",
     "audit.action.member.ban": "{actor} banned {user}",
     "audit.action.member.unban": "{actor} unbanned {user}",
+    "audit.action.member.timeout":
+      "{actor} gave {user} a timeout until {until}",
+    "audit.action.member.timeoutLift": "{actor} lifted {user}’s timeout",
     "audit.action.member.prune": "{actor} removed {user} for inactivity",
     "audit.action.role.create": "{actor} created the role {target}",
     "audit.action.role.update": "{actor} changed the role {target}",

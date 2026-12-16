@@ -85,7 +85,8 @@ export const isServer: Check<Server> = (value): value is Server =>
   text(value.role) &&
   texts(value.permissions) &&
   texts(value.member_permissions) &&
-  flag(value.blocked);
+  flag(value.blocked) &&
+  absentOr(value.timeout_until, textOrNull);
 
 const isCategory: Check<Category> = (value): value is Category =>
   record(value) &&
@@ -122,7 +123,8 @@ export const isMember: Check<Member> = (value): value is Member =>
   texts(value.role_ids) &&
   absentOr(value.status_text, textOrNull) &&
   absentOr(value.accent_color, textOrNull) &&
-  absentOr(value.avatar_decoration, textOrNull);
+  absentOr(value.avatar_decoration, textOrNull) &&
+  absentOr(value.timeout_until, textOrNull);
 
 const isInviter = (value: unknown) =>
   record(value) && text(value.id) && text(value.name);

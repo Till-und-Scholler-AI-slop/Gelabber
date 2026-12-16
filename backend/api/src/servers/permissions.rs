@@ -151,6 +151,11 @@ impl Permissions {
     /// (GEL-136): `moderate_members` or `manage_messages`.
     pub const FLAG_MODERATION: Permissions =
         Permissions(Permission::ModerateMembers as i32 | Permission::ManageMessages as i32);
+    /// The flags a member does not act with while a timeout runs (GEL-113):
+    /// writing, sending files, reacting and every voice flag but
+    /// `voice_activity`. The SQL function `server_member_bits` strips the
+    /// same mask, 51260.
+    pub const TIMEOUT: Permissions = Permissions(4 | 8 | 16 | 32 | 2048 | 16384 | 32768);
 
     pub fn contains(self, permission: Permission) -> bool {
         self.0 & permission as i32 != 0
@@ -314,6 +319,24 @@ mod tests {
             Permissions::DEFAULT_MEMBER
         );
         assert_eq!(Permissions::from(-1), Permissions::ALL, "SQL's every flag");
+    }
+
+    #[test]
+    fn a_timeout_suspends_writing_reacting_and_voice() {
+        let names: Vec<&str> = Permissions::TIMEOUT.iter().map(Permission::name).collect();
+        assert_eq!(
+            names,
+            [
+                "send_messages",
+                "send_files",
+                "add_reactions",
+                "join_voice",
+                "speak",
+                "camera",
+                "go_live"
+            ]
+        );
+        assert_eq!(Permissions::TIMEOUT.bits(), 51260, "the mask in SQL");
     }
 
     #[test]

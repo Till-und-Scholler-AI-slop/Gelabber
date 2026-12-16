@@ -4,12 +4,14 @@
 // "Zuschauen". Each of them goes through `joinCall`.
 import { useSession } from "../auth/session.ts";
 import { chooseAction } from "../components/confirm.ts";
+import { notify } from "../components/toasts.ts";
 import { translate } from "../i18n/catalog.ts";
 import { voice as texts } from "../i18n/catalogs/voice.ts";
 import { queryClient } from "../queryClient.ts";
 import { can } from "../servers/permissions.ts";
 import { previewing } from "../servers/preview.ts";
 import { readServer } from "../servers/queries.ts";
+import { activeTimeout, timeoutSentence } from "../servers/timeout.ts";
 import type { Server } from "../servers/types.ts";
 import { useVoiceRoster } from "./roster.ts";
 import { seatElsewhere, type Seat } from "./seatElsewhere.ts";
@@ -66,6 +68,17 @@ export function retryCall(input: CallInput): void {
 
 function offerJoin(input: CallInput, joined?: () => void): void {
   const self = useSession.getState().user?.id;
+  // A timeout in the server (GEL-113) keeps the user out of its calls: it
+  // says until when instead of joining.
+  const timeout = self
+    ? activeTimeout(
+        readServer(queryClient, self, input.serverId)?.timeout_until,
+      )
+    : null;
+  if (timeout) {
+    notify(timeoutSentence(timeout));
+    return;
+  }
   const state = useVoice.getState();
   const here =
     state.status === "joined" && state.serverId && state.channelId

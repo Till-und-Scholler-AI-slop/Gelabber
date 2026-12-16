@@ -180,6 +180,44 @@ fn a_send_answer_names_the_mentions_it_dropped() {
     }
 }
 
+/// GEL-113: the server and its members carry the end of a running
+/// timeout; a v0.19 server sends none, and `null` is none too.
+#[test]
+fn a_timeout_reads_from_the_server_and_its_members() {
+    let end = "2026-12-16T15:00:00Z".parse::<Timestamp>().unwrap();
+    let mut detail = fixture("server_wohnzimmer");
+    let old: ServerDetail = serde_json::from_value(detail.clone()).unwrap();
+    assert_eq!(old.server.timeout_until, None);
+    assert!(old.members.iter().all(|m| m.timeout_until.is_none()));
+    detail["timeout_until"] = "2026-12-16T15:00:00Z".into();
+    detail["members"][1]["timeout_until"] = "2026-12-16T15:00:00Z".into();
+    detail["members"][2]["timeout_until"] = serde_json::Value::Null;
+    let new: ServerDetail = serde_json::from_value(detail).unwrap();
+    assert_eq!(new.server.timeout_until, Some(end));
+    assert_eq!(new.members[1].timeout_until, Some(end));
+    assert_eq!(new.members[2].timeout_until, None);
+    let mut servers = fixture("servers");
+    servers[0]["timeout_until"] = "2026-12-16T15:00:00Z".into();
+    let servers: Vec<Server> = serde_json::from_value(servers).unwrap();
+    assert_eq!(servers[0].timeout_until, Some(end));
+    assert_eq!(servers[1].timeout_until, None);
+    let set: TimeoutSet =
+        serde_json::from_value(serde_json::json!({"timeout_until": "2026-12-16T15:00:00Z"}))
+            .unwrap();
+    assert_eq!(set.timeout_until, end);
+}
+
+/// GEL-113: a timeout lasts until its end and not a moment longer.
+#[test]
+fn a_timeout_lasts_until_its_end() {
+    let end = "2026-12-16T15:00:00Z".parse::<Timestamp>().unwrap();
+    let second = chrono::Duration::seconds(1);
+    assert_eq!(timeout_end(Some(end), end - second), Some(end));
+    assert_eq!(timeout_end(Some(end), end), None);
+    assert_eq!(timeout_end(Some(end), end + second), None);
+    assert_eq!(timeout_end(None, end - second), None);
+}
+
 /// `GET /servers/{id}/safety` (GEL-154); a server that set nothing
 /// answers no limit and no words.
 #[test]

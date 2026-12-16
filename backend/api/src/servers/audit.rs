@@ -34,7 +34,7 @@ pub const PAGE: i64 = 50;
 pub const KEEP_DAYS: i32 = 90;
 /// How often the sweeper runs.
 pub(crate) const SWEEP_EVERY: Duration = Duration::from_secs(60 * 60);
-/// The longest reason a kick or ban takes, in characters.
+/// The longest reason a kick, ban or timeout takes, in characters.
 pub const REASON_MAX: usize = 500;
 
 pub fn router() -> Router<AppState> {
@@ -51,6 +51,11 @@ pub enum Action {
     MemberUnban,
     /// Removed for inactivity (GEL-126): one entry per member.
     MemberPrune,
+    /// A timeout given or its end changed (GEL-113); the changes name
+    /// `timeout_until`.
+    MemberTimeout,
+    /// A running timeout lifted early.
+    MemberTimeoutLift,
     RoleCreate,
     RoleUpdate,
     RoleDelete,
@@ -82,11 +87,13 @@ pub enum Action {
 }
 
 impl Action {
-    pub const ALL: [Action; 25] = [
+    pub const ALL: [Action; 27] = [
         Self::MemberKick,
         Self::MemberBan,
         Self::MemberUnban,
         Self::MemberPrune,
+        Self::MemberTimeout,
+        Self::MemberTimeoutLift,
         Self::RoleCreate,
         Self::RoleUpdate,
         Self::RoleDelete,
@@ -116,6 +123,8 @@ impl Action {
             Self::MemberBan => "member.ban",
             Self::MemberUnban => "member.unban",
             Self::MemberPrune => "member.prune",
+            Self::MemberTimeout => "member.timeout",
+            Self::MemberTimeoutLift => "member.timeout_lift",
             Self::RoleCreate => "role.create",
             Self::RoleUpdate => "role.update",
             Self::RoleDelete => "role.delete",
@@ -304,9 +313,9 @@ pub async fn record_each(
     Ok(())
 }
 
-/// The optional reason of a kick or ban, as typed: trimmed, `None` when
-/// blank, at most [`REASON_MAX`] characters and no control characters but
-/// line breaks and tabs.
+/// The optional reason of a kick, ban or timeout, as typed: trimmed, `None`
+/// when blank, at most [`REASON_MAX`] characters and no control characters
+/// but line breaks and tabs.
 pub fn reason(raw: Option<&str>) -> Result<Option<String>, ApiError> {
     let Some(text) = raw.map(str::trim).filter(|text| !text.is_empty()) else {
         return Ok(None);

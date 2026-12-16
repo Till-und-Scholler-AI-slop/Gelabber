@@ -4,7 +4,7 @@
 //! cannot confirm it; a neutral one starts on its confirm button.
 
 use egui::{Rect, Ui, Vec2, pos2};
-use gelabber_client::DeleteMessages;
+use gelabber_client::{DeleteMessages, Timeout};
 use gelabber_i18n::{chat, common, members, server_settings};
 use url::Url;
 use uuid::Uuid;
@@ -54,6 +54,14 @@ pub enum ConfirmAction {
         server: Uuid,
         user: Uuid,
         moderation: Moderation,
+    },
+    /// A timeout of one of [`Timeout::SECONDS`] (GEL-113), with the reason
+    /// for the audit log.
+    Timeout {
+        server: Uuid,
+        user: Uuid,
+        seconds: u32,
+        reason: String,
     },
     DeleteChannel {
         server: Uuid,
@@ -126,6 +134,22 @@ impl Question {
         )
     }
 
+    /// "Auszeit …" (GEL-113): the length to choose, then the reason. Starts
+    /// on 10 minutes, like the web.
+    pub fn timeout(server: Uuid, user: Uuid, name: &str) -> Self {
+        Self::danger(
+            members::moderation_timeout_title(name),
+            None,
+            members::moderation_timeout_give(),
+            ConfirmAction::Timeout {
+                server,
+                user,
+                seconds: 600,
+                reason: String::new(),
+            },
+        )
+    }
+
     /// `confirmBlock` (blocks/queries.ts, #565).
     pub fn block(user: Uuid, name: &str) -> Self {
         Self::danger(
@@ -190,6 +214,7 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx, q: &mut Question, escape: bool) -> bo
     let mut escape = escape;
     let mut link_body;
     let mut moderation_body;
+    let mut timeout_body;
     let body: Option<&mut dyn FnMut(&mut Ui)> = match &mut q.action {
         ConfirmAction::OpenLink { link, trust } => {
             link_body = |ui: &mut Ui| outside(ui, link, trust);
@@ -200,6 +225,20 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx, q: &mut Question, escape: bool) -> bo
             let id = q.title.clone();
             moderation_body = move |ui: &mut Ui| moderation_fields(ui, &id, moderation);
             Some(&mut moderation_body)
+        }
+        ConfirmAction::Timeout {
+            seconds, reason, ..
+        } => {
+            let id = q.title.clone();
+            timeout_body = move |ui: &mut Ui| {
+                durations(ui, seconds);
+                ui.add_space(16.0);
+                let _ = TextField::new(("confirm-reason", id.as_str()), reason)
+                    .label(members::moderation_reason_label())
+                    .char_limit(REASON_MAX)
+                    .show(ui);
+            };
+            Some(&mut timeout_body)
         }
         _ => None,
     };
@@ -303,6 +342,41 @@ pub fn moderation_dialog(
         escape,
     )
     .map(|a| a == Answer::Confirm)
+}
+
+/// The timeout's lengths, one radio card each.
+fn durations(ui: &mut Ui, seconds: &mut u32) {
+    let theme = Theme::of(ui.ctx());
+    let label = text::Block::single(
+        ui,
+        members::moderation_timeout_duration(),
+        text::UI.weight(600.0),
+        theme.c.text,
+    );
+    let shown = text::show(ui, &label);
+    crate::widgets::announce(
+        &shown,
+        egui::Role::Label,
+        members::moderation_timeout_duration(),
+    );
+    ui.add_space(8.0);
+    ui.spacing_mut().item_spacing.y = 8.0;
+    for choice in Timeout::SECONDS {
+        if super::notify::radio_card(ui, duration_label(choice), None, *seconds == choice, false) {
+            *seconds = choice;
+        }
+    }
+}
+
+fn duration_label(seconds: u32) -> &'static str {
+    match seconds {
+        60 => members::moderation_timeout_60s(),
+        300 => members::moderation_timeout_5m(),
+        600 => members::moderation_timeout_10m(),
+        3600 => members::moderation_timeout_1h(),
+        86_400 => members::moderation_timeout_1d(),
+        _ => members::moderation_timeout_1w(),
+    }
 }
 
 /// The longest reason the server takes (`REASON_MAX`, GEL-140).
@@ -501,6 +575,14 @@ fn run(ctx: &egui::Context, app: &mut AppCtx, action: &ConfirmAction) {
             moderation.reason.clone(),
             moderation.delete.unwrap_or_default(),
         ),
+        ConfirmAction::Timeout {
+            server,
+            user,
+            seconds,
+            ref reason,
+        } => app
+            .client
+            .timeout_member(server, user, seconds, reason.clone()),
         ConfirmAction::DeleteChannel { server, channel } => {
             app.client.delete_channel(server, channel)
         }

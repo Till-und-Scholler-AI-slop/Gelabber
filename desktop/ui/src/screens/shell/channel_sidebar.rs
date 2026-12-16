@@ -2176,6 +2176,39 @@ mod tests {
             assert_eq!(app.nav.location().path, "/");
         }
 
+        /// GEL-113: during her timeout Lena, who may join, is told until
+        /// when instead of joining.
+        #[test]
+        fn a_timeout_refuses_the_join() {
+            let _config = TempConfig::new("sidebar-join-timeout");
+            let end = chrono::Utc::now() + chrono::Duration::hours(1);
+            let api = FakeApi::start(true, move |method, path, body| {
+                let mut reply = as_member(&["join_voice"])(method, path, body)?;
+                if path.starts_with("/servers") {
+                    match &mut reply.body {
+                        serde_json::Value::Array(servers) => {
+                            for server in servers {
+                                server["timeout_until"] = serde_json::json!(end);
+                            }
+                        }
+                        server => server["timeout_until"] = serde_json::json!(end),
+                    }
+                }
+                Some(reply)
+            });
+            let mut h = open(&api);
+            let at = row(&h).center();
+            press_at(&mut h, at);
+            press_at(&mut h, at);
+            let sentence = format!(
+                "Du hast eine Auszeit bis {}.",
+                crate::screens::chat::time::format_when(end, chrono::Utc::now())
+            );
+            wait_for_label(&mut h, &sentence);
+            wait_until_idle(&mut h);
+            assert_eq!(call(&mut h).join_attempts(), 0);
+        }
+
         /// A member who may join has the button and the menu, which starts
         /// with the join; the notifications of the channel's chat follow
         /// (GEL-211).

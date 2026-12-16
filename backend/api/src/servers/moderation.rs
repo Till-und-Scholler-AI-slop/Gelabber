@@ -3,16 +3,19 @@
 //! (GEL-317, [`membership::Rank`]); the owner reaches everyone. A ban row
 //! survives membership, so an invite cannot bring the user back. Pruning
 //! (GEL-126) kicks every inactive member the caller could kick one by one,
-//! sparing role holders unless asked; it bans nobody. Each of these writes
-//! server audit entries (GEL-140); kick and ban take an optional reason. A
-//! ban keeps its reason and can delete the member's last hour, day or week
-//! of messages in the server (GEL-118).
+//! sparing role holders unless asked; it bans nobody. A timeout (GEL-113)
+//! keeps a member ranked below the caller from writing, reacting and voice
+//! for a while (`Permissions::TIMEOUT`); like a ban it outlives the
+//! membership. Each of these writes server audit entries (GEL-140); kick,
+//! ban and timeout take an optional reason. A ban keeps its reason and can
+//! delete the member's last hour, day or week of messages in the server
+//! (GEL-118).
 
 use axum::Router;
 use axum::extract::{Query, State};
 use axum::http::StatusCode;
 use axum::response::Json;
-use axum::routing::{get, post};
+use axum::routing::{get, post, put};
 use chrono::{DateTime, TimeDelta, Utc};
 use serde::{Deserialize, Serialize};
 use sqlx::FromRow;
@@ -25,7 +28,8 @@ use crate::gateway::{EventKind, Recheck, publish_server};
 use crate::json::Body;
 use crate::messages;
 use crate::path::{Id, Ids};
-use crate::servers::audit::{self, Action, Entry};
+use crate::servers::access;
+use crate::servers::audit::{self, Action, Changes, Entry};
 use crate::servers::membership::{self, Membership, Rank};
 use crate::servers::permissions::Permission;
 use crate::state::AppState;
@@ -42,6 +46,10 @@ pub fn router() -> Router<AppState> {
         .route(
             "/api/servers/{id}/bans/{user_id}",
             axum::routing::delete(unban_member),
+        )
+        .route(
+            "/api/servers/{id}/members/{user_id}/timeout",
+            put(set_timeout).delete(lift_timeout),
         )
 }
 
@@ -108,6 +116,40 @@ fn delete_window(seconds: i64) -> Result<Option<TimeDelta>, ApiError> {
     Ok(Some(TimeDelta::seconds(seconds)))
 }
 
+#[derive(Debug, Deserialize)]
+pub struct TimeoutBody {
+    /// One of [`TIMEOUT_SECONDS`]; any other value is `seconds: invalid`.
+    #[serde(default)]
+    pub seconds: serde_json::Value,
+    pub reason: Option<String>,
+}
+
+#[derive(Debug, Serialize)]
+pub struct TimeoutView {
+    pub timeout_until: DateTime<Utc>,
+}
+
+/// The lengths the dialog offers: 60 seconds, 5 and 10 minutes, an hour, a
+/// day, a week.
+const TIMEOUT_SECONDS: [i64; 6] = [60, 300, 600, 3600, 86400, 604800];
+
+/// What [`guard_target`] answers when the caller names themselves or the
+/// owner.
+struct Refusals {
+    own: &'static str,
+    owner: &'static str,
+}
+
+const KICK_OR_BAN: Refusals = Refusals {
+    own: "You cannot kick or ban yourself.",
+    owner: "The server owner cannot be kicked or banned.",
+};
+
+const TIMEOUT: Refusals = Refusals {
+    own: "You cannot give yourself a timeout.",
+    owner: "The server owner cannot get a timeout.",
+};
+
 fn parse_target(raw: &str) -> Result<Uuid, ApiError> {
     let value = raw.trim();
     if value.is_empty() {
@@ -130,7 +172,7 @@ async fn kick_member(
     actor.require(Permission::ModerateMembers)?;
     let target_id = parse_target(&body.user_id)?;
     let reason = audit::reason(body.reason.as_deref())?;
-    guard_target(&mut tx, &actor, target_id).await?;
+    guard_target(&mut tx, &actor, target_id, &KICK_OR_BAN).await?;
 
     let removed = sqlx::query("DELETE FROM server_members WHERE server_id = $1 AND user_id = $2")
         .bind(server_id)
@@ -174,7 +216,7 @@ async fn ban_member(
     let target_id = parse_target(&body.user_id)?;
     let reason = audit::reason(body.reason.as_deref())?;
     let window = delete_window(body.delete_messages_seconds)?;
-    guard_target(&mut tx, &actor, target_id).await?;
+    guard_target(&mut tx, &actor, target_id, &KICK_OR_BAN).await?;
     ensure_user_exists(&mut tx, target_id).await?;
 
     sqlx::query("DELETE FROM server_members WHERE server_id = $1 AND user_id = $2")
@@ -384,27 +426,124 @@ async fn unban_member(
     Ok(StatusCode::NO_CONTENT)
 }
 
-/// Whom the caller may kick or ban: not themselves, not the owner, and a
-/// member only when ranked below the caller. Someone who is no member passes;
-/// a kick then finds nobody and a ban still bans them.
+/// Whom the caller may moderate: not themselves, not the owner, and a member
+/// only when ranked below the caller. Someone who is no member passes as
+/// `None`; a kick then finds nobody, a ban still bans them and a timeout
+/// answers `404`.
 async fn guard_target(
     db: &mut sqlx::PgConnection,
     actor: &Membership,
     target_id: Uuid,
-) -> Result<(), ApiError> {
+    refusals: &Refusals,
+) -> Result<Option<Membership>, ApiError> {
     if target_id == actor.user_id {
-        return Err(ApiError::Forbidden("You cannot kick or ban yourself."));
+        return Err(ApiError::Forbidden(refusals.own));
     }
     if target_id == actor.server.owner_id {
-        return Err(ApiError::Forbidden(
-            "The server owner cannot be kicked or banned.",
-        ));
+        return Err(ApiError::Forbidden(refusals.owner));
     }
     match membership::load(db, actor.server.id, target_id).await {
-        Ok(target) => actor.require_outranks(&target),
-        Err(ApiError::NotFound) => Ok(()),
+        Ok(target) => actor.require_outranks(&target).map(|()| Some(target)),
+        Err(ApiError::NotFound) => Ok(None),
         Err(err) => Err(err),
     }
+}
+
+/// Gives the member a timeout of `seconds` from now, or moves the end of
+/// the one they have. Like every access change it cuts their voice seat
+/// before the commit, and every client refetches the server after it.
+async fn set_timeout(
+    State(state): State<AppState>,
+    CurrentUser(user): CurrentUser,
+    Ids(server_id, target_id): Ids,
+    Body(body): Body<TimeoutBody>,
+) -> Result<Json<TimeoutView>, ApiError> {
+    let mut tx =
+        membership::lock_server_bounded(&state.db, server_id, state.server_lock_wait).await?;
+    let actor = membership::load(&mut *tx, server_id, user.id).await?;
+    actor.require(Permission::ModerateMembers)?;
+    let seconds = body
+        .seconds
+        .as_i64()
+        .filter(|seconds| TIMEOUT_SECONDS.contains(seconds))
+        .ok_or_else(|| ApiError::Validation(FieldErrors::from([("seconds", "invalid")])))?;
+    let reason = audit::reason(body.reason.as_deref())?;
+    let target = guard_target(&mut tx, &actor, target_id, &TIMEOUT)
+        .await?
+        .ok_or(ApiError::NotFound)?;
+
+    let before = access::snapshot(&mut tx, server_id).await?;
+    let until: DateTime<Utc> = sqlx::query_scalar(
+        "INSERT INTO server_timeouts (server_id, user_id, until) \
+         VALUES ($1, $2, now() + make_interval(secs => $3)) \
+         ON CONFLICT (server_id, user_id) DO UPDATE SET until = EXCLUDED.until \
+         RETURNING until",
+    )
+    .bind(server_id)
+    .bind(target_id)
+    .bind(seconds as f64)
+    .fetch_one(&mut *tx)
+    .await?;
+    let after = access::snapshot(&mut tx, server_id).await?;
+    access::after_change(&state, server_id, &before, &after).await?;
+    audit::record(
+        &mut tx,
+        server_id,
+        user.id,
+        Entry::new(Action::MemberTimeout)
+            .user(target_id)
+            .reason(reason.as_deref())
+            .changes(Changes::default().field("timeout_until", target.timeout_until, Some(until))),
+    )
+    .await?;
+    tx.commit().await?;
+    info!(server_id = %server_id, user_id = %target_id, seconds, "member timed out");
+    access::announce(&state, server_id).await;
+    Ok(Json(TimeoutView {
+        timeout_until: until,
+    }))
+}
+
+/// Ends the member's timeout now; `204` also when none was running. Only a
+/// running one is logged and announced. Lifting grants and cuts nothing,
+/// so no snapshot is taken.
+async fn lift_timeout(
+    State(state): State<AppState>,
+    CurrentUser(user): CurrentUser,
+    Ids(server_id, target_id): Ids,
+) -> Result<StatusCode, ApiError> {
+    let mut tx =
+        membership::lock_server_bounded(&state.db, server_id, state.server_lock_wait).await?;
+    let actor = membership::load(&mut *tx, server_id, user.id).await?;
+    actor.require(Permission::ModerateMembers)?;
+    guard_target(&mut tx, &actor, target_id, &TIMEOUT)
+        .await?
+        .ok_or(ApiError::NotFound)?;
+
+    let ran: bool = sqlx::query_scalar(
+        "DELETE FROM server_timeouts WHERE server_id = $1 AND user_id = $2 \
+         RETURNING until > now()",
+    )
+    .bind(server_id)
+    .bind(target_id)
+    .fetch_optional(&mut *tx)
+    .await?
+    .unwrap_or(false);
+    if ran {
+        audit::record(
+            &mut tx,
+            server_id,
+            user.id,
+            Entry::new(Action::MemberTimeoutLift).user(target_id),
+        )
+        .await?;
+    }
+    tx.commit().await?;
+    if ran {
+        info!(server_id = %server_id, user_id = %target_id, "member timeout lifted");
+        access::announce(&state, server_id).await;
+    }
+    Ok(StatusCode::NO_CONTENT)
 }
 
 async fn ensure_user_exists(db: &mut sqlx::PgConnection, user_id: Uuid) -> Result<(), ApiError> {

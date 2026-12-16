@@ -80,6 +80,7 @@ import {
 import { can } from "../servers/permissions.ts";
 import { channelOrder } from "../servers/rows.ts";
 import { listSharedFiles, type SharedFile } from "../servers/sharedFiles.ts";
+import { useActiveTimeout } from "../servers/timeout.ts";
 import type { ServerDetail } from "../servers/types.ts";
 import {
   EMPTY_LIVE,
@@ -668,6 +669,8 @@ export function MissedChannel({
   const t = useT(servers);
   const markRead = useMarkManyRead();
   const heading = useId();
+  // No reply field during a timeout (GEL-113); the chat says until when.
+  const timeout = useActiveTimeout(server.timeout_until);
   const { channel } = card;
   const voice = channel.kind === "voice";
   // A voice channel's card leads to its chat, beside the stage (GEL-512).
@@ -774,7 +777,7 @@ export function MissedChannel({
           <ArrowRightIcon size={14} />
         </Link>
       ) : null}
-      {reply && can(server, "send_messages") ? (
+      {reply && !timeout && can(server, "send_messages") ? (
         <ReplyField
           channelId={channel.id}
           channelName={channelTag(channel)}

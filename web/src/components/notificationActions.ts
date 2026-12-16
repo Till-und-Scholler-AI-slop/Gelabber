@@ -3,7 +3,7 @@
 // read, mute it for a while, pick its level. Each call saves at once.
 import { translate } from "../i18n/catalog.ts";
 import { notifications } from "../i18n/catalogs/notifications.ts";
-import { formatDate, formatTime } from "../i18n/format.ts";
+import { formatUntil } from "../i18n/format.ts";
 import {
   settingOf,
   useChangeNotificationSetting,
@@ -64,24 +64,6 @@ export const LEVELS: { level: NotifyLevel; label: string; hint: string }[] = [
 
 export const levelName = (level: NotifyLevel) =>
   LEVELS.find((row) => row.level === level)!.label;
-
-/** "14:30 Uhr" today, else "Mi., 5. Nov., 14:30 Uhr" ("14:30", "Wed 5 Nov,
- * 14:30" in English). */
-export function formatUntil(until: string): string {
-  const date = new Date(until);
-  const today = new Date();
-  const time = formatTime(date, { hour: "2-digit", minute: "2-digit" });
-  return date.toDateString() === today.toDateString()
-    ? translate(notifications, "until.today", { time })
-    : translate(notifications, "until.later", {
-        date: formatDate(date, {
-          weekday: "short",
-          day: "numeric",
-          month: "short",
-        }),
-        time,
-      });
-}
 
 /** The running mute in words. */
 export function mutedLine(mutedUntil: string | null): string {

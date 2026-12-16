@@ -19,6 +19,8 @@ vi.mock("../servers/queries.ts", () => ({
     mutate: fixture.kick,
   }),
   useBanMember: () => ({ isPending: fixture.banPending, mutate: fixture.ban }),
+  useTimeoutMember: () => ({ isPending: false, mutate: vi.fn() }),
+  useLiftTimeout: () => ({ isPending: false, mutate: vi.fn() }),
 }));
 
 import { MemberActions } from "./MemberActions.tsx";
@@ -91,6 +93,7 @@ describe("member actions", () => {
     );
     expect(button(html, "Vom Server entfernen")).toContain(DISABLED);
     expect(button(html, "Sperren")).toContain(DISABLED);
+    expect(button(html, "Auszeit …")).toContain(DISABLED);
 
     fixture.kickPending = false;
     fixture.banPending = true;
@@ -99,6 +102,19 @@ describe("member actions", () => {
     );
     expect(button(html, "Vom Server entfernen")).toContain(DISABLED);
     expect(button(html, "Sperren")).toContain(DISABLED);
+  });
+
+  it("offers to lift a timeout only while it runs (GEL-113)", () => {
+    const render = (timeout_until: string | null) =>
+      renderToStaticMarkup(
+        <MemberActions server={server} member={member({ timeout_until })} />,
+      );
+    expect(
+      button(render("2999-01-01T00:00:00Z"), "Auszeit aufheben"),
+    ).not.toContain(DISABLED);
+    expect(render("2000-01-01T00:00:00Z")).not.toContain("Auszeit aufheben");
+    expect(render(null)).not.toContain("Auszeit aufheben");
+    expect(button(render(null), "Auszeit …")).not.toContain(DISABLED);
   });
 
   it("shows nothing for the owner, oneself or without moderate_members", () => {

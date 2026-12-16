@@ -107,6 +107,9 @@ export function sendFailure(
   // Over the server's mention limit: "Bearbeiten" takes it back to trim.
   if (error.code === "too_many_mentions")
     return { text: apiErrorMessage(error), retry: false };
+  // A timeout (GEL-113) names its end, after which the same send goes.
+  if (error.code === "timed_out")
+    return { text: apiErrorMessage(error), retry: true };
   if (FINAL.includes(error.code))
     return { text: errorMessage(error.code), retry: false };
   if (PASSING.includes(error.code))

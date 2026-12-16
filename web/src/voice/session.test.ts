@@ -1516,6 +1516,20 @@ describe("voice session", () => {
     expect(errors).toHaveLength(0);
   });
 
+  // GEL-113: the gateway refuses the join of someone with a timeout.
+  it("ends a join the gateway refuses for a timeout, saying so", () => {
+    const { emitErr, errors } = install();
+    joinVoice({ serverId: "srv", channelId: "voice", channelName: "Lounge" });
+    emitErr({ op: "err", e: "timed_out", s: "srv", c: "voice" });
+    expect(useVoice.getState().status).toBe("idle");
+    expect(errors).toEqual([
+      expect.objectContaining({
+        code: "timed_out",
+        message: "Du hast auf diesem Server eine Auszeit.",
+      }),
+    ]);
+  });
+
   it("drops users who left while the socket was down", () => {
     const { emitSig, emitReady } = install();
     joinVoice({ serverId: "srv", channelId: "voice", channelName: "Lounge" });

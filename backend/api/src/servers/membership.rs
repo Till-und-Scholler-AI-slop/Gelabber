@@ -18,8 +18,9 @@ use super::permissions::{Permission, Permissions};
 /// The select list that builds a [`Membership`], over `servers s` joined
 /// with the caller's `server_members m`: the server row, the caller, when
 /// they joined, their custom role ids by position, the bit-or of those
-/// roles' flags, the smallest position among those roles and whether an
-/// operator blocked the server.
+/// roles' flags, the smallest position among those roles, whether an
+/// operator blocked the server and the end of the caller's timeout while it
+/// runs (the database clock decides).
 macro_rules! membership_columns {
     () => {
         "s.id, s.name, s.owner_id, s.member_permissions, s.icon_url, s.created_at, \
@@ -34,7 +35,10 @@ macro_rules! membership_columns {
              AS role_permissions, \
          (SELECT min(r.position) FROM server_member_roles mr \
             JOIN server_roles r ON r.id = mr.role_id \
-           WHERE mr.server_id = m.server_id AND mr.user_id = m.user_id) AS top_position"
+           WHERE mr.server_id = m.server_id AND mr.user_id = m.user_id) AS top_position, \
+         (SELECT t.until FROM server_timeouts t \
+           WHERE t.server_id = m.server_id AND t.user_id = m.user_id AND t.until > now()) \
+             AS timeout_until"
     };
 }
 pub(crate) use membership_columns;
@@ -65,6 +69,9 @@ pub struct Membership {
     pub role_permissions: Permissions,
     /// The smallest `position` among those roles; `None` without one.
     pub top_position: Option<i32>,
+    /// When the caller's timeout ends (GEL-113); `None` without a running
+    /// one. The owner never has one: a handover ends it.
+    pub timeout_until: Option<DateTime<Utc>>,
 }
 
 /// Where a member stands in the server's role order (GEL-317). Custom roles
@@ -140,6 +147,7 @@ impl Membership {
             role_ids: Vec::new(),
             role_permissions: Permissions::NONE,
             top_position: None,
+            timeout_until: None,
         }
     }
 
@@ -195,8 +203,9 @@ impl Membership {
 
     /// Effective flags: everything for the owner, the base role
     /// ("Alle Mitglieder", the server's member mask) plus the caller's roles
-    /// for everybody else, and everything again with `administrator`. The
-    /// same rule as the SQL function `server_member_bits`.
+    /// for everybody else, and everything again with `administrator`. What
+    /// the roles grant: a timeout does not change it, [`Self::can`] applies
+    /// it.
     pub fn permissions(&self) -> Permissions {
         match self.role() {
             Role::Owner => Permissions::ALL,
@@ -250,15 +259,26 @@ impl Membership {
         (!self.can(Permission::ReadHistory)).then_some(self.joined_at)
     }
 
+    /// Whether the caller acts with the flag now: [`Self::permissions`]
+    /// without [`Permissions::TIMEOUT`] while a timeout runs. The same rule
+    /// as the SQL function `server_member_bits`.
     pub fn can(&self, permission: Permission) -> bool {
-        self.permissions().contains(permission)
+        self.permissions().contains(permission) && !self.suspends(permission)
     }
 
-    /// `403 forbidden` unless the flag is held. Later issues call this for
-    /// `SendMessages`, `SendFiles`, `JoinVoice` and `GoLive`.
+    fn suspends(&self, permission: Permission) -> bool {
+        self.timeout_until.is_some() && Permissions::TIMEOUT.contains(permission)
+    }
+
+    /// `403 forbidden` unless the flag is held, `403 timed_out` when it is
+    /// held but a timeout suspends it.
     pub fn require(&self, permission: Permission) -> Result<(), ApiError> {
         if self.can(permission) {
             Ok(())
+        } else if let Some(until) = self.timeout_until
+            && self.permissions().contains(permission)
+        {
+            Err(ApiError::TimedOut { until })
         } else {
             Err(ApiError::Forbidden(denied_message(permission)))
         }
@@ -579,6 +599,48 @@ mod tests {
             "send_messages lost: {}",
             m.permissions()
         );
+    }
+
+    #[test]
+    fn a_timeout_suspends_writing_and_voice_but_not_the_grant() {
+        let until = Utc::now();
+        let mut m = membership(uid(1), uid(2), Permissions::DEFAULT_MEMBER);
+        m.role_permissions = Permissions::NONE.with(Permission::ModerateMembers);
+        m.timeout_until = Some(until);
+        for flag in Permissions::TIMEOUT.iter() {
+            assert!(!m.can(flag), "{flag:?}");
+            assert!(
+                matches!(m.require(flag), Err(ApiError::TimedOut { until: u }) if u == until),
+                "{flag:?}"
+            );
+        }
+        for kept in [
+            Permission::ViewChannels,
+            Permission::ReadHistory,
+            Permission::EmbedLinks,
+            Permission::VoiceActivity,
+            Permission::ModerateMembers,
+        ] {
+            assert!(m.require(kept).is_ok(), "{kept:?}");
+        }
+        assert_eq!(
+            m.permissions(),
+            Permissions::DEFAULT_MEMBER.with(Permission::ModerateMembers),
+            "the roles' grant stays"
+        );
+        assert!(
+            matches!(
+                m.require(Permission::ManageServer),
+                Err(ApiError::Forbidden(_))
+            ),
+            "a flag not granted is no timeout"
+        );
+
+        let mut admin = membership(uid(1), uid(3), Permissions::NONE);
+        admin.role_permissions = Permissions::NONE.with(Permission::Administrator);
+        admin.timeout_until = Some(until);
+        assert!(!admin.can(Permission::SendMessages));
+        assert!(admin.can(Permission::ManageServer));
     }
 
     #[test]

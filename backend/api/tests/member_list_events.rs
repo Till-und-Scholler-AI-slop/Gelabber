@@ -256,3 +256,47 @@ async fn a_leave_reaches_the_members_once_and_is_no_removal(pool: PgPool) {
     let next = next_server_event(&mut ws).await;
     assert_eq!(next["d"]["k"], "a", "no second leave event: {next}");
 }
+
+/// GEL-113: a rejoin keeps a timeout, and every member gets the join event,
+/// so the event's row names none.
+#[sqlx::test]
+async fn a_rejoin_event_names_no_timeout(pool: PgPool) {
+    let (addr, state) = serve(pool).await;
+    let mut ada = registered(&state, "ada@example.com", "Ada").await;
+    let mut bob = registered(&state, "bob@example.com", "Bob").await;
+    let mut cara = registered(&state, "cara@example.com", "Cara").await;
+    let server = create_server(&mut ada).await;
+    let code = invite_code(&mut ada, server).await;
+    for client in [&mut bob, &mut cara] {
+        let res = client
+            .send(Method::POST, &format!("/api/invites/{code}/join"), None)
+            .await;
+        assert_eq!(res.status, StatusCode::OK, "{}", res.body);
+    }
+    let bob_id = me_id(&mut bob).await;
+    let res = ada
+        .send(
+            Method::PUT,
+            &format!("/api/servers/{server}/members/{bob_id}/timeout"),
+            Some(json!({ "seconds": 3600 })),
+        )
+        .await;
+    assert_eq!(res.status, StatusCode::OK, "{}", res.body);
+    let res = bob
+        .send(Method::POST, &format!("/api/servers/{server}/leave"), None)
+        .await;
+    assert_eq!(res.status, StatusCode::NO_CONTENT, "{}", res.body);
+    let mut ws = watch(addr, &cara, server).await;
+
+    let res = bob
+        .send(Method::POST, &format!("/api/invites/{code}/join"), None)
+        .await;
+    assert_eq!(res.status, StatusCode::OK, "{}", res.body);
+    let event = next_server_event(&mut ws).await;
+    assert_joined(&event, server, &bob_id, "Bob");
+    assert_eq!(
+        event["d"]["member"]["timeout_until"],
+        Value::Null,
+        "{event}"
+    );
+}

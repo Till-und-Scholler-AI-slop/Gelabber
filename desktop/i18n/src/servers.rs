@@ -136,6 +136,8 @@ crate::strings! {
     error_member_not_kicked = "Mitglied nicht entfernt." | "Member not removed.";
     error_member_not_banned = "Mitglied nicht gesperrt." | "Member not banned.";
     error_member_not_unbanned = "Mitglied nicht entsperrt." | "Member not unbanned.";
+    error_member_not_timed_out = "Auszeit nicht gegeben." | "Timeout not given.";
+    error_timeout_not_lifted = "Auszeit nicht aufgehoben." | "Timeout not lifted.";
     error_members_not_pruned = "Inaktive Mitglieder nicht entfernt." | "Inactive members not removed.";
     error_role_not_created = "Rolle nicht erstellt." | "Role not created.";
     error_role_not_saved = "Rolle nicht gespeichert." | "Role not saved.";
@@ -404,6 +406,16 @@ pub fn overview_picture_by(name: &str) -> String {
     match get() {
         Locale::De => format!("Bild von {name}"),
         Locale::En => format!("Picture from {name}"),
+    }
+}
+
+/// "Du hast eine Auszeit bis {Zeit}.": in place of the composer, and when a
+/// voice channel of the server is joined, while one's own timeout lasts
+/// (GEL-113). `time` is local, with the date when it is not today.
+pub fn timed_out_until(time: &str) -> String {
+    match get() {
+        Locale::De => format!("Du hast eine Auszeit bis {time}."),
+        Locale::En => format!("You have a timeout until {time}."),
     }
 }
 

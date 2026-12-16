@@ -170,6 +170,14 @@ export const servers = defineCatalog(
     "error.membersNotPruned": "Inaktive Mitglieder nicht entfernt.",
     "member.kicked": "{name} wurde entfernt",
     "member.banned": "{name} wurde gesperrt",
+    // A member's timeout (GEL-113); `{time}` is its end, with the date when
+    // it is not today.
+    "timeout.own": "Du hast eine Auszeit bis {time}.",
+    "timeout.mark": "Auszeit bis {time}",
+    "member.timedOut": "{name} hat eine Auszeit bis {time}",
+    "member.timeoutLifted": "Auszeit von {name} aufgehoben",
+    "error.timeoutNotGiven": "Auszeit nicht gegeben.",
+    "error.timeoutNotLifted": "Auszeit nicht aufgehoben.",
     "member.pruned": {
       one: "1 Mitglied entfernt",
       other: "{count} Mitglieder entfernt",
@@ -331,6 +339,12 @@ export const servers = defineCatalog(
     "error.membersNotPruned": "Inactive members not removed.",
     "member.kicked": "{name} was removed",
     "member.banned": "{name} was banned",
+    "timeout.own": "You have a timeout until {time}.",
+    "timeout.mark": "Timeout until {time}",
+    "member.timedOut": "{name} has a timeout until {time}",
+    "member.timeoutLifted": "{name}’s timeout lifted",
+    "error.timeoutNotGiven": "Timeout not given.",
+    "error.timeoutNotLifted": "Timeout not lifted.",
     "member.pruned": {
       one: "1 member removed",
       other: "{count} members removed",

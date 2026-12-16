@@ -285,6 +285,23 @@ impl Client {
         });
     }
 
+    /// A timeout of `seconds` for `user` (GEL-113); `reason` as in
+    /// [`Self::kick`]. The detail read again shows its end.
+    pub fn timeout_member(&self, server: Uuid, user: Uuid, seconds: u32, reason: String) {
+        let http = self.http().clone();
+        self.server_change(format!("timeout:{user}"), server, async move {
+            http.timeout(server, user, seconds, Some(&reason)).await
+        });
+    }
+
+    /// Ends `user`'s timeout before its time (GEL-113).
+    pub fn lift_timeout(&self, server: Uuid, user: Uuid) {
+        let http = self.http().clone();
+        self.server_change(format!("lift_timeout:{user}"), server, async move {
+            http.lift_timeout(server, user).await
+        });
+    }
+
     /// The info toast that names a removed member, read before the request
     /// goes: once it is through, the member is gone from the detail. Says
     /// nothing for someone this client does not know by name.

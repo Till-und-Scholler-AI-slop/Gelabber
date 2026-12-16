@@ -2,6 +2,7 @@ import type { ReactNode } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+import { formatUntil } from "../i18n/format.ts";
 import { useLocale } from "../i18n/locale.ts";
 import type { ServerDetail } from "../servers/types.ts";
 import type { VoiceFlags } from "./roster.ts";
@@ -698,6 +699,21 @@ describe("active media UI", () => {
     expect(html).toContain("Keine Berechtigung für Sprachkanäle.");
     expect(html).not.toMatch(/zuschauen|Zuschauen/);
     expect(html).toContain("Mikrofon testen");
+  });
+
+  // GEL-113: a timeout says until when in place of "Beitreten".
+  it("says until when a timeout keeps the user out", () => {
+    const until = new Date(Date.now() + 60 * 60_000).toISOString();
+    const html = renderToStaticMarkup(
+      <VoiceRoom
+        server={{ ...server, timeout_until: until }}
+        channelId="stage"
+        channelName="Stage"
+      />,
+    );
+    expect(html).not.toMatch(/>Beitreten<\/button>/);
+    expect(html).toContain(`Du hast eine Auszeit bis ${formatUntil(until)}.`);
+    expect(html).not.toContain("Keine Berechtigung für Sprachkanäle.");
   });
 
   it("shows no bar outside a call", () => {

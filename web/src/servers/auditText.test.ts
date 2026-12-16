@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { setLocale } from "../i18n/locale.ts";
 import { auditText } from "./auditText.ts";
@@ -19,7 +19,10 @@ const entry = (overrides: Partial<AuditEntry>): AuditEntry => ({
   ...overrides,
 });
 
-afterEach(() => setLocale("de", { persist: false }));
+afterEach(() => {
+  vi.useRealTimers();
+  setLocale("de", { persist: false });
+});
 
 describe("an audit entry's text", () => {
   it("says a rename in one sentence", () => {
@@ -85,6 +88,41 @@ describe("an audit entry's text", () => {
     expect(auditText(pruned).sentence).toBe(
       "Ada hat Bob wegen Inaktivität entfernt",
     );
+  });
+
+  it("names the end of a timeout given and who lifted one", () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date(2026, 11, 16, 9, 0));
+    const until = (day: number) =>
+      entry({
+        action: "member.timeout",
+        user: bob,
+        reason: "Spam",
+        changes: {
+          timeout_until: {
+            old: null,
+            new: new Date(2026, 11, day, 18, 30).toISOString(),
+          },
+        },
+      });
+    expect(auditText(until(16))).toEqual({
+      sentence: "Ada hat Bob eine Auszeit bis 18:30 Uhr gegeben",
+      changes: [],
+    });
+    expect(auditText(until(17)).sentence).toBe(
+      "Ada hat Bob eine Auszeit bis Do., 17. Dez., 18:30 Uhr gegeben",
+    );
+    const lifted = entry({ action: "member.timeout_lift", user: bob });
+    expect(auditText(lifted)).toEqual({
+      sentence: "Ada hat die Auszeit von Bob aufgehoben",
+      changes: [],
+    });
+
+    setLocale("en", { persist: false });
+    expect(auditText(until(16)).sentence).toBe(
+      "Ada gave Bob a timeout until 18:30",
+    );
+    expect(auditText(lifted).sentence).toBe("Ada lifted Bob’s timeout");
   });
 
   it("says Gelöschtes Konto for a deleted actor or member", () => {

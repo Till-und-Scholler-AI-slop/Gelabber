@@ -236,7 +236,7 @@ impl ApiError {
     }
 }
 
-const KNOWN_CODES: [&str; 51] = [
+const KNOWN_CODES: [&str; 52] = [
     "validation_failed",
     "bad_request",
     "unauthenticated",
@@ -288,6 +288,7 @@ const KNOWN_CODES: [&str; 51] = [
     "update_required",
     "too_many_mentions",
     "name_blocked",
+    "timed_out",
 ];
 
 /// The copy per error code, as web/src/auth/rules.ts (the auth catalog's
@@ -325,6 +326,7 @@ pub fn error_message(code: &str) -> &'static str {
         "invitation_invalid" => auth::error_invitation_invalid(),
         "account_disabled" => auth::error_account_disabled(),
         "server_blocked" => auth::error_server_blocked(),
+        "timed_out" => auth::error_timed_out(),
         "join_request_required" => auth::error_join_request_required(),
         "join_request_declined" => auth::error_join_request_declined(),
         "join_requests_full" => auth::error_join_requests_full(),

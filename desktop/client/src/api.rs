@@ -496,6 +496,36 @@ impl Http {
             .await
     }
 
+    /// A timeout for `user` (GEL-113), or a new end for the running one;
+    /// `reason` as in [`Http::kick`]. Answers the end.
+    pub async fn timeout(
+        &self,
+        server: Uuid,
+        user: Uuid,
+        seconds: u32,
+        reason: Option<&str>,
+    ) -> Result<TimeoutSet> {
+        let reason = reason.map(str::trim).filter(|r| !r.is_empty());
+        self.send(
+            Method::PUT,
+            &format!("/servers/{server}/members/{user}/timeout"),
+            &Timeout {
+                seconds,
+                reason: reason.map(str::to_owned),
+            },
+        )
+        .await
+    }
+
+    /// Lifts `user`'s timeout; also answers when none runs.
+    pub async fn lift_timeout(&self, server: Uuid, user: Uuid) -> Result<()> {
+        self.send_empty(
+            Method::DELETE,
+            &format!("/servers/{server}/members/{user}/timeout"),
+        )
+        .await
+    }
+
     /// How many members [`Self::prune`] would remove now.
     pub async fn prunable(&self, server: Uuid, prune: Prune) -> Result<PruneCount> {
         self.get(&format!(
@@ -1938,6 +1968,53 @@ mod tests {
                 format!("POST /api/servers/{s}/ban"),
                 format!(r#"{{"user_id":"{u}","delete_messages_seconds":604800}}"#),
             ),
+        ];
+        let seen = seen.lock();
+        assert_eq!(seen.len(), expected.len(), "{seen:?}");
+        for ((line, body), (want_line, want_body)) in seen.iter().zip(expected) {
+            assert_eq!(line, &format!("{want_line} HTTP/1.1"));
+            assert_eq!(body, &want_body, "{line}");
+        }
+    }
+
+    /// GEL-113: a timeout is a PUT of its length and the trimmed reason (a
+    /// blank one is left out) that answers the end; lifting is a DELETE.
+    #[test]
+    fn a_timeout_is_put_and_lifted() {
+        let runtime = tokio::runtime::Runtime::new().unwrap();
+        let (base, seen) = fake_api(|line| {
+            if line.starts_with("PUT ") {
+                (
+                    "200 OK",
+                    r#"{"timeout_until":"2026-12-16T15:00:00Z"}"#.to_owned(),
+                )
+            } else {
+                ("204 No Content", String::new())
+            }
+        });
+        let http = Http::new(&base).unwrap();
+        let (server, ada) = (Uuid::from_u128(1), Uuid::from_u128(4));
+        runtime.block_on(async {
+            let set = http
+                .timeout(server, ada, 600, Some("  Spam  "))
+                .await
+                .unwrap();
+            assert_eq!(
+                set.timeout_until,
+                "2026-12-16T15:00:00Z".parse::<Timestamp>().unwrap()
+            );
+            http.timeout(server, ada, 60, Some(" ")).await.unwrap();
+            http.lift_timeout(server, ada).await.unwrap();
+        });
+        let path = "/api/servers/00000000-0000-0000-0000-000000000001/members/\
+                    00000000-0000-0000-0000-000000000004/timeout";
+        let expected = [
+            (
+                format!("PUT {path}"),
+                r#"{"seconds":600,"reason":"Spam"}"#.to_owned(),
+            ),
+            (format!("PUT {path}"), r#"{"seconds":60}"#.to_owned()),
+            (format!("DELETE {path}"), String::new()),
         ];
         let seen = seen.lock();
         assert_eq!(seen.len(), expected.len(), "{seen:?}");

@@ -28,6 +28,7 @@ use std::collections::BTreeMap;
 use axum::http::header::RETRY_AFTER;
 use axum::http::{HeaderValue, StatusCode};
 use axum::response::{IntoResponse, Json, Response};
+use chrono::{DateTime, Utc};
 use serde::Serialize;
 use tracing::error;
 
@@ -171,6 +172,9 @@ pub enum ApiError {
     TooManyMentions { limit: u8 },
     /// 403: the caller's name contains a word the server blocks (GEL-154).
     NameBlocked,
+    /// 403: a moderator gave the caller a timeout in this server (GEL-113)
+    /// that suspends the flag; the body carries `until`.
+    TimedOut { until: DateTime<Utc> },
 }
 
 /// A server that keeps an account from being deleted (`owns_servers`).
@@ -204,6 +208,9 @@ pub struct ErrorBody {
     /// The ban's reason on `banned`, when it has one.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub reason: Option<String>,
+    /// When the caller's timeout ends, on `timed_out`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub until: Option<DateTime<Utc>>,
     /// The failed request's id, on a 5xx only (set by `into_response`).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub request_id: Option<String>,
@@ -264,6 +271,7 @@ impl ApiError {
             Self::AdministratorOwnerOnly => "administrator_owner_only",
             Self::TooManyMentions { .. } => "too_many_mentions",
             Self::NameBlocked => "name_blocked",
+            Self::TimedOut { .. } => "timed_out",
         }
     }
 
@@ -317,7 +325,7 @@ impl ApiError {
             | Self::OwnManageServer
             | Self::AdministratorOwnerOnly => StatusCode::FORBIDDEN,
             Self::TooManyMentions { .. } => StatusCode::UNPROCESSABLE_ENTITY,
-            Self::NameBlocked => StatusCode::FORBIDDEN,
+            Self::NameBlocked | Self::TimedOut { .. } => StatusCode::FORBIDDEN,
         }
     }
 
@@ -405,6 +413,7 @@ impl ApiError {
                 ));
             }
             Self::NameBlocked => "Your name is not allowed on this server.",
+            Self::TimedOut { .. } => "You have a timeout in this server.",
         };
         Cow::Borrowed(text)
     }
@@ -445,6 +454,10 @@ impl ApiError {
             Self::Banned { reason } => reason.clone(),
             _ => None,
         };
+        let until = match self {
+            Self::TimedOut { until } => Some(*until),
+            _ => None,
+        };
         ErrorBody {
             error: self.code(),
             message: self.message(),
@@ -455,6 +468,7 @@ impl ApiError {
             email,
             limit,
             reason,
+            until,
             request_id: None,
         }
     }
@@ -546,6 +560,18 @@ mod tests {
         );
         assert_eq!(err.status(), StatusCode::UNPROCESSABLE_ENTITY);
         assert!(ApiError::NotFound.body().limit.is_none());
+    }
+
+    #[test]
+    fn timed_out_names_the_end() {
+        let until = "2026-12-16T18:30:00Z".parse::<DateTime<Utc>>().unwrap();
+        let err = ApiError::TimedOut { until };
+        let json = serde_json::to_value(err.body()).unwrap();
+        assert_eq!(json["error"], "timed_out");
+        assert_eq!(json["message"], "You have a timeout in this server.");
+        assert_eq!(json["until"], "2026-12-16T18:30:00Z");
+        assert_eq!(err.status(), StatusCode::FORBIDDEN);
+        assert!(ApiError::NotFound.body().until.is_none());
     }
 
     #[test]

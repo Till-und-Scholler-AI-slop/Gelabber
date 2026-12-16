@@ -92,7 +92,8 @@ pub struct ServerView {
     pub icon_url: Option<String>,
     pub created_at: DateTime<Utc>,
     pub role: Role,
-    /// The caller's effective flags.
+    /// The caller's effective flags, as their roles grant them: a timeout
+    /// leaves them as they are.
     pub permissions: Permissions,
     /// The mask every non-owner member holds (editable by `manage_server`).
     pub member_permissions: Permissions,
@@ -100,6 +101,8 @@ pub struct ServerView {
     /// can explain, and everything but leaving and deleting answers
     /// `403 server_blocked`.
     pub blocked: bool,
+    /// When the caller's timeout ends (GEL-113); `None` without one.
+    pub timeout_until: Option<DateTime<Utc>>,
 }
 
 impl From<Membership> for ServerView {
@@ -117,6 +120,7 @@ impl From<Membership> for ServerView {
             permissions,
             member_permissions: m.server.member_permissions,
             blocked,
+            timeout_until: m.timeout_until,
         }
     }
 }
@@ -134,6 +138,9 @@ pub struct MemberRow {
     pub avatar_decoration: Option<String>,
     /// The member's custom roles, by position.
     pub role_ids: Vec<Uuid>,
+    /// When the member's timeout ends (GEL-113). Only moderators and the
+    /// member themselves get it; `None` for everyone else.
+    pub timeout_until: Option<DateTime<Utc>>,
 }
 
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]
@@ -275,15 +282,21 @@ async fn load_detail(db: &PgPool, member: Membership) -> Result<ServerDetail, Ap
         roles::list(db, server_id),
     )?;
     let (categories, channels) = visible_to(&member, categories, channels);
+    let moderates = member.can(Permission::ModerateMembers);
     let members = members
         .into_iter()
-        .map(|user| Member {
-            role: if user.user_id == owner_id {
-                Role::Owner
-            } else {
-                Role::Member
-            },
-            user,
+        .map(|mut user| {
+            if !moderates && user.user_id != member.user_id {
+                user.timeout_until = None;
+            }
+            Member {
+                role: if user.user_id == owner_id {
+                    Role::Owner
+                } else {
+                    Role::Member
+                },
+                user,
+            }
         })
         .collect();
     Ok(ServerDetail {
@@ -328,7 +341,10 @@ macro_rules! member_rows {
              ARRAY(SELECT mr.role_id FROM server_member_roles mr \
                      JOIN server_roles r ON r.id = mr.role_id \
                     WHERE mr.server_id = m.server_id AND mr.user_id = m.user_id \
-                    ORDER BY r.position, r.id) AS role_ids \
+                    ORDER BY r.position, r.id) AS role_ids, \
+             (SELECT t.until FROM server_timeouts t \
+               WHERE t.server_id = m.server_id AND t.user_id = m.user_id \
+                 AND t.until > now()) AS timeout_until \
          FROM server_members m JOIN users u ON u.id = m.user_id \
          WHERE m.server_id = $1"
     };
@@ -377,9 +393,14 @@ pub(crate) async fn publish_joined(state: &AppState, server_id: Uuid, user_id: U
             return;
         }
     };
-    // Joining never makes the owner: the owner created the server.
+    // Joining never makes the owner: the owner created the server. Every
+    // member gets the event, so it names no timeout a rejoin kept; the
+    // moderators' next detail read does.
     let member = Member {
-        user: row,
+        user: MemberRow {
+            timeout_until: None,
+            ..row
+        },
         role: Role::Member,
     };
     if let Err(err) = publish_server(
@@ -686,6 +707,13 @@ pub(crate) async fn hand_over(
     if !is_member || !account_usable(tx, target_id).await? {
         return Ok(None);
     }
+    // The owner holds every flag; a timeout would come back with a handover
+    // away from them.
+    sqlx::query("DELETE FROM server_timeouts WHERE server_id = $1 AND user_id = $2")
+        .bind(server_id)
+        .bind(target_id)
+        .execute(&mut *tx)
+        .await?;
     Ok(Some(
         sqlx::query_as::<_, ServerRow>(
             "UPDATE servers SET owner_id = $2, updated_at = now() WHERE id = $1 \

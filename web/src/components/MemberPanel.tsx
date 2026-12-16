@@ -10,6 +10,8 @@ import type { User } from "../auth/types.ts";
 import { useT } from "../i18n/catalog.ts";
 import { members as membersCatalog } from "../i18n/catalogs/members.ts";
 import { roles as rolesCatalog } from "../i18n/catalogs/roles.ts";
+import { servers as serversCatalog } from "../i18n/catalogs/servers.ts";
+import { formatUntil } from "../i18n/format.ts";
 import { useCurrentLocale } from "../i18n/locale.ts";
 import {
   accessOf,
@@ -17,6 +19,7 @@ import {
   nameColor,
   roleListSummary,
 } from "../servers/roles.ts";
+import { useActiveTimeout } from "../servers/timeout.ts";
 import type { Channel, Member, ServerDetail } from "../servers/types.ts";
 import {
   EMPTY_LIVE,
@@ -32,7 +35,7 @@ import {
   usePresenceStore,
   type PresenceGroup,
 } from "../ws/live.ts";
-import { CrownIcon, LiveIcon, UsersIcon } from "./Icons.tsx";
+import { ClockIcon, CrownIcon, LiveIcon, UsersIcon } from "./Icons.tsx";
 import {
   groupMembers,
   memberListRows,
@@ -399,8 +402,14 @@ function MemberRow({
 }) {
   const t = useT(membersCatalog);
   const tr = useT(rolesCatalog);
+  const ts = useT(serversCatalog);
   const serverId = server.id;
   const self = listed.user_id === me;
+  // Only moderators get others' ends, and everyone their own (GEL-113).
+  const timeout = useActiveTimeout(listed.timeout_until);
+  const timeoutMark = timeout
+    ? ts("timeout.mark", { time: formatUntil(timeout) })
+    : null;
   const owner = listed.role === "owner" || listed.user_id === server.owner_id;
   // Your own row follows your edits without a refetch.
   const member =
@@ -414,9 +423,10 @@ function MemberRow({
           avatar_decoration: meUser.avatar_decoration,
         }
       : listed;
-  const label = t(owner ? "row.ownerProfileLabel" : "row.profileLabel", {
+  const profileLabel = t(owner ? "row.ownerProfileLabel" : "row.profileLabel", {
     name: member.name,
   });
+  const label = timeoutMark ? `${profileLabel}, ${timeoutMark}` : profileLabel;
   const flags = flagsFor(roster, serverId, member.user_id, me, session);
   const isLive = isLiveIn(live, member.user_id);
   return (
@@ -448,6 +458,11 @@ function MemberRow({
               <CrownIcon size={14} />
             </span>
           )}
+          {timeoutMark ? (
+            <span className="member-timeout" title={timeoutMark}>
+              <ClockIcon size={14} />
+            </span>
+          ) : null}
           {self && <small> · {t("row.you")}</small>}
         </strong>
         {/* The group's heading says who is online; a row repeats only what

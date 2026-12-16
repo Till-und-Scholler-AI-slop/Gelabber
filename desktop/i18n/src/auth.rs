@@ -292,6 +292,10 @@ crate::strings! {
     error_account_disabled = "Dieses Konto ist gesperrt." | "This account has been disabled.";
     error_server_blocked = "Dieser Server wurde vom Betreiber gesperrt."
         | "This server has been blocked by the operator.";
+    /// A write, reaction or voice join during one's own timeout (GEL-113)
+    /// that this client did not know of yet; once it does, the sentence
+    /// names the end (`servers::timed_out_until`).
+    error_timed_out = "Du hast in diesem Server eine Auszeit." | "You have a timeout in this server.";
     error_join_request_required = "Diesem Server trittst du nur auf Anfrage bei."
         | "This server can only be joined by request.";
     error_join_request_declined = "Deine Anfrage wurde nicht angenommen. Du kannst in ein paar Tagen wieder anfragen."
