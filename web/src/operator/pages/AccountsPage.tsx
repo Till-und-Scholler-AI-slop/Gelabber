@@ -20,6 +20,7 @@ import {
   RowMenuButton,
   SEARCH_DEBOUNCE_MS,
   SearchField,
+  Until,
 } from "../parts.tsx";
 import { usePaging } from "../paging.ts";
 import { useOperatorAccounts, useOperatorOverview } from "../queries.ts";
@@ -199,6 +200,9 @@ export function AccountTable({
                 >
                   {t(`accounts.status.${account.status}`)}
                 </Badge>
+                {account.status === "disabled" ? (
+                  <Until at={account.disabled_until} />
+                ) : null}
                 {account.deletion_due_on ? (
                   <div
                     className="operator-due"

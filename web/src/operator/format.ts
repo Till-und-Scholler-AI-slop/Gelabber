@@ -75,6 +75,14 @@ export function formatWhen(
   return formatRelative(Math.round(diff / (365 * DAY)), "year", auto);
 }
 
+/** A `datetime-local` value as RFC 3339 in UTC; `null` when empty or not
+ * a time. */
+export function utcInstant(local: string): string | null {
+  if (!local) return null;
+  const at = new Date(local);
+  return Number.isNaN(at.getTime()) ? null : at.toISOString();
+}
+
 /**
  * A language code as the interface names it: "de" is "Deutsch" in German and
  * "German" in English. An unknown code stays as it is.

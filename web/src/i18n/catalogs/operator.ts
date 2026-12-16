@@ -33,6 +33,8 @@ export const operator = defineCatalog(
     "pager.label": "Seiten",
     "pager.range": "{from}–{to} von {total}",
     "row.menuLabel": "Aktionen für {name}",
+    // A measure that ends on its own (GEL-176), beside its state.
+    "row.until": "bis {date}",
     "servers.searchLabel": "Server oder Inhaber suchen",
     "servers.filterLabel": "Server filtern",
     "servers.filter.all": "Alle",
@@ -129,7 +131,11 @@ export const operator = defineCatalog(
     "dialogs.blockTitle": "{name} sperren?",
     "dialogs.blockMessage":
       "Alle Mitglieder verlieren sofort den Zugang, auch in Sprachkanälen. Mitglieder können den Server noch verlassen, der Inhaber kann ihn löschen. Offene Meldungen zu ihm gelten als erledigt.",
-    "dialogs.blockReason": "Grund",
+    // Blocking, delisting and disabling (GEL-176).
+    "dialogs.reason": "Grund",
+    "dialogs.reasonHint":
+      "Die betroffene Person sieht diesen Grund und bekommt ihn per E-Mail.",
+    "dialogs.until": "Endet am (optional)",
     "dialogs.reasonRequired": "Ein Grund ist nötig.",
     "dialogs.tooLong": "Höchstens {max} Zeichen.",
     "dialogs.unblockTitle": "Sperre von {name} aufheben?",
@@ -142,7 +148,6 @@ export const operator = defineCatalog(
     "toasts.blocked": "{name} ist gesperrt.",
     "toasts.unblocked": "Die Sperre von {name} ist aufgehoben.",
     "toasts.dismissed": "Die Meldung ist erledigt.",
-    "toasts.delistFailed": "Nicht aus dem Verzeichnis genommen.",
     "toasts.relistFailed": "Nicht wieder zugelassen.",
     "toasts.unblockFailed": "Sperre nicht aufgehoben.",
     "toasts.serverGone": "Den Server gibt es nicht mehr.",
@@ -265,7 +270,6 @@ export const operator = defineCatalog(
     "dialogs.disableTitle": "{name} sperren?",
     "dialogs.disableMessage":
       "Das Konto wird sofort überall abgemeldet und kann sich nicht mehr anmelden. Server, die ihm gehören, bleiben, wie sie sind.",
-    "dialogs.disableReason": "Grund (optional)",
     "dialogs.enableTitle": "{name} entsperren?",
     "dialogs.enableMessage": "Das Konto kann sich danach wieder anmelden.",
     "dialogs.resendTitle": "Bestätigungsmail an {name} senden?",
@@ -453,6 +457,7 @@ export const operator = defineCatalog(
     "pager.label": "Pages",
     "pager.range": "{from}–{to} of {total}",
     "row.menuLabel": "Actions for {name}",
+    "row.until": "until {date}",
     "servers.searchLabel": "Search servers or owners",
     "servers.filterLabel": "Filter servers",
     "servers.filter.all": "All",
@@ -551,7 +556,10 @@ export const operator = defineCatalog(
     "dialogs.blockTitle": "Block {name}?",
     "dialogs.blockMessage":
       "Every member loses access at once, voice channels included. Members can still leave the server, and the owner can delete it. Its open reports count as resolved.",
-    "dialogs.blockReason": "Reason",
+    "dialogs.reason": "Reason",
+    "dialogs.reasonHint":
+      "The person affected sees this reason and gets it by email.",
+    "dialogs.until": "Ends on (optional)",
     "dialogs.reasonRequired": "A reason is required.",
     "dialogs.tooLong": "At most {max} characters.",
     "dialogs.unblockTitle": "Lift the block on {name}?",
@@ -564,7 +572,6 @@ export const operator = defineCatalog(
     "toasts.blocked": "{name} is blocked.",
     "toasts.unblocked": "The block on {name} is lifted.",
     "toasts.dismissed": "The report is resolved.",
-    "toasts.delistFailed": "Not removed from the directory.",
     "toasts.relistFailed": "Not allowed again.",
     "toasts.unblockFailed": "Block not lifted.",
     "toasts.serverGone": "That server no longer exists.",
@@ -686,7 +693,6 @@ export const operator = defineCatalog(
     "dialogs.disableTitle": "Disable {name}?",
     "dialogs.disableMessage":
       "The account is signed out everywhere at once and can no longer sign in. Servers it owns stay as they are.",
-    "dialogs.disableReason": "Reason (optional)",
     "dialogs.enableTitle": "Enable {name}?",
     "dialogs.enableMessage": "The account can sign in again afterwards.",
     "dialogs.resendTitle": "Send a confirmation email to {name}?",

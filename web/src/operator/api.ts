@@ -13,6 +13,7 @@ import type {
   Invitation,
   InvitationPage,
   InvitationQuery,
+  MeasureInput,
   NoticeInput,
   OperatorFeedback,
   OperatorFeedbackMessage,
@@ -72,10 +73,10 @@ export const updatePreferences = (input: OperatorPreferences) =>
 export const listAccounts = (query: AccountQuery, signal?: AbortSignal) =>
   api<AccountPage>(`/operator/accounts${searchOf(query)}`, { signal });
 
-export const disableAccount = (id: string, reason?: string) =>
+export const disableAccount = (id: string, input: MeasureInput) =>
   api<Account>(`/operator/accounts/${id}/disable`, {
     method: "POST",
-    body: reason ? { reason } : {},
+    body: input,
   });
 
 export const enableAccount = (id: string) =>
@@ -99,20 +100,19 @@ export const deleteAccount = (id: string, input: DeleteAccountInput) =>
 export const listServerAdmins = (query: ServerQuery, signal?: AbortSignal) =>
   api<ServerAdminPage>(`/operator/servers${searchOf(query)}`, { signal });
 
-export const delistServer = (id: string, reason?: string) =>
+export const delistServer = (id: string, input: MeasureInput) =>
   api<ServerAdmin>(`/operator/servers/${id}/delist`, {
     method: "POST",
-    body: reason ? { reason } : {},
+    body: input,
   });
 
 export const relistServer = (id: string) =>
   api<ServerAdmin>(`/operator/servers/${id}/relist`, { method: "POST" });
 
-/** `reason` is required, 1 to 500 characters. */
-export const blockServer = (id: string, reason: string) =>
+export const blockServer = (id: string, input: MeasureInput) =>
   api<ServerAdmin>(`/operator/servers/${id}/block`, {
     method: "POST",
-    body: { reason },
+    body: input,
   });
 
 export const unblockServer = (id: string) =>

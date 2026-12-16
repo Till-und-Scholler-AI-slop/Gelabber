@@ -10,9 +10,12 @@ const fixture = vi.hoisted(() => ({
   notify: vi.fn(),
   notifyError: vi.fn(),
   api: {
-    disableAccount: vi.fn<(id: string, reason?: string) => Promise<unknown>>(
-      async () => ({}),
-    ),
+    disableAccount: vi.fn<
+      (
+        id: string,
+        input: { reason: string; until: string | null },
+      ) => Promise<unknown>
+    >(async () => ({})),
     enableAccount: vi.fn<(id: string) => Promise<unknown>>(async () => ({})),
     resendConfirmation: vi.fn<(id: string) => Promise<unknown>>(
       async () => ({}),
@@ -202,24 +205,29 @@ describe("account row menu", () => {
 });
 
 describe("account actions", () => {
-  it("disables with an optional reason from the dialog", async () => {
+  it("disables with the reason and end from the dialog (GEL-176)", async () => {
     const refresh = vi.fn();
     const request = disableRequest(account, refresh);
     expect(request).toMatchObject({
       title: "Tom sperren?",
-      label: "Grund (optional)",
+      label: "Grund",
+      hint: "Die betroffene Person sieht diesen Grund und bekommt ihn per E-Mail.",
       field: "reason",
-      required: false,
+      required: true,
+      until: true,
       danger: true,
       confirmLabel: "Konto sperren",
     });
-    await request.submit("");
-    expect(fixture.api.disableAccount).toHaveBeenLastCalledWith(
-      "u1",
-      undefined,
-    );
-    await request.submit("Spam");
-    expect(fixture.api.disableAccount).toHaveBeenLastCalledWith("u1", "Spam");
+    await request.submit("Spam", null);
+    expect(fixture.api.disableAccount).toHaveBeenLastCalledWith("u1", {
+      reason: "Spam",
+      until: null,
+    });
+    await request.submit("Spam", "2027-01-31T23:00:00.000Z");
+    expect(fixture.api.disableAccount).toHaveBeenLastCalledWith("u1", {
+      reason: "Spam",
+      until: "2027-01-31T23:00:00.000Z",
+    });
     expect(fixture.notify).toHaveBeenCalledWith("Tom ist gesperrt.");
     expect(refresh).toHaveBeenCalledTimes(2);
   });
@@ -227,7 +235,9 @@ describe("account actions", () => {
   it("keeps the disable dialog's error for the dialog", async () => {
     const refresh = vi.fn();
     fixture.api.disableAccount.mockRejectedValueOnce(new Error("403"));
-    await expect(disableRequest(account, refresh).submit("")).rejects.toThrow();
+    await expect(
+      disableRequest(account, refresh).submit("Spam", null),
+    ).rejects.toThrow();
     expect(fixture.notify).not.toHaveBeenCalled();
     expect(refresh).toHaveBeenCalledOnce();
   });

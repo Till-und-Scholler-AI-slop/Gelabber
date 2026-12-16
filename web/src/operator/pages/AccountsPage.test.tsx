@@ -1,6 +1,7 @@
 import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+import { formatDate } from "../../i18n/format.ts";
 import { setLocale } from "../../i18n/locale.ts";
 import type { Account, AccountPage, AccountQuery } from "../types.ts";
 
@@ -134,6 +135,20 @@ describe("Konten page", () => {
     );
     expect(html).toContain('aria-label="Aktionen für Tom"');
     expect(html).toContain('data-label="E-Mail"');
+  });
+
+  it("says until when a disabling lasts (GEL-176)", () => {
+    const until = "2027-01-31T23:00:00Z";
+    fixture.result = {
+      data: page([
+        account({ status: "disabled", disabled_until: until }),
+        account({ id: "mira", name: "Mira", status: "disabled" }),
+      ]),
+    };
+    const body = text(render());
+    const date = formatDate(until, { dateStyle: "medium", timeStyle: "short" });
+    expect(body).toContain(`Gesperrt bis ${date}`);
+    expect(body.match(/ bis /g)).toHaveLength(1);
   });
 
   it("marks an operator, whose own row has no menu", () => {
