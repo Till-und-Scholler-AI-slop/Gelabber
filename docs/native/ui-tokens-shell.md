@@ -555,8 +555,7 @@ Server menu popup (`ChannelSidebar.tsx:220-278`, `index.css:713-748`, `shell.css
   A member without `manage_channels` reads "Für dich gibt es hier noch keine
   Kanäle." instead (GEL-261), and one who sees no channel because none of
   their roles, "Alle Mitglieder" included, holds `view_channels` (GEL-103; not
-  the owner or an administrator; a server before v0.19 or one that has not
-  named its version shows its channels to everyone) reads "Keine deiner Rollen
+  the owner or an administrator) reads "Keine deiner Rollen
   erlaubt dir, Kanäle zu sehen. Frag jemanden, der den Server verwaltet." in
   the same style, without the "Kanal erstellen" button even where they manage
   channels (desktop `Server::views_channels`).
