@@ -99,11 +99,7 @@ export function previewDetail(
     categories: detail.categories.filter(
       (category) =>
         holds(channels, category.id) ||
-        (!holds(hidden, category.id) &&
-          sees({
-            limited: category.limited ?? false,
-            role_ids: category.role_ids ?? [],
-          })),
+        (!holds(hidden, category.id) && sees(category)),
     ),
     members: detail.members.map((member) =>
       member.user_id === me ? { ...member, role: "member", role_ids } : member,

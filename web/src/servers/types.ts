@@ -53,19 +53,18 @@ export type Server = {
 
 /** A category carries a channel's two role lists (GEL-95): new channels in
  * it start with them, and "Auch auf … übertragen" sets them on its
- * channels. Absent from a server before v0.19: open to everyone (remove in
- * v0.20). */
+ * channels. */
 export type Category = {
   id: string;
   server_id: string;
   name: string;
   created_at: string;
   /** Who sees new channels, as `Channel.limited`. */
-  limited?: boolean;
-  role_ids?: string[];
+  limited: boolean;
+  role_ids: string[];
   /** Who writes or speaks in new channels, as `Channel.send_limited`. */
-  send_limited?: boolean;
-  send_role_ids?: string[];
+  send_limited: boolean;
+  send_role_ids: string[];
 };
 
 export type Channel = {

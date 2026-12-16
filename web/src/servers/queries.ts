@@ -873,7 +873,16 @@ export function createCategoryOptions(client: QueryClient, serverId: string) {
       if (!stamp) return;
       const tmp = tmpId();
       const pending: Category = patchCategory(
-        { id: tmp, server_id: serverId, name: "", created_at: now() },
+        {
+          id: tmp,
+          server_id: serverId,
+          name: "",
+          created_at: now(),
+          limited: false,
+          role_ids: [],
+          send_limited: false,
+          send_role_ids: [],
+        },
         input,
       );
       patchDetail(
@@ -911,11 +920,7 @@ export function createCategoryOptions(client: QueryClient, serverId: string) {
 function patchCategory(c: Category, patch: UpdateCategoryInput): Category {
   const { limited, role_ids, send_limited, send_role_ids } = {
     ...c,
-    ...patchAccess(
-      { limited: c.limited ?? false, role_ids: c.role_ids ?? [] },
-      c,
-      patch,
-    ),
+    ...patchAccess(c, c, patch),
   };
   return {
     ...c,
@@ -931,11 +936,11 @@ function patchCategory(c: Category, patch: UpdateCategoryInput): Category {
  * exactly them, so its single members go (GEL-99). */
 const alignChannel = (ch: Channel, category: Category): Channel => ({
   ...ch,
-  limited: category.limited ?? false,
-  role_ids: category.role_ids ?? [],
+  limited: category.limited,
+  role_ids: category.role_ids,
   member_ids: [],
-  send_limited: category.send_limited ?? false,
-  send_role_ids: category.send_role_ids ?? [],
+  send_limited: category.send_limited,
+  send_role_ids: category.send_role_ids,
 });
 
 /**

@@ -73,6 +73,10 @@ const category = (id: string, name: string): Category => ({
   server_id: "s1",
   name,
   created_at,
+  limited: false,
+  role_ids: [],
+  send_limited: false,
+  send_role_ids: [],
 });
 const channel = (
   id: string,
