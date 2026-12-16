@@ -237,6 +237,9 @@ crate::strings! {
     invite_already_member = "Du bist bereits Mitglied von" | "You’re already a member of";
     invite_invited_to = "Einladung zu" | "Invitation to";
     invite_banned_title = "Kein Zutritt" | "No entry";
+    /// Under a ban's reason, if it has one (GEL-118).
+    invite_banned_lift = "Nur die Moderatoren dieses Servers können die Sperre aufheben."
+        | "Only this server’s moderators can lift the ban.";
     invite_dead_title = "Einladung nicht nutzbar" | "Invite can’t be used";
     invite_not_found = "Dieser Einladungslink existiert nicht oder wurde widerrufen."
         | "This invite link doesn’t exist or has been revoked.";
@@ -482,6 +485,15 @@ pub fn page_resend_in(seconds: u64) -> String {
 }
 
 /// `invite.members`.
+/// "Grund: {reason}": why the account is banned, on the invite page and
+/// card (GEL-118).
+pub fn invite_banned_reason(reason: &str) -> String {
+    match get() {
+        Locale::De => format!("Grund: {reason}"),
+        Locale::En => format!("Reason: {reason}"),
+    }
+}
+
 pub fn invite_members(count: u64) -> String {
     let n = crate::intl::count(count);
     match get() {

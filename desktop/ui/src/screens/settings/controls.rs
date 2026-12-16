@@ -14,6 +14,7 @@ use egui::{
 use parking_lot::Mutex;
 
 use crate::icons::{self, Icon};
+use crate::screens::shell::overlays::confirm::Moderation;
 use crate::text::{self, Block, TextStyle};
 use crate::theme::{Theme, corner, mix};
 use crate::widgets::{
@@ -609,9 +610,14 @@ pub fn select_takes_escape(ctx: &egui::Context, id: &str) -> bool {
     {
         return false;
     }
+    close_select(ctx, id);
+    true
+}
+
+/// Closes the list of the [`select`] named `id`.
+pub fn close_select(ctx: &egui::Context, id: &str) {
     let open_id = scoped(ctx, Id::unique(("gelabber-select-open", id)));
     ctx.data_mut(|d| d.insert_temp(open_id, false));
-    true
 }
 
 pub fn select(
@@ -1075,9 +1081,8 @@ pub struct Confirm {
     pub label: String,
     /// `tone: "neutral"`: a primary confirm button instead of danger.
     pub neutral: bool,
-    /// A kick or ban: the reason typed so far, for the audit log
-    /// (GEL-140); `None` asks for none.
-    pub reason: Option<String>,
+    /// A kick or ban: what was filled in so far; `None` asks for nothing.
+    pub moderation: Option<Moderation>,
 }
 
 impl Confirm {
@@ -1088,31 +1093,32 @@ impl Confirm {
             message: message.map(str::to_owned),
             label: label.into(),
             neutral: false,
-            reason: None,
+            moderation: None,
         }
     }
 
-    /// A kick or ban: [`Confirm::danger`] with the optional reason field;
-    /// [`answer_with_reason`] reads it back.
+    /// A kick or ban: [`Confirm::danger`] with the fields of `moderation`;
+    /// [`answer_moderation`] reads them back.
     pub fn moderation(
         key: &str,
         title: impl Into<String>,
         message: Option<&str>,
         label: &str,
+        moderation: Moderation,
     ) -> Self {
         Self {
-            reason: Some(String::new()),
+            moderation: Some(moderation),
             ..Self::danger(key, title, message, label)
         }
     }
 }
 
-/// An answered question: its key, yes or no, and the reason typed.
+/// An answered question: its key, yes or no, and what was filled in.
 #[derive(Clone)]
 struct Answered {
     key: String,
     yes: bool,
-    reason: Option<String>,
+    moderation: Option<Moderation>,
 }
 
 #[derive(Clone, Default)]
@@ -1139,18 +1145,18 @@ pub fn ask(ctx: &egui::Context, confirm: Confirm) {
 
 /// The answer to the question asked with `key`, once, when there is one.
 pub fn answer(ctx: &egui::Context, key: &str) -> Option<bool> {
-    answer_with_reason(ctx, key).map(|(yes, _)| yes)
+    answer_moderation(ctx, key).map(|(yes, _)| yes)
 }
 
-/// [`answer`] with the reason typed into a [`Confirm::moderation`].
-pub fn answer_with_reason(ctx: &egui::Context, key: &str) -> Option<(bool, String)> {
+/// [`answer`] with what was filled into a [`Confirm::moderation`].
+pub fn answer_moderation(ctx: &egui::Context, key: &str) -> Option<(bool, Moderation)> {
     let slot = confirm_slot(ctx);
     let mut s = slot.lock();
     if s.answered.as_ref().is_some_and(|a| a.key == key) {
         return s
             .answered
             .take()
-            .map(|a| (a.yes, a.reason.unwrap_or_default()));
+            .map(|a| (a.yes, a.moderation.unwrap_or_default()));
     }
     None
 }
@@ -1164,7 +1170,7 @@ pub fn answer_for_test(ctx: &egui::Context, key: &str, yes: bool) {
     s.answered = Some(Answered {
         key: key.to_owned(),
         yes,
-        reason: None,
+        moderation: None,
     });
 }
 
@@ -1188,10 +1194,15 @@ pub fn show_confirm(ctx: &egui::Context) {
     };
     // The workspace's ConfirmDialog: starts on "Abbrechen" unless neutral,
     // so Enter answers with the focused button.
-    let result = match &mut q.reason {
-        Some(reason) => {
-            confirm::moderation_dialog(ctx, &q.title, q.message.as_deref(), &q.label, reason, false)
-        }
+    let result = match &mut q.moderation {
+        Some(moderation) => confirm::moderation_dialog(
+            ctx,
+            &q.title,
+            q.message.as_deref(),
+            &q.label,
+            moderation,
+            false,
+        ),
         None => confirm::dialog(
             ctx,
             &q.title,
@@ -1208,15 +1219,15 @@ pub fn show_confirm(ctx: &egui::Context) {
             s.answered = Some(Answered {
                 key: q.key,
                 yes,
-                reason: q.reason,
+                moderation: q.moderation,
             });
         }
-        // The reason typed this frame stays with the open question.
+        // What was filled in this frame stays with the open question.
         None => {
             if let Some(open) = &mut s.open
                 && open.key == q.key
             {
-                open.reason = q.reason;
+                open.moderation = q.moderation;
             }
         }
     }

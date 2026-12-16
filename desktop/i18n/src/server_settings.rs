@@ -205,6 +205,8 @@ crate::strings! {
     bans_unban_message = "Ein Beitritt per Einladungslink ist dann wieder möglich."
         | "They can then join again with an invite link.";
     bans_unban = "Entsperren" | "Unban";
+    /// [`bans_banned_by`] for a ban whose issuer's account is gone (GEL-118).
+    bans_deleted_account = "Gesperrt von einem gelöschten Konto" | "Banned by a deleted account";
 
     danger_owner_hint = "Löscht Kanäle, Kategorien, Nachrichten, Einladungen und Mitgliedschaften endgültig."
         | "Permanently deletes channels, categories, messages, invites and memberships.";
@@ -464,6 +466,22 @@ pub fn members_via_invite(code: &str, inviter: Option<&str>) -> String {
         (Locale::En, Some(name)) => format!("Invite {code} by {name}"),
         (Locale::De, None) => format!("Einladung {code}"),
         (Locale::En, None) => format!("Invite {code}"),
+    }
+}
+
+/// "Gesperrt von {name}": who banned, in the ban list (GEL-118).
+pub fn bans_banned_by(name: &str) -> String {
+    match get() {
+        Locale::De => format!("Gesperrt von {name}"),
+        Locale::En => format!("Banned by {name}"),
+    }
+}
+
+/// "Grund: {reason}": why, in the ban list (GEL-118).
+pub fn bans_reason(reason: &str) -> String {
+    match get() {
+        Locale::De => format!("Grund: {reason}"),
+        Locale::En => format!("Reason: {reason}"),
     }
 }
 

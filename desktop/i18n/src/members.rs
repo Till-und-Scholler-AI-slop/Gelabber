@@ -37,6 +37,13 @@ crate::strings! {
     /// The kick and ban questions' field; the reason shows in the audit
     /// log (GEL-140).
     moderation_reason_label = "Grund (optional)" | "Reason (optional)";
+    /// The ban question's choice of how far back the member's messages
+    /// are deleted (GEL-118).
+    moderation_delete_messages = "Nachrichten löschen" | "Delete messages";
+    moderation_delete_none = "Keine" | "None";
+    moderation_delete_hour = "Letzte Stunde" | "Last hour";
+    moderation_delete_day = "Letzte 24 Stunden" | "Last 24 hours";
+    moderation_delete_week = "Letzte 7 Tage" | "Last 7 days";
 }
 
 /// A member row's accessible name and tooltip.

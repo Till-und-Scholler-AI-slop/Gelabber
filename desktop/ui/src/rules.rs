@@ -630,6 +630,8 @@ pub struct Failure {
     pub network: Option<NetworkFault>,
     /// The server's mention limit a `too_many_mentions` names (GEL-154).
     pub limit: Option<u16>,
+    /// Why the caller is banned, on a `banned` (GEL-118).
+    pub ban_reason: Option<String>,
 }
 
 impl Failure {
@@ -644,6 +646,7 @@ impl Failure {
             } => Self {
                 retry_after: *retry_after,
                 limit: *limit,
+                ban_reason: error.ban_reason().map(str::to_owned),
                 reference: error.reference().map(str::to_owned),
                 code: if code.is_empty() {
                     "internal".into()
@@ -1280,6 +1283,7 @@ mod tests {
             request_id: None,
             scope: None,
             limit: None,
+            reason: None,
         }
     }
 
@@ -1326,7 +1330,7 @@ mod tests {
 
     fn with_id(mut error: ApiError, id: &str) -> ApiError {
         if let ApiError::Api { request_id, .. } = &mut error {
-            *request_id = Some(id.into());
+            *request_id = Some(Box::new(id.into()));
         }
         error
     }
