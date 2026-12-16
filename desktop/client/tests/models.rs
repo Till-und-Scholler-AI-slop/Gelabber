@@ -1277,7 +1277,26 @@ fn operator_flags_registration_and_admission_codes() {
     blocked["blocked"] = true.into();
     let read: Server = serde_json::from_value(blocked.clone()).unwrap();
     assert!(read.blocked);
+    // A server before v0.20 sends no `block`.
+    assert_eq!(read.block, None);
     assert_eq!(serde_json::to_value(&read).unwrap(), blocked);
+    // From v0.20 on the block names its reason, end and contact (GEL-176).
+    blocked["block"] = json!({"reason": "Spam im Verzeichnis",
+        "until": "2027-01-31T23:00:00Z", "contact": "mailto:abuse@example.org"});
+    let read: Server = serde_json::from_value(blocked.clone()).unwrap();
+    let block = read.block.clone().unwrap();
+    assert_eq!(block.reason.as_deref(), Some("Spam im Verzeichnis"));
+    assert_eq!(block.until, Some("2027-01-31T23:00:00Z".parse().unwrap()));
+    assert_eq!(block.contact.as_deref(), Some("mailto:abuse@example.org"));
+    assert_eq!(serde_json::to_value(&read).unwrap(), blocked);
+    blocked["block"] = json!({"reason": null, "until": null, "contact": null});
+    let read: Server = serde_json::from_value(blocked.clone()).unwrap();
+    assert_eq!(read.block, Some(Measure::default()));
+    assert_eq!(serde_json::to_value(&read).unwrap(), blocked);
+    let mut unblocked = fixture("join");
+    unblocked["block"] = Value::Null;
+    let read: Server = serde_json::from_value(unblocked).unwrap();
+    assert_eq!(read.block, None);
 
     for (mode, expected) in [
         ("open", RegistrationMode::Open),
@@ -1385,7 +1404,24 @@ fn directory_listings_settings_requests_and_reports() {
         "listed_at": "2026-11-10T10:00:00Z"});
     let read: ListingSettings = serde_json::from_value(saved.clone()).unwrap();
     assert!(read.listed && read.delisted);
+    // A server before v0.20 names no delisting.
+    assert_eq!(read.delisting, None);
     assert_eq!(serde_json::to_value(&read).unwrap(), saved);
+    // From v0.20 on the owner reads why and until when (GEL-176); a
+    // member reads `null`.
+    let mut owned = saved.clone();
+    owned["delisting"] = json!({"reason": "Werbung", "until": null,
+        "contact": "https://example.org/kontakt"});
+    let read: ListingSettings = serde_json::from_value(owned.clone()).unwrap();
+    let delisting = read.delisting.clone().unwrap();
+    assert_eq!(
+        (delisting.reason.as_deref(), delisting.until),
+        (Some("Werbung"), None)
+    );
+    assert_eq!(serde_json::to_value(&read).unwrap(), owned);
+    owned["delisting"] = Value::Null;
+    let read: ListingSettings = serde_json::from_value(owned).unwrap();
+    assert!(read.delisted && read.delisting.is_none());
     let body = ListingSettingsBody {
         listed: true,
         description: "Gemütliche Abende mit Freunden.".into(),

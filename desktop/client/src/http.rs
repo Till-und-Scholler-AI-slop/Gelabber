@@ -14,7 +14,7 @@ use serde::de::DeserializeOwned;
 
 use gelabber_i18n::{auth, shell as texts};
 
-use crate::models::CsrfResponse;
+use crate::models::{CsrfResponse, Measure};
 use crate::network::{self, NetworkFault};
 
 /// Per REST request, as the web (`REQUEST_TIMEOUT_MS`).
@@ -64,9 +64,10 @@ pub enum ApiError {
         /// The server's mention limit a `422 too_many_mentions` names
         /// (`limit`, GEL-154).
         limit: Option<u16>,
-        /// The reason of the ban a `403 banned` names, shown only to the
-        /// banned account (`reason`, GEL-118).
-        reason: Option<Thin>,
+        /// The `reason`, `until` and `contact` of the measure a `403
+        /// banned` (GEL-118) or `403 account_disabled` (GEL-176) names,
+        /// shown only to the account it is against; boxed as [`Thin`] is.
+        measure: Option<Box<Measure>>,
     },
     #[error("{}", texts::error_decode(.0))]
     Decode(String),
@@ -150,10 +151,18 @@ impl ApiError {
 
     /// Why the caller is banned, on a `banned` that names a reason.
     pub fn ban_reason(&self) -> Option<&str> {
+        self.measure("banned")?.reason.as_deref()
+    }
+
+    /// The reason, end and contact of an `account_disabled` that names
+    /// any of them (GEL-176); servers before v0.20 name none.
+    pub fn disabled(&self) -> Option<&Measure> {
+        self.measure("account_disabled")
+    }
+
+    fn measure(&self, of: &str) -> Option<&Measure> {
         match self {
-            Self::Api { code, reason, .. } if code == "banned" => {
-                reason.as_deref().map(String::as_str)
-            }
+            Self::Api { code, measure, .. } if code == of => measure.as_deref(),
             _ => None,
         }
     }
@@ -893,7 +902,7 @@ impl Http {
                 request_id: None,
                 scope: None,
                 limit: None,
-                reason: None,
+                measure: None,
             })
         }
     }
@@ -1255,13 +1264,29 @@ fn envelope(status: StatusCode, bytes: &[u8], header_wait: Option<f64>) -> ApiEr
             .get("limit")
             .and_then(serde_json::Value::as_u64)
             .and_then(|n| u16::try_from(n).ok()),
-        reason: value
-            .get("reason")
+        measure: measure(&value).map(Box::new),
+    }
+}
+
+/// The measure an error body names in `reason`, `until` and `contact`;
+/// `None` when it names none of them. A blank text or an unreadable time
+/// counts as missing.
+fn measure(body: &serde_json::Value) -> Option<Measure> {
+    let text = |key: &str| {
+        body.get(key)
             .and_then(|v| v.as_str())
             .map(str::trim)
-            .filter(|r| !r.is_empty())
-            .map(|r| Box::new(r.to_owned())),
-    }
+            .filter(|t| !t.is_empty())
+            .map(str::to_owned)
+    };
+    let measure = Measure {
+        reason: text("reason"),
+        until: text("until")
+            .and_then(|t| chrono::DateTime::parse_from_rfc3339(&t).ok())
+            .map(|t| t.with_timezone(&chrono::Utc)),
+        contact: text("contact"),
+    };
+    (measure != Measure::default()).then_some(measure)
 }
 
 /// TLS for `/ws` and `/media/ws`, verified like REST (reqwest's
@@ -1368,7 +1393,7 @@ mod tests {
             request_id: None,
             scope: None,
             limit: None,
-            reason: None,
+            measure: None,
         };
         assert_eq!(api("not_found").code(), "not_found");
         assert_eq!(api("weird").code(), "internal");
@@ -1460,6 +1485,44 @@ mod tests {
             banned(br#"{"error":"forbidden","reason":"x"}"#).ban_reason(),
             None
         );
+    }
+
+    /// An `account_disabled` hands its reason, end and contact on to the
+    /// account (GEL-176); one from a server before v0.20 names none, and
+    /// an unreadable end counts as none.
+    #[test]
+    fn a_disabled_account_names_reason_end_and_contact() {
+        let disabled = |body: &[u8]| envelope(StatusCode::FORBIDDEN, body, None);
+        let full = disabled(
+            br#"{"error":"account_disabled","message":"x","reason":"Spam",
+                "until":"2027-01-31T23:00:00Z","contact":"mailto:abuse@example.org"}"#,
+        );
+        assert_eq!(
+            full.disabled(),
+            Some(&Measure {
+                reason: Some("Spam".into()),
+                until: Some("2027-01-31T23:00:00Z".parse().unwrap()),
+                contact: Some("mailto:abuse@example.org".into()),
+            })
+        );
+        assert_eq!(full.ban_reason(), None);
+        let contact_only = disabled(
+            br#"{"error":"account_disabled","until":"soon","contact":"https://example.org/abuse"}"#,
+        );
+        assert_eq!(
+            contact_only.disabled(),
+            Some(&Measure {
+                contact: Some("https://example.org/abuse".into()),
+                ..Measure::default()
+            })
+        );
+        let old = disabled(br#"{"error":"account_disabled","message":"x"}"#);
+        assert_eq!(old.disabled(), None);
+        let _german = gelabber_i18n::on_this_thread(gelabber_i18n::Locale::De);
+        assert_eq!(old.text(), "Dieses Konto ist gesperrt.");
+        // Kept across a restart with the unsent messages.
+        let kept: ApiError = serde_json::from_value(serde_json::to_value(&full).unwrap()).unwrap();
+        assert_eq!(kept.disabled(), full.disabled());
     }
 
     /// A send over the server's mention limit names the limit; the
@@ -1796,7 +1859,7 @@ mod tests {
             request_id: None,
             scope: None,
             limit: None,
-            reason: None,
+            measure: None,
         };
         for code in [
             "oidc_unavailable",
@@ -1828,7 +1891,7 @@ mod tests {
             request_id: None,
             scope: None,
             limit: None,
-            reason: None,
+            measure: None,
         };
         let german = gelabber_i18n::on_this_thread(gelabber_i18n::Locale::De);
         for (code, text) in [
@@ -1982,7 +2045,7 @@ mod tests {
             request_id: None,
             scope: None,
             limit: None,
-            reason: None,
+            measure: None,
         };
         let german = gelabber_i18n::on_this_thread(gelabber_i18n::Locale::De);
         assert_eq!(api("owns_servers").code(), "owns_servers");

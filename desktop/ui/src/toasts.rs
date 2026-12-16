@@ -541,7 +541,7 @@ mod tests {
             request_id: None,
             scope: None,
             limit: None,
-            reason: None,
+            measure: None,
         }
     }
 
@@ -897,7 +897,7 @@ mod tests {
             request_id: Some(Box::new("9f2c41d07ab3e815".into())),
             scope: None,
             limit: None,
-            reason: None,
+            measure: None,
         }
     }
 
