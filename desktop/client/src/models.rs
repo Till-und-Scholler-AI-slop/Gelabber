@@ -2691,6 +2691,72 @@ pub struct NoticeAnswer {
     pub notice: Option<OperatorNotice>,
 }
 
+// --------------------------------------------------------- operator messages
+
+/// One official message from the operators to this account (GEL-191). It
+/// never says which operator sent it. The content is message Markdown.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct OperatorMessage {
+    pub id: Uuid,
+    pub content: String,
+    pub created_at: Timestamp,
+    pub read: bool,
+}
+
+/// `GET /api/me/operator-messages` (GEL-191): the read-only conversation
+/// "{instance} (Operator)", its latest 100 messages oldest first.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct OperatorMessages {
+    /// The instance's host, which names the conversation.
+    pub instance: String,
+    /// `API_OPERATOR_CONTACT` as the server has it: `mailto:…` or
+    /// `https://…`; see [`Self::contact`].
+    #[serde(rename = "contact")]
+    pub contact_raw: Option<String>,
+    pub unread: i64,
+    pub messages: Vec<OperatorMessage>,
+}
+
+/// How the conversation's reader reaches the operators.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum OperatorContact {
+    /// "Reply by email": a `mailto:` address.
+    Mail(String),
+    /// "Contact the operators": an `https` page.
+    Page(String),
+}
+
+impl OperatorMessages {
+    /// The way to the operators: a `mailto:` address or an `https` page;
+    /// anything else offers none.
+    pub fn contact(&self) -> Option<OperatorContact> {
+        let raw = self.contact_raw.as_deref()?.trim();
+        let parsed = url::Url::parse(raw).ok()?;
+        match parsed.scheme() {
+            "mailto" if parsed.path().contains('@') => Some(OperatorContact::Mail(raw.to_owned())),
+            "https" if parsed.host_str().is_some() => Some(OperatorContact::Page(raw.to_owned())),
+            _ => None,
+        }
+    }
+
+    /// All of them read, as `PUT /api/me/operator-messages/read` leaves
+    /// them.
+    pub fn mark_read(&mut self) {
+        self.unread = 0;
+        for message in &mut self.messages {
+            message.read = true;
+        }
+    }
+}
+
+/// A new official message as the gateway frame `om` carries it.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct OperatorMessageArrived {
+    pub id: Uuid,
+    pub content: String,
+    pub created_at: Timestamp,
+}
+
 // ------------------------------------------------------------------ gateway
 
 /// Presence as the gateway spells it.
@@ -3021,6 +3087,14 @@ pub enum ServerFrame {
     /// (GEL-308): fetch `/notice` again.
     #[serde(rename = "nt")]
     OperatorNotice,
+    /// The account's official messages changed (GEL-191): with `m` a new
+    /// one arrived, without it their read state changed on some device.
+    /// Either way `/me/operator-messages` is read again.
+    #[serde(rename = "om")]
+    OperatorMessages {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        m: Option<OperatorMessageArrived>,
+    },
     /// The account took its call to another device (GEL-304): the gateway
     /// dropped this socket's seat. `s`/`c` name where the call went.
     #[serde(rename = "vm")]

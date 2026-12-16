@@ -1043,4 +1043,38 @@ mod tests {
             "Maintenance tonight"
         );
     }
+
+    /// `om` (GEL-191): a new official message is announced once and the
+    /// conversation read again; without `m` (read on another device) it
+    /// is only read again.
+    #[test]
+    fn an_official_message_frame_reads_the_conversation_again() {
+        let (url, seen) = recording_server(
+            r#"{"instance":"gelabber.example.org","contact":null,"unread":1,"messages":[{"id":"00000000-0000-0000-0000-000000000007","content":"Wartung heute Abend.","created_at":"2026-12-16T10:00:00Z","read":false}]}"#,
+        );
+        let client = Client::new(&url).unwrap();
+        let frame = |json: &str| {
+            let frame: ServerFrame = serde_json::from_str(json).unwrap();
+            client.on_gateway(GatewayEvent::Frame(frame));
+            settle(&client);
+        };
+        frame(
+            r#"{"op":"om","m":{"id":"00000000-0000-0000-0000-000000000007","content":"Wartung heute Abend.","created_at":"2026-12-16T10:00:00Z"}}"#,
+        );
+        assert_eq!(*seen.lock(), ["GET /api/me/operator-messages HTTP/1.1"]);
+        client.with_state(|s| {
+            let arrived: Vec<_> = s
+                .operator_arrived
+                .iter()
+                .map(|a| (a.seq, a.message.id))
+                .collect();
+            assert_eq!(arrived, [(1, uuid::Uuid::from_u128(7))]);
+            assert_eq!(s.operator_messages.as_ref().unwrap().unread, 1);
+            assert_eq!(s.dms_badge(chrono::Utc::now(), &[]).count, 1);
+        });
+
+        frame(r#"{"op":"om"}"#);
+        assert_eq!(seen.lock().len(), 2, "{:?}", seen.lock());
+        assert_eq!(client.with_state(|s| s.operator_arrived.len()), 1);
+    }
 }

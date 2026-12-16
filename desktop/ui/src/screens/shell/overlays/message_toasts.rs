@@ -103,6 +103,9 @@ struct Toast {
     author: String,
     avatar: Option<String>,
     mentioned: bool,
+    /// An official message from the operators (GEL-191): their mark in
+    /// place of a picture, and a click opens their conversation.
+    operator: bool,
     preview: String,
     live: Option<LiveToast>,
     countdown: Countdown,
@@ -114,6 +117,8 @@ pub struct MessageToasts {
     next: u64,
     /// The last Live start (`State::live_started`) handled.
     live_seen: u64,
+    /// The last official message (`State::operator_arrived`) handled.
+    operator_seen: u64,
 }
 
 /// Someone went live (`MessageToast.live`): who, in which voice channel.
@@ -133,6 +138,7 @@ struct Incoming {
     author: String,
     avatar: Option<String>,
     mentioned: bool,
+    operator: bool,
     preview: String,
     live: Option<LiveToast>,
 }
@@ -152,6 +158,7 @@ impl MessageToasts {
                 author: "Jonas".into(),
                 avatar: None,
                 mentioned: false,
+                operator: false,
                 preview: "Hast du kurz Zeit?".into(),
                 live: None,
             },
@@ -172,6 +179,7 @@ impl MessageToasts {
             t.author = input.author;
             t.avatar = input.avatar;
             t.mentioned = input.mentioned;
+            t.operator = input.operator;
             t.preview = input.preview;
             t.live = input.live;
             return;
@@ -189,6 +197,7 @@ impl MessageToasts {
             author: input.author,
             avatar: input.avatar,
             mentioned: input.mentioned,
+            operator: input.operator,
             preview: input.preview,
             live: input.live,
             countdown: Countdown::new(now),
@@ -308,7 +317,58 @@ pub fn collect(ctx: &egui::Context, app: &mut AppCtx, toasts: &mut MessageToasts
             toasts.push(incoming, now);
         }
     }
+    let reading = *app.nav.route() == Route::OperatorMessages;
+    for incoming in operator_toasts(app, &mut toasts.operator_seen) {
+        if !quiet && !reading && prefs::get(ctx).message_toasts {
+            toasts.push(incoming, now);
+        }
+    }
 }
+
+/// The official messages since `seen` (GEL-191), as a direct message's
+/// popup: from "{instance} (Operator)" under "Offizielle Nachricht".
+fn operator_toasts(app: &AppCtx, seen: &mut u64) -> Vec<Incoming> {
+    let host = crate::platform::title::instance_host(app.client.http().base()).unwrap_or_default();
+    app.client.with_state(|s| {
+        // A new account counts anew.
+        if s.operator_arrived.last().is_none_or(|a| a.seq < *seen) {
+            *seen = 0;
+        }
+        let arrived: Vec<_> = s
+            .operator_arrived
+            .iter()
+            .filter(|a| a.seq > *seen)
+            .collect();
+        if let Some(last) = arrived.last() {
+            *seen = last.seq;
+        }
+        let author = gelabber_i18n::dms::operator_title(s.operator_instance(&host));
+        arrived
+            .into_iter()
+            .map(|arrival| Incoming {
+                channel: OPERATOR,
+                server: Uuid::nil(),
+                dm: true,
+                voice_chat: false,
+                label: gelabber_i18n::dms::operator_toast_label().to_owned(),
+                author: author.clone(),
+                avatar: None,
+                mentioned: false,
+                operator: true,
+                preview: preview_text(
+                    &crate::screens::chat::markdown::plain_text(&arrival.message.content),
+                    false,
+                    false,
+                ),
+                live: None,
+            })
+            .collect()
+    })
+}
+
+/// The stack's key for the official messages' popup: a burst of them is
+/// one card. No conversation has it (ids are random, version 4).
+const OPERATOR: Uuid = Uuid::max();
 
 /// The conversation the page puts in front of the user
 /// (`viewedConversation`): a voice channel whose chat is closed (`stage`)
@@ -400,6 +460,7 @@ fn live_toasts(
                 author,
                 avatar: member.and_then(|m| m.avatar_url.clone()),
                 mentioned: false,
+                operator: false,
                 live: Some(LiveToast {
                     user: start.user,
                     voice: voice.name.clone(),
@@ -499,6 +560,7 @@ fn incoming(app: &AppCtx, server: Uuid, message: &Message) -> Option<Incoming> {
             author: message.author.name.clone(),
             avatar: message.author.avatar_url.clone(),
             mentioned,
+            operator: false,
             preview,
             live: None,
         })
@@ -654,16 +716,20 @@ pub fn show(ui: &Ui, app: &mut AppCtx, toasts: &mut MessageToasts) {
                     StrokeKind::Inside,
                 );
                 let avatar = Rect::from_min_size(rect.min + Vec2::splat(13.0), Vec2::splat(32.0));
-                common::avatar(
-                    ui,
-                    app.images,
-                    avatar,
-                    &toast.author,
-                    toast.avatar.as_deref(),
-                    12.0,
-                    1.0,
-                    fill,
-                );
+                if toast.operator {
+                    crate::screens::shell::operator_messages::paint_mark(ui, avatar);
+                } else {
+                    common::avatar(
+                        ui,
+                        app.images,
+                        avatar,
+                        &toast.author,
+                        toast.avatar.as_deref(),
+                        12.0,
+                        1.0,
+                        fill,
+                    );
+                }
                 let left = avatar.right() + 12.0;
                 let max = rect.right() - 41.0 - left;
                 let mut ty = rect.top() + 13.0;
@@ -753,7 +819,9 @@ pub fn show(ui: &Ui, app: &mut AppCtx, toasts: &mut MessageToasts) {
     }
     if let Some(t) = opened {
         toasts.items.retain(|x| x.id != t.id);
-        if t.dm {
+        if t.operator {
+            app.nav.navigate(&Route::OperatorMessages.path());
+        } else if t.dm {
             app.nav.navigate(&format!("/d/{}", t.channel));
         } else {
             // A message of a voice channel's chat opens that chat, not
@@ -789,6 +857,7 @@ mod tests {
             author: "Jonas".into(),
             avatar: None,
             mentioned: false,
+            operator: false,
             preview: "Hallo".into(),
             live: None,
         }
@@ -927,6 +996,7 @@ mod tests {
                     author: "Jonas".into(),
                     avatar: None,
                     mentioned: false,
+                    operator: false,
                     preview: "Jonas ist live in Sofa.".into(),
                     live: Some(LiveToast {
                         user: JONAS,

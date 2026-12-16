@@ -5,12 +5,14 @@
 mod badges;
 mod history;
 mod live;
+mod operator;
 mod outgoing;
 mod presence;
 mod voice;
 
 pub use history::{ChannelMessages, excerpt};
 pub use live::{LIVE_NOTICE_COOLDOWN_MS, LIVE_ROSTER_GRACE_MS, LiveStart, LiveStarts};
+pub use operator::OperatorArrival;
 pub use outgoing::{
     OutgoingFile, PendingMessage, SendError, SendStage, SendStatus, StoredSend, UploadState,
     connection_lost, rejected_uploads,
@@ -398,6 +400,17 @@ pub struct State {
     /// and dropped.
     pub(crate) notice_reads_sent: u64,
     pub(crate) notice_read_written: u64,
+    /// The account's official messages from the operators (GEL-191), as
+    /// `/me/operator-messages` last answered; `None` before the first
+    /// answer and from a server without them.
+    pub operator_messages: Option<OperatorMessages>,
+    /// Numbered reads of `/me/operator-messages`, as for `/notice`.
+    pub(crate) operator_reads_sent: u64,
+    pub(crate) operator_read_written: u64,
+    /// The official messages the gateway announced (`om` with `m`), oldest
+    /// first, for the popup and the system notification; each consumer
+    /// keeps the last `seq` it handled.
+    pub operator_arrived: Vec<OperatorArrival>,
     /// Bumped by every `oc` and every recovery after a (re)connect: the
     /// operator counts on screen read themselves again (GEL-172).
     pub operator_changes: u64,

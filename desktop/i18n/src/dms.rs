@@ -25,6 +25,25 @@ crate::strings! {
     index_empty = "Keine Direktnachrichten" | "No direct messages";
     index_empty_hint = "Schreiben kannst du Freunden und Mitgliedern deiner Server."
         | "You can message friends and members of your servers.";
+
+    // The official messages from the operators (GEL-191): their entry at
+    // the top of the list and their read-only conversation.
+    operator_official = "Offiziell" | "Official";
+    /// After the instance's name: "{instance} (Operator)".
+    operator_suffix = "(Operator)" | "(Operator)";
+    operator_note = "Nachrichten der Betreiber dieser Instanz. Antworten ist hier nicht möglich."
+        | "Messages from the operators of this instance. Replies are not possible here.";
+    operator_reply_mail = "Per E-Mail antworten" | "Reply by email";
+    operator_contact = "Betreiber kontaktieren" | "Contact the operators";
+    operator_empty = "Noch keine offiziellen Nachrichten." | "No official messages yet.";
+    /// Where a new one pops up from, above its sender in the popup.
+    operator_toast_label = "Offizielle Nachricht" | "Official message";
+}
+
+/// "{instance} (Operator)": the conversation of the official messages
+/// (GEL-191), its sender and its notification's title.
+pub fn operator_title(instance: &str) -> String {
+    format!("{instance} {}", operator_suffix())
 }
 
 /// "Niemand gefunden für „{query}“."

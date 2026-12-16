@@ -1144,6 +1144,79 @@ fn the_operator_notice_and_its_frame() {
     assert_eq!(serde_json::to_value(&frame).unwrap(), json!({"op": "nt"}));
 }
 
+/// The official messages from the operators (GEL-191) as
+/// `GET /api/me/operator-messages` sends them, and the gateway frame `om`
+/// with a new one or without (read on another device).
+#[test]
+fn official_messages_and_their_frame() {
+    use serde_json::json;
+    let answer = json!({
+        "instance": "gelabber.example.org",
+        "contact": "mailto:betrieb@example.org",
+        "unread": 1,
+        "messages": [
+            {"id": "00000000-0000-0000-0000-000000000001",
+             "content": "Willkommen!", "created_at": "2026-12-10T09:00:00Z", "read": true},
+            {"id": "00000000-0000-0000-0000-000000000002",
+             "content": "Dein Server wurde **ausgeblendet**.",
+             "created_at": "2026-12-16T10:00:00.123456Z", "read": false},
+        ],
+    });
+    let mut messages: OperatorMessages = serde_json::from_value(answer.clone()).unwrap();
+    assert_eq!(serde_json::to_value(&messages).unwrap(), answer);
+    assert_eq!(messages.instance, "gelabber.example.org");
+    assert_eq!(messages.unread, 1);
+    let ids: Vec<_> = messages.messages.iter().map(|m| m.id).collect();
+    assert_eq!(ids, [uuid::Uuid::from_u128(1), uuid::Uuid::from_u128(2)]);
+    assert_eq!(
+        messages.contact(),
+        Some(OperatorContact::Mail("mailto:betrieb@example.org".into()))
+    );
+    messages.mark_read();
+    assert_eq!(messages.unread, 0);
+    assert!(messages.messages.iter().all(|m| m.read));
+
+    // The contact is a mail address, an https page or nothing.
+    let contact = |value: serde_json::Value| {
+        let mut answer = answer.clone();
+        answer["contact"] = value;
+        serde_json::from_value::<OperatorMessages>(answer)
+            .unwrap()
+            .contact()
+    };
+    assert_eq!(
+        contact(json!("https://example.org/kontakt")),
+        Some(OperatorContact::Page("https://example.org/kontakt".into()))
+    );
+    for none in [
+        json!(null),
+        json!(""),
+        json!("http://example.org/kontakt"),
+        json!("javascript:alert(1)"),
+        json!("betrieb@example.org"),
+        json!("mailto:"),
+    ] {
+        assert_eq!(contact(none.clone()), None, "{none}");
+    }
+
+    let new = json!({"op": "om", "m": {
+        "id": "00000000-0000-0000-0000-000000000003",
+        "content": "Wartung heute Abend.",
+        "created_at": "2026-12-16T11:00:00Z",
+    }});
+    let frame: ServerFrame = serde_json::from_value(new.clone()).unwrap();
+    let ServerFrame::OperatorMessages { m: Some(arrived) } = &frame else {
+        panic!("{frame:?}");
+    };
+    assert_eq!(arrived.id, uuid::Uuid::from_u128(3));
+    assert_eq!(arrived.content, "Wartung heute Abend.");
+    assert_eq!(serde_json::to_value(&frame).unwrap(), new);
+
+    let read: ServerFrame = serde_json::from_str(r#"{"op":"om"}"#).unwrap();
+    assert_eq!(read, ServerFrame::OperatorMessages { m: None });
+    assert_eq!(serde_json::to_value(&read).unwrap(), json!({"op": "om"}));
+}
+
 /// The sign-in-through-a-provider shapes (#518), as
 /// backend/api/src/auth/oidc/routes.rs writes them and
 /// backend/api/tests/oidc.rs checks them.

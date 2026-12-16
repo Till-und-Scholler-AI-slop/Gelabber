@@ -246,6 +246,7 @@ impl Client {
             }
             ServerFrame::Profile { p } => self.write(|s| s.apply_profile(&p)),
             ServerFrame::OperatorNotice => self.load_notice(),
+            ServerFrame::OperatorMessages { m } => self.operator_messages_changed(m),
             ServerFrame::OperatorCounts => self.write(|s| s.operator_changes += 1),
             ServerFrame::VoiceMoved { .. } => self.voice_moved(),
             _ => {}
@@ -412,6 +413,8 @@ impl Client {
         // A notice published or removed while the socket was down sent
         // its `nt` to nobody here.
         self.load_notice();
+        // And an official message's `om` (GEL-191).
+        self.load_operator_messages();
         // Likewise a count's `oc`.
         self.write(|s| s.operator_changes += 1);
         // So were handled reports and new flags.

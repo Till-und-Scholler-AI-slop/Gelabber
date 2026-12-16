@@ -654,6 +654,7 @@ pub fn is_workspace(route: &Route) -> bool {
             | Route::Dms
             | Route::Friends
             | Route::DmRequests
+            | Route::OperatorMessages
             | Route::Dm(_)
             | Route::Profile
             | Route::Discover(_)
