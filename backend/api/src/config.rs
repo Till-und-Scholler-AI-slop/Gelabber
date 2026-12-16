@@ -108,6 +108,9 @@ pub const API_DIRECTORY: &str = "API_DIRECTORY";
 pub const API_EXPORT_RETENTION_HOURS: &str = "API_EXPORT_RETENTION_HOURS";
 /// Largest data export archive in bytes (`account::export`).
 pub const API_EXPORT_MAX_BYTES: &str = "API_EXPORT_MAX_BYTES";
+/// Days after which an unused account is deleted (`account::retention`);
+/// unset: never.
+pub const API_ACCOUNT_RETENTION_DAYS: &str = "API_ACCOUNT_RETENTION_DAYS";
 
 const DEFAULT_API_ADDR: &str = "0.0.0.0:8080";
 const DEFAULT_READY_TIMEOUT_MS: u64 = 2000;
@@ -130,6 +133,11 @@ const DEFAULT_EXPORT_RETENTION_HOURS: u64 = 168;
 const MAX_EXPORT_RETENTION_HOURS: u64 = 720;
 /// 10 GiB: the archive is built in the temporary directory first.
 const DEFAULT_EXPORT_MAX_BYTES: u64 = 10 * 1024 * 1024 * 1024;
+/// A year: the warnings start 30 days before, and an account used once a
+/// year never gets one.
+const MIN_ACCOUNT_RETENTION_DAYS: u32 = 365;
+/// Ten years, as for sessions: the dates the worker reckons stay in range.
+const MAX_ACCOUNT_RETENTION_DAYS: u32 = 3650;
 
 #[derive(Debug, Clone)]
 pub struct Config {
@@ -222,6 +230,9 @@ pub struct Config {
     /// `API_EXPORT_MAX_BYTES`: an export whose archive would be larger
     /// fails instead of filling the temporary directory.
     pub export_max_bytes: u64,
+    /// `API_ACCOUNT_RETENTION_DAYS`: accounts unused this long are deleted.
+    /// `None` (default): never. At least 365.
+    pub account_retention_days: Option<u32>,
 }
 
 /// Who may create an account (`API_REGISTRATION`).
@@ -710,6 +721,30 @@ impl Config {
             Some(raw) => parse_positive::<u64>(API_EXPORT_MAX_BYTES, &raw)?,
             None => DEFAULT_EXPORT_MAX_BYTES,
         };
+        let account_retention_days = match get(API_ACCOUNT_RETENTION_DAYS) {
+            Some(raw) => {
+                let days = raw
+                    .trim()
+                    .parse::<u32>()
+                    .map_err(|err| invalid(API_ACCOUNT_RETENTION_DAYS, &raw, err))?;
+                if days < MIN_ACCOUNT_RETENTION_DAYS {
+                    return Err(invalid(
+                        API_ACCOUNT_RETENTION_DAYS,
+                        &raw,
+                        "must be at least 365 days; leave it empty to keep accounts",
+                    ));
+                }
+                if days > MAX_ACCOUNT_RETENTION_DAYS {
+                    return Err(invalid(
+                        API_ACCOUNT_RETENTION_DAYS,
+                        &raw,
+                        "must be at most 3650 days; leave it empty to keep accounts",
+                    ));
+                }
+                Some(days)
+            }
+            None => None,
+        };
         if cookie_secure {
             refuse_public_defaults(
                 &database_url,
@@ -754,6 +789,7 @@ impl Config {
             directory,
             export_retention: Duration::from_secs(export_retention_hours * 3600),
             export_max_bytes,
+            account_retention_days,
         })
     }
 }
@@ -2538,6 +2574,30 @@ mod tests {
                     hours(raw),
                     Err(ConfigError::Invalid {
                         key: API_EXPORT_RETENTION_HOURS,
+                        ..
+                    })
+                ),
+                "{raw}"
+            );
+        }
+    }
+
+    #[test]
+    fn account_retention_is_off_unless_set_between_one_and_ten_years() {
+        let days = |raw: &'static str| {
+            base(&[(API_ACCOUNT_RETENTION_DAYS, raw)]).map(|config| config.account_retention_days)
+        };
+        assert_eq!(base(&[]).unwrap().account_retention_days, None);
+        assert_eq!(days("").unwrap(), None);
+        assert_eq!(days("365").unwrap(), Some(365));
+        assert_eq!(days(" 730 ").unwrap(), Some(730));
+        assert_eq!(days("3650").unwrap(), Some(3650));
+        for raw in ["364", "0", "-365", "a year", "365.5", "3651", "4294967295"] {
+            assert!(
+                matches!(
+                    days(raw),
+                    Err(ConfigError::Invalid {
+                        key: API_ACCOUNT_RETENTION_DAYS,
                         ..
                     })
                 ),

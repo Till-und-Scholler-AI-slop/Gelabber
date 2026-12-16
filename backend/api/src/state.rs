@@ -102,6 +102,10 @@ pub struct AppState {
     /// Wakes the data export worker (`account::export`).
     pub(crate) account_export: Arc<tokio::sync::Notify>,
     pub(crate) export_worker_started: Arc<AtomicBool>,
+    /// `API_ACCOUNT_RETENTION_DAYS`: unused accounts are deleted after this
+    /// many days (`account::retention`); `None` keeps them.
+    pub account_retention_days: Option<u32>,
+    pub(crate) retention_worker_started: Arc<AtomicBool>,
     /// The sweeper of the public feedback form (`feedback::public`).
     pub(crate) feedback_worker_started: Arc<AtomicBool>,
     /// The sweeper of old server audit entries (`servers::audit`).
@@ -139,6 +143,9 @@ pub struct Workers {
     pub account_purge: Option<Duration>,
     /// Data exports and their retention (`account::export`), between wakes.
     pub account_export: Option<Duration>,
+    /// Warnings and deletions of unused accounts (`account::retention`).
+    /// Off as well while `API_ACCOUNT_RETENTION_DAYS` is unset.
+    pub account_retention: Option<Duration>,
     /// Link preview jobs, and the sweep of old previews at this interval
     /// (`previews`). Off as well while previews are off.
     pub link_previews: Option<Duration>,
@@ -164,6 +171,7 @@ impl Workers {
             pictures: None,
             account_purge: None,
             account_export: None,
+            account_retention: None,
             link_previews: None,
             presence_modes: None,
             last_call: None,
@@ -181,6 +189,7 @@ impl Default for Workers {
             pictures: Some(crate::attachments::media::TICK),
             account_purge: Some(crate::account::deletion::TICK),
             account_export: Some(crate::account::export::TICK),
+            account_retention: Some(crate::account::retention::TICK),
             link_previews: Some(crate::previews::SWEEP_EVERY),
             presence_modes: Some(crate::presence::SWEEP_EVERY),
             last_call: Some(crate::push::last_call::SWEEP_EVERY),
@@ -201,6 +210,7 @@ pub enum Worker {
     Pictures,
     AccountPurge,
     AccountExport,
+    AccountRetention,
     PreviewSweep,
     PresenceModes,
     LastCall,
@@ -376,6 +386,8 @@ impl AppState {
             export_max_bytes: config.export_max_bytes,
             account_export: Arc::new(tokio::sync::Notify::new()),
             export_worker_started: Arc::new(AtomicBool::new(false)),
+            account_retention_days: config.account_retention_days,
+            retention_worker_started: Arc::new(AtomicBool::new(false)),
             feedback_worker_started: Arc::new(AtomicBool::new(false)),
             audit_worker_started: Arc::new(AtomicBool::new(false)),
             presence_worker_started: Arc::new(AtomicBool::new(false)),

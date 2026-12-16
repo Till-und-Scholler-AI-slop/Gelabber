@@ -8,6 +8,10 @@
 //! in the settings (`account::deletion`), after handing each server it owns
 //! to a member or deleting it.
 //!
+//! With `API_ACCOUNT_RETENTION_DAYS` set, an account nobody used for that
+//! long shows the day it is deleted (`account::retention`, GEL-183), and
+//! the filter `due` lists those accounts.
+//!
 //! An account whose address was never confirmed (GEL-40) gets a new
 //! confirmation mail here, or its address marked confirmed once the operator
 //! checked with its owner. Marking it confirmed vouches for whoever chose
@@ -17,23 +21,22 @@
 use axum::extract::{Query, State};
 use axum::http::StatusCode;
 use axum::response::Json;
-use chrono::{DateTime, Utc};
+use chrono::{DateTime, NaiveDate, Utc};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 use sqlx::PgConnection;
-use tracing::{info, warn};
+use tracing::info;
 use uuid::Uuid;
 
 use super::access::{self, Operator};
 use super::audit::{self, Action, Targets};
-use super::servers::{mail_transferred, note, recipient};
-use crate::account::deletion;
+use super::servers::note;
+use crate::account::deletion::{self, Handoff};
 use crate::auth::{self, session, validate};
 use crate::error::{ApiError, FieldErrors};
 use crate::json::Body;
 use crate::limits::{self, MailBudget};
 use crate::path::Id;
-use crate::servers;
 use crate::state::AppState;
 
 /// Rows per page of the list.
@@ -66,6 +69,9 @@ pub struct Account {
     /// Every server the account is a member of, its own included.
     pub member_servers: i64,
     pub live_sessions: i64,
+    /// The day the retention rule deletes the unused account; `None` while
+    /// none is set or the rule is off.
+    pub deletion_due_on: Option<NaiveDate>,
 }
 
 #[derive(Debug, sqlx::FromRow)]
@@ -82,6 +88,7 @@ struct AccountRow {
     owned_servers: i64,
     member_servers: i64,
     live_sessions: i64,
+    retention_delete_on: Option<NaiveDate>,
 }
 
 impl AccountRow {
@@ -109,6 +116,9 @@ impl AccountRow {
             owned_servers: self.owned_servers,
             member_servers: self.member_servers,
             live_sessions: self.live_sessions,
+            deletion_due_on: self
+                .retention_delete_on
+                .filter(|_| state.account_retention_days.is_some()),
         }
     }
 }
@@ -118,7 +128,7 @@ impl AccountRow {
 macro_rules! account_select {
     () => {
         "SELECT u.id, u.name, u.email, u.avatar_url, u.created_at, u.disabled_at, \
-             u.disabled_reason, \
+             u.disabled_reason, u.retention_delete_on, \
              (u.registration_pending AND u.email_verified_at IS NULL) AS pending, \
              u.email_verified_at IS NOT NULL AS verified, \
              (SELECT COUNT(*) FROM servers s WHERE s.owner_id = u.id) AS owned_servers, \
@@ -129,8 +139,9 @@ macro_rules! account_select {
     };
 }
 
-/// The list's search (`$1`, an `ILIKE` pattern or NULL) and filter (`$2`).
-/// An account under deletion (`deleted_at`) is left out.
+/// The list's search (`$1`, an `ILIKE` pattern or NULL) and filter (`$2`),
+/// and whether the retention rule is on (`$3`). An account under deletion
+/// (`deleted_at`) is left out.
 macro_rules! account_filter {
     () => {
         "WHERE u.deleted_at IS NULL \
@@ -141,6 +152,7 @@ macro_rules! account_filter {
              WHEN 'pending' THEN u.disabled_at IS NULL \
                  AND u.registration_pending AND u.email_verified_at IS NULL \
              WHEN 'unconfirmed' THEN u.disabled_at IS NULL AND u.email_verified_at IS NULL \
+             WHEN 'due' THEN $3 AND u.retention_delete_on IS NOT NULL \
              ELSE true END "
     };
 }
@@ -153,6 +165,8 @@ enum Filter {
     Pending,
     /// Every address not confirmed yet, pending registrations included.
     Unconfirmed,
+    /// Due for deletion under the retention rule.
+    Due,
 }
 
 impl Filter {
@@ -162,6 +176,7 @@ impl Filter {
             "disabled" => Some(Self::Disabled),
             "pending" => Some(Self::Pending),
             "unconfirmed" => Some(Self::Unconfirmed),
+            "due" => Some(Self::Due),
             _ => None,
         }
     }
@@ -172,6 +187,7 @@ impl Filter {
             Self::Disabled => "disabled",
             Self::Pending => "pending",
             Self::Unconfirmed => "unconfirmed",
+            Self::Due => "due",
         }
     }
 }
@@ -230,7 +246,7 @@ pub fn offset(raw: Option<&str>, errors: &mut FieldErrors) -> i64 {
     }
 }
 
-/// `GET /api/operator/accounts?q=&filter=all|disabled|pending|unconfirmed&offset=`:
+/// `GET /api/operator/accounts?q=&filter=all|disabled|pending|unconfirmed|due&offset=`:
 /// newest first, [`PAGE`] at a time. `q` matches name or address.
 async fn list(
     State(state): State<AppState>,
@@ -247,19 +263,22 @@ async fn list(
     validate::finish(errors)?;
     let filter = filter.expect("validated");
 
+    let retention = state.account_retention_days.is_some();
     let total: i64 =
         sqlx::query_scalar(concat!("SELECT COUNT(*) FROM users u ", account_filter!()))
             .bind(&pattern)
             .bind(filter.as_str())
+            .bind(retention)
             .fetch_one(&state.db)
             .await?;
     let rows: Vec<AccountRow> = sqlx::query_as(concat!(
         account_select!(),
         account_filter!(),
-        "ORDER BY u.created_at DESC, u.id DESC LIMIT $3 OFFSET $4"
+        "ORDER BY u.created_at DESC, u.id DESC LIMIT $4 OFFSET $5"
     ))
     .bind(&pattern)
     .bind(filter.as_str())
+    .bind(retention)
     .bind(PAGE)
     .bind(offset)
     .fetch_all(&state.db)
@@ -687,30 +706,24 @@ async fn delete(
         return Err(ApiError::OwnsServers(owned));
     }
 
-    let mut removals = Vec::new();
-    let mut handed = Vec::new();
+    let mut handoff = Handoff::default();
     let mut detail = Vec::new();
     for choice in choices {
         let server_id = choice.server();
-        let locked: Option<(String, Uuid, Option<String>)> =
-            sqlx::query_as("SELECT name, owner_id, icon_url FROM servers WHERE id = $1 FOR UPDATE")
-                .bind(server_id)
-                .fetch_optional(&mut *tx)
-                .await?;
         // Deleted or handed on since the list was read: ask again.
-        let Some((name, _, icon_url)) = locked.filter(|(_, owner, _)| *owner == id) else {
+        let Some(server) = deletion::lock_owned(&mut tx, server_id, id).await? else {
             return Err(ApiError::OwnsServers(
                 deletion::owned_servers(&mut tx, id).await?,
             ));
         };
+        let name = &server.name;
         match choice {
             ServerChoice::Delete { .. } => {
-                removals.push(servers::remove(&mut tx, server_id, icon_url.as_deref()).await?);
+                handoff.remove(&mut tx, &server).await?;
                 detail.push(json!({ "id": server_id, "name": name, "action": "delete" }));
             }
             ServerChoice::Transfer { to, .. } => {
-                let usable =
-                    to != id && servers::hand_over(&mut tx, server_id, to).await?.is_some();
+                let usable = to != id && handoff.hand_over(&mut tx, &server, to).await?;
                 if !usable {
                     return Err(ApiError::Validation(FieldErrors::from([(
                         "servers",
@@ -719,7 +732,6 @@ async fn delete(
                 }
                 detail
                     .push(json!({ "id": server_id, "name": name, "action": "transfer", "to": to }));
-                handed.push((server_id, name, to, recipient(&mut tx, to).await?));
             }
         }
     }
@@ -743,23 +755,7 @@ async fn delete(
     .await?;
     tx.commit().await?;
 
-    for removal in removals {
-        // The server is gone whatever happens here; this ends what its
-        // members still hold open.
-        if let Err(err) = removal.revoke(&state).await {
-            warn!(
-                error = err.code(),
-                "members of a deleted server not removed"
-            );
-        }
-        removal.finish(&state).await;
-    }
-    for (server_id, name, to, new_owner) in handed {
-        servers::announce_owner(&state, server_id, id, to).await;
-        if let Some(new_owner) = new_owner {
-            mail_transferred(&state, new_owner, server_id, &name, true);
-        }
-    }
+    handoff.finish(&state, id).await;
     deletion::finish(&state, id, &removed).await;
     info!(user_id = %id, operator_id = %op.user.id, "account deleted by an operator");
     Ok(StatusCode::NO_CONTENT)
@@ -819,6 +815,7 @@ mod tests {
         assert_eq!(Filter::parse(None), Some(Filter::All));
         assert_eq!(Filter::parse(Some("pending")), Some(Filter::Pending));
         assert_eq!(Filter::parse(Some("disabled")), Some(Filter::Disabled));
+        assert_eq!(Filter::parse(Some("due")), Some(Filter::Due));
         assert_eq!(Filter::parse(Some("blocked")), None);
     }
 }

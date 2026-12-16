@@ -619,3 +619,20 @@ async fn every_table_of_the_previous_release_gets_a_row(pool: PgPool) {
         ONLY_WRITTEN.len()
     );
 }
+
+/// Two migrations with one number (two branches that each took the next
+/// one) pass sqlx's checks, then fail at start: a fresh database meets a
+/// duplicate key, a migrated one `VersionMismatch`. Rename the newer file.
+#[test]
+fn every_migration_has_its_own_number() {
+    let migrator = sqlx::migrate!("./migrations");
+    let mut seen = std::collections::BTreeMap::new();
+    for migration in migrator.migrations.iter() {
+        if let Some(other) = seen.insert(migration.version, &migration.description) {
+            panic!(
+                "migrations {other:?} and {:?} both have number {}; renumber the newer one",
+                migration.description, migration.version
+            );
+        }
+    }
+}

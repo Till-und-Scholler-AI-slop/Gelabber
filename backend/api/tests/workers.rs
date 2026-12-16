@@ -10,8 +10,8 @@ use gelabber_api::push::webpush::Vapid;
 use gelabber_api::{AppState, Config, Worker, Workers, app};
 use sqlx::PgPool;
 
-/// Configured as a server with push and link previews on, the two
-/// features whose workers need them.
+/// Configured as a server with push, link previews and the retention rule
+/// on, the features whose workers need them.
 fn server_state(pool: PgPool) -> AppState {
     let (vapid_private, _) = Vapid::generate();
     let config = Config::from_source(|key| match key {
@@ -20,6 +20,7 @@ fn server_state(pool: PgPool) -> AppState {
         "REDIS_URL" => Some(common::redis_url()),
         "VAPID_PRIVATE_KEY" => Some(vapid_private.clone()),
         "VAPID_SUBJECT" => Some("mailto:admin@test.example".to_owned()),
+        "API_ACCOUNT_RETENTION_DAYS" => Some("365".to_owned()),
         _ => None,
     })
     .expect("server config");
@@ -38,6 +39,7 @@ async fn a_server_runs_every_background_worker(pool: PgPool) {
         pictures,
         account_purge,
         account_export,
+        account_retention,
         link_previews,
         presence_modes,
         last_call,
@@ -54,6 +56,11 @@ async fn a_server_runs_every_background_worker(pool: PgPool) {
         ("pictures", pictures, &[Worker::Pictures]),
         ("account_purge", account_purge, &[Worker::AccountPurge]),
         ("account_export", account_export, &[Worker::AccountExport]),
+        (
+            "account_retention",
+            account_retention,
+            &[Worker::AccountRetention],
+        ),
         ("link_previews", link_previews, &[Worker::PreviewSweep]),
         ("presence_modes", presence_modes, &[Worker::PresenceModes]),
         ("last_call", last_call, &[Worker::LastCall]),
@@ -73,6 +80,7 @@ async fn a_server_runs_every_background_worker(pool: PgPool) {
         pictures: short(pictures),
         account_purge: short(account_purge),
         account_export: short(account_export),
+        account_retention: short(account_retention),
         link_previews: short(link_previews),
         presence_modes: short(presence_modes),
         last_call: short(last_call),

@@ -65,6 +65,7 @@ pub fn app(state: AppState) -> Router {
     attachments::media::start(state.clone());
     account::deletion::start(state.clone());
     account::export::start(state.clone());
+    account::retention::start(state.clone());
     previews::start(state.clone());
     presence::start(state.clone());
     push::last_call::start(state.clone());

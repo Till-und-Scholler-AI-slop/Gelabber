@@ -26,11 +26,14 @@ import { useOperatorAccounts, useOperatorOverview } from "../queries.ts";
 import type { Account, AccountFilter, AccountStatus } from "../types.ts";
 
 // "Unbestätigt" lists pending registrations and the accounts from a time
-// without account mail alike: both need their address confirmed.
+// without account mail alike: both need their address confirmed. "Löschung
+// fällig" lists the accounts the retention rule deletes, empty while it is
+// off.
 const ACCOUNT_FILTERS = [
   "all",
   "disabled",
   "unconfirmed",
+  "due",
 ] as const satisfies readonly AccountFilter[];
 
 const STATUS_TONE = {
@@ -196,6 +199,19 @@ export function AccountTable({
                 >
                   {t(`accounts.status.${account.status}`)}
                 </Badge>
+                {account.deletion_due_on ? (
+                  <div
+                    className="operator-due"
+                    title={t("accounts.deletionDueHint")}
+                  >
+                    {t("accounts.deletionDue", {
+                      date: formatDate(account.deletion_due_on, {
+                        dateStyle: "medium",
+                        timeZone: "UTC",
+                      }),
+                    })}
+                  </div>
+                ) : null}
               </td>
               <td className="is-menu">
                 {entries.length > 0 ? (

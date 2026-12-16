@@ -142,6 +142,7 @@ export const operator = defineCatalog(
     "accounts.filter.disabled": "Gesperrt",
     "accounts.filter.pending": "Unbestätigt",
     "accounts.filter.unconfirmed": "Unbestätigt",
+    "accounts.filter.due": "Löschung fällig",
     "accounts.column.name": "Name",
     "accounts.column.email": "E-Mail",
     "accounts.column.since": "Seit",
@@ -156,6 +157,9 @@ export const operator = defineCatalog(
     "accounts.status.unconfirmed": "Nie bestätigt",
     "accounts.status.disabled": "Gesperrt",
     "accounts.disabledReason": "Grund: {reason}",
+    "accounts.deletionDue": "Löschung fällig am {date}",
+    "accounts.deletionDueHint":
+      "Lange nicht benutzt. Wird an diesem Tag gelöscht, wenn sich niemand anmeldet.",
     "accounts.unconfirmedHint":
       "Registriert, als dieser Server keine Mails verschickte. Meldet sich erst nach der Bestätigung wieder an.",
     "accounts.mailFailing":
@@ -550,6 +554,7 @@ export const operator = defineCatalog(
     "accounts.filter.disabled": "Disabled",
     "accounts.filter.pending": "Unconfirmed",
     "accounts.filter.unconfirmed": "Unconfirmed",
+    "accounts.filter.due": "Due for deletion",
     "accounts.column.name": "Name",
     "accounts.column.email": "Email",
     "accounts.column.since": "Since",
@@ -564,6 +569,9 @@ export const operator = defineCatalog(
     "accounts.status.unconfirmed": "Never confirmed",
     "accounts.status.disabled": "Disabled",
     "accounts.disabledReason": "Reason: {reason}",
+    "accounts.deletionDue": "Due for deletion on {date}",
+    "accounts.deletionDueHint":
+      "Not used for a long time. Deleted on this day unless someone signs in.",
     "accounts.unconfirmedHint":
       "Registered while this server sent no email. Can sign in again only once confirmed.",
     "accounts.mailFailing":

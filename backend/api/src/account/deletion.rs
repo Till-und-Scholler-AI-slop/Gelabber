@@ -40,7 +40,8 @@ use crate::gateway::protocol::UserFrame;
 use crate::gateway::{Recheck, delivery};
 use crate::i18n::Locale;
 use crate::mail::Mail;
-use crate::servers::moderation;
+use crate::operator::servers::{mail_transferred, recipient};
+use crate::servers::{self, ServerRemoval, moderation};
 use crate::state::{AppState, Worker};
 
 /// How often the worker looks for deleted accounts without being woken.
@@ -80,6 +81,106 @@ pub async fn owned_servers(
     .bind(user_id)
     .fetch_all(&mut *conn)
     .await?)
+}
+
+/// A server the account owns, locked for its [`Handoff`].
+pub(crate) struct LockedServer {
+    pub id: Uuid,
+    pub name: String,
+    icon_url: Option<String>,
+}
+
+/// Locks `server_id` exclusively, `None` when `owner_id` no longer owns it
+/// (deleted or handed on meanwhile). Callers lock several in id order.
+pub(crate) async fn lock_owned(
+    tx: &mut PgConnection,
+    server_id: Uuid,
+    owner_id: Uuid,
+) -> Result<Option<LockedServer>, ApiError> {
+    let locked: Option<(String, Uuid, Option<String>)> =
+        sqlx::query_as("SELECT name, owner_id, icon_url FROM servers WHERE id = $1 FOR UPDATE")
+            .bind(server_id)
+            .fetch_optional(&mut *tx)
+            .await?;
+    Ok(locked
+        .filter(|(_, owner, _)| *owner == owner_id)
+        .map(|(name, _, icon_url)| LockedServer {
+            id: server_id,
+            name,
+            icon_url,
+        }))
+}
+
+/// What becomes of the servers an account gives up before [`mark_deleted`],
+/// in the same transaction: each is deleted or handed to a member. After
+/// the commit, [`Self::finish`] tells their members, and with account mail
+/// on each new owner gets [`Mail::ServerTransferred`]. An operator's
+/// deletion (`operator::accounts`) and the retention rule
+/// (`account::retention`) both go through it.
+#[derive(Default)]
+pub(crate) struct Handoff {
+    removals: Vec<ServerRemoval>,
+    handed: Vec<Handed>,
+}
+
+struct Handed {
+    server_id: Uuid,
+    name: String,
+    to: Uuid,
+    recipient: Option<(String, Locale)>,
+}
+
+impl Handoff {
+    pub(crate) async fn remove(
+        &mut self,
+        tx: &mut PgConnection,
+        server: &LockedServer,
+    ) -> Result<(), ApiError> {
+        self.removals
+            .push(servers::remove(tx, server.id, server.icon_url.as_deref()).await?);
+        Ok(())
+    }
+
+    /// `false`, and nothing changed, when `to` is no member who can sign in.
+    pub(crate) async fn hand_over(
+        &mut self,
+        tx: &mut PgConnection,
+        server: &LockedServer,
+        to: Uuid,
+    ) -> Result<bool, ApiError> {
+        if servers::hand_over(tx, server.id, to).await?.is_none() {
+            return Ok(false);
+        }
+        self.handed.push(Handed {
+            server_id: server.id,
+            name: server.name.clone(),
+            to,
+            recipient: recipient(tx, to).await?,
+        });
+        Ok(true)
+    }
+
+    /// After the commit: members of a deleted server lose it, those of a
+    /// handed one learn its new owner, who gets a mail.
+    pub(crate) async fn finish(self, state: &AppState, from: Uuid) {
+        for removal in self.removals {
+            // The server is gone whatever happens here; this ends what its
+            // members still hold open.
+            if let Err(err) = removal.revoke(state).await {
+                warn!(
+                    error = err.code(),
+                    "members of a deleted server not removed"
+                );
+            }
+            removal.finish(state).await;
+        }
+        for handed in self.handed {
+            servers::announce_owner(state, handed.server_id, from, handed.to).await;
+            if let Some(recipient) = handed.recipient {
+                mail_transferred(state, recipient, handed.server_id, &handed.name, true);
+            }
+        }
+    }
 }
 
 /// Phase one, in the caller's transaction, which commits it: marks the
