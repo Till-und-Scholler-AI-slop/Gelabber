@@ -3,7 +3,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { ApiError } from "../api/client.ts";
-import type { DesktopPlatform } from "../pwa/desktopApp.ts";
+import type { DesktopPlatform } from "../pwa/desktopRelease.ts";
 
 const fixture = vi.hoisted(() => ({
   preview: {} as Record<string, unknown>,

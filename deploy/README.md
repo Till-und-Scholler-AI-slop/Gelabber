@@ -428,7 +428,7 @@ The socket stays open either way and gets no error, so the apps do not reconnect
 
 ## Public pages
 
-An instance can publish a landing page and the legal pages Impressum, Datenschutz (privacy) and Nutzungsbedingungen (terms), in German and English. They are static HTML without any script. The web container builds them at every start from values in `.env` and text files in `deploy/compose/legal/`; Gelabber ships no legal texts of its own. With none of it set, nothing changes: `/` goes to sign-in, and no links appear.
+An instance can publish a landing page and the legal pages Impressum, Datenschutz (privacy) and Nutzungsbedingungen (terms), in German and English. They are static HTML. The legal pages have no script; the landing page loads two from the instance itself, for its light or dark design and for what moves and answers there, and reads in full without them. The web container builds them at every start from values in `.env` and text files in `deploy/compose/legal/`; Gelabber ships no legal texts of its own. With none of it set, nothing changes: `/` goes to sign-in, and no links appear.
 
 | Page | German | English |
 |---|---|---|
@@ -447,10 +447,8 @@ Values, all empty by default (commented in `.env.example`):
 | `GELABBER_OPERATOR_PHONE` | Impressum phone line | the line is left out |
 | `GELABBER_CONTENT_RESPONSIBLE` | Impressum "Verantwortlich für den Inhalt", one line with name and address | operator name, street and city |
 | `GELABBER_REPORT_EMAIL` | address for reporting content, in the Impressum | `GELABBER_OPERATOR_EMAIL` |
-| `GELABBER_CONTACT_EMAIL` | landing page "Write to …", for instances you run for others | that column is left out |
-| `GELABBER_INVITE_REQUEST` | target of "Request an invite": an `https://` URL, or an email address (opened as a mail) | `GELABBER_CONTACT_EMAIL`; with neither, both buttons are left out |
-| `GELABBER_SOURCE_URL` | "Source code" links | the Gelabber repository on GitHub |
-| `GELABBER_OPERATOR_GUIDE_URL` | "Read the operator guide" | this file on GitHub |
+| `GELABBER_SOURCE_URL` | "GitHub" and "Code on GitHub" on the landing page | the Gelabber repository on GitHub |
+| `GELABBER_OPERATOR_GUIDE_URL` | "Documentation" on the landing page | this file on GitHub |
 | `GELABBER_STATUS_URL` | a status page you run elsewhere; the app's card "Server antwortet nicht" links it as "Status ansehen" ("View status") in a new tab, and the desktop app opens it in the browser | the card has no such link |
 | `APP_PUBLIC_URL` | the same value as for account mail; absolute canonical and language links, and the sitemap | those links and the sitemap are left out |
 
@@ -471,7 +469,7 @@ What is left out when something is missing: a page that is not published has no 
 - **`/public-pages.json`** says which pages are published, and holds `status_url` when `GELABBER_STATUS_URL` is set; the sign-in pages and the desktop app read it for their links.
 - **Proxies:** the bundled Caddy and `Caddyfile.homelab` already hand these paths to `web`; a proxy of your own needs no change either, as long as it sends everything that is not `/api`, `/ws` or `/media` to `web`.
 
-**The feedback form** (`/de/feedback`, `/en/feedback`) lets visitors without an account send feedback to the operators (see "Feedback"). It is static HTML without script like the other pages, and it is published only when all three hold:
+**The feedback form** (`/de/feedback`, `/en/feedback`) lets visitors without an account send feedback to the operators (see "Feedback"). It is static HTML without script like the legal pages, and it is published only when all three hold:
 
 - the landing page is on (`GELABBER_LANDING=true`); the landing page's footer and the legal pages' side navigation link the form;
 - account mail is on;

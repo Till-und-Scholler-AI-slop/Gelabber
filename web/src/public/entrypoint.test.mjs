@@ -66,7 +66,11 @@ beforeAll(() => {
   root = mkdtempSync(join(tmpdir(), "gelabber-public-"));
   templates = join(root, "templates");
   for (const { file, html } of renderPublicTemplates({
-    stylesheet: "/assets/public-test.css",
+    themesCss: "/assets/themes-test.css",
+    publicCss: "/assets/public-test.css",
+    landingCss: "/assets/landing-test.css",
+    earlyScript: "/assets/early-test.js",
+    landingScript: "/assets/main-test.js",
   })) {
     mkdirSync(dirname(join(templates, file)), { recursive: true });
     writeFileSync(join(templates, file), html);
@@ -116,9 +120,13 @@ function brokenTemplates() {
   return broken;
 }
 
-/** Nothing of the template's format is left on a published page. */
+/** Nothing of the template's format is left on a published page. A value's
+ * key is what the script's fill() takes for one; `docker stats` on the
+ * landing page has a `{{.Name}}` that is none. */
 function expectFilled(html) {
-  expect(html).not.toMatch(/\{\{|<!--if:|<!--end:|<!--gelabber:fragment/);
+  expect(html).not.toMatch(
+    /\{\{[A-Z][A-Z0-9_]*\}\}|<!--if:|<!--end:|<!--gelabber:fragment/,
+  );
 }
 
 const onPosix = describe.skipIf(process.platform === "win32");
@@ -208,7 +216,7 @@ onPosix("public pages at start", { timeout: TEST_LIMIT_MS }, () => {
       ...OPERATOR,
       GELABBER_OPERATOR_NAME: nasty,
       GELABBER_LANDING: "true",
-      GELABBER_CONTACT_EMAIL: "a&b@example.org",
+      GELABBER_SOURCE_URL: "https://example.org/code?a=1&b=2",
     });
     const html = result.read("en/imprint.html");
     expect(html).toContain(
@@ -216,7 +224,7 @@ onPosix("public pages at start", { timeout: TEST_LIMIT_MS }, () => {
     );
     expect(html).not.toContain("<i>");
     expect(result.read("en/index.html")).toContain(
-      'href="mailto:a&amp;b@example.org">Write to a&amp;b@example.org</a>',
+      'href="https://example.org/code?a=1&amp;b=2"',
     );
   });
 
@@ -277,57 +285,10 @@ onPosix("public pages at start", { timeout: TEST_LIMIT_MS }, () => {
     );
   });
 
-  it("leaves both invite buttons and the managed column out with no contact", () => {
-    const html = publish({ GELABBER_LANDING: "true" }).read("en/index.html");
-    expect(html).not.toContain("Request an invite");
-    expect(html).not.toContain("mailto:");
-    expect(html).not.toContain("run by us");
-  });
-
-  it("points the invite buttons at GELABBER_INVITE_REQUEST, or the contact address", () => {
-    const count = (html, text) => html.split(text).length - 1;
-    const url = publish({
-      GELABBER_LANDING: "true",
-      GELABBER_INVITE_REQUEST: "https://example.org/invite?a=1&b=2",
-      GELABBER_CONTACT_EMAIL: "hallo@example.org",
-    }).read("en/index.html");
-    expect(count(url, 'href="https://example.org/invite?a=1&amp;b=2"')).toBe(2);
-    expect(url).not.toContain("subject=");
-    expect(url).toContain("Write to hallo@example.org");
-
-    const email = publish({
-      GELABBER_LANDING: "true",
-      GELABBER_INVITE_REQUEST: "invite@example.org",
-    }).read("de/index.html");
-    expect(
-      count(email, 'href="mailto:invite@example.org?subject=Einladung%20f'),
-    ).toBe(2);
-    expect(email).not.toContain("Schreib an");
-
-    const contact = publish({
-      GELABBER_LANDING: "true",
-      GELABBER_CONTACT_EMAIL: "hallo@example.org",
-    }).read("en/index.html");
-    expect(
-      count(
-        contact,
-        'href="mailto:hallo@example.org?subject=Gelabber%20invite"',
-      ),
-    ).toBe(2);
-
-    const wrong = publish({
-      GELABBER_LANDING: "true",
-      GELABBER_INVITE_REQUEST: "javascript:alert(1)",
-    });
-    expect(wrong.read("en/index.html")).not.toContain("Request an invite");
-    expect(wrong.log).toMatch(/GELABBER_INVITE_REQUEST is neither/);
-  });
-
   it("uses no link value that is not an address or an http(s) URL", () => {
     const result = publish({
       ...OPERATOR,
       GELABBER_LANDING: "true",
-      GELABBER_CONTACT_EMAIL: "x@y.de?bcc=evil@z",
       GELABBER_REPORT_EMAIL: "melden@example.org?cc=a@b",
       GELABBER_SOURCE_URL: "javascript:alert(1)",
       GELABBER_OPERATOR_GUIDE_URL: "http://guide.example.org/",
@@ -339,16 +300,12 @@ onPosix("public pages at start", { timeout: TEST_LIMIT_MS }, () => {
       'href="https://github.com/Till-und-Scholler-AI-slop/Gelabber"',
     );
     expect(landing).toContain('href="http://guide.example.org/"');
-    // The contact address is neither the invite target nor "Write to".
-    expect(landing).not.toContain("mailto:");
-    expect(landing).not.toContain("Request an invite");
     expect(landing).not.toContain('rel="canonical"');
     expect(result.read("sitemap.xml")).toBeNull();
     const imprint = result.read("en/imprint.html");
     expect(imprint).not.toContain("?cc=");
     expect(imprint.match(/mailto:kontakt@example\.org/g)).toHaveLength(2);
     for (const name of [
-      "GELABBER_CONTACT_EMAIL is not an email address",
       "GELABBER_REPORT_EMAIL is not an email address",
       "GELABBER_SOURCE_URL is not an http(s):// URL",
       "APP_PUBLIC_URL is not an http(s):// URL",

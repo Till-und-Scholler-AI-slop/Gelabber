@@ -2,25 +2,31 @@
 version: 1
 slug: "web-src-public-landingpage-tsx"
 primary_target: "web/src/public/LandingPage.tsx"
-related_targets: ["web/src/public/public.css"]
+related_targets: ["web/src/public/landing/landing.css","web/src/public/landing/client/main.ts","web/src/public/themes.ts"]
 ---
 
-# Landing page (public, static)
+# Landing page (public)
 
-Scope: `web/src/public/LandingPage.tsx` and its styles in `web/src/public/public.css`. Mode: Persuade. Static HTML, no script, no motion (publicCss.test.mjs).
+Scope: `web/src/public/LandingPage.tsx`, its parts and styles in `web/src/public/landing/` and its scripts in `landing/client/` (GEL-604). Mode: Persuade. The HTML is complete without a script; the scripts make the app in the page answer, play the Lives and move the scenes with the scroll. Legal and feedback pages keep `public.css`, without script or motion.
 
-Audience: private groups (friends, gamers) who have never met the authors. Job: understand that several people can go live at once in one voice room, then request an invite, sign in, or self-host. Proof on hand: real app screenshot, MIT licence, the three compose commands. No invented numbers, testimonials or competitors (PRODUCT.md).
+Audience: people who have never heard of Gelabber. Job: understand what it is, try it, then download it, open it in the browser or host it. Sign-up on gelabber.com is open. Every number was measured or comes from a linked source, and a note at the page's end says where and when (`landing/facts.ts`, `landing/Notes.tsx`).
+
+Constraints: the page follows the system's light or dark, works in all 14 themes, and speaks German or English by the browser's language, else English (`web/nginx.conf`). Motion sits behind `prefers-reduced-motion: no-preference`. The Content-Security-Policy allows scripts and styles from its own origin only.
+
+Copy: plain words that need no second reading. "Herunterladen", "Dokumentation", "Open Source", never a slogan for them (decided 2026-12-15).
 
 ## Direction contract
 
-THESIS: The landing page is a LAN party at night: a row of monitors on a folding table, each with a masking-tape name label, each showing someone's screen. Several Lives at once, shown instead of told. It refuses the category default of a lone product screenshot under a headline with three equal feature cards.
+THESIS: The page is the app. A visitor can click streams, go live with a small game, chat and change the server before reading a word. What follows the app is proof: each claim is a thing to try or a number with its source.
 
-OWN-WORLD: The hall is Gelabber Dunkel's near-black with faint toner grain. Monitors have dark bezels and stands and cast a soft light onto the wall. Name labels are amber masking tape with serrated ends, set in condensed Archivo caps (width 62). Live tags are the app's coral live colour. Running text is Inter. Paper notes are taped up where a sign belongs.
+OWN-WORLD: The app's own themes colour the whole page (`web/src/public/themes.ts`), light and dark, with the amber accent used for actions and for what is on. Headings are Archivo, large and tight; running text is Inter. All pictures are small programs that draw themselves in the visitor's browser (`landing/client/streams/`): a car at dusk, a code editor, a painting, a music sequencer and a fox that jumps. People and servers have drawn pictures (`web/public/images/landing/people/`). There are no photos and no generated pictures. Behind everything lie small points (`landing/client/field.ts`), and the app throws the colours of its Lives onto the page around it (`landing/client/glow.ts`).
 
-STORY: Visitors see three screens side by side: Ada live with a terminal starting Gelabber, Lena's own view of the app, and Jonas live with a game. They read the headline, request an invite or sign in, scan the features as tape-labelled stations, and find the self-host commands.
+MOTION: Three kinds, never on one element. The scroll drives the opening, the squares, the terminal that stands up and the Lives that gather at the end, with a lag of about 120 ms. Clicks move the Lives in the app to their new places in 420 ms. The mouse pushes the points aside and lights them in the accent colour; they return and then the drawing stops. Under reduced motion all three stop and each Live is a still picture, apart from the game the visitor starts.
 
-FIRST VIEWPORT: The headline sits top left; lead, the amber invite button, self-host and small print sit top right. Across the full width below them, three monitors stand on a table edge: the centre monitor is largest and shows the real app screenshot, and the two side monitors are angled in. Each monitor has a tape name label, and the side ones have a coral LIVE tag.
+STORY: Headline and app. The app rises to the window's middle, to be used. Mira's Live grows out of it until it fills the window, and a line divides it into 720p and the screen's own resolution. The app again beside the 14 themes: a click changes it and the whole page. Five features to try, each a headline and a control without a text under it. What Gelabber takes of an example server and of a PC, as squares out of 8 GB. A table against Discord without Nitro. Open source. The visitor's own server: a terminal runs the three commands and shows what Docker printed, then a browser window comes up in front of it with the Gelabber that now runs. At the end the four Lives gather around a free place, with the sign-up on gelabber.com, and the downloads follow.
 
-FORM: LAN party monitor row, candidate 1 of 7 (Silas picked it on the decision card over the assigned candidate 6; seed:49b42b88889a368f)
+FIRST VIEWPORT: The headline on two lines, left, with the lead and two buttons under it; a system that has a desktop app gets its download first, a Mac or a phone the browser. Below, the app's window, running. Where the window's edge cuts it off it leans back by 16 degrees, which asks for the scroll, and it stands straight once it has risen; a tall window shows all of it and it never leans (decided 2026-12-16). The bar holds the name, three links, the language, light or dark, "Anmelden" and "Herunterladen".
 
-FINISH: unreviewed and undocumented is unfinished; this build ends with the finish review, the verdict, DESIGN.md, and every shipping raster carrying its provenance
+PHONE: Below 760px the page has a design of its own (`landing/phone.css`), not a smaller desktop (decided 2026-12-16). The app looks as it does on a phone: one channel fills it, the servers and channels lie in a drawer behind the menu button, and the large Live has the others under it. Text stands above a picture, never on it. 720p has about as many pixels as a phone is wide, so the comparison goes closer until a third of the picture fills the width, and its note says so. The themes are a row to swipe above the app they change. The table's head stays in sight. The browser window stands under the terminal from the start and loads until the containers run. The bar holds the name, "Anmelden" and "Registrieren"; the language is in the footer. A phone on its side, less than 440px tall, pins nothing and shows the page as under reduced motion, with its Lives playing.
+
+FORM: seed: none (pinned) "in diesem Apple-Stil mit geilen Scroll-Animationen", "auf der ersten Seite … direkt die Anwendung sieht und … klicken kann", "Wenig Text, aber viel Aussage"

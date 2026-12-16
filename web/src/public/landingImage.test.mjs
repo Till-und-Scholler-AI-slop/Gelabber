@@ -1,5 +1,5 @@
-// The landing page shows real screenshots of the app
-// (scripts/landing/shot.mjs), never the drawn preview they replaced.
+// A link to the landing page shows a real screenshot of the app
+// (scripts/landing/shot.mjs), never the drawn preview it replaced.
 /* global URL */
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";

@@ -22,8 +22,8 @@ Success for the next stage: a group that has never met the authors can sign up o
 
 - Several Go Live streams at the same time at high quality, from a self-hosted mediasoup SFU.
 - Open source (MIT). The hosted service runs the same code as a self-hosted instance; there is no hosted-only fork.
-- "Selbst hosten, frei reden" stays true: self-hosting is a first-class path.
-- The landing page names no competitor and states only what was measured.
+- Self-hosting is a first-class path.
+- The landing page compares Gelabber with Discord without Nitro (decided 2026-12-15). Every number on it was measured or links its source, with the date. What was not measured, such as Discord's memory, is not on it.
 
 ## Operating Context
 
@@ -37,7 +37,7 @@ Success for the next stage: a group that has never met the authors can sign up o
 Rules that later work must keep:
 
 - **Hosted tenancy:** one shared instance where people sign up, create a server and invite their group. Not one instance per group.
-- **Paid offer:** a dedicated managed instance, on request. No provisioning is built until a group asks.
+- **Paid offer:** a dedicated managed instance, on request. No provisioning is built until a group asks, and the landing page does not offer it (2026-12-15); it sends people to gelabber.com, which is free.
 - **Sign-in with Google:** built as generic OpenID Connect with Google as the first provider. Off by default per instance; on for the hosted instance; self-hosters can enter their own client ID. A Google sign-in with a verified email joins the existing account with that email. Email and password stay for everyone. The desktop app signs in through the system browser and a temporary local port.
 - **Discovery:** off by default. An owner opts a community in; a listing shows name, artwork, description, language and member count; the owner chooses open joining or request to join; every listing has a report button and the operator can delist. On self-hosted instances the directory is off unless the operator turns it on.
 - **Voice channel chat (v0.16, GEL-211):** the chat belongs to the voice channel, not to the call: it keeps its history, and whoever may see the channel may read it; writing asks for the rights of a text channel. Its "Chat" button sits in the stage's header with the unread count; the column remembers per device whether it is open and how wide. The stage keeps at least 468 px beside it, room for two cards in a row (at 1280 px with both sidebars: stage 468, chat 276); on a narrower page the chat takes the stage's place. Kino hides it.

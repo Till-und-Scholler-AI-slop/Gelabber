@@ -170,15 +170,11 @@ city=$(clean "${GELABBER_OPERATOR_CITY:-}")
 checked GELABBER_OPERATOR_EMAIL "${GELABBER_OPERATOR_EMAIL:-}" \
     is_email "an email address"
 email=$checked
-checked GELABBER_CONTACT_EMAIL "${GELABBER_CONTACT_EMAIL:-}" \
-    is_email "an email address"
-contact=$checked
 set_value GELABBER_OPERATOR_NAME "$name"
 set_value GELABBER_OPERATOR_STREET "$street"
 set_value GELABBER_OPERATOR_CITY "$city"
 set_value GELABBER_OPERATOR_EMAIL "$email"
 set_value GELABBER_OPERATOR_PHONE "$(clean "${GELABBER_OPERATOR_PHONE:-}")"
-set_value GELABBER_CONTACT_EMAIL "$contact"
 
 responsible=$(clean "${GELABBER_CONTENT_RESPONSIBLE:-}")
 [ -n "$responsible" ] || responsible="$name, $street, $city"
@@ -211,26 +207,6 @@ checked APP_PUBLIC_URL "${APP_PUBLIC_URL:-}" \
 public_url=$checked
 while [ "${public_url%/}" != "$public_url" ]; do public_url=${public_url%/}; done
 set_value APP_PUBLIC_URL "$public_url"
-
-# "Request an invite": an https:// URL or an email address, else the contact
-# address; with neither the buttons are left out.
-invite=$(clean "${GELABBER_INVITE_REQUEST:-}")
-invite_url=
-invite_email=
-case "$invite" in
-"") ;;
-[Hh][Tt][Tt][Pp][Ss]://?*) invite_url=$invite ;;
-*)
-    if is_email "$invite"; then
-        invite_email=$invite
-    else
-        log "warning: GELABBER_INVITE_REQUEST is neither an https:// URL nor an email address $SEE"
-    fi
-    ;;
-esac
-[ -n "$invite_url$invite_email" ] || invite_email=$contact
-set_value INVITE_URL "$invite_url"
-set_value INVITE_EMAIL "$invite_email"
 
 # Which pages are published. A page needs its templates in both languages.
 templates_ok() {

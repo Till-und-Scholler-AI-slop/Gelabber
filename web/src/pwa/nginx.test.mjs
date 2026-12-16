@@ -118,6 +118,9 @@ const publicPagesScript = fileURLToPath(
 const PUBLIC_ROOT = "root /usr/share/nginx/public-pages";
 const PAGE_CSP =
   "default-src 'none'; style-src 'self'; img-src 'self'; font-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
+/** The landing page's: the same, and scripts from this origin (GEL-604). */
+const LANDING_CSP =
+  "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; font-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
 
 const unquote = (word) => word.replace(/^"(.*)"$/, "$1");
 
@@ -289,6 +292,8 @@ describe("production nginx config", () => {
     const toShell = [
       "/",
       FRONT_MAP,
+      "= /de/",
+      "= /en/",
       "^~ /de/",
       "^~ /en/",
       "^~ /de/feedback",
@@ -359,6 +364,8 @@ describe("production nginx config", () => {
         "/images/",
         "/",
         "= /",
+        "= /de/",
+        "= /en/",
         "^~ /de/",
         "^~ /en/",
         "^~ /de/feedback",
@@ -438,6 +445,8 @@ describe("production nginx config", () => {
       if (
         [
           "= /index.html",
+          "= /de/",
+          "= /en/",
           "^~ /de/",
           "^~ /en/",
           "^~ /de/feedback",
@@ -683,11 +692,16 @@ describe("public pages in the nginx config (#522)", () => {
       "en/imprint.html",
     ];
     for (const lang of ["de", "en"]) {
+      // nginx prefers the exact location for the landing page itself.
+      const landing = `= /${lang}/`;
+      expect(location(landing), landing).toContain(PUBLIC_ROOT);
+      expect(served(landing, `/${lang}/`, written)).toBe(`/${lang}/index.html`);
+      expect(served(landing, `/${lang}/`, []), "landing off").toBe(
+        "/index.html",
+      );
       const name = `^~ /${lang}/`;
       expect(location(name), name).toContain(PUBLIC_ROOT);
-      expect(served(name, `/${lang}/`, written)).toBe(`/${lang}/index.html`);
       expect(served(name, `/${lang}/nope`, written)).toBe("/index.html");
-      expect(served(name, `/${lang}/`, []), "landing off").toBe("/index.html");
     }
     expect(served("^~ /de/", "/de/impressum", written)).toBe(
       "/de/impressum.html",
@@ -702,7 +716,7 @@ describe("public pages in the nginx config (#522)", () => {
     );
   });
 
-  it("sends the public pages with no-cache, Vary and a policy that allows no script", () => {
+  it("sends the legal pages with no-cache, Vary and a policy that allows no script", () => {
     for (const name of ["^~ /de/", "^~ /en/"]) {
       // The security headers are checked for every location above.
       expect(ownDirectives(name), name).toEqual([
@@ -722,6 +736,28 @@ describe("public pages in the nginx config (#522)", () => {
         expect(sources, directive).not.toEqual(
           expect.arrayContaining(["'unsafe-inline'"]),
         );
+    }
+  });
+
+  it("lets the landing page run scripts from this origin alone (GEL-604)", () => {
+    for (const lang of ["de", "en"]) {
+      const name = `= /${lang}/`;
+      // The security headers are checked for every location above.
+      expect(ownDirectives(name), name).toEqual([
+        PUBLIC_ROOT,
+        NO_CACHE,
+        'add_header Vary "Accept-Language, Cookie" always',
+        `add_header Content-Security-Policy "${LANDING_CSP}" always`,
+        "try_files ${uri}index.html /index.html",
+      ]);
+      const policy = policyOf(
+        location(name).find((line) => line.startsWith(CSP)),
+      );
+      expect(policy.get("script-src"), name).toEqual(["'self'"]);
+      // Everything else is the legal pages' policy.
+      const legal = policyOf(`add_header CSP "${PAGE_CSP}" always`);
+      policy.delete("script-src");
+      expect(policy, name).toEqual(legal);
     }
   });
 
@@ -763,7 +799,13 @@ describe("public pages in the nginx config (#522)", () => {
       .flatMap(([, directives]) => directives)
       .filter((line) => line.startsWith(CSP))
       .map((line) => policyOf(line).get("form-action"));
-    expect(formActions).toEqual([["'self'"], ["'none'"], ["'none'"]]);
+    expect(formActions).toEqual([
+      ["'self'"],
+      ["'none'"],
+      ["'none'"],
+      ["'none'"],
+      ["'none'"],
+    ]);
   });
 
   it("answers 404 for public-pages.json, robots.txt and sitemap.xml until they are written", () => {
