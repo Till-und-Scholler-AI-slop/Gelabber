@@ -665,6 +665,10 @@
   grid-template-columns: repeat(auto-fit, minmax(9rem, 1fr));
   gap: 12px;
 }
+/* Level with the selects' fields, under their labels. */
+.server-settings-members-prune {
+  align-self: end;
+}
 .server-settings-search {
   position: relative;
   grid-column: 1 / -1;

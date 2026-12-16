@@ -31,6 +31,7 @@ const fixture = vi.hoisted(() => ({
   joins: undefined as MemberJoin[] | undefined,
   preview: null as { server: string; roles: string[] } | null,
   safety: undefined as ServerSafety | undefined,
+  prunable: undefined as number | undefined,
 }));
 // Static markup reads a store's initial state: hand the page the user.
 vi.mock("../auth/session.ts", async (importOriginal) => {
@@ -75,6 +76,14 @@ vi.mock("../servers/queries.ts", () => {
       error: null,
     }),
     useSaveServerSafety: mutation,
+    usePrunableCount: () => ({
+      data:
+        fixture.prunable === undefined
+          ? undefined
+          : { count: fixture.prunable },
+      isError: false,
+    }),
+    usePruneMembers: mutation,
     useBanMember: mutation,
     useKickMember: mutation,
     useCreateRole: mutation,
@@ -123,6 +132,7 @@ import {
   serverSettingsSections,
   transferCandidates,
 } from "./serverSettingsSections.ts";
+import { PruneMembersDialog } from "./PruneMembers.tsx";
 import { RolesEditor } from "./ServerRoles.tsx";
 import { ServerSettingsPage, TransferDialog } from "./ServerSettingsPage.tsx";
 
@@ -614,6 +624,58 @@ describe("members section", () => {
     expect(html).toContain('<li class="role-chip">');
     expect(html).not.toContain("Rollen für");
     expect(html).not.toContain("Hier vergibst du Rollen.");
+  });
+});
+
+describe("members: remove inactive members (GEL-126)", () => {
+  afterEach(() => {
+    fixture.prunable = undefined;
+  });
+
+  it("offers it only to members who moderate", () => {
+    expect(page(["moderate_members"], withRoles)).toContain(
+      "Inaktive Mitglieder entfernen…",
+    );
+    expect(page(["manage_server"], withRoles)).not.toContain(
+      "Inaktive Mitglieder entfernen…",
+    );
+  });
+
+  it("says how many it removes before anything happens", () => {
+    fixture.prunable = 3;
+    const html = render(
+      <PruneMembersDialog serverId="s1" open onClose={() => {}} />,
+    );
+    expect(html).toContain(">Inaktive Mitglieder entfernen</h2>");
+    const days = [
+      ...html.matchAll(
+        /<button[^>]*role="radio" aria-checked="(true|false)"[^>]*>([^<]+)</g,
+      ),
+    ].map((match) => [match[2], match[1] === "true"]);
+    expect(days).toEqual([
+      ["7 Tage", false],
+      ["30 Tage", true],
+      ["90 Tage", false],
+    ]);
+    expect(html).toMatch(
+      /<input type="checkbox"(?![^>]*checked)[^>]*>.*?Mitglieder mit Rollen einbeziehen/,
+    );
+    expect(html).toContain('aria-live="polite">Das entfernt 3 Mitglieder.</p>');
+    expect(html).toMatch(
+      /<button type="submit"(?![^>]*disabled)[^>]*>Entfernen</,
+    );
+  });
+
+  it("removes nothing while counting or when nobody is inactive", () => {
+    let html = render(
+      <PruneMembersDialog serverId="s1" open onClose={() => {}} />,
+    );
+    expect(html).toContain("Wird gezählt…");
+    expect(html).toMatch(/<button type="submit"[^>]*disabled[^>]*>Entfernen</);
+    fixture.prunable = 0;
+    html = render(<PruneMembersDialog serverId="s1" open onClose={() => {}} />);
+    expect(html).toContain("Das entfernt 0 Mitglieder.");
+    expect(html).toMatch(/<button type="submit"[^>]*disabled[^>]*>Entfernen</);
   });
 });
 
