@@ -96,11 +96,12 @@ VALUES ('00000000-0000-4000-8000-00000000000c', '00000000-0000-4000-8000-0000000
 INSERT INTO user_blocks (blocker_id, blocked_id)
 VALUES ('00000000-0000-4000-8000-00000000000a', '00000000-0000-4000-8000-00000000000e');
 
-INSERT INTO servers (id, name, owner_id, member_permissions)
-VALUES ('00000000-0000-4000-8000-000000000101', 'Werkstatt', '00000000-0000-4000-8000-00000000000a', 261180);
+INSERT INTO servers (id, name, owner_id, member_permissions, created_at)
+VALUES ('00000000-0000-4000-8000-000000000101', 'Werkstatt', '00000000-0000-4000-8000-00000000000a', 261180,
+        now() - interval '1 day');
 INSERT INTO server_members (server_id, user_id, joined_at) VALUES
   ('00000000-0000-4000-8000-000000000101', '00000000-0000-4000-8000-00000000000a', now() - interval '1 day'),
-  ('00000000-0000-4000-8000-000000000101', '00000000-0000-4000-8000-00000000000b', now() - interval '1 day');
+  ('00000000-0000-4000-8000-000000000101', '00000000-0000-4000-8000-00000000000b', now() - interval '12 hours');
 INSERT INTO categories (id, server_id, name, limited, send_limited)
 VALUES ('00000000-0000-4000-8000-000000000102', '00000000-0000-4000-8000-000000000101', 'Drinnen',
         true, true);
@@ -544,6 +545,14 @@ async fn a_server_upgrades_from_the_previous_release_with_its_rows(pool: PgPool)
     assert!(bans.to_string().contains(EVE), "{bans}");
     let joining = get(&mut ada, &format!("/api/servers/{SERVER}/join-requests")).await;
     assert!(joining.to_string().contains("Darf ich?"), "{joining}");
+    // Ada joined with the server's creation and is marked so (GEL-166); how
+    // Bob came in was never recorded.
+    let joins = get(&mut ada, &format!("/api/servers/{SERVER}/members/joins")).await;
+    assert_eq!(
+        joins,
+        json!([{"user_id": ADA, "via": "created", "invite_code": null, "invited_by": null}]),
+        "{joins}"
+    );
 
     let settings = get(&mut ada, "/api/notification-settings").await;
     assert_eq!(

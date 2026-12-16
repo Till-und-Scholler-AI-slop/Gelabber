@@ -28,6 +28,7 @@ use crate::path::Id;
 use crate::state::AppState;
 
 use super::ServerView;
+use super::joins::{self, JoinedVia};
 use super::membership::{self, Membership};
 use super::moderation;
 use super::permissions::Permission;
@@ -320,11 +321,11 @@ async fn join(
         if !invite.is_usable(Utc::now()) {
             return Err(ApiError::InviteInvalid);
         }
-        sqlx::query("INSERT INTO server_members (server_id, user_id) VALUES ($1, $2)")
-            .bind(invite.server_id)
-            .bind(user.id)
-            .execute(&mut *tx)
-            .await?;
+        let via = JoinedVia::Invite {
+            code: invite.code.clone(),
+            created_by: invite.created_by,
+        };
+        joins::insert_member(&mut tx, invite.server_id, user.id, &via).await?;
         sqlx::query("UPDATE invites SET uses = uses + 1 WHERE code = $1")
             .bind(&invite.code)
             .execute(&mut *tx)

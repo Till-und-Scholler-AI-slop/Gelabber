@@ -178,6 +178,23 @@ crate::strings! {
     members_no_roles = "Noch keine Rollen." | "No roles yet.";
     members_search_roles = "Rollen suchen" | "Search roles";
     members_no_role_found = "Keine Rolle gefunden." | "No role found.";
+    // Finding, sorting and filtering the members (GEL-166).
+    members_search = "Mitglieder suchen" | "Search members";
+    members_sort = "Sortierung" | "Sort";
+    members_sort_oldest = "Älteste zuerst" | "Oldest first";
+    members_sort_newest = "Neueste zuerst" | "Newest first";
+    members_sort_name = "Name A–Z" | "Name A–Z";
+    members_role = "Rolle" | "Role";
+    members_role_all = "Alle Rollen" | "All roles";
+    members_role_none = "Keine Rolle" | "No role";
+    members_invite = "Einladung" | "Invite";
+    members_invite_all = "Alle Einladungen" | "All invites";
+    members_none_match = "Keine Mitglieder gefunden" | "No members match";
+    // How a member joined, for moderators (GEL-166).
+    members_via_directory = "Verzeichnis" | "Directory";
+    members_via_request = "Beitrittsanfrage" | "Join request";
+    members_via_created = "Hat den Server erstellt" | "Created the server";
+    members_via_unknown = "Unbekannt" | "Unknown";
 
     bans_title = "Gesperrte Konten" | "Banned accounts";
     bans_hint = "Gesperrte Konten können auch mit einem Einladungslink nicht wieder beitreten."
@@ -285,6 +302,25 @@ pub fn members_title(count: usize) -> String {
     match get() {
         Locale::De => format!("Mitglieder ({n})"),
         Locale::En => format!("Members ({n})"),
+    }
+}
+
+/// "Beigetreten am {date}" (GEL-166).
+pub fn members_joined(date: &str) -> String {
+    match get() {
+        Locale::De => format!("Beigetreten am {date}"),
+        Locale::En => format!("Joined {date}"),
+    }
+}
+
+/// "Einladung {code} von {name}", or "Einladung {code}" once the inviter's
+/// account is gone (GEL-166).
+pub fn members_via_invite(code: &str, inviter: Option<&str>) -> String {
+    match (get(), inviter) {
+        (Locale::De, Some(name)) => format!("Einladung {code} von {name}"),
+        (Locale::En, Some(name)) => format!("Invite {code} by {name}"),
+        (Locale::De, None) => format!("Einladung {code}"),
+        (Locale::En, None) => format!("Invite {code}"),
     }
 }
 

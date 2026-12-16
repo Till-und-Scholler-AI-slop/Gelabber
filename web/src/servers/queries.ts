@@ -67,6 +67,8 @@ export const serverKeys = {
     ["user", userId, generation, "servers", "invites", id] as const,
   bans: (userId: string, generation: number, id: string) =>
     ["user", userId, generation, "servers", "bans", id] as const,
+  memberJoins: (userId: string, generation: number, id: string) =>
+    ["user", userId, generation, "servers", "memberJoins", id] as const,
   invite: (userId: string, generation: number, code: string) =>
     ["user", userId, generation, "invite", code] as const,
 };
@@ -240,6 +242,19 @@ export function useBans(serverId: string, enabled: boolean) {
   });
 }
 
+/** How each member joined (GEL-166); only `moderate_members` may read it.
+ * A member's join reads it again (applyMemberJoined). */
+export function useMemberJoins(serverId: string, enabled: boolean) {
+  const userId = useUserId();
+  const generation = scopeGeneration();
+  return useQuery({
+    queryKey: serverKeys.memberJoins(userId, generation, serverId),
+    queryFn: ({ signal }) => remote.listMemberJoins(serverId, signal),
+    enabled: userId.length > 0 && enabled,
+    staleTime: STALE_MS,
+  });
+}
+
 // ---------------------------------------------------------------------------
 // Cache helpers
 
@@ -333,6 +348,9 @@ function removeServer(
   });
   client.removeQueries({
     queryKey: serverKeys.bans(userId, generation, serverId),
+  });
+  client.removeQueries({
+    queryKey: serverKeys.memberJoins(userId, generation, serverId),
   });
 }
 
@@ -1335,6 +1353,10 @@ export function applyMemberJoined(
     const members = [...detail.members];
     members[at] = { ...members[at], ...member };
     return { ...detail, members };
+  });
+  // The event leaves out how they joined; a moderator's list reads it.
+  void client.invalidateQueries({
+    queryKey: serverKeys.memberJoins(ownerId, generation, serverId),
   });
 }
 

@@ -38,6 +38,7 @@ use crate::json::Body;
 use crate::limits::{DIRECTORY_JOIN_PER_HOUR, DIRECTORY_SEARCH_PER_MIN, HOUR, MINUTE};
 use crate::path::Id;
 use crate::servers::ServerView;
+use crate::servers::joins::{self, JoinedVia};
 use crate::servers::{self, membership};
 use crate::state::AppState;
 
@@ -380,11 +381,7 @@ async fn join(
         if listing.join_mode() != JoinMode::Open {
             return Err(ApiError::JoinRequestRequired);
         }
-        sqlx::query("INSERT INTO server_members (server_id, user_id) VALUES ($1, $2)")
-            .bind(server_id)
-            .bind(user.id)
-            .execute(&mut *tx)
-            .await?;
+        joins::insert_member(&mut tx, server_id, user.id, &JoinedVia::Directory).await?;
         sqlx::query("DELETE FROM server_join_requests WHERE server_id = $1 AND user_id = $2")
             .bind(server_id)
             .bind(user.id)

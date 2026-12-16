@@ -13,6 +13,7 @@ pub mod access;
 pub mod channel;
 pub mod icon;
 pub mod invite;
+pub mod joins;
 pub mod membership;
 pub mod moderation;
 pub mod permissions;
@@ -40,6 +41,7 @@ use crate::path::Id;
 use crate::state::AppState;
 
 use self::channel::{Category, Channel, ChannelKind};
+use self::joins::JoinedVia;
 use self::membership::{Membership, Role};
 use self::permissions::{NEW_FLAGS_SINCE, Permission, Permissions};
 
@@ -55,6 +57,7 @@ pub fn router() -> Router<AppState> {
         .merge(channel::router())
         .merge(icon::router())
         .merge(invite::router())
+        .merge(joins::router())
         .merge(moderation::router())
         .merge(roles::router())
 }
@@ -214,11 +217,7 @@ async fn create_server(
     .bind(Permissions::DEFAULT_MEMBER.bits())
     .fetch_one(&mut *tx)
     .await?;
-    sqlx::query("INSERT INTO server_members (server_id, user_id) VALUES ($1, $2)")
-        .bind(server.id)
-        .bind(user.id)
-        .execute(&mut *tx)
-        .await?;
+    joins::insert_member(&mut tx, server.id, user.id, &JoinedVia::Created).await?;
     let names = i18n::default_channels(user.locale);
     let category = channel::insert_category(&mut *tx, server.id, names.text_category).await?;
     channel::insert_channel(
