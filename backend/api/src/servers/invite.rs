@@ -286,9 +286,15 @@ async fn preview_invite(
             ApiError::NotFound => Ok(false),
             other => Err(other),
         })?;
-    // A member may still see their own server through a dead link.
-    if !member && !invite.is_usable(Utc::now()) {
-        return Err(ApiError::InviteInvalid);
+    // A member may still see their own server through a dead link, or
+    // while joins are paused.
+    if !member {
+        if !invite.is_usable(Utc::now()) {
+            return Err(ApiError::InviteInvalid);
+        }
+        Safety::load(&state.db, invite.server_id)
+            .await?
+            .allow_join()?;
     }
     let server = server_summary(&state.db, invite.server_id).await?;
     Ok(Json(InvitePreview {
@@ -334,9 +340,9 @@ async fn join(
         if !invite.is_usable(Utc::now()) {
             return Err(ApiError::InviteInvalid);
         }
-        Safety::load(&mut *tx, invite.server_id)
-            .await?
-            .allow_name(&user.name)?;
+        let safety = Safety::load(&mut *tx, invite.server_id).await?;
+        safety.allow_join()?;
+        safety.allow_name(&user.name)?;
         let via = JoinedVia::Invite {
             code: invite.code.clone(),
             created_by: invite.created_by,

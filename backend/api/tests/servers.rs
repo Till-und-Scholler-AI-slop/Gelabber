@@ -1604,7 +1604,14 @@ async fn safety_is_read_by_moderators_and_set_by_managers(pool: PgPool) {
     assert_eq!(res.status, StatusCode::OK, "{}", res.body);
     assert_eq!(
         res.body,
-        json!({ "mention_limit": null, "blocked_name_words": [], "flagged_members": [] })
+        json!({
+            "mention_limit": null,
+            "blocked_name_words": [],
+            "flagged_members": [],
+            "wait_minutes": null,
+            "min_account_age_days": null,
+            "joins_pause": null,
+        })
     );
 
     let res = owner
@@ -1624,6 +1631,9 @@ async fn safety_is_read_by_moderators_and_set_by_managers(pool: PgPool) {
             "mention_limit": 20,
             "blocked_name_words": ["bo", "xy", "ä"],
             "flagged_members": [member.user_id()],
+            "wait_minutes": null,
+            "min_account_age_days": null,
+            "joins_pause": null,
         })
     );
 

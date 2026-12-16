@@ -82,17 +82,23 @@ pub enum Action {
     ServerTransfer,
     /// The directory listing (GEL-219).
     ServerListing,
-    /// The spam limits (GEL-154).
+    /// The spam limits (GEL-154), and the waiting period for new members
+    /// (GEL-157).
     ServerSafety,
     /// One member's reaction taken off a message (GEL-149): the member is
     /// the user, the message the target, named by the emoji.
     MessageReactionRemove,
     /// Every reaction of one emoji taken off a message, likewise.
     MessageReactionClear,
+    /// Joins paused (GEL-157); the changes name `joins_paused_until` and
+    /// `dms_paused`.
+    ServerJoinsPause,
+    /// An active pause of joins resumed.
+    ServerJoinsResume,
 }
 
 impl Action {
-    pub const ALL: [Action; 29] = [
+    pub const ALL: [Action; 31] = [
         Self::MemberKick,
         Self::MemberBan,
         Self::MemberUnban,
@@ -122,6 +128,8 @@ impl Action {
         Self::ServerSafety,
         Self::MessageReactionRemove,
         Self::MessageReactionClear,
+        Self::ServerJoinsPause,
+        Self::ServerJoinsResume,
     ];
 
     pub fn as_str(self) -> &'static str {
@@ -155,6 +163,8 @@ impl Action {
             Self::ServerSafety => "server.safety",
             Self::MessageReactionRemove => "message.reaction_remove",
             Self::MessageReactionClear => "message.reaction_clear",
+            Self::ServerJoinsPause => "server.joins_pause",
+            Self::ServerJoinsResume => "server.joins_resume",
         }
     }
 }

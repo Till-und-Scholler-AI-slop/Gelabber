@@ -14,13 +14,15 @@ use crate::error::ApiError;
 use super::ServerRow;
 use super::channel::{Category, Channel};
 use super::permissions::{Permission, Permissions};
+use super::safety::JoinsPause;
 
 /// The select list that builds a [`Membership`], over `servers s` joined
 /// with the caller's `server_members m`: the server row, the caller, when
 /// they joined, their custom role ids by position, the bit-or of those
 /// roles' flags, the smallest position among those roles, whether an
-/// operator blocked the server and the end of the caller's timeout while it
-/// runs (the database clock decides).
+/// operator blocked the server, the end of the caller's timeout and of
+/// their waiting period while each runs, and the server's pause of joins
+/// while it is active (the database clock decides).
 macro_rules! membership_columns {
     () => {
         "s.id, s.name, s.owner_id, s.member_permissions, s.icon_url, s.created_at, \
@@ -38,7 +40,12 @@ macro_rules! membership_columns {
            WHERE mr.server_id = m.server_id AND mr.user_id = m.user_id) AS top_position, \
          (SELECT t.until FROM server_timeouts t \
            WHERE t.server_id = m.server_id AND t.user_id = m.user_id AND t.until > now()) \
-             AS timeout_until"
+             AS timeout_until, \
+         server_member_waiting_until(m.server_id, m.user_id) AS waiting_until, \
+         (SELECT p.until FROM server_joins_pauses p WHERE p.server_id = s.id) \
+             AS joins_pause_until, \
+         (SELECT p.dms FROM server_joins_pauses p WHERE p.server_id = s.id) \
+             AS joins_pause_dms"
     };
 }
 pub(crate) use membership_columns;
@@ -72,6 +79,15 @@ pub struct Membership {
     /// When the caller's timeout ends (GEL-113); `None` without a running
     /// one. The owner never has one: a handover ends it.
     pub timeout_until: Option<DateTime<Utc>>,
+    /// When the caller's waiting period as a new member ends (GEL-157);
+    /// `None` while they do not wait. Never for the owner or a holder of a
+    /// custom role.
+    pub waiting_until: Option<DateTime<Utc>>,
+    /// The server's active pause of joins: its end ...
+    pub joins_pause_until: Option<DateTime<Utc>>,
+    /// ... and whether it covers DMs; `None` without an active pause. Read
+    /// both through [`Self::joins_pause`].
+    pub joins_pause_dms: Option<bool>,
 }
 
 /// Where a member stands in the server's role order (GEL-317). Custom roles
@@ -148,6 +164,9 @@ impl Membership {
             role_permissions: Permissions::NONE,
             top_position: None,
             timeout_until: None,
+            waiting_until: None,
+            joins_pause_until: None,
+            joins_pause_dms: None,
         }
     }
 
@@ -260,28 +279,36 @@ impl Membership {
     }
 
     /// Whether the caller acts with the flag now: [`Self::permissions`]
-    /// without [`Permissions::TIMEOUT`] while a timeout runs. The same rule
-    /// as the SQL function `server_member_bits`.
+    /// without [`Permissions::TIMEOUT`] while a timeout or a waiting period
+    /// runs. The same rule as the SQL function `server_member_bits`.
     pub fn can(&self, permission: Permission) -> bool {
-        self.permissions().contains(permission) && !self.suspends(permission)
+        self.require(permission).is_ok()
     }
 
-    fn suspends(&self, permission: Permission) -> bool {
-        self.timeout_until.is_some() && Permissions::TIMEOUT.contains(permission)
-    }
-
-    /// `403 forbidden` unless the flag is held, `403 timed_out` when it is
-    /// held but a timeout suspends it.
+    /// `403 forbidden` unless the flag is held. A held flag of
+    /// [`Permissions::TIMEOUT`] answers `403 timed_out` while a timeout
+    /// runs, else `403 waiting_period` while the caller waits as a new
+    /// member.
     pub fn require(&self, permission: Permission) -> Result<(), ApiError> {
-        if self.can(permission) {
-            Ok(())
-        } else if let Some(until) = self.timeout_until
-            && self.permissions().contains(permission)
-        {
-            Err(ApiError::TimedOut { until })
-        } else {
-            Err(ApiError::Forbidden(denied_message(permission)))
+        if !self.permissions().contains(permission) {
+            return Err(ApiError::Forbidden(denied_message(permission)));
         }
+        if !Permissions::TIMEOUT.contains(permission) {
+            return Ok(());
+        }
+        match (self.timeout_until, self.waiting_until) {
+            (Some(until), _) => Err(ApiError::TimedOut { until }),
+            (None, Some(until)) => Err(ApiError::WaitingPeriod { until }),
+            (None, None) => Ok(()),
+        }
+    }
+
+    /// The server's pause of joins while it is active (GEL-157).
+    pub fn joins_pause(&self) -> Option<JoinsPause> {
+        self.joins_pause_dms.map(|dms| JoinsPause {
+            until: self.joins_pause_until,
+            dms,
+        })
     }
 
     pub fn require_owner(&self) -> Result<(), ApiError> {
@@ -641,6 +668,39 @@ mod tests {
         admin.timeout_until = Some(until);
         assert!(!admin.can(Permission::SendMessages));
         assert!(admin.can(Permission::ManageServer));
+    }
+
+    #[test]
+    fn a_waiting_period_suspends_like_a_timeout_and_a_timeout_answers_first() {
+        let timeout = Utc::now() + chrono::TimeDelta::hours(1);
+        let waiting = Utc::now() + chrono::TimeDelta::minutes(5);
+        let mut m = membership(uid(1), uid(2), Permissions::DEFAULT_MEMBER);
+        m.waiting_until = Some(waiting);
+        for flag in Permissions::TIMEOUT.iter() {
+            assert!(!m.can(flag), "{flag:?}");
+            assert!(
+                matches!(m.require(flag), Err(ApiError::WaitingPeriod { until }) if until == waiting),
+                "{flag:?}"
+            );
+        }
+        assert!(m.require(Permission::ViewChannels).is_ok());
+        assert!(
+            matches!(
+                m.require(Permission::ManageServer),
+                Err(ApiError::Forbidden(_))
+            ),
+            "a flag not granted is no waiting period"
+        );
+
+        m.timeout_until = Some(timeout);
+        assert!(matches!(
+            m.require(Permission::SendMessages),
+            Err(ApiError::TimedOut { until }) if until == timeout
+        ));
+
+        m.timeout_until = None;
+        m.waiting_until = None;
+        assert!(m.require(Permission::SendMessages).is_ok());
     }
 
     #[test]

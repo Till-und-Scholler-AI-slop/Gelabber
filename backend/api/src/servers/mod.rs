@@ -107,6 +107,12 @@ pub struct ServerView {
     /// (GEL-176). Only the server list carries a blocked server, so every
     /// other answer has `null`.
     pub block: Option<Measure>,
+    /// When the caller's waiting period as a new member ends (GEL-157);
+    /// `None` while they do not wait.
+    pub waiting_until: Option<DateTime<Utc>>,
+    /// The server's active pause of joins (GEL-157), for callers holding
+    /// `manage_server` or `moderate_members`; `None` for everyone else.
+    pub joins_pause: Option<safety::JoinsPause>,
 }
 
 impl From<Membership> for ServerView {
@@ -114,6 +120,7 @@ impl From<Membership> for ServerView {
         let role = m.role();
         let permissions = m.permissions();
         let blocked = m.blocked;
+        let joins_pause = m.joins_pause().filter(|_| safety::exempt(&m));
         Self {
             id: m.server.id,
             name: m.server.name,
@@ -126,6 +133,8 @@ impl From<Membership> for ServerView {
             blocked,
             timeout_until: m.timeout_until,
             block: None,
+            waiting_until: m.waiting_until,
+            joins_pause,
         }
     }
 }

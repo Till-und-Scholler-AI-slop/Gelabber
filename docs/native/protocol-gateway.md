@@ -360,6 +360,7 @@ these ops and drops anything else (`web/src/ws/protocol.ts:139-167`).
 | `kicked` | s | this account was kicked from server `s` | leave server (§6.3) | `hub.rs:475-515`, `moderation.rs:83` |
 | `banned` | s | banned from server `s` | leave server (§6.3) | `moderation.rs:120` |
 | `timed_out` | s, c | v0.20 (GEL-113): sig join, or sig `p`, while the caller has a timeout in `s` (REST answers `403 timed_out` with `until`). Clients before v0.20 ignore the code; their media ticket gets `403 timed_out` and ends the join | join abort with "Du hast eine Auszeit bis {Zeit}.", or the source refused | `signal.rs` (`reject`) |
+| `waiting_period` | s, c | v0.20 (GEL-157): sig join, or sig `p`, while the caller waits as a new member of `s` (REST answers `403 waiting_period` with `until`). Clients before v0.20 ignore the code; their media ticket gets `403 waiting_period` and ends the join | join abort with the waiting sentence, or the source refused | `signal.rs` (`reject`) |
 | `server_blocked` | s, c? | v0.10: an operator blocked server `s`. Sent to every member's sockets when the block happens (with `s` only; voice seats in `s` are ended), and in reply to a subscribe, typing or sig on `s` while it stays blocked (with `c` when the frame named one) | leave voice on `s`, toast, leave the view like `kicked`, but keep the server in the list as blocked (§6.3) | `operator/servers.rs` (`block`), `conn.rs` (`subscribe`, typing), `signal.rs` (`reject`), `hub.rs` (`reconcile_access`) |
 
 A block that another API process made reaches this one's sockets through the access recheck, which then sends `server_blocked` instead of `not_found`. Unblocking sends nothing; the server's `blocked` flag is `false` again on the next `GET /api/servers`, and subscribing works again.
@@ -416,7 +417,7 @@ without orders compare `read_at`. Never move a cached read position backwards.
 | message deleted | channel | `d` | message id | omitted | yes | `messages/mod.rs:542-556` |
 | member kicked | server | `d` | kicked user id | `{"k":"k"}` | omitted | `servers/moderation.rs:256-276` |
 | member banned | server | `d` | banned user id | `{"k":"b"}` | omitted | same |
-| access changed: roles, role assignments, `member_permissions`, a channel's `limited`, `role_ids`, `member_ids`, `send_limited` or `send_role_ids` | server | `e` | omitted | `{"k":"a"}` | omitted | `servers/access.rs` |
+| access changed: roles, role assignments, `member_permissions`, a channel's `limited`, `role_ids`, `member_ids`, `send_limited` or `send_role_ids`; v0.20: a timeout, the waiting period settings (GEL-157), a pause of joins paused or resumed | server | `e` | omitted | `{"k":"a"}` | omitted | `servers/access.rs` |
 | member deleted their account (`DELETE /api/me`, v0.10) | server | `d` | the deleted user's id | `{"k":"x"}` | omitted | `servers/moderation.rs` (`after_removal_with`, reason `deleted`) |
 | ownership transferred (`POST /api/servers/{id}/transfer`, v0.10) | server | `e` | omitted | `{"k":"o","owner_id":"<new owner>"}` | omitted | `servers/mod.rs` (`transfer_server`) |
 | member joined: invite, open listing, accepted join request (v0.12, #621) | server | `c` | the new member's user id | `{"k":"j","member":<Member>}`: the row `GET /api/servers/{id}` lists in `members` (role `member`) | omitted | `servers/mod.rs` (`publish_joined`) |

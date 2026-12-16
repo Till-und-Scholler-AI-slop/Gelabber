@@ -177,6 +177,14 @@ pub enum ApiError {
     /// 403: a moderator gave the caller a timeout in this server (GEL-113)
     /// that suspends the flag; the body carries `until`.
     TimedOut { until: DateTime<Utc> },
+    /// 403: the caller is a new member who waits before writing, reacting
+    /// and voice (GEL-157); the body carries `until`.
+    WaitingPeriod { until: DateTime<Utc> },
+    /// 403: a moderator paused joins to the server (GEL-157).
+    JoinsPaused,
+    /// 403: a pause of a server the two share keeps a new DM or a message
+    /// request from starting (GEL-157).
+    DmsPaused,
 }
 
 /// A server that keeps an account from being deleted (`owns_servers`).
@@ -211,8 +219,9 @@ pub struct ErrorBody {
     /// when it has one.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub reason: Option<String>,
-    /// When the caller's timeout ends, on `timed_out`; when the disabling
-    /// ends on `account_disabled`, when it does.
+    /// When the caller's timeout ends, on `timed_out`, or their waiting
+    /// period, on `waiting_period`; when the disabling ends on
+    /// `account_disabled`, when it does.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub until: Option<DateTime<Utc>>,
     /// `API_OPERATOR_CONTACT` on `account_disabled`, when it is set.
@@ -279,6 +288,9 @@ impl ApiError {
             Self::TooManyMentions { .. } => "too_many_mentions",
             Self::NameBlocked => "name_blocked",
             Self::TimedOut { .. } => "timed_out",
+            Self::WaitingPeriod { .. } => "waiting_period",
+            Self::JoinsPaused => "joins_paused",
+            Self::DmsPaused => "dms_paused",
         }
     }
 
@@ -332,7 +344,11 @@ impl ApiError {
             | Self::OwnManageServer
             | Self::AdministratorOwnerOnly => StatusCode::FORBIDDEN,
             Self::TooManyMentions { .. } => StatusCode::UNPROCESSABLE_ENTITY,
-            Self::NameBlocked | Self::TimedOut { .. } => StatusCode::FORBIDDEN,
+            Self::NameBlocked
+            | Self::TimedOut { .. }
+            | Self::WaitingPeriod { .. }
+            | Self::JoinsPaused
+            | Self::DmsPaused => StatusCode::FORBIDDEN,
         }
     }
 
@@ -421,6 +437,9 @@ impl ApiError {
             }
             Self::NameBlocked => "Your name is not allowed on this server.",
             Self::TimedOut { .. } => "You have a timeout in this server.",
+            Self::WaitingPeriod { .. } => "You can write in this server soon.",
+            Self::JoinsPaused => "This server is not accepting new members right now.",
+            Self::DmsPaused => "New direct messages are paused right now.",
         };
         Cow::Borrowed(text)
     }
@@ -464,7 +483,7 @@ impl ApiError {
                 measure.until,
                 measure.contact.clone(),
             ),
-            Self::TimedOut { until } => (None, Some(*until), None),
+            Self::TimedOut { until } | Self::WaitingPeriod { until } => (None, Some(*until), None),
             _ => (None, None, None),
         };
         ErrorBody {
@@ -582,6 +601,17 @@ mod tests {
         assert_eq!(json["until"], "2026-12-16T18:30:00Z");
         assert_eq!(err.status(), StatusCode::FORBIDDEN);
         assert!(ApiError::NotFound.body().until.is_none());
+    }
+
+    #[test]
+    fn waiting_period_names_the_end() {
+        let until = "2026-12-16T18:30:00Z".parse::<DateTime<Utc>>().unwrap();
+        let err = ApiError::WaitingPeriod { until };
+        let json = serde_json::to_value(err.body()).unwrap();
+        assert_eq!(json["error"], "waiting_period");
+        assert_eq!(json["message"], "You can write in this server soon.");
+        assert_eq!(json["until"], "2026-12-16T18:30:00Z");
+        assert_eq!(err.status(), StatusCode::FORBIDDEN);
     }
 
     #[test]
