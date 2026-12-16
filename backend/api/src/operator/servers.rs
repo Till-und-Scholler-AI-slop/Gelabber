@@ -649,7 +649,7 @@ async fn transfer(
 }
 
 /// The address and language of an account not under deletion.
-pub(super) async fn recipient(
+pub(crate) async fn recipient(
     conn: &mut PgConnection,
     user_id: Uuid,
 ) -> Result<Option<(String, Locale)>, ApiError> {
@@ -663,7 +663,7 @@ pub(super) async fn recipient(
 
 /// Sends [`Mail::ServerTransferred`] after the response, while account
 /// mail is on.
-pub(super) fn mail_transferred(
+pub(crate) fn mail_transferred(
     state: &AppState,
     (email, locale): (String, Locale),
     server_id: Uuid,

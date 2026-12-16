@@ -21,19 +21,18 @@ use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 use sqlx::PgConnection;
-use tracing::{info, warn};
+use tracing::info;
 use uuid::Uuid;
 
 use super::access::{self, Operator};
 use super::audit::{self, Action, Targets};
-use super::servers::{mail_transferred, note, recipient};
-use crate::account::deletion;
+use super::servers::note;
+use crate::account::deletion::{self, Handoff};
 use crate::auth::{self, session, validate};
 use crate::error::{ApiError, FieldErrors};
 use crate::json::Body;
 use crate::limits::{self, MailBudget};
 use crate::path::Id;
-use crate::servers;
 use crate::state::AppState;
 
 /// Rows per page of the list.
@@ -687,30 +686,24 @@ async fn delete(
         return Err(ApiError::OwnsServers(owned));
     }
 
-    let mut removals = Vec::new();
-    let mut handed = Vec::new();
+    let mut handoff = Handoff::default();
     let mut detail = Vec::new();
     for choice in choices {
         let server_id = choice.server();
-        let locked: Option<(String, Uuid, Option<String>)> =
-            sqlx::query_as("SELECT name, owner_id, icon_url FROM servers WHERE id = $1 FOR UPDATE")
-                .bind(server_id)
-                .fetch_optional(&mut *tx)
-                .await?;
         // Deleted or handed on since the list was read: ask again.
-        let Some((name, _, icon_url)) = locked.filter(|(_, owner, _)| *owner == id) else {
+        let Some(server) = deletion::lock_owned(&mut tx, server_id, id).await? else {
             return Err(ApiError::OwnsServers(
                 deletion::owned_servers(&mut tx, id).await?,
             ));
         };
+        let name = &server.name;
         match choice {
             ServerChoice::Delete { .. } => {
-                removals.push(servers::remove(&mut tx, server_id, icon_url.as_deref()).await?);
+                handoff.remove(&mut tx, &server).await?;
                 detail.push(json!({ "id": server_id, "name": name, "action": "delete" }));
             }
             ServerChoice::Transfer { to, .. } => {
-                let usable =
-                    to != id && servers::hand_over(&mut tx, server_id, to).await?.is_some();
+                let usable = to != id && handoff.hand_over(&mut tx, &server, to).await?;
                 if !usable {
                     return Err(ApiError::Validation(FieldErrors::from([(
                         "servers",
@@ -719,7 +712,6 @@ async fn delete(
                 }
                 detail
                     .push(json!({ "id": server_id, "name": name, "action": "transfer", "to": to }));
-                handed.push((server_id, name, to, recipient(&mut tx, to).await?));
             }
         }
     }
@@ -743,23 +735,7 @@ async fn delete(
     .await?;
     tx.commit().await?;
 
-    for removal in removals {
-        // The server is gone whatever happens here; this ends what its
-        // members still hold open.
-        if let Err(err) = removal.revoke(&state).await {
-            warn!(
-                error = err.code(),
-                "members of a deleted server not removed"
-            );
-        }
-        removal.finish(&state).await;
-    }
-    for (server_id, name, to, new_owner) in handed {
-        servers::announce_owner(&state, server_id, id, to).await;
-        if let Some(new_owner) = new_owner {
-            mail_transferred(&state, new_owner, server_id, &name, true);
-        }
-    }
+    handoff.finish(&state, id).await;
     deletion::finish(&state, id, &removed).await;
     info!(user_id = %id, operator_id = %op.user.id, "account deleted by an operator");
     Ok(StatusCode::NO_CONTENT)
