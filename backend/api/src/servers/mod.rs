@@ -25,7 +25,7 @@ pub mod validate;
 
 use axum::Router;
 use axum::extract::State;
-use axum::http::{HeaderMap, StatusCode};
+use axum::http::StatusCode;
 use axum::response::{IntoResponse, Json, Response};
 use axum::routing::{get, post};
 use chrono::{DateTime, Utc};
@@ -35,7 +35,6 @@ use tracing::{info, warn};
 use uuid::Uuid;
 
 use crate::auth::session::CurrentUser;
-use crate::client_version;
 use crate::error::{ApiError, FieldErrors};
 use crate::gateway::{EventKind, Recheck, publish_server};
 use crate::i18n;
@@ -47,7 +46,7 @@ use self::audit::{Action, Changes, Entry};
 use self::channel::{Category, Channel, ChannelKind};
 use self::joins::JoinedVia;
 use self::membership::{Membership, Role};
-use self::permissions::{NEW_FLAGS_SINCE, Permission, Permissions};
+use self::permissions::{Permission, Permissions};
 
 pub fn router() -> Router<AppState> {
     Router::new()
@@ -429,7 +428,6 @@ async fn update_server(
     State(state): State<AppState>,
     CurrentUser(user): CurrentUser,
     Id(server_id): Id,
-    headers: HeaderMap,
     Body(body): Body<UpdateServerBody>,
 ) -> Result<Json<ServerView>, ApiError> {
     let mut tx = membership::lock_server(&state.db, server_id, true).await?;
@@ -438,11 +436,9 @@ async fn update_server(
 
     let mut errors = FieldErrors::new();
     let name = body.name.and_then(|raw| validate::name(&raw, &mut errors));
-    let before_new_flags = client_version::predates(&headers, NEW_FLAGS_SINCE);
     let member_permissions = body
         .member_permissions
-        .and_then(|names| validate::permissions(&names, "member_permissions", &mut errors))
-        .map(|flags| flags.as_meant(member.server.member_permissions, before_new_flags));
+        .and_then(|names| validate::permissions(&names, "member_permissions", &mut errors));
     if member_permissions.is_some_and(|flags| flags.contains(Permission::Administrator)) {
         // Only custom roles carry it (GEL-319): everyone would be one.
         errors.insert("member_permissions", "invalid");

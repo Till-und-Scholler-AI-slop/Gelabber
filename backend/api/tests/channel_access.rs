@@ -8,9 +8,7 @@ use crate::common;
 
 use std::time::Duration;
 
-use axum::http::header::USER_AGENT;
 use axum::http::{Method, StatusCode};
-use gelabber_api::client_version::{SERVER_VERSION, minor_of};
 use gelabber_api::{AppState, EventKind, publish_channel};
 use gelabber_shared::ticket::member_authority_key;
 use serde_json::{Value, json};
@@ -2584,46 +2582,6 @@ async fn without_view_channels_a_member_sees_no_channel(pool: PgPool) {
         assert!(has(&all["categories"], category), "{all}");
     }
     subscribe(&mut ws, sid, text).await;
-}
-
-/// GEL-103: a desktop app before v0.19 does not know `view_channels` and
-/// leaves it out of every set it sends. The server keeps the stored flag, so
-/// such an app's change hides no channel; a current app means what it sends.
-#[sqlx::test]
-async fn an_app_before_view_channels_keeps_the_stored_flag(pool: PgPool) {
-    let state = common::state(pool.clone());
-    let Team {
-        mut ada,
-        mut bob,
-        sid,
-        text,
-        ..
-    } = team(&state).await;
-    let (major, minor) = minor_of(SERVER_VERSION).unwrap();
-    let agent = format!("Gelabber-Desktop/{major}.{}.0 (linux)", minor - 1);
-    let path = format!("/api/servers/{sid}");
-    let body = json!({"member_permissions": ["send_messages"]});
-
-    let res = ada
-        .send_with(Method::PATCH, &path, Some(body.clone()), |req| {
-            *req = std::mem::take(req).header(USER_AGENT, agent);
-        })
-        .await;
-    assert_eq!(res.status, StatusCode::OK, "{}", res.body);
-    assert!(
-        res.body["member_permissions"]
-            .as_array()
-            .unwrap()
-            .contains(&json!("view_channels")),
-        "{}",
-        res.body
-    );
-    assert!(has(&detail(&mut bob, sid).await["channels"], text));
-
-    let res = ada.send(Method::PATCH, &path, Some(body)).await;
-    assert_eq!(res.status, StatusCode::OK, "{}", res.body);
-    assert_eq!(res.body["member_permissions"], json!(["send_messages"]));
-    assert_eq!(detail(&mut bob, sid).await["channels"], json!([]));
 }
 
 /// The action and target name of each entry, newest first.
