@@ -962,3 +962,23 @@
   line-height: 1.5;
   color: var(--lr-muted);
 }
+/* Members (GEL-121): a row's checkbox, and what the selection does. */
+.server-settings-row__check {
+  display: flex;
+  flex-shrink: 0;
+  width: 20px;
+}
+.server-settings-selection {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 12px;
+  border-radius: var(--lr-radius-md);
+  background: var(--lr-surface);
+}
+.server-settings-selection__count {
+  margin-right: auto;
+  font: var(--lr-type-ui);
+  font-weight: 600;
+}

@@ -342,6 +342,16 @@ export function SpeakerOffIcon(props: IconProps) {
   );
 }
 
+/** A ban: a circle struck through. */
+export function BanIcon(props: IconProps) {
+  return (
+    <svg {...base(props)}>
+      <circle cx="12" cy="12" r="9" />
+      <path d="m5.6 5.6 12.8 12.8" />
+    </svg>
+  );
+}
+
 export function UsersIcon(props: IconProps) {
   return (
     <svg {...base(props)}>

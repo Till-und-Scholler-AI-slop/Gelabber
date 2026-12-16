@@ -1387,6 +1387,33 @@ export function useRevokeInvite(serverId: string) {
   });
 }
 
+/** Revokes every usable invite link of the server, read afresh (GEL-121),
+ * and answers how many there were. A link gone in the meantime counts as
+ * revoked. */
+export function useRevokeAllInvites(serverId: string) {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: async () => {
+      const invites = await remote.listInvites(serverId);
+      for (const { code } of invites)
+        await remote.revokeInvite(code).catch((error: unknown) => {
+          if (!(error instanceof ApiError && error.code === "not_found"))
+            throw error;
+        });
+      return invites.length;
+    },
+    onMutate: () => takeStamp(),
+    onSettled: (_count, error, _input, ctx) => {
+      if (!stampHolds(ctx)) return;
+      void client.invalidateQueries({
+        queryKey: serverKeys.invites(ctx.userId, ctx.generation, serverId),
+      });
+      if (error)
+        notifyError(error, translate(servers, "error.invitesNotRevoked"));
+    },
+  });
+}
+
 function dropMember(
   client: QueryClient,
   ownerId: string,
@@ -1629,6 +1656,42 @@ export function useTimeoutMember(serverId: string) {
   });
 }
 
+/** Members a bulk ban or kick took out (GEL-121) leave the cached list;
+ * the refused stay, the caller names them. */
+function dropMembers(
+  client: QueryClient,
+  ctx: { userId: string; generation: number },
+  serverId: string,
+  gone: readonly string[],
+): void {
+  const ids = new Set(gone);
+  patchDetail(client, ctx.userId, ctx.generation, serverId, (detail) => ({
+    ...detail,
+    members: detail.members.filter((member) => !ids.has(member.user_id)),
+  }));
+  refreshAudit(client, ctx, serverId);
+}
+
+export function useBanMembers(serverId: string) {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: (input: remote.BulkBanInput) =>
+      remote.banMembers(serverId, input),
+    onMutate: () => takeStamp(),
+    onSuccess: ({ banned }, _input, ctx) => {
+      if (!stampHolds(ctx)) return;
+      dropMembers(client, ctx, serverId, banned);
+      void client.invalidateQueries({
+        queryKey: serverKeys.bans(ctx.userId, ctx.generation, serverId),
+      });
+    },
+    onError: (error, _input, ctx) => {
+      if (stampHolds(ctx))
+        notifyError(error, translate(servers, "error.membersNotBanned"));
+    },
+  });
+}
+
 export function useLiftTimeout(serverId: string) {
   const client = useQueryClient();
   return useMutation({
@@ -1643,6 +1706,22 @@ export function useLiftTimeout(serverId: string) {
     onError: (error, _memberId, ctx) => {
       if (!stampHolds(ctx)) return;
       notifyError(error, translate(servers, "error.timeoutNotLifted"));
+    },
+  });
+}
+
+export function useKickMembers(serverId: string) {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: (input: remote.BulkRemoval) =>
+      remote.kickMembers(serverId, input),
+    onMutate: () => takeStamp(),
+    onSuccess: ({ kicked }, _input, ctx) => {
+      if (stampHolds(ctx)) dropMembers(client, ctx, serverId, kicked);
+    },
+    onError: (error, _input, ctx) => {
+      if (stampHolds(ctx))
+        notifyError(error, translate(servers, "error.membersNotKicked"));
     },
   });
 }

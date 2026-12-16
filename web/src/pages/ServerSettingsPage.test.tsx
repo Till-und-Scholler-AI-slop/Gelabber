@@ -88,9 +88,13 @@ vi.mock("../servers/queries.ts", () => {
     }),
     usePruneMembers: mutation,
     useBanMember: mutation,
+    useBanMembers: mutation,
     useKickMember: mutation,
     useTimeoutMember: mutation,
     useLiftTimeout: mutation,
+    useKickMembers: mutation,
+    useRevokeAllInvites: mutation,
+    useSetRoleMembers: mutation,
     useCreateRole: mutation,
     useDeleteRole: mutation,
     useDuplicateRole: mutation,
@@ -119,6 +123,7 @@ vi.mock("../discover/queries.ts", () => {
     useJoinRequestCount: () => ({ data: fixture.requestCount }),
     useSaveListingSettings: mutation,
     useAnswerJoinRequest: mutation,
+    useDropJoinRequest: () => vi.fn(),
     useJoinListing: mutation,
     useWithdrawRequest: mutation,
   };
@@ -1388,12 +1393,12 @@ describe("server settings Verzeichnis", () => {
     expect(body).not.toContain("Bis ");
   });
 
-  it("lists the requests with Annehmen and Ablehnen", () => {
+  it("lists the requests with Annehmen, Ablehnen and Sperren (GEL-121)", () => {
     const html = owner();
     expect(html).toContain(">Beitrittsanfragen</h3>");
     const queue = text(html.slice(html.indexOf(">Beitrittsanfragen<")));
     expect(queue).toMatch(
-      /^>Beitrittsanfragen K Kai · \S.* Ich bin Jonas’ Bruder\. Annehmen Ablehnen/,
+      /^>Beitrittsanfragen K Kai · \S.* Ich bin Jonas’ Bruder\. Annehmen Ablehnen Sperren/,
     );
     expect(html).toContain(`<time dateTime="${created_at}">`);
     // Each button names whose request it answers.
@@ -1401,7 +1406,7 @@ describe("server settings Verzeichnis", () => {
     expect(id).toBeTruthy();
     expect(
       html.match(new RegExp(`aria-describedby="${id}"`, "g")),
-    ).toHaveLength(2);
+    ).toHaveLength(3);
   });
 
   it("says when no request waits", () => {

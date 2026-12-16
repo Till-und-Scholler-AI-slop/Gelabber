@@ -234,10 +234,40 @@ export const serverSettings = defineCatalog(
     "members.viaCreated": "Hat den Server erstellt",
     "members.viaUnknown": "Unbekannt",
     "members.flagged": "Name enthält ein gesperrtes Wort",
+    // Several members at once (GEL-121); desktop says the same.
+    "members.select": "{name} auswählen",
+    "members.selected": "{count} ausgewählt",
+    "members.selectionLabel": "Ausgewählte Mitglieder",
+    "members.bulkBan": "Sperren",
+    "members.bulkKick": "Entfernen",
+    "members.bulkRoles": "Rollen zuweisen",
+    "members.clearSelection": "Auswahl aufheben",
+    "members.bulkBanTitle": {
+      one: "{count} Mitglied sperren",
+      other: "{count} Mitglieder sperren",
+    },
+    "members.bulkKickTitle": {
+      one: "{count} Mitglied entfernen",
+      other: "{count} Mitglieder entfernen",
+    },
+    "members.bulkRole": "Rolle",
+    "members.assign": "Zuweisen",
+    "members.refused": "Nicht möglich bei: {names}",
 
     "bans.title": "Gesperrte Konten",
+    // What a ban stops and what not (GEL-121).
     "bans.hint":
-      "Gesperrte Konten können auch mit einem Einladungslink nicht wieder beitreten.",
+      "Eine Sperre gilt für das Konto. Gelabber speichert dafür keine IP-Adressen oder Gerätedaten. Mit einem zweiten Konto kann jemand über einen noch gültigen Einladungslink wieder beitreten.",
+    "bans.revokeInvites": "Alle aktiven Einladungslinks widerrufen",
+    "bans.revokeInvitesTitle": "Alle aktiven Einladungslinks widerrufen?",
+    "bans.revokeInvitesMessage":
+      "Wer einen dieser Links hat, kann damit nicht mehr beitreten.",
+    "bans.revokeInvitesConfirm": "Widerrufen",
+    "bans.invitesRevoked": {
+      one: "{count} Einladungslink widerrufen",
+      other: "{count} Einladungslinks widerrufen",
+    },
+    "bans.noInvites": "Keine aktiven Einladungslinks",
     "bans.loading": "Lade Sperren…",
     "bans.loadFailed": "Die Sperren konnten nicht geladen werden.",
     "bans.empty": "Niemand ist gesperrt.",
@@ -391,6 +421,7 @@ export const serverSettings = defineCatalog(
     "joinRequests.empty": "Keine offenen Anfragen.",
     "joinRequests.accept": "Annehmen",
     "joinRequests.decline": "Ablehnen",
+    "joinRequests.ban": "Sperren",
     "joinRequests.count": {
       one: "{count} offene Anfrage",
       other: "{count} offene Anfragen",
@@ -653,9 +684,38 @@ export const serverSettings = defineCatalog(
     "members.viaCreated": "Created the server",
     "members.viaUnknown": "Unknown",
     "members.flagged": "Name contains a blocked word",
+    "members.select": "Select {name}",
+    "members.selected": "{count} selected",
+    "members.selectionLabel": "Selected members",
+    "members.bulkBan": "Ban",
+    "members.bulkKick": "Remove",
+    "members.bulkRoles": "Assign role",
+    "members.clearSelection": "Clear selection",
+    "members.bulkBanTitle": {
+      one: "Ban {count} member",
+      other: "Ban {count} members",
+    },
+    "members.bulkKickTitle": {
+      one: "Remove {count} member",
+      other: "Remove {count} members",
+    },
+    "members.bulkRole": "Role",
+    "members.assign": "Assign",
+    "members.refused": "Not possible for: {names}",
 
     "bans.title": "Banned accounts",
-    "bans.hint": "Banned accounts can’t rejoin, not even with an invite link.",
+    "bans.hint":
+      "A ban applies to the account. Gelabber stores no IP addresses or device data for it. With a second account someone can rejoin through an invite link that still works.",
+    "bans.revokeInvites": "Revoke all active invite links",
+    "bans.revokeInvitesTitle": "Revoke all active invite links?",
+    "bans.revokeInvitesMessage":
+      "Whoever has one of these links can no longer join with it.",
+    "bans.revokeInvitesConfirm": "Revoke",
+    "bans.invitesRevoked": {
+      one: "{count} invite link revoked",
+      other: "{count} invite links revoked",
+    },
+    "bans.noInvites": "No active invite links",
     "bans.loading": "Loading bans…",
     "bans.loadFailed": "The bans couldn’t be loaded.",
     "bans.empty": "Nobody is banned.",
@@ -793,6 +853,7 @@ export const serverSettings = defineCatalog(
     "joinRequests.empty": "No open requests.",
     "joinRequests.accept": "Accept",
     "joinRequests.decline": "Decline",
+    "joinRequests.ban": "Ban",
     "joinRequests.count": {
       one: "{count} open request",
       other: "{count} open requests",

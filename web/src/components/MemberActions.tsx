@@ -4,15 +4,17 @@
 // a menu, and all ask first, with room for a reason the server's audit log
 // keeps (GEL-140). A ban can also delete the member's recent messages in
 // the server (GEL-118). Lifting a running timeout (GEL-113) takes nobody's
-// rights away, so it does not ask.
+// rights away, so it does not ask. The same ban question bans several
+// members at once, or an account that is no member (GEL-121).
 
 import { useId, useRef, useState, type FormEvent, type ReactNode } from "react";
 
 import { fieldMessage } from "../auth/rules.ts";
 import { useSession } from "../auth/session.ts";
-import { useT } from "../i18n/catalog.ts";
+import { translate, useT } from "../i18n/catalog.ts";
 import { common } from "../i18n/catalogs/common.ts";
 import { members } from "../i18n/catalogs/members.ts";
+import { servers } from "../i18n/catalogs/servers.ts";
 import {
   DELETE_MESSAGES_SECONDS,
   TIMEOUT_SECONDS,
@@ -38,6 +40,7 @@ import { FormField } from "./ui/FormField.tsx";
 import { IconButton } from "./ui/IconButton.tsx";
 import { Popover } from "./ui/Popover.tsx";
 import { Textarea } from "./ui/Textarea.tsx";
+import { notify } from "./toasts.ts";
 import "./memberActions.css";
 
 type ModerationProps = {
@@ -48,9 +51,10 @@ type ModerationProps = {
   member: Member;
 };
 
-type Removal = "kick" | "ban";
+export type Removal = "kick" | "ban";
 
 function useModeration({ server, member }: ModerationProps) {
+  const t = useT(members);
   const me = useSession((s) => s.user?.id ?? "");
   const kickMember = useKickMember(server.id);
   const banMember = useBanMember(server.id);
@@ -83,7 +87,11 @@ function useModeration({ server, member }: ModerationProps) {
       <>
         <RemovalDialog
           removal={asking === "timeout" ? null : asking}
-          name={member.name}
+          title={
+            asking && asking !== "timeout"
+              ? t(REMOVAL_TEXT[asking].title, { name: member.name })
+              : ""
+          }
           onClose={() => setAsking(null)}
           onConfirm={remove}
         />
@@ -101,9 +109,9 @@ function useModeration({ server, member }: ModerationProps) {
   };
 }
 
-/** What the removal dialog asked: the reason, and for a ban how far back
- * its messages go. A kick never sends the window. */
-type Answer = {
+/** What the dialog asked: the reason, and for a ban how far back its
+ * messages go. A kick never sends the window. */
+export type Answer = {
   reason: string;
   deleteMessagesSeconds: DeleteMessagesSeconds;
 };
@@ -120,15 +128,20 @@ const REMOVAL_TEXT = {
   ban: { title: "moderation.banTitle", message: "moderation.banMessage" },
 } as const;
 
-/** "Jonas sperren?" with an optional reason; the confirm button sends. */
-function RemovalDialog({
+/**
+ * "Jonas sperren?" with an optional reason; the confirm button sends.
+ * `names`, when given, lists whom it removes (several members at once).
+ */
+export function RemovalDialog({
   removal,
-  name,
+  title,
+  names,
   onClose,
   onConfirm,
 }: {
   removal: Removal | null;
-  name: string;
+  title: string;
+  names?: readonly string[];
   onClose: () => void;
   onConfirm: (answer: Answer) => void;
 }) {
@@ -136,16 +149,15 @@ function RemovalDialog({
   const tc = useT(common);
   const formId = useId();
   const messageId = useId();
-  const text = removal ? REMOVAL_TEXT[removal] : null;
   return (
     <Modal
       open={removal !== null}
       onClose={onClose}
-      title={text ? t(text.title, { name }) : ""}
+      title={title}
       role="alertdialog"
       describedBy={messageId}
       footer={
-        text ? (
+        removal ? (
           <>
             <Button variant="ghost" onClick={onClose}>
               {tc("cancel")}
@@ -165,6 +177,7 @@ function RemovalDialog({
           removal={removal}
           message={t(REMOVAL_TEXT[removal].message)}
           messageId={messageId}
+          names={names}
           onConfirm={onConfirm}
         />
       ) : null}
@@ -177,12 +190,14 @@ function RemovalForm({
   removal,
   message,
   messageId,
+  names,
   onConfirm,
 }: {
   id: string;
   removal: Removal;
   message: string;
   messageId: string;
+  names?: readonly string[];
   onConfirm: (answer: Answer) => void;
 }) {
   const t = useT(members);
@@ -193,6 +208,7 @@ function RemovalForm({
       id={id}
       message={message}
       messageId={messageId}
+      names={names}
       onConfirm={(reason) => onConfirm({ reason, deleteMessagesSeconds })}
       after={
         removal === "ban" ? (
@@ -319,6 +335,7 @@ function ReasonForm({
   id,
   message,
   messageId,
+  names,
   onConfirm,
   before,
   after,
@@ -326,6 +343,8 @@ function ReasonForm({
   id: string;
   message: string;
   messageId: string;
+  /** Whom the action reaches, listed above the message (several at once). */
+  names?: readonly string[];
   onConfirm: (reason: string) => void;
   /** What the action asks besides the reason, above and below it. */
   before?: ReactNode;
@@ -350,6 +369,13 @@ function ReasonForm({
       noValidate
       className="flex flex-col gap-4"
     >
+      {names ? (
+        <ul className="removal-names">
+          {names.map((name, at) => (
+            <li key={at}>{name}</li>
+          ))}
+        </ul>
+      ) : null}
       <p id={messageId} className="text-lr-muted">
         {message}
       </p>
@@ -502,5 +528,48 @@ export function MemberActionsMenu(props: ModerationProps) {
       </Popover>
       {dialog}
     </>
+  );
+}
+
+/**
+ * The ban question for an account that is no member, or no longer one
+ * (GEL-121): a join request's author, or the author of an older message.
+ * It sends the single ban, which bans a non-member too.
+ */
+export function BanDialog({
+  serverId,
+  target,
+  onClose,
+  onBanned,
+}: {
+  serverId: string;
+  target: { id: string; name: string } | null;
+  onClose: () => void;
+  onBanned?: (userId: string) => void;
+}) {
+  const t = useT(members);
+  const banMember = useBanMember(serverId);
+  const ban = ({ reason, deleteMessagesSeconds }: Answer) => {
+    if (!target) return;
+    const { id, name } = target;
+    banMember.mutate(
+      { memberId: id, reason, deleteMessagesSeconds },
+      {
+        onSuccess: () => {
+          // No member row vanished to show it: say so.
+          notify(translate(servers, "member.banned", { name }));
+          onBanned?.(id);
+        },
+      },
+    );
+    onClose();
+  };
+  return (
+    <RemovalDialog
+      removal={target ? "ban" : null}
+      title={target ? t("moderation.banTitle", { name: target.name }) : ""}
+      onClose={onClose}
+      onConfirm={ban}
+    />
   );
 }

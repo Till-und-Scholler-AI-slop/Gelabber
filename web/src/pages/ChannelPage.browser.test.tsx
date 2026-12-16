@@ -29,31 +29,47 @@ vi.mock("../ws/client.ts", async (importOriginal) => ({
 }));
 // The pane as far as the page decides it: whether the composer's field or
 // a line why not shows (Composer.test.tsx draws the line), reacting, and
-// what the channel's start shows under its first line.
-vi.mock("../components/MessagePane.tsx", () => ({
-  MessagePane: (props: {
-    channelName: string;
-    canSend: boolean;
-    readOnlyNote?: string;
-    preview?: { writes: boolean };
-    canReact: boolean;
-    start?: (empty: boolean) => ReactNode;
-  }) => (
-    <>
-      <p>Kanal {props.channelName}</p>
-      <section aria-label="Anfang">{props.start?.(wire.empty)}</section>
-      {props.canSend ? (
-        <textarea aria-label="Nachricht" />
-      ) : (
-        <p>{props.readOnlyNote ?? "Ohne Grund"}</p>
-      )}
-      {props.canReact ? <button type="button">Reagieren</button> : null}
-      {props.preview ? (
-        <p>Zeilen nur ansehen{props.preview.writes ? ", schreibt" : ""}</p>
-      ) : null}
-    </>
-  ),
-}));
+// what the channel's start shows under its first line, and whether a
+// former member's message offers "Konto sperren" (MessageRow tests the row).
+vi.mock("../components/MessagePane.tsx", async () => {
+  const { useContext } = await import("react");
+  const { BanAuthor } = await import("../components/messagePaneContext.ts");
+  return {
+    MessagePane: (props: {
+      channelName: string;
+      canSend: boolean;
+      readOnlyNote?: string;
+      preview?: { writes: boolean };
+      canReact: boolean;
+      start?: (empty: boolean) => ReactNode;
+    }) => {
+      const banAuthor = useContext(BanAuthor);
+      return (
+        <>
+          <p>Kanal {props.channelName}</p>
+          <section aria-label="Anfang">{props.start?.(wire.empty)}</section>
+          {props.canSend ? (
+            <textarea aria-label="Nachricht" />
+          ) : (
+            <p>{props.readOnlyNote ?? "Ohne Grund"}</p>
+          )}
+          {props.canReact ? <button type="button">Reagieren</button> : null}
+          {props.preview ? (
+            <p>Zeilen nur ansehen{props.preview.writes ? ", schreibt" : ""}</p>
+          ) : null}
+          {banAuthor ? (
+            <button
+              type="button"
+              onClick={() => banAuthor({ id: "kai", name: "Kai" })}
+            >
+              Konto sperren
+            </button>
+          ) : null}
+        </>
+      );
+    },
+  };
+});
 vi.mock("../components/MemberPanel.tsx", () => ({
   MemberPanel: () => null,
   MemberPanelToggle: () => null,
@@ -567,5 +583,80 @@ describe("a DM peer's new profile (pf)", () => {
           )?.members[0]?.name,
       )
       .toBe("Bea Neu");
+  });
+});
+
+describe("„Konto sperren“ on a former member's message (GEL-121)", () => {
+  const banAccount = () => page.getByRole("button", { name: "Konto sperren" });
+
+  it("asks like a member ban and sends the single ban", async () => {
+    served = {
+      ...server(["allgemein"]),
+      permissions: ["send_messages", "moderate_members"],
+    };
+    await mount("allgemein");
+    await banAccount().click();
+    const dialog = page.getByRole("alertdialog", { name: "Kai sperren?" });
+    await dialog.getByRole("radio", { name: "Letzte 7 Tage" }).click();
+    await dialog.getByRole("button", { name: "Sperren" }).click();
+
+    await expect
+      .element(page.getByRole("status"))
+      .toHaveTextContent("Kai wurde gesperrt");
+    const bans = vi
+      .mocked(fetch)
+      .mock.calls.filter(([input]) => String(input).endsWith("/s1/ban"))
+      .map(([, init]) => JSON.parse(String(init?.body)) as unknown);
+    expect(bans).toEqual([{ user_id: "kai", delete_messages_seconds: 604800 }]);
+  });
+
+  it("is not there without moderate_members", async () => {
+    await mount("allgemein");
+    expect(banAccount().query()).toBeNull();
+  });
+
+  // GEL-110: the owner looks as a moderating role would; a preview bans
+  // nobody, as it holds no management flag.
+  it("is not there in a role preview", async () => {
+    served = {
+      ...server(["allgemein"]),
+      owner_id: "lena",
+      role: "owner",
+      permissions: ["administrator"],
+      member_permissions: ["view_channels", "send_messages"],
+      roles: [
+        {
+          id: "r-mod",
+          server_id: "s1",
+          name: "Moderation",
+          color: "blue",
+          permissions: ["moderate_members"],
+          position: 0,
+          hoist: false,
+          mentionable: false,
+          created_at,
+        },
+      ],
+      members: [
+        {
+          user_id: "lena",
+          name: "Lena",
+          avatar_url: null,
+          joined_at: created_at,
+          role: "owner",
+          role_ids: [],
+        },
+      ],
+    };
+    startPreview({ server: "s1", roles: ["r-mod"] });
+    try {
+      await mount("allgemein");
+      await expect
+        .element(page.getByText("Vorschau: Hier wird nichts gesendet."))
+        .toBeVisible();
+      expect(banAccount().query()).toBeNull();
+    } finally {
+      endPreview();
+    }
   });
 });
