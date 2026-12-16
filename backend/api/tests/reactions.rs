@@ -536,3 +536,126 @@ async fn a_vote_that_changes_nothing_still_returns_the_previews(pool: PgPool) {
         absent.body
     );
 }
+
+/// `/users/{id}` of a reaction on message `m`.
+fn of(m: &Value, emoji: &str, user: &str) -> String {
+    format!("{}/users/{user}", path(m, emoji))
+}
+
+/// GEL-149: `manage_messages` takes one member's reaction or every reaction
+/// of one emoji off a message; everyone else gets `403`. Each removal goes
+/// out as an edit event and into the audit log.
+#[sqlx::test]
+async fn moderators_remove_one_members_reaction_or_all_of_one_emoji(pool: PgPool) {
+    // Offline: no gateway drains the outbox before it is read below.
+    let (mut a, mut b) = users(&pool, true).await;
+    let (server, ch) = channel(&mut a, &mut b).await;
+    let mut c = offline_client(pool.clone());
+    c.bootstrap().await;
+    let registered = c.register("c@test.invalid", "password123", "Cleo").await;
+    assert_eq!(registered.status, StatusCode::CREATED);
+    crate::server_audit::join(&mut a, &mut c, &server).await;
+    let m = message(&mut a, &ch).await;
+    for (client, emoji) in [(&mut b, "😀"), (&mut c, "😀")] {
+        let res = client.send(Method::PUT, &path(&m, emoji), None).await;
+        assert_eq!(res.status, StatusCode::OK, "{}", res.body);
+    }
+    let thumb = b.send(Method::PUT, &path(&m, "👍"), None).await;
+    assert_eq!(thumb.status, StatusCode::OK, "{}", thumb.body);
+    let (bob, cleo) = (b.user_id().to_owned(), c.user_id().to_owned());
+
+    for route in [of(&m, "😀", &cleo), format!("{}/all", path(&m, "😀"))] {
+        let refused = b.send(Method::DELETE, &route, None).await;
+        assert_eq!(refused.status, StatusCode::FORBIDDEN, "{}", refused.body);
+        assert_eq!(
+            refused.body["message"],
+            "You need the manage_messages permission."
+        );
+    }
+
+    let one = a.send(Method::DELETE, &of(&m, "😀", &bob), None).await;
+    assert_eq!(one.status, StatusCode::OK, "{}", one.body);
+    assert_eq!(
+        one.body["reactions"],
+        json!([{"emoji":"👍","user_ids":[bob]},{"emoji":"😀","user_ids":[cleo]}])
+    );
+    let all = a
+        .send(Method::DELETE, &format!("{}/all", path(&m, "😀")), None)
+        .await;
+    assert_eq!(all.status, StatusCode::OK, "{}", all.body);
+    assert_eq!(
+        all.body["reactions"],
+        json!([{"emoji":"👍","user_ids":[bob]}])
+    );
+    let again = a
+        .send(Method::DELETE, &format!("{}/all", path(&m, "😀")), None)
+        .await;
+    assert_eq!(
+        again.body, all.body,
+        "nothing left to remove changes nothing"
+    );
+    let invalid = a
+        .send(Method::DELETE, &format!("{}/all", path(&m, "x")), None)
+        .await;
+    assert_eq!(invalid.status, StatusCode::UNPROCESSABLE_ENTITY);
+
+    let id: Uuid = m["id"].as_str().unwrap().parse().unwrap();
+    let changes: Vec<(String, Value)> =
+        sqlx::query_as("SELECT kind,delta FROM gateway_outbox WHERE entity_id=$1 ORDER BY id")
+            .bind(id)
+            .fetch_all(&pool)
+            .await
+            .unwrap();
+    assert_eq!(
+        changes.iter().map(|v| v.0.as_str()).collect::<Vec<_>>(),
+        ["c", "e", "e", "e", "e", "e"],
+        "create, three votes, two removals; the repeat sends nothing"
+    );
+    assert_eq!(changes[4].1["reactions"], one.body["reactions"]);
+    assert_eq!(changes[5].1["reactions"], all.body["reactions"]);
+
+    let log = crate::server_audit::entries(&mut a, &server, "message").await;
+    let summary: Vec<(&Value, &Value, &Value)> = log
+        .iter()
+        .map(|e| (&e["action"], &e["user"]["id"], &e["target"]["name"]))
+        .collect();
+    assert_eq!(
+        summary,
+        [
+            (&json!("message.reaction_clear"), &Value::Null, &json!("😀")),
+            (&json!("message.reaction_remove"), &json!(bob), &json!("😀")),
+        ]
+    );
+}
+
+/// GEL-149: in a DM nobody takes away someone else's reaction.
+#[sqlx::test]
+async fn nobody_removes_someone_elses_reaction_in_a_dm(pool: PgPool) {
+    let (mut a, mut b) = users(&pool, false).await;
+    a.befriend(b.user_id()).await;
+    let dm = a
+        .send(
+            Method::POST,
+            "/api/dms",
+            Some(json!({"user_id":b.user_id()})),
+        )
+        .await;
+    assert_eq!(dm.status, StatusCode::CREATED);
+    let m = message(&mut a, dm.body["id"].as_str().unwrap()).await;
+    let reacted = b.send(Method::PUT, &path(&m, "😀"), None).await;
+    assert_eq!(reacted.status, StatusCode::OK);
+    let bob = b.user_id().to_owned();
+    for route in [of(&m, "😀", &bob), format!("{}/all", path(&m, "😀"))] {
+        let refused = a.send(Method::DELETE, &route, None).await;
+        assert_eq!(refused.status, StatusCode::FORBIDDEN, "{}", refused.body);
+        assert_eq!(
+            refused.body["message"],
+            "You can only remove your own reactions."
+        );
+    }
+    let count: i64 = sqlx::query_scalar("SELECT count(*) FROM message_reactions")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert_eq!(count, 1);
+}

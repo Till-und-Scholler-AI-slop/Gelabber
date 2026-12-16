@@ -326,7 +326,7 @@ export type RoleMembers = {
 /** The kinds of the audit log's filter (GEL-140): the part of an
  * action before the dot. */
 export type AuditKind =
-  "member" | "role" | "category" | "channel" | "invite" | "server";
+  "member" | "role" | "category" | "channel" | "invite" | "server" | "message";
 
 /** Someone an audit entry names; `null` in its place once the account was
  * deleted. */

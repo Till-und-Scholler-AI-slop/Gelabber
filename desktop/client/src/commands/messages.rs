@@ -383,6 +383,24 @@ impl Client {
         );
     }
 
+    /// A moderator takes reactions off a message (GEL-149): `user`'s, or
+    /// with `None` every reaction of `emoji`. Op key `react_remove:<id>`.
+    pub fn remove_reactions(&self, id: Uuid, emoji: &str, user: Option<Uuid>) {
+        let http = self.http().clone();
+        let emoji = emoji.to_owned();
+        self.message_write(
+            format!("react_remove:{id}"),
+            id,
+            async move {
+                match user {
+                    Some(user) => http.remove_user_reaction(id, &emoji, user).await,
+                    None => http.clear_reaction(id, &emoji).await,
+                }
+            },
+            |s, m| s.apply_message(m),
+        );
+    }
+
     /// Removes a message's link previews for good (author or moderator).
     pub fn suppress_previews(&self, id: Uuid) {
         let http = self.http().clone();

@@ -91,6 +91,7 @@ pub fn failure_text(op: &str) -> Option<&'static str> {
         "edit" => chat::row_edit_failed(),
         "delete" => chat::delete_failed(),
         "react" => chat::reactions_not_saved(),
+        "react_remove" => chat::reactions_not_removed(),
         "alt" => chat::alt_save_failed(),
         "dm" => dms::open_failed(),
         "friend_send" => friends::send_failed(),
@@ -123,7 +124,7 @@ pub fn form_fields(op: &str) -> &'static [&'static str] {
 pub fn gone_text(op: &str) -> Option<&'static str> {
     let kind = op.split_once(':').map_or(op, |(kind, _)| kind);
     // The message, its conversation or your access to it is gone.
-    (kind == "react").then(chat::reactions_gone)
+    matches!(kind, "react" | "react_remove").then(chat::reactions_gone)
 }
 
 /// Where someone sits in voice (`voice/roster.ts`).

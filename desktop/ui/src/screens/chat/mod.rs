@@ -354,6 +354,9 @@ struct Conversation {
     /// `moderate_members` in a server: the message menu bans the author of
     /// a message who is no member any more (GEL-121).
     can_ban: bool,
+    /// Take others' reactions off a message (GEL-149): `manage_messages`
+    /// in a server, never in a DM.
+    moderate_reactions: bool,
     can_everyone: bool,
     /// The members and, in a server, its roles (GEL-107).
     members: Vec<Member>,
@@ -674,6 +677,7 @@ fn show_conversation(ui: &mut Ui, app: &mut AppCtx, conv: Conversation) -> bool 
             can_send: conv.can_send,
             can_react: conv.can_react,
             can_moderate: conv.can_moderate,
+            moderate_reactions: conv.moderate_reactions,
             actions: !conv.preview,
             start: conv.start.clone(),
             now,
@@ -742,6 +746,7 @@ fn show_conversation(ui: &mut Ui, app: &mut AppCtx, conv: Conversation) -> bool 
             can_send: conv.can_send,
             can_react: conv.can_react,
             can_moderate: conv.can_moderate,
+            moderate_reactions: conv.moderate_reactions,
             actions: !conv.preview,
             start: conv.start.clone(),
             now,

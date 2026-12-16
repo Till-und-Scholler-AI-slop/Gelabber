@@ -222,8 +222,11 @@ export function RowMenu({
             </div>
           ) : (
             <Entry
+              // Two people may share a name (GEL-149).
               key={
-                entry.kind === "separator" ? `separator-${index}` : entry.label
+                entry.kind === "separator"
+                  ? `separator-${index}`
+                  : `${index}-${entry.label}`
               }
               entry={entry}
               choose={choose}
@@ -291,6 +294,9 @@ function Entry({
           </small>
         ) : null}
       </span>
+      {entry.action ? (
+        <span className="shell-menu-action">{entry.action}</span>
+      ) : null}
     </button>
   );
 }

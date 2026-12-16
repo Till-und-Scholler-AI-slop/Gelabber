@@ -752,6 +752,7 @@ export function MessagePane({
                             canDelete={
                               message.author.id === user?.id || canModerate
                             }
+                            canModerate={canModerate}
                             readOnly={preview !== undefined}
                             onEdit={saveEdit(contextEdit, message.id)}
                             onDelete={async (skipConfirm) => {
@@ -787,6 +788,7 @@ export function MessagePane({
                             canDelete={
                               message.author.id === user?.id || canModerate
                             }
+                            canModerate={canModerate}
                             readOnly={preview !== undefined}
                             onEdit={saveEdit(contextEdit, message.id)}
                             onDelete={async (skipConfirm) => {
@@ -1136,6 +1138,7 @@ export function MessageList({
                   canSend={canSend}
                   canReact={canReact}
                   canDelete={message.author.id === meId || canModerate}
+                  canModerate={canModerate}
                   readOnly={readOnly}
                   attempt={attempts.get(message.id)}
                   onEdit={saveEdit(edit, message.id)}

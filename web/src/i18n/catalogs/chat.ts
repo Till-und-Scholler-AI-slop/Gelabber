@@ -257,6 +257,10 @@ export const chat = defineCatalog(
     "reactions.namesAndMore": "{names} und {rest} weitere",
     "reactions.notSaved": "Reaktion nicht gespeichert.",
     "reactions.gone": "Die Nachricht gibt es nicht mehr.",
+    "reactions.menuLabel": "Reaktionen {emoji}",
+    "reactions.removeAll": "Alle {emoji}-Reaktionen entfernen",
+    "reactions.remove": "Entfernen",
+    "reactions.notRemoved": "Reaktion nicht entfernt.",
 
     // Mentions and typing.
     "mention.listLabel": "Erwähnen",
@@ -572,6 +576,10 @@ export const chat = defineCatalog(
     "reactions.namesAndMore": "{names} and {rest} more",
     "reactions.notSaved": "Reaction not saved.",
     "reactions.gone": "That message no longer exists.",
+    "reactions.menuLabel": "{emoji} reactions",
+    "reactions.removeAll": "Remove all {emoji} reactions",
+    "reactions.remove": "Remove",
+    "reactions.notRemoved": "Reaction not removed.",
 
     "mention.listLabel": "Mention",
     "mention.everyone": "All members",

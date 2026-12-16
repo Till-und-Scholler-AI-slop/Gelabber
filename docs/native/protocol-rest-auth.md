@@ -901,6 +901,8 @@ Web usage (`messages/queries.ts:336-347`, `pages.ts:147-182`, `rules.ts:7`): fir
 | `DELETE /api/messages/{id}/previews` | `removePreviews` (55) | — | `204`; previews removed for good (`suppress_embeds`) | author or `manage_messages` |
 | `PUT /api/messages/{id}/reactions/{emoji}` | `messages/reactions.ts:71-76` | — ; `{emoji}` = `encodeURIComponent(emoji)` | `200 Message` (full, updated) | add needs `add_reactions` on a server, also without `send_messages` (GEL-329), and no permission in a DM; `422 emoji: invalid` (not in Unicode 18 emoji list, FE0F-insensitive) / `emoji: limit` (20 distinct emoji per message); idempotent |
 | `DELETE /api/messages/{id}/reactions/{emoji}` | same | — | `200 Message` | takes away one's own reaction, needs no permission; idempotent |
+| `DELETE /api/messages/{id}/reactions/{emoji}/users/{user_id}` | `removalMutationOptions` (`messages/reactions.ts`) | — | `200 Message` | v0.20 (GEL-149): takes away another member's reaction. Needs `manage_messages` on a server; in a DM `403 You can only remove your own reactions.`; `422 emoji: invalid`; idempotent. Audit `message.reaction_remove`, only when one was removed |
+| `DELETE /api/messages/{id}/reactions/{emoji}/all` | same | — | `200 Message` | v0.20 (GEL-149): takes away every visible reaction of `{emoji}`. Rights and errors as above. Audit `message.reaction_clear`, only when one was removed |
 
 Content normalisation (server): `\r\n` and `\r` → `\n`, then trim. Optimistic UI: the web inserts a `tmp:<nonce>` row and replaces it by the response or the live event carrying the same `nonce`. Reaction/edit responses should be merged only if `revision` ≥ cached revision (`messages/reactions.ts:78-90`).
 
@@ -1175,6 +1177,7 @@ Set-Cookie: gelabber_csrf=c3…; Path=/; Max-Age=31536000; HttpOnly; SameSite=La
 | PATCH, DELETE | /api/messages/{id} | yes | 6 |
 | DELETE | /api/messages/{id}/previews | yes | 6 |
 | PUT, DELETE | /api/messages/{id}/reactions/{emoji} | yes | 6 |
+| DELETE | /api/messages/{id}/reactions/{emoji}/users/{user_id}, /api/messages/{id}/reactions/{emoji}/all | yes | 6 (v0.20) |
 | GET | /api/channels/{id}/messages/search | yes | 6.4 |
 | GET | /api/channels/{id}/messages/{message_id}/context | yes | 6.4 |
 | GET | /api/messages/unread | yes | 7 |

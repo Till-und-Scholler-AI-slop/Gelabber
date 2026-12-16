@@ -1,23 +1,28 @@
 //! Idempotent reactions use the same channel write lock/revision/outbox as edits.
 //! A vote that changes nothing keeps the revision; reactions raise no `c`
-//! events and no notifications.
+//! events and no notifications. In a server, members with `manage_messages`
+//! remove other people's reactions too (GEL-149), on routes of their own.
 use std::{collections::HashMap, sync::OnceLock};
 
 use axum::{
     Json, Router,
     extract::{Path, State, rejection::PathRejection},
-    routing::put,
+    routing::{delete, put},
 };
 use serde::{Deserialize, Serialize};
 use sqlx::PgConnection;
 use uuid::Uuid;
 
-use super::{Message, MessageRow, lock_access, message_for, persist_event};
+use super::{Message, MessageRow, MessagingChannel, lock_access, message_for, persist_event};
 use crate::{
     AppState,
     auth::session::CurrentUser,
     error::{ApiError, FieldErrors},
     gateway::{EventKind, delivery},
+    servers::{
+        audit::{self, Action, Entry},
+        permissions::Permission,
+    },
 };
 
 #[derive(Debug, Clone, Deserialize, Serialize, PartialEq, Eq)]
@@ -55,10 +60,19 @@ fn canonical(value: &str) -> Option<&'static str> {
 }
 
 pub(super) fn router() -> Router<AppState> {
-    Router::new().route(
-        "/api/messages/{id}/reactions/{emoji}",
-        put(add).delete(remove),
-    )
+    Router::new()
+        .route(
+            "/api/messages/{id}/reactions/{emoji}",
+            put(add).delete(remove),
+        )
+        .route(
+            "/api/messages/{id}/reactions/{emoji}/users/{user_id}",
+            delete(remove_one),
+        )
+        .route(
+            "/api/messages/{id}/reactions/{emoji}/all",
+            delete(remove_all),
+        )
 }
 
 async fn add(
@@ -76,6 +90,25 @@ async fn remove(
 ) -> Result<Json<Message>, ApiError> {
     let Path((id, emoji)) = path.map_err(|_| ApiError::NotFound)?;
     mutate(&state, id, user.id, &emoji, false).await.map(Json)
+}
+
+async fn remove_one(
+    State(state): State<AppState>,
+    CurrentUser(user): CurrentUser,
+    path: Result<Path<(Uuid, String, Uuid)>, PathRejection>,
+) -> Result<Json<Message>, ApiError> {
+    let Path((id, emoji, of)) = path.map_err(|_| ApiError::NotFound)?;
+    moderate(&state, id, user.id, &emoji, Some(of))
+        .await
+        .map(Json)
+}
+async fn remove_all(
+    State(state): State<AppState>,
+    CurrentUser(user): CurrentUser,
+    path: Result<Path<(Uuid, String)>, PathRejection>,
+) -> Result<Json<Message>, ApiError> {
+    let Path((id, emoji)) = path.map_err(|_| ApiError::NotFound)?;
+    moderate(&state, id, user.id, &emoji, None).await.map(Json)
 }
 
 async fn mutate(
@@ -98,7 +131,7 @@ async fn mutate(
         access.require_react()?;
         // A reaction answers too: not before a message request is accepted,
         // and not by someone who blocks the peer (#565).
-        if let super::MessagingChannel::Dm { .. } = &access {
+        if let MessagingChannel::Dm { .. } = &access {
             hidden = crate::blocks::in_dm(&mut *tx, initial.channel_id, user).await?
                 == crate::blocks::Block::Theirs
                 && !initial.sender_only;
@@ -110,16 +143,7 @@ async fn mutate(
             crate::dms::request::precheck_in(&mut tx, initial.channel_id, user, &draft).await?;
         }
     }
-    let row = sqlx::query_as::<_, MessageRow>(super::MESSAGE_BY_ID_SQL)
-        .bind(id)
-        .bind(user)
-        .fetch_optional(&mut *tx)
-        .await?
-        .ok_or(ApiError::NotFound)?;
-    let mut current = Message::from(row);
-    current.attachments = initial.attachments;
-    let reader = Some(access.reader(user));
-    super::replies::for_messages(&mut *tx, std::slice::from_mut(&mut current), reader).await?;
+    let current = current(&mut tx, id, user, initial, &access).await?;
     if add {
         // The channel lock serializes the limit check with every reaction write.
         // Existing emoji and idempotent retries remain valid at the limit.
@@ -164,25 +188,116 @@ async fn mutate(
         .fetch_optional(&mut *tx)
         .await?
     };
-    let changed = written.is_some();
-    if let (true, super::MessagingChannel::Server { member, .. }) = (add, &access) {
+    if let (true, MessagingChannel::Server { member, .. }) = (add, &access) {
         crate::servers::membership::touch(&mut tx, member.server.id, user).await?;
     }
     // Only the open change of an open reaction goes out.
     let announce = written == Some(false);
+    settle(
+        state,
+        tx,
+        &access,
+        current,
+        user,
+        written.is_some(),
+        announce,
+    )
+    .await
+}
+
+/// A moderator takes `emoji` off message `id` in a server: the reaction of
+/// `of`, or everyone's. Hidden reactions (#619) exist only in DMs.
+async fn moderate(
+    state: &AppState,
+    id: Uuid,
+    moderator: Uuid,
+    emoji: &str,
+    of: Option<Uuid>,
+) -> Result<Message, ApiError> {
+    let (_, initial) = message_for(&state.db, id, moderator).await?;
+    let emoji = canonical(emoji)
+        .ok_or_else(|| ApiError::Validation(FieldErrors::from([("emoji", "invalid")])))?;
+    let mut tx = state.db.begin().await?;
+    let access = lock_access(&mut tx, initial.channel_id, moderator).await?;
+    let MessagingChannel::Server { member, .. } = &access else {
+        return Err(ApiError::Forbidden(
+            "You can only remove your own reactions.",
+        ));
+    };
+    member.require(Permission::ManageMessages)?;
+    let current = current(&mut tx, id, moderator, initial, &access).await?;
+    let removed: Vec<Uuid> = sqlx::query_scalar(
+        "DELETE FROM message_reactions WHERE message_id=$1 AND emoji=$2 \
+         AND ($3::uuid IS NULL OR user_id=$3) RETURNING user_id",
+    )
+    .bind(id)
+    .bind(emoji)
+    .bind(of)
+    .fetch_all(&mut *tx)
+    .await?;
+    let changed = !removed.is_empty();
+    if changed {
+        let entry = match of {
+            Some(of) => Entry::new(Action::MessageReactionRemove).user(of),
+            None => Entry::new(Action::MessageReactionClear),
+        };
+        audit::record(
+            &mut tx,
+            member.server.id,
+            moderator,
+            entry.target(id, emoji),
+        )
+        .await?;
+    }
+    settle(state, tx, &access, current, moderator, changed, changed).await
+}
+
+/// Message `id` as `caller` reads it in the locked transaction, its
+/// attachments taken from `initial`.
+async fn current(
+    tx: &mut PgConnection,
+    id: Uuid,
+    caller: Uuid,
+    initial: Message,
+    access: &MessagingChannel,
+) -> Result<Message, ApiError> {
+    let row = sqlx::query_as::<_, MessageRow>(super::MESSAGE_BY_ID_SQL)
+        .bind(id)
+        .bind(caller)
+        .fetch_optional(&mut *tx)
+        .await?
+        .ok_or(ApiError::NotFound)?;
+    let mut current = Message::from(row);
+    current.attachments = initial.attachments;
+    let reader = Some(access.reader(caller));
+    super::replies::for_messages(&mut *tx, std::slice::from_mut(&mut current), reader).await?;
+    Ok(current)
+}
+
+/// Sends the event of an `announce`d change, commits and answers `caller`
+/// with the message as they see it.
+async fn settle(
+    state: &AppState,
+    mut tx: sqlx::Transaction<'_, sqlx::Postgres>,
+    access: &MessagingChannel,
+    mut current: Message,
+    caller: Uuid,
+    changed: bool,
+    announce: bool,
+) -> Result<Message, ApiError> {
     if announce {
         persist_event(
             &mut tx,
             access.event_server_id(),
             EventKind::E,
             &mut current,
-            reader,
+            Some(access.reader(caller)),
         )
         .await?;
     }
     if changed {
         // The answer shows the caller's own hidden reactions too.
-        populate_for(&mut tx, &mut current, Some(user)).await?;
+        populate_for(&mut tx, &mut current, Some(caller)).await?;
     }
     if !announce {
         // Unchanged, the reply is still the full message: a client applying

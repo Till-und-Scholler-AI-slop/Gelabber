@@ -19,6 +19,7 @@ export const AUDIT_KINDS = [
   "channel",
   "invite",
   "server",
+  "message",
 ] as const satisfies readonly AuditKind[];
 
 /** How a field's change reads. `value`: "old → new"; `set`: what was added
@@ -149,6 +150,10 @@ const ACTIONS: Record<string, Action> = {
   "server.transfer": { sentence: "audit.action.server.transfer" },
   "server.listing": { sentence: "audit.action.server.listing" },
   "server.safety": { sentence: "audit.action.server.safety" },
+  "message.reaction_remove": {
+    sentence: "audit.action.message.reactionRemove",
+  },
+  "message.reaction_clear": { sentence: "audit.action.message.reactionClear" },
 };
 
 /** A table's row; a name such as `constructor` is no row. */

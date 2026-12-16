@@ -100,6 +100,8 @@ type MessageRowProps = {
   /** May add reactions (`add_reactions`); independent of `canSend`. */
   canReact: boolean;
   canDelete: boolean;
+  /** `manage_messages` in a server: takes away others' reactions (GEL-149). */
+  canModerate?: boolean;
   /** A role preview (GEL-110): nothing in the row changes anything, not
    * even the user's own reactions, messages or alt texts. */
   readOnly?: boolean;
@@ -171,6 +173,7 @@ function MessageRowContent({
   canSend: sends,
   canReact: reacts,
   canDelete: deletes,
+  canModerate: moderates = false,
   readOnly = false,
   attempt,
   onEdit,
@@ -179,6 +182,7 @@ function MessageRowContent({
   const canSend = sends && !readOnly;
   const canReact = reacts && !readOnly;
   const canDelete = deletes && !readOnly;
+  const canModerate = moderates && !readOnly;
   const t = useT(chat);
   const tc = useT(common);
   const pending = isPendingId(message.id);
@@ -638,6 +642,7 @@ function MessageRowContent({
           <ReactionBar
             message={message}
             canReact={canReact}
+            canModerate={canModerate}
             readOnly={readOnly}
             reaction={reaction}
             addSlot={reactionSlot}
@@ -789,6 +794,7 @@ function MessageRowContent({
           <ReactionBar
             message={message}
             canReact={canReact}
+            canModerate={canModerate}
             readOnly={readOnly}
             reaction={reaction}
             addSlot={reactionSlot}

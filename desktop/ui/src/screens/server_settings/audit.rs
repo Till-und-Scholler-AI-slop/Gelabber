@@ -196,13 +196,14 @@ fn filters(ui: &mut Ui, app: &AppCtx, a: &mut Audit, detail: &ServerDetail) {
 }
 
 /// The kind filter's options.
-const KINDS: [(AuditKind, Text); 6] = [
+const KINDS: [(AuditKind, Text); 7] = [
     (AuditKind::Member, texts::audit_kind_member),
     (AuditKind::Role, texts::audit_kind_role),
     (AuditKind::Category, texts::audit_kind_category),
     (AuditKind::Channel, texts::audit_kind_channel),
     (AuditKind::Invite, texts::audit_kind_invite),
     (AuditKind::Server, texts::audit_kind_server),
+    (AuditKind::Message, texts::audit_kind_message),
 ];
 
 /// One entry: the actor's avatar, then its lines and its time.
@@ -273,7 +274,7 @@ pub(super) struct Described {
 /// What each action says (the contract's table), keyed by `action`: its
 /// sentence, and for an edit the sentence of a rename, read when the name
 /// is all that changed.
-const PHRASES: [(&str, Text, Option<Text>); 27] = [
+const PHRASES: [(&str, Text, Option<Text>); 29] = [
     ("member.kick", texts::audit_member_kick, None),
     ("member.ban", texts::audit_member_ban, None),
     ("member.unban", texts::audit_member_unban, None),
@@ -321,6 +322,16 @@ const PHRASES: [(&str, Text, Option<Text>); 27] = [
     ("server.transfer", texts::audit_server_transfer, None),
     ("server.listing", texts::audit_server_listing, None),
     ("server.safety", texts::audit_server_safety, None),
+    (
+        "message.reaction_remove",
+        texts::audit_message_reaction_remove,
+        None,
+    ),
+    (
+        "message.reaction_clear",
+        texts::audit_message_reaction_clear,
+        None,
+    ),
 ];
 
 /// How a changed field's values read.
@@ -740,6 +751,34 @@ mod tests {
         assert_eq!(describe(&lifted).sentence, "Ada lifted Bob’s timeout");
     }
 
+    /// GEL-149: a reaction a moderator took off names whose it was and its
+    /// emoji; clearing an emoji names only the emoji.
+    #[test]
+    fn reactions_taken_off_name_the_emoji() {
+        let _de = gelabber_i18n::on_this_thread(gelabber_i18n::Locale::De);
+        let bob = json!({"id": Uuid::from_u128(2), "name": "Bob", "avatar_url": null});
+        let target = json!({"id": Uuid::from_u128(5), "name": "👍"});
+        let one = entry(json!({
+            "action": "message.reaction_remove", "user": bob, "target": target
+        }));
+        let all = entry(json!({"action": "message.reaction_clear", "target": target}));
+        assert_eq!(
+            lines(&one),
+            (
+                "Ada hat die Reaktion 👍 von Bob entfernt".into(),
+                vec![],
+                None
+            )
+        );
+        assert_eq!(
+            lines(&all),
+            ("Ada hat alle Reaktionen 👍 entfernt".into(), vec![], None)
+        );
+        let _en = gelabber_i18n::on_this_thread(gelabber_i18n::Locale::En);
+        assert_eq!(describe(&one).sentence, "Ada removed Bob’s 👍 reaction");
+        assert_eq!(describe(&all).sentence, "Ada removed all 👍 reactions");
+    }
+
     /// The section on the page: the first page, "Mehr laden" with
     /// `before`, and a kind picked asks afresh with `kind`.
     #[test]
@@ -772,6 +811,8 @@ mod tests {
                 (72, "alt", json!(null))
             } else if q.contains("kind=channel") {
                 (80, "gefiltert", json!(null))
+            } else if q.contains("kind=message") {
+                (81, "nachrichten", json!(null))
             } else {
                 (90, "chat", json!(73))
             };
@@ -806,6 +847,11 @@ mod tests {
                 && h.query_by_label("Ada hat #chat erstellt").is_none()
         });
         assert!(api.asked(&format!("GET /api/servers/{HOME}/audit?kind=channel")));
+        // Reactions moderators took off (GEL-149).
+        click(&mut harness, "Art");
+        click_role(&mut harness, A11y::ListBoxOption, "Nachrichten");
+        wait_for_label(&mut harness, "Ada hat #nachrichten erstellt");
+        assert!(api.asked(&format!("GET /api/servers/{HOME}/audit?kind=message")));
     }
 
     /// Every action the server writes (GEL-140's contract) has its own
@@ -841,6 +887,8 @@ mod tests {
             "server.transfer",
             "server.listing",
             "server.safety",
+            "message.reaction_remove",
+            "message.reaction_clear",
         ] {
             let e = entry(json!({"action": action}));
             assert_ne!(describe(&e).sentence, "Ada hat etwas geändert", "{action}");

@@ -84,10 +84,15 @@ pub enum Action {
     ServerListing,
     /// The spam limits (GEL-154).
     ServerSafety,
+    /// One member's reaction taken off a message (GEL-149): the member is
+    /// the user, the message the target, named by the emoji.
+    MessageReactionRemove,
+    /// Every reaction of one emoji taken off a message, likewise.
+    MessageReactionClear,
 }
 
 impl Action {
-    pub const ALL: [Action; 27] = [
+    pub const ALL: [Action; 29] = [
         Self::MemberKick,
         Self::MemberBan,
         Self::MemberUnban,
@@ -115,6 +120,8 @@ impl Action {
         Self::ServerTransfer,
         Self::ServerListing,
         Self::ServerSafety,
+        Self::MessageReactionRemove,
+        Self::MessageReactionClear,
     ];
 
     pub fn as_str(self) -> &'static str {
@@ -146,6 +153,8 @@ impl Action {
             Self::ServerTransfer => "server.transfer",
             Self::ServerListing => "server.listing",
             Self::ServerSafety => "server.safety",
+            Self::MessageReactionRemove => "message.reaction_remove",
+            Self::MessageReactionClear => "message.reaction_clear",
         }
     }
 }
@@ -160,16 +169,18 @@ pub enum Kind {
     Channel,
     Invite,
     Server,
+    Message,
 }
 
 impl Kind {
-    const ALL: [Kind; 6] = [
+    const ALL: [Kind; 7] = [
         Self::Member,
         Self::Role,
         Self::Category,
         Self::Channel,
         Self::Invite,
         Self::Server,
+        Self::Message,
     ];
 
     fn as_str(self) -> &'static str {
@@ -180,6 +191,7 @@ impl Kind {
             Self::Channel => "channel",
             Self::Invite => "invite",
             Self::Server => "server",
+            Self::Message => "message",
         }
     }
 

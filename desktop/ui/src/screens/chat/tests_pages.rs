@@ -1601,6 +1601,120 @@ fn reacting_follows_add_reactions() {
     }
 }
 
+/// GEL-149: on a v0.20 server a member with `manage_messages` right-clicks
+/// a reaction chip for its menu: all of the emoji's reactions come off, or
+/// one person's. Without the right, or on an older server, the right click
+/// opens the message's menu, which has no such entries.
+#[test]
+fn moderators_take_reactions_off_from_the_chip() {
+    use crate::app::testkit::{ALLGEMEIN, HOME, LENA, lena};
+    use egui::accesskit::Role;
+    const MIA: &str = "00000000-0000-4000-8000-000000000038";
+    const MESSAGE: &str = "00000000-0000-4000-8000-000000000101";
+    for (flags, version, moderates) in [
+        (&["manage_messages"][..], "0.20.0", true),
+        (&[][..], "0.20.0", false),
+        (&["manage_messages"][..], "0.19.0", false),
+    ] {
+        let _config = TempConfig::new("reaction-moderation");
+        let reactions = std::sync::Arc::new(parking_lot::Mutex::new(json!([
+            {"emoji": "👍", "user_ids": [MIA]},
+            {"emoji": "🎉", "user_ids": [MIA, LENA]}
+        ])));
+        let api = FakeApi::start(true, move |method, path, _| {
+            // Each change raises the revision, as the server's do.
+            let message = |reactions: &serde_json::Value| {
+                let mut message = history_message(1, "Hallo");
+                message["revision"] = json!(2 - reactions.as_array().unwrap().len());
+                message["reactions"] = reactions.clone();
+                message
+            };
+            match (method, path) {
+                ("GET", "/auth/session") => {
+                    return Some(Reply::json(json!({
+                        "user": lena(), "csrf_token": "csrf", "operator": false,
+                        "server_version": version
+                    })));
+                }
+                ("GET", p) if p == format!("/channels/{ALLGEMEIN}/messages") => {
+                    let message = message(&reactions.lock());
+                    return Some(Reply::json(
+                        json!({"messages": [message], "has_more": false}),
+                    ));
+                }
+                ("DELETE", p) if p.starts_with(&format!("/messages/{MESSAGE}/reactions/")) => {
+                    let mut kept = reactions.lock();
+                    // "/all" takes 🎉 off, Mia's 👍 goes by "/users/".
+                    let gone = if p.ends_with("/all") { "🎉" } else { "👍" };
+                    kept.as_array_mut().unwrap().retain(|r| r["emoji"] != gone);
+                    return Some(Reply::json(message(&kept)));
+                }
+                _ => {}
+            }
+            let mut reply = workspace(method, path)?;
+            if let Some(list) = reply.body.get_mut("permissions") {
+                *list = json!(flags);
+            }
+            if path == "/servers"
+                && let Some(servers) = reply.body.as_array_mut()
+            {
+                for server in servers {
+                    server["permissions"] = json!(flags);
+                }
+            }
+            if let Some(members) = reply.body.get_mut("members").and_then(|m| m.as_array_mut()) {
+                let mut mia = members[0].clone();
+                mia["user_id"] = json!(MIA);
+                mia["name"] = json!("Mia");
+                mia["role"] = json!("member");
+                members.push(mia);
+            }
+            Some(reply)
+        });
+        let mut harness = launcher(&api, &format!("/s/{HOME}/c/{ALLGEMEIN}"));
+        wait_for_label(&mut harness, "👍: 1 Reaktion");
+        harness.run_steps(2);
+        if !moderates {
+            harness.get_by_label("👍: 1 Reaktion").click_secondary();
+            wait_for_label(&mut harness, "Text kopieren");
+            assert!(
+                harness
+                    .query_by_label("Alle 👍-Reaktionen entfernen")
+                    .is_none()
+                    && harness.query_by_label("Entfernen").is_none(),
+                "{flags:?} on {version}"
+            );
+            continue;
+        }
+        harness
+            .get_by_label("🎉: 2 Reaktionen, du hast reagiert")
+            .click_secondary();
+        wait_for_label(&mut harness, "Alle 🎉-Reaktionen entfernen");
+        // The people who reacted, I as "Du"; not the message's menu.
+        harness.get_by_label("Mia");
+        harness.get_by_label("Du");
+        assert_eq!(harness.query_all_by_label("Entfernen").count(), 2);
+        assert!(harness.query_by_label("Text kopieren").is_none());
+        click(&mut harness, "Alle 🎉-Reaktionen entfernen");
+        wait_for(&mut harness, "🎉 to come off", |h| {
+            h.query_by_label_contains("🎉: ").is_none()
+        });
+        assert!(api.asked(&format!(
+            "DELETE /api/messages/{MESSAGE}/reactions/%F0%9F%8E%89/all"
+        )));
+
+        harness.get_by_label("👍: 1 Reaktion").click_secondary();
+        wait_for_label(&mut harness, "Alle 👍-Reaktionen entfernen");
+        click_role(&mut harness, Role::Button, "Entfernen");
+        wait_for(&mut harness, "Mia's 👍 to come off", |h| {
+            h.query_by_label("👍: 1 Reaktion").is_none()
+        });
+        assert!(api.asked(&format!(
+            "DELETE /api/messages/{MESSAGE}/reactions/%F0%9F%91%8D/users/{MIA}"
+        )));
+    }
+}
+
 /// GEL-92: #allgemein lets only Stammgäste and Moderation write. Lena,
 /// a member with `send_messages` but neither role, reads why instead of
 /// the composer, and still reacts by `add_reactions`; with one of the

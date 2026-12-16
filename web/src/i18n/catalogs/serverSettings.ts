@@ -293,6 +293,7 @@ export const serverSettings = defineCatalog(
     "audit.kind.channel": "Kanäle",
     "audit.kind.invite": "Einladungen",
     "audit.kind.server": "Server",
+    "audit.kind.message": "Nachrichten",
     "audit.loading": "Lade das Audit-Log…",
     "audit.loadFailed": "Das Audit-Log konnte nicht geladen werden.",
     "audit.moreFailed": "Weitere Einträge konnten nicht geladen werden.",
@@ -349,6 +350,10 @@ export const serverSettings = defineCatalog(
       "{actor} hat den Verzeichniseintrag geändert",
     "audit.action.server.safety":
       "{actor} hat die Sicherheitseinstellungen geändert",
+    "audit.action.message.reactionRemove":
+      "{actor} hat die Reaktion {target} von {user} entfernt",
+    "audit.action.message.reactionClear":
+      "{actor} hat alle Reaktionen {target} entfernt",
     "audit.renamed.role": "{actor} hat die Rolle {old} in {new} umbenannt",
     "audit.renamed.category":
       "{actor} hat die Kategorie {old} in {new} umbenannt",
@@ -738,6 +743,7 @@ export const serverSettings = defineCatalog(
     "audit.kind.channel": "Channels",
     "audit.kind.invite": "Invites",
     "audit.kind.server": "Server",
+    "audit.kind.message": "Messages",
     "audit.loading": "Loading the audit log…",
     "audit.loadFailed": "The audit log couldn’t be loaded.",
     "audit.moreFailed": "More entries couldn’t be loaded.",
@@ -784,6 +790,10 @@ export const serverSettings = defineCatalog(
     "audit.action.server.transfer": "{actor} transferred the server to {user}",
     "audit.action.server.listing": "{actor} changed the directory listing",
     "audit.action.server.safety": "{actor} changed the safety settings",
+    "audit.action.message.reactionRemove":
+      "{actor} removed {user}’s {target} reaction",
+    "audit.action.message.reactionClear":
+      "{actor} removed all {target} reactions",
     "audit.renamed.role": "{actor} renamed the role {old} to {new}",
     "audit.renamed.category": "{actor} renamed the category {old} to {new}",
     "audit.renamed.channel": "{actor} renamed #{old} to #{new}",
