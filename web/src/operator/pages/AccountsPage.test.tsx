@@ -96,6 +96,8 @@ describe("Konten page", () => {
       { value: "disabled", label: "Gesperrt" },
       // Pending registrations and accounts from before account mail.
       { value: "unconfirmed", label: "Unbestätigt" },
+      // Accounts the retention rule deletes (GEL-183).
+      { value: "due", label: "Löschung fällig" },
     ]);
     expect(fixture.queries.at(-1)).toEqual({
       q: undefined,
@@ -145,6 +147,20 @@ describe("Konten page", () => {
     expect(html).not.toContain('aria-label="Aktionen für Lena"');
   });
 
+  it("says when an unused account is deleted (GEL-183)", () => {
+    fixture.result = {
+      data: page([
+        account({ deletion_due_on: "2027-01-15" }),
+        account({ id: "mira", name: "Mira", deletion_due_on: null }),
+      ]),
+    };
+    const html = render();
+    expect(html).toContain(
+      'class="ui-badge ui-badge--danger" title="Lange nicht benutzt. Wird an diesem Tag gelöscht, wenn sich niemand anmeldet.">Löschung fällig am 15.01.2027',
+    );
+    expect(html.match(/Löschung fällig am/g)).toHaveLength(1);
+  });
+
   it("marks an address that was never confirmed (GEL-40)", () => {
     fixture.result = {
       data: page([account({ status: "unconfirmed", email_verified: false })]),
@@ -191,6 +207,11 @@ describe("Konten page", () => {
       "All",
       "Disabled",
       "Unconfirmed",
+      "Due for deletion",
     ]);
+    fixture.result = {
+      data: page([account({ deletion_due_on: "2027-01-15" })]),
+    };
+    expect(text(render())).toContain("Due for deletion on 15 Jan 2027");
   });
 });

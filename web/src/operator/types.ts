@@ -27,8 +27,16 @@ export type Page = { total: number };
 // Konten
 
 export type AccountStatus = "active" | "pending" | "unconfirmed" | "disabled";
-/** `unconfirmed`: every address not confirmed yet, pending ones included. */
-export type AccountFilter = "all" | "disabled" | "pending" | "unconfirmed";
+/**
+ * `unconfirmed`: every address not confirmed yet, pending ones included.
+ * `due`: accounts the retention rule deletes (GEL-183).
+ */
+export type AccountFilter =
+  | "all"
+  | "disabled"
+  | "pending"
+  | "unconfirmed"
+  | "due";
 
 export type Account = {
   id: string;
@@ -52,6 +60,11 @@ export type Account = {
   /** Every server the account is a member of, its own included. */
   member_servers: number;
   live_sessions: number;
+  /**
+   * The day (`YYYY-MM-DD`) the retention rule deletes the unused account;
+   * `null` while none is set or the rule is off. Older servers leave it out.
+   */
+  deletion_due_on?: string | null;
 };
 
 export type AccountPage = Page & { accounts: Account[] };
