@@ -396,7 +396,7 @@ async fn disabling_ends_every_session_and_refuses_sign_in(pool: PgPool) {
         .fetch_one(&pool)
         .await
         .unwrap();
-    assert_eq!(detail, json!({ "reason": "Spam" }));
+    assert_eq!(detail, json!({ "reason": "Spam", "until": null }));
 
     // A second disable changes nothing and writes no row.
     let res = disable(&mut lena, &tom_id, json!({ "reason": "again" })).await;
@@ -460,7 +460,7 @@ async fn disabling_is_refused_whole_when_its_sessions_cannot_end(pool: PgPool) {
     .await
     .unwrap();
 
-    let res = disable(&mut lena, tom.user_id(), json!({})).await;
+    let res = disable(&mut lena, tom.user_id(), json!({ "reason": "Spam" })).await;
     assert_eq!(
         res.status,
         StatusCode::INTERNAL_SERVER_ERROR,
@@ -511,7 +511,8 @@ async fn disabling_tries_again_after_a_deadlock_with_a_socket(pool: PgPool) {
             .unwrap();
         let mut op = moved(&lena, &state);
         let id = tom_id.to_string();
-        let disabling = tokio::spawn(async move { disable(&mut op, &id, json!({})).await });
+        let disabling =
+            tokio::spawn(async move { disable(&mut op, &id, json!({ "reason": "Spam" })).await });
         // Disabling holds the user row and waits to delete that session.
         common::lock_waiters(&pool, 1, || disabling.is_finished()).await;
         // Now the user row: the cycle is complete.
@@ -571,21 +572,26 @@ async fn operators_cannot_disable_themselves_or_each_other(pool: PgPool) {
     let lena_id = lena.user_id().to_owned();
     let max = registered(&state, "max@example.test", "Max").await;
 
-    let res = disable(&mut lena, &lena_id, json!({})).await;
+    let res = disable(&mut lena, &lena_id, json!({ "reason": "Spam" })).await;
     assert_eq!(res.status, StatusCode::UNPROCESSABLE_ENTITY, "{}", res.body);
     assert_eq!(res.body["fields"]["account"], "self");
-    let res = disable(&mut lena, max.user_id(), json!({})).await;
+    let res = disable(&mut lena, max.user_id(), json!({ "reason": "Spam" })).await;
     assert_eq!(res.status, StatusCode::FORBIDDEN, "{}", res.body);
     assert_eq!(res.body["error"], "forbidden");
     assert_eq!(
         res.body["message"],
         "Operators are set in API_OPERATOR_EMAILS."
     );
-    let res = disable(&mut lena, &Uuid::new_v4().to_string(), json!({})).await;
+    let res = disable(
+        &mut lena,
+        &Uuid::new_v4().to_string(),
+        json!({ "reason": "Spam" }),
+    )
+    .await;
     assert_eq!(res.status, StatusCode::NOT_FOUND, "{}", res.body);
     let res = enable(&mut lena, &Uuid::new_v4().to_string()).await;
     assert_eq!(res.status, StatusCode::NOT_FOUND, "{}", res.body);
-    let res = disable(&mut lena, "not-a-uuid", json!({})).await;
+    let res = disable(&mut lena, "not-a-uuid", json!({ "reason": "Spam" })).await;
     assert_eq!(res.status, StatusCode::NOT_FOUND, "{}", res.body);
     let tom = registered(&state, TOM, "Tom").await;
     let res = disable(
@@ -632,7 +638,9 @@ async fn an_account_under_deletion_leaves_the_console(pool: PgPool) {
     assert_eq!(res.status, StatusCode::OK, "{}", res.body);
     assert_eq!(res.body["accounts"]["total"], 1, "{}", res.body);
     assert_eq!(
-        disable(&mut lena, &tom_id, json!({})).await.status,
+        disable(&mut lena, &tom_id, json!({ "reason": "Spam" }))
+            .await
+            .status,
         StatusCode::NOT_FOUND
     );
     assert_eq!(
@@ -673,7 +681,9 @@ async fn the_account_list_searches_filters_and_pages(pool: PgPool) {
     .await
     .unwrap();
     assert_eq!(
-        disable(&mut lena, &ben_id, json!({})).await.status,
+        disable(&mut lena, &ben_id, json!({ "reason": "Spam" }))
+            .await
+            .status,
         StatusCode::OK
     );
 
@@ -1066,7 +1076,7 @@ async fn an_operator_marks_an_address_confirmed(pool: PgPool) {
 #[sqlx::test]
 async fn a_disabled_account_is_not_marked_confirmed(pool: PgPool) {
     let (mut lena, _state, _mailer, tom_id) = unconfirmed_tom(&pool).await;
-    let res = disable(&mut lena, &tom_id, json!({})).await;
+    let res = disable(&mut lena, &tom_id, json!({ "reason": "Spam" })).await;
     assert_eq!(res.status, StatusCode::OK, "{}", res.body);
 
     let res = account_action(&mut lena, &tom_id, "confirm").await;
@@ -1231,7 +1241,7 @@ async fn disabling_closes_the_accounts_open_sockets(pool: PgPool) {
     // Open, and kept alive until the account is disabled.
     ws::registered(&mut ws).await;
 
-    let res = disable(&mut lena, tom.user_id(), json!({})).await;
+    let res = disable(&mut lena, tom.user_id(), json!({ "reason": "Spam" })).await;
     assert_eq!(res.status, StatusCode::OK, "{}", res.body);
     ws::closed(&mut ws).await;
 }
@@ -1698,7 +1708,7 @@ async fn the_server_routes_answer_401_and_404_like_the_area(pool: PgPool) {
         (
             Method::POST,
             format!("/api/operator/servers/{id}/delist"),
-            Some(json!({})),
+            Some(json!({ "reason": "Spam" })),
         ),
         (
             Method::POST,
@@ -1926,7 +1936,7 @@ async fn blocking_a_server_locks_its_members_out_until_unblocked(pool: PgPool) {
     assert_eq!(audit[0].2["changed"], true);
     assert_eq!(
         audit[1].2,
-        json!({ "reason": "Anders", "reports": 0, "changed": false })
+        json!({ "reason": "Anders", "until": null, "reports": 0, "changed": false })
     );
 
     // Unblocking restores access.
@@ -2120,17 +2130,20 @@ async fn delisting_closes_reports_and_relisting_clears_it(pool: PgPool) {
 
     // Again with nothing to do: a row that says so. A new report is closed
     // by the next.
-    let res = operate(&mut lena, &abend.id, "delist", Some(json!({}))).await;
+    let again = json!({ "reason": "Nochmal" });
+    let res = operate(&mut lena, &abend.id, "delist", Some(again.clone())).await;
     assert_eq!(res.status, StatusCode::OK, "{}", res.body);
+    assert_eq!(res.body["delisted_reason"], "Werbung");
     assert_eq!(server_audit(&pool).await.len(), 2);
     let second = report(&pool, &abend.id, ben.user_id()).await;
-    let res = operate(&mut lena, &abend.id, "delist", Some(json!({}))).await;
+    let res = operate(&mut lena, &abend.id, "delist", Some(again)).await;
     assert_eq!(res.body["directory"], "delisted", "{}", res.body);
     assert_eq!(report_status(&pool, second).await.0, "actioned");
 
     let res = operate(&mut lena, &abend.id, "relist", None).await;
     assert_eq!(res.status, StatusCode::OK, "{}", res.body);
     assert_eq!(res.body["directory"], "off");
+    assert!(res.body["delisted_reason"].is_null(), "{}", res.body);
     let res = operate(&mut lena, &abend.id, "relist", None).await;
     assert_eq!(res.status, StatusCode::OK, "{}", res.body);
 
@@ -2148,15 +2161,15 @@ async fn delisting_closes_reports_and_relisting_clears_it(pool: PgPool) {
     );
     assert_eq!(
         audit[0].2,
-        json!({ "reason": "Werbung", "reports": 1, "changed": true })
+        json!({ "reason": "Werbung", "until": null, "reports": 1, "changed": true })
     );
     assert_eq!(
         audit[1].2,
-        json!({ "reason": null, "reports": 0, "changed": false })
+        json!({ "reason": "Nochmal", "until": null, "reports": 0, "changed": false })
     );
     assert_eq!(
         audit[2].2,
-        json!({ "reason": null, "reports": 1, "changed": false })
+        json!({ "reason": "Nochmal", "until": null, "reports": 1, "changed": false })
     );
     assert_eq!(audit[3].2, json!({ "changed": true }));
     assert_eq!(audit[4].2, json!({ "changed": false }));
@@ -2170,7 +2183,7 @@ async fn delisting_closes_reports_and_relisting_clears_it(pool: PgPool) {
     let unknown = Uuid::new_v4().to_string();
     for id in [unknown.as_str(), "nope"] {
         for (action, body) in [
-            ("delist", Some(json!({}))),
+            ("delist", Some(json!({ "reason": "x" }))),
             ("relist", None),
             ("block", Some(json!({ "reason": "x" }))),
             ("unblock", None),
@@ -2735,7 +2748,7 @@ async fn usage_counts_the_instance(pool: PgPool) {
     join_server(&mut ben, &abend.code).await;
 
     // Accounts: Kai disabled, Ben pending, Tom 10 and Ben 40 days old.
-    let res = disable(&mut lena, kai.user_id(), json!({})).await;
+    let res = disable(&mut lena, kai.user_id(), json!({ "reason": "Spam" })).await;
     assert_eq!(res.status, StatusCode::OK, "{}", res.body);
     for (user, days, pending) in [(tom.user_id(), 10, false), (ben.user_id(), 40, true)] {
         sqlx::query(
@@ -2759,7 +2772,13 @@ async fn usage_counts_the_instance(pool: PgPool) {
     )
     .await;
     assert_eq!(res.status, StatusCode::OK, "{}", res.body);
-    let res = operate(&mut lena, &abend.id, "delist", Some(json!({}))).await;
+    let res = operate(
+        &mut lena,
+        &abend.id,
+        "delist",
+        Some(json!({ "reason": "Spam" })),
+    )
+    .await;
     assert_eq!(res.status, StatusCode::OK, "{}", res.body);
 
     // Messages: one now, one two days ago, one too old; one DM.
@@ -3298,7 +3317,8 @@ async fn an_operator_hands_a_server_to_a_member(pool: PgPool) {
         )]
     );
 
-    // Both owners hear of it, each in their language.
+    // Both owners hear of it, each in their language; Tom heard of the
+    // block before.
     let mut sent = common::settled_mails(&mailer).await;
     sent.sort_by(|a, b| a.to.cmp(&b.to));
     let sent: Vec<(&str, &str)> = sent
@@ -3309,6 +3329,7 @@ async fn an_operator_hands_a_server_to_a_member(pool: PgPool) {
         sent,
         [
             (BEN, "The server \u{201c}Abend\u{201d} is now yours"),
+            (TOM, "Dein Server \u{201e}Abend\u{201c} wurde gesperrt"),
             (
                 TOM,
                 "Der Server \u{201e}Abend\u{201c} hat einen neuen Eigentümer"

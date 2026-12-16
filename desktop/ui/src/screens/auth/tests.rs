@@ -1171,12 +1171,25 @@ fn the_login_page_says_why_the_session_ended() {
     }
 }
 
-/// A disabled account's sign-in says so (`account_disabled`).
-#[test]
-fn a_disabled_account_is_told_at_sign_in() {
-    let _config = TempConfig::new("auth-account-disabled");
-    let api = FakeApi::start(false, |method, at, _| {
-        (method == "POST" && at == "/auth/login").then(|| Reply::error(403, "account_disabled"))
+/// Signs in to an account the operator disabled; `extra` goes into the
+/// refusal's body.
+fn sign_in_disabled(
+    name: &str,
+    extra: serde_json::Value,
+) -> (
+    TempConfig,
+    FakeApi,
+    egui_kittest::Harness<'static, crate::Launcher>,
+) {
+    let config = TempConfig::new(name);
+    let api = FakeApi::start(false, move |method, at, _| {
+        (method == "POST" && at == "/auth/login").then(|| {
+            let mut body = serde_json::json!({"error": "account_disabled", "message": "x"});
+            body.as_object_mut()
+                .unwrap()
+                .extend(extra.as_object().unwrap().clone());
+            Reply::status(403, body)
+        })
     });
     let mut harness = launcher(&api, "/login");
     wait_for_label(&mut harness, "E-Mail-Adresse");
@@ -1184,6 +1197,70 @@ fn a_disabled_account_is_told_at_sign_in() {
     type_into(&mut harness, "Passwort", "parity-pass-123");
     click_role(&mut harness, Role::Button, "Anmelden");
     wait_for_text(&mut harness, "Dieses Konto ist gesperrt.");
+    (config, api, harness)
+}
+
+/// A disabled account reads why, until when, whom to contact (a link to
+/// the address) and how to ask for a review under the refusal (GEL-176).
+#[test]
+fn a_disabled_account_reads_the_reason_the_end_and_whom_to_contact() {
+    use chrono::{Local, Timelike};
+    let until: chrono::DateTime<chrono::Utc> = "2027-01-31T12:00:00Z".parse().unwrap();
+    let (_config, _api, mut harness) = sign_in_disabled(
+        "auth-account-disabled-measure",
+        serde_json::json!({"reason": "Spam in vielen Servern",
+            "until": "2027-01-31T12:00:00Z", "contact": "mailto:abuse@example.org"}),
+    );
+    let local = until.with_timezone(&Local);
+    let end = format!(
+        "Bis 31. Januar 2027 um {:02}:{:02}",
+        local.hour(),
+        local.minute()
+    );
+    for line in [
+        "Grund: Spam in vielen Servern",
+        end.as_str(),
+        "Wende dich an den Betreiber: abuse@example.org",
+        "Um eine Überprüfung zu bitten, antworte auf die E-Mail, die du dazu bekommen hast.",
+    ] {
+        harness.get_by_label(line);
+    }
+    let recording = crate::platform::open_testing::Recording::start();
+    click_role(&mut harness, Role::Link, "abuse@example.org");
+    assert_eq!(recording.opened(), ["mailto:abuse@example.org"]);
+    // Typing again puts the refusal away, and its lines with it.
+    type_into(&mut harness, "Passwort", "x");
+    harness.run_steps(2);
+    assert!(
+        harness
+            .query_by_label_contains("Wende dich an den Betreiber")
+            .is_none()
+    );
+}
+
+/// Without a contact the line points to the instance's imprint; without
+/// a reason or an end those lines are left out.
+#[test]
+fn a_disabled_account_without_a_contact_is_pointed_to_the_imprint() {
+    let (_config, api, mut harness) = sign_in_disabled(
+        "auth-account-disabled-imprint",
+        serde_json::json!({"reason": "Spam"}),
+    );
+    harness.get_by_label("Wende dich an den Betreiber: Impressum");
+    assert!(harness.query_by_label_contains("Bis ").is_none());
+    let recording = crate::platform::open_testing::Recording::start();
+    click_role(&mut harness, Role::Link, "Impressum");
+    assert_eq!(recording.opened(), [format!("{}/de/impressum", api.origin)]);
+}
+
+/// A disabled account's sign-in says so (`account_disabled`); a server
+/// before v0.20 names no measure, so no lines follow (GEL-176).
+#[test]
+fn a_disabled_account_is_told_at_sign_in() {
+    let (_config, _api, harness) = sign_in_disabled("auth-account-disabled", serde_json::json!({}));
+    for line in ["Grund:", "Wende dich an den Betreiber", "Überprüfung"] {
+        assert!(harness.query_by_label_contains(line).is_none(), "{line}");
+    }
 }
 
 /// `confirmationHelpReason`: only with account mail, for the two refusals;

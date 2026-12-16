@@ -208,6 +208,9 @@ export const auth = defineCatalog(
     "fieldError.tooManyWords": "Höchstens 100 Wörter.",
     "fieldError.wordTooLong": "Ein Wort darf höchstens 32 Zeichen haben.",
     "fieldError.wordInvalid": "Ein Wort enthält Zeichen, die nicht erlaubt sind.",
+    // The end of an operator measure (GEL-176).
+    "fieldError.untilInvalid": "Kein gültiger Zeitpunkt.",
+    "fieldError.untilPast": "Das Ende muss in der Zukunft liegen.",
 
     // A rate limit with a known wait (auth/useFormErrors.ts).
     "form.rateLimited": {
@@ -338,6 +341,14 @@ export const auth = defineCatalog(
     "invite.bannedReason": "Grund: {reason}",
     "invite.bannedLift":
       "Nur die Moderatoren dieses Servers können die Sperre aufheben.",
+    // An operator measure as the person it hits reads it (GEL-176).
+    "measure.reason": "Grund: {reason}",
+    "measure.until": "Bis {date}",
+    "measure.contact": "Wende dich an den Betreiber: <link>{contact}</link>",
+    "measure.contactImprint":
+      "Wende dich an den Betreiber: <link>Impressum</link>",
+    "measure.review":
+      "Um eine Überprüfung zu bitten, antworte auf die E-Mail, die du dazu bekommen hast.",
     "invite.deadTitle": "Einladung nicht nutzbar",
     "invite.notFound":
       "Dieser Einladungslink existiert nicht oder wurde widerrufen.",
@@ -567,6 +578,8 @@ export const auth = defineCatalog(
     "fieldError.tooManyWords": "At most 100 words.",
     "fieldError.wordTooLong": "A word can have at most 32 characters.",
     "fieldError.wordInvalid": "A word contains characters that aren’t allowed.",
+    "fieldError.untilInvalid": "Not a valid time.",
+    "fieldError.untilPast": "The end has to be in the future.",
 
     "form.rateLimited": {
       one: "Too many attempts. Please wait {count} second.",
@@ -679,6 +692,12 @@ export const auth = defineCatalog(
     "invite.bannedTitle": "No entry",
     "invite.bannedReason": "Reason: {reason}",
     "invite.bannedLift": "Only this server’s moderators can lift the ban.",
+    "measure.reason": "Reason: {reason}",
+    "measure.until": "Until {date}",
+    "measure.contact": "Contact the operator: <link>{contact}</link>",
+    "measure.contactImprint": "Contact the operator: <link>Imprint</link>",
+    "measure.review":
+      "To ask for a review, reply to the email you received about this.",
     "invite.deadTitle": "Invite can’t be used",
     "invite.notFound": "This invite link doesn’t exist or has been revoked.",
     "invite.askForNew": "Ask for a new link.",

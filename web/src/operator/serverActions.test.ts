@@ -3,6 +3,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { MenuEntry } from "../components/rowMenuEntries.ts";
 import { setLocale } from "../i18n/locale.ts";
 
+type Measure = { reason: string; until: string | null };
+
 const fixture = vi.hoisted(() => ({
   confirm: vi.fn<
     (request: { title: string; tone?: string }) => Promise<boolean>
@@ -10,9 +12,11 @@ const fixture = vi.hoisted(() => ({
   notify: vi.fn(),
   notifyError: vi.fn(),
   api: {
-    delistServer: vi.fn<(id: string) => Promise<unknown>>(async () => ({})),
+    delistServer: vi.fn<(id: string, input: Measure) => Promise<unknown>>(
+      async () => ({}),
+    ),
     relistServer: vi.fn<(id: string) => Promise<unknown>>(async () => ({})),
-    blockServer: vi.fn<(id: string, reason: string) => Promise<unknown>>(
+    blockServer: vi.fn<(id: string, input: Measure) => Promise<unknown>>(
       async () => ({}),
     ),
     unblockServer: vi.fn<(id: string) => Promise<unknown>>(async () => ({})),
@@ -30,7 +34,7 @@ vi.mock("./api.ts", () => fixture.api);
 
 import {
   blockRequest,
-  delistServer,
+  delistRequest,
   dismissRequest,
   relistServer,
   reportMenuEntries,
@@ -253,22 +257,23 @@ describe("report row menu", () => {
 });
 
 describe("server actions", () => {
-  it("delists only after the operator confirms", async () => {
+  it("delists with the reason and end from the dialog (GEL-176)", async () => {
     const refresh = vi.fn();
-    fixture.confirm.mockImplementation(async () => false);
-    expect(await delistServer(server, refresh)).toBe(false);
-    expect(fixture.api.delistServer).not.toHaveBeenCalled();
-    expect(refresh).not.toHaveBeenCalled();
-
-    fixture.confirm.mockImplementation(async () => true);
-    expect(await delistServer(server, refresh)).toBe(true);
-    expect(fixture.confirm).toHaveBeenLastCalledWith(
-      expect.objectContaining({
-        title: "Filmclub aus dem Verzeichnis nehmen?",
-        confirmLabel: "Aus dem Verzeichnis nehmen",
-      }),
-    );
-    expect(fixture.api.delistServer).toHaveBeenCalledWith("s1");
+    const request = delistRequest(server, refresh);
+    expect(request).toMatchObject({
+      title: "Filmclub aus dem Verzeichnis nehmen?",
+      label: "Grund",
+      hint: "Die betroffene Person sieht diesen Grund und bekommt ihn per E-Mail.",
+      field: "reason",
+      required: true,
+      until: true,
+      confirmLabel: "Aus dem Verzeichnis nehmen",
+    });
+    await request.submit("Irreführend", "2027-01-31T23:00:00.000Z");
+    expect(fixture.api.delistServer).toHaveBeenCalledWith("s1", {
+      reason: "Irreführend",
+      until: "2027-01-31T23:00:00.000Z",
+    });
     expect(fixture.notify).toHaveBeenCalledWith(
       "Filmclub ist aus dem Verzeichnis genommen.",
     );
@@ -293,18 +298,18 @@ describe("server actions", () => {
   it("names what did not happen when the route fails", async () => {
     const refresh = vi.fn();
     const error = new Error("down");
-    fixture.api.delistServer.mockRejectedValueOnce(error);
-    expect(await delistServer(server, refresh)).toBe(false);
+    fixture.api.relistServer.mockRejectedValueOnce(error);
+    expect(await relistServer(server, refresh)).toBe(false);
     expect(fixture.notifyError).toHaveBeenCalledWith(
       error,
-      "Nicht aus dem Verzeichnis genommen.",
+      "Nicht wieder zugelassen.",
       "Den Server gibt es nicht mehr.",
     );
     expect(fixture.notify).not.toHaveBeenCalled();
     expect(refresh).toHaveBeenCalledOnce();
   });
 
-  it("blocks with the reason from the dialog", async () => {
+  it("blocks with the reason and end from the dialog", async () => {
     const refresh = vi.fn();
     const request = blockRequest(server, refresh);
     expect(request).toMatchObject({
@@ -312,10 +317,14 @@ describe("server actions", () => {
       label: "Grund",
       field: "reason",
       required: true,
+      until: true,
       danger: true,
     });
-    await request.submit("Spam-Links");
-    expect(fixture.api.blockServer).toHaveBeenCalledWith("s1", "Spam-Links");
+    await request.submit("Spam-Links", null);
+    expect(fixture.api.blockServer).toHaveBeenCalledWith("s1", {
+      reason: "Spam-Links",
+      until: null,
+    });
     expect(fixture.notify).toHaveBeenCalledWith("Filmclub ist gesperrt.");
     expect(refresh).toHaveBeenCalledOnce();
   });
@@ -323,7 +332,9 @@ describe("server actions", () => {
   it("keeps the block dialog's error for the dialog", async () => {
     const refresh = vi.fn();
     fixture.api.blockServer.mockRejectedValueOnce(new Error("422"));
-    await expect(blockRequest(server, refresh).submit("x")).rejects.toThrow();
+    await expect(
+      blockRequest(server, refresh).submit("x", null),
+    ).rejects.toThrow();
     expect(fixture.notify).not.toHaveBeenCalled();
     expect(refresh).toHaveBeenCalledOnce();
   });
@@ -336,11 +347,11 @@ describe("server actions", () => {
       field: "note",
       required: false,
     });
-    await request.submit("");
+    await request.submit("", null);
     expect(fixture.api.resolveReport).toHaveBeenLastCalledWith("r1", {
       status: "dismissed",
     });
-    await request.submit("Kein Verstoß");
+    await request.submit("Kein Verstoß", null);
     expect(fixture.api.resolveReport).toHaveBeenLastCalledWith("r1", {
       status: "dismissed",
       note: "Kein Verstoß",

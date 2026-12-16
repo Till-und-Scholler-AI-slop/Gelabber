@@ -503,6 +503,10 @@ export function fieldMessage(
       return field === "code"
         ? translate(auth, "fieldError.friendCodeUnknown")
         : labelled(field, "fieldError.invalid");
+    case "past":
+      return field === "until"
+        ? translate(auth, "fieldError.untilPast")
+        : labelled(field, "fieldError.invalid");
     case "limit":
       // Only a message's reactions have this limit: 20 different emoji.
       return field === "emoji"
@@ -535,6 +539,8 @@ export function fieldMessage(
           return translate(auth, "fieldError.mentionLimitInvalid");
         case "blocked_name_words":
           return translate(auth, "fieldError.wordInvalid");
+        case "until":
+          return translate(auth, "fieldError.untilInvalid");
         default:
           return labelled(field, "fieldError.invalid");
       }

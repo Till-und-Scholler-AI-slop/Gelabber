@@ -15,6 +15,8 @@ import { login, type SessionEndReason } from "../auth/session.ts";
 import { useFormErrors } from "../auth/useFormErrors.ts";
 import { Field } from "../components/Field.tsx";
 import { FormError } from "../components/FormError.tsx";
+import { disabledMeasure, type Measure } from "../components/measure.ts";
+import { MeasureDetails } from "../components/MeasureDetails.tsx";
 import { ProviderSignIn } from "../components/ProviderButton.tsx";
 import { SubmitButton } from "../components/SubmitButton.tsx";
 import { buttonClass } from "../components/ui/buttonClass.ts";
@@ -56,6 +58,8 @@ export function LoginPage() {
   const invited = isInviteRedirect(redirect);
   // Why this page's last sign-in was refused, for the confirmation help.
   const [refusal, setRefusal] = useState<ApiErrorCode | null>(null);
+  // Why, until when and whom to ask, when it was a disabled account.
+  const [disabled, setDisabled] = useState<Measure | null>(null);
   const help = confirmationHelpReason(refusal, oidcError, accountMail);
 
   const mutation = useMutation({
@@ -75,6 +79,7 @@ export function LoginPage() {
       )
         savePendingRedirect(redirect);
       setRefusal(error instanceof ApiError ? error.code : "internal");
+      setDisabled(disabledMeasure(error));
       fromError(error);
     },
   });
@@ -82,6 +87,7 @@ export function LoginPage() {
   const onSubmit = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     setRefusal(null);
+    setDisabled(null);
     const fields: Record<string, string> = {};
     const emailCode = validateEmail(email);
     if (emailCode) fields.email = fieldMessage("email", emailCode);
@@ -171,6 +177,9 @@ export function LoginPage() {
         ) : (
           <FormError message={errors.form} reference={errors.reference} />
         )}
+        {errors.form !== null && disabled ? (
+          <MeasureDetails measure={disabled} review />
+        ) : null}
         {help ? (
           <ConfirmationHelp
             // A new reason starts over, so a sign-in refused after the

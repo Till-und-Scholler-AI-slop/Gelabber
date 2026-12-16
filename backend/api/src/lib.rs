@@ -72,6 +72,7 @@ pub fn app(state: AppState) -> Router {
     feedback::public::start(state.clone());
     servers::audit::start(state.clone());
     operator::report_mail::start(state.clone());
+    operator::measure::start(state.clone());
     // Everything under /api is a browser-facing JSON route and goes through
     // the CSRF check; /health, /ready and /metrics stay outside (GET only).
     let api = Router::new()

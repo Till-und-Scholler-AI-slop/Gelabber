@@ -571,6 +571,10 @@ pub struct Server {
     /// lasts; read it through [`timeout_end`]. A v0.19 server sends none.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub timeout_until: Option<Timestamp>,
+    /// The block's reason, end and contact while `blocked` (GEL-176);
+    /// servers before v0.20 send none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub block: Option<Measure>,
 }
 
 /// The end of a timeout (GEL-113) while it lasts at `now`: until then the
@@ -579,6 +583,19 @@ pub struct Server {
 /// clock, so clients rerender at that moment without asking.
 pub fn timeout_end(until: Option<Timestamp>, now: Timestamp) -> Option<Timestamp> {
     until.filter(|end| *end > now)
+}
+
+/// An operator's measure against a server or an account (GEL-176): why,
+/// until when, and whom to contact to object. Each part may be missing:
+/// measures from before v0.20 have no reason, `until: None` never ends,
+/// and an instance without `API_OPERATOR_CONTACT` names no contact.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Measure {
+    pub reason: Option<String>,
+    pub until: Option<Timestamp>,
+    /// `mailto:<address>` or an `https://` URL, as the operator set it.
+    pub contact: Option<String>,
 }
 
 impl Server {
@@ -2043,6 +2060,10 @@ pub struct ListingSettings {
     pub delisted: bool,
     /// The first time the owner listed it.
     pub listed_at: Option<Timestamp>,
+    /// Why and until when, while `delisted`, for the owner and
+    /// `manage_server` only (GEL-176); servers before v0.20 send none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub delisting: Option<Measure>,
 }
 
 /// `PUT /api/servers/{id}/listing`: all four fields are required.

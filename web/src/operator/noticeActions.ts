@@ -7,6 +7,7 @@ import { translate } from "../i18n/catalog.ts";
 import { operator } from "../i18n/catalogs/operator.ts";
 import type { Notice, NoticeKind } from "../notice/notice.ts";
 import * as remote from "./api.ts";
+import { utcInstant } from "./format.ts";
 import { askThenRun } from "./serverActions.tsx";
 import type { NoticeInput } from "./types.ts";
 
@@ -31,14 +32,6 @@ export function localDateTime(iso: string | null): string {
   return `${at.getFullYear()}-${pad(at.getMonth() + 1)}-${pad(at.getDate())}T${pad(at.getHours())}:${pad(at.getMinutes())}`;
 }
 
-/** A `datetime-local` value as RFC 3339 in UTC; `null` when empty or not
- * a time. */
-function instant(local: string): string | null {
-  if (!local) return null;
-  const at = new Date(local);
-  return Number.isNaN(at.getTime()) ? null : at.toISOString();
-}
-
 /** The form for a new notice, or to change the active one. */
 export function noticeForm(notice: Notice | null): NoticeForm {
   return {
@@ -56,8 +49,8 @@ export function noticeInput(form: NoticeForm): NoticeInput {
     kind: form.kind,
     text_de: form.text_de.trim(),
     text_en: form.text_en.trim(),
-    starts_at: instant(form.starts_at),
-    ends_at: instant(form.ends_at),
+    starts_at: utcInstant(form.starts_at),
+    ends_at: utcInstant(form.ends_at),
   };
 }
 

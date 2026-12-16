@@ -1,8 +1,9 @@
 // What an operator can do to a server, from the Server page and from a
 // report: write to its owner, hand it to a member (GEL-179), take it out of
 // the directory or allow it again, block it or lift the block. Each change
-// asks first; blocking asks for a reason, a transfer for a note. The menus
-// are data, so tests can choose their entries.
+// asks first; delisting and blocking ask for a reason and an optional end
+// (GEL-176), a transfer for a note. The menus are data, so tests can choose
+// their entries.
 
 import { useQueryClient } from "@tanstack/react-query";
 import { useNavigate } from "@tanstack/react-router";
@@ -190,19 +191,6 @@ export async function askThenRun({
   }
 }
 
-export function delistServer(server: ServerTarget, refresh: () => void) {
-  const name = server.name;
-  return askThenRun({
-    title: translate(operator, "dialogs.delistTitle", { name }),
-    message: translate(operator, "dialogs.delistMessage"),
-    confirmLabel: translate(operator, "servers.menu.delist"),
-    run: () => remote.delistServer(server.id),
-    done: translate(operator, "toasts.delisted", { name }),
-    failed: translate(operator, "toasts.delistFailed"),
-    refresh,
-  });
-}
-
 export function relistServer(server: ServerTarget, refresh: () => void) {
   const name = server.name;
   return askThenRun({
@@ -231,7 +219,40 @@ export function unblockServer(server: ServerTarget, refresh: () => void) {
   });
 }
 
-/** The dialog that blocks a server: a reason is required. */
+/** The reason field and the end of a measure's dialog (GEL-176): the
+ * person affected reads the reason, so it is required. */
+export const measureFields = () =>
+  ({
+    label: translate(operator, "dialogs.reason"),
+    hint: translate(operator, "dialogs.reasonHint"),
+    field: "reason",
+    required: true,
+    until: true,
+  }) as const;
+
+/** The dialog that takes a server out of the directory. */
+export function delistRequest(
+  server: ServerTarget,
+  refresh: () => void,
+): ReasonRequest {
+  const name = server.name;
+  return {
+    title: translate(operator, "dialogs.delistTitle", { name }),
+    message: translate(operator, "dialogs.delistMessage"),
+    ...measureFields(),
+    confirmLabel: translate(operator, "servers.menu.delist"),
+    submit: async (reason, until) => {
+      try {
+        await remote.delistServer(server.id, { reason, until });
+      } finally {
+        refresh();
+      }
+      notify(translate(operator, "toasts.delisted", { name }));
+    },
+  };
+}
+
+/** The dialog that blocks a server. */
 export function blockRequest(
   server: ServerTarget,
   refresh: () => void,
@@ -240,14 +261,12 @@ export function blockRequest(
   return {
     title: translate(operator, "dialogs.blockTitle", { name }),
     message: translate(operator, "dialogs.blockMessage"),
-    label: translate(operator, "dialogs.blockReason"),
-    field: "reason",
-    required: true,
+    ...measureFields(),
     confirmLabel: translate(operator, "servers.menu.block"),
     danger: true,
-    submit: async (reason) => {
+    submit: async (reason, until) => {
       try {
-        await remote.blockServer(server.id, reason);
+        await remote.blockServer(server.id, { reason, until });
       } finally {
         refresh();
       }
@@ -324,7 +343,7 @@ export function useServerActions() {
         ? () => message(ownerId)
         : undefined,
     transfer: ownerId !== undefined ? () => setTransferring(server) : undefined,
-    delist: () => void delistServer(server, refresh),
+    delist: () => setRequest(delistRequest(server, refresh)),
     relist: () => void relistServer(server, refresh),
     block: () => setRequest(blockRequest(server, refresh)),
     unblock: () => void unblockServer(server, refresh),

@@ -1,9 +1,9 @@
 // What an operator can do to an account on the Konten page: write to it,
-// disable it (a dialog with an optional reason) or enable it again, delete
-// it (GEL-179), and for an address that was never confirmed, mail a new
-// link or mark it confirmed (GEL-40). An operator's account can be neither
-// disabled nor deleted here: who is one is set by the deployment. The menus
-// are data, so tests can choose their entries.
+// disable it (a dialog with a reason and an optional end, GEL-176) or
+// enable it again, delete it (GEL-179), and for an address that was never
+// confirmed, mail a new link or mark it confirmed (GEL-40). An operator's
+// account can be neither disabled nor deleted here: who is one is set by
+// the deployment. The menus are data, so tests can choose their entries.
 
 import { useState } from "react";
 
@@ -16,7 +16,11 @@ import { DeleteAccountDialog, type DeleteTarget } from "./OwnershipDialogs.tsx";
 import * as remote from "./api.ts";
 import { ReasonDialog, type ReasonRequest } from "./parts.tsx";
 import { useOperatorOverview, useOperatorRefresh } from "./queries.ts";
-import { askThenRun, useMessagePerson } from "./serverActions.tsx";
+import {
+  askThenRun,
+  measureFields,
+  useMessagePerson,
+} from "./serverActions.tsx";
 import type { Account } from "./types.ts";
 
 export type AccountTarget = Pick<
@@ -106,7 +110,7 @@ export function accountMenuEntries(
   return entries;
 }
 
-/** The dialog that disables an account: a reason is optional. */
+/** The dialog that disables an account. */
 export function disableRequest(
   account: AccountTarget,
   refresh: () => void,
@@ -115,14 +119,12 @@ export function disableRequest(
   return {
     title: translate(operator, "dialogs.disableTitle", { name }),
     message: translate(operator, "dialogs.disableMessage"),
-    label: translate(operator, "dialogs.disableReason"),
-    field: "reason",
-    required: false,
+    ...measureFields(),
     confirmLabel: translate(operator, "accounts.menu.disable"),
     danger: true,
-    submit: async (reason) => {
+    submit: async (reason, until) => {
       try {
-        await remote.disableAccount(account.id, reason || undefined);
+        await remote.disableAccount(account.id, { reason, until });
       } finally {
         refresh();
       }

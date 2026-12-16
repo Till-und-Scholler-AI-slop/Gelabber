@@ -30,7 +30,9 @@ export type FieldCode =
   /** A friend code no account has (GEL-265). */
   | "unknown"
   /** The person picked to own a server is no member who can sign in. */
-  | "not_member";
+  | "not_member"
+  /** A time that has to lie ahead, such as a measure's end (GEL-176). */
+  | "past";
 
 export type FieldErrors = Partial<Record<string, FieldCode>>;
 

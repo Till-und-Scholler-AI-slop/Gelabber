@@ -136,6 +136,33 @@ fn german(mail: &Mail, base: &str, instance: &str) -> (String, String) {
         Mail::ReportHandled { kind, name } => {
             super::reports::handled_mail(Locale::De, base, instance, *kind, name)
         }
+        Mail::ServerBlocked {
+            server_name,
+            notice,
+        } => super::measure::render(
+            Locale::De,
+            super::measure::Kind::Blocked { server_name },
+            notice,
+            base,
+            instance,
+        ),
+        Mail::ServerDelisted {
+            server_name,
+            notice,
+        } => super::measure::render(
+            Locale::De,
+            super::measure::Kind::Delisted { server_name },
+            notice,
+            base,
+            instance,
+        ),
+        Mail::AccountDisabled { notice } => super::measure::render(
+            Locale::De,
+            super::measure::Kind::Disabled,
+            notice,
+            base,
+            instance,
+        ),
     }
 }
 
@@ -261,6 +288,33 @@ fn english(mail: &Mail, base: &str, instance: &str) -> (String, String) {
         Mail::ReportHandled { kind, name } => {
             super::reports::handled_mail(Locale::En, base, instance, *kind, name)
         }
+        Mail::ServerBlocked {
+            server_name,
+            notice,
+        } => super::measure::render(
+            Locale::En,
+            super::measure::Kind::Blocked { server_name },
+            notice,
+            base,
+            instance,
+        ),
+        Mail::ServerDelisted {
+            server_name,
+            notice,
+        } => super::measure::render(
+            Locale::En,
+            super::measure::Kind::Delisted { server_name },
+            notice,
+            base,
+            instance,
+        ),
+        Mail::AccountDisabled { notice } => super::measure::render(
+            Locale::En,
+            super::measure::Kind::Disabled,
+            notice,
+            base,
+            instance,
+        ),
     }
 }
 
@@ -273,7 +327,15 @@ mod tests {
     /// the instance, not by way of a link.
     const INSTANCE: &str = "gelabber.example.net";
 
-    fn mails() -> [Mail; 16] {
+    fn mails() -> [Mail; 19] {
+        let notice = crate::mail::MeasureNotice {
+            reason: "Spam".into(),
+            until: None,
+            contact: Some(crate::config::OperatorContact::Web(format!(
+                "{BASE}/kontakt"
+            ))),
+            reply_to: None,
+        };
         [
             Mail::ConfirmEmail {
                 token: "abc".into(),
@@ -333,6 +395,15 @@ mod tests {
                 kind: crate::operator::reports::Kind::Message,
                 name: "Tom".into(),
             },
+            Mail::ServerBlocked {
+                server_name: "Keller".into(),
+                notice: notice.clone(),
+            },
+            Mail::ServerDelisted {
+                server_name: "Keller".into(),
+                notice: notice.clone(),
+            },
+            Mail::AccountDisabled { notice },
         ]
     }
 

@@ -2769,7 +2769,7 @@ async fn the_operator_disabling_the_account_says_disabled(pool: PgPool) {
         .send(
             Method::POST,
             &format!("/api/operator/accounts/{}/disable", second.user_id()),
-            Some(json!({})),
+            Some(json!({ "reason": "Spam" })),
         )
         .await;
     assert_eq!(res.status, StatusCode::OK, "{}", res.body);

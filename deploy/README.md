@@ -497,6 +497,16 @@ API_OPERATOR_EMAILS=lena@example.org,tom@example.org
 - With account mail on, an address counts only once its account has confirmed it. With mail off, nothing proves who owns an address: whoever registers a listed address first holds operator rights. Register operator accounts before you list them, and keep mail on for a public instance.
 - Removing an address from the list and recreating the API takes the rights away. Nobody can grant them in the app, and operators cannot disable each other.
 
+**Contact for objections** is set with `API_OPERATOR_CONTACT`:
+
+```sh
+API_OPERATOR_CONTACT=mailto:abuse@example.org
+```
+
+- Either `mailto:` with one address, or an `https://` page such as a contact form. Any other value stops the API at start.
+- People whose server is blocked or delisted, or whose account is disabled, see it next to the reason and the end date, and so does the mail they get about it. Without it, the apps and the mail point to the imprint (`/de/impressum`, `/en/imprint`; see "Public pages").
+- Replies to that mail go to the `mailto:` address, or else to the first address of `API_OPERATOR_EMAILS` in alphabetical order.
+
 **Registration** is set with `API_REGISTRATION`:
 
 - `open` (default): anyone may register; invitation codes are ignored.
@@ -504,11 +514,13 @@ API_OPERATOR_EMAILS=lena@example.org,tom@example.org
 
 The page shows the mode but cannot change it; change `.env` and recreate the API.
 
-**Disabling an account** (Konten) ends all of its sessions at once: open sockets close, voice seats and media tickets end, and its cookies stop working. Sign-in with the right password then answers `403 account_disabled`, and password reset and address confirmation do not sign it in either. Its messages and its servers stay as they are; a server it owns keeps working for its members. Enabling it restores sign-in.
+**Blocking, delisting and disabling** each need a reason (at most 500 characters) and may have an end date. The person affected reads the reason, the end date and the contact (`API_OPERATOR_CONTACT`) in the app, and gets them by mail while account mail is on: the owner of a blocked or delisted server, the holder of a disabled account. A measure taken again while it holds changes nothing and mails nobody. At its end date the API lifts the measure within a minute, as unblocking, relisting or enabling would; the audit row of that lift names the operator `system`, has no `operator_id` and has `{"expired": true}` in `detail`. Unblocking, relisting and enabling by hand clear the reason and the end date.
+
+**Disabling an account** (Konten) ends all of its sessions at once: open sockets close, voice seats and media tickets end, and its cookies stop working. Sign-in with the right password then answers `403 account_disabled` with the reason, the end date and the contact, and password reset and address confirmation do not sign it in either. A wrong password still answers `401 invalid_credentials`, so the answer tells nothing to someone who does not know the password. Its messages and its servers stay as they are; a server it owns keeps working for its members. Enabling it restores sign-in.
 
 **Unconfirmed addresses** (Konten, filter "Unbestätigt"): a pending registration, or an account registered while account mail was off ("Nie bestätigt"; while mail is still off it shows as active, since nothing asks for the confirmation then). Its menu has up to two actions. "Bestätigungsmail senden" mails a new link, as a sign-in would; it needs account mail and comes out of the address's 5 confirmation mails an hour (`429` past them). "Adresse als bestätigt markieren" confirms the address without a link and drops the open ones. Do that only after you checked with the person who owns the address: the account keeps the password whoever registered chose, and a confirmed account also takes a Google sign-in with that address, which is why Google refuses an unconfirmed one. A pending registration does not get it: its password is replaced by anyone who registers the address again, so nobody can vouch for it, and its owner gets a new link instead (the API answers `422 {"account":"pending"}`). A disabled account gets neither action (`422 {"account":"stale"}`).
 
-**Blocking a server** (Server, or Meldungen) closes it for everyone, its owner included: every request answers `403 server_blocked`, members in voice are removed, open sockets get `{"op":"err","e":"server_blocked"}`, and its invite links answer as invalid. It stays in its members' server list with a notice; members can still leave it and the owner can still delete it. Its open reports are closed as actioned. Unblocking restores access; nothing was deleted. **Delisting** only removes a server from the directory and closes its open reports; its members notice nothing, and only an operator can let it be listed again.
+**Blocking a server** (Server, or Meldungen) closes it for everyone, its owner included: every request answers `403 server_blocked`, members in voice are removed, open sockets get `{"op":"err","e":"server_blocked"}`, and its invite links answer as invalid. It stays in its members' server list with a notice that names the reason, the end date and the contact; members can still leave it and the owner can still delete it. Its open reports are closed as actioned. Unblocking restores access; nothing was deleted. **Delisting** only removes a server from the directory and closes its open reports; its members notice nothing, its owner gets the mail, and only an operator (or its end date) lets it be listed again.
 
 **Feedback** from people and visitors is read and answered under "Feedback"; see the section "Feedback".
 
@@ -529,7 +541,7 @@ The actions are `invitations.list|create|revoke`, `accounts.list|disable|enable|
 
 **Usage** (Auslastung) shows numbers from the database, from Redis (who is in voice and live) and from this one API process (open sockets). Media-server numbers (rooms, peers, forwarded bytes) are not there: they stay in Grafana, on the dashboard under "Metrics" (SFU rooms, SFU peers, Forwarded RTP).
 
-Migration 0032 adds the columns and tables for this. Migration 0053 adds `operator_notices` for the notice operators publish under Betrieb (GEL-308). As with every migration, an older API binary does not start against the migrated database.
+Migration 0032 adds the columns and tables for this. Migration 0053 adds `operator_notices` for the notice operators publish under Betrieb (GEL-308). Migration 0073 adds the end dates and the delisting's reason (GEL-176). As with every migration, an older API binary does not start against the migrated database.
 
 ## Feedback
 
@@ -599,7 +611,7 @@ While it is off, `GET /api/directory` answers `enabled: false`, the apps show no
 
 **Reports:** "Melden" on a listing files a report through the same route as from inside a server, and it lands under Betrieb → "Meldungen" like any other. Anyone who can see the listing may report it, members or not. The report keeps a copy of the listing as it was then (name, icon, description, language and join mode), so a later edit by the owner does not change what was reported; it is stored in `reports.snapshot`. Owners never see reports.
 
-**Delisting** is under Betrieb → "Server": "Aus dem Verzeichnis nehmen" hides the listing at once and closes the server's open reports as actioned. Members notice nothing, and pending requests stay in the queue. The owner can still edit the listing, but it stays hidden and the settings say that the operator took it out; only an operator lets it back in ("Wieder zulassen"). It then shows again if the owner still has it listed. Blocking a server hides its listing too.
+**Delisting** is under Betrieb → "Server": "Aus dem Verzeichnis nehmen" hides the listing at once and closes the server's open reports as actioned. Members notice nothing, and pending requests stay in the queue. The owner can still edit the listing, but it stays hidden and the settings say that the operator took it out, with the reason, the end date and the contact (for the owner and members with "Server verwalten"); only an operator, or the end date, lets it back in ("Wieder zulassen"). It then shows again if the owner still has it listed. Blocking a server hides its listing too.
 
 Migration 0035 adds the tables for this (`server_listings`, `server_join_requests`).
 

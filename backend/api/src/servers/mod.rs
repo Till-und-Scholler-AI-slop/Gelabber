@@ -39,6 +39,7 @@ use crate::error::{ApiError, FieldErrors};
 use crate::gateway::{EventKind, Recheck, publish_server};
 use crate::i18n;
 use crate::json::Body;
+use crate::operator::measure::Measure;
 use crate::path::Id;
 use crate::state::AppState;
 
@@ -102,6 +103,10 @@ pub struct ServerView {
     pub blocked: bool,
     /// When the caller's timeout ends (GEL-113); `None` without one.
     pub timeout_until: Option<DateTime<Utc>>,
+    /// The operator's reason, end date and contact while `blocked`
+    /// (GEL-176). Only the server list carries a blocked server, so every
+    /// other answer has `null`.
+    pub block: Option<Measure>,
 }
 
 impl From<Membership> for ServerView {
@@ -120,6 +125,7 @@ impl From<Membership> for ServerView {
             member_permissions: m.server.member_permissions,
             blocked,
             timeout_until: m.timeout_until,
+            block: None,
         }
     }
 }
@@ -181,21 +187,41 @@ pub struct UpdateServerBody {
     pub member_permissions: Option<Vec<String>>,
 }
 
+/// A membership of the server list, with the block's reason and end.
+#[derive(Debug, FromRow)]
+struct ListedRow {
+    #[sqlx(flatten)]
+    membership: Membership,
+    blocked_reason: Option<String>,
+    blocked_until: Option<DateTime<Utc>>,
+}
+
 async fn list_servers(
     State(state): State<AppState>,
     CurrentUser(user): CurrentUser,
 ) -> Result<Json<Vec<ServerView>>, ApiError> {
-    let rows = sqlx::query_as::<_, Membership>(concat!(
+    let rows = sqlx::query_as::<_, ListedRow>(concat!(
         "SELECT ",
         membership::membership_columns!(),
-        " FROM server_members m JOIN servers s ON s.id = m.server_id \
+        ", s.blocked_reason, s.blocked_until \
+         FROM server_members m JOIN servers s ON s.id = m.server_id \
          WHERE m.user_id = $1 \
          ORDER BY m.joined_at, s.id"
     ))
     .bind(user.id)
     .fetch_all(&state.db)
     .await?;
-    let views = rows.into_iter().map(ServerView::from).collect();
+    let contact = state.operator_contact.as_ref();
+    let views = rows
+        .into_iter()
+        .map(|row| {
+            let blocked = row.membership.blocked;
+            let mut view = ServerView::from(row.membership);
+            view.block =
+                blocked.then(|| Measure::new(row.blocked_reason, row.blocked_until, contact));
+            view
+        })
+        .collect();
     Ok(Json(views))
 }
 

@@ -71,6 +71,9 @@ export type Account = {
   email_verified: boolean;
   disabled_at: string | null;
   disabled_reason: string | null;
+  /** When the disabling ends on its own (GEL-176). Absent from a v0.19
+   * server (remove in v0.21). */
+  disabled_until?: string | null;
   /** Named in `API_OPERATOR_EMAILS`; cannot be disabled here. */
   operator: boolean;
   owned_servers: number;
@@ -114,9 +117,19 @@ export type ServerAdmin = {
   open_reports: number;
   blocked_at: string | null;
   blocked_reason: string | null;
+  /** When a block or a delisting ends on its own, and why the server was
+   * delisted (GEL-176). Absent from a v0.19 server (remove in v0.21). */
+  blocked_until?: string | null;
+  delisted_reason?: string | null;
+  delisted_until?: string | null;
 };
 
 export type ServerAdminPage = Page & { servers: ServerAdmin[] };
+
+/** Blocking or delisting a server, disabling an account (GEL-176): the
+ * reason is required, 1 to 500 characters; `until` is RFC 3339 in UTC, or
+ * `null` for no end. */
+export type MeasureInput = { reason: string; until: string | null };
 
 export type ServerQuery = {
   q?: string;

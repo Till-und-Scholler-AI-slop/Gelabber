@@ -474,7 +474,7 @@ async fn reporters_hear_that_the_operator_handled_their_report(pool: PgPool) {
         .send(
             Method::POST,
             &format!("/api/operator/servers/{}/delist", abend.id),
-            Some(json!({})),
+            Some(json!({ "reason": "Spam" })),
         )
         .await;
     assert_eq!(res.status, StatusCode::OK, "{}", res.body);
@@ -491,12 +491,18 @@ async fn reporters_hear_that_the_operator_handled_their_report(pool: PgPool) {
     assert_eq!(res.status, StatusCode::OK, "{}", res.body);
     assert_eq!(res.body, json!([about_server, about_message]));
 
-    // Each closure mails Ben, in his language, and nobody else. The
+    // Each closure mails Ben, in his language, and no other reporter. The
     // operator's mails about new reports (GEL-172, one or batched) come
     // from filing them, not from a closure; a closure's mail to her would
-    // still say "bearbeitet".
+    // still say "bearbeitet". Tom, the owner, hears of the delisting itself
+    // (GEL-176), never of the reports.
     let mut sent = common::settled_mails(&mailer).await;
     sent.retain(|mail| mail.to != "lena@example.test" || mail.subject.contains("bearbeitet"));
+    let (owner, mut sent): (Vec<_>, Vec<_>) = sent
+        .into_iter()
+        .partition(|mail| mail.to == "tom@example.test");
+    let owner: Vec<&str> = owner.iter().map(|mail| mail.subject.as_str()).collect();
+    assert_eq!(owner, ["Dein Server „Abend“ ist nicht mehr im Verzeichnis"]);
     sent.sort_by(|a, b| a.body.cmp(&b.body));
     let mails: Vec<(&str, &str)> = sent
         .iter()

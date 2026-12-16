@@ -88,8 +88,10 @@ pub enum ApiError {
     /// 500: anything unexpected. The string is logged, not returned.
     Internal(String),
     /// 403: an operator disabled the account (`users.disabled_at`). Only
-    /// answered to someone who proved the password or held a mailed link.
-    AccountDisabled,
+    /// answered to someone who proved the password or held a mailed link,
+    /// with the operator's reason, end date and contact (GEL-176). Boxed:
+    /// the measure would make every `Result<_, ApiError>` larger.
+    AccountDisabled(Box<crate::operator::measure::Measure>),
     /// 403: registration on an invitation-only instance without a beta
     /// invitation or a server invite (`operator::admission`).
     InvitationRequired,
@@ -205,12 +207,17 @@ pub struct ErrorBody {
     /// The server's mention limit on `too_many_mentions`.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub limit: Option<u8>,
-    /// The ban's reason on `banned`, when it has one.
+    /// The ban's reason on `banned`, the operator's on `account_disabled`,
+    /// when it has one.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub reason: Option<String>,
-    /// When the caller's timeout ends, on `timed_out`.
+    /// When the caller's timeout ends, on `timed_out`; when the disabling
+    /// ends on `account_disabled`, when it does.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub until: Option<DateTime<Utc>>,
+    /// `API_OPERATOR_CONTACT` on `account_disabled`, when it is set.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub contact: Option<String>,
     /// The failed request's id, on a 5xx only (set by `into_response`).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub request_id: Option<String>,
@@ -238,7 +245,7 @@ impl ApiError {
             Self::Upstream(_) => "upstream_unavailable",
             Self::UpstreamQuota { .. } => "upstream_quota",
             Self::Internal(_) => "internal",
-            Self::AccountDisabled => "account_disabled",
+            Self::AccountDisabled(_) => "account_disabled",
             Self::InvitationRequired => "invitation_required",
             Self::InvitationInvalid => "invitation_invalid",
             Self::ServerBlocked => "server_blocked",
@@ -294,7 +301,7 @@ impl ApiError {
             Self::Upstream(_) => StatusCode::BAD_GATEWAY,
             Self::UpstreamQuota { .. } => StatusCode::SERVICE_UNAVAILABLE,
             Self::Internal(_) => StatusCode::INTERNAL_SERVER_ERROR,
-            Self::AccountDisabled => StatusCode::FORBIDDEN,
+            Self::AccountDisabled(_) => StatusCode::FORBIDDEN,
             Self::InvitationRequired => StatusCode::FORBIDDEN,
             Self::InvitationInvalid => StatusCode::GONE,
             Self::ServerBlocked => StatusCode::FORBIDDEN,
@@ -355,7 +362,7 @@ impl ApiError {
                 "This server has used up its GIF requests for now. Try again later."
             }
             Self::Internal(_) => "Something went wrong on our side.",
-            Self::AccountDisabled => "This account has been disabled.",
+            Self::AccountDisabled(_) => "This account has been disabled.",
             Self::InvitationRequired => "Registration needs an invitation.",
             Self::InvitationInvalid => "This invitation is unknown, expired or already used.",
             Self::ServerBlocked => "This server has been blocked by the operator.",
@@ -450,13 +457,15 @@ impl ApiError {
             Self::TooManyMentions { limit } => Some(*limit),
             _ => None,
         };
-        let reason = match self {
-            Self::Banned { reason } => reason.clone(),
-            _ => None,
-        };
-        let until = match self {
-            Self::TimedOut { until } => Some(*until),
-            _ => None,
+        let (reason, until, contact) = match self {
+            Self::Banned { reason } => (reason.clone(), None, None),
+            Self::AccountDisabled(measure) => (
+                measure.reason.clone(),
+                measure.until,
+                measure.contact.clone(),
+            ),
+            Self::TimedOut { until } => (None, Some(*until), None),
+            _ => (None, None, None),
         };
         ErrorBody {
             error: self.code(),
@@ -469,6 +478,7 @@ impl ApiError {
             limit,
             reason,
             until,
+            contact,
             request_id: None,
         }
     }
@@ -606,12 +616,52 @@ mod tests {
         assert_eq!(err.status(), StatusCode::BAD_GATEWAY);
     }
 
+    #[test]
+    fn a_disabled_account_hears_the_reason_end_and_contact() {
+        use crate::config::OperatorContact;
+        use crate::operator::measure::Measure;
+
+        let until = chrono::DateTime::parse_from_rfc3339("2027-01-31T23:00:00Z")
+            .unwrap()
+            .into();
+        let contact = OperatorContact::Mail("abuse@example.org".into());
+        let err = ApiError::AccountDisabled(Box::new(Measure::new(
+            Some("Spam".into()),
+            Some(until),
+            Some(&contact),
+        )));
+        assert_eq!(err.status(), StatusCode::FORBIDDEN);
+        assert_eq!(
+            serde_json::to_value(err.body()).unwrap(),
+            serde_json::json!({
+                "error": "account_disabled",
+                "message": "This account has been disabled.",
+                "reason": "Spam",
+                "until": "2027-01-31T23:00:00Z",
+                "contact": "mailto:abuse@example.org",
+            })
+        );
+        // A disabling from before v0.20, on an instance without a contact.
+        let err = ApiError::AccountDisabled(Box::new(Measure::new(None, None, None)));
+        assert_eq!(
+            serde_json::to_value(err.body()).unwrap(),
+            serde_json::json!({
+                "error": "account_disabled",
+                "message": "This account has been disabled.",
+            })
+        );
+    }
+
     /// Errors that are about no field of the form: a client would mark the
     /// field a `fields` entry named.
     #[test]
     fn errors_about_no_field_carry_no_fields() {
         for err in [
-            ApiError::AccountDisabled,
+            ApiError::AccountDisabled(Box::new(crate::operator::measure::Measure::new(
+                Some("Spam".into()),
+                None,
+                None,
+            ))),
             ApiError::ExportPending,
             ApiError::ServerBlocked,
             ApiError::OidcUnavailable("discovery: timeout".into()),

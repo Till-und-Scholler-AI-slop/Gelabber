@@ -258,6 +258,11 @@ crate::strings! {
     legal_imprint = "Impressum" | "Imprint";
     legal_privacy = "Datenschutz" | "Privacy";
     legal_terms = "Nutzungsbedingungen" | "Terms";
+    // Under an operator's measure (GEL-176): whom to object to, followed
+    // by the contact's address or URL, else "Impressum" as a link.
+    measure_contact = "Wende dich an den Betreiber:" | "Contact the operator:";
+    measure_review = "Um eine Überprüfung zu bitten, antworte auf die E-Mail, die du dazu bekommen hast."
+        | "To ask for a review, reply to the email you received about this.";
     // Sign-in through a provider (#518): its API error codes, the
     // `oidc_error` a flow can end with, and the page the system browser
     // shows when it hands the result back to the app.
@@ -488,16 +493,26 @@ pub fn page_resend_in(seconds: u64) -> String {
     }
 }
 
-/// `invite.members`.
-/// "Grund: {reason}": why the account is banned, on the invite page and
-/// card (GEL-118).
-pub fn invite_banned_reason(reason: &str) -> String {
+/// "Grund: {reason}": why a measure was taken against the account or
+/// server, as its moderators (a ban, GEL-118) or the operator (GEL-176)
+/// gave it.
+pub fn measure_reason(reason: &str) -> String {
     match get() {
         Locale::De => format!("Grund: {reason}"),
         Locale::En => format!("Reason: {reason}"),
     }
 }
 
+/// "Bis {date}": when the operator's measure ends; `date` is the local
+/// date and time (GEL-176).
+pub fn measure_until(date: &str) -> String {
+    match get() {
+        Locale::De => format!("Bis {date}"),
+        Locale::En => format!("Until {date}"),
+    }
+}
+
+/// `invite.members`.
 pub fn invite_members(count: u64) -> String {
     let n = crate::intl::count(count);
     match get() {

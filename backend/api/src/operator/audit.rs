@@ -87,7 +87,18 @@ pub struct Targets {
     pub feedback: Option<Uuid>,
 }
 
-/// Writes one audit row on `conn` and logs it.
+/// Who wrote a row: an operator, or the API itself when a measure ended on
+/// its own (`operator_id` NULL, `operator_email` [`SYSTEM`]).
+#[derive(Debug, Clone, Copy)]
+pub enum Actor<'a> {
+    Operator(&'a Operator),
+    System,
+}
+
+/// `operator_email` of the rows the API writes itself.
+pub const SYSTEM: &str = "system";
+
+/// Writes one audit row of `op` on `conn` and logs it.
 pub async fn record(
     conn: &mut PgConnection,
     op: &Operator,
@@ -95,13 +106,28 @@ pub async fn record(
     targets: Targets,
     detail: serde_json::Value,
 ) -> Result<(), ApiError> {
+    record_by(conn, Actor::Operator(op), action, targets, detail).await
+}
+
+/// [`record`] for any [`Actor`].
+pub async fn record_by(
+    conn: &mut PgConnection,
+    actor: Actor<'_>,
+    action: Action,
+    targets: Targets,
+    detail: serde_json::Value,
+) -> Result<(), ApiError> {
+    let (operator_id, operator_email) = match actor {
+        Actor::Operator(op) => (Some(op.user.id), op.user.email.as_str()),
+        Actor::System => (None, SYSTEM),
+    };
     sqlx::query(
         "INSERT INTO operator_audit (operator_id, operator_email, action, target_user, \
              target_server, target_report, target_invitation, detail, target_feedback) \
          VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)",
     )
-    .bind(op.user.id)
-    .bind(&op.user.email)
+    .bind(operator_id)
+    .bind(operator_email)
     .bind(action.as_str())
     .bind(targets.user)
     .bind(targets.server)
@@ -112,7 +138,7 @@ pub async fn record(
     .execute(&mut *conn)
     .await?;
     info!(
-        operator_id = %op.user.id,
+        operator_id = ?operator_id,
         action = action.as_str(),
         target_user = ?targets.user,
         target_server = ?targets.server,

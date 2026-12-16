@@ -11,6 +11,7 @@ pub mod accounts;
 pub mod admission;
 pub mod audit;
 pub mod invitations;
+pub mod measure;
 pub mod notice;
 pub mod report_mail;
 pub mod report_notices;

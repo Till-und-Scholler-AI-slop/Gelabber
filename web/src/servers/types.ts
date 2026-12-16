@@ -1,6 +1,7 @@
 // Wire shapes of `/api/servers/*` (see `backend/api/src/servers`).
 
 import type { ProfileCard } from "../auth/types.ts";
+import type { Measure } from "../components/measure.ts";
 
 export type Permission =
   | "administrator"
@@ -49,6 +50,9 @@ export type Server = {
    * (`activeTimeout`). Absent from a server before v0.20 (remove in
    * v0.21). */
   timeout_until?: string | null;
+  /** The block's reason, end and contact while `blocked` (GEL-176).
+   * Optional: lists cached before the field existed lack it. */
+  block?: Measure | null;
 };
 
 /** A category carries a channel's two role lists (GEL-95): new channels in

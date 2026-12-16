@@ -10,6 +10,7 @@ import { useFormErrors } from "../auth/useFormErrors.ts";
 import { Avatar } from "../components/Avatar.tsx";
 import { FormError } from "../components/FormError.tsx";
 import { LoadError } from "../components/LoadError.tsx";
+import { MeasureDetails } from "../components/MeasureDetails.tsx";
 import { SubmitButton } from "../components/SubmitButton.tsx";
 import { Button } from "../components/ui/Button.tsx";
 import { fieldDescription } from "../components/ui/fieldDescription.ts";
@@ -186,7 +187,15 @@ function ListingForm({
       className="settings-form server-directory-form"
     >
       {settings.delisted ? (
-        <p className="server-directory-delisted">{t("directory.delisted")}</p>
+        <div className="server-directory-delisted">
+          <p>{t("directory.delisted")}</p>
+          {settings.delisting ? (
+            <MeasureDetails
+              measure={settings.delisting}
+              review={server.role === "owner"}
+            />
+          ) : null}
+        </div>
       ) : null}
       <Switch
         label={t("directory.listed")}

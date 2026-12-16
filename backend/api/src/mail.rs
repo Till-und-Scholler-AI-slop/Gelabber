@@ -2,8 +2,10 @@
 //! notice for a registration with a known address, beta invitations
 //! (#517), the notice after an account was deleted and the one when a data
 //! export is ready (#519), the warning before an unused account is deleted
-//! (GEL-183), the mails around feedback (#542), and the one that tells a
-//! reporter an operator handled their report (GEL-136).
+//! (GEL-183), the mails around feedback (#542), the one that tells a
+//! reporter an operator handled their report (GEL-136), and the mails
+//! about an operator's block, delisting or disabling (GEL-176), whose
+//! replies go to the operators.
 //!
 //! Mail goes to the operator's SMTP relay (`SMTP_*`), plain text, in the
 //! account's language (`crate::i18n::mail` holds the texts). Sending runs in
@@ -25,7 +27,7 @@ use lettre::transport::smtp::authentication::Credentials;
 use lettre::transport::smtp::extension::ClientId;
 use lettre::{AsyncSmtpTransport, AsyncTransport, Message, Tokio1Executor};
 
-use crate::config::{MailConfig, SmtpSecurity};
+use crate::config::{MailConfig, OperatorContact, SmtpSecurity};
 use crate::feedback::Kind;
 use crate::i18n::{self, Locale};
 
@@ -82,8 +84,23 @@ impl Drop for Running {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Sent {
     pub to: String,
+    /// The `Reply-To` address, where the mail has one.
+    pub reply_to: Option<String>,
     pub subject: String,
     pub body: String,
+}
+
+/// What a mail about an operator's measure says besides what happened
+/// (GEL-176), and where replies go.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MeasureNotice {
+    pub reason: String,
+    /// `None`: no end date.
+    pub until: Option<chrono::DateTime<chrono::Utc>>,
+    /// `None`: the mail names the instance's imprint.
+    pub contact: Option<OperatorContact>,
+    /// The `Reply-To` address, for a request to review the measure.
+    pub reply_to: Option<String>,
 }
 
 /// What to tell the recipient. Tokens are the raw values from
@@ -169,6 +186,20 @@ pub enum Mail {
     ReportHandled {
         kind: crate::operator::reports::Kind,
         name: String,
+    },
+    /// To the owner: an operator blocked the server (GEL-176).
+    ServerBlocked {
+        server_name: String,
+        notice: MeasureNotice,
+    },
+    /// To the owner: an operator took the server out of the directory.
+    ServerDelisted {
+        server_name: String,
+        notice: MeasureNotice,
+    },
+    /// To the account: an operator disabled it.
+    AccountDisabled {
+        notice: MeasureNotice,
     },
 }
 
@@ -309,34 +340,47 @@ impl Mailer {
 
     async fn deliver(&self, to: &str, mail: &Mail, locale: Locale) -> Result<(), String> {
         let (subject, body) = self.render(mail, locale);
+        let reply_to = mail.reply_to();
         match &self.transport {
             Transport::Memory(sent) => {
                 sent.lock()
                     .unwrap_or_else(|err| err.into_inner())
                     .push(Sent {
                         to: to.to_owned(),
+                        reply_to: reply_to.map(str::to_owned),
                         subject,
                         body,
                     });
                 Ok(())
             }
-            Transport::Smtp(transport) => {
-                let to = recipient(to)?;
-                let message = Message::builder()
-                    .from(self.from.clone())
-                    .to(to)
-                    .subject(subject)
-                    .header(ContentType::TEXT_PLAIN)
-                    .body(body)
-                    .map_err(|err| format!("message: {err}"))?;
-                transport
-                    .send(message)
-                    .await
-                    .map(|_| ())
-                    .map_err(|err| format!("smtp: {err}"))
-            }
+            Transport::Smtp(transport) => transport
+                .send(self.message(to, reply_to, subject, body)?)
+                .await
+                .map(|_| ())
+                .map_err(|err| format!("smtp: {err}")),
             Transport::Refusing => Err("refused".to_owned()),
         }
+    }
+
+    /// The plain-text message the relay gets.
+    fn message(
+        &self,
+        to: &str,
+        reply_to: Option<&str>,
+        subject: String,
+        body: String,
+    ) -> Result<Message, String> {
+        let mut message = Message::builder()
+            .from(self.from.clone())
+            .to(recipient(to)?);
+        if let Some(reply_to) = reply_to {
+            message = message.reply_to(recipient(reply_to)?);
+        }
+        message
+            .subject(subject)
+            .header(ContentType::TEXT_PLAIN)
+            .body(body)
+            .map_err(|err| format!("message: {err}"))
     }
 
     /// Subject and body in `locale` ([`i18n::mail::render`]).
@@ -370,6 +414,19 @@ impl Mail {
             Self::ServerTransferred { .. } => "server_transferred",
             Self::ReportNotice { .. } => "report_notice",
             Self::ReportHandled { .. } => "report_handled",
+            Self::ServerBlocked { .. } => "server_blocked",
+            Self::ServerDelisted { .. } => "server_delisted",
+            Self::AccountDisabled { .. } => "account_disabled",
+        }
+    }
+
+    /// Where replies go; `None`: to the sender.
+    pub fn reply_to(&self) -> Option<&str> {
+        match self {
+            Self::ServerBlocked { notice, .. }
+            | Self::ServerDelisted { notice, .. }
+            | Self::AccountDisabled { notice } => notice.reply_to.as_deref(),
+            _ => None,
         }
     }
 }
@@ -436,6 +493,33 @@ mod tests {
                 "feedback_answered",
                 "feedback_reply"
             ]
+        );
+    }
+
+    #[test]
+    fn a_message_carries_its_reply_to() {
+        let mailer = mailer();
+        let header = |reply_to| {
+            let message = mailer
+                .message("ada@example.org", reply_to, "s".into(), "b".into())
+                .unwrap();
+            String::from_utf8(message.formatted()).unwrap()
+        };
+        assert!(
+            header(Some("abuse@example.org")).contains("Reply-To: abuse@example.org\r\n"),
+            "{}",
+            header(Some("abuse@example.org"))
+        );
+        assert!(!header(None).contains("Reply-To"));
+        assert!(
+            mailer
+                .message(
+                    "ada@example.org",
+                    Some("a<v@example.org>"),
+                    "s".into(),
+                    "b".into()
+                )
+                .is_err()
         );
     }
 
