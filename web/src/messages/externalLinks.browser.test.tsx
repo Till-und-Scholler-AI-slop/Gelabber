@@ -131,6 +131,14 @@ it("opens a link to this instance without asking", async () => {
   expect(dialog().query()).toBeNull();
 });
 
+it("opens a file of this instance without asking", async () => {
+  const file = `${location.origin}/api/uploads/report.pdf`;
+  await renderMessage(`see ${file}`);
+  await userEvent.click(page.getByRole("link", { name: file }));
+  expect(followed).toEqual([file]);
+  expect(dialog().query()).toBeNull();
+});
+
 it("asks before the page of a link preview opens", async () => {
   await render(
     <>

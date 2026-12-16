@@ -10,13 +10,14 @@ import { isPlainClick } from "../components/plainClick.ts";
 import { Checkbox } from "../components/ui/Checkbox.tsx";
 import { translate } from "../i18n/catalog.ts";
 import { chat } from "../i18n/catalogs/chat.ts";
-import { ownOrigin, parseAppLink } from "./appLinks.ts";
+import { ownOrigin } from "./appLinks.ts";
 import { LinkAddress } from "./LinkAddress.tsx";
 
 const STORAGE_KEY = "gelabber.trustedDomains";
 
 /** The key a domain is trusted under: the host name (the parser lower-cases
- * it) without one leading `www.`. Null for anything but an http(s) URL. */
+ * it) without one leading `www.` that has more after it. Null for anything
+ * but an http(s) URL. */
 export function trustedDomain(href: string): string | null {
   let url: URL;
   try {
@@ -25,7 +26,7 @@ export function trustedDomain(href: string): string | null {
     return null;
   }
   if (url.protocol !== "http:" && url.protocol !== "https:") return null;
-  return url.hostname.replace(/^www\./, "");
+  return url.hostname.replace(/^www\.(?=.)/, "");
 }
 
 /** Sorted, without duplicates; anything else in storage reads as empty. */
@@ -67,12 +68,10 @@ export function forgetDomain(domain: string) {
 }
 
 /** The domain to ask about, or null when the link opens without asking:
- * not http(s), a page of this instance, or a trusted domain. */
+ * not http(s), on this instance, or a trusted domain. */
 function domainToAsk(href: string): string | null {
   const domain = trustedDomain(href);
-  if (domain === null) return null;
-  const origin = ownOrigin();
-  if (origin && parseAppLink(href, origin)) return null;
+  if (domain === null || new URL(href).origin === ownOrigin()) return null;
   return useTrustedDomains.getState().domains.includes(domain) ? null : domain;
 }
 

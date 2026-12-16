@@ -9,6 +9,8 @@ describe("trusted domains (GEL-161)", () => {
     expect(trustedDomain("https://www.www.example.com")).toBe(
       "www.example.com",
     );
+    // The desktop app's key too: `www.` alone stays a name.
+    expect(trustedDomain("https://www./")).toBe("www.");
     // A subdomain is a domain of its own.
     expect(trustedDomain("https://docs.example.com")).toBe("docs.example.com");
     // The host the link leads to, not a name before an `@`.
