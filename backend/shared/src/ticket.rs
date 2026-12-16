@@ -24,6 +24,11 @@ pub struct TicketClaim {
     /// Caller may show a camera (`v`). Absent means yes, as for `a`.
     #[serde(default = "yes")]
     pub v: bool,
+    /// Caller may hear: receive microphones and a Live's sound. `false`
+    /// while a moderator deafened them (GEL-145). Absent means yes, as for
+    /// `a`.
+    #[serde(default = "yes")]
+    pub h: bool,
 }
 
 fn yes() -> bool {
@@ -79,6 +84,7 @@ mod tests {
             g: true,
             a: true,
             v: true,
+            h: true,
         };
         let raw = encode(&claim).unwrap();
         assert_eq!(decode(&raw).unwrap(), claim);
@@ -94,20 +100,23 @@ mod tests {
             g: false,
             a: false,
             v: false,
+            h: false,
         };
         let raw = encode(&claim).unwrap();
         assert_eq!(decode(&raw).unwrap(), claim);
         assert!(raw.contains("\"a\":false"), "{raw}");
         assert!(raw.contains("\"v\":false"), "{raw}");
+        assert!(raw.contains("\"h\":false"), "{raw}");
     }
 
     #[test]
-    fn missing_go_live_is_false_and_missing_speak_and_camera_are_true() {
+    fn missing_go_live_is_false_and_missing_speak_camera_and_hearing_are_true() {
         let raw = r#"{"u":"00000000-0000-0000-0000-000000000001","s":"00000000-0000-0000-0000-000000000002","c":"00000000-0000-0000-0000-000000000003"}"#;
         let claim = decode(raw).unwrap();
         assert!(!claim.g);
         assert!(claim.a, "a ticket from before GEL-84 may speak");
         assert!(claim.v, "a ticket from before GEL-84 may show a camera");
+        assert!(claim.h, "a ticket from before GEL-145 may hear");
     }
 }
 
@@ -186,6 +195,7 @@ mod authorization_tests {
                 g: true,
                 a: true,
                 v: false,
+                h: true,
             },
             auth: TicketAuthorization {
                 session: "a".repeat(64),

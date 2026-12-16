@@ -26,6 +26,7 @@ use crate::path::Id;
 use crate::servers::channel::{Channel, ChannelKind};
 use crate::servers::membership;
 use crate::servers::permissions::Permission;
+use crate::servers::voice_moderation;
 use crate::state::AppState;
 
 pub use gelabber_shared::ice::parse_ice_servers;
@@ -68,6 +69,8 @@ async fn issue_ticket(
             "Media tickets are for voice channels.".into(),
         ));
     }
+    // A moderator's mute and deafen for everyone (GEL-145).
+    let moderated = voice_moderation::load(&mut session_guard, server_id, user.id).await?;
     let (ticket, expires_in) = mint(
         &state.redis,
         TicketClaim {
@@ -76,8 +79,9 @@ async fn issue_ticket(
             c: channel.id,
             g: member.can(Permission::GoLive),
             // The channel's "who speaks" list on top of the flag (GEL-92).
-            a: member.can(Permission::Speak) && member.talks_in(&channel),
+            a: member.can(Permission::Speak) && member.talks_in(&channel) && !moderated.muted,
             v: member.can(Permission::Camera),
+            h: !moderated.deafened,
         },
         &session,
         state.media_ticket_ttl,
@@ -582,6 +586,7 @@ mod tests {
             g: false,
             a: true,
             v: true,
+            h: true,
         };
         let (code, _) = mint(
             &state.redis,

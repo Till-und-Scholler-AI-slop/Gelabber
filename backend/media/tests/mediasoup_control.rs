@@ -16,6 +16,7 @@ fn claim(user: Uuid, server: Uuid, channel: Uuid) -> TicketClaim {
         g: false,
         a: true,
         v: true,
+        h: true,
     }
 }
 async fn member(

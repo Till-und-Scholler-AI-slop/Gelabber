@@ -56,6 +56,18 @@ pub enum Action {
     MemberTimeout,
     /// A running timeout lifted early.
     MemberTimeoutLift,
+    /// Taken out of a voice call by a moderator (GEL-145): the channel is
+    /// the target.
+    MemberVoiceDisconnect,
+    /// Moved to another voice channel by a moderator: the destination is
+    /// the target.
+    MemberVoiceMove,
+    /// Muted for everyone by a moderator, and the reverse.
+    MemberVoiceMute,
+    MemberVoiceUnmute,
+    /// Deafened for everyone by a moderator, and the reverse.
+    MemberVoiceDeafen,
+    MemberVoiceUndeafen,
     RoleCreate,
     RoleUpdate,
     RoleDelete,
@@ -98,13 +110,19 @@ pub enum Action {
 }
 
 impl Action {
-    pub const ALL: [Action; 31] = [
+    pub const ALL: [Action; 37] = [
         Self::MemberKick,
         Self::MemberBan,
         Self::MemberUnban,
         Self::MemberPrune,
         Self::MemberTimeout,
         Self::MemberTimeoutLift,
+        Self::MemberVoiceDisconnect,
+        Self::MemberVoiceMove,
+        Self::MemberVoiceMute,
+        Self::MemberVoiceUnmute,
+        Self::MemberVoiceDeafen,
+        Self::MemberVoiceUndeafen,
         Self::RoleCreate,
         Self::RoleUpdate,
         Self::RoleDelete,
@@ -140,6 +158,12 @@ impl Action {
             Self::MemberPrune => "member.prune",
             Self::MemberTimeout => "member.timeout",
             Self::MemberTimeoutLift => "member.timeout_lift",
+            Self::MemberVoiceDisconnect => "member.voice_disconnect",
+            Self::MemberVoiceMove => "member.voice_move",
+            Self::MemberVoiceMute => "member.voice_mute",
+            Self::MemberVoiceUnmute => "member.voice_unmute",
+            Self::MemberVoiceDeafen => "member.voice_deafen",
+            Self::MemberVoiceUndeafen => "member.voice_undeafen",
             Self::RoleCreate => "role.create",
             Self::RoleUpdate => "role.update",
             Self::RoleDelete => "role.delete",

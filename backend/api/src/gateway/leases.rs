@@ -2,7 +2,7 @@
 //! index expiry use Redis `TIME`, never an API process's clock, and a seat's
 //! owner never comes from fields the client signals.
 use super::hub::{ConnId, Gateway, VoiceRoster, VoiceSeat, redis_err};
-use super::protocol::{ServerFrame, SigEvent, TrackKind, VoiceEntry};
+use super::protocol::{Moderated, ModeratorFlag, ServerFrame, SigEvent, TrackKind, VoiceEntry};
 use crate::error::ApiError;
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
@@ -28,6 +28,12 @@ struct SeatRecord {
     /// has none.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     ls: Option<u64>,
+    /// Muted by a moderator (GEL-145). A seat from an older API has none.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    sm: bool,
+    /// Deafened by a moderator (GEL-145), likewise.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    sd: bool,
 }
 
 /// The time a Live starts, in ms since the epoch: later than any this
@@ -101,6 +107,8 @@ redis.call('ZREMRANGEBYSCORE',KEYS[1],'-inf',ms)
 local count=0
 local muted=true
 local deafened=true
+local modmuted=false
+local moddeafened=false
 local pubs={}
 local watch={}
 for _,key in ipairs(redis.call('ZRANGE',KEYS[1],0,-1)) do
@@ -109,6 +117,8 @@ for _,key in ipairs(redis.call('ZRANGE',KEYS[1],0,-1)) do
     local row=cjson.decode(seat)
     if row.u==ARGV[1] then
       count=count+1; muted=muted and row.m; deafened=deafened and row.d
+      if row.sm==true then modmuted=true end
+      if row.sd==true then moddeafened=true end
       for _,kind in ipairs(row.p) do pubs[kind]=true end
       if type(row.w)=='table' then for _,owner in ipairs(row.w) do watch[owner]=true end end
     end
@@ -143,8 +153,12 @@ local function unpublish(kind)
   end
   send('u',',"k":"'..kind..'"')
 end
-if ARGV[4]=='j' and count>0 then send('j',',"m":'..tostring(muted)..',"d":'..tostring(deafened))
+if ARGV[4]=='j' and count>0 then
+  send('j',',"m":'..tostring(muted)..',"d":'..tostring(deafened)..
+    (modmuted and ',"sm":true' or '')..(moddeafened and ',"sd":true' or ''))
 elseif ARGV[4]=='m' and count>0 then send('m',',"on":'..tostring(muted))
+elseif ARGV[4]=='sm' and count>0 then send('sm',',"on":'..tostring(modmuted))
+elseif ARGV[4]=='sd' and count>0 then send('sd',',"on":'..tostring(moddeafened))
 elseif (ARGV[4]=='d' or ARGV[4]=='d+') and count>0 then
   send('d',',"on":'..tostring(deafened)); if ARGV[4]=='d+' then send('m',',"on":'..tostring(muted)) end
 elseif ARGV[4]=='leave' or ARGV[4]=='detach' then
@@ -243,6 +257,8 @@ impl VoiceRoster {
             p: seat.pubs.clone(),
             w: seat.watches.clone(),
             ls: seat.live_since,
+            sm: seat.moderated.muted,
+            sd: seat.moderated.deafened,
         })?;
         let lease = self.lease_ms();
         self.connections
@@ -334,6 +350,7 @@ impl VoiceRoster {
         s: Uuid,
         c: Uuid,
         take_over: bool,
+        moderated: Moderated,
     ) -> Result<VoiceJoin, ApiError> {
         let _guard = self.connections.inner.voice_ops.lock().await;
         let old = {
@@ -357,21 +374,22 @@ impl VoiceRoster {
             let mut sockets = self.connections.inner.sockets.write().await;
             let socket = sockets.get_mut(&id).ok_or(ApiError::Unauthenticated)?;
             let fresh = !socket.rooms.contains_key(&c);
-            let seat = socket
-                .rooms
-                .entry(c)
-                .or_insert(VoiceSeat {
-                    id: Uuid::new_v4(),
-                    server_id: s,
-                    pubs: HashSet::new(),
-                    muted: false,
-                    deafened: false,
-                    watches: HashSet::new(),
-                    live_since: None,
-                    taken: None,
-                })
-                .clone();
-            (seat, fresh)
+            let seat = socket.rooms.entry(c).or_insert(VoiceSeat {
+                id: Uuid::new_v4(),
+                server_id: s,
+                pubs: HashSet::new(),
+                muted: false,
+                deafened: false,
+                watches: HashSet::new(),
+                live_since: None,
+                taken: None,
+                moderated,
+            });
+            // The join read the stored state: no older than a kept seat's.
+            if seat.server_id == s {
+                seat.moderated = moderated;
+            }
+            (seat.clone(), fresh)
         };
         if seat.server_id != s {
             return Err(ApiError::NotFound);
@@ -387,29 +405,50 @@ impl VoiceRoster {
             // The rows include the seat just written; any other, this
             // user's other sockets too, was there before.
             let opened = fresh && rows.iter().all(|row| row.id == seat.id);
-            type Peer = (bool, bool, HashSet<TrackKind>, HashSet<Uuid>, Option<u64>);
+            /// One occupant, all of their seats in the room together.
+            struct Peer {
+                muted: bool,
+                deafened: bool,
+                moderated: Moderated,
+                pubs: HashSet<TrackKind>,
+                watches: HashSet<Uuid>,
+                live_since: Option<u64>,
+            }
             let mut peers: HashMap<Uuid, Peer> = HashMap::new();
             for row in rows.into_iter().filter(|row| row.u != u) {
-                let peer = peers.entry(row.u).or_insert((
-                    true,
-                    true,
-                    HashSet::new(),
-                    HashSet::new(),
-                    None,
-                ));
-                peer.0 &= row.m;
-                peer.1 &= row.d;
-                peer.2.extend(row.p);
-                peer.3.extend(row.w);
-                peer.4 = earliest(peer.4, row.ls);
+                let peer = peers.entry(row.u).or_insert(Peer {
+                    muted: true,
+                    deafened: true,
+                    moderated: Moderated::default(),
+                    pubs: HashSet::new(),
+                    watches: HashSet::new(),
+                    live_since: None,
+                });
+                peer.muted &= row.m;
+                peer.deafened &= row.d;
+                peer.moderated.muted |= row.sm;
+                peer.moderated.deafened |= row.sd;
+                peer.pubs.extend(row.p);
+                peer.watches.extend(row.w);
+                peer.live_since = earliest(peer.live_since, row.ls);
             }
             // Replayed in the order the Lives started, as they happened.
             let mut peers: Vec<_> = peers.into_iter().collect();
-            peers
-                .sort_by_key(|(uid, peer)| live_rank(peer.4, peer.2.contains(&TrackKind::S), *uid));
+            peers.sort_by_key(|(uid, peer)| {
+                live_rank(peer.live_since, peer.pubs.contains(&TrackKind::S), *uid)
+            });
             let mut events = Vec::new();
-            for (uid, (m, d, pubs, watches, _)) in peers {
-                let mut joined = SigEvent::join_state(s, c, uid, m, d);
+            for (uid, peer) in peers {
+                let Peer {
+                    muted,
+                    deafened,
+                    moderated,
+                    pubs,
+                    watches,
+                    ..
+                } = peer;
+                let mut joined =
+                    SigEvent::join_state(s, c, uid, muted, deafened).moderated(moderated);
                 joined.replay = true;
                 events.push(joined);
                 for kind in pubs {
@@ -712,32 +751,127 @@ impl VoiceRoster {
             .await?;
         Ok(true)
     }
+    /// The channels of server `s` where `u` holds a seat, on any process.
+    pub async fn voice_channels_of(&self, s: Uuid, u: Uuid) -> Result<Vec<Uuid>, ApiError> {
+        let mut channels: Vec<Uuid> = self
+            .records(server_key(s))
+            .await?
+            .into_iter()
+            .filter(|row| row.u == u)
+            .map(|row| row.c)
+            .collect();
+        channels.sort();
+        channels.dedup();
+        Ok(channels)
+    }
+    /// A moderator's mute or deafen of `u` in server `s` changed (GEL-145):
+    /// this process's seats of `u` there take it, a mute ends their
+    /// microphone, and each room hears what changed.
+    pub(super) async fn apply_moderation(&self, u: Uuid, s: Uuid, moderated: Moderated) {
+        let _guard = self.connections.inner.voice_ops.lock().await;
+        let mut seats = Vec::new();
+        let mut mics = HashSet::new();
+        let mut flags = HashSet::new();
+        for (id, socket) in self.connections.inner.sockets.write().await.iter_mut() {
+            if socket.user_id != u {
+                continue;
+            }
+            for (c, seat) in socket.rooms.iter_mut() {
+                if seat.server_id != s || seat.moderated == moderated {
+                    continue;
+                }
+                if seat.moderated.muted != moderated.muted {
+                    flags.insert((*c, ModeratorFlag::Mute));
+                }
+                if seat.moderated.deafened != moderated.deafened {
+                    flags.insert((*c, ModeratorFlag::Deafen));
+                }
+                seat.moderated = moderated;
+                if moderated.muted && seat.pubs.remove(&TrackKind::A) {
+                    mics.insert(*c);
+                }
+                seats.push((*id, *c, seat.clone()));
+            }
+        }
+        for (id, c, seat) in seats {
+            if let Err(err) = self.write_seat(id, u, c, &seat).await {
+                tracing::warn!(error = err.code(), "moderated voice seat not written");
+            }
+        }
+        let microphone = HashSet::from([TrackKind::A]);
+        for c in mics {
+            if let Err(err) = self.aggregate_signal(u, s, c, "u", &microphone, None).await {
+                tracing::warn!(error = err.code(), "muted microphone not unpublished");
+            }
+        }
+        for (c, flag) in flags {
+            let mode = match flag {
+                ModeratorFlag::Mute => "sm",
+                ModeratorFlag::Deafen => "sd",
+            };
+            if let Err(err) = self
+                .aggregate_signal(u, s, c, mode, &HashSet::new(), None)
+                .await
+            {
+                tracing::warn!(error = err.code(), "moderator voice flag not announced");
+            }
+        }
+    }
+    /// A moderator took `u` out of channel `c` of server `s` (GEL-145),
+    /// with `to` into that channel: this process's seats of `u` there go,
+    /// and their sockets hear why.
+    pub(super) async fn remove_seats(&self, u: Uuid, s: Uuid, c: Uuid, to: Option<Uuid>) {
+        let _guard = self.connections.inner.voice_ops.lock().await;
+        let mut seats = Vec::new();
+        for (id, socket) in self.connections.inner.sockets.write().await.iter_mut() {
+            if socket.user_id == u && socket.rooms.get(&c).is_some_and(|seat| seat.server_id == s) {
+                seats.extend(socket.rooms.remove(&c).map(|seat| (*id, seat)));
+            }
+        }
+        let mut removed = Vec::new();
+        for (id, seat) in seats {
+            if let Err(err) = self.drop_seat(u, c, seat, SeatExit::Leave).await {
+                tracing::warn!(error = err.code(), "voice seat not dropped for a moderator");
+            }
+            removed.push(id);
+        }
+        let sockets = self.connections.inner.sockets.read().await;
+        for id in removed {
+            if let Some(socket) = sockets.get(&id) {
+                socket.send(ServerFrame::VoiceRemoved { s, c, to });
+            }
+        }
+    }
     pub async fn voice_snapshot(&self, s: Uuid) -> Result<Vec<VoiceEntry>, ApiError> {
         let rows = self.records(server_key(s)).await?;
-        type Flags = (bool, bool, bool, Option<u64>);
-        let mut groups: HashMap<(Uuid, Uuid), Flags> = HashMap::new();
+        // Each person's seats in one channel together.
+        let mut groups: HashMap<(Uuid, Uuid), VoiceEntry> = HashMap::new();
         for row in rows {
-            let flags = groups
-                .entry((row.u, row.c))
-                .or_insert((true, true, false, None));
-            flags.0 &= row.m;
-            flags.1 &= row.d;
-            flags.2 |= row.p.contains(&TrackKind::S);
-            flags.3 = earliest(flags.3, row.ls);
+            let entry = groups.entry((row.u, row.c)).or_insert(VoiceEntry {
+                u: row.u,
+                c: row.c,
+                m: true,
+                d: true,
+                s: false,
+                ls: None,
+                sm: false,
+                sd: false,
+            });
+            entry.m &= row.m;
+            entry.d &= row.d;
+            entry.s |= row.p.contains(&TrackKind::S);
+            entry.ls = earliest(entry.ls, row.ls);
+            entry.sm |= row.sm;
+            entry.sd |= row.sd;
         }
         // One row per person: where they are live, else the first channel.
         let rank = |entry: &VoiceEntry| (!entry.s, entry.c);
         let mut users: HashMap<Uuid, VoiceEntry> = HashMap::new();
-        for ((u, c), (m, d, screen, ls)) in groups {
-            let entry = VoiceEntry {
-                u,
-                c,
-                m,
-                d,
-                s: screen,
-                ls: ls.filter(|_| screen),
-            };
-            match users.entry(u) {
+        for mut entry in groups.into_values() {
+            if !entry.s {
+                entry.ls = None;
+            }
+            match users.entry(entry.u) {
                 std::collections::hash_map::Entry::Vacant(slot) => {
                     slot.insert(entry);
                 }

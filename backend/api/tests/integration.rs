@@ -69,6 +69,7 @@ mod themes;
 mod upgrade;
 mod voice_aggregate;
 mod voice_chat;
+mod voice_moderation;
 mod workers;
 
 /// A file or folder in `tests/` that this file does not declare would
