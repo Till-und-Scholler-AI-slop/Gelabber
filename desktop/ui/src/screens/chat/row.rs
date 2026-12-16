@@ -2156,6 +2156,7 @@ mod tests {
             retry_after: None,
             request_id: None,
             scope: None,
+            limit: None,
         });
         let failure = failure_line(&p);
         assert!(!failure.retry, "the same GIF is refused again");
@@ -2187,6 +2188,7 @@ mod tests {
                 retry_after: Some(1800.0),
                 request_id: None,
                 scope: Some(gelabber_client::LimitScope::Uploads),
+                limit: None,
             },
             at: "2026-12-10T08:00:00Z".parse().unwrap(),
         });
@@ -2221,6 +2223,7 @@ mod tests {
             retry_after: None,
             request_id: None,
             scope: None,
+            limit: None,
         });
         let failure = failure_line(&p);
         assert!(!failure.retry, "the same file is refused again");

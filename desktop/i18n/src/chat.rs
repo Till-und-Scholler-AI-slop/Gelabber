@@ -110,6 +110,12 @@ crate::strings! {
     send_gone = "Diesen Kanal oder diese Unterhaltung gibt es nicht mehr, oder du hast keinen Zugriff mehr."
         | "This channel or conversation no longer exists, or you no longer have access to it.";
     send_too_long = "Die Nachricht ist zu lang." | "The message is too long.";
+    /// An instance cap the server applied to a sent or edited message
+    /// (`dropped_mentions`, GEL-154).
+    send_dropped_named = "Nur die ersten 100 Erwähnungen wurden gesendet."
+        | "Only the first 100 mentions were sent.";
+    send_dropped_everyone = "@everyone und @here gehen 3-mal in 10 Minuten. Diese Nachricht wurde ohne sie gesendet."
+        | "@everyone and @here work 3 times per 10 minutes. This message went out without them.";
     /// The hourly upload limit without a wait (`send.uploadRateLimited`).
     send_upload_rate_limited = "Upload-Limit erreicht. Versuch es später noch mal."
         | "Upload limit reached. Try again later.";

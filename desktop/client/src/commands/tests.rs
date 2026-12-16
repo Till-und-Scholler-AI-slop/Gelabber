@@ -602,6 +602,7 @@ fn a_member_permissions_refusal_is_said_unless_a_newer_write_was_taken() {
         retry_after: None,
         request_id: None,
         scope: None,
+        limit: None,
     };
     let said = |client: &Client| {
         client
@@ -1784,4 +1785,58 @@ fn a_read_that_left_before_the_server_was_forgotten_does_not_bring_it_back() {
             "it is listed again"
         );
     });
+}
+
+/// The instance caps a send or an edit met are said in one notice
+/// (GEL-154); a send without them says nothing.
+#[test]
+fn dropped_mentions_are_said_after_a_send_and_an_edit() {
+    let (url, _) = routes(|line| {
+        let message = |content: &str, dropped: &str| {
+            format!(
+                r#"{{"id":"00000000-0000-0000-0000-000000000009","channel_id":"00000000-0000-0000-0000-000000000005","author":{{"id":"00000000-0000-0000-0000-000000000001","name":"Ich"}},"content":"{content}","created_at":"2026-11-01T00:00:00Z","edited_at":null,"revision":1,"created_order":1{dropped}}}"#
+            )
+        };
+        if line.starts_with("POST /api/channels/") {
+            (
+                "201 Created",
+                message("@everyone", r#","dropped_mentions":["everyone"]"#),
+            )
+        } else if line.starts_with("PATCH /api/messages/") {
+            (
+                "200 OK",
+                message("viele", r#","dropped_mentions":["everyone","named"]"#),
+            )
+        } else {
+            ("200 OK", message("still", ""))
+        }
+    });
+    let client = Client::new(&url).unwrap();
+    let dm = Uuid::from_u128(5);
+    signed_in(&client, dm);
+    client.send_message(dm, "@everyone", None);
+    wait("the send", || {
+        client.with_state(|s| s.channels[&dm].pending.is_empty())
+    });
+    wait("its notice", || !client.inner.notices.lock().is_empty());
+    assert_eq!(
+        client.take_notices(),
+        [Notice::Info(
+            gelabber_i18n::chat::send_dropped_everyone().into()
+        )]
+    );
+    client.edit_message(Uuid::from_u128(9), "viele");
+    wait("the edit", || {
+        client.with_state(|s| {
+            s.op("edit:00000000-0000-0000-0000-000000000009") == Some(&OpState::Done)
+        })
+    });
+    assert_eq!(
+        client.take_notices(),
+        [Notice::Info(format!(
+            "{} {}",
+            gelabber_i18n::chat::send_dropped_named(),
+            gelabber_i18n::chat::send_dropped_everyone()
+        ))]
+    );
 }

@@ -531,6 +531,7 @@ mod tests {
             retry_after: None,
             request_id: None,
             scope: None,
+            limit: None,
         }
     }
 
@@ -885,6 +886,7 @@ mod tests {
             retry_after: None,
             request_id: Some("9f2c41d07ab3e815".into()),
             scope: None,
+            limit: None,
         }
     }
 
