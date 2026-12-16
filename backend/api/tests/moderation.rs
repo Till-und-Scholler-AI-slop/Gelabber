@@ -1765,3 +1765,315 @@ async fn member_bits_drop_the_timeout_mask_while_it_runs(pool: PgPool) {
     expire_timeout(&pool, server_id, &member_id).await;
     assert_eq!(bits().await, -1);
 }
+
+/// An account named `name` that belongs to no server.
+async fn account(pool: PgPool, email: &str, name: &str) -> Client {
+    let mut client = Client::new(pool);
+    client.bootstrap().await;
+    let res = client.register(email, "password123", name).await;
+    assert_eq!(res.status, StatusCode::CREATED, "{}", res.body);
+    client
+}
+
+async fn is_member(pool: &PgPool, server_id: &str, user_id: &str) -> bool {
+    sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM server_members \
+                         WHERE server_id = $1::uuid AND user_id = $2::uuid)",
+    )
+    .bind(server_id)
+    .bind(user_id)
+    .fetch_one(pool)
+    .await
+    .unwrap()
+}
+
+/// `POST /api/servers/{id}/{action}` for `bans` or `kicks`.
+async fn bulk(client: &mut Client, server_id: &str, action: &str, body: Value) -> common::Response {
+    client
+        .send(
+            Method::POST,
+            &format!("/api/servers/{server_id}/{action}"),
+            Some(body),
+        )
+        .await
+}
+
+fn sorted(ids: &[&str]) -> Value {
+    let mut ids = ids.to_vec();
+    ids.sort_unstable();
+    json!(ids)
+}
+
+/// GEL-121: a bulk ban bans every target a single ban would, members and
+/// accounts outside the server alike, and names the rest as refused: the
+/// caller, the owner, a member not ranked below the caller and an id with
+/// no account. A banned account's join request goes.
+#[sqlx::test]
+async fn a_bulk_ban_bans_whom_it_may_and_names_the_rest(pool: PgPool) {
+    let (mut owner, mut member) = two_users(pool.clone()).await;
+    let server = server_with_member(&mut owner, &mut member).await;
+    let server_id = server["id"].as_str().unwrap();
+    let mut other = third_member(pool.clone(), &mut owner, server_id).await;
+    let mut fourth = account(pool.clone(), "dora@example.com", "Dora").await;
+    invite_and_join(&mut owner, &mut fourth, server_id).await;
+    let stranger = account(pool.clone(), "erik@example.com", "Erik").await;
+    sqlx::query(
+        "INSERT INTO server_join_requests (server_id, user_id) VALUES ($1::uuid, $2::uuid)",
+    )
+    .bind(server_id)
+    .bind(stranger.user_id())
+    .execute(&pool)
+    .await
+    .unwrap();
+    // Cara's role ranks above Bob's moderator role: the earlier one.
+    give_role(&mut owner, &mut other, server_id, "Leitung", json!([])).await;
+    give_role(
+        &mut owner,
+        &mut member,
+        server_id,
+        "Moderation",
+        json!(["moderate_members"]),
+    )
+    .await;
+    let unknown = uuid::Uuid::new_v4().to_string();
+    let (owner_id, bob, cara, dora) = (
+        owner.user_id().to_owned(),
+        member.user_id().to_owned(),
+        other.user_id().to_owned(),
+        fourth.user_id().to_owned(),
+    );
+    let erik = stranger.user_id().to_owned();
+
+    let res = bulk(
+        &mut member,
+        server_id,
+        "bans",
+        json!({ "user_ids": [dora, erik, dora, owner_id, cara, bob, unknown] }),
+    )
+    .await;
+    assert_eq!(res.status, StatusCode::OK, "{}", res.body);
+    assert_eq!(
+        res.body,
+        json!({
+            "banned": sorted(&[&dora, &erik]),
+            "refused": sorted(&[&owner_id, &cara, &bob, &unknown]),
+        })
+    );
+
+    assert!(!is_member(&pool, server_id, &dora).await);
+    for kept in [&owner_id, &bob, &cara] {
+        assert!(is_member(&pool, server_id, kept).await, "{kept} removed");
+    }
+    let list = owner
+        .send(Method::GET, &format!("/api/servers/{server_id}/bans"), None)
+        .await;
+    let mut listed: Vec<&str> = list
+        .body
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|b| b["user_id"].as_str().unwrap())
+        .collect();
+    listed.sort_unstable();
+    assert_eq!(json!(listed), sorted(&[&dora, &erik]));
+    let requests: i64 =
+        sqlx::query_scalar("SELECT count(*) FROM server_join_requests WHERE server_id = $1::uuid")
+            .bind(server_id)
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    assert_eq!(requests, 0);
+}
+
+/// GEL-121: the reason and the message window of a bulk ban apply to every
+/// banned account, and each gets its own `member.ban` entry with the reason.
+#[sqlx::test]
+async fn a_bulk_ban_gives_each_target_the_reason_and_the_message_deletion(pool: PgPool) {
+    let (mut owner, mut member) = two_users(pool.clone()).await;
+    let server = server_with_member(&mut owner, &mut member).await;
+    let server_id = server["id"].as_str().unwrap();
+    let channel = text_channel_id(&server);
+    let mut other = third_member(pool.clone(), &mut owner, server_id).await;
+    let (bob, cara) = (member.user_id().to_owned(), other.user_id().to_owned());
+    let bobs = post(&mut member, &channel, "Spam").await;
+    let caras = post(&mut other, &channel, "auch Spam").await;
+    let owners = post(&mut owner, &channel, "von Ada").await;
+
+    let res = bulk(
+        &mut owner,
+        server_id,
+        "bans",
+        json!({ "user_ids": [bob, cara], "reason": " Spam ", "delete_messages_seconds": 3600 }),
+    )
+    .await;
+    assert_eq!(res.status, StatusCode::OK, "{}", res.body);
+    assert_eq!(res.body["banned"], sorted(&[&bob, &cara]));
+    assert_eq!(res.body["refused"], json!([]));
+
+    assert!(!message_exists(&pool, &bobs).await);
+    assert!(!message_exists(&pool, &caras).await);
+    assert!(message_exists(&pool, &owners).await);
+    let list = owner
+        .send(Method::GET, &format!("/api/servers/{server_id}/bans"), None)
+        .await;
+    let bans = list.body.as_array().unwrap();
+    assert_eq!(bans.len(), 2, "{}", list.body);
+    for entry in bans {
+        assert_eq!(entry["reason"], "Spam", "{entry}");
+        assert_eq!(entry["banned_by"], owner.user_id());
+    }
+    let log = crate::server_audit::entries(&mut owner, server_id, "member").await;
+    let mut logged: Vec<&str> = log
+        .iter()
+        .inspect(|e| {
+            assert_eq!(e["action"], "member.ban", "{e}");
+            assert_eq!(e["reason"], "Spam", "{e}");
+            assert_eq!(e["actor"]["id"], owner.user_id());
+        })
+        .map(|e| e["user"]["id"].as_str().unwrap())
+        .collect();
+    logged.sort_unstable();
+    assert_eq!(json!(logged), sorted(&[&bob, &cara]));
+}
+
+/// GEL-121: `user_ids` is a list of 1 to 50 distinct account ids;
+/// duplicates count once. The reason and the window are checked as for
+/// one target.
+#[sqlx::test]
+async fn bulk_bans_and_kicks_check_their_ids(pool: PgPool) {
+    let (mut owner, mut member) = two_users(pool.clone()).await;
+    let server = server_with_member(&mut owner, &mut member).await;
+    let server_id = server["id"].as_str().unwrap();
+    let fifty: Vec<String> = (0..50).map(|_| uuid::Uuid::new_v4().to_string()).collect();
+    let mut fifty_one = fifty.clone();
+    fifty_one.push(uuid::Uuid::new_v4().to_string());
+    let mut repeated = fifty.clone();
+    repeated.push(fifty[0].clone());
+
+    for action in ["bans", "kicks"] {
+        for (body, field, code) in [
+            (json!({}), "user_ids", "required"),
+            (json!({ "user_ids": null }), "user_ids", "required"),
+            (json!({ "user_ids": [] }), "user_ids", "required"),
+            (json!({ "user_ids": "x" }), "user_ids", "invalid"),
+            (json!({ "user_ids": ["not-a-uuid"] }), "user_ids", "invalid"),
+            (json!({ "user_ids": [5] }), "user_ids", "invalid"),
+            (json!({ "user_ids": fifty_one }), "user_ids", "too_many"),
+            (
+                json!({ "user_ids": fifty, "reason": "x".repeat(501) }),
+                "reason",
+                "too_long",
+            ),
+        ] {
+            let res = bulk(&mut owner, server_id, action, body.clone()).await;
+            assert_eq!(
+                res.status,
+                StatusCode::UNPROCESSABLE_ENTITY,
+                "{action} {body}: {}",
+                res.body
+            );
+            assert_eq!(res.body["fields"][field], code, "{action} {body}");
+        }
+        let res = bulk(
+            &mut owner,
+            server_id,
+            action,
+            json!({ "user_ids": repeated }),
+        )
+        .await;
+        assert_eq!(res.status, StatusCode::OK, "{action}: {}", res.body);
+        assert_eq!(res.body["refused"].as_array().unwrap().len(), 50);
+    }
+    let res = bulk(
+        &mut owner,
+        server_id,
+        "bans",
+        json!({ "user_ids": [member.user_id()], "delete_messages_seconds": 60 }),
+    )
+    .await;
+    assert_eq!(res.status, StatusCode::UNPROCESSABLE_ENTITY, "{}", res.body);
+    assert_eq!(res.body["fields"]["delete_messages_seconds"], "invalid");
+    assert!(is_member(&pool, server_id, member.user_id()).await);
+}
+
+/// GEL-121: a bulk ban or kick needs `moderate_members` (403) and a caller
+/// who is a member (404); neither changes anything.
+#[sqlx::test]
+async fn bulk_bans_and_kicks_need_moderate_members(pool: PgPool) {
+    let (mut owner, mut member) = two_users(pool.clone()).await;
+    let server = server_with_member(&mut owner, &mut member).await;
+    let server_id = server["id"].as_str().unwrap();
+    let mut outsider = account(pool.clone(), "erik@example.com", "Erik").await;
+    let mut other = third_member(pool.clone(), &mut owner, server_id).await;
+    let cara = me_id(&mut other).await;
+
+    for action in ["bans", "kicks"] {
+        let body = json!({ "user_ids": [cara] });
+        let res = bulk(&mut member, server_id, action, body.clone()).await;
+        assert_eq!(res.status, StatusCode::FORBIDDEN, "{action}: {}", res.body);
+        assert_eq!(
+            res.body["message"], "You need the moderate_members permission.",
+            "{action}"
+        );
+        let res = bulk(&mut outsider, server_id, action, body).await;
+        assert_eq!(res.status, StatusCode::NOT_FOUND, "{action}: {}", res.body);
+    }
+    assert!(is_member(&pool, server_id, &cara).await);
+    let list = owner
+        .send(Method::GET, &format!("/api/servers/{server_id}/bans"), None)
+        .await;
+    assert_eq!(list.body, json!([]));
+}
+
+/// GEL-121: a bulk kick removes the members it may, refuses anyone who is
+/// no member, and logs one `member.kick` entry with the reason per member.
+/// A kicked member may come back by invite.
+#[sqlx::test]
+async fn a_bulk_kick_removes_members_and_refuses_the_rest(pool: PgPool) {
+    let (mut owner, mut member) = two_users(pool.clone()).await;
+    let server = server_with_member(&mut owner, &mut member).await;
+    let server_id = server["id"].as_str().unwrap();
+    let other = third_member(pool.clone(), &mut owner, server_id).await;
+    let stranger = account(pool.clone(), "erik@example.com", "Erik").await;
+    let (owner_id, bob, cara) = (
+        owner.user_id().to_owned(),
+        member.user_id().to_owned(),
+        other.user_id().to_owned(),
+    );
+    let (erik, unknown) = (
+        stranger.user_id().to_owned(),
+        uuid::Uuid::new_v4().to_string(),
+    );
+
+    let res = bulk(
+        &mut owner,
+        server_id,
+        "kicks",
+        json!({ "user_ids": [bob, cara, erik, unknown, owner_id], "reason": "Aufräumen" }),
+    )
+    .await;
+    assert_eq!(res.status, StatusCode::OK, "{}", res.body);
+    assert_eq!(
+        res.body,
+        json!({
+            "kicked": sorted(&[&bob, &cara]),
+            "refused": sorted(&[&erik, &unknown, &owner_id]),
+        })
+    );
+    assert!(!is_member(&pool, server_id, &bob).await);
+    assert!(!is_member(&pool, server_id, &cara).await);
+    let log = crate::server_audit::entries(&mut owner, server_id, "member").await;
+    let mut logged: Vec<&str> = log
+        .iter()
+        .inspect(|e| {
+            assert_eq!(e["action"], "member.kick", "{e}");
+            assert_eq!(e["reason"], "Aufräumen", "{e}");
+        })
+        .map(|e| e["user"]["id"].as_str().unwrap())
+        .collect();
+    logged.sort_unstable();
+    assert_eq!(json!(logged), sorted(&[&bob, &cara]));
+
+    invite_and_join(&mut owner, &mut member, server_id).await;
+    assert!(is_member(&pool, server_id, &bob).await);
+}
