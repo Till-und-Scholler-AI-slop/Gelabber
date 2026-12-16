@@ -91,8 +91,11 @@ export function serverMenuEntries(
 }
 
 export type ReportHandlers = {
-  /** To the server, the conversation or the account. */
+  /** To the server in the server list, the conversation or the account. */
   open: () => void;
+  /** To the server itself or its listing; absent when neither is open to
+   * the operator. A server's report only. */
+  openServer?: () => void;
   dismiss: () => void;
   /** A server's report only. */
   delist?: () => void;
@@ -108,14 +111,22 @@ export function reportMenuEntries(
   report: Pick<Report, "status" | "kind" | "server">,
   on: ReportHandlers,
 ): MenuEntry[] {
-  const open: MenuEntry = {
-    kind: "item",
-    label: translate(operator, `reports.menu.open.${report.kind}`),
-    onSelect: on.open,
-  };
-  if (report.status !== "open") return [open];
+  const open: MenuEntry[] = [
+    {
+      kind: "item",
+      label: translate(operator, `reports.menu.open.${report.kind}`),
+      onSelect: on.open,
+    },
+  ];
+  if (on.openServer)
+    open.push({
+      kind: "item",
+      label: translate(operator, "reports.menu.openServer"),
+      onSelect: on.openServer,
+    });
+  if (report.status !== "open") return open;
   const entries: MenuEntry[] = [
-    open,
+    ...open,
     { kind: "separator" },
     {
       kind: "item",

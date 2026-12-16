@@ -15,18 +15,22 @@ export function OperatorArea({
   page,
   q,
   entry,
+  server,
 }: {
   page: OperatorPage;
   q?: string;
   /** `?entry=`: the feedback entry an operator mail links to. */
   entry?: string;
+  /** `?server=`: the server whose reports Meldungen shows. */
+  server?: string;
 }) {
   switch (page) {
     case "servers":
-      // A new `?q=` ("Zum Server") starts the page over with that search.
+      // A new `?q=` ("In Serverliste zeigen") starts the page over with
+      // that search.
       return <ServersPage key={q ?? ""} q={q} />;
     case "reports":
-      return <ReportsPage />;
+      return <ReportsPage key={server ?? ""} server={server} />;
     case "accounts":
       // "Zum Konto" from a person's report searches for their name.
       return <AccountsPage key={q ?? ""} q={q} />;

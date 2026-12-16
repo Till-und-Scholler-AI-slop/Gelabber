@@ -1,6 +1,7 @@
 // Pieces the operator pages share: the search field, the pager, a server's
 // tile, the "…" row menu and the dialog that asks for a reason or a note.
 
+import { useNavigate } from "@tanstack/react-router";
 import {
   useRef,
   useState,
@@ -18,6 +19,7 @@ import { RowMenu } from "../components/RowMenu.tsx";
 import type { MenuEntry } from "../components/rowMenuEntries.ts";
 import { ServerIconFace } from "../components/ServerIcon.tsx";
 import { tileInitials, tileTone } from "../components/initials.ts";
+import { isPlainClick } from "../components/plainClick.ts";
 import { Button } from "../components/ui/Button.tsx";
 import { IconButton } from "../components/ui/IconButton.tsx";
 import { Input } from "../components/ui/Input.tsx";
@@ -95,6 +97,41 @@ export function Pager({
         {tc("next")}
       </Button>
     </nav>
+  );
+}
+
+/**
+ * A link to a place in the app: a plain click moves there in this tab, a
+ * middle or modified click opens it where the browser would.
+ */
+export function AppLink({
+  href,
+  className,
+  title,
+  "aria-label": label,
+  children,
+}: {
+  href: string;
+  className?: string;
+  title?: string;
+  "aria-label"?: string;
+  children: ReactNode;
+}) {
+  const navigate = useNavigate();
+  return (
+    <a
+      className={className}
+      href={href}
+      title={title}
+      aria-label={label}
+      onClick={(event) => {
+        if (!isPlainClick(event)) return;
+        event.preventDefault();
+        void navigate({ href });
+      }}
+    >
+      {children}
+    </a>
   );
 }
 

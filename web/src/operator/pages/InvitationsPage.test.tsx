@@ -67,6 +67,8 @@ const overview = (overrides: Partial<OperatorOverview> = {}) =>
     mail_failing: false,
     open_reports: 0,
     open_feedback: 0,
+    report_mail: true,
+    warnings: [],
     ...overrides,
   }) satisfies OperatorOverview;
 
@@ -192,6 +194,10 @@ describe("Beta-Einladungen page", () => {
       "https://gelabber.test/register?invitation=k7m2p9qrs4tx ada@example.test Filmclub Lena Nie Offen",
     );
     expect(body).toContain("Jede Adresse – keine Angabe Gelöschtes Konto");
+    // The link opens in a new tab, the whole of it on hover.
+    expect(html).toContain(
+      '<a class="operator-link" href="https://gelabber.test/register?invitation=k7m2p9qrs4tx" target="_blank" rel="noopener noreferrer" title="https://gelabber.test/register?invitation=k7m2p9qrs4tx">https://gelabber.test/register?invitation=k7m2p9qrs4tx</a>',
+    );
     expect(html).toContain('title="Benutzt von Ada"');
     expect(html).toContain(
       'aria-label="Aktionen für die Einladung k7m2p9qrs4tx"',

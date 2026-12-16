@@ -8,10 +8,13 @@ import {
   useMutation,
   useQuery,
   useQueryClient,
+  type QueryClient,
 } from "@tanstack/react-query";
+import { useEffect } from "react";
 
-import { scopeGeneration, useUserId } from "../auth/scope.ts";
+import { scopeGeneration, useUserId, type ScopeStamp } from "../auth/scope.ts";
 import { useSession } from "../auth/store.ts";
+import { getGateway, type Gateway } from "../ws/client.ts";
 import * as remote from "./api.ts";
 import { ApiError } from "../api/client.ts";
 import { mailPendingRefetch } from "./feedbackMail.ts";
@@ -82,6 +85,42 @@ export function useOperatorOverview() {
     enabled,
     refetchInterval: OVERVIEW_REFETCH_MS,
   });
+}
+
+/**
+ * Reads the overview again on the frame `oc` (a report or a feedback entry
+ * opened or closed) and after every (re)connect or resync, which may have
+ * missed one.
+ */
+export function attachOperatorRefresh(
+  client: QueryClient,
+  stamp: ScopeStamp,
+  gateway: Pick<Gateway, "onAccount" | "onReady" | "onResync">,
+): () => void {
+  const refresh = () =>
+    void client.invalidateQueries({
+      queryKey: operatorKeys.overview(stamp.userId, stamp.generation),
+    });
+  const offAccount = gateway.onAccount((frame) => {
+    if (frame.op === "oc") refresh();
+  });
+  const offReady = gateway.onReady(refresh);
+  const offResync = gateway.onResync(refresh);
+  return () => {
+    offAccount();
+    offReady();
+    offResync();
+  };
+}
+
+/** Mounted once in the app shell; does nothing for anyone but operators. */
+export function useOperatorBridge(): void {
+  const client = useQueryClient();
+  const { userId, generation, enabled } = useOperatorScope();
+  useEffect(() => {
+    if (!enabled) return;
+    return attachOperatorRefresh(client, { userId, generation }, getGateway());
+  }, [client, userId, generation, enabled]);
 }
 
 export function useOperatorAccounts(query: AccountQuery) {

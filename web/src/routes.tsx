@@ -428,12 +428,13 @@ const operatorPageRoute = createRoute({
   beforeLoad: ({ params }) => requireOperator(params.page),
   component: function OperatorPageRoute() {
     const { page } = operatorPageRoute.useParams();
-    const { q, entry } = operatorPageRoute.useSearch();
+    const { q, entry, server } = operatorPageRoute.useSearch();
     return isOperatorPage(page) ? (
       <OperatorArea.Component
         page={page}
         q={q}
         entry={entry}
+        server={server}
         fallback={<MainSkeleton kind="list" />}
       />
     ) : null;

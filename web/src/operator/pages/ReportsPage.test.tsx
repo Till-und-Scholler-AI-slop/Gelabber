@@ -5,9 +5,11 @@ import { translate } from "../../i18n/catalog.ts";
 import { operator } from "../../i18n/catalogs/operator.ts";
 import { reports } from "../../i18n/catalogs/reports.ts";
 import { setLocale } from "../../i18n/locale.ts";
+import type { MenuEntry } from "../../components/rowMenuEntries.ts";
 import type {
   AccountReport,
   MessageReport,
+  OperatorOverview,
   Report,
   ReportPage,
   ReportQuery,
@@ -16,8 +18,10 @@ import type {
 
 const fixture = vi.hoisted(() => ({
   result: {} as { data?: unknown; isError?: boolean },
+  overview: undefined as Partial<OperatorOverview> | undefined,
   queries: [] as unknown[],
   chips: [] as { options: { value: string; label: string }[] }[],
+  menus: new Map<string, MenuEntry[]>(),
   navigate: vi.fn(),
 }));
 
@@ -43,6 +47,22 @@ vi.mock("../queries.ts", () => ({
     return { refetch: vi.fn(), ...fixture.result };
   },
   useOperatorRefresh: () => vi.fn(),
+  useOperatorOverview: () => ({ data: fixture.overview }),
+  useOperatorAction: () => ({ isPending: false, mutate: vi.fn() }),
+}));
+// Each row's menu, by its name, to choose entries from.
+vi.mock("../parts.tsx", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../parts.tsx")>()),
+  RowMenuButton: ({
+    label,
+    entries,
+  }: {
+    label: string;
+    entries: MenuEntry[];
+  }) => {
+    fixture.menus.set(label, entries);
+    return <button type="button" aria-label={label} />;
+  },
 }));
 vi.mock("../../components/ui/ChipGroup.tsx", () => ({
   ChipGroup: (props: { options: { value: string; label: string }[] }) => {
@@ -64,6 +84,7 @@ const report = (overrides: Partial<ServerReport> = {}): ServerReport => ({
     icon_url: null,
     blocked: false,
     directory: "off",
+    member: false,
   },
   reporter: { id: "tom", name: "Tom" },
   reason: "spam",
@@ -114,13 +135,16 @@ const page = (reports: Report[]) =>
 
 beforeEach(() => {
   fixture.result = {};
+  fixture.overview = undefined;
   fixture.queries = [];
   fixture.chips = [];
+  fixture.menus.clear();
   fixture.navigate.mockClear();
 });
 afterEach(() => setLocale("de", { persist: false }));
 
-const render = () => renderToStaticMarkup(<ReportsPage />);
+const render = (server?: string) =>
+  renderToStaticMarkup(<ReportsPage server={server} />);
 const text = (html: string) =>
   html
     .replace(/<[^>]+>/g, " ")
@@ -158,6 +182,7 @@ describe("Meldungen page", () => {
             icon_url: null,
             blocked: true,
             directory: "off",
+            member: false,
           },
         }),
       ]),
@@ -339,6 +364,88 @@ describe("Meldungen page", () => {
         channel: { id: "d1", name: null },
       }),
     ).toBe("/d/d1?m=m1");
+  });
+
+  it("shows one server's reports, named, until the filter is removed", () => {
+    fixture.result = { data: page([report()]) };
+    const html = render("s1");
+    expect(fixture.queries.at(-1)).toEqual({
+      status: "open",
+      server: "s1",
+      offset: undefined,
+    });
+    expect(html).toContain(
+      '<span class="operator-filter">Server: Filmclub<button type="button" aria-label="Filter „Server: Filmclub“ entfernen"',
+    );
+    // Nothing of it on screen yet: the filter still says it is on.
+    fixture.result = { data: page([]) };
+    expect(text(render("s1"))).toContain("Nur ein Server");
+    expect(render()).not.toContain("operator-filter");
+    expect(fixture.queries.at(-1)).toEqual({
+      status: "open",
+      offset: undefined,
+    });
+  });
+
+  it("opens the server for a member, its listing when listed, else neither", () => {
+    const server = (id: string, overrides: Partial<ServerReport["server"]>) =>
+      report({
+        id,
+        server: { ...report().server, id, name: id, ...overrides },
+      });
+    fixture.result = {
+      data: page([
+        server("Mitglied", { member: true }),
+        server("Gelistet", { directory: "listed" }),
+        server("Gesperrt", { directory: "listed", blocked: true }),
+        server("Privat", {}),
+      ]),
+    };
+    render();
+    const openServer = (name: string) =>
+      fixture.menus
+        .get(`Aktionen für die Meldung zu ${name}`)
+        ?.find(
+          (entry) => entry.kind === "item" && entry.label === "Server öffnen",
+        );
+    for (const [name, href] of [
+      ["Mitglied", "/s/Mitglied"],
+      ["Gelistet", "/discover?q=Gelistet"],
+    ]) {
+      const entry = openServer(name);
+      if (entry?.kind !== "item") throw new Error(`no Server öffnen: ${name}`);
+      entry.onSelect();
+      expect(fixture.navigate).toHaveBeenLastCalledWith({ href });
+    }
+    expect(openServer("Gesperrt")).toBeUndefined();
+    expect(openServer("Privat")).toBeUndefined();
+  });
+
+  it("offers the report mail where the instance sends mail", () => {
+    fixture.result = { data: page([]) };
+    const overview = {
+      registration: "open",
+      mail: true,
+      mail_failing: false,
+      open_reports: 0,
+      open_feedback: 0,
+      report_mail: true,
+      warnings: [],
+    } satisfies OperatorOverview;
+    fixture.overview = overview;
+    expect(render()).toMatch(
+      /Mich per Mail über neue Meldungen informieren<small>.*<\/small><\/span><input type="checkbox" role="switch" class="ui-switch" checked=""/,
+    );
+    fixture.overview = { ...overview, report_mail: false };
+    expect(render()).not.toMatch(/role="switch"[^>]*checked/);
+    // No mail at all, or a server that knows no report mail (v0.19).
+    for (const without of [
+      { ...overview, mail: false },
+      { ...overview, report_mail: null },
+    ]) {
+      fixture.overview = without;
+      expect(render()).not.toContain('role="switch"');
+    }
   });
 
   it("has a load error", () => {

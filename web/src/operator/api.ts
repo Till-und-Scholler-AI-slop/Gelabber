@@ -18,7 +18,10 @@ import type {
   OperatorFeedbackMessage,
   OperatorFeedbackPage,
   OperatorOverview,
+  OperatorPreferences,
+  Place,
   Report,
+  ReportedServer,
   ReportPage,
   ReportQuery,
   ResolveReportInput,
@@ -44,8 +47,27 @@ export function searchOf(
   return text ? `?${text}` : "";
 }
 
-export const getOverview = (signal?: AbortSignal) =>
-  api<OperatorOverview>("/operator", { signal });
+/** What a v0.19 server leaves out of the overview (remove in v0.21). */
+type WireOverview = Omit<OperatorOverview, "report_mail" | "warnings"> &
+  Partial<Pick<OperatorOverview, "report_mail" | "warnings">>;
+
+export const getOverview = async (
+  signal?: AbortSignal,
+): Promise<OperatorOverview> => {
+  const overview = await api<WireOverview>("/operator", { signal });
+  return {
+    ...overview,
+    report_mail: overview.report_mail ?? null,
+    warnings: overview.warnings ?? [],
+  };
+};
+
+/** Whether this operator gets a mail per new report. */
+export const updatePreferences = (input: OperatorPreferences) =>
+  api<OperatorPreferences>("/operator/preferences", {
+    method: "PATCH",
+    body: input,
+  });
 
 export const listAccounts = (query: AccountQuery, signal?: AbortSignal) =>
   api<AccountPage>(`/operator/accounts${searchOf(query)}`, { signal });
@@ -114,19 +136,32 @@ export const listTransferCandidates = (
     { signal },
   );
 
+/** A reported server as a v0.19 server sends it, without `member`. */
+type WireReportedServer = Omit<ReportedServer, "member"> & {
+  member?: boolean;
+};
+
 /** A report as a v0.19 server sends it: always a server's, without `kind`
  *  and `target_id` (remove in v0.21). */
 type WireReport =
-  | Report
-  | (Omit<ServerReport, "kind" | "target_id"> & {
+  | Exclude<Report, ServerReport>
+  | (Omit<ServerReport, "server"> & { server: WireReportedServer })
+  | (Omit<ServerReport, "kind" | "target_id" | "server"> & {
       kind?: undefined;
       target_id?: undefined;
+      server: WireReportedServer;
     });
 
-const fromWire = (report: WireReport): Report =>
-  report.kind
-    ? report
-    : { ...report, kind: "server", target_id: report.server.id };
+const fromWire = (report: WireReport): Report => {
+  if (report.kind === "message" || report.kind === "account") return report;
+  const server = { ...report.server, member: report.server.member ?? false };
+  return {
+    ...report,
+    kind: "server",
+    target_id: report.target_id ?? server.id,
+    server,
+  };
+};
 
 export const listReports = async (query: ReportQuery, signal?: AbortSignal) => {
   const page = await api<
@@ -155,13 +190,31 @@ export const revokeInvitation = (id: string) =>
 export const getUsage = (signal?: AbortSignal) =>
   api<Usage>("/operator/usage", { signal });
 
-export const listFeedback = (query: FeedbackQuery, signal?: AbortSignal) =>
-  api<OperatorFeedbackPage>(`/operator/feedback${searchOf(query)}`, {
-    signal,
-  });
+/** An entry as a v0.19 server sends it, without `place` (remove in
+ *  v0.21). */
+type WireFeedback = Omit<OperatorFeedback, "place"> & {
+  place?: Place | null;
+};
 
-export const getFeedback = (id: string, signal?: AbortSignal) =>
-  api<OperatorFeedback>(`/operator/feedback/${id}`, { signal });
+const feedbackFromWire = (entry: WireFeedback): OperatorFeedback => ({
+  ...entry,
+  place: entry.place ?? null,
+});
+
+export const listFeedback = async (
+  query: FeedbackQuery,
+  signal?: AbortSignal,
+) => {
+  const page = await api<
+    Omit<OperatorFeedbackPage, "entries"> & { entries: WireFeedback[] }
+  >(`/operator/feedback${searchOf(query)}`, { signal });
+  return { ...page, entries: page.entries.map(feedbackFromWire) };
+};
+
+export const getFeedback = async (id: string, signal?: AbortSignal) =>
+  feedbackFromWire(
+    await api<WireFeedback>(`/operator/feedback/${id}`, { signal }),
+  );
 
 /** A reply to a visitor goes out by mail; to an account, it waits in
  * Einstellungen → Feedback. */
