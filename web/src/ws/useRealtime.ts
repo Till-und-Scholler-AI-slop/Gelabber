@@ -194,6 +194,16 @@ export const READY_SPREAD_MS = 1_000;
 const isHistory = (query: { queryKey: readonly unknown[] }) =>
   query.queryKey[3] === "messages";
 
+/**
+ * Says on the window that a read the gateway started has landed: a recovery
+ * round, or the history of a topic subscribed for the first time. The E2E
+ * probe (web/scripts/e2e/probe.mjs) waits for it instead of a moment.
+ */
+function announceRead(detail: { round: true } | { channel: string }): void {
+  if (typeof window !== "undefined" && typeof CustomEvent !== "undefined")
+    window.dispatchEvent(new CustomEvent("gelabber:realtime-read", { detail }));
+}
+
 /** Reconcile cached history and workspace lists after gaps and every reconnect.
  * Coalesce a burst, retain visible data, and leave failed recovery invalidated. */
 export function attachRealtimeRecovery(
@@ -410,6 +420,7 @@ export function attachRealtimeRecovery(
           if (!alive() || running !== request) return;
           for (const gap of gaps) gateway.completeGap(gap);
           succeeded = true;
+          announceRead({ round: true });
         })
         .catch(() => {
           // Query errors remain visible; no cursor acknowledgement or retry loop.
@@ -429,14 +440,23 @@ export function attachRealtimeRecovery(
   const offGap = gateway.onGap(() => schedule());
   // A first subscribe races the history read that left with it: read again.
   const offFresh = gateway.onFresh((topic) => {
-    if (!alive() || !topic.c) return;
-    void client.invalidateQueries(
-      {
-        queryKey: messageKeys.channel(stamp.userId, stamp.generation, topic.c),
-        refetchType: "active",
-      },
-      { cancelRefetch: true, throwOnError: false },
-    );
+    const channel = topic.c;
+    if (!alive() || !channel) return;
+    void client
+      .invalidateQueries(
+        {
+          queryKey: messageKeys.channel(
+            stamp.userId,
+            stamp.generation,
+            channel,
+          ),
+          refetchType: "active",
+        },
+        { cancelRefetch: true, throwOnError: false },
+      )
+      .then(() => {
+        if (alive()) announceRead({ channel });
+      });
   });
   const offReady = gateway.onReady(() => schedule(true));
   const offResync = gateway.onResync(() => {
