@@ -905,9 +905,13 @@ fn run(ctx: &egui::Context, app: &mut AppCtx, owner: &Owner, act: Act) {
         (Owner::Server(server, name), Act::Leave) => {
             overlays::ask(ctx, overlays::Question::leave(*server, name))
         }
-        (Owner::Listing(server, name, _), Act::Report) => {
-            crate::screens::discover::open_report(ctx, *server, name)
-        }
+        (Owner::Listing(server, name, _), Act::Report) => overlays::open_report(
+            ctx,
+            overlays::report::Target::Server {
+                id: *server,
+                name: name.clone(),
+            },
+        ),
         (Owner::Listing(server, ..), Act::Withdraw) => {
             crate::screens::discover::withdraw(ctx, app, *server)
         }

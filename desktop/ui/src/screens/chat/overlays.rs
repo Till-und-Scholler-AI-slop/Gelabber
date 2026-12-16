@@ -79,7 +79,7 @@ pub(super) fn overlays(
     }
 
     // Message menu: quick reactions, what was clicked, reply, edit, copy,
-    // delete.
+    // report, delete.
     if pane.menu.is_none() {
         pane.menu_target = Default::default();
     }
@@ -93,6 +93,11 @@ pub(super) fn overlays(
         let can_react = conv.can_react;
         let can_edit = mine && conv.can_send && message.gif.is_none();
         let can_delete = (mine || conv.can_moderate) && !conv.preview;
+        let can_report = !mine
+            && !conv.preview
+            && crate::screens::shell::overlays::report::reports_people(
+                client.http().server_version().as_deref(),
+            );
         let reacted: Vec<String> = message
             .reactions
             .iter()
@@ -105,6 +110,7 @@ pub(super) fn overlays(
             conv.can_send,
             can_edit,
             !message.content.is_empty(),
+            can_report,
             can_delete,
         );
         let mut chosen: Option<MenuChoice> = None;
@@ -244,6 +250,13 @@ pub(super) fn overlays(
                 MenuChoice::Entry(MenuEntry::CopyText) => {
                     let text = mentions::from_wire(&message.content, &conv.members);
                     clipboard::copy_message(&ctx, &text, app.toasts);
+                }
+                MenuChoice::Entry(MenuEntry::Report) => {
+                    chat.requests.push(super::ChatRequest::Report {
+                        message: id,
+                        author: message.author.id,
+                        name: message.author.name.clone(),
+                    });
                 }
                 MenuChoice::Entry(MenuEntry::Delete) => {
                     if ctx.input(|i| i.modifiers.shift) {
@@ -525,6 +538,8 @@ pub(super) enum MenuEntry {
     CopyText,
     /// The message's own address (GEL-310).
     CopyMessageLink,
+    /// Someone else's message to the operator (GEL-131).
+    Report,
     Delete,
 }
 
@@ -544,6 +559,7 @@ impl MenuEntry {
             Self::Edit => (Icon::Pencil, texts::row_edit()),
             Self::CopyText => (Icon::Copy, texts::menu_copy_text()),
             Self::CopyMessageLink => (Icon::Link, texts::place_link_copy()),
+            Self::Report => (Icon::Warning, texts::menu_report()),
             Self::Delete => (Icon::Trash, common::delete()),
         }
     }
@@ -555,6 +571,7 @@ pub(super) fn menu_entries(
     can_reply: bool,
     can_edit: bool,
     has_text: bool,
+    can_report: bool,
     can_delete: bool,
 ) -> Vec<MenuEntry> {
     [
@@ -565,6 +582,7 @@ pub(super) fn menu_entries(
         (can_edit, MenuEntry::Edit),
         (has_text, MenuEntry::CopyText),
         (true, MenuEntry::CopyMessageLink),
+        (can_report, MenuEntry::Report),
         (can_delete, MenuEntry::Delete),
     ]
     .into_iter()

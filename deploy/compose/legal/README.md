@@ -21,6 +21,11 @@ writes their own. `.gitignore` keeps `*.html` in this folder out of commits.
 - **A file in one language only:** the text is shown under both languages'
   addresses; the other language's page says that the text is only available
   in this language.
+- **Reports:** a report of a message or a person keeps a copy of the
+  reported message (author, text, file names, server and channel) or of the
+  person's profile card for the operator. The copy stays after the message
+  is edited or deleted or the account is deleted. Your privacy text should
+  say so.
 - **The Impressum itself** comes from the `GELABBER_OPERATOR_*` values in
   `.env`, not from a file. Without name, street, city and email it is not
   published.

@@ -218,7 +218,7 @@ All on non-safe methods unless noted; windows are in-process per API node. Value
 | `gif` | user | 30 / min, **also on GET** | `/api/gifs/trending`, `/api/gifs/search`, GIF sends |
 | `gif_media` | user | 240 / min, GET | `/api/gifs/media` |
 | account mail | address | 5 / hour (silently not sent) | register, login of unverified, password-reset; v0.13: `POST /api/auth/verify-email/resend`, and `POST /api/operator/accounts/{id}/resend-confirmation`, which answers `429` instead (§4.6). Confirmation links share one budget whoever asks; reset links have their own |
-| `report` | user | 10 / hour → `429 rate_limited` | `POST /api/servers/{id}/reports` (v0.10) |
+| `report` | user | 10 / hour → `429 rate_limited`, shared by all three routes | `POST /api/servers/{id}/reports` (v0.10), `POST /api/messages/{id}/reports`, `POST /api/users/{id}/reports` (v0.20) |
 | `mail_invite` | invited address | 5 / hour (silently not sent; the invitation is still created) | `POST /api/operator/invitations` with `send_mail` (v0.10) |
 | `dir_join` | user | 10 / hour → `429 rate_limited`, shared by both routes | `POST /api/directory/listings/{id}/join` and `/request` (v0.10, §4.7) |
 | `dir_search` | user | 60 / min → `429 rate_limited`, **also on GET** | `GET /api/directory/listings` (v0.10, §4.7) |
@@ -671,13 +671,22 @@ An instance operator can block a server. While it is blocked:
 
 Unblocking restores everything; the client sees it on its next `GET /api/servers`. No event announces it.
 
-Reporting a server:
+Reporting a server, a message or a person (v0.20, GEL-131):
 
 | Method & path | Request | Success | Errors |
 |---|---|---|---|
 | `POST /api/servers/{id}/reports` | `{"reason": "spam" \| "harassment" \| "sexual" \| "illegal" \| "other", "details"?: string}`; `details` trimmed, ≤ 1000 chars, line breaks and tabs allowed, required for `other` | `201 {"id", "created_at"}`; when the caller already has an open report of this server: `200` with that one | `404` neither a member nor able to see its listing (or unknown/unparseable id); `403 server_blocked` (members); `429 rate_limited` (`report`, 10 per hour per account, counted before validation); `422` fields `reason: invalid`, `details: too_long \| invalid \| required` |
+| `POST /api/messages/{id}/reports` (v0.20) | as above | `201 {"id", "created_at"}`; when the caller already has an open report of this message: `200` with that one | `404` the caller cannot read the message (the rules of the message routes: a member who sees the channel, from when `read_history` allows, or a DM participant), or unknown/unparseable id; `403 server_blocked`; `429 rate_limited` (`report`, counted before validation); `422` field `target: self` (own message), and the fields above |
+| `POST /api/users/{id}/reports` (v0.20) | as above | `201 {"id", "created_at"}`; when the caller already has an open report of this person: `200` with that one | `404` the caller cannot see the person's profile card (the rule of `GET /api/users/{id}`: sharing a server, a DM or a friendship), or unknown/unparseable id; `429 rate_limited` (`report`, counted before validation); `422` field `target: self`, and the fields above |
 
-Members can report, and while the directory is on (§4.7) so can anyone who can see the server's listing; that is how "Melden" on a listing reports. When the caller can see the listing, members included, the report stores a snapshot of it (`name`, `icon_url`, `description`, `language`, `join_mode` at that moment), so later edits cannot hide what was reported. Reports are read only by operators; owners never see them. `GET /api/operator/reports` and the resolve answer (§4.6) return that snapshot as the report's `snapshot`, or `null` when the report has none.
+Members can report, and while the directory is on (§4.7) so can anyone who can see the server's listing; that is how "Melden" on a listing reports. When the caller can see the listing, members included, the report stores a snapshot of it (`name`, `icon_url`, `description`, `language`, `join_mode` at that moment), so later edits cannot hide what was reported. Reports are read only by operators; owners and moderators never see them. `GET /api/operator/reports` and the resolve answer (§4.6) return that snapshot as the report's `snapshot`, or `null` when the report has none.
+
+A message or person report always stores a snapshot of what the caller saw, which outlives edits and the deletion of the message, the server or the account:
+
+- Message: `{"message_id", "author": {"id", "name", "avatar_url": string|null}, "content" (the text with mentions of people and of the server's roles as `@name`), "attachments": [string] (file names, in order), "created_at", "edited_at": ts|null, "server": {"id", "name"}|null (null in a DM), "channel": {"id", "name": string|null} (name null in a DM)}`.
+- Person: `{"id", "name", "avatar_url": string|null, "bio": string|null, "pronouns": string|null, "status_text": string|null}`.
+
+Each person has at most one open report per server, message or person; a closed one lets them report it again. Blocking, delisting or deleting a server acts on its server reports only (§4.6); a message report from its channels keeps the server in its snapshot.
 
 ### 4.6 Operator area "Betrieb" (v0.10, web only)
 
@@ -699,8 +708,8 @@ Members can report, and while the directory is on (§4.7) so can anyone who can 
 | `POST /api/operator/servers/{id}/delist`, `/relist`, `/block`, `/unblock` | delist `{"reason"?}` (send `{}` without one), block `{"reason"}` (1..=500, required); relist and unblock none | `200 ServerAdmin` |
 | `POST /api/operator/servers/{id}/transfer` (v0.20) | `{"user_id", "note"}`; `note` 1..=500 | `200 ServerAdmin`; the member becomes the owner, the former owner stays a member, also for a blocked server. `422` fields `user_id: required \| invalid \| not_member` (`invalid` also for the current owner), `note`. The new and the former owner get a mail. Audit `servers.transfer` |
 | `GET /api/operator/servers/{id}/members` (v0.20) | `?q=` | `200 {"members": [{"id", "name", "email", "avatar_url"}]}`: the members who could own the server (not its owner, neither disabled nor under deletion), by name, 50 at most; `q` matches name or address. Audit `servers.members` |
-| `GET /api/operator/reports` | `?status=open\|closed&offset=` | `200 {"reports": Report[], "total": int}` |
-| `POST /api/operator/reports/{id}/resolve` | `{"status": "dismissed" \| "actioned", "note"?}` | `200 Report` |
+| `GET /api/operator/reports` | `?status=open\|closed&offset=` | `200 {"reports": Report[], "total": int}`. `Report`: `{"id", "kind": "server" \| "message" \| "account" (v0.20), "target_id" (v0.20; the server, message or account id), "server": ReportedServer\|null (null unless `kind` is `server`), "reporter", "reason", "details", "status", "created_at", "resolved_at", "resolved_by", "resolution_note", "snapshot"}` with `snapshot` as in §4.5. `open_reports` of `GET /api/operator` counts every kind; `open_reports` of `ServerAdmin` and `filter=reported` count server reports |
+| `POST /api/operator/reports/{id}/resolve` | `{"status": "dismissed" \| "actioned", "note"?}` | `200 Report`, for every kind. It changes nothing on the server, message or account. Its audit row names the server of a server report and the person of a person report |
 | `GET /api/operator/usage` | — | `200` counts of accounts, servers, messages, storage and live use |
 
 The shapes and every error are in `backend/api/src/operator/` and issue #517. An account under deletion (§3.4) is in neither the account list nor the usage counts, and disabling or enabling it answers `404`. Every successful call writes a row of the operator audit (deploy/README.md, "Betrieb"), except `GET /api/operator` and disabling an account that is disabled already. A call that changes nothing else records `"changed": false` in the row's `detail`.
@@ -1155,6 +1164,7 @@ Set-Cookie: gelabber_csrf=c3…; Path=/; Max-Age=31536000; HttpOnly; SameSite=La
 | GET | /api/gifs, /api/gifs/trending, /api/gifs/search, /api/gifs/media | yes | 12 |
 | GET | /api/push/key; POST, DELETE /api/push/subscriptions | browser | 13 |
 | POST | /api/servers/{id}/reports | yes (v0.10) | 4.5 |
+| POST | /api/messages/{id}/reports, /api/users/{id}/reports | yes (v0.20) | 4.5 |
 | GET, POST, DELETE | /api/operator, /api/operator/* | operator pages only (v0.10) | 4.6 |
 | GET | /api/auth/providers, /api/auth/methods | yes (v0.10) | 2.3 |
 | POST | /api/auth/oidc/{provider}/start, /api/auth/oidc/pending, /api/auth/oidc/complete | yes (v0.10) | 2.3 |

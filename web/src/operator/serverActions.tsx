@@ -91,23 +91,26 @@ export function serverMenuEntries(
 }
 
 export type ReportHandlers = {
+  /** To the server, the conversation or the account. */
   open: () => void;
   dismiss: () => void;
-  delist: () => void;
-  block: () => void;
+  /** A server's report only. */
+  delist?: () => void;
+  block?: () => void;
 };
 
 /**
- * A report's menu. An open one can be closed three ways; a closed one only
- * leads to its server.
+ * A report's menu. An open one is closed without action, or for a server
+ * also by taking it out of the directory or blocking it; a closed one only
+ * leads to what was reported.
  */
 export function reportMenuEntries(
-  report: Pick<Report, "status" | "server">,
+  report: Pick<Report, "status" | "kind" | "server">,
   on: ReportHandlers,
 ): MenuEntry[] {
   const open: MenuEntry = {
     kind: "item",
-    label: translate(operator, "reports.menu.open"),
+    label: translate(operator, `reports.menu.open.${report.kind}`),
     onSelect: on.open,
   };
   if (report.status !== "open") return [open];
@@ -119,12 +122,13 @@ export function reportMenuEntries(
       label: translate(operator, "reports.menu.dismiss"),
       onSelect: on.dismiss,
     },
-    {
-      kind: "item",
-      label: translate(operator, "servers.menu.delist"),
-      onSelect: on.delist,
-    },
   ];
+  if (!report.server || !on.delist || !on.block) return entries;
+  entries.push({
+    kind: "item",
+    label: translate(operator, "servers.menu.delist"),
+    onSelect: on.delist,
+  });
   if (!report.server.blocked)
     entries.push({
       kind: "item",
@@ -241,15 +245,16 @@ export function blockRequest(
   };
 }
 
-/** The dialog that closes a report without action: a note is optional. */
+/**
+ * The dialog that closes a report without action: a note is optional.
+ * `name` is what was reported: the server, or the person.
+ */
 export function dismissRequest(
-  report: Pick<Report, "id" | "server">,
+  report: { id: string; name: string },
   refresh: () => void,
 ): ReasonRequest {
   return {
-    title: translate(operator, "dialogs.dismissTitle", {
-      name: report.server.name,
-    }),
+    title: translate(operator, "dialogs.dismissTitle", { name: report.name }),
     label: translate(operator, "dialogs.dismissNote"),
     field: "note",
     required: false,

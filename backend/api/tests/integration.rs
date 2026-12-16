@@ -51,6 +51,7 @@ mod push;
 mod reactions;
 mod read_sync;
 mod replies;
+mod reports;
 mod roles;
 mod server_icons;
 mod servers;

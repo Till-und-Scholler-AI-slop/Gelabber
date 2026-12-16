@@ -1668,7 +1668,9 @@ macro_rules! written_from {
 }
 pub(crate) use written_from;
 
-async fn message_for(
+/// Message `message_id` as `user_id` reads it, and the channel access it is
+/// read through; `404` when the caller may not read it.
+pub(crate) async fn message_for(
     db: &PgPool,
     message_id: Uuid,
     user_id: Uuid,

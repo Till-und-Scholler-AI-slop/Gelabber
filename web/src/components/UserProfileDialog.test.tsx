@@ -1,12 +1,26 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { renderToStaticMarkup } from "react-dom/server";
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { scopeGeneration } from "../auth/scope.ts";
+import type { User } from "../auth/types.ts";
 import type { PublicProfile } from "../auth/types.ts";
 import { profileKeys } from "../profile/queries.ts";
 import { UserProfileDialog } from "./UserProfileDialog.tsx";
 import { withCard } from "./profileStyle.ts";
+
+// Server rendering reads a store's initial state, so the signed-in user
+// comes from here.
+const session = vi.hoisted(() => ({ user: null as User | null }));
+vi.mock("../auth/store.ts", async (importOriginal) => {
+  const real = await importOriginal<typeof import("../auth/store.ts")>();
+  const useSession = Object.assign(
+    <T,>(select: (state: ReturnType<typeof real.useSession.getState>) => T) =>
+      select({ ...real.useSession.getState(), user: session.user }),
+    real.useSession,
+  );
+  return { ...real, useSession };
+});
 
 const PEER = "22222222-2222-4222-8222-222222222222";
 const OTHER = "33333333-3333-4333-8333-333333333333";
@@ -71,6 +85,32 @@ describe("DM peer profile dialog", () => {
     expect(html).toContain("<h3>Bob</h3>");
     expect(html).toContain("Abwesend");
     expect(html).not.toContain("Über mich");
+  });
+
+  afterEach(() => {
+    session.user = null;
+  });
+
+  it("offers Melden right after Blockieren, not on my own profile", () => {
+    const actions = (html: string) =>
+      [...html.matchAll(/<button[^>]*>([^<]+)<\/button>/g)].map((m) => m[1]);
+    expect(actions(render())).toEqual(
+      expect.arrayContaining(["Blockieren", "Melden"]),
+    );
+    const shown = actions(render());
+    expect(shown.indexOf("Melden")).toBe(shown.indexOf("Blockieren") + 1);
+
+    session.user = {
+      id: PEER,
+      email: "bob@example.com",
+      name: "Bob",
+      avatar_url: null,
+      created_at: "2026-01-01T00:00:00.000Z",
+      locale: "de",
+    };
+    const mine = actions(render());
+    expect(mine).not.toContain("Melden");
+    expect(mine).not.toContain("Blockieren");
   });
 
   it("fills in the fetched card", () => {

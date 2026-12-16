@@ -36,6 +36,21 @@ describe("message action sheet", () => {
     expect(html).toContain('title="Löschen (Umschalt: ohne Nachfrage)"');
   });
 
+  it("puts Nachricht melden after the link, before delete", () => {
+    const html = renderToStaticMarkup(
+      <MessageActionItems
+        actions={{ copy: noop, report: noop, remove: noop }}
+        onDone={noop}
+      />,
+    );
+    expect(labels(html)).toEqual([
+      "Text kopieren",
+      "Nachricht melden",
+      "Löschen",
+    ]);
+    expect(html.indexOf("<hr")).toBeLessThan(html.indexOf("Nachricht melden"));
+  });
+
   it("leaves out what the viewer may not do", () => {
     const html = renderToStaticMarkup(
       <MessageActionItems actions={{ copy: noop }} onDone={noop} />,

@@ -266,6 +266,13 @@ pub enum ChatRequest {
     },
     /// The DM header's person (`UserProfileDialog`).
     Profile { user: Uuid },
+    /// The message menu's "Nachricht melden" (GEL-131): `name` is the
+    /// author's.
+    Report {
+        message: Uuid,
+        author: Uuid,
+        name: String,
+    },
 }
 
 /// Opens `channel` at `message` when its page shows next: a loaded

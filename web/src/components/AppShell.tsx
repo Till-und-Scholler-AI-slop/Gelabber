@@ -50,6 +50,7 @@ import { SessionRecoveryNotice } from "./SessionRecoveryNotice.tsx";
 import { useT } from "../i18n/catalog.ts";
 import { shell } from "../i18n/catalogs/shell.ts";
 import { useOutbox } from "../messages/queries.ts";
+import { ReportHost } from "../reports/ReportDialog.tsx";
 
 function AuthenticatedRealtime() {
   useAuthenticatedSubscriptions();
@@ -155,6 +156,7 @@ export function AppShell() {
         <NotificationSettingsHost key={`notifications-${user.id}`} />
       ) : null}
       {user ? <InvitePromptHost /> : null}
+      {user ? <ReportHost key={`report-${user.id}`} /> : null}
       {user ? <FeedbackDialog key={`feedback-${user.id}`} /> : null}
       {user ? <FloatingLiveHost shownChannel={shownChannel} /> : null}
       {user ? <VoiceSessionControls /> : null}

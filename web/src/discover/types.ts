@@ -76,13 +76,3 @@ export type JoinRequest = {
   message: string;
   created_at: string;
 };
-
-/** The reasons of operator's `POST /api/servers/{id}/reports`. */
-export type ReportReason =
-  "spam" | "harassment" | "sexual" | "illegal" | "other";
-
-export type ReportInput = {
-  reason: ReportReason;
-  /** Required for `other`. */
-  details?: string;
-};

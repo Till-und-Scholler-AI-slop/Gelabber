@@ -91,8 +91,10 @@ async fn an_operator_gets_the_area_bootstrap(pool: PgPool) {
     let tom_id: Uuid = tom.user_id().parse().unwrap();
     let lena_id: Uuid = lena.user_id().parse().unwrap();
     sqlx::query(
-        "INSERT INTO reports (server_id, reporter_id, reason, details, snapshot) \
-         VALUES ($1, $2, 'spam', '', '{\"name\":\"Abend\"}'), ($1, $3, 'other', 'x', NULL)",
+        "INSERT INTO reports \
+             (target_kind, target_id, server_id, reporter_id, reason, details, snapshot) \
+         VALUES ('server', $1, $1, $2, 'spam', '', '{\"name\":\"Abend\"}'), \
+                ('server', $1, $1, $3, 'other', 'x', NULL)",
     )
     .bind(sid)
     .bind(tom_id)
@@ -237,17 +239,23 @@ async fn reports_take_only_the_known_reasons(pool: PgPool) {
         .await;
     let sid: Uuid = server.body["id"].as_str().unwrap().parse().unwrap();
     for reason in ["spam", "harassment", "sexual", "illegal", "other"] {
-        sqlx::query("INSERT INTO reports (server_id, reason) VALUES ($1, $2)")
-            .bind(sid)
-            .bind(reason)
-            .execute(&pool)
-            .await
-            .unwrap_or_else(|err| panic!("{reason}: {err}"));
-    }
-    let refused = sqlx::query("INSERT INTO reports (server_id, reason) VALUES ($1, 'abuse')")
+        sqlx::query(
+            "INSERT INTO reports (target_kind, target_id, server_id, reason) \
+             VALUES ('server', $1, $1, $2)",
+        )
         .bind(sid)
+        .bind(reason)
         .execute(&pool)
-        .await;
+        .await
+        .unwrap_or_else(|err| panic!("{reason}: {err}"));
+    }
+    let refused = sqlx::query(
+        "INSERT INTO reports (target_kind, target_id, server_id, reason) \
+         VALUES ('server', $1, $1, 'abuse')",
+    )
+    .bind(sid)
+    .execute(&pool)
+    .await;
     assert!(refused.is_err());
 }
 
@@ -1619,8 +1627,8 @@ async fn post_message(client: &mut Client, channel: &str, text: &str) -> String 
 
 async fn report(pool: &PgPool, server: &str, reporter: &str) -> Uuid {
     sqlx::query_scalar(
-        "INSERT INTO reports (server_id, reporter_id, reason) VALUES ($1, $2, 'spam') \
-         RETURNING id",
+        "INSERT INTO reports (target_kind, target_id, server_id, reporter_id, reason) \
+         VALUES ('server', $1, $1, $2, 'spam') RETURNING id",
     )
     .bind(Uuid::parse_str(server).unwrap())
     .bind(Uuid::parse_str(reporter).unwrap())
@@ -2523,6 +2531,8 @@ async fn operators_list_and_resolve_reports(pool: PgPool) {
     assert_eq!(res.body["total"], 3);
     assert_eq!(ids(&res), [first.clone(), second.clone(), third.clone()]);
     let row = &res.body["reports"][1];
+    assert_eq!(row["kind"], "server");
+    assert_eq!(row["target_id"], runde.id.as_str());
     assert_eq!(
         row["server"],
         json!({

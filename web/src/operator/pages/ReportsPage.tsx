@@ -1,12 +1,16 @@
-// "Meldungen": reported servers, the open ones oldest first. A report is
-// closed without action here, or by taking its server out of the directory
-// or blocking it, which closes all of the server's open reports. A report
-// filed from the directory also shows the listing as it was then.
+// "Meldungen": reported servers, messages and people, the open ones oldest
+// first. A report is closed without action here; a server's also by taking
+// it out of the directory or blocking it, which closes all of the server's
+// open reports. A report filed from the directory shows the listing as it
+// was then; a message's or a person's always shows what the reporter saw
+// (GEL-131), as the message may be edited or gone by now.
 
 import { useNavigate } from "@tanstack/react-router";
 import { useId, useLayoutEffect, useRef, useState } from "react";
 
+import { Avatar } from "../../components/Avatar.tsx";
 import { LoadError } from "../../components/LoadError.tsx";
+import { isPlainClick } from "../../components/plainClick.ts";
 import { Badge } from "../../components/ui/Badge.tsx";
 import { ChipGroup } from "../../components/ui/ChipGroup.tsx";
 import { SkeletonRows } from "../../components/ui/Skeleton.tsx";
@@ -14,7 +18,7 @@ import { useT } from "../../i18n/catalog.ts";
 import { operator } from "../../i18n/catalogs/operator.ts";
 import { formatDate } from "../../i18n/format.ts";
 import { OperatorPageFrame } from "../OperatorPageFrame.tsx";
-import { formatLanguage, formatWhen } from "../format.ts";
+import { conversationPath, formatLanguage, formatWhen } from "../format.ts";
 import { usePaging } from "../paging.ts";
 import { Pager, RowMenuButton, ServerName } from "../parts.tsx";
 import { useOperatorReports } from "../queries.ts";
@@ -24,7 +28,13 @@ import {
   useServerActions,
   type ReportHandlers,
 } from "../serverActions.tsx";
-import type { Report, ReportListStatus, ReportSnapshot } from "../types.ts";
+import type {
+  AccountReportSnapshot,
+  ListingReportSnapshot,
+  MessageReportSnapshot,
+  Report,
+  ReportListStatus,
+} from "../types.ts";
 
 const REPORT_FILTERS = [
   "open",
@@ -46,24 +56,50 @@ export function ReportsPage() {
   );
 
   const handlers = (report: Report): ReportHandlers => {
-    const target = {
-      id: report.server.id,
-      name: report.server.name,
-      directory: report.server.directory,
-      blocked: report.server.blocked,
-    };
-    const server = actions.handlers(target);
-    return {
-      open: () =>
-        void navigate({
-          to: "/operator/$page",
-          params: { page: "servers" },
-          search: { q: report.server.name },
-        }),
-      dismiss: () => actions.ask(dismissRequest(report, actions.refresh)),
-      delist: server.delist,
-      block: server.block,
-    };
+    const dismiss = () =>
+      actions.ask(
+        dismissRequest(
+          { id: report.id, name: targetName(report) },
+          actions.refresh,
+        ),
+      );
+    switch (report.kind) {
+      case "server": {
+        const server = actions.handlers({
+          id: report.server.id,
+          name: report.server.name,
+          directory: report.server.directory,
+          blocked: report.server.blocked,
+        });
+        return {
+          open: () =>
+            void navigate({
+              to: "/operator/$page",
+              params: { page: "servers" },
+              search: { q: report.server.name },
+            }),
+          dismiss,
+          delist: server.delist,
+          block: server.block,
+        };
+      }
+      case "message":
+        return {
+          open: () =>
+            void navigate({ href: conversationPath(report.snapshot) }),
+          dismiss,
+        };
+      case "account":
+        return {
+          open: () =>
+            void navigate({
+              to: "/operator/$page",
+              params: { page: "accounts" },
+              search: { q: report.snapshot.name },
+            }),
+          dismiss,
+        };
+    }
   };
 
   return (
@@ -121,7 +157,7 @@ export function ReportTable({
     <table className="operator-table operator-table--reports">
       <thead>
         <tr>
-          <th scope="col">{t("reports.column.server")}</th>
+          <th scope="col">{t("reports.column.target")}</th>
           <th scope="col">{column.reason}</th>
           <th scope="col">{column.details}</th>
           <th scope="col">{column.reporter}</th>
@@ -135,26 +171,14 @@ export function ReportTable({
         {reports.map((report) => (
           <tr key={report.id}>
             <th scope="row" className="is-title">
-              <ServerName
-                server={report.server}
-                badge={
-                  report.server.blocked ? (
-                    <Badge tone="danger">{t("servers.blocked")}</Badge>
-                  ) : null
-                }
-              />
+              <ReportTarget report={report} />
             </th>
             <td data-label={column.reason}>
               {t(`reports.reason.${report.reason}`)}
             </td>
             <td data-label={column.details} className="is-details">
               <Details text={report.details} />
-              {report.snapshot ? (
-                <SnapshotToggle
-                  snapshot={report.snapshot}
-                  reportedAt={report.created_at}
-                />
-              ) : null}
+              <TargetSnapshot report={report} />
             </td>
             <td data-label={column.reporter}>
               {report.reporter?.name ?? (
@@ -179,7 +203,7 @@ export function ReportTable({
             </td>
             <td className="is-menu">
               <RowMenuButton
-                label={t("reports.menuLabel", { name: report.server.name })}
+                label={t("reports.menuLabel", { name: targetName(report) })}
                 entries={menu(report)}
               />
             </td>
@@ -187,6 +211,226 @@ export function ReportTable({
         ))}
       </tbody>
     </table>
+  );
+}
+
+/** What a report is about, by name: the server, or the person. */
+function targetName(report: Report): string {
+  switch (report.kind) {
+    case "server":
+      return report.server.name;
+    case "message":
+      return report.snapshot.author.name;
+    case "account":
+      return report.snapshot.name;
+  }
+}
+
+/** The row's title: the server, or the person and where they were. */
+function ReportTarget({ report }: { report: Report }) {
+  const t = useT(operator);
+  switch (report.kind) {
+    case "server":
+      return (
+        <ServerName
+          server={report.server}
+          badge={
+            report.server.blocked ? (
+              <Badge tone="danger">{t("servers.blocked")}</Badge>
+            ) : null
+          }
+        />
+      );
+    case "message": {
+      const { author, server, channel } = report.snapshot;
+      return (
+        <>
+          <Person name={author.name} avatarUrl={author.avatar_url} />
+          <span className="operator-report-place operator-muted">
+            {server
+              ? t("reports.place.channel", {
+                  server: server.name,
+                  channel: channel.name ?? "",
+                })
+              : t("reports.place.dm")}
+          </span>
+        </>
+      );
+    }
+    case "account":
+      return (
+        <>
+          <Person
+            name={report.snapshot.name}
+            avatarUrl={report.snapshot.avatar_url}
+          />
+          <span className="operator-report-place operator-muted">
+            {t("reports.place.account")}
+          </span>
+        </>
+      );
+  }
+}
+
+function Person({
+  name,
+  avatarUrl,
+}: {
+  name: string;
+  avatarUrl: string | null;
+}) {
+  return (
+    <span className="operator-person">
+      <Avatar name={name} url={avatarUrl} decorative />
+      <span className="operator-server-name">{name}</span>
+    </span>
+  );
+}
+
+/**
+ * What was reported as the reporter saw it: a message or a profile always,
+ * a server's listing on request when the report came from the directory.
+ */
+function TargetSnapshot({ report }: { report: Report }) {
+  switch (report.kind) {
+    case "server":
+      return report.snapshot ? (
+        <SnapshotToggle
+          snapshot={report.snapshot}
+          reportedAt={report.created_at}
+        />
+      ) : null;
+    case "message":
+      return (
+        <MessageSnapshot
+          snapshot={report.snapshot}
+          reportedAt={report.created_at}
+        />
+      );
+    case "account":
+      return (
+        <AccountSnapshot
+          snapshot={report.snapshot}
+          reportedAt={report.created_at}
+        />
+      );
+  }
+}
+
+const atMinute = (iso: string) =>
+  formatDate(iso, { dateStyle: "medium", timeStyle: "short" });
+
+/** "–", read out as "keine Angabe". */
+function None() {
+  const t = useT(operator);
+  return (
+    <>
+      <span aria-hidden="true">{t("cell.none")}</span>
+      <span className="sr-only">{t("cell.noneLabel")}</span>
+    </>
+  );
+}
+
+/**
+ * The message when it was reported: when it was sent, its text and the
+ * names of its files, and the way to its conversation.
+ */
+export function MessageSnapshot({
+  snapshot,
+  reportedAt,
+}: {
+  snapshot: MessageReportSnapshot;
+  reportedAt: string;
+}) {
+  const t = useT(operator);
+  const navigate = useNavigate();
+  const path = conversationPath(snapshot);
+  return (
+    <div className="operator-snapshot">
+      <p className="operator-snapshot-title">
+        {t("reports.messageSnapshot.title", { when: atMinute(reportedAt) })}
+      </p>
+      <dl>
+        <div>
+          <dt>{t("reports.messageSnapshot.sent")}</dt>
+          <dd>
+            <time dateTime={snapshot.created_at}>
+              {atMinute(snapshot.created_at)}
+            </time>
+            {snapshot.edited_at ? (
+              <>
+                {" "}
+                <span
+                  className="operator-muted"
+                  title={atMinute(snapshot.edited_at)}
+                >
+                  ({t("reports.messageSnapshot.edited")})
+                </span>
+              </>
+            ) : null}
+          </dd>
+        </div>
+        <div>
+          <dt>{t("reports.messageSnapshot.text")}</dt>
+          <dd>
+            <Details text={snapshot.content} />
+          </dd>
+        </div>
+        {snapshot.attachments.length > 0 ? (
+          <div>
+            <dt>{t("reports.messageSnapshot.attachments")}</dt>
+            <dd>{snapshot.attachments.join(", ")}</dd>
+          </div>
+        ) : null}
+      </dl>
+      <a
+        className="operator-more operator-snapshot-toggle"
+        href={path}
+        onClick={(event) => {
+          if (!isPlainClick(event)) return;
+          event.preventDefault();
+          void navigate({ href: path });
+        }}
+      >
+        {t("reports.menu.open.message")}
+      </a>
+    </div>
+  );
+}
+
+/** The profile when it was reported; its name and picture head the row. */
+export function AccountSnapshot({
+  snapshot,
+  reportedAt,
+}: {
+  snapshot: AccountReportSnapshot;
+  reportedAt: string;
+}) {
+  const t = useT(operator);
+  const rows = [
+    ["reports.accountSnapshot.pronouns", snapshot.pronouns],
+    ["reports.accountSnapshot.status", snapshot.status_text],
+  ] as const;
+  return (
+    <div className="operator-snapshot">
+      <p className="operator-snapshot-title">
+        {t("reports.accountSnapshot.title", { when: atMinute(reportedAt) })}
+      </p>
+      <dl>
+        {rows.map(([label, value]) => (
+          <div key={label}>
+            <dt>{t(label)}</dt>
+            <dd>{value?.trim() ? value : <None />}</dd>
+          </div>
+        ))}
+        <div>
+          <dt>{t("reports.accountSnapshot.bio")}</dt>
+          <dd>
+            <Details text={snapshot.bio ?? ""} />
+          </dd>
+        </div>
+      </dl>
+    </div>
   );
 }
 
@@ -240,13 +484,7 @@ function Details({ text }: { text: string }) {
     if (element && !open)
       setOverflows(element.scrollHeight > element.clientHeight + 1);
   }, [text, open]);
-  if (!text.trim())
-    return (
-      <>
-        <span aria-hidden="true">{t("cell.none")}</span>
-        <span className="sr-only">{t("cell.noneLabel")}</span>
-      </>
-    );
+  if (!text.trim()) return <None />;
   return (
     <>
       <p ref={box} className={`operator-details${open ? " is-open" : ""}`}>
@@ -271,7 +509,7 @@ function SnapshotToggle({
   snapshot,
   reportedAt,
 }: {
-  snapshot: ReportSnapshot;
+  snapshot: ListingReportSnapshot;
   reportedAt: string;
 }) {
   const t = useT(operator);
@@ -305,18 +543,14 @@ export function ListingSnapshot({
   reportedAt,
 }: {
   id?: string;
-  snapshot: ReportSnapshot;
+  snapshot: ListingReportSnapshot;
   reportedAt: string;
 }) {
   const t = useT(operator);
-  const when = formatDate(reportedAt, {
-    dateStyle: "medium",
-    timeStyle: "short",
-  });
   return (
     <div id={id} className="operator-snapshot">
       <p className="operator-snapshot-title">
-        {t("reports.snapshot.title", { when })}
+        {t("reports.snapshot.title", { when: atMinute(reportedAt) })}
       </p>
       <dl>
         <div>
@@ -326,14 +560,7 @@ export function ListingSnapshot({
         <div>
           <dt>{t("reports.snapshot.description")}</dt>
           <dd className="operator-snapshot-text">
-            {snapshot.description.trim() ? (
-              snapshot.description
-            ) : (
-              <>
-                <span aria-hidden="true">{t("cell.none")}</span>
-                <span className="sr-only">{t("cell.noneLabel")}</span>
-              </>
-            )}
+            {snapshot.description.trim() ? snapshot.description : <None />}
           </dd>
         </div>
         <div>

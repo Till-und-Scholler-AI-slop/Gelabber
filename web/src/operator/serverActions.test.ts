@@ -150,6 +150,7 @@ describe("server row menu", () => {
 
 describe("report row menu", () => {
   const report = {
+    kind: "server" as const,
     status: "open" as const,
     server: {
       id: "s1",
@@ -199,6 +200,33 @@ describe("report row menu", () => {
         ),
       ),
     ).not.toContain("Server sperren");
+  });
+
+  it("leads to a message's conversation or to the account, and closes it one way", () => {
+    for (const [kind, label] of [
+      ["message", "Zur Unterhaltung"],
+      ["account", "Zum Konto"],
+    ] as const) {
+      const actions = on();
+      const entries = reportMenuEntries(
+        { kind, status: "open", server: null },
+        actions,
+      );
+      expect(labels(entries)).toEqual([
+        label,
+        "separator",
+        "Erledigt ohne Folgen",
+      ]);
+      pick(entries, label).onSelect();
+      pick(entries, "Erledigt ohne Folgen").onSelect();
+      expect(actions.open).toHaveBeenCalledOnce();
+      expect(actions.dismiss).toHaveBeenCalledOnce();
+      expect(
+        labels(
+          reportMenuEntries({ kind, status: "dismissed", server: null }, on()),
+        ),
+      ).toEqual([label]);
+    }
   });
 });
 
@@ -280,18 +308,12 @@ describe("server actions", () => {
 
   it("resolves a report without action, with or without a note", async () => {
     const refresh = vi.fn();
-    const report = {
-      id: "r1",
-      server: {
-        id: "s1",
-        name: "Filmclub",
-        icon_url: null,
-        blocked: false,
-        directory: "off" as const,
-      },
-    };
-    const request = dismissRequest(report, refresh);
-    expect(request).toMatchObject({ field: "note", required: false });
+    const request = dismissRequest({ id: "r1", name: "Filmclub" }, refresh);
+    expect(request).toMatchObject({
+      title: "Meldung zu Filmclub ohne Folgen erledigen?",
+      field: "note",
+      required: false,
+    });
     await request.submit("");
     expect(fixture.api.resolveReport).toHaveBeenLastCalledWith("r1", {
       status: "dismissed",
