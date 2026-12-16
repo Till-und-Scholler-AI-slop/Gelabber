@@ -28,6 +28,7 @@ use crate::state::AppState;
 use crate::storage::StoreError;
 
 use super::access;
+use super::audit::{self, Action, Entry};
 use super::membership::{self, Membership};
 use super::permissions::Permission;
 use super::{ServerRow, ServerView};
@@ -210,6 +211,15 @@ async fn stage<'a>(
         .icon_url
         .as_deref()
         .filter(|old| Some(*old) != url);
+    // Removing an icon the server does not have changes nothing to log.
+    let action = match (url, previous) {
+        (Some(_), _) => Some(Action::ServerIcon),
+        (None, Some(_)) => Some(Action::ServerIconRemove),
+        (None, None) => None,
+    };
+    if let Some(action) = action {
+        audit::record(&mut tx, server_id, user_id, Entry::new(action)).await?;
+    }
     let replaced = schedule_removal(&mut tx, server_id, previous).await?;
     Ok((tx, Membership { server, ..member }, replaced))
 }

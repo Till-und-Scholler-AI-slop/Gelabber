@@ -1912,3 +1912,57 @@ async fn a_blocked_name_neither_joins_nor_asks(pool: PgPool) {
     let res = join(&mut lena, filmclub).await;
     assert_eq!(res.status, StatusCode::OK, "{}", res.body);
 }
+
+/// Each save of the form writes a `server.listing` entry with the fields it
+/// changed (GEL-140), the first against the defaults; a save that changes
+/// nothing or is refused writes none.
+#[sqlx::test]
+async fn saving_the_form_is_logged(pool: PgPool) {
+    let state = directory_state(pool);
+    let mut ada = registered(&state, "ada@example.test", "Ada").await;
+    let mut bob = registered(&state, "bob@example.test", "Bob").await;
+    let server = create_server(&mut ada, "Filmclub").await;
+    invite_and_join(&mut ada, &mut bob, server).await;
+    let unlisted = json!({
+        "listed": false,
+        "description": "",
+        "language": "en",
+        "join_mode": "request",
+    });
+
+    let res = put_listing(&mut bob, server, unlisted.clone()).await;
+    assert_eq!(res.status, StatusCode::FORBIDDEN, "{}", res.body);
+    let res = put_listing(&mut ada, server, json!({ "language": "en" })).await;
+    assert_eq!(res.status, StatusCode::UNPROCESSABLE_ENTITY, "{}", res.body);
+    for _ in 0..2 {
+        let res = put_listing(&mut ada, server, unlisted.clone()).await;
+        assert_eq!(res.status, StatusCode::OK, "{}", res.body);
+    }
+    let res = put_listing(
+        &mut ada,
+        server,
+        json!({
+            "listed": true,
+            "description": "Kino",
+            "language": "en",
+            "join_mode": "open",
+        }),
+    )
+    .await;
+    assert_eq!(res.status, StatusCode::OK, "{}", res.body);
+
+    let log = crate::server_audit::entries(&mut ada, &server.to_string(), "server").await;
+    let changes: Vec<&Value> = log.iter().map(|e| &e["changes"]).collect();
+    assert_eq!(
+        changes,
+        [
+            &json!({
+                "listed": { "old": false, "new": true },
+                "description": { "old": "", "new": "Kino" },
+                "join_mode": { "old": "request", "new": "open" },
+            }),
+            &json!({ "language": { "old": null, "new": "en" } }),
+        ]
+    );
+    assert!(log.iter().all(|e| e["action"] == "server.listing"));
+}

@@ -649,6 +649,27 @@
   display: flex;
   gap: 8px;
 }
+/* Audit-Log (GEL-140): the filters above the list; an entry's change
+   lines and reason under its sentence. */
+.server-audit-filters {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(12rem, 1fr));
+  gap: 12px 16px;
+}
+.server-audit-row {
+  align-items: flex-start;
+}
+.server-audit-sentence {
+  font: var(--lr-type-ui);
+  overflow-wrap: anywhere;
+}
+.server-audit-changes,
+.server-audit-reason {
+  font: var(--lr-type-meta);
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+  white-space: pre-line;
+}
 /* The width of a member row's "…" (a small IconButton), where it has none. */
 .server-settings-row__menu-slot {
   flex-shrink: 0;

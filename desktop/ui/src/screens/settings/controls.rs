@@ -1075,6 +1075,9 @@ pub struct Confirm {
     pub label: String,
     /// `tone: "neutral"`: a primary confirm button instead of danger.
     pub neutral: bool,
+    /// A kick or ban: the reason typed so far, for the audit log
+    /// (GEL-140); `None` asks for none.
+    pub reason: Option<String>,
 }
 
 impl Confirm {
@@ -1085,14 +1088,37 @@ impl Confirm {
             message: message.map(str::to_owned),
             label: label.into(),
             neutral: false,
+            reason: None,
         }
     }
+
+    /// A kick or ban: [`Confirm::danger`] with the optional reason field;
+    /// [`answer_with_reason`] reads it back.
+    pub fn moderation(
+        key: &str,
+        title: impl Into<String>,
+        message: Option<&str>,
+        label: &str,
+    ) -> Self {
+        Self {
+            reason: Some(String::new()),
+            ..Self::danger(key, title, message, label)
+        }
+    }
+}
+
+/// An answered question: its key, yes or no, and the reason typed.
+#[derive(Clone)]
+struct Answered {
+    key: String,
+    yes: bool,
+    reason: Option<String>,
 }
 
 #[derive(Clone, Default)]
 struct ConfirmSlot {
     open: Option<Confirm>,
-    answered: Option<(String, bool)>,
+    answered: Option<Answered>,
 }
 
 fn confirm_slot(ctx: &egui::Context) -> Arc<Mutex<ConfirmSlot>> {
@@ -1113,10 +1139,18 @@ pub fn ask(ctx: &egui::Context, confirm: Confirm) {
 
 /// The answer to the question asked with `key`, once, when there is one.
 pub fn answer(ctx: &egui::Context, key: &str) -> Option<bool> {
+    answer_with_reason(ctx, key).map(|(yes, _)| yes)
+}
+
+/// [`answer`] with the reason typed into a [`Confirm::moderation`].
+pub fn answer_with_reason(ctx: &egui::Context, key: &str) -> Option<(bool, String)> {
     let slot = confirm_slot(ctx);
     let mut s = slot.lock();
-    if s.answered.as_ref().is_some_and(|(k, _)| k == key) {
-        return s.answered.take().map(|(_, a)| a);
+    if s.answered.as_ref().is_some_and(|a| a.key == key) {
+        return s
+            .answered
+            .take()
+            .map(|a| (a.yes, a.reason.unwrap_or_default()));
     }
     None
 }
@@ -1127,7 +1161,11 @@ pub fn answer_for_test(ctx: &egui::Context, key: &str, yes: bool) {
     let slot = confirm_slot(ctx);
     let mut s = slot.lock();
     s.open = None;
-    s.answered = Some((key.to_owned(), yes));
+    s.answered = Some(Answered {
+        key: key.to_owned(),
+        yes,
+        reason: None,
+    });
 }
 
 /// The question open now, as its dialog shows it.
@@ -1143,24 +1181,44 @@ pub fn asking(ctx: &egui::Context) -> bool {
 
 /// Draws the open question (ConfirmHost). Call once per frame.
 pub fn show_confirm(ctx: &egui::Context) {
+    use crate::screens::shell::overlays::confirm;
     let slot = confirm_slot(ctx);
-    let Some(q) = slot.lock().open.clone() else {
+    let Some(mut q) = slot.lock().open.clone() else {
         return;
     };
     // The workspace's ConfirmDialog: starts on "Abbrechen" unless neutral,
     // so Enter answers with the focused button.
-    let result = crate::screens::shell::overlays::confirm::dialog(
-        ctx,
-        &q.title,
-        q.message.as_deref(),
-        &q.label,
-        q.neutral,
-        false,
-    );
-    if let Some(a) = result {
-        let mut s = slot.lock();
-        s.open = None;
-        s.answered = Some((q.key, a));
+    let result = match &mut q.reason {
+        Some(reason) => {
+            confirm::moderation_dialog(ctx, &q.title, q.message.as_deref(), &q.label, reason, false)
+        }
+        None => confirm::dialog(
+            ctx,
+            &q.title,
+            q.message.as_deref(),
+            &q.label,
+            q.neutral,
+            false,
+        ),
+    };
+    let mut s = slot.lock();
+    match result {
+        Some(yes) => {
+            s.open = None;
+            s.answered = Some(Answered {
+                key: q.key,
+                yes,
+                reason: q.reason,
+            });
+        }
+        // The reason typed this frame stays with the open question.
+        None => {
+            if let Some(open) = &mut s.open
+                && open.key == q.key
+            {
+                open.reason = q.reason;
+            }
+        }
     }
 }
 

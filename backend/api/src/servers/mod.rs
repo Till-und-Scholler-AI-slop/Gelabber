@@ -10,6 +10,7 @@
 //! two role lists, who sees it and who writes or speaks in it (GEL-92).
 
 pub mod access;
+pub mod audit;
 pub mod channel;
 pub mod icon;
 pub mod invite;
@@ -41,6 +42,7 @@ use crate::json::Body;
 use crate::path::Id;
 use crate::state::AppState;
 
+use self::audit::{Action, Changes, Entry};
 use self::channel::{Category, Channel, ChannelKind};
 use self::joins::JoinedVia;
 use self::membership::{Membership, Role};
@@ -55,6 +57,7 @@ pub fn router() -> Router<AppState> {
         )
         .route("/api/servers/{id}/leave", post(leave_server))
         .route("/api/servers/{id}/transfer", post(transfer_server))
+        .merge(audit::router())
         .merge(channel::router())
         .merge(icon::router())
         .merge(invite::router())
@@ -457,6 +460,20 @@ async fn update_server(
         let after = access::snapshot(&mut tx, server_id).await?;
         access::after_change(&state, server_id, before, &after).await?;
     }
+    let changes = Changes::default()
+        .field("name", &member.server.name, &server.name)
+        .field(
+            "permissions",
+            member.server.member_permissions,
+            server.member_permissions,
+        );
+    audit::record(
+        &mut tx,
+        server_id,
+        user.id,
+        Entry::new(Action::ServerUpdate).changes(changes),
+    )
+    .await?;
     tx.commit().await?;
     if before.is_some() {
         access::announce(&state, server_id).await;
@@ -634,6 +651,13 @@ async fn transfer_server(
             .revoke_voice_access(&[user.id], server_id)
             .await?;
     }
+    audit::record(
+        &mut tx,
+        server_id,
+        user.id,
+        Entry::new(Action::ServerTransfer).user(target_id),
+    )
+    .await?;
     tx.commit().await?;
     announce_owner(&state, server_id, user.id, target_id).await;
     Ok(Json(Membership { server, ..member }.into()))

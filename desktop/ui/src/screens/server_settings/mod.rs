@@ -1,7 +1,8 @@
 //! Server settings (web pages/ServerSettingsPage.tsx, settings.css): name
-//! and icon, roles, invites, safety, members, bans and the danger zone,
-//! each for whom [`sections`] shows it.
+//! and icon, roles, invites, safety, members, bans, the audit log and the
+//! danger zone, each for whom [`sections`] shows it.
 
+mod audit;
 mod directory;
 mod hierarchy;
 mod members;
@@ -130,7 +131,7 @@ const PERMISSIONS: [(Permission, Text, Text); 18] = [
 ];
 
 /// Each section's label; the ids stay German, as the web's URL fragments.
-const SECTIONS: [(&str, Text); 8] = [
+const SECTIONS: [(&str, Text); 9] = [
     ("allgemein", texts::section_general),
     ("rollen", texts::section_roles),
     ("einladungen", texts::section_invites),
@@ -138,6 +139,7 @@ const SECTIONS: [(&str, Text); 8] = [
     ("verzeichnis", texts::section_directory),
     ("mitglieder", texts::section_members),
     ("sperren", texts::section_bans),
+    ("protokoll", texts::section_audit),
     ("gefahrenzone", texts::section_danger),
 ];
 
@@ -150,8 +152,8 @@ const SECTIONS: [(&str, Text); 8] = [
 /// (the listing) and `moderate_members` (the join requests) see
 /// Verzeichnis, after Einladungen, once the instance answered whether it
 /// runs a directory: switched off, the section only says so (GEL-219).
-/// `directory` is that answer. The owner holds every right, as the web's
-/// `can`.
+/// `directory` is that answer. Either right shows the audit log (GEL-140).
+/// The owner holds every right, as the web's `can`.
 fn sections(server: &Server, directory: Option<bool>) -> Vec<&'static str> {
     let manage = server.can(Permission::ManageServer);
     let moderate = server.role == Role::Owner || server.can(Permission::ModerateMembers);
@@ -165,6 +167,9 @@ fn sections(server: &Server, directory: Option<bool>) -> Vec<&'static str> {
     out.push("mitglieder");
     if moderate {
         out.push("sperren");
+    }
+    if manage || moderate {
+        out.push("protokoll");
     }
     out.push("gefahrenzone");
     out
@@ -231,6 +236,8 @@ struct State {
     members: members::Members,
     /// Sicherheit, and who Mitglieder marks for a blocked word.
     safety: safety::Safety,
+    /// Audit-Log: the entries read so far and the filters.
+    audit: audit::Audit,
 }
 
 /// How far below the anchor row a heading may sit and still count as
@@ -398,8 +405,9 @@ pub fn page(ui: &mut Ui, app: &mut AppCtx, server: Uuid) {
         shown.retain(|id| *id != "gefahrenzone");
     }
     let safety_served = safety::served(app.client.http().server_version().as_deref());
+    // Sicherheit (GEL-154) and the audit log (GEL-140) came with v0.20.
     if !safety_served {
-        shown.retain(|id| *id != "sicherheit");
+        shown.retain(|id| !matches!(*id, "sicherheit" | "protokoll"));
     }
     let shows = |id: &str| shown.contains(&id);
     let languages = if directory_on && shows("verzeichnis") {
@@ -431,6 +439,7 @@ pub fn page(ui: &mut Ui, app: &mut AppCtx, server: Uuid) {
         directory_on && shows("verzeichnis"),
         owner,
     );
+    audit::poll_loads(app, &mut s.audit, server, shows("protokoll"));
     let requests = s.directory.pending();
     safety::poll_loads(
         ui,
@@ -606,6 +615,16 @@ pub fn page(ui: &mut Ui, app: &mut AppCtx, server: Uuid) {
                 st,
             );
             bans(&mut col, app, st);
+        }
+        if shows("protokoll") {
+            section(
+                &mut col,
+                "protokoll",
+                texts::section_audit(),
+                Some(texts::audit_hint()),
+                st,
+            );
+            audit::section(&mut col, app, &mut st.audit, &detail);
         }
         // The owner's rows each say what they do (#519); members keep the
         // section's sentence.
@@ -855,17 +874,21 @@ fn poll_loads(
     }
     // Kick and ban answers, then the server detail reloads by itself.
     if let Some(user) = s.target {
-        if let Some(true) = controls::answer(ui.ctx(), &format!("kick:{user}")) {
-            app.client.kick(id, user);
+        if let Some((true, reason)) =
+            controls::answer_with_reason(ui.ctx(), &format!("kick:{user}"))
+        {
+            app.client.kick(id, user, reason);
             s.target = None;
-        } else if let Some(true) = controls::answer(ui.ctx(), &format!("ban:{user}")) {
+        } else if let Some((true, reason)) =
+            controls::answer_with_reason(ui.ctx(), &format!("ban:{user}"))
+        {
             // Not the client's op: a list fetched beside it raced the ban.
             let http = app.client.http().clone();
             let announce =
                 app.client
                     .removal_notice(id, user, gelabber_i18n::servers::member_banned);
             s.ban = Some(Pending::spawn(app.client, async move {
-                http.ban(id, user).await.map(|()| announce())
+                http.ban(id, user, Some(&reason)).await.map(|()| announce())
             }));
             s.target = None;
         }
@@ -1401,6 +1424,7 @@ fn bans(ui: &mut Ui, app: &mut AppCtx, s: &mut State) {
                                 message: Some(texts::bans_unban_message().into()),
                                 label: texts::bans_unban().into(),
                                 neutral: true,
+                                reason: None,
                             },
                         );
                     }
@@ -1894,6 +1918,52 @@ mod tests {
         controls::answer_for_test(&harness.ctx, "prune-members", true);
         wait_for_label(&mut harness, "2 Mitglieder entfernt");
         assert!(state(&harness.ctx).lock().prune.is_none());
+    }
+
+    /// The ban question takes an optional reason, which goes with the ban
+    /// for the audit log (GEL-140).
+    #[test]
+    fn a_ban_sends_the_reason_typed() {
+        use crate::app::testkit::{FakeApi, HOME, launcher, wait_for, wait_for_label};
+        use egui::accesskit::Role as A11y;
+        use egui_kittest::kittest::{NodeT, Queryable};
+        let _config = crate::platform::paths::testing::TempConfig::new("ban-reason");
+        let sent = std::sync::Arc::new(parking_lot::Mutex::new(Vec::<String>::new()));
+        let inner = with_jonas(std::sync::Arc::default(), std::sync::Arc::default());
+        let log = sent.clone();
+        let api = FakeApi::start(true, move |method, path, body| {
+            if method == "POST" && path.ends_with("/ban") {
+                log.lock().push(body.to_owned());
+            }
+            inner(method, path, body)
+        });
+        let mut harness = launcher(
+            &api,
+            &format!("/s/{HOME}/settings#server-settings-mitglieder"),
+        );
+        wait_for_label(&mut harness, "Aktionen für Jonas");
+        click(&mut harness, "Aktionen für Jonas");
+        click_role(&mut harness, A11y::Button, "Sperren");
+        wait_for_label(&mut harness, "Jonas sperren?");
+        let field = |h: &egui_kittest::Harness<'_, crate::setup::Launcher>| {
+            h.query_all_by_label("Grund (optional)")
+                .find(|n| n.accesskit_node().role() == A11y::TextInput)
+                .map(id_of)
+        };
+        click_node(&mut harness, "the reason", field);
+        harness
+            .query_all_by_label("Grund (optional)")
+            .find(|n| n.accesskit_node().role() == A11y::TextInput)
+            .expect("the reason")
+            .type_text("Spam");
+        harness.run_steps(2);
+        click_role(&mut harness, A11y::Button, "Sperren");
+        wait_for(&mut harness, "the ban", |_| !sent.lock().is_empty());
+        let body: serde_json::Value = serde_json::from_str(&sent.lock()[0]).unwrap();
+        assert_eq!(
+            body,
+            serde_json::json!({"user_id": JONAS, "reason": "Spam"})
+        );
     }
 
     /// Back on the page, the invites are fetched again.
@@ -3021,8 +3091,9 @@ mod tests {
         );
     }
 
-    /// A v0.19 server has no `/safety` (GEL-154): no Sicherheit, no read,
-    /// the rest of the page as before. Remove in v0.21.
+    /// A v0.19 server has no `/safety` (GEL-154) and no `/audit` (GEL-140):
+    /// no Sicherheit, no Audit-Log, no read, the rest of the page as
+    /// before. Remove in v0.21.
     #[test]
     fn a_v0_19_server_shows_no_safety() {
         use crate::app::testkit::{FakeApi, HOME, Reply, launcher, wait_for_label};
@@ -3039,7 +3110,9 @@ mod tests {
                     "operator": false, "server_version": "0.19.0"
                 })));
             }
-            if path == format!("/servers/{HOME}/safety") {
+            if path == format!("/servers/{HOME}/safety")
+                || path.starts_with(&format!("/servers/{HOME}/audit"))
+            {
                 seen.lock().push((method.into(), path.into(), body.into()));
                 return Some(Reply::error(404, "not_found"));
             }
@@ -3053,7 +3126,12 @@ mod tests {
                 .query_all_by_label("Sicherheit")
                 .all(|n| n.accesskit_node().role() != A11y::Link)
         );
-        assert!(logged(&log, "GET", &format!("/servers/{HOME}/safety")).is_empty());
+        assert!(
+            harness
+                .query_all_by_label("Audit-Log")
+                .all(|n| n.accesskit_node().role() != A11y::Link)
+        );
+        assert!(log.lock().is_empty(), "{:?}", log.lock());
         assert!(!safety::served(None));
         assert!(!safety::served(Some("0.19.3")));
         assert!(safety::served(Some("0.20.0")));
@@ -3081,6 +3159,7 @@ mod tests {
                 "sicherheit",
                 "mitglieder",
                 "sperren",
+                "protokoll",
                 "gefahrenzone"
             ]
         );
@@ -3094,9 +3173,11 @@ mod tests {
                 "verzeichnis",
                 "mitglieder",
                 "sperren",
+                "protokoll",
                 "gefahrenzone"
             ]
         );
+        // Either right shows the audit log (GEL-140).
         assert_eq!(
             sections(&member(&["manage_server"]), Some(true)),
             [
@@ -3105,21 +3186,34 @@ mod tests {
                 "einladungen",
                 "sicherheit",
                 "mitglieder",
+                "protokoll",
                 "gefahrenzone"
             ]
         );
         assert_eq!(
             sections(&member(&["moderate_members"]), Some(true)),
-            ["verzeichnis", "mitglieder", "sperren", "gefahrenzone"]
+            [
+                "verzeichnis",
+                "mitglieder",
+                "sperren",
+                "protokoll",
+                "gefahrenzone"
+            ]
         );
         assert_eq!(
             sections(&member(&["moderate_members"]), None),
-            ["mitglieder", "sperren", "gefahrenzone"]
+            ["mitglieder", "sperren", "protokoll", "gefahrenzone"]
         );
         // Switched off, it stays to say so (GEL-219); unknown, it waits.
         assert_eq!(
             sections(&member(&["moderate_members"]), Some(false)),
-            ["verzeichnis", "mitglieder", "sperren", "gefahrenzone"]
+            [
+                "verzeichnis",
+                "mitglieder",
+                "sperren",
+                "protokoll",
+                "gefahrenzone"
+            ]
         );
         assert_eq!(
             sections(&member(&[]), Some(false)),
@@ -3133,7 +3227,13 @@ mod tests {
         // list says so.
         assert_eq!(
             sections(&server("owner", &[]), Some(true)),
-            ["verzeichnis", "mitglieder", "sperren", "gefahrenzone"]
+            [
+                "verzeichnis",
+                "mitglieder",
+                "sperren",
+                "protokoll",
+                "gefahrenzone"
+            ]
         );
     }
 

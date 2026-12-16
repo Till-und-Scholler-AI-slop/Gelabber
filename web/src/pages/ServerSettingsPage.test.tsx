@@ -68,6 +68,7 @@ vi.mock("../servers/queries.ts", () => {
     readServer: vi.fn(),
     useServer: () => ({ data: fixture.server, error: null }),
     useBans: () => ({ data: [] }),
+    useAuditLog: () => ({ data: undefined, isPending: true }),
     useInvites: () => ({ data: fixture.invites }),
     // Like the real query: a disabled one still answers from its cache.
     useMemberJoins: () => ({ data: fixture.joins }),
@@ -284,20 +285,24 @@ describe("server settings sections", () => {
       "sicherheit",
       "mitglieder",
       "sperren",
+      "protokoll",
       "gefahrenzone",
     ]);
-    // The ban list needs moderate_members, as unbanning does.
+    // The ban list needs moderate_members, as unbanning does; the audit
+    // log either (GEL-140).
     expect(sections(["manage_server"])).toEqual([
       "allgemein",
       "rollen",
       "einladungen",
       "sicherheit",
       "mitglieder",
+      "protokoll",
       "gefahrenzone",
     ]);
     expect(sections(["moderate_members"])).toEqual([
       "mitglieder",
       "sperren",
+      "protokoll",
       "gefahrenzone",
     ]);
     expect(sections(["send_messages"])).toEqual(["mitglieder", "gefahrenzone"]);
@@ -314,11 +319,13 @@ describe("server settings sections", () => {
       "Sicherheit",
       "Mitglieder",
       "Sperren",
+      "Audit-Log",
       "Gefahrenzone",
     ]);
     expect(anchors(page(["moderate_members"]))).toEqual([
       "Mitglieder",
       "Sperren",
+      "Audit-Log",
       "Gefahrenzone",
     ]);
   });
@@ -1082,6 +1089,7 @@ describe("server settings page in English", () => {
     expect(html).toContain("Roles for Jonas");
     expect(html).toContain("Go Live");
     expect(html).toContain("Danger zone");
+    expect(anchors(html)).toContain("Audit log");
     expect(html).not.toContain("Servereinstellungen");
   });
 });
@@ -1140,12 +1148,14 @@ describe("server settings Verzeichnis", () => {
       "verzeichnis",
       "mitglieder",
       "sperren",
+      "protokoll",
       "gefahrenzone",
     ]);
     expect(sections(["moderate_members"])).toEqual([
       "verzeichnis",
       "mitglieder",
       "sperren",
+      "protokoll",
       "gefahrenzone",
     ]);
     // manage_server alone does not answer requests.
@@ -1173,6 +1183,7 @@ describe("server settings Verzeichnis", () => {
       "Verzeichnis",
       "Mitglieder",
       "Sperren",
+      "Audit-Log",
       "Gefahrenzone",
     ]);
     expect(anchors(page(["send_messages"]))).not.toContain("Verzeichnis");

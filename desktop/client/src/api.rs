@@ -12,6 +12,21 @@ use crate::models::*;
 
 type Result<T> = std::result::Result<T, ApiError>;
 
+/// The body of a kick or a ban.
+#[derive(Serialize)]
+struct Moderation<'a> {
+    user_id: Uuid,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    reason: Option<&'a str>,
+}
+
+impl<'a> Moderation<'a> {
+    fn new(user_id: Uuid, reason: Option<&'a str>) -> Self {
+        let reason = reason.map(str::trim).filter(|r| !r.is_empty());
+        Self { user_id, reason }
+    }
+}
+
 /// Whom a friend request goes to (#563): someone the user can see, or the
 /// owner of a friend code.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -446,20 +461,23 @@ impl Http {
             .await
     }
 
-    pub async fn kick(&self, server: Uuid, user: Uuid) -> Result<()> {
+    /// `reason` goes to the audit log (GEL-140); blank is none and is
+    /// left out.
+    pub async fn kick(&self, server: Uuid, user: Uuid, reason: Option<&str>) -> Result<()> {
         self.send(
             Method::POST,
             &format!("/servers/{server}/kick"),
-            &json!({"user_id": user}),
+            &Moderation::new(user, reason),
         )
         .await
     }
 
-    pub async fn ban(&self, server: Uuid, user: Uuid) -> Result<()> {
+    /// As [`Http::kick`].
+    pub async fn ban(&self, server: Uuid, user: Uuid, reason: Option<&str>) -> Result<()> {
         self.send(
             Method::POST,
             &format!("/servers/{server}/ban"),
-            &json!({"user_id": user}),
+            &Moderation::new(user, reason),
         )
         .await
     }
@@ -477,6 +495,17 @@ impl Http {
     pub async fn prune(&self, server: Uuid, prune: Prune) -> Result<PruneCount> {
         self.send(Method::POST, &format!("/servers/{server}/prune"), &prune)
             .await
+    }
+
+    /// One page of the server's audit log, newest first (GEL-140; owner,
+    /// `manage_server` or `moderate_members`).
+    pub async fn audit(&self, server: Uuid, q: &AuditQuery) -> Result<AuditPage> {
+        let qs = query(&[
+            ("actor", q.actor.map(|a| a.to_string())),
+            ("kind", q.kind.map(|k| k.as_str().to_owned())),
+            ("before", q.before.map(|b| b.to_string())),
+        ]);
+        self.get(&format!("/servers/{server}/audit{qs}")).await
     }
 
     pub async fn bans(&self, server: Uuid) -> Result<Vec<Ban>> {
@@ -1695,6 +1724,94 @@ mod tests {
         for ((line, body), (want_line, want_body)) in seen.iter().zip(expected) {
             assert_eq!(line, &format!("{want_line} HTTP/1.1"));
             assert_eq!(body, want_body, "{line}");
+        }
+    }
+
+    /// The audit log (GEL-140): the filters set go in the query, the next
+    /// page asks with `before` = the last `next`; an entry this client
+    /// cannot read is left out. A kick or ban sends its reason trimmed, a
+    /// blank one not at all.
+    #[test]
+    fn the_audit_log_pages_and_moderation_sends_its_reason() {
+        let runtime = tokio::runtime::Runtime::new().unwrap();
+        let (base, seen) = fake_api(|line| {
+            if !line.starts_with("GET ") {
+                return ("204 No Content", String::new());
+            }
+            let next = if line.contains("before=") {
+                serde_json::Value::Null
+            } else {
+                serde_json::json!(73)
+            };
+            let body = serde_json::json!({
+                "entries": [
+                    {
+                        "id": 123, "action": "channel.update",
+                        "actor": {"id": Uuid::from_u128(4), "name": "Ada", "avatar_url": null},
+                        "user": null,
+                        "target": {"id": null, "name": "chat"},
+                        "changes": {
+                            "name": {"old": "allgemein", "new": "chat"},
+                            "roles": {"old": [], "new": ["Mods"]},
+                            "limited": {"old": false, "new": true}
+                        },
+                        "reason": null, "created_at": "2026-12-16T10:00:00Z"
+                    },
+                    {"id": "broken"}
+                ],
+                "next": next,
+            });
+            ("200 OK", body.to_string())
+        });
+        let http = Http::new(&base).unwrap();
+        let (server, ada) = (Uuid::from_u128(1), Uuid::from_u128(4));
+        runtime.block_on(async {
+            let first = http.audit(server, &AuditQuery::default()).await.unwrap();
+            assert_eq!(first.next, Some(73));
+            assert_eq!(first.entries.len(), 1, "the broken entry is left out");
+            let e = &first.entries[0];
+            assert_eq!(e.action, "channel.update");
+            assert_eq!(e.actor.as_ref().map(|a| a.name.as_str()), Some("Ada"));
+            let changes = e.changes.as_ref().unwrap();
+            assert_eq!(changes["name"].new, Some(AuditValue::Text("chat".into())));
+            assert_eq!(changes["roles"].old, Some(AuditValue::List(vec![])));
+            assert_eq!(changes["limited"].new, Some(AuditValue::Bool(true)));
+            let q = AuditQuery {
+                actor: Some(ada),
+                kind: Some(AuditKind::Channel),
+                before: first.next,
+            };
+            assert_eq!(http.audit(server, &q).await.unwrap().next, None);
+            http.kick(server, ada, Some("  Spam  ")).await.unwrap();
+            http.ban(server, ada, Some(" ")).await.unwrap();
+            http.ban(server, ada, None).await.unwrap();
+        });
+        let s = "00000000-0000-0000-0000-000000000001";
+        let u = "00000000-0000-0000-0000-000000000004";
+        let expected = [
+            (format!("GET /api/servers/{s}/audit"), String::new()),
+            (
+                format!("GET /api/servers/{s}/audit?actor={u}&kind=channel&before=73"),
+                String::new(),
+            ),
+            (
+                format!("POST /api/servers/{s}/kick"),
+                format!(r#"{{"user_id":"{u}","reason":"Spam"}}"#),
+            ),
+            (
+                format!("POST /api/servers/{s}/ban"),
+                format!(r#"{{"user_id":"{u}"}}"#),
+            ),
+            (
+                format!("POST /api/servers/{s}/ban"),
+                format!(r#"{{"user_id":"{u}"}}"#),
+            ),
+        ];
+        let seen = seen.lock();
+        assert_eq!(seen.len(), expected.len(), "{seen:?}");
+        for ((line, body), (want_line, want_body)) in seen.iter().zip(expected) {
+            assert_eq!(line, &format!("{want_line} HTTP/1.1"));
+            assert_eq!(body, &want_body, "{line}");
         }
     }
 

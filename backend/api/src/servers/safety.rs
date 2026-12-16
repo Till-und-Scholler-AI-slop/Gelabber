@@ -8,7 +8,7 @@
 //! refused; moderators see who matches in `flagged_members` instead.
 //!
 //! Reading needs `manage_server` or `moderate_members`, writing
-//! `manage_server`.
+//! `manage_server`; a change writes a server audit entry (GEL-140).
 
 use std::collections::HashSet;
 
@@ -24,6 +24,7 @@ use crate::auth::session::CurrentUser;
 use crate::error::{ApiError, FieldErrors};
 use crate::json::Body;
 use crate::path::Id;
+use crate::servers::audit::{self, Action, Changes, Entry};
 use crate::servers::membership::{self, Membership};
 use crate::servers::permissions::Permission;
 use crate::servers::validate::finish;
@@ -193,6 +194,8 @@ async fn put_safety(
         mention_limit: limit.expect("validated"),
         blocked_name_words: words.expect("validated"),
     };
+    let mut tx = state.db.begin().await?;
+    let old = Safety::load(&mut *tx, server_id).await?;
     sqlx::query(
         "INSERT INTO server_safety (server_id, mention_limit, blocked_name_words) \
          VALUES ($1, $2, $3) \
@@ -203,8 +206,23 @@ async fn put_safety(
     .bind(server_id)
     .bind(safety.mention_limit.map(i16::from))
     .bind(&safety.blocked_name_words)
-    .execute(&state.db)
+    .execute(&mut *tx)
     .await?;
+    let changes = Changes::default()
+        .field("mention_limit", old.mention_limit, safety.mention_limit)
+        .field(
+            "blocked_name_words",
+            &old.blocked_name_words,
+            &safety.blocked_name_words,
+        );
+    audit::record(
+        &mut tx,
+        server_id,
+        user.id,
+        Entry::new(Action::ServerSafety).changes(changes),
+    )
+    .await?;
+    tx.commit().await?;
     info!(server_id = %server_id, "server safety changed");
     view(&state, server_id, safety).await.map(Json)
 }

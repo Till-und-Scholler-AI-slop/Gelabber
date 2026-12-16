@@ -827,6 +827,44 @@ async fn prune_removes_inactive_members_the_count_announced(pool: PgPool) {
     );
 }
 
+/// A prune writes one `member.prune` entry per removed member to the audit
+/// log (GEL-140); a prune that removes nobody writes none.
+#[sqlx::test]
+async fn prune_logs_each_removed_member(pool: PgPool) {
+    let (mut owner, mut member) = two_users(pool.clone()).await;
+    let server = server_with_member(&mut owner, &mut member).await;
+    let server_id = server["id"].as_str().unwrap();
+    let mut other = third_member(pool.clone(), &mut owner, server_id).await;
+    let (member_id, other_id) = (me_id(&mut member).await, me_id(&mut other).await);
+
+    let res = prune(&mut owner, server_id, 30, false).await;
+    assert_eq!(res.body["count"], 0, "{}", res.body);
+    assert!(
+        crate::server_audit::entries(&mut owner, server_id, "member")
+            .await
+            .is_empty()
+    );
+
+    for user in [&member_id, &other_id] {
+        idle_for(&pool, server_id, user, 40).await;
+    }
+    let res = prune(&mut owner, server_id, 30, false).await;
+    assert_eq!(res.body["count"], 2, "{}", res.body);
+    let log = crate::server_audit::entries(&mut owner, server_id, "member").await;
+    let mut pruned: Vec<&str> = log
+        .iter()
+        .inspect(|e| {
+            assert_eq!(e["action"], "member.prune");
+            assert_eq!(e["actor"]["id"], owner.user_id());
+        })
+        .map(|e| e["user"]["id"].as_str().unwrap())
+        .collect();
+    pruned.sort_unstable();
+    let mut expected = [member_id.as_str(), other_id.as_str()];
+    expected.sort_unstable();
+    assert_eq!(pruned, expected);
+}
+
 /// GEL-126: a moderator prunes only whom they outrank, never themselves;
 /// activity keeps a member; everyone else is refused.
 #[sqlx::test]

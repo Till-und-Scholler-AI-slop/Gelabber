@@ -1,7 +1,7 @@
 // `/s/$serverId/settings`: name, roles, invites, spam limits, the
-// directory, members, bans, leave, transfer and delete. Open to every
-// member; `serverSettingsSections` says who sees which section and row;
-// transfer and deletion need the owner.
+// directory, members, bans, the audit log, leave, transfer and delete.
+// Open to every member; `serverSettingsSections` says who sees which
+// section and row; transfer and deletion need the owner.
 
 import { useNavigate, useParams, useRouterState } from "@tanstack/react-router";
 import {
@@ -104,6 +104,7 @@ import type {
 } from "../servers/types.ts";
 import { presenceOf, usePresenceStore } from "../ws/live.ts";
 import { sectionInView, type SectionJump } from "./sectionSpy.ts";
+import { AuditLog } from "./ServerAuditLog.tsx";
 import { JoinRequestQueue, ListingSettingsPanel } from "./ServerDirectory.tsx";
 import { PruneMembersButton } from "./PruneMembers.tsx";
 import { RolesEditor } from "./ServerRoles.tsx";
@@ -143,6 +144,7 @@ const SECTION_LABEL = {
   sicherheit: "section.safety",
   mitglieder: "section.members",
   sperren: "section.bans",
+  protokoll: "section.audit",
   gefahrenzone: "section.danger",
   verzeichnis: "section.directory",
 } as const satisfies Record<SectionId, string>;
@@ -354,6 +356,11 @@ function Settings({ server }: { server: ServerDetail }) {
             onManageRoles={() => jump("rollen")}
           />
           {shows("sperren") ? <BansSection server={server} /> : null}
+          {shows("protokoll") ? (
+            <Section id="protokoll" hint={t("audit.hint")}>
+              <AuditLog server={server} />
+            </Section>
+          ) : null}
           {shows("gefahrenzone") ? <DangerSection server={server} /> : null}
         </div>
       </div>

@@ -557,7 +557,7 @@ fn menu(ui: &mut Ui, s: &mut State, m: &Member, rect: Rect) {
             s.target = Some(m.user_id);
             controls::ask(
                 ui.ctx(),
-                Confirm::danger(
+                Confirm::moderation(
                     &format!("kick:{}", m.user_id),
                     texts::moderation_kick_title(&m.name),
                     Some(texts::moderation_kick_message()),
@@ -570,7 +570,7 @@ fn menu(ui: &mut Ui, s: &mut State, m: &Member, rect: Rect) {
             s.target = Some(m.user_id);
             controls::ask(
                 ui.ctx(),
-                Confirm::danger(
+                Confirm::moderation(
                     &format!("ban:{}", m.user_id),
                     texts::moderation_ban_title(&m.name),
                     Some(texts::moderation_ban_message()),

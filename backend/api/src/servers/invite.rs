@@ -28,6 +28,7 @@ use crate::path::Id;
 use crate::state::AppState;
 
 use super::ServerView;
+use super::audit::{self, Action, Entry};
 use super::joins::{self, JoinedVia};
 use super::membership::{self, Membership};
 use super::moderation;
@@ -195,6 +196,7 @@ async fn create_invite(
     // retrying a couple of times keeps it from ever being a user-facing error.
     for _ in 0..3 {
         let code = generate_code();
+        let mut tx = state.db.begin().await?;
         let inserted = sqlx::query_as::<_, Invite>(
             "INSERT INTO invites (code, server_id, created_by, expires_at, max_uses) \
              VALUES ($1, $2, $3, $4, $5) \
@@ -206,9 +208,17 @@ async fn create_invite(
         .bind(user.id)
         .bind(expires_at)
         .bind(max_uses)
-        .fetch_optional(&state.db)
+        .fetch_optional(&mut *tx)
         .await?;
         if let Some(invite) = inserted {
+            audit::record(
+                &mut tx,
+                server_id,
+                user.id,
+                Entry::new(Action::InviteCreate).named(&invite.code),
+            )
+            .await?;
+            tx.commit().await?;
             info!(server_id = %server_id, user_id = %user.id, "invite created");
             let view = InviteView {
                 invite,
@@ -234,10 +244,23 @@ async fn revoke_invite(
         member.require(Permission::ManageServer)?;
     }
 
-    sqlx::query("DELETE FROM invites WHERE code = $1")
+    let mut tx = state.db.begin().await?;
+    let deleted = sqlx::query("DELETE FROM invites WHERE code = $1")
         .bind(&invite.code)
-        .execute(&state.db)
+        .execute(&mut *tx)
+        .await?
+        .rows_affected();
+    // A revoke that lost the race to another has nothing left to log.
+    if deleted > 0 {
+        audit::record(
+            &mut tx,
+            invite.server_id,
+            user.id,
+            Entry::new(Action::InviteRevoke).named(&invite.code),
+        )
         .await?;
+    }
+    tx.commit().await?;
     info!(server_id = %invite.server_id, "invite revoked");
     Ok(StatusCode::NO_CONTENT)
 }

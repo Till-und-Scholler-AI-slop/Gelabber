@@ -1015,6 +1015,106 @@ pub struct Sent {
     pub dropped_mentions: Vec<DroppedMention>,
 }
 
+// ---------------------------------------------------------- audit log
+
+/// The kind of a management action: the part of its `action` before the
+/// dot, and the audit log's `kind` filter (GEL-140).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum AuditKind {
+    Member,
+    Role,
+    Category,
+    Channel,
+    Invite,
+    Server,
+}
+
+impl AuditKind {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Member => "member",
+            Self::Role => "role",
+            Self::Category => "category",
+            Self::Channel => "channel",
+            Self::Invite => "invite",
+            Self::Server => "server",
+        }
+    }
+}
+
+/// `GET /api/servers/{id}/audit`'s filters; `before` is the `next` of the
+/// page before.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct AuditQuery {
+    pub actor: Option<Uuid>,
+    pub kind: Option<AuditKind>,
+    pub before: Option<i64>,
+}
+
+/// One page of a server's audit log, newest first; `next` is `None` on
+/// the last page.
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+pub struct AuditPage {
+    #[serde(deserialize_with = "lenient_list")]
+    pub entries: Vec<AuditEntry>,
+    pub next: Option<i64>,
+}
+
+/// An account an entry names; `None` in its place once it was deleted.
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+pub struct AuditPerson {
+    pub id: Uuid,
+    pub name: String,
+    pub avatar_url: Option<String>,
+}
+
+/// The channel, category, role or invite acted on, named as it was then;
+/// an invite has no `id`, its `name` is the code.
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+pub struct AuditTarget {
+    pub id: Option<Uuid>,
+    pub name: String,
+}
+
+/// A value before or after an edit. A kind this client does not know
+/// reads as [`AuditValue::Other`].
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+#[serde(untagged)]
+pub enum AuditValue {
+    Bool(bool),
+    Text(String),
+    List(Vec<String>),
+    Other(serde_json::Value),
+}
+
+/// One changed field: `None` stands for `null`.
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+pub struct AuditChange {
+    #[serde(default)]
+    pub old: Option<AuditValue>,
+    #[serde(default)]
+    pub new: Option<AuditValue>,
+}
+
+/// One management action. `action` stays a string (`channel.update`), so
+/// an action of a newer server still reads.
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+pub struct AuditEntry {
+    pub id: i64,
+    pub action: String,
+    pub actor: Option<AuditPerson>,
+    /// The account acted on (kicked, given a role, …); `None` when the
+    /// action names none or it was deleted.
+    pub user: Option<AuditPerson>,
+    pub target: Option<AuditTarget>,
+    /// The changed fields of an edit, by field name.
+    #[serde(default)]
+    pub changes: Option<std::collections::BTreeMap<String, AuditChange>>,
+    pub reason: Option<String>,
+    pub created_at: Timestamp,
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Invite {
     pub code: String,

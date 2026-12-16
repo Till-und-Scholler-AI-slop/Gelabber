@@ -33,6 +33,9 @@ crate::strings! {
         | "They can rejoin with a new invite link.";
     moderation_ban_message = "Sie können nicht wieder beitreten, auch nicht mit einem Einladungslink."
         | "They can’t rejoin, not even with an invite link.";
+    /// The kick and ban questions' field; the reason shows in the audit
+    /// log (GEL-140).
+    moderation_reason_label = "Grund (optional)" | "Reason (optional)";
 }
 
 /// A member row's accessible name and tooltip.

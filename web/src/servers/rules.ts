@@ -18,6 +18,20 @@ export function validateName(raw: string): FieldCode | null {
   return null;
 }
 
+/** The longest reason of a kick or ban, in characters (GEL-140). */
+export const REASON_MAX = 500;
+
+/** A kick's or ban's reason, as `audit::reason` checks it: optional,
+ * trimmed, no control characters but line breaks and tabs. */
+export function validateReason(raw: string): FieldCode | null {
+  const value = raw.trim();
+  if (chars(value) > REASON_MAX) return "too_long";
+  // eslint-disable-next-line no-control-regex
+  if (/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f-\u009f]/.test(value))
+    return "invalid";
+  return null;
+}
+
 /**
  * What the server will store for a text channel name: lower-case, spaces
  * and underscores become `-`, runs collapse, no `#`, no edge dashes. Shown

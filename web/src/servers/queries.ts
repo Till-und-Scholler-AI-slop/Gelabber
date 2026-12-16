@@ -9,6 +9,7 @@
 import {
   mutationOptions,
   queryOptions,
+  useInfiniteQuery,
   useMutation,
   useQueries,
   useQuery,
@@ -35,6 +36,7 @@ import { endPreview, usePreviewLens } from "./preview.ts";
 import { effectivePermissions } from "./roles.ts";
 import { slugifyChannelName } from "./rules.ts";
 import type {
+  AuditFilter,
   Ban,
   Category,
   Channel,
@@ -82,6 +84,9 @@ export const serverKeys = {
     ] as const,
   prunable: (userId: string, generation: number, id: string) =>
     ["user", userId, generation, "servers", "prunable", id] as const,
+  /** Every filter of a server's audit log; the filter follows. */
+  audit: (userId: string, generation: number, id: string) =>
+    ["user", userId, generation, "servers", "audit", id] as const,
   invite: (userId: string, generation: number, code: string) =>
     ["user", userId, generation, "invite", code] as const,
 };
@@ -294,6 +299,34 @@ export function useSaveServerSafety(serverId: string) {
         safety,
       );
     },
+  });
+}
+
+/** The audit log (GEL-140), a page at a time, newest first. */
+export function useAuditLog(serverId: string, filter: AuditFilter) {
+  const userId = useUserId();
+  const generation = scopeGeneration();
+  return useInfiniteQuery({
+    queryKey: [
+      ...serverKeys.audit(userId, generation, serverId),
+      filter,
+    ] as const,
+    queryFn: ({ pageParam, signal }) =>
+      remote.listAudit(serverId, filter, pageParam, signal),
+    initialPageParam: undefined as number | undefined,
+    getNextPageParam: (page) => page.next ?? undefined,
+    enabled: userId.length > 0,
+  });
+}
+
+/** After a change the log names, its pages are read again. */
+function refreshAudit(
+  client: QueryClient,
+  ctx: { userId: string; generation: number },
+  serverId: string,
+): void {
+  void client.invalidateQueries({
+    queryKey: serverKeys.audit(ctx.userId, ctx.generation, serverId),
   });
 }
 
@@ -1460,22 +1493,24 @@ function undoDropMember(
 
 export function kickMemberOptions(client: QueryClient, serverId: string) {
   return mutationOptions({
-    mutationFn: (memberId: string) => remote.kickMember(serverId, memberId),
-    onMutate: (memberId) => {
+    mutationFn: (removal: remote.Removal) =>
+      remote.kickMember(serverId, removal),
+    onMutate: ({ memberId }) => {
       const stamp = takeStamp();
       if (!stamp) return;
       const snap = snapshot(client, stamp.userId, stamp.generation, serverId);
       dropMember(client, stamp.userId, stamp.generation, serverId, memberId);
       return { ...stamp, snap };
     },
-    onError: (error, memberId, ctx) => {
+    onError: (error, { memberId }, ctx) => {
       if (!stampHolds(ctx)) return;
       undoDropMember(client, ctx, serverId, memberId, error);
       notifyError(error, translate(servers, "error.memberNotKicked"));
     },
-    onSuccess: (_data, memberId, ctx) => {
+    onSuccess: (_data, { memberId }, ctx) => {
       if (!stampHolds(ctx)) return;
       announceRemoval(ctx, memberId, "member.kicked");
+      refreshAudit(client, ctx, serverId);
     },
   });
 }
@@ -1501,25 +1536,27 @@ export function useKickMember(serverId: string) {
 
 export function banMemberOptions(client: QueryClient, serverId: string) {
   return mutationOptions({
-    mutationFn: (memberId: string) => remote.banMember(serverId, memberId),
-    onMutate: (memberId) => {
+    mutationFn: (removal: remote.Removal) =>
+      remote.banMember(serverId, removal),
+    onMutate: ({ memberId }) => {
       const stamp = takeStamp();
       if (!stamp) return;
       const snap = snapshot(client, stamp.userId, stamp.generation, serverId);
       dropMember(client, stamp.userId, stamp.generation, serverId, memberId);
       return { ...stamp, snap };
     },
-    onError: (error, memberId, ctx) => {
+    onError: (error, { memberId }, ctx) => {
       if (!stampHolds(ctx)) return;
       undoDropMember(client, ctx, serverId, memberId, error);
       notifyError(error, translate(servers, "error.memberNotBanned"));
     },
-    onSuccess: (_data, memberId, ctx) => {
+    onSuccess: (_data, { memberId }, ctx) => {
       if (!stampHolds(ctx)) return;
       announceRemoval(ctx, memberId, "member.banned");
       void client.invalidateQueries({
         queryKey: serverKeys.bans(ctx.userId, ctx.generation, serverId),
       });
+      refreshAudit(client, ctx, serverId);
     },
   });
 }
@@ -1596,6 +1633,9 @@ export function useUnbanMember(serverId: string) {
         );
       }
       notifyError(error, translate(servers, "error.memberNotUnbanned"));
+    },
+    onSuccess: (_data, _memberId, ctx) => {
+      if (stampHolds(ctx)) refreshAudit(client, ctx, serverId);
     },
   });
 }

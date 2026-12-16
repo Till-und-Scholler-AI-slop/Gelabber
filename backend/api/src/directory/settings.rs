@@ -21,6 +21,7 @@ use crate::auth::validate::finish;
 use crate::error::{ApiError, FieldErrors};
 use crate::json::Body;
 use crate::path::Id;
+use crate::servers::audit::{self, Action, Changes, Entry};
 use crate::servers::membership;
 use crate::state::AppState;
 
@@ -118,6 +119,8 @@ async fn save(
     );
 
     let mut tx = state.db.begin().await?;
+    // The form as this save finds it, the defaults before the first save.
+    let old = load(&mut tx, server_id).await?;
     sqlx::query(
         "INSERT INTO server_listings \
              (server_id, listed, description, language, join_mode, listed_at) \
@@ -143,6 +146,18 @@ async fn save(
         _ => err.into(),
     })?;
     let settings = load(&mut tx, server_id).await?;
+    let changes = Changes::default()
+        .field("listed", old.listed, settings.listed)
+        .field("description", &old.description, &settings.description)
+        .field("language", &old.language, &settings.language)
+        .field("join_mode", &old.join_mode, &settings.join_mode);
+    audit::record(
+        &mut tx,
+        server_id,
+        user.id,
+        Entry::new(Action::ServerListing).changes(changes),
+    )
+    .await?;
     tx.commit().await?;
     info!(
         server_id = %server_id,
