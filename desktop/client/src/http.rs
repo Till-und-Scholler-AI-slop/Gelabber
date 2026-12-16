@@ -22,6 +22,14 @@ pub const REQUEST_TIMEOUT: Duration = Duration::from_secs(10);
 /// Uploads of attachment bytes (web `messages/api.ts`).
 pub const UPLOAD_TIMEOUT: Duration = Duration::from_secs(120);
 
+/// An attachment upload's whole time (web `uploadTimeoutMs`): two minutes
+/// plus what `size` bytes take at 256 kbit/s, 32 bytes a millisecond. The
+/// request reports no progress, so a stall cannot be told from a slow
+/// line, and the server allows files up to 1 GiB (GEL-614).
+pub fn upload_timeout(size: usize) -> Duration {
+    UPLOAD_TIMEOUT + Duration::from_millis((size as u64).div_ceil(32))
+}
+
 /// Serialized for the unsent messages the app keeps across a restart
 /// (`store::StoredSend`).
 #[derive(Debug, thiserror::Error, Clone, serde::Serialize, serde::Deserialize)]
@@ -826,7 +834,7 @@ impl Http {
         } else {
             upload_url.to_owned()
         };
-        let mut req = client.put(target).timeout(UPLOAD_TIMEOUT);
+        let mut req = client.put(target).timeout(upload_timeout(data.len()));
         for (name, value) in headers {
             req = req.header(name.as_str(), value.as_str());
         }
@@ -975,12 +983,12 @@ impl Http {
         } else {
             &self.foreign
         };
-        // Attachments can be large: the upload timeout, not the REST one.
-        let mut res = client
-            .get(url)
-            .timeout(UPLOAD_TIMEOUT)
-            .send()
+        // Attachments can be large (up to 1 GiB, GEL-614): as in
+        // `download_to`, the whole may take long, a pause may not.
+        let request = client.get(url).timeout(DOWNLOAD_TOTAL).send();
+        let mut res = tokio::time::timeout(DOWNLOAD_IDLE, request)
             .await
+            .map_err(ApiError::timeout)?
             .map_err(ApiError::from_reqwest)?;
         let status = res.status();
         let max = kind.max_bytes();
@@ -989,7 +997,7 @@ impl Http {
             return Err(too_large());
         }
         let mut bytes = Vec::new();
-        while let Some(chunk) = res.chunk().await.map_err(ApiError::from_reqwest)? {
+        while let Some(chunk) = next_chunk(&mut res).await? {
             if bytes.len() + chunk.len() > max {
                 return Err(too_large());
             }
@@ -1127,9 +1135,10 @@ pub enum DownloadError {
     File(String),
 }
 
-/// [`Http::download_to`]: the whole may take long, a pause may not.
+/// [`Http::download_to`] and [`Http::bytes`]: the whole may take long, a
+/// pause may not.
 const DOWNLOAD_TOTAL: Duration = Duration::from_secs(24 * 60 * 60);
-/// [`Http::download_to`]: the longest wait for the next bytes.
+/// The longest wait for an answer's head or its next bytes.
 const DOWNLOAD_IDLE: Duration = UPLOAD_TIMEOUT;
 /// The most of an error answer read for its envelope.
 const ERROR_BODY_MAX: usize = 64 * 1024;
@@ -1271,6 +1280,17 @@ pub fn query(pairs: &[(&str, Option<String>)]) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// GEL-614: an attachment of the largest size a server allows still
+    /// goes up on a 256 kbit/s line, as on the web (`uploadTimeoutMs`).
+    #[test]
+    fn an_upload_has_time_for_its_size() {
+        assert_eq!(upload_timeout(0), UPLOAD_TIMEOUT);
+        let gib = crate::AttachmentLimits::FILE_CEILING as usize;
+        let at_256_kbit = Duration::from_secs_f64(gib as f64 * 8.0 / 256_000.0);
+        assert!(upload_timeout(gib) > at_256_kbit);
+        assert!(upload_timeout(gib) < at_256_kbit + UPLOAD_TIMEOUT + Duration::from_secs(1));
+    }
 
     #[test]
     fn encodes_like_encode_uri_component() {

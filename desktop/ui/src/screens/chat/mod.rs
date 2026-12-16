@@ -81,9 +81,9 @@ struct ChatState {
     /// The account data's epoch the GIF status was asked in, and when that
     /// ask was seen to fail.
     gifs_asked: Option<(u64, Option<std::time::Instant>)>,
-    /// The account data's epoch the upload quota, with the server's
-    /// attachment limits (GEL-614), was asked in.
-    limits_asked: Option<u64>,
+    /// As `gifs_asked`, for the upload quota with the server's attachment
+    /// limits (GEL-614).
+    limits_asked: Option<(u64, Option<std::time::Instant>)>,
     /// The conversation shown last and the frame it was shown in.
     shown: Option<(Uuid, u64)>,
     /// The signed-in account all of this belongs to.
@@ -134,33 +134,38 @@ fn ensure_workspace(client: &Client, chat: &mut ChatState) {
             unknown && matches!(s.op("gifs"), Some(gelabber_client::OpState::Failed(_))),
         )
     });
-    if ask_gifs(
-        &mut chat.gifs_asked,
-        epoch,
-        unknown,
-        failed,
-        std::time::Instant::now(),
-    ) {
+    let now = std::time::Instant::now();
+    if ask_again(&mut chat.gifs_asked, epoch, unknown, failed, now) {
         client.load_gif_status();
     }
     // The composer's limits come with the upload quota; until it is here,
-    // or when it fails, the defaults, and the server refuses the rest.
-    let unknown = client.with_state(|s| s.upload_quota.is_none() && s.op("upload_quota").is_none());
-    if unknown && chat.limits_asked != Some(epoch) {
-        chat.limits_asked = Some(epoch);
+    // or while it fails, the defaults, and the server refuses the rest.
+    let (unknown, failed) = client.with_state(|s| {
+        let unknown = s.upload_quota.is_none();
+        (
+            unknown && s.op("upload_quota").is_none(),
+            unknown
+                && matches!(
+                    s.op("upload_quota"),
+                    Some(gelabber_client::OpState::Failed(_))
+                ),
+        )
+    });
+    if ask_again(&mut chat.limits_asked, epoch, unknown, failed, now) {
         client.load_upload_quota();
     }
 }
 
-/// A failed GIF status is asked for again after this long.
-const GIFS_RETRY: std::time::Duration = std::time::Duration::from_secs(30);
+/// A failed ask of [`ask_again`] goes again after this long.
+const ASK_RETRY: std::time::Duration = std::time::Duration::from_secs(30);
 /// How long a request to open a channel at a message waits for its page
 /// (`messageJump.ts`'s `JUMP_TTL_MS`).
 const JUMP_TTL: std::time::Duration = std::time::Duration::from_secs(10);
 
-/// Whether to ask for the GIF status (the composer's GIF button): once per
-/// account data (a sign-in drops it), and again a while after a failure.
-fn ask_gifs(
+/// Whether to ask for what the composer needs of the server (the GIF
+/// status, the upload quota with its limits): once per account data (a
+/// sign-in drops it), and again [`ASK_RETRY`] after a failure.
+fn ask_again(
     asked: &mut Option<(u64, Option<std::time::Instant>)>,
     epoch: u64,
     unknown: bool,
@@ -178,7 +183,7 @@ fn ask_gifs(
                     *failed_at = Some(now);
                     false
                 }
-                Some(at) if now.duration_since(*at) >= GIFS_RETRY => {
+                Some(at) if now.duration_since(*at) >= ASK_RETRY => {
                     *failed_at = None;
                     true
                 }
