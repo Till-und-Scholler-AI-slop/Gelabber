@@ -46,10 +46,14 @@ import {
   MemberRolePicker,
 } from "../components/MemberRoles.tsx";
 import { SubmitButton } from "../components/SubmitButton.tsx";
+import { SearchIcon } from "../components/Icons.tsx";
+import { formatFull } from "../components/messageTime.ts";
 import { Badge } from "../components/ui/Badge.tsx";
 import { Button } from "../components/ui/Button.tsx";
 import { FormField } from "../components/ui/FormField.tsx";
+import { Input } from "../components/ui/Input.tsx";
 import { Select } from "../components/ui/Select.tsx";
+import { useTooltip } from "../components/ui/Tooltip.tsx";
 import { CopyButton } from "../components/ui/CopyButton.tsx";
 import { InlineStatus } from "../components/ui/InlineStatus.tsx";
 import { useInlineStatus } from "../components/ui/useInlineStatus.ts";
@@ -61,6 +65,12 @@ import { inviteUrl } from "../servers/api.ts";
 import { copyText } from "../servers/clipboard.ts";
 import { inviteLine } from "../servers/inviteText.ts";
 import { lastChannelsFor, useLastChannel } from "../servers/lastChannel.ts";
+import {
+  inviteCodes,
+  visibleMembers,
+  type MemberSort,
+  type RoleFilter,
+} from "../servers/memberList.ts";
 import { can } from "../servers/permissions.ts";
 import { previewDetail, startPreview, usePreview } from "../servers/preview.ts";
 import { channelOrder } from "../servers/rows.ts";
@@ -69,6 +79,7 @@ import {
   useDeleteServer,
   useInvites,
   useLeaveServer,
+  useMemberJoins,
   useRevokeInvite,
   useServer,
   useServerIcon,
@@ -79,7 +90,12 @@ import {
 import { mayModerate } from "../servers/roles.ts";
 import { validateName } from "../servers/rules.ts";
 import type { DirectoryLanguage } from "../discover/types.ts";
-import type { Invite, ServerDetail } from "../servers/types.ts";
+import type {
+  Invite,
+  Member,
+  MemberJoin,
+  ServerDetail,
+} from "../servers/types.ts";
 import { presenceOf, usePresenceStore } from "../ws/live.ts";
 import { sectionInView, type SectionJump } from "./sectionSpy.ts";
 import { JoinRequestQueue, ListingSettingsPanel } from "./ServerDirectory.tsx";
@@ -272,7 +288,8 @@ function Settings({ server }: { server: ServerDetail }) {
     <div className="settings-screen">
       <header className="lr-channel-header settings-header">
         <h1>
-          {t("title")}
+          {/* The server menu's word for this page (ChannelSidebar). */}
+          {t(can(server, "manage_server") ? "title" : "membersTitle")}
           <span className="settings-header-context"> · {server.name}</span>
         </h1>
         <SettingsCloseButton
@@ -708,6 +725,22 @@ function DirectorySection({
   );
 }
 
+const SORT_LABEL = {
+  oldest: "members.sortOldest",
+  newest: "members.sortNewest",
+  name: "members.sortName",
+} as const satisfies Record<MemberSort, string>;
+
+const VIA_LABEL = {
+  directory: "members.viaDirectory",
+  request: "members.viaRequest",
+  created: "members.viaCreated",
+} as const;
+
+/** The role select's value: "all", "none" or a role id. */
+const roleFilter = (value: string): RoleFilter =>
+  value === "all" || value === "none" ? value : { roleId: value };
+
 function MembersSection({
   server,
   onManageRoles,
@@ -720,45 +753,182 @@ function MembersSection({
   const manage = can(server, "manage_server");
   const moderate = can(server, "moderate_members");
   const me = useSession((s) => s.user?.id);
+  // How each member joined: moderators only (GEL-166).
+  const { data: joins } = useMemberJoins(server.id, moderate);
+  const [search, setSearch] = useState("");
+  const [sort, setSort] = useState<MemberSort>("oldest");
+  const [pickedRole, setRole] = useState("all");
+  const [pickedInvite, setInvite] = useState("");
+  const codes = joins ? inviteCodes(server.members, joins) : [];
+  // A role deleted or a code no member holds any more: everyone again.
+  const role =
+    pickedRole === "all" ||
+    pickedRole === "none" ||
+    server.roles.some((r) => r.id === pickedRole)
+      ? pickedRole
+      : "all";
+  const invite = codes.includes(pickedInvite) ? pickedInvite : "";
+  const shown = visibleMembers(server.members, joins, {
+    search,
+    sort,
+    role: roleFilter(role),
+    invite: invite || null,
+  });
+  const joinOf = new Map(joins?.map((join) => [join.user_id, join]));
+  const id = useId();
   return (
     <Section
       id="mitglieder"
       title={t("members.title", { count: server.members.length })}
       hint={manage ? t("members.hint") : undefined}
     >
-      <ul className="server-settings-list">
-        {server.members.map((member) => (
-          <li key={member.user_id} className="server-settings-row">
-            <PresenceAvatar
-              name={member.name}
-              url={member.avatar_url}
-              status={presenceOf(byServer, server.id, member.user_id)}
-            />
-            <span className="server-settings-row__name">{member.name}</span>
-            {member.role === "owner" ? (
-              <Badge tone="accent">{t("members.owner")}</Badge>
-            ) : (
-              <>
-                <MemberRoleChips server={server} member={member} />
-                {manage ? (
-                  <MemberRolePicker
-                    server={server}
-                    member={member}
-                    onManage={onManageRoles}
-                  />
-                ) : null}
-              </>
-            )}
-            {moderate && !mayModerate(server, me ?? "", member) ? (
-              // No "…" here: keep its column, so the badge and chips line up.
-              <span className="server-settings-row__menu-slot" aria-hidden />
-            ) : (
-              <MemberActionsMenu server={server} member={member} />
-            )}
-          </li>
-        ))}
-      </ul>
+      <div className="server-settings-members-tools">
+        <div className="server-settings-search">
+          <SearchIcon size={16} aria-hidden="true" />
+          <Input
+            type="search"
+            aria-label={t("members.search")}
+            placeholder={t("members.search")}
+            value={search}
+            onChange={(event) => setSearch(event.target.value)}
+          />
+        </div>
+        <FormField id={`${id}-sort`} label={t("members.sort")}>
+          <Select
+            id={`${id}-sort`}
+            value={sort}
+            onChange={(event) => setSort(event.target.value as MemberSort)}
+          >
+            {(Object.keys(SORT_LABEL) as MemberSort[]).map((key) => (
+              <option key={key} value={key}>
+                {t(SORT_LABEL[key])}
+              </option>
+            ))}
+          </Select>
+        </FormField>
+        <FormField id={`${id}-role`} label={t("members.filterRole")}>
+          <Select
+            id={`${id}-role`}
+            value={role}
+            onChange={(event) => setRole(event.target.value)}
+          >
+            <option value="all">{t("members.filterAllRoles")}</option>
+            <option value="none">{t("members.filterNoRole")}</option>
+            {server.roles.map((r) => (
+              <option key={r.id} value={r.id}>
+                {r.name}
+              </option>
+            ))}
+          </Select>
+        </FormField>
+        {codes.length > 0 ? (
+          <FormField id={`${id}-invite`} label={t("members.filterInvite")}>
+            <Select
+              id={`${id}-invite`}
+              value={invite}
+              onChange={(event) => setInvite(event.target.value)}
+            >
+              <option value="">{t("members.filterAllInvites")}</option>
+              {codes.map((code) => (
+                <option key={code} value={code}>
+                  {code}
+                </option>
+              ))}
+            </Select>
+          </FormField>
+        ) : null}
+      </div>
+      {shown.length === 0 ? (
+        <p className="settings-hint">{t("members.noMatch")}</p>
+      ) : (
+        <ul className="server-settings-list">
+          {shown.map((member) => (
+            <li key={member.user_id} className="server-settings-row">
+              <PresenceAvatar
+                name={member.name}
+                url={member.avatar_url}
+                status={presenceOf(byServer, server.id, member.user_id)}
+              />
+              <div className="server-settings-row__main">
+                <span className="server-settings-row__name">{member.name}</span>
+                <JoinedLine
+                  member={member}
+                  // Without the list (no right, loading, failed): no source.
+                  join={
+                    joins ? (joinOf.get(member.user_id) ?? null) : undefined
+                  }
+                />
+              </div>
+              {member.role === "owner" ? (
+                <Badge tone="accent">{t("members.owner")}</Badge>
+              ) : (
+                <>
+                  <MemberRoleChips server={server} member={member} />
+                  {manage ? (
+                    <MemberRolePicker
+                      server={server}
+                      member={member}
+                      onManage={onManageRoles}
+                    />
+                  ) : null}
+                </>
+              )}
+              {moderate && !mayModerate(server, me ?? "", member) ? (
+                // No "…" here: keep its column, so the badge and chips line up.
+                <span className="server-settings-row__menu-slot" aria-hidden />
+              ) : (
+                <MemberActionsMenu server={server} member={member} />
+              )}
+            </li>
+          ))}
+        </ul>
+      )}
     </Section>
+  );
+}
+
+/**
+ * "Beigetreten am 03.05.2026", the exact time on hover and keyboard focus;
+ * for moderators also how: `join` is the member's entry, `null` for one
+ * who joined before sources were kept, `undefined` without the list.
+ */
+function JoinedLine({
+  member,
+  join,
+}: {
+  member: Member;
+  join: MemberJoin | null | undefined;
+}) {
+  const t = useT(serverSettings);
+  const tip = useTooltip({ label: formatFull(member.joined_at) });
+  const source =
+    join === undefined
+      ? null
+      : join === null
+        ? t("members.viaUnknown")
+        : join.via === "invite"
+          ? join.invited_by
+            ? t("members.viaInviteBy", {
+                code: join.invite_code,
+                name: join.invited_by.name,
+              })
+            : t("members.viaInvite", { code: join.invite_code })
+          : t(VIA_LABEL[join.via]);
+  return (
+    <span className="settings-hint">
+      <time
+        dateTime={member.joined_at}
+        tabIndex={0}
+        className="server-settings-joined"
+        {...tip.trigger}
+      >
+        {t("members.joined", {
+          date: formatDate(member.joined_at, { dateStyle: "medium" }),
+        })}
+      </time>
+      {tip.tooltip}
+      {source ? <> · {source}</> : null}
+    </span>
   );
 }
 

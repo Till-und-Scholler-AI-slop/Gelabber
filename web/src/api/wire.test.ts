@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { ApiError } from "./client.ts";
 import {
+  isMemberJoin,
   isMessage,
   isReadState,
   isReadSync,
@@ -116,6 +117,36 @@ describe("what the server hands over", () => {
     expect(
       wholeRows([row, without(row, "membership_at")], isReadSync, "read sync"),
     ).toEqual([row]);
+  });
+  it("keeps a member's join source only in a shape its `via` allows (GEL-166)", () => {
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    const invite = {
+      user_id: "u1",
+      via: "invite",
+      invite_code: "abc123",
+      invited_by: { id: "u9", name: "Lena" },
+    };
+    const inviterGone = { ...invite, user_id: "u2", invited_by: null };
+    const directory = {
+      user_id: "u3",
+      via: "directory",
+      invite_code: null,
+      invited_by: null,
+    };
+    expect(
+      wholeRows(
+        [
+          invite,
+          inviterGone,
+          directory,
+          { ...invite, invite_code: null },
+          { ...directory, invite_code: "abc123" },
+          { ...directory, via: "magic" },
+        ],
+        isMemberJoin,
+        "member join",
+      ),
+    ).toEqual([invite, inviterGone, directory]);
   });
 });
 

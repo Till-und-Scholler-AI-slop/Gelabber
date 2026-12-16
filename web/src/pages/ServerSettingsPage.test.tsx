@@ -13,6 +13,7 @@ import { setLocale } from "../i18n/locale.ts";
 import type {
   Invite,
   Member,
+  MemberJoin,
   Permission,
   ServerDetail,
   ServerRole,
@@ -26,6 +27,7 @@ const fixture = vi.hoisted(() => ({
   requestCount: undefined as number | undefined,
   user: null as { id: string } | null,
   invites: [] as Invite[],
+  joins: undefined as MemberJoin[] | undefined,
   preview: null as { server: string; roles: string[] } | null,
 }));
 // Static markup reads a store's initial state: hand the page the user.
@@ -64,6 +66,9 @@ vi.mock("../servers/queries.ts", () => {
     useServer: () => ({ data: fixture.server, error: null }),
     useBans: () => ({ data: [] }),
     useInvites: () => ({ data: fixture.invites }),
+    useMemberJoins: (_serverId: string, enabled: boolean) => ({
+      data: enabled ? fixture.joins : undefined,
+    }),
     useBanMember: mutation,
     useKickMember: mutation,
     useCreateRole: mutation,
@@ -600,6 +605,109 @@ describe("members section", () => {
     expect(html).toContain('<li class="role-chip">');
     expect(html).not.toContain("Rollen für");
     expect(html).not.toContain("Hier vergibst du Rollen.");
+  });
+});
+
+describe("members: when and how each joined (GEL-166)", () => {
+  const JOINS: MemberJoin[] = [
+    { user_id: "lena", via: "created", invite_code: null, invited_by: null },
+    {
+      user_id: "jonas",
+      via: "invite",
+      invite_code: "abc123",
+      invited_by: { id: "lena", name: "Lena" },
+    },
+    { user_id: "mira", via: "invite", invite_code: "xyz789", invited_by: null },
+    { user_id: "tom", via: "directory", invite_code: null, invited_by: null },
+  ];
+  beforeEach(() => {
+    fixture.joins = JOINS;
+  });
+  afterEach(() => {
+    fixture.joins = undefined;
+  });
+  /** The row's line under the name, tags stripped. */
+  const line = (html: string, name: string) =>
+    new RegExp(`>${name}</span><span class="settings-hint">(.*?)</span></div>`)
+      .exec(html)?.[1]
+      .replace(/<[^>]+>/g, "");
+
+  it("shows a moderator the join date and how each member joined", () => {
+    const html = page(["moderate_members"], withRoles);
+    expect(line(html, "Lena")).toBe(
+      "Beigetreten am 13.09.2026 · Hat den Server erstellt",
+    );
+    expect(line(html, "Jonas")).toBe(
+      "Beigetreten am 13.09.2026 · Einladung abc123 von Lena",
+    );
+    expect(line(html, "Mira")).toBe(
+      "Beigetreten am 13.09.2026 · Einladung xyz789",
+    );
+    expect(line(html, "Tom")).toBe("Beigetreten am 13.09.2026 · Verzeichnis");
+    // Not in the list: joined before sources were kept.
+    expect(line(html, "Ada")).toBe("Beigetreten am 13.09.2026 · Unbekannt");
+    // The date is a tab stop for its exact time.
+    expect(html).toMatch(/<time dateTime="2026-09-13T00:00:00Z" tabindex="0"/);
+  });
+
+  it("offers a moderator the invite filter with each code once", () => {
+    const html = page(["moderate_members"], withRoles);
+    expect(html).toContain(">Alle Einladungen</option>");
+    expect(html).toContain('<option value="abc123">abc123</option>');
+    expect(html).toContain('<option value="xyz789">xyz789</option>');
+  });
+
+  it("shows a plain member only the join date, and no invite filter", () => {
+    const html = page([], withRoles);
+    expect(line(html, "Jonas")).toBe("Beigetreten am 13.09.2026");
+    expect(line(html, "Ada")).toBe("Beigetreten am 13.09.2026");
+    expect(html).not.toContain("Einladung");
+    expect(html).not.toContain("Unbekannt");
+  });
+
+  it("offers search, sort and the role filter with every custom role", () => {
+    const html = page([], withRoles);
+    expect(html).toMatch(
+      /<input[^>]*type="search"[^>]*aria-label="Mitglieder suchen"/,
+    );
+    for (const option of [
+      "Älteste zuerst",
+      "Neueste zuerst",
+      "Name A–Z",
+      "Alle Rollen",
+      "Keine Rolle",
+      "Stammgäste",
+      "Moderation",
+    ])
+      expect(html).toContain(`>${option}</option>`);
+  });
+
+  it("speaks English", () => {
+    setLocale("en", { persist: false });
+    try {
+      const html = page(["moderate_members"], withRoles);
+      expect(line(html, "Jonas")).toBe(
+        "Joined 13 Sept 2026 · Invite abc123 by Lena",
+      );
+    } finally {
+      setLocale("de", { persist: false });
+    }
+  });
+});
+
+describe("server settings title (GEL-166)", () => {
+  const title = (html: string) =>
+    /<h1>(.*?)<\/h1>/.exec(html)?.[1].replace(/<[^>]+>/g, "");
+
+  it("says Mitglieder, as the server menu does, without manage_server", () => {
+    expect(title(page(["moderate_members"]))).toBe("Mitglieder · Wohnzimmer");
+    expect(title(page([]))).toBe("Mitglieder · Wohnzimmer");
+  });
+
+  it("stays Servereinstellungen with manage_server", () => {
+    expect(title(page(["manage_server"]))).toBe(
+      "Servereinstellungen · Wohnzimmer",
+    );
   });
 });
 

@@ -1563,6 +1563,25 @@ describe("member joined (#621)", () => {
     ]);
   });
 
+  it("marks a moderator's join sources stale, so the open list reads how they joined (GEL-166)", () => {
+    const queryClient = client();
+    queryClient.setQueryData(serverKeys.detail("user-a", 1, "s1"), {
+      id: "s1",
+      channels: [],
+      members: [row("user-a")],
+    });
+    queryClient.setQueryData(serverKeys.memberJoins("user-a", 1, "s1"), []);
+    queryClient.setQueryData(serverKeys.memberJoins("user-a", 1, "s2"), []);
+
+    applyGatewayEvent(queryClient, "user-a", 1, joined("user-b"));
+
+    const stale = (id: string) =>
+      queryClient.getQueryState(serverKeys.memberJoins("user-a", 1, id))
+        ?.isInvalidated;
+    expect(stale("s1")).toBe(true);
+    expect(stale("s2")).toBe(false);
+  });
+
   it("leaves a server whose detail is not cached, and this account's own join", () => {
     const queryClient = client();
     applyGatewayEvent(queryClient, "user-a", 1, joined("user-b"));

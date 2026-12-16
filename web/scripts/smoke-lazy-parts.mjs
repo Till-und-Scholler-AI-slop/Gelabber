@@ -122,7 +122,12 @@ function answer(path) {
   if (path === "/api/me/themes")
     return { version: 1, revision: 1, active: "dark", customThemes: [] };
   if (path.endsWith("/messages")) return { messages: [], has_more: false };
-  if (path.endsWith("/invites") || path.endsWith("/bans")) return [];
+  if (
+    path.endsWith("/invites") ||
+    path.endsWith("/bans") ||
+    path.endsWith("/members/joins")
+  )
+    return [];
   return {};
 }
 const { out, files, remove } = await builtApp("lazy");

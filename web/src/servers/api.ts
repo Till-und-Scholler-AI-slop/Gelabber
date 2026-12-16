@@ -3,6 +3,7 @@
 import { api } from "../api/client.ts";
 import {
   isChannel,
+  isMemberJoin,
   isServer,
   isServerDetail,
   whole,
@@ -171,6 +172,13 @@ export const banMember = (serverId: string, userId: string) =>
 
 export const listBans = (serverId: string, signal?: AbortSignal) =>
   api<Ban[]>(`/servers/${serverId}/bans`, { signal });
+
+/** How each member joined, for moderators (GEL-166); a member left out
+ * joined before v0.20. */
+export const listMemberJoins = (serverId: string, signal?: AbortSignal) =>
+  api<unknown>(`/servers/${serverId}/members/joins`, { signal }).then((rows) =>
+    wholeRows(rows, isMemberJoin, "member join"),
+  );
 
 export const unbanMember = (serverId: string, userId: string) =>
   api<null>(`/servers/${serverId}/bans/${userId}`, { method: "DELETE" });

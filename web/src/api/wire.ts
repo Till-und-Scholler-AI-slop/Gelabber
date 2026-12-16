@@ -13,6 +13,7 @@ import type {
   Category,
   Channel,
   Member,
+  MemberJoin,
   Server,
   ServerDetail,
   ServerRole,
@@ -119,6 +120,21 @@ export const isMember: Check<Member> = (value): value is Member =>
   absentOr(value.status_text, textOrNull) &&
   absentOr(value.accent_color, textOrNull) &&
   absentOr(value.avatar_decoration, textOrNull);
+
+const isInviter = (value: unknown) =>
+  record(value) && text(value.id) && text(value.name);
+
+export const isMemberJoin: Check<MemberJoin> = (value): value is MemberJoin =>
+  record(value) &&
+  text(value.user_id) &&
+  (value.via === "invite"
+    ? text(value.invite_code) &&
+      (value.invited_by === null || isInviter(value.invited_by))
+    : (value.via === "directory" ||
+        value.via === "request" ||
+        value.via === "created") &&
+      value.invite_code === null &&
+      value.invited_by === null);
 
 const isRole: Check<ServerRole> = (value): value is ServerRole =>
   record(value) &&

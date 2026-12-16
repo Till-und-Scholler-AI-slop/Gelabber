@@ -240,6 +240,24 @@ export type Ban = {
   banned_at: string;
 };
 
+/** How a member joined (GEL-166), from `GET /servers/{id}/members/joins`,
+ * which only moderators read. A member it does not list joined before
+ * v0.20: the source is unknown. */
+export type MemberJoin =
+  | {
+      user_id: string;
+      via: "invite";
+      invite_code: string;
+      /** `null` once the inviter's account is deleted. */
+      invited_by: { id: string; name: string } | null;
+    }
+  | {
+      user_id: string;
+      via: "directory" | "request" | "created";
+      invite_code: null;
+      invited_by: null;
+    };
+
 export type CreateRoleInput = {
   name: string;
   color: RoleColor;
