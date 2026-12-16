@@ -33,6 +33,7 @@ mod http;
 mod limits;
 mod locale;
 mod media_ticket;
+mod member_joins;
 mod member_list_events;
 mod messages;
 mod moderation;
