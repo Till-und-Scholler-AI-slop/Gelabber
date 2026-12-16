@@ -7,7 +7,8 @@
 //! leaving and deleting it. Blocking ends every member's seat and
 //! subscriptions at once (`err server_blocked`). Delisting and blocking
 //! both close the server's open reports as `actioned`, and their reporters
-//! get a notice (`report_notices`).
+//! get a notice (`report_notices`). Both take a reason, may end on their
+//! own and mail the owner (`operator::measure`, GEL-176).
 
 use axum::extract::{Query, State};
 use axum::response::Json;
@@ -21,6 +22,7 @@ use uuid::Uuid;
 use super::access::Operator;
 use super::accounts::{PAGE, offset, search_pattern};
 use super::audit::{self, Action, Targets};
+use super::measure::{self, MeasureBody};
 use super::report_notices::{self, Addressed, ClosedBy};
 use crate::auth::validate;
 use crate::directory::state_of;
@@ -32,9 +34,6 @@ use crate::mail::Mail;
 use crate::path::Id;
 use crate::servers::{self, access, membership, moderation};
 use crate::state::AppState;
-
-/// Longest reason for delisting or blocking (the column's check).
-pub const REASON_MAX: usize = 500;
 
 pub fn router() -> axum::Router<AppState> {
     use axum::routing::{get, post};
@@ -73,6 +72,10 @@ pub struct ServerAdmin {
     pub open_reports: i64,
     pub blocked_at: Option<DateTime<Utc>>,
     pub blocked_reason: Option<String>,
+    /// When the block ends on its own; `None`: no end date.
+    pub blocked_until: Option<DateTime<Utc>>,
+    pub delisted_reason: Option<String>,
+    pub delisted_until: Option<DateTime<Utc>>,
 }
 
 #[derive(Debug, sqlx::FromRow)]
@@ -91,6 +94,9 @@ struct ServerRow {
     open_reports: i64,
     blocked_at: Option<DateTime<Utc>>,
     blocked_reason: Option<String>,
+    blocked_until: Option<DateTime<Utc>>,
+    delisted_reason: Option<String>,
+    delisted_until: Option<DateTime<Utc>>,
 }
 
 impl From<ServerRow> for ServerAdmin {
@@ -111,6 +117,9 @@ impl From<ServerRow> for ServerAdmin {
             open_reports: row.open_reports,
             blocked_at: row.blocked_at,
             blocked_reason: row.blocked_reason,
+            blocked_until: row.blocked_until,
+            delisted_reason: row.delisted_reason,
+            delisted_until: row.delisted_until,
         }
     }
 }
@@ -131,7 +140,8 @@ macro_rules! server_select {
                       WHERE l.server_id = s.id AND l.listed) AS listed, \
              (SELECT COUNT(*) FROM reports r \
                  WHERE r.server_id = s.id AND r.status = 'open') AS open_reports, \
-             s.blocked_at, s.blocked_reason \
+             s.blocked_at, s.blocked_reason, s.blocked_until, \
+             s.delisted_reason, s.delisted_until \
          FROM servers s JOIN users o ON o.id = s.owner_id "
     };
 }
@@ -319,30 +329,10 @@ fn server_target(id: Uuid) -> Targets {
     }
 }
 
-/// A reason or note: trimmed, at most [`REASON_MAX`] characters, no
-/// control characters. Empty is `None`, which `required` refuses. `Err` is
-/// the field's error code.
-fn text(raw: Option<&str>, required: bool) -> Result<Option<&str>, &'static str> {
-    let text = raw.map(str::trim).filter(|text| !text.is_empty());
-    match text {
-        None if required => Err("required"),
-        Some(text) if text.chars().count() > REASON_MAX => Err("too_long"),
-        Some(text) if text.chars().any(char::is_control) => Err("invalid"),
-        _ => Ok(text),
-    }
-}
-
-/// A [`text`] in the field `reason`.
-fn reason(raw: Option<&str>, required: bool) -> Result<Option<String>, ApiError> {
-    text(raw, required)
-        .map(|reason| reason.map(str::to_owned))
-        .map_err(|code| ApiError::Validation(FieldErrors::from([("reason", code)])))
-}
-
 /// The required `note` of a transfer or an account deletion, for the audit
 /// trail. Its error goes into `errors`.
 pub(super) fn note(raw: Option<&str>, errors: &mut FieldErrors) -> String {
-    match text(raw, true) {
+    match measure::text(raw, true) {
         Ok(note) => note.unwrap_or_default().to_owned(),
         Err(code) => {
             errors.insert("note", code);
@@ -351,30 +341,32 @@ pub(super) fn note(raw: Option<&str>, errors: &mut FieldErrors) -> String {
     }
 }
 
-#[derive(Debug, Deserialize)]
-pub struct ReasonBody {
-    #[serde(default)]
-    reason: Option<String>,
-}
-
-/// `POST /api/operator/servers/{id}/delist`: out of the directory, and its
-/// owner cannot list it again. Its open reports close as `actioned`, also
-/// when it was delisted already. Every call writes an audit row; `changed`
-/// says whether it delisted the server.
+/// `POST /api/operator/servers/{id}/delist` with a required reason and an
+/// optional end date: out of the directory, and its owner cannot list it
+/// again. Its open reports close as `actioned`, also when it was delisted
+/// already. Every call writes an audit row; `changed` says whether it
+/// delisted the server, and only then the owner gets
+/// [`Mail::ServerDelisted`].
 async fn delist(
     State(state): State<AppState>,
     op: Operator,
     Id(id): Id,
-    Body(body): Body<ReasonBody>,
+    Body(body): Body<MeasureBody>,
 ) -> Result<Json<ServerAdmin>, ApiError> {
-    let reason = reason(body.reason.as_deref(), false)?;
+    let imposed = body.parse(Utc::now())?;
     let mut tx = state.db.begin().await?;
     let (delisted, _) = lock(&mut tx, id).await?.ok_or(ApiError::NotFound)?;
     if !delisted {
-        sqlx::query("UPDATE servers SET delisted_at = now(), updated_at = now() WHERE id = $1")
-            .bind(id)
-            .execute(&mut *tx)
-            .await?;
+        sqlx::query(
+            "UPDATE servers SET delisted_at = now(), delisted_reason = $2, \
+                 delisted_until = $3, updated_at = now() \
+             WHERE id = $1",
+        )
+        .bind(id)
+        .bind(&imposed.reason)
+        .bind(imposed.until)
+        .execute(&mut *tx)
+        .await?;
     }
     let (reports, notices) = action_reports(&mut tx, id, &op).await?;
     audit::record(
@@ -382,20 +374,35 @@ async fn delist(
         &op,
         Action::ServersDelist,
         server_target(id),
-        json!({ "reason": reason, "reports": reports, "changed": !delisted }),
+        json!({
+            "reason": imposed.reason,
+            "until": imposed.until,
+            "reports": reports,
+            "changed": !delisted,
+        }),
     )
     .await?;
     let server = load(&mut tx, id).await?;
+    let owner = recipient(&mut tx, server.owner.id).await?;
     tx.commit().await?;
     if reports > 0 {
         super::counts_changed(&state);
     }
     report_notices::announce(&state, notices, ClosedBy::Operator).await;
+    if !delisted && let Some(owner) = owner {
+        let notice = measure::notice(&state, &imposed);
+        let mail = Mail::ServerDelisted {
+            server_name: server.name.clone(),
+            notice,
+        };
+        measure::send(&state, owner, mail, id);
+    }
     Ok(Json(server))
 }
 
-/// `POST /api/operator/servers/{id}/relist`: clears the delisting. It does
-/// not list the server; its owner may list it again.
+/// `POST /api/operator/servers/{id}/relist`: clears the delisting with its
+/// reason and end date. It does not list the server; its owner may list it
+/// again.
 async fn relist(
     State(state): State<AppState>,
     op: Operator,
@@ -404,10 +411,14 @@ async fn relist(
     let mut tx = state.db.begin().await?;
     let (delisted, _) = lock(&mut tx, id).await?.ok_or(ApiError::NotFound)?;
     if delisted {
-        sqlx::query("UPDATE servers SET delisted_at = NULL, updated_at = now() WHERE id = $1")
-            .bind(id)
-            .execute(&mut *tx)
-            .await?;
+        sqlx::query(
+            "UPDATE servers SET delisted_at = NULL, delisted_reason = NULL, \
+                 delisted_until = NULL, updated_at = now() \
+             WHERE id = $1",
+        )
+        .bind(id)
+        .execute(&mut *tx)
+        .await?;
     }
     audit::record(
         &mut tx,
@@ -422,28 +433,31 @@ async fn relist(
     Ok(Json(server))
 }
 
-/// `POST /api/operator/servers/{id}/block` with a required reason. Inside
-/// the server lock: set the block, close the open reports, write the audit
-/// row. After the commit every member loses their seat and subscriptions
-/// (`err server_blocked`), and every socket rechecks.
+/// `POST /api/operator/servers/{id}/block` with a required reason and an
+/// optional end date. Inside the server lock: set the block, close the open
+/// reports, write the audit row. After the commit every member loses their
+/// seat and subscriptions (`err server_blocked`), every socket rechecks,
+/// and the owner gets [`Mail::ServerBlocked`].
 async fn block(
     State(state): State<AppState>,
     op: Operator,
     Id(id): Id,
-    Body(body): Body<ReasonBody>,
+    Body(body): Body<MeasureBody>,
 ) -> Result<Json<ServerAdmin>, ApiError> {
-    let reason = reason(body.reason.as_deref(), true)?;
+    let imposed = body.parse(Utc::now())?;
     let mut tx = membership::lock_server_bounded(&state.db, id, state.server_lock_wait).await?;
     let (_, blocked) = lock(&mut tx, id).await?.ok_or(ApiError::NotFound)?;
     let removal = if blocked {
         None
     } else {
         sqlx::query(
-            "UPDATE servers SET blocked_at = now(), blocked_reason = $2, updated_at = now() \
+            "UPDATE servers SET blocked_at = now(), blocked_reason = $2, blocked_until = $3, \
+                 updated_at = now() \
              WHERE id = $1",
         )
         .bind(id)
-        .bind(&reason)
+        .bind(&imposed.reason)
+        .bind(imposed.until)
         .execute(&mut *tx)
         .await?;
         let members: Vec<Uuid> =
@@ -460,10 +474,16 @@ async fn block(
         &op,
         Action::ServersBlock,
         server_target(id),
-        json!({ "reason": reason, "reports": reports, "changed": !blocked }),
+        json!({
+            "reason": imposed.reason,
+            "until": imposed.until,
+            "reports": reports,
+            "changed": !blocked,
+        }),
     )
     .await?;
     let server = load(&mut tx, id).await?;
+    let owner = recipient(&mut tx, server.owner.id).await?;
     tx.commit().await?;
     if reports > 0 {
         super::counts_changed(&state);
@@ -471,6 +491,13 @@ async fn block(
     report_notices::announce(&state, notices, ClosedBy::Operator).await;
 
     if let Some((members, channel_ids)) = removal {
+        if let Some(owner) = owner {
+            let mail = Mail::ServerBlocked {
+                server_name: server.name.clone(),
+                notice: measure::notice(&state, &imposed),
+            };
+            measure::send(&state, owner, mail, id);
+        }
         // The block holds whatever happens here: `membership::load` refuses
         // the server. This ends what members still hold open.
         if let Err(err) =
@@ -484,7 +511,8 @@ async fn block(
     Ok(Json(server))
 }
 
-/// `POST /api/operator/servers/{id}/unblock`: only clears the block.
+/// `POST /api/operator/servers/{id}/unblock`: only clears the block, with
+/// its reason and end date.
 /// Members get the server back with their next fetch.
 async fn unblock(
     State(state): State<AppState>,
@@ -495,7 +523,8 @@ async fn unblock(
     let (_, blocked) = lock(&mut tx, id).await?.ok_or(ApiError::NotFound)?;
     if blocked {
         sqlx::query(
-            "UPDATE servers SET blocked_at = NULL, blocked_reason = NULL, updated_at = now() \
+            "UPDATE servers SET blocked_at = NULL, blocked_reason = NULL, blocked_until = NULL, \
+                 updated_at = now() \
              WHERE id = $1",
         )
         .bind(id)
@@ -702,31 +731,6 @@ pub(crate) fn mail_transferred(
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    fn field(result: Result<Option<String>, ApiError>) -> Option<&'static str> {
-        match result {
-            Err(ApiError::Validation(fields)) => fields.get("reason").copied(),
-            _ => None,
-        }
-    }
-
-    #[test]
-    fn reasons_are_trimmed_and_bounded() {
-        assert_eq!(
-            reason(Some("  Spam  "), true).unwrap().as_deref(),
-            Some("Spam")
-        );
-        assert_eq!(reason(Some("   "), false).unwrap(), None);
-        assert_eq!(reason(None, false).unwrap(), None);
-        assert_eq!(field(reason(None, true)), Some("required"));
-        assert_eq!(field(reason(Some(" "), true)), Some("required"));
-        assert!(reason(Some(&"x".repeat(REASON_MAX)), true).is_ok());
-        assert_eq!(
-            field(reason(Some(&"x".repeat(REASON_MAX + 1)), false)),
-            Some("too_long")
-        );
-        assert_eq!(field(reason(Some("a\0b"), true)), Some("invalid"));
-    }
 
     #[test]
     fn filters_are_closed() {

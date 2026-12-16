@@ -3,8 +3,9 @@
 //! form; until then the defaults come back with `language: null`.
 //!
 //! While the operator has the server delisted, a save still goes through
-//! and the listing stays hidden (`delisted: true`). The operator's reason is
-//! not shown here.
+//! and the listing stays hidden (`delisted: true`). The owner and members
+//! with `manage_server` also read the operator's reason, end date and
+//! contact (`delisting`, GEL-176).
 
 use axum::extract::State;
 use axum::response::Json;
@@ -12,7 +13,6 @@ use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use sqlx::PgConnection;
 use tracing::info;
-use uuid::Uuid;
 
 use super::require_enabled;
 use super::validate::{self, JoinMode};
@@ -20,9 +20,11 @@ use crate::auth::session::CurrentUser;
 use crate::auth::validate::finish;
 use crate::error::{ApiError, FieldErrors};
 use crate::json::Body;
+use crate::operator::measure::Measure;
 use crate::path::Id;
 use crate::servers::audit::{self, Action, Changes, Entry};
-use crate::servers::membership;
+use crate::servers::membership::{self, Membership};
+use crate::servers::permissions::Permission;
 use crate::state::AppState;
 
 pub fn router() -> axum::Router<AppState> {
@@ -42,25 +44,51 @@ pub struct ListingSettings {
     pub delisted: bool,
     /// The first time the owner listed it.
     pub listed_at: Option<DateTime<Utc>>,
+    /// The operator's reason, end date and contact while `delisted`, for
+    /// the owner and `manage_server`; `null` for everyone else.
+    #[sqlx(skip)]
+    pub delisting: Option<Measure>,
 }
 
-/// The form of an existing server, with the defaults when it has no row.
-async fn load(conn: &mut PgConnection, server_id: Uuid) -> Result<ListingSettings, ApiError> {
-    sqlx::query_as(
+#[derive(Debug, sqlx::FromRow)]
+struct Row {
+    #[sqlx(flatten)]
+    settings: ListingSettings,
+    delisted_reason: Option<String>,
+    delisted_until: Option<DateTime<Utc>>,
+}
+
+/// The form of an existing server, with the defaults when it has no row,
+/// as `member` sees it.
+async fn load(
+    state: &AppState,
+    conn: &mut PgConnection,
+    member: &Membership,
+) -> Result<ListingSettings, ApiError> {
+    let row: Row = sqlx::query_as(
         "SELECT COALESCE(l.listed, false) AS listed, \
                 COALESCE(l.description, '') AS description, \
                 l.language, \
                 COALESCE(l.join_mode, $2) AS join_mode, \
                 s.delisted_at IS NOT NULL AS delisted, \
-                l.listed_at \
+                l.listed_at, s.delisted_reason, s.delisted_until \
          FROM servers s LEFT JOIN server_listings l ON l.server_id = s.id \
          WHERE s.id = $1",
     )
-    .bind(server_id)
+    .bind(member.server.id)
     .bind(JoinMode::Request.as_str())
     .fetch_optional(&mut *conn)
     .await?
-    .ok_or(ApiError::NotFound)
+    .ok_or(ApiError::NotFound)?;
+    let mut settings = row.settings;
+    if settings.delisted && member.can(Permission::ManageServer) {
+        settings.delisting = Some(Measure::new(
+            row.delisted_reason,
+            row.delisted_until,
+            state.operator_contact.as_ref(),
+        ));
+    }
+    Ok(settings)
 }
 
 /// `GET /api/servers/{id}/listing` for any member.
@@ -70,9 +98,9 @@ async fn read(
     Id(server_id): Id,
 ) -> Result<Json<ListingSettings>, ApiError> {
     require_enabled(&state)?;
-    membership::load(&state.db, server_id, user.id).await?;
+    let member = membership::load(&state.db, server_id, user.id).await?;
     let mut conn = state.db.acquire().await?;
-    Ok(Json(load(&mut conn, server_id).await?))
+    Ok(Json(load(&state, &mut conn, &member).await?))
 }
 
 /// All four fields are required. Options, so that a missing one is a field
@@ -99,9 +127,8 @@ async fn save(
     Body(body): Body<SaveBody>,
 ) -> Result<Json<ListingSettings>, ApiError> {
     require_enabled(&state)?;
-    membership::load(&state.db, server_id, user.id)
-        .await?
-        .require_owner()?;
+    let member = membership::load(&state.db, server_id, user.id).await?;
+    member.require_owner()?;
 
     let mut errors = FieldErrors::new();
     if body.listed.is_none() {
@@ -120,7 +147,7 @@ async fn save(
 
     let mut tx = state.db.begin().await?;
     // The form as this save finds it, the defaults before the first save.
-    let old = load(&mut tx, server_id).await?;
+    let old = load(&state, &mut tx, &member).await?;
     sqlx::query(
         "INSERT INTO server_listings \
              (server_id, listed, description, language, join_mode, listed_at) \
@@ -145,7 +172,7 @@ async fn save(
         sqlx::Error::Database(db) if db.code().as_deref() == Some("23503") => ApiError::NotFound,
         _ => err.into(),
     })?;
-    let settings = load(&mut tx, server_id).await?;
+    let settings = load(&state, &mut tx, &member).await?;
     let changes = Changes::default()
         .field("listed", old.listed, settings.listed)
         .field("description", &old.description, &settings.description)

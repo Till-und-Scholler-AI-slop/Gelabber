@@ -46,6 +46,7 @@ async fn a_server_runs_every_background_worker(pool: PgPool) {
         feedback_sweep,
         audit_sweep,
         report_mail,
+        measure_expiry,
     } = Workers::default();
     let expected = [
         ("delivery", delivery, &[Worker::Delivery][..]),
@@ -68,6 +69,7 @@ async fn a_server_runs_every_background_worker(pool: PgPool) {
         ("feedback_sweep", feedback_sweep, &[Worker::FeedbackSweep]),
         ("audit_sweep", audit_sweep, &[Worker::AuditSweep]),
         ("report_mail", report_mail, &[Worker::ReportMail]),
+        ("measure_expiry", measure_expiry, &[Worker::MeasureExpiry]),
     ];
     for (name, every, passes) in &expected {
         assert!(every.is_some(), "Workers::default() leaves {name} off");
@@ -89,6 +91,7 @@ async fn a_server_runs_every_background_worker(pool: PgPool) {
         feedback_sweep: short(feedback_sweep),
         audit_sweep: short(audit_sweep),
         report_mail: short(report_mail),
+        measure_expiry: short(measure_expiry),
     };
     let _app = app(state.clone());
 

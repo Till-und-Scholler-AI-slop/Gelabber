@@ -749,7 +749,7 @@ async fn a_provider_sign_in_does_not_find_an_account_under_deletion(pool: PgPool
         email: Some("ada@example.com"),
         email_verified: true,
     };
-    let found = link::sign_in(&mut conn, &identity).await.unwrap();
+    let found = link::sign_in(&mut conn, &identity, None).await.unwrap();
     assert_eq!(found, SignIn::New { takeover: None });
 }
 

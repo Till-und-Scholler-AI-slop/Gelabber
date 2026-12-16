@@ -179,6 +179,7 @@ async fn the_owner_saves_the_form_and_members_read_it(pool: PgPool) {
             "join_mode": "request",
             "delisted": false,
             "listed_at": null,
+            "delisting": null,
         })
     );
     // A non-member does not learn that the server exists.
@@ -225,6 +226,7 @@ async fn the_owner_saves_the_form_and_members_read_it(pool: PgPool) {
         keys,
         [
             "delisted",
+            "delisting",
             "description",
             "join_mode",
             "language",

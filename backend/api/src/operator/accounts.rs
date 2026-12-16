@@ -2,7 +2,8 @@
 //! disable or enable them. A disabled account cannot sign in
 //! (`auth::signed_in`), its cookies resolve to nobody (`session::SESSION_ROW`)
 //! and disabling ends its sessions, sockets and media tickets at once. The
-//! servers it owns stay as they are.
+//! servers it owns stay as they are. Disabling takes a reason, may end on
+//! its own and mails the account (`operator::measure`, GEL-176).
 //!
 //! Operators can also delete an account (GEL-179), the way its owner does
 //! in the settings (`account::deletion`), after handing each server it owns
@@ -30,12 +31,15 @@ use uuid::Uuid;
 
 use super::access::{self, Operator};
 use super::audit::{self, Action, Targets};
-use super::servers::note;
+use super::measure::{self, Imposed, MeasureBody};
+use super::servers::{note, recipient};
 use crate::account::deletion::{self, Handoff};
 use crate::auth::{self, session, validate};
 use crate::error::{ApiError, FieldErrors};
+use crate::i18n::Locale;
 use crate::json::Body;
 use crate::limits::{self, MailBudget};
+use crate::mail::Mail;
 use crate::path::Id;
 use crate::state::AppState;
 
@@ -43,8 +47,6 @@ use crate::state::AppState;
 pub const PAGE: i64 = 50;
 /// Longest search text.
 pub const QUERY_MAX: usize = 100;
-/// Longest reason for disabling (the column's check).
-pub const REASON_MAX: usize = 500;
 
 /// One account as the operator sees it.
 #[derive(Debug, Serialize)]
@@ -63,6 +65,8 @@ pub struct Account {
     pub email_verified: bool,
     pub disabled_at: Option<DateTime<Utc>>,
     pub disabled_reason: Option<String>,
+    /// When the disabling ends on its own; `None`: no end date.
+    pub disabled_until: Option<DateTime<Utc>>,
     /// Named in `API_OPERATOR_EMAILS` (and confirmed while mail is on).
     pub operator: bool,
     pub owned_servers: i64,
@@ -83,6 +87,7 @@ struct AccountRow {
     created_at: DateTime<Utc>,
     disabled_at: Option<DateTime<Utc>>,
     disabled_reason: Option<String>,
+    disabled_until: Option<DateTime<Utc>>,
     pending: bool,
     verified: bool,
     owned_servers: i64,
@@ -113,6 +118,7 @@ impl AccountRow {
             status,
             disabled_at: self.disabled_at,
             disabled_reason: self.disabled_reason,
+            disabled_until: self.disabled_until,
             owned_servers: self.owned_servers,
             member_servers: self.member_servers,
             live_sessions: self.live_sessions,
@@ -128,7 +134,7 @@ impl AccountRow {
 macro_rules! account_select {
     () => {
         "SELECT u.id, u.name, u.email, u.avatar_url, u.created_at, u.disabled_at, \
-             u.disabled_reason, u.retention_delete_on, \
+             u.disabled_reason, u.disabled_until, u.retention_delete_on, \
              (u.registration_pending AND u.email_verified_at IS NULL) AS pending, \
              u.email_verified_at IS NOT NULL AS verified, \
              (SELECT COUNT(*) FROM servers s WHERE s.owner_id = u.id) AS owned_servers, \
@@ -342,40 +348,22 @@ async fn lock_target(
     .await?)
 }
 
-#[derive(Debug, Deserialize)]
-pub struct DisableBody {
-    #[serde(default)]
-    reason: Option<String>,
-}
-
-/// `POST /api/operator/accounts/{id}/disable`. Operators cannot disable
-/// themselves nor each other: who is one is set by the deployment. An
-/// account that is disabled already stays as it is, without an audit row.
+/// `POST /api/operator/accounts/{id}/disable` with a required reason and
+/// an optional end date. Operators cannot disable themselves nor each
+/// other: who is one is set by the deployment. An account that is disabled
+/// already stays as it is, without an audit row or a mail; otherwise the
+/// account gets [`Mail::AccountDisabled`].
 async fn disable(
     State(state): State<AppState>,
     op: Operator,
     Id(id): Id,
-    Body(body): Body<DisableBody>,
+    Body(body): Body<MeasureBody>,
 ) -> Result<Json<Account>, ApiError> {
-    let reason = body
-        .reason
-        .as_deref()
-        .map(str::trim)
-        .filter(|reason| !reason.is_empty());
-    if reason.is_some_and(|reason| reason.chars().count() > REASON_MAX) {
-        return Err(ApiError::Validation(FieldErrors::from([(
-            "reason", "too_long",
-        )])));
-    }
-    if reason.is_some_and(|reason| reason.chars().any(char::is_control)) {
-        return Err(ApiError::Validation(FieldErrors::from([(
-            "reason", "invalid",
-        )])));
-    }
+    let imposed = body.parse(Utc::now())?;
 
     let mut attempt = 1;
-    let revoked = loop {
-        match disable_once(&state, &op, id, reason).await? {
+    let (revoked, to) = loop {
+        match disable_once(&state, &op, id, &imposed).await? {
             Some(revoked) => break revoked,
             None if attempt < DISABLE_ATTEMPTS => {
                 tracing::debug!(attempt, user_id = %id, "disabling met a socket in a deadlock, again");
@@ -388,6 +376,12 @@ async fn disable(
     // Closes at once what the deleted sessions still hold open; the sockets'
     // and leases' own session checks end them even if this is lost.
     session::disconnect(&state, &revoked, session::EndReason::Disabled).await;
+    if let Some(to) = to {
+        let mail = Mail::AccountDisabled {
+            notice: measure::notice(&state, &imposed),
+        };
+        measure::send(&state, to, mail, id);
+    }
     let mut conn = state.db.acquire().await?;
     let account = load(&state, &mut conn, id)
         .await?
@@ -401,14 +395,15 @@ async fn disable(
 /// socket's transaction done.
 const DISABLE_ATTEMPTS: u32 = 3;
 
-/// One attempt of [`disable`]: the hashes of the sessions it ended, or
-/// `None` when it met a deadlock and was rolled back whole.
+/// One attempt of [`disable`]: the hashes of the sessions it ended and,
+/// when it disabled the account, where to mail it; or `None` when it met a
+/// deadlock and was rolled back whole.
 async fn disable_once(
     state: &AppState,
     op: &Operator,
     id: Uuid,
-    reason: Option<&str>,
-) -> Result<Option<Vec<Vec<u8>>>, ApiError> {
+    imposed: &Imposed,
+) -> Result<Option<Disabled>, ApiError> {
     let mut tx = state.db.begin().await?;
     let (email, verified, disabled) = lock_target(&mut tx, id).await?.ok_or(ApiError::NotFound)?;
     if id == op.user.id {
@@ -422,13 +417,16 @@ async fn disable_once(
         ));
     }
     let mut revoked = Vec::new();
+    let mut to = None;
     if !disabled {
         sqlx::query(
-            "UPDATE users SET disabled_at = now(), disabled_reason = $2, updated_at = now() \
+            "UPDATE users SET disabled_at = now(), disabled_reason = $2, disabled_until = $3, \
+                 updated_at = now() \
              WHERE id = $1",
         )
         .bind(id)
-        .bind(reason)
+        .bind(&imposed.reason)
+        .bind(imposed.until)
         .execute(&mut *tx)
         .await?;
         // In the same transaction, like account deletion: the account is
@@ -453,13 +451,18 @@ async fn disable_once(
                 user: Some(id),
                 ..Targets::default()
             },
-            json!({ "reason": reason }),
+            json!({ "reason": imposed.reason, "until": imposed.until }),
         )
         .await?;
+        to = recipient(&mut tx, id).await?;
     }
     tx.commit().await?;
-    Ok(Some(revoked))
+    Ok(Some((revoked, to)))
 }
+
+/// What [`disable_once`] ended, and the account's address and language
+/// when it disabled it.
+type Disabled = (Vec<Vec<u8>>, Option<(String, Locale)>);
 
 fn deadlocked(err: &sqlx::Error) -> bool {
     // 40P01 deadlock_detected.
@@ -467,8 +470,9 @@ fn deadlocked(err: &sqlx::Error) -> bool {
 }
 
 /// `POST /api/operator/accounts/{id}/enable`. The account can sign in
-/// again; an account that is not disabled stays as it is. Either way the
-/// call writes an audit row, with `changed` saying which.
+/// again, and its reason and end date are gone; an account that is not
+/// disabled stays as it is. Either way the call writes an audit row, with
+/// `changed` saying which.
 async fn enable(
     State(state): State<AppState>,
     op: Operator,
@@ -478,7 +482,8 @@ async fn enable(
     let (_, _, disabled) = lock_target(&mut tx, id).await?.ok_or(ApiError::NotFound)?;
     if disabled {
         sqlx::query(
-            "UPDATE users SET disabled_at = NULL, disabled_reason = NULL, updated_at = now() \
+            "UPDATE users SET disabled_at = NULL, disabled_reason = NULL, disabled_until = NULL, \
+                 updated_at = now() \
              WHERE id = $1",
         )
         .bind(id)

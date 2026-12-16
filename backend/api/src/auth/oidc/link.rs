@@ -22,10 +22,12 @@
 //! taken over. An account under deletion (migration 0034) is found by
 //! neither lookup, as if it were gone already.
 
+use chrono::{DateTime, Utc};
 use sqlx::PgConnection;
 use uuid::Uuid;
 
 use crate::auth::user::{self, User};
+use crate::config::OperatorContact;
 use crate::error::ApiError;
 use crate::i18n::Locale;
 
@@ -54,9 +56,17 @@ pub enum SignIn {
 /// Resolves a sign-in on the caller's transaction. A join (case 3) writes
 /// the identity there; the row of the address stays locked until commit,
 /// so a concurrent registration or takeover cannot slip in between.
-pub async fn sign_in(conn: &mut PgConnection, identity: &Identity<'_>) -> Result<SignIn, ApiError> {
-    let known: Option<(Uuid, bool)> = sqlx::query_as(
-        "SELECT i.user_id, u.disabled_at IS NOT NULL FROM user_identities i \
+/// A disabled account is refused with the operator's reason, end date and
+/// `contact`.
+pub async fn sign_in(
+    conn: &mut PgConnection,
+    identity: &Identity<'_>,
+    contact: Option<&OperatorContact>,
+) -> Result<SignIn, ApiError> {
+    type Known = (Uuid, bool, Option<String>, Option<DateTime<Utc>>);
+    let known: Option<Known> = sqlx::query_as(
+        "SELECT i.user_id, u.disabled_at IS NOT NULL, u.disabled_reason, u.disabled_until \
+         FROM user_identities i \
          JOIN users u ON u.id = i.user_id \
          WHERE i.provider = $1 AND i.subject = $2 AND u.deleted_at IS NULL",
     )
@@ -64,9 +74,9 @@ pub async fn sign_in(conn: &mut PgConnection, identity: &Identity<'_>) -> Result
     .bind(identity.subject)
     .fetch_optional(&mut *conn)
     .await?;
-    if let Some((user_id, disabled)) = known {
+    if let Some((user_id, disabled, reason, until)) = known {
         if disabled {
-            return Err(ApiError::AccountDisabled);
+            return Err(user::disabled_error(reason, until, contact));
         }
         touch(conn, identity).await?;
         return Ok(SignIn::Known(user_id));
@@ -79,9 +89,17 @@ pub async fn sign_in(conn: &mut PgConnection, identity: &Identity<'_>) -> Result
     // Either spelling of the domain, as at password sign-in: an older
     // account may store it in Unicode form. The ASCII form wins a tie.
     let unicode = unicode_domain(email);
-    let account: Option<(Uuid, bool, bool, bool)> = sqlx::query_as(
+    type Account = (
+        Uuid,
+        bool,
+        bool,
+        bool,
+        Option<String>,
+        Option<DateTime<Utc>>,
+    );
+    let account: Option<Account> = sqlx::query_as(
         "SELECT id, email_verified_at IS NOT NULL, registration_pending, \
-             disabled_at IS NOT NULL \
+             disabled_at IS NOT NULL, disabled_reason, disabled_until \
          FROM users WHERE (lower(email) = $1 OR lower(email) = $2) AND deleted_at IS NULL \
          ORDER BY lower(email) = $1 DESC LIMIT 1 FOR UPDATE",
     )
@@ -91,13 +109,13 @@ pub async fn sign_in(conn: &mut PgConnection, identity: &Identity<'_>) -> Result
     .await?;
     match account {
         None => Ok(SignIn::New { takeover: None }),
-        Some((_, _, _, true)) => Err(ApiError::AccountDisabled),
-        Some((id, true, _, false)) => {
+        Some((_, _, _, true, reason, until)) => Err(user::disabled_error(reason, until, contact)),
+        Some((id, true, _, false, ..)) => {
             attach(conn, id, identity).await?;
             Ok(SignIn::Joined(id))
         }
-        Some((id, false, true, false)) => Ok(SignIn::New { takeover: Some(id) }),
-        Some((_, false, false, false)) => Err(ApiError::OidcAccountUnverified {
+        Some((id, false, true, false, ..)) => Ok(SignIn::New { takeover: Some(id) }),
+        Some((_, false, false, false, ..)) => Err(ApiError::OidcAccountUnverified {
             email: email.to_owned(),
         }),
     }
