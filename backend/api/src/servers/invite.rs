@@ -278,9 +278,7 @@ async fn preview_invite(
     if is_blocked(&state.db, invite.server_id).await? {
         return Err(ApiError::InviteInvalid);
     }
-    if moderation::is_banned(&state.db, invite.server_id, user.id).await? {
-        return Err(ApiError::Banned);
-    }
+    moderation::require_not_banned(&state.db, invite.server_id, user.id).await?;
     let member = membership::load(&state.db, invite.server_id, user.id)
         .await
         .map(|_| true)
@@ -331,16 +329,7 @@ async fn join(
     .fetch_one(&mut *tx)
     .await?;
 
-    let banned: bool = sqlx::query_scalar(
-        "SELECT EXISTS (SELECT 1 FROM server_bans WHERE server_id = $1 AND user_id = $2)",
-    )
-    .bind(invite.server_id)
-    .bind(user.id)
-    .fetch_one(&mut *tx)
-    .await?;
-    if banned {
-        return Err(ApiError::Banned);
-    }
+    moderation::require_not_banned(&mut *tx, invite.server_id, user.id).await?;
     if !already {
         if !invite.is_usable(Utc::now()) {
             return Err(ApiError::InviteInvalid);

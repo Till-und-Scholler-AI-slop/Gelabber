@@ -217,12 +217,14 @@ async fn ban_blocks_invite_rejoin(pool: PgPool) {
         .await;
     assert_eq!(preview.status, StatusCode::FORBIDDEN);
     assert_eq!(preview.body["error"], "banned");
+    assert!(preview.body.get("reason").is_none(), "{}", preview.body);
 
     let join = member
         .send(Method::POST, &format!("/api/invites/{code}/join"), None)
         .await;
     assert_eq!(join.status, StatusCode::FORBIDDEN);
     assert_eq!(join.body["error"], "banned");
+    assert!(join.body.get("reason").is_none(), "{}", join.body);
 
     let list = owner
         .send(Method::GET, &format!("/api/servers/{server_id}/bans"), None)
@@ -230,6 +232,7 @@ async fn ban_blocks_invite_rejoin(pool: PgPool) {
     assert_eq!(list.status, StatusCode::OK);
     assert_eq!(list.body.as_array().unwrap().len(), 1);
     assert_eq!(list.body[0]["user_id"], member_id);
+    assert_eq!(list.body[0]["reason"], Value::Null);
 
     let unban = owner
         .send(
@@ -937,4 +940,242 @@ async fn prune_respects_rank_activity_and_permission(pool: PgPool) {
     assert_eq!(reacted.status, StatusCode::OK, "{}", reacted.body);
     let res = prune(&mut owner, server_id, 30, true).await;
     assert_eq!(res.body["count"], 0, "{}", res.body);
+}
+
+/// Posts `content` to `channel` and returns the message's id.
+async fn post(client: &mut Client, channel: &str, content: &str) -> String {
+    let res = client
+        .send(
+            Method::POST,
+            &format!("/api/channels/{channel}/messages"),
+            Some(json!({ "content": content })),
+        )
+        .await;
+    assert_eq!(res.status, StatusCode::CREATED, "{}", res.body);
+    res.body["id"].as_str().unwrap().to_owned()
+}
+
+async fn ban(client: &mut Client, server_id: &str, body: Value) -> common::Response {
+    client
+        .send(
+            Method::POST,
+            &format!("/api/servers/{server_id}/ban"),
+            Some(body),
+        )
+        .await
+}
+
+async fn message_exists(pool: &PgPool, id: &str) -> bool {
+    sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM messages WHERE id = $1::uuid)")
+        .bind(id)
+        .fetch_one(pool)
+        .await
+        .unwrap()
+}
+
+#[sqlx::test]
+async fn a_bans_reason_reaches_the_list_and_the_banned_invite_page(pool: PgPool) {
+    let (mut owner, mut member) = two_users(pool).await;
+    let server = server_with_member(&mut owner, &mut member).await;
+    let server_id = server["id"].as_str().unwrap().to_owned();
+    let owner_id = me_id(&mut owner).await;
+    let member_id = me_id(&mut member).await;
+    let invite = owner
+        .send(
+            Method::POST,
+            &format!("/api/servers/{server_id}/invites"),
+            Some(json!({})),
+        )
+        .await;
+    let code = invite.body["code"].as_str().unwrap().to_owned();
+
+    let res = ban(
+        &mut owner,
+        &server_id,
+        json!({ "user_id": member_id, "reason": "  spam  " }),
+    )
+    .await;
+    assert_eq!(res.status, StatusCode::NO_CONTENT, "{}", res.body);
+    // A repeated ban keeps the first one's reason.
+    let res = ban(
+        &mut owner,
+        &server_id,
+        json!({ "user_id": member_id, "reason": "again" }),
+    )
+    .await;
+    assert_eq!(res.status, StatusCode::NO_CONTENT, "{}", res.body);
+
+    let list = owner
+        .send(Method::GET, &format!("/api/servers/{server_id}/bans"), None)
+        .await;
+    assert_eq!(list.status, StatusCode::OK, "{}", list.body);
+    assert_eq!(list.body[0]["reason"], "spam", "{}", list.body);
+    assert_eq!(list.body[0]["banned_by"], owner_id.as_str());
+    assert_eq!(list.body[0]["banned_by_name"], "Ada");
+
+    let preview = member
+        .send(Method::GET, &format!("/api/invites/{code}"), None)
+        .await;
+    assert_eq!(preview.status, StatusCode::FORBIDDEN);
+    assert_eq!(preview.body["error"], "banned");
+    assert_eq!(preview.body["reason"], "spam", "{}", preview.body);
+    let join = member
+        .send(Method::POST, &format!("/api/invites/{code}/join"), None)
+        .await;
+    assert_eq!(join.status, StatusCode::FORBIDDEN);
+    assert_eq!(join.body["reason"], "spam", "{}", join.body);
+}
+
+#[sqlx::test]
+async fn a_ban_takes_only_the_offered_message_windows(pool: PgPool) {
+    let (mut owner, mut member) = two_users(pool).await;
+    let server = server_with_member(&mut owner, &mut member).await;
+    let server_id = server["id"].as_str().unwrap().to_owned();
+    let member_id = me_id(&mut member).await;
+
+    for seconds in [json!(60), json!(-3600), json!(1_209_600)] {
+        let res = ban(
+            &mut owner,
+            &server_id,
+            json!({ "user_id": member_id, "delete_messages_seconds": seconds }),
+        )
+        .await;
+        assert_eq!(res.status, StatusCode::UNPROCESSABLE_ENTITY, "{}", res.body);
+        assert_eq!(res.body["fields"]["delete_messages_seconds"], "invalid");
+    }
+    let list = owner
+        .send(Method::GET, &format!("/api/servers/{server_id}/bans"), None)
+        .await;
+    assert_eq!(list.body, json!([]));
+}
+
+#[sqlx::test]
+async fn a_ban_deletes_the_members_messages_of_the_window_in_that_server(pool: PgPool) {
+    let mut state = common::state(pool.clone());
+    // The cleanup row the deletion queues stays for the test to see.
+    state.workers.storage_cleanup = None;
+    let mut owner = Client::with_state(state.clone());
+    owner.bootstrap().await;
+    owner
+        .register("owner@example.com", "password123", "Ada")
+        .await;
+    let mut member = Client::with_state(state);
+    member.bootstrap().await;
+    member
+        .register("member@example.com", "password123", "Bob")
+        .await;
+    let server = server_with_member(&mut owner, &mut member).await;
+    let server_id = server["id"].as_str().unwrap().to_owned();
+    let channel = text_channel_id(&server);
+    let other_server = server_with_member(&mut owner, &mut member).await;
+    let other_channel = text_channel_id(&other_server);
+    let member_id = me_id(&mut member).await;
+
+    let recent = post(&mut member, &channel, "eben").await;
+    let earlier = post(&mut member, &channel, "vorhin").await;
+    let old = post(&mut member, &channel, "vor zwei Stunden").await;
+    sqlx::query("UPDATE messages SET created_at = now() - interval '2 hours' WHERE id = $1::uuid")
+        .bind(&old)
+        .execute(&pool)
+        .await
+        .unwrap();
+    let owners = post(&mut owner, &channel, "von Ada").await;
+    let elsewhere = post(&mut member, &other_channel, "anderswo").await;
+    owner.befriend(&member_id).await;
+    let dm = owner
+        .send(
+            Method::POST,
+            "/api/dms",
+            Some(json!({ "user_id": member_id })),
+        )
+        .await;
+    assert_eq!(dm.status, StatusCode::CREATED, "{}", dm.body);
+    let direct = post(&mut member, dm.body["id"].as_str().unwrap(), "privat").await;
+    let object_key = format!("att/{}", uuid::Uuid::new_v4());
+    sqlx::query(
+        "INSERT INTO attachments (message_id, channel_id, uploader_id, object_key, \
+             filename, content_type, size_bytes) \
+         VALUES ($1::uuid, $2::uuid, $3::uuid, $4, 'a.pdf', 'application/pdf', 2048)",
+    )
+    .bind(&recent)
+    .bind(&channel)
+    .bind(&member_id)
+    .bind(&object_key)
+    .execute(&pool)
+    .await
+    .unwrap();
+
+    let res = ban(
+        &mut owner,
+        &server_id,
+        json!({ "user_id": member_id, "delete_messages_seconds": 3600 }),
+    )
+    .await;
+    assert_eq!(res.status, StatusCode::NO_CONTENT, "{}", res.body);
+
+    assert!(!message_exists(&pool, &recent).await);
+    assert!(!message_exists(&pool, &earlier).await);
+    for kept in [&old, &owners, &elsewhere, &direct] {
+        assert!(message_exists(&pool, kept).await, "{kept} deleted");
+    }
+    let (attachments, queued): (i64, i64) = sqlx::query_as(
+        "SELECT (SELECT count(*) FROM attachments WHERE object_key = $1), \
+                (SELECT count(*) FROM storage_cleanup WHERE object_key = $1)",
+    )
+    .bind(&object_key)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!((attachments, queued), (0, 1));
+}
+
+#[sqlx::test]
+async fn messages_a_ban_deletes_disappear_live(pool: PgPool) {
+    let (addr, state) = serve_ws(pool).await;
+    let mut owner = Client::with_state(state.clone());
+    owner.bootstrap().await;
+    owner
+        .register("owner@example.com", "password123", "Ada")
+        .await;
+    let mut member = Client::with_state(state);
+    member.bootstrap().await;
+    member
+        .register("member@example.com", "password123", "Bob")
+        .await;
+    let server = server_with_member(&mut owner, &mut member).await;
+    let server_id = server["id"].as_str().unwrap().to_owned();
+    let channel = text_channel_id(&server);
+    let member_id = me_id(&mut member).await;
+    let first = post(&mut member, &channel, "eins").await;
+    let second = post(&mut member, &channel, "zwei").await;
+
+    let cookie = owner.jar.get(SESSION).cloned().expect("session");
+    let mut ws = connect_ws(addr, &cookie).await;
+    send_json(&mut ws, json!({ "op": "s", "s": server_id, "c": channel })).await;
+    let _ok = recv_until(&mut ws, |f| f["op"] == "ok").await;
+
+    let res = ban(
+        &mut owner,
+        &server_id,
+        json!({ "user_id": member_id, "delete_messages_seconds": 86400 }),
+    )
+    .await;
+    assert_eq!(res.status, StatusCode::NO_CONTENT, "{}", res.body);
+
+    let mut gone = Vec::new();
+    tokio::time::timeout(common::ws::WAIT, async {
+        while gone.len() < 2 {
+            let event = recv_until(&mut ws, |f| {
+                f["op"] == "e" && f["t"] == "d" && f["c"] == channel.as_str()
+            })
+            .await;
+            gone.push(event["i"].as_str().unwrap().to_owned());
+        }
+    })
+    .await
+    .expect("a delete event for each message");
+    gone.sort();
+    let mut expected = vec![first, second];
+    expected.sort();
+    assert_eq!(gone, expected);
 }

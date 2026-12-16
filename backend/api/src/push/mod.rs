@@ -619,7 +619,7 @@ async fn deliver(
     if targets.is_empty() {
         return Ok(());
     }
-    let (place, path) = heading(state, message, server).await?;
+    let (place, path) = heading(state, message.channel_id, server).await?;
     let link = navigate(state, &path);
     let link = link.as_str();
     // An uploaded picture only: a link to another host is left alone, so a
@@ -748,7 +748,9 @@ async fn deliver(
         let recalled = match exists {
             Ok(true) => Ok(()),
             Ok(false) => match take_receipts(state, message.id).await {
-                Ok(targets) => send_recall(state, push, message, server, targets).await,
+                Ok(targets) => {
+                    send_recall(state, push, &Recalled::from(message), server, targets).await
+                }
                 Err(err) => Err(err),
             },
             Err(err) => Err(err.into()),
@@ -937,13 +939,37 @@ async fn deliver_invite(
     Ok(())
 }
 
+/// What a recall needs of a deleted message: what its push showed.
+#[derive(Debug, Clone)]
+pub struct Recalled {
+    pub id: Uuid,
+    pub channel_id: Uuid,
+    pub created_at: chrono::DateTime<chrono::Utc>,
+    pub author_name: String,
+    pub mention_everyone: bool,
+    /// Everyone it mentions, hidden or not ([`Message::mentioned`]).
+    pub mentioned: Vec<Uuid>,
+}
+
+impl From<&Message> for Recalled {
+    fn from(message: &Message) -> Self {
+        Self {
+            id: message.id,
+            channel_id: message.channel_id,
+            created_at: message.created_at,
+            author_name: message.author.name.clone(),
+            mention_everyone: message.mention_everyone,
+            mentioned: message.mentioned(),
+        }
+    }
+}
+
 /// After a message is deleted: recall its pushes in the background.
-pub fn recall(state: &AppState, message: &Message, server: Option<Uuid>) {
+pub fn recall(state: &AppState, message: Recalled, server: Option<Uuid>) {
     let Some(push) = state.push.clone() else {
         return;
     };
     let state = state.clone();
-    let message = message.clone();
     let recalling = Recalling::start(&push.recalls);
     tokio::spawn(async move {
         let _recalling = recalling;
@@ -997,14 +1023,14 @@ async fn take_receipts(state: &AppState, message: Uuid) -> Result<Vec<Target>, A
 async fn send_recall(
     state: &AppState,
     push: &Push,
-    message: &Message,
+    message: &Recalled,
     server: Option<Uuid>,
     targets: Vec<Target>,
 ) -> Result<(), ApiError> {
     if targets.is_empty() {
         return Ok(());
     }
-    let (place, path) = heading(state, message, server).await?;
+    let (place, path) = heading(state, message.channel_id, server).await?;
     let link = navigate(state, &path);
     let link = link.as_str();
     let results = futures_util::stream::iter(targets.into_iter().filter_map(|target| {
@@ -1012,9 +1038,9 @@ async fn send_recall(
         // Titled as the message's own push was.
         let title = Texts::of(
             locale,
-            &message.author.name,
+            &message.author_name,
             &place,
-            mentions(message, target.user_id),
+            message.mention_everyone || message.mentioned.contains(&target.user_id),
             (!target.hide_content).then(String::new),
         )
         .title;
@@ -1266,18 +1292,18 @@ enum Place {
 /// channel's chat its page with the chat open (`#chat`, GEL-511).
 async fn heading(
     state: &AppState,
-    message: &Message,
+    channel_id: Uuid,
     server: Option<Uuid>,
 ) -> Result<(Place, String), ApiError> {
     let Some(server) = server else {
-        return Ok((Place::Dm, format!("/d/{}", message.channel_id)));
+        return Ok((Place::Dm, format!("/d/{channel_id}")));
     };
     let names: Option<(Option<String>, Option<String>, String)> = sqlx::query_as(
         "SELECT c.name, c.kind, s.name FROM servers s
          LEFT JOIN channels c ON c.id=$1 AND c.server_id=s.id
          WHERE s.id=$2",
     )
-    .bind(message.channel_id)
+    .bind(channel_id)
     .bind(server)
     .fetch_optional(&state.db)
     .await?;
@@ -1293,7 +1319,7 @@ async fn heading(
             voice,
             server: server_name,
         },
-        format!("/s/{server}/c/{}{fragment}", message.channel_id),
+        format!("/s/{server}/c/{channel_id}{fragment}"),
     ))
 }
 
