@@ -27,7 +27,8 @@ jobs:
   arch-repo:
     name: Arch package and repository
     runs-on: ubuntu-24.04
-    container: archlinux:base-devel
+    # Through mirror.gcr.io: Docker Hub limits the runners (GEL-621).
+    container: mirror.gcr.io/library/archlinux:base-devel
     timeout-minutes: 30
     env:
       # Releases sign with the repository key; everything else with a
