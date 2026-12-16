@@ -6,7 +6,7 @@ use gelabber_i18n::auth;
 use reqwest::Method;
 use serde_json::{Value, json};
 
-use super::{Request, fail, focus_invalid, form_error, layout, result_lines, submit_after};
+use super::{Request, fail, focus_invalid, layout, result_lines, sign_in_error, submit_after};
 use crate::app::AppCtx;
 use crate::rules::{Failure, FormErrors, field_message, link_token};
 use crate::task::{Pending, poll};
@@ -80,7 +80,7 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx, s: &mut State) {
             s.errors.clear_field("password");
         }
         ui.add_space(space::S5);
-        form_error(ui, &s.errors);
+        sign_in_error(ui, app, &s.errors);
         let cooldown = s.errors.cooldown();
         if (submit_after(
             ui,

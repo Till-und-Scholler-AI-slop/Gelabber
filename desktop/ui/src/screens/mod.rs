@@ -6,6 +6,7 @@ pub mod chat;
 pub mod discover;
 pub mod feedback;
 pub mod layout;
+pub mod measure;
 pub mod server_settings;
 pub mod settings;
 pub mod shell;

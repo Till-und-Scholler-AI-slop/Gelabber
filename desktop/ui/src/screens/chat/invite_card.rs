@@ -339,7 +339,7 @@ fn paint_card(
 /// each on one line, the stack centred in the card (GEL-118).
 fn banned(ui: &Ui, inner: Rect, rect: Rect, id: egui::Id, reason: Option<&str>) {
     let c = Theme::of(ui.ctx()).c;
-    let reason = reason.map(auth::invite_banned_reason);
+    let reason = reason.map(auth::measure_reason);
     let lines: Vec<(&str, text::TextStyle, Color32)> =
         std::iter::once((auth::invite_banned_title(), text::UI, c.text))
             .chain(reason.as_deref().map(|r| (r, text::META, c.muted)))

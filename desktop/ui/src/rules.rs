@@ -4,7 +4,7 @@
 use std::collections::BTreeMap;
 
 use gelabber_client::store::SendStage;
-use gelabber_client::{ApiError, AttachmentLimits, NetworkFault};
+use gelabber_client::{ApiError, AttachmentLimits, Measure, NetworkFault};
 use gelabber_i18n::{auth, chat, server_settings};
 
 use crate::screens::chat::time::format_clock;
@@ -632,6 +632,8 @@ pub struct Failure {
     pub limit: Option<u16>,
     /// Why the caller is banned, on a `banned` (GEL-118).
     pub ban_reason: Option<String>,
+    /// The reason, end and contact of an `account_disabled` (GEL-176).
+    pub disabled: Option<Measure>,
 }
 
 impl Failure {
@@ -647,6 +649,7 @@ impl Failure {
                 retry_after: *retry_after,
                 limit: *limit,
                 ban_reason: error.ban_reason().map(str::to_owned),
+                disabled: error.disabled().cloned(),
                 reference: error.reference().map(str::to_owned),
                 code: if code.is_empty() {
                     "internal".into()
@@ -688,6 +691,9 @@ pub struct FormErrors {
     pub cooldown_until: Option<std::time::Instant>,
     /// The reference the form line names, for its copy button (GEL-216).
     pub reference: Option<String>,
+    /// The measure a refused sign-in names under the form line: the
+    /// account is disabled (GEL-176).
+    pub disabled: Option<Measure>,
 }
 
 impl FormErrors {
@@ -721,6 +727,7 @@ impl FormErrors {
                 Some(std::time::Instant::now() + std::time::Duration::from_secs(seconds));
             self.form = Some(auth::form_rate_limited(seconds));
             self.reference = None;
+            self.disabled = None;
             self.fields.clear();
             self.focus = None;
             return;
@@ -734,6 +741,7 @@ impl FormErrors {
             .is_empty()
             .then(|| shown_reference(failure).map(str::to_owned))
             .flatten();
+        self.disabled = failure.disabled.clone().filter(|_| fields.is_empty());
         self.form = if fields.is_empty() {
             Some(failure_message(failure, chrono::Utc::now()))
         } else if fields.len() > 1 {
@@ -753,6 +761,7 @@ impl FormErrors {
         if self.fields.remove(name).is_some() || self.form.is_some() {
             self.form = None;
             self.reference = None;
+            self.disabled = None;
         }
     }
 

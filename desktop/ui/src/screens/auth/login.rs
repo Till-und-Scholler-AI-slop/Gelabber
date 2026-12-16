@@ -7,8 +7,8 @@ use reqwest::Method;
 use serde_json::{Value, json};
 
 use super::{
-    RESEND_COOLDOWN_S, Request, banner, fail, focus_invalid, form_error, invite_banner, layout,
-    oidc, oidc_error_line, seconds_left, submit_after,
+    RESEND_COOLDOWN_S, Request, banner, fail, focus_invalid, invite_banner, layout, oidc,
+    oidc_error_line, seconds_left, sign_in_error, submit_after,
 };
 use crate::app::{AppCtx, is_invite_redirect, with_query};
 use crate::rules::{Failure, FormErrors, failure_message, field_message, validate_email};
@@ -182,7 +182,7 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx, s: &mut State) {
             ui.add(FormError::new(auth::login_oidc_account_unverified()).on(theme.c.panel));
             ui.add_space(space::S5);
         } else if !oidc_error_line(ui, app, &s.errors) {
-            form_error(ui, &s.errors);
+            sign_in_error(ui, app, &s.errors);
         }
         if let Some(reason) = help {
             confirmation_help(ui, app, s, reason);

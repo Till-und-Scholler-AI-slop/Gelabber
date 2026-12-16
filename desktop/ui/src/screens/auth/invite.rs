@@ -287,10 +287,7 @@ fn dead(ui: &mut Ui, app: &mut AppCtx, failure: &Failure) {
                 auth::invite_dead_title()
             },
         );
-        let reason = failure
-            .ban_reason
-            .as_deref()
-            .map(auth::invite_banned_reason);
+        let reason = failure.ban_reason.as_deref().map(auth::measure_reason);
         let mut lines = vec![(message, false)];
         if banned {
             // A new link would not help: only the server's moderators can
