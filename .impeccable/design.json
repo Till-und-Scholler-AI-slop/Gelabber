@@ -1,0 +1,217 @@
+{
+  "schemaVersion": 2,
+  "generatedAt": "2026-12-14T20:21:00.000Z",
+  "title": "Design System: Gelabber Public Website",
+  "seededFrom": {
+    "world": "signals-instruments-phosphor-terminal-midnight",
+    "seed": "seed:3e760b2982e2c8bb",
+    "approvedComp": ".impeccable/mocks/comp-2.png"
+  },
+  "extensions": {
+    "colorMeta": {
+      "midnight-glass": {
+        "role": "neutral",
+        "displayName": "Midnight Glass",
+        "canonical": "#131522",
+        "tonalRamp": ["#0b0c14", "#131522", "#1a1b26", "#202336", "#292e42", "#414868", "#8b95b8", "#e0e8ff"]
+      },
+      "tokyo-blue": {
+        "role": "primary",
+        "displayName": "Tokyo Blue",
+        "canonical": "#7aa2f7",
+        "tonalRamp": ["#0d101c", "#1c2d5c", "#2e59bd", "#4e79e0", "#7aa2f7", "#90b4ff", "#bad1ff", "#e8f0ff"]
+      },
+      "ice-cyan": {
+        "role": "secondary",
+        "displayName": "Ice Cyan",
+        "canonical": "#7dcfff",
+        "tonalRamp": ["#08202c", "#004660", "#00678a", "#2693bc", "#54b7e6", "#7dcfff", "#b3e5ff", "#e5f6ff"]
+      },
+      "twilight-violet": {
+        "role": "secondary",
+        "displayName": "Twilight Violet",
+        "canonical": "#bb9af7",
+        "tonalRamp": ["#1a102e", "#3c226e", "#6c42b8", "#8d68d8", "#bb9af7", "#d0b8ff", "#e5d9ff", "#f5f0ff"]
+      },
+      "coral-rose": {
+        "role": "tertiary",
+        "displayName": "Coral Rose",
+        "canonical": "#f7768e",
+        "tonalRamp": ["#24111a", "#3b2030", "#7a1d32", "#b4233c", "#e5536d", "#f7768e", "#ff98ad", "#f4dde3"]
+      },
+      "matcha-green": {
+        "role": "tertiary",
+        "displayName": "Matcha Green",
+        "canonical": "#9ece6a",
+        "tonalRamp": ["#132112", "#223b1e", "#2f6c2a", "#568d3f", "#7cb053", "#9ece6a", "#b9e38a", "#e4f5cf"]
+      },
+      "day-paper": {
+        "role": "neutral",
+        "displayName": "Tokyo Night Day Paper",
+        "canonical": "#e1e2e7",
+        "tonalRamp": ["#111420", "#1f2335", "#4a5272", "#7d85a6", "#bcc1d4", "#d5d7e0", "#e1e2e7", "#f4f5f8"]
+      }
+    },
+    "typographyMeta": {
+      "display": {
+        "displayName": "Display Wordmark",
+        "purpose": "Monumental GELABBER█ hero wordmark with CRT scanline modulation and cap-height block cursor."
+      },
+      "headline": {
+        "displayName": "Section Headline",
+        "purpose": "Primary section headings in the continuous 80-column transcript."
+      },
+      "title": {
+        "displayName": "Column Title",
+        "purpose": "Secondary column headings inside asymmetric terminal splits."
+      },
+      "body": {
+        "displayName": "Terminal Prose",
+        "purpose": "Running body text, prompt leads, specification values, code, and legal documents."
+      },
+      "label": {
+        "displayName": "Command Label",
+        "purpose": "Bracketed command buttons, indexed navigation links, and stream status tags."
+      }
+    },
+    "shadows": [
+      {
+        "name": "monitor-frame",
+        "value": "0 18px 44px rgb(5 7 16 / 0.56)",
+        "purpose": "Grounds the #Sofa voice-room monitor frame and app screenshot pane."
+      },
+      {
+        "name": "primary-phosphor-halo",
+        "value": "0 0 18px rgb(122 162 247 / 0.34), 0 0 38px rgb(122 162 247 / 0.20)",
+        "purpose": "All-around blue CRT bloom behind filled primary command buttons."
+      }
+    ],
+    "motion": [
+      {
+        "name": "ease-out-terminal",
+        "value": "cubic-bezier(0.16, 1, 0.3, 1)",
+        "purpose": "Crisp deceleration for button hovers, theme switches, and Raster/Fokus phosphor settle."
+      },
+      {
+        "name": "tn-blink",
+        "value": "1.6s steps(1, end) 1.2s infinite",
+        "purpose": "Calm block-cursor pulse (solid 0%–66%, dimmed 67%–100%); disabled under reduced motion."
+      },
+      {
+        "name": "tn-settle",
+        "value": "220ms cubic-bezier(0.16, 1, 0.3, 1)",
+        "purpose": "Brief opacity and micro-scale phosphor settle when toggling Raster and Fokus stream layouts."
+      }
+    ],
+    "breakpoints": [
+      { "name": "mobile", "value": "760px" },
+      { "name": "tablet", "value": "1040px" },
+      { "name": "comp", "value": "1344px" },
+      { "name": "desktop", "value": "1440px" }
+    ]
+  },
+  "components": [
+    {
+      "name": "Primary Command Button",
+      "kind": "button",
+      "refersTo": "button-primary",
+      "description": "Primary filled Tokyo Blue shell action with full-opacity brackets and blue phosphor halo.",
+      "html": "<button class=\"ds-cmd-primary\" type=\"button\">[ EINLADUNG ANFRAGEN ]</button>",
+      "css": ".ds-cmd-primary { display: inline-flex; align-items: center; justify-content: center; min-height: 44px; padding: 0 18px; border: 1px solid #7aa2f7; border-radius: 6px; background: #7aa2f7; color: #0d101c; font-family: 'JetBrains Mono', ui-monospace, monospace; font-size: 0.875rem; font-weight: 600; letter-spacing: 0.03em; text-transform: uppercase; cursor: pointer; box-shadow: 0 0 18px rgb(122 162 247 / 0.38), 0 0 38px rgb(122 162 247 / 0.2); transition: background-color 160ms cubic-bezier(0.16, 1, 0.3, 1), transform 160ms cubic-bezier(0.16, 1, 0.3, 1); } .ds-cmd-primary:hover { background: #90b4ff; transform: translateY(-1px); } .ds-cmd-primary:focus-visible { outline: 2px solid #7aa2f7; outline-offset: 2px; }"
+    },
+    {
+      "name": "Desktop Download Button (Cyan)",
+      "kind": "button",
+      "refersTo": "button-cyan",
+      "description": "Secondary Ice Cyan command button dedicated to native Windows, Linux, and Arch desktop downloads.",
+      "html": "<button class=\"ds-cmd-cyan\" type=\"button\">[ DESKTOP-APP: WIN · LINUX · ARCH ]</button>",
+      "css": ".ds-cmd-cyan { display: inline-flex; align-items: center; justify-content: center; min-height: 44px; padding: 0 18px; border: 1px solid #7dcfff; border-radius: 6px; background: rgb(125 207 255 / 0.11); color: #7dcfff; font-family: 'JetBrains Mono', ui-monospace, monospace; font-size: 0.875rem; font-weight: 600; letter-spacing: 0.03em; text-transform: uppercase; cursor: pointer; transition: background-color 160ms cubic-bezier(0.16, 1, 0.3, 1), transform 160ms cubic-bezier(0.16, 1, 0.3, 1); } .ds-cmd-cyan:hover { background: rgb(125 207 255 / 0.2); transform: translateY(-1px); } .ds-cmd-cyan:focus-visible { outline: 2px solid #7aa2f7; outline-offset: 2px; }"
+    },
+    {
+      "name": "Self-Host Button (Violet)",
+      "kind": "button",
+      "refersTo": "button-violet",
+      "description": "Tertiary Twilight Violet command button for Docker Compose self-hosting and MIT source links.",
+      "html": "<button class=\"ds-cmd-violet\" type=\"button\">[ SELBST HOSTEN ]</button>",
+      "css": ".ds-cmd-violet { display: inline-flex; align-items: center; justify-content: center; min-height: 44px; padding: 0 18px; border: 1px solid #bb9af7; border-radius: 6px; background: rgb(187 154 247 / 0.12); color: #bb9af7; font-family: 'JetBrains Mono', ui-monospace, monospace; font-size: 0.875rem; font-weight: 600; letter-spacing: 0.03em; text-transform: uppercase; cursor: pointer; transition: background-color 160ms cubic-bezier(0.16, 1, 0.3, 1), transform 160ms cubic-bezier(0.16, 1, 0.3, 1); } .ds-cmd-violet:hover { background: rgb(187 154 247 / 0.2); transform: translateY(-1px); } .ds-cmd-violet:focus-visible { outline: 2px solid #7aa2f7; outline-offset: 2px; }"
+    },
+    {
+      "name": "Invitation-Only Beta Panel",
+      "kind": "card",
+      "refersTo": "beta-panel",
+      "description": "Full-bordered coral-rose callout displaying beta status alongside feedback and issue links.",
+      "html": "<aside class=\"ds-beta\" role=\"note\"><p class=\"ds-beta-title\">[OFFENE BETA AUF EINLADUNG]</p><p class=\"ds-beta-body\">Aktiv in Entwicklung. Funktionen ändern sich noch und manches kann haken. <a class=\"ds-beta-link\" href=\"#\">Feedback geben</a></p></aside>",
+      "css": ".ds-beta { padding: 10px 14px; border: 1px solid rgb(247 118 142 / 0.76); border-radius: 6px; background: #3b2030; font-family: 'JetBrains Mono', ui-monospace, monospace; } .ds-beta-title { margin: 0; font-size: 0.875rem; font-weight: 700; letter-spacing: 0.03em; color: #ff8ea5; } .ds-beta-body { margin: 4px 0 0; font-size: 0.78125rem; line-height: 1.48; color: #e8b0be; } .ds-beta-link { color: #ff8ea5; font-weight: 600; text-decoration: underline; } .ds-beta-link:hover { opacity: 0.8; }"
+    },
+    {
+      "name": "Stream LIVE Overlay Pill",
+      "kind": "chip",
+      "refersTo": "voice-room-frame",
+      "description": "Authentic Gelabber bottom-left stream tile badge showing live tag, streamer name, and viewer count.",
+      "html": "<span class=\"ds-live-pill\"><span class=\"ds-live-tag\">LIVE</span><span class=\"ds-live-who\">Mira</span><span class=\"ds-live-sep\">|</span><span class=\"ds-live-viewers\"><svg width=\"12\" height=\"12\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\"><path d=\"M2 12s3.5-6 10-6 10 6 10 6-3.5 6-10 6-10-6-10-6Z\"/><circle cx=\"12\" cy=\"12\" r=\"3\"/></svg>2</span></span>",
+      "css": ".ds-live-pill { display: inline-flex; align-items: center; gap: 7px; padding: 4px 9px 4px 5px; border: 1px solid rgb(255 255 255 / 0.12); border-radius: 4px; background: rgb(14 16 26 / 0.86); color: #f0f4ff; font-family: 'JetBrains Mono', ui-monospace, monospace; font-size: 0.75rem; font-weight: 600; line-height: 1; } .ds-live-tag { padding: 3px 5px; border-radius: 3px; background: #e5536d; color: #ffffff; font-size: 0.6875rem; font-weight: 700; letter-spacing: 0.04em; } .ds-live-sep { color: #677294; } .ds-live-viewers { display: inline-flex; align-items: center; gap: 4px; color: #c2cceb; }"
+    },
+    {
+      "name": "Voice Connected Status Bar",
+      "kind": "custom",
+      "refersTo": "voice-room-frame",
+      "description": "Matcha-green active call bar mirroring Gelabber's live voice status and speaking ring.",
+      "html": "<div class=\"ds-voice-bar\"><span class=\"ds-voice-state\">Verbunden</span><span class=\"ds-voice-sep\">·</span><span class=\"ds-voice-room\">Sofa · Wohnzimmer</span><span class=\"ds-voice-sep\">·</span><span class=\"ds-voice-noise\">lokale Rauschunterdrückung aktiv</span></div>",
+      "css": ".ds-voice-bar { display: inline-flex; align-items: center; gap: 8px; padding: 8px 14px; border: 1px solid rgb(158 206 106 / 0.54); border-radius: 4px; background: rgb(158 206 106 / 0.17); font-family: 'JetBrains Mono', ui-monospace, monospace; font-size: 0.8125rem; } .ds-voice-state { color: #b7e584; font-weight: 700; } .ds-voice-sep { color: rgb(158 206 106 / 0.55); } .ds-voice-room { color: #e4ecff; } .ds-voice-noise { color: #b5d696; }"
+    },
+    {
+      "name": "Terminal Navigation Bar",
+      "kind": "nav",
+      "refersTo": "terminal-code-pane",
+      "description": "Sticky Tokyo Night shell prompt bar with indexed section links and active underline.",
+      "html": "<nav class=\"ds-term-nav\"><span class=\"ds-prompt\">gelabber@tokyo-night:~/sofa$</span><a class=\"ds-nav-link ds-nav-active\" href=\"#\">01_LIVE</a><a class=\"ds-nav-link\" href=\"#\">02_PRIVAT</a><a class=\"ds-nav-link\" href=\"#\">03_DOCKER</a></nav>",
+      "css": ".ds-term-nav { display: flex; align-items: center; gap: 18px; padding: 12px 16px; background: #131522; border-bottom: 1px dashed #2f354d; font-family: 'JetBrains Mono', ui-monospace, monospace; font-size: 0.8125rem; } .ds-prompt { color: #c8d3f5; font-weight: 500; } .ds-nav-link { color: #8b95b8; text-decoration: none; padding-bottom: 3px; border-bottom: 2px solid transparent; transition: color 150ms cubic-bezier(0.16, 1, 0.3, 1); } .ds-nav-link:hover, .ds-nav-active { color: #7aa2f7; } .ds-nav-active { border-bottom-color: #7aa2f7; }"
+    }
+  ],
+  "narrative": {
+    "northStar": "The Midnight Room Terminal",
+    "overview": "Gelabber's public website presents the product as a live, late-night Tokyo Night terminal session built for PC gamers, friend groups, and self-hosters. Instead of generic marketing grids, stock avatars, or SaaS feature cards, the page unfolds as a continuous 80-column machine-room transcript: a single sticky command bar leads into a monumental CRT-modulated wordmark, an unmistakable invitation-only beta alert, bracketed shell commands, and an authentic multi-stream #Sofa voice room that mirrors the real Gelabber call experience.",
+    "keyCharacteristics": [
+      "Continuous 80-column machine-room transcript divided by dashed terminal hairlines and shell-style command prompts.",
+      "Authentic dark media viewport for the interactive #Sofa multi-stream room (Raster / Fokus switching, floating LIVE stream pills, and connected voice bar) that stays cohesive even in light mode.",
+      "Strict semantic colour discipline: electric Tokyo blue for identity and primary actions, cyan for desktop downloads, violet for self-hosting and source code, matcha green for active voice status, and coral-rose reserved exclusively for beta alerts and live indicators.",
+      "Self-hosted typography (Gemunu Libre and JetBrains Mono) and self-hosted imagery under strict Content-Security-Policy (script-src 'self' on landing only; zero scripts on legal and feedback pages)."
+    ],
+    "rules": [
+      {
+        "name": "The Signal Reservation Rule",
+        "body": "Coral-rose (#f7768e) appears only on beta notices and LIVE badges; matcha green (#9ece6a) appears only on live voice connectivity and copy confirmation. Never use either colour for decorative accents or generic buttons.",
+        "section": "colors"
+      },
+      {
+        "name": "The Persistent Media Pane Rule",
+        "body": "The #Sofa live-stream monitor frame and its command header stay dark (#161823 / #1c1f2f) in Tokyo Night Day light mode so gameplay streams, LIVE pills, and voice indicators keep real-app fidelity without stark chrome seams.",
+        "section": "colors"
+      },
+      {
+        "name": "The Zero-Kicker Rule",
+        "body": "Section prompts ($ ./gelabber --view chat --room #allgemein, $ cat deploy/compose/README) sit as quiet machine-room command lines above each dashed section band; never stack decorative uppercase eyebrow pills or tag clouds above headings.",
+        "section": "typography"
+      },
+      {
+        "name": "The Flat-By-Default Rule",
+        "body": "Content bands, specification tables, and beta panels stay flat against the terminal field with 1px borders or dashed dividers. Drop shadows appear only on media viewport frames; phosphor glow appears only on primary Tokyo Blue elements.",
+        "section": "elevation"
+      }
+    ],
+    "dos": [
+      "Do keep both Tokyo Night (dark default) and Tokyo Night Day (light) synchronized across every public template, including :root:has(#site-theme-*:checked) rules for script-free legal and feedback pages.",
+      "Do keep the #Sofa live-room preview truthful to the real Gelabber voice room chrome and clearly labeled as a synthetic app preview (App-Vorschau / App preview), backed by real self-hosted WebP plates with embedded prompt provenance.",
+      "Do preserve script-src 'self' (zero inline scripts or event handlers) on /de/ and /en/, and keep all legal and feedback routes 100% script-free.",
+      "Do ensure every motion effect (tn-blink, tn-settle, pointer ambient glow) stops cleanly under @media (prefers-reduced-motion: reduce) and every interactive target reaches 44px on coarse pointers.",
+      "Do keep the invitation-only beta notice visible above the fold on Screen 1 and beside desktop downloads and sign-up."
+    ],
+    "donts": [
+      "Don't name Discord or any other chat/voice competitor anywhere on the website, and never invent user counts, latency numbers, uptime figures, or testimonials (PRODUCT.md).",
+      "Don't replace the continuous 80-column terminal transcript with generic SaaS card grids, decorative icon-box trios, or gradient-clipped text.",
+      "Don't load Google Fonts, external CDNs, analytics, or third-party scripts; all font subsets (Gemunu Libre, JetBrains Mono) and media assets must stay self-hosted.",
+      "Don't place one-sided vertical accent bars on rounded panels, stack eyebrow kickers above headings, or leave unstyled light browser chrome (::selection, scrollbar-color, caret-color).",
+      "Don't leak public website --tn-* tokens into the authenticated Living Room app (--lr-*) or alter /login and /register."
+    ]
+  }
+}

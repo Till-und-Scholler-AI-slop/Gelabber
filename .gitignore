@@ -37,9 +37,13 @@ deploy/compose/legal/*.html
 # web/scripts/field-gallery.mjs: pictures of a mismatch.
 web/field-gallery-out/
 
-# Impeccable design skill: review screenshots and roll records stay local.
+# Impeccable design skill: review screenshots, local build caches, and roll records stay local.
 .impeccable/review/
 .impeccable/questions/
+.impeccable/build/
+.impeccable/mocks/
+.impeccable/reference/
+.impeccable/hook.cache.json
 
 # web/scripts/mutation/stryker.config.mjs: Stryker's reports and sandbox (GEL-388).
 web/reports/mutation/

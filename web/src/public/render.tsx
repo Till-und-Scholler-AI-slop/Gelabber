@@ -51,17 +51,27 @@ function document(element: ReactElement): string {
  * Every public page in both languages: `de/index.html`,
  * `de/impressum.html` … `en/terms.html`, and the feedback form with its
  * four answer pages, `de/feedback.html` and `de/feedback/gesendet.html` …
- * `en/feedback/error.html`. `stylesheet` is the built public.css.
+ * `en/feedback/error.html`. `stylesheet` is the built public.css, and
+ * `landingScript` is the built landing.js (used only on the landing page;
+ * legal and feedback pages stay completely script-free).
  */
 export function renderPublicTemplates({
   stylesheet,
+  landingScript,
 }: {
   stylesheet: string;
+  landingScript?: string;
 }): PublicTemplate[] {
   return LOCALES.flatMap((locale) => [
     {
       file: `${locale}/index.html`,
-      html: document(<LandingPage locale={locale} stylesheet={stylesheet} />),
+      html: document(
+        <LandingPage
+          locale={locale}
+          stylesheet={stylesheet}
+          script={landingScript}
+        />,
+      ),
     },
     ...LEGAL_PAGES.map((page) => ({
       file: `${locale}/${legalSlug(locale, page)}.html`,

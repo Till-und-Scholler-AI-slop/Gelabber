@@ -1,5 +1,6 @@
-// The public page templates (render.tsx): static, scriptless, in both
-// languages, with every optional part inside its block.
+// The public page templates (render.tsx): prerendered in both languages,
+// landing enhanced with one self-hosted module script, legal and feedback
+// strictly script-free, with every optional part inside its block.
 import { describe, expect, it } from "vitest";
 
 import { public as publicPages } from "../i18n/catalogs/public.ts";
@@ -8,9 +9,15 @@ import { markerLines, renderPublicTemplates } from "./render.tsx";
 import { SELF_HOST_COMMANDS } from "./text.ts";
 
 const STYLESHEET = "/assets/public-test.css";
-const templates = renderPublicTemplates({ stylesheet: STYLESHEET });
+const LANDING_SCRIPT = "/assets/landing-test.js";
+const templates = renderPublicTemplates({
+  stylesheet: STYLESHEET,
+  landingScript: LANDING_SCRIPT,
+});
 const byFile = new Map(templates.map((t) => [t.file, t.html]));
 const page = (file: string) => byFile.get(file) ?? "";
+
+const LANDING_FILES = ["de/index.html", "en/index.html"];
 
 const PUBLIC_URLS = [
   "/de/",
@@ -102,14 +109,21 @@ describe("public page templates", () => {
   });
 
   it.each(templates)(
-    "$file has no script and states its language",
+    "$file loads only its permitted assets and states its language",
     ({ file, html }) => {
-      expect(html).not.toMatch(/<script/i);
       expect(html).not.toMatch(/\son[a-z]+=/i);
       expect(html.startsWith("<!doctype html>\n")).toBe(true);
       expect(html).toContain(`<html lang="${file.slice(0, 2)}">`);
       expect(html).toContain(`<link rel="stylesheet" href="${STYLESHEET}">`);
       expect(html).not.toMatch(/gelabber-(if|fragment)/);
+      if (LANDING_FILES.includes(file)) {
+        const scripts = html.match(/<script\b[^>]*>[\s\S]*?<\/script>/gi) ?? [];
+        expect(scripts).toEqual([
+          `<script type="module" src="${LANDING_SCRIPT}"></script>`,
+        ]);
+      } else {
+        expect(html).not.toMatch(/<script/i);
+      }
     },
   );
 
@@ -119,10 +133,15 @@ describe("public page templates", () => {
         PUBLIC_URLS.includes(href) ||
         href === "/" ||
         href === "/login" ||
-        // The app's Settings › App, behind sign-in.
+        // The app's Settings › App, behind sign-in (GEL-274).
         href === "/settings/app" ||
+        href === "#top" ||
+        href === "#main-story" ||
+        href === "#live" ||
+        href === "#privat" ||
         href === "#self-host" ||
-        /^(mailto:)?\{\{[A-Z_]+\}\}(\?subject=[^"]+)?$/.test(href);
+        href === "#download" ||
+        /^(mailto:)?\{\{[A-Z_]+\}\}(\/[a-z/-]+)?(\?subject=[^"]+)?$/.test(href);
       expect(known, href).toBe(true);
     }
   });
@@ -159,7 +178,7 @@ describe("public page templates", () => {
   );
 
   it.each(["de", "en"] as const)(
-    "the %s landing page has the catalog's text and the commands",
+    "the %s landing page has the catalog's text, beta notices, downloads and commands",
     (locale) => {
       const html = decode(page(`${locale}/index.html`));
       for (const [key, text] of Object.entries(publicPages[locale])) {
@@ -177,6 +196,22 @@ describe("public page templates", () => {
         `src="/images/landing/app-${locale}.png" width="1280" height="800"`,
       );
       expect(html).toContain('id="self-host"');
+      expect(html).toContain('id="download"');
+      expect(html).toContain(`href="{{${KEY.sourceUrl}}}/releases/latest"`);
+      // Authentic #Sofa live multi-stream room preview with Grid/Focus view controls.
+      expect(html).toContain("data-watch-frame");
+      expect(html).toContain('data-room-view="grid"');
+      expect(html).toContain('data-room-view="focus"');
+      expect(html).toContain("/images/landing/terminal/stream-mira.webp");
+      expect(html).toContain("/images/landing/terminal/stream-jonas.webp");
+      expect(html).toContain("/images/landing/terminal/stream-lena.webp");
+      expect(html).toContain('class="voice-status"');
+      // Beta notice appears on the opening hero AND beside download/sign-up.
+      expect(html).toMatch(/term-hero[\s\S]*beta-panel[\s\S]*term-section/);
+      expect(html).toMatch(/term-section--finale[\s\S]*beta-panel--inline/);
+      // Dark (Tokyo Night) and light (Tokyo Night Day) appearance support + manual toggle.
+      expect(html).toContain('<meta name="color-scheme" content="dark light">');
+      expect(html).toContain("data-theme-toggle");
     },
   );
 
@@ -228,7 +263,7 @@ describe("public page templates", () => {
     );
   });
 
-  it("gives each legal page its own fragment slot and the other language's link", () => {
+  it("gives each legal page its own fragment slot, script-free theme switch and other-language link", () => {
     for (const [file, name, other] of [
       ["de/impressum.html", "imprint", "/en/imprint"],
       ["de/datenschutz.html", "privacy", "/en/privacy"],
@@ -241,6 +276,7 @@ describe("public page templates", () => {
       expect(html, file).toContain(`\n<!--gelabber:fragment ${name}-->\n`);
       expect(html, file).toContain(`lang="{{${KEY.fragmentLang}}}"`);
       expect(html, file).toContain(`<a href="${other}"`);
+      expect(html, file).toContain('id="site-theme-dark"');
       expect(html, file).toMatch(/aria-current="page">[^<]+<\/a><\/li>/);
     }
   });
@@ -275,7 +311,7 @@ describe("feedback pages", () => {
     expect(html).toContain('<meta name="robots" content="noindex">');
     expect(html).not.toContain('hreflang="x-default"');
     expect(html).toContain('<header class="legal-top">');
-    expect(html).toContain('<a href="/login">');
+    expect(html).toContain('<a class="public-nav__signin" href="/login">');
   });
 
   it("is noindex only there", () => {
@@ -326,6 +362,7 @@ describe("feedback pages", () => {
       expect(html).toContain('id="feedback-email-hint"');
       expect(html).toContain('<button type="submit" class="public-button">');
       expect(decode(html)).toContain(publicPages[locale]["feedback.lead"]);
+      expect(decode(html)).toContain(publicPages[locale]["feedback.betaNote"]);
     },
   );
 
@@ -351,19 +388,25 @@ describe("feedback pages", () => {
     }
   });
 
-  it("links the form from the landing footer and the legal nav, inside PAGE_FEEDBACK", () => {
-    for (const file of [
-      "de/index.html",
-      "en/index.html",
-      "de/impressum.html",
-      "en/terms.html",
-    ]) {
+  it("links the form from the landing page and the legal nav, inside PAGE_FEEDBACK", () => {
+    for (const file of ["de/impressum.html", "en/terms.html"]) {
       const href = `/${file.slice(0, 2)}/feedback`;
       const lines = blockLines(page(file)).filter(({ line }) =>
         line.includes(`href="${href}"`),
       );
       expect(lines, file).toHaveLength(1);
       expect(lines[0].keys, file).toEqual([KEY.feedback]);
+    }
+    for (const file of LANDING_FILES) {
+      const href = `/${file.slice(0, 2)}/feedback`;
+      const lines = blockLines(page(file)).filter(({ line }) =>
+        line.includes(`href="${href}"`),
+      );
+      // Linked both in the cover beta notice and in the footer, each guarded by PAGE_FEEDBACK.
+      expect(lines.length, file).toBeGreaterThanOrEqual(2);
+      for (const entry of lines) {
+        expect(entry.keys, file).toEqual([KEY.feedback]);
+      }
     }
     expect(page("de/index.html")).toMatch(
       /<footer[\s\S]*href="\/de\/feedback"[\s\S]*<\/footer>/,

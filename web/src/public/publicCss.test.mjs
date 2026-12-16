@@ -1,21 +1,24 @@
-// public.css writes out the default dark theme's colours, because the
-// public pages have no theme runtime; they must stay the theme's values.
+// public.css carries the website's own light and dark visual language
+// (GEL-535), honours reduced motion, avoids `transition: all`, and keeps the
+// feedback honeypot off-screen rather than display:none.
 /* global URL */
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 
-import { themeVariables } from "../theme/model.ts";
-import { builtinTheme } from "../theme/presets.ts";
-
 describe("public.css", () => {
-  it("writes out the default dark theme's values", () => {
-    const root = css().match(/:root \{([^}]*)\}/)?.[1] ?? "";
-    const theme = themeVariables(builtinTheme("dark"));
-    const declared = [...root.matchAll(/(--lr-[\w-]+):\s*([^;]+);/g)];
-    expect(declared.length).toBeGreaterThan(10);
-    for (const [, name, value] of declared)
-      if (name in theme)
-        expect(value.replace(/\s+/g, " ").trim(), name).toBe(theme[name]);
+  it("defines its own Tokyo Night dark & light colour tokens without old app tokens", () => {
+    const text = css();
+    expect(text).toContain("color-scheme: dark light;");
+    expect(text).toContain("@media (prefers-color-scheme: light)");
+    expect(text).toContain(':root[data-theme="light"]');
+    expect(text).toContain(':root[data-theme="dark"]');
+    expect(text).toContain(":root:has(#site-theme-dark:checked)");
+    expect(text).toContain(":root:has(#site-theme-light:checked)");
+    expect(text).toContain("--tn-bg:");
+    expect(text).toContain("--tn-blue:");
+    expect(text).toContain("--tn-coral:");
+    expect(text).toContain("--tn-green:");
+    expect(text).not.toMatch(/--lr-/);
   });
 
   it("moves the feedback form's honeypot off-screen, not out of the page", () => {
@@ -26,8 +29,10 @@ describe("public.css", () => {
     expect(rule).not.toMatch(/display|visibility/);
   });
 
-  it("has no transition or animation", () => {
-    expect(css()).not.toMatch(/\b(transition|animation)\s*:/);
+  it("honours reduced motion and never uses transition: all", () => {
+    const text = css();
+    expect(text).toContain("@media (prefers-reduced-motion: reduce)");
+    expect(text).not.toMatch(/\btransition\s*:\s*all\b/i);
   });
 });
 

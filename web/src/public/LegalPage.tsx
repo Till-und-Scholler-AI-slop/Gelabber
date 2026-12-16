@@ -1,6 +1,5 @@
-// A legal page (docs/design/v0.10/hosted-imprint.png): a top bar with the
-// brand, the other language and sign-in; the published legal pages on the
-// left; the text on the right. Below 800 px the list sits above the text.
+// Legal pages (Imprint, Privacy, Terms): script-free editorial reading layout
+// in the new Gallery Stone (light) / Deep Marine Ink (dark) visual language.
 
 import type { ReactNode } from "react";
 
@@ -9,7 +8,7 @@ import { language } from "../i18n/catalogs/language.ts";
 import { public as publicPages } from "../i18n/catalogs/public.ts";
 import type { Locale } from "../i18n/locale.ts";
 import { KEY, value } from "./keys.ts";
-import { Brand, PublicFrame } from "./PublicFrame.tsx";
+import { Brand, PublicFrame, StaticThemeSwitch } from "./PublicFrame.tsx";
 import { FragmentSlot, If } from "./Template.tsx";
 import { textsIn } from "./text.ts";
 import {
@@ -26,8 +25,7 @@ const PAGE_KEYS = {
   terms: KEY.terms,
 } as const;
 
-/** The top bar: the brand, this page in the other language, and sign-in.
- * The feedback pages (FeedbackPage.tsx) share it. */
+/** Single-line editorial top bar shared by legal and feedback pages. */
 export function LegalTop({
   locale,
   otherPath,
@@ -41,10 +39,13 @@ export function LegalTop({
       <div className="public-container public-bar">
         <Brand />
         <div className="public-nav">
+          <StaticThemeSwitch locale={locale} />
           <a href={otherPath} hrefLang={other} lang={other}>
             {translateIn(other, language, `option.${other}`)}
           </a>
-          <a href="/login">{textsIn(locale)("legal.signIn")}</a>
+          <a className="public-nav__signin" href="/login">
+            {textsIn(locale)("legal.signIn")}
+          </a>
         </div>
       </div>
     </header>
@@ -73,6 +74,7 @@ export function LegalPage({
         page: name,
       })}
       stylesheet={stylesheet}
+      bodyClass="doc-page"
       paths={{ de: legalUrl("de", page), en: legalUrl("en", page) }}
     >
       <LegalTop locale={locale} otherPath={legalUrl(other, page)} />
