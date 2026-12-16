@@ -28,7 +28,9 @@ export type FieldCode =
   | "request_text_only"
   | "limit"
   /** A friend code no account has (GEL-265). */
-  | "unknown";
+  | "unknown"
+  /** The person picked to own a server is no member who can sign in. */
+  | "not_member";
 
 export type FieldErrors = Partial<Record<string, FieldCode>>;
 

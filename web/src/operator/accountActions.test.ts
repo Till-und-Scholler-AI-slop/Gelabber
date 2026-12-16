@@ -39,6 +39,7 @@ import {
 const account: AccountTarget = {
   id: "u1",
   name: "Tom",
+  email: "tom@example.test",
   status: "active",
   operator: false,
   email_verified: true,
@@ -92,6 +93,35 @@ describe("account row menu", () => {
     ]);
     pick(entries, "Konto entsperren").onSelect();
     expect(on.enable).toHaveBeenCalledOnce();
+  });
+
+  it("deletes any account but an operator's and your own (GEL-179)", () => {
+    const on = { ...handlers(), remove: vi.fn() };
+    const entries = accountMenuEntries(account, on);
+    expect(labels(entries)).toEqual([
+      "Direktnachricht",
+      "separator",
+      "Konto sperren",
+      "Konto löschen",
+    ]);
+    expect(pick(entries, "Konto löschen").danger).toBe(true);
+    pick(entries, "Konto löschen").onSelect();
+    expect(on.remove).toHaveBeenCalledOnce();
+    expect(
+      labels(accountMenuEntries({ ...account, status: "disabled" }, on)),
+    ).toEqual([
+      "Direktnachricht",
+      "separator",
+      "Konto entsperren",
+      "Konto löschen",
+    ]);
+    expect(
+      labels(accountMenuEntries({ ...account, operator: true }, on)),
+    ).toEqual(["Direktnachricht"]);
+    // Your own row has no handler for it.
+    expect(
+      labels(accountMenuEntries(account, { ...on, remove: undefined })),
+    ).not.toContain("Konto löschen");
   });
 
   it("never disables an operator, and has nothing for your own row", () => {

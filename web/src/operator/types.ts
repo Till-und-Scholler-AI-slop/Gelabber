@@ -90,7 +90,30 @@ export type ServerAdminPage = Page & { servers: ServerAdmin[] };
 export type ServerQuery = {
   q?: string;
   filter?: ServerFilter;
+  /** The servers of one account, for deleting it. */
+  owner?: string;
   offset?: number;
+};
+
+/** A member who could take a server over, for the operator's picker. */
+export type TransferCandidate = Person & {
+  email: string;
+  avatar_url: string | null;
+};
+
+export type TransferServerInput = { user_id: string; note: string };
+
+/** What becomes of one server of an account an operator deletes. */
+export type ServerChoice =
+  | { id: string; action: "transfer"; to: string }
+  | { id: string; action: "delete" };
+
+export type DeleteAccountInput = {
+  /** The account's address, typed as a confirmation. */
+  email: string;
+  note: string;
+  /** One choice per server the account owns. */
+  servers: ServerChoice[];
 };
 
 // ---------------------------------------------------------------------------

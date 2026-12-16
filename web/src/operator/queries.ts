@@ -32,6 +32,21 @@ export const operatorKeys = {
     ["user", userId, generation, "operator", "accounts", query] as const,
   servers: (userId: string, generation: number, query: ServerQuery) =>
     ["user", userId, generation, "operator", "servers", query] as const,
+  candidates: (
+    userId: string,
+    generation: number,
+    serverId: string,
+    q: string | undefined,
+  ) =>
+    [
+      "user",
+      userId,
+      generation,
+      "operator",
+      "candidates",
+      serverId,
+      q ?? "",
+    ] as const,
   reports: (userId: string, generation: number, query: ReportQuery) =>
     ["user", userId, generation, "operator", "reports", query] as const,
   invitations: (userId: string, generation: number, query: InvitationQuery) =>
@@ -84,6 +99,30 @@ export function useOperatorServers(query: ServerQuery) {
   return useQuery({
     queryKey: operatorKeys.servers(userId, generation, query),
     queryFn: ({ signal }) => remote.listServerAdmins(query, signal),
+    enabled,
+    placeholderData: keepPreviousData,
+  });
+}
+
+/** The servers an account owns, for its deletion; idle without one. */
+export function useOperatorOwnedServers(ownerId: string | null) {
+  const { userId, generation, enabled } = useOperatorScope();
+  const query: ServerQuery = { owner: ownerId ?? "" };
+  return useQuery({
+    queryKey: operatorKeys.servers(userId, generation, query),
+    queryFn: ({ signal }) => remote.listServerAdmins(query, signal),
+    enabled: enabled && ownerId !== null,
+  });
+}
+
+/** Who could take a server over: its members but the owner. */
+export function useTransferCandidates(serverId: string, q: string) {
+  const { userId, generation, enabled } = useOperatorScope();
+  const search = q || undefined;
+  return useQuery({
+    queryKey: operatorKeys.candidates(userId, generation, serverId, search),
+    queryFn: ({ signal }) =>
+      remote.listTransferCandidates(serverId, search, signal),
     enabled,
     placeholderData: keepPreviousData,
   });

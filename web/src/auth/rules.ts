@@ -463,6 +463,8 @@ export function fieldMessage(field: string, code: FieldCode): string {
       return translate(auth, "fieldError.notEditable");
     case "self":
       return translate(auth, "fieldError.self");
+    case "not_member":
+      return translate(auth, "fieldError.notMember");
     case "request_link":
       return translate(auth, "fieldError.requestLink");
     case "request_mention":

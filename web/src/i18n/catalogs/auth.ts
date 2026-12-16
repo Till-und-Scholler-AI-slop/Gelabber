@@ -160,6 +160,8 @@ export const auth = defineCatalog(
     "fieldError.unavailable": "GIFs sind auf diesem Server nicht eingerichtet.",
     "fieldError.notEditable": "Ein GIF lässt sich nicht bearbeiten.",
     "fieldError.self": "Das bist du selbst.",
+    "fieldError.notMember":
+      "Nur ein Mitglied, das sich anmelden kann, kann den Server übernehmen.",
     "fieldError.requestLink":
       "In einer Nachrichtenanfrage gehen keine Links. Erst wenn sie angenommen ist.",
     "fieldError.requestMention":
@@ -499,6 +501,8 @@ export const auth = defineCatalog(
     "fieldError.unavailable": "GIFs aren’t set up on this server.",
     "fieldError.notEditable": "A GIF can’t be edited.",
     "fieldError.self": "That is you.",
+    "fieldError.notMember":
+      "Only a member who can sign in can take the server over.",
     "fieldError.requestLink":
       "Links can’t go in a message request, only once it is accepted.",
     "fieldError.requestMention": "Mentions can’t go in a message request.",
