@@ -338,6 +338,14 @@ export const auth = defineCatalog(
     "invite.bannedReason": "Grund: {reason}",
     "invite.bannedLift":
       "Nur die Moderatoren dieses Servers können die Sperre aufheben.",
+    // An operator measure as the person it hits reads it (GEL-176).
+    "measure.reason": "Grund: {reason}",
+    "measure.until": "Bis {date}",
+    "measure.contact": "Wende dich an den Betreiber: <link>{contact}</link>",
+    "measure.contactImprint":
+      "Wende dich an den Betreiber: <link>Impressum</link>",
+    "measure.review":
+      "Um eine Überprüfung zu bitten, antworte auf die E-Mail, die du dazu bekommen hast.",
     "invite.deadTitle": "Einladung nicht nutzbar",
     "invite.notFound":
       "Dieser Einladungslink existiert nicht oder wurde widerrufen.",
@@ -679,6 +687,12 @@ export const auth = defineCatalog(
     "invite.bannedTitle": "No entry",
     "invite.bannedReason": "Reason: {reason}",
     "invite.bannedLift": "Only this server’s moderators can lift the ban.",
+    "measure.reason": "Reason: {reason}",
+    "measure.until": "Until {date}",
+    "measure.contact": "Contact the operator: <link>{contact}</link>",
+    "measure.contactImprint": "Contact the operator: <link>Imprint</link>",
+    "measure.review":
+      "To ask for a review, reply to the email you received about this.",
     "invite.deadTitle": "Invite can’t be used",
     "invite.notFound": "This invite link doesn’t exist or has been revoked.",
     "invite.askForNew": "Ask for a new link.",

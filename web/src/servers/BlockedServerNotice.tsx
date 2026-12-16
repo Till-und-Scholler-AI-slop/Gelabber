@@ -1,11 +1,13 @@
-// The main area of a server an operator blocked (#517): it says so, and
-// offers the one thing still possible there, leaving it (members) or
-// deleting it (the owner), through the confirmations of the server settings.
+// The main area of a server an operator blocked (#517): it says so, why,
+// until when and whom to ask (GEL-176), and offers the one thing still
+// possible there, leaving it (members) or deleting it (the owner), through
+// the confirmations of the server settings.
 
 import { useNavigate } from "@tanstack/react-router";
 
 import { useSession } from "../auth/session.ts";
 import { confirmAction } from "../components/confirm.ts";
+import { MeasureDetails } from "../components/MeasureDetails.tsx";
 import { Button } from "../components/ui/Button.tsx";
 import { useT } from "../i18n/catalog.ts";
 import { auth } from "../i18n/catalogs/auth.ts";
@@ -68,6 +70,9 @@ export function BlockedServerNotice({
         <>
           <h1>{server.name}</h1>
           <p className="auth-lead">{ta("error.serverBlocked")}</p>
+          {server.block ? (
+            <MeasureDetails measure={server.block} review={owner} />
+          ) : null}
         </>
       ) : (
         <h1>{ta("error.serverBlocked")}</h1>
