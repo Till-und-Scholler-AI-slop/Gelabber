@@ -306,7 +306,7 @@ crate::strings! {
     flags_loading = "Meldungen werden geladen…" | "Loading flags…";
     flags_load_failed = "Die Meldungen konnten nicht geladen werden."
         | "The flags could not be loaded.";
-    flags_by_deleted = "Gemeldet von einem gelöschten Konto" | "Flagged by a deleted account";
+    flags_by_unnamed = "Gemeldet, ohne Namen" | "Flagged, name not shown";
     flags_empty = "Keine offenen Meldungen." | "No open flags.";
     flags_go = "Zur Nachricht" | "Go to message";
     flags_deleted = "Gelöscht" | "Deleted";

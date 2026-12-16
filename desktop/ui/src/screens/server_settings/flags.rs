@@ -234,7 +234,7 @@ fn row(
         let reason = crate::screens::shell::overlays::report::reason_label(flag.reason);
         let by = match &flag.reporter {
             Some(reporter) => texts::flags_by(&reporter.name),
-            None => texts::flags_by_deleted().to_owned(),
+            None => texts::flags_by_unnamed().to_owned(),
         };
         let head = format!("{by} · {reason} · {when}");
         paragraph(ui, &head, text::UI.weight(600.0), c.text, inner);

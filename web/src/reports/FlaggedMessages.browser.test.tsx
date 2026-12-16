@@ -108,7 +108,7 @@ describe("Gemeldete Nachrichten (GEL-136)", () => {
     const second = page.getByRole("listitem").last();
     await expect
       .element(second)
-      .toMatchTextContent("Gemeldet von einem gelöschten Konto");
+      .toMatchTextContent("Gemeldet, ohne Namen");
     await expect.element(second).toMatchTextContent("Gelöscht");
     await expect
       .element(second.getByRole("link", { name: "Zur Nachricht" }))

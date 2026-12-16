@@ -96,7 +96,7 @@ export function FlaggedMessages({ server }: { server: ServerDetail }) {
               <p id={labelId} className="flag-row__meta">
                 {flag.reporter
                   ? t("flags.by", { name: flag.reporter.name })
-                  : t("flags.byGone")}
+                  : t("flags.byUnnamed")}
                 {" · "}
                 {t(`reasons.${flag.reason}`)}
                 {" · "}
