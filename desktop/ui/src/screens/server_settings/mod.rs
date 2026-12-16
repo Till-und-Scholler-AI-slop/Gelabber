@@ -5,6 +5,7 @@
 mod directory;
 mod hierarchy;
 mod members;
+mod prune;
 pub(crate) mod roles;
 mod safety;
 mod transfer;
@@ -222,6 +223,8 @@ struct State {
     from_address: Option<&'static str>,
     /// "Server übergeben", while its dialog is open.
     transfer: Option<transfer::Dialog>,
+    /// "Inaktive Mitglieder entfernen" (GEL-126).
+    prune: Option<prune::Dialog>,
     /// Verzeichnis: the listing form and the join requests.
     directory: directory::Directory,
     /// Mitglieder: the search, sort and filters, and how members joined.
@@ -697,6 +700,11 @@ pub fn page(ui: &mut Ui, app: &mut AppCtx, server: Uuid) {
     {
         st.transfer = None;
     }
+    if let Some(dialog) = &mut st.prune
+        && !dialog.show(&ctx, app, server)
+    {
+        st.prune = None;
+    }
     drop(s);
     if closing || close::escape(&ctx) {
         close::server_settings(&ctx, app, server);
@@ -853,8 +861,11 @@ fn poll_loads(
         } else if let Some(true) = controls::answer(ui.ctx(), &format!("ban:{user}")) {
             // Not the client's op: a list fetched beside it raced the ban.
             let http = app.client.http().clone();
+            let announce =
+                app.client
+                    .removal_notice(id, user, gelabber_i18n::servers::member_banned);
             s.ban = Some(Pending::spawn(app.client, async move {
-                http.ban(id, user).await
+                http.ban(id, user).await.map(|()| announce())
             }));
             s.target = None;
         }
@@ -1810,6 +1821,79 @@ mod tests {
         wait_for(&mut harness, "Jonas in the ban list", |h| {
             banned_users(&h.ctx).is_some_and(|b| b == [jonas])
         });
+        wait_for_label(&mut harness, "Jonas wurde gesperrt");
+    }
+
+    /// Wohnzimmer with Jonas, who a kick or a prune of two removes.
+    fn kickable(
+        gone: std::sync::Arc<std::sync::atomic::AtomicBool>,
+    ) -> impl Fn(&str, &str, &str) -> Option<crate::app::testkit::Reply> + Send + Sync + 'static
+    {
+        use crate::app::testkit::{HOME, Reply};
+        use serde_json::{Value, json};
+        use std::sync::atomic::Ordering;
+        let jonas = with_jonas(gone.clone(), std::sync::Arc::default());
+        move |method, path, body| {
+            let base = format!("/servers/{HOME}");
+            match method {
+                "POST" if path == format!("{base}/kick") => {
+                    gone.store(true, Ordering::SeqCst);
+                    Some(Reply::json(Value::Null))
+                }
+                "GET" if path == format!("{base}/prune") => Some(Reply::json(json!({"count": 2}))),
+                "POST" if path == format!("{base}/prune") => {
+                    assert_eq!(
+                        serde_json::from_str::<Value>(body).unwrap(),
+                        json!({"days": 30, "roles": false})
+                    );
+                    gone.store(true, Ordering::SeqCst);
+                    Some(Reply::json(json!({"count": 2})))
+                }
+                _ => jonas(method, path, body),
+            }
+        }
+    }
+
+    /// GEL-126: a kick names the member in a notice screen readers announce.
+    #[test]
+    fn a_kick_is_announced() {
+        use crate::app::testkit::{FakeApi, HOME, launcher, wait_for_label};
+        use egui_kittest::kittest::{NodeT, Queryable};
+        let _config = crate::platform::paths::testing::TempConfig::new("kick-notice");
+        let api = FakeApi::start(true, kickable(std::sync::Arc::default()));
+        let mut harness = launcher(&api, &format!("/s/{HOME}/settings"));
+        wait_for_label(&mut harness, "Servername");
+        let jonas: Uuid = JONAS.parse().unwrap();
+        state(&harness.ctx).lock().target = Some(jonas);
+        controls::answer_for_test(&harness.ctx, &format!("kick:{jonas}"), true);
+        wait_for_label(&mut harness, "Jonas wurde entfernt");
+        let live = harness
+            .query_by_label("Jonas wurde entfernt")
+            .unwrap()
+            .accesskit_node()
+            .live();
+        assert_eq!(live, egui::accesskit::Live::Polite);
+    }
+
+    /// GEL-126: the prune dialog says how many it removes, asks, then says
+    /// how many it removed.
+    #[test]
+    fn a_prune_counts_asks_and_announces() {
+        use crate::app::testkit::{FakeApi, HOME, click_role, launcher, wait_for_label};
+        let _config = crate::platform::paths::testing::TempConfig::new("prune-dialog");
+        let api = FakeApi::start(true, kickable(std::sync::Arc::default()));
+        let mut harness = launcher(&api, &format!("/s/{HOME}/settings"));
+        wait_for_label(&mut harness, "Servername");
+        state(&harness.ctx).lock().prune = Some(prune::Dialog::default());
+        wait_for_label(&mut harness, "Das entfernt 2 Mitglieder.");
+        assert!(api.asked(&format!(
+            "GET /api/servers/{HOME}/prune?days=30&roles=false"
+        )));
+        click_role(&mut harness, egui::accesskit::Role::Button, "Entfernen");
+        wait_for_label(&mut harness, "2 Mitglieder entfernen?");
+        controls::answer_for_test(&harness.ctx, "prune-members", true);
+        wait_for_label(&mut harness, "2 Mitglieder entfernt");
+        assert!(state(&harness.ctx).lock().prune.is_none());
     }
 
     /// Back on the page, the invites are fetched again.

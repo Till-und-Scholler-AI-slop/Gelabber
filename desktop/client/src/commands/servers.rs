@@ -4,7 +4,7 @@ use crate::models::{
     CategoryPatch, ChannelKind, ChannelLists, ChannelPatch, NewRole, Permission, RolePatch, Server,
     ServerPatch,
 };
-use crate::store::{OpState, State};
+use crate::store::{Notice, OpState, State};
 use uuid::Uuid;
 
 impl Client {
@@ -260,18 +260,50 @@ impl Client {
         });
     }
 
+    /// A kick; once through, "{name} wurde entfernt" (GEL-126).
     pub fn kick(&self, server: Uuid, user: Uuid) {
         let http = self.http().clone();
+        let announce = self.removal_notice(server, user, gelabber_i18n::servers::member_kicked);
         self.server_change(format!("kick:{user}"), server, async move {
-            http.kick(server, user).await
+            http.kick(server, user).await?;
+            announce();
+            Ok(())
         });
     }
 
+    /// A ban; once through, "{name} wurde gesperrt" (GEL-126).
     pub fn ban(&self, server: Uuid, user: Uuid) {
         let http = self.http().clone();
+        let announce = self.removal_notice(server, user, gelabber_i18n::servers::member_banned);
         self.server_change(format!("ban:{user}"), server, async move {
-            http.ban(server, user).await
+            http.ban(server, user).await?;
+            announce();
+            Ok(())
         });
+    }
+
+    /// The info toast that names a removed member, read before the request
+    /// goes: once it is through, the member is gone from the detail. Says
+    /// nothing for someone this client does not know by name.
+    pub fn removal_notice(
+        &self,
+        server: Uuid,
+        user: Uuid,
+        text: fn(&str) -> String,
+    ) -> impl FnOnce() + Send + 'static {
+        let this = self.clone();
+        let name = self.with_state(|s| {
+            s.detail(server)?
+                .members
+                .iter()
+                .find(|m| m.user_id == user)
+                .map(|m| m.name.clone())
+        });
+        move || {
+            if let Some(name) = name {
+                this.notify(Notice::Info(text(&name)));
+            }
+        }
     }
 
     /// A role write, then the server's detail and the list are read again:

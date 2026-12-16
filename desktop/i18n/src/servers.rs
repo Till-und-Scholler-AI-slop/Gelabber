@@ -136,10 +136,44 @@ crate::strings! {
     error_member_not_kicked = "Mitglied nicht entfernt." | "Member not removed.";
     error_member_not_banned = "Mitglied nicht gesperrt." | "Member not banned.";
     error_member_not_unbanned = "Mitglied nicht entsperrt." | "Member not unbanned.";
+    error_members_not_pruned = "Inaktive Mitglieder nicht entfernt." | "Inactive members not removed.";
     error_role_not_created = "Rolle nicht erstellt." | "Role not created.";
     error_role_not_saved = "Rolle nicht gespeichert." | "Role not saved.";
     error_role_not_deleted = "Rolle nicht gelöscht." | "Role not deleted.";
     error_member_roles_not_saved = "Rollen nicht gespeichert." | "Roles not saved.";
+}
+
+/// "{name} wurde entfernt": a kick went through (GEL-126).
+pub fn member_kicked(name: &str) -> String {
+    match get() {
+        Locale::De => format!("{name} wurde entfernt"),
+        Locale::En => format!("{name} was removed"),
+    }
+}
+
+/// "{name} wurde gesperrt": a ban went through (GEL-126).
+pub fn member_banned(name: &str) -> String {
+    match get() {
+        Locale::De => format!("{name} wurde gesperrt"),
+        Locale::En => format!("{name} was banned"),
+    }
+}
+
+/// "3 Mitglieder entfernt": a prune went through (GEL-126).
+pub fn members_pruned(count: u64) -> String {
+    let n = crate::intl::count(count);
+    match get() {
+        Locale::De => plural(
+            count,
+            "1 Mitglied entfernt".to_owned(),
+            format!("{n} Mitglieder entfernt"),
+        ),
+        Locale::En => plural(
+            count,
+            "1 member removed".to_owned(),
+            format!("{n} members removed"),
+        ),
+    }
 }
 
 /// [`voice_heading`] in both languages, lower case: a server keeps the

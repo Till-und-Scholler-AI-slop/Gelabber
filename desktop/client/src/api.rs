@@ -464,6 +464,21 @@ impl Http {
         .await
     }
 
+    /// How many members [`Self::prune`] would remove now.
+    pub async fn prunable(&self, server: Uuid, prune: Prune) -> Result<PruneCount> {
+        self.get(&format!(
+            "/servers/{server}/prune?days={}&roles={}",
+            prune.days, prune.roles
+        ))
+        .await
+    }
+
+    /// Removes the inactive members; a prune is a kick, not a ban.
+    pub async fn prune(&self, server: Uuid, prune: Prune) -> Result<PruneCount> {
+        self.send(Method::POST, &format!("/servers/{server}/prune"), &prune)
+            .await
+    }
+
     pub async fn bans(&self, server: Uuid) -> Result<Vec<Ban>> {
         self.get(&format!("/servers/{server}/bans"))
             .await

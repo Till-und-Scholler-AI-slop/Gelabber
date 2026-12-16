@@ -944,6 +944,27 @@ pub enum JoinedVia {
     Created,
 }
 
+/// Who "Inaktive Mitglieder entfernen" removes (GEL-126, from v0.20 on):
+/// members inactive for `days`, and holders of a custom role only with
+/// `roles`. The server spares the owner, the caller and whoever ranks at or
+/// above them.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+pub struct Prune {
+    pub days: u32,
+    pub roles: bool,
+}
+
+impl Prune {
+    /// The choices the dialog offers, as on the web.
+    pub const DAYS: [u32; 3] = [7, 30, 90];
+}
+
+/// `GET` and `POST /api/servers/{id}/prune`: how many it would remove, or did.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
+pub struct PruneCount {
+    pub count: u64,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Inviter {
     pub id: Uuid,
