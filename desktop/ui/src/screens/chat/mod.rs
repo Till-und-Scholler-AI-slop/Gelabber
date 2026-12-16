@@ -35,7 +35,7 @@ mod pages;
 use actions::{go_back, here, jump_to, pane_quick, row_action, settle_edit};
 use overlays::overlays;
 #[cfg(test)]
-use overlays::{MenuEntry, menu_entries};
+use overlays::{MenuEntry, MenuRights, menu_entries};
 pub use pages::{channel_page, dm_page, voice_chat};
 
 use std::collections::HashMap;
