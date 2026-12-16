@@ -284,6 +284,27 @@ crate::strings! {
     join_requests_empty = "Keine offenen Anfragen." | "No open requests.";
     join_requests_accept = "Annehmen" | "Accept";
     join_requests_decline = "Ablehnen" | "Decline";
+
+    // Sicherheit (web serverSettings safety.*, GEL-154).
+    section_safety = "Sicherheit" | "Safety";
+    safety_mention_label = "Erwähnungen pro Nachricht" | "Mentions per message";
+    safety_mention_hint = "Leer lassen für kein Limit. 5 bis 100. Mitglieder mit „Server verwalten“ oder „Mitglieder moderieren“ sind ausgenommen."
+        | "Leave empty for no limit. 5 to 100. Members with “Manage server” or “Moderate members” are exempt.";
+    safety_words_label = "Gesperrte Wörter in Namen" | "Blocked words in names";
+    safety_words_hint = "Ein Wort pro Zeile, höchstens 100. Groß- und Kleinschreibung zählt nicht, und ein Wort zählt auch innerhalb eines längeren Wortes. Wer einen Namen damit hat, kann nicht beitreten."
+        | "One word per line, up to 100. Case does not matter, and a word also counts inside a longer word. People whose name contains one cannot join.";
+    safety_mention_invalid = "Gib eine Zahl von 5 bis 100 ein oder lass das Feld leer."
+        | "Enter a number from 5 to 100, or leave it empty.";
+    safety_words_too_many = "Höchstens 100 Wörter." | "At most 100 words.";
+    safety_words_too_long = "Ein Wort darf höchstens 32 Zeichen haben."
+        | "A word can have at most 32 characters.";
+    safety_words_invalid = "Ein Wort enthält Zeichen, die nicht erlaubt sind."
+        | "A word contains characters that aren’t allowed.";
+    safety_loading = "Lade die Einstellungen…" | "Loading the settings…";
+    safety_load_failed = "Die Einstellungen konnten nicht geladen werden."
+        | "The settings couldn’t be loaded.";
+    /// The marker on a member whose name holds a blocked word.
+    safety_flagged = "Name enthält ein gesperrtes Wort" | "Name contains a blocked word";
 }
 
 /// The hint under "Jeder darf diese Rolle erwähnen" (GEL-107): who reaches

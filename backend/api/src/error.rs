@@ -22,6 +22,7 @@
 //! a server the caller is not a member of answers `404`, never `403`, so the
 //! API does not confirm that a foreign server id exists.
 
+use std::borrow::Cow;
 use std::collections::BTreeMap;
 
 use axum::http::header::RETRY_AFTER;
@@ -164,6 +165,11 @@ pub enum ApiError {
     OwnManageServer,
     /// 403: only the owner switches `administrator` on or off (GEL-319).
     AdministratorOwnerOnly,
+    /// 422: a message names more users and roles than the server's
+    /// `mention_limit` (GEL-154); the body carries `limit`.
+    TooManyMentions { limit: u8 },
+    /// 403: the caller's name contains a word the server blocks (GEL-154).
+    NameBlocked,
 }
 
 /// A server that keeps an account from being deleted (`owns_servers`).
@@ -177,7 +183,7 @@ pub struct OwnedServer {
 #[derive(Debug, Serialize)]
 pub struct ErrorBody {
     pub error: &'static str,
-    pub message: &'static str,
+    pub message: Cow<'static, str>,
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     pub fields: FieldErrors,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -191,6 +197,9 @@ pub struct ErrorBody {
     /// The provider's address on `oidc_account_unverified`.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub email: Option<String>,
+    /// The server's mention limit on `too_many_mentions`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub limit: Option<u8>,
     /// The failed request's id, on a 5xx only (set by `into_response`).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub request_id: Option<String>,
@@ -249,6 +258,8 @@ impl ApiError {
             Self::PermissionNotHeld => "permission_not_held",
             Self::OwnManageServer => "own_manage_server",
             Self::AdministratorOwnerOnly => "administrator_owner_only",
+            Self::TooManyMentions { .. } => "too_many_mentions",
+            Self::NameBlocked => "name_blocked",
         }
     }
 
@@ -301,11 +312,13 @@ impl ApiError {
             | Self::PermissionNotHeld
             | Self::OwnManageServer
             | Self::AdministratorOwnerOnly => StatusCode::FORBIDDEN,
+            Self::TooManyMentions { .. } => StatusCode::UNPROCESSABLE_ENTITY,
+            Self::NameBlocked => StatusCode::FORBIDDEN,
         }
     }
 
-    fn message(&self) -> &'static str {
-        match self {
+    fn message(&self) -> Cow<'static, str> {
+        let text = match self {
             Self::Validation(_) => "Some fields are invalid.",
             Self::BadRequest(_) => "Request body could not be read.",
             Self::Unauthenticated => "Sign in required.",
@@ -382,7 +395,14 @@ impl ApiError {
             Self::AdministratorOwnerOnly => {
                 "Only the server owner can switch the administrator permission."
             }
-        }
+            Self::TooManyMentions { limit } => {
+                return Cow::Owned(format!(
+                    "This server allows at most {limit} mentions per message."
+                ));
+            }
+            Self::NameBlocked => "Your name is not allowed on this server.",
+        };
+        Cow::Borrowed(text)
     }
 
     pub fn body(&self) -> ErrorBody {
@@ -413,6 +433,10 @@ impl ApiError {
             Self::OidcAccountUnverified { email } => Some(email.clone()),
             _ => None,
         };
+        let limit = match self {
+            Self::TooManyMentions { limit } => Some(*limit),
+            _ => None,
+        };
         ErrorBody {
             error: self.code(),
             message: self.message(),
@@ -421,6 +445,7 @@ impl ApiError {
             scope,
             servers,
             email,
+            limit,
             request_id: None,
         }
     }
@@ -498,6 +523,20 @@ mod tests {
         assert_eq!(json["error"], "internal");
         assert!(json.get("fields").is_none());
         assert!(!json.to_string().contains("connection reset"));
+    }
+
+    #[test]
+    fn too_many_mentions_names_the_limit() {
+        let err = ApiError::TooManyMentions { limit: 20 };
+        let json = serde_json::to_value(err.body()).unwrap();
+        assert_eq!(json["error"], "too_many_mentions");
+        assert_eq!(json["limit"], 20);
+        assert_eq!(
+            json["message"],
+            "This server allows at most 20 mentions per message."
+        );
+        assert_eq!(err.status(), StatusCode::UNPROCESSABLE_ENTITY);
+        assert!(ApiError::NotFound.body().limit.is_none());
     }
 
     #[test]

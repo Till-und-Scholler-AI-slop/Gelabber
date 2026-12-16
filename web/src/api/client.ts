@@ -89,7 +89,12 @@ export type ApiErrorCode =
   | "role_hierarchy"
   | "permission_not_held"
   | "own_manage_server"
-  | "administrator_owner_only";
+  | "administrator_owner_only"
+  /** More distinct mentions than the server allows; the body's `limit`
+   * says how many (GEL-154). */
+  | "too_many_mentions"
+  /** The person's name contains a word the server blocks (GEL-154). */
+  | "name_blocked";
 
 export class ApiError extends Error {
   readonly code: ApiErrorCode;
@@ -485,6 +490,8 @@ const KNOWN_CODES: ReadonlySet<string> = new Set<ApiErrorCode>([
   "permission_not_held",
   "own_manage_server",
   "administrator_owner_only",
+  "too_many_mentions",
+  "name_blocked",
 ]);
 
 function toErrorCode(raw: string | undefined): ApiErrorCode {

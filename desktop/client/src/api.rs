@@ -483,6 +483,23 @@ impl Http {
             .await
     }
 
+    /// The spam limits and who they flag (GEL-154); `manage_server` or
+    /// `moderate_members`.
+    pub async fn server_safety(&self, server: Uuid) -> Result<ServerSafety> {
+        self.get(&format!("/servers/{server}/safety")).await
+    }
+
+    /// Sets the spam limits (`manage_server`); the answer is what
+    /// [`Self::server_safety`] reads afterwards.
+    pub async fn put_server_safety(
+        &self,
+        server: Uuid,
+        body: &ServerSafetyBody,
+    ) -> Result<ServerSafety> {
+        self.send(Method::PUT, &format!("/servers/{server}/safety"), body)
+            .await
+    }
+
     /// `POST /api/servers/{id}/transfer` (owner only): `user` becomes the
     /// owner; the answer is the list row as the caller now sees it
     /// (`role: member`).
@@ -776,12 +793,12 @@ impl Http {
             .await
     }
 
-    pub async fn create_message(&self, channel: Uuid, body: &NewMessage) -> Result<Message> {
+    pub async fn create_message(&self, channel: Uuid, body: &NewMessage) -> Result<Sent> {
         self.send(Method::POST, &format!("/channels/{channel}/messages"), body)
             .await
     }
 
-    pub async fn edit_message(&self, id: Uuid, content: &str) -> Result<Message> {
+    pub async fn edit_message(&self, id: Uuid, content: &str) -> Result<Sent> {
         self.send(
             Method::PATCH,
             &format!("/messages/{id}"),

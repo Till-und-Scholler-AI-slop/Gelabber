@@ -4,7 +4,12 @@
 // for a refusal so it is not a dead end, or a server fault's reference.
 
 import { ApiError, type ApiErrorCode } from "../api/client.ts";
-import { errorMessage, fieldMessages, shownReference } from "../auth/rules.ts";
+import {
+  apiErrorMessage,
+  errorMessage,
+  fieldMessages,
+  shownReference,
+} from "../auth/rules.ts";
 import { translate } from "../i18n/catalog.ts";
 import { chat } from "../i18n/catalogs/chat.ts";
 import { formatTime } from "../i18n/format.ts";
@@ -99,6 +104,9 @@ export function sendFailure(
     const detail = Object.values(fieldMessages(error.fields));
     if (detail.length > 0) return { text: detail.join(" "), retry: false };
   }
+  // Over the server's mention limit: "Bearbeiten" takes it back to trim.
+  if (error.code === "too_many_mentions")
+    return { text: apiErrorMessage(error), retry: false };
   if (FINAL.includes(error.code))
     return { text: errorMessage(error.code), retry: false };
   if (PASSING.includes(error.code))

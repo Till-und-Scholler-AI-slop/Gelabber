@@ -25,6 +25,7 @@ import {
   FLUSH_RETRY_MS,
   messageQueryOptions,
   sendMessageAttempt,
+  sendMessageOptions,
   watchOutbox,
 } from "./queries.ts";
 import type { Message, MessagePage } from "./types.ts";
@@ -817,5 +818,77 @@ describe("own live event before the POST answer (#355)", () => {
     answer.resolve(json(201, { ...row("server-1", "hallo"), nonce }));
     await send;
     release();
+  });
+});
+
+describe("mention limits (GEL-154)", () => {
+  const toasts = () => useToasts.getState().toasts.map((t) => t.message);
+
+  it("keeps a send over the server's limit with its text and files, naming the limit", async () => {
+    routes((key) => {
+      if (key.endsWith("/attachments"))
+        return json(200, {
+          id: "attachment-1",
+          upload_url: "https://objects.test/put",
+          headers: {},
+        });
+      if (key.startsWith("PUT")) return new Response(null, { status: 200 });
+      return json(422, {
+        error: "too_many_mentions",
+        message: "This server allows at most 20 mentions per message.",
+        limit: 20,
+      });
+    });
+    await login(user.email, "password");
+    const files = [new File(["a"], "a.png", { type: "image/png" })];
+    await sendMessageAttempt("c", author, {
+      content: "<@b> <@c>",
+      files,
+    }).catch(() => undefined);
+
+    expect(attempts()).toMatchObject([
+      {
+        content: "<@b> <@c>",
+        files,
+        status: "failed",
+        retry: false,
+        error: "Dieser Server erlaubt höchstens 20 Erwähnungen pro Nachricht.",
+      },
+    ]);
+  });
+
+  it("says when a sent message went out without @everyone", async () => {
+    routes(() =>
+      json(200, { ...row("server"), dropped_mentions: ["everyone"] }),
+    );
+    await login(user.email, "password");
+    const client = new QueryClient();
+    await new MutationObserver(
+      client,
+      sendMessageOptions(client, "c", author),
+    ).mutate({ content: "@everyone Hallo" });
+
+    expect(toasts()).toEqual([
+      "@everyone und @here gehen 3-mal in 10 Minuten. Diese Nachricht wurde ohne sie gesendet.",
+    ]);
+  });
+
+  it("says what an edit left out, in one notice", async () => {
+    routes(() =>
+      json(200, {
+        ...row("one", "neu"),
+        dropped_mentions: ["named", "everyone"],
+      }),
+    );
+    await login(user.email, "password");
+    const client = new QueryClient();
+    await new MutationObserver(client, editMessageOptions(client, "c")).mutate({
+      id: "one",
+      content: "neu",
+    });
+
+    expect(toasts()).toEqual([
+      "Nur die ersten 100 Erwähnungen wurden gesendet. @everyone und @here gehen 3-mal in 10 Minuten. Diese Nachricht wurde ohne sie gesendet.",
+    ]);
   });
 });

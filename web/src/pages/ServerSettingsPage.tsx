@@ -1,6 +1,7 @@
-// `/s/$serverId/settings`: name, roles, invites, the directory, members,
-// bans, leave, transfer and delete. Open to every member; `serverSettingsSections`
-// says who sees which section and row; transfer and deletion need the owner.
+// `/s/$serverId/settings`: name, roles, invites, spam limits, the
+// directory, members, bans, leave, transfer and delete. Open to every
+// member; `serverSettingsSections` says who sees which section and row;
+// transfer and deletion need the owner.
 
 import { useNavigate, useParams, useRouterState } from "@tanstack/react-router";
 import {
@@ -23,7 +24,7 @@ import {
   avatarImageMessage,
   prepareAvatar,
 } from "../auth/avatarImage.ts";
-import { apiErrorMessage, fieldMessage } from "../auth/rules.ts";
+import { apiErrorMessage, fieldMessage, fieldMessages } from "../auth/rules.ts";
 import { useFormErrors } from "../auth/useFormErrors.ts";
 import { useT } from "../i18n/catalog.ts";
 import { common } from "../i18n/catalogs/common.ts";
@@ -50,10 +51,12 @@ import { SearchIcon } from "../components/Icons.tsx";
 import { formatFull } from "../components/messageTime.ts";
 import { Badge } from "../components/ui/Badge.tsx";
 import { Button } from "../components/ui/Button.tsx";
+import { fieldDescription } from "../components/ui/fieldDescription.ts";
 import { FormField } from "../components/ui/FormField.tsx";
 import { Input } from "../components/ui/Input.tsx";
 import { Select } from "../components/ui/Select.tsx";
 import { useTooltip } from "../components/ui/Tooltip.tsx";
+import { Textarea } from "../components/ui/Textarea.tsx";
 import { CopyButton } from "../components/ui/CopyButton.tsx";
 import { InlineStatus } from "../components/ui/InlineStatus.tsx";
 import { useInlineStatus } from "../components/ui/useInlineStatus.ts";
@@ -81,20 +84,23 @@ import {
   useLeaveServer,
   useMemberJoins,
   useRevokeInvite,
+  useSaveServerSafety,
   useServer,
   useServerIcon,
+  useServerSafety,
   useTransferServer,
   useUnbanMember,
   useUpdateServer,
 } from "../servers/queries.ts";
 import { mayModerate } from "../servers/roles.ts";
-import { validateName } from "../servers/rules.ts";
+import { safetyFormOf, safetyInput, validateName } from "../servers/rules.ts";
 import type { DirectoryLanguage } from "../discover/types.ts";
 import type {
   Invite,
   Member,
   MemberJoin,
   ServerDetail,
+  ServerSafetyInput,
 } from "../servers/types.ts";
 import { presenceOf, usePresenceStore } from "../ws/live.ts";
 import { sectionInView, type SectionJump } from "./sectionSpy.ts";
@@ -133,6 +139,7 @@ const SECTION_LABEL = {
   allgemein: "section.general",
   rollen: "section.roles",
   einladungen: "section.invites",
+  sicherheit: "section.safety",
   mitglieder: "section.members",
   sperren: "section.bans",
   gefahrenzone: "section.danger",
@@ -329,6 +336,7 @@ function Settings({ server }: { server: ServerDetail }) {
           {shows("allgemein") ? <NameSection server={server} /> : null}
           {shows("rollen") ? <RolesSection server={server} /> : null}
           {shows("einladungen") ? <InvitesSection server={server} /> : null}
+          {shows("sicherheit") ? <SafetySection server={server} /> : null}
           {shows("verzeichnis") && directory ? (
             directory.enabled ? (
               <DirectorySection
@@ -705,6 +713,135 @@ function InviteRow({
   );
 }
 
+/** Sicherheit (GEL-154): the mention limit and the blocked words in names. */
+function SafetySection({ server }: { server: ServerDetail }) {
+  const t = useT(serverSettings);
+  const { data, error, isFetching, refetch } = useServerSafety(server.id, true);
+  return (
+    <Section id="sicherheit">
+      {data ? (
+        <SafetyForm server={server} saved={data} />
+      ) : error ? (
+        <LoadError
+          message={t("safety.loadFailed")}
+          pending={isFetching}
+          onRetry={() => void refetch()}
+        />
+      ) : (
+        <p className="settings-hint">{t("safety.loading")}</p>
+      )}
+    </Section>
+  );
+}
+
+function SafetyForm({
+  server,
+  saved,
+}: {
+  server: ServerDetail;
+  saved: ServerSafetyInput;
+}) {
+  const t = useT(serverSettings);
+  const tc = useT(common);
+  const ids = useId();
+  const formRef = useRef<HTMLFormElement>(null);
+  const [form, setForm] = useState(() => safetyFormOf(saved));
+  const { errors, clearField, setFields, fromError } = useFormErrors(formRef);
+  const save = useSaveServerSafety(server.id);
+  const status = useInlineStatus();
+  const parsed = safetyInput(form);
+  const dirty =
+    parsed.errors !== undefined ||
+    parsed.input.mention_limit !== saved.mention_limit ||
+    parsed.input.blocked_name_words.join("\n") !==
+      saved.blocked_name_words.join("\n");
+  const unchanged = !dirty && !save.isPending && !status.status;
+  const unchangedId = `${ids}-unchanged`;
+  const wordsId = `${ids}-words`;
+  const wordsError = errors.fields.blocked_name_words;
+  const wordsHint = t("safety.blockedWordsHint");
+
+  const edit = (field: keyof typeof form, value: string) => {
+    setForm((current) => ({ ...current, [field]: value }));
+    clearField(field);
+  };
+
+  const onSubmit = (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    if (parsed.errors) {
+      setFields(fieldMessages(parsed.errors));
+      return;
+    }
+    status.clear();
+    save.mutate(parsed.input, {
+      // The words as stored: trimmed, lower-case, each once.
+      onSuccess: (answer) => {
+        setForm(safetyFormOf(answer));
+        status.show({ tone: "success", message: tc("saved") });
+      },
+      onError: fromError,
+    });
+  };
+
+  return (
+    <form
+      ref={formRef}
+      onSubmit={onSubmit}
+      noValidate
+      className="settings-form"
+    >
+      <Field
+        id={`${ids}-mentions`}
+        label={t("safety.mentionLimit")}
+        hint={t("safety.mentionLimitHint")}
+        type="text"
+        inputMode="numeric"
+        value={form.mention_limit}
+        onChange={(event) => edit("mention_limit", event.target.value)}
+        error={errors.fields.mention_limit}
+      />
+      <FormField
+        id={wordsId}
+        label={t("safety.blockedWords")}
+        hint={wordsHint}
+        error={wordsError}
+      >
+        <Textarea
+          id={wordsId}
+          rows={5}
+          value={form.blocked_name_words}
+          onChange={(event) => edit("blocked_name_words", event.target.value)}
+          invalid={Boolean(wordsError)}
+          aria-describedby={fieldDescription(wordsId, {
+            error: wordsError,
+            hint: wordsHint,
+          })}
+          spellCheck={false}
+          autoCapitalize="none"
+          className="resize-y"
+        />
+      </FormField>
+      <FormError message={errors.form} reference={errors.reference} />
+      <div className="settings-actions">
+        <SubmitButton
+          pending={save.isPending}
+          pendingLabel={t("general.saving")}
+          disabled={!dirty}
+          aria-describedby={unchanged ? unchangedId : undefined}
+        >
+          {tc("save")}
+        </SubmitButton>
+        {unchanged ? (
+          <span id={unchangedId} className="settings-hint">
+            {t("general.unchanged")}
+          </span>
+        ) : null}
+        <InlineStatus status={status.status} />
+      </div>
+    </form>
+  );
+}
+
 /** The owner's listing, then the join requests for everyone who answers. */
 function DirectorySection({
   server,
@@ -779,6 +916,9 @@ function MembersSection({
   });
   const joinOf = new Map(joins?.map((join) => [join.user_id, join]));
   const id = useId();
+  // Whose name holds one of the server's blocked words (GEL-154).
+  const { data: safety } = useServerSafety(server.id, manage || moderate);
+  const flagged = new Set(safety?.flagged_members);
   return (
     <Section
       id="mitglieder"
@@ -862,6 +1002,9 @@ function MembersSection({
                   }
                 />
               </div>
+              {flagged.has(member.user_id) ? (
+                <Badge tone="warning">{t("members.flagged")}</Badge>
+              ) : null}
               {member.role === "owner" ? (
                 <Badge tone="accent">{t("members.owner")}</Badge>
               ) : (

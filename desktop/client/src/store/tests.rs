@@ -491,6 +491,7 @@ fn api(status: u16, code: &str, fields: serde_json::Value) -> ApiError {
         retry_after: None,
         request_id: None,
         scope: None,
+        limit: None,
     }
 }
 

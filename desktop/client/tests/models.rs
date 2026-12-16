@@ -159,6 +159,61 @@ fn messages_and_dms() {
     let _: DirectMessage = round_trip("dm");
 }
 
+/// A send's and an edit's answer is the message, plus the instance caps
+/// the server applied when there were any (GEL-154); a cap this app does
+/// not know is left out.
+#[test]
+fn a_send_answer_names_the_mentions_it_dropped() {
+    for name in ["message_create", "edit"] {
+        let plain: Message = round_trip(name);
+        let sent: Sent = serde_json::from_value(fixture(name)).unwrap();
+        assert_eq!(sent.message, plain, "{name}");
+        assert!(sent.dropped_mentions.is_empty(), "{name}");
+        let mut capped = fixture(name);
+        capped["dropped_mentions"] = serde_json::json!(["named", "everyone", "later"]);
+        let sent: Sent = serde_json::from_value(capped).unwrap();
+        assert_eq!(sent.message, plain, "{name}");
+        assert_eq!(
+            sent.dropped_mentions,
+            [DroppedMention::Named, DroppedMention::Everyone]
+        );
+    }
+}
+
+/// `GET /servers/{id}/safety` (GEL-154); a server that set nothing
+/// answers no limit and no words.
+#[test]
+fn a_servers_safety() {
+    let safety: ServerSafety = serde_json::from_value(serde_json::json!({
+        "mention_limit": 20,
+        "blocked_name_words": ["spam", "gratis"],
+        "flagged_members": ["00000000-0000-4000-8000-000000000042", "kaputt"],
+    }))
+    .unwrap();
+    assert_eq!(safety.mention_limit, Some(20));
+    assert_eq!(safety.blocked_name_words, ["spam", "gratis"]);
+    assert_eq!(
+        safety.flagged_members,
+        ["00000000-0000-4000-8000-000000000042"
+            .parse::<uuid::Uuid>()
+            .unwrap()]
+    );
+    let none: ServerSafety = serde_json::from_value(serde_json::json!({
+        "mention_limit": null, "blocked_name_words": [], "flagged_members": [],
+    }))
+    .unwrap();
+    assert_eq!(none, ServerSafety::default());
+    // `null` switches the limit off; it is sent, not left out.
+    let body = ServerSafetyBody {
+        mention_limit: None,
+        blocked_name_words: vec!["spam".into()],
+    };
+    assert_eq!(
+        serde_json::to_value(&body).unwrap(),
+        serde_json::json!({"mention_limit": null, "blocked_name_words": ["spam"]})
+    );
+}
+
 #[test]
 fn read_state_and_notifications() {
     let rows: Vec<ReadState> = round_trip("unread_seeded");

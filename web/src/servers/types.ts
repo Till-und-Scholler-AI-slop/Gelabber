@@ -258,6 +258,20 @@ export type MemberJoin =
       invited_by: null;
     };
 
+/** A server's spam limits (GEL-154): `manage_server` changes them, and
+ * `moderate_members` reads them for `flagged_members`. */
+export type ServerSafetyInput = {
+  /** Distinct mentions a message may have, 5 to 100; `null` for no limit. */
+  mention_limit: number | null;
+  /** Stored trimmed and lower-case; a name containing one cannot join. */
+  blocked_name_words: string[];
+};
+
+export type ServerSafety = ServerSafetyInput & {
+  /** Members whose name contains a blocked word. */
+  flagged_members: string[];
+};
+
 export type CreateRoleInput = {
   name: string;
   color: RoleColor;

@@ -1,11 +1,12 @@
 //! Server settings (web pages/ServerSettingsPage.tsx, settings.css): name
-//! and icon, roles, invites, members, bans and the danger zone, each for
-//! whom [`sections`] shows it.
+//! and icon, roles, invites, safety, members, bans and the danger zone,
+//! each for whom [`sections`] shows it.
 
 mod directory;
 mod hierarchy;
 mod members;
 pub(crate) mod roles;
+mod safety;
 mod transfer;
 
 use std::collections::HashMap;
@@ -128,10 +129,11 @@ const PERMISSIONS: [(Permission, Text, Text); 18] = [
 ];
 
 /// Each section's label; the ids stay German, as the web's URL fragments.
-const SECTIONS: [(&str, Text); 7] = [
+const SECTIONS: [(&str, Text); 8] = [
     ("allgemein", texts::section_general),
     ("rollen", texts::section_roles),
     ("einladungen", texts::section_invites),
+    ("sicherheit", texts::section_safety),
     ("verzeichnis", texts::section_directory),
     ("mitglieder", texts::section_members),
     ("sperren", texts::section_bans),
@@ -141,7 +143,8 @@ const SECTIONS: [(&str, Text); 7] = [
 /// The sections the caller sees, in page order: the one place that decides
 /// who sees which (web pages/serverSettingsSections.ts
 /// `serverSettingsSections`; later packages add their line here).
-/// `manage_server` edits the server; `moderate_members` kicks, bans and so
+/// `manage_server` edits the server and its spam limits (Sicherheit,
+/// GEL-154); `moderate_members` kicks, bans and so
 /// sees the ban list; everyone sees the members and can leave. The owner
 /// (the listing) and `moderate_members` (the join requests) see
 /// Verzeichnis, after Einladungen, once the instance answered whether it
@@ -153,7 +156,7 @@ fn sections(server: &Server, directory: Option<bool>) -> Vec<&'static str> {
     let moderate = server.role == Role::Owner || server.can(Permission::ModerateMembers);
     let mut out = Vec::new();
     if manage {
-        out.extend(["allgemein", "rollen", "einladungen"]);
+        out.extend(["allgemein", "rollen", "einladungen", "sicherheit"]);
     }
     if directory.is_some() && moderate {
         out.push("verzeichnis");
@@ -223,6 +226,8 @@ struct State {
     directory: directory::Directory,
     /// Mitglieder: the search, sort and filters, and how members joined.
     members: members::Members,
+    /// Sicherheit, and who Mitglieder marks for a blocked word.
+    safety: safety::Safety,
 }
 
 /// How far below the anchor row a heading may sit and still count as
@@ -379,6 +384,7 @@ pub fn page(ui: &mut Ui, app: &mut AppCtx, server: Uuid) {
         s.from_address = Some("rollen");
     }
     let manage = detail.server.can(Permission::ManageServer);
+    let moderate = detail.server.can(Permission::ModerateMembers);
     let owner = detail.server.role == Role::Owner;
     let directory = crate::screens::discover::answered(&ctx, app);
     let directory_on = directory == Some(true);
@@ -387,6 +393,10 @@ pub fn page(ui: &mut Ui, app: &mut AppCtx, server: Uuid) {
     // settings, which change nothing: no "Server verlassen".
     if app.client.with_state(|s| s.previewing(server)) {
         shown.retain(|id| *id != "gefahrenzone");
+    }
+    let safety_served = safety::served(app.client.http().server_version().as_deref());
+    if !safety_served {
+        shown.retain(|id| *id != "sicherheit");
     }
     let shows = |id: &str| shown.contains(&id);
     let languages = if directory_on && shows("verzeichnis") {
@@ -419,6 +429,13 @@ pub fn page(ui: &mut Ui, app: &mut AppCtx, server: Uuid) {
         owner,
     );
     let requests = s.directory.pending();
+    safety::poll_loads(
+        ui,
+        app,
+        &mut s.safety,
+        server,
+        safety_served && (manage || moderate || owner),
+    );
 
     // The anchor row: sticky at the top of the page's scroller, as the web's
     // `.server-settings-nav` in `.settings-scroll`, so a scroll offset, a
@@ -549,6 +566,10 @@ pub fn page(ui: &mut Ui, app: &mut AppCtx, server: Uuid) {
                 st,
             );
             invites(&mut col, app, st, &detail);
+        }
+        if shows("sicherheit") {
+            section(&mut col, "sicherheit", texts::section_safety(), None, st);
+            safety::section(&mut col, app, &mut st.safety, server);
         }
         if shows("verzeichnis") && directory_on {
             section(
@@ -2847,6 +2868,100 @@ mod tests {
         assert_eq!(harness.query_all_by_role(A11y::CheckBox).count(), 0);
     }
 
+    /// Sicherheit (GEL-154): Mitglieder marks the member whose name holds
+    /// a blocked word, and the form sends the limit typed with the words
+    /// the server holds.
+    #[test]
+    fn the_safety_section_marks_and_saves() {
+        use crate::app::testkit::{FakeApi, HOME, Reply, launcher, wait_for, wait_for_label};
+        use egui::accesskit::Role as A11y;
+        use egui_kittest::kittest::{NodeT, Queryable};
+        let _config = crate::platform::paths::testing::TempConfig::new("server-settings-safety");
+        let log = Log::default();
+        let seen = log.clone();
+        let inner = with_jonas(std::sync::Arc::default(), std::sync::Arc::default());
+        let api = FakeApi::start(true, move |method, path, body| {
+            if (method, path) == ("GET", "/auth/session") {
+                return Some(Reply::json(serde_json::json!({
+                    "user": crate::app::testkit::lena(), "csrf_token": "csrf",
+                    "operator": false, "server_version": "0.20.0"
+                })));
+            }
+            if path == format!("/servers/{HOME}/safety") {
+                seen.lock().push((method.into(), path.into(), body.into()));
+                return Some(Reply::json(serde_json::json!({
+                    "mention_limit": null, "blocked_name_words": ["spam"],
+                    "flagged_members": [JONAS]
+                })));
+            }
+            inner(method, path, body)
+        });
+        let mut harness = launcher(&api, &format!("/s/{HOME}/settings"));
+        wait_for_label(&mut harness, "Name enthält ein gesperrtes Wort");
+        click_role(&mut harness, A11y::Link, "Sicherheit");
+        harness.run_steps(4);
+        let field = |h: &egui_kittest::Harness<'_, crate::setup::Launcher>| {
+            h.query_all_by_label("Erwähnungen pro Nachricht")
+                .find(|n| n.accesskit_node().role() == A11y::TextInput)
+                .map(id_of)
+        };
+        click_node(&mut harness, "the mention limit", field);
+        harness
+            .query_all_by_label("Erwähnungen pro Nachricht")
+            .find(|n| n.accesskit_node().role() == A11y::TextInput)
+            .expect("the field")
+            .type_text("20");
+        harness.run_steps(2);
+        harness.key_press(egui::Key::Enter);
+        let path = format!("/servers/{HOME}/safety");
+        wait_for(&mut harness, "the save", |_| {
+            !logged(&log, "PUT", &path).is_empty()
+        });
+        let sent: serde_json::Value = serde_json::from_str(&logged(&log, "PUT", &path)[0]).unwrap();
+        assert_eq!(
+            sent,
+            serde_json::json!({"mention_limit": 20, "blocked_name_words": ["spam"]})
+        );
+    }
+
+    /// A v0.19 server has no `/safety` (GEL-154): no Sicherheit, no read,
+    /// the rest of the page as before. Remove in v0.21.
+    #[test]
+    fn a_v0_19_server_shows_no_safety() {
+        use crate::app::testkit::{FakeApi, HOME, Reply, launcher, wait_for_label};
+        use egui::accesskit::Role as A11y;
+        use egui_kittest::kittest::{NodeT, Queryable};
+        let _config = crate::platform::paths::testing::TempConfig::new("server-settings-no-safety");
+        let log = Log::default();
+        let seen = log.clone();
+        let inner = with_jonas(std::sync::Arc::default(), std::sync::Arc::default());
+        let api = FakeApi::start(true, move |method, path, body| {
+            if (method, path) == ("GET", "/auth/session") {
+                return Some(Reply::json(serde_json::json!({
+                    "user": crate::app::testkit::lena(), "csrf_token": "csrf",
+                    "operator": false, "server_version": "0.19.0"
+                })));
+            }
+            if path == format!("/servers/{HOME}/safety") {
+                seen.lock().push((method.into(), path.into(), body.into()));
+                return Some(Reply::error(404, "not_found"));
+            }
+            inner(method, path, body)
+        });
+        let mut harness = launcher(&api, &format!("/s/{HOME}/settings"));
+        wait_for_label(&mut harness, "Einladungen");
+        harness.run_steps(8);
+        assert!(
+            harness
+                .query_all_by_label("Sicherheit")
+                .all(|n| n.accesskit_node().role() != A11y::Link)
+        );
+        assert!(logged(&log, "GET", &format!("/servers/{HOME}/safety")).is_empty());
+        assert!(!safety::served(None));
+        assert!(!safety::served(Some("0.19.3")));
+        assert!(safety::served(Some("0.20.0")));
+    }
+
     /// `serverSettingsSections`: who sees which section, with the
     /// directory off and on.
     #[test]
@@ -2866,6 +2981,7 @@ mod tests {
                 "allgemein",
                 "rollen",
                 "einladungen",
+                "sicherheit",
                 "mitglieder",
                 "sperren",
                 "gefahrenzone"
@@ -2877,6 +2993,7 @@ mod tests {
                 "allgemein",
                 "rollen",
                 "einladungen",
+                "sicherheit",
                 "verzeichnis",
                 "mitglieder",
                 "sperren",
@@ -2889,6 +3006,7 @@ mod tests {
                 "allgemein",
                 "rollen",
                 "einladungen",
+                "sicherheit",
                 "mitglieder",
                 "gefahrenzone"
             ]

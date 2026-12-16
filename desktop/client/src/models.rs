@@ -950,6 +950,50 @@ pub struct Inviter {
     pub name: String,
 }
 
+/// A server's spam limits (`GET`/`PUT /servers/{id}/safety`, GEL-154):
+/// `manage_server` changes them, `moderate_members` reads them for
+/// `flagged_members`.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize)]
+pub struct ServerSafety {
+    /// Distinct mentions a message may have, 5 to 100; `None`: no limit.
+    pub mention_limit: Option<u16>,
+    /// Trimmed and lowercased by the server, in the order given.
+    #[serde(default, deserialize_with = "lenient_vec")]
+    pub blocked_name_words: Vec<String>,
+    /// The members whose name contains a blocked word.
+    #[serde(default, deserialize_with = "lenient_vec")]
+    pub flagged_members: Vec<Uuid>,
+}
+
+/// The body of `PUT /servers/{id}/safety`.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct ServerSafetyBody {
+    /// `null` switches the limit off.
+    pub mention_limit: Option<u16>,
+    pub blocked_name_words: Vec<String>,
+}
+
+/// An instance cap the server applied to a sent or edited message
+/// (`dropped_mentions`, GEL-154); one this app does not know is left out.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum DroppedMention {
+    /// More than 100 distinct users or roles: only the first 100 count.
+    Named,
+    /// `@everyone`/`@here` beyond 3 in 10 minutes went out as plain text.
+    Everyone,
+}
+
+/// The answer to a send or an edit: the message, and the instance caps it
+/// met (absent when none).
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+pub struct Sent {
+    #[serde(flatten)]
+    pub message: Message,
+    #[serde(default, deserialize_with = "lenient_vec")]
+    pub dropped_mentions: Vec<DroppedMention>,
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Invite {
     pub code: String,

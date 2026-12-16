@@ -56,6 +56,9 @@ pub enum ApiError {
         /// Which limit a `429 rate_limited` hit (`scope`); only the hourly
         /// upload limit names one (GEL-227).
         scope: Option<LimitScope>,
+        /// The server's mention limit a `422 too_many_mentions` names
+        /// (`limit`, GEL-154).
+        limit: Option<u16>,
     },
     #[error("{}", texts::error_decode(.0))]
     Decode(String),
@@ -122,6 +125,14 @@ impl ApiError {
     pub fn scope(&self) -> Option<LimitScope> {
         match self {
             Self::Api { scope, .. } => *scope,
+            _ => None,
+        }
+    }
+
+    /// The mention limit a `too_many_mentions` names (`ApiError.limit`).
+    pub fn limit(&self) -> Option<u16> {
+        match self {
+            Self::Api { limit, .. } => *limit,
             _ => None,
         }
     }
@@ -204,7 +215,7 @@ impl ApiError {
     }
 }
 
-const KNOWN_CODES: [&str; 49] = [
+const KNOWN_CODES: [&str; 51] = [
     "validation_failed",
     "bad_request",
     "unauthenticated",
@@ -254,6 +265,8 @@ const KNOWN_CODES: [&str; 49] = [
     "dm_closed",
     "blocks_full",
     "update_required",
+    "too_many_mentions",
+    "name_blocked",
 ];
 
 /// The copy per error code, as web/src/auth/rules.ts (the auth catalog's
@@ -295,6 +308,8 @@ pub fn error_message(code: &str) -> &'static str {
         "join_request_declined" => auth::error_join_request_declined(),
         "join_requests_full" => auth::error_join_requests_full(),
         "already_member" => auth::error_already_member(),
+        "name_blocked" => auth::error_name_blocked(),
+        "too_many_mentions" => auth::error_too_many_mentions_plain(),
         "dm_not_allowed" => auth::error_dm_not_allowed(),
         "message_request_pending" => auth::error_message_request_pending(),
         "message_request_limit" => auth::error_message_request_limit(),
@@ -854,6 +869,7 @@ impl Http {
                 retry_after: None,
                 request_id: None,
                 scope: None,
+                limit: None,
             })
         }
     }
@@ -1211,6 +1227,10 @@ fn envelope(status: StatusCode, bytes: &[u8], header_wait: Option<f64>) -> ApiEr
             .get("scope")
             .and_then(|v| v.as_str())
             .and_then(LimitScope::parse),
+        limit: value
+            .get("limit")
+            .and_then(serde_json::Value::as_u64)
+            .and_then(|n| u16::try_from(n).ok()),
     }
 }
 
@@ -1317,6 +1337,7 @@ mod tests {
             retry_after: None,
             request_id: None,
             scope: None,
+            limit: None,
         };
         assert_eq!(api("not_found").code(), "not_found");
         assert_eq!(api("weird").code(), "internal");
@@ -1387,6 +1408,36 @@ mod tests {
         );
         assert_eq!(other.scope(), None);
         assert_eq!(uploads.retry_after(), Some(1800.0));
+    }
+
+    /// A send over the server's mention limit names the limit; the
+    /// GEL-154 codes are known, with their copy where it has no number.
+    #[test]
+    fn a_mention_refusal_names_its_limit() {
+        let refused = envelope(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            br#"{"error":"too_many_mentions","message":"This server allows at most 20 mentions per message.","limit":20}"#,
+            None,
+        );
+        assert_eq!(refused.code(), "too_many_mentions");
+        assert_eq!(refused.limit(), Some(20));
+        let other = envelope(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            br#"{"error":"validation_failed","fields":{"content":"too_long"}}"#,
+            None,
+        );
+        assert_eq!(other.limit(), None);
+        let blocked = envelope(
+            StatusCode::FORBIDDEN,
+            br#"{"error":"name_blocked","message":"Your name is not allowed on this server."}"#,
+            None,
+        );
+        assert_eq!(blocked.code(), "name_blocked");
+        let _german = gelabber_i18n::on_this_thread(gelabber_i18n::Locale::De);
+        assert_eq!(
+            blocked.text(),
+            "Dein Name ist auf diesem Server nicht erlaubt."
+        );
     }
 
     /// A server fault names its request (GEL-216); a refusal and an answer
@@ -1692,6 +1743,7 @@ mod tests {
             retry_after: None,
             request_id: None,
             scope: None,
+            limit: None,
         };
         for code in [
             "oidc_unavailable",
@@ -1722,6 +1774,7 @@ mod tests {
             retry_after: None,
             request_id: None,
             scope: None,
+            limit: None,
         };
         let german = gelabber_i18n::on_this_thread(gelabber_i18n::Locale::De);
         for (code, text) in [
@@ -1874,6 +1927,7 @@ mod tests {
             retry_after: None,
             request_id: None,
             scope: None,
+            limit: None,
         };
         let german = gelabber_i18n::on_this_thread(gelabber_i18n::Locale::De);
         assert_eq!(api("owns_servers").code(), "owns_servers");

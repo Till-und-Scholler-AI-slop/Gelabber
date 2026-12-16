@@ -190,6 +190,7 @@ mod tests {
             retry_after: None,
             request_id: None,
             scope: None,
+            limit: None,
         }
     }
 

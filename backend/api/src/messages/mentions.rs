@@ -47,6 +47,22 @@ pub struct Parsed {
     pub roles: Vec<Uuid>,
     pub everyone: bool,
     pub here: bool,
+    /// Distinct user and role tokens before the [`MAX_USERS`] cap: what a
+    /// server's `mention_limit` counts (GEL-154).
+    pub named: usize,
+    /// More user or role tokens than [`MAX_USERS`]; only the first were kept.
+    pub capped: bool,
+}
+
+/// An instance cap a message met (GEL-154): the send or edit answer names
+/// it so the author learns that not everyone was reached.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Dropped {
+    /// More than [`MAX_USERS`] users or roles; only the first were kept.
+    Named,
+    /// `@everyone` / `@here` with the right, but the window was used up.
+    Everyone,
 }
 
 /// What an earlier version of an edited message already reached. An edit
@@ -123,6 +139,7 @@ pub struct Resolved {
     /// Those among `users` only they themselves see as mentioned: invisible
     /// members `@here` reached (GEL-43).
     pub hidden: Vec<Uuid>,
+    pub dropped: Vec<Dropped>,
 }
 
 /// Escaped with a backslash (`\@everyone`, `\<@id>`): plain text, as the
@@ -169,6 +186,8 @@ pub fn parse(content: &str) -> Parsed {
         }
         rest = &rest[end + 1..];
     }
+    let named = users.len() + roles.len();
+    let capped = users.len() > MAX_USERS || roles.len() > MAX_USERS;
     users.truncate(MAX_USERS);
     roles.truncate(MAX_USERS);
     Parsed {
@@ -176,6 +195,8 @@ pub fn parse(content: &str) -> Parsed {
         roles,
         everyone: has_keyword(&text, "everyone"),
         here: has_keyword(&text, "here"),
+        named,
+        capped,
     }
 }
 
@@ -189,6 +210,10 @@ pub(crate) async fn resolve(
     granted: Granted,
 ) -> Result<Resolved, ApiError> {
     let parsed = parse(content);
+    let mut dropped = Vec::new();
+    if parsed.capped {
+        dropped.push(Dropped::Named);
+    }
     match access {
         // Two people: `@everyone` and `@here` both mean the other one.
         MessagingChannel::Dm { channel } => {
@@ -207,6 +232,7 @@ pub(crate) async fn resolve(
                 everyone: parsed.everyone || parsed.here,
                 here_users: None,
                 hidden: Vec::new(),
+                dropped,
             })
         }
         MessagingChannel::Server { member, channel } => {
@@ -219,8 +245,9 @@ pub(crate) async fn resolve(
             } else {
                 granted.here
             };
-            let crowd = (parsed.everyone || parsed.here)
-                && member.can(Permission::MentionEveryone)
+            let wanted =
+                (parsed.everyone || parsed.here) && member.can(Permission::MentionEveryone);
+            let crowd = wanted
                 && (kept
                     || state
                         .limiter
@@ -231,6 +258,9 @@ pub(crate) async fn resolve(
                             EVERYONE_WINDOW,
                         )
                         .is_ok());
+            if wanted && !crowd {
+                dropped.push(Dropped::Everyone);
+            }
             let everyone = crowd && parsed.everyone;
             let here = crowd && parsed.here && !parsed.everyone;
             let (roles, holders) =
@@ -307,6 +337,7 @@ pub(crate) async fn resolve(
                 everyone,
                 here_users,
                 hidden,
+                dropped,
             })
         }
     }
@@ -559,6 +590,31 @@ mod tests {
         let text: String = (0..150u128)
             .map(|n| format!("<@{}> ", Uuid::from_u128(n + 1)))
             .collect();
-        assert_eq!(parse(&text).users.len(), MAX_USERS);
+        let parsed = parse(&text);
+        assert_eq!(parsed.users.len(), MAX_USERS);
+        assert!(parsed.capped);
+        assert_eq!(parsed.named, 150);
+    }
+
+    /// GEL-154: the server limit counts distinct user and role tokens,
+    /// before the cap; repeats, `@everyone`, `@here`, code and escapes do
+    /// not count.
+    #[test]
+    fn named_counts_distinct_users_and_roles() {
+        let parsed = parse(&format!(
+            "<@{A}> <@{A}> <@{B}> <@&{A}> <@&{A}> @everyone @here `<@&{B}>` \\<@&{B}>"
+        ));
+        assert_eq!(parsed.named, 3);
+        assert!(!parsed.capped);
+        let roles: String = (0..=MAX_USERS as u128)
+            .map(|n| format!("<@&{}> ", Uuid::from_u128(n + 1)))
+            .collect();
+        let parsed = parse(&format!("<@{A}> {roles}"));
+        assert_eq!(parsed.named, MAX_USERS + 2);
+        assert!(parsed.capped);
+        let exactly: String = (0..MAX_USERS as u128)
+            .map(|n| format!("<@{}> ", Uuid::from_u128(n + 1)))
+            .collect();
+        assert!(!parse(&exactly).capped);
     }
 }

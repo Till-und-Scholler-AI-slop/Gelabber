@@ -434,6 +434,17 @@ fn row(
     let menu_w = if moderate { 32.0 + 12.0 } else { 0.0 };
     let mid = rect.top() + 27.5;
     let mut right = rect.right() - menu_w;
+    // A blocked word in the name (GEL-154), right of the name.
+    if s.safety.flagged().contains(&m.user_id) {
+        let label = texts::safety_flagged();
+        let badge_w = Block::single(ui, &label.to_uppercase(), text::CAPS, c.text).width() + 12.0;
+        let badge = Rect::from_min_size(pos2(right - badge_w, mid - 10.0), vec2(badge_w, 20.0));
+        let shown = controls::place(ui, UiBuilder::new().max_rect(badge), |ui| {
+            ui.add(Badge::new(label).tone(BadgeTone::Warning))
+        });
+        crate::widgets::announce(&shown, egui::Role::Label, label);
+        right = badge.left() - 12.0;
+    }
     if owner {
         let label = texts::members_owner();
         let badge_w = Block::single(ui, &label.to_uppercase(), text::CAPS, c.text).width() + 12.0;

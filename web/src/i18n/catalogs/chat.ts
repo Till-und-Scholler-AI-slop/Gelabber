@@ -174,6 +174,10 @@ export const chat = defineCatalog(
       "Diesen Kanal oder diese Unterhaltung gibt es nicht mehr, oder du hast keinen Zugriff mehr.",
     "send.tooLong": "Die Nachricht ist zu lang.",
     "send.reference": "Referenz: {reference}",
+    // Sent, but an instance cap left mentions out (GEL-154).
+    "send.droppedNamed": "Nur die ersten 100 Erwähnungen wurden gesendet.",
+    "send.droppedEveryone":
+      "@everyone und @here gehen 3-mal in 10 Minuten. Diese Nachricht wurde ohne sie gesendet.",
     "upload.timedOut":
       "Der Upload hat zu lange gedauert und wurde abgebrochen.",
     "upload.aborted": "Der Upload wurde abgebrochen.",
@@ -488,6 +492,9 @@ export const chat = defineCatalog(
       "This channel or conversation no longer exists, or you no longer have access to it.",
     "send.tooLong": "The message is too long.",
     "send.reference": "Reference: {reference}",
+    "send.droppedNamed": "Only the first 100 mentions were sent.",
+    "send.droppedEveryone":
+      "@everyone and @here work 3 times per 10 minutes. This message went out without them.",
     "upload.timedOut": "The upload took too long and was cancelled.",
     "upload.aborted": "The upload was cancelled.",
     "upload.failed": "The upload failed.",
