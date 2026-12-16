@@ -262,9 +262,11 @@ function stubApi(route: (call: Call) => [number, unknown] | undefined) {
           ? [200, { csrf_token: "csrf" }]
           : path === "/api/servers/s1/safety"
             ? [200, SAFETY]
-            : /\/(bans|invites|join-requests|joins)$/.test(path)
-              ? [200, []]
-              : [200, { csrf_token: "csrf" }]);
+            : path === "/api/servers/s1/flags"
+              ? [200, { total: 0, flags: [] }]
+              : /\/(bans|invites|join-requests|joins)$/.test(path)
+                ? [200, []]
+                : [200, { csrf_token: "csrf" }]);
       return Promise.resolve(
         status === 204
           ? new Response(null, { status })
