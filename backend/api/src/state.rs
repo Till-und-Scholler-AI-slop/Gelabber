@@ -11,7 +11,7 @@ use uuid::Uuid;
 
 use gelabber_shared::ice::{self, IceServer};
 
-use crate::config::{Config, RegistrationMode};
+use crate::config::{Config, RegistrationMode, StartupWarning};
 use crate::gateway::{ConnTable, EventLog, Gateway, VoiceRoster};
 use crate::gifs::Gifs;
 use crate::limits::{Limiter, Limits};
@@ -88,6 +88,9 @@ pub struct AppState {
     pub operators: Arc<HashSet<String>>,
     /// `API_REGISTRATION`.
     pub registration: RegistrationMode,
+    /// [`Config::startup_warnings`]: `main` logs them, `GET /api/operator`
+    /// shows them.
+    pub startup_warnings: Arc<[StartupWarning]>,
     /// Sign-in through OpenID Connect; `None` while it is off.
     pub oidc: Option<Arc<crate::auth::oidc::Oidc>>,
     /// `API_DIRECTORY`: the server directory is on (`directory`).
@@ -110,6 +113,8 @@ pub struct AppState {
     pub(crate) feedback_worker_started: Arc<AtomicBool>,
     /// The sweeper of old server audit entries (`servers::audit`).
     pub(crate) audit_worker_started: Arc<AtomicBool>,
+    /// The operators' report mails (`operator::report_mail`).
+    pub(crate) report_mail_worker_started: Arc<AtomicBool>,
     pub(crate) presence_worker_started: Arc<AtomicBool>,
     /// How long one media ticket keeps the session's media authority
     /// renewed (`media::MEDIA_DEMAND`).
@@ -160,6 +165,8 @@ pub struct Workers {
     /// Removal of server audit entries older than 90 days
     /// (`servers::audit`).
     pub audit_sweep: Option<Duration>,
+    /// The trailing report mails to operators (`operator::report_mail`).
+    pub report_mail: Option<Duration>,
 }
 
 impl Workers {
@@ -177,6 +184,7 @@ impl Workers {
             last_call: None,
             feedback_sweep: None,
             audit_sweep: None,
+            report_mail: None,
         }
     }
 }
@@ -195,6 +203,7 @@ impl Default for Workers {
             last_call: Some(crate::push::last_call::SWEEP_EVERY),
             feedback_sweep: Some(crate::feedback::public::SWEEP_EVERY),
             audit_sweep: Some(crate::servers::audit::SWEEP_EVERY),
+            report_mail: Some(crate::operator::report_mail::SWEEP_EVERY),
         }
     }
 }
@@ -216,6 +225,7 @@ pub enum Worker {
     LastCall,
     FeedbackSweep,
     AuditSweep,
+    ReportMail,
 }
 
 /// The background workers that finished a pass in this process; a pass
@@ -378,6 +388,7 @@ impl AppState {
             public_url: config.public_url.clone(),
             operators: Arc::new(config.operators.clone()),
             registration: config.registration,
+            startup_warnings: config.startup_warnings().into(),
             oidc,
             directory: config.directory,
             account_purge: Arc::new(tokio::sync::Notify::new()),
@@ -390,6 +401,7 @@ impl AppState {
             retention_worker_started: Arc::new(AtomicBool::new(false)),
             feedback_worker_started: Arc::new(AtomicBool::new(false)),
             audit_worker_started: Arc::new(AtomicBool::new(false)),
+            report_mail_worker_started: Arc::new(AtomicBool::new(false)),
             presence_worker_started: Arc::new(AtomicBool::new(false)),
             media_demand: crate::media::MEDIA_DEMAND,
             server_lock_wait: crate::servers::membership::SERVER_LOCK_WAIT,

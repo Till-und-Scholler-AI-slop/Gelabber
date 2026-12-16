@@ -25,7 +25,7 @@ use crate::error::ApiError;
 use crate::i18n::Locale;
 use crate::limits::{self, MailBudget};
 use crate::mail::Mail;
-use crate::operator::access::is_operator_address;
+use crate::operator::access::operator_accounts;
 use crate::state::AppState;
 
 /// Lines of the text an operator notice quotes.
@@ -139,22 +139,16 @@ async fn notice(
             mailer.public_url()
         ),
     };
-    let canonical: Vec<String> = state.operators.iter().cloned().collect();
-    let recipients: Vec<(Uuid, String, Locale)> = sqlx::query_as(
-        "SELECT id, email, locale FROM users \
-         WHERE lower(email) = ANY($1) AND email_verified_at IS NOT NULL \
-           AND disabled_at IS NULL AND deleted_at IS NULL",
-    )
-    .bind(&canonical)
-    .fetch_all(&state.db)
-    .await?;
-    for (user_id, email, locale) in recipients {
-        if !is_operator_address(state, &email, true) {
-            continue;
-        }
-        if limits::mail_allowed(state, MailBudget::Notice, &email) {
-            info!(%feedback_id, %user_id, kind = mail.kind(), "feedback mail");
-            auth::send_mail_to(state, &email, locale, mail.clone(), MailBudget::Notice);
+    for operator in operator_accounts(state).await? {
+        if limits::mail_allowed(state, MailBudget::Notice, &operator.email) {
+            info!(%feedback_id, user_id = %operator.id, kind = mail.kind(), "feedback mail");
+            auth::send_mail_to(
+                state,
+                &operator.email,
+                operator.locale,
+                mail.clone(),
+                MailBudget::Notice,
+            );
         }
     }
     Ok(())

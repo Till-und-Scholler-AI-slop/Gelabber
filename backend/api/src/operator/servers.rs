@@ -382,6 +382,9 @@ async fn delist(
     .await?;
     let server = load(&mut tx, id).await?;
     tx.commit().await?;
+    if reports > 0 {
+        super::counts_changed(&state);
+    }
     Ok(Json(server))
 }
 
@@ -456,6 +459,9 @@ async fn block(
     .await?;
     let server = load(&mut tx, id).await?;
     tx.commit().await?;
+    if reports > 0 {
+        super::counts_changed(&state);
+    }
 
     if let Some((members, channel_ids)) = removal {
         // The block holds whatever happens here: `membership::load` refuses

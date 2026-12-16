@@ -156,6 +156,12 @@ pub enum Mail {
         server_name: String,
         to_you: bool,
     },
+    /// To an operator: `count` reports were filed since the last such mail
+    /// (GEL-172). `link` is the page "Meldungen" in Betrieb.
+    ReportNotice {
+        count: i64,
+        link: String,
+    },
 }
 
 impl Mailer {
@@ -354,6 +360,7 @@ impl Mail {
             Self::FeedbackAnswered => "feedback_answered",
             Self::FeedbackReply { .. } => "feedback_reply",
             Self::ServerTransferred { .. } => "server_transferred",
+            Self::ReportNotice { .. } => "report_notice",
         }
     }
 }

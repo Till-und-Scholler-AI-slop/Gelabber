@@ -11,18 +11,23 @@ pub mod admission;
 pub mod audit;
 pub mod invitations;
 pub mod notice;
+pub mod report_mail;
 pub mod reports;
 pub mod servers;
 pub mod usage;
+
+use std::sync::Arc;
 
 use axum::Router;
 use axum::extract::State;
 use axum::response::Json;
 use axum::routing::get;
 use serde::Serialize;
+use tracing::warn;
 
-use crate::config::RegistrationMode;
+use crate::config::{RegistrationMode, StartupWarning};
 use crate::error::ApiError;
+use crate::gateway::protocol::UserFrame;
 use crate::state::AppState;
 
 pub use self::access::Operator;
@@ -33,6 +38,7 @@ pub fn router() -> Router<AppState> {
         .merge(accounts::router())
         .merge(invitations::router())
         .merge(notice::router())
+        .merge(report_mail::router())
         .merge(servers::router())
         .merge(reports::router())
         .merge(usage::router())
@@ -51,12 +57,13 @@ pub struct Overview {
     pub open_reports: i64,
     /// Feedback entries that are open (#542); pending ones are not.
     pub open_feedback: i64,
+    /// This operator gets report mails ([`report_mail`]).
+    pub report_mail: bool,
+    /// What the API warned about at start (GEL-172).
+    pub warnings: Arc<[StartupWarning]>,
 }
 
-async fn overview(
-    State(state): State<AppState>,
-    _op: Operator,
-) -> Result<Json<Overview>, ApiError> {
+async fn overview(State(state): State<AppState>, op: Operator) -> Result<Json<Overview>, ApiError> {
     let open_reports: i64 =
         sqlx::query_scalar("SELECT COUNT(*) FROM reports WHERE status = 'open'")
             .fetch_one(&state.db)
@@ -71,5 +78,29 @@ async fn overview(
         mail_failing: state.mail.as_ref().is_some_and(|mail| mail.last_failed()),
         open_reports,
         open_feedback,
+        report_mail: report_mail::wanted(&state, op.user.id).await?,
+        warnings: state.startup_warnings.clone(),
     }))
+}
+
+/// What waits for the operators changed: a report was filed or closed, a
+/// feedback entry opened, was done or deleted. Every socket of every
+/// operator gets [`UserFrame::OperatorCounts`] and fetches the overview
+/// again. Call it after the commit; it publishes in a task of its own, best
+/// effort.
+pub fn counts_changed(state: &AppState) {
+    if state.operators.is_empty() {
+        return;
+    }
+    let state = state.clone();
+    tokio::spawn(async move {
+        match access::operator_accounts(&state).await {
+            Ok(operators) => {
+                for operator in operators {
+                    crate::dms::publish(&state, operator.id, UserFrame::OperatorCounts).await;
+                }
+            }
+            Err(err) => warn!(error = ?err, "operator counts not published"),
+        }
+    });
 }

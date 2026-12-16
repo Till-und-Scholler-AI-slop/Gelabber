@@ -9,7 +9,9 @@
 //! snapshot of what the reporter saw, which outlives edits and deletion.
 //! Reporters are shown only to operators; owners never see reports.
 //! Blocking or delisting a server closes its open server reports as
-//! `actioned` (`operator::servers`).
+//! `actioned` (`operator::servers`). A new report and every close tell the
+//! operators' sockets ([`super::counts_changed`]); a new one also sends the
+//! report mails that are due ([`super::report_mail`]).
 
 use std::time::Duration;
 
@@ -420,6 +422,8 @@ async fn submit(
             .fetch_one(&mut *conn)
             .await?;
     let status = if created {
+        super::counts_changed(state);
+        super::report_mail::report_filed(state);
         StatusCode::CREATED
     } else {
         StatusCode::OK
@@ -443,6 +447,8 @@ pub struct ReportedServer {
     pub blocked: bool,
     /// See [`state_of`].
     pub directory: &'static str,
+    /// The calling operator is a member.
+    pub member: bool,
 }
 
 /// One report as the operator sees it.
@@ -482,6 +488,7 @@ struct ReportRow {
     server_blocked: bool,
     server_delisted: bool,
     server_listed: bool,
+    server_member: bool,
     reporter_id: Option<Uuid>,
     reporter_name: Option<String>,
     reason: String,
@@ -513,6 +520,7 @@ impl From<ReportRow> for Report {
                 icon_url: row.server_icon_url,
                 blocked: row.server_blocked,
                 directory: state_of(row.server_delisted, row.server_listed),
+                member: row.server_member,
             });
         Self {
             id: row.id,
@@ -533,7 +541,8 @@ impl From<ReportRow> for Report {
 }
 
 /// The report columns plus server (server reports only) and people, over
-/// `reports r`; a macro so the queries stay `&'static str`.
+/// `reports r`; `$1` is the calling operator. A macro so the queries stay
+/// `&'static str`.
 macro_rules! report_select {
     () => {
         "SELECT r.id, r.target_kind, r.target_id, r.server_id, s.name AS server_name, s.icon_url AS server_icon_url, \
@@ -541,6 +550,8 @@ macro_rules! report_select {
              s.delisted_at IS NOT NULL AS server_delisted, \
              EXISTS (SELECT 1 FROM server_listings l \
                       WHERE l.server_id = s.id AND l.listed) AS server_listed, \
+             EXISTS (SELECT 1 FROM server_members m \
+                      WHERE m.server_id = s.id AND m.user_id = $1) AS server_member, \
              r.reporter_id, rep.name AS reporter_name, r.reason, r.details, r.status, \
              r.created_at, r.resolved_at, r.resolved_by, res.name AS resolved_by_name, \
              r.resolution_note, r.snapshot \
@@ -580,6 +591,7 @@ pub struct ListParams {
     // Strings, so that a bad value is a field error, not axum's plain 400.
     status: Option<String>,
     offset: Option<String>,
+    server: Option<String>,
 }
 
 #[derive(Debug, Serialize)]
@@ -588,8 +600,9 @@ pub struct ReportPage {
     pub total: i64,
 }
 
-/// `GET /api/operator/reports?status=open|closed&offset=`: open reports
-/// oldest first, closed ones most recently closed first, [`PAGE`] at a time.
+/// `GET /api/operator/reports?status=open|closed&server=&offset=`: open
+/// reports oldest first, closed ones most recently closed first, [`PAGE`]
+/// at a time. With `server`, only the server reports of that server.
 async fn list(
     State(state): State<AppState>,
     op: Operator,
@@ -601,32 +614,55 @@ async fn list(
         None
     });
     let offset = offset(params.offset.as_deref(), &mut errors);
+    let server = match params.server.as_deref() {
+        None => None,
+        Some(raw) => {
+            let server = Uuid::parse_str(raw).ok();
+            if server.is_none() {
+                errors.insert("server", "invalid");
+            }
+            server
+        }
+    };
     validate::finish(errors)?;
     let status = status.expect("validated");
 
     let (total, rows): (i64, Vec<ReportRow>) = match status {
         Status::Open => (
-            sqlx::query_scalar("SELECT COUNT(*) FROM reports WHERE status = 'open'")
-                .fetch_one(&state.db)
-                .await?,
+            sqlx::query_scalar(
+                "SELECT COUNT(*) FROM reports \
+                 WHERE status = 'open' AND ($1::uuid IS NULL OR server_id = $1)",
+            )
+            .bind(server)
+            .fetch_one(&state.db)
+            .await?,
             sqlx::query_as(concat!(
                 report_select!(),
-                "WHERE r.status = 'open' ORDER BY r.created_at, r.id LIMIT $1 OFFSET $2"
+                "WHERE r.status = 'open' AND ($2::uuid IS NULL OR r.server_id = $2) \
+                 ORDER BY r.created_at, r.id LIMIT $3 OFFSET $4"
             ))
+            .bind(op.user.id)
+            .bind(server)
             .bind(PAGE)
             .bind(offset)
             .fetch_all(&state.db)
             .await?,
         ),
         Status::Closed => (
-            sqlx::query_scalar("SELECT COUNT(*) FROM reports WHERE status <> 'open'")
-                .fetch_one(&state.db)
-                .await?,
+            sqlx::query_scalar(
+                "SELECT COUNT(*) FROM reports \
+                 WHERE status <> 'open' AND ($1::uuid IS NULL OR server_id = $1)",
+            )
+            .bind(server)
+            .fetch_one(&state.db)
+            .await?,
             sqlx::query_as(concat!(
                 report_select!(),
-                "WHERE r.status <> 'open' \
-                 ORDER BY r.resolved_at DESC, r.id DESC LIMIT $1 OFFSET $2"
+                "WHERE r.status <> 'open' AND ($2::uuid IS NULL OR r.server_id = $2) \
+                 ORDER BY r.resolved_at DESC, r.id DESC LIMIT $3 OFFSET $4"
             ))
+            .bind(op.user.id)
+            .bind(server)
             .bind(PAGE)
             .bind(offset)
             .fetch_all(&state.db)
@@ -639,7 +675,10 @@ async fn list(
         &mut conn,
         &op,
         Action::ReportsList,
-        Targets::default(),
+        Targets {
+            server,
+            ..Targets::default()
+        },
         json!({ "status": status.as_str(), "offset": offset }),
     )
     .await?;
@@ -736,11 +775,13 @@ async fn resolve(
         json!({ "status": status, "note": note }),
     )
     .await?;
-    let row: ReportRow = sqlx::query_as(concat!(report_select!(), "WHERE r.id = $1"))
+    let row: ReportRow = sqlx::query_as(concat!(report_select!(), "WHERE r.id = $2"))
+        .bind(op.user.id)
         .bind(id)
         .fetch_one(&mut *tx)
         .await?;
     tx.commit().await?;
+    super::counts_changed(&state);
     Ok(Json(row.into()))
 }
 

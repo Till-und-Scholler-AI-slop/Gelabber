@@ -109,6 +109,30 @@ fn german(mail: &Mail, base: &str, instance: &str) -> (String, String) {
             server_name,
             *to_you,
         ),
+        Mail::ReportNotice { count, link } => {
+            let (subject, arrived) = if *count == 1 {
+                (
+                    "Neue Meldung".to_owned(),
+                    "ist eine neue Meldung eingegangen".to_owned(),
+                )
+            } else {
+                (
+                    format!("{count} neue Meldungen"),
+                    format!("sind {count} neue Meldungen eingegangen"),
+                )
+            };
+            (
+                subject,
+                format!(
+                    "Hallo,\n\n\
+                     auf {instance} {arrived}.\n\n\
+                     Zu den Meldungen:\n\
+                     {link}\n\n\
+                     Meldungen der nächsten 15 Minuten kommen zusammen in einer Mail. \
+                     Abschalten kannst du diese Mails in Betrieb.\n"
+                ),
+            )
+        }
     }
 }
 
@@ -207,6 +231,30 @@ fn english(mail: &Mail, base: &str, instance: &str) -> (String, String) {
             server_name,
             *to_you,
         ),
+        Mail::ReportNotice { count, link } => {
+            let (subject, arrived) = if *count == 1 {
+                (
+                    "New report".to_owned(),
+                    "A new report has arrived".to_owned(),
+                )
+            } else {
+                (
+                    format!("{count} new reports"),
+                    format!("{count} new reports have arrived"),
+                )
+            };
+            (
+                subject,
+                format!(
+                    "Hi,\n\n\
+                     {arrived} on {instance}.\n\n\
+                     Open the reports:\n\
+                     {link}\n\n\
+                     Reports of the next 15 minutes come together in one email. \
+                     You can turn these emails off in Operations.\n"
+                ),
+            )
+        }
     }
 }
 
@@ -219,7 +267,7 @@ mod tests {
     /// the instance, not by way of a link.
     const INSTANCE: &str = "gelabber.example.net";
 
-    fn mails() -> [Mail; 12] {
+    fn mails() -> [Mail; 14] {
         [
             Mail::ConfirmEmail {
                 token: "abc".into(),
@@ -262,6 +310,14 @@ mod tests {
                 server_id: uuid::Uuid::nil(),
                 server_name: "Keller".into(),
                 to_you: false,
+            },
+            Mail::ReportNotice {
+                count: 1,
+                link: format!("{BASE}/operator/reports"),
+            },
+            Mail::ReportNotice {
+                count: 3,
+                link: format!("{BASE}/operator/reports"),
             },
         ]
     }
