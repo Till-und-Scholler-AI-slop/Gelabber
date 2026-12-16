@@ -1,25 +1,33 @@
-// Open source and self-hosting: the code on GitHub, and a terminal that
-// plays the three commands of the quick start (client/terminal.ts). Its
-// output is in the page, so it reads as a finished session without a script.
+// Open source, and the two places Gelabber runs: on gelabber.com, or on the
+// visitor's own server. For that a terminal plays the three commands of the
+// quick start (client/terminal.ts). Its output is in the page, so it reads
+// as a finished session without a script.
 
-import { CheckIcon, CopyIcon } from "../../components/Icons.tsx";
+import {
+  ArrowRightIcon,
+  CheckIcon,
+  CopyIcon,
+  LockIcon,
+} from "../../components/Icons.tsx";
 import { KEY, value } from "../keys.ts";
 import { type LandingTexts, SELF_HOST_COMMANDS } from "../text.ts";
-import { DOCKER_STATS, HOSTED_SIGN_UP } from "./facts.ts";
-import { Linked } from "./Notes.tsx";
+import { DOCKER_STATS, HOSTED } from "./facts.ts";
 
-/** What `docker compose up -d` printed on its first run with v0.19.0. */
+/** What `docker compose up -d` printed on its first run on the measured
+ * server (facts.ts), without its times. */
 const STARTED = [
-  ["Network gelabber_default", "Created", "0.0s"],
-  ["Container gelabber-postgres-1", "Healthy", "5.7s"],
-  ["Container gelabber-redis-1", "Healthy", "5.6s"],
-  ["Container gelabber-web-1", "Started", "0.7s"],
-  ["Container gelabber-minio-1", "Healthy", "11.2s"],
-  ["Container gelabber-coturn-1", "Started", "0.6s"],
-  ["Container gelabber-minio-init-1", "Exited", "13.2s"],
-  ["Container gelabber-media-1", "Started", "5.7s"],
-  ["Container gelabber-api-1", "Started", "13.3s"],
-  ["Container gelabber-proxy-1", "Started", "13.3s"],
+  ["Network gelabber_default", "Created"],
+  ['Volume "gelabber_postgres_data"', "Created"],
+  ['Volume "gelabber_minio_data"', "Created"],
+  ["Container gelabber-postgres-1", "Healthy"],
+  ["Container gelabber-minio-1", "Healthy"],
+  ["Container gelabber-coturn-1", "Started"],
+  ["Container gelabber-web-1", "Started"],
+  ["Container gelabber-redis-1", "Healthy"],
+  ["Container gelabber-media-1", "Started"],
+  ["Container gelabber-minio-init-1", "Exited"],
+  ["Container gelabber-api-1", "Started"],
+  ["Container gelabber-proxy-1", "Started"],
 ] as const;
 
 const STATS_COMMAND =
@@ -29,8 +37,8 @@ const STATS_COMMAND =
 const USER = "lena@server";
 const STATS_HEAD = `${"NAME".padEnd(24)}MEM USAGE / LIMIT\n`;
 /** What `docker stats` gives as each container's limit: the machine's. */
-const LIMIT = "23.42GiB";
-const UP = `[+] up ${STARTED.length}/${STARTED.length}\n`;
+const LIMIT = "7.755GiB";
+const UP = `[+] Running ${STARTED.length}/${STARTED.length}\n`;
 
 /** The folder each command runs in. */
 const FOLDERS = ["~/Gelabber", "~/Gelabber", "~/Gelabber/deploy/compose"];
@@ -64,7 +72,6 @@ export function OpenSource({ text }: { text: LandingTexts }) {
     <section className="lp-open">
       <div>
         <h2>{text("open.title")}</h2>
-        <p>{text("open.body")}</p>
         <a className="lp-button lp-button-ink" href={value(KEY.sourceUrl)}>
           <GitHubIcon />
           {text("open.link")}
@@ -111,12 +118,11 @@ function Terminal({ text }: { text: LandingTexts }) {
         <span className="lp-line" data-output>
           {UP}
         </span>
-        {STARTED.map(([name, state, time]) => (
+        {STARTED.map(([name, state]) => (
           <span key={name} className="lp-line" data-output>
             {" "}
             <b>✔</b> {name.padEnd(32)}
-            <b>{state.padEnd(8)}</b>
-            <i>{time.padStart(6)}</i>
+            <b>{state}</b>
             {"\n"}
           </span>
         ))}
@@ -160,17 +166,41 @@ function Terminal({ text }: { text: LandingTexts }) {
 export function Host({ text }: { text: LandingTexts }) {
   return (
     <section className="lp-host" id="host">
-      <div className="lp-host-text">
-        <h2>{text("host.title")}</h2>
-        <p>{text("host.body")}</p>
-        <a className="lp-button" href={value(KEY.guideUrl)}>
-          {text("host.docs")}
-        </a>
-        <p className="lp-hosted">
-          <Linked text={text("host.hosted")} href={HOSTED_SIGN_UP} />
-        </p>
+      <h2>{text("host.title")}</h2>
+      <div className="lp-places">
+        <div className="lp-place lp-place-ours">
+          <div>
+            <h3>{text("host.ours")}</h3>
+            <p>{text("host.oursBody")}</p>
+          </div>
+          <div>
+            {/* Looks like the address bar it stands for, and leads there. */}
+            <a className="lp-address" href={HOSTED.signUp}>
+              <LockIcon />
+              <span>{/* i18n-ok */}gelabber.com</span>
+              <ArrowRightIcon />
+            </a>
+            <div className="lp-place-actions">
+              <a className="lp-button lp-button-ink" href={HOSTED.signUp}>
+                {text("host.signUp")}
+              </a>
+              <a className="lp-button" href={HOSTED.signIn}>
+                {text("nav.signIn")}
+              </a>
+            </div>
+          </div>
+        </div>
+        <div className="lp-place lp-place-yours">
+          <div>
+            <h3>{text("host.yours")}</h3>
+            <p>{text("host.yoursBody")}</p>
+            <a className="lp-button" href={value(KEY.guideUrl)}>
+              {text("host.docs")}
+            </a>
+          </div>
+          <Terminal text={text} />
+        </div>
       </div>
-      <Terminal text={text} />
     </section>
   );
 }

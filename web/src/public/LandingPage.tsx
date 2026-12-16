@@ -12,7 +12,7 @@ import { KEY, value } from "./keys.ts";
 import { AppDemo, LivePicture } from "./landing/AppDemo.tsx";
 import { Ending } from "./landing/Ending.tsx";
 import { Compare, Memory } from "./landing/Facts.tsx";
-import { Features } from "./landing/Features.tsx";
+import { Features, Themes } from "./landing/Features.tsx";
 import { Host, OpenSource } from "./landing/Host.tsx";
 import { NoteMark, Notes } from "./landing/Notes.tsx";
 import { Brand, type PageAssets, PublicFrame } from "./PublicFrame.tsx";
@@ -115,7 +115,7 @@ function Opening({ text }: { text: LandingTexts }) {
             </div>
           </div>
           <div className="lp-app">
-            <AppDemo text={text} />
+            <AppDemo text={text} label={text("demo.label")} />
             <p className="lp-hint">{text("demo.hint")}</p>
           </div>
         </div>
@@ -206,7 +206,8 @@ export function LandingPage({
       <Bar locale={locale} text={text} />
       <main>
         <Opening text={text} />
-        <Features locale={locale} text={text} />
+        <Themes locale={locale} text={text} />
+        <Features text={text} />
         <Memory text={text} />
         <Compare text={text} />
         <OpenSource text={text} />

@@ -45,7 +45,6 @@
 .lp-app {
   width: var(--app);
   margin: clamp(36px, 6.4svh, 68px) auto 0;
-  transform-origin: 50% 0;
 }
 .lp-hint {
   padding: 14px 0 0;
@@ -218,8 +217,6 @@
 }
 [data-motion="on"] .lp-column {
   padding-top: calc(var(--bar) + clamp(36px, 8.4svh, 92px));
-  perspective: 1700px;
-  perspective-origin: 50% 62%;
 }
 [data-motion="on"] .lp-quality {
   position: absolute;

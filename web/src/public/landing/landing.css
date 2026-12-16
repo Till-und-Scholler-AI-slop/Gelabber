@@ -305,6 +305,22 @@ main section p {
     border-radius: calc(var(--lr-radius-md) + 4px);
     background-clip: padding-box;
   }
+  .ga .ga-reactions {
+    margin-top: -2px;
+  }
+  .ga .ga-reactions button,
+  .ga .ga-reactions button[aria-pressed="true"] {
+    --line: var(--lr-border);
+    height: 44px;
+    border: solid transparent;
+    border-width: 9px 0;
+    border-radius: 13px / 22px;
+    background-clip: padding-box;
+    box-shadow: inset 0 0 0 1px var(--line);
+  }
+  .ga .ga-reactions button[aria-pressed="true"] {
+    --line: var(--lr-accent-text);
+  }
   .ga .ga-cinema,
   .ga .ga-exit,
   .ga .ga-controls button,

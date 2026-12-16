@@ -63,7 +63,7 @@ async function partAt(page, selector) {
       ),
   );
   await page.waitForFunction(() =>
-    ["[data-memory]", ".lp-ending"].every(
+    ["[data-memory]", "[data-gather]"].every(
       (scene) => document.querySelector(scene).dataset.progress,
     ),
   );
@@ -90,12 +90,14 @@ async function frames(origin, directory) {
           await shoot(`1-opening-${progress * 100}`);
         }
         for (const [file, selector] of [
-          ["2-features", "#features"],
-          ["3-memory", "[data-memory]"],
-          ["4-compare", ".lp-compare"],
-          ["5-open", ".lp-open"],
-          ["6-host", "#host"],
-          ["7-ending", ".lp-ending"],
+          ["2-themes", "#features"],
+          ["3-features", ".lp-features"],
+          ["4-memory", "[data-memory]"],
+          ["5-compare", ".lp-compare"],
+          ["6-open", ".lp-open"],
+          ["7-host", "#host"],
+          ["8-ending", ".lp-ending"],
+          ["9-download", "#download"],
         ]) {
           await partAt(page, selector);
           await shoot(file);
@@ -140,14 +142,14 @@ const CHECKS = {
     await openingAt(page, 0.2);
     await page.click('[data-watch="ada"]');
     await page.waitForSelector(
-      '.ga[data-view="focus"] [data-person="ada"][data-front]',
+      '.ga[data-view="focus"] [data-live-of="ada"][data-front]',
     );
     await page.click("[data-go-live]");
     await page.waitForSelector(
-      '[data-person="you"][data-front] [data-playing]',
+      '[data-live-of="you"][data-front] [data-playing]',
     );
     const picture = () =>
-      page.$eval('[data-person="you"] canvas', (canvas) => canvas.toDataURL());
+      page.$eval('[data-live-of="you"] canvas', (canvas) => canvas.toDataURL());
     const before = await picture();
     await page.keyboard.press("Space");
     await page.waitForTimeout(200);
@@ -155,6 +157,49 @@ const CHECKS = {
     const top = await page.evaluate(() => scrollY);
     await page.keyboard.press("Space");
     assert.equal(await page.evaluate(() => scrollY), top, "space scrolled");
+  },
+
+  async "puts the app beside the themes into the one you pick"({ open }) {
+    const page = await open("/de/", { colorScheme: "dark" });
+    await partAt(page, "#features");
+    const look = () =>
+      page.$eval("#features .ga", (app) => {
+        const { backgroundColor, borderRadius, fontFamily } =
+          getComputedStyle(app);
+        return { backgroundColor, borderRadius, fontFamily };
+      });
+    const before = await look();
+    await page.click('[data-theme-button="gruvbox"]');
+    await page.waitForFunction(
+      () => document.documentElement.dataset.theme === "gruvbox",
+    );
+    const after = await look();
+    for (const part of Object.keys(before))
+      assert.notEqual(after[part], before[part], `${part} stays`);
+  },
+
+  async "takes the noise out of the curve at once"({ open }) {
+    const page = await open("/de/");
+    await partAt(page, ".lp-part-noise");
+    /** How far neighbouring points of the drawn curve lie apart, in px. */
+    const jagged = () =>
+      page.$eval('[data-voice="noise"]', (canvas) => {
+        const { width, height } = canvas;
+        const { data } = canvas
+          .getContext("2d")
+          .getImageData(0, 0, width, height);
+        let drawn = 0;
+        for (let i = 3; i < data.length; i += 4) drawn += data[i] > 0;
+        return drawn / width;
+      });
+    await page.waitForFunction(
+      () => document.querySelector('[data-voice="noise"]').width > 300,
+    );
+    const noisy = await jagged();
+    await page.click("[data-noise]");
+    await page.waitForTimeout(250);
+    const clean = await jagged();
+    assert.ok(clean < noisy * 0.8, `${noisy} before, ${clean} after`);
   },
 
   async "compares 720p with the screen's own resolution"({ open }) {
@@ -208,7 +253,7 @@ const CHECKS = {
     await line.waitFor({ state: "visible", timeout: 20_000 });
     assert.match(
       await page.innerText("[data-screen]"),
-      /gelabber-web-1 +11\.74MiB/,
+      /gelabber-web-1 +4\.812MiB/,
     );
   },
 
@@ -279,7 +324,11 @@ const CHECKS = {
         const box = element.getBoundingClientRect();
         const label = `${element.tagName} ${element.className} ${element.getAttribute("aria-label") ?? element.textContent.trim().slice(0, 30)}`;
         const bar = document.querySelector(".lp-bar");
-        const ring = getComputedStyle(element).outlineStyle !== "none";
+        // The ring of a message field runs around its button as well.
+        const ringed = element.closest(".ga-composer") ?? element;
+        const ring = [element, ringed].some(
+          (e) => getComputedStyle(e).outlineStyle !== "none",
+        );
         const top = bar.contains(element)
           ? 0
           : bar.getBoundingClientRect().bottom;

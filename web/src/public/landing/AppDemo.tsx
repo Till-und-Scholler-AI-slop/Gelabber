@@ -2,7 +2,7 @@
 // after the real one (docs/assets/readme-voice.png). Visitors use it
 // (client/demo.ts); without a script it is a picture of a call. Everything
 // that looks like a control is one, and the rest is hidden from assistive
-// technology.
+// technology. The page has it twice, each opened at another channel.
 
 import type { ReactNode } from "react";
 
@@ -27,26 +27,49 @@ import {
 } from "../../components/Icons.tsx";
 import type { LandingTexts } from "../text.ts";
 import {
-  CHANNEL,
-  CHATS,
-  LIVES,
+  type ChatId,
+  PEOPLE,
   type PersonId,
+  pictureOf,
+  type RoomId,
+  SERVERS,
+  type Server,
   type StreamName,
 } from "./people.ts";
 
-const TILE: Record<PersonId, number> = {
-  ...(Object.fromEntries(LIVES.map(({ id, tile }) => [id, tile])) as Record<
-    (typeof LIVES)[number]["id"],
-    number
-  >),
-  you: 2,
-};
+/** Whether an element belongs to the channel the page shows at first. */
+type Start = ChatId | RoomId;
 
-export function Avatar({ id, name }: { id: PersonId; name: string }) {
+const SEAT: RoomId = "sofa";
+
+const nameOf = (id: PersonId, text: LandingTexts) =>
+  id === "you" ? text("demo.you") : PEOPLE[id].name;
+
+const streamOf = (id: PersonId): StreamName | "game" | null =>
+  id === "you" ? "game" : PEOPLE[id].stream;
+
+export function Avatar({ id }: { id: PersonId }) {
   return (
-    <span className={`ga-avatar ga-tile-${TILE[id]}`} aria-hidden="true">
-      {name.slice(0, 1)}
-    </span>
+    <img
+      className="ga-avatar"
+      data-of={id}
+      src={pictureOf(id)}
+      width={96}
+      height={96}
+      alt=""
+    />
+  );
+}
+
+export function ServerPicture({ id }: { id: Server["id"] }) {
+  return (
+    <img
+      className="ga-server-picture"
+      src={pictureOf(id)}
+      width={96}
+      height={96}
+      alt=""
+    />
   );
 }
 
@@ -66,24 +89,21 @@ export function LivePicture({ stream }: { stream: StreamName | "game" }) {
   );
 }
 
-function Tile({
+function Live({
   id,
-  name,
-  stream,
   watchers,
   text,
   children,
 }: {
   id: PersonId;
-  name: string;
-  stream: StreamName | "game";
   watchers: number;
   text: LandingTexts;
   children?: ReactNode;
 }) {
+  const name = nameOf(id, text);
   return (
-    <div className="ga-live" data-person={id} hidden={id === "you"}>
-      <LivePicture stream={stream} />
+    <div className="ga-tile ga-live" data-live-of={id} hidden={id === "you"}>
+      <LivePicture stream={streamOf(id) ?? "game"} />
       <button
         type="button"
         className="ga-watch"
@@ -95,7 +115,7 @@ function Tile({
         {name}
         <span className="ga-eyes">
           <EyeIcon />
-          {watchers}
+          <span data-watchers>{watchers}</span>
         </span>
       </span>
       {children}
@@ -103,18 +123,56 @@ function Tile({
   );
 }
 
-function Stage({ text }: { text: LandingTexts }) {
+/** Someone who is in the room without a picture. */
+function Person({ id, text }: { id: PersonId; text: LandingTexts }) {
+  return (
+    <div
+      className="ga-tile ga-person"
+      data-person-of={id}
+      data-speaker={id}
+      hidden={id === "you"}
+    >
+      <Avatar id={id} />
+      <span>
+        {nameOf(id, text)}
+        {id === "you" && <MicOffIcon className="ga-muted" />}
+      </span>
+    </div>
+  );
+}
+
+function Stage({
+  server,
+  start,
+  text,
+}: {
+  server: Server;
+  start: Start;
+  text: LandingTexts;
+}) {
+  const { room } = server;
+  const lives = room.people.filter((id) => PEOPLE[id].stream);
+  const others = room.people.filter((id) => !PEOPLE[id].stream);
+  const seated = room.id === SEAT;
+  const people = room.people.length + (seated ? 1 : 0);
   const views = [
     { view: "grid", label: text("demo.grid"), Icon: GridIcon },
     { view: "focus", label: text("demo.focus"), Icon: FocusIcon },
   ] as const;
   return (
-    <section className="ga-pane ga-stage" data-pane="sofa" aria-label={CHANNEL}>
+    <section
+      className="ga-pane ga-stage"
+      data-pane={room.id}
+      data-room={room.name}
+      data-of-server={server.id}
+      aria-label={room.name}
+      hidden={start !== room.id}
+    >
       <header className="ga-head">
         <SpeakerIcon className="ga-head-icon" />
-        <strong>{CHANNEL}</strong>
+        <strong>{room.name}</strong>
         <span className="ga-count" data-count>
-          {text("demo.count", { people: 5, lives: 4 })}
+          {text("demo.count", { people, lives: lives.length })}
         </span>
         <span className="ga-views" role="group" aria-label={text("demo.views")}>
           {views.map(({ view, label, Icon }) => (
@@ -139,44 +197,37 @@ function Stage({ text }: { text: LandingTexts }) {
           {text("demo.cinema")}
         </button>
       </header>
-      <div className="ga-lives">
-        {LIVES.map(({ id, name, stream }) => (
-          <Tile
-            key={id}
-            id={id}
-            name={name}
-            stream={stream}
-            watchers={4}
-            text={text}
-          />
+      <div className="ga-tiles" data-tiles={room.people.length}>
+        {lives.map((id) => (
+          <Live key={id} id={id} watchers={people - 1} text={text} />
         ))}
-        <Tile
-          id="you"
-          name={text("demo.you")}
-          stream="game"
-          watchers={4}
-          text={text}
-        >
+        <Live id="you" watchers={people - 1} text={text}>
           <span className="ga-jump">{text("demo.jump")}</span>
-        </Tile>
-      </div>
-      <ul className="ga-people" aria-label={CHANNEL}>
-        {LIVES.map(({ id, name }) => (
-          <li key={id} data-speaker={id}>
-            <Avatar id={id} name={name} />
-            {name}
-          </li>
+        </Live>
+        {others.map((id) => (
+          <Person key={id} id={id} text={text} />
         ))}
-        <li data-speaker="you">
-          <Avatar id="you" name={text("demo.you")} />
-          {text("demo.you")}
-          <MicOffIcon className="ga-muted" />
-        </li>
-      </ul>
-      <div className="ga-left" hidden>
-        <p>{text("demo.left")}</p>
-        <button type="button" className="ga-primary" data-join>
-          {text("demo.join")}
+        {others.length > 0 && <Person id="you" text={text} />}
+      </div>
+      <div className="ga-foot">
+        {others.length === 0 && (
+          <ul className="ga-people" aria-label={room.name}>
+            {[...room.people, "you" as const].map((id) => (
+              <li key={id} data-speaker={id}>
+                <Avatar id={id} />
+                {nameOf(id, text)}
+                {id === "you" && <MicOffIcon className="ga-muted" />}
+              </li>
+            ))}
+          </ul>
+        )}
+        <button
+          type="button"
+          className="ga-primary"
+          data-join={room.id}
+          hidden={seated}
+        >
+          {text("demo.join", { room: room.name })}
         </button>
       </div>
       <button type="button" className="ga-exit" data-view-button="grid">
@@ -188,10 +239,14 @@ function Stage({ text }: { text: LandingTexts }) {
 }
 
 function Chat({
+  server,
   chat,
+  start,
   text,
 }: {
-  chat: (typeof CHATS)[number];
+  server: Server;
+  chat: Server["chats"][number];
+  start: Start;
   text: LandingTexts;
 }) {
   const channel = text(`demo.${chat.id}`);
@@ -199,8 +254,10 @@ function Chat({
     <section
       className="ga-pane ga-chat"
       data-pane={chat.id}
+      data-of-server={server.id}
+      data-answering={server.room.people.join(" ")}
       aria-label={`#${channel}`}
-      hidden
+      hidden={start !== chat.id}
     >
       <header className="ga-head">
         <HashIcon className="ga-head-icon" />
@@ -208,37 +265,41 @@ function Chat({
       </header>
       <ol className="ga-messages" data-messages>
         <li className="ga-day">{text("demo.today")}</li>
-        {chat.messages.map((message) => {
-          const person = LIVES.find(({ id }) => id === message.from);
-          const reactions = "reactions" in message ? message.reactions : [];
-          return (
-            <li key={message.text} className="ga-message">
-              <Avatar id={message.from} name={person?.name ?? ""} />
-              <span className="ga-by">
-                <strong>{person?.name}</strong> <time>{message.at}</time>
+        {chat.messages.map((message) => (
+          <li key={message.text} className="ga-message">
+            <Avatar id={message.from} />
+            <span className="ga-by">
+              <strong>{nameOf(message.from, text)}</strong>{" "}
+              <time>{message.at}</time>
+            </span>
+            <p>{text(message.text)}</p>
+            {message.picture && (
+              <img
+                className="ga-sent"
+                src={`/images/landing/live-${message.picture}.webp`}
+                width={960}
+                height={540}
+                alt=""
+                decoding="async"
+              />
+            )}
+            {message.reactions && (
+              <span className="ga-reactions">
+                {message.reactions.map(([emoji, count]) => (
+                  <button
+                    key={emoji}
+                    type="button"
+                    data-react
+                    aria-pressed={false}
+                    aria-label={text("demo.react", { emoji })}
+                  >
+                    {emoji} <b>{count}</b>
+                  </button>
+                ))}
               </span>
-              <p>{text(message.text)}</p>
-              {reactions.length > 0 && (
-                <span className="ga-reactions">
-                  {reactions.map((reaction) => {
-                    const [emoji, count] = reaction.split(" ");
-                    return (
-                      <button
-                        key={emoji}
-                        type="button"
-                        data-react
-                        aria-pressed={false}
-                        aria-label={text("demo.react", { emoji })}
-                      >
-                        {emoji} <b>{count}</b>
-                      </button>
-                    );
-                  })}
-                </span>
-              )}
-            </li>
-          );
-        })}
+            )}
+          </li>
+        ))}
       </ol>
       <p className="ga-typing" data-typing aria-live="polite" />
       <div className="ga-composer">
@@ -258,20 +319,52 @@ function Chat({
   );
 }
 
-function Sidebar({ text }: { text: LandingTexts }) {
+function Rail({ open, text }: { open: Server; text: LandingTexts }) {
   return (
-    <div className="ga-side">
-      <div className="ga-server">{text("demo.server")}</div>
+    <div className="ga-rail">
+      <ChatIcon />
+      {SERVERS.map((server) => (
+        <button
+          key={server.id}
+          type="button"
+          className="ga-home"
+          data-server-button={server.id}
+          data-unread={server !== open || undefined}
+          aria-pressed={server === open}
+          aria-label={text(`demo.${server.id}`)}
+        >
+          <ServerPicture id={server.id} />
+        </button>
+      ))}
+    </div>
+  );
+}
+
+function Channels({
+  server,
+  start,
+  hidden,
+  text,
+}: {
+  server: Server;
+  start: Start;
+  hidden: boolean;
+  text: LandingTexts;
+}) {
+  const { room, chats } = server;
+  return (
+    <div className="ga-on-server" data-channels-of={server.id} hidden={hidden}>
+      <div className="ga-server">{text(`demo.${server.id}`)}</div>
       <div className="ga-channels">
         <h3>{text("demo.textChannels")}</h3>
-        {CHATS.map(({ id }) => (
+        {chats.map(({ id, unread }) => (
           <button
             key={id}
             type="button"
             className="ga-channel"
             data-channel-button={id}
-            data-unread={id === "games" ? "" : undefined}
-            aria-pressed={false}
+            data-unread={unread || undefined}
+            aria-pressed={start === id}
           >
             <HashIcon />
             {text(`demo.${id}`)}
@@ -281,48 +374,45 @@ function Sidebar({ text }: { text: LandingTexts }) {
         <button
           type="button"
           className="ga-channel ga-voice"
-          data-channel-button="sofa"
-          aria-pressed
+          data-channel-button={room.id}
+          aria-pressed={start === room.id}
         >
           <SpeakerIcon />
-          {CHANNEL}
+          {room.name}
           <span className="ga-tag">{text("demo.live")}</span>
         </button>
-        <ul className="ga-members" aria-hidden="true">
-          {LIVES.map(({ id, name }) => (
-            <li key={id} data-speaker={id}>
-              <Avatar id={id} name={name} />
-              {name}
-              <LiveIcon className="ga-on-air" />
+        <ul className="ga-members" aria-hidden="true" data-members={room.id}>
+          {[...room.people, "you" as const].map((id) => (
+            <li
+              key={id}
+              data-speaker={id}
+              hidden={id === "you" && room.id !== SEAT}
+            >
+              <Avatar id={id} />
+              {nameOf(id, text)}
+              {streamOf(id) && (
+                <LiveIcon
+                  className="ga-on-air"
+                  data-your-live={id === "you" || undefined}
+                />
+              )}
             </li>
           ))}
-          <li data-speaker="you">
-            <Avatar id="you" name={text("demo.you")} />
-            {text("demo.you")}
-            <LiveIcon className="ga-on-air" data-your-live />
-          </li>
         </ul>
-      </div>
-      <div className="ga-user" aria-hidden="true">
-        <Avatar id="you" name={text("demo.you")} />
-        <span>
-          <strong>{text("demo.you")}</strong>
-          <small>{text("demo.online")}</small>
-        </span>
-        <GearIcon />
       </div>
     </div>
   );
 }
 
 function CallBar({ text }: { text: LandingTexts }) {
+  const server = SERVERS.find(({ room }) => room.id === SEAT) ?? SERVERS[0];
   return (
     <div className="ga-bar">
       <SignalIcon className="ga-signal" />
       <span className="ga-where">
         <strong>{text("demo.connected")}</strong>
-        <small>
-          {CHANNEL} · {text("demo.server")}
+        <small data-where>
+          {server.room.name} · {text(`demo.${server.id}`)}
         </small>
       </span>
       <span className="ga-controls">
@@ -364,30 +454,73 @@ function scriptTexts(text: LandingTexts): string {
     count: text("demo.count", { people: "{people}", lives: "{lives}" }),
     typing: text("demo.typing", { name: "{name}" }),
     you: text("demo.you"),
-    answers: [text("demo.answer1"), text("demo.answer2"), text("demo.answer3")],
+    answers: [
+      text("demo.answer1", { name: "{name}", room: "{room}" }),
+      text("demo.answer2"),
+      text("demo.answer3"),
+    ],
   });
 }
 
-export function AppDemo({ text }: { text: LandingTexts }) {
+export function AppDemo({
+  text,
+  label,
+  start = SEAT,
+}: {
+  text: LandingTexts;
+  label: string;
+  /** The channel it opens at. */
+  start?: Start;
+}) {
+  const open =
+    SERVERS.find(
+      ({ room, chats }) =>
+        room.id === start || chats.some(({ id }) => id === start),
+    ) ?? SERVERS[0];
   return (
     <div
       className="ga"
       role="group"
-      aria-label={text("demo.label")}
+      aria-label={label}
       data-demo
-      data-channel="sofa"
+      data-channel={start}
       data-view="grid"
+      data-seat={SEAT}
+      data-joined
       data-texts={scriptTexts(text)}
     >
-      <div className="ga-rail" aria-hidden="true">
-        <ChatIcon />
-        <span className="ga-home">{text("demo.server").slice(0, 2)}</span>
+      <Rail open={open} text={text} />
+      <div className="ga-side">
+        {SERVERS.map((server) => (
+          <Channels
+            key={server.id}
+            server={server}
+            start={start}
+            hidden={server !== open}
+            text={text}
+          />
+        ))}
+        <div className="ga-user" aria-hidden="true">
+          <Avatar id="you" />
+          <span>
+            <strong>{text("demo.you")}</strong>
+            <small>{text("demo.online")}</small>
+          </span>
+          <GearIcon />
+        </div>
       </div>
-      <Sidebar text={text} />
-      <Stage text={text} />
-      {CHATS.map((chat) => (
-        <Chat key={chat.id} chat={chat} text={text} />
-      ))}
+      {SERVERS.map((server) => [
+        <Stage key={server.id} server={server} start={start} text={text} />,
+        ...server.chats.map((chat) => (
+          <Chat
+            key={chat.id}
+            server={server}
+            chat={chat}
+            start={start}
+            text={text}
+          />
+        )),
+      ])}
       <CallBar text={text} />
     </div>
   );

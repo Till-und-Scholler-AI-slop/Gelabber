@@ -1,6 +1,7 @@
-/* The app in the landing page (AppDemo.tsx), in the theme's own tokens and
-   the app's measures at 1280 × 800: 1em is 16 of its pixels, so the whole
-   window scales with its width. Below 760 px it takes the phone's layout. */
+/* The app in the landing page (AppDemo.tsx), in the theme's own tokens,
+   corners and font, and the app's measures at 1280 × 800: 1em is 16 of its
+   pixels, so the whole window scales with its width. Below 760 px it takes
+   the phone's layout. */
 
 .ga {
   position: relative;
@@ -10,18 +11,19 @@
     "rail side bar" 3.5em / 4em 14em minmax(0, 1fr);
   width: var(--app);
   height: calc(var(--app) * 0.625);
-  border-radius: 0.75em;
+  border-radius: var(--lr-radius-xl);
   overflow: hidden;
   background: var(--lr-bg);
   box-shadow:
     0 0 0 1px var(--lr-border),
     var(--lr-shadow-2);
   color: var(--lr-text);
+  font-family: var(--app-font);
   font-size: calc(var(--app) / 80);
   line-height: 1.45;
 }
 .ga [hidden] {
-  display: none;
+  display: none !important;
 }
 .ga button,
 .ga input {
@@ -48,39 +50,27 @@
   padding: 0;
   list-style: none;
 }
-.ga-tile-2 {
-  background: var(--lr-tile-2);
-}
-.ga-tile-3 {
-  background: var(--lr-tile-3);
-}
-.ga-tile-5 {
-  background: var(--lr-tile-5);
-}
-.ga-tile-6 {
-  background: var(--lr-tile-6);
-}
-.ga-tile-8 {
-  background: var(--lr-tile-8);
-}
 .ga-avatar {
-  display: grid;
+  display: block;
   flex-shrink: 0;
-  place-items: center;
   width: 2em;
   height: 2em;
   border-radius: 50%;
-  color: var(--lr-text);
   font-size: 0.8em;
-  font-weight: 600;
   transition: box-shadow 160ms;
+}
+.ga-server-picture {
+  display: block;
+  width: 100%;
+  height: auto;
+  border-radius: var(--lr-radius-lg);
 }
 .ga [data-speaking] .ga-avatar {
   box-shadow: 0 0 0 0.16em var(--lr-online);
 }
 .ga-tag {
   padding: 0.15em 0.45em;
-  border-radius: 0.35em;
+  border-radius: var(--lr-radius-sm);
   background: var(--lr-live);
   color: var(--lr-on-live);
   font-size: 0.7em;
@@ -95,32 +85,43 @@
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: 1.5em;
+  gap: 0.7em;
   padding-top: 1em;
   background: var(--lr-rail);
 }
 .ga-rail > svg {
   width: 1.6em;
   height: 1.6em;
+  margin-bottom: 0.8em;
 }
 .ga-home {
   position: relative;
-  display: grid;
-  place-items: center;
   width: 2.75em;
   height: 2.75em;
-  border-radius: 0.75em;
-  background: var(--lr-tile-2);
-  font-weight: 700;
+  border-radius: var(--lr-radius-lg);
 }
+/* The mark at the window's edge: long for the open server, a dot where
+   something is unread. */
 .ga-home::before {
   position: absolute;
+  top: 50%;
   left: -0.63em;
   width: 0.25em;
-  height: 1.7em;
+  height: 0;
   border-radius: 0 0.25em 0.25em 0;
   background: var(--lr-text);
   content: "";
+  transform: translateY(-50%);
+  transition: height 200ms cubic-bezier(0.2, 0.7, 0.1, 1);
+}
+.ga-home[data-unread]::before {
+  height: 0.5em;
+}
+.ga-home:hover::before {
+  height: 1.1em;
+}
+.ga-home[aria-pressed="true"]::before {
+  height: 1.7em;
 }
 
 .ga-side {
@@ -129,6 +130,12 @@
   flex-direction: column;
   border-inline: 1px solid var(--lr-border);
   background: var(--lr-panel);
+}
+.ga-on-server {
+  display: flex;
+  flex: 1;
+  min-height: 0;
+  flex-direction: column;
 }
 .ga-server,
 .ga-head {
@@ -147,6 +154,7 @@
 }
 .ga-channels h3 {
   margin: 0;
+  font-family: inherit;
   padding: 1em 0.65em 0.45em;
   color: var(--lr-muted);
   font-size: 0.72em;
@@ -217,9 +225,7 @@
   margin-left: auto;
   color: var(--lr-live-text);
 }
-.ga:not([data-live]) [data-your-live],
-.ga:not([data-joined]) .ga-members [data-speaker="you"],
-.ga:not([data-joined]) .ga-people [data-speaker="you"] {
+.ga:not([data-live]) [data-your-live] {
   display: none;
 }
 .ga-user {
@@ -309,7 +315,7 @@
   border-radius: var(--lr-radius-lg);
 }
 
-.ga-lives {
+.ga-tiles {
   display: grid;
   flex: 1;
   grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -318,15 +324,48 @@
   min-height: 0;
   padding: 1em 1.25em 0.75em;
 }
-.ga[data-live] .ga-lives {
+.ga-tiles[data-tiles="5"] {
   grid-template-columns: repeat(3, minmax(0, 1fr));
 }
-.ga-live {
+.ga-tiles[data-tiles="3"] .ga-tile:first-child {
+  grid-column: 1 / -1;
+}
+.ga-tile {
   position: relative;
   container-type: size;
   border-radius: var(--lr-radius-lg);
   overflow: hidden;
+}
+.ga-live {
   background: #0b0c0d;
+}
+.ga-person {
+  background: var(--lr-surface);
+  transition: box-shadow 160ms;
+}
+.ga-person[data-speaking] {
+  box-shadow: inset 0 0 0 0.16em var(--lr-online);
+}
+.ga-person .ga-avatar {
+  position: absolute;
+  inset: 0 0 12cqh;
+  width: min(34cqw, 48cqh);
+  height: auto;
+  margin: auto;
+  aspect-ratio: 1;
+}
+.ga .ga-person[data-speaking] .ga-avatar {
+  box-shadow: none;
+}
+.ga-person span {
+  position: absolute;
+  bottom: 0.8em;
+  left: 0.9em;
+  display: flex;
+  align-items: center;
+  gap: 0.4em;
+  font-size: 0.86em;
+  font-weight: 600;
 }
 .ga-live > img,
 .ga-live > canvas {
@@ -358,7 +397,7 @@ canvas[data-stream]:not([data-playing]) {
   align-items: center;
   gap: 0.5em;
   padding: 0.3em 0.55em 0.3em 0.35em;
-  border-radius: 0.45em;
+  border-radius: var(--lr-radius-md);
   background: rgb(12 14 16 / 0.82);
   color: #fff;
   font-size: 0.86em;
@@ -391,13 +430,13 @@ canvas[data-stream]:not([data-playing]) {
   display: none;
 }
 
-.ga[data-view="focus"] .ga-lives {
-  grid-template: minmax(0, 1fr) 21% / repeat(3, minmax(0, 1fr));
+.ga[data-view="focus"] .ga-tiles {
+  grid-template: minmax(0, 1fr) 21% / repeat(var(--others, 3), minmax(0, 1fr));
 }
-.ga[data-view="focus"][data-live] .ga-lives {
-  grid-template-columns: repeat(4, minmax(0, 1fr));
+.ga[data-view="focus"] .ga-tile:not([data-front]) {
+  grid-column: auto;
 }
-.ga:not([data-view="grid"]) .ga-live[data-front] {
+.ga:not([data-view="grid"]) .ga-tile[data-front] {
   grid-column: 1 / -1;
   order: -1;
 }
@@ -408,11 +447,11 @@ canvas[data-stream]:not([data-playing]) {
 .ga[data-view="cinema"] {
   grid-template: "main" minmax(0, 1fr) / minmax(0, 1fr);
 }
-.ga[data-view="cinema"] :is(.ga-rail, .ga-side, .ga-bar, .ga-head, .ga-people),
-.ga[data-view="cinema"] .ga-live:not([data-front]) {
+.ga[data-view="cinema"] :is(.ga-rail, .ga-side, .ga-bar, .ga-head, .ga-foot),
+.ga[data-view="cinema"] .ga-tile:not([data-front]) {
   display: none;
 }
-.ga[data-view="cinema"] .ga-lives {
+.ga[data-view="cinema"] .ga-tiles {
   display: block;
   padding: 0;
   background: #000;
@@ -441,14 +480,20 @@ canvas[data-stream]:not([data-playing]) {
   display: flex;
 }
 
-.ga-people {
+.ga-foot {
   display: flex;
-  gap: 0.5em;
-  min-height: 3.5em;
-  padding: 0 1.25em 0.9em;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1em;
+  padding: 0 1.25em;
+}
+.ga-foot > * {
+  margin-bottom: 0.9em;
 }
 .ga .ga-people {
-  padding: 0 1.25em 0.9em;
+  display: flex;
+  gap: 0.5em;
+  margin-bottom: 0.9em;
 }
 .ga-people li {
   display: flex;
@@ -465,20 +510,6 @@ canvas[data-stream]:not([data-playing]) {
 }
 .ga:not([data-muted]) .ga-muted {
   display: none;
-}
-.ga-left {
-  position: absolute;
-  inset: 3.25em 0 0;
-  z-index: 3;
-  display: grid;
-  place-content: center;
-  justify-items: center;
-  gap: 1em;
-  background: var(--lr-bg);
-}
-.ga-left p {
-  font-size: 1.1em;
-  font-weight: 600;
 }
 .ga .ga-primary {
   height: 2.5em;
@@ -596,7 +627,7 @@ canvas[data-stream]:not([data-playing]) {
   column-gap: 0.75em;
 }
 .ga-message .ga-avatar {
-  grid-row: 1 / 4;
+  grid-row: 1 / 5;
   width: 2.75em;
   height: 2.75em;
 }
@@ -611,6 +642,16 @@ canvas[data-stream]:not([data-playing]) {
 .ga-message p {
   font-size: 0.94em;
   overflow-wrap: anywhere;
+}
+.ga-message > :not(.ga-avatar) {
+  grid-column: 2;
+}
+.ga-sent {
+  display: block;
+  width: min(26em, 100%);
+  height: auto;
+  margin-top: 0.5em;
+  border-radius: var(--lr-radius-lg);
 }
 .ga-reactions {
   display: flex;
@@ -652,6 +693,7 @@ canvas[data-stream]:not([data-playing]) {
 }
 .ga-composer:focus-within {
   border-color: var(--lr-field-border-focus);
+  outline: 1px solid var(--lr-field-border-focus);
 }
 .ga .ga-composer input {
   flex: 1;
@@ -681,18 +723,47 @@ canvas[data-stream]:not([data-playing]) {
 
 @media (max-width: 759px) {
   .ga {
-    grid-template: "side" auto "main" minmax(0, 1fr) "bar" 3.75em / minmax(
-        0,
-        1fr
-      );
+    grid-template:
+      "rail side" auto
+      "main main" minmax(0, 1fr)
+      "bar bar" 3.75em / auto minmax(0, 1fr);
     height: min(72svh, 520px);
     font-size: 16px;
   }
-  .ga :is(.ga-rail, .ga-server, .ga-channels h3, .ga-members, .ga-user),
+  .ga :is(.ga-rail > svg, .ga-server, .ga-channels h3, .ga-members, .ga-user),
   .ga :is(.ga-count, .ga-where, .ga-signal, .ga-people) {
     display: none;
   }
+  .ga-rail {
+    flex-direction: row;
+    gap: 0;
+    padding: 0 0.25em;
+    border-bottom: 1px solid var(--lr-border);
+  }
+  .ga-home {
+    width: 44px;
+    height: 44px;
+  }
+  .ga .ga-home {
+    padding: 5px;
+  }
+  .ga .ga-home::before {
+    top: auto;
+    bottom: -3px;
+    left: 50%;
+    width: 0;
+    height: 3px;
+    border-radius: 3px 3px 0 0;
+    transform: translateX(-50%);
+  }
+  .ga .ga-home[data-unread]::before {
+    width: 8px;
+  }
+  .ga .ga-home[aria-pressed="true"]::before {
+    width: 26px;
+  }
   .ga-side {
+    min-width: 0;
     border: 0;
     border-bottom: 1px solid var(--lr-border);
   }
@@ -722,24 +793,37 @@ canvas[data-stream]:not([data-playing]) {
   .ga .ga-cinema {
     padding: 0 0.6em;
   }
-  .ga-lives,
-  .ga[data-live] .ga-lives {
-    grid-template-columns: minmax(0, 1fr);
+  .ga-tiles {
     gap: 0.5em;
     padding: 0.6em;
   }
-  .ga[data-view="grid"] .ga-lives {
+  .ga-foot {
+    padding: 0 0.6em;
+  }
+  .ga .ga-foot .ga-primary {
+    flex: 1;
+    height: 44px;
+  }
+  .ga[data-view="grid"] .ga-tiles {
     grid-template-columns: repeat(2, minmax(0, 1fr));
     grid-auto-rows: auto;
     align-content: center;
   }
-  .ga[data-view="grid"] .ga-live {
+  .ga[data-view="grid"] .ga-tile {
     aspect-ratio: 4 / 3;
   }
-  .ga[data-view="focus"] .ga-lives {
+  .ga[data-view="grid"] .ga-tiles[data-tiles="3"] {
+    grid-auto-rows: minmax(0, 1fr);
+    align-content: stretch;
+  }
+  .ga[data-view="grid"] [data-tiles="3"] .ga-tile {
+    aspect-ratio: auto;
+  }
+  .ga[data-view="focus"] .ga-tiles {
     grid-template-rows: minmax(0, 1fr) 16%;
   }
   .ga[data-view="focus"] .ga-live:not([data-front]) .ga-label,
+  .ga[data-view="focus"] .ga-person span,
   .ga-eyes {
     display: none;
   }

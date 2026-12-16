@@ -3,26 +3,30 @@
 
 import { CheckIcon, CloseIcon } from "../../components/Icons.tsx";
 import type { LandingTexts } from "../text.ts";
-import { MEMORY, SQUARE_MB, TOTAL_MB } from "./facts.ts";
+import { MEMORY, SQUARE_MB } from "./facts.ts";
 import { NoteMark } from "./Notes.tsx";
 
-export function Memory({ text }: { text: LandingTexts }) {
-  const squares = (mb: number) => Math.ceil(mb / SQUARE_MB);
-  // The call's squares are those it adds to the server's.
-  const parts = [
-    { id: "server", mb: MEMORY.server, more: MEMORY.server, note: "server" },
-    {
-      id: "call",
-      mb: MEMORY.call,
-      more: MEMORY.call - MEMORY.server,
-      note: "server",
-    },
-    { id: "app", mb: MEMORY.app, more: MEMORY.app, note: "app" },
-  ] as const;
+const squares = (mb: number) => Math.ceil(mb / SQUARE_MB);
+
+/** A machine's memory to scale, with what Gelabber takes of it. */
+function Machine({
+  name,
+  parts,
+  text,
+}: {
+  name: "server" | "pc";
+  /** `mb` is the number shown, `more` what it adds to the part before. */
+  parts: readonly {
+    id: "idle" | "call" | "app";
+    mb: number;
+    more: number;
+    note: "server" | "app";
+  }[];
+  text: LandingTexts;
+}) {
   return (
-    <section className="lp-memory" data-memory>
-      <h2>{text("memory.title")}</h2>
-      <p>{text("memory.body")}</p>
+    <figure className={`lp-machine lp-machine-${name}`}>
+      <figcaption>{text(`memory.${name}`)}</figcaption>
       <div className="lp-squares" aria-hidden="true">
         {parts.flatMap(({ id, more }) =>
           Array.from({ length: squares(more) }, (_, i) => (
@@ -42,13 +46,31 @@ export function Memory({ text }: { text: LandingTexts }) {
             </dd>
           </div>
         ))}
-        <div className="lp-legend-free">
-          <dt>{text("memory.free")}</dt>
-          <dd>
-            {TOTAL_MB - MEMORY.call - MEMORY.app} MB{/* i18n-ok */}
-          </dd>
-        </div>
       </dl>
+    </figure>
+  );
+}
+
+export function Memory({ text }: { text: LandingTexts }) {
+  const { idle, call, app } = MEMORY;
+  return (
+    <section className="lp-memory" data-memory>
+      <h2>{text("memory.title", { mb: idle })}</h2>
+      <div className="lp-machines">
+        <Machine
+          name="server"
+          parts={[
+            { id: "idle", mb: idle, more: idle, note: "server" },
+            { id: "call", mb: call, more: call - idle, note: "server" },
+          ]}
+          text={text}
+        />
+        <Machine
+          name="pc"
+          parts={[{ id: "app", mb: app, more: app, note: "app" }]}
+          text={text}
+        />
+      </div>
     </section>
   );
 }

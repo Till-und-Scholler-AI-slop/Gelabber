@@ -1,6 +1,7 @@
 // Plays the Lives: draws each canvas while it is on screen, all on one
 // clock, so two canvases of one stream always show the same moment.
 
+import { beat } from "./streams/beat.ts";
 import { code } from "./streams/code.ts";
 import { drive } from "./streams/drive.ts";
 import { paint } from "./streams/paint.ts";
@@ -8,6 +9,7 @@ import { runner } from "./streams/runner.ts";
 import type { Stream } from "./streams/stream.ts";
 
 const STREAMS: Record<string, () => Stream> = {
+  beat,
   code,
   drive,
   paint,

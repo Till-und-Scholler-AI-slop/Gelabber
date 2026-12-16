@@ -143,21 +143,80 @@ function pushToTalk(part: HTMLElement) {
   addEventListener("blur", () => hold(false));
 }
 
+/** How many pixels of the curve stand for a second. */
+const SPEED = 150;
+const CLEAN_MS = 140;
+
+/** The microphone's curve: the voice swings evenly, and the noise makes it
+ * jagged. The switch takes the noise out of the whole curve at once. */
 function noiseSuppression(part: HTMLElement) {
   const toggle = part.querySelector<HTMLElement>("[data-noise]");
   const canvas = part.querySelector<HTMLCanvasElement>("canvas");
   if (!toggle || !canvas) return;
   let on = false;
-  const { refresh } = meter(canvas, (t) => {
-    const said = voice(t);
-    const rest = clatter(t);
-    // Off, everything is sent; on, the voice alone.
-    return on ? [said, rest * 0.5] : [Math.min(1, Math.max(said, rest)), 0];
-  });
+  let shown = false;
+  let frame = 0;
+  /** How much of the noise is heard, and when that last changed. */
+  let noisy = 1;
+  let last = 0;
+
+  function draw(now: number) {
+    const ctx = canvas?.getContext("2d");
+    if (!canvas || !ctx || !canvas.clientWidth) return;
+    const ratio = Math.min(2, devicePixelRatio);
+    const width = canvas.clientWidth;
+    const height = canvas.clientHeight;
+    if (canvas.width !== Math.round(width * ratio)) {
+      canvas.width = Math.round(width * ratio);
+      canvas.height = Math.round(height * ratio);
+    }
+    ctx.setTransform(ratio, 0, 0, ratio, 0, 0);
+    ctx.clearRect(0, 0, width, height);
+    ctx.lineWidth = 2.5;
+    ctx.lineJoin = "round";
+    ctx.strokeStyle = getComputedStyle(canvas).getPropertyValue(
+      noisy > 0.5 ? "--lr-muted" : "--lr-accent-text",
+    );
+    ctx.beginPath();
+    // The curve moves by whole steps, so its corners keep their shape.
+    const first = Math.floor((now / 1000) * (SPEED / 2));
+    for (let x = 0; x <= width; x += 2) {
+      const at = first + x / 2;
+      const t = (at * 2) / SPEED;
+      const said =
+        (0.2 + 0.8 * Math.abs(Math.sin(t * 2.4 + Math.sin(t * 1.1)))) *
+        (Math.sin(t * 46) * 0.72 + Math.sin(t * 23 + 1) * 0.28);
+      const rest = (noise(at) * 2 - 1) * (0.16 + clatter(t) * 1.25) * noisy;
+      const y = Math.min(1, Math.max(-1, said * 0.85 + rest));
+      ctx.lineTo(x, (0.5 - y * 0.46) * height);
+    }
+    ctx.stroke();
+  }
+
+  function tick(now: number) {
+    const step = (now - last) / CLEAN_MS;
+    last = now;
+    noisy = Math.min(1, Math.max(0, noisy + (on ? -step : step)));
+    draw(now);
+    frame = shown ? requestAnimationFrame(tick) : 0;
+  }
+  function wake() {
+    if (reduced.matches) {
+      noisy = on ? 0 : 1;
+      draw(20_000);
+    } else if (!frame) {
+      last = performance.now();
+      frame = requestAnimationFrame(tick);
+    }
+  }
+  new IntersectionObserver(([entry]) => {
+    shown = entry.isIntersecting;
+    if (shown) wake();
+  }).observe(canvas);
   toggle.addEventListener("click", () => {
     on = !on;
     toggle.ariaChecked = String(on);
-    refresh();
+    wake();
   });
 }
 

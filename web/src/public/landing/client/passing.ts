@@ -1,5 +1,6 @@
 // The two scenes that play while their section passes through the window:
-// the memory picture fills square by square, and the door opens.
+// the memory pictures fill square by square, and the Lives gather around the
+// free place at the end.
 
 import type { Scene } from "./scenes.ts";
 import { ease, share } from "./scrub.ts";
@@ -12,26 +13,33 @@ const passed = (element: HTMLElement, from: number, to: number) => {
 };
 
 export function memory(section: HTMLElement): Scene {
-  const squares = [...section.querySelectorAll<HTMLElement>(".lp-squares i")];
-  const picture = section.querySelector<HTMLElement>(".lp-squares") ?? section;
-  const light = (count: number) =>
-    squares.forEach((square, i) =>
-      square.toggleAttribute("data-lit", i < count),
-    );
+  const pictures = [...section.querySelectorAll<HTMLElement>(".lp-squares")];
+  const machines = pictures.map((picture) => [
+    ...picture.querySelectorAll("i"),
+  ]);
+  const light = (share: number) => {
+    for (const squares of machines)
+      squares.forEach((square, i) =>
+        square.toggleAttribute(
+          "data-lit",
+          i < Math.round(share * squares.length),
+        ),
+      );
+  };
   return {
     section,
-    target: () => passed(picture, 0.86, 0.5),
-    show: (progress) => light(Math.round(progress * squares.length)),
-    still: () => light(squares.length),
+    target: () => passed(pictures[0] ?? section, 0.86, 0.5),
+    show: light,
+    still: () => light(1),
   };
 }
 
-export function door(section: HTMLElement): Scene {
-  const set = (open: number) =>
-    section.style.setProperty("--open", open.toFixed(4));
+export function gather(section: HTMLElement): Scene {
+  const set = (gathered: number) =>
+    section.style.setProperty("--away", (1 - gathered).toFixed(4));
   return {
     section,
-    target: () => passed(section, 0.62, 0.02),
+    target: () => passed(section, 0.8, 0.14),
     show: (progress) => set(ease(progress)),
     still: () => set(1),
   };

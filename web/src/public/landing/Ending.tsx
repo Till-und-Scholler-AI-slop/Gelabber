@@ -1,5 +1,6 @@
-// The end of the landing page: a door that opens with the scroll
-// (client/door.ts) onto the call, and every way in.
+// The end of the landing page: the voice channel from its first scene with a
+// free place in the middle, around which the Lives gather with the scroll
+// (client/passing.ts), and the downloads.
 
 import {
   ARCH_INSTALL_COMMAND,
@@ -7,39 +8,33 @@ import {
   WINDOWS_SETUP_URL,
 } from "../../pwa/desktopRelease.ts";
 import type { LandingTexts } from "../text.ts";
-import { LivePicture } from "./AppDemo.tsx";
-import { LIVES } from "./people.ts";
+import { Avatar, LivePicture } from "./AppDemo.tsx";
+import { PEOPLE } from "./people.ts";
 
-function Door() {
-  return (
-    <div className="lp-door" data-door aria-hidden="true">
-      <div className="lp-door-light" />
-      <div className="lp-door-room">
-        {LIVES.map(({ id, stream }) => (
-          <span key={id}>
-            <LivePicture stream={stream} />
-          </span>
-        ))}
-      </div>
-      <div className="lp-door-leaf">
-        <i />
-        <i />
-        <b />
-      </div>
-    </div>
-  );
-}
+const AROUND = ["mira", "jonas", "tom", "ada"] as const;
 
 export function Ending({ text }: { text: LandingTexts }) {
   return (
-    <section className="lp-ending" id="download">
-      <Door />
-      <div className="lp-ending-text">
-        <h2>{text("door.title")}</h2>
-        <a className="lp-button lp-button-accent" href="/register">
-          {text("door.create")}
-        </a>
-        <h3>{text("download.title")}</h3>
+    <section className="lp-ending">
+      <div className="lp-room" data-gather>
+        {AROUND.map((id) => (
+          <div key={id} className={`lp-room-${id}`} aria-hidden="true">
+            <LivePicture stream={PEOPLE[id].stream} />
+            <span>
+              <Avatar id={id} />
+              {PEOPLE[id].name}
+            </span>
+          </div>
+        ))}
+        <div className="lp-place-free">
+          <h2>{text("ending.title")}</h2>
+          <a className="lp-button lp-button-accent" href="/register">
+            {text("ending.create")}
+          </a>
+        </div>
+      </div>
+      <div className="lp-get" id="download">
+        <h2>{text("download.title")}</h2>
         <ul className="lp-downloads">
           <li data-platform="windows">
             <a href={WINDOWS_SETUP_URL}>
@@ -69,7 +64,6 @@ export function Ending({ text }: { text: LandingTexts }) {
             </a>
           </li>
         </ul>
-        <p className="lp-small">{text("download.unsigned")}</p>
       </div>
     </section>
   );

@@ -25,12 +25,16 @@ export const landing = defineCatalog(
 
     "demo.label": "Gelabber zum Ausprobieren",
     "demo.hint":
-      "Das kannst du bedienen. Klick einen Stream an oder geh selbst live.",
-    "demo.server": "Wohnzimmer",
+      "Das kannst du bedienen. Klick einen Stream an, geh selbst live oder wechsle den Server.",
+    "demo.living": "Wohnzimmer",
+    "demo.night": "Nachtschicht",
     "demo.textChannels": "Textkanäle",
     "demo.voiceChannels": "Sprachkanäle",
     "demo.general": "allgemein",
     "demo.games": "spiele",
+    "demo.pictures": "bilder",
+    "demo.tracks": "tracks",
+    "demo.gigs": "auftritte",
     "demo.you": "Du",
     "demo.online": "Online",
     "demo.count": "{people} im Kanal · {lives} Live",
@@ -47,8 +51,7 @@ export const landing = defineCatalog(
     "demo.goLive": "Live gehen",
     "demo.stopLive": "Live beenden",
     "demo.leave": "Verlassen",
-    "demo.left": "Du hast Sofa verlassen.",
-    "demo.join": "Wieder beitreten",
+    "demo.join": "{room} beitreten",
     "demo.jump": "Leertaste oder Tippen: springen",
     "demo.composer": "Nachricht an #{channel}",
     "demo.send": "Senden",
@@ -63,7 +66,15 @@ export const landing = defineCatalog(
     "demo.chat.games1": "Samstag wieder Rennabend? 20 Uhr?",
     "demo.chat.games2": "Passt. Wer verliert, malt das Siegerbild.",
     "demo.chat.games3": "Deshalb male ich seit drei Wochen.",
-    "demo.answer1": "Komm in Sofa, Mira ist live.",
+    "demo.chat.pictures1":
+      "Fertig. Nächste Woche male ich mal was ohne Wasser.",
+    "demo.chat.pictures2": "Das hast du letzte Woche auch gesagt.",
+    "demo.chat.tracks1": "Neuer Beat, 92 BPM. Was sagt ihr zum Bass?",
+    "demo.chat.tracks2": "Bass ist super. Die Hi‑Hat könnte leiser sein.",
+    "demo.chat.tracks3": "Ich nehme heute noch die Stimme dazu auf.",
+    "demo.chat.gigs1": "Samstag spielen wir bei Noor im Garten.",
+    "demo.chat.gigs2": "Der Verstärker steht schon. Bringt Decken mit.",
+    "demo.answer1": "Komm in {room}, {name} ist live.",
     "demo.answer2": "Klingt gut.",
     "demo.answer3": "Bin dabei!",
 
@@ -76,24 +87,17 @@ export const landing = defineCatalog(
 
     "features.title": "Probier es aus.",
     "themes.title": "14 Themes und ein Editor für dein eigenes.",
-    "themes.body": "Klick eins an, dann siehst du diese Seite darin.",
+    "themes.app": "Gelabber im gewählten Theme",
+    "themes.label": "Themes",
     "themes.pick": "Theme {name}",
     "ptt.title": "Push‑to‑Talk, auch mitten im Spiel.",
-    "ptt.body":
-      "Die Desktop‑App hört auf deine Taste, während ein anderes Programm im Vordergrund ist.",
     "ptt.hold": "Halte V gedrückt",
     "ptt.open": "Alle hören dich",
     "noise.title": "Rauschunterdrückung auf deinem Rechner.",
-    "noise.body":
-      "Gelabber filtert Tastatur und Lüfter, bevor dein Ton den Rechner verlässt.",
     "noise.toggle": "Rauschunterdrückung",
     "volume.title": "Jede Stimme hat ihren eigenen Regler.",
-    "volume.body":
-      "Ist dir jemand zu laut, drehst du nur diese Person leiser. Bei den anderen ändert sich nichts.",
     "volume.of": "Lautstärke von {name}",
     "access.title": "Du bestimmst, wer welchen Kanal sieht.",
-    "access.body":
-      "Ein Kanal ist für alle offen, für bestimmte Rollen oder für einzelne Leute.",
     "access.as": "Ansicht als",
     "access.guest": "Mitglied",
     "access.team": "Team",
@@ -104,8 +108,6 @@ export const landing = defineCatalog(
     "access.recordings": "aufnahmen",
     "access.notes": "notizen",
     "server.title": "Öffentlich oder nur mit Einladung.",
-    "server.body":
-      "Stell deinen Server in „Entdecken“ oder lade nur Leute ein, die du kennst.",
     "server.who": "Wer kann beitreten?",
     "server.public": "Alle",
     "server.invited": "Nur Eingeladene",
@@ -114,14 +116,12 @@ export const landing = defineCatalog(
     "server.join": "Beitreten",
     "server.joined": "Beigetreten",
 
-    "memory.title":
-      "Im Leerlauf braucht der ganze Server 261 MB Arbeitsspeicher.",
-    "memory.body":
-      "Mit Datenbank und Dateispeicher. Das Bild zeigt 8 GB, jedes Kästchen sind 8 MB.",
-    "memory.server": "Server im Leerlauf",
+    "memory.title": "Gelabber braucht im Leerlauf {mb} MB Arbeitsspeicher.",
+    "memory.server": "Beispiel: ein Debian‑Server mit 8 GB",
+    "memory.pc": "Beispiel: dein PC mit 8 GB",
+    "memory.idle": "Gelabber im Leerlauf",
     "memory.call": "Mit 8 Leuten im Videocall",
     "memory.app": "Desktop‑App im Sprachkanal",
-    "memory.free": "Frei",
 
     "compare.title": "Gelabber und Discord ohne Nitro",
     "compare.what": "Funktion",
@@ -130,7 +130,7 @@ export const landing = defineCatalog(
     "compare.streamUs": "bis 4K mit 60 FPS",
     "compare.streamThem": "bis 720p mit 30 FPS",
     "compare.files": "Größte Datei im Chat",
-    "compare.filesUs": "25 MB",
+    "compare.filesUs": "einstellbar",
     "compare.filesThem": "20 MB",
     "compare.themes": "Farbige Themes",
     "compare.themesUs": "14 und ein Editor",
@@ -149,8 +149,6 @@ export const landing = defineCatalog(
     "compare.phoneThem": "ja",
 
     "open.title": "Open Source",
-    "open.body":
-      "Der ganze Code steht auf GitHub. gelabber.com läuft mit genau diesem Code.",
     "open.link": "Code auf GitHub",
     "open.rust": "Rust",
     "open.rustBody": "Server und Desktop‑App sind in Rust geschrieben.",
@@ -163,28 +161,30 @@ export const landing = defineCatalog(
     "open.licence": "MIT‑Lizenz",
     "open.licenceBody": "Du darfst den Code benutzen, ändern und weitergeben.",
 
-    "host.title": "Betreib deinen eigenen Server.",
-    "host.body":
-      "Du brauchst Docker, eigene Passwörter in der Datei .env und diese drei Befehle.",
+    "host.title": "Auf unserem Server oder auf deinem.",
+    "host.ours": "Bei uns",
+    "host.oursBody":
+      "Wir betreiben den Server. Du brauchst nur ein Konto, und das ist kostenlos.",
+    "host.signUp": "Kostenlos registrieren",
+    "host.yours": "Bei dir",
+    "host.yoursBody":
+      "Docker, eigene Passwörter in der Datei .env und drei Befehle.",
     "host.terminal": "Terminal",
     "host.run": "Ausführen",
     "host.memory": "Speicher ansehen",
     "host.copy": "Kopieren",
     "host.copied": "Kopiert",
     "host.docs": "Dokumentation",
-    "host.hosted":
-      "Kein eigener Server? <link>Melde dich auf gelabber.com an</link> und nutze es dort kostenlos.",
 
-    "door.title": "Komm rein.",
-    "door.create": "Konto erstellen",
+    "ending.title": "Für dich ist noch Platz.",
+    "ending.create": "Konto erstellen",
+
     "download.title": "Herunterladen",
     "download.windows": "Installer, 34 MB",
     "download.linux": "Archiv, 45 MB",
     "download.arch": "Paketquelle einrichten",
     "download.browser": "Browser",
     "download.browserHint": "Ohne Installation, auch auf Mac und Handy",
-    "download.unsigned":
-      "Der Installer ist noch nicht signiert. Windows fragt beim ersten Start nach.",
 
     "note.label": "Quellen und Messungen",
     "note.streaming":
@@ -196,7 +196,7 @@ export const landing = defineCatalog(
     "note.installer":
       "Dateigrößen vom 15. Dezember 2026: Gelabber 0.19.0 und Discord 1.0.9059 für Windows.",
     "note.server":
-      "Gemessen am 15. Dezember 2026 mit „docker stats“: Server 0.19.0 mit allen acht Containern auf einem Mac mit Apple‑Chip, MinIO dabei emuliert. Jeweils der höchste Wert, im Leerlauf und in einem Call mit acht Browsern, Kamera und Mikrofon an. 1 MB sind hier 1024 KB.",
+      "Gemessen am 16. Dezember 2026 mit „docker stats“ auf einem Server mit Debian 13, vier ARM‑Kernen und 8 GB: die acht Container von Gelabber 0.19.0 zusammen, MinIO dafür für ARM gebaut. Jeweils der höchste Wert, im Leerlauf und in einem Call mit acht Browsern, Kamera und Mikrofon an. 1 MB sind hier 1024 KB.",
     "note.app":
       "Gemessen am 16. November 2026: Desktop‑App 0.11 unter Linux in einem Sprachkanal mit 8 bis 14 Personen.",
     "note.marks":
@@ -222,12 +222,17 @@ export const landing = defineCatalog(
     "hero.browser": "Open in browser",
 
     "demo.label": "Gelabber to try out",
-    "demo.hint": "This one works. Click a stream, or go live yourself.",
-    "demo.server": "Living room",
+    "demo.hint":
+      "This one works. Click a stream, go live yourself or switch servers.",
+    "demo.living": "Living room",
+    "demo.night": "Night shift",
     "demo.textChannels": "Text channels",
     "demo.voiceChannels": "Voice channels",
     "demo.general": "general",
     "demo.games": "games",
+    "demo.pictures": "pictures",
+    "demo.tracks": "tracks",
+    "demo.gigs": "gigs",
     "demo.you": "You",
     "demo.online": "Online",
     "demo.count": "{people} in the channel · {lives} live",
@@ -244,8 +249,7 @@ export const landing = defineCatalog(
     "demo.goLive": "Go live",
     "demo.stopLive": "Stop live",
     "demo.leave": "Leave",
-    "demo.left": "You left Sofa.",
-    "demo.join": "Join again",
+    "demo.join": "Join {room}",
     "demo.jump": "Space or tap: jump",
     "demo.composer": "Message #{channel}",
     "demo.send": "Send",
@@ -259,7 +263,15 @@ export const landing = defineCatalog(
     "demo.chat.games1": "Race night again on Saturday? 8 pm?",
     "demo.chat.games2": "Works for me. The loser paints the winner’s picture.",
     "demo.chat.games3": "Which is why I’ve been painting for three weeks.",
-    "demo.answer1": "Come to Sofa, Mira is live.",
+    "demo.chat.pictures1":
+      "Done. Next week I’ll paint something without water.",
+    "demo.chat.pictures2": "You said that last week, too.",
+    "demo.chat.tracks1": "New beat, 92 BPM. What do you think of the bass?",
+    "demo.chat.tracks2": "Bass is great. The hi-hat could be quieter.",
+    "demo.chat.tracks3": "I’ll record the vocals for it tonight.",
+    "demo.chat.gigs1": "We’re playing in Noor’s garden on Saturday.",
+    "demo.chat.gigs2": "The amp is already there. Bring blankets.",
+    "demo.answer1": "Come to {room}, {name} is live.",
     "demo.answer2": "Sounds good.",
     "demo.answer3": "I’m in!",
 
@@ -272,24 +284,17 @@ export const landing = defineCatalog(
 
     "features.title": "Try it out.",
     "themes.title": "14 themes, and an editor for your own.",
-    "themes.body": "Click one to see this page in it.",
+    "themes.app": "Gelabber in the chosen theme",
+    "themes.label": "Themes",
     "themes.pick": "Theme {name}",
     "ptt.title": "Push-to-talk, even in the middle of a game.",
-    "ptt.body":
-      "The desktop app listens for your key while another program is in front.",
     "ptt.hold": "Hold V",
     "ptt.open": "Everyone hears you",
     "noise.title": "Noise suppression on your own computer.",
-    "noise.body":
-      "Gelabber filters keyboard and fan noise before your sound leaves the computer.",
     "noise.toggle": "Noise suppression",
     "volume.title": "Every voice has its own slider.",
-    "volume.body":
-      "If someone is too loud, you turn down just that person. Nothing changes for the others.",
     "volume.of": "Volume of {name}",
     "access.title": "You decide who sees which channel.",
-    "access.body":
-      "A channel is open to everyone, to certain roles or to single people.",
     "access.as": "View as",
     "access.guest": "Member",
     "access.team": "Team",
@@ -300,8 +305,6 @@ export const landing = defineCatalog(
     "access.recordings": "recordings",
     "access.notes": "notes",
     "server.title": "Public, or by invite only.",
-    "server.body":
-      "List your server in “Discover”, or invite only the people you know.",
     "server.who": "Who can join?",
     "server.public": "Everyone",
     "server.invited": "Invited people",
@@ -310,13 +313,12 @@ export const landing = defineCatalog(
     "server.join": "Join",
     "server.joined": "Joined",
 
-    "memory.title": "Idle, the whole server needs 261 MB of memory.",
-    "memory.body":
-      "With its database and file storage. The picture shows 8 GB, each square is 8 MB.",
-    "memory.server": "Server, idle",
+    "memory.title": "Idle, Gelabber needs {mb} MB of memory.",
+    "memory.server": "Example: a Debian server with 8 GB",
+    "memory.pc": "Example: your PC with 8 GB",
+    "memory.idle": "Gelabber, idle",
     "memory.call": "With 8 people in a video call",
     "memory.app": "Desktop app in a voice channel",
-    "memory.free": "Free",
 
     "compare.title": "Gelabber and Discord without Nitro",
     "compare.what": "Feature",
@@ -325,7 +327,7 @@ export const landing = defineCatalog(
     "compare.streamUs": "up to 4K at 60 FPS",
     "compare.streamThem": "up to 720p at 30 FPS",
     "compare.files": "Largest file in chat",
-    "compare.filesUs": "25 MB",
+    "compare.filesUs": "customizable",
     "compare.filesThem": "20 MB",
     "compare.themes": "Colour themes",
     "compare.themesUs": "14 and an editor",
@@ -344,8 +346,6 @@ export const landing = defineCatalog(
     "compare.phoneThem": "yes",
 
     "open.title": "Open source",
-    "open.body":
-      "All the code is on GitHub. gelabber.com runs exactly this code.",
     "open.link": "Code on GitHub",
     "open.rust": "Rust",
     "open.rustBody": "The server and the desktop app are written in Rust.",
@@ -358,28 +358,30 @@ export const landing = defineCatalog(
     "open.licence": "MIT licence",
     "open.licenceBody": "You may use, change and share the code.",
 
-    "host.title": "Run your own server.",
-    "host.body":
-      "You need Docker, your own passwords in the .env file and these three commands.",
+    "host.title": "On our server, or on yours.",
+    "host.ours": "With us",
+    "host.oursBody":
+      "We run the server. All you need is an account, and that is free.",
+    "host.signUp": "Sign up for free",
+    "host.yours": "On your own",
+    "host.yoursBody":
+      "Docker, your own passwords in the .env file, and three commands.",
     "host.terminal": "Terminal",
     "host.run": "Run",
     "host.memory": "Check memory",
     "host.copy": "Copy",
     "host.copied": "Copied",
     "host.docs": "Documentation",
-    "host.hosted":
-      "No server of your own? <link>Sign up on gelabber.com</link> and use it there for free.",
 
-    "door.title": "Come on in.",
-    "door.create": "Create account",
+    "ending.title": "There’s room for you.",
+    "ending.create": "Create an account",
+
     "download.title": "Download",
     "download.windows": "Installer, 34 MB",
     "download.linux": "Archive, 45 MB",
     "download.arch": "Set up the package repository",
     "download.browser": "Browser",
     "download.browserHint": "Nothing to install, also on Mac and phones",
-    "download.unsigned":
-      "The installer is not signed yet. Windows asks before its first start.",
 
     "note.label": "Sources and measurements",
     "note.streaming":
@@ -391,7 +393,7 @@ export const landing = defineCatalog(
     "note.installer":
       "File sizes on 15 December 2026: Gelabber 0.19.0 and Discord 1.0.9059 for Windows.",
     "note.server":
-      "Measured on 15 December 2026 with “docker stats”: server 0.19.0 with all eight containers on a Mac with an Apple chip, MinIO emulated there. The highest value each, idle and in a call of eight browsers with camera and microphone on. 1 MB is 1024 KB here.",
+      "Measured on 16 December 2026 with “docker stats” on a server with Debian 13, four ARM cores and 8 GB: the eight containers of Gelabber 0.19.0 together, with MinIO built for ARM. The highest value each, idle and in a call of eight browsers with camera and microphone on. 1 MB is 1024 KB here.",
     "note.app":
       "Measured on 16 November 2026: desktop app 0.11 on Linux in a voice channel with 8 to 14 people.",
     "note.marks":

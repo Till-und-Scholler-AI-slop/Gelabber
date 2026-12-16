@@ -31,7 +31,7 @@ const browser = await chromium.launch({
 });
 const page = await browser.newPage();
 await page.goto("http://localhost:5398/blank");
-for (const name of ["drive", "code", "paint", "runner"]) {
+for (const name of ["drive", "code", "paint", "runner", "beat"]) {
   const data = await page.evaluate(async (name) => {
     await document.fonts.load("600 20px 'Gelabber Inter'");
     const streams = `/src/public/landing/client/streams/${name}.ts`;

@@ -7,14 +7,13 @@ import { mix, themeVariables } from "../theme/model.ts";
 import { BUILTIN_THEMES, builtinTheme } from "../theme/presets.ts";
 
 /** What the public pages use of a theme: not Tailwind's names, and not the
- * font, which stays the page's own in every theme. */
+ * font, which only the landing page's app takes over (`--app-font`). */
 const unused = /^(--color-|--font-|--radius-|--lr-role-|--lr-font$)/;
 
 function rules(id: string): string {
   const theme = builtinTheme(id);
-  const variables = Object.entries(themeVariables(theme)).filter(
-    ([name]) => !unused.test(name),
-  );
+  const all = themeVariables(theme);
+  const variables = Object.entries(all).filter(([name]) => !unused.test(name));
   const dark = theme.mode === "dark";
   const { background, panel } = theme.colors;
   return [
@@ -23,6 +22,7 @@ function rules(id: string): string {
     // raised on it.
     `--page:${dark ? mix(background, "#000000", 0.35) : mix(background, "#ffffff", 0.65)}`,
     `--raised:${dark ? background : panel}`,
+    `--app-font:${all["--lr-font"]}`,
     ...variables.map(([name, value]) => `${name}:${value}`),
   ].join(";");
 }

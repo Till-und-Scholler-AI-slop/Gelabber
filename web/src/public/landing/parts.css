@@ -1,5 +1,6 @@
 /* What visitors try (Features.tsx) and what they can weigh (Facts.tsx). */
 
+.lp-themes,
 .lp-features,
 .lp-memory,
 .lp-compare,
@@ -28,20 +29,11 @@
 .lp-part-noise {
   grid-column: span 3;
 }
-.lp-part-themes {
-  grid-column: 1 / -1;
-}
 .lp-part h3 {
   font-size: clamp(1.3rem, 1.9vw, 1.62rem);
   font-weight: 660;
   letter-spacing: -0.024em;
   line-height: 1.14;
-}
-.lp-part > p {
-  max-width: 34em;
-  margin-top: 10px;
-  color: var(--lr-muted);
-  font-size: 16px;
 }
 .lp-try {
   display: flex;
@@ -50,74 +42,81 @@
   justify-content: flex-end;
   margin-top: 30px;
 }
-.lp-part button {
+:is(.lp-part, .lp-swatches) button {
   font: inherit;
   cursor: pointer;
 }
 
-.lp-swatches {
+/* The app beside its themes: a press changes it and the whole page. */
+.lp-themes-try {
+  --app: min(var(--width) * 0.7, (100svh - 130px) * 1.6);
   display: grid;
-  grid-template-columns: repeat(7, minmax(0, 1fr));
-  gap: 18px 14px;
-}
-.lp-swatch {
-  padding: 0;
-  border: 0;
-  background: none;
-  color: inherit;
-  text-align: left;
-}
-/* A swatch carries its own theme's colours; its name keeps the page's. */
-.lp-part .lp-swatch {
-  color: var(--name);
-  font-size: 13px;
-  font-weight: 500;
-  white-space: nowrap;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 20px;
+  margin-top: clamp(28px, 5svh, 52px);
 }
 .lp-swatches {
   --name: var(--lr-text);
   --ring: var(--lr-accent-text);
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 4px;
+}
+/* A swatch carries its own theme's colours and corners; its name keeps the
+   page's. */
+.lp-swatches .lp-swatch {
+  display: flex;
+  align-items: center;
+  gap: 11px;
+  min-height: 44px;
+  padding: 6px;
+  border: 0;
+  border-radius: 12px;
+  background: none;
+  color: var(--name);
+  font-size: 14px;
+  font-weight: 500;
+  line-height: 1.2;
+  text-align: left;
+}
+.lp-swatches .lp-swatch:hover {
+  background: color-mix(in srgb, var(--name) 7%, transparent);
+}
+.lp-swatches .lp-swatch[aria-pressed="true"] {
+  background: color-mix(in srgb, var(--name) 10%, transparent);
+  box-shadow: inset 0 0 0 2px var(--ring);
 }
 .lp-swatch-app {
-  position: relative;
   display: grid;
-  grid-template: "side main" 1fr "side line" 22% / 34% 1fr;
-  margin-bottom: 8px;
-  aspect-ratio: 16 / 10;
-  border-radius: 10px;
+  flex-shrink: 0;
+  grid-template: "side main" 1fr "side line" 34% / 34% 1fr;
+  width: 62px;
+  aspect-ratio: 16 / 11;
+  border-radius: var(--lr-radius-md);
   overflow: hidden;
   background: var(--lr-bg);
-  box-shadow: inset 0 0 0 1px var(--lr-border);
-  transition: transform 200ms cubic-bezier(0.2, 0.7, 0.1, 1);
-}
-.lp-swatch:hover .lp-swatch-app {
-  transform: translateY(-3px);
-}
-.lp-swatch[aria-pressed="true"] .lp-swatch-app {
-  outline: 2px solid var(--ring);
-  outline-offset: 3px;
+  box-shadow: 0 0 0 1px var(--lr-border);
 }
 .lp-swatch i:nth-child(1) {
   grid-area: side;
   background:
-    linear-gradient(var(--lr-accent), var(--lr-accent)) 50% 24% / 62% 9%
+    linear-gradient(var(--lr-muted), var(--lr-muted)) 50% 30% / 56% 3px
       no-repeat,
-    linear-gradient(var(--lr-muted), var(--lr-muted)) 34% 46% / 46% 5% no-repeat,
-    linear-gradient(var(--lr-muted), var(--lr-muted)) 34% 62% / 46% 5% no-repeat,
+    linear-gradient(var(--lr-muted), var(--lr-muted)) 50% 60% / 56% 3px
+      no-repeat,
     var(--lr-panel);
 }
 .lp-swatch i:nth-child(2) {
   grid-area: main;
-  background:
-    linear-gradient(var(--lr-text), var(--lr-text)) 24% 30% / 56% 8% no-repeat,
-    linear-gradient(var(--lr-muted), var(--lr-muted)) 20% 52% / 40% 7% no-repeat;
+  background: linear-gradient(var(--lr-text), var(--lr-text)) 34% 60% / 60% 3px
+    no-repeat;
 }
 .lp-swatch i:nth-child(3) {
   grid-area: line;
-  width: 38%;
-  height: 52%;
-  margin: 0 8% 0 auto;
-  border-radius: 3px;
+  width: 18px;
+  height: 8px;
+  margin: 0 5px 0 auto;
+  border-radius: min(4px, var(--lr-radius-sm));
   background: var(--lr-accent);
 }
 
@@ -187,7 +186,7 @@
   height: 64px;
 }
 .lp-part-noise .lp-voice {
-  height: 84px;
+  height: 112px;
 }
 
 .lp-switch {
@@ -251,7 +250,6 @@
   width: 32px;
   height: 32px;
   box-shadow: 0 0 0 calc(var(--loud, 1) * 3px) var(--lr-online);
-  font-size: 14px;
 }
 .lp-volumes output {
   color: var(--lr-muted);
@@ -351,15 +349,10 @@
   box-shadow: 0 0 0 1px var(--lr-border);
   font-size: 14px;
 }
-.lp-card-mark {
-  display: grid;
+.lp-card .ga-server-picture {
   grid-row: 1 / 3;
-  place-items: center;
   width: 48px;
-  height: 48px;
   border-radius: 14px;
-  font-size: 16px;
-  font-weight: 700;
 }
 .lp-card strong {
   font-size: 16px;
@@ -398,21 +391,31 @@
   display: none;
 }
 
-.lp-memory > p {
-  margin-top: 18px;
-  color: var(--lr-muted);
-  font-size: clamp(1.06rem, 1.5vw, 1.3rem);
+.lp-machines {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: clamp(32px, 4vw, 56px);
+  margin-top: clamp(28px, 5svh, 52px);
+}
+.lp-machine {
+  margin: 0;
+}
+.lp-machine figcaption {
+  font-family: var(--display);
+  font-size: clamp(1.3rem, 1.9vw, 1.62rem);
+  font-weight: 660;
+  letter-spacing: -0.024em;
 }
 /* 8 GB in squares of 8 MB: the free ones are this background, cut by lines
    of the page's colour; the used ones lie on it, from the first on. */
 .lp-squares {
   --columns: 64;
   --rows: 16;
-  --gap: 3px;
+  --gap: 2px;
   display: grid;
   grid-template-columns: repeat(var(--columns), 1fr);
   grid-auto-rows: calc(100% / var(--rows));
-  margin-top: clamp(28px, 5svh, 48px);
+  margin-top: 16px;
   aspect-ratio: calc(var(--columns) / var(--rows));
   background:
     linear-gradient(
@@ -434,8 +437,8 @@
     background-color 220ms,
     transform 320ms cubic-bezier(0.2, 0.7, 0.1, 1);
 }
-.lp-square-server[data-lit],
-:root:not([data-motion]) .lp-square-server {
+.lp-square-idle[data-lit],
+:root:not([data-motion]) .lp-square-idle {
   background: var(--lr-accent);
 }
 .lp-square-call[data-lit],
@@ -452,8 +455,8 @@
 .lp-memory dl {
   display: flex;
   flex-wrap: wrap;
-  gap: 20px 56px;
-  margin: 28px 0 0;
+  gap: 20px clamp(28px, 3vw, 44px);
+  margin: 22px 0 0;
 }
 .lp-memory dl div {
   position: relative;
@@ -465,10 +468,9 @@
   left: 0;
   width: 12px;
   height: 12px;
-  background: color-mix(in srgb, var(--lr-text) 18%, var(--page));
   content: "";
 }
-.lp-memory .lp-legend-server::before {
+.lp-memory .lp-legend-idle::before {
   background: var(--lr-accent);
 }
 .lp-memory .lp-legend-call::before {
@@ -540,12 +542,15 @@
   .lp-part-noise {
     grid-column: span 3;
   }
-  .lp-part-server,
-  .lp-part-themes {
+  .lp-part-server {
     grid-column: 1 / -1;
   }
+  .lp-themes-try {
+    --app: var(--width);
+    grid-template-columns: minmax(0, 1fr);
+  }
   .lp-swatches {
-    grid-template-columns: repeat(5, minmax(0, 1fr));
+    grid-template-columns: repeat(4, minmax(0, 1fr));
   }
 }
 @media (max-width: 759px) {
@@ -555,21 +560,22 @@
     grid-column: 1 / -1;
   }
   .lp-swatches {
-    grid-auto-columns: 116px;
+    grid-auto-columns: max-content;
     grid-auto-flow: column;
     grid-template-rows: auto auto;
     grid-template-columns: none;
-    margin: 0 -22px;
-    padding: 6px 22px 8px;
+    margin: 0 calc(-1 * var(--gutter));
+    padding: 0 var(--gutter) 8px;
     overflow-x: auto;
   }
-  .lp-squares {
-    --columns: 32;
-    --rows: 32;
-    --gap: 2px;
+  .lp-swatches .lp-swatch {
+    padding-right: 14px;
   }
-  .lp-memory dl {
-    flex-direction: column;
+  .lp-machines {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .lp-squares {
+    --gap: 1px;
   }
   .lp-compare table,
   .lp-compare tbody,

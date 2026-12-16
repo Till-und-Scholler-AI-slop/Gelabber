@@ -1,7 +1,7 @@
 // The landing page's first scene. Its stage stays pinned while the page
-// scrolls through five stretches: the app rises and lies flat; it rests, to
-// be used; Mira's Live grows out of it until it fills the window; a line
-// divides it into 720p and 4K; and that rests too, the line free to move.
+// scrolls through five stretches: the app rises; it rests, to be used;
+// Mira's Live grows out of it until it fills the window; a line divides it
+// into 720p and 4K; and that rests too, the line free to move.
 
 import type { Screen } from "./player.ts";
 import { play } from "./player.ts";
@@ -10,10 +10,9 @@ import { ease, share } from "./scrub.ts";
 
 type Box = { x: number; y: number; w: number; h: number };
 
-const TILT_DEG = 17;
-/** How far the app lies from the window's top once it is flat, in px. */
+/** How far the app rests from the window's top, in px. */
 const MARGIN = 74;
-/** The stretches after the app lies flat, in heights of the window. */
+/** The stretches after the app has risen, in heights of the window. */
 const REST = 0.55;
 const DIVE = 1;
 const DIVIDE = 0.6;
@@ -35,7 +34,7 @@ export function opening(section: HTMLElement, screens: Screen[]): Scene {
   const column = one(".lp-column");
   const app = one(".lp-app");
   const demo = one("[data-demo]");
-  const source = one('.ga-live[data-person="mira"] canvas');
+  const source = one('[data-live-of="mira"] canvas');
   const quality = one("[data-quality]");
   const line = one<HTMLInputElement>('.lp-quality input[type="range"]');
   const inDemo = screens.filter(({ canvas }) => demo.contains(canvas));
@@ -91,8 +90,7 @@ export function opening(section: HTMLElement, screens: Screen[]): Scene {
     },
     /** Back to the still page of a visitor who wants no motion. */
     still() {
-      for (const element of [column, app, quality])
-        element.removeAttribute("style");
+      for (const element of [column, quality]) element.removeAttribute("style");
       for (const screen of screens) screen.paused = false;
       quality.removeAttribute("data-open");
       divide(50);
@@ -101,12 +99,7 @@ export function opening(section: HTMLElement, screens: Screen[]): Scene {
       const scrolled = progress * travel();
       const height = stage.offsetHeight;
       const width = stage.offsetWidth;
-      const flat = ease(share(scrolled, 0, rise));
       column.style.transform = `translateY(${-Math.min(scrolled, rise)}px)`;
-      app.style.transform =
-        flat < 1
-          ? `rotateX(${(1 - flat) * TILT_DEG}deg) scale(${0.94 + flat * 0.06})`
-          : "";
 
       const start = rise + REST * height;
       const dive = ease(share(scrolled, start, start + DIVE * height));

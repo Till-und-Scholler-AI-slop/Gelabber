@@ -18,6 +18,9 @@ export type PlainKey = {
 
 export type LandingTexts = TFunction<typeof landing.de>;
 
+/** What someone wrote in the landing page's app. */
+export type ChatKey = Extract<keyof typeof landing.de, `demo.chat.${string}`>;
+
 export function textsIn(locale: Locale): (key: PlainKey) => string {
   return (key) => translateIn(locale, publicPages, key);
 }

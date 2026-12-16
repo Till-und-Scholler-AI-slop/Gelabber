@@ -1,5 +1,5 @@
-/* Open source, the terminal (Host.tsx) and the door at the end
-   (Ending.tsx). */
+/* Open source, the two places Gelabber runs (Host.tsx), and the free place
+   at the end (Ending.tsx). */
 
 .lp-open {
   display: grid;
@@ -24,32 +24,96 @@
   color: var(--lr-muted);
   font-size: 16px;
 }
-.lp-open p,
-.lp-host-text > p {
-  max-width: 32em;
-  margin-top: 18px;
-  color: var(--lr-muted);
-  font-size: clamp(1.06rem, 1.5vw, 1.3rem);
-  line-height: 1.45;
-}
-.lp-open .lp-button,
-.lp-host-text > .lp-button {
+.lp-open .lp-button {
   margin-top: 26px;
 }
-.lp-host {
+
+/* Our server and the visitor's own. Ours is the brightest thing on the
+   page: that one can start there at once is easily missed. */
+.lp-places {
   display: grid;
-  grid-template-columns: minmax(0, 5fr) minmax(0, 7fr);
+  gap: 14px;
+  margin-top: clamp(28px, 5svh, 52px);
+}
+.lp-place {
+  display: grid;
+  grid-template-columns: minmax(0, 5fr) minmax(0, 8fr);
   align-items: center;
-  gap: clamp(28px, 5vw, 72px);
+  gap: clamp(26px, 4vw, 60px);
+  padding: clamp(22px, 3vw, 44px);
+  border-radius: 20px;
 }
-.lp-host-text > .lp-hosted {
-  margin-top: 30px;
-  font-size: 17px;
+.lp-place h3 {
+  font-size: clamp(1.9rem, 3.4vw, 3rem);
+  font-weight: 670;
+  line-height: 1.05;
 }
-.lp-hosted a {
-  color: var(--lr-accent-text);
-  font-weight: 600;
-  text-underline-offset: 3px;
+.lp-place p {
+  max-width: 22em;
+  margin-top: 14px;
+  font-size: clamp(1.06rem, 1.4vw, 1.2rem);
+  line-height: 1.45;
+}
+.lp-place-ours {
+  background: var(--lr-accent);
+  color: var(--lr-accent-ink);
+}
+.lp-address {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  height: clamp(62px, 7vw, 92px);
+  padding: 0 clamp(20px, 2.4vw, 32px);
+  border-radius: 99px;
+  background: color-mix(in srgb, var(--lr-accent) 18%, #fff);
+  color: #17191a;
+  font-family: var(--display);
+  font-size: clamp(1.6rem, 3.4vw, 3rem);
+  font-weight: 670;
+  letter-spacing: -0.035em;
+  text-decoration: none;
+}
+.lp-address svg {
+  flex-shrink: 0;
+  width: 20px;
+  height: 20px;
+}
+.lp-address svg:last-child {
+  width: 26px;
+  height: 26px;
+  margin-left: auto;
+  transition: transform 200ms cubic-bezier(0.2, 0.7, 0.1, 1);
+}
+.lp-address:hover svg:last-child {
+  transform: translateX(4px);
+}
+.lp-place-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin-top: 16px;
+}
+.lp-place-ours .lp-button {
+  background: color-mix(in srgb, var(--lr-accent-ink) 13%, transparent);
+}
+.lp-place-ours .lp-button:hover {
+  background: color-mix(in srgb, var(--lr-accent-ink) 20%, transparent);
+}
+.lp-place-ours .lp-button-ink {
+  background: var(--lr-accent-ink);
+  color: var(--lr-accent);
+}
+.lp-place-ours .lp-button-ink:hover {
+  background: color-mix(in srgb, var(--lr-accent-ink) 86%, var(--lr-accent));
+}
+.lp-place-yours {
+  background: var(--raised);
+}
+.lp-place-yours p {
+  color: var(--lr-muted);
+}
+.lp-place-yours .lp-button {
+  margin-top: 24px;
 }
 
 /* A terminal is dark on every page. */
@@ -59,7 +123,7 @@
   background: #101214;
   box-shadow:
     0 0 0 1px rgb(255 255 255 / 0.1),
-    0 24px 60px rgb(0 0 0 / 0.34);
+    0 12px 32px rgb(0 0 0 / 0.22);
   color: #d6dadd;
 }
 .lp-terminal button {
@@ -109,7 +173,7 @@
   display: none;
 }
 .lp-terminal pre {
-  height: 25.2em;
+  height: 28.5em;
   padding: 14px 16px;
   overflow: auto;
   font: 400 13.5px / 1.55 var(--public-mono);
@@ -135,10 +199,6 @@
 .lp-line:not([data-command]) b {
   color: #86d49b;
   font-weight: 400;
-}
-.lp-line:not([data-command]) i {
-  color: #7fb3ee;
-  font-style: normal;
 }
 .lp-line[data-waiting] b {
   font-weight: 600;
@@ -179,80 +239,165 @@
   background: #2f353a;
 }
 
+/* A call with a free place in its middle. `--away` is how far the Lives
+   still are from their places (client/passing.ts). */
 .lp-ending {
-  --open: 1;
-  position: relative;
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) auto;
-  align-items: center;
-  gap: 40px clamp(40px, 8vw, 130px);
-  min-height: 100svh;
+  --away: 0;
   margin-top: clamp(88px, 15svh, 168px);
-  padding: 0 max(var(--gutter), (100vw - 1240px) / 2);
   overflow: clip;
 }
-.lp-ending-text {
+.lp-room {
+  display: grid;
+  grid-template:
+    "mira free jonas" auto
+    "tom free ada" auto / minmax(0, 1fr) minmax(0, 1.5fr) minmax(0, 1fr);
+  gap: 14px;
+  width: min(1640px, 100vw - 2 * var(--gutter));
+  margin: 0 auto;
+}
+.lp-room > * {
+  border-radius: 18px;
+  overflow: hidden;
+}
+.lp-room > [aria-hidden] {
   position: relative;
-  z-index: 1;
-  order: -1;
-  padding-block: 72px;
+  aspect-ratio: 4 / 3;
+  background: #0b0c0d;
+  opacity: calc(1 - var(--away) * 0.8);
+  transform: translate(
+      calc(var(--away) * var(--from) * 70%),
+      calc(var(--away) * var(--drop) * 34%)
+    )
+    rotate(calc(var(--away) * var(--from) * 5deg));
 }
-.lp-ending h2 {
-  font-size: clamp(3.4rem, 10.2vw, 9.4rem);
-  font-weight: 720;
-  letter-spacing: -0.05em;
-  line-height: 0.9;
+.lp-room-mira {
+  --from: -1;
+  --drop: -1;
+  grid-area: mira;
 }
-.lp-ending-text > .lp-button {
-  margin-top: 34px;
+.lp-room-jonas {
+  --from: 1;
+  --drop: -1;
+  grid-area: jonas;
 }
-.lp-ending h3 {
-  margin-top: 46px;
-  font-family: var(--lr-font);
+.lp-room-tom {
+  --from: -1;
+  --drop: 1;
+  grid-area: tom;
+}
+.lp-room-ada {
+  --from: 1;
+  --drop: 1;
+  grid-area: ada;
+}
+/* Cut at the sides: a canvas draws all of its picture into its box. */
+.lp-room > [aria-hidden] > :is(img, canvas) {
+  position: absolute;
+  top: 0;
+  left: 50%;
+  width: auto;
+  max-width: none;
+  height: 100%;
+  aspect-ratio: 16 / 9;
+  transform: translateX(-50%);
+}
+.lp-room > [aria-hidden] > span {
+  position: absolute;
+  bottom: 14px;
+  left: 14px;
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  padding: 5px 14px 5px 5px;
+  border-radius: 99px;
+  background: rgb(12 14 16 / 0.82);
+  color: #fff;
   font-size: 15px;
-  font-stretch: 100%;
   font-weight: 600;
-  letter-spacing: 0;
+}
+.lp-room .ga-avatar {
+  width: 30px;
+  height: 30px;
+}
+.lp-place-free {
+  grid-area: free;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: clamp(24px, 4svh, 40px);
+  padding: 24px;
+  background: var(--raised);
+  text-align: center;
+}
+.lp-place-free h2 {
+  max-width: 7em;
+  font-size: clamp(2.5rem, 5.2vw, 5.4rem);
+  font-weight: 700;
+  letter-spacing: -0.042em;
+  line-height: 0.98;
+}
+.lp-place-free .lp-button {
+  min-height: 54px;
+  padding: 0 28px;
+  font-size: 18px;
+}
+
+.lp-get {
+  width: var(--width);
+  margin: 0 auto;
+  padding-top: clamp(72px, 12svh, 128px);
 }
 .lp-downloads {
-  max-width: 560px;
-  margin-top: 10px;
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  align-items: start;
+  gap: 14px;
+  margin-top: clamp(24px, 4svh, 40px);
   padding: 0;
-  border-top: 1px solid var(--lr-border-strong);
   list-style: none;
 }
 .lp-downloads li {
-  border-bottom: 1px solid var(--lr-border);
+  border-radius: 16px;
+  background: var(--raised);
 }
 .lp-downloads :is(a, summary) {
-  display: flex;
-  align-items: baseline;
-  justify-content: space-between;
-  gap: 16px;
-  padding: 13px 10px 13px 2px;
+  display: block;
+  min-height: 112px;
+  padding: 20px;
+  border-radius: 16px;
   cursor: pointer;
   list-style: none;
   text-decoration: none;
-  transition: padding 180ms cubic-bezier(0.2, 0.7, 0.1, 1);
+  transition: background-color 140ms;
 }
 .lp-downloads summary::-webkit-details-marker {
   display: none;
 }
 .lp-downloads :is(a, summary):hover {
-  padding-left: 10px;
-  background: color-mix(in srgb, var(--lr-text) 5%, transparent);
+  background: color-mix(in srgb, var(--lr-text) 6%, transparent);
+}
+.lp-downloads strong {
+  display: block;
+  font-size: 18px;
 }
 .lp-downloads span {
+  display: block;
+  margin-top: 4px;
   color: var(--lr-muted);
   font-size: 15px;
-  text-align: right;
+  line-height: 1.35;
 }
-.lp-downloads [data-yours] strong {
-  color: var(--lr-accent-text);
+.lp-downloads [data-yours] {
+  background: var(--lr-accent);
+  color: var(--lr-accent-ink);
+}
+.lp-downloads [data-yours] span {
+  color: inherit;
 }
 .lp-downloads code {
   display: block;
-  margin: 0 0 14px;
+  margin: 0 14px 14px;
   padding: 12px 14px;
   border-radius: 10px;
   background: #101214;
@@ -261,120 +406,18 @@
   overflow-wrap: anywhere;
   user-select: all;
 }
-.lp-small {
-  margin-top: 12px;
-  color: var(--lr-muted);
-  font-size: 14px;
-}
-
-/* The door: hinged on the right, open toward the visitor, the call behind
-   it. */
-.lp-door {
-  --door: min(80svh, 780px);
-  position: relative;
-  align-self: end;
-  width: calc(var(--door) * 0.48);
-  height: var(--door);
-  margin-right: calc(var(--door) * 0.26);
-  perspective: calc(var(--door) * 2.6);
-  perspective-origin: 20% 46%;
-}
-.lp-door::before {
-  position: absolute;
-  inset: -16px -16px 0;
-  border: 16px solid color-mix(in srgb, var(--lr-text) 16%, var(--page));
-  border-bottom: 0;
-  background: var(--lr-accent);
-  content: "";
-}
-/* The floor it stands on runs to both sides of the window. */
-.lp-door::after {
-  position: absolute;
-  bottom: 0;
-  left: -100vw;
-  width: 200vw;
-  height: 1px;
-  background: var(--lr-border-strong);
-  content: "";
-}
-.lp-door-room {
-  position: absolute;
-  inset: 0;
-  display: grid;
-  grid-template-rows: repeat(4, 1fr);
-  gap: 10px;
-  padding: 12px;
-  background: linear-gradient(
-    color-mix(in srgb, var(--lr-accent) 30%, #fff),
-    var(--lr-accent)
-  );
-  overflow: hidden;
-}
-.lp-door-room span {
-  position: relative;
-  border-radius: 10px;
-  overflow: hidden;
-}
-.lp-door-room :is(img, canvas) {
-  position: absolute;
-  inset: 0;
-  width: 100%;
-  height: 100%;
-  object-fit: cover;
-}
-.lp-door-leaf {
-  position: absolute;
-  inset: 0;
-  display: grid;
-  grid-template-rows: 5fr 4fr;
-  gap: 5%;
-  padding: 11% 13%;
-  background: var(--lr-surface);
-  box-shadow: inset 0 0 0 1px var(--lr-border);
-  transform: rotateY(calc(var(--open) * 119deg));
-  transform-origin: 100% 50%;
-}
-.lp-door-leaf i {
-  border-radius: 3px;
-  box-shadow:
-    inset 0 0 0 1px var(--lr-border-strong),
-    inset 0 10px 24px rgb(0 0 0 / 0.1);
-}
-.lp-door-leaf b {
-  position: absolute;
-  top: 53%;
-  left: 5%;
-  width: 6.5%;
-  aspect-ratio: 1;
-  border-radius: 50%;
-  background: var(--lr-accent);
-  box-shadow: 0 2px 5px rgb(0 0 0 / 0.4);
-}
-/* The light that falls out of it, over the text's side of the floor. */
-.lp-door-light {
-  position: absolute;
-  right: 0;
-  bottom: 0;
-  width: 210%;
-  height: 100%;
-  background: radial-gradient(
-    ellipse 100% 100% at 100% 62%,
-    color-mix(in srgb, var(--lr-accent) 46%, transparent),
-    transparent 72%
-  );
-  opacity: calc(var(--open) * 0.75);
-  pointer-events: none;
-}
-
 @media (max-width: 999px) {
-  .lp-host,
+  .lp-place,
   .lp-open {
     grid-template-columns: minmax(0, 1fr);
+  }
+  .lp-downloads {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 }
 @media (max-width: 759px) {
   .lp-terminal pre {
-    height: 27em;
+    height: 31em;
     padding: 12px;
     font-size: min(12px, 2.85vw);
   }
@@ -385,17 +428,31 @@
   .lp-terminal-keys button {
     min-height: 44px;
   }
-  .lp-ending {
+  .lp-room {
+    grid-template:
+      "mira jonas" auto
+      "free free" auto
+      "tom ada" auto / minmax(0, 1fr) minmax(0, 1fr);
+    gap: 8px;
+  }
+  .lp-place-free {
+    padding: 52px 16px;
+  }
+  .lp-room > [aria-hidden] > span {
+    bottom: 8px;
+    left: 8px;
+    font-size: 14px;
+  }
+  .lp-room .ga-avatar {
+    width: 24px;
+    height: 24px;
+  }
+  .lp-downloads {
     grid-template-columns: minmax(0, 1fr);
-    gap: 0;
+    gap: 8px;
   }
-  .lp-ending-text {
-    order: 1;
-    padding-block: 48px 64px;
-  }
-  .lp-door {
-    --door: 62svh;
-    justify-self: center;
-    margin-top: 32px;
+  .lp-downloads :is(a, summary) {
+    min-height: 0;
+    padding: 16px 18px;
   }
 }

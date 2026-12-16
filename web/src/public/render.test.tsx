@@ -7,7 +7,7 @@ import { landing } from "../i18n/catalogs/landing.ts";
 import { public as publicPages } from "../i18n/catalogs/public.ts";
 import { LINUX_TARBALL_URL, WINDOWS_SETUP_URL } from "../pwa/desktopRelease.ts";
 import { KEY } from "./keys.ts";
-import { HOSTED_SIGN_UP, SOURCES } from "./landing/facts.ts";
+import { HOSTED, SOURCES } from "./landing/facts.ts";
 import { markerLines, renderPublicTemplates } from "./render.tsx";
 
 const BUILT = {
@@ -47,7 +47,7 @@ const PUBLIC_URLS = [
 const OUTSIDE: readonly string[] = [
   LINUX_TARBALL_URL,
   WINDOWS_SETUP_URL,
-  HOSTED_SIGN_UP,
+  ...Object.values(HOSTED),
   ...Object.values(SOURCES),
 ];
 
@@ -200,7 +200,7 @@ describe("public page templates", () => {
       expect(html).toMatch(
         new RegExp(`<a[^>]*href="#download"[^>]*>${text["nav.download"]}</a>`),
       );
-      const ending = html.slice(html.indexOf('id="download"'));
+      const ending = html.slice(html.indexOf('class="lp-ending"'));
       for (const href of [WINDOWS_SETUP_URL, LINUX_TARBALL_URL, "/register"])
         expect(anchors(ending)).toContain(href);
     },
