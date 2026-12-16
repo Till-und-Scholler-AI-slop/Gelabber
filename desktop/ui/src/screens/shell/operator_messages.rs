@@ -658,7 +658,11 @@ mod tests {
             _ => workspace(method, path),
         });
         let mut h = launcher(&api, "/d");
-        wait_for(&mut h, "the read", |_| api.saw("GET /me/operator-messages"));
+        // `push` reaches open sockets only: a frame pushed before the socket
+        // is up is lost.
+        wait_for(&mut h, "the read and the socket", |_| {
+            api.saw("GET /me/operator-messages") && !api.gateway.sent_by_app().is_empty()
+        });
         *current.lock() = answer(Value::Null, two());
         api.gateway.push(json!({"op": "om", "m": {
             "id": "00000000-0000-4000-8000-0000000000e2",
