@@ -395,7 +395,9 @@ pub(super) fn receives(
         return Err(SfuError::Forbidden);
     }
     // Muted by one: their microphone reaches nobody. It is taken, not
-    // refused, because apps before v0.20 send it on every seat.
+    // refused, because apps before v0.20 send it on every seat. Serves
+    // apps before v0.20; remove in v0.21, when the API folds the mute into
+    // `a` and the microphone is refused at `produce`.
     if pubn.kind == SourceKind::Mic && pubn.peer.authority.claim.m {
         return Err(SfuError::Forbidden);
     }

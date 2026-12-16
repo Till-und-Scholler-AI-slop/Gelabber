@@ -83,7 +83,8 @@ async fn issue_ticket(
             v: member.can(Permission::Camera),
             h: !moderated.deafened,
             // Not `a`: an app before v0.20 sends its microphone on every seat
-            // and would rebuild the seat on each refusal (GEL-145).
+            // and would rebuild the seat on each refusal (GEL-145). Serves
+            // apps before v0.20; remove in v0.21: `a` false while muted.
             m: moderated.muted,
         },
         &session,
