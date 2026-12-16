@@ -75,6 +75,11 @@ export const isMessage: Check<Message> = (value): value is Message =>
   absentOr(value.created_order, count) &&
   absentOr(value.dropped_mentions, texts);
 
+/** A running pause of joins (GEL-157), or none. */
+const isJoinsPauseOrNull = (value: unknown) =>
+  value === null ||
+  (record(value) && textOrNull(value.until) && flag(value.dms));
+
 export const isServer: Check<Server> = (value): value is Server =>
   record(value) &&
   text(value.id) &&
@@ -86,7 +91,9 @@ export const isServer: Check<Server> = (value): value is Server =>
   texts(value.permissions) &&
   texts(value.member_permissions) &&
   flag(value.blocked) &&
-  absentOr(value.timeout_until, textOrNull);
+  absentOr(value.timeout_until, textOrNull) &&
+  absentOr(value.waiting_until, textOrNull) &&
+  absentOr(value.joins_pause, isJoinsPauseOrNull);
 
 const isCategory: Check<Category> = (value): value is Category =>
   record(value) &&

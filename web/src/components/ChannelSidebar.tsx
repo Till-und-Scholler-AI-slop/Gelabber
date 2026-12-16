@@ -40,7 +40,7 @@ import {
   type VoiceFlags,
 } from "../voice/roster.ts";
 import { liveSentence } from "../voice/roomSummary.ts";
-import { can, seesChannels } from "../servers/permissions.ts";
+import { can, mayPauseJoins, seesChannels } from "../servers/permissions.ts";
 import { useHoldMenu } from "./useHoldMenu.ts";
 import { rowMenuKeys } from "./rowMenuTrigger.ts";
 import { copyLink } from "./copyLink.ts";
@@ -90,6 +90,7 @@ import {
   MicOffIcon,
   LinkIcon,
   MoreIcon,
+  PauseIcon,
   PencilIcon,
   PhoneIcon,
   PlusIcon,
@@ -103,6 +104,7 @@ import { MemberProfileDialog } from "./MemberProfileDialog.tsx";
 import { LocallyMutedIcon } from "./UserVolumeControl.tsx";
 import { InviteDialog } from "./InviteDialog.tsx";
 import { useLeaveFromMenu } from "../servers/leave.ts";
+import { PauseJoinsDialog } from "../servers/JoinsPause.tsx";
 import { confirmAction } from "./confirm.ts";
 import {
   CategoryDialog,
@@ -187,8 +189,9 @@ function sidebarRowHeight(row: SidebarRow | undefined, touch: boolean): number {
 /**
  * The entries of the server menu: invite for those who may, notifications,
  * creating channels and categories for those who may, the settings (or the
- * member list) with the open flags for their moderators, and for everyone
- * but the owner reporting the server and, last and red, leaving.
+ * member list) with the open flags for their moderators, pausing joins for
+ * moderators (GEL-157), and for everyone but the owner reporting the server
+ * and, last and red, leaving.
  */
 export function ServerMenuItems({
   server,
@@ -197,6 +200,7 @@ export function ServerMenuItems({
   onNotifications,
   onCreateChannel,
   onCreateCategory,
+  onPauseJoins,
   onReport,
   onLeave,
 }: {
@@ -206,6 +210,7 @@ export function ServerMenuItems({
   onNotifications: () => void;
   onCreateChannel: () => void;
   onCreateCategory: () => void;
+  onPauseJoins: () => void;
   onReport: () => void;
   onLeave: () => void;
 }) {
@@ -269,6 +274,16 @@ export function ServerMenuItems({
           </Badge>
         ) : null}
       </Link>
+      {mayPauseJoins(server) ? (
+        <button
+          type="button"
+          className="shell-menu-item"
+          onClick={onPauseJoins}
+        >
+          <PauseIcon size={16} />
+          {t("serverMenu.pauseJoins")}
+        </button>
+      ) : null}
       {server.role !== "owner" && !preview ? (
         <>
           <button type="button" className="shell-menu-item" onClick={onReport}>
@@ -321,6 +336,7 @@ export function ChannelSidebar({
   const [categoryDialog, setCategoryDialog] =
     useState<CategoryDialogState | null>(null);
   const [inviting, setInviting] = useState(false);
+  const [pausing, setPausing] = useState(false);
   const [profileId, setProfileId] = useState<string | null>(null);
   const serverMenu = useMenuDetails();
   const serverMuted = useServerMuted(server.id);
@@ -383,6 +399,7 @@ export function ChannelSidebar({
               onCreateCategory={() =>
                 fromDrawer(() => setCategoryDialog({ mode: "create" }))
               }
+              onPauseJoins={() => fromDrawer(() => setPausing(true))}
               onReport={() =>
                 fromDrawer(() =>
                   openReport({
@@ -462,6 +479,11 @@ export function ChannelSidebar({
                 server={server}
                 open={inviting}
                 onClose={() => setInviting(false)}
+              />
+              <PauseJoinsDialog
+                serverId={server.id}
+                open={pausing}
+                onClose={() => setPausing(false)}
               />
               {profileId ? (
                 <MemberProfileDialog

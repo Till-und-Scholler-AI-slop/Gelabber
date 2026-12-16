@@ -47,6 +47,7 @@ import type {
   CreateRoleInput,
   Invite,
   InvitePreview,
+  JoinsPause,
   Member,
   Permission,
   RoleMembersChange,
@@ -303,6 +304,62 @@ export function useSaveServerSafety(serverId: string) {
   });
 }
 
+/** Shows a pause of joins (GEL-157), or its end, at once in the list
+ * and the detail; the `{"k":"a"}` that follows reads both again. */
+function setJoinsPause(
+  client: QueryClient,
+  ctx: { userId: string; generation: number },
+  serverId: string,
+  pause: JoinsPause | null,
+): void {
+  patchList(client, ctx.userId, ctx.generation, (rows) =>
+    rows.map((row) =>
+      row.id === serverId ? { ...row, joins_pause: pause } : row,
+    ),
+  );
+  patchDetail(client, ctx.userId, ctx.generation, serverId, (detail) => ({
+    ...detail,
+    joins_pause: pause,
+  }));
+}
+
+/** Pauses every way into the server (GEL-157), or replaces the pause. */
+export function usePauseJoins(serverId: string) {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: (input: remote.PauseInput) =>
+      remote.pauseJoins(serverId, input),
+    onMutate: () => takeStamp(),
+    onSuccess: (pause, _input, ctx) => {
+      if (!stampHolds(ctx)) return;
+      setJoinsPause(client, ctx, serverId, pause);
+      refreshAudit(client, ctx, serverId);
+    },
+    onError: (error, _input, ctx) => {
+      if (!stampHolds(ctx)) return;
+      notifyError(error, translate(servers, "error.joinsNotPaused"));
+    },
+  });
+}
+
+/** Ends the pause of joins now. */
+export function useResumeJoins(serverId: string) {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: () => remote.resumeJoins(serverId),
+    onMutate: () => takeStamp(),
+    onSuccess: (_data, _input, ctx) => {
+      if (!stampHolds(ctx)) return;
+      setJoinsPause(client, ctx, serverId, null);
+      refreshAudit(client, ctx, serverId);
+    },
+    onError: (error, _input, ctx) => {
+      if (!stampHolds(ctx)) return;
+      notifyError(error, translate(servers, "error.joinsNotResumed"));
+    },
+  });
+}
+
 /** The audit log (GEL-140), a page at a time, newest first. */
 export function useAuditLog(serverId: string, filter: AuditFilter) {
   const userId = useUserId();
@@ -346,6 +403,8 @@ function toListItem(detail: ServerDetail): Server {
     member_permissions,
     blocked,
     timeout_until,
+    waiting_until,
+    joins_pause,
   } = detail;
   return {
     id,
@@ -358,6 +417,8 @@ function toListItem(detail: ServerDetail): Server {
     member_permissions,
     blocked,
     timeout_until,
+    waiting_until,
+    joins_pause,
   };
 }
 

@@ -88,6 +88,8 @@ pub fn failure_text(op: &str) -> Option<&'static str> {
         "unban" => servers::error_member_not_unbanned(),
         "timeout" => servers::error_member_not_timed_out(),
         "lift_timeout" => servers::error_timeout_not_lifted(),
+        "pause_joins" => servers::error_joins_not_paused(),
+        "resume_joins" => servers::error_joins_not_resumed(),
         "edit" => chat::row_edit_failed(),
         "delete" => chat::delete_failed(),
         "react" => chat::reactions_not_saved(),

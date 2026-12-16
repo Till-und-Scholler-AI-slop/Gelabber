@@ -57,6 +57,20 @@ describe("sendFailure (#581)", () => {
     );
   });
 
+  // GEL-157: a send while the server refuses it for a waiting period.
+  it("says how long a new member still waits, and the generic line without it", () => {
+    const until = new Date(Date.now() + 10 * 60_000).toISOString();
+    const waiting = (body: Record<string, unknown>) =>
+      new ApiError("waiting_period", 403, "server text", {}, null, body);
+    expect(sendFailure(waiting({ until }), "bind", false)).toEqual({
+      text: "Du kannst in 10 Minuten schreiben.",
+      retry: true,
+    });
+    expect(sendFailureText(waiting({}), "bind", false)).toBe(
+      "Du kannst auf diesem Server bald schreiben.",
+    );
+  });
+
   it("names the wait on a 429, for GIFs and for other sends", () => {
     setLocale("en", { persist: false });
     expect(

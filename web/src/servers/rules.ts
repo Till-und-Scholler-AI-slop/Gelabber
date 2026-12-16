@@ -103,14 +103,22 @@ export function validateRoleName(
   return null;
 }
 
-/** The Safety form as typed (GEL-154): the limit as text, one word a line. */
-export type SafetyForm = { mention_limit: string; blocked_name_words: string };
+/** The Safety form as typed (GEL-154): the limit as text, one word a
+ * line; the waiting period and account age (GEL-157) as chosen. */
+export type SafetyForm = {
+  mention_limit: string;
+  blocked_name_words: string;
+  wait_minutes: ServerSafetyInput["wait_minutes"];
+  min_account_age_days: ServerSafetyInput["min_account_age_days"];
+};
 
 export function safetyFormOf(safety: ServerSafetyInput): SafetyForm {
   return {
     mention_limit:
       safety.mention_limit === null ? "" : String(safety.mention_limit),
     blocked_name_words: safety.blocked_name_words.join("\n"),
+    wait_minutes: safety.wait_minutes,
+    min_account_age_days: safety.min_account_age_days,
   };
 }
 
@@ -147,5 +155,12 @@ export function safetyInput(
     errors.blocked_name_words = "invalid";
   return Object.keys(errors).length > 0
     ? { errors }
-    : { input: { mention_limit, blocked_name_words: words } };
+    : {
+        input: {
+          mention_limit,
+          blocked_name_words: words,
+          wait_minutes: form.wait_minutes,
+          min_account_age_days: form.min_account_age_days,
+        },
+      };
 }

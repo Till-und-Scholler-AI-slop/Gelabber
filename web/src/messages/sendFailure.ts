@@ -41,6 +41,8 @@ const PASSING: readonly ApiErrorCode[] = [
   "upstream_quota",
   "unauthenticated",
   "csrf_invalid",
+  // A pause of new direct messages (GEL-157) ends.
+  "dms_paused",
 ];
 
 export function sendFailure(
@@ -107,8 +109,9 @@ export function sendFailure(
   // Over the server's mention limit: "Bearbeiten" takes it back to trim.
   if (error.code === "too_many_mentions")
     return { text: apiErrorMessage(error), retry: false };
-  // A timeout (GEL-113) names its end, after which the same send goes.
-  if (error.code === "timed_out")
+  // A timeout (GEL-113) or a waiting period (GEL-157) names its end, after
+  // which the same send goes.
+  if (error.code === "timed_out" || error.code === "waiting_period")
     return { text: apiErrorMessage(error), retry: true };
   if (FINAL.includes(error.code))
     return { text: errorMessage(error.code), retry: false };

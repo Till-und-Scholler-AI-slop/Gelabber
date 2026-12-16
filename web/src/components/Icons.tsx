@@ -532,6 +532,15 @@ export function WarningIcon(props: IconProps) {
   );
 }
 
+/** Two bars: "Beitritte pausieren" (GEL-157). */
+export function PauseIcon(props: IconProps) {
+  return (
+    <svg {...base(props)}>
+      <path d="M9 5v14M15 5v14" />
+    </svg>
+  );
+}
+
 /** A shield: "An Moderation melden" (GEL-136). */
 export function ShieldIcon(props: IconProps) {
   return (

@@ -67,7 +67,11 @@ export function InvitePage() {
       />
     ) : (
       <section className="lr-auth-card">
-        <h1>{t("invite.loadFailed")}</h1>
+        <h1>
+          {failure === "joins_paused"
+            ? t("invite.joinsPausedTitle")
+            : t("invite.loadFailed")}
+        </h1>
         <p role="alert" className="auth-lead">
           {errorText(join.error ?? preview.error)}
         </p>

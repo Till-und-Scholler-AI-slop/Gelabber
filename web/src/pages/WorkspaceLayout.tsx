@@ -54,6 +54,7 @@ import { useReadState, useReadingChannel } from "../messages/readState.ts";
 import { unreadMark } from "../messages/unreadIndicators.ts";
 import { forgetServer, useServer, useServers } from "../servers/queries.ts";
 import { BlockedServerNotice } from "../servers/BlockedServerNotice.tsx";
+import { JoinsPauseBanner } from "../servers/JoinsPause.tsx";
 import { PreviewBanner } from "../servers/PreviewBanner.tsx";
 import { SettingsSidebar } from "./UserSettingsPage.tsx";
 import { OperatorSidebar } from "../operator/OperatorSidebar.tsx";
@@ -177,7 +178,8 @@ function WorkspaceFrame({
   dmActive?: boolean;
   /** Takes the place of the routed page (a blocked server's notice). */
   main?: ReactNode;
-  /** Over the page: a role preview's strip (GEL-110). */
+  /** Over the page: a role preview's strip (GEL-110), a pause of joins
+   * (GEL-157). */
   banner?: ReactNode;
 }) {
   const t = useT(shell);
@@ -372,7 +374,14 @@ function SelectedServer({
     <WorkspaceFrame
       serverId={serverId}
       place={server ?? listed ?? "Gelabber"}
-      banner={server ? <PreviewBanner server={server} /> : null}
+      banner={
+        server ? (
+          <>
+            <PreviewBanner server={server} />
+            <JoinsPauseBanner server={server} />
+          </>
+        ) : null
+      }
       sidebar={
         server ? (
           <ChannelSidebar server={server} activeChannelId={channelId} />

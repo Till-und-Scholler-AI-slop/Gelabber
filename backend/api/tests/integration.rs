@@ -56,6 +56,7 @@ mod read_sync;
 mod replies;
 mod reports;
 mod roles;
+mod safety_raid;
 mod server_audit;
 mod server_icons;
 mod servers;

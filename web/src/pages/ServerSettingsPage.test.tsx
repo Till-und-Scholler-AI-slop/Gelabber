@@ -894,6 +894,8 @@ describe("Sicherheit (GEL-154)", () => {
     fixture.safety = {
       mention_limit: 20,
       blocked_name_words: ["spam", "bot"],
+      wait_minutes: null,
+      min_account_age_days: null,
       flagged_members: ["lena", "mira"],
     };
   });

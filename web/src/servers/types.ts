@@ -47,13 +47,29 @@ export type Server = {
   /** The end of the caller's own timeout here (GEL-113): until then they
    * do not write, react or join voice, while `permissions` still lists
    * what their roles grant. An end that has passed means nothing
-   * (`activeTimeout`). Absent from a server before v0.20 (remove in
+   * (`activeHold`). Absent from a server before v0.20 (remove in
    * v0.21). */
   timeout_until?: string | null;
   /** The block's reason, end and contact while `blocked` (GEL-176).
    * Optional: lists cached before the field existed lack it. */
   block?: Measure | null;
+  /** The end of the caller's waiting period as a new member (GEL-157):
+   * until then, as with a timeout, they do not write, react or join voice.
+   * `null` when they do not wait (`activeHold`). Absent from a server
+   * before v0.20 (remove in v0.21). */
+  waiting_until?: string | null;
+  /** The running pause of joins (GEL-157), sent only to holders of
+   * `manage_server` or `moderate_members`; `null` for everyone else and
+   * when none runs. A pause whose `until` has passed means nothing
+   * (`activeJoinsPause`). Absent before v0.20 (remove in v0.21). */
+  joins_pause?: JoinsPause | null;
 };
+
+/** A pause of every way into a server (GEL-157): invites, the directory
+ * and join requests, and with `dms` new direct messages between its
+ * members who are not friends. `until: null` lasts until a moderator
+ * resumes joins. */
+export type JoinsPause = { until: string | null; dms: boolean };
 
 /** A category carries a channel's two role lists (GEL-95): new channels in
  * it start with them, and "Auch auf … übertragen" sets them on its
@@ -281,11 +297,25 @@ export type ServerSafetyInput = {
   mention_limit: number | null;
   /** Stored trimmed and lower-case; a name containing one cannot join. */
   blocked_name_words: string[];
+  /** How long a new member waits before writing, reacting or joining
+   * voice (GEL-157); `null` for no wait. */
+  wait_minutes: WaitMinutes | null;
+  /** How old an account must be before its member may write, react or
+   * join voice (GEL-157); `null` for any age. */
+  min_account_age_days: AccountAgeDays | null;
 };
+
+/** The waiting periods a server may set (GEL-157): 5 and 10 minutes, an
+ * hour, a day. */
+export type WaitMinutes = 5 | 10 | 60 | 1440;
+/** The account ages a server may ask for (GEL-157): a day, a week. */
+export type AccountAgeDays = 1 | 7;
 
 export type ServerSafety = ServerSafetyInput & {
   /** Members whose name contains a blocked word. */
   flagged_members: string[];
+  /** The running pause of joins, as on `Server` (GEL-157). */
+  joins_pause?: JoinsPause | null;
 };
 
 export type CreateRoleInput = {

@@ -716,6 +716,20 @@ describe("active media UI", () => {
     expect(html).not.toContain("Keine Berechtigung für Sprachkanäle.");
   });
 
+  // GEL-157: and a new member's waiting period how long it still runs.
+  it("says how long a new member still waits in place of Beitreten", () => {
+    const until = new Date(Date.now() + 3 * 60_000 - 1_000).toISOString();
+    const html = renderToStaticMarkup(
+      <VoiceRoom
+        server={{ ...server, waiting_until: until }}
+        channelId="stage"
+        channelName="Stage"
+      />,
+    );
+    expect(html).not.toMatch(/>Beitreten<\/button>/);
+    expect(html).toContain("Du kannst in 3 Minuten schreiben.");
+  });
+
   it("shows no bar outside a call", () => {
     const html = renderToStaticMarkup(<VoiceSessionControls />);
     expect(html).toContain('role="status" class="sr-only"');

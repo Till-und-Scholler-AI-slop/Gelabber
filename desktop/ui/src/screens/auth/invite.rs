@@ -86,8 +86,14 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx, s: &mut State) {
             let message = failure_message(failure, chrono::Utc::now());
             let reloading = s.load.is_some();
             let mut retry = false;
+            // A pause of joins (GEL-157) passes: "Erneut versuchen" stays.
+            let heading = if failure.code == "joins_paused" {
+                auth::invite_joins_paused_title()
+            } else {
+                auth::invite_load_failed()
+            };
             layout::frame(ui, app, "invite-error", |ui, app| {
-                layout::heading(ui, auth::invite_load_failed());
+                layout::heading(ui, heading);
                 layout::lead(ui, &message);
                 ui.add_space(space::S6);
                 retry = ui

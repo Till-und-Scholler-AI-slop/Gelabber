@@ -111,15 +111,17 @@ pub fn ask(ctx: &egui::Context, app: &mut AppCtx, join: Join) -> bool {
     !app.client.with_state(|s| s.previewing(join.server)) && offer(ctx, app, join)
 }
 
-/// [`ask`] without the preview's refusal. During one's own timeout in the
-/// server (GEL-113) it says until when instead of joining.
+/// [`ask`] without the preview's refusal. During one's own timeout
+/// (GEL-113) or waiting period (GEL-157) in the server it says until when
+/// instead of joining.
 fn offer(ctx: &egui::Context, app: &mut AppCtx, join: Join) -> bool {
     let now = app.client.http().server_now();
-    let until = app
-        .client
-        .with_state(|s| s.raw_server(join.server).and_then(|v| v.timeout_until));
-    if let Some(end) = crate::timeout::active(ctx, until, now) {
-        app.toasts.error(crate::timeout::sentence(end));
+    let hold = app.client.with_state(|s| {
+        s.raw_server(join.server)
+            .and_then(|v| crate::timeout::hold(ctx, v, now))
+    });
+    if let Some(hold) = hold {
+        app.toasts.error(crate::timeout::sentence(hold, now));
         return false;
     }
     let here = app.call.with_state(joined);

@@ -204,6 +204,21 @@ export const serverSettings = defineCatalog(
     "safety.blockedWords": "Gesperrte Wörter in Namen",
     "safety.blockedWordsHint":
       "Ein Wort pro Zeile, höchstens 100. Groß- und Kleinschreibung zählt nicht, und ein Wort zählt auch innerhalb eines längeren Wortes. Wer einen Namen damit hat, kann nicht beitreten.",
+    // Raid protection (GEL-157): who just joined, or whose account is new,
+    // only reads for a while.
+    "safety.waitMinutes": "Wartezeit für neue Mitglieder",
+    "safety.waitMinutesHint":
+      "So lange können neue Mitglieder nur lesen: nicht schreiben, reagieren oder Sprachkanälen beitreten. Mitglieder mit einer Rolle warten nicht.",
+    "safety.accountAge": "Konto muss älter sein als",
+    "safety.accountAgeHint":
+      "Bis dahin können Mitglieder mit jüngeren Konten nur lesen. Mitglieder mit einer Rolle sind ausgenommen.",
+    "safety.off": "Aus",
+    "safety.wait5": "5 Minuten",
+    "safety.wait10": "10 Minuten",
+    "safety.wait60": "1 Stunde",
+    "safety.wait1440": "1 Tag",
+    "safety.age1": "1 Tag",
+    "safety.age7": "7 Tage",
 
     "members.title": "Mitglieder ({count})",
     "members.owner": "Inhaber",
@@ -354,6 +369,15 @@ export const serverSettings = defineCatalog(
       "{actor} hat die Reaktion {target} von {user} entfernt",
     "audit.action.message.reactionClear":
       "{actor} hat alle Reaktionen {target} entfernt",
+    "audit.action.server.joinsPause":
+      "{actor} hat Beitritte bis {until} pausiert",
+    "audit.action.server.joinsPauseDms":
+      "{actor} hat Beitritte und neue Direktnachrichten bis {until} pausiert",
+    "audit.action.server.joinsPauseOpen":
+      "{actor} hat Beitritte pausiert, bis sie fortgesetzt werden",
+    "audit.action.server.joinsPauseOpenDms":
+      "{actor} hat Beitritte und neue Direktnachrichten pausiert, bis sie fortgesetzt werden",
+    "audit.action.server.joinsResume": "{actor} hat Beitritte fortgesetzt",
     "audit.renamed.role": "{actor} hat die Rolle {old} in {new} umbenannt",
     "audit.renamed.category":
       "{actor} hat die Kategorie {old} in {new} umbenannt",
@@ -378,6 +402,8 @@ export const serverSettings = defineCatalog(
     "audit.field.joinMode": "Beitritt",
     "audit.field.mentionLimit": "Erwähnungen pro Nachricht",
     "audit.field.blockedNameWords": "Gesperrte Wörter in Namen",
+    "audit.field.waitMinutes": "Wartezeit für neue Mitglieder",
+    "audit.field.minAccountAgeDays": "Mindestalter des Kontos",
 
     "danger.ownerHint":
       "Löscht Kanäle, Kategorien, Nachrichten, Einladungen und Mitgliedschaften endgültig.",
@@ -659,6 +685,19 @@ export const serverSettings = defineCatalog(
     "safety.blockedWords": "Blocked words in names",
     "safety.blockedWordsHint":
       "One word per line, up to 100. Case does not matter, and a word also counts inside a longer word. People whose name contains one cannot join.",
+    "safety.waitMinutes": "Waiting period for new members",
+    "safety.waitMinutesHint":
+      "New members can only read for this long: no writing, reacting or joining voice channels. Members with a role don’t wait.",
+    "safety.accountAge": "Account must be older than",
+    "safety.accountAgeHint":
+      "Until then, members with younger accounts can only read. Members with a role are exempt.",
+    "safety.off": "Off",
+    "safety.wait5": "5 minutes",
+    "safety.wait10": "10 minutes",
+    "safety.wait60": "1 hour",
+    "safety.wait1440": "1 day",
+    "safety.age1": "1 day",
+    "safety.age7": "7 days",
 
     "members.title": "Members ({count})",
     "members.owner": "Owner",
@@ -794,6 +833,14 @@ export const serverSettings = defineCatalog(
       "{actor} removed {user}’s {target} reaction",
     "audit.action.message.reactionClear":
       "{actor} removed all {target} reactions",
+    "audit.action.server.joinsPause": "{actor} paused joins until {until}",
+    "audit.action.server.joinsPauseDms":
+      "{actor} paused joins and new direct messages until {until}",
+    "audit.action.server.joinsPauseOpen":
+      "{actor} paused joins until they are resumed",
+    "audit.action.server.joinsPauseOpenDms":
+      "{actor} paused joins and new direct messages until they are resumed",
+    "audit.action.server.joinsResume": "{actor} resumed joins",
     "audit.renamed.role": "{actor} renamed the role {old} to {new}",
     "audit.renamed.category": "{actor} renamed the category {old} to {new}",
     "audit.renamed.channel": "{actor} renamed #{old} to #{new}",
@@ -817,6 +864,8 @@ export const serverSettings = defineCatalog(
     "audit.field.joinMode": "Joining",
     "audit.field.mentionLimit": "Mentions per message",
     "audit.field.blockedNameWords": "Blocked words in names",
+    "audit.field.waitMinutes": "Waiting period for new members",
+    "audit.field.minAccountAgeDays": "Minimum account age",
 
     "danger.ownerHint":
       "Permanently deletes channels, categories, messages, invites and memberships.",

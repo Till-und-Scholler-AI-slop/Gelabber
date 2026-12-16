@@ -1,5 +1,7 @@
-//! Server settings "Sicherheit" (GEL-154): the mention limit per message
-//! and the words a member's name may not contain, for `manage_server`.
+//! Server settings "Sicherheit" (GEL-154): the mention limit per message,
+//! the words a member's name may not contain, and how long new members
+//! and young accounts wait before they write (GEL-157), for
+//! `manage_server`.
 //! The same answer names the members whose name holds a blocked word,
 //! which Mitglieder marks for `manage_server` and `moderate_members`.
 
@@ -21,7 +23,12 @@ use crate::widgets::{Button, InlineStatus, TextField};
 /// `.settings-form`: max-width 560.
 const FORM_WIDTH: f32 = 560.0;
 /// The form's fields in focus order, for a refused save.
-const FIELDS: [&str; 2] = ["mention_limit", "blocked_name_words"];
+const FIELDS: [&str; 4] = [
+    "mention_limit",
+    "blocked_name_words",
+    "wait_minutes",
+    "min_account_age_days",
+];
 /// The server's bounds (`server_safety`).
 const MENTIONS: std::ops::RangeInclusive<u16> = 5..=100;
 const WORDS_MAX: usize = 100;
@@ -34,6 +41,10 @@ struct Form {
     mentions: String,
     /// One word per line.
     words: String,
+    /// One of [`ServerSafety::WAIT_MINUTES`]; `None`: off.
+    wait: Option<u16>,
+    /// One of [`ServerSafety::ACCOUNT_AGE_DAYS`]; `None`: off.
+    age: Option<u16>,
 }
 
 impl Form {
@@ -44,6 +55,8 @@ impl Form {
                 .map(|n| n.to_string())
                 .unwrap_or_default(),
             words: safety.blocked_name_words.join("\n"),
+            wait: safety.wait_minutes,
+            age: safety.min_account_age_days,
         }
     }
 }
@@ -94,6 +107,8 @@ fn body(form: &Form) -> Result<ServerSafetyBody, Vec<(&'static str, &'static str
         Ok(ServerSafetyBody {
             mention_limit,
             blocked_name_words,
+            wait_minutes: form.wait,
+            min_account_age_days: form.age,
         })
     } else {
         Err(refused)
@@ -248,6 +263,26 @@ fn form(ui: &mut Ui, app: &crate::app::AppCtx, s: &mut Safety, server: Uuid) {
     );
     ui.add_space(space::S5);
 
+    // Raid protection (GEL-157): the two waits, "Aus" first.
+    let waits = ServerSafety::WAIT_MINUTES.map(|m| (m, wait_name(m).unwrap_or_default()));
+    edited |= choice(
+        ui,
+        "wait_minutes",
+        (texts::safety_wait_label(), texts::safety_wait_hint()),
+        &waits,
+        &mut form.wait,
+    );
+    ui.add_space(space::S5);
+    let ages = ServerSafety::ACCOUNT_AGE_DAYS.map(|d| (d, age_name(d).unwrap_or_default()));
+    edited |= choice(
+        ui,
+        "min_account_age_days",
+        (texts::safety_age_label(), texts::safety_age_hint()),
+        &ages,
+        &mut form.age,
+    );
+    ui.add_space(space::S5);
+
     form_error(ui, &s.errors);
     let dirty = form != saved;
     let mut submit = field.submitted;
@@ -299,6 +334,65 @@ fn form(ui: &mut Ui, app: &crate::app::AppCtx, s: &mut Safety, server: Uuid) {
     s.form = (form != saved).then_some(form);
 }
 
+/// A labelled select of `choices` after "Aus", with its hint under it;
+/// whether the choice changed. `field` names it to the server.
+fn choice(
+    ui: &mut Ui,
+    field: &'static str,
+    (label, hint): (&str, &str),
+    choices: &[(u16, &str)],
+    value: &mut Option<u16>,
+) -> bool {
+    let c = Theme::of(ui.ctx()).c;
+    let width = ui.available_width();
+    controls::paint(ui, ui.cursor().min, label, text::UI, c.text);
+    ui.add_space(layout_unit(text::UI.line_px()) + space::S1_5);
+    let options: Vec<(String, String)> =
+        std::iter::once((String::new(), texts::safety_off().to_owned()))
+            .chain(
+                choices
+                    .iter()
+                    .map(|(n, l)| (n.to_string(), (*l).to_owned())),
+            )
+            .collect();
+    let mut picked = value.map(|n| n.to_string()).unwrap_or_default();
+    // The select's own response is not handed out; its id is the next
+    // automatic one.
+    let select_id = ui.next_auto_id();
+    let changed = controls::select(ui, ("safety", field), &options, &mut picked);
+    ui.ctx().accesskit_node_builder(select_id, |node| {
+        node.set_label(label);
+        node.set_description(hint);
+    });
+    ui.add_space(space::S1_5);
+    controls::paragraph(ui, hint, text::META, c.muted, width);
+    if changed {
+        *value = picked.parse().ok();
+    }
+    changed
+}
+
+/// A waiting period the server takes by its label, "5 Minuten"; also
+/// for the audit log.
+pub(super) fn wait_name(minutes: u16) -> Option<&'static str> {
+    Some(match minutes {
+        5 => texts::safety_5_minutes(),
+        10 => texts::safety_10_minutes(),
+        60 => texts::safety_1_hour(),
+        1440 => texts::safety_1_day(),
+        _ => return None,
+    })
+}
+
+/// An account age the server takes by its label, "7 Tage".
+pub(super) fn age_name(days: u16) -> Option<&'static str> {
+    Some(match days {
+        1 => texts::safety_1_day(),
+        7 => texts::safety_7_days(),
+        _ => return None,
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -307,6 +401,8 @@ mod tests {
         Form {
             mentions: mentions.into(),
             words: words.into(),
+            wait: None,
+            age: None,
         }
     }
 
@@ -319,9 +415,54 @@ mod tests {
             ServerSafetyBody {
                 mention_limit: None,
                 blocked_name_words: vec!["spam".into(), "gratis".into()],
+                wait_minutes: None,
+                min_account_age_days: None,
             }
         );
         assert_eq!(body(&form("20", "")).unwrap().mention_limit, Some(20));
+    }
+
+    /// GEL-157: every wait the server takes has its label.
+    #[test]
+    fn every_wait_has_its_label() {
+        assert!(
+            ServerSafety::WAIT_MINUTES
+                .iter()
+                .all(|m| wait_name(*m).is_some())
+        );
+        assert!(
+            ServerSafety::ACCOUNT_AGE_DAYS
+                .iter()
+                .all(|d| age_name(*d).is_some())
+        );
+        assert_eq!(wait_name(7), None);
+    }
+
+    /// GEL-157: the two waits go as chosen, and as `null` when off; what
+    /// the server holds comes back into the form.
+    #[test]
+    fn the_form_sends_the_waits() {
+        let chosen = Form {
+            wait: Some(10),
+            age: Some(7),
+            ..form("", "")
+        };
+        let sent = body(&chosen).expect("valid");
+        assert_eq!(
+            (sent.wait_minutes, sent.min_account_age_days),
+            (Some(10), Some(7))
+        );
+        let off = body(&form("", "")).expect("valid");
+        assert_eq!((off.wait_minutes, off.min_account_age_days), (None, None));
+        let held = ServerSafety {
+            wait_minutes: Some(1440),
+            min_account_age_days: Some(1),
+            ..ServerSafety::default()
+        };
+        assert_eq!(
+            (Form::of(&held).wait, Form::of(&held).age),
+            (Some(1440), Some(1))
+        );
     }
 
     /// What the server refuses is said at the field before sending.

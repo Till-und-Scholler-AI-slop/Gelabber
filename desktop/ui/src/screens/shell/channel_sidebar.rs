@@ -199,6 +199,13 @@ pub fn show(
                 reports: !owner
                     && !previewing
                     && super::overlays::report::reports_people(version.as_deref()),
+                // `manage_server` or `moderate_members` (GEL-157), from
+                // v0.20.
+                pauses: (owner
+                    || detail.server.can(Permission::ManageServer)
+                    || detail.server.can(Permission::ModerateMembers))
+                    && !previewing
+                    && crate::timeout::offered(version.as_deref()),
                 flags,
             },
         );
@@ -1174,6 +1181,8 @@ struct ServerMenu {
     stays: bool,
     /// "Server melden" (GEL-136).
     reports: bool,
+    /// "Beitritte pausieren…" (GEL-157).
+    pauses: bool,
     /// The open flags, counted beside the entry to the settings.
     flags: Option<u32>,
 }
@@ -1192,6 +1201,7 @@ fn server_menu(
     /// The one red row.
     const LEAVE: u8 = 5;
     const REPORT: u8 = 6;
+    const PAUSE: u8 = 7;
     /// The entry to the settings, which counts the open flags.
     const SETTINGS: u8 = 4;
     let ServerMenu {
@@ -1201,6 +1211,7 @@ fn server_menu(
         can_settings,
         stays,
         reports,
+        pauses,
         flags,
     } = menu;
     let mut items: Vec<(Icon, &str, u8)> = Vec::new();
@@ -1220,6 +1231,9 @@ fn server_menu(
         items.push((Icon::Gear, shell::server_menu_settings(), SETTINGS));
     } else {
         items.push((Icon::Users, shell::server_menu_members(), SETTINGS));
+    }
+    if pauses {
+        items.push((Icon::Lock, shell::server_menu_pause_joins(), PAUSE));
     }
     if reports {
         items.push((Icon::Warning, shell::server_menu_report(), REPORT));
@@ -1279,6 +1293,9 @@ fn server_menu(
                 3 => super::dialogs::open_category(ui.ctx(), server, None),
                 LEAVE => {
                     super::overlays::ask(ui.ctx(), super::overlays::Question::leave(server, name))
+                }
+                PAUSE => {
+                    super::overlays::ask(ui.ctx(), super::overlays::Question::pause_joins(server))
                 }
                 REPORT => super::overlays::open_report(
                     ui.ctx(),
@@ -2199,6 +2216,35 @@ mod tests {
                 crate::screens::chat::time::format_when(end, chrono::Utc::now())
             );
             wait_for_label(&mut h, &sentence);
+            wait_until_idle(&mut h);
+            assert_eq!(call(&mut h).join_attempts(), 0);
+        }
+
+        /// GEL-157: during her waiting period as a new member Lena, who may
+        /// join, is told when she can instead of joining.
+        #[test]
+        fn a_waiting_period_refuses_the_join() {
+            let _config = TempConfig::new("sidebar-join-waiting");
+            let end = chrono::Utc::now() + chrono::Duration::minutes(10);
+            let api = FakeApi::start(true, move |method, path, body| {
+                let mut reply = as_member(&["join_voice"])(method, path, body)?;
+                if path.starts_with("/servers") {
+                    match &mut reply.body {
+                        serde_json::Value::Array(servers) => {
+                            for server in servers {
+                                server["waiting_until"] = serde_json::json!(end);
+                            }
+                        }
+                        server => server["waiting_until"] = serde_json::json!(end),
+                    }
+                }
+                Some(reply)
+            });
+            let mut h = open(&api);
+            let at = row(&h).center();
+            press_at(&mut h, at);
+            press_at(&mut h, at);
+            wait_for_label(&mut h, "Du kannst in 10 Minuten schreiben.");
             wait_until_idle(&mut h);
             assert_eq!(call(&mut h).join_attempts(), 0);
         }

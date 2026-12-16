@@ -138,6 +138,25 @@ crate::strings! {
     error_member_not_unbanned = "Mitglied nicht entsperrt." | "Member not unbanned.";
     error_member_not_timed_out = "Auszeit nicht gegeben." | "Timeout not given.";
     error_timeout_not_lifted = "Auszeit nicht aufgehoben." | "Timeout not lifted.";
+    error_joins_not_paused = "Beitritte nicht pausiert." | "Joins not paused.";
+    error_joins_not_resumed = "Beitritte nicht fortgesetzt." | "Joins not resumed.";
+    /// The pause of every way in (GEL-157): its dialog, its choices and
+    /// the banner while it runs.
+    pause_joins_title = "Beitritte pausieren" | "Pause joins";
+    pause_joins_message = "Solange die Pause läuft, kommt niemand neu auf den Server: keine Einladungen, kein Beitritt über das Verzeichnis und keine Beitrittsanfragen."
+        | "While the pause runs, nobody new gets into the server: no invites, no joining from the directory and no join requests.";
+    pause_joins_duration = "Wie lange" | "For how long";
+    pause_joins_1h = "1 Stunde" | "1 hour";
+    pause_joins_6h = "6 Stunden" | "6 hours";
+    pause_joins_24h = "24 Stunden" | "24 hours";
+    pause_joins_until_resumed = "Bis zum Fortsetzen" | "Until resumed";
+    pause_joins_dms = "Auch neue Direktnachrichten zwischen Mitgliedern pausieren, die nicht befreundet sind"
+        | "Also pause new direct messages between members who are not friends";
+    pause_joins_confirm = "Pausieren" | "Pause";
+    joins_paused_open = "Beitritte pausiert, bis du sie fortsetzt" | "Joins paused until you resume them";
+    joins_paused_open_dms = "Beitritte und neue Direktnachrichten pausiert, bis du sie fortsetzt"
+        | "Joins and new direct messages paused until you resume them";
+    joins_resume = "Fortsetzen" | "Resume";
     error_members_not_pruned = "Inaktive Mitglieder nicht entfernt." | "Inactive members not removed.";
     error_role_not_created = "Rolle nicht erstellt." | "Role not created.";
     error_role_not_saved = "Rolle nicht gespeichert." | "Role not saved.";
@@ -416,6 +435,33 @@ pub fn timed_out_until(time: &str) -> String {
     match get() {
         Locale::De => format!("Du hast eine Auszeit bis {time}."),
         Locale::En => format!("You have a timeout until {time}."),
+    }
+}
+
+/// "Du kannst in 4 Minuten schreiben.": in place of the composer, and when
+/// a voice channel of the server is joined, while one's own waiting period
+/// as a new member lasts (GEL-157). `when` is relative, "in 4 Minuten".
+pub fn waiting_until(when: &str) -> String {
+    match get() {
+        Locale::De => format!("Du kannst {when} schreiben."),
+        Locale::En => format!("You can write {when}."),
+    }
+}
+
+/// "Beitritte pausiert bis {Zeit}": the banner while a timed pause of every
+/// way in runs (GEL-157).
+pub fn joins_paused_until(time: &str) -> String {
+    match get() {
+        Locale::De => format!("Beitritte pausiert bis {time}"),
+        Locale::En => format!("Joins paused until {time}"),
+    }
+}
+
+/// [`joins_paused_until`] of a pause that covers new direct messages too.
+pub fn joins_paused_until_dms(time: &str) -> String {
+    match get() {
+        Locale::De => format!("Beitritte und neue Direktnachrichten pausiert bis {time}"),
+        Locale::En => format!("Joins and new direct messages paused until {time}"),
     }
 }
 

@@ -337,9 +337,10 @@ struct Conversation {
     /// leaves this account out although it holds `send_messages` (GEL-92):
     /// the composer names them.
     only_roles: Option<Vec<String>>,
-    /// The end of one's own timeout in the server (GEL-113), where one
-    /// would write otherwise: the composer names it.
-    timeout: Option<chrono::DateTime<chrono::Utc>>,
+    /// Why one's own timeout (GEL-113) or waiting period (GEL-157) holds
+    /// back writing here, where one would write otherwise: the composer
+    /// says it.
+    held: Option<String>,
     /// A preview of the server as a role runs (GEL-110): nothing is sent
     /// or changed, and the messages take no actions.
     preview: bool,
@@ -572,7 +573,7 @@ fn show_conversation(ui: &mut Ui, app: &mut AppCtx, conv: Conversation) -> bool 
         bottom: if column { 12.0 } else { composer::BOTTOM },
         can_send: conv.can_send,
         only_roles: conv.only_roles.as_deref(),
-        timeout: conv.timeout,
+        held: conv.held.as_deref(),
         preview: conv.preview_writes,
         can_send_files: conv.can_send_files,
         gifs,

@@ -153,6 +153,8 @@ function stubSafety(answer: (body: unknown) => [number, unknown]) {
           body = {
             mention_limit: 20,
             blocked_name_words: ["spam"],
+            wait_minutes: null,
+            min_account_age_days: 7,
             flagged_members: [],
           };
       return Promise.resolve(
@@ -187,7 +189,12 @@ it("saves the limit and the words as the server stores them (GEL-154)", async ()
 
   await expect.element(safety().getByText("Gespeichert.")).toBeVisible();
   expect(puts).toEqual([
-    { mention_limit: 30, blocked_name_words: ["spam", "bot"] },
+    {
+      mention_limit: 30,
+      blocked_name_words: ["spam", "bot"],
+      wait_minutes: null,
+      min_account_age_days: 7,
+    },
   ]);
   await expect.element(wordsField()).toHaveValue("spam\nbot");
   // Empty is no limit.
@@ -198,7 +205,40 @@ it("saves the limit and the words as the server stores them (GEL-154)", async ()
     .toEqual({
       mention_limit: null,
       blocked_name_words: ["spam", "bot"],
+      wait_minutes: null,
+      min_account_age_days: 7,
     });
+});
+
+// GEL-157: new members wait, and young accounts with them.
+it("saves the waiting period and the account age, Aus as null (GEL-157)", async () => {
+  const puts = stubSafety((sent) => [
+    200,
+    { ...(sent as object), flagged_members: [] },
+  ]);
+  await open({ ...SERVER, permissions: ["manage_server"] });
+  const wait = () =>
+    safety().getByRole("combobox", { name: "Wartezeit für neue Mitglieder" });
+  const age = () =>
+    safety().getByRole("combobox", { name: "Konto muss älter sein als" });
+
+  await expect.element(wait()).toHaveDisplayValue("Aus");
+  await expect.element(age()).toHaveDisplayValue("7 Tage");
+  await wait().selectOptions("10 Minuten");
+  await age().selectOptions("Aus");
+  await safety().getByRole("button", { name: "Speichern" }).click();
+
+  await expect.element(safety().getByText("Gespeichert.")).toBeVisible();
+  expect(puts).toEqual([
+    {
+      mention_limit: 20,
+      blocked_name_words: ["spam"],
+      wait_minutes: 10,
+      min_account_age_days: null,
+    },
+  ]);
+  await expect.element(wait()).toHaveDisplayValue("10 Minuten");
+  await expect.element(age()).toHaveDisplayValue("Aus");
 });
 
 it("shows what keeps the safety settings from saving under the field (GEL-154)", async () => {

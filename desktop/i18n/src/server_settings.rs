@@ -344,6 +344,20 @@ crate::strings! {
         | "The settings couldn’t be loaded.";
     /// The marker on a member whose name holds a blocked word.
     safety_flagged = "Name enthält ein gesperrtes Wort" | "Name contains a blocked word";
+    /// Raid protection (GEL-157): how long new members wait, and how old
+    /// an account must be, before they write, react or join voice.
+    safety_wait_label = "Wartezeit für neue Mitglieder" | "Waiting period for new members";
+    safety_wait_hint = "So lange können neue Mitglieder nur lesen: nicht schreiben, reagieren oder Sprachkanälen beitreten. Mitglieder mit einer Rolle warten nicht."
+        | "New members can only read for this long: no writing, reacting or joining voice channels. Members with a role don’t wait.";
+    safety_age_label = "Konto muss älter sein als" | "Account must be older than";
+    safety_age_hint = "Bis dahin können Mitglieder mit jüngeren Konten nur lesen. Mitglieder mit einer Rolle sind ausgenommen."
+        | "Until then, members with younger accounts can only read. Members with a role are exempt.";
+    safety_off = "Aus" | "Off";
+    safety_5_minutes = "5 Minuten" | "5 minutes";
+    safety_10_minutes = "10 Minuten" | "10 minutes";
+    safety_1_hour = "1 Stunde" | "1 hour";
+    safety_1_day = "1 Tag" | "1 day";
+    safety_7_days = "7 Tage" | "7 days";
     // Audit-Log (GEL-140): who did what in the server, newest first.
     section_audit = "Audit-Log" | "Audit log";
     audit_hint = "Wer im Server was verwaltet hat, neueste Einträge zuerst. Einträge bleiben 90 Tage."
@@ -434,6 +448,16 @@ crate::strings! {
         | "{actor} removed {user}’s {target} reaction";
     audit_message_reaction_clear = "{actor} hat alle Reaktionen {target} entfernt"
         | "{actor} removed all {target} reactions";
+    /// A pause of every way in (GEL-157); `{until}` is its end.
+    audit_server_joins_pause = "{actor} hat Beitritte bis {until} pausiert"
+        | "{actor} paused joins until {until}";
+    audit_server_joins_pause_dms = "{actor} hat Beitritte und neue Direktnachrichten bis {until} pausiert"
+        | "{actor} paused joins and new direct messages until {until}";
+    audit_server_joins_pause_open = "{actor} hat Beitritte pausiert, bis sie fortgesetzt werden"
+        | "{actor} paused joins until they are resumed";
+    audit_server_joins_pause_open_dms = "{actor} hat Beitritte und neue Direktnachrichten pausiert, bis sie fortgesetzt werden"
+        | "{actor} paused joins and new direct messages until they are resumed";
+    audit_server_joins_resume = "{actor} hat Beitritte fortgesetzt" | "{actor} resumed joins";
     /// An action this app does not know yet (a newer server).
     audit_unknown = "{actor} hat etwas geändert" | "{actor} changed something";
     /// The changed fields' labels.
@@ -455,6 +479,8 @@ crate::strings! {
     audit_field_join_mode = "Beitritt" | "Joining";
     audit_field_mention_limit = "Erwähnungen pro Nachricht" | "Mentions per message";
     audit_field_blocked_name_words = "Gesperrte Wörter in Namen" | "Blocked words in names";
+    audit_field_wait_minutes = "Wartezeit für neue Mitglieder" | "Waiting period for new members";
+    audit_field_min_account_age_days = "Mindestalter des Kontos" | "Minimum account age";
 }
 
 /// "Grund: {reason}": a kick's or ban's reason in the audit log.

@@ -612,13 +612,15 @@ function onSig(event: SigEvent): void {
   }
 }
 
-/** Why the gateway refused a join, as the error the user is shown. A
- * timeout's end is not in the frame: its sentence goes without it. */
+/** Why the gateway refused a join, as the error the user is shown. The end
+ * of a timeout or a waiting period is not in the frame: its sentence goes
+ * without it. */
 const JOIN_REFUSALS: readonly ApiErrorCode[] = [
   "forbidden",
   "not_found",
   "bad_request",
   "timed_out",
+  "waiting_period",
 ];
 
 function onErr(err: ErrFrame): void {

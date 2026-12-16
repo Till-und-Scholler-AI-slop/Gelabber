@@ -18,7 +18,7 @@ import {
   formatWholeBytes,
 } from "../i18n/format.ts";
 import type { AttachmentLimits } from "../messages/rules.ts";
-import { timeoutSentence } from "../servers/timeout.ts";
+import { holdSentence } from "../servers/timeout.ts";
 import type {
   AvatarDecoration,
   ProfileCard,
@@ -661,6 +661,12 @@ export function errorMessage(code: ApiErrorCode): string {
       return translate(auth, "error.nameBlocked");
     case "timed_out":
       return translate(auth, "error.timedOut");
+    case "waiting_period":
+      return translate(auth, "error.waitingPeriod");
+    case "joins_paused":
+      return translate(auth, "error.joinsPaused");
+    case "dms_paused":
+      return translate(auth, "error.dmsPaused");
   }
 }
 
@@ -737,7 +743,8 @@ export function shownReference(
  * The copy of an API error, with what its body adds: a declined request to
  * join names the day from which the person may ask again, a declined
  * friend request when (GEL-265), a message over the server's mention limit
- * that limit (GEL-154), a timeout its end (GEL-113); a server fault names
+ * that limit (GEL-154), a timeout its end (GEL-113), a new member's
+ * waiting period how long it still runs (GEL-157); a server fault names
  * its reference.
  */
 export function apiErrorMessage(
@@ -757,7 +764,10 @@ export function apiErrorMessage(
   }
   const until = error.body?.until;
   if (error.code === "timed_out" && typeof until === "string") {
-    return timeoutSentence(until);
+    return holdSentence({ kind: "timeout", until });
+  }
+  if (error.code === "waiting_period" && typeof until === "string") {
+    return holdSentence({ kind: "waiting", until });
   }
   const reference = shownReference(error);
   if (reference) return translate(auth, "error.server", { reference });

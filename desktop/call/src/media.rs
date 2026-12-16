@@ -2474,11 +2474,12 @@ impl Session {
             let st = self.st.lock();
             (st.awaiting_join, st.awaiting_screen)
         };
-        // `timed_out`: a timeout this client did not know of yet (GEL-113).
+        // `timed_out`: a timeout this client did not know of yet (GEL-113);
+        // `waiting_period`: a new member's wait, as well (GEL-157).
         if awaiting_join
             && matches!(
                 code,
-                "forbidden" | "not_found" | "bad_request" | "timed_out"
+                "forbidden" | "not_found" | "bad_request" | "timed_out" | "waiting_period"
             )
         {
             let current = inner.media.session.lock().take();
@@ -4860,6 +4861,27 @@ mod tests {
         assert_eq!(
             call.take_notices(),
             ["Du hast in diesem Server eine Auszeit."]
+        );
+    }
+
+    /// GEL-157: the gateway refuses the join for a new member's waiting
+    /// period this client did not know of yet: the call ends and says so.
+    #[test]
+    fn a_join_refused_for_a_waiting_period_ends_the_call() {
+        let _de = gelabber_i18n::on_this_thread(gelabber_i18n::Locale::De);
+        let call = offline();
+        let session = session(&call);
+        session.st.lock().awaiting_join = true;
+        call.on_gateway(&GatewayEvent::Frame(ServerFrame::Err {
+            e: "waiting_period".into(),
+            s: Some(session.server),
+            c: Some(session.channel),
+        }));
+        assert!(call.inner.media.current().is_none());
+        assert!(session.stopped.load(Ordering::Acquire));
+        assert_eq!(
+            call.take_notices(),
+            ["Du kannst auf diesem Server bald schreiben."]
         );
     }
 

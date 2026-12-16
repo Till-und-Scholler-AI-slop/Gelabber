@@ -144,9 +144,9 @@ pub struct ComposerInput<'a> {
     /// Without `can_send`, the roles that write here (GEL-92): the note
     /// names them instead of saying one cannot write.
     pub only_roles: Option<&'a [String]>,
-    /// Without `can_send` because of one's own timeout (GEL-113): the note
-    /// says until when.
-    pub timeout: Option<chrono::DateTime<chrono::Utc>>,
+    /// Without `can_send` because of one's own timeout (GEL-113) or
+    /// waiting period (GEL-157): the note, which says until when.
+    pub held: Option<&'a str>,
     /// Without `can_send` only because a preview of the server as a role
     /// runs (GEL-110): the role writes here, and the note says nothing is
     /// sent.
@@ -474,8 +474,8 @@ pub fn show(
         );
         ui.painter().rect_filled(r, corner(7.0), c.panel);
         crate::toasts::set_anchor(ui.ctx(), r);
-        let note = match (input.timeout, input.only_roles) {
-            (Some(end), _) => crate::timeout::sentence(end),
+        let note = match (input.held, input.only_roles) {
+            (Some(held), _) => held.to_owned(),
             (None, Some(roles)) => texts::composer_only_roles(roles),
             (None, None) if input.preview => texts::composer_preview().to_owned(),
             (None, None) => texts::composer_read_only().to_owned(),
@@ -1358,7 +1358,7 @@ mod tests {
                     bottom: BOTTOM,
                     can_send: true,
                     only_roles: None,
-                    timeout: None,
+                    held: None,
                     preview: false,
                     can_send_files,
                     gifs: Gifs::Unknown,
@@ -1642,7 +1642,7 @@ mod tests {
                     bottom: BOTTOM,
                     can_send: true,
                     only_roles: None,
-                    timeout: None,
+                    held: None,
                     preview: false,
                     can_send_files: true,
                     gifs: Gifs::Unknown,
@@ -1861,7 +1861,7 @@ mod tests {
             bottom: BOTTOM,
             can_send: true,
             only_roles: None,
-            timeout: None,
+            held: None,
             preview: false,
             can_send_files: true,
             gifs: Gifs::Unknown,

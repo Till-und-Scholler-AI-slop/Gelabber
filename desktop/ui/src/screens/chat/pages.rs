@@ -72,9 +72,12 @@ fn server_conversation(
                 _ => None,
             };
             let writes = can(Permission::SendMessages) && only_roles.is_none();
-            // One's own timeout holds back writing and reacting (GEL-113).
-            let timed_out = crate::timeout::active(&ctx, detail.server.timeout_until, now);
-            let timeout = timed_out.filter(|_| writes && !preview);
+            // One's own timeout (GEL-113) or waiting period (GEL-157)
+            // holds back writing and reacting.
+            let hold = crate::timeout::hold(&ctx, &detail.server, now);
+            let held = hold
+                .filter(|_| writes && !preview)
+                .map(|hold| crate::timeout::sentence(hold, now));
             Conversation {
                 channel,
                 server: Some(server),
@@ -85,12 +88,12 @@ fn server_conversation(
                     voice: voice_chat.is_some(),
                     note: StartNote::of(detail, ch, empty),
                 },
-                can_send: writes && !preview && timeout.is_none(),
+                can_send: writes && !preview && held.is_none(),
                 only_roles,
-                timeout,
+                held,
                 preview,
                 preview_writes: preview && writes,
-                can_react: detail.server.may_react() && !preview && timed_out.is_none(),
+                can_react: detail.server.may_react() && !preview && hold.is_none(),
                 can_send_files: can(Permission::SendFiles) && !preview,
                 can_moderate: can(Permission::ManageMessages),
                 can_ban: can(Permission::ModerateMembers) && !preview,
@@ -189,7 +192,7 @@ pub fn dm_page(ui: &mut Ui, app: &mut AppCtx, channel: Uuid) {
             },
             can_send: !dm.blocked,
             only_roles: None,
-            timeout: None,
+            held: None,
             preview: false,
             preview_writes: false,
             can_react: !dm.blocked,
