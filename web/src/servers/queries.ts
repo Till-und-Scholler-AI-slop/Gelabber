@@ -50,6 +50,7 @@ import type {
   Server,
   ServerDetail,
   ServerRole,
+  ServerSafetyInput,
   UpdateCategoryInput,
   UpdateChannelInput,
   UpdateRoleInput,
@@ -69,6 +70,16 @@ export const serverKeys = {
     ["user", userId, generation, "servers", "bans", id] as const,
   memberJoins: (userId: string, generation: number, id: string) =>
     ["user", userId, generation, "servers", "memberJoins", id] as const,
+  /** Without `id`: every server's, for a change that may touch them all. */
+  safety: (userId: string, generation: number, id?: string) =>
+    [
+      "user",
+      userId,
+      generation,
+      "servers",
+      "safety",
+      ...(id === undefined ? [] : [id]),
+    ] as const,
   invite: (userId: string, generation: number, code: string) =>
     ["user", userId, generation, "invite", code] as const,
 };
@@ -252,6 +263,35 @@ export function useMemberJoins(serverId: string, enabled: boolean) {
     queryFn: ({ signal }) => remote.listMemberJoins(serverId, signal),
     enabled: userId.length > 0 && enabled,
     staleTime: STALE_MS,
+  });
+}
+
+/** The spam limits and the members they flag (GEL-154). Read again each
+ * time a section shows them; a profile change invalidates them. */
+export function useServerSafety(serverId: string, enabled: boolean) {
+  const userId = useUserId();
+  const generation = scopeGeneration();
+  return useQuery({
+    queryKey: serverKeys.safety(userId, generation, serverId),
+    queryFn: ({ signal }) => remote.getSafety(serverId, signal),
+    enabled: userId.length > 0 && enabled,
+    staleTime: STALE_MS,
+    refetchOnMount: "always",
+  });
+}
+
+export function useSaveServerSafety(serverId: string) {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: (input: ServerSafetyInput) => remote.putSafety(serverId, input),
+    onMutate: () => takeStamp(),
+    onSuccess: (safety, _input, stamp) => {
+      if (!stampHolds(stamp)) return;
+      client.setQueryData(
+        serverKeys.safety(stamp.userId, stamp.generation, serverId),
+        safety,
+      );
+    },
   });
 }
 

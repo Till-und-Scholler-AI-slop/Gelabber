@@ -20,6 +20,7 @@ import { useEffect } from "react";
 
 import { ApiError } from "../api/client.ts";
 import { altTextOf } from "./altText.ts";
+import { notifyDroppedMentions } from "./droppedMentions.ts";
 import { fieldMessage } from "../auth/rules.ts";
 import { refreshReplyTarget } from "./replyTarget.ts";
 import { refreshBlocks } from "../blocks/queries.ts";
@@ -861,11 +862,13 @@ export function sendMessageOptions(
     onMutate: () => takeStamp(),
     // Only a send the server took counts against a message request.
     onSuccess: (
-      _message: Message,
+      message: Message,
       _input: SendInput & { attemptId?: string },
       stamp: ScopeStamp | undefined,
     ) => {
-      if (stampHolds(stamp)) countRequestSend(client, stamp, channelId);
+      if (!stampHolds(stamp)) return;
+      countRequestSend(client, stamp, channelId);
+      notifyDroppedMentions(message);
     },
     onSettled: (
       _result: Message | undefined,
@@ -990,6 +993,7 @@ export function editMessageOptions(client: QueryClient, channelId: string) {
       ctx: EditContext | undefined,
     ) => {
       if (!stampHolds(ctx)) return;
+      notifyDroppedMentions(message);
       const versionMatches =
         rowVersion(client, ctx.userId, ctx.generation, channelId, ctx.id) ===
         ctx.version;

@@ -185,6 +185,20 @@ describe("api client", () => {
     },
   );
 
+  it("passes a join refused for a blocked name through (GEL-154)", async () => {
+    install(() =>
+      jsonResponse(403, {
+        error: "name_blocked",
+        message: "Your name is not allowed on this server.",
+      }),
+    );
+    const error = (await api("/invites/k7xm2pqrstuv", {
+      method: "POST",
+    }).catch((e: unknown) => e)) as ApiError;
+    expect(error.code).toBe("name_blocked");
+    expect(error.status).toBe(403);
+  });
+
   it("maps unknown codes and empty bodies to internal", async () => {
     install(() => new Response("", { status: 502 }));
     const error = (await api("/me").catch((e: unknown) => e)) as ApiError;

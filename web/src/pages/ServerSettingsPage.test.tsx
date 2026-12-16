@@ -17,6 +17,7 @@ import type {
   Permission,
   ServerDetail,
   ServerRole,
+  ServerSafety,
 } from "../servers/types.ts";
 
 const fixture = vi.hoisted(() => ({
@@ -29,6 +30,7 @@ const fixture = vi.hoisted(() => ({
   invites: [] as Invite[],
   joins: undefined as MemberJoin[] | undefined,
   preview: null as { server: string; roles: string[] } | null,
+  safety: undefined as ServerSafety | undefined,
 }));
 // Static markup reads a store's initial state: hand the page the user.
 vi.mock("../auth/session.ts", async (importOriginal) => {
@@ -68,6 +70,11 @@ vi.mock("../servers/queries.ts", () => {
     useInvites: () => ({ data: fixture.invites }),
     // Like the real query: a disabled one still answers from its cache.
     useMemberJoins: () => ({ data: fixture.joins }),
+    useServerSafety: (_serverId: string, enabled: boolean) => ({
+      data: enabled ? fixture.safety : undefined,
+      error: null,
+    }),
+    useSaveServerSafety: mutation,
     useBanMember: mutation,
     useKickMember: mutation,
     useCreateRole: mutation,
@@ -264,6 +271,7 @@ describe("server settings sections", () => {
       "allgemein",
       "rollen",
       "einladungen",
+      "sicherheit",
       "mitglieder",
       "sperren",
       "gefahrenzone",
@@ -273,6 +281,7 @@ describe("server settings sections", () => {
       "allgemein",
       "rollen",
       "einladungen",
+      "sicherheit",
       "mitglieder",
       "gefahrenzone",
     ]);
@@ -292,6 +301,7 @@ describe("server settings sections", () => {
       "Allgemein",
       "Rollen",
       "Einladungen",
+      "Sicherheit",
       "Mitglieder",
       "Sperren",
       "Gefahrenzone",
@@ -710,6 +720,58 @@ describe("server settings title (GEL-166)", () => {
   });
 });
 
+describe("Sicherheit (GEL-154)", () => {
+  const FLAG = "Name enthält ein gesperrtes Wort";
+  beforeEach(() => {
+    fixture.user = { id: "lena" };
+    fixture.safety = {
+      mention_limit: 20,
+      blocked_name_words: ["spam", "bot"],
+      flagged_members: ["lena", "mira"],
+    };
+  });
+  afterEach(() => {
+    fixture.user = null;
+    fixture.safety = undefined;
+  });
+  /** The member's row, from their name to the next one's. */
+  const row = (html: string, name: string, next: string) =>
+    html.slice(html.indexOf(`>${name}<`), html.indexOf(`>${next}<`));
+
+  it("shows the saved limit and words, one a line, with what they do", () => {
+    const html = page(["manage_server"], withRoles);
+    const section = html.slice(
+      html.indexOf('id="server-settings-sicherheit"'),
+      html.indexOf('id="server-settings-mitglieder"'),
+    );
+    expect(section).toMatch(
+      /<label[^>]*>Erwähnungen pro Nachricht<\/label><input[^>]*inputMode="numeric"[^>]*value="20"/,
+    );
+    expect(section).toContain(
+      "Leer lassen für kein Limit. 5 bis 100. Mitglieder mit „Server verwalten“ oder „Mitglieder moderieren“ sind ausgenommen.",
+    );
+    expect(section).toMatch(
+      /<label[^>]*>Gesperrte Wörter in Namen<\/label><textarea[^>]*>spam\nbot<\/textarea>/,
+    );
+    expect(section).toContain(
+      "Ein Wort pro Zeile, höchstens 100. Groß- und Kleinschreibung zählt nicht, und ein Wort zählt auch innerhalb eines längeren Wortes. Wer einen Namen damit hat, kann nicht beitreten.",
+    );
+  });
+
+  it("marks flagged members, the owner too, for moderators only", () => {
+    for (const permissions of [
+      ["moderate_members"],
+      ["manage_server"],
+    ] as Permission[][]) {
+      const html = page(permissions, withRoles);
+      expect(row(html, "Lena", "Jonas")).toContain(FLAG);
+      expect(row(html, "Jonas", "Mira")).not.toContain(FLAG);
+      expect(row(html, "Mira", "Tom")).toContain(FLAG);
+    }
+    expect(page(["send_messages"], withRoles)).not.toContain(FLAG);
+  });
+});
+
 describe("role hierarchy (GEL-317)", () => {
   // Kai holds Stammgäste and Helfer: ranked below Admins and Moderation,
   // above Helfer and Gäste, and managing the server only through Helfer.
@@ -1012,6 +1074,7 @@ describe("server settings Verzeichnis", () => {
       "allgemein",
       "rollen",
       "einladungen",
+      "sicherheit",
       "verzeichnis",
       "mitglieder",
       "sperren",
@@ -1044,6 +1107,7 @@ describe("server settings Verzeichnis", () => {
       "Allgemein",
       "Rollen",
       "Einladungen",
+      "Sicherheit",
       "Verzeichnis",
       "Mitglieder",
       "Sperren",
@@ -1180,7 +1244,7 @@ describe("server settings Verzeichnis", () => {
     fixture.requestCount = 1;
     fixture.listing = listing({ delisted: true });
     const body = text(owner());
-    expect(body).toContain("Invites Directory 1 1 open request Members");
+    expect(body).toContain("Invites Safety Directory 1 1 open request Members");
     expect(body).toContain("Show in the directory");
     expect(body).toContain("31 / 300 characters");
     expect(body).toContain("Joining Open Anyone can join straight away.");

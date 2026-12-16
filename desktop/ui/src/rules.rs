@@ -5,7 +5,7 @@ use std::collections::BTreeMap;
 
 use gelabber_client::store::SendStage;
 use gelabber_client::{ApiError, AttachmentLimits, NetworkFault};
-use gelabber_i18n::{auth, chat};
+use gelabber_i18n::{auth, chat, server_settings};
 
 use crate::screens::chat::time::format_clock;
 
@@ -179,6 +179,18 @@ pub fn attachment_message(field: &str, code: &str, limits: AttachmentLimits) -> 
 
 /// `fieldMessage(field, code)`.
 pub fn field_message(field: &str, code: &str) -> String {
+    // Server settings › Sicherheit (GEL-154).
+    match (field, code) {
+        ("mention_limit", _) => return server_settings::safety_mention_invalid().into(),
+        ("blocked_name_words", "too_many") => {
+            return server_settings::safety_words_too_many().into();
+        }
+        ("blocked_name_words", "too_long") => {
+            return server_settings::safety_words_too_long().into();
+        }
+        ("blocked_name_words", _) => return server_settings::safety_words_invalid().into(),
+        _ => {}
+    }
     match code {
         // The API's `{"invitation":"required"}` (invitation_required).
         "required" if field == "invitation" => auth::error_invitation_required().into(),
@@ -265,6 +277,8 @@ pub fn error_message(code: &str) -> &'static str {
         "join_request_declined" => auth::error_join_request_declined(),
         "join_requests_full" => auth::error_join_requests_full(),
         "already_member" => auth::error_already_member(),
+        "name_blocked" => auth::error_name_blocked(),
+        "too_many_mentions" => auth::error_too_many_mentions_plain(),
         "dm_not_allowed" => auth::error_dm_not_allowed(),
         "message_request_pending" => auth::error_message_request_pending(),
         "message_request_limit" => auth::error_message_request_limit(),
@@ -310,6 +324,11 @@ pub fn failure_message(failure: &Failure, now: chrono::DateTime<chrono::Utc>) ->
         && let Some(wait) = failure.retry_after.filter(|w| *w > 0.0)
     {
         return friend_request_again(wait, now);
+    }
+    if failure.code == "too_many_mentions"
+        && let Some(limit) = failure.limit
+    {
+        return auth::error_too_many_mentions(limit);
     }
     if let Some(reference) = shown_reference(failure) {
         return auth::error_server(reference);
@@ -404,6 +423,12 @@ pub fn send_failure(
     }
     if code == "forbidden" {
         return say(chat::send_forbidden().to_owned(), false);
+    }
+    // The same text fails again: "Bearbeiten" takes it back to the
+    // composer with its files (GEL-154).
+    if code == "too_many_mentions" {
+        let failure = Failure::from_api(error);
+        return say(failure_message(&failure, at), false);
     }
     // A deleted channel and lost access answer alike (on purpose).
     if code == "not_found" {
@@ -603,6 +628,8 @@ pub struct Failure {
     /// Why a request got no answer, which the text names instead of the
     /// code's (GEL-540).
     pub network: Option<NetworkFault>,
+    /// The server's mention limit a `too_many_mentions` names (GEL-154).
+    pub limit: Option<u16>,
 }
 
 impl Failure {
@@ -612,9 +639,11 @@ impl Failure {
                 code,
                 fields,
                 retry_after,
+                limit,
                 ..
             } => Self {
                 retry_after: *retry_after,
+                limit: *limit,
                 reference: error.reference().map(str::to_owned),
                 code: if code.is_empty() {
                     "internal".into()
@@ -1250,7 +1279,49 @@ mod tests {
             retry_after: None,
             request_id: None,
             scope: None,
+            limit: None,
         }
+    }
+
+    /// GEL-154: a send or edit over the server's mention limit names the
+    /// limit and is not offered again as it is; a name the server blocks
+    /// has its sentence wherever a join says why it failed.
+    #[test]
+    fn the_spam_limits_say_why() {
+        let now = chrono::Utc::now();
+        let mut refused = api(422, "too_many_mentions", serde_json::json!({}));
+        if let ApiError::Api { limit, .. } = &mut refused {
+            *limit = Some(20);
+        }
+        let sent = send_failure(SendStage::Bind, &refused, false, now);
+        assert_eq!(
+            sent,
+            SendFailure {
+                text: "Dieser Server erlaubt höchstens 20 Erwähnungen pro Nachricht.".into(),
+                retry: false,
+            }
+        );
+        // The edit's toast says the same.
+        let _english = gelabber_i18n::on_this_thread(gelabber_i18n::Locale::En);
+        assert_eq!(
+            failure_message(&Failure::from_api(&refused), now),
+            "This server allows at most 20 mentions per message."
+        );
+        // A refusal without its limit still says why.
+        let plain = Failure::from_api(&api(422, "too_many_mentions", serde_json::json!({})));
+        assert_eq!(
+            failure_message(&plain, now),
+            "This message has more mentions than this server allows."
+        );
+        let blocked = Failure::from_api(&api(403, "name_blocked", serde_json::json!({})));
+        assert_eq!(
+            failure_message(&blocked, now),
+            "Your name is not allowed on this server."
+        );
+        assert_eq!(
+            error_message("name_blocked"),
+            gelabber_client::error_message("name_blocked")
+        );
     }
 
     fn with_id(mut error: ApiError, id: &str) -> ApiError {

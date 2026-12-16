@@ -9,6 +9,7 @@ export type SectionId =
   | "allgemein"
   | "rollen"
   | "einladungen"
+  | "sicherheit"
   | "mitglieder"
   | "sperren"
   | "gefahrenzone"
@@ -16,7 +17,8 @@ export type SectionId =
 
 /**
  * The sections the caller sees, in page order. `manage_server` edits the
- * server; `moderate_members` kicks, bans and so sees the ban list;
+ * server and its spam limits (Sicherheit, GEL-154); `moderate_members`
+ * kicks, bans and so sees the ban list;
  * everyone sees the members and can leave. The owner (the listing) and
  * `moderate_members` (the join requests) see Verzeichnis, after
  * Einladungen, once the instance answered whether it runs a directory:
@@ -30,7 +32,9 @@ export function serverSettingsSections(
   const manage = can(server, "manage_server");
   const moderate = can(server, "moderate_members");
   return [
-    ...(manage ? (["allgemein", "rollen", "einladungen"] as const) : []),
+    ...(manage
+      ? (["allgemein", "rollen", "einladungen", "sicherheit"] as const)
+      : []),
     ...(directory !== undefined && moderate ? (["verzeichnis"] as const) : []),
     "mitglieder",
     ...(moderate ? (["sperren"] as const) : []),

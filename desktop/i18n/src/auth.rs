@@ -297,6 +297,12 @@ crate::strings! {
         | "Too many requests are open right now. Please try again later.";
     error_already_member = "Du bist schon Mitglied dieses Servers."
         | "You are already a member of this server.";
+    // A server's blocked words in names (GEL-154).
+    error_name_blocked = "Dein Name ist auf diesem Server nicht erlaubt."
+        | "Your name is not allowed on this server.";
+    /// `too_many_mentions` without the answer's `limit`.
+    error_too_many_mentions_plain = "Diese Nachricht hat mehr Erwähnungen, als dieser Server erlaubt."
+        | "This message has more mentions than this server allows.";
     error_owns_servers = "Dir gehören noch Server. Übergib sie an ein anderes Mitglied oder lösche sie zuerst."
         | "You still own servers. Hand them over to another member or delete them first.";
     error_export_pending = "Dein Export wird schon erstellt." | "Your export is already being prepared.";
@@ -520,6 +526,15 @@ pub fn error_friend_request_declined_from(time: &str) -> String {
     match get() {
         Locale::De => format!("Eine neue Freundschaftsanfrage geht ab {time} wieder."),
         Locale::En => format!("You can send a new friend request from {time}."),
+    }
+}
+
+/// `error.tooManyMentions`: a send or edit over the server's mention
+/// limit (GEL-154); `limit` is the answer's.
+pub fn error_too_many_mentions(limit: u16) -> String {
+    match get() {
+        Locale::De => format!("Dieser Server erlaubt höchstens {limit} Erwähnungen pro Nachricht."),
+        Locale::En => format!("This server allows at most {limit} mentions per message."),
     }
 }
 

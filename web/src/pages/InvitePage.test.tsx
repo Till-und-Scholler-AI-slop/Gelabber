@@ -156,6 +156,18 @@ describe("invite page", () => {
     expect(html).not.toContain(">Beitreten</button>");
   });
 
+  it("says why a join was refused for the person's name, keeping the invite (GEL-154)", () => {
+    fixture.preview = loaded();
+    fixture.join = {
+      error: new ApiError("name_blocked", 403, "blocked name"),
+      isPending: false,
+      mutate: () => {},
+    };
+    const html = renderToStaticMarkup(<InvitePage />);
+    expect(html).toContain("Dein Name ist auf diesem Server nicht erlaubt.");
+    expect(html).toContain('<h1 id="invite-server-name">Spieleabend</h1>');
+  });
+
   it("shows a blocked server as a dead invite, from preview or join", () => {
     const blocked = () => {
       const html = renderToStaticMarkup(<InvitePage />);

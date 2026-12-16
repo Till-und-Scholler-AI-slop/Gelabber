@@ -18,6 +18,7 @@ pub mod membership;
 pub mod moderation;
 pub mod permissions;
 pub mod roles;
+pub mod safety;
 pub mod validate;
 
 use axum::Router;
@@ -60,6 +61,7 @@ pub fn router() -> Router<AppState> {
         .merge(joins::router())
         .merge(moderation::router())
         .merge(roles::router())
+        .merge(safety::router())
 }
 
 /// The `servers` row as stored.

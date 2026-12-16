@@ -1,6 +1,6 @@
 // Server settings (`/s/$serverId/settings`): name and picture, roles,
-// invites, the directory listing and its join requests, members, bans,
-// leaving and deleting.
+// invites, spam limits, the directory listing and its join requests,
+// members, bans, leaving and deleting.
 import { defineCatalog } from "../catalog.ts";
 
 export const serverSettings = defineCatalog(
@@ -193,6 +193,18 @@ export const serverSettings = defineCatalog(
     "invites.revoked": "Link widerrufen.",
     "invites.createdBy": "{name} · erstellt am {date}",
 
+    // Sicherheit: the spam limits (GEL-154).
+    "section.safety": "Sicherheit",
+    "safety.loading": "Lade die Sicherheitseinstellungen…",
+    "safety.loadFailed":
+      "Die Sicherheitseinstellungen konnten nicht geladen werden.",
+    "safety.mentionLimit": "Erwähnungen pro Nachricht",
+    "safety.mentionLimitHint":
+      "Leer lassen für kein Limit. 5 bis 100. Mitglieder mit „Server verwalten“ oder „Mitglieder moderieren“ sind ausgenommen.",
+    "safety.blockedWords": "Gesperrte Wörter in Namen",
+    "safety.blockedWordsHint":
+      "Ein Wort pro Zeile, höchstens 100. Groß- und Kleinschreibung zählt nicht, und ein Wort zählt auch innerhalb eines längeren Wortes. Wer einen Namen damit hat, kann nicht beitreten.",
+
     "members.title": "Mitglieder ({count})",
     "members.owner": "Inhaber",
     "members.hint":
@@ -221,6 +233,7 @@ export const serverSettings = defineCatalog(
     "members.viaRequest": "Beitrittsanfrage",
     "members.viaCreated": "Hat den Server erstellt",
     "members.viaUnknown": "Unbekannt",
+    "members.flagged": "Name enthält ein gesperrtes Wort",
 
     "bans.title": "Gesperrte Konten",
     "bans.hint":
@@ -479,6 +492,16 @@ export const serverSettings = defineCatalog(
     "invites.revoked": "Link revoked.",
     "invites.createdBy": "{name} · created on {date}",
 
+    "section.safety": "Safety",
+    "safety.loading": "Loading the safety settings…",
+    "safety.loadFailed": "The safety settings couldn’t be loaded.",
+    "safety.mentionLimit": "Mentions per message",
+    "safety.mentionLimitHint":
+      "Leave empty for no limit. 5 to 100. Members with “Manage server” or “Moderate members” are exempt.",
+    "safety.blockedWords": "Blocked words in names",
+    "safety.blockedWordsHint":
+      "One word per line, up to 100. Case does not matter, and a word also counts inside a longer word. People whose name contains one cannot join.",
+
     "members.title": "Members ({count})",
     "members.owner": "Owner",
     "members.hint":
@@ -507,6 +530,7 @@ export const serverSettings = defineCatalog(
     "members.viaRequest": "Join request",
     "members.viaCreated": "Created the server",
     "members.viaUnknown": "Unknown",
+    "members.flagged": "Name contains a blocked word",
 
     "bans.title": "Banned accounts",
     "bans.hint": "Banned accounts can’t rejoin, not even with an invite link.",

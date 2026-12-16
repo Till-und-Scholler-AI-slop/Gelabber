@@ -25,6 +25,8 @@ import type {
   Server,
   ServerDetail,
   ServerRole,
+  ServerSafety,
+  ServerSafetyInput,
   UpdateCategoryInput,
   UpdateChannelInput,
   UpdateRoleInput,
@@ -182,6 +184,17 @@ export const listMemberJoins = (serverId: string, signal?: AbortSignal) =>
 
 export const unbanMember = (serverId: string, userId: string) =>
   api<null>(`/servers/${serverId}/bans/${userId}`, { method: "DELETE" });
+
+/** Needs `manage_server` or `moderate_members`. */
+export const getSafety = (serverId: string, signal?: AbortSignal) =>
+  api<ServerSafety>(`/servers/${serverId}/safety`, { signal });
+
+/** Needs `manage_server`. */
+export const putSafety = (serverId: string, input: ServerSafetyInput) =>
+  api<ServerSafety>(`/servers/${serverId}/safety`, {
+    method: "PUT",
+    body: input,
+  });
 
 /** Needs `manage_server`; the role lands after the others. */
 export const createRole = (serverId: string, input: CreateRoleInput) =>

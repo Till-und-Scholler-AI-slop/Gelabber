@@ -32,6 +32,7 @@ use super::joins::{self, JoinedVia};
 use super::membership::{self, Membership};
 use super::moderation;
 use super::permissions::Permission;
+use super::safety::Safety;
 use super::validate;
 
 pub fn router() -> Router<AppState> {
@@ -321,6 +322,9 @@ async fn join(
         if !invite.is_usable(Utc::now()) {
             return Err(ApiError::InviteInvalid);
         }
+        Safety::load(&mut *tx, invite.server_id)
+            .await?
+            .allow_name(&user.name)?;
         let via = JoinedVia::Invite {
             code: invite.code.clone(),
             created_by: invite.created_by,

@@ -218,6 +218,7 @@ fn a_toast_leaves_the_call_bar_free() {
             retry_after: None,
             request_id: None,
             scope: None,
+            limit: None,
         },
     );
     let toast = |h: &egui_kittest::Harness<'_, crate::setup::Launcher>| {

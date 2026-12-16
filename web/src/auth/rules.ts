@@ -349,7 +349,8 @@ type FieldName =
   | "permissions"
   | "roles"
   | "role_ids"
-  | "invitation";
+  | "invitation"
+  | "blocked_name_words";
 
 type LabelKey = Extract<keyof typeof auth.de, `fieldLabel.${string}`>;
 
@@ -393,6 +394,7 @@ const FIELD_LABEL: Record<FieldName, LabelKey> = {
   roles: "fieldLabel.roles",
   role_ids: "fieldLabel.roleIds",
   invitation: "fieldLabel.invitation",
+  blocked_name_words: "fieldLabel.blockedNameWords",
 };
 
 /** The paging and filter fields of the lists the API pages: no form shows
@@ -455,7 +457,9 @@ export function fieldMessage(
           ? translate(auth, "fieldError.tooManyFiles")
           : field.startsWith("attachment_ids.")
             ? translate(auth, "fieldError.tooManyPixels")
-            : labelled(field, "fieldError.tooLong");
+            : field === "blocked_name_words"
+              ? translate(auth, "fieldError.wordTooLong")
+              : labelled(field, "fieldError.tooLong");
     case "too_large":
       return limits
         ? translate(auth, "fieldError.tooLarge", {
@@ -470,7 +474,9 @@ export function fieldMessage(
         ? translate(auth, "fieldError.roleNameTaken")
         : translate(auth, "fieldError.taken");
     case "too_many":
-      return translate(auth, "fieldError.tooManyRoles");
+      return field === "blocked_name_words"
+        ? translate(auth, "fieldError.tooManyWords")
+        : translate(auth, "fieldError.tooManyRoles");
     case "wrong":
       return translate(auth, "fieldError.wrong");
     case "stale":
@@ -524,6 +530,10 @@ export function fieldMessage(
           return translate(auth, "error.invitationInvalid");
         case "code":
           return translate(auth, "fieldError.friendCodeInvalid");
+        case "mention_limit":
+          return translate(auth, "fieldError.mentionLimitInvalid");
+        case "blocked_name_words":
+          return translate(auth, "fieldError.wordInvalid");
         default:
           return labelled(field, "fieldError.invalid");
       }
@@ -638,6 +648,10 @@ export function errorMessage(code: ApiErrorCode): string {
       return translate(auth, "error.ownManageServer");
     case "administrator_owner_only":
       return translate(auth, "error.administratorOwnerOnly");
+    case "too_many_mentions":
+      return translate(auth, "error.mentionLimit");
+    case "name_blocked":
+      return translate(auth, "error.nameBlocked");
   }
 }
 
@@ -688,9 +702,11 @@ export function oidcErrorMessage(code: OidcError): string {
   }
 }
 
-/** An error as `apiErrorMessage` reads it; `reference` is `ApiError`'s. */
+/** An error as `apiErrorMessage` reads it; `reference` and `body` are
+ * `ApiError`'s. */
 export type ErrorCopy = Pick<ApiError, "code" | "retryAfter"> & {
   reference?: string | null;
+  body?: ApiError["body"];
 };
 
 /**
@@ -711,7 +727,8 @@ export function shownReference(
 /**
  * The copy of an API error, with what its body adds: a declined request to
  * join names the day from which the person may ask again, a declined
- * friend request when (GEL-265); a server fault names its reference.
+ * friend request when (GEL-265), a message over the server's mention limit
+ * that limit (GEL-154); a server fault names its reference.
  */
 export function apiErrorMessage(
   error: ErrorCopy,
@@ -723,6 +740,10 @@ export function apiErrorMessage(
   }
   if (error.code === "friend_request_declined" && error.retryAfter) {
     return friendRequestAgain(error.retryAfter, now);
+  }
+  const limit = error.body?.limit;
+  if (error.code === "too_many_mentions" && typeof limit === "number") {
+    return translate(auth, "error.tooManyMentions", { limit });
   }
   const reference = shownReference(error);
   if (reference) return translate(auth, "error.server", { reference });
