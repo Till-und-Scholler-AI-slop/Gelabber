@@ -245,18 +245,21 @@ async fn list(
     .fetch_all(&state.db)
     .await?;
 
+    let mut detail = json!({
+        "q": params.q.as_deref().map(str::trim).unwrap_or_default(),
+        "filter": filter.as_str(),
+        "offset": offset,
+    });
+    if let Some(owner) = owner {
+        detail["owner"] = json!(owner);
+    }
     let mut conn = state.db.acquire().await?;
     audit::record(
         &mut conn,
         &op,
         Action::ServersList,
         Targets::default(),
-        json!({
-            "q": params.q.as_deref().map(str::trim).unwrap_or_default(),
-            "filter": filter.as_str(),
-            "owner": owner,
-            "offset": offset,
-        }),
+        detail,
     )
     .await?;
     Ok(Json(ServerPage {

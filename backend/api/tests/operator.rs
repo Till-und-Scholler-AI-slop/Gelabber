@@ -3373,6 +3373,11 @@ async fn the_pickers_list_who_could_take_a_server_over(pool: PgPool) {
     assert_eq!(res.body["total"], 2);
     let res = lena.send(Method::GET, &owned(ben.user_id()), None).await;
     assert_eq!(res.body["total"], 0);
+    let lists = audit_of(&pool, "servers.list").await;
+    assert_eq!(
+        lists[0].2,
+        json!({ "q": "", "filter": "all", "owner": tom.user_id(), "offset": 0 })
+    );
     let res = lena.send(Method::GET, &owned("x"), None).await;
     assert_eq!(res.status, StatusCode::UNPROCESSABLE_ENTITY, "{}", res.body);
     assert_eq!(res.body["fields"], json!({ "owner": "invalid" }));
