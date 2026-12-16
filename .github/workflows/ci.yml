@@ -397,14 +397,10 @@ jobs:
           minio="ghcr.io/${repo}/minio:${MINIO_RELEASE}"
           grep -F "MINIO_RELEASE: ${MINIO_RELEASE}" deploy/compose/compose.yaml
           grep -F "ghcr.io/${repo}/minio:${MINIO_RELEASE}" deploy/compose/compose.yaml
-          pids=()
-          for image in "$POSTGRES_IMAGE" "$REDIS_IMAGE" "$minio"; do
-            docker pull --quiet "$image" &
-            pids+=("$!")
-          done
-          for pid in "${pids[@]}"; do
-            wait "$pid"
-          done
+          docker pull --quiet "$minio" &
+          minio_pull=$!
+          .github/workflows/scripts/pull-official-images.sh "$POSTGRES_IMAGE" "$REDIS_IMAGE"
+          wait "$minio_pull"
           docker run -d --name gelabber-rust-postgres -p 127.0.0.1:5432:5432 --tmpfs /var/lib/postgresql \
             -e POSTGRES_USER=gelabber -e POSTGRES_PASSWORD=gelabber -e POSTGRES_DB=gelabber \
             "$POSTGRES_IMAGE" -c fsync=off -c synchronous_commit=off -c full_page_writes=off
