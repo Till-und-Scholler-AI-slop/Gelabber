@@ -44,6 +44,33 @@ async function present(a, text) {
     .filter({ hasText: new RegExp(`^${escaped}(?:\\s*\\(bearbeitet\\))?$`) })
     .waitFor();
 }
+// A page load opens a new gateway socket, and the app reads the open
+// history again twice (attachRealtimeRecovery, useRealtime.ts): once the
+// channel's topic is first subscribed, and in the recovery round, which
+// waits up to READY_SPREAD_MS (1 s) after the socket opened. Each read draws
+// the server's rows, over an optimistic edit or delete made before it
+// landed. Both have landed once the probe has counted them.
+async function reread(a, channelId) {
+  await until(
+    () =>
+      nativeEvaluate(
+        a,
+        (id) => {
+          const s = window.__e2e.sockets.findLast(
+            (x) => x.plane === "gateway" && x.ws.readyState === 1,
+          );
+          return {
+            subscribed: Boolean(s?.topics.has(id)),
+            firstRead: Boolean(s?.firstReads.has(id)),
+            rounds: s?.recoveryRounds ?? 0,
+          };
+        },
+        channelId,
+      ),
+    (s) => s.subscribed && s.firstRead && s.rounds > 0,
+    "fixture-history-recovery-not-settled",
+  );
+}
 async function fresh(h, f, name) {
   await h.step("fresh-text-channel", () =>
     navigate(f.owner, f.textPath, f.base),
@@ -322,6 +349,17 @@ export async function chatFaultScenarios(harness, f) {
         const c = await fresh(h, f, `E2E ${method} rollback`);
         const original = `E2E ${method} original`,
           foreign = `E2E ${method} foreign event`;
+        await h.step(`${method}-reread`, () => reread(f.owner, c.id));
+        // Nothing reads the history again until the fault is answered.
+        let rereads = 0;
+        const counted = (r) => {
+          if (
+            r.method() === "GET" &&
+            new URL(r.url()).pathname === `/api/channels/${c.id}/messages`
+          )
+            rereads++;
+        };
+        f.owner.page.on("request", counted);
         const saved = await h.step(`${method}-seed`, async () => {
           const saved = await seed(f.owner, c.id, original);
           await present(f.owner, original);
@@ -387,7 +425,12 @@ export async function chatFaultScenarios(harness, f) {
           });
           held.release();
           await h.step(`${method}-reply`, () => replied.promise);
+          f.owner.page.off("request", counted);
           check(!routeError, "fixture-mutation-fault-response-not-delivered");
+          check(rereads === 0, "fixture-history-reread-before-rollback", {
+            method,
+            rereads,
+          });
           await h.step(`${method}-rollback`, async () => {
             if (method === "PATCH") {
               // A turned-down edit rolls the row back and opens the editor
@@ -425,6 +468,7 @@ export async function chatFaultScenarios(harness, f) {
             foreignRetained: true,
           });
         } finally {
+          f.owner.page.off("request", counted);
           held.release();
           if (entered) await replied.promise;
           await f.owner.page.unroute(endpoint);
@@ -570,30 +614,15 @@ export async function chatFaultScenarios(harness, f) {
     f.owner.page.on("requestfailed", ended);
     await navigate(f.owner, c.path, f.base);
     await present(f.owner, "E2E page 54");
-    // The new gateway socket starts a recovery round (attachRealtimeRecovery,
-    // useRealtime.ts): up to READY_SPREAD_MS (1 s) after it opened, it reads
-    // the open history again. That read clears a paging error, and the list
-    // then asks for the older page once more by itself, or it cancels the
-    // older read in flight. Fail paging only once that round is over.
+    // The page load's history rereads (see `reread`) clear a paging error,
+    // and the list then asks for the older page once more by itself, or it
+    // cancels the older read in flight. Fail paging only once they landed
+    // and no history read is left.
     try {
+      await reread(f.owner, c.id);
       await until(
-        async () => ({
-          ...(await nativeEvaluate(
-            f.owner,
-            (id) => {
-              const s = window.__e2e.sockets.find(
-                (x) => x.plane === "gateway" && x.ws.readyState === 1,
-              );
-              return {
-                openForMs: s?.openedAt ? Date.now() - s.openedAt : null,
-                subscribed: Boolean(s?.topics.has(id)),
-              };
-            },
-            c.id,
-          )),
-          reads: reads.size,
-        }),
-        (s) => s.subscribed && s.openForMs > 1_500 && s.reads === 0,
+        async () => reads.size,
+        (size) => size === 0,
         "fixture-history-recovery-not-settled",
       );
     } finally {
