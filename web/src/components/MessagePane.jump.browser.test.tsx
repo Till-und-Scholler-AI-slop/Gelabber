@@ -316,18 +316,39 @@ describe("jumping in a conversation", () => {
 
     // Down to the newest message: newer pages, then the list takes over.
     // Live messages do not reach the context, so nothing moves under the
-    // reader on the way.
+    // reader on the way. The server holds the newest page until the
+    // reader's scroll events have arrived: one that arrives after that page
+    // joins the list at the row the reader stood on, above the newest
+    // message (GEL-611).
+    let askedNewest = false;
+    let serveNewest = () => {};
+    const newest = new Promise<void>((resolve) => (serveNewest = resolve));
+    const served = globalThis.fetch;
+    vi.stubGlobal("fetch", async (input: RequestInfo | URL) => {
+      const response = await served(input);
+      const url = new URL(String(input), location.href);
+      if (
+        url.searchParams.has("after") &&
+        !((await response.clone().json()) as { has_more: boolean }).has_more
+      ) {
+        askedNewest = true;
+        await newest;
+      }
+      return response;
+    });
+    await vi.waitFor(
+      async () => {
+        await scrollTo(scroller, scroller.scrollHeight);
+        if (!askedNewest) throw new Error("the newest page is not read yet");
+      },
+      { timeout: 5000 },
+    );
+    serveNewest();
     await expect
-      .poll(
-        () => {
-          const element = contextList();
-          if (element) element.scrollTop = element.scrollHeight;
-          return contextShown();
-        },
-        { timeout: 5000, interval: 100 },
-      )
-      .toBe(false);
-    expect(reads.some((read) => read.includes("after="))).toBe(true);
+      .element(region.getByText("Nachricht 199", { exact: true }))
+      .toBeInTheDocument();
+    await scrollTo(scroller, scroller.scrollHeight);
+    await expect.poll(contextShown).toBe(false);
     await expect.element(screen.getByText("Nachricht 199")).toBeVisible();
     // The list shows where the context stood: the reader is not taken to
     // anywhere else, and can go on reading the live list.
