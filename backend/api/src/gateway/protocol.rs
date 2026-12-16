@@ -13,6 +13,7 @@ use uuid::Uuid;
 
 use crate::auth::user::ProfileSummary;
 use crate::i18n::Locale;
+use crate::operator::messages::Arrived;
 use crate::operator::report_notices::ReportNotice;
 
 /// Redis Pub/Sub channel / replay-key prefix. Keep it short.
@@ -719,6 +720,15 @@ pub enum ServerFrame {
     /// `/api/operator` again. Only to the operators' sockets.
     #[serde(rename = "oc")]
     OperatorCounts,
+    /// The account's official operator messages changed (GEL-191): fetch
+    /// `/api/me/operator-messages` again. With `m` a new one arrived, to be
+    /// announced like a DM; without it the read state changed. Only to the
+    /// recipient's sockets.
+    #[serde(rename = "om")]
+    OperatorMessage {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        m: Option<Arrived>,
+    },
     /// Who announces the account's messages (GEL-125): `front` the
     /// conversations its clients show in front, `native` whether a client
     /// that shows system notifications itself (the desktop app) is
@@ -1035,6 +1045,11 @@ pub enum UserFrame {
     Blocks,
     #[serde(rename = "oc")]
     OperatorCounts,
+    #[serde(rename = "om")]
+    OperatorMessage {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        m: Option<Arrived>,
+    },
     #[serde(rename = "nf")]
     Notifiers { front: Vec<Uuid>, native: bool },
     #[serde(rename = "pf")]
@@ -1061,6 +1076,7 @@ impl From<UserFrame> for ServerFrame {
             UserFrame::MessageRequests => Self::MessageRequests,
             UserFrame::Blocks => Self::Blocks,
             UserFrame::OperatorCounts => Self::OperatorCounts,
+            UserFrame::OperatorMessage { m } => Self::OperatorMessage { m },
             UserFrame::Notifiers { front, native } => Self::Notifiers { front, native },
             UserFrame::Profile { p } => Self::Profile { p },
             UserFrame::VoiceMoved { s, c, .. } => Self::VoiceMoved { s, c },
@@ -1668,6 +1684,20 @@ mod tests {
             (super::UserFrame::MessageRequests, r#"{"op":"mr"}"#),
             (super::UserFrame::Blocks, r#"{"op":"bl"}"#),
             (super::UserFrame::OperatorCounts, r#"{"op":"oc"}"#),
+            (
+                super::UserFrame::OperatorMessage { m: None },
+                r#"{"op":"om"}"#,
+            ),
+            (
+                super::UserFrame::OperatorMessage {
+                    m: Some(super::Arrived {
+                        id: Uuid::from_u128(3),
+                        content: "**Wartung** heute".into(),
+                        created_at: "2026-12-16T10:00:00Z".parse().unwrap(),
+                    }),
+                },
+                r#"{"op":"om","m":{"id":"00000000-0000-0000-0000-000000000003","content":"**Wartung** heute","created_at":"2026-12-16T10:00:00Z"}}"#,
+            ),
         ] {
             let raw = serde_json::to_string(&frame).unwrap();
             assert_eq!(raw, wire);

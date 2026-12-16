@@ -65,6 +65,9 @@ pub struct MeasureBody {
     reason: Option<serde_json::Value>,
     #[serde(default)]
     until: Option<serde_json::Value>,
+    /// Also post the notice as an official message in the app (GEL-191).
+    #[serde(default)]
+    message: Option<serde_json::Value>,
 }
 
 /// A measure as an operator imposes it.
@@ -72,12 +75,15 @@ pub struct MeasureBody {
 pub struct Imposed {
     pub reason: String,
     pub until: Option<DateTime<Utc>>,
+    /// Post the notice as an official message too
+    /// (`operator::messages::after_measure`).
+    pub message: bool,
 }
 
 impl MeasureBody {
     /// `reason` is required ([`text`]); `until` is RFC 3339 after `now`, or
     /// null or empty for none: `invalid` otherwise, `past` when it is not
-    /// after `now`.
+    /// after `now`. `message` is a boolean, false when absent or null.
     pub fn parse(&self, now: DateTime<Utc>) -> Result<Imposed, ApiError> {
         let mut errors = FieldErrors::new();
         let reason = match &self.reason {
@@ -106,10 +112,19 @@ impl MeasureBody {
         .map_err(|code| errors.insert("until", code))
         .ok()
         .flatten();
+        let message = match &self.message {
+            None | Some(serde_json::Value::Null) => false,
+            Some(serde_json::Value::Bool(message)) => *message,
+            Some(_) => {
+                errors.insert("message", "invalid");
+                false
+            }
+        };
         crate::auth::validate::finish(errors)?;
         Ok(Imposed {
             reason: reason.expect("validated").to_owned(),
             until,
+            message,
         })
     }
 }
@@ -306,5 +321,22 @@ mod tests {
         // Both at once.
         let errors = fields(body(json!({ "until": "x" })).parse(now));
         assert_eq!(errors.len(), 2, "{errors:?}");
+
+        // The official message is asked for with a boolean.
+        assert!(!body(json!({ "reason": "x" })).parse(now).unwrap().message);
+        for (message, wanted) in [
+            (json!(null), false),
+            (json!(false), false),
+            (json!(true), true),
+        ] {
+            let imposed = body(json!({ "reason": "x", "message": message }))
+                .parse(now)
+                .unwrap();
+            assert_eq!(imposed.message, wanted, "{message}");
+        }
+        for message in [json!("true"), json!(1)] {
+            let errors = fields(body(json!({ "reason": "x", "message": message })).parse(now));
+            assert_eq!(errors.get("message"), Some(&"invalid"), "{message}");
+        }
     }
 }

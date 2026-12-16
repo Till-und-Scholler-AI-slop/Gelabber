@@ -704,7 +704,7 @@ async fn complete(
         return Err(ApiError::TokenInvalid);
     }
     let mut errors = FieldErrors::new();
-    let name = validate::name(&body.name, &mut errors);
+    let name = validate::display_name(&body.name, None, &mut errors);
     let locale = locale_of(body.locale.as_deref(), &headers, &mut errors);
     validate::finish(errors)?;
     let (name, locale) = (name.expect("validated"), locale.expect("validated"));

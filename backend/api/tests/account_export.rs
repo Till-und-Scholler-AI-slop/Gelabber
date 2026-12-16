@@ -311,6 +311,7 @@ async fn the_archive_holds_what_the_person_wrote_and_nothing_of_others(pool: PgP
         dm_file.as_str(),
         "reactions.json",
         "feedback.json",
+        "operator_messages.json",
     ];
     expected.sort();
     assert_eq!(names, expected);
@@ -846,6 +847,63 @@ async fn the_archive_holds_an_edit_kept_for_oneself(pool: PgPool) {
     assert_eq!(messages[0]["content"], "neuer text", "{messages}");
     assert_eq!(
         messages[0]["edited_at"], edited.body["edited_at"],
+        "{messages}"
+    );
+}
+
+/// The official messages the operators sent the person (GEL-191) are part
+/// of the archive, oldest first, without who sent them.
+#[sqlx::test]
+async fn the_archive_holds_the_operators_messages_to_the_person(pool: PgPool) {
+    let state = without_worker(pool.clone());
+    let mut ada = signed_up(&state, "ada@example.com", "Ada").await;
+    let lena = signed_up(&state, "lena@example.com", "Lena").await;
+    let ada_id = uuid(ada.user_id());
+    let lena_id = uuid(lena.user_id());
+    for (to, content, read) in [
+        (ada_id, "Willkommen", true),
+        (ada_id, "**Wartung** heute", false),
+        (lena_id, "Not Ada's", false),
+    ] {
+        sqlx::query(
+            "INSERT INTO operator_messages (user_id, content, sent_by, sent_by_email, created_at, \
+                 read_at) \
+             VALUES ($1, $2, $3, 'lena@example.com', clock_timestamp(), \
+                 CASE WHEN $4 THEN clock_timestamp() END)",
+        )
+        .bind(to)
+        .bind(content)
+        .bind(lena_id)
+        .bind(read)
+        .execute(&pool)
+        .await
+        .unwrap();
+    }
+
+    request(&mut ada).await;
+    assert_eq!(built(&state, ada_id).await, "ready");
+    let entries = download(&mut ada).await;
+    let readme = String::from_utf8(entries["README.txt"].clone()).unwrap();
+    assert!(readme.contains("operator_messages.json"), "{readme}");
+    let messages = json_entry(&entries, "operator_messages.json")["messages"].clone();
+    assert_eq!(
+        messages,
+        json!([
+            {
+                "content": "Willkommen",
+                "created_at": messages[0]["created_at"],
+                "read_at": messages[0]["read_at"],
+            },
+            {
+                "content": "**Wartung** heute",
+                "created_at": messages[1]["created_at"],
+                "read_at": null,
+            },
+        ])
+    );
+    assert!(messages[0]["read_at"].is_string(), "{messages}");
+    assert!(
+        !String::from_utf8_lossy(&entries["operator_messages.json"]).contains("lena"),
         "{messages}"
     );
 }

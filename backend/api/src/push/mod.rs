@@ -57,6 +57,7 @@ use crate::{
     i18n::{self, Locale},
     json::Body,
     messages::Message,
+    operator::{self, messages::Arrived},
     state::AppState,
 };
 use webpush::{Receiver, Vapid};
@@ -929,6 +930,99 @@ async fn deliver_invite(
     .map(|(target, raw)| async move {
         (
             send(push, &target, &raw, "normal", message, TTL_SECS).await,
+            target.endpoint,
+        )
+    })
+    .buffer_unordered(8)
+    .collect::<Vec<_>>()
+    .await;
+    settle(state, push, results).await;
+    Ok(())
+}
+
+/// An official operator message (GEL-191) to `to`, in the background. Like
+/// a DM push, but no conversation setting or message request rule applies:
+/// not while a page of the app is in front, not during do not disturb, and
+/// without the text for an account that hides it.
+pub fn operator_message(state: &AppState, to: Uuid, message: &Arrived) {
+    let Some(push) = state.push.clone() else {
+        return;
+    };
+    let Ok(slot) = push.dm_deliveries.clone().try_acquire_owned() else {
+        state.metrics.rate_limited("push_dropped");
+        return;
+    };
+    let state = state.clone();
+    let message = message.clone();
+    tokio::spawn(async move {
+        if let Err(err) = deliver_operator_message(&state, &push, to, &message).await {
+            debug!(error = err.code(), "operator message push not sent");
+        }
+        drop(slot);
+    });
+}
+
+async fn deliver_operator_message(
+    state: &AppState,
+    push: &Push,
+    to: Uuid,
+    message: &Arrived,
+) -> Result<(), ApiError> {
+    if state.gateway.has_focus(to).await.unwrap_or(false) {
+        return Ok(());
+    }
+    let targets: Vec<Target> = sqlx::query_as(concat!(
+        "SELECT p.endpoint, p.user_id, p.p256dh, p.auth,
+                u.notifications_hide_content AS hide_content, u.locale
+         FROM push_subscriptions p
+         JOIN sessions s ON s.token_hash=p.session_hash AND s.expires_at>now()
+         JOIN users u ON u.id=p.user_id
+         WHERE p.user_id=$1 AND NOT ",
+        crate::dnd_active!()
+    ))
+    .bind(to)
+    .fetch_all(&state.db)
+    .await?;
+    if targets.is_empty() {
+        return Ok(());
+    }
+    let title = i18n::operator_title(&operator::messages::instance(state));
+    let path = operator::messages::PATH;
+    let link = navigate(state, path);
+    let link = link.as_str();
+    let results = futures_util::stream::iter(targets.into_iter().filter_map(|target| {
+        let locale = target.locale;
+        let body = if target.hide_content {
+            i18n::new_operator_message(locale).to_owned()
+        } else {
+            cut(&readable(&message.content, locale))
+        };
+        let payload = Payload {
+            title: &title,
+            body: &body,
+            path,
+            user: target.user_id,
+            channel: operator::messages::CONVERSATION,
+            message: message.id,
+            at: message.created_at,
+            recall: false,
+        };
+        let extras = Extras {
+            more: Some(if target.hide_content {
+                ""
+            } else {
+                i18n::new_messages(locale)
+            }),
+            ..Extras::default()
+        };
+        payload
+            .encode_with(link, locale, &extras)
+            .ok()
+            .map(|raw| (target, raw))
+    }))
+    .map(|(target, raw)| async move {
+        (
+            send(push, &target, &raw, "high", message.id, TTL_SECS).await,
             target.endpoint,
         )
     })
