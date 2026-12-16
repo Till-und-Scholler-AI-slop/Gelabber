@@ -8,6 +8,7 @@ use std::time::Duration;
 
 use serde::Serialize;
 
+use crate::attachments::validate::AttachmentLimits;
 use crate::limits::{FrameRate, Limits};
 use gelabber_shared::ice::{IceServer, parse_ice_servers};
 
@@ -50,6 +51,8 @@ pub const API_RATE_API_PER_MIN: &str = "API_RATE_API_PER_MIN";
 pub const API_RATE_MSG_PER_MIN: &str = "API_RATE_MSG_PER_MIN";
 pub const API_RATE_UPLOAD_PER_HOUR: &str = "API_RATE_UPLOAD_PER_HOUR";
 pub const API_UPLOAD_QUOTA_BYTES_PER_DAY: &str = "API_UPLOAD_QUOTA_BYTES_PER_DAY";
+/// Largest attachment in MiB, 1 to 1024 (GEL-614); default 25.
+pub const API_ATTACHMENT_MAX_MB: &str = "API_ATTACHMENT_MAX_MB";
 pub const API_RATE_LOGIN_FAILURES_PER_ACCOUNT: &str = "API_RATE_LOGIN_FAILURES_PER_ACCOUNT";
 pub const API_RATE_LOGIN_FAILURES_ACCOUNT_CEILING: &str = "API_RATE_LOGIN_FAILURES_ACCOUNT_CEILING";
 pub const API_RATE_GIF_PER_MIN: &str = "API_RATE_GIF_PER_MIN";
@@ -1080,6 +1083,20 @@ fn parse_limits(get: &impl Fn(&str) -> Option<String>) -> Result<Limits, ConfigE
         Some(raw) => parse_u64_allow_zero(API_UPLOAD_QUOTA_BYTES_PER_DAY, &raw)?,
         None => defaults.upload_bytes_per_day,
     };
+    let attachments = match get(API_ATTACHMENT_MAX_MB) {
+        Some(raw) => {
+            let mb = parse_positive::<u64>(API_ATTACHMENT_MAX_MB, &raw)?;
+            if mb > AttachmentLimits::FILE_MB_MAX {
+                return Err(invalid(
+                    API_ATTACHMENT_MAX_MB,
+                    &raw,
+                    "must be at most 1024 (1 GiB)",
+                ));
+            }
+            AttachmentLimits::from_file_mb(mb)
+        }
+        None => defaults.attachments,
+    };
     let login_failures_per_account = match get(API_RATE_LOGIN_FAILURES_PER_ACCOUNT) {
         Some(raw) => parse_u32_allow_zero(API_RATE_LOGIN_FAILURES_PER_ACCOUNT, &raw)?,
         None => defaults.login_failures_per_account,
@@ -1126,6 +1143,7 @@ fn parse_limits(get: &impl Fn(&str) -> Option<String>) -> Result<Limits, ConfigE
         msg_per_min,
         upload_per_hour,
         upload_bytes_per_day,
+        attachments,
         login_failures_per_account,
         login_failures_ceiling,
         gif_per_min,
@@ -1474,6 +1492,44 @@ mod tests {
         assert_eq!(config.limits.gif_media_per_min, 500);
         assert_eq!(config.limits.gif_per_min, Limits::default().gif_per_min);
         assert_eq!(config.limits.api_per_min, Limits::default().api_per_min);
+    }
+
+    #[test]
+    fn the_largest_attachment_is_set_in_mib_up_to_one_gib() {
+        let base = [
+            (DATABASE_URL, "postgres://u:p@localhost/db"),
+            (REDIS_URL, "redis://localhost"),
+        ];
+        let with = |value: &'static str| {
+            let mut pairs = base.to_vec();
+            pairs.push((API_ATTACHMENT_MAX_MB, value));
+            Config::from_source(source(&pairs))
+        };
+        let config = with("100").expect("valid config");
+        assert_eq!(config.limits.attachments.file(), 100 * 1024 * 1024);
+        assert_eq!(config.limits.attachments.message(), 100 * 1024 * 1024);
+        assert_eq!(
+            with("1024")
+                .expect("valid config")
+                .limits
+                .attachments
+                .file(),
+            1024 * 1024 * 1024
+        );
+        for refused in ["0", "1025", "-1", "25MB"] {
+            assert!(
+                matches!(
+                    with(refused),
+                    Err(ConfigError::Invalid {
+                        key: API_ATTACHMENT_MAX_MB,
+                        ..
+                    })
+                ),
+                "{refused}"
+            );
+        }
+        let unset = Config::from_source(source(&base)).expect("valid config");
+        assert_eq!(unset.limits.attachments, AttachmentLimits::default());
     }
 
     #[test]
