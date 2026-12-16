@@ -59,11 +59,13 @@ pub(super) fn settle_edit(pane: &mut PaneState, client: &Client, conv: &Conversa
 }
 
 /// A link in a message: a page of this instance opens in the app
-/// (GEL-310), any other address in the system's browser.
+/// (GEL-310), any other address in the system's browser, after a
+/// question when it leads to another site (GEL-161).
 pub(super) fn open_message_link(ctx: &egui::Context, app: &mut AppCtx, href: &str) {
-    match crate::links::in_app(app.client.http().base(), href) {
+    let base = app.client.http().base();
+    match crate::links::in_app(base, href) {
         Some(path) => app.nav.navigate(&path),
-        None => crate::platform::open_link(ctx, href),
+        None => crate::screens::shell::overlays::open_link(ctx, base, href),
     }
 }
 
@@ -233,7 +235,7 @@ pub(super) fn row_action(
                 } else {
                     url
                 };
-                crate::platform::open_link(ui.ctx(), &full);
+                crate::screens::shell::overlays::open_link(ui.ctx(), client.http().base(), &full);
             }
             attachments::MediaAction::Download { url, name } => {
                 attachments::download(ui.ctx(), client, &url, &name);

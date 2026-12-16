@@ -23,7 +23,7 @@ use crate::app::AppCtx;
 use crate::route::Route;
 use crate::screens::chat::{self, ChatRequest};
 
-pub use confirm::{ConfirmAction, Question};
+pub use confirm::{ConfirmAction, Question, open_link};
 pub use notify::Target;
 
 pub enum Overlay {

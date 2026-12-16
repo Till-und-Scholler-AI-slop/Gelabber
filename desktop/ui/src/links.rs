@@ -1,8 +1,11 @@
 //! Links to this instance (GEL-310): which addresses in a message the app
-//! opens itself instead of the system browser; and `gelabber://` links
-//! (GEL-312), which the system hands to the app.
+//! opens itself instead of the system browser; `gelabber://` links
+//! (GEL-312), which the system hands to the app; and links to other sites
+//! (GEL-161), which ask before they open.
 
-use url::Url;
+use std::ops::Range;
+
+use url::{Position, Url};
 
 use crate::route::Route;
 
@@ -55,6 +58,73 @@ pub fn invite_code(base: &Url, href: &str) -> Option<String> {
     match Route::parse(&in_app(base, href)?) {
         Route::Invite(code) => Some(code),
         _ => None,
+    }
+}
+
+/// An http(s) address on another site than this instance: asked about
+/// before the browser opens it, unless its domain is trusted.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Outside {
+    /// The address as the URL parser writes it: what is shown and opened.
+    href: String,
+    /// Where its host is in `href`.
+    host: Range<usize>,
+    /// The trusted-domain key: the host without one leading `www.`.
+    domain: String,
+}
+
+impl Outside {
+    /// The link, or `None` for this instance's own addresses, other
+    /// schemes (`mailto:`) and what does not parse.
+    pub fn parse(base: &Url, href: &str) -> Option<Self> {
+        let url = Url::parse(href).ok()?;
+        if !matches!(url.scheme(), "http" | "https") || own(base, &url) {
+            return None;
+        }
+        let host_str = url.host_str()?;
+        let domain = match host_str.strip_prefix("www.") {
+            Some(rest) if !rest.is_empty() => rest,
+            _ => host_str,
+        }
+        .to_owned();
+        let start = url[..Position::BeforeHost].len();
+        let end = url[..Position::AfterHost].len();
+        Some(Self {
+            href: url.into(),
+            host: start..end,
+            domain,
+        })
+    }
+
+    pub fn href(&self) -> &str {
+        &self.href
+    }
+
+    pub fn domain(&self) -> &str {
+        &self.domain
+    }
+
+    /// The address before its host, the host, and the rest.
+    pub fn parts(&self) -> (&str, &str, &str) {
+        (
+            &self.href[..self.host.start],
+            &self.href[self.host.clone()],
+            &self.href[self.host.end..],
+        )
+    }
+
+    /// Whether `trusted`, sorted, holds its domain.
+    pub fn trusted(&self, trusted: &[String]) -> bool {
+        trusted
+            .binary_search_by(|d| d.as_str().cmp(&self.domain))
+            .is_ok()
+    }
+}
+
+/// Adds `domain` to the sorted list `trusted`, once.
+pub fn trust(trusted: &mut Vec<String>, domain: &str) {
+    if let Err(at) = trusted.binary_search_by(|d| d.as_str().cmp(domain)) {
+        trusted.insert(at, domain.to_owned());
     }
 }
 
@@ -183,6 +253,90 @@ mod tests {
         ] {
             assert_eq!(in_app(&base(), href), None, "{href}");
         }
+    }
+
+    /// The domain a link is trusted by: its host in lower case, punycode
+    /// for other scripts, without one leading `www.`.
+    #[test]
+    fn a_link_to_another_site_names_its_domain() {
+        for (href, domain) in [
+            ("https://example.org/plan", "example.org"),
+            ("https://www.example.org/plan", "example.org"),
+            ("HTTP://WWW.Example.ORG", "example.org"),
+            ("https://www.www.example.org/", "www.example.org"),
+            ("https://docs.example.org/a?b#c", "docs.example.org"),
+            ("https://bücher.example/", "xn--bcher-kva.example"),
+            ("https://www./", "www."),
+            ("http://127.0.0.1:8080/x", "127.0.0.1"),
+            ("https://[::1]/x", "[::1]"),
+        ] {
+            let link = Outside::parse(&base(), href).unwrap_or_else(|| panic!("{href}"));
+            assert_eq!(link.domain(), domain, "{href}");
+        }
+    }
+
+    /// The address as shown, cut around its host as written (with `www.`
+    /// and any port after it); a name before an `@` is not the host.
+    #[test]
+    fn a_link_to_another_site_shows_its_host_apart() {
+        for (href, parts) in [
+            (
+                "https://WWW.Example.org/Plan?x=1",
+                ("https://", "www.example.org", "/Plan?x=1"),
+            ),
+            (
+                "https://example.org:8443/a",
+                ("https://", "example.org", ":8443/a"),
+            ),
+            (
+                "https://chat.example.org@evil.test/login",
+                ("https://chat.example.org@", "evil.test", "/login"),
+            ),
+            ("http://example.org", ("http://", "example.org", "/")),
+        ] {
+            let link = Outside::parse(&base(), href).unwrap_or_else(|| panic!("{href}"));
+            assert_eq!(link.parts(), parts, "{href}");
+        }
+    }
+
+    /// This instance's addresses, its app pages or not, and other schemes
+    /// never ask.
+    #[test]
+    fn only_http_links_to_other_sites_ask() {
+        for href in [
+            "https://chat.example.org/s/a/c/b",
+            "https://chat.example.org/api/uploads/x.png",
+            "https://CHAT.example.org:443/",
+            "mailto:lena@example.org",
+            "ftp://example.org/file",
+            "gelabber://example.org/invite/x",
+            "not a link",
+        ] {
+            assert_eq!(Outside::parse(&base(), href), None, "{href}");
+        }
+        for href in [
+            "http://chat.example.org/",
+            "https://chat.example.org:8443/",
+            "https://chat.example.org.evil.test/",
+        ] {
+            assert!(Outside::parse(&base(), href).is_some(), "{href}");
+        }
+    }
+
+    /// Trusting keeps the list sorted and each domain once; a domain covers
+    /// itself with and without `www.`, not its subdomains.
+    #[test]
+    fn a_trusted_domain_is_listed_once_and_covers_www() {
+        let mut list = Vec::new();
+        for domain in ["example.org", "b.example", "example.org", "a.example"] {
+            trust(&mut list, domain);
+        }
+        assert_eq!(list, ["a.example", "b.example", "example.org"]);
+        let link = |href| Outside::parse(&base(), href).expect("link");
+        assert!(link("https://example.org/x").trusted(&list));
+        assert!(link("https://WWW.example.org/x").trusted(&list));
+        assert!(!link("https://docs.example.org/x").trusted(&list));
+        assert!(!link("https://example.org.evil.test/x").trusted(&list));
     }
 
     #[test]

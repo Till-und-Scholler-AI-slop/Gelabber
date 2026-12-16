@@ -179,6 +179,33 @@ fn recording_a_key_claims_the_side_buttons() {
     });
 }
 
+/// GEL-161: Datenschutz lists the trusted domains; "Entfernen" takes one
+/// off, and with none left the page says how to add one.
+#[test]
+fn privacy_removes_a_trusted_domain() {
+    with_config("privacy-trusted", || {
+        let (mut h, _world, _client, _call) =
+            harness("/settings/privacy", settings_page("privacy"));
+        super::prefs::update(&h.ctx, |p| {
+            p.trusted_domains = vec!["a.example".into(), "example.org".into()];
+        });
+        h.run_steps(4);
+        h.get_by_label("a.example");
+        h.get_by_label("example.org");
+        h.get_all_by_label("Entfernen")
+            .next()
+            .expect("Entfernen")
+            .click();
+        h.run_steps(4);
+        assert_eq!(super::prefs::get(&h.ctx).trusted_domains, ["example.org"]);
+        assert!(h.query_by_label("a.example").is_none());
+        h.get_by_label("Entfernen").click();
+        h.run_steps(4);
+        assert!(super::prefs::get(&h.ctx).trusted_domains.is_empty());
+        h.get_by_label("Noch keine. Im Dialog vor einem Link kannst du einer Domain vertrauen.");
+    });
+}
+
 /// #570: the ways to the call's settings lead to the page, the
 /// diagnostics to their section at the end of Audio, scrolled to with the
 /// focus on its heading; Video has none.

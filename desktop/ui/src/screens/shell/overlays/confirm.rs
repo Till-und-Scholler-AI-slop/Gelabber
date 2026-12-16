@@ -3,18 +3,21 @@
 //! footer. A destructive question starts on "Abbrechen", so a held Enter
 //! cannot confirm it; a neutral one starts on its confirm button.
 
-use egui::Ui;
-use gelabber_i18n::{common, members, server_settings};
+use egui::{Rect, Ui, Vec2, pos2};
+use gelabber_i18n::{chat, common, members, server_settings};
+use url::Url;
 use uuid::Uuid;
 
 use crate::app::AppCtx;
+use crate::links::Outside;
 use crate::route::Route;
+use crate::screens::settings::prefs;
 use crate::text;
 use crate::theme::Theme;
-use crate::widgets::{Button, Modal};
+use crate::widgets::{Button, Checkbox, Modal};
 
 /// What a "yes" does.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ConfirmAction {
     Kick {
         server: Uuid,
@@ -46,6 +49,12 @@ pub enum ConfirmAction {
     /// Blocks someone (#565).
     Block {
         user: Uuid,
+    },
+    /// Opens a link to another site (GEL-161); with `trust` its domain
+    /// opens without asking from then on.
+    OpenLink {
+        link: Outside,
+        trust: bool,
     },
 }
 
@@ -105,6 +114,17 @@ impl Question {
         )
     }
 
+    /// "Gelabber verlassen?" before a link to another site opens.
+    pub fn open_link(link: Outside) -> Self {
+        Self {
+            title: chat::leave_title().into(),
+            message: Some(chat::leave_message().into()),
+            label: chat::leave_open().into(),
+            neutral: true,
+            action: ConfirmAction::OpenLink { link, trust: false },
+        }
+    }
+
     /// `confirmAndLeave` (servers/leave.ts).
     pub fn leave(server: Uuid, name: &str) -> Self {
         Self::danger(
@@ -116,25 +136,85 @@ impl Question {
     }
 }
 
+/// Opens `href` in the system browser; a link to another site than this
+/// instance (`base`) asks first, unless its domain is trusted (GEL-161).
+pub fn open_link(ctx: &egui::Context, base: &Url, href: &str) {
+    match Outside::parse(base, href) {
+        Some(link) if !link.trusted(&prefs::get(ctx).trusted_domains) => {
+            super::ask(ctx, Question::open_link(link));
+        }
+        _ => crate::platform::open_link(ctx, href),
+    }
+}
+
 /// Draws the question; true once it is answered. `escape` is the Esc the
 /// host took away from the dialog underneath.
-pub fn show(ui: &mut Ui, app: &mut AppCtx, q: &Question, escape: bool) -> bool {
+pub fn show(ui: &mut Ui, app: &mut AppCtx, q: &mut Question, escape: bool) -> bool {
     let ctx = ui.ctx().clone();
-    let answer = dialog(
+    let mut link_body;
+    let body: Option<&mut dyn FnMut(&mut Ui)> = match &mut q.action {
+        ConfirmAction::OpenLink { link, trust } => {
+            link_body = |ui: &mut Ui| outside(ui, link, trust);
+            Some(&mut link_body)
+        }
+        _ => None,
+    };
+    let answer = ask(
         &ctx,
         &q.title,
         q.message.as_deref(),
+        body,
         &q.label,
+        None,
         q.neutral,
         escape,
     );
     match answer {
-        Some(true) => {
-            run(&ctx, app, q.action);
+        Some(Answer::Confirm) => {
+            run(&ctx, app, &q.action);
             true
         }
-        Some(false) => true,
+        Some(_) => true,
         None => false,
+    }
+}
+
+/// The link's address, its host set apart and breaking anywhere, and the
+/// checkbox that trusts its domain.
+fn outside(ui: &mut Ui, link: &Outside, trust: &mut bool) {
+    let c = Theme::of(ui.ctx()).c;
+    let width = ui.available_width();
+    let (before, host, after) = link.parts();
+    let mut job = text::Rich::new(text::BODY)
+        .push(before, text::BODY, c.muted)
+        .push(host, text::BODY.weight(600.0), c.text)
+        .push(after, text::BODY, c.muted)
+        .wrap(width)
+        .into_job();
+    job.wrap.break_anywhere = true;
+    ui.add_space(4.0);
+    let address = text::show(ui, &text::Block::new(ui, job, text::BODY));
+    crate::widgets::announce(&address, egui::Role::Label, link.href());
+    ui.add_space(16.0);
+    let label = chat::leave_trust(link.domain());
+    let (row, _) = ui.allocate_exact_size(Vec2::new(width, 21.0), egui::Sense::hover());
+    let check = Rect::from_min_size(pos2(row.left(), row.center().y - 10.0), Vec2::splat(20.0));
+    ui.put(check, Checkbox::new(trust).label(&label));
+    let block = text::Block::single(ui, &label, text::UI, c.text);
+    block.paint(ui.painter(), pos2(row.left() + 28.0, row.top()));
+    let hit = ui.interact(
+        Rect::from_min_size(
+            row.min + Vec2::new(28.0, 0.0),
+            Vec2::new(block.width(), 21.0),
+        ),
+        egui::Id::unique("leave-trust-label"),
+        egui::Sense::click(),
+    );
+    if hit.hovered() {
+        ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+    }
+    if hit.clicked() {
+        *trust = !*trust;
     }
 }
 
@@ -148,7 +228,7 @@ pub fn dialog(
     neutral: bool,
     escape: bool,
 ) -> Option<bool> {
-    ask(ctx, title, message, label, None, neutral, escape).map(|a| a == Answer::Confirm)
+    ask(ctx, title, message, None, label, None, neutral, escape).map(|a| a == Answer::Confirm)
 }
 
 /// The answer to a question with two ways to go on (`ConfirmAnswer`).
@@ -169,13 +249,16 @@ pub fn choose(
     alternate: &str,
     escape: bool,
 ) -> Option<Answer> {
-    ask(ctx, title, None, label, Some(alternate), true, escape)
+    ask(ctx, title, None, None, label, Some(alternate), true, escape)
 }
 
+/// `body` draws what the question shows under its message.
+#[allow(clippy::too_many_arguments)]
 fn ask(
     ctx: &egui::Context,
     title: &str,
     message: Option<&str>,
+    body: Option<&mut dyn FnMut(&mut Ui)>,
     label: &str,
     alternate: Option<&str>,
     neutral: bool,
@@ -192,6 +275,9 @@ fn ask(
                 let block = text::Block::wrapped(ui, m, text::BODY, theme.c.muted, w);
                 let shown = text::show(ui, &block);
                 crate::widgets::announce(&shown, egui::Role::Label, m);
+            }
+            if let Some(body) = body {
+                body(ui);
             }
         },
         Some(&mut |ui: &mut Ui| {
@@ -253,8 +339,8 @@ fn in_server(route: &Route, server: Uuid) -> bool {
     )
 }
 
-fn run(ctx: &egui::Context, app: &mut AppCtx, action: ConfirmAction) {
-    match action {
+fn run(ctx: &egui::Context, app: &mut AppCtx, action: &ConfirmAction) {
+    match *action {
         ConfirmAction::Kick { server, user } => app.client.kick(server, user),
         ConfirmAction::Ban { server, user } => app.client.ban(server, user),
         ConfirmAction::DeleteChannel { server, channel } => {
@@ -276,6 +362,14 @@ fn run(ctx: &egui::Context, app: &mut AppCtx, action: ConfirmAction) {
             .friend_action(gelabber_client::FriendAction::Remove, user),
         ConfirmAction::RegenerateFriendCode => app.client.regenerate_friend_code(),
         ConfirmAction::Block { user } => app.client.block_user(user),
+        ConfirmAction::OpenLink { ref link, trust } => {
+            if trust {
+                prefs::update(ctx, |p| {
+                    crate::links::trust(&mut p.trusted_domains, link.domain())
+                });
+            }
+            crate::platform::open_link(ctx, link.href());
+        }
     }
 }
 

@@ -1870,7 +1870,7 @@ fn media_action(ui: &Ui, app: &AppCtx, action: attachments::MediaAction) {
             } else {
                 url
             };
-            crate::platform::open_link(ui.ctx(), &full);
+            super::overlays::open_link(ui.ctx(), app.client.http().base(), &full);
             None
         }
         // Only the own messages' alt texts, which the chat edits.
