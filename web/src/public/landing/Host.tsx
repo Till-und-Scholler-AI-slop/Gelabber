@@ -1,17 +1,19 @@
-// Open source, and the two places Gelabber runs: on gelabber.com, or on the
-// visitor's own server. For that a terminal plays the three commands of the
-// quick start (client/terminal.ts). Its output is in the page, so it reads
-// as a finished session without a script.
+// Open source, and Gelabber on the visitor's own server: a terminal plays
+// the three commands of the quick start (client/terminal.ts), and once the
+// containers run, a browser window beside it shows what came up. All of it
+// is in the page, so without a script it reads as a finished session.
 
 import {
-  ArrowRightIcon,
   CheckIcon,
   CopyIcon,
-  LockIcon,
+  HashIcon,
+  SpeakerIcon,
 } from "../../components/Icons.tsx";
 import { KEY, value } from "../keys.ts";
 import { type LandingTexts, SELF_HOST_COMMANDS } from "../text.ts";
-import { DOCKER_STATS, HOSTED } from "./facts.ts";
+import { Avatar, LivePicture, ServerPicture } from "./AppDemo.tsx";
+import { DOCKER_STATS } from "./facts.ts";
+import { PEOPLE, SERVERS } from "./people.ts";
 
 /** What `docker compose up -d` printed on its first run on the measured
  * server (facts.ts), without its times. */
@@ -38,7 +40,6 @@ const USER = "lena@server";
 const STATS_HEAD = `${"NAME".padEnd(24)}MEM USAGE / LIMIT\n`;
 /** What `docker stats` gives as each container's limit: the machine's. */
 const LIMIT = "7.755GiB";
-const UP = `[+] Running ${STARTED.length}/${STARTED.length}\n`;
 
 /** The folder each command runs in. */
 const FOLDERS = ["~/Gelabber", "~/Gelabber", "~/Gelabber/deploy/compose"];
@@ -91,7 +92,7 @@ export function OpenSource({ text }: { text: LandingTexts }) {
 
 function Terminal({ text }: { text: LandingTexts }) {
   return (
-    <div className="lp-terminal" data-terminal>
+    <div className="lp-terminal">
       <div className="lp-terminal-bar">
         <span className="lp-terminal-dots" aria-hidden="true">
           <i />
@@ -116,12 +117,16 @@ function Terminal({ text }: { text: LandingTexts }) {
           </span>
         ))}
         <span className="lp-line" data-output>
-          {UP}
+          {"[+] Running "}
+          <span data-done>{STARTED.length}</span>
+          {`/${STARTED.length}\n`}
         </span>
         {STARTED.map(([name, state]) => (
-          <span key={name} className="lp-line" data-output>
-            {" "}
-            <b>✔</b> {name.padEnd(32)}
+          <span key={name} className="lp-line" data-output data-task>
+            <span className="lp-task-mark">
+              <CheckIcon />
+            </span>
+            {name.padEnd(32)}
             <b>{state}</b>
             {"\n"}
           </span>
@@ -151,13 +156,52 @@ function Terminal({ text }: { text: LandingTexts }) {
           <span className="lp-cursor" aria-hidden="true" />
         </span>
       </pre>
-      <div className="lp-terminal-keys">
-        <button type="button" data-run>
-          {text("host.run")}
-        </button>
-        <button type="button" data-run-memory>
-          {text("host.memory")}
-        </button>
+    </div>
+  );
+}
+
+/** The browser at the address the quick start ends with: the visitor's own
+ * Gelabber, with its first call. */
+function Result({ text }: { text: LandingTexts }) {
+  const [{ id, room, chats }] = SERVERS;
+  return (
+    <div className="lp-result" aria-hidden="true">
+      <div className="lp-result-bar">
+        <i />
+        <i />
+        <i />
+        <span>{/* i18n-ok */}localhost</span>
+      </div>
+      <div className="lp-result-app">
+        <div className="lp-result-side">
+          <strong>
+            <ServerPicture id={id} />
+            {text(`demo.${id}`)}
+          </strong>
+          {chats.map((chat) => (
+            <span key={chat.id}>
+              <HashIcon />
+              {text(`demo.${chat.id}`)}
+            </span>
+          ))}
+          <span className="lp-result-room">
+            <SpeakerIcon />
+            {room.name}
+          </span>
+          {room.people.map((person) => (
+            <span key={person} className="lp-result-person">
+              <Avatar id={person} />
+              {PEOPLE[person].name}
+            </span>
+          ))}
+        </div>
+        <div className="lp-result-lives">
+          {room.people.map((person) => (
+            <div key={person}>
+              <LivePicture stream={PEOPLE[person].stream ?? "drive"} />
+            </div>
+          ))}
+        </div>
       </div>
     </div>
   );
@@ -166,39 +210,23 @@ function Terminal({ text }: { text: LandingTexts }) {
 export function Host({ text }: { text: LandingTexts }) {
   return (
     <section className="lp-host" id="host">
-      <h2>{text("host.title")}</h2>
-      <div className="lp-places">
-        <div className="lp-place lp-place-ours">
-          <div>
-            <h3>{text("host.ours")}</h3>
-            <p>{text("host.oursBody")}</p>
-          </div>
-          <div>
-            {/* Looks like the address bar it stands for, and leads there. */}
-            <a className="lp-address" href={HOSTED.signUp}>
-              <LockIcon />
-              <span>{/* i18n-ok */}gelabber.com</span>
-              <ArrowRightIcon />
-            </a>
-            <div className="lp-place-actions">
-              <a className="lp-button lp-button-ink" href={HOSTED.signUp}>
-                {text("host.signUp")}
-              </a>
-              <a className="lp-button" href={HOSTED.signIn}>
-                {text("nav.signIn")}
-              </a>
-            </div>
-          </div>
-        </div>
-        <div className="lp-place lp-place-yours">
-          <div>
-            <h3>{text("host.yours")}</h3>
-            <p>{text("host.yoursBody")}</p>
-            <a className="lp-button" href={value(KEY.guideUrl)}>
-              {text("host.docs")}
-            </a>
-          </div>
-          <Terminal text={text} />
+      <div className="lp-host-head">
+        <h2>{text("host.title")}</h2>
+        <p>{text("host.body")}</p>
+        <a className="lp-button" href={value(KEY.guideUrl)}>
+          {text("host.docs")}
+        </a>
+      </div>
+      <div className="lp-desk" data-terminal data-up>
+        <Terminal text={text} />
+        <Result text={text} />
+        <div className="lp-terminal-keys">
+          <button type="button" className="lp-button" data-run>
+            {text("host.run")}
+          </button>
+          <button type="button" className="lp-button" data-run-memory>
+            {text("host.memory")}
+          </button>
         </div>
       </div>
     </section>

@@ -123,6 +123,7 @@ function Volume({ text }: { text: LandingTexts }) {
     { id: "tom", value: 160 },
     { id: "mira", value: 100 },
     { id: "kai", value: 70 },
+    { id: "noor", value: 125 },
   ] as const;
   return (
     <Part name="volume" title={text("volume.title")}>

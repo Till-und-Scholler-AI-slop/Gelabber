@@ -4,8 +4,10 @@
 import { desktopPlatform } from "../../../pwa/desktopRelease.ts";
 import { demo } from "./demo.ts";
 import { features } from "./features.ts";
+import { field } from "./field.ts";
+import { glow } from "./glow.ts";
 import { opening } from "./opening.ts";
-import { gather, memory } from "./passing.ts";
+import { gather, memory, stand } from "./passing.ts";
 import { screensIn } from "./player.ts";
 import { run, type Scene } from "./scenes.ts";
 import { terminal } from "./terminal.ts";
@@ -41,6 +43,13 @@ const first = find("[data-opening]");
 if (first) scenes.push(opening(first, screens));
 const squares = find("[data-memory]");
 if (squares) scenes.push(memory(squares));
+if (shell) scenes.push(stand(shell));
 const room = find("[data-gather]");
 if (room) scenes.push(gather(room));
 run(scenes);
+
+const app = find(".lp-app .ga");
+const ground = document.querySelector<HTMLCanvasElement>("[data-field]");
+if (ground) field(ground, () => app?.getBoundingClientRect() ?? null);
+const light = document.querySelector<HTMLCanvasElement>("[data-glow]");
+if (light && app) glow(light, app);

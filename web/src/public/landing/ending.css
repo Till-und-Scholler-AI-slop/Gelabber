@@ -1,5 +1,5 @@
-/* Open source, the two places Gelabber runs (Host.tsx), and the free place
-   at the end (Ending.tsx). */
+/* Open source, the visitor's own server (Host.tsx), and the free place at
+   the end (Ending.tsx). */
 
 .lp-open {
   display: grid;
@@ -28,142 +28,86 @@
   margin-top: 26px;
 }
 
-/* Our server and the visitor's own. Ours is the brightest thing on the
-   page: that one can start there at once is easily missed. */
-.lp-places {
+.lp-host-head {
   display: grid;
-  gap: 14px;
-  margin-top: clamp(28px, 5svh, 52px);
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: end;
+  gap: 16px 40px;
 }
-.lp-place {
-  display: grid;
-  grid-template-columns: minmax(0, 5fr) minmax(0, 8fr);
-  align-items: center;
-  gap: clamp(26px, 4vw, 60px);
-  padding: clamp(22px, 3vw, 44px);
-  border-radius: 20px;
+.lp-host-head h2 {
+  grid-column: 1 / -1;
 }
-.lp-place h3 {
-  font-size: clamp(1.9rem, 3.4vw, 3rem);
-  font-weight: 670;
-  line-height: 1.05;
-}
-.lp-place p {
-  max-width: 22em;
-  margin-top: 14px;
-  font-size: clamp(1.06rem, 1.4vw, 1.2rem);
-  line-height: 1.45;
-}
-.lp-place-ours {
-  background: var(--lr-accent);
-  color: var(--lr-accent-ink);
-}
-.lp-address {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  height: clamp(62px, 7vw, 92px);
-  padding: 0 clamp(20px, 2.4vw, 32px);
-  border-radius: 99px;
-  background: color-mix(in srgb, var(--lr-accent) 18%, #fff);
-  color: #17191a;
-  font-family: var(--display);
-  font-size: clamp(1.6rem, 3.4vw, 3rem);
-  font-weight: 670;
-  letter-spacing: -0.035em;
-  text-decoration: none;
-}
-.lp-address svg {
-  flex-shrink: 0;
-  width: 20px;
-  height: 20px;
-}
-.lp-address svg:last-child {
-  width: 26px;
-  height: 26px;
-  margin-left: auto;
-  transition: transform 200ms cubic-bezier(0.2, 0.7, 0.1, 1);
-}
-.lp-address:hover svg:last-child {
-  transform: translateX(4px);
-}
-.lp-place-actions {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 10px;
-  margin-top: 16px;
-}
-.lp-place-ours .lp-button {
-  background: color-mix(in srgb, var(--lr-accent-ink) 13%, transparent);
-}
-.lp-place-ours .lp-button:hover {
-  background: color-mix(in srgb, var(--lr-accent-ink) 20%, transparent);
-}
-.lp-place-ours .lp-button-ink {
-  background: var(--lr-accent-ink);
-  color: var(--lr-accent);
-}
-.lp-place-ours .lp-button-ink:hover {
-  background: color-mix(in srgb, var(--lr-accent-ink) 86%, var(--lr-accent));
-}
-.lp-place-yours {
-  background: var(--raised);
-}
-.lp-place-yours p {
+.lp-host-head p {
   color: var(--lr-muted);
-}
-.lp-place-yours .lp-button {
-  margin-top: 24px;
+  font-size: clamp(1.06rem, 1.5vw, 1.3rem);
 }
 
-/* A terminal is dark on every page. */
-.lp-terminal {
-  border-radius: 12px;
-  overflow: hidden;
-  background: #101214;
-  box-shadow:
-    0 0 0 1px rgb(255 255 255 / 0.1),
-    0 12px 32px rgb(0 0 0 / 0.22);
-  color: #d6dadd;
+/* The terminal, and the browser window that comes up in front of it. With
+   the scroll both stand up from the page: `--lean` is how far they still
+   lie (client/passing.ts). */
+.lp-desk {
+  --lean: 0;
+  --shell: #0d0f11;
+  position: relative;
+  margin-top: clamp(28px, 5svh, 48px);
+  perspective: 1800px;
 }
-.lp-terminal button {
-  border: 0;
-  font: inherit;
-  cursor: pointer;
+.lp-terminal {
+  border: 1px solid rgb(255 255 255 / 0.13);
+  border-radius: 14px;
+  overflow: hidden;
+  background: var(--shell);
+  box-shadow:
+    0 0 0 1px rgb(0 0 0 / 0.5),
+    0 40px 110px -50px color-mix(in srgb, var(--lr-accent) 55%, transparent),
+    0 24px 60px -12px rgb(0 0 0 / 0.28);
+  color: #d6dadd;
+  transform: rotateX(calc(var(--lean) * 22deg))
+    scale(calc(1 - var(--lean) * 0.07));
+  transform-origin: 50% 0;
 }
 .lp-terminal-bar {
-  display: flex;
+  display: grid;
+  grid-template-columns: 1fr auto 1fr;
   align-items: center;
-  height: 40px;
-  padding: 0 8px 0 14px;
-  background: #1c1f22;
+  height: 45px;
+  padding: 0 10px 0 18px;
+  border-bottom: 1px solid rgb(255 255 255 / 0.08);
+  background: rgb(255 255 255 / 0.045);
   font-size: 13px;
 }
 .lp-terminal-dots {
   display: flex;
-  flex: 1;
   gap: 8px;
 }
 .lp-terminal-dots i {
   width: 12px;
   height: 12px;
   border-radius: 50%;
-  background: #3b4146;
+  background: #f4685d;
+}
+.lp-terminal-dots i:nth-child(2) {
+  background: #f2b84b;
+}
+.lp-terminal-dots i:nth-child(3) {
+  background: #5fc870;
 }
 .lp-terminal-title {
   color: #9aa2a8;
-  font-weight: 500;
+  font: 500 13px / 1 var(--public-mono);
 }
 .lp-terminal-copy {
   display: flex;
-  flex: 1;
   align-items: center;
-  justify-content: flex-end;
+  justify-self: end;
   gap: 6px;
   height: 100%;
-  padding: 0 6px;
+  padding: 0 8px;
+  border: 0;
   background: none;
   color: #9aa2a8;
+  cursor: pointer;
+  font: inherit;
 }
 .lp-terminal-copy:hover {
   color: #fff;
@@ -173,11 +117,13 @@
   display: none;
 }
 .lp-terminal pre {
-  height: 28.5em;
-  padding: 14px 16px;
+  height: calc(17 * 1.72em + 48px);
+  margin: 0;
+  padding: 24px 26px;
   overflow: auto;
-  font: 400 13.5px / 1.55 var(--public-mono);
+  font: 400 clamp(13.5px, 1.1vw, 16px) / 1.72 var(--public-mono);
   scrollbar-color: #3b4146 transparent;
+  scrollbar-width: thin;
 }
 /* A terminal breaks a long command at its edge. */
 .lp-line[data-command] {
@@ -187,28 +133,64 @@
 .lp-terminal kbd {
   color: #fff;
   font: inherit;
+  font-weight: 600;
 }
 .lp-prompt b {
   color: #86d49b;
   font-weight: 600;
 }
 .lp-prompt i {
-  color: #7fb3ee;
+  color: color-mix(in srgb, var(--lr-accent) 72%, #fff);
   font-style: normal;
 }
-.lp-line:not([data-command]) b {
+.lp-line b {
   color: #86d49b;
   font-weight: 400;
 }
-.lp-line[data-waiting] b {
-  font-weight: 600;
+/* A check, drawn: as a character some systems show an emoji. While a
+   container starts, a ring turns in its place. */
+.lp-task-mark {
+  display: inline-block;
+  position: relative;
+  width: 2.2em;
+  height: 1em;
+  color: #86d49b;
+  vertical-align: -0.12em;
+}
+.lp-task-mark svg {
+  width: 1.1em;
+  height: 1.1em;
+  margin-left: 0.45em;
+}
+.lp-line[data-pending] {
+  color: #7d868c;
+}
+.lp-line[data-pending] :is(b, .lp-task-mark svg) {
+  visibility: hidden;
+}
+.lp-line[data-pending] .lp-task-mark::after {
+  position: absolute;
+  top: 0.12em;
+  left: 0.55em;
+  width: 0.8em;
+  height: 0.8em;
+  border: 2px solid rgb(255 255 255 / 0.16);
+  border-top-color: color-mix(in srgb, var(--lr-accent) 72%, #fff);
+  border-radius: 50%;
+  animation: lp-turn 700ms linear infinite;
+  content: "";
+}
+@keyframes lp-turn {
+  to {
+    transform: rotate(1turn);
+  }
 }
 .lp-cursor,
 .lp-line[data-typing] kbd::after {
   display: inline-block;
   width: 0.58em;
   height: 1.15em;
-  background: #d6dadd;
+  background: color-mix(in srgb, var(--lr-accent) 72%, #fff);
   content: "";
   vertical-align: -0.2em;
 }
@@ -220,23 +202,139 @@
     opacity: 0;
   }
 }
+/* Above the terminal's shadow. */
 .lp-terminal-keys {
+  position: relative;
   display: flex;
-  gap: 8px;
-  padding: 10px 12px 12px;
-  border-top: 1px solid #23272b;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin-top: 18px;
 }
 .lp-terminal-keys button {
-  min-height: 36px;
-  padding: 0 14px;
-  border-radius: 8px;
-  background: #23272b;
-  color: #e8ebed;
-  font-size: 14px;
+  border: 0;
+  color: inherit;
+  cursor: pointer;
+  font: inherit;
+  font-size: 16px;
   font-weight: 600;
 }
-.lp-terminal-keys button:hover {
-  background: #2f353a;
+
+.lp-result {
+  --line: color-mix(in srgb, var(--lr-text) 16%, transparent);
+  position: absolute;
+  right: -1.5%;
+  bottom: 8px;
+  width: 47%;
+  border-radius: 12px;
+  overflow: hidden;
+  background: var(--lr-bg);
+  box-shadow:
+    0 0 0 1px var(--line),
+    0 24px 60px -14px rgb(0 0 0 / 0.45);
+  opacity: 0;
+  transform: translateY(70px) scale(0.9);
+  transform-origin: 50% 100%;
+  transition:
+    opacity 260ms,
+    transform 320ms cubic-bezier(0.4, 0, 1, 1);
+}
+[data-up] .lp-result {
+  opacity: 1;
+  transform: none;
+  transition:
+    opacity 260ms,
+    transform 760ms cubic-bezier(0.16, 1.1, 0.3, 1);
+}
+.lp-result-bar {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  height: 40px;
+  padding: 0 14px;
+  border-bottom: 1px solid var(--lr-border);
+  background: var(--lr-panel);
+}
+.lp-result-bar i {
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  background: color-mix(in srgb, var(--lr-text) 22%, transparent);
+}
+.lp-result-bar span {
+  flex: 1;
+  margin-left: 12px;
+  padding: 5px 14px;
+  border-radius: 99px;
+  background: var(--lr-bg);
+  font-size: 14px;
+  font-weight: 600;
+  line-height: 1.2;
+}
+.lp-result-app {
+  display: grid;
+  grid-template-columns: 30% minmax(0, 1fr);
+}
+.lp-result-side {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  padding: 14px;
+  border-right: 1px solid var(--lr-border);
+  background: var(--lr-panel);
+  color: var(--lr-muted);
+  font-size: 13px;
+}
+.lp-result-side :is(strong, span) {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  white-space: nowrap;
+}
+.lp-result-side strong {
+  margin-bottom: 4px;
+  color: var(--lr-text);
+  font-size: 14px;
+}
+.lp-result-side .ga-server-picture {
+  width: 26px;
+  border-radius: 7px;
+}
+.lp-result-side svg {
+  width: 14px;
+  height: 14px;
+}
+.lp-result-side .lp-result-room {
+  margin-top: 4px;
+  color: var(--lr-text);
+}
+.lp-result-room svg {
+  color: var(--lr-online);
+}
+.lp-result-side .lp-result-person {
+  padding-left: 18px;
+}
+.lp-result-side .ga-avatar {
+  width: 18px;
+  height: 18px;
+}
+.lp-result-lives {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  align-content: center;
+  gap: 8px;
+  padding: 12px;
+}
+.lp-result-lives div {
+  position: relative;
+  aspect-ratio: 16 / 9;
+  border-radius: 8px;
+  overflow: hidden;
+}
+.lp-result-lives :is(img, canvas) {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
 }
 
 /* A call with a free place in its middle. `--away` is how far the Lives
@@ -325,10 +423,11 @@
   flex-direction: column;
   align-items: center;
   justify-content: center;
-  gap: clamp(24px, 4svh, 40px);
+  gap: clamp(18px, 2.8svh, 28px);
   padding: 24px;
   background: var(--raised);
   text-align: center;
+  --quiet: color-mix(in srgb, var(--lr-text) 9%, var(--raised));
 }
 .lp-place-free h2 {
   max-width: 7em;
@@ -336,6 +435,18 @@
   font-weight: 700;
   letter-spacing: -0.042em;
   line-height: 0.98;
+}
+.lp-place-free p {
+  max-width: 20em;
+  color: var(--lr-muted);
+  font-size: clamp(1.06rem, 1.5vw, 1.3rem);
+  line-height: 1.4;
+}
+.lp-place-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 10px;
 }
 .lp-place-free .lp-button {
   min-height: 54px;
@@ -407,26 +518,44 @@
   user-select: all;
 }
 @media (max-width: 999px) {
-  .lp-place,
   .lp-open {
     grid-template-columns: minmax(0, 1fr);
+  }
+  /* The browser window covers the terminal's foot, not its last lines. */
+  .lp-terminal pre {
+    height: calc(17 * 1.72em + 132px);
+  }
+  .lp-result {
+    position: relative;
+    right: auto;
+    bottom: auto;
+    width: 88%;
+    margin: -90px -8px 0 auto;
   }
   .lp-downloads {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 }
 @media (max-width: 759px) {
+  .lp-host-head {
+    grid-template-columns: minmax(0, 1fr);
+    justify-items: start;
+  }
   .lp-terminal pre {
-    height: 31em;
-    padding: 12px;
+    height: calc(19 * 1.72em + 120px);
+    padding: 14px;
     font-size: min(12px, 2.85vw);
   }
   /* The folder says enough in a narrow window. */
   .lp-prompt-user {
     display: none;
   }
-  .lp-terminal-keys button {
-    min-height: 44px;
+  .lp-result {
+    width: 94%;
+  }
+  .lp-result-side {
+    padding: 10px;
+    font-size: 11px;
   }
   .lp-room {
     grid-template:

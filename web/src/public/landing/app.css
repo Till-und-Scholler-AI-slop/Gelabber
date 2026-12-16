@@ -1,7 +1,8 @@
 /* The app in the landing page (AppDemo.tsx), in the theme's own tokens,
    corners and font, and the app's measures at 1280 × 800: 1em is 16 of its
-   pixels, so the whole window scales with its width. Below 760 px it takes
-   the phone's layout. */
+   pixels, so the whole window scales with its width. In a large one the text
+   stops growing and the Lives get the room. Below 760 px it takes the
+   phone's layout. */
 
 .ga {
   position: relative;
@@ -19,7 +20,7 @@
     var(--lr-shadow-2);
   color: var(--lr-text);
   font-family: var(--app-font);
-  font-size: calc(var(--app) / 80);
+  font-size: min(var(--app) / 80, 18px);
   line-height: 1.45;
 }
 .ga [hidden] {

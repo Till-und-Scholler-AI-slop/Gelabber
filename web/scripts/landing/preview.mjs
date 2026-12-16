@@ -63,7 +63,7 @@ async function partAt(page, selector) {
       ),
   );
   await page.waitForFunction(() =>
-    ["[data-memory]", "[data-gather]"].every(
+    ["[data-memory]", "[data-terminal]", "[data-gather]"].every(
       (scene) => document.querySelector(scene).dataset.progress,
     ),
   );
@@ -135,6 +135,69 @@ const CHECKS = {
       assert.ok(wide <= 0, `${wide}px too wide at ${width}px`);
       await page.close();
     }
+  },
+
+  async "leans the app back while the window cuts it off, then centres it"({
+    open,
+  }) {
+    const look = (page) =>
+      page.evaluate(() => {
+        const bar = document.querySelector(".lp-bar").getBoundingClientRect();
+        const app = document.querySelector(".lp-app .ga");
+        const hint = document.querySelector(".lp-hint");
+        const { top, bottom } = app.getBoundingClientRect();
+        return {
+          leans: getComputedStyle(app.parentElement).transform !== "none",
+          cutOff: bottom > innerHeight,
+          above: top - bar.bottom,
+          below: innerHeight - hint.getBoundingClientRect().bottom,
+        };
+      });
+    for (const viewport of [DESKTOP, { width: 2400, height: 1235 }, PHONE]) {
+      const page = await open("/de/", { viewport });
+      await openingAt(page, 0);
+      const first = await look(page);
+      assert.ok(first.cutOff && first.leans, JSON.stringify(first));
+      const rise = await page.evaluate(
+        () =>
+          document.querySelector(".lp-app").offsetTop /
+          (document.querySelector(".lp-opening").offsetHeight - innerHeight),
+      );
+      await openingAt(page, rise);
+      const then = await look(page);
+      assert.ok(!then.cutOff && !then.leans, JSON.stringify(then));
+      assert.ok(
+        then.above >= 8 && Math.abs(then.above - then.below) < 4,
+        JSON.stringify(then),
+      );
+      await page.close();
+    }
+    const tall = await open("/de/", { viewport: { width: 820, height: 1180 } });
+    await openingAt(tall, 0);
+    const { cutOff, leans } = await look(tall);
+    assert.deepEqual({ cutOff, leans }, { cutOff: false, leans: false });
+  },
+
+  async "moves the points with the mouse, and lets them rest"({ open }) {
+    const page = await open("/de/");
+    const points = () =>
+      page.$eval("[data-field]", (canvas) => canvas.toDataURL());
+    /** Waits until two pictures in a row are the same. */
+    const rest = async () => {
+      let last = "";
+      for (let i = 0; i < 80; i++) {
+        const now = await points();
+        if (now === last) return now;
+        last = now;
+        await page.waitForTimeout(150);
+      }
+      throw new Error("the points never rest");
+    };
+    const before = await rest();
+    await page.mouse.move(200, 300);
+    await page.mouse.move(420, 330, { steps: 8 });
+    assert.notEqual(await points(), before, "the points ignore the mouse");
+    assert.equal(await rest(), before, "the points don't return");
   },
 
   async "plays the app: focus, your own Live, a jump"({ open }) {
@@ -243,10 +306,18 @@ const CHECKS = {
     await partAt(page, "#host");
     const line = page.locator("[data-waiting]");
     await line.waitFor({ state: "hidden" });
+    /** What came up shows once the containers run. */
+    const result = () =>
+      page.$eval(".lp-result", (e) => getComputedStyle(e).opacity);
+    assert.equal(await result(), "0");
     await line.waitFor({ state: "visible", timeout: 20_000 });
     assert.match(
       await page.innerText("[data-screen]"),
       /gelabber-proxy-1 +Started/,
+    );
+    await page.waitForFunction(
+      () =>
+        getComputedStyle(document.querySelector(".lp-result")).opacity === "1",
     );
     await page.click("[data-run-memory]");
     await line.waitFor({ state: "hidden" });
@@ -269,12 +340,15 @@ const CHECKS = {
       await page.waitForTimeout(150);
       assert.ok(await page.isVisible(selector), `${selector} is missing`);
       const pictures = () =>
-        page.$$eval("canvas[data-playing]", (all) =>
-          all.map((canvas) => canvas.toDataURL()).join(),
+        page.$$eval(
+          "canvas:is([data-playing], [data-field], [data-glow])",
+          (all) => all.map((canvas) => canvas.toDataURL()).join(),
         );
       const before = await pictures();
+      await page.mouse.move(300, 300);
+      await page.mouse.move(500, 400, { steps: 5 });
       await page.waitForTimeout(300);
-      assert.equal(await pictures(), before, `a Live moves at ${selector}`);
+      assert.equal(await pictures(), before, `a picture moves at ${selector}`);
     }
     const running = await page.evaluate(
       () =>

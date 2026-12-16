@@ -1,6 +1,6 @@
-// The two scenes that play while their section passes through the window:
-// the memory pictures fill square by square, and the Lives gather around the
-// free place at the end.
+// The scenes that play while their section passes through the window: the
+// memory pictures fill square by square, the terminal stands up from the
+// page, and the Lives gather around the free place at the end.
 
 import type { Scene } from "./scenes.ts";
 import { ease, share } from "./scrub.ts";
@@ -31,6 +31,17 @@ export function memory(section: HTMLElement): Scene {
     target: () => passed(pictures[0] ?? section, 0.86, 0.5),
     show: light,
     still: () => light(1),
+  };
+}
+
+export function stand(section: HTMLElement): Scene {
+  const set = (up: number) =>
+    section.style.setProperty("--lean", (1 - up).toFixed(4));
+  return {
+    section,
+    target: () => passed(section, 1, 0.42),
+    show: (progress) => set(ease(progress)),
+    still: () => set(1),
   };
 }
 

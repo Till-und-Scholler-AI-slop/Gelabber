@@ -2,7 +2,7 @@
    under it, and the comparison of 720p with 4K that grows out of it. */
 
 .lp-opening {
-  --app: min(var(--width), (100svh - 130px) * 1.6);
+  --app: min(var(--wide), (100svh - 130px) * 1.6);
 }
 .lp-column {
   padding-top: clamp(36px, 8.4svh, 92px);
@@ -12,12 +12,12 @@
   grid-template-columns: minmax(0, 1fr) auto;
   align-items: end;
   gap: clamp(20px, 3.4svh, 34px) 40px;
-  width: var(--width);
+  width: max(var(--width), var(--app));
   margin: 0 auto;
 }
 .lp-hero h1 {
   grid-column: 1 / -1;
-  font-size: clamp(2.7rem, min(8.2vw, 14.5svh), 7.6rem);
+  font-size: clamp(2.7rem, min(8.2vw, 14.5svh), 9.4rem);
   font-weight: 700;
   letter-spacing: -0.042em;
   line-height: 0.95;
@@ -39,12 +39,29 @@
 }
 [data-app="none"] .lp-actions .lp-button-accent {
   order: 1;
-  background: color-mix(in srgb, var(--lr-text) 9%, transparent);
+  background: var(--quiet);
   color: inherit;
 }
 .lp-app {
+  --focus: 1;
+  position: relative;
+  isolation: isolate;
   width: var(--app);
   margin: clamp(36px, 6.4svh, 68px) auto 0;
+  transform-origin: 50% 0;
+}
+/* What the Lives show, spread over the page around the app
+   (client/glow.ts). */
+.lp-glow {
+  position: absolute;
+  top: 0;
+  left: 0;
+  z-index: -1;
+  width: 100%;
+  height: calc(var(--app) / 1.6);
+  filter: blur(60px);
+  opacity: calc(0.12 + var(--focus) * 0.48);
+  pointer-events: none;
 }
 .lp-hint {
   padding: 14px 0 0;
@@ -143,7 +160,7 @@
 .lp-quality-text {
   position: absolute;
   top: clamp(32px, 11%, 120px);
-  left: max(var(--gutter), (100vw - 1240px) / 2);
+  left: calc((100vw - var(--width)) / 2);
   z-index: 3;
   max-width: 41rem;
   opacity: var(--said);
@@ -217,6 +234,18 @@
 }
 [data-motion="on"] .lp-column {
   padding-top: calc(var(--bar) + clamp(36px, 8.4svh, 92px));
+  perspective: calc(var(--app) * 1.4);
+  perspective-origin: 50% 62%;
+}
+/* The app starts in the window's lower half, cut off by its edge. A tall
+   window shows all of it at once. */
+@media (min-aspect-ratio: 1/1) {
+  [data-motion="on"] .lp-hero {
+    align-content: space-between;
+    min-height: calc(
+      54svh - var(--bar) - clamp(36px, 8.4svh, 92px) - clamp(36px, 6.4svh, 68px)
+    );
+  }
 }
 [data-motion="on"] .lp-quality {
   position: absolute;

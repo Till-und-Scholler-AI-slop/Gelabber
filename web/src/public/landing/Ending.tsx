@@ -1,6 +1,6 @@
-// The end of the landing page: the voice channel from its first scene with a
-// free place in the middle, around which the Lives gather with the scroll
-// (client/passing.ts), and the downloads.
+// The end of the landing page: the voice channel from its first scene, whose
+// Lives gather with the scroll (client/passing.ts) around a free place. It
+// is the visitor's, on gelabber.com. Then the downloads.
 
 import {
   ARCH_INSTALL_COMMAND,
@@ -9,6 +9,7 @@ import {
 } from "../../pwa/desktopRelease.ts";
 import type { LandingTexts } from "../text.ts";
 import { Avatar, LivePicture } from "./AppDemo.tsx";
+import { HOSTED } from "./facts.ts";
 import { PEOPLE } from "./people.ts";
 
 const AROUND = ["mira", "jonas", "tom", "ada"] as const;
@@ -28,9 +29,15 @@ export function Ending({ text }: { text: LandingTexts }) {
         ))}
         <div className="lp-place-free">
           <h2>{text("ending.title")}</h2>
-          <a className="lp-button lp-button-accent" href="/register">
-            {text("ending.create")}
-          </a>
+          <p>{text("ending.body")}</p>
+          <div className="lp-place-actions">
+            <a className="lp-button lp-button-accent" href={HOSTED.signUp}>
+              {text("ending.signUp")}
+            </a>
+            <a className="lp-button" href={HOSTED.signIn}>
+              {text("nav.signIn")}
+            </a>
+          </div>
         </div>
       </div>
       <div className="lp-get" id="download">

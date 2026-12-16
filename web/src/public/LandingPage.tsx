@@ -115,6 +115,7 @@ function Opening({ text }: { text: LandingTexts }) {
             </div>
           </div>
           <div className="lp-app">
+            <canvas className="lp-glow" data-glow aria-hidden="true" />
             <AppDemo text={text} label={text("demo.label")} />
             <p className="lp-hint">{text("demo.hint")}</p>
           </div>
@@ -203,6 +204,7 @@ export function LandingPage({
       defaultPath="/"
       image={`/images/landing/app-${locale}.png`}
     >
+      <canvas className="lp-field" data-field aria-hidden="true" />
       <Bar locale={locale} text={text} />
       <main>
         <Opening text={text} />

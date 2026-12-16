@@ -201,7 +201,12 @@ describe("public page templates", () => {
         new RegExp(`<a[^>]*href="#download"[^>]*>${text["nav.download"]}</a>`),
       );
       const ending = html.slice(html.indexOf('class="lp-ending"'));
-      for (const href of [WINDOWS_SETUP_URL, LINUX_TARBALL_URL, "/register"])
+      for (const href of [
+        WINDOWS_SETUP_URL,
+        LINUX_TARBALL_URL,
+        HOSTED.signUp,
+        HOSTED.signIn,
+      ])
         expect(anchors(ending)).toContain(href);
     },
   );

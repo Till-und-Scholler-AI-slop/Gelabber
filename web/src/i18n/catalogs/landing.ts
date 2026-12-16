@@ -161,23 +161,19 @@ export const landing = defineCatalog(
     "open.licence": "MIT‑Lizenz",
     "open.licenceBody": "Du darfst den Code benutzen, ändern und weitergeben.",
 
-    "host.title": "Auf unserem Server oder auf deinem.",
-    "host.ours": "Bei uns",
-    "host.oursBody":
-      "Wir betreiben den Server. Du brauchst nur ein Konto, und das ist kostenlos.",
-    "host.signUp": "Kostenlos registrieren",
-    "host.yours": "Bei dir",
-    "host.yoursBody":
-      "Docker, eigene Passwörter in der Datei .env und drei Befehle.",
+    "host.title": "Auf deinem Server mit drei Befehlen.",
+    "host.body": "Du brauchst Docker und eigene Passwörter in der Datei .env.",
     "host.terminal": "Terminal",
-    "host.run": "Ausführen",
+    "host.run": "Noch einmal starten",
     "host.memory": "Speicher ansehen",
     "host.copy": "Kopieren",
     "host.copied": "Kopiert",
     "host.docs": "Dokumentation",
 
     "ending.title": "Für dich ist noch Platz.",
-    "ending.create": "Konto erstellen",
+    "ending.body":
+      "Du brauchst keinen eigenen Server. Auf gelabber.com ist es kostenlos.",
+    "ending.signUp": "Kostenlos registrieren",
 
     "download.title": "Herunterladen",
     "download.windows": "Installer, 34 MB",
@@ -358,23 +354,19 @@ export const landing = defineCatalog(
     "open.licence": "MIT licence",
     "open.licenceBody": "You may use, change and share the code.",
 
-    "host.title": "On our server, or on yours.",
-    "host.ours": "With us",
-    "host.oursBody":
-      "We run the server. All you need is an account, and that is free.",
-    "host.signUp": "Sign up for free",
-    "host.yours": "On your own",
-    "host.yoursBody":
-      "Docker, your own passwords in the .env file, and three commands.",
+    "host.title": "On your server with three commands.",
+    "host.body": "You need Docker, and your own passwords in the .env file.",
     "host.terminal": "Terminal",
-    "host.run": "Run",
+    "host.run": "Start again",
     "host.memory": "Check memory",
     "host.copy": "Copy",
     "host.copied": "Copied",
     "host.docs": "Documentation",
 
     "ending.title": "There’s room for you.",
-    "ending.create": "Create an account",
+    "ending.body":
+      "You don’t need a server of your own. On gelabber.com it’s free.",
+    "ending.signUp": "Sign up for free",
 
     "download.title": "Download",
     "download.windows": "Installer, 34 MB",

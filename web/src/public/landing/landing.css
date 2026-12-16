@@ -24,9 +24,12 @@
 
 :root {
   --gutter: clamp(16px, 3.4vw, 48px);
-  --width: min(1240px, 100vw - 2 * var(--gutter));
+  --wide: min(1760px, 100vw - 2 * var(--gutter));
+  --width: min(max(1240px, 64vw), 1560px, var(--wide));
   --display: "Gelabber Archivo", "Gelabber Inter", system-ui, sans-serif;
   --bar: 56px;
+  /* A quiet button. Solid, or the points would show through. */
+  --quiet: color-mix(in srgb, var(--lr-text) 9%, var(--page));
 }
 html {
   background: var(--page);
@@ -34,9 +37,35 @@ html {
   scrollbar-color: var(--lr-border-strong) var(--page);
 }
 body {
-  background: var(--page);
+  background: none;
   font-size: 17px;
   line-height: 1.5;
+}
+/* The points behind everything (client/field.ts). */
+.lp-field {
+  position: fixed;
+  inset: 0;
+  z-index: -1;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+}
+/* Text that lies on the points keeps them off its letters. */
+.lp-hero,
+.lp-themes h2,
+.lp-features h2,
+.lp-memory,
+.lp-compare,
+.lp-open,
+.lp-host-head,
+.lp-get h2,
+.lp-notes,
+.lp-footer {
+  text-shadow:
+    0 0 3px var(--page),
+    0 0 5px var(--page),
+    0 0 5px var(--page),
+    0 0 7px var(--page);
 }
 /* The theme's colours spread over the page (client/themes.ts). */
 ::view-transition-old(root),
@@ -55,7 +84,7 @@ main h3 {
   text-wrap: balance;
 }
 main h2 {
-  font-size: clamp(2.1rem, 4.6vw, 4rem);
+  font-size: clamp(2.1rem, 4.6vw, max(4rem, min(3vw, 4.8rem)));
   font-weight: 680;
   line-height: 1.02;
 }
@@ -71,15 +100,16 @@ main section p {
   min-height: 46px;
   padding: 0 20px;
   border-radius: 11px;
-  background: color-mix(in srgb, var(--lr-text) 9%, transparent);
+  background: var(--quiet);
   font-size: 16px;
   font-weight: 600;
   text-decoration: none;
+  text-shadow: none;
   white-space: nowrap;
   transition: background-color 140ms;
 }
 .lp-button:hover {
-  background: color-mix(in srgb, var(--lr-text) 15%, transparent);
+  background: color-mix(in srgb, var(--lr-text) 15%, var(--page));
 }
 .lp-button-accent {
   background: var(--lr-accent);
@@ -130,7 +160,7 @@ main section p {
   align-items: center;
   gap: 28px;
   height: var(--bar);
-  padding: 0 max(var(--gutter), (100vw - 1440px) / 2);
+  padding: 0 calc((100vw - var(--wide)) / 2);
   font-size: 14px;
   font-weight: 500;
 }
@@ -325,8 +355,7 @@ main section p {
   .ga .ga-exit,
   .ga .ga-controls button,
   .lp-volumes input,
-  .lp-choice button,
-  .lp-terminal-bar {
+  .lp-choice button {
     height: 44px;
   }
   .ga .ga-controls button {

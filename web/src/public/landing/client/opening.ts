@@ -1,7 +1,9 @@
 // The landing page's first scene. Its stage stays pinned while the page
-// scrolls through five stretches: the app rises; it rests, to be used;
-// Mira's Live grows out of it until it fills the window; a line divides it
-// into 720p and 4K; and that rests too, the line free to move.
+// scrolls through five stretches: the app rises to the window's middle; it
+// rests, to be used; Mira's Live grows out of it until it fills the window;
+// a line divides it into 720p and 4K; and that rests too, the line free to
+// move. Where the window cuts the app off at first, the app leans back until
+// it has risen: there is more to see below.
 
 import type { Screen } from "./player.ts";
 import { play } from "./player.ts";
@@ -10,8 +12,11 @@ import { ease, share } from "./scrub.ts";
 
 type Box = { x: number; y: number; w: number; h: number };
 
-/** How far the app rests from the window's top, in px. */
-const MARGIN = 74;
+/** The bar's height (landing.css), and the least air under it, in px. */
+const BAR = 56;
+const AIR = 12;
+/** How far an app leans back that the window cuts in half. */
+const TILT_DEG = 16;
 /** The stretches after the app has risen, in heights of the window. */
 const REST = 0.55;
 const DIVE = 1;
@@ -34,6 +39,8 @@ export function opening(section: HTMLElement, screens: Screen[]): Scene {
   const column = one(".lp-column");
   const app = one(".lp-app");
   const demo = one("[data-demo]");
+  const hero = one(".lp-hero");
+  const hint = one(".lp-hint");
   const source = one('[data-live-of="mira"] canvas');
   const quality = one("[data-quality]");
   const line = one<HTMLInputElement>('.lp-quality input[type="range"]');
@@ -51,6 +58,7 @@ export function opening(section: HTMLElement, screens: Screen[]): Scene {
   /** Where the visitor put the line, in percent; until then it is ours. */
   let chosen: number | null = null;
   let rise = 0;
+  let tilt = 0;
   /** How far the page scrolls while the stage is pinned, in px. */
   const travel = () => section.offsetHeight - stage.offsetHeight;
 
@@ -86,11 +94,16 @@ export function opening(section: HTMLElement, screens: Screen[]): Scene {
     section,
     target: () => share(-section.getBoundingClientRect().top, 0, travel()),
     settle() {
-      rise = Math.max(0, app.offsetTop - MARGIN);
+      const height = stage.offsetHeight;
+      const free = height - BAR - demo.offsetHeight - hint.offsetHeight;
+      rise = Math.max(0, app.offsetTop - BAR - Math.max(AIR, free / 2));
+      const below = app.offsetTop + demo.offsetHeight - height;
+      tilt = TILT_DEG * share(below / demo.offsetHeight, 0.12, 0.4);
     },
     /** Back to the still page of a visitor who wants no motion. */
     still() {
-      for (const element of [column, quality]) element.removeAttribute("style");
+      for (const element of [column, app, hero, quality])
+        element.removeAttribute("style");
       for (const screen of screens) screen.paused = false;
       quality.removeAttribute("data-open");
       divide(50);
@@ -100,6 +113,13 @@ export function opening(section: HTMLElement, screens: Screen[]): Scene {
       const height = stage.offsetHeight;
       const width = stage.offsetWidth;
       column.style.transform = `translateY(${-Math.min(scrolled, rise)}px)`;
+      const lean = 1 - ease(share(scrolled, 0, rise * 0.94));
+      app.style.transform =
+        lean > 0 && tilt > 0
+          ? `rotateX(${lean * tilt}deg) scale(${1 - lean * 0.05})`
+          : "";
+      app.style.setProperty("--focus", (1 - lean).toFixed(3));
+      hero.style.opacity = String(1 - share(scrolled, rise * 0.45, rise * 0.9));
 
       const start = rise + REST * height;
       const dive = ease(share(scrolled, start, start + DIVE * height));
