@@ -28,6 +28,7 @@ mod rail;
 pub(crate) mod row_menu;
 mod state;
 pub mod top_notices;
+mod unread_edges;
 pub(crate) mod user_panel;
 pub mod version_notice;
 

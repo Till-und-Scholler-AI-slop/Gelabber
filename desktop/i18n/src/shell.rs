@@ -165,6 +165,10 @@ crate::strings! {
     channels_no_view = "Keine deiner Rollen erlaubt dir, Kanäle zu sehen. Frag jemanden, der den Server verwaltet."
         | "None of your roles lets you view channels. Ask someone who manages the server.";
     channels_empty_category = "Leer" | "Empty";
+    /// The bar at an edge of the channel list: unread channels lie beyond
+    /// it, with a mention or without (GEL-213).
+    channels_new_messages = "Neue Nachrichten" | "New messages";
+    channels_new_mentions = "Neue Erwähnungen" | "New mentions";
     channels_key_hint_actions = "Pfeiltasten hoch und runter wechseln zwischen den Einträgen, links und rechts zwischen einem Eintrag und seinen Aktionen. Pos1 und Ende springen an den Anfang und das Ende der Zeile."
         | "The up and down arrow keys move between entries, left and right between an entry and its actions. Home and End jump to the start and end of the row.";
     channels_key_hint = "Pfeiltasten hoch und runter wechseln zwischen den Einträgen."
