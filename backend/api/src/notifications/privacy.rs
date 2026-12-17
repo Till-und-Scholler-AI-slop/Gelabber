@@ -1,8 +1,10 @@
-//! `GET` and `PUT /api/notification-privacy` (issue #268): whether the
-//! account's notifications carry the message. With `hide_content` a push says
-//! only who wrote (`i18n::new_message_from`), and the pages show the same text.
+//! `GET` and `PUT /api/notification-privacy`: the account's own switches for
+//! its notifications. With `hide_content` (issue #268) a push says only who
+//! wrote (`i18n::new_message_from`), and the pages show the same text.
 //! `reactions` (GEL-231) is where the account hears of reactions to its own
-//! messages; a `PUT` without it keeps it, as clients of v0.20 send only
+//! messages. With `live_notices` off (GEL-235) a Live is announced only in
+//! servers whose setting asks for it (`settings::Setting::live`). A `PUT`
+//! changes only the switches it names: clients of v0.20 send only
 //! `hide_content`. A change goes to the account's other sockets (`ns`), which
 //! fetch again.
 
@@ -17,6 +19,7 @@ use crate::{
 pub(super) fn router() -> Router<AppState> {
     Router::new().route("/api/notification-privacy", get(read).put(write))
 }
+
 
 /// Where reactions to the account's own messages are announced
 /// (`users.reaction_notices`).
@@ -33,13 +36,18 @@ pub enum ReactionNotices {
 pub struct Privacy {
     pub hide_content: bool,
     pub reactions: ReactionNotices,
+    pub live_notices: bool,
 }
 
+/// What a `PUT` changes; a switch it does not name stays as it is.
 #[derive(Deserialize)]
 struct Change {
-    hide_content: bool,
+    #[serde(default)]
+    hide_content: Option<bool>,
     #[serde(default)]
     reactions: Option<ReactionNotices>,
+    #[serde(default)]
+    live_notices: Option<bool>,
 }
 
 async fn read(
@@ -47,7 +55,8 @@ async fn read(
     CurrentUser(user): CurrentUser,
 ) -> Result<Json<Privacy>, ApiError> {
     sqlx::query_as(
-        "SELECT notifications_hide_content AS hide_content, reaction_notices AS reactions
+        "SELECT notifications_hide_content AS hide_content, reaction_notices AS reactions,
+                live_notices
          FROM users WHERE id=$1",
     )
     .bind(user.id)
@@ -63,14 +72,17 @@ async fn write(
     Body(body): Body<Change>,
 ) -> Result<Json<Privacy>, ApiError> {
     let saved: Privacy = sqlx::query_as(
-        "UPDATE users SET notifications_hide_content=$2,
-                          reaction_notices=COALESCE($3, reaction_notices)
+        "UPDATE users SET notifications_hide_content=COALESCE($2, notifications_hide_content),
+                          reaction_notices=COALESCE($3, reaction_notices),
+                          live_notices=COALESCE($4, live_notices)
          WHERE id=$1
-         RETURNING notifications_hide_content AS hide_content, reaction_notices AS reactions",
+         RETURNING notifications_hide_content AS hide_content, reaction_notices AS reactions,
+                   live_notices",
     )
     .bind(user.id)
     .bind(body.hide_content)
     .bind(body.reactions)
+    .bind(body.live_notices)
     .fetch_optional(&state.db)
     .await?
     // The account went between the extractor and the update.

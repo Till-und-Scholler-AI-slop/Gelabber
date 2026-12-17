@@ -905,7 +905,7 @@ async fn the_reaction_setting_outlives_a_put_without_it(pool: PgPool) {
     assert_eq!(read.status, StatusCode::OK, "{}", read.body);
     assert_eq!(
         read.body,
-        json!({"hide_content": false, "reactions": "dms"})
+        json!({"hide_content": false, "reactions": "dms", "live_notices": true})
     );
     reactions_setting(&mut a, "all").await;
     let res = a
@@ -916,9 +916,15 @@ async fn the_reaction_setting_outlives_a_put_without_it(pool: PgPool) {
         )
         .await;
     assert_eq!(res.status, StatusCode::OK, "{}", res.body);
-    assert_eq!(res.body, json!({"hide_content": true, "reactions": "all"}));
+    assert_eq!(
+        res.body,
+        json!({"hide_content": true, "reactions": "all", "live_notices": true})
+    );
     let read = a.send(Method::GET, "/api/notification-privacy", None).await;
-    assert_eq!(read.body, json!({"hide_content": true, "reactions": "all"}));
+    assert_eq!(
+        read.body,
+        json!({"hide_content": true, "reactions": "all", "live_notices": true})
+    );
     let res = a
         .send(
             Method::PUT,

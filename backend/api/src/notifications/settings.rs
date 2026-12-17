@@ -5,10 +5,12 @@
 //! server's, a server its default level, GEL-203; a DM `all`). A mute is `muted` with an optional end
 //! the server computes from `mute_minutes`, so a client clock cannot shorten
 //! or stretch it. A server's setting also holds `voice` (#616): a push when
-//! someone starts a call there, off unless asked for. A row that inherits,
-//! is not muted and asks for no voice push is deleted. Every change goes to
-//! the account's other sockets (`ns`), which fetch again; a change of a
-//! server's default level to every member's.
+//! someone starts a call there, off unless asked for; and `live` (GEL-235):
+//! whether a Live there is announced whatever the level, NULL leaving it to
+//! the level and the account's switch (`privacy`). A row that inherits, is
+//! not muted, asks for no voice push and makes no Live choice is deleted.
+//! Every change goes to the account's other sockets (`ns`), which fetch
+//! again; a change of a server's default level to every member's.
 
 use axum::{
     Router,
@@ -61,6 +63,9 @@ pub struct Setting {
     pub muted_until: Option<DateTime<Utc>>,
     /// A server's only: push when someone starts a call there.
     pub voice: bool,
+    /// A server's only: Lives there announced or not, whatever the level;
+    /// null for no choice of its own.
+    pub live: Option<bool>,
 }
 
 #[derive(Deserialize)]
@@ -75,6 +80,9 @@ pub struct SettingBody {
     /// A server's only. Absent leaves it as it is.
     #[serde(default)]
     voice: Option<bool>,
+    /// A server's only. Absent or null leaves it as it is.
+    #[serde(default)]
+    live: Option<bool>,
 }
 
 async fn list(
@@ -83,7 +91,7 @@ async fn list(
 ) -> Result<Json<Vec<Setting>>, ApiError> {
     Ok(Json(
         sqlx::query_as(
-            "SELECT scope_kind AS scope, scope_id AS id, level, muted, muted_until, voice \
+            "SELECT scope_kind AS scope, scope_id AS id, level, muted, muted_until, voice, live \
              FROM notification_settings WHERE user_id=$1 ORDER BY scope_kind, scope_id",
         )
         .bind(user.id)
@@ -134,16 +142,22 @@ async fn store(
             "voice", "invalid",
         )])));
     }
+    if body.live.is_some() && scope != "server" {
+        return Err(ApiError::Validation(FieldErrors::from([(
+            "live", "invalid",
+        )])));
+    }
     let mut tx = state.db.begin().await?;
     let setting: Setting = sqlx::query_as(
         "INSERT INTO notification_settings
-             (user_id,scope_kind,scope_id,level,muted,muted_until,voice)
+             (user_id,scope_kind,scope_id,level,muted,muted_until,voice,live)
          VALUES ($1,$2,$3,$4,$5, CASE WHEN $5 AND $6::bigint IS NOT NULL
-             THEN now() + make_interval(mins => $6::int) END, COALESCE($7, false))
+             THEN now() + make_interval(mins => $6::int) END, COALESCE($7, false), $8)
          ON CONFLICT (user_id,scope_kind,scope_id) DO UPDATE
          SET level=EXCLUDED.level, muted=EXCLUDED.muted, muted_until=EXCLUDED.muted_until,
-             voice=COALESCE($7, notification_settings.voice), updated_at=now()
-         RETURNING scope_kind AS scope, scope_id AS id, level, muted, muted_until, voice",
+             voice=COALESCE($7, notification_settings.voice),
+             live=COALESCE($8, notification_settings.live), updated_at=now()
+         RETURNING scope_kind AS scope, scope_id AS id, level, muted, muted_until, voice, live",
     )
     .bind(user)
     .bind(scope)
@@ -152,10 +166,11 @@ async fn store(
     .bind(body.muted)
     .bind(body.mute_minutes)
     .bind(body.voice)
+    .bind(body.live)
     .fetch_one(&mut *tx)
     .await?;
     // Nothing of its own left: the row goes, and the setting inherits.
-    if setting.level.is_none() && !setting.muted && !setting.voice {
+    if setting.level.is_none() && !setting.muted && !setting.voice && setting.live.is_none() {
         sqlx::query(
             "DELETE FROM notification_settings WHERE user_id=$1 AND scope_kind=$2 AND scope_id=$3",
         )

@@ -618,11 +618,21 @@ async fn hidden_content_pushes_only_who_wrote(pool: PgPool) {
 
     let r = b.send(Method::GET, "/api/notification-privacy", None).await;
     assert_eq!(r.status, StatusCode::OK, "{}", r.body);
-    assert_eq!(r.body, json!({"hide_content": false, "reactions": "dms"}));
+    assert_eq!(r.body, json!({"hide_content": false, "reactions": "dms", "live_notices": true}));
+    // Live notices off, then hidden content alone: each switch the body
+    // does not name stays as it is (GEL-235).
     let r = b
-        .send(Method::PUT, "/api/notification-privacy", Some(json!({})))
+        .send(
+            Method::PUT,
+            "/api/notification-privacy",
+            Some(json!({"live_notices": false})),
+        )
         .await;
-    assert_eq!(r.status, StatusCode::BAD_REQUEST, "{}", r.body);
+    assert_eq!(r.status, StatusCode::OK, "{}", r.body);
+    assert_eq!(
+        r.body,
+        json!({"hide_content": false, "reactions": "dms", "live_notices": false})
+    );
     let r = b
         .send(
             Method::PUT,
@@ -631,12 +641,12 @@ async fn hidden_content_pushes_only_who_wrote(pool: PgPool) {
         )
         .await;
     assert_eq!(r.status, StatusCode::OK, "{}", r.body);
-    assert_eq!(r.body, json!({"hide_content": true, "reactions": "dms"}));
+    assert_eq!(r.body, json!({"hide_content": true, "reactions": "dms", "live_notices": false}));
     let r = b.send(Method::GET, "/api/notification-privacy", None).await;
-    assert_eq!(r.body, json!({"hide_content": true, "reactions": "dms"}));
-    // Someone else's switch stays as it was.
+    assert_eq!(r.body, json!({"hide_content": true, "reactions": "dms", "live_notices": false}));
+    // Someone else's switches stay as they were.
     let r = a.send(Method::GET, "/api/notification-privacy", None).await;
-    assert_eq!(r.body, json!({"hide_content": false, "reactions": "dms"}));
+    assert_eq!(r.body, json!({"hide_content": false, "reactions": "dms", "live_notices": true}));
 
     let message = post(&mut a, &dm, "geheim").await;
     let payload = browser.open(&next(&mut hits).await);

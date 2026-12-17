@@ -475,7 +475,7 @@ async fn a_channel_setting_overrides_its_server_and_inherit_falls_back(pool: PgP
     assert_eq!(status, StatusCode::OK, "{body}");
     assert_eq!(
         body,
-        json!({"scope":"server","id":server,"level":"mentions","muted":false,"muted_until":null,"voice":false})
+        json!({"scope":"server","id":server,"level":"mentions","muted":false,"muted_until":null,"voice":false,"live":null})
     );
     assert_eq!(row(&mut b, &channel).await["level"], "mentions");
     set(&mut b, &channel_path, json!({"level": "all"})).await;
@@ -726,7 +726,7 @@ async fn a_server_setting_holds_the_voice_push(pool: PgPool) {
     assert_eq!(status, StatusCode::OK, "{body}");
     assert_eq!(
         body,
-        json!({"scope":"server","id":server,"level":null,"muted":false,"muted_until":null,"voice":true})
+        json!({"scope":"server","id":server,"level":null,"muted":false,"muted_until":null,"voice":true,"live":null})
     );
     // The row stays although it inherits and is not muted.
     assert_eq!(stored(&pool, &[&server]).await, 1);
@@ -760,4 +760,51 @@ async fn a_server_setting_holds_the_voice_push(pool: PgPool) {
     .await;
     assert_eq!(status, StatusCode::OK, "{body}");
     assert_eq!(body["voice"], false);
+}
+
+/// Live notices of a server (GEL-235) are a choice of their own beside the
+/// level: kept by a change that does not name them, enough to keep the row,
+/// and never set on a channel.
+#[sqlx::test]
+async fn a_server_setting_holds_the_live_choice(pool: PgPool) {
+    let World {
+        mut b,
+        server,
+        channel,
+        ..
+    } = setup(&pool).await;
+    let server_path = format!("/api/servers/{server}/notification-settings");
+    let (status, body) = set(&mut b, &server_path, json!({"live": false})).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(
+        body,
+        json!({"scope":"server","id":server,"level":null,"muted":false,"muted_until":null,"voice":false,"live":false})
+    );
+    // The row stays although it inherits, is not muted and asks for no call.
+    assert_eq!(stored(&pool, &[&server]).await, 1);
+    let list = b
+        .send(Method::GET, "/api/notification-settings", None)
+        .await;
+    assert_eq!(list.body[0]["live"], false, "{}", list.body);
+
+    // A client that does not know the switch changes the level: it stays,
+    // and a null leaves it as well.
+    let (_, body) = set(&mut b, &server_path, json!({"level": "mentions"})).await;
+    assert_eq!(body["live"], false);
+    let (_, body) = set(&mut b, &server_path, json!({"level": null, "live": null})).await;
+    assert_eq!(body["live"], false);
+    let (_, body) = set(&mut b, &server_path, json!({"live": true})).await;
+    assert_eq!(body["live"], true);
+    assert_eq!(stored(&pool, &[&server]).await, 1);
+
+    // A channel has none, and lists none.
+    let channel_path = format!("/api/channels/{channel}/notification-settings");
+    for live in [true, false] {
+        let (status, body) = set(&mut b, &channel_path, json!({"live": live})).await;
+        assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{body}");
+        assert_eq!(body["fields"]["live"], "invalid", "{body}");
+    }
+    let (status, body) = set(&mut b, &channel_path, json!({"level": "none"})).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["live"], Value::Null);
 }

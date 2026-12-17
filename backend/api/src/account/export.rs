@@ -445,6 +445,7 @@ struct AccountRow {
     avatar_decoration: Option<String>,
     notifications_hide_content: bool,
     reaction_notices: String,
+    live_notices: bool,
     locale: Locale,
     avatar_url: Option<String>,
     banner_url: Option<String>,
@@ -460,6 +461,7 @@ struct NotificationSetting {
     muted: bool,
     muted_until: Option<DateTime<Utc>>,
     voice: bool,
+    live: Option<bool>,
     updated_at: DateTime<Utc>,
 }
 
@@ -623,8 +625,8 @@ impl Archive {
             sqlx::query_as(
                 "SELECT id, email, name, created_at, email_verified_at, bio, pronouns, \
                         status_text, accent_color, banner_color, avatar_decoration, \
-                        notifications_hide_content, reaction_notices, locale, avatar_url, \
-                        banner_url, presence_mode, presence_mode_until \
+                        notifications_hide_content, reaction_notices, live_notices, locale, \
+                        avatar_url, banner_url, presence_mode, presence_mode_until \
                  FROM users WHERE id = $1",
             )
             .bind(user_id)
@@ -637,7 +639,7 @@ impl Archive {
         )?;
         let notification_settings: Vec<NotificationSetting> = self.wait(
             sqlx::query_as(
-                "SELECT scope_kind, scope_id, level, muted, muted_until, voice, updated_at \
+                "SELECT scope_kind, scope_id, level, muted, muted_until, voice, live, updated_at \
                  FROM notification_settings WHERE user_id = $1 ORDER BY scope_kind, scope_id",
             )
             .bind(user_id)
@@ -723,6 +725,7 @@ impl Archive {
                 "avatar_decoration": row.avatar_decoration,
                 "notifications_hide_content": row.notifications_hide_content,
                 "reaction_notices": row.reaction_notices,
+                "live_notices": row.live_notices,
                 "locale": row.locale,
                 // The manual presence (#590) as set, end included.
                 "presence_mode": row.presence_mode,
