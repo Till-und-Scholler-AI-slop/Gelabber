@@ -23,6 +23,10 @@ export type User = ProfileCard & {
   id: string;
   email: string;
   name: string;
+  /** Unique, without the `@` it is shown with (GEL-269). */
+  username: string;
+  /** `false`: generated; its owner is asked once to pick or keep it. */
+  username_chosen: boolean;
   avatar_url: string | null;
   created_at: string;
   /** The account's language: the interface, push texts and mail. */
@@ -33,6 +37,7 @@ export type User = ProfileCard & {
 export type PublicProfile = ProfileCard & {
   id: string;
   name: string;
+  username: string;
   avatar_url: string | null;
   created_at: string;
 };
@@ -60,6 +65,9 @@ export type LogoutResponse = {
 
 export type ProfilePatch = {
   name?: string;
+  username?: string;
+  /** Keeps the generated username. */
+  username_chosen?: true;
   /** Empty string clears the avatar. */
   avatar_url?: string;
   /** Empty strings clear the card fields below. */

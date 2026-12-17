@@ -94,6 +94,7 @@ const detail = (
   ].map(([user_id, name]) => ({
     user_id: user_id!,
     name: name!,
+    username: name!.toLowerCase(),
     avatar_url: null,
     joined_at: created_at,
     role: "member",
@@ -210,6 +211,8 @@ beforeEach(() => {
       id: ME,
       email: "lena@example.com",
       name: "Lena",
+      username: "lena",
+      username_chosen: true,
       avatar_url: null,
       created_at,
       locale: "de",

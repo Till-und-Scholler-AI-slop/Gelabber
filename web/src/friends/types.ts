@@ -4,6 +4,7 @@
 export type FriendPerson = {
   id: string;
   name: string;
+  username: string;
   avatar_url: string | null;
 };
 

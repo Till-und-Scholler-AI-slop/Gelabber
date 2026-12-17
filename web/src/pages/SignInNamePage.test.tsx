@@ -80,6 +80,12 @@ describe("the name step of a first sign-in", () => {
     expect(english).toContain("Visible to others.");
   });
 
+  it("suggests a username for the provider's name (GEL-269)", () => {
+    expect(render(LENA)).toMatch(
+      /<input[^>]*id="username"[^>]*value="lena\.example"/,
+    );
+  });
+
   it("starts with an empty name when the provider gave none", () => {
     const html = render({ ...LENA, name: null });
     expect(html).toMatch(/<input[^>]*id="name"[^>]*value=""/);

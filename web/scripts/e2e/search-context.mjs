@@ -142,8 +142,12 @@ async function actor(label, credentials) {
         );
         throw error;
       });
-  if (!credentials)
+  if (!credentials) {
     await page.getByLabel("Name", { exact: true }).fill(`Chat ${label}`);
+    await page
+      .getByLabel("Benutzername")
+      .fill(`chat.${randomBytes(6).toString("hex")}`);
+  }
   await page.getByLabel("E-Mail-Adresse").fill(who.email);
   await page.getByLabel("Passwort", { exact: true }).fill(password);
   await page

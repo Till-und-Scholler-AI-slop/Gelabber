@@ -45,6 +45,18 @@
   font-weight: 650;
   overflow-wrap: anywhere;
 }
+.profile-card__username {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0 4px;
+  color: var(--lr-muted);
+  font-size: 14px;
+}
+.profile-card__username > span:first-child {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
 .profile-card__pronouns,
 .profile-card__presence {
   margin-top: 2px;

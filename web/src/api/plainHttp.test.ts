@@ -8,6 +8,8 @@ const ada = {
   id: "user-a",
   email: "a@example.com",
   name: "A",
+  username: "a",
+  username_chosen: true,
   avatar_url: null,
   created_at: "2026-09-28T09:00:00Z",
   locale: "de",

@@ -2,7 +2,7 @@
 // CI no longer runs it. Each isolated browser context has
 // its own account, WebSocket, media peer and cookie jar. Media travels through
 // the running SFU and coturn; only camera and Live capture is synthetic.
-/* global process, window, navigator, document, setInterval, clearInterval, console, URL */
+/* global process, crypto, window, navigator, document, setInterval, clearInterval, console, URL */
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
 import { mkdir, readFile } from "node:fs/promises";
@@ -87,7 +87,10 @@ async function participant(name) {
   const page = await context.newPage();
   pages.push(page);
   await page.goto(`${base}/register`);
-  await page.getByLabel("Name").fill(name);
+  await page.getByLabel("Name", { exact: true }).fill(name);
+  await page
+    .getByLabel("Benutzername")
+    .fill(`user.${crypto.randomUUID().slice(0, 8)}`);
   await page
     .getByLabel("E-Mail-Adresse")
     .fill(

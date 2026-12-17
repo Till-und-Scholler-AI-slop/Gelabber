@@ -87,6 +87,10 @@ export const auth = defineCatalog(
       "Eine neue Freundschaftsanfrage geht {when} wieder.",
     "error.friendRequestDeclinedFrom":
       "Eine neue Freundschaftsanfrage geht ab {time} wieder.",
+    "error.usernameChangeLimit":
+      "Du hast deinen Benutzernamen schon zweimal in 7 Tagen geändert.",
+    "error.usernameChangeLimitUntil":
+      "Du hast deinen Benutzernamen schon zweimal in 7 Tagen geändert. Wieder möglich {when}.",
     "error.friendRequestsFull":
       "Du hast zu viele offene Freundschaftsanfragen. Warte erst auf Antworten.",
     "error.blocked":
@@ -122,6 +126,7 @@ export const auth = defineCatalog(
     "fieldLabel.password": "Passwort",
     "fieldLabel.currentPassword": "Aktuelles Passwort",
     "fieldLabel.name": "Name",
+    "fieldLabel.username": "Benutzername",
     "fieldLabel.avatarUrl": "Avatar-URL",
     "fieldLabel.bio": "Über mich",
     "fieldLabel.pronouns": "Pronomen",
@@ -204,6 +209,14 @@ export const auth = defineCatalog(
     "fieldError.person": "Diese Person wurde nicht gefunden.",
     "fieldError.request": "Die Anfrage war ungültig.",
     "fieldError.roleNameTaken": "Diesen Namen hat schon eine Rolle.",
+    "fieldError.usernameRequired": "Gib einen Benutzernamen ein.",
+    "fieldError.usernameTooShort": "Mindestens 2 Zeichen.",
+    "fieldError.usernameTooLong": "Höchstens 32 Zeichen.",
+    "fieldError.usernameInvalid":
+      "Erlaubt sind a–z, 0–9, _ und . (keine zwei Punkte hintereinander).",
+    "fieldError.usernameTaken": "Dieser Benutzername ist vergeben.",
+    "fieldError.usernameUnknown":
+      "Niemand hat diesen Benutzernamen oder Freundescode.",
     "fieldError.tooManyRoles": "Ein Server hat höchstens 50 Rollen.",
     "fieldError.reactionLimit":
       "Eine Nachricht kann höchstens 20 verschiedene Reaktionen haben.",
@@ -295,6 +308,8 @@ export const auth = defineCatalog(
     "register.haveAccount": "Schon registriert?",
     "register.signIn": "Anmelden",
     "register.nameHint": "Für andere sichtbar.",
+    "register.usernameHint":
+      "Andere finden dich damit, zum Beispiel als @lena.",
     "register.submit": "Registrieren",
     "register.submitting": "Konto wird angelegt…",
     "register.mailSent":
@@ -401,6 +416,13 @@ export const auth = defineCatalog(
     "signInName.submitting": "Konto wird angelegt…",
     "signInName.expiredTitle": "Anmeldung abgelaufen",
     "signInName.expired": "Melde dich noch einmal an, um dein Konto anzulegen.",
+
+    // Asked once when an account's username was generated (GEL-269)
+    "usernamePrompt.title": "Wähle deinen Benutzernamen",
+    "usernamePrompt.text":
+      "Jedes Konto hat jetzt einen eindeutigen Benutzernamen. Andere sehen ihn in deinem Profil und können dich damit als Freund hinzufügen.",
+    "usernamePrompt.keep": "@{username} behalten",
+    "usernamePrompt.saving": "Speichern…",
   },
   {
     "error.invalidCredentials": "Wrong email or password.",
@@ -476,6 +498,9 @@ export const auth = defineCatalog(
       "You can send a new friend request {when}.",
     "error.friendRequestDeclinedFrom":
       "You can send a new friend request from {time}.",
+    "error.usernameChangeLimit": "You changed your username twice in 7 days.",
+    "error.usernameChangeLimitUntil":
+      "You changed your username twice in 7 days. Possible again {when}.",
     "error.friendRequestsFull":
       "You have too many open friend requests. Wait for some answers first.",
     "error.blocked": "You blocked this person. Unblock them to write.",
@@ -504,6 +529,7 @@ export const auth = defineCatalog(
     "fieldLabel.password": "Password",
     "fieldLabel.currentPassword": "Current password",
     "fieldLabel.name": "Name",
+    "fieldLabel.username": "Username",
     "fieldLabel.avatarUrl": "Avatar URL",
     "fieldLabel.bio": "About me",
     "fieldLabel.pronouns": "Pronouns",
@@ -583,6 +609,13 @@ export const auth = defineCatalog(
     "fieldError.person": "This person could not be found.",
     "fieldError.request": "The request was not valid.",
     "fieldError.roleNameTaken": "A role already has this name.",
+    "fieldError.usernameRequired": "Enter a username.",
+    "fieldError.usernameTooShort": "At least 2 characters.",
+    "fieldError.usernameTooLong": "At most 32 characters.",
+    "fieldError.usernameInvalid":
+      "Use a–z, 0–9, _ and . (no two dots in a row).",
+    "fieldError.usernameTaken": "This username is taken.",
+    "fieldError.usernameUnknown": "Nobody has this username or friend code.",
     "fieldError.tooManyRoles": "A server has at most 50 roles.",
     "fieldError.reactionLimit":
       "A message can have at most 20 different reactions.",
@@ -661,6 +694,7 @@ export const auth = defineCatalog(
     "register.haveAccount": "Already registered?",
     "register.signIn": "Sign in",
     "register.nameHint": "Visible to others.",
+    "register.usernameHint": "Others find you by it, for example as @lena.",
     "register.submit": "Register",
     "register.submitting": "Creating account…",
     "register.mailSent":
@@ -751,5 +785,11 @@ export const auth = defineCatalog(
     "signInName.submitting": "Creating account…",
     "signInName.expiredTitle": "Sign-in expired",
     "signInName.expired": "Sign in again to create your account.",
+
+    "usernamePrompt.title": "Pick your username",
+    "usernamePrompt.text":
+      "Every account now has a unique username. Others see it on your profile and can add you as a friend with it.",
+    "usernamePrompt.keep": "Keep @{username}",
+    "usernamePrompt.saving": "Saving…",
   },
 );

@@ -220,6 +220,8 @@ describe("api client", () => {
           id: "u1",
           email: "u1@example.test",
           name: "U1",
+          username: "u1",
+          username_chosen: true,
           avatar_url: null,
           created_at: "2026-01-01T00:00:00Z",
           locale: "de",

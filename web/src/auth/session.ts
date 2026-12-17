@@ -372,6 +372,7 @@ export function register(
   email: string,
   password: string,
   name: string,
+  username: string,
   codes: AdmissionCodes = {},
 ): Promise<User | null> {
   // The new account keeps the language this device shows.
@@ -379,6 +380,7 @@ export function register(
     email,
     password,
     name,
+    username,
     locale: currentLocale(),
     ...codes,
   });
@@ -580,11 +582,13 @@ export function oidcPending(
 export function completeOidc(
   token: string,
   name: string,
+  username: string,
 ): Promise<OidcCompleteResponse> {
   // The new account keeps the language this device shows.
   return signInSession<OidcCompleteResponse>("/auth/oidc/complete", {
     token,
     name,
+    username,
     locale: currentLocale(),
   });
 }
@@ -603,7 +607,8 @@ export function disconnectProvider(provider: string): Promise<SignInMethods> {
 
 /**
  * Optimistic: the new name/avatar show up at once; on error the previous
- * user is restored and the error goes back to the form.
+ * user is restored and the error goes back to the form. A username waits for
+ * the server: it may belong to someone else.
  *
  * The user id and generation are captured before the request. Success and
  * rollback both no-op once that stamp is stale, so a slow PATCH from the
@@ -644,7 +649,11 @@ export async function updateProfile(patch: ProfilePatch): Promise<User> {
   if (previous && stamp) {
     const optional: Partial<User> = {};
     for (const [field, value] of Object.entries(patch)) {
-      if (field !== "name" && typeof value === "string") {
+      if (
+        field !== "name" &&
+        field !== "username" &&
+        typeof value === "string"
+      ) {
         Object.assign(optional, { [field]: value.trim() || null });
       }
     }

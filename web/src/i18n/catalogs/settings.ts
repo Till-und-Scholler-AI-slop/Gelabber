@@ -40,6 +40,8 @@ export const settings = defineCatalog(
       "Hinweise auf neue Nachrichten und wann du als abwesend giltst.",
     "area.privacy.label": "Datenschutz",
     "area.privacy.description": "Vertrauenswürdige Domains",
+    "area.advanced.label": "Erweitert",
+    "area.advanced.description": "Konto-ID für Support-Anfragen.",
     "area.app.label": "App",
     "area.app.description": "Desktop-App und Web-App installieren.",
     "area.about.label": "Über",
@@ -78,6 +80,8 @@ export const settings = defineCatalog(
       "Wird bei jedem Aufruf von der fremden Seite geladen.",
     "profile.saving": "Speichern…",
     "profile.formLabel": "Profil bearbeiten",
+    "profile.usernameHint":
+      "Andere finden dich damit. Du kannst ihn zweimal in 7 Tagen ändern. Der alte bleibt 30 Tage für dich reserviert.",
     "profile.picture": "Profilbild",
     "profile.picture.saved": "Profilbild gespeichert.",
 
@@ -177,6 +181,10 @@ export const settings = defineCatalog(
     "about.app.web": "Web",
     "about.app.copy": "Version kopieren",
     "about.app.copyFailed": "Kopieren nicht möglich.",
+    "advanced.accountId": "Konto-ID",
+    "advanced.accountId.hint":
+      "Gib sie an, wenn du dich an den Support wendest.",
+    "advanced.accountId.copy": "Konto-ID kopieren",
     "about.app.releaseNotes": "Versionshinweise",
     "about.whatsNew.title": "Was ist neu",
     "about.whatsNew.version": "Version {version}",
@@ -232,6 +240,8 @@ export const settings = defineCatalog(
       "Alerts for new messages and when you count as away.",
     "area.privacy.label": "Privacy",
     "area.privacy.description": "Trusted domains",
+    "area.advanced.label": "Advanced",
+    "area.advanced.description": "Account ID for support requests.",
     "area.app.label": "App",
     "area.app.description": "Install the desktop app and the web app.",
     "area.about.label": "About",
@@ -269,6 +279,8 @@ export const settings = defineCatalog(
       "Loaded from the other site every time it is shown.",
     "profile.saving": "Saving…",
     "profile.formLabel": "Edit profile",
+    "profile.usernameHint":
+      "Others find you by it. You can change it twice in 7 days. The old one stays reserved for you for 30 days.",
     "profile.picture": "Profile picture",
     "profile.picture.saved": "Profile picture saved.",
 
@@ -363,6 +375,9 @@ export const settings = defineCatalog(
     "about.app.web": "Web",
     "about.app.copy": "Copy version",
     "about.app.copyFailed": "Could not copy.",
+    "advanced.accountId": "Account ID",
+    "advanced.accountId.hint": "Include it when you contact support.",
+    "advanced.accountId.copy": "Copy account ID",
     "about.app.releaseNotes": "Release notes",
     "about.whatsNew.title": "What's new",
     "about.whatsNew.version": "Version {version}",

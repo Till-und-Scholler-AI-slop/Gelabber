@@ -1,13 +1,15 @@
 // `/d/friends` (#563): the friend list (all · pending), adding a friend by
-// code, and the signed-in user's own code. The tab comes from the address.
+// username or code, and the signed-in user's own code. The tab comes from
+// the address.
 
 import { useQueryClient } from "@tanstack/react-query";
 import { useNavigate } from "@tanstack/react-router";
-import { useId, useState, type FormEvent } from "react";
+import { useId, useState, type FormEvent, type ReactNode } from "react";
 
 import { ApiError } from "../api/client.ts";
-import { fieldMessages } from "../auth/rules.ts";
+import { fieldMessage, fieldMessages } from "../auth/rules.ts";
 import { stampHolds, takeStamp, useUserId } from "../auth/scope.ts";
+import { normaliseUsername, validateUsername } from "../auth/username.ts";
 import { confirmAction } from "../components/confirm.ts";
 import { PlusIcon } from "../components/Icons.tsx";
 import { LoadError } from "../components/LoadError.tsx";
@@ -30,7 +32,7 @@ import {
   useSendFriendRequest,
   useWithdrawFriend,
 } from "./queries.ts";
-import type { Friend, FriendRequest } from "./types.ts";
+import type { Friend, FriendPerson, FriendRequest } from "./types.ts";
 import type { FriendsTab } from "./search.ts";
 import "./friends.css";
 
@@ -150,18 +152,18 @@ function FriendRow({ friend }: { friend: Friend }) {
   return (
     <li className="friend-row">
       <PresenceAvatar name={user.name} url={user.avatar_url} status={status} />
-      <span className="friend-row__name">
-        <span>{user.name}</span>
+      <PersonName user={user}>
         {friend.status ? (
-          <span className="friend-row__detail">
+          <>
+            {" · "}
             {friend.status === "o"
               ? t("status.online")
               : friend.status === "d"
                 ? t("status.dnd")
                 : t("status.idle")}
-          </span>
+          </>
         ) : null}
-      </span>
+      </PersonName>
       <span className="friend-row__actions">
         <Button size="sm" disabled={openDm.isPending} onClick={message}>
           {t("action.message")}
@@ -176,6 +178,25 @@ function FriendRow({ friend }: { friend: Friend }) {
         </Button>
       </span>
     </li>
+  );
+}
+
+/** A row's name over "@lena", with what else is said of the person. */
+function PersonName({
+  user,
+  children,
+}: {
+  user: FriendPerson;
+  children?: ReactNode;
+}) {
+  return (
+    <span className="friend-row__name">
+      <span>{user.name}</span>
+      <span className="friend-row__detail">
+        @{user.username}
+        {children}
+      </span>
+    </span>
   );
 }
 
@@ -207,7 +228,7 @@ function PendingRows({
                   url={request.user.avatar_url}
                   status="x"
                 />
-                <span className="friend-row__name">{request.user.name}</span>
+                <PersonName user={request.user} />
                 <span className="friend-row__actions">
                   <Button
                     size="sm"
@@ -244,7 +265,7 @@ function PendingRows({
                   url={request.user.avatar_url}
                   status="x"
                 />
-                <span className="friend-row__name">{request.user.name}</span>
+                <PersonName user={request.user} />
                 <span className="friend-row__actions">
                   <Button
                     size="sm"
@@ -264,24 +285,30 @@ function PendingRows({
   );
 }
 
-/** The field "Hinzufügen" shows its errors at. */
-const CODE_FIELD = ["code"] as const;
+/** The API's fields whose errors "Hinzufügen" shows at its one input. */
+const TARGET_FIELDS = ["username", "code"] as const;
 
 function AddFriend() {
   const t = useT(friendsCatalog);
   const id = useId();
-  const [code, setCode] = useState("");
+  const [target, setTarget] = useState("");
   const [error, setError] = useState<string | null>(null);
-  const send = useSendFriendRequest(CODE_FIELD);
+  const send = useSendFriendRequest(TARGET_FIELDS);
   const submit = (event: FormEvent) => {
     event.preventDefault();
-    if (!code.trim()) return;
-    setError(null);
+    const typed = target.trim();
+    if (!typed) return;
+    // A dash or a space is in no username. A code typed without its dash
+    // goes as a username; the API reads it as a code too.
+    const byCode = /[-\s]/.test(typed);
+    const problem = byCode ? null : validateUsername(typed);
+    setError(problem && fieldMessage("username", problem));
+    if (problem) return;
     send.mutate(
-      { code: code.trim() },
+      byCode ? { code: typed } : { username: normaliseUsername(typed) },
       {
         onSuccess: (answer) => {
-          setCode("");
+          setTarget("");
           notify(
             answer.status === "friends"
               ? t("add.friends", { name: answer.peer.name })
@@ -289,8 +316,9 @@ function AddFriend() {
           );
         },
         onError: (err) => {
-          if (err instanceof ApiError && err.fields.code)
-            setError(fieldMessages(err.fields).code ?? null);
+          if (!(err instanceof ApiError)) return;
+          const messages = fieldMessages(err.fields);
+          setError(messages.username ?? messages.code ?? null);
         },
       },
     );
@@ -307,21 +335,22 @@ function AddFriend() {
         <div className="friend-add__row">
           <Input
             id={id}
-            value={code}
+            value={target}
             autoComplete="off"
+            autoCapitalize="none"
+            autoCorrect="off"
             spellCheck={false}
-            placeholder="K7QX-M2PD" // i18n-ok: the shape of a code
-            maxLength={16}
+            placeholder="@lena" // i18n-ok: the shape of a username
             invalid={Boolean(error)}
             onChange={(event) => {
-              setCode(event.target.value);
+              setTarget(event.target.value);
               setError(null);
             }}
           />
           <Button
             type="submit"
             variant="primary"
-            disabled={send.isPending || !code.trim()}
+            disabled={send.isPending || !target.trim()}
           >
             {t("add.submit")}
           </Button>

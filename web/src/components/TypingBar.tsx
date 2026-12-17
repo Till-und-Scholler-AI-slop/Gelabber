@@ -20,7 +20,7 @@ export function TypingBar({
   members,
 }: {
   channelId: string;
-  members: Member[];
+  members: readonly Pick<Member, "user_id" | "name">[];
 }) {
   const t = useT(chat);
   const me = useSession((s) => s.user?.id);

@@ -53,6 +53,7 @@ const member = (user_id: string, name: string): Member =>
   ({
     user_id,
     name,
+    username: name.toLowerCase(),
     avatar_url: null,
     joined_at: "",
     role: "member",

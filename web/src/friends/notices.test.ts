@@ -13,7 +13,7 @@ import {
   type RequestNotice,
 } from "./notices.ts";
 
-const ada = { id: "ada", name: "Ada", avatar_url: null };
+const ada = { id: "ada", name: "Ada", username: "ada", avatar_url: null };
 
 afterEach(() => setLocale("de", { persist: false }));
 

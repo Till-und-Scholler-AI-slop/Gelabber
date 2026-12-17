@@ -40,6 +40,7 @@ export function focusFirstInvalid(root: ParentNode | null | undefined): void {
  * Inline error state for a form: per-field messages plus one form-level
  * message. `fromError` maps an `ApiError` (or anything thrown) onto it.
  * With `form`, focus moves to the first invalid field once errors render.
+ * The limit on username changes is an error of that field.
  * A rate limit with a known wait starts `cooldown`, the seconds until the
  * form may be sent again.
  */
@@ -84,7 +85,10 @@ export function useFormErrors(form?: RefObject<HTMLFormElement | null>) {
           });
           return;
         }
-        const fields = fieldMessages(error.fields);
+        const fields =
+          error.code === "username_change_limit"
+            ? { username: apiErrorMessage(error) }
+            : fieldMessages(error.fields);
         const hasFieldErrors = Object.keys(fields).length > 0;
         setErrors({
           form: hasFieldErrors ? fieldSummary(fields) : apiErrorMessage(error),

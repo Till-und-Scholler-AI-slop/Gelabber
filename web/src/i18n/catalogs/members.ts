@@ -23,6 +23,8 @@ export const members = defineCatalog(
     "card.away": "Abwesend",
     "card.dnd": "Nicht stören",
     "card.about": "Über mich",
+    "card.copyUsername": "Benutzernamen kopieren",
+    "card.copyFailed": "Kopieren nicht möglich.",
 
     "profile.title": "Profil von {name}",
     "profile.own": "Dein Profil",
@@ -92,6 +94,8 @@ export const members = defineCatalog(
     "card.away": "Away",
     "card.dnd": "Do not disturb",
     "card.about": "About me",
+    "card.copyUsername": "Copy username",
+    "card.copyFailed": "Could not copy.",
 
     "profile.title": "{name}’s profile",
     "profile.own": "Your profile",

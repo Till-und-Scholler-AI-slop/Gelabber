@@ -28,6 +28,7 @@ import { MemberActions } from "./MemberActions.tsx";
 const member = (overrides: Partial<Member> = {}): Member => ({
   user_id: "jonas",
   name: "Jonas",
+  username: "jonas",
   avatar_url: null,
   joined_at: "2026-01-01T00:00:00Z",
   role: "member",

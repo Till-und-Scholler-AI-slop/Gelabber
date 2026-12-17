@@ -157,6 +157,7 @@ const detail = (
   members: PEOPLE.map((name) => ({
     user_id: name.toLowerCase(),
     name,
+    username: name.toLowerCase(),
     avatar_url: null,
     joined_at: created_at,
     role: "member",

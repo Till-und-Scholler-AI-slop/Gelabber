@@ -61,6 +61,11 @@ export const SETTINGS_AREAS = [
     scope: "device",
     group: "app",
   },
+  {
+    id: "advanced",
+    scope: "account",
+    group: "app",
+  },
   // Last: installing is done once; About is reference.
   {
     id: "app",

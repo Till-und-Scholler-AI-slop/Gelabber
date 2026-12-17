@@ -1,7 +1,7 @@
 // Two isolated Chromium contexts; capture is synthetic, API/gateway/SFU and RTP
 // are real. No Docker, netem, forced TURN, native picker or physical audio claim.
 // Run: GELABBER_SOURCE_AUDIO_URL=http://127.0.0.1:5173 node scripts/smoke-source-audio.mjs
-/* global process, window, document, navigator, fetch, setInterval, clearInterval, console, URL */
+/* global process, crypto, window, document, navigator, fetch, setInterval, clearInterval, console, URL */
 import assert from "node:assert/strict";
 import { writeFile } from "node:fs/promises";
 import { setTimeout as pause } from "node:timers/promises";
@@ -528,6 +528,9 @@ async function participant(name) {
   actor.page.setDefaultTimeout(15_000);
   await actor.page.goto(`${base}/register`);
   await actor.page.getByLabel("Name", { exact: true }).fill(name);
+  await actor.page
+    .getByLabel("Benutzername")
+    .fill(`user.${crypto.randomUUID().slice(0, 8)}`);
   await actor.page
     .getByLabel("E-Mail-Adresse")
     .fill(`source-audio-${suffix}-${actors.length}@example.test`);

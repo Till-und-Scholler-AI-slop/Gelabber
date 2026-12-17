@@ -15,6 +15,7 @@ import { profileKeys } from "./queries.ts";
 export type ProfileChange = {
   user_id: string;
   name: string;
+  username: string;
   avatar_url: string | null;
   status_text: string | null;
   accent_color: string | null;
@@ -29,6 +30,7 @@ export function parseProfileChange(raw: unknown): ProfileChange | null {
     !text(raw.user_id) ||
     raw.user_id.length === 0 ||
     !text(raw.name) ||
+    !text(raw.username) ||
     !textOrNull(raw.avatar_url) ||
     !textOrNull(raw.status_text) ||
     !textOrNull(raw.accent_color) ||
@@ -40,6 +42,7 @@ export function parseProfileChange(raw: unknown): ProfileChange | null {
   return {
     user_id: raw.user_id,
     name: raw.name,
+    username: raw.username,
     avatar_url: raw.avatar_url as string | null,
     status_text: raw.status_text as string | null,
     accent_color: raw.accent_color as string | null,

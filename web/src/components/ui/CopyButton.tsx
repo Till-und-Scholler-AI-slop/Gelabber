@@ -4,8 +4,19 @@ import { useT } from "../../i18n/catalog.ts";
 import { common } from "../../i18n/catalogs/common.ts";
 import { CheckIcon, CopyIcon } from "../Icons.tsx";
 import { Button, type ButtonProps } from "./Button.tsx";
+import { IconButton, type IconButtonProps } from "./IconButton.tsx";
 import { useCopied } from "./useCopied.ts";
 import "./ui.css";
+
+/** The copy icon, for a moment after copying a check. */
+function CopyMark({ copied, size }: { copied: boolean; size: number }) {
+  return (
+    <span className="ui-copy-icon" data-copied={copied} aria-hidden="true">
+      <CopyIcon size={size} />
+      <CheckIcon size={size} />
+    </span>
+  );
+}
 
 /**
  * What a copy control shows: its label and copy icon, or for a moment after
@@ -25,12 +36,7 @@ export function CopyLabel({
   const t = useT(common);
   return (
     <>
-      {iconSize > 0 ? (
-        <span className="ui-copy-icon" data-copied={copied} aria-hidden="true">
-          <CopyIcon size={iconSize} />
-          <CheckIcon size={iconSize} />
-        </span>
-      ) : null}
+      {iconSize > 0 ? <CopyMark copied={copied} size={iconSize} /> : null}
       <span className="ui-copy-label" data-copied={copied}>
         <span aria-hidden={copied || undefined}>{children}</span>
         <span aria-hidden={!copied || undefined}>{t("copied")}</span>
@@ -78,6 +84,33 @@ export function CopyButton({
           {copied ? t("copied") : ""}
         </span>
       ) : null}
+    </>
+  );
+}
+
+/** A {@link CopyButton} with only its icon. */
+export function CopyIconButton({
+  onCopy,
+  ...button
+}: Omit<IconButtonProps, "onClick" | "icon"> & {
+  onCopy: () => Promise<boolean>;
+}) {
+  const t = useT(common);
+  const { copied, flash } = useCopied();
+  return (
+    <>
+      <IconButton
+        {...button}
+        icon={<CopyMark copied={copied} size={14} />}
+        onClick={() =>
+          void onCopy().then((done) => {
+            if (done) flash();
+          })
+        }
+      />
+      <span role="status" className="sr-only">
+        {copied ? t("copied") : ""}
+      </span>
     </>
   );
 }

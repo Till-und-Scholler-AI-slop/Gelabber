@@ -68,6 +68,7 @@ for (const engine of [chromium, firefox]) {
               email: `${nonce}-${i}@test.invalid`,
               password: "local-test-password",
               name: `Reactions ${i}`,
+              username: `reactions.${nonce.slice(0, 8)}.${i}`,
             },
             201,
           )

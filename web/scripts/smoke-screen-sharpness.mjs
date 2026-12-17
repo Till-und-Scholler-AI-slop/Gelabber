@@ -1,4 +1,4 @@
-/* global process, console, window, document, navigator, URL, fetch, setInterval, clearInterval */
+/* global process, crypto, console, window, document, navigator, URL, fetch, setInterval, clearInterval */
 // Measures what a Live loses when the network gets tight (GEL-26): the
 // resolution or the frame rate. One browser goes live with a synthetic
 // 1080p "terminal" screen, a second one watches. The script then limits the
@@ -249,7 +249,10 @@ async function participant(name, fakeScreen) {
   const page = await context.newPage();
   pages.push(page);
   await page.goto(`${base}/register`);
-  await page.getByLabel("Name").fill(name);
+  await page.getByLabel("Name", { exact: true }).fill(name);
+  await page
+    .getByLabel("Benutzername")
+    .fill(`user.${crypto.randomUUID().slice(0, 8)}`);
   await page
     .getByLabel("E-Mail-Adresse")
     .fill(

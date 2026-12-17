@@ -106,6 +106,8 @@ async function contextFor(
           id: USER,
           email: "pwa@example.test",
           name: "PWA",
+          username: "pwa",
+          username_chosen: true,
           avatar_url: null,
           created_at: "2026-01-01T00:00:00Z",
           bio: null,

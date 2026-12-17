@@ -88,6 +88,7 @@ export type ApiErrorCode =
   | "already_friends"
   | "friend_request_declined"
   | "friend_requests_full"
+  | "username_change_limit"
   | "blocked"
   | "dm_closed"
   | "blocks_full"
@@ -498,6 +499,7 @@ const KNOWN_CODES: ReadonlySet<string> = new Set<ApiErrorCode>([
   "already_friends",
   "friend_request_declined",
   "friend_requests_full",
+  "username_change_limit",
   "blocked",
   "dm_closed",
   "blocks_full",

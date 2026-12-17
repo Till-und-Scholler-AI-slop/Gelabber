@@ -39,6 +39,7 @@ import {
 } from "../auth/session.ts";
 import type { AvatarDecoration, User } from "../auth/types.ts";
 import { useFormErrors } from "../auth/useFormErrors.ts";
+import { normaliseUsername } from "../auth/username.ts";
 import { Avatar } from "../components/Avatar.tsx";
 import { AvatarFrame } from "../components/AvatarFrame.tsx";
 import { confirmAction } from "../components/confirm.ts";
@@ -53,6 +54,7 @@ import { IconButton } from "../components/ui/IconButton.tsx";
 import { InlineStatus } from "../components/ui/InlineStatus.tsx";
 import { Textarea } from "../components/ui/Textarea.tsx";
 import { useDebouncedValue } from "../components/useDebouncedValue.ts";
+import { UsernameField } from "../components/UsernameField.tsx";
 import { translate, useT } from "../i18n/catalog.ts";
 import { common } from "../i18n/catalogs/common.ts";
 import { settings } from "../i18n/catalogs/settings.ts";
@@ -63,7 +65,7 @@ const PICKER_DEFAULT = "#7c6cf2";
 type Upload = { file: File; release: () => void };
 
 /**
- * The profile editor: name, picture, banner, colors, avatar decoration,
+ * The profile editor: names, picture, banner, colors, avatar decoration,
  * pronouns, status text and "Über mich", next to a live preview of the card
  * others see. One rule for the images: uploading or removing the picture
  * (uploaded or a link) or the banner saves at once. Every text field,
@@ -287,10 +289,12 @@ export function ProfileForm({ user }: { user: User }) {
         aria-label={t("card.previewLabel")}
       >
         <ProfileCardView
+          preview
           person={{
             ...form,
             avatar_decoration: form.avatar_decoration || null,
             name: previewName,
+            username: normaliseUsername(form.username) || user.username,
             avatar_url: previewAvatar,
             banner_url: user.banner_url ?? null,
           }}
@@ -322,6 +326,12 @@ export function ProfileForm({ user }: { user: User }) {
           value={form.name}
           onChange={(event) => edit("name", event.target.value)}
           error={errors.fields.name}
+        />
+        <UsernameField
+          value={form.username}
+          onChange={(value) => edit("username", value)}
+          error={errors.fields.username}
+          hint={t("profile.usernameHint")}
         />
 
         <div className="ui-form-field">

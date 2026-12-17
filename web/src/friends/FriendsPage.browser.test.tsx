@@ -78,7 +78,9 @@ describe("friends page", () => {
   it("opens the tab the address names", async () => {
     await renderAt("/d/friends?tab=add");
     await expect.element(addForm()).toBeVisible();
-    await expect.element(page.getByLabelText("Freundescode")).toBeVisible();
+    await expect
+      .element(page.getByLabelText("Benutzername oder Freundescode"))
+      .toBeVisible();
   });
 
   it("opens Alle for an unknown tab", async () => {
@@ -90,7 +92,7 @@ describe("friends page", () => {
 });
 
 // GEL-265: what "Anfrage senden" says when the request does not go out.
-describe("sending a friend request by code", () => {
+describe("sending a friend request", () => {
   beforeEach(() => {
     // A signed-in account: only its mutations report their errors.
     useSession.setState({
@@ -99,23 +101,64 @@ describe("sending a friend request by code", () => {
         id: "lena",
         email: "lena@example.com",
         name: "Lena",
+        username: "lena",
+        username_chosen: true,
         avatar_url: null,
         created_at: "2026-01-01T00:00:00.000Z",
         locale: "de",
       },
     });
     useToasts.setState({ toasts: [] });
+    vi.mocked(sendRequest).mockReset();
   });
   afterEach(() => {
     useSession.setState({ status: "unknown", user: null });
     useToasts.setState({ toasts: [] });
   });
 
-  async function send(code: string) {
+  async function send(target: string) {
     await renderAt("/d/friends?tab=add");
-    await page.getByLabelText("Freundescode").fill(code);
+    await page.getByLabelText("Benutzername oder Freundescode").fill(target);
     await page.getByRole("button", { name: "Anfrage senden" }).click();
   }
+
+  // GEL-269: one field for both.
+  it("asks by username, or by code when a dash or space is in it", async () => {
+    vi.mocked(sendRequest).mockResolvedValue({
+      status: "pending",
+      peer: { id: "bo", name: "Bo", username: "bo", avatar_url: null },
+    });
+    await renderAt("/d/friends?tab=add");
+    const field = page.getByLabelText("Benutzername oder Freundescode");
+    for (const typed of [" @Bo.B ", "K7QX-M2PD", "k7qx m2pd", "K7QXM2PD"]) {
+      await field.fill(typed);
+      await page.getByRole("button", { name: "Anfrage senden" }).click();
+      await expect.element(field).toHaveValue("");
+    }
+    expect(vi.mocked(sendRequest).mock.calls.map(([target]) => target)).toEqual(
+      [
+        { username: "bo.b" },
+        { code: "K7QX-M2PD" },
+        { code: "k7qx m2pd" },
+        { username: "k7qxm2pd" },
+      ],
+    );
+  });
+
+  it("says at the field that nobody has a username", async () => {
+    vi.mocked(sendRequest).mockRejectedValue(
+      new ApiError("validation_failed", 422, "Some fields are invalid.", {
+        username: "unknown",
+      }),
+    );
+    await send("niemand");
+    await expect
+      .element(
+        page.getByText("Niemand hat diesen Benutzernamen oder Freundescode."),
+      )
+      .toBeVisible();
+    expect(useToasts.getState().toasts).toEqual([]);
+  });
 
   it("says once, at the field, that no account has an unknown code", async () => {
     vi.mocked(sendRequest).mockRejectedValue(

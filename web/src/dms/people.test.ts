@@ -73,7 +73,12 @@ describe("new message candidates", () => {
 });
 
 describe("new message candidates with friends (#563)", () => {
-  const friend = (id: string, name: string) => ({ id, name, avatar_url: null });
+  const friend = (id: string, name: string) => ({
+    id,
+    name,
+    username: name.toLowerCase(),
+    avatar_url: null,
+  });
 
   it("offers friends without a shared server before server members", () => {
     const people = dmCandidates(details, [], "me", [friend("u-ida", "Ida")]);

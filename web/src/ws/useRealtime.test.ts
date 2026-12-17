@@ -106,6 +106,8 @@ const ada = {
   email: "a@example.com",
   locale: "de",
   name: "A",
+  username: "a",
+  username_chosen: true,
   avatar_url: null,
   created_at: "2026-09-28T09:00:00Z",
 };
@@ -1512,6 +1514,7 @@ describe("member joined (#621)", () => {
   const row = (user_id: string, extra: Record<string, unknown> = {}) => ({
     user_id,
     name: `Name ${user_id}`,
+    username: user_id,
     avatar_url: null,
     joined_at: "2026-11-17T10:00:00Z",
     status_text: null,
@@ -1643,6 +1646,7 @@ describe("member left on their own (GEL-22)", () => {
   const row = (user_id: string) => ({
     user_id,
     name: `Name ${user_id}`,
+    username: user_id,
     avatar_url: null,
     joined_at: "2026-11-17T10:00:00Z",
     status_text: null,
@@ -1806,6 +1810,7 @@ describe("live profile changes (GEL-278)", () => {
   const profile = (overrides: Record<string, unknown> = {}) => ({
     user_id: "user-b",
     name: "Bea Neu",
+    username: "bea.neu",
     avatar_url: "/api/avatars/neu.webp",
     status_text: "Im Urlaub",
     accent_color: "#ff8800",
@@ -1827,6 +1832,7 @@ describe("live profile changes (GEL-278)", () => {
   const member = (user_id: string, name: string) => ({
     user_id,
     name,
+    username: name.toLowerCase(),
     avatar_url: null,
     joined_at: "2026-11-17T10:00:00Z",
     status_text: null,
@@ -1922,6 +1928,7 @@ describe("live profile changes (GEL-278)", () => {
   const updated = {
     members: [0, 1].map(() => ({
       ...member("user-b", "Bea Neu"),
+      username: "bea.neu",
       avatar_url: "/api/avatars/neu.webp",
       status_text: "Im Urlaub",
       accent_color: "#ff8800",

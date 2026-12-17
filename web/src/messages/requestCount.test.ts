@@ -19,6 +19,8 @@ import type { Message } from "./types.ts";
 const user = {
   id: "a",
   name: "Ada",
+  username: "ada",
+  username_chosen: true,
   email: "a@example.test",
   locale: "de",
   avatar_url: null,

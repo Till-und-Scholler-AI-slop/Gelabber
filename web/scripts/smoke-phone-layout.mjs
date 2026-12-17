@@ -67,6 +67,7 @@ const person = (userId, name) => ({ id: userId, name, avatar_url: null });
 const member = (userId, name, role) => ({
   user_id: userId,
   name,
+  username: name.toLowerCase(),
   avatar_url: null,
   joined_at: AT,
   status_text: null,
@@ -111,6 +112,8 @@ function answer(path, method, body) {
       user: {
         ...person(ME, "Lena"),
         email: "lena@example.test",
+        username: "lena",
+        username_chosen: true,
         created_at: AT,
         bio: null,
         pronouns: null,

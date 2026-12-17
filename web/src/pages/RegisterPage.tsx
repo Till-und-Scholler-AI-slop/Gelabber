@@ -38,6 +38,8 @@ import type { User } from "../auth/types.ts";
 import { RESEND_COOLDOWN_S, useCooldown } from "../auth/useCooldown.ts";
 import { useFocusOnMount } from "../auth/useFocusOnMount.ts";
 import { useFormErrors } from "../auth/useFormErrors.ts";
+import { normaliseUsername, validateUsername } from "../auth/username.ts";
+import { useSuggestedUsername } from "../auth/useSuggestedUsername.ts";
 import { Field } from "../components/Field.tsx";
 import { FormError } from "../components/FormError.tsx";
 import { ProviderSignIn } from "../components/ProviderButton.tsx";
@@ -46,6 +48,7 @@ import { Button } from "../components/ui/Button.tsx";
 import { InlineStatus } from "../components/ui/InlineStatus.tsx";
 import { PasswordField } from "../components/ui/PasswordField.tsx";
 import { useInlineStatus } from "../components/ui/useInlineStatus.ts";
+import { UsernameField } from "../components/UsernameField.tsx";
 import { T, useT } from "../i18n/catalog.ts";
 import { auth } from "../i18n/catalogs/auth.ts";
 import { InviteContextBanner } from "./AuthLayout.tsx";
@@ -58,7 +61,7 @@ export function RegisterPage() {
     invitation: invitationParam,
     oidc_error: oidcError,
   } = useSearch({ from: "/auth/register" });
-  const [name, setName] = useState("");
+  const { name, setName, username, setUsername } = useSuggestedUsername();
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [invitation, setInvitation] = useState(invitationParam ?? "");
@@ -82,6 +85,7 @@ export function RegisterPage() {
         email,
         password,
         name,
+        normaliseUsername(username),
         admissionCodes(askCode ? invitation : null, redirect),
       ),
     onSuccess: (user) => {
@@ -112,6 +116,7 @@ export function RegisterPage() {
     const fields: Record<string, string> = {};
     const checks = [
       ["name", validateName(name)],
+      ["username", validateUsername(username)],
       ["email", validateNewEmail(email)],
       ["password", validatePassword(password)],
       [
@@ -191,6 +196,15 @@ export function RegisterPage() {
           }}
           error={errors.fields.name}
           hint={t("register.nameHint")}
+        />
+        <UsernameField
+          value={username}
+          onChange={(value) => {
+            setUsername(value);
+            clearField("username");
+          }}
+          error={errors.fields.username}
+          hint={t("register.usernameHint")}
         />
         <Field
           id="email"

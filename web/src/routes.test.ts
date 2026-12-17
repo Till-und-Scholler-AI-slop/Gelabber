@@ -287,6 +287,7 @@ describe("settings routes", () => {
       "video",
       "notifications",
       "privacy",
+      "advanced",
       "app",
       "about",
     ]);

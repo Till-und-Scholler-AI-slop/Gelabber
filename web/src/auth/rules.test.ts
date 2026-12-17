@@ -169,6 +169,8 @@ describe("profilePatch", () => {
     id: "0b8d6a8e-3f1c-4f7e-9a51-2a1c3e4d5f60",
     email: "ada@example.com",
     name: "Ada",
+    username: "ada",
+    username_chosen: true,
     avatar_url: uploaded,
     created_at: "2026-01-01T00:00:00Z",
     locale: "de",
@@ -201,15 +203,24 @@ describe("profilePatch", () => {
     });
   });
 
+  it("sends the username as the server keeps it, and only a changed one", () => {
+    const named = (username: string) =>
+      profilePatch({ ...profileFieldsOf(saved), username }, saved);
+    expect(named(" @Ada ")).toEqual({});
+    expect(named("@Ada.L")).toEqual({ username: "ada.l" });
+  });
+
   it("checks name and link next to the card fields", () => {
     const form = {
       ...profileFieldsOf(saved),
       name: " ",
+      username: "a..b",
       avatar_url: "http://cdn.example/a.png",
       accent_color: "red",
     };
     expect(validateProfileFields(form)).toEqual({
       name: "required",
+      username: "invalid",
       avatar_url: "invalid",
       accent_color: "invalid",
     });
@@ -420,6 +431,21 @@ describe("directory codes (#520)", () => {
     expect(
       apiErrorMessage({ code: "already_member", retryAfter: null }, now),
     ).toBe("You are already a member of this server.");
+  });
+  // GEL-269: the wait comes in the body, like a friend request's.
+  it("says when a username changed too often may change again", () => {
+    const limited = (retryAfter: number | null) =>
+      apiErrorMessage({ code: "username_change_limit", retryAfter });
+    const start =
+      "Du hast deinen Benutzernamen schon zweimal in 7 Tagen geändert.";
+    expect(limited(4 * 86_400 - 5)).toBe(`${start} Wieder möglich in 4 Tagen.`);
+    expect(limited(5 * 3600)).toBe(`${start} Wieder möglich in 5 Stunden.`);
+    expect(limited(90)).toBe(`${start} Wieder möglich in 2 Minuten.`);
+    expect(limited(null)).toBe(start);
+    setLocale("en", { persist: false });
+    expect(limited(86_400)).toBe(
+      "You changed your username twice in 7 days. Possible again in 1 day.",
+    );
   });
   // GEL-265: minutes within the hour, else the time of day.
   it("says when a declined friend request may be sent again", () => {
