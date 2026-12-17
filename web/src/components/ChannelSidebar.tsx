@@ -237,7 +237,7 @@ export function ServerMenuItems({
         onClick={onNotifications}
       >
         {muted ? <BellOffIcon size={16} /> : <BellIcon size={16} />}
-        {t("serverMenu.notifications")}
+        {t("rowMenu.notificationSettings")}
       </button>
       {can(server, "manage_channels") ? (
         <>

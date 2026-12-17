@@ -93,7 +93,7 @@ export const notifications = defineCatalog(
     "mute.day": "24 Stunden",
     "mute.day.short": "24 Std.",
     "mute.forever": "Bis ich es wieder einschalte",
-    "mute.forever.short": "Unbegrenzt",
+    "mute.forever.short": "Bis zum Einschalten",
 
     "level.all": "Alle Nachrichten",
     "level.all.hint": "Jede neue Nachricht",
@@ -108,6 +108,16 @@ export const notifications = defineCatalog(
     "muted.untilUnmuted": "Stumm, bis du es aufhebst",
     "until.today": "{time} Uhr",
     "until.later": "{date}, {time} Uhr",
+
+    "row.levelNone": "Benachrichtigungen: Nichts",
+
+    "done.muted": "{name} für {duration} stummgeschaltet",
+    "done.mutedForever": "{name} stummgeschaltet, bis du es aufhebst",
+    "done.unmuted": "Stummschaltung für {name} aufgehoben",
+    "done.level": "Benachrichtigungen für {name}: {level}",
+    "done.markedRead": "{name} als gelesen markiert",
+    "done.allDmsRead": "Alle Direktnachrichten als gelesen markiert",
+    "undo": "Rückgängig",
   },
   {
     "alerts.title": "Messages",
@@ -191,7 +201,7 @@ export const notifications = defineCatalog(
     "mute.day": "24 hours",
     "mute.day.short": "24 hrs",
     "mute.forever": "Until I turn it back on",
-    "mute.forever.short": "Forever",
+    "mute.forever.short": "Until turned on",
 
     "level.all": "All messages",
     "level.all.hint": "Every new message",
@@ -206,5 +216,15 @@ export const notifications = defineCatalog(
     "muted.untilUnmuted": "Muted until you unmute",
     "until.today": "{time}",
     "until.later": "{date}, {time}",
+
+    "row.levelNone": "Notifications: Nothing",
+
+    "done.muted": "{name} muted for {duration}",
+    "done.mutedForever": "{name} muted until you unmute",
+    "done.unmuted": "{name} unmuted",
+    "done.level": "Notifications for {name}: {level}",
+    "done.markedRead": "{name} marked as read",
+    "done.allDmsRead": "All direct messages marked as read",
+    "undo": "Undo",
   },
 );

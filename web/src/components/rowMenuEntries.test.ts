@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 
+import { setLocale } from "../i18n/locale.ts";
 import type { NotifyLevel } from "../messages/notifyLevel.ts";
 import {
   notificationEntries,
@@ -15,13 +16,14 @@ function actions(
   return {
     muted: false,
     unread: true,
-    own: { muted_until: null },
+    own: { level: null, muted: false, muted_until: null },
     inherited: "mentions",
     isLevel: (level: NotifyLevel | null) => level === null,
     markRead: vi.fn(() => Promise.resolve()),
     mute: vi.fn(() => Promise.resolve()),
     unmute: vi.fn(() => Promise.resolve()),
     setLevel: vi.fn(() => Promise.resolve()),
+    restore: vi.fn(() => Promise.resolve()),
     openSettings: vi.fn(),
     ...over,
   };
@@ -32,7 +34,7 @@ const outline = (entries: MenuEntry[]) =>
     entry.kind === "separator"
       ? "—"
       : entry.kind === "submenu"
-        ? `${entry.label} ▸ ${entry.entries
+        ? `${entry.label}${entry.hint ? ` [${entry.hint}]` : ""} ▸ ${entry.entries
             .map((child) =>
               child.kind === "radio"
                 ? `${child.checked ? "(•)" : "( )"} ${child.label}`
@@ -57,9 +59,29 @@ describe("row menu entries", () => {
     expect(outline(notificationEntries(channel, actions(), noReport))).toEqual([
       "Als gelesen markieren",
       "Stummschalten ▸ 15 Minuten | 1 Stunde | 8 Stunden | 24 Stunden | Bis ich es wieder einschalte",
-      "Benachrichtigungen ▸ (•) Wie der Server (Nur @Erwähnungen) | ( ) Alle Nachrichten | ( ) Nur @Erwähnungen | ( ) Nichts",
+      "Benachrichtigen bei [Wie der Server (Nur @Erwähnungen)] ▸ (•) Wie der Server (Nur @Erwähnungen) | ( ) Alle Nachrichten | ( ) Nur @Erwähnungen | ( ) Nichts",
       "Benachrichtigungseinstellungen…",
     ]);
+  });
+
+  // GEL-195: the submenu names the level chosen in it, without opening it.
+  it("names a channel's own level under Benachrichtigen bei", () => {
+    const own = actions({
+      own: { level: "none", muted: false, muted_until: null },
+      isLevel: (level) => level === "none",
+    });
+    expect(outline(notificationEntries(channel, own, noReport))[2]).toBe(
+      "Benachrichtigen bei [Nichts] ▸ ( ) Wie der Server (Nur @Erwähnungen) | ( ) Alle Nachrichten | ( ) Nur @Erwähnungen | (•) Nichts",
+    );
+    setLocale("en", { persist: false });
+    try {
+      const inherits = actions({ inherited: "all" });
+      expect(
+        outline(notificationEntries(channel, inherits, noReport))[2],
+      ).toMatch(/^Notify me about \[Same as the server \(All messages\)\] ▸/);
+    } finally {
+      setLocale("de", { persist: false });
+    }
   });
 
   // The same word is the call's microphone control (GEL-211). One submenu
@@ -98,7 +120,7 @@ describe("row menu entries", () => {
       noReport,
     );
     expect(outline(entries)[2]).toBe(
-      "Benachrichtigungen ▸ (•) Alle Nachrichten | ( ) Nur @Erwähnungen | ( ) Nichts",
+      "Benachrichtigen bei [Alle Nachrichten] ▸ (•) Alle Nachrichten | ( ) Nur @Erwähnungen | ( ) Nichts",
     );
   });
 

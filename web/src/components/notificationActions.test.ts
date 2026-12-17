@@ -2,7 +2,13 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { formatUntil } from "../i18n/format.ts";
 import { setLocale } from "../i18n/locale.ts";
-import { LEVELS, MUTES, mutedLine } from "./notificationActions.ts";
+import {
+  LEVELS,
+  MUTES,
+  mutedLine,
+  restoring,
+  rowBell,
+} from "./notificationActions.ts";
 
 describe("notification choices", () => {
   afterEach(() => {
@@ -32,7 +38,7 @@ describe("notification choices", () => {
       "1 Std.",
       "8 Std.",
       "24 Std.",
-      "Unbegrenzt",
+      "Bis zum Einschalten",
     ]);
     expect(MUTES.map((mute) => mute.minutes)).toEqual([
       15,
@@ -43,10 +49,52 @@ describe("notification choices", () => {
     ]);
     setLocale("en", { persist: false });
     expect(MUTES[0].label).toBe("15 minutes");
+    expect(MUTES[4].short).toBe("Until turned on");
     expect(LEVELS.map((row) => row.label)).toEqual([
       "All messages",
       "Only @mentions",
       "Nothing",
     ]);
+  });
+});
+
+// GEL-195: "Rückgängig" after a menu change saves the setting as it was.
+describe("putting a setting back", () => {
+  const now = Date.parse("2026-11-03T14:00:00Z");
+
+  it("restores the level and a mute's own end, not a new full length", () => {
+    // Muted until 14:30 before the change; undone at 14:00.
+    expect(
+      restoring(
+        { level: "mentions", muted: true, muted_until: "2026-11-03T14:30:00Z" },
+        now,
+      ),
+    ).toEqual({ level: "mentions", muted: true, mute_minutes: 30 });
+    expect(
+      restoring({ level: null, muted: true, muted_until: null }, now),
+    ).toEqual({ level: null, muted: true });
+    expect(
+      restoring({ level: "none", muted: false, muted_until: null }, now),
+    ).toEqual({ level: "none", muted: false });
+  });
+
+  it("does not bring back a mute whose end has passed", () => {
+    expect(
+      restoring(
+        { level: null, muted: true, muted_until: "2026-11-03T13:59:00Z" },
+        now,
+      ),
+    ).toEqual({ level: null, muted: false });
+  });
+});
+
+describe("a row's crossed bell", () => {
+  it("says how long a mute holds, else that the row's own level is Nichts", () => {
+    expect(rowBell({ muted_until: null }, "none")).toBe(
+      "Stumm, bis du es aufhebst",
+    );
+    expect(rowBell(null, "none")).toBe("Benachrichtigungen: Nichts");
+    expect(rowBell(null, null)).toBeNull();
+    expect(rowBell(null, "mentions")).toBeNull();
   });
 });

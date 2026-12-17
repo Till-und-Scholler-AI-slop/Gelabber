@@ -448,7 +448,7 @@ describe("server menu", () => {
     });
     expect(entries.map((entry) => entry.text)).toEqual([
       "Leute einladen",
-      "Benachrichtigungen…",
+      "Benachrichtigungseinstellungen…",
       "Mitglieder",
       "Server melden",
       "Server verlassen",
@@ -465,7 +465,7 @@ describe("server menu", () => {
   it("offers no invite to a member without create_invites (GEL-327)", () => {
     const entries = items({ ...server, role: "member", permissions: [] });
     expect(entries.map((entry) => entry.text)).toEqual([
-      "Benachrichtigungen…",
+      "Benachrichtigungseinstellungen…",
       "Mitglieder",
       "Server melden",
       "Server verlassen",
@@ -502,7 +502,7 @@ describe("server menu", () => {
     });
     expect(entries.map((entry) => entry.text)).toEqual([
       "Leute einladen",
-      "Benachrichtigungen…",
+      "Benachrichtigungseinstellungen…",
       "Kanal erstellen",
       "Kategorie erstellen",
       "Servereinstellungen",

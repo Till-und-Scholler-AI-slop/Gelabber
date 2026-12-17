@@ -28,6 +28,7 @@ import {
   PlusIcon,
   TrashIcon,
 } from "./Icons.tsx";
+import { confirmedActions } from "./confirmedActions.ts";
 import { useNotificationActions } from "./notificationActions.ts";
 import type { NotificationTarget } from "./notificationTarget.ts";
 import {
@@ -92,6 +93,7 @@ export function RowMenu({
   intro?: ReactNode;
 }) {
   const sheet = useMediaQuery(POPOVER_SHEET_QUERY);
+  const hintIds = useId();
   // The submenu open now, by its index in `entries`; `focus` when a key
   // opened it, so focus moves into it.
   const [shown, setShown] = useState<{ index: number; focus: boolean } | null>(
@@ -185,6 +187,9 @@ export function RowMenu({
                 role="menuitem"
                 aria-haspopup="menu"
                 aria-expanded={sub === index}
+                aria-describedby={
+                  entry.hint ? `${hintIds}-${index}` : undefined
+                }
                 data-submenu={index}
                 className="shell-menu-item"
                 onPointerEnter={(event) => {
@@ -200,7 +205,14 @@ export function RowMenu({
                 {...{ [ITEM]: "" }}
               >
                 <EntryIcon icon={entry.icon} />
-                <span className="shell-menu-label">{entry.label}</span>
+                <span className="shell-menu-label">
+                  {entry.label}
+                  {entry.hint ? (
+                    <small id={`${hintIds}-${index}`} aria-hidden="true">
+                      {entry.hint}
+                    </small>
+                  ) : null}
+                </span>
                 <ChevronIcon size={16} className="shell-menu-chevron" />
               </button>
               {sub === index ? (
@@ -382,7 +394,9 @@ export function NotificationRowMenu({
   /** Opens the dialog another way, e.g. after the phone drawer closed. */
   onSettings?: () => void;
 }) {
-  const actions = useNotificationActions(target);
+  // What a menu changes it confirms, with "Rückgängig"; the dialog does
+  // not.
+  const actions = confirmedActions(target, useNotificationActions(target));
   const entries = notificationEntries(
     target,
     onSettings ? { ...actions, openSettings: onSettings } : actions,

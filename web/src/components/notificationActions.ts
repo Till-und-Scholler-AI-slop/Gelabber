@@ -1,6 +1,7 @@
 // What can be done with the notifications of a server or conversation,
 // shared by its row menu (RowMenu.tsx) and the notification dialog: mark it
 // read, mute it for a while, pick its level. Each call saves at once.
+import { serverNow } from "../api/client.ts";
 import { translate } from "../i18n/catalog.ts";
 import { notifications } from "../i18n/catalogs/notifications.ts";
 import { formatUntil } from "../i18n/format.ts";
@@ -9,6 +10,8 @@ import {
   useChangeNotificationSetting,
   useMuteClock,
   useNotificationSettings,
+  type NotificationSetting,
+  type SettingChange,
 } from "../messages/notificationSettings.ts";
 import { isMuted, type NotifyLevel } from "../messages/notifyLevel.ts";
 import { useMarkManyRead, useReadState } from "../messages/readState.ts";
@@ -65,6 +68,20 @@ export const LEVELS: { level: NotifyLevel; label: string; hint: string }[] = [
 export const levelName = (level: NotifyLevel) =>
   LEVELS.find((row) => row.level === level)!.label;
 
+/** The level in force: a channel that follows its server says so
+ * ("Wie der Server (…)"), anything else names its level. */
+export function levelHint(
+  inherits: boolean,
+  level: NotifyLevel | null,
+  inherited: NotifyLevel,
+): string {
+  return inherits && level === null
+    ? translate(notifications, "level.inherit", {
+        level: levelName(inherited),
+      })
+    : levelName(level ?? "all");
+}
+
 /** The running mute in words. */
 export function mutedLine(mutedUntil: string | null): string {
   return mutedUntil
@@ -72,6 +89,36 @@ export function mutedLine(mutedUntil: string | null): string {
         until: formatUntil(mutedUntil),
       })
     : translate(notifications, "muted.untilUnmuted");
+}
+
+/** What a row's crossed bell says, or null for no bell: a running mute,
+ * else the row's own level "Nichts". */
+export function rowBell(
+  mute: { muted_until: string | null } | null,
+  ownLevel: NotifyLevel | null,
+): string | null {
+  if (mute) return mutedLine(mute.muted_until);
+  return ownLevel === "none" ? translate(notifications, "row.levelNone") : null;
+}
+
+/** A target's own setting before a change: what "Rückgängig" puts back. */
+export type Snapshot = Pick<
+  NotificationSetting,
+  "level" | "muted" | "muted_until"
+>;
+
+/** The change that puts `snapshot` back at `now`: a mute keeps the end it
+ * had, and one whose end has passed is not put back. The voice push stays
+ * as it is. */
+export function restoring(snapshot: Snapshot, now: number): SettingChange {
+  const muted = isMuted(snapshot, now);
+  return {
+    level: snapshot.level,
+    muted,
+    ...(muted && snapshot.muted_until
+      ? { mute_minutes: minutesUntil(snapshot.muted_until, now) }
+      : {}),
+  };
 }
 
 export function useNotificationActions(target: NotificationTarget) {
@@ -132,6 +179,8 @@ export function useNotificationActions(target: NotificationTarget) {
           : {}),
         voice,
       }),
+    restore: (snapshot: Snapshot) =>
+      change(target.scope, target.id, restoring(snapshot, serverNow())),
     markRead: () =>
       markMany(
         target.allDms
