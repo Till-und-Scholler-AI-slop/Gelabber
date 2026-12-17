@@ -26,26 +26,29 @@ vi.mock("../api/client.ts", async (original) => ({
 }));
 
 // GEL-231: the account's choice for reactions to its messages travels
-// with the switch.
+// with the switch; GEL-235: so do its Live notices.
 describe("the account's notification settings", () => {
   afterEach(() => vi.mocked(api).mockReset());
 
-  it("reads where reactions are announced", async () => {
+  it("reads where reactions are announced and the Live notices", async () => {
     vi.mocked(api).mockResolvedValueOnce({
       hide_content: true,
       reactions: "all",
+      live_notices: false,
     });
     expect(await getNotificationPrivacy()).toEqual({
       hide_content: true,
       reactions: "all",
+      live_notices: false,
     });
   });
 
-  it("takes a server that does not know the choice as its default", async () => {
+  it("takes a server that does not know the choices as their defaults", async () => {
     vi.mocked(api).mockResolvedValueOnce({ hide_content: false });
     expect(await getNotificationPrivacy()).toEqual({
       hide_content: false,
       reactions: "dms",
+      live_notices: true,
     });
   });
 
@@ -53,10 +56,11 @@ describe("the account's notification settings", () => {
     vi.mocked(api).mockResolvedValueOnce({
       hide_content: false,
       reactions: "off",
+      live_notices: true,
     });
     expect(
       await putNotificationPrivacy({ hide_content: false, reactions: "off" }),
-    ).toEqual({ hide_content: false, reactions: "off" });
+    ).toEqual({ hide_content: false, reactions: "off", live_notices: true });
     expect(api).toHaveBeenCalledWith("/notification-privacy", {
       method: "PUT",
       body: { hide_content: false, reactions: "off" },
@@ -219,12 +223,17 @@ describe("refreshNotificationPrivacy", () => {
     const client = new QueryClient();
     client.setQueryData<NotificationPrivacy>(privacyKey(stamp), {
       hide_content: before,
-      reactions: "dms", live_notices: true,
+      reactions: "dms",
+      live_notices: true,
     });
     // An active query, as on a page that shows notifications.
     const stop = new QueryObserver(client, {
       queryKey: privacyKey(stamp),
-      queryFn: () => ({ hide_content: after, reactions: "dms", live_notices: true }),
+      queryFn: () => ({
+        hide_content: after,
+        reactions: "dms",
+        live_notices: true,
+      }),
       staleTime: Infinity,
     }).subscribe(() => {});
     await refreshNotificationPrivacy(client, stamp);
@@ -235,7 +244,8 @@ describe("refreshNotificationPrivacy", () => {
   it("takes down what this device shows once another one turns it on", async () => {
     expect(await refreshed(false, true)).toEqual({
       hide_content: true,
-      reactions: "dms", live_notices: true,
+      reactions: "dms",
+      live_notices: true,
     });
     expect(closeMessageNotifications).toHaveBeenCalledWith({ user: "u1" });
   });
@@ -276,7 +286,8 @@ describe("messageNotificationText", () => {
     const client = new QueryClient();
     client.setQueryData<NotificationPrivacy>(privacyKey(stamp), {
       hide_content: false,
-      reactions: "dms", live_notices: true,
+      reactions: "dms",
+      live_notices: true,
     });
     expect(messageNotificationText(client, stamp, message)).toEqual({
       title: "Ada hat dich erwähnt",
@@ -290,7 +301,8 @@ describe("messageNotificationText", () => {
     const client = new QueryClient();
     client.setQueryData<NotificationPrivacy>(privacyKey(stamp), {
       hide_content: true,
-      reactions: "dms", live_notices: true,
+      reactions: "dms",
+      live_notices: true,
     });
     expect(messageNotificationText(client, stamp, message)).toEqual(hidden);
   });
@@ -299,7 +311,8 @@ describe("messageNotificationText", () => {
     const client = new QueryClient();
     client.setQueryData<NotificationPrivacy>(privacyKey(stamp), {
       hide_content: false,
-      reactions: "dms", live_notices: true,
+      reactions: "dms",
+      live_notices: true,
     });
     const long = { ...message, author: "Maximilian Alexander Müller" };
     const text = messageNotificationText(client, stamp, long);

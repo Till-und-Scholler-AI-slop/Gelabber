@@ -2074,7 +2074,7 @@ fn reaction_notices_and_their_frame() {
         (ReactionNotices::Dms, "dms"),
         (ReactionNotices::All, "all"),
     ] {
-        let answer = json!({"hide_content": true, "reactions": word});
+        let answer = json!({"hide_content": true, "reactions": word, "live_notices": true});
         let privacy: NotificationPrivacy = serde_json::from_value(answer.clone()).unwrap();
         assert_eq!(privacy.reactions, choice);
         assert_eq!(serde_json::to_value(privacy).unwrap(), answer);

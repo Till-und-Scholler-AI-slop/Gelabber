@@ -887,8 +887,8 @@ mod tests {
                 let mut s = state("member", &["join_voice"]);
                 s.notification_settings = row.into_iter().collect();
                 s.notification_privacy = Some(gelabber_client::NotificationPrivacy {
-                    hide_content: false,
                     live_notices: account,
+                    ..gelabber_client::NotificationPrivacy::default()
                 });
                 announce(&s, &start(ADA, LOUNGE), false, HIDDEN, now)
             };
