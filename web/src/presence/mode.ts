@@ -25,13 +25,23 @@ export const PRESENCE_MODES: readonly PresenceMode[] = [
   "invisible",
 ];
 
-export type ModeDuration = "1h" | "8h" | "24h" | "forever";
-export const MODE_DURATIONS: readonly ModeDuration[] = [
-  "1h",
-  "8h",
-  "24h",
-  "forever",
-];
+/** How long a mode lasts, as the API names it, with its minutes; the same
+ * lengths a mute offers (GEL-199). */
+const DURATION_MINUTES = {
+  "15m": 15,
+  "1h": 60,
+  "3h": 3 * 60,
+  "8h": 8 * 60,
+  "24h": 24 * 60,
+  "3d": 3 * 24 * 60,
+  forever: null,
+} as const;
+
+export type ModeDuration = keyof typeof DURATION_MINUTES;
+
+/** The minutes a duration lasts; none until it is changed. */
+export const minutesOf = (duration: ModeDuration): number | null =>
+  DURATION_MINUTES[duration];
 
 export type ModeState = { mode: PresenceMode; until: string | null };
 
@@ -143,10 +153,11 @@ export async function setPresenceMode(
   const userId = usePresenceMode.getState().userId;
   const before = usePresenceMode.getState();
   const call = ++latest;
+  const minutes = minutesOf(duration);
   const until =
-    mode === "auto" || duration === "forever"
+    mode === "auto" || minutes === null
       ? null
-      : new Date(Date.now() + hoursOf(duration) * 3_600_000).toISOString();
+      : new Date(Date.now() + minutes * 60_000).toISOString();
   apply(userId, { mode, until });
   try {
     const saved = await api<ModeState>("/me/presence", {
@@ -162,9 +173,6 @@ export async function setPresenceMode(
     throw error;
   }
 }
-
-const hoursOf = (duration: Exclude<ModeDuration, "forever">) =>
-  duration === "1h" ? 1 : duration === "8h" ? 8 : 24;
 
 export function resetPresenceMode(): void {
   latest += 1;
@@ -205,7 +213,7 @@ export function usePresenceModeBridge(userId: string | null): void {
       if (timer) clearTimeout(timer);
       timer = undefined;
       if (state.until === null) return;
-      // setTimeout holds at most ~24.8 days; a mode lasts a day at most.
+      // setTimeout holds at most ~24.8 days; a mode lasts 3 days at most.
       const wait = Math.max(0, Date.parse(state.until) - Date.now());
       timer = setTimeout(() => {
         if (alive && modeAt(usePresenceMode.getState()) === "auto")

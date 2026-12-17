@@ -19,6 +19,9 @@ function actions(
     unmute: vi.fn(() => Promise.resolve()),
     setLevel: vi.fn(() => Promise.resolve()),
     restore: vi.fn(() => Promise.resolve()),
+    mutedServer: null,
+    unmuteServer: vi.fn(() => Promise.resolve()),
+    restoreServer: vi.fn(() => Promise.resolve()),
     openSettings: vi.fn(),
     ...over,
   };
@@ -81,6 +84,29 @@ describe("a menu's notification change (GEL-195)", () => {
     expect(shown().every((toast) => toast.action === "Rückgängig")).toBe(true);
   });
 
+  // GEL-199: a channel muted through its server unmutes the server.
+  it("names the server it unmuted, and Rückgängig mutes it again", async () => {
+    const server = {
+      level: "mentions" as const,
+      muted: true,
+      muted_until: "2026-11-03T14:30:00Z",
+    };
+    const given = actions({
+      mutedServer: { name: "Wohnzimmer", own: server },
+    });
+    await confirmedActions(channel, given).unmuteServer();
+    expect(given.unmuteServer).toHaveBeenCalledOnce();
+    expect(shown()).toEqual([
+      {
+        message: "Stummschaltung für Wohnzimmer aufgehoben",
+        action: "Rückgängig",
+      },
+    ]);
+    useToasts.getState().toasts[0]!.action!.onClick();
+    expect(given.restoreServer).toHaveBeenCalledWith(server);
+    expect(given.restore).not.toHaveBeenCalled();
+  });
+
   it("confirms marking read, and Rückgängig puts the read positions back (GEL-225)", async () => {
     setLocale("en", { persist: false });
     const undo = vi.fn(() => Promise.resolve());
@@ -111,9 +137,10 @@ describe("a menu's notification change (GEL-195)", () => {
     ).markRead();
     useToasts.getState().toasts[0]!.action!.onClick();
     await vi.waitFor(() =>
-      expect(useToasts.getState().toasts.map((toast) => toast.tone)).toEqual(
-        ["info", "error"],
-      ),
+      expect(useToasts.getState().toasts.map((toast) => toast.tone)).toEqual([
+        "info",
+        "error",
+      ]),
     );
   });
 

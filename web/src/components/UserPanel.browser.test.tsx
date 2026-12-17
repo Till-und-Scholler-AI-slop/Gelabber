@@ -31,6 +31,7 @@ vi.mock("../presence/mode.ts", async (importOriginal) => ({
 }));
 
 import { useSession } from "../auth/store.ts";
+import { resetPresenceMode, usePresenceMode } from "../presence/mode.ts";
 import { closeAccountMenu } from "./accountMenu.ts";
 import { clearToasts, useToasts } from "./toasts.ts";
 import { UserPanel } from "./UserPanel.tsx";
@@ -80,6 +81,7 @@ beforeEach(() => {
 afterEach(() => {
   closeAccountMenu();
   clearToasts();
+  resetPresenceMode();
 });
 
 // GEL-528: after a reload the placeholder's panel shows first; the
@@ -118,6 +120,35 @@ describe("the presence modes", () => {
     await expect
       .element(page.getByRole("group", { name: "Anwesenheit" }))
       .toBeVisible();
+  });
+
+  // GEL-199: the same lengths and words as a mute.
+  it("ask how long with the lengths a mute offers", async () => {
+    await render(<Sidebar loaded={true} />);
+    await profile().click();
+    await page.getByRole("menuitemradio", { name: "Nicht stören" }).click();
+    const lengths = page
+      .getByRole("group", { name: "Wie lange?" })
+      .getByRole("menuitem");
+    await expect.element(lengths.first()).toBeVisible();
+    expect(lengths.elements().map((item) => item.textContent)).toEqual([
+      "15 Minuten",
+      "1 Stunde",
+      "3 Stunden",
+      "8 Stunden",
+      "24 Stunden",
+      "3 Tage",
+      "Bis ich es wieder einschalte",
+    ]);
+  });
+
+  it("show in the bar until when a mode lasts", async () => {
+    const until = new Date(Date.now() + 60 * 60_000).toISOString();
+    usePresenceMode.setState({ mode: "dnd", until });
+    await render(<Sidebar loaded={true} />);
+    await expect
+      .poll(() => profile().element().textContent)
+      .toMatch(/LenaNicht stören bis (\S+, )?\d\d:\d\d$/);
   });
 
   it("say so when the server refuses a change", async () => {

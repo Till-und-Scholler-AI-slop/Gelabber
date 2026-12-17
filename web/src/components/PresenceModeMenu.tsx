@@ -1,11 +1,10 @@
 // The presence modes of #590 at the top of the account menu: Automatic,
 // Away, Do not disturb, Invisible. A mode other than Automatic asks for how
-// long first (1 h, 8 h, 24 h, until changed), right below its row.
+// long first, right below its row: the lengths a mute offers (GEL-199).
 
 import { useId, useState } from "react";
 
 import {
-  MODE_DURATIONS,
   PRESENCE_MODES,
   modeAt,
   setPresenceMode,
@@ -15,6 +14,7 @@ import {
 } from "../presence/mode.ts";
 import { useT } from "../i18n/catalog.ts";
 import { shell } from "../i18n/catalogs/shell.ts";
+import { MUTES } from "./notificationActions.ts";
 import { notifyError } from "./toasts.ts";
 
 /** The dot each mode shows, as on your avatar. */
@@ -23,14 +23,6 @@ const DOT: Record<PresenceMode, string> = {
   idle: "i",
   dnd: "d",
   invisible: "v",
-};
-
-/** Catalog keys start with a letter. */
-const DURATION_KEY: Record<ModeDuration, "h1" | "h8" | "h24" | "forever"> = {
-  "1h": "h1",
-  "8h": "h8",
-  "24h": "h24",
-  forever: "forever",
 };
 
 export function PresenceModeMenu({ onDone }: { onDone: () => void }) {
@@ -88,7 +80,7 @@ export function PresenceModeMenu({ onDone }: { onDone: () => void }) {
                 aria-label={t("presenceMode.for")}
                 className="presence-mode__durations"
               >
-                {MODE_DURATIONS.map((duration) => (
+                {MUTES.map(({ duration, label }) => (
                   <button
                     key={duration}
                     type="button"
@@ -97,7 +89,7 @@ export function PresenceModeMenu({ onDone }: { onDone: () => void }) {
                     data-duration={duration}
                     onClick={() => choose(mode, duration)}
                   >
-                    {t(`presenceMode.duration.${DURATION_KEY[duration]}`)}
+                    {label}
                   </button>
                 ))}
               </div>

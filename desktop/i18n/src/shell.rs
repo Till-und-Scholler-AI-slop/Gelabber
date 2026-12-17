@@ -53,10 +53,6 @@ crate::strings! {
     presence_mode_dnd = "Nicht stören" | "Do not disturb";
     presence_mode_invisible = "Unsichtbar" | "Invisible";
     presence_mode_for = "Wie lange?" | "For how long?";
-    presence_mode_duration_h1 = "1 Stunde" | "1 hour";
-    presence_mode_duration_h8 = "8 Stunden" | "8 hours";
-    presence_mode_duration_h24 = "24 Stunden" | "24 hours";
-    presence_mode_duration_forever = "Bis ich es ändere" | "Until I change it";
     presence_mode_hint_dnd = "Keine Töne, Hinweise und Pushes. Ungelesenes zählt weiter."
         | "No sounds, pop-ups or pushes. Unread messages still count.";
     presence_mode_hint_invisible = "Andere sehen dich offline. In einem Sprachkanal sieht dich jeder, der den Kanal sieht."
@@ -82,6 +78,8 @@ crate::strings! {
     row_menu_not_marked_read = "Nicht als gelesen markiert." | "Not marked as read.";
     row_menu_unmute = "Stummschaltung aufheben" | "Unmute";
     row_menu_mute = "Stummschalten" | "Mute";
+    /// A channel muted through its server (GEL-199).
+    row_menu_unmute_server = "Server-Stummschaltung aufheben" | "Unmute server";
     /// The level submenu; its second line names the level that holds.
     row_menu_notify_about = "Benachrichtigen bei" | "Notify me about";
     row_menu_unmute_chat = "Chat-Stummschaltung aufheben" | "Unmute chat";
@@ -334,6 +332,15 @@ pub fn presence_mode_until(mode: &str, when: &str) -> String {
     match get() {
         Locale::De => format!("{mode} bis {when}"),
         Locale::En => format!("{mode} until {when}"),
+    }
+}
+
+/// "Stumm über Wohnzimmer": why a channel is silent while its server is
+/// muted (web `rowMenu.mutedThrough`, GEL-199).
+pub fn row_menu_muted_through(server: &str) -> String {
+    match get() {
+        Locale::De => format!("Stumm über {server}"),
+        Locale::En => format!("Muted through {server}"),
     }
 }
 

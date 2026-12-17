@@ -52,10 +52,6 @@ export const shell = defineCatalog(
     "presenceMode.invisible": "Unsichtbar",
     "presenceMode.until": "{mode} bis {when}",
     "presenceMode.for": "Wie lange?",
-    "presenceMode.duration.h1": "1 Stunde",
-    "presenceMode.duration.h8": "8 Stunden",
-    "presenceMode.duration.h24": "24 Stunden",
-    "presenceMode.duration.forever": "Bis ich es ändere",
     "presenceMode.hint.dnd":
       "Keine Töne, Hinweise und Pushes. Ungelesenes zählt weiter.",
     "presenceMode.hint.invisible":
@@ -108,6 +104,8 @@ export const shell = defineCatalog(
     "rowMenu.notMarkedRead": "Nicht als gelesen markiert.",
     "rowMenu.unmute": "Stummschaltung aufheben",
     "rowMenu.mute": "Stummschalten",
+    "rowMenu.unmuteServer": "Server-Stummschaltung aufheben",
+    "rowMenu.mutedThrough": "Stumm über {server}",
     "rowMenu.notifyAbout": "Benachrichtigen bei",
     "rowMenu.unmuteChat": "Chat-Stummschaltung aufheben",
     "rowMenu.muteChat": "Chat stummschalten",
@@ -366,10 +364,6 @@ export const shell = defineCatalog(
     "presenceMode.invisible": "Invisible",
     "presenceMode.until": "{mode} until {when}",
     "presenceMode.for": "For how long?",
-    "presenceMode.duration.h1": "1 hour",
-    "presenceMode.duration.h8": "8 hours",
-    "presenceMode.duration.h24": "24 hours",
-    "presenceMode.duration.forever": "Until I change it",
     "presenceMode.hint.dnd":
       "No sounds, pop-ups or pushes. Unread messages still count.",
     "presenceMode.hint.invisible":
@@ -422,6 +416,8 @@ export const shell = defineCatalog(
     "rowMenu.notMarkedRead": "Not marked as read.",
     "rowMenu.unmute": "Unmute",
     "rowMenu.mute": "Mute",
+    "rowMenu.unmuteServer": "Unmute server",
+    "rowMenu.mutedThrough": "Muted through {server}",
     "rowMenu.notifyAbout": "Notify me about",
     "rowMenu.unmuteChat": "Unmute chat",
     "rowMenu.muteChat": "Mute chat",

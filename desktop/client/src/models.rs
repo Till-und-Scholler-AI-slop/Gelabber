@@ -3041,28 +3041,50 @@ impl PresenceMode {
 /// How long a manual mode lasts.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum ModeDuration {
+    #[serde(rename = "15m")]
+    QuarterHour,
     #[serde(rename = "1h")]
     Hour,
+    #[serde(rename = "3h")]
+    ThreeHours,
     #[serde(rename = "8h")]
     EightHours,
     #[serde(rename = "24h")]
     Day,
+    #[serde(rename = "3d")]
+    ThreeDays,
     #[serde(rename = "forever")]
     Forever,
 }
 
 impl ModeDuration {
-    pub const ALL: [Self; 4] = [Self::Hour, Self::EightHours, Self::Day, Self::Forever];
+    /// The lengths a mute offers (GEL-199), in its order.
+    pub const ALL: [Self; 7] = [
+        Self::QuarterHour,
+        Self::Hour,
+        Self::ThreeHours,
+        Self::EightHours,
+        Self::Day,
+        Self::ThreeDays,
+        Self::Forever,
+    ];
+
+    /// How many minutes it lasts; none until changed.
+    pub const fn minutes(self) -> Option<i64> {
+        Some(match self {
+            Self::QuarterHour => 15,
+            Self::Hour => 60,
+            Self::ThreeHours => 3 * 60,
+            Self::EightHours => 8 * 60,
+            Self::Day => 24 * 60,
+            Self::ThreeDays => 3 * 24 * 60,
+            Self::Forever => return None,
+        })
+    }
 
     /// Its end from `now`; none until changed.
     pub fn until(self, now: DateTime<Utc>) -> Option<DateTime<Utc>> {
-        let hours = match self {
-            Self::Hour => 1,
-            Self::EightHours => 8,
-            Self::Day => 24,
-            Self::Forever => return None,
-        };
-        Some(now + chrono::Duration::hours(hours))
+        Some(now + chrono::Duration::minutes(self.minutes()?))
     }
 }
 

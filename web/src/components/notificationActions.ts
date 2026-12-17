@@ -7,6 +7,7 @@ import { translate } from "../i18n/catalog.ts";
 import { notifications } from "../i18n/catalogs/notifications.ts";
 import { formatUntil } from "../i18n/format.ts";
 import { useNotificationPrivacy } from "../messages/notificationPrivacy.ts";
+import { minutesOf, type ModeDuration } from "../presence/mode.ts";
 import {
   settingOf,
   useChangeNotificationSetting,
@@ -25,11 +26,20 @@ import {
   type NotificationTarget,
 } from "./notificationTarget.ts";
 
-type MuteKey = "quarterHour" | "hour" | "eightHours" | "day" | "forever";
+type MuteKey =
+  | "quarterHour"
+  | "hour"
+  | "threeHours"
+  | "eightHours"
+  | "day"
+  | "threeDays"
+  | "forever";
 
 /** A mute choice whose texts are read in the language shown at the time. */
-function mute(key: MuteKey, minutes?: number) {
+function mute(key: MuteKey, duration: ModeDuration) {
+  const minutes = minutesOf(duration);
   return {
+    duration,
     get label() {
       return translate(notifications, `mute.${key}`);
     },
@@ -40,14 +50,22 @@ function mute(key: MuteKey, minutes?: number) {
   };
 }
 
-/** How long a mute holds; the last one until it is turned off. `short`
- * fits the dialog's single row of chips. */
-export const MUTES: { label: string; short: string; minutes?: number }[] = [
-  mute("quarterHour", 15),
-  mute("hour", 60),
-  mute("eightHours", 8 * 60),
-  mute("day", 24 * 60),
-  mute("forever"),
+/** How long a mute or a presence mode holds (GEL-199): the last one until
+ * it is turned off. `short` fits the dialog's single row of chips;
+ * `duration` is the presence API's name for it. */
+export const MUTES: {
+  duration: ModeDuration;
+  label: string;
+  short: string;
+  minutes?: number;
+}[] = [
+  mute("quarterHour", "15m"),
+  mute("hour", "1h"),
+  mute("threeHours", "3h"),
+  mute("eightHours", "8h"),
+  mute("day", "24h"),
+  mute("threeDays", "3d"),
+  mute("forever", "forever"),
 ];
 
 /** A level choice whose texts are read in the language shown at the time. */
@@ -173,6 +191,7 @@ export function useNotificationActions(target: NotificationTarget) {
       ...runningMute,
       ...extra,
     });
+  const serverMuted = server ? isMuted(server, now) : false;
   return {
     own,
     muted: isMuted(own, now),
@@ -186,7 +205,31 @@ export function useNotificationActions(target: NotificationTarget) {
             ? row.server_id === target.id
             : row.channel_id === target.id),
     ),
-    serverMuted: server ? isMuted(server, now) : false,
+    serverMuted,
+    /** The channel's server while its mute silences the channel (GEL-199). */
+    mutedServer:
+      server && serverMuted
+        ? {
+            name:
+              servers?.find((row) => row.id === target.serverId)?.name ?? "",
+            own: {
+              level: server.level,
+              muted: server.muted,
+              muted_until: server.muted_until,
+            },
+          }
+        : null,
+    unmuteServer: () =>
+      target.serverId && server
+        ? change("server", target.serverId, {
+            level: server.level,
+            muted: false,
+          })
+        : Promise.resolve(),
+    restoreServer: (snapshot: Snapshot) =>
+      target.serverId
+        ? change("server", target.serverId, restoring(snapshot, serverNow()))
+        : Promise.resolve(),
     /** What `null` means: for a channel "Wie der Server", the server's own
      * level or its default; for a server its default. */
     inherited: server?.level ?? serverDefault,
