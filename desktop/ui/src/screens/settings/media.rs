@@ -903,6 +903,15 @@ pub fn audio(ui: &mut Ui, app: &mut AppCtx, s: &mut State) {
             }) {
                 app.call.play_sound(gelabber_call::Sound::JoinSelf);
             }
+            gap(ui);
+            // The message cue is chosen with the notifications (GEL-247).
+            if controls::link_line(
+                ui,
+                "message-sound",
+                texts::media_output_message_sound_link(),
+            ) {
+                app.nav.navigate("/settings/notifications");
+            }
         });
         ui.add_space(20.0);
         disclosure(ui, s, &mut p);

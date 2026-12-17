@@ -175,6 +175,9 @@ crate::strings! {
     media_output_call_sound_volume_hint = "Nutzt die Wiedergabelautstärke. Signaltöne spielen auf dem gewählten Ausgabegerät."
         | "Uses the playback volume. Call sounds play on the chosen output device.";
     media_output_test_sound = "Testton abspielen" | "Play test sound";
+    /// The link to Settings › Notifications under the call sounds (GEL-247).
+    media_output_message_sound_link = "Der Ton für Nachrichten steht unter Benachrichtigungen"
+        | "Message sound is under Notifications";
     media_advanced_title = "Echo und WebRTC-Filter" | "Echo and WebRTC filters";
     media_advanced_subtitle = "Für Musik oder Lautsprecher" | "For music or speakers";
     media_advanced_echo = "Echo" | "Echo";
