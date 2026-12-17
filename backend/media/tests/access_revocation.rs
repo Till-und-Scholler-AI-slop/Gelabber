@@ -116,7 +116,6 @@ impl Authority {
                 a: true,
                 v: true,
                 h: true,
-                m: false,
             },
             auth: TicketAuthorization {
                 session: Uuid::new_v4().simple().to_string().repeat(2),

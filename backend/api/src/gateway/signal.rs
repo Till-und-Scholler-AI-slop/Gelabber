@@ -172,9 +172,9 @@ async fn publish(call: &mut Call<'_>) -> Result<(), ApiError> {
     let Some(track) = call.track else {
         return bad(call).await;
     };
-    // The microphone (`a`) needs `speak` and the room's "who speaks" list
-    // (GEL-92), the camera (`v`) `camera`, going live (a screen `s` and its
-    // sound) `go_live`. Stopping is free.
+    // The microphone (`a`) needs `speak`, the room's "who speaks" list
+    // (GEL-92) and no moderator's mute (GEL-145), the camera (`v`) `camera`,
+    // going live (a screen `s` and its sound) `go_live`. Stopping is free.
     if call.kind == SigKind::P {
         let needed = match track {
             TrackKind::A => Permission::Speak,
@@ -189,14 +189,10 @@ async fn publish(call: &mut Call<'_>) -> Result<(), ApiError> {
             return reject(call, err).await;
         }
         if track == TrackKind::A {
-            // GEL-145: muted for everyone by a moderator, the seat shows no
-            // microphone. Ignored, not refused: an app before v0.20 does
-            // not know the mute, and a refusal while it waits for its own
-            // join ends its call. Serves apps before v0.20;
-            // remove in v0.21: refuse with `forbidden`.
             let moderated = voice_moderation::load(&mut *call.db, call.server_id, call.user.id);
             if moderated.await?.muted {
-                return Ok(());
+                let err = ApiError::Forbidden("A moderator muted you in this server.");
+                return reject(call, err).await;
             }
             let channel = match load_channel(&mut *call.db, call.server_id, call.channel_id).await {
                 Ok(channel) => channel,
