@@ -172,6 +172,8 @@ export const shell = defineCatalog(
     "serverMenu.report": "Server melden",
     "serverMenu.leave": "Server verlassen",
     "channels.label": "Kanäle",
+    "channels.newMessages": "Neue Nachrichten",
+    "channels.newMentions": "Neue Erwähnungen",
     "channels.empty": "Noch keine Kanäle.",
     "channels.emptyMember": "Für dich gibt es hier noch keine Kanäle.",
     "channels.noneVisible":
@@ -481,6 +483,8 @@ export const shell = defineCatalog(
     "serverMenu.report": "Report server",
     "serverMenu.leave": "Leave server",
     "channels.label": "Channels",
+    "channels.newMessages": "New messages",
+    "channels.newMentions": "New mentions",
     "channels.empty": "No channels yet.",
     "channels.emptyMember": "There are no channels for you here yet.",
     "channels.noneVisible":

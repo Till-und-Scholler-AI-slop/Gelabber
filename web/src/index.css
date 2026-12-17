@@ -1200,6 +1200,45 @@ html[data-reduced-motion="true"] .server-tile-placeholder {
   padding: 0 8px 12px;
   scrollbar-width: thin;
 }
+/* The channel list with the bars over its edges (GEL-213). */
+.sidebar-list-frame {
+  position: relative;
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+}
+/* New messages or mentions beyond an edge of the channel list. */
+.sidebar-edge-bar {
+  position: absolute;
+  inset-inline: 8px;
+  z-index: 2;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  height: 26px;
+  border-radius: var(--lr-radius-full);
+  background: var(--lr-elevated);
+  color: var(--lr-text);
+  font: 600 12px / 1 var(--lr-font);
+  box-shadow: var(--lr-shadow-1);
+}
+.sidebar-edge-bar.is-above {
+  top: 4px;
+}
+.sidebar-edge-bar.is-below {
+  bottom: 4px;
+}
+.sidebar-edge-bar.is-mention {
+  background: var(--lr-accent);
+  color: var(--lr-accent-ink);
+}
+.sidebar-edge-bar:hover {
+  filter: brightness(1.08);
+}
+.sidebar-edge-bar .is-up {
+  rotate: 180deg;
+}
 .sidebar-virtual-row {
   position: absolute;
   inset-inline: 0;
