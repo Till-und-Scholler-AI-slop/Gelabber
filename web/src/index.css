@@ -706,6 +706,18 @@ summary {
   height: 28px;
   background: var(--lr-text);
 }
+/* The open server with something unread in its other channels (GEL-213):
+   the short accent pill, under the tall one. */
+.server-tile-news {
+  position: absolute;
+  left: -10px;
+  top: calc(50% + 18px);
+  width: 4px;
+  height: 8px;
+  border-radius: 0 4px 4px 0;
+  background: var(--lr-accent);
+  pointer-events: none;
+}
 .server-rail-scroll {
   flex: 0 1 auto;
   min-height: 0;

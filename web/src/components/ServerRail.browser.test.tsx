@@ -247,6 +247,30 @@ describe("a server tile on the rail", () => {
     await expect.poll(() => marker("Wohnzimmer")).toBeNull();
   });
 
+  it("marks unread in the open server's other channels beside its active bar (GEL-213)", async () => {
+    const unread = (serverId: string): ReadState =>
+      ({
+        channel_id: `c-${serverId}`,
+        server_id: serverId,
+        unread_count: 2,
+        mention_count: 0,
+      }) as ReadState;
+    const news = (name: string) =>
+      tile(name)?.querySelector(".server-tile-news") ?? null;
+    fixture.rows = [unread(wohnzimmer.id), unread(spieleabend.id)];
+    await mount(
+      <ServerList
+        servers={[wohnzimmer, spieleabend, lesekreis]}
+        activeId={wohnzimmer.id}
+      />,
+    );
+    await expect.poll(() => news("Wohnzimmer")).not.toBeNull();
+    // Others show unread with the pill they always had; nothing unread,
+    // nothing to show.
+    expect(news("Spieleabend")).toBeNull();
+    expect(news("Lesekreis")).toBeNull();
+  });
+
   it("marks the own call apart from others' calls, and a Live above both", async () => {
     cache(detail(wohnzimmer, [["sofa", "Sofa", "voice"]]));
     applyVoiceSnap(wohnzimmer.id, [

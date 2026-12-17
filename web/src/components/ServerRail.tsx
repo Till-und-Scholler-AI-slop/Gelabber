@@ -1172,6 +1172,11 @@ function ServerTile({
           )}
         </span>
       ) : null}
+      {/* The tall pill says where you are; something unread in the open
+          server's other channels gets the short one beside it (GEL-213). */}
+      {active && (badge.count > 0 || badge.dot) ? (
+        <span className="server-tile-news" aria-hidden="true" />
+      ) : null}
       <UnreadBadge id={unreadId} serverId={server.id} rail showDot={false} />
       <span id={aboutId} className="sr-only">
         {about}
