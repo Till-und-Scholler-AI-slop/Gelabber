@@ -26,6 +26,7 @@ use crate::path::Id;
 use crate::servers::channel::{Channel, ChannelKind};
 use crate::servers::membership;
 use crate::servers::permissions::Permission;
+use crate::servers::voice_moderation;
 use crate::state::AppState;
 
 pub use gelabber_shared::ice::parse_ice_servers;
@@ -48,6 +49,8 @@ async fn issue_ticket(
     Id(channel_id): Id,
 ) -> Result<Json<MediaTicket>, ApiError> {
     let user = &session.user;
+    // Before the locks, so the wait holds up nothing else of the session.
+    await_rejoin(&state, user.id, channel_id).await;
     let channel = load_channel(&state.db, channel_id).await?;
     // DMs have no server — same 404 as `channel_for` / `messaging_channel`.
     let server_id = channel.server_id.ok_or(ApiError::NotFound)?;
@@ -68,6 +71,8 @@ async fn issue_ticket(
             "Media tickets are for voice channels.".into(),
         ));
     }
+    // A moderator's mute and deafen for everyone (GEL-145).
+    let moderated = voice_moderation::load(&mut session_guard, server_id, user.id).await?;
     let (ticket, expires_in) = mint(
         &state.redis,
         TicketClaim {
@@ -78,10 +83,16 @@ async fn issue_ticket(
             // The channel's "who speaks" list on top of the flag (GEL-92).
             a: member.can(Permission::Speak) && member.talks_in(&channel),
             v: member.can(Permission::Camera),
+            h: !moderated.deafened,
+            // Not `a`: an app before v0.20 sends its microphone on every seat
+            // and would rebuild the seat on each refusal (GEL-145). Serves
+            // apps before v0.20; remove in v0.21: `a` false while muted.
+            m: moderated.muted,
         },
         &session,
         state.media_ticket_ttl,
         state.media_demand,
+        removed_key(user.id, channel.id),
     )
     .await?;
 
@@ -92,6 +103,50 @@ async fn issue_ticket(
         media_path: "/media/ws",
         ice_servers: state.ticket_ice_servers(user.id),
     }))
+}
+
+/// Marks `u` as taken out of voice channel `c` by a moderator (GEL-145):
+/// a media ticket for `c` is refused while it stands, until `u` joins `c`
+/// again through the gateway (`join_voice` in `gateway/leases.rs`
+/// removes it). An app before v0.20 ignores the gateway's `vr` and would
+/// rebuild its media with a new ticket: audible in the room while missing
+/// from its member list. Serves apps before v0.20; remove in v0.21.
+pub(crate) fn removed_key(u: Uuid, c: Uuid) -> String {
+    format!("gb:voice:removed:{u}:{c}")
+}
+
+/// How long [`removed_key`] stands without a rejoin: an app before v0.20
+/// asks for its next ticket within seconds of losing its media.
+pub(crate) const REMOVED_FOR: Duration = Duration::from_secs(600);
+
+/// How long a ticket waits for the gateway join that removes
+/// [`removed_key`]: an app sends its join, then asks for the ticket at
+/// once, and the two may reach the server in either order.
+const REJOIN_WAIT: Duration = Duration::from_secs(2);
+
+/// Waits while [`removed_key`] stands for `u` in `c`, up to
+/// [`REJOIN_WAIT`]. The mint decides; this only lets a join in flight land.
+async fn await_rejoin(state: &AppState, u: Uuid, c: Uuid) {
+    let key = removed_key(u, c);
+    let deadline = tokio::time::Instant::now() + REJOIN_WAIT;
+    loop {
+        let stands = state
+            .gateway
+            .with_redis(|mut conn| {
+                let key = key.clone();
+                async move {
+                    redis::cmd("EXISTS")
+                        .arg(key)
+                        .query_async::<bool>(&mut conn)
+                        .await
+                }
+            })
+            .await;
+        if !matches!(stands, Ok(true)) || tokio::time::Instant::now() >= deadline {
+            return;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
 }
 
 async fn load_channel<'e, E: sqlx::Executor<'e, Database = sqlx::Postgres>>(
@@ -129,6 +184,7 @@ async fn mint(
     session: &CurrentSession,
     ttl: Duration,
     demand: Duration,
+    removed: String,
 ) -> Result<(String, u64), ApiError> {
     let mut conn = redis
         .get_multiplexed_async_connection()
@@ -157,6 +213,7 @@ async fn mint(
             .key(&channel_key)
             .key(&session_key)
             .key(media_demand_key(&session.key()))
+            .key(&removed)
             .arg(&base)
             .arg(secs)
             .arg(Uuid::new_v4().to_string())
@@ -168,8 +225,14 @@ async fn mint(
             .invoke_async(&mut conn)
             .await
             .map_err(|err| ApiError::Internal(format!("redis: {err}")))?;
-        if set.as_deref() == Some("OK") {
-            return Ok((code, secs));
+        match set.as_deref() {
+            Some("OK") => return Ok((code, secs)),
+            Some("removed") => {
+                return Err(ApiError::Forbidden(
+                    "A moderator took you out of this voice channel.",
+                ));
+            }
+            _ => {}
         }
     }
     Err(ApiError::Internal(
@@ -182,7 +245,10 @@ async fn mint(
 // tickets. A missing epoch creates a fresh nonce, so a Redis reset cannot revive
 // a ticket from an earlier Redis lifetime. These generations alone enforce
 // kick/ban/leave, so a fresh membership can rejoin immediately.
+// KEYS[6] is `removed_key`, checked with the mint so a moderator's removal
+// and a ticket in flight cannot cross (remove in v0.21).
 const MINT_LUA: &str = r#"
+if redis.call('EXISTS', KEYS[6]) == 1 then return 'removed' end
 if redis.call('EXISTS', KEYS[1]) == 1 then return nil end
 redis.call('SET', KEYS[2], ARGV[3], 'NX')
 redis.call('SET', KEYS[3], ARGV[4], 'NX')
@@ -582,13 +648,17 @@ mod tests {
             g: false,
             a: true,
             v: true,
+            h: true,
+            m: false,
         };
+        let removed = removed_key(claim.u, claim.c);
         let (code, _) = mint(
             &state.redis,
             claim,
             &session,
             state.media_ticket_ttl,
             state.media_demand,
+            removed,
         )
         .await
         .unwrap();

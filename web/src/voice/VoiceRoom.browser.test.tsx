@@ -7,6 +7,17 @@ import { render } from "vitest-browser-react";
 import type { ServerDetail } from "../servers/types.ts";
 
 const session = vi.hoisted(() => ({ joinVoice: vi.fn() }));
+// GEL-145: what a moderator's entries ask the server.
+const moderation = vi.hoisted(() => ({
+  muteVoice: vi.fn(async () => ({ muted: true, deafened: false })),
+  moveVoice: vi.fn(async () => null),
+  disconnectVoice: vi.fn(async () => null),
+  voiceDestinations: vi.fn(async () => ({ channel_ids: ["sofa", "stage"] })),
+}));
+vi.mock("../servers/api.ts", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../servers/api.ts")>()),
+  ...moderation,
+}));
 vi.mock("./session.ts", async (importOriginal) => ({
   ...(await importOriginal<typeof import("./session.ts")>()),
   joinVoice: session.joinVoice,
@@ -26,6 +37,8 @@ import { ConfirmHost } from "../components/ConfirmHost.tsx";
 import { queryClient, setQueryScope } from "../queryClient.ts";
 import { serverKeys } from "../servers/queries.ts";
 import { applyVoiceJoin, resetVoiceRoster } from "./roster.ts";
+import { useVoice } from "./session.ts";
+import { IDLE_VOICE } from "./voiceStore.ts";
 import { VoiceRoom } from "./VoiceRoom.tsx";
 
 beforeEach(() => session.joinVoice.mockClear());
@@ -273,5 +286,130 @@ describe('"Beitreten" while the account is in a call on another device', () => {
       );
       await screen.unmount();
     }
+  });
+});
+
+// GEL-145: a moderator acts on someone in the call from their menu, as far
+// as kick and ban reach: `moderate_members` and a rank above theirs.
+describe("a moderator's entries in a participant's menu", () => {
+  const SELF = {
+    id: "u-self",
+    email: "self@example.com",
+    name: "Self",
+    avatar_url: null,
+    created_at: "2026-01-01T00:00:00.000Z",
+    locale: "de" as const,
+  };
+  const person = (user_id: string, name: string, role_ids: string[]) => ({
+    user_id,
+    name,
+    avatar_url: null,
+    joined_at: "",
+    role: "member",
+    role_ids,
+  });
+  const detail = (permissions: string[]) =>
+    ({
+      ...server(permissions),
+      owner_id: "u-owner",
+      roles: [{ id: "r-mod", name: "Moderation", position: 0 }],
+      members: [
+        person("u-self", "Self", ["r-mod"]),
+        person("bob", "Bob", []),
+        person("cara", "Cara", ["r-mod"]),
+      ],
+      channels: [
+        { id: "sofa", name: "Sofa", kind: "voice" },
+        { id: "stage", name: "Bühne", kind: "voice" },
+      ],
+    }) as unknown as ServerDetail;
+  const inCall = (permissions: string[]) =>
+    render(
+      <QueryClientProvider client={new QueryClient()}>
+        <VoiceRoom
+          server={detail(permissions)}
+          channelId="sofa"
+          channelName="Sofa"
+        />
+      </QueryClientProvider>,
+    );
+
+  beforeEach(() => {
+    for (const mock of Object.values(moderation)) mock.mockClear();
+    useSession.setState({ status: "authenticated", user: SELF });
+    applyVoiceJoin("s1", "bob", "sofa");
+    applyVoiceJoin("s1", "cara", "sofa");
+    useVoice.setState({
+      ...IDLE_VOICE,
+      status: "joined",
+      serverId: "s1",
+      channelId: "sofa",
+      channelName: "Sofa",
+    });
+  });
+  afterEach(() => {
+    useVoice.setState({ ...IDLE_VOICE });
+    resetVoiceRoster();
+    useSession.setState({ status: "unknown", user: null });
+  });
+
+  it("offers them on someone ranked below, and acts on the server", async () => {
+    const screen = await inCall(["join_voice", "moderate_members"]);
+    await userEvent.click(
+      screen.getByRole("button", { name: "Optionen für Bob" }),
+    );
+    const menu = screen.getByRole("dialog", { name: "Bob" });
+    for (const name of [
+      "Für alle stummschalten",
+      "Für alle taub schalten",
+      "Trennen",
+    ])
+      await expect.element(menu.getByRole("button", { name })).toBeVisible();
+    // The channels to move to, without the one Bob is in.
+    const move = menu.getByRole("group", { name: "Verschieben nach …" });
+    await expect
+      .element(move.getByRole("button", { name: "Bühne" }))
+      .toBeVisible();
+    expect(move.getByRole("button", { name: "Sofa" }).elements()).toEqual([]);
+    expect(moderation.voiceDestinations.mock.calls[0]?.slice(0, 2)).toEqual([
+      "s1",
+      "bob",
+    ]);
+
+    await userEvent.click(
+      menu.getByRole("button", { name: "Für alle stummschalten" }),
+    );
+    expect(moderation.muteVoice.mock.calls).toEqual([
+      ["s1", "bob", { muted: true }],
+    ]);
+  });
+
+  it("never offers them on an equal, without moderate_members, or on oneself", async () => {
+    for (const [permissions, name] of [
+      [["join_voice", "moderate_members"], "Cara"],
+      [["join_voice"], "Bob"],
+    ] as const) {
+      const screen = await inCall([...permissions]);
+      await userEvent.click(
+        screen.getByRole("button", { name: `Optionen für ${name}` }),
+      );
+      const menu = screen.getByRole("dialog", { name });
+      await expect
+        .element(menu.getByRole("button", { name: "Profil ansehen" }))
+        .toBeVisible();
+      expect(
+        menu.getByRole("button", { name: "Für alle stummschalten" }).elements(),
+        `${name} with ${permissions.join(", ")}`,
+      ).toEqual([]);
+      expect(menu.getByRole("button", { name: "Trennen" }).elements()).toEqual(
+        [],
+      );
+      // The own card has no menu at all.
+      expect(
+        screen.getByRole("button", { name: "Optionen für Self" }).elements(),
+      ).toEqual([]);
+      await screen.unmount();
+    }
+    expect(moderation.voiceDestinations).not.toHaveBeenCalled();
   });
 });

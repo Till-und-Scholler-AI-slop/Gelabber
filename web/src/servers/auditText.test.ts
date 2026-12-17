@@ -198,6 +198,33 @@ describe("an audit entry's text", () => {
     ]);
   });
 
+  it("says what a moderator did in voice, and where (GEL-145)", () => {
+    const lounge = { id: "v1", name: "Lounge" };
+    const said = (action: string) =>
+      auditText(entry({ action, user: bob, target: lounge })).sentence;
+    expect(
+      [
+        "member.voice_disconnect",
+        "member.voice_move",
+        "member.voice_mute",
+        "member.voice_unmute",
+        "member.voice_deafen",
+        "member.voice_undeafen",
+      ].map(said),
+    ).toEqual([
+      "Ada hat Bob vom Sprachkanal Lounge getrennt",
+      "Ada hat Bob in den Sprachkanal Lounge verschoben",
+      "Ada hat Bob für alle stummgeschaltet",
+      "Ada hat die Stummschaltung von Bob für alle aufgehoben",
+      "Ada hat Bob für alle taub geschaltet",
+      "Ada hat die Taubschaltung von Bob für alle aufgehoben",
+    ]);
+    setLocale("en", { persist: false });
+    expect(said("member.voice_move")).toBe(
+      "Ada moved Bob to the voice channel Lounge",
+    );
+  });
+
   it("says Gelöschtes Konto for a deleted actor or member", () => {
     const kick = entry({ action: "member.kick", actor: null, user: null });
     expect(auditText(kick).sentence).toBe(

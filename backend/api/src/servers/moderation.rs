@@ -167,8 +167,9 @@ pub struct TimeoutView {
 const TIMEOUT_SECONDS: [i64; 6] = [60, 300, 600, 3600, 86400, 604800];
 
 /// What a refused [`Refusal::Caller`] or [`Refusal::Owner`] (kick, ban) and
-/// [`guard_target`] (timeout) answer when the caller names themselves or the owner.
-struct Refusals {
+/// [`guard_target`] (timeout, voice GEL-145) answer when the caller names
+/// themselves or the owner.
+pub(crate) struct Refusals {
     own: &'static str,
     owner: &'static str,
 }
@@ -183,7 +184,13 @@ const TIMEOUT: Refusals = Refusals {
     owner: "The server owner cannot get a timeout.",
 };
 
-fn parse_target(raw: &str) -> Result<Uuid, ApiError> {
+/// Voice moderation (GEL-145): disconnect, move, mute and deafen.
+pub(crate) const VOICE: Refusals = Refusals {
+    own: "You cannot moderate your own voice.",
+    owner: "The server owner's voice cannot be moderated.",
+};
+
+pub(crate) fn parse_target(raw: &str) -> Result<Uuid, ApiError> {
     let value = raw.trim();
     if value.is_empty() {
         return Err(ApiError::Validation(FieldErrors::from([(
@@ -696,11 +703,12 @@ async fn unban_member(
     Ok(StatusCode::NO_CONTENT)
 }
 
-/// Whom the caller may give a timeout or lift it from: not themselves, not
+/// Whom the caller may give a timeout or lift it from, or moderate in
+/// voice (GEL-145): not themselves, not
 /// the owner, and a member only when ranked below the caller. Someone who
 /// is no member passes as `None`, which the timeout answers with `404`.
 /// Kick and ban sort their targets with [`decide`].
-async fn guard_target(
+pub(crate) async fn guard_target(
     db: &mut sqlx::PgConnection,
     actor: &Membership,
     target_id: Uuid,

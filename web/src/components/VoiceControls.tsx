@@ -13,7 +13,8 @@
 // only with its `camera`. Stopping a Live is always offered. Whether a Live
 // carries sound is decided in its menu. Without `speak`, or in a channel
 // where only other roles speak, the microphone shows muted and locked
-// (voice/voicePolicy.ts).
+// (voice/voicePolicy.ts), as it does while a moderator muted the user; a
+// moderator's deafen locks the headset the same way (GEL-145).
 
 import {
   useEffect,
@@ -106,8 +107,11 @@ export function VoiceAudioToggles({
   const t = useT(voice);
   const muted = useVoice((s) => s.muted);
   const deafened = useVoice((s) => s.deafened);
+  const modMuted = useVoice((s) => s.modMuted);
+  const modDeafened = useVoice((s) => s.modDeafened);
   const mic = useVoice((s) => s.mic);
-  const micOff = muted || deafened;
+  const micOff = muted || deafened || modMuted;
+  const headsetOff = deafened || modDeafened;
   const pushToTalk = usePushToTalk((s) => s.active);
   // With push-to-talk the button shows the key at work: lit while it opens
   // the microphone, dimmed while it holds it closed.
@@ -137,10 +141,14 @@ export function VoiceAudioToggles({
         }
       : muteCall,
   );
-  const deafenTip = useTooltip(callTip("deafen", deafened));
+  const deafenTip = useTooltip(
+    modDeafened
+      ? { label: t("moderation.deafened") }
+      : callTip("deafen", deafened),
+  );
   const policy = useVoicePolicy();
-  const mayspeak = policy.speak;
-  const lockHint = speakLockHint(policy);
+  const mayspeak = policy.speak && !modMuted;
+  const lockHint = modMuted ? t("moderation.muted") : speakLockHint(policy);
   const lockTip = useTooltip({ label: lockHint });
   // Closed, each says so in a word beside its icon, as "Kein Mikrofon"
   // does: "Stumm", or "Taub" for both (Participant's order). The name
@@ -182,8 +190,8 @@ export function VoiceAudioToggles({
         {muteTip.tooltip}
       </>
     );
-  // The server lets the user only listen (GEL-84): muted, and no press
-  // opens it.
+  // The server lets the user only listen (GEL-84), or a moderator muted
+  // them (GEL-145): muted, and no press opens it.
   const locked = (
     <>
       <button
@@ -211,14 +219,17 @@ export function VoiceAudioToggles({
       <button
         {...deafenTip.trigger}
         type="button"
-        aria-pressed={deafened}
+        aria-pressed={headsetOff}
         aria-label={t("controls.deafen")}
-        aria-keyshortcuts={callShortcutKeys("deafen")}
-        onClick={() => toggleDeafen()}
-        className={`${className}${deafened ? " is-off" : ""}`}
+        // A moderator's deafen: no press turns the headset back on.
+        aria-disabled={modDeafened ? "true" : undefined}
+        aria-description={modDeafened ? t("moderation.deafened") : undefined}
+        aria-keyshortcuts={modDeafened ? undefined : callShortcutKeys("deafen")}
+        onClick={modDeafened ? undefined : () => toggleDeafen()}
+        className={`${className}${headsetOff ? " is-off" : ""}`}
       >
-        {deafened ? <HeadsetOffIcon size={17} /> : <HeadsetIcon size={17} />}
-        {words && deafened ? (
+        {headsetOff ? <HeadsetOffIcon size={17} /> : <HeadsetIcon size={17} />}
+        {words && headsetOff ? (
           <span className="voice-control-text" aria-hidden="true">
             {t("controls.deafened")}
           </span>

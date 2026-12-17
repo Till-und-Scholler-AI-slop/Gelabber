@@ -335,6 +335,18 @@ export const serverSettings = defineCatalog(
       "{actor} hat die Auszeit von {user} aufgehoben",
     "audit.action.member.prune":
       "{actor} hat {user} wegen Inaktivität entfernt",
+    "audit.action.member.voiceDisconnect":
+      "{actor} hat {user} vom Sprachkanal {target} getrennt",
+    "audit.action.member.voiceMove":
+      "{actor} hat {user} in den Sprachkanal {target} verschoben",
+    "audit.action.member.voiceMute":
+      "{actor} hat {user} für alle stummgeschaltet",
+    "audit.action.member.voiceUnmute":
+      "{actor} hat die Stummschaltung von {user} für alle aufgehoben",
+    "audit.action.member.voiceDeafen":
+      "{actor} hat {user} für alle taub geschaltet",
+    "audit.action.member.voiceUndeafen":
+      "{actor} hat die Taubschaltung von {user} für alle aufgehoben",
     "audit.action.role.create": "{actor} hat die Rolle {target} angelegt",
     "audit.action.role.update": "{actor} hat die Rolle {target} geändert",
     "audit.action.role.delete": "{actor} hat die Rolle {target} gelöscht",
@@ -807,6 +819,15 @@ export const serverSettings = defineCatalog(
       "{actor} gave {user} a timeout until {until}",
     "audit.action.member.timeoutLift": "{actor} lifted {user}’s timeout",
     "audit.action.member.prune": "{actor} removed {user} for inactivity",
+    "audit.action.member.voiceDisconnect":
+      "{actor} disconnected {user} from the voice channel {target}",
+    "audit.action.member.voiceMove":
+      "{actor} moved {user} to the voice channel {target}",
+    "audit.action.member.voiceMute": "{actor} muted {user} for everyone",
+    "audit.action.member.voiceUnmute": "{actor} unmuted {user} for everyone",
+    "audit.action.member.voiceDeafen": "{actor} deafened {user} for everyone",
+    "audit.action.member.voiceUndeafen":
+      "{actor} undeafened {user} for everyone",
     "audit.action.role.create": "{actor} created the role {target}",
     "audit.action.role.update": "{actor} changed the role {target}",
     "audit.action.role.delete": "{actor} deleted the role {target}",

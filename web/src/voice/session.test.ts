@@ -5798,6 +5798,254 @@ describe("GEL-304: a call moved to another device of the account", () => {
   });
 });
 
+describe("GEL-145: a moderator in the call", () => {
+  /** What the server holds for the user, read when a ticket is minted. */
+  let held = { muted: false, deafened: false };
+  // The media server takes a muted microphone and forwards it to nobody
+  // (apps before v0.20 send it), so only the client keeps it unsent.
+  const install = () => installCall({ grants: () => ({ a: true, v: true }) });
+  const self = (sig: Partial<SigEvent>): SigEvent => ({
+    op: "sig",
+    t: "j",
+    s: "srv",
+    c: "voice",
+    u: "u-self",
+    ...sig,
+  });
+  /** A moderator changes the stored state: the gateway says so, the media
+   * server drops the seat. */
+  const moderate = (
+    f: ReturnType<typeof install>,
+    kind: "sm" | "sd",
+    on: boolean,
+  ) => {
+    held = { ...held, [kind === "sm" ? "muted" : "deafened"]: on };
+    f.emitSig(self({ t: kind, on }));
+    f.emitMedia({ op: "err", e: "unauthorized" });
+  };
+  const flags = (sent: ClientFrame[]) =>
+    sent.flatMap((frame) =>
+      frame.op === "sig" && frame.t !== "j" && frame.t !== "l"
+        ? [
+            `${frame.t}${"k" in frame ? ` ${frame.k}` : ""}${"on" in frame ? ` ${frame.on}` : ""}`,
+          ]
+        : [],
+    );
+  const toasts = () =>
+    useToasts.getState().toasts.map((toast) => toast.message);
+
+  beforeEach(() => setQueryScope("u-self", scopeGeneration()));
+  afterEach(() => {
+    held = { muted: false, deafened: false };
+    resetVoiceForTests();
+    resetVoiceRoster();
+    resetMediaSettingsForTests();
+    useToasts.setState({ toasts: [] });
+    queryClient.clear();
+    setQueryScope(null, 0);
+    vi.unstubAllGlobals();
+    vi.restoreAllMocks();
+  });
+
+  it("muted: the microphone goes and stays off and locked; lifted, the user's own choice returns", async () => {
+    const f = install();
+    joinVoice(LOUNGE);
+    f.emitSig(self({}));
+    await until(() => expect(f.peers[0]?.sender("a")).toBeTruthy());
+    await until(() => expect(flags(f.sent)).toEqual(["p a"]));
+    const mic = f.streams[0]!;
+
+    moderate(f, "sm", true);
+    expect(useVoice.getState()).toMatchObject({ muted: false, modMuted: true });
+    expect(streamStopped(mic)).toBe(true);
+    expect(flags(f.sent)).toEqual(["p a", "u a"]);
+    // The rebuilt seat captures and publishes nothing.
+    await until(() => expect(f.ticketCalls()).toBe(2));
+    await until(() => expect(useVoice.getState().connection).toBe("connected"));
+    await vi.advanceTimersByTimeAsync(QUIET_MS);
+    expect(f.getUserMediaCalls()).toBe(1);
+    expect(f.peers.at(-1)?.sender("a")).toBeUndefined();
+    // Locked: neither the button nor a shortcut opens it, and no flag of the
+    // user's own changes.
+    toggleMute();
+    expect(useVoice.getState()).toMatchObject({ muted: false, modMuted: true });
+    expect(flags(f.sent)).toEqual(["p a", "u a"]);
+
+    moderate(f, "sm", false);
+    expect(useVoice.getState().modMuted).toBe(false);
+    await until(() =>
+      expect(flags(f.sent).filter((flag) => flag === "p a")).toHaveLength(2),
+    );
+    expect(f.getUserMediaCalls()).toBe(2);
+    // Open, as the user left it.
+    expect(useVoice.getState().muted).toBe(false);
+    expect(f.peers.at(-1)?.audio?.enabled).toBe(true);
+  });
+
+  it("keeps a microphone the user had muted muted when the moderator lifts theirs", async () => {
+    const f = install();
+    joinVoice(LOUNGE);
+    f.emitSig(self({}));
+    await until(() => expect(f.peers[0]?.sender("a")).toBeTruthy());
+    toggleMute();
+    moderate(f, "sm", true);
+    moderate(f, "sm", false);
+    await until(() => expect(f.peers.at(-1)?.sender("a")).toBeTruthy());
+    expect(useVoice.getState()).toMatchObject({ muted: true, modMuted: false });
+    expect(f.peers.at(-1)?.audio?.enabled).toBe(false);
+  });
+
+  it("stays in the call through a moderator's quick changes, each of which ends the media seat", async () => {
+    const f = install();
+    joinVoice(LOUNGE);
+    f.emitSig(self({}));
+    await until(() => expect(f.peers[0]?.sender("a")).toBeTruthy());
+    // Six changes within a minute, each ending the media seat, each
+    // announced by the gateway: none is a disagreement between the servers.
+    for (const [kind, on] of [
+      ["sm", true],
+      ["sm", false],
+      ["sm", true],
+      ["sm", false],
+      ["sd", true],
+      ["sd", false],
+    ] as const) {
+      moderate(f, kind, on);
+      expect(useVoice.getState().status).toBe("joined");
+      await until(
+        () => expect(useVoice.getState().connection).toBe("connected"),
+        10_000,
+      );
+    }
+    expect(useVoice.getState().lostCall).toBeNull();
+  });
+
+  it("joins locked when the join says a moderator's mute holds, and captures nothing", async () => {
+    held = { muted: true, deafened: false };
+    const f = install();
+    joinVoice(LOUNGE);
+    f.emitSig(self({ sm: true }));
+    expect(useVoice.getState().modMuted).toBe(true);
+    await until(() => expect(useVoice.getState().connection).toBe("connected"));
+    await vi.advanceTimersByTimeAsync(QUIET_MS);
+    expect(f.getUserMediaCalls()).toBe(0);
+    expect(flags(f.sent)).toEqual([]);
+    expect(f.errors).toEqual([]);
+  });
+
+  it("deafened: the call goes silent and the headset locks; lifted, it plays again", async () => {
+    const elements: { muted: boolean; volume: number; srcObject: unknown }[] =
+      [];
+    vi.stubGlobal(
+      "Audio",
+      class {
+        autoplay = false;
+        muted = false;
+        volume = 1;
+        srcObject: MediaStream | null = null;
+        pause = vi.fn();
+        play = vi.fn(async () => undefined);
+        constructor() {
+          elements.push(this);
+        }
+        setAttribute() {}
+      },
+    );
+    const f = install();
+    joinVoice(LOUNGE);
+    f.emitSig(self({}));
+    await until(() => expect(f.peers[0]?.sender("a")).toBeTruthy());
+    const bob = f.peers[0]!.receive("u-bob", "a", fakeStream("bob"));
+    const el = () => elements.find((item) => item.srcObject === bob.stream)!;
+    expect(el().muted).toBe(false);
+
+    f.emitSig(self({ t: "sd", on: true }));
+    expect(useVoice.getState()).toMatchObject({
+      deafened: false,
+      modDeafened: true,
+    });
+    expect(el()).toMatchObject({ muted: true, volume: 0 });
+    toggleDeafen();
+    expect(useVoice.getState().deafened).toBe(false);
+    expect(flags(f.sent)).toEqual(["p a"]);
+
+    f.emitSig(self({ t: "sd", on: false }));
+    expect(el().muted).toBe(false);
+    expect(el().volume).toBeGreaterThan(0);
+  });
+
+  it("disconnected: the call ends here without a leave and says from where; joining again works", async () => {
+    const f = install();
+    joinVoice(LOUNGE);
+    f.emitSig(self({}));
+    await until(() => expect(f.peers[0]?.sender("a")).toBeTruthy());
+    const before = f.sent.length;
+
+    f.emitAccount({ op: "vr", s: "srv", c: "voice" });
+
+    expect(useVoice.getState().status).toBe("idle");
+    expect(f.sent.slice(before)).toEqual([]);
+    expect(f.peers.every((peer) => peer.closed)).toBe(true);
+    expect(toasts()).toEqual(["Ein Moderator hat dich von Lounge getrennt."]);
+    joinVoice(LOUNGE);
+    expect(useVoice.getState().status).toBe("joined");
+    expect(joins(f.sent).slice(-1)).toEqual([
+      { op: "sig", t: "j", s: "srv", c: "voice" },
+    ]);
+  });
+
+  it("moved: joins the new channel at once, with the user's own microphone and headset, and says where", async () => {
+    queryClient.setQueryData(
+      serverKeys.detail("u-self", scopeGeneration(), "srv"),
+      {
+        id: "srv",
+        role: "member",
+        permissions: ["join_voice", "speak", "camera", "voice_activity"],
+        channels: [{ id: "stage", name: "Bühne" }],
+      } as unknown as ServerDetail,
+    );
+    const f = install();
+    joinVoice(LOUNGE);
+    f.emitSig(self({}));
+    await until(() => expect(f.peers[0]?.sender("a")).toBeTruthy());
+    toggleDeafen();
+    const before = f.sent.length;
+
+    f.emitAccount({ op: "vr", s: "srv", c: "voice", to: "stage" });
+
+    expect(useVoice.getState()).toMatchObject({
+      status: "joined",
+      serverId: "srv",
+      channelId: "stage",
+      channelName: "Bühne",
+      muted: true,
+      deafened: true,
+    });
+    // No leave of the old channel: the server took that seat already.
+    expect(
+      f.sent
+        .slice(before)
+        .filter(
+          (frame) => frame.op === "sig" && (frame.t === "j" || frame.t === "l"),
+        ),
+    ).toEqual([{ op: "sig", t: "j", s: "srv", c: "stage" }]);
+    expect(toasts()).toEqual(["Ein Moderator hat dich nach Bühne verschoben."]);
+    toggleDeafen();
+    expect(useVoice.getState()).toMatchObject({
+      muted: false,
+      deafened: false,
+    });
+  });
+
+  it("leaves a call elsewhere alone", () => {
+    const f = install();
+    joinVoice(LOUNGE);
+    f.emitAccount({ op: "vr", s: "srv", c: "other", to: "stage" });
+    expect(useVoice.getState().channelId).toBe("voice");
+    expect(toasts()).toEqual([]);
+  });
+});
+
 /** The fake call, outside the block below that wraps it. */
 const installCall = install;
 

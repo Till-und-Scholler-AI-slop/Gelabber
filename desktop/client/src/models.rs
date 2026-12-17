@@ -1142,6 +1142,16 @@ pub struct PruneCount {
     pub count: u64,
 }
 
+/// `POST /api/servers/{id}/voice/mute` (GEL-145): a member's mute and
+/// deafen by a moderator, as the server keeps them after the change.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize)]
+pub struct VoiceMute {
+    #[serde(default)]
+    pub muted: bool,
+    #[serde(default)]
+    pub deafened: bool,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Inviter {
     pub id: Uuid,
@@ -2971,6 +2981,10 @@ pub enum SigKind {
     /// Watch a Live (`o` its owner); from the server, the full set of
     /// owners the user watches in that channel (`w`).
     W,
+    /// Muted by a moderator (GEL-145, server only): `on` for `u` in `s`.
+    Sm,
+    /// Deafened by a moderator (GEL-145, server only): `on` for `u` in `s`.
+    Sd,
     /// A kind this client does not know.
     #[serde(other)]
     Unknown,
@@ -3001,6 +3015,12 @@ pub struct VoiceEntry {
     /// this order.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ls: Option<u64>,
+    /// Muted by a moderator (GEL-145).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub sm: bool,
+    /// Deafened by a moderator (GEL-145).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub sd: bool,
 }
 
 /// Frames the client sends on `/ws` (`gateway/protocol.rs` `ClientFrame`).
@@ -3192,6 +3212,15 @@ pub enum ServerFrame {
     /// dropped this socket's seat. `s`/`c` name where the call went.
     #[serde(rename = "vm")]
     VoiceMoved { s: Uuid, c: Uuid },
+    /// A moderator took this socket's seat in `c` (GEL-145): disconnected
+    /// it, or with `to` moved it there. The gateway dropped the seat.
+    #[serde(rename = "vr")]
+    VoiceRemoved {
+        s: Uuid,
+        c: Uuid,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        to: Option<Uuid>,
+    },
     #[serde(other)]
     Unknown,
 }
@@ -3325,6 +3354,12 @@ pub struct SigFrame {
     /// Someone who is there already, replayed to a new occupant: no news.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub replay: bool,
+    /// On a join: muted by a moderator (GEL-145).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub sm: bool,
+    /// On a join: deafened by a moderator (GEL-145).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub sd: bool,
     /// `w`: every owner whose Live the user watches in the channel.
     #[serde(
         default,

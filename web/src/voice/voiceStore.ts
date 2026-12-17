@@ -49,8 +49,14 @@ export type VoiceState = {
   serverId: string | null;
   channelId: string | null;
   channelName: string | null;
+  /** The user's own choice for the microphone and the headset. */
   muted: boolean;
   deafened: boolean;
+  /** A moderator muted, deafened the user for everyone (GEL-145): the
+   * microphone stays off and unpublished, the call silent, whatever the own
+   * choice underneath, and their buttons locked. */
+  modMuted: boolean;
+  modDeafened: boolean;
   camera: boolean;
   /** The own Live: a screen or window. */
   sharing: boolean;
@@ -82,6 +88,8 @@ export const IDLE_VOICE: VoiceState = {
   channelName: null,
   muted: false,
   deafened: false,
+  modMuted: false,
+  modDeafened: false,
   camera: false,
   sharing: false,
   sourceWatchSupported: false,

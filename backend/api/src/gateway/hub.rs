@@ -17,8 +17,8 @@ use uuid::Uuid;
 
 use super::leases::SeatExit;
 use super::protocol::{
-    CatchUp, Event, EventDraft, LiveTopic, REDIS_PREFIX, ServerFrame, SigEvent, Topic, TrackKind,
-    VoiceEntry, plan_catch_up,
+    CatchUp, Event, EventDraft, LiveTopic, Moderated, REDIS_PREFIX, ServerFrame, SigEvent, Topic,
+    TrackKind, VoiceEntry, plan_catch_up,
 };
 use crate::auth::session::EndReason;
 use crate::error::ApiError;
@@ -108,6 +108,9 @@ pub(super) struct VoiceSeat {
     /// The stamp of the take-over that seated this socket (GEL-304): a
     /// notice stamped no later leaves this seat alone. Only on this process.
     pub(super) taken: Option<u64>,
+    /// A moderator's mute or deafen for everyone (GEL-145), from the join
+    /// and then from [`super::protocol::UserFrame::VoiceModerated`].
+    pub(super) moderated: Moderated,
 }
 
 pub(super) struct Socket {
@@ -509,7 +512,10 @@ impl Gateway {
         Ok(())
     }
 
-    async fn revoke_members(&self, server_id: Uuid, user_ids: &[Uuid]) -> Result<(), ApiError> {
+    /// Rotate the media member generations of `user_ids` on one server: the
+    /// media service ends their peers, and the next ticket says what they
+    /// may now.
+    pub async fn revoke_members(&self, server_id: Uuid, user_ids: &[Uuid]) -> Result<(), ApiError> {
         if user_ids.is_empty() {
             return Ok(());
         }
@@ -1229,22 +1235,43 @@ impl Gateway {
         channel_id: Uuid,
     ) -> Result<super::leases::VoiceJoin, ApiError> {
         self.voice
-            .join_voice(id, user_id, server_id, channel_id, false)
+            .join_voice(
+                id,
+                user_id,
+                server_id,
+                channel_id,
+                false,
+                Moderated::default(),
+            )
             .await
     }
 
-    /// [`Self::join_voice`] that moves the call here (GEL-304): every other
-    /// socket of the account, on any API process, loses its seat.
-    pub async fn take_over_voice(
+    /// [`Self::join_voice`] for a member a moderator may have muted or
+    /// deafened (GEL-145), and with `take_over` moving the call here
+    /// (GEL-304): every other socket of the account, on any API process,
+    /// loses its seat.
+    pub async fn seat_voice(
         &self,
         id: ConnId,
         user_id: Uuid,
         server_id: Uuid,
         channel_id: Uuid,
+        take_over: bool,
+        moderated: Moderated,
     ) -> Result<super::leases::VoiceJoin, ApiError> {
         self.voice
-            .join_voice(id, user_id, server_id, channel_id, true)
+            .join_voice(id, user_id, server_id, channel_id, take_over, moderated)
             .await
+    }
+
+    /// The channels of `server_id` where `user_id` holds a voice seat, on
+    /// any API process.
+    pub async fn voice_channels_of(
+        &self,
+        server_id: Uuid,
+        user_id: Uuid,
+    ) -> Result<Vec<Uuid>, ApiError> {
+        self.voice.voice_channels_of(server_id, user_id).await
     }
 
     pub async fn leave_voice(

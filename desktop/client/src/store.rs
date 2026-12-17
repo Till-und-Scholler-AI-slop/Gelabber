@@ -92,6 +92,10 @@ pub fn failure_text(op: &str) -> Option<&'static str> {
         "lift_timeout" => servers::error_timeout_not_lifted(),
         "pause_joins" => servers::error_joins_not_paused(),
         "resume_joins" => servers::error_joins_not_resumed(),
+        "voice_disconnect" => gelabber_i18n::voice::error_not_disconnected(),
+        "voice_move" => gelabber_i18n::voice::error_not_moved(),
+        "voice_mute" => gelabber_i18n::voice::error_mute_not_changed(),
+        "voice_deafen" => gelabber_i18n::voice::error_deafen_not_changed(),
         "edit" => chat::row_edit_failed(),
         "delete" => chat::delete_failed(),
         "react" => chat::reactions_not_saved(),
@@ -137,6 +141,11 @@ pub struct VoiceOccupant {
     pub channel_id: Uuid,
     pub muted: bool,
     pub deafened: bool,
+    /// Muted for everyone by a moderator (GEL-145); `muted` stays the
+    /// person's own choice.
+    pub moderator_muted: bool,
+    /// Deafened for everyone by a moderator (GEL-145).
+    pub moderator_deafened: bool,
 }
 
 /// Names in one line of a rail tooltip; the others are counted ("+2")

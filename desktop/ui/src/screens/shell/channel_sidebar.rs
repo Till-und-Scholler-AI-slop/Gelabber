@@ -1015,10 +1015,21 @@ fn person_row(
         Vec2::splat(20.0),
     );
     let speaking = app.call.with_state(|call| {
-        crate::screens::voice::session::speaking(call, user, occupant.muted, occupant.deafened)
+        crate::screens::voice::session::speaking(
+            call,
+            user,
+            occupant.muted || occupant.moderator_muted,
+            occupant.deafened,
+        )
     });
     response.widget_info(|| {
-        let label = participant_label(name, speaking, live, occupant.muted, occupant.deafened);
+        let label = participant_label(
+            name,
+            speaking,
+            live,
+            occupant.muted || occupant.moderator_muted,
+            occupant.deafened || occupant.moderator_deafened,
+        );
         egui::WidgetInfo::labeled(egui::Role::Button, true, label)
     });
     if speaking {
@@ -1039,9 +1050,10 @@ fn person_row(
     if live {
         marks.push((Icon::Live, 13.0, c.live_text));
     }
-    if occupant.deafened {
+    // A moderator's deafen and mute (GEL-145) as the person's own.
+    if occupant.deafened || occupant.moderator_deafened {
         marks.push((Icon::HeadsetOff, 13.0, c.danger));
-    } else if occupant.muted {
+    } else if occupant.muted || occupant.moderator_muted {
         marks.push((Icon::MicOff, 13.0, c.danger));
     }
     for (icon, size, color) in marks.iter().rev() {

@@ -273,6 +273,11 @@ pub enum SigKind {
     R,
     /// Watch someone's Live (client: `o`, `on`; server: the full set `w`).
     W,
+    /// Server only: a moderator's mute for everyone (GEL-145); `on` is the
+    /// new value. A client that sends it gets `bad_request`.
+    Sm,
+    /// Server only: a moderator's deafen for everyone (GEL-145), likewise.
+    Sd,
 }
 
 impl SigKind {
@@ -286,6 +291,8 @@ impl SigKind {
             Self::D => "d",
             Self::R => "r",
             Self::W => "w",
+            Self::Sm => "sm",
+            Self::Sd => "sd",
         }
     }
 }
@@ -346,6 +353,28 @@ pub struct VoiceEntry {
     /// it. Absent for a seat an API before v0.15 wrote.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ls: Option<u64>,
+    /// Muted by a moderator (GEL-145).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub sm: bool,
+    /// Deafened by a moderator (GEL-145).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub sd: bool,
+}
+
+/// What a moderator imposed on one member's voice in one server (GEL-145):
+/// muted or deafened for everyone. Stored in `server_voice_mutes`, carried
+/// on the member's voice seats.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Moderated {
+    pub muted: bool,
+    pub deafened: bool,
+}
+
+/// One of the two flags of [`Moderated`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum ModeratorFlag {
+    Mute,
+    Deafen,
 }
 
 /// Compact signaling payload. Redis Pub/Sub carries this as `{"op":"sig",…}`.
@@ -367,6 +396,12 @@ pub struct SigEvent {
     /// Join snapshot: occupant is deafened.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub d: Option<bool>,
+    /// Join: occupant is muted by a moderator (GEL-145). Absent: not.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sm: Option<bool>,
+    /// Join: occupant is deafened by a moderator (GEL-145). Absent: not.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sd: Option<bool>,
     /// Existing occupant replay sent only to the joining connection.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub replay: bool,
@@ -387,6 +422,8 @@ impl SigEvent {
             on: None,
             m: None,
             d: None,
+            sm: None,
+            sd: None,
             replay: false,
             w: None,
         }
@@ -407,6 +444,14 @@ impl SigEvent {
         event.m = muted.then_some(true);
         event.d = deafened.then_some(true);
         event
+    }
+
+    /// A join that also says whether a moderator muted or deafened the
+    /// occupant (GEL-145).
+    pub fn moderated(mut self, by: Moderated) -> Self {
+        self.sm = by.muted.then_some(true);
+        self.sd = by.deafened.then_some(true);
+        self
     }
 
     pub fn leave(server_id: Uuid, channel_id: Uuid, user_id: Uuid) -> Self {
@@ -433,6 +478,23 @@ impl SigEvent {
 
     pub fn deafened(server_id: Uuid, channel_id: Uuid, user_id: Uuid, on: bool) -> Self {
         let mut event = Self::base(SigKind::D, server_id, channel_id, user_id);
+        event.on = Some(on);
+        event
+    }
+
+    /// A moderator's mute (`sm`) or deafen (`sd`) for everyone changed.
+    pub fn moderator(
+        kind: ModeratorFlag,
+        server_id: Uuid,
+        channel_id: Uuid,
+        user_id: Uuid,
+        on: bool,
+    ) -> Self {
+        let kind = match kind {
+            ModeratorFlag::Mute => SigKind::Sm,
+            ModeratorFlag::Deafen => SigKind::Sd,
+        };
+        let mut event = Self::base(kind, server_id, channel_id, user_id);
         event.on = Some(on);
         event
     }
@@ -634,6 +696,12 @@ pub enum ServerFrame {
         m: Option<bool>,
         #[serde(skip_serializing_if = "Option::is_none")]
         d: Option<bool>,
+        /// See [`SigEvent::sm`].
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        sm: Option<bool>,
+        /// See [`SigEvent::sd`].
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        sd: Option<bool>,
         #[serde(skip_serializing_if = "Option::is_none")]
         snap: Option<Vec<VoiceEntry>>,
         /// See [`SigEvent::replay`]: clients stay quiet about these.
@@ -750,6 +818,17 @@ pub enum ServerFrame {
     /// without signaling. Only to that account's own sockets.
     #[serde(rename = "vm")]
     VoiceMoved { s: Uuid, c: Uuid },
+    /// A moderator disconnected this socket from channel `c` of server `s`,
+    /// or with `to` moved it to channel `to` (GEL-145). The seat is gone
+    /// already: the client ends the call without a leave and, with `to`,
+    /// joins that channel. Only to the sockets that held the seat.
+    #[serde(rename = "vr")]
+    VoiceRemoved {
+        s: Uuid,
+        c: Uuid,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        to: Option<Uuid>,
+    },
 }
 
 /// A conversation's new read position and what is still unread after it.
@@ -824,6 +903,8 @@ impl ServerFrame {
             on: event.on,
             m: event.m,
             d: event.d,
+            sm: event.sm,
+            sd: event.sd,
             snap: None,
             replay: event.replay,
             w: event.w,
@@ -840,6 +921,8 @@ impl ServerFrame {
             on: None,
             m: None,
             d: None,
+            sm: None,
+            sd: None,
             snap: Some(snap),
             replay: false,
             w: None,
@@ -1059,28 +1142,48 @@ pub enum UserFrame {
     /// between API processes; sockets get [`ServerFrame::VoiceMoved`].
     #[serde(rename = "vm")]
     VoiceMoved { s: Uuid, c: Uuid, n: u64 },
+    /// A moderator's mute or deafen of the account in server `s` changed
+    /// (GEL-145): every API process updates the account's seats there. It
+    /// stays between API processes; the room hears `sig` `sm` / `sd`.
+    #[serde(rename = "vf")]
+    VoiceModerated { s: Uuid, f: Moderated },
+    /// A moderator took the account out of channel `c` (GEL-145): the API
+    /// process that holds a seat there drops it and tells that socket with
+    /// [`ServerFrame::VoiceRemoved`], the same fields.
+    #[serde(rename = "vr")]
+    VoiceRemoved {
+        s: Uuid,
+        c: Uuid,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        to: Option<Uuid>,
+    },
 }
 
-impl From<UserFrame> for ServerFrame {
-    fn from(frame: UserFrame) -> Self {
-        match frame {
-            UserFrame::NotificationSettings => Self::NotificationSettings,
-            UserFrame::Read { d } => Self::Read { d },
-            UserFrame::Locale { l } => Self::Locale { l },
-            UserFrame::PresenceMode { m, u } => Self::PresenceMode { m, u },
-            UserFrame::Joined { s } => Self::Joined { s },
-            UserFrame::JoinRequests { s, n } => Self::JoinRequests { s, n },
-            UserFrame::Flags { s, n } => Self::Flags { s, n },
-            UserFrame::ReportHandled { n } => Self::ReportHandled { n },
-            UserFrame::Friends => Self::Friends,
-            UserFrame::MessageRequests => Self::MessageRequests,
-            UserFrame::Blocks => Self::Blocks,
-            UserFrame::OperatorCounts => Self::OperatorCounts,
-            UserFrame::OperatorMessage { m } => Self::OperatorMessage { m },
-            UserFrame::Notifiers { front, native } => Self::Notifiers { front, native },
-            UserFrame::Profile { p } => Self::Profile { p },
-            UserFrame::VoiceMoved { s, c, .. } => Self::VoiceMoved { s, c },
-        }
+impl UserFrame {
+    /// The frame the account's sockets get, or `None` for
+    /// [`UserFrame::VoiceModerated`], which none gets. The take-over and the
+    /// removal reach only the sockets whose seat their API process dropped.
+    pub fn for_sockets(self) -> Option<ServerFrame> {
+        Some(match self {
+            UserFrame::NotificationSettings => ServerFrame::NotificationSettings,
+            UserFrame::Read { d } => ServerFrame::Read { d },
+            UserFrame::Locale { l } => ServerFrame::Locale { l },
+            UserFrame::PresenceMode { m, u } => ServerFrame::PresenceMode { m, u },
+            UserFrame::Joined { s } => ServerFrame::Joined { s },
+            UserFrame::JoinRequests { s, n } => ServerFrame::JoinRequests { s, n },
+            UserFrame::Flags { s, n } => ServerFrame::Flags { s, n },
+            UserFrame::ReportHandled { n } => ServerFrame::ReportHandled { n },
+            UserFrame::Friends => ServerFrame::Friends,
+            UserFrame::MessageRequests => ServerFrame::MessageRequests,
+            UserFrame::Blocks => ServerFrame::Blocks,
+            UserFrame::OperatorCounts => ServerFrame::OperatorCounts,
+            UserFrame::OperatorMessage { m } => ServerFrame::OperatorMessage { m },
+            UserFrame::Notifiers { front, native } => ServerFrame::Notifiers { front, native },
+            UserFrame::Profile { p } => ServerFrame::Profile { p },
+            UserFrame::VoiceMoved { s, c, .. } => ServerFrame::VoiceMoved { s, c },
+            UserFrame::VoiceRemoved { s, c, to } => ServerFrame::VoiceRemoved { s, c, to },
+            UserFrame::VoiceModerated { .. } => return None,
+        })
     }
 }
 
@@ -1503,6 +1606,8 @@ mod tests {
                 d: false,
                 s: true,
                 ls: None,
+                sm: false,
+                sd: false,
             }],
         )
         .to_json()
@@ -1593,7 +1698,7 @@ mod tests {
             frame
         );
         assert_eq!(
-            super::ServerFrame::from(frame).to_json().unwrap(),
+            frame.for_sockets().unwrap().to_json().unwrap(),
             r#"{"op":"lc","l":"en"}"#
         );
     }
@@ -1627,7 +1732,7 @@ mod tests {
                 serde_json::from_str::<super::UserFrame>(&raw).unwrap(),
                 frame
             );
-            assert_eq!(super::ServerFrame::from(frame).to_json().unwrap(), wire);
+            assert_eq!(frame.for_sockets().unwrap().to_json().unwrap(), wire);
         }
     }
 
@@ -1705,7 +1810,7 @@ mod tests {
                 serde_json::from_str::<super::UserFrame>(&raw).unwrap(),
                 frame
             );
-            assert_eq!(super::ServerFrame::from(frame).to_json().unwrap(), wire);
+            assert_eq!(frame.for_sockets().unwrap().to_json().unwrap(), wire);
         }
     }
 
@@ -1729,7 +1834,7 @@ mod tests {
             serde_json::from_str::<super::UserFrame>(&raw).unwrap(),
             frame
         );
-        assert_eq!(super::ServerFrame::from(frame).to_json().unwrap(), wire);
+        assert_eq!(frame.for_sockets().unwrap().to_json().unwrap(), wire);
     }
 
     /// A changed notice survives Redis and reaches every socket as `nt`,
@@ -1767,8 +1872,74 @@ mod tests {
             frame
         );
         assert_eq!(
-            super::ServerFrame::from(frame).to_json().unwrap(),
+            frame.for_sockets().unwrap().to_json().unwrap(),
             r#"{"op":"vm","s":"00000000-0000-0000-0000-000000000001","c":"00000000-0000-0000-0000-000000000002"}"#
+        );
+    }
+
+    /// GEL-145: a moderator's flags on the room's events and roster, and
+    /// the notice to a socket a moderator took out of a call.
+    #[test]
+    fn voice_moderation_frames_wire_format() {
+        let (s, c, u) = (Uuid::from_u128(1), Uuid::from_u128(2), Uuid::from_u128(3));
+        let ids = r#""s":"00000000-0000-0000-0000-000000000001","c":"00000000-0000-0000-0000-000000000002""#;
+        let user = r#""u":"00000000-0000-0000-0000-000000000003""#;
+        let json = |event| ServerFrame::sig(event).to_json().unwrap();
+        assert_eq!(
+            json(SigEvent::moderator(ModeratorFlag::Mute, s, c, u, true)),
+            format!(r#"{{"op":"sig","t":"sm",{ids},{user},"on":true}}"#)
+        );
+        assert_eq!(
+            json(SigEvent::moderator(ModeratorFlag::Deafen, s, c, u, false)),
+            format!(r#"{{"op":"sig","t":"sd",{ids},{user},"on":false}}"#)
+        );
+        let muted = Moderated {
+            muted: true,
+            deafened: false,
+        };
+        assert_eq!(
+            json(SigEvent::join_state(s, c, u, false, false).moderated(muted)),
+            format!(r#"{{"op":"sig","t":"j",{ids},{user},"sm":true}}"#)
+        );
+        assert!(!json(SigEvent::join(s, c, u)).contains(r#""sm""#));
+        let row = |sm, sd| VoiceEntry {
+            u,
+            c,
+            m: false,
+            d: false,
+            s: false,
+            ls: None,
+            sm,
+            sd,
+        };
+        let snap = ServerFrame::voice_snap(s, vec![row(true, true), row(false, false)])
+            .to_json()
+            .unwrap();
+        assert!(snap.contains(r#""sm":true,"sd":true}"#), "{snap}");
+        assert_eq!(snap.matches(r#""sm""#).count(), 1, "{snap}");
+
+        let to = Uuid::from_u128(4);
+        for (frame, wire) in [
+            (
+                UserFrame::VoiceRemoved { s, c, to: None },
+                format!(r#"{{"op":"vr",{ids}}}"#),
+            ),
+            (
+                UserFrame::VoiceRemoved { s, c, to: Some(to) },
+                format!(r#"{{"op":"vr",{ids},"to":"00000000-0000-0000-0000-000000000004"}}"#),
+            ),
+        ] {
+            let raw = serde_json::to_string(&frame).unwrap();
+            assert_eq!(serde_json::from_str::<UserFrame>(&raw).unwrap(), frame);
+            assert_eq!(frame.for_sockets().unwrap().to_json().unwrap(), wire);
+        }
+        let flags = UserFrame::VoiceModerated { s, f: muted };
+        let raw = serde_json::to_string(&flags).unwrap();
+        assert_eq!(serde_json::from_str::<UserFrame>(&raw).unwrap(), flags);
+        assert_eq!(
+            flags.for_sockets(),
+            None,
+            "no socket gets the flags as such"
         );
     }
 

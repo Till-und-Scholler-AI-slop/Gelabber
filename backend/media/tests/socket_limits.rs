@@ -68,6 +68,8 @@ async fn ticket(redis: &redis::Client) -> (String, authority::TestAuthority) {
             g: false,
             a: true,
             v: true,
+            h: true,
+            m: false,
         },
     )
     .await;

@@ -396,6 +396,18 @@ crate::strings! {
         | "{actor} gave {user} a timeout until {until}";
     audit_member_timeout_lift = "{actor} hat die Auszeit von {user} aufgehoben"
         | "{actor} lifted {user}’s timeout";
+    audit_member_voice_disconnect = "{actor} hat {user} vom Sprachkanal {target} getrennt"
+        | "{actor} disconnected {user} from the voice channel {target}";
+    audit_member_voice_move = "{actor} hat {user} in den Sprachkanal {target} verschoben"
+        | "{actor} moved {user} to the voice channel {target}";
+    audit_member_voice_mute = "{actor} hat {user} für alle stummgeschaltet"
+        | "{actor} muted {user} for everyone";
+    audit_member_voice_unmute = "{actor} hat die Stummschaltung von {user} für alle aufgehoben"
+        | "{actor} unmuted {user} for everyone";
+    audit_member_voice_deafen = "{actor} hat {user} für alle taub geschaltet"
+        | "{actor} deafened {user} for everyone";
+    audit_member_voice_undeafen = "{actor} hat die Taubschaltung von {user} für alle aufgehoben"
+        | "{actor} undeafened {user} for everyone";
     audit_role_create = "{actor} hat die Rolle „{target}“ erstellt"
         | "{actor} created the role “{target}”";
     audit_role_update = "{actor} hat die Rolle „{target}“ geändert"

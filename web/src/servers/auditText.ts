@@ -133,6 +133,14 @@ const ACTIONS: Record<string, Action> = {
     until: "timeout_until",
   },
   "member.timeout_lift": { sentence: "audit.action.member.timeoutLift" },
+  "member.voice_disconnect": {
+    sentence: "audit.action.member.voiceDisconnect",
+  },
+  "member.voice_move": { sentence: "audit.action.member.voiceMove" },
+  "member.voice_mute": { sentence: "audit.action.member.voiceMute" },
+  "member.voice_unmute": { sentence: "audit.action.member.voiceUnmute" },
+  "member.voice_deafen": { sentence: "audit.action.member.voiceDeafen" },
+  "member.voice_undeafen": { sentence: "audit.action.member.voiceUndeafen" },
   "role.create": { sentence: "audit.action.role.create" },
   "role.update": {
     sentence: "audit.action.role.update",

@@ -341,28 +341,44 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx, rect: Rect) {
         quick::Panel::Output,
     );
     let deafen_tip = call_tip(ui.ctx(), CallKey::Deafen, state.deafened);
-    let deafen = control(
-        ui,
-        &mut x,
-        cy,
-        if state.deafened {
-            Icon::HeadsetOff
-        } else {
-            Icon::Headset
-        },
-        (state.deafened && !narrow).then_some(texts::controls_deafened()),
-        false,
-        if state.deafened {
-            Tone::Off
-        } else {
-            Tone::Plain
-        },
-        texts::controls_deafen(),
-        deafen_tip.0,
-        Some(&deafen_tip.1),
-    );
-    if deafen.clicked() {
-        app.call.set_deafened(!state.deafened);
+    if state.moderator_deafened {
+        // A moderator deafened the account (GEL-145): locked, and says so.
+        control(
+            ui,
+            &mut x,
+            cy,
+            Icon::HeadsetOff,
+            (!narrow).then_some(texts::controls_deafened()),
+            false,
+            Tone::Locked,
+            texts::controls_deafen(),
+            texts::moderator_deafened(),
+            None,
+        );
+    } else {
+        let deafen = control(
+            ui,
+            &mut x,
+            cy,
+            if state.deafened {
+                Icon::HeadsetOff
+            } else {
+                Icon::Headset
+            },
+            (state.deafened && !narrow).then_some(texts::controls_deafened()),
+            false,
+            if state.deafened {
+                Tone::Off
+            } else {
+                Tone::Plain
+            },
+            texts::controls_deafen(),
+            deafen_tip.0,
+            Some(&deafen_tip.1),
+        );
+        if deafen.clicked() {
+            app.call.set_deafened(!state.deafened);
+        }
     }
     let mic_arrow = settings_arrow(
         ui,
@@ -372,7 +388,23 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx, rect: Rect) {
         texts::controls_input_settings(),
         quick::Panel::Input,
     );
-    if !state.rights.speak {
+    if state.moderator_muted {
+        // A moderator muted the account (GEL-145): the microphone stays
+        // closed, its control locked; the own choice waits underneath.
+        control(
+            ui,
+            &mut x,
+            cy,
+            Icon::MicOff,
+            (!narrow).then_some(texts::controls_muted()),
+            false,
+            Tone::Locked,
+            texts::controls_mute(),
+            texts::moderator_muted(),
+            None,
+        );
+        release_window(ui.ctx(), app.call);
+    } else if !state.rights.speak {
         // One who may not speak listens (GEL-84): the microphone stays
         // closed, and its control says why: the server's flag, or the
         // channel's "Sprechen" list (GEL-92).

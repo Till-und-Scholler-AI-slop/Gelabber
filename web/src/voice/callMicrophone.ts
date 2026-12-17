@@ -14,7 +14,7 @@ import {
 import type { MediaConnection } from "./mediasoupConnection.ts";
 import { noteDiagnosticEvent } from "./diagnostics.ts";
 import { useMediaSettings } from "./settings.ts";
-import { callVoicePolicy } from "./voicePolicy.ts";
+import { callMayCapture } from "./voicePolicy.ts";
 import { useVoice } from "./voiceStore.ts";
 import {
   applyLocalAudio,
@@ -103,7 +103,7 @@ export async function commitMicSend(
     track,
     streamId: send.id,
     epoch: captureEpoch(capture),
-    paused: state.muted || state.deafened,
+    paused: state.muted || state.deafened || state.modMuted,
   });
   return existed ? "replaced" : "added";
 }
@@ -485,8 +485,9 @@ export function retryMicrophone(): void {
 export async function refreshMic(): Promise<void> {
   const pc = voice.seat.connection;
   if (!pc || useVoice.getState().status !== "joined") return;
-  // Without `speak` the call only listens (GEL-84).
-  if (!callVoicePolicy().speak) return;
+  // Without `speak` the call only listens (GEL-84), and while a moderator
+  // muted the user (GEL-145).
+  if (!callMayCapture()) return;
   const session = voice.seat.generation;
   const join = voice.micJoin;
   const request = ++voice.micEpoch;

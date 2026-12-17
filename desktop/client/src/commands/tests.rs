@@ -1404,6 +1404,80 @@ fn only_the_asked_join_takes_the_call_over_and_a_move_sends_no_leave() {
     );
 }
 
+/// GEL-145: a moderator's `vr` lets this device's seat go without a
+/// leave and says why; a rejoin is not held back, and a `vr` for a seat
+/// this device no longer holds says nothing.
+#[test]
+fn a_moderator_taking_the_seat_sends_no_leave_and_says_so() {
+    let client = Client::new("http://127.0.0.1:1").unwrap();
+    let sent = Arc::new(parking_lot::Mutex::new(Vec::new()));
+    let tap = sent.clone();
+    client.set_frame_tap(Some(Arc::new(move |frame: &ClientFrame| {
+        if let ClientFrame::Sig { t, c, .. } = frame {
+            tap.lock().push((*t, *c));
+        }
+    })));
+    let wait_for = |count: usize| {
+        let start = std::time::Instant::now();
+        while sent.lock().len() < count {
+            assert!(
+                start.elapsed() < Duration::from_secs(5),
+                "{:?}",
+                sent.lock()
+            );
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    };
+    let (server, sofa, kino) = (Uuid::from_u128(1), Uuid::from_u128(2), Uuid::from_u128(3));
+    let voice = |id: Uuid, name: &str| {
+        serde_json::json!({"id": id, "server_id": server, "limited": false,
+            "role_ids": [], "category_id": null, "name": name, "kind": "voice",
+            "created_at": "2026-10-01T00:00:00Z"})
+    };
+    let detail: ServerDetail = serde_json::from_value(serde_json::json!({
+        "id": server, "name": "Filmclub", "owner_id": Uuid::from_u128(9), "icon_url": null,
+        "created_at": "2026-10-01T00:00:00Z", "role": "member",
+        "permissions": [], "member_permissions": [], "blocked": false,
+        "categories": [], "members": [], "roles": [],
+        "channels": [voice(sofa, "Sofa"), voice(kino, "Kino")],
+    }))
+    .unwrap();
+    client.write(|s| {
+        s.server_details.insert(server, detail);
+    });
+    let removed = |c, to| GatewayEvent::Frame(ServerFrame::VoiceRemoved { s: server, c, to });
+
+    client.voice_join(server, sofa);
+    wait_for(1);
+    // Not this device's seat: nothing changes.
+    client.on_gateway(removed(kino, None));
+    client.on_gateway(removed(sofa, None));
+    let start = std::time::Instant::now();
+    while client.with_state(|s| s.voice_self.channel.is_some()) {
+        assert!(start.elapsed() < Duration::from_secs(5), "the seat goes");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    assert!(!client.with_state(|s| s.voice_moved), "a rejoin may follow");
+    // Moved: the call joins the new room after the seat went, no leave.
+    client.voice_join(server, sofa);
+    wait_for(2);
+    client.on_gateway(removed(sofa, Some(kino)));
+    client.voice_join(server, kino);
+    wait_for(3);
+    std::thread::sleep(Duration::from_millis(50));
+    assert_eq!(
+        *sent.lock(),
+        [(SigKind::J, sofa), (SigKind::J, sofa), (SigKind::J, kino)]
+    );
+    assert_eq!(
+        client.take_notices(),
+        [
+            Notice::Info(gelabber_i18n::voice::moderator_disconnected_you("Sofa")),
+            Notice::Info(gelabber_i18n::voice::moderator_moved_you("Kino")),
+        ]
+    );
+}
+
 /// A watch between a dropped socket and the next one's join is not sent:
 /// the gateway would refuse it as a failed join. The call resends its
 /// watches once the join is confirmed.

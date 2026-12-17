@@ -729,6 +729,7 @@ export class Gateway {
       case "oc":
       case "om":
       case "vm":
+      case "vr":
         for (const listener of this.accountListeners) {
           if (!alive()) return;
           listener(frame);
