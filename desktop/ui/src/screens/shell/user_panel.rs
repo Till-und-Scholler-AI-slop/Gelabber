@@ -479,8 +479,7 @@ fn mode_ids(asking: Option<PresenceMode>, durations: &[ModeDuration]) -> Vec<Id>
 
 /// How long a mode can last on a server of `version`: the lengths a mute
 /// offers (GEL-199). A v0.20 server, or one that has not named its version
-/// yet, refuses all but 1 h, 8 h, 24 h and until changed. Serves v0.20
-/// servers; remove in v0.22.
+/// yet, refuses all but 1 h, 8 h, 24 h and until changed.
 fn mode_durations(version: Option<&str>) -> &'static [ModeDuration] {
     const BEFORE_V0_21: [ModeDuration; 4] = [
         ModeDuration::Hour,
@@ -488,6 +487,7 @@ fn mode_durations(version: Option<&str>) -> &'static [ModeDuration] {
         ModeDuration::Day,
         ModeDuration::Forever,
     ];
+    // Serves v0.20 servers; remove in v0.22.
     if version.is_some_and(|v| gelabber_client::version::at_least(v, 0, 21)) {
         &ModeDuration::ALL
     } else {
