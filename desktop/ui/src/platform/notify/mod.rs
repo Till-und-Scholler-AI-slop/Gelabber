@@ -309,6 +309,8 @@ pub struct Notifier {
     operator_seen: u64,
     /// The last request (`State::request_arrived`) handled.
     request_seen: u64,
+    /// The last reaction notice (`State::reactions_arrived`) handled.
+    reaction_seen: u64,
     /// The instance's host, which names the official messages'
     /// conversation until the server's answer does.
     host: String,
@@ -349,6 +351,7 @@ impl Notifier {
             live_sound: Pacing::default(),
             operator_seen: 0,
             request_seen: 0,
+            reaction_seen: 0,
             host: String::new(),
         }
     }
@@ -487,6 +490,7 @@ impl Notifier {
             self.live_seen = state.live_started.last().map_or(0, |l| l.seq);
             self.operator_seen = state.operator_arrived.last().map_or(0, |a| a.seq);
             self.request_seen = state.request_arrived.last().map_or(0, |a| a.seq);
+            self.reaction_seen = state.reactions_arrived.last().map_or(0, |a| a.seq);
             self.waiting.clear();
             return out;
         }
@@ -561,6 +565,7 @@ impl Notifier {
         self.live(state, me, cx, &mut out);
         self.operator(state, me, cx, &mut out);
         self.requests(state, me, cx, &mut out);
+        self.reactions(state, me, cx, &mut out);
         // The system holds notifications back (GEL-247): what they bring
         // comes without a cue, as the banner would.
         if (out.sound || out.live_sound) && self.backend.as_ref().is_some_and(|b| b.quiet()) {
@@ -812,6 +817,48 @@ impl Notifier {
                 missed: 0,
             };
             self.show(me, notice, shown, cx, out);
+        }
+    }
+
+    /// Reactions to the account's messages (GEL-231): out of front a
+    /// system notification per message, which a click opens at the
+    /// message; in front the cue with the popup, as for a direct message.
+    fn reactions(&mut self, state: &State, me: Uuid, cx: Context, out: &mut Outcome) {
+        for notice in state.reactions_since(&mut self.reaction_seen) {
+            let viewing = viewed(state, cx);
+            let device = rules::LiveDevice {
+                toasts: cx.toasts,
+                desktop: cx.desktop_enabled,
+                in_front: cx.in_front,
+                viewing,
+            };
+            let elsewhere = rules::shown_elsewhere(&state.notifiers, notice.channel);
+            let (popup, desktop) =
+                rules::reaction_decision(notice.channel, device, false, elsewhere);
+            if cx.in_front {
+                let reading = viewing == Some(notice.channel);
+                let wanted = rules::sound_in_front(reading, false, popup, true, elsewhere);
+                if wanted && self.sound.take(Uuid::nil(), cx.now_ms) {
+                    out.sound = true;
+                }
+                continue;
+            }
+            if !desktop {
+                continue;
+            }
+            let (title, body) = rules::reaction_text(hides_content(state), &notice);
+            let tag = rules::reaction_tag(me, notice.message);
+            let Some(mut notice_shown) = Notice::new(tag, title, body) else {
+                continue;
+            };
+            // The sentence counts the people already.
+            notice_shown.no_count = true;
+            let shown = Shown {
+                path: rules::reaction_path(&notice),
+                picture: Lookup::None,
+                missed: 0,
+            };
+            self.show(me, notice_shown, shown, cx, out);
         }
     }
 
@@ -1141,6 +1188,7 @@ mod tests {
         state.session = Session::Authenticated(Box::new(user));
         state.notification_privacy = Some(NotificationPrivacy {
             hide_content: false,
+            ..NotificationPrivacy::default()
         });
         state
     }
@@ -1365,7 +1413,10 @@ mod tests {
         assert_eq!(fake.shown.lock().len(), 1);
 
         // Hidden content: only that one came.
-        st.notification_privacy = Some(NotificationPrivacy { hide_content: true });
+        st.notification_privacy = Some(NotificationPrivacy {
+            hide_content: true,
+            ..NotificationPrivacy::default()
+        });
         arrive(&mut st, "Geheim");
         notifier.pass(
             &st,
@@ -1423,6 +1474,96 @@ mod tests {
         );
         assert_eq!(fake.shown.lock().len(), 2);
         assert!(!out.sound);
+    }
+
+    /// GEL-231: a reaction to my message out of front is a system
+    /// notification of its own per message, which a click opens at the
+    /// message; with the content hidden only who reacted. In front only
+    /// the cue with the popup, none on the conversation itself; under do
+    /// not disturb nothing, and nothing saved up for later.
+    #[test]
+    fn a_reaction_notifies_out_of_front_and_opens_the_message() {
+        let (mut notifier, fake) = notifier();
+        let me = Uuid::new_v4();
+        let chat = Uuid::new_v4();
+        let mut st = state(me);
+        let react = |st: &mut State, others: u32| {
+            let message = Uuid::new_v4();
+            st.reaction_arrive(gelabber_client::ReactionNotice {
+                message,
+                channel: chat,
+                server: None,
+                emoji: "👍".into(),
+                from: gelabber_client::Author {
+                    id: Uuid::new_v4(),
+                    name: "Ada".into(),
+                    avatar_url: None,
+                },
+                others,
+                excerpt: "hallo zusammen".into(),
+                at: Utc::now(),
+            });
+            message
+        };
+        let at = |now_ms, in_front| Context {
+            now_ms,
+            ..cx(in_front)
+        };
+        let first = react(&mut st, 0);
+        let out = notifier.pass(&st, at(0, false));
+        let shown = fake.shown.lock().clone();
+        assert_eq!(shown.len(), 1);
+        assert_eq!(
+            shown[0].title,
+            "Ada hat mit 👍 auf deine Nachricht reagiert"
+        );
+        assert_eq!(shown[0].body, "hallo zusammen");
+        let tag = format!("gelabber:{me}:reaction:{first}");
+        assert_eq!(shown[0].tag, tag);
+        assert_eq!(
+            notifier.targets.get(&tag).map(|(_, p)| p.clone()),
+            Some(format!("/d/{chat}?m={first}"))
+        );
+        assert!(out.sound);
+        assert!(!out.attention, "a reaction is no direct message");
+        // Each once.
+        notifier.pass(&st, at(60_000, false));
+        assert_eq!(fake.shown.lock().len(), 1);
+
+        // Hidden content: who reacted, without the message.
+        st.notification_privacy = Some(NotificationPrivacy {
+            hide_content: true,
+            ..NotificationPrivacy::default()
+        });
+        react(&mut st, 1);
+        notifier.pass(&st, at(120_000, false));
+        let last = fake.shown.lock().last().cloned().unwrap();
+        assert_eq!(
+            last.title,
+            "Ada und 1 weitere Person haben mit 👍 auf deine Nachricht reagiert"
+        );
+        assert_eq!(last.body, "");
+
+        // In front: no system notification, the cue with the popup; none
+        // while the conversation is on the page.
+        react(&mut st, 0);
+        assert!(notifier.pass(&st, at(180_000, true)).sound);
+        st.view.channel = Some(chat);
+        react(&mut st, 0);
+        assert!(!notifier.pass(&st, at(240_000, true)).sound);
+        st.view.channel = None;
+        assert_eq!(fake.shown.lock().len(), 2);
+
+        // Do not disturb drops what comes meanwhile.
+        st.presence_mode = gelabber_client::ModeState {
+            mode: gelabber_client::PresenceMode::Dnd,
+            until: None,
+        };
+        react(&mut st, 0);
+        assert!(!notifier.pass(&st, at(300_000, false)).sound);
+        st.presence_mode = gelabber_client::ModeState::default();
+        assert!(!notifier.pass(&st, at(360_000, false)).sound);
+        assert_eq!(fake.shown.lock().len(), 2);
     }
 
     /// liveNotices.test.ts "announces a start event with a toast, a
@@ -1755,7 +1896,10 @@ mod tests {
         assert!(fake.shown.lock().is_empty());
         // A DM, with the content hidden: who wrote, nothing more, and the
         // taskbar asks for attention.
-        st.notification_privacy = Some(NotificationPrivacy { hide_content: true });
+        st.notification_privacy = Some(NotificationPrivacy {
+            hide_content: true,
+            ..NotificationPrivacy::default()
+        });
         let dm = Uuid::new_v4();
         tap(&created(dm, dm, anna, "geheim", &[]));
         let out = notifier.pass(&st, cx(false));
@@ -1860,7 +2004,10 @@ mod tests {
         );
         // With the content hidden, neither the channel nor the server.
         // Switching that on took the standing notification down.
-        st.notification_privacy = Some(NotificationPrivacy { hide_content: true });
+        st.notification_privacy = Some(NotificationPrivacy {
+            hide_content: true,
+            ..NotificationPrivacy::default()
+        });
         tap(&created(server, channel, anna, "geheim", &[]));
         notifier.pass(
             &st,
@@ -1878,6 +2025,7 @@ mod tests {
         // does not push the server out of a title shown on one line.
         st.notification_privacy = Some(NotificationPrivacy {
             hide_content: false,
+            ..NotificationPrivacy::default()
         });
         let mut long = detail(server, channel);
         long.server.name = "Die Wohnzimmer-Runde am Sonntag".into();
@@ -2125,7 +2273,10 @@ mod tests {
         // GEL-514 (F14): with the content hidden the text stays empty, no
         // count either. Switching that on took the standing notifications
         // down.
-        st.notification_privacy = Some(NotificationPrivacy { hide_content: true });
+        st.notification_privacy = Some(NotificationPrivacy {
+            hide_content: true,
+            ..NotificationPrivacy::default()
+        });
         assert_eq!(body(&mut notifier, &st, channel, "acht"), "");
         assert_eq!(body(&mut notifier, &st, channel, "neun"), "");
         // GEL-201 design pass: and the title names several messages.
@@ -2436,7 +2587,10 @@ mod tests {
         assert!(out.sound);
         // The next one has it at once; with the content hidden too, as a
         // face says nothing the name does not.
-        st.notification_privacy = Some(NotificationPrivacy { hide_content: true });
+        st.notification_privacy = Some(NotificationPrivacy {
+            hide_content: true,
+            ..NotificationPrivacy::default()
+        });
         tap(&pictured(created(dm, dm, anna, "geheim", &[]), AVATAR));
         notifier.pass(
             &st,
@@ -2451,6 +2605,7 @@ mod tests {
         assert!(shown[1].picture.is_some());
         st.notification_privacy = Some(NotificationPrivacy {
             hide_content: false,
+            ..NotificationPrivacy::default()
         });
         // A linked avatar is another host's: the app's icon stays, at once.
         tap(&pictured(
