@@ -20,6 +20,11 @@ const FIREFOX_WINDOWS: &str =
     "Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:132.0) Gecko/20100101 Firefox/132.0";
 /// This server's own version: an older app would be refused (GEL-419).
 const DESKTOP_LINUX: &str = concat!("Gelabber-Desktop/", env!("CARGO_PKG_VERSION"), " (linux)");
+const DESKTOP_VERSION: &str = concat!(
+    env!("CARGO_PKG_VERSION_MAJOR"),
+    ".",
+    env!("CARGO_PKG_VERSION_MINOR")
+);
 const SAFARI_IOS: &str = "Mozilla/5.0 (iPhone; CPU iPhone OS 18_1 like Mac OS X) \
      AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.1 Mobile/15E148 Safari/604.1";
 
@@ -118,12 +123,13 @@ async fn the_list_names_each_device_this_one_first(pool: PgPool) {
         .await;
 
     let sessions = firefox.sessions().await;
-    let devices: Vec<(&str, &str, bool)> = sessions
+    let devices: Vec<(&str, &str, Option<&str>, bool)> = sessions
         .iter()
         .map(|s| {
             (
                 s["client"].as_str().unwrap(),
                 s["os"].as_str().unwrap(),
+                s["version"].as_str(),
                 s["current"].as_bool().unwrap(),
             )
         })
@@ -131,9 +137,9 @@ async fn the_list_names_each_device_this_one_first(pool: PgPool) {
     assert_eq!(
         devices,
         [
-            ("firefox", "windows", true),
-            ("safari", "ios", false),
-            ("desktop", "linux", false),
+            ("firefox", "windows", Some("132"), true),
+            ("safari", "ios", Some("18"), false),
+            ("desktop", "linux", Some(DESKTOP_VERSION), false),
         ]
     );
     for session in &sessions {
@@ -152,7 +158,8 @@ async fn the_list_names_each_device_this_one_first(pool: PgPool) {
                 "current",
                 "id",
                 "last_used_at",
-                "os"
+                "os",
+                "version"
             ],
             "{session}"
         );
@@ -550,6 +557,13 @@ fn lifetime_state(pool: PgPool) -> AppState {
     AppState::with_pool(&config, pool).expect("state")
 }
 
+async fn version(pool: &PgPool) -> Option<String> {
+    sqlx::query_scalar("SELECT device_version FROM sessions")
+        .fetch_one(pool)
+        .await
+        .unwrap()
+}
+
 async fn row(pool: &PgPool) -> (DateTime<Utc>, String, String) {
     sqlx::query_as("SELECT last_used_at, device_client, device_os FROM sessions")
         .fetch_one(pool)
@@ -624,4 +638,33 @@ async fn an_unknown_device_is_filled_on_the_next_renewal(pool: PgPool) {
     firefox.send(Method::GET, "/api/me", None).await;
     let (_, client, os) = row(&pool).await;
     assert_eq!((client.as_str(), os.as_str()), ("firefox", "windows"));
+}
+
+/// The version follows the browser's updates with the renewal, also of a
+/// session from before versions were recorded; another browser's request
+/// leaves it.
+#[sqlx::test]
+async fn the_version_follows_the_same_browser_at_renewal(pool: PgPool) {
+    const FIREFOX_133: &str =
+        "Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:133.0) Gecko/20100101 Firefox/133.0";
+    let mut firefox = register(&lifetime_state(pool.clone()), FIREFOX_WINDOWS).await;
+    assert_eq!(version(&pool).await.as_deref(), Some("132"));
+    sqlx::query("UPDATE sessions SET device_version = NULL")
+        .execute(&pool)
+        .await
+        .unwrap();
+
+    for (ua, stored) in [
+        (FIREFOX_WINDOWS, "132"),
+        (FIREFOX_133, "133"),
+        (SAFARI_IOS, "133"),
+        // Without a version it says nothing new.
+        ("Mozilla/5.0 (Windows NT 10.0) Firefox/beta", "133"),
+    ] {
+        firefox.ua = ua;
+        age(&pool, 1200, 300).await;
+        let res = firefox.send(Method::GET, "/api/me", None).await;
+        assert_eq!(res.status, StatusCode::OK);
+        assert_eq!(version(&pool).await.as_deref(), Some(stored), "{ua}");
+    }
 }

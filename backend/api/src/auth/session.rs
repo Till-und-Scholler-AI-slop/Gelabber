@@ -10,7 +10,7 @@ use sqlx::PgPool;
 use tracing::warn;
 use uuid::Uuid;
 
-use super::device::{Device, DeviceClient};
+use super::device::Device;
 use super::user::{self, User};
 use crate::cookies::{self, SESSION_COOKIE};
 use crate::error::ApiError;
@@ -31,14 +31,16 @@ pub async fn create(
         + chrono::Duration::from_std(ttl)
             .map_err(|err| ApiError::Internal(format!("session ttl out of range: {err}")))?;
     sqlx::query(
-        "INSERT INTO sessions (token_hash, user_id, expires_at, device_client, device_os) \
-         VALUES ($1, $2, $3, $4, $5)",
+        "INSERT INTO sessions \
+             (token_hash, user_id, expires_at, device_client, device_os, device_version) \
+         VALUES ($1, $2, $3, $4, $5, $6)",
     )
     .bind(token::hash(&raw))
     .bind(user_id)
     .bind(expires_at)
     .bind(device.client)
     .bind(device.os)
+    .bind(device.version)
     .execute(db)
     .await?;
     used(db, user_id).await;
@@ -56,7 +58,7 @@ pub(crate) async fn used(db: &PgPool, user_id: Uuid) {
 const SESSION_ROW: &str = "SELECT u.id, u.email, u.name, u.avatar_url, u.created_at, u.bio, \
          u.pronouns, u.status_text, u.accent_color, u.banner_color, u.banner_url, \
          u.avatar_decoration, u.locale, s.created_at AS session_created_at, s.expires_at, \
-         s.id AS session_id, s.device_client, \
+         s.id AS session_id, \
          (u.last_seen_on < current_date OR u.retention_delete_on IS NOT NULL) AS use_unrecorded \
      FROM sessions s JOIN users u ON u.id = s.user_id \
      WHERE s.token_hash = $1 AND s.expires_at > now() AND u.disabled_at IS NULL \
@@ -69,7 +71,6 @@ struct SessionRow {
     session_created_at: DateTime<Utc>,
     expires_at: DateTime<Utc>,
     session_id: Uuid,
-    device_client: DeviceClient,
     use_unrecorded: bool,
 }
 
@@ -182,7 +183,8 @@ pub async fn hold_for_seat(db: &PgPool, hash: &[u8]) -> Result<Option<DateTime<U
 ///
 /// The same write moves `last_used_at`, so "last active" is accurate to one
 /// renewal step. A row still on the `unknown` device (issued before devices
-/// were recorded) takes `device`, the one of the request that renews it.
+/// were recorded) takes `device`, the one of the request that renews it. A
+/// known app or browser stays; only its version follows its updates.
 pub async fn touch(
     state: &AppState,
     hash: &[u8],
@@ -204,35 +206,36 @@ pub async fn touch(
         state.session_idle,
         state.session_ttl,
     );
-    // Both CASEs read the row as it was, so the client guards the OS too.
+    // Every CASE reads the row as it was, so the client guards the rest too.
     Ok(sqlx::query_scalar(
         "UPDATE sessions SET expires_at = GREATEST(expires_at, $2), last_used_at = now(), \
              device_client = CASE WHEN device_client = 'unknown' AND $3::text IS NOT NULL \
                  THEN $3 ELSE device_client END, \
              device_os = CASE WHEN device_client = 'unknown' AND $3::text IS NOT NULL \
-                 THEN $4 ELSE device_os END \
+                 THEN $4 ELSE device_os END, \
+             device_version = CASE WHEN device_client IN ('unknown', $3) \
+                 THEN COALESCE($5, device_version) ELSE device_version END \
          WHERE token_hash = $1 AND expires_at > now() RETURNING expires_at",
     )
     .bind(hash)
     .bind(target)
-    .bind(device.map(|device| device.client))
-    .bind(device.map(|device| device.os))
+    .bind(device.as_ref().map(|device| device.client))
+    .bind(device.as_ref().map(|device| device.os))
+    .bind(device.and_then(|device| device.version))
     .fetch_optional(&state.db)
     .await?)
 }
 
 /// [`touch`] for the request extractors: a failed renewal must not fail a
 /// request the session already authorized. The session then simply keeps
-/// its current expiry until the next use. `device` is the request's; only a
-/// row whose device is still unknown takes it.
+/// its current expiry until the next use. `device` is the request's.
 async fn renew(state: &AppState, session: &CurrentSession, device: Device) -> DateTime<Utc> {
-    let fill = (session.device_client == DeviceClient::Unknown).then_some(device);
     match touch(
         state,
         &session.hash,
         session.created_at,
         session.expires_at,
-        fill,
+        Some(device),
     )
     .await
     {
@@ -339,8 +342,6 @@ pub struct CurrentSession {
     pub expires_at: DateTime<Utc>,
     /// The public id clients address the session by (`/api/auth/sessions`).
     pub id: Uuid,
-    /// As stored; `unknown` for a row issued before devices were recorded.
-    pub device_client: DeviceClient,
     /// The account's use today is not recorded yet, or a deletion is
     /// scheduled (`account::retention`): this use records it.
     pub use_unrecorded: bool,
@@ -421,7 +422,6 @@ pub async fn lookup(db: &PgPool, raw: &str) -> Result<Option<CurrentSession>, Ap
         created_at: row.session_created_at,
         expires_at: row.expires_at,
         id: row.session_id,
-        device_client: row.device_client,
         use_unrecorded: row.use_unrecorded,
     }))
 }

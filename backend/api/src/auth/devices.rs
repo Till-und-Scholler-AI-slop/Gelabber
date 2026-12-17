@@ -30,6 +30,9 @@ pub struct DeviceSession {
     pub client: DeviceClient,
     #[sqlx(rename = "device_os")]
     pub os: DeviceOs,
+    /// "133" of a browser, "0.22" of the native app; `null` when unknown.
+    #[sqlx(rename = "device_version")]
+    pub version: Option<String>,
     pub created_at: DateTime<Utc>,
     pub last_used_at: DateTime<Utc>,
     /// Whether this is the session of the request.
@@ -48,7 +51,7 @@ pub(super) async fn list(
     current: CurrentSession,
 ) -> Result<Json<SessionList>, ApiError> {
     let sessions = sqlx::query_as::<_, DeviceSession>(
-        "SELECT id, device_client, device_os, created_at, last_used_at, \
+        "SELECT id, device_client, device_os, device_version, created_at, last_used_at, \
                 token_hash = $2 AS current \
          FROM sessions WHERE user_id = $1 AND expires_at > now() \
          ORDER BY token_hash = $2 DESC, last_used_at DESC, id LIMIT $3",
