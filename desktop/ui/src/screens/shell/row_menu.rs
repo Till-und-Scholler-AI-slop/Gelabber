@@ -429,6 +429,7 @@ fn confirmation(
             muted: own.muted,
             muted_until: own.until,
             voice: own.voice,
+            live: None,
         },
     })
 }

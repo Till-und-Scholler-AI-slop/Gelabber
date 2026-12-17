@@ -645,6 +645,7 @@ mod tests {
                     muted,
                     muted_until: until.map(at),
                     voice: false,
+                    live: None,
                 }];
                 live_decision(&s, &start(ADA, LOUNGE), false, HIDDEN, now).0
             };
@@ -670,6 +671,7 @@ mod tests {
                     muted,
                     muted_until: None,
                     voice: false,
+                    live: None,
                 }
             };
             let decide = |rows: Vec<NotificationSetting>| {
@@ -788,6 +790,7 @@ mod tests {
             muted,
             muted_until: until,
             voice: false,
+            live: None,
         }
     }
 

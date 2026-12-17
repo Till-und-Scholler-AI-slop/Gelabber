@@ -210,6 +210,7 @@ impl Setting {
             muted: true,
             mute_minutes: minutes,
             voice: None,
+            live: None,
         }
     }
 
@@ -219,6 +220,7 @@ impl Setting {
             muted: false,
             mute_minutes: None,
             voice: None,
+            live: None,
         }
     }
 
@@ -234,6 +236,7 @@ impl Setting {
             muted: self.muted,
             mute_minutes: self.minutes_left(now),
             voice: None,
+            live: None,
         }
     }
 
@@ -244,6 +247,7 @@ impl Setting {
             muted: self.muted,
             mute_minutes: self.minutes_left(now),
             voice: Some(voice),
+            live: None,
         }
     }
 
@@ -257,6 +261,7 @@ impl Setting {
             muted,
             mute_minutes: self.minutes_left(now).filter(|_| muted),
             voice: None,
+            live: None,
         }
     }
 

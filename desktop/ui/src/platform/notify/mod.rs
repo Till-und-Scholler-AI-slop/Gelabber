@@ -1889,6 +1889,7 @@ mod tests {
             muted: true,
             muted_until: None,
             voice: false,
+            live: None,
         }];
         let tap = notifier.tap(Arc::new(|| {}));
         tap(&created(server, channel, anna, "leise", &[]));
@@ -2105,6 +2106,7 @@ mod tests {
             muted: true,
             muted_until: None,
             voice: false,
+            live: None,
         }];
         assert!(!sounds(&mut notifier, &st, direct(), front));
         st.notification_settings.clear();
