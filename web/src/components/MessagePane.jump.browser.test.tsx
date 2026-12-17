@@ -16,6 +16,7 @@ vi.mock("../blocks/queries.ts", async (importOriginal) => ({
 }));
 
 import { useSession } from "../auth/store.ts";
+import { saveDraft } from "../messages/drafts.ts";
 import { MessageContextView } from "../messages/MessageContext.tsx";
 import type { Message } from "../messages/types.ts";
 import { MessagePane } from "./MessagePane.tsx";
@@ -161,6 +162,9 @@ beforeEach(() => {
 
 afterEach(() => {
   vi.unstubAllGlobals();
+  // Drafts outlive the pane: a test that stops midway leaves its text in
+  // the composer of the next one.
+  saveDraft("u1", "c1", { text: "", files: [] });
 });
 
 async function renderPane(shown = "Nachricht 199") {
@@ -205,8 +209,14 @@ function topRow(scroller: HTMLElement, rows: string) {
 }
 const listTop = () => topRow(list(), "[data-index]");
 
+/** The reader's scroll: the wheel turns first, then the list moves. A
+ * script's move alone is the layout's until its scroll event, and a list
+ * that still settles at its end pins it back there before then. */
 async function scrollTo(scroller: HTMLElement, top: number) {
   const before = scroller.scrollTop;
+  scroller.dispatchEvent(
+    new WheelEvent("wheel", { deltaY: top - before, bubbles: true }),
+  );
   scroller.scrollTop = top;
   // Wait for the browser to deliver the move before sampling the virtual list.
   if (scroller.scrollTop !== before)
