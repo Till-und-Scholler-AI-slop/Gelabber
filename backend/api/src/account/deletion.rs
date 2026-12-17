@@ -312,7 +312,7 @@ pub async fn finish(state: &AppState, user_id: Uuid, removed: &Removed) {
         directory::requests::publish_queue(state, server_id).await;
     }
     for &friend in &removed.friends {
-        crate::dms::publish(state, friend, UserFrame::Friends).await;
+        crate::dms::publish(state, friend, UserFrame::Friends { n: None }).await;
     }
     state.gateway.announce_recheck(Recheck::User(user_id)).await;
     wake(state);

@@ -771,13 +771,22 @@ pub enum ServerFrame {
     #[serde(rename = "rh")]
     ReportHandled { n: ReportNotice },
     /// The account's friends or friend requests changed (issue #563): fetch
-    /// `/api/friends` again. Only to the two accounts concerned.
+    /// `/api/friends` again. Only to the two accounts concerned. With `n`
+    /// the change is news to announce (GEL-242): someone asked the account,
+    /// or accepted its request.
     #[serde(rename = "fr")]
-    Friends,
+    Friends {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        n: Option<RequestNotice>,
+    },
     /// The account's incoming message requests changed (issue #563): fetch
-    /// `/api/dms/requests` again. Only to the recipient's sockets.
+    /// `/api/dms/requests` again. To the recipient's sockets, and with `n`
+    /// to the sender's when the recipient accepted (GEL-242).
     #[serde(rename = "mr")]
-    MessageRequests,
+    MessageRequests {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        n: Option<RequestNotice>,
+    },
     /// The account blocked or unblocked someone (issue #565): fetch
     /// `/api/users/me/blocks` again. Only to the blocker's sockets; the
     /// blocked person is not told.
@@ -1095,6 +1104,34 @@ pub enum LiveFrame {
     Typing { s: Uuid, c: Uuid, u: Uuid, on: bool },
 }
 
+/// News of a friend or message request for its popup (GEL-242), on `fr`
+/// and `mr`. Sent only where a push would be: not for a request asked again
+/// within its cooldown, and never across a block.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RequestNotice {
+    pub k: RequestEvent,
+    /// Who asked, or who accepted.
+    pub u: crate::friends::Person,
+    /// The message request's DM (`mr` only).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub c: Option<Uuid>,
+}
+
+impl RequestNotice {
+    pub fn new(k: RequestEvent, u: crate::friends::Person, c: Option<Uuid>) -> Self {
+        Self { k, u, c }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum RequestEvent {
+    /// `u` asked the account.
+    Incoming,
+    /// `u` accepted the account's request.
+    Accepted,
+}
+
 /// What goes to every socket of one account (`Gateway::publish_user`). Owned,
 /// unlike `ServerFrame`, so it comes back out of Redis.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -1121,9 +1158,15 @@ pub enum UserFrame {
     #[serde(rename = "rh")]
     ReportHandled { n: ReportNotice },
     #[serde(rename = "fr")]
-    Friends,
+    Friends {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        n: Option<RequestNotice>,
+    },
     #[serde(rename = "mr")]
-    MessageRequests,
+    MessageRequests {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        n: Option<RequestNotice>,
+    },
     #[serde(rename = "bl")]
     Blocks,
     #[serde(rename = "oc")]
@@ -1173,8 +1216,8 @@ impl UserFrame {
             UserFrame::JoinRequests { s, n } => ServerFrame::JoinRequests { s, n },
             UserFrame::Flags { s, n } => ServerFrame::Flags { s, n },
             UserFrame::ReportHandled { n } => ServerFrame::ReportHandled { n },
-            UserFrame::Friends => ServerFrame::Friends,
-            UserFrame::MessageRequests => ServerFrame::MessageRequests,
+            UserFrame::Friends { n } => ServerFrame::Friends { n },
+            UserFrame::MessageRequests { n } => ServerFrame::MessageRequests { n },
             UserFrame::Blocks => ServerFrame::Blocks,
             UserFrame::OperatorCounts => ServerFrame::OperatorCounts,
             UserFrame::OperatorMessage { m } => ServerFrame::OperatorMessage { m },
@@ -1785,8 +1828,39 @@ mod tests {
                 },
                 r#"{"op":"rh","n":{"id":"00000000-0000-0000-0000-000000000002","target_kind":"message","target_name":"Tom","created_at":"2026-12-16T10:00:00Z"}}"#,
             ),
-            (super::UserFrame::Friends, r#"{"op":"fr"}"#),
-            (super::UserFrame::MessageRequests, r#"{"op":"mr"}"#),
+            (super::UserFrame::Friends { n: None }, r#"{"op":"fr"}"#),
+            (
+                super::UserFrame::Friends {
+                    n: Some(super::RequestNotice::new(
+                        super::RequestEvent::Incoming,
+                        crate::friends::Person {
+                            id: Uuid::from_u128(4),
+                            name: "Tom".into(),
+                            avatar_url: None,
+                        },
+                        None,
+                    )),
+                },
+                r#"{"op":"fr","n":{"k":"incoming","u":{"id":"00000000-0000-0000-0000-000000000004","name":"Tom","avatar_url":null}}}"#,
+            ),
+            (
+                super::UserFrame::MessageRequests { n: None },
+                r#"{"op":"mr"}"#,
+            ),
+            (
+                super::UserFrame::MessageRequests {
+                    n: Some(super::RequestNotice::new(
+                        super::RequestEvent::Accepted,
+                        crate::friends::Person {
+                            id: Uuid::from_u128(4),
+                            name: "Tom".into(),
+                            avatar_url: Some("/avatars/t.png".into()),
+                        },
+                        Some(s),
+                    )),
+                },
+                r#"{"op":"mr","n":{"k":"accepted","u":{"id":"00000000-0000-0000-0000-000000000004","name":"Tom","avatar_url":"/avatars/t.png"},"c":"00000000-0000-0000-0000-000000000001"}}"#,
+            ),
             (super::UserFrame::Blocks, r#"{"op":"bl"}"#),
             (super::UserFrame::OperatorCounts, r#"{"op":"oc"}"#),
             (

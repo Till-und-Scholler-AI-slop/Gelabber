@@ -38,7 +38,7 @@ use uuid::Uuid;
 use crate::auth::session::CurrentUser;
 use crate::auth::user::{self, User};
 use crate::error::{ApiError, FieldErrors};
-use crate::gateway::protocol::UserFrame;
+use crate::gateway::protocol::{RequestEvent, RequestNotice, UserFrame};
 use crate::json::Body;
 use crate::path::Id;
 use crate::servers::channel::{Channel, ChannelKind};
@@ -258,7 +258,27 @@ async fn accept_request(
     accept_in(&mut tx, channel_id, &[user.id, sender]).await?;
     tx.commit().await?;
     crate::gateway::delivery::wake(&state);
-    publish(&state, user.id, UserFrame::MessageRequests).await;
+    publish(&state, user.id, UserFrame::MessageRequests { n: None }).await;
+    // The sender learns it (GEL-242).
+    let notice = RequestNotice::new(
+        RequestEvent::Accepted,
+        crate::friends::Person::from(&user),
+        Some(channel_id),
+    );
+    publish(
+        &state,
+        sender,
+        UserFrame::MessageRequests { n: Some(notice) },
+    )
+    .await;
+    crate::push::invite(
+        &state,
+        sender,
+        &user.name,
+        crate::push::Invite::MessageAccepted {
+            channel: channel_id,
+        },
+    );
     info!(channel_id = %channel_id, user_id = %user.id, "message request accepted");
     Ok(Json(load_one(&state.db, channel_id, user.id).await?))
 }
@@ -279,7 +299,7 @@ async fn decline_request(
         .execute(&mut *tx)
         .await?;
     tx.commit().await?;
-    publish(&state, user.id, UserFrame::MessageRequests).await;
+    publish(&state, user.id, UserFrame::MessageRequests { n: None }).await;
     info!(channel_id = %channel_id, user_id = %user.id, "message request declined");
     Ok(StatusCode::NO_CONTENT)
 }

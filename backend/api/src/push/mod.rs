@@ -880,12 +880,18 @@ pub enum Invite {
     Friend,
     /// The first message of a message request; a tap opens the requests.
     Message { channel: Uuid, message: Uuid },
+    /// The recipient accepted the account's friend request (GEL-242); a tap
+    /// opens the friend list.
+    FriendAccepted,
+    /// The recipient accepted the account's message request (GEL-242); a
+    /// tap opens the DM.
+    MessageAccepted { channel: Uuid },
 }
 
-/// "X wants to message you" / "X sent you a friend request" to `to`, in the
-/// background. Like a DM push: not while a page of the app is in front, and
-/// a message request not where the recipient set that DM to "nothing" or
-/// muted it.
+/// "X wants to message you" / "X sent you a friend request", or that X
+/// accepted one, to `to`, in the background. Like a DM push: not while a
+/// page of the app is in front, and one about a DM not where `to` set that
+/// DM to "nothing" or muted it.
 pub fn invite(state: &AppState, to: Uuid, from: &str, kind: Invite) {
     let Some(push) = state.push.clone() else {
         return;
@@ -915,8 +921,8 @@ async fn deliver_invite(
         return Ok(());
     }
     let channel = match kind {
-        Invite::Message { channel, .. } => Some(channel),
-        Invite::Friend => None,
+        Invite::Message { channel, .. } | Invite::MessageAccepted { channel } => Some(channel),
+        Invite::Friend | Invite::FriendAccepted => None,
     };
     // Do not disturb (#590) holds these back too.
     let targets: Vec<Target> = sqlx::query_as(concat!(
@@ -941,9 +947,11 @@ async fn deliver_invite(
         return Ok(());
     }
     let (path, tag, message) = match kind {
-        Invite::Friend => ("/d/friends", to, Uuid::new_v4()),
-        Invite::Message { channel, message } => ("/d/requests", channel, message),
+        Invite::Friend | Invite::FriendAccepted => ("/d/friends".to_owned(), to, Uuid::new_v4()),
+        Invite::Message { channel, message } => ("/d/requests".to_owned(), channel, message),
+        Invite::MessageAccepted { channel } => (format!("/d/{channel}"), channel, Uuid::new_v4()),
     };
+    let path = path.as_str();
     let at = chrono::Utc::now();
     let link = navigate(state, path);
     let link = link.as_str();
@@ -951,6 +959,8 @@ async fn deliver_invite(
         let title = match kind {
             Invite::Friend => i18n::friend_request_from(target.locale, from),
             Invite::Message { .. } => i18n::message_request_from(target.locale, from),
+            Invite::FriendAccepted => i18n::friend_request_accepted(target.locale, from),
+            Invite::MessageAccepted { .. } => i18n::message_request_accepted(target.locale, from),
         };
         let payload = Payload {
             title: &title,
