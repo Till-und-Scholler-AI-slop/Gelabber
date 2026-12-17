@@ -13,7 +13,7 @@
 
 use egui::{Id, Key, Modifiers, Rect, Sense, Ui, Vec2, pos2};
 use gelabber_client::{
-    Category, Channel, ChannelKind, Notice, NotificationLevel, NotificationSetting, SettingScope,
+    Category, Channel, ChannelKind, Notice, NotificationLevel, NotificationSetting,
 };
 use gelabber_i18n::{notifications, shell};
 use uuid::Uuid;
@@ -250,12 +250,12 @@ fn server_entries(owner: bool, can_invite: bool) -> Vec<Entry> {
 }
 
 /// `notificationEntries`: what the menu offers for `target` with `own` and
-/// (for a channel) its server's setting; marking read waits for something
-/// `unread`.
+/// what it `follows` without a level of its own; marking read waits for
+/// something `unread`.
 fn notification_entries(
     target: &Target,
     own: notify::Setting,
-    server: Option<notify::Setting>,
+    follows: Option<notify::Follows>,
     unread: bool,
     now: chrono::DateTime<chrono::Utc>,
 ) -> Vec<Entry> {
@@ -281,7 +281,7 @@ fn notification_entries(
     // holds until it is lifted and the dialog keeps the timed ones. The
     // entries name the chat, not the microphone (design review F6).
     if target.voice_chat {
-        let mut sub = levels(own, server);
+        let mut sub = levels(own, follows);
         sub.push(Leaf::Separator);
         sub.push(Leaf::Item {
             label: if muted {
@@ -347,8 +347,8 @@ fn notification_entries(
         entries.push(Entry::Sub {
             label: shell::row_menu_notify_about(),
             icon: Icon::Bell,
-            hint: Some(level_hint(own.level, server)),
-            entries: levels(own, server),
+            hint: Some(level_hint(own.level, follows)),
+            entries: levels(own, follows),
         });
     }
     entries.push(item(
@@ -359,15 +359,13 @@ fn notification_entries(
     entries
 }
 
-/// The level choices (`levelEntries`): the server's where there is one,
-/// then each level.
-fn levels(own: notify::Setting, server: Option<notify::Setting>) -> Vec<Leaf> {
+/// The level choices (`levelEntries`): what the target follows where it
+/// follows something, then each level.
+fn levels(own: notify::Setting, follows: Option<notify::Follows>) -> Vec<Leaf> {
     let mut levels = Vec::new();
-    if let Some(server) = server {
+    if let Some(follows) = follows {
         levels.push(Leaf::Radio {
-            label: notifications::level_inherit(notify::level_name(
-                server.level.unwrap_or_default(),
-            )),
+            label: follows.label(),
             checked: own.level.is_none(),
             act: Act::Level(None),
         });
@@ -375,7 +373,7 @@ fn levels(own: notify::Setting, server: Option<notify::Setting>) -> Vec<Leaf> {
     for (level, label, _) in notify::LEVELS {
         levels.push(Leaf::Radio {
             label: label().to_owned(),
-            checked: if server.is_some() {
+            checked: if follows.is_some() {
                 own.level == Some(level)
             } else {
                 own.level.unwrap_or_default() == level
@@ -386,13 +384,12 @@ fn levels(own: notify::Setting, server: Option<notify::Setting>) -> Vec<Leaf> {
     levels
 }
 
-/// The level `level` comes to (`levelHint`): its name, or for a channel
-/// that follows its `server` "Wie der Server (…)".
-fn level_hint(level: Option<NotificationLevel>, server: Option<notify::Setting>) -> String {
-    match (level, server) {
-        (None, Some(server)) => {
-            notifications::level_inherit(notify::level_name(server.level.unwrap_or_default()))
-        }
+/// The level `level` comes to (`levelHint`): its name, or for a target
+/// that `follows` something what that is: "Wie der Server (…)", a server's
+/// "Server-Standard: …" (GEL-203).
+fn level_hint(level: Option<NotificationLevel>, follows: Option<notify::Follows>) -> String {
+    match (level, follows) {
+        (None, Some(follows)) => follows.label(),
         (level, _) => notify::level_name(level.unwrap_or_default()).to_owned(),
     }
 }
@@ -405,7 +402,7 @@ fn confirmation(
     act: Act,
     target: &Target,
     own: notify::Setting,
-    server: Option<notify::Setting>,
+    follows: Option<notify::Follows>,
 ) -> Option<Notice> {
     let name = &target.name;
     let text = match act {
@@ -420,7 +417,7 @@ fn confirmation(
             }
         }
         Act::Unmute => notifications::done_unmuted(name),
-        Act::Level(level) => notifications::done_level(name, &level_hint(level, server)),
+        Act::Level(level) => notifications::done_level(name, &level_hint(level, follows)),
         _ => return None,
     };
     Some(Notice::Undoable {
@@ -472,16 +469,14 @@ fn entries(app: &AppCtx, owner: &Owner) -> Vec<Entry> {
     };
     let mut out = match owner.target() {
         Some(target) => {
-            let (own, server, unread) = app.client.with_state(|s| {
+            let (own, follows, unread) = app.client.with_state(|s| {
                 (
                     notify::setting_of(s, target.scope, target.id),
-                    target
-                        .server
-                        .map(|id| notify::setting_of(s, SettingScope::Server, id)),
+                    notify::follows(s, &target),
                     notify::has_unread(s, &target),
                 )
             });
-            notification_entries(&target, own, server, unread, now)
+            notification_entries(&target, own, follows, unread, now)
         }
         None => Vec::new(),
     };
@@ -907,17 +902,14 @@ fn leaf_act(leaf: &Leaf) -> Option<Act> {
 fn run(ctx: &egui::Context, app: &mut AppCtx, owner: &Owner, act: Act) {
     let now = app.client.http().server_now();
     if let Some(target) = owner.target() {
-        let (own, server) = app.client.with_state(|s| {
+        let (own, follows) = app.client.with_state(|s| {
             (
                 notify::setting_of(s, target.scope, target.id),
-                target
-                    .server
-                    .map(|id| notify::setting_of(s, SettingScope::Server, id)),
+                notify::follows(s, &target),
             )
         });
-        let done = confirmation(act, &target, own, server);
+        let done = confirmation(act, &target, own, follows);
         let to = notify::setting_target(&target);
-        let server_scope = target.scope == SettingScope::Server;
         let client = app.client;
         match act {
             Act::MarkRead => {
@@ -928,7 +920,7 @@ fn run(ctx: &egui::Context, app: &mut AppCtx, owner: &Owner, act: Act) {
             }
             Act::Unmute => return client.set_notifications_from_menu(to, own.unmute(), done),
             Act::Level(level) => {
-                let body = own.with_level(level, server_scope, now);
+                let body = own.with_level(level, now);
                 return client.set_notifications_from_menu(to, body, done);
             }
             Act::Settings => return overlays::open_notifications(ctx, target),
@@ -1191,6 +1183,7 @@ fn leaf_text_width(ui: &Ui, leaf: &Leaf) -> f32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use gelabber_client::SettingScope;
 
     fn outline(entries: &[Entry]) -> Vec<String> {
         let leaf = |l: &Leaf| match l {
@@ -1280,7 +1273,7 @@ mod tests {
         let entries = notification_entries(
             &sofa,
             notify::Setting::default(),
-            Some(notify::Setting::default()),
+            Some(notify::Follows::Server(NotificationLevel::All)),
             true,
             now,
         );
@@ -1362,10 +1355,7 @@ mod tests {
         let now = chrono::Utc::now();
         let server = Uuid::from_u128(1);
         let channel = Target::channel(Uuid::from_u128(2), server, "#spiele".into());
-        let inherited = notify::Setting {
-            level: Some(NotificationLevel::Mentions),
-            ..Default::default()
-        };
+        let inherited = notify::Follows::Server(NotificationLevel::Mentions);
         assert_eq!(
             outline(&notification_entries(
                 &channel,
@@ -1381,16 +1371,27 @@ mod tests {
                 "Benachrichtigungseinstellungen…",
             ]
         );
+        // GEL-203: a server follows its default; "all" of its own is a
+        // choice apart from it.
         let home = Target::server(server, "Wohnzimmer");
+        let default = Some(notify::Follows::Default(NotificationLevel::Mentions));
         assert_eq!(
             outline(&notification_entries(
                 &home,
                 notify::Setting::default(),
-                None,
+                default,
                 true,
                 now
             ))[2],
-            "Benachrichtigen bei · Alle Nachrichten ▸ (•) Alle Nachrichten | ( ) Nur @Erwähnungen | ( ) Nichts"
+            "Benachrichtigen bei · Server-Standard: Nur @Erwähnungen ▸ (•) Server-Standard: Nur @Erwähnungen | ( ) Alle Nachrichten | ( ) Nur @Erwähnungen | ( ) Nichts"
+        );
+        let all = notify::Setting {
+            level: Some(NotificationLevel::All),
+            ..Default::default()
+        };
+        assert_eq!(
+            outline(&notification_entries(&home, all, default, true, now))[2],
+            "Benachrichtigen bei · Alle Nachrichten ▸ ( ) Server-Standard: Nur @Erwähnungen | (•) Alle Nachrichten | ( ) Nur @Erwähnungen | ( ) Nichts"
         );
         // A channel's own level is the hint, not the server's.
         let own = notify::Setting {
@@ -1451,10 +1452,7 @@ mod tests {
             until: Some(now + chrono::Duration::minutes(30)),
             voice: false,
         };
-        let home = notify::Setting {
-            level: Some(NotificationLevel::None),
-            ..Default::default()
-        };
+        let home = notify::Follows::Server(NotificationLevel::None);
         let confirm = |act| confirmation(act, &spiele, before, Some(home));
         let text = |act| match confirm(act) {
             Some(Notice::Undoable { text, .. }) => text,
@@ -1477,6 +1475,20 @@ mod tests {
             "#spiele stummgeschaltet, bis du es aufhebst"
         );
         assert_eq!(text(Act::Unmute), "Stummschaltung für #spiele aufgehoben");
+        // GEL-203: a server back on its default says which one.
+        let wohnzimmer = Target::server(server, "Wohnzimmer");
+        let Some(Notice::Undoable { text, .. }) = confirmation(
+            Act::Level(None),
+            &wohnzimmer,
+            notify::Setting::default(),
+            Some(notify::Follows::Default(NotificationLevel::Mentions)),
+        ) else {
+            panic!("a notice with undo expected");
+        };
+        assert_eq!(
+            text,
+            "Benachrichtigungen für Wohnzimmer: Server-Standard: Nur @Erwähnungen"
+        );
 
         let Some(Notice::Undoable { before: saved, .. }) = confirm(Act::Level(None)) else {
             panic!("a notice with undo expected");
@@ -1647,7 +1659,8 @@ mod tests {
         assert!(is_open_for(&harness.ctx, ALLGEMEIN.parse().expect("id")));
     }
 
-    /// A level keeps a timed mute's end; a server's "all" is no row.
+    /// A level keeps a timed mute's end; a server's "all" is its own
+    /// choice (GEL-203).
     #[test]
     fn a_level_keeps_the_mute() {
         let now = chrono::Utc::now();
@@ -1657,7 +1670,7 @@ mod tests {
             until: Some(now + chrono::Duration::minutes(30)),
             voice: true,
         };
-        let body = muted.with_level(None, false, now);
+        let body = muted.with_level(None, now);
         assert!(body.muted);
         assert_eq!(body.mute_minutes, Some(30));
         // A choice that is not about the voice push leaves it alone.
@@ -1667,7 +1680,7 @@ mod tests {
         assert_eq!((body.level, body.muted), (None, true));
         assert_eq!(body.mute_minutes, Some(30));
         assert_eq!(body.voice, Some(false));
-        let body = notify::Setting::default().with_level(Some(NotificationLevel::All), true, now);
-        assert_eq!(body.level, None);
+        let body = notify::Setting::default().with_level(Some(NotificationLevel::All), now);
+        assert_eq!(body.level, Some(NotificationLevel::All));
     }
 }

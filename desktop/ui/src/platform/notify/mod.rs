@@ -802,7 +802,13 @@ impl Notifier {
                 rules::conversation_setting(
                     &state.notification_settings,
                     channel,
-                    (!dm).then_some(event.s),
+                    (!dm).then(|| {
+                        let default = state.server(event.s).map_or(
+                            gelabber_client::NotificationLevel::All,
+                            gelabber_client::Server::default_level,
+                        );
+                        (event.s, default)
+                    }),
                     cx.server_now,
                 )
             });

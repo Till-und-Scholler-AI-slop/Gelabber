@@ -36,17 +36,19 @@ fn setting_muted(s: &NotificationSetting, now: DateTime<Utc>) -> bool {
 }
 
 /// `conversationSetting`: the conversation's own level, else its server's,
-/// muted while either mute holds.
+/// else the server's default (GEL-203; "all" for a DM), muted while either
+/// mute holds. `server` is the channel's server and its default.
 pub fn conversation_setting(
     settings: &[NotificationSetting],
     channel: Uuid,
-    server: Option<Uuid>,
+    server: Option<(Uuid, NotificationLevel)>,
     now: DateTime<Utc>,
 ) -> Setting {
     let find =
         |scope: SettingScope, id: Uuid| settings.iter().find(|s| s.scope == scope && s.id == id);
     let own = find(SettingScope::Channel, channel);
-    let srv = server.and_then(|s| find(SettingScope::Server, s));
+    let srv = server.and_then(|(s, _)| find(SettingScope::Server, s));
+    let default = server.map_or(NotificationLevel::All, |(_, level)| level);
     let holding: Vec<&NotificationSetting> = [own, srv]
         .into_iter()
         .flatten()
@@ -61,7 +63,7 @@ pub fn conversation_setting(
         level: own
             .and_then(|s| s.level)
             .or_else(|| srv.and_then(|s| s.level))
-            .unwrap_or_default(),
+            .unwrap_or(default),
         muted: !holding.is_empty(),
         muted_until,
     }
@@ -386,7 +388,7 @@ pub fn live_decision(
     let setting = conversation_setting(
         &state.notification_settings,
         start.channel,
-        Some(start.server),
+        Some((start.server, detail.server.default_level())),
         now,
     );
     if !wants_notification(Some(setting), false, false, now) {
@@ -596,6 +598,17 @@ mod tests {
             assert!(!decide(vec![row(Server, SRV, None, true)]));
             // Another channel's setting is not this one's.
             assert!(decide(vec![row(Channel, CHAT, Some(Nothing), false)]));
+            // Without a level of either, the server's default (GEL-203).
+            let mut quiet = state("member", &["join_voice"]);
+            quiet
+                .server_details
+                .get_mut(&id(SRV))
+                .unwrap()
+                .server
+                .default_notify_level = Some(Mentions);
+            assert!(!live_decision(&quiet, &start(ADA, LOUNGE), false, HIDDEN, now).0);
+            quiet.notification_settings = vec![row(Server, SRV, Some(All), false)];
+            assert!(live_decision(&quiet, &start(ADA, LOUNGE), false, HIDDEN, now).0);
         }
 
         #[test]
@@ -725,7 +738,7 @@ mod tests {
             ),
             setting(SettingScope::Channel, c, None, true, Some(latest)),
         ];
-        let got = conversation_setting(&list, c, Some(s), now);
+        let got = conversation_setting(&list, c, Some((s, NotificationLevel::All)), now);
         assert_eq!(got.level, NotificationLevel::Mentions);
         assert!(got.muted);
         assert_eq!(got.muted_until, Some(latest));
@@ -744,9 +757,12 @@ mod tests {
                 Some(later),
             ),
         ];
-        let got = conversation_setting(&forever, c, Some(s), now);
+        let got = conversation_setting(&forever, c, Some((s, NotificationLevel::All)), now);
         assert!(got.muted && got.muted_until.is_none());
         assert_eq!(got.level, NotificationLevel::All);
+        // Without a level of either, the server's default (GEL-203).
+        let got = conversation_setting(&[], c, Some((s, NotificationLevel::Mentions)), now);
+        assert_eq!(got.level, NotificationLevel::Mentions);
     }
 
     #[test]

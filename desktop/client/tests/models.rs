@@ -343,6 +343,36 @@ fn a_wait_and_a_pause_read_from_the_server() {
     assert!(paused.dms);
 }
 
+/// GEL-203: a server names its default notification level, which a v0.20
+/// server does not: there everyone without a setting of their own gets
+/// every message. An update sends only the level.
+#[test]
+fn a_server_names_its_default_notification_level() {
+    let mut detail = fixture("server_wohnzimmer");
+    let old: ServerDetail = serde_json::from_value(detail.clone()).unwrap();
+    assert_eq!(old.server.default_level(), NotificationLevel::All);
+    detail["default_notify_level"] = "mentions".into();
+    let new: ServerDetail = serde_json::from_value(detail.clone()).unwrap();
+    assert_eq!(new.server.default_level(), NotificationLevel::Mentions);
+    assert_eq!(serde_json::to_value(&new).unwrap(), detail);
+    let mut servers = fixture("servers");
+    servers[0]["default_notify_level"] = "all".into();
+    servers[1]["default_notify_level"] = "mentions".into();
+    let servers: Vec<Server> = serde_json::from_value(servers).unwrap();
+    assert_eq!(
+        (servers[0].default_level(), servers[1].default_level()),
+        (NotificationLevel::All, NotificationLevel::Mentions)
+    );
+    let patch = ServerPatch {
+        default_notify_level: Some(NotificationLevel::Mentions),
+        ..Default::default()
+    };
+    assert_eq!(
+        serde_json::to_value(&patch).unwrap(),
+        serde_json::json!({"default_notify_level": "mentions"})
+    );
+}
+
 /// GEL-157: what holds a member back ends at its end, and a timeout wins
 /// over the waiting period while both run.
 #[test]

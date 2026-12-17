@@ -152,6 +152,15 @@ pub fn level_inherit(level: &str) -> String {
     }
 }
 
+/// A server's level that follows its default (GEL-203):
+/// "Server-Standard: {level}".
+pub fn level_server_default(level: &str) -> String {
+    match get() {
+        Locale::De => format!("Server-Standard: {level}"),
+        Locale::En => format!("Server default: {level}"),
+    }
+}
+
 /// "Stumm bis {until}".
 pub fn muted_until(until: &str) -> String {
     match get() {

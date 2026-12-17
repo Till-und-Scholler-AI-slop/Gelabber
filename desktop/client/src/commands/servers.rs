@@ -1,8 +1,8 @@
 use crate::Client;
 use crate::http::ApiError;
 use crate::models::{
-    CategoryPatch, ChannelKind, ChannelLists, ChannelPatch, DeleteMessages, NewRole, PauseJoins,
-    Permission, RolePatch, Server, ServerPatch,
+    CategoryPatch, ChannelKind, ChannelLists, ChannelPatch, DeleteMessages, NewRole,
+    NotificationLevel, PauseJoins, Permission, RolePatch, Server, ServerPatch,
 };
 use crate::store::{Notice, OpState, State};
 use uuid::Uuid;
@@ -46,14 +46,24 @@ impl Client {
         self.server_update(format!("server_update:{id}"), id, patch);
     }
 
+    /// The level members without their own setting get (GEL-203). Op key
+    /// `default_notify_level:<id>`, apart from the name's save.
+    pub fn set_default_notify_level(&self, id: Uuid, level: NotificationLevel) {
+        let patch = ServerPatch {
+            default_notify_level: Some(level),
+            ..Default::default()
+        };
+        self.server_update(format!("default_notify_level:{id}"), id, patch);
+    }
+
     /// "Alle Mitglieder": the members' permissions, one op per write so
     /// quick toggles each get their own answer. Op key
     /// `member_permissions:<id>:<seq>`; see
     /// [`Self::member_permissions_answered`].
     pub fn update_member_permissions(&self, id: Uuid, permissions: Vec<Permission>, seq: u64) {
         let patch = ServerPatch {
-            name: None,
             member_permissions: Some(permissions),
+            ..Default::default()
         };
         let http = self.http().clone();
         let op = format!("member_permissions:{id}:{seq}");
