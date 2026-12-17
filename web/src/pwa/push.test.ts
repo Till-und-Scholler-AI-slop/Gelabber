@@ -1,7 +1,12 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { api } from "../api/client.ts";
-import { decodeKey, syncPush } from "./push.ts";
+import {
+  resetMediaSettingsForTests,
+  useMediaSettings,
+} from "../voice/settings.ts";
+import { decodeKey, resyncPush, syncPush } from "./push.ts";
+import { activeServiceWorker } from "./register.ts";
 
 vi.mock("../api/client.ts", () => ({ api: vi.fn() }));
 vi.mock("./register.ts", () => ({ activeServiceWorker: vi.fn() }));
@@ -37,6 +42,7 @@ describe("Web Push subscription", () => {
   });
   afterEach(() => {
     vi.unstubAllGlobals();
+    resetMediaSettingsForTests();
   });
 
   it("decodes the server key from base64url", () => {
@@ -56,8 +62,30 @@ describe("Web Push subscription", () => {
       body: {
         endpoint: "https://fcm.googleapis.com/fcm/send/x",
         keys: { p256dh: "p", auth: "a" },
+        enabled: true,
+        kinds: ["server", "dm", "request", "voice"],
       },
     });
+  });
+
+  // GEL-235: the server keeps per subscription whether and what it pushes,
+  // and a sync without them would leave the device's choice unsaid.
+  it("says with every sync whether this device wants push, and of which kinds", async () => {
+    request.mockResolvedValue({ key: KEY });
+    const manager = pushManager(decodeKey(KEY));
+    vi.mocked(activeServiceWorker).mockResolvedValue({
+      pushManager: manager,
+    } as never);
+    useMediaSettings
+      .getState()
+      .patch({ pushEnabled: false, pushKinds: ["dm", "voice"] });
+    await resyncPush();
+    expect(request).toHaveBeenLastCalledWith("/push/subscriptions", {
+      method: "POST",
+      body: expect.objectContaining({ enabled: false, kinds: ["dm", "voice"] }),
+    });
+    // Off keeps the subscription the browser holds.
+    expect(manager.current?.unsubscribe).not.toHaveBeenCalled();
   });
 
   it("keeps a subscription of the same key and replaces one of another", async () => {

@@ -9,14 +9,18 @@ import {
   requestNotificationPermission,
   useNotificationPermission,
 } from "../pwa/permission.ts";
+import { resyncPush } from "../pwa/push.ts";
+import { usePushResult } from "../pwa/usePushResult.ts";
 import { playMessageSound } from "../voice/callSounds.ts";
-import { useMediaSettings } from "../voice/settings.ts";
+import { PUSH_KINDS, useMediaSettings } from "../voice/settings.ts";
 import { NotificationPermissionStatus } from "./NotificationPermission.tsx";
 import { SettingsGroup } from "./SettingsGroup.tsx";
 import { Button } from "./ui/Button.tsx";
+import { Checkbox } from "./ui/Checkbox.tsx";
 import { Switch } from "./ui/Switch.tsx";
 
-/** How new messages reach this device: popups, system notifications, sound. */
+/** How new messages reach this device: popups, system notifications, push,
+ * sound. */
 export function MessageAlertSettings() {
   const t = useT(notifications);
   const settings = useMediaSettings();
@@ -27,6 +31,24 @@ export function MessageAlertSettings() {
   // switch cannot turn them on, and never reads as if it had. The note
   // below says why and how to lift a block.
   const blocked = permission === "denied" || permission === "unsupported";
+  const push = usePushResult(permission);
+  // Push cannot reach this device, and its switches cannot change that:
+  // why, under them, as under the browser notification switch.
+  const pushNote = blocked
+    ? "push.needsPermission"
+    : push === "no_key"
+      ? "permission.pushNotSetUp"
+      : push === "unavailable"
+        ? "push.unavailable"
+        : null;
+  // Kept on this device, sent with every sync; the subscription and the
+  // browser's permission stay (GEL-235).
+  const choosePush = (
+    change: Partial<Pick<typeof settings, "pushEnabled" | "pushKinds">>,
+  ) => {
+    settings.patch(change);
+    void resyncPush();
+  };
   return (
     <SettingsGroup title={t("alerts.title")} scope="device">
       <Switch
@@ -75,7 +97,49 @@ export function MessageAlertSettings() {
               });
           }}
         />
-        <NotificationPermissionStatus id="desktop-notify-note" />
+        <NotificationPermissionStatus id="desktop-notify-note" push={push} />
+      </div>
+      {/* Push while Gelabber is closed, and what it brings; the kinds hang
+          on the switch. */}
+      <div className="settings-row-noted">
+        <Switch
+          id="device-push"
+          className="settings-row"
+          label={t("push.device")}
+          description={t("push.deviceHint")}
+          aria-describedby={pushNote ? "device-push-note" : undefined}
+          checked={settings.pushEnabled && !pushNote}
+          // In the tab order with its reason, as the switch above.
+          aria-disabled={pushNote ? true : undefined}
+          onClick={(event) => {
+            if (pushNote) event.preventDefault();
+          }}
+          onChange={(event) => {
+            if (!pushNote) choosePush({ pushEnabled: event.target.checked });
+          }}
+        />
+        {PUSH_KINDS.map((kind) => (
+          <Checkbox
+            key={kind}
+            id={`push-kind-${kind}`}
+            className="settings-row--dependent"
+            label={t(`push.kind.${kind}`)}
+            checked={settings.pushKinds.includes(kind)}
+            disabled={!settings.pushEnabled || pushNote !== null}
+            onChange={(event) =>
+              choosePush({
+                pushKinds: event.target.checked
+                  ? [...settings.pushKinds, kind]
+                  : settings.pushKinds.filter((other) => other !== kind),
+              })
+            }
+          />
+        ))}
+        {pushNote ? (
+          <p id="device-push-note" className="settings-row-note mt-2">
+            {t(pushNote)}
+          </p>
+        ) : null}
       </div>
       {/* The sound, a way to hear it, and the switch that hangs on it,
           drawn under it rather than as its peer (GEL-514). */}

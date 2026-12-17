@@ -55,6 +55,15 @@ export const notifications = defineCatalog(
     "permission.whileRunning":
       "Auf diesem Gerät kommen Benachrichtigungen nur an, solange Gelabber im Hintergrund läuft.",
     "permission.allow": "Benachrichtigungen erlauben",
+    "push.device": "Push auf diesem Gerät",
+    "push.deviceHint": "Ausschalten behält die Erlaubnis des Browsers.",
+    "push.kind.server": "Servernachrichten",
+    "push.kind.dm": "Direktnachrichten",
+    "push.kind.request": "Freundschafts- und Nachrichtenanfragen",
+    "push.kind.voice": "Anrufe und Live",
+    "push.needsPermission":
+      "Geht erst, wenn der Browser Benachrichtigungen erlaubt.",
+    "push.unavailable": "Dieser Browser bekommt hier keinen Push.",
     "permission.failed":
       "Die Berechtigung konnte nicht abgefragt werden. Versuche es erneut.",
 
@@ -188,6 +197,14 @@ export const notifications = defineCatalog(
     "permission.whileRunning":
       "On this device, notifications only arrive while Gelabber runs in the background.",
     "permission.allow": "Allow notifications",
+    "push.device": "Push on this device",
+    "push.deviceHint": "Turning it off keeps the browser permission.",
+    "push.kind.server": "Server messages",
+    "push.kind.dm": "Direct messages",
+    "push.kind.request": "Friend and message requests",
+    "push.kind.voice": "Calls and Live",
+    "push.needsPermission": "Works once the browser allows notifications.",
+    "push.unavailable": "This browser gets no push here.",
     "permission.failed": "Could not ask for permission. Try again.",
 
     "privacy.title": "Lock screen",
