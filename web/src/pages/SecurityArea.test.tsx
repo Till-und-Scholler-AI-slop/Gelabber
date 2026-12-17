@@ -36,7 +36,12 @@ vi.mock("@tanstack/react-router", () => ({
   ),
 }));
 
-import { exportKey, type ExportStatus } from "../account/export.ts";
+import {
+  EVERYTHING,
+  exportKey,
+  type ExportStatus,
+  type ExportView,
+} from "../account/export.ts";
 import { sessionsKey } from "../auth/devices.ts";
 import { signInMethodsKey } from "../auth/signInMethods.ts";
 import {
@@ -565,9 +570,28 @@ describe("Sicherheit → Kontodaten", () => {
       if (status) client.setQueryData(exportKey(USER), status);
     });
   const exportRowOf = (html: string) => row(html, "Daten exportieren");
+  const NONE: ExportStatus = {
+    export: null,
+    mail: true,
+    max_bytes: 10 * 1024 ** 3,
+  };
+  const exported = (extra: Partial<ExportView>): ExportStatus => ({
+    ...NONE,
+    export: {
+      state: "ready",
+      requested_at: "2026-11-10T18:00:00Z",
+      finished_at: "2026-11-10T18:05:00Z",
+      expires_at: "2026-11-17T12:00:00Z",
+      size_bytes: 2_621_440,
+      options: EVERYTHING,
+      failure: null,
+      can_request_at: "2026-11-11T18:00:00Z",
+      ...extra,
+    },
+  });
 
   it("titles the section, the export first, then Konto löschen", () => {
-    const html = data({ export: null, mail: true });
+    const html = data(NONE);
     expect(html).toMatch(
       /<h3 id="account-data-heading" class="settings-group-title">Kontodaten<\/h3>/,
     );
@@ -584,21 +608,15 @@ describe("Sicherheit → Kontodaten", () => {
   });
 
   it("opens Konto löschen again after Mit Google bestätigen", () => {
-    expect(data({ export: null, mail: true })).not.toContain(
-      "Konto endgültig löschen?",
-    );
+    expect(data(NONE)).not.toContain("Konto endgültig löschen?");
     fixture.search = { delete: 1 };
-    expect(data({ export: null, mail: true })).toContain(
-      "Konto endgültig löschen?",
-    );
+    expect(data(NONE)).toContain("Konto endgültig löschen?");
     fixture.search = { delete: 1, oidc_error: "failed" };
-    expect(data({ export: null, mail: true })).not.toContain(
-      "Konto endgültig löschen?",
-    );
+    expect(data(NONE)).not.toContain("Konto endgültig löschen?");
   });
 
   it("offers a first export", () => {
-    const html = exportRowOf(data({ export: null, mail: true }));
+    const html = exportRowOf(data(NONE));
     expect(html).toContain(
       "Deine Nachrichten, Dateien und Kontodaten als Archiv. Du bekommst eine E-Mail, sobald es bereitsteht.",
     );
@@ -610,16 +628,7 @@ describe("Sicherheit → Kontodaten", () => {
 
   it("disables the button while the archive is built", () => {
     const html = exportRowOf(
-      data({
-        export: {
-          state: "running",
-          requested_at: "2026-11-10T18:00:00Z",
-          finished_at: null,
-          expires_at: null,
-          size_bytes: null,
-        },
-        mail: false,
-      }),
+      data({ ...exported({ state: "running" }), mail: false }),
     );
     expect(html).toContain("Wird erstellt. Das kann eine Weile dauern.");
     expect(button(html)).toEqual({ label: "Wird erstellt…", disabled: true });
@@ -627,39 +636,34 @@ describe("Sicherheit → Kontodaten", () => {
     expect(html).not.toMatch(/<button[^>]* disabled=""/);
   });
 
-  it("links the ready archive as the primary action", () => {
+  it("links the ready archive as the primary action, alone within a day", () => {
     const html = exportRowOf(
-      data({
-        export: {
-          state: "ready",
-          requested_at: "2026-11-10T18:00:00Z",
-          finished_at: "2026-11-10T18:05:00Z",
-          expires_at: "2026-11-17T12:00:00Z",
-          size_bytes: 2_621_440,
-        },
-        mail: true,
-      }),
+      data(exported({ can_request_at: "2126-11-11T18:00:00Z" })),
     );
     expect(html).toContain("Bereit bis 17. November 2026, 2,5 MB.");
+    expect(html).toContain("Einen neuen Export kannst du ab");
     expect(html).toMatch(
       /<a href="\/api\/me\/export\/download" class="ui-button ui-button--primary ui-button--sm"[^>]*>Herunterladen<\/a>/,
     );
+    expect(html).not.toContain("Neuer Export");
   });
 
-  it("offers to ask again after a failure", () => {
+  it("offers a new export beside the download after a day", () => {
     const html = exportRowOf(
-      data({
-        export: {
-          state: "failed",
-          requested_at: "2026-11-10T18:00:00Z",
-          finished_at: "2026-11-10T18:05:00Z",
-          expires_at: null,
-          size_bytes: null,
-        },
-        mail: true,
-      }),
+      data(exported({ can_request_at: "2025-11-11T18:00:00Z" })),
     );
-    expect(html).toContain("Der Export ist fehlgeschlagen.");
+    expect(button(html)).toEqual({ label: "Neuer Export", disabled: false });
+    expect(html).toContain(">Herunterladen</a>");
+    expect(html).not.toContain("Einen neuen Export kannst du ab");
+  });
+
+  it("says why the export failed and offers to ask again", () => {
+    const html = exportRowOf(
+      data(exported({ state: "failed", failure: "too_large" })),
+    );
+    expect(html).toContain(
+      "Das Archiv wäre größer als 10 GB. Lass deine Dateien weg und versuche es erneut.",
+    );
     expect(button(html).label).toBe("Erneut anfordern");
   });
 
@@ -672,7 +676,7 @@ describe("Sicherheit → Kontodaten", () => {
 
   it("speaks English with the interface", () => {
     setLocale("en", { persist: false });
-    const html = data({ export: null, mail: false });
+    const html = data({ ...NONE, mail: false });
     expect(html).toContain(">Account data</h3>");
     const exported = row(html, "Export data");
     expect(exported).toContain(
