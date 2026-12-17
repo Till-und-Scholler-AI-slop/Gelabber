@@ -15,6 +15,7 @@ const fixture = vi.hoisted(() => ({
   /** What `GET /servers/{id}` answers, and which servers were asked for. */
   details: {} as Record<string, unknown>,
   asked: [] as string[],
+  markMany: vi.fn(),
 }));
 
 vi.mock("@tanstack/react-router", async (importOriginal) => ({
@@ -55,6 +56,7 @@ vi.mock("../messages/readState.ts", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../messages/readState.ts")>()),
   useReadState: () => ({ data: fixture.rows }),
   useReadingChannel: () => null,
+  useMarkManyRead: () => fixture.markMany,
 }));
 vi.mock("../messages/notificationSettings.ts", async (importOriginal) => ({
   ...(await importOriginal<
@@ -66,8 +68,8 @@ vi.mock("../messages/notificationSettings.ts", async (importOriginal) => ({
 vi.mock("./navigationDrawer.ts", () => ({
   useNavigationDrawer: () => ({ open: false, keepOpen: undefined }),
 }));
-// A menu shows only whose it is, what heads it (`intro`) and the labels
-// of the server's own entries (`extra`).
+// A menu shows only whose it is, what heads it (`intro`) and the server's
+// own entries (`extra`).
 vi.mock("./RowMenu.tsx", () => ({
   NotificationRowMenu: ({
     target,
@@ -76,15 +78,21 @@ vi.mock("./RowMenu.tsx", () => ({
   }: {
     target: { id: string };
     intro?: ReactNode;
-    extra?: { label?: string }[];
+    extra?: { label?: string; disabled?: boolean; onSelect?: () => void }[];
   }) => (
     <div className="menu" data-for={target.id}>
       {intro ? <div className="menu-intro">{intro}</div> : null}
       {extra.map((entry, index) =>
         entry.label ? (
-          <span key={index} className="menu-extra">
+          <button
+            key={index}
+            type="button"
+            className="menu-extra"
+            disabled={entry.disabled}
+            onClick={entry.onSelect}
+          >
             {entry.label}
-          </span>
+          </button>
         ) : null,
       )}
     </div>
@@ -110,6 +118,7 @@ import { serverKeys } from "../servers/queries.ts";
 import { applyVoiceSnap, resetVoiceRoster } from "../voice/roster.ts";
 import { IDLE_VOICE, useVoice } from "../voice/voiceStore.ts";
 import { ServerList, ServerRail, UnreadDms } from "./ServerRail.tsx";
+import { clearToasts, useToasts } from "./toasts.ts";
 import { WorkspaceDrawer } from "./WorkspaceNavigation.tsx";
 
 const created_at = "2026-11-23T00:00:00Z";
@@ -822,6 +831,55 @@ describe("the rail's DM button with requests waiting", () => {
     await expect
       .element(screen.getByRole("link", { name: "Direktnachrichten" }))
       .toHaveAccessibleDescription("2 offene Anfragen");
+  });
+});
+
+describe("the direct messages' menu", () => {
+  const unread = (count: number): ReadState => ({
+    channel_id: "d1",
+    server_id: null,
+    read_message_id: null,
+    read_at: null,
+    read_order: null,
+    membership_at: created_at,
+    latest_order: 3,
+    unread_count: count,
+    mention_count: 0,
+  });
+  const everything = async () => {
+    await mount(<ServerRail activeId={undefined} dmActive={false} />);
+    await userEvent.click(tile("Direktnachrichten")!, { button: "right" });
+    await expect
+      .poll(() => document.querySelector('.menu[data-for="dms"] .menu-extra'))
+      .not.toBeNull();
+    return document.querySelector<HTMLButtonElement>(
+      '.menu[data-for="dms"] .menu-extra',
+    )!;
+  };
+  afterEach(() => clearToasts());
+
+  it("marks everything read, and Rückgängig puts it back (GEL-225)", async () => {
+    fixture.rows = [unread(2)];
+    const undo = vi.fn(() => Promise.resolve());
+    fixture.markMany = vi.fn(() => Promise.resolve(undo));
+    const entry = await everything();
+    expect(entry.textContent).toBe("Alles als gelesen markieren");
+    await userEvent.click(entry);
+    await expect
+      .poll(() =>
+        useToasts
+          .getState()
+          .toasts.map((toast) => [toast.message, toast.action?.label]),
+      )
+      .toEqual([["Alles als gelesen markiert", "Rückgängig"]]);
+    expect(fixture.markMany).toHaveBeenCalledExactlyOnceWith({ all: "all" });
+    useToasts.getState().toasts[0]!.action!.onClick();
+    expect(undo).toHaveBeenCalledOnce();
+  });
+
+  it("waits for something unread", async () => {
+    fixture.rows = [unread(0)];
+    expect((await everything()).disabled).toBe(true);
   });
 });
 

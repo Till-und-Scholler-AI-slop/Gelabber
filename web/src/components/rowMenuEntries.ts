@@ -1,6 +1,7 @@
 // What a navigation row's menu (RowMenu.tsx) offers, as data: the native
 // app lists the same entries (desktop/ui/src/screens/shell/row_menu.rs).
 import type { NotifyLevel } from "../messages/notifyLevel.ts";
+import type { UndoRead } from "../messages/readState.ts";
 import {
   LEVELS,
   MUTES,
@@ -66,7 +67,8 @@ export type NotificationMenuActions = {
   own: Snapshot;
   inherited: NotifyLevel;
   isLevel: (level: NotifyLevel | null) => boolean;
-  markRead: () => Promise<unknown>;
+  /** Resolves to its "Rückgängig". */
+  markRead: () => Promise<UndoRead>;
   mute: (minutes?: number) => Promise<unknown>;
   unmute: () => Promise<unknown>;
   setLevel: (level: NotifyLevel | null) => Promise<unknown>;

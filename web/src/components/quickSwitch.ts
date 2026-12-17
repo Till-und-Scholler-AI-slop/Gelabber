@@ -13,11 +13,13 @@ import type { PresenceStatus } from "../ws/protocol.ts";
 export type SwitchTarget =
   | { kind: "server"; serverId: string }
   | { kind: "channel"; serverId: string; channelId: string }
-  | { kind: "dm"; channelId: string };
+  | { kind: "dm"; channelId: string }
+  /** "Alles als gelesen markieren" (GEL-225). */
+  | { kind: "markEverythingRead" };
 
 export type SwitchEntry = {
   id: string;
-  kind: "server" | "text" | "voice" | "dm";
+  kind: "server" | "text" | "voice" | "dm" | "action";
   label: string;
   /** Where it is: the server of a channel. */
   detail: string | null;
@@ -33,7 +35,9 @@ const NO_BADGE: Badge = { count: 0, dot: false };
 
 /**
  * Every server, the channels of the servers whose details are loaded and
- * every direct message. The conversation open right now is left out.
+ * every direct message. The conversation open right now is left out. With
+ * something unread, "Alles als gelesen markieren" leads the entries read
+ * already.
  */
 export function switchEntries({
   servers,
@@ -41,6 +45,7 @@ export function switchEntries({
   dms,
   badges,
   current,
+  unread,
 }: {
   servers: readonly Server[];
   details: readonly ServerDetail[];
@@ -48,8 +53,19 @@ export function switchEntries({
   /** By channel id. */
   badges: ReadonlyMap<string, Badge>;
   current: string | undefined;
+  /** Something to mark read. */
+  unread: boolean;
 }): SwitchEntry[] {
   const entries: SwitchEntry[] = [];
+  if (unread)
+    entries.push({
+      id: "action:markEverythingRead",
+      kind: "action",
+      label: translate(shell, "rowMenu.markEverythingRead"),
+      detail: null,
+      target: { kind: "markEverythingRead" },
+      badge: NO_BADGE,
+    });
   for (const dm of dms) {
     if (dm.id === current) continue;
     entries.push({

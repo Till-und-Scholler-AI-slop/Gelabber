@@ -104,6 +104,7 @@ export const shell = defineCatalog(
     "rowMenu.notSaved": "Nicht gespeichert.",
     "rowMenu.markRead": "Als gelesen markieren",
     "rowMenu.markAllDmsRead": "Alle Direktnachrichten als gelesen markieren",
+    "rowMenu.markEverythingRead": "Alles als gelesen markieren",
     "rowMenu.notMarkedRead": "Nicht als gelesen markiert.",
     "rowMenu.unmute": "Stummschaltung aufheben",
     "rowMenu.mute": "Stummschalten",
@@ -140,6 +141,7 @@ export const shell = defineCatalog(
     "shortcuts.messageControls":
       "Zu Links, Reaktionen und Aktionen der Nachricht",
     "shortcuts.messageBack": "Zurück zur Nachricht",
+    "shortcuts.markUnread": "Ab dieser Nachricht als ungelesen markieren",
     "shortcuts.messageEnds": "Erste oder letzte geladene Nachricht",
     "shortcuts.messagesLeave": "Liste verlassen",
     "shortcuts.firstUnread": "Zur ersten ungelesenen Nachricht",
@@ -416,6 +418,7 @@ export const shell = defineCatalog(
     "rowMenu.notSaved": "Not saved.",
     "rowMenu.markRead": "Mark as read",
     "rowMenu.markAllDmsRead": "Mark all direct messages as read",
+    "rowMenu.markEverythingRead": "Mark everything as read",
     "rowMenu.notMarkedRead": "Not marked as read.",
     "rowMenu.unmute": "Unmute",
     "rowMenu.mute": "Mute",
@@ -451,6 +454,7 @@ export const shell = defineCatalog(
     "shortcuts.messageControls":
       "To the message's links, reactions and actions",
     "shortcuts.messageBack": "Back to the message",
+    "shortcuts.markUnread": "Mark unread from this message",
     "shortcuts.messageEnds": "First or last loaded message",
     "shortcuts.messagesLeave": "Leave the list",
     "shortcuts.firstUnread": "Jump to the first unread message",
