@@ -91,6 +91,12 @@ pub trait Backend: Send + Sync {
     fn close(&self, tag: &str, prefix: bool);
     /// Takes down everything this run showed (the app ends).
     fn clear(&self);
+    /// Whether the system holds notifications back right now (Do Not
+    /// Disturb, Focus assist): the banner waits, so the app's own message
+    /// and Live cues stay quiet too (GEL-247). Calls are not asked.
+    fn quiet(&self) -> bool {
+        false
+    }
 }
 
 /// Whether a shown tag goes with a close of `tag` (or all under it).
@@ -539,6 +545,12 @@ impl Notifier {
         }
         self.live(state, me, cx, &mut out);
         self.operator(state, me, cx, &mut out);
+        // The system holds notifications back (GEL-247): what they bring
+        // comes without a cue, as the banner would.
+        if (out.sound || out.live_sound) && self.backend.as_ref().is_some_and(|b| b.quiet()) {
+            out.sound = false;
+            out.live_sound = false;
+        }
         out.wake_in_ms = self
             .waiting
             .iter()
@@ -973,6 +985,8 @@ mod tests {
     struct Fake {
         shown: Mutex<Vec<Notice>>,
         closed: Mutex<Vec<(String, bool)>>,
+        /// The system's Do Not Disturb.
+        quiet: std::sync::atomic::AtomicBool,
     }
 
     impl Backend for Fake {
@@ -990,6 +1004,9 @@ mod tests {
             self.closed.lock().push((tag.to_owned(), prefix));
         }
         fn clear(&self) {}
+        fn quiet(&self) -> bool {
+            self.quiet.load(std::sync::atomic::Ordering::Relaxed)
+        }
     }
 
     /// A notification service that answered `known` so far.
@@ -1286,6 +1303,19 @@ mod tests {
             },
         );
         assert_eq!(fake.shown.lock().len(), 2);
+        // The system holds notifications back (GEL-247): the notice goes
+        // to it, the cue stays quiet.
+        fake.quiet.store(true, std::sync::atomic::Ordering::Relaxed);
+        st.live_started.push(start(4));
+        let out = notifier.pass(
+            &st,
+            Context {
+                now_ms: 120_000,
+                ..cx(false)
+            },
+        );
+        assert_eq!(fake.shown.lock().len(), 3);
+        assert!(!out.live_sound);
         let tag = format!("gelabber:{me}:{lounge}");
         assert_eq!(
             notifier.targets.get(&tag).map(|(_, p)| p.clone()),
@@ -1987,6 +2017,44 @@ mod tests {
         assert!(fake.shown.lock().is_empty());
         // No longer blocked, the same mention is heard in front.
         st.blocks = Some(Vec::new());
+        tap(&created(server, channel, anna, "du", &[me]));
+        let front = Context {
+            now_ms: 12_000,
+            ..cx(true)
+        };
+        assert!(notifier.pass(&st, front).sound);
+    }
+
+    /// GEL-247: while the system holds notifications back (Do Not
+    /// Disturb, Focus assist), a message plays no cue, in front or away;
+    /// the notification still goes to the system, which holds it.
+    #[test]
+    fn while_the_system_holds_notifications_a_message_plays_no_cue() {
+        use std::sync::atomic::Ordering;
+        let (mut notifier, fake) = notifier();
+        let (me, anna, server, channel, dm) = (
+            Uuid::new_v4(),
+            Uuid::new_v4(),
+            Uuid::new_v4(),
+            Uuid::new_v4(),
+            Uuid::new_v4(),
+        );
+        let st = state(me);
+        let tap = notifier.tap(Arc::new(|| {}));
+        fake.quiet.store(true, Ordering::Relaxed);
+        tap(&created(dm, dm, anna, "hallo", &[]));
+        let out = notifier.pass(&st, cx(false));
+        assert_eq!(fake.shown.lock().len(), 1);
+        assert!(!out.sound);
+        assert!(out.attention, "the taskbar still flashes");
+        tap(&created(server, channel, anna, "du", &[me]));
+        let front = Context {
+            now_ms: 6_000,
+            ..cx(true)
+        };
+        assert!(!notifier.pass(&st, front).sound);
+        // The system lets notifications through again: the cue is back.
+        fake.quiet.store(false, Ordering::Relaxed);
         tap(&created(server, channel, anna, "du", &[me]));
         let front = Context {
             now_ms: 12_000,
