@@ -35,7 +35,7 @@ pub use network::NetworkFault;
 pub use preview::{Preview, preview_detail};
 pub use store::{
     ChannelMessages, Notice, OpState, OutgoingFile, PendingMessage, SendError, SendStatus, Session,
-    SessionEnd, State, StoredSend, View, VoiceOccupant, VoiceSelf,
+    SessionEnd, State, StoredSend, Undo, View, VoiceOccupant, VoiceSelf,
 };
 
 /// Called whenever the state changes, so the interface repaints.

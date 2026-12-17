@@ -1,7 +1,9 @@
+use crate::api::READ_RESTORE_MAX;
 use crate::gateway::FocusClaim;
-use crate::models::{ClientFrame, PresenceMode, ReadTarget};
-use crate::store::Notice;
+use crate::models::{ClientFrame, PresenceMode, ReadPosition, ReadState, ReadTarget};
+use crate::store::{Notice, Undo};
 use crate::{Client, presence};
+use std::collections::HashMap;
 use std::time::{Duration, Instant};
 use uuid::Uuid;
 
@@ -41,55 +43,91 @@ impl Client {
         self.mark_target_read(format!("read:{channel}"), ReadTarget::Conversation(channel));
     }
 
-    /// "Als gelesen markieren" on a server.
-    pub fn mark_server_read(&self, server: Uuid) {
-        self.mark_target_read(format!("read:{server}"), ReadTarget::Server(server));
-    }
-
-    /// A row menu's "Als gelesen markieren" (GEL-195): op key `read:<id>`,
-    /// or `read_all` for every conversation, whose failure is a toast;
-    /// `done` shows once it went through.
-    pub fn mark_read_from_menu(&self, target: ReadTarget, done: Option<Notice>) {
+    /// "Als gelesen markieren" from a menu, the quick switcher or Shift+Esc
+    /// (GEL-195, GEL-225): op key `read:<id>`, or `read_all` for every
+    /// conversation, whose failure is a toast. Once it went through, `text`
+    /// shows with "Rückgängig", which puts back the read positions it
+    /// moved.
+    pub fn mark_read_with_undo(&self, target: ReadTarget, text: String) {
         let op = match target {
             ReadTarget::Conversation(id) | ReadTarget::Server(id) => format!("read:{id}"),
             ReadTarget::All(_) => "read_all".to_owned(),
         };
-        self.mark_target_read_then(op, target, done);
+        let before = self.with_state(|s| s.read.clone());
+        self.mark_target_read_then(op, target, move |rows| {
+            Some(Notice::Undoable {
+                text,
+                undo: Undo::Read(moved_from(&before, rows)),
+            })
+        });
     }
 
     /// Marks `target` read under the op key `op`: the notification dialog
     /// uses one without a toast and shows the failure itself.
     pub fn mark_target_read(&self, op: impl Into<String>, target: ReadTarget) {
-        self.mark_target_read_then(op.into(), target, None);
+        self.mark_target_read_then(op.into(), target, |_| None);
     }
 
-    fn mark_target_read_then(&self, op: String, target: ReadTarget, done: Option<Notice>) {
+    /// `done` gets the rows the answer moved and returns the notice to
+    /// show.
+    fn mark_target_read_then(
+        &self,
+        op: String,
+        target: ReadTarget,
+        done: impl FnOnce(&[ReadState]) -> Option<Notice> + Send + 'static,
+    ) {
         let http = self.http().clone();
-        match target {
-            ReadTarget::Conversation(channel) => self.run_then(
-                op,
-                async move { http.mark_read(channel, None).await },
-                move |s, row| {
-                    s.apply_read_states(vec![row]);
-                    if s.channels.contains_key(&channel) {
-                        s.channel_mut(channel).read_failed = false;
+        let channel = match target {
+            ReadTarget::Conversation(channel) => Some(channel),
+            _ => None,
+        };
+        self.run_then(
+            op,
+            async move {
+                match target {
+                    ReadTarget::Conversation(channel) => {
+                        http.mark_read(channel, None).await.map(|row| vec![row])
                     }
-                },
-                done,
-            ),
-            ReadTarget::Server(server) => self.run_then(
-                op,
-                async move { http.mark_server_read(server).await },
-                |s, rows| s.apply_read_states(rows),
-                done,
-            ),
-            ReadTarget::All(scope) => self.run_then(
-                op,
-                async move { http.mark_all_read(scope).await },
-                |s, rows| s.apply_read_states(rows),
-                done,
-            ),
+                    ReadTarget::Server(server) => http.mark_server_read(server).await,
+                    ReadTarget::All(scope) => http.mark_all_read(scope).await,
+                }
+            },
+            move |s, rows| {
+                let notice = done(&rows);
+                s.apply_read_states(rows);
+                if let Some(channel) = channel.filter(|c| s.channels.contains_key(c)) {
+                    s.channel_mut(channel).read_failed = false;
+                }
+                notice
+            },
+        );
+    }
+
+    /// A notice's "Rückgängig" after a mark read (GEL-225): the positions
+    /// go back as they were, op key `read_restore`, whose failure is a
+    /// toast. With nothing to put back it does nothing.
+    pub fn restore_read(&self, positions: &[ReadPosition]) {
+        for chunk in positions.chunks(READ_RESTORE_MAX) {
+            let http = self.http().clone();
+            let chunk = chunk.to_vec();
+            self.run(
+                "read_restore",
+                async move { http.restore_read(&chunk).await },
+                |s, rows| s.take_read_states(rows),
+            );
         }
+    }
+
+    /// "Als ungelesen markieren" (GEL-225): `message` and everything after
+    /// it count as unread again. Op key `unread:<channel>`, whose failure
+    /// is a toast.
+    pub fn mark_unread(&self, channel: Uuid, message: Uuid) {
+        let http = self.http().clone();
+        self.run(
+            format!("unread:{channel}"),
+            async move { http.mark_unread(channel, message).await },
+            |s, row| s.take_read_states(vec![row]),
+        );
     }
 
     // ------------------------------------------------------------------ DMs
@@ -306,4 +344,23 @@ impl Client {
     }
 
     // --------------------------------------------------------------- voice
+}
+
+/// The read positions a mark read moved away from (GEL-225): each answered
+/// row's position as `before` held it, or none when the account joined
+/// the conversation since. One `before` lacks is left as it is.
+fn moved_from(before: &HashMap<Uuid, ReadState>, after: &[ReadState]) -> Vec<ReadPosition> {
+    after
+        .iter()
+        .filter_map(|row| {
+            let old = before.get(&row.channel_id)?;
+            let read_order = old
+                .read_order
+                .filter(|_| old.membership_at == row.membership_at);
+            (read_order != row.read_order).then_some(ReadPosition {
+                channel_id: row.channel_id,
+                read_order,
+            })
+        })
+        .collect()
 }

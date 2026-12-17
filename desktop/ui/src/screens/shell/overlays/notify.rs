@@ -421,6 +421,20 @@ pub(crate) fn has_unread(s: &gelabber_client::State, target: &Target) -> bool {
     })
 }
 
+/// Whether any conversation has anything unread, muted or not.
+pub(crate) fn anything_unread(s: &gelabber_client::State) -> bool {
+    s.read.values().any(|r| r.unread_count > 0)
+}
+
+/// "Alles als gelesen markieren" (GEL-225): every conversation, then the
+/// notice with "Rückgängig".
+pub(crate) fn mark_everything_read(client: &gelabber_client::Client) {
+    client.mark_read_with_undo(
+        ReadTarget::All(ReadScope::All),
+        texts::done_everything_read().into(),
+    );
+}
+
 pub(crate) fn setting_target(target: &Target) -> SettingTarget {
     match target.scope {
         SettingScope::Server => SettingTarget::Server(target.id),

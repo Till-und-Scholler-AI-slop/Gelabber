@@ -177,7 +177,7 @@ fn a_menu_change_confirms_only_once_saved() {
     };
     let done = |id| Notice::Undoable {
         text: "#spiele stummgeschaltet, bis du es aufhebst".into(),
-        before: before(id),
+        undo: crate::Undo::Notifications(before(id)),
     };
     let notices = parking_lot::Mutex::new(Vec::new());
     for (count, id) in [(1, Uuid::from_u128(6)), (2, Uuid::from_u128(5))] {
@@ -199,6 +199,137 @@ fn a_menu_change_confirms_only_once_saved() {
                 if *saved == done(Uuid::from_u128(5))
         ),
         "{notices:?}"
+    );
+}
+
+/// A read row as `GET /messages/unread` and the marks answer it.
+fn read_row(channel: u128, read: Option<i64>, joined: &str) -> serde_json::Value {
+    serde_json::json!({
+        "channel_id": Uuid::from_u128(channel), "server_id": Uuid::from_u128(6),
+        "read_message_id": read.map(|r| Uuid::from_u128(1000 + r as u128)),
+        "read_at": "2026-12-17T10:00:00Z", "read_order": read,
+        "membership_at": joined, "latest_order": 10,
+        "unread_count": read.map_or(10, |r| 10 - r), "mention_count": 0,
+    })
+}
+
+const JOINED: &str = "2026-10-01T00:00:00Z";
+const REJOINED: &str = "2026-12-01T00:00:00Z";
+
+/// "Als gelesen markieren" with "Rückgängig" (GEL-225): the notice holds
+/// the positions the answer moved, as they were before; undone, they come
+/// back as the server answers, even though they are behind.
+#[test]
+fn a_mark_read_is_undone_to_the_positions_before() {
+    let (url, seen) = routes(|line| {
+        if line.starts_with("PUT /api/servers/00000000-0000-0000-0000-000000000006/read ") {
+            let rows = [
+                read_row(2, Some(10), JOINED),
+                // Joined again since: no position to go back to.
+                read_row(3, Some(10), REJOINED),
+                // Not known here: left as it is.
+                read_row(4, Some(10), JOINED),
+                // Did not move.
+                read_row(5, Some(9), JOINED),
+            ];
+            ("200 OK", serde_json::json!(rows).to_string())
+        } else if line.starts_with("PUT /api/messages/read-restore ") {
+            (
+                "200 OK",
+                serde_json::json!([read_row(2, Some(3), JOINED)]).to_string(),
+            )
+        } else {
+            ("200 OK", "[]".to_owned())
+        }
+    });
+    let client = Client::new(&url).unwrap();
+    let cached = [
+        read_row(2, Some(3), JOINED),
+        read_row(3, Some(8), JOINED),
+        read_row(5, Some(9), JOINED),
+    ];
+    client.write(|s| {
+        s.replace_read_states(cached.map(|r| serde_json::from_value(r).unwrap()).to_vec())
+    });
+    client.mark_read_with_undo(
+        ReadTarget::Server(Uuid::from_u128(6)),
+        "Wohnzimmer als gelesen markiert".into(),
+    );
+    let notices = parking_lot::Mutex::new(Vec::new());
+    wait("the notice", || {
+        notices.lock().extend(client.take_notices());
+        !notices.lock().is_empty()
+    });
+    let position = |channel, read_order| ReadPosition {
+        channel_id: Uuid::from_u128(channel),
+        read_order,
+    };
+    let before = vec![position(2, Some(3)), position(3, None)];
+    assert_eq!(
+        notices.into_inner(),
+        [Notice::Undoable {
+            text: "Wohnzimmer als gelesen markiert".into(),
+            undo: crate::Undo::Read(before.clone()),
+        }]
+    );
+    let read = |channel| client.with_state(|s| s.read[&Uuid::from_u128(channel)].read_order);
+    assert_eq!(read(2), Some(10));
+
+    client.restore_read(&before);
+    wait("the position back", || read(2) == Some(3));
+    assert!(
+        seen.lock()
+            .iter()
+            .any(|l| l.starts_with("PUT /api/messages/read-restore ")),
+        "{:?}",
+        seen.lock()
+    );
+    // Nothing to put back: no request.
+    let asked = seen.lock().len();
+    client.restore_read(&[]);
+    assert_eq!(seen.lock().len(), asked);
+}
+
+/// "Als ungelesen markieren" (GEL-225) takes the answer as it is, behind
+/// the position held; a refusal says the read status was not saved.
+#[test]
+fn mark_unread_moves_the_position_back() {
+    let (url, _) = routes(|line| {
+        if line.starts_with("PUT /api/channels/00000000-0000-0000-0000-000000000002/unread ") {
+            ("200 OK", read_row(2, Some(3), JOINED).to_string())
+        } else {
+            (
+                "404 Not Found",
+                r#"{"error":"not_found","message":"weg"}"#.to_owned(),
+            )
+        }
+    });
+    let client = Client::new(&url).unwrap();
+    client.write(|s| {
+        s.replace_read_states(vec![
+            serde_json::from_value(read_row(2, Some(10), JOINED)).unwrap(),
+        ])
+    });
+    client.mark_unread(Uuid::from_u128(2), Uuid::from_u128(1004));
+    let read = || client.with_state(|s| s.read[&Uuid::from_u128(2)].read_order);
+    wait("the position back", || read() == Some(3));
+
+    client.mark_unread(Uuid::from_u128(9), Uuid::from_u128(1004));
+    let notices = parking_lot::Mutex::new(Vec::new());
+    wait("the error", || {
+        notices.lock().extend(client.take_notices());
+        !notices.lock().is_empty()
+    });
+    assert!(
+        matches!(
+            notices.lock().as_slice(),
+            [Notice::Failed {
+                failed: "Lesestatus nicht gespeichert.",
+                ..
+            }]
+        ),
+        "{:?}",
+        notices.lock()
     );
 }
 

@@ -10,6 +10,9 @@ use uuid::Uuid;
 use crate::http::{ApiError, Http, encode_component, query};
 use crate::models::*;
 
+/// The positions one `PUT /messages/read-restore` takes.
+pub const READ_RESTORE_MAX: usize = 500;
+
 type Result<T> = std::result::Result<T, ApiError>;
 
 /// The body of a kick or a ban.
@@ -1129,6 +1132,28 @@ impl Http {
         self.send(Method::PUT, "/messages/read-all", &json!({"scope": scope}))
             .await
             .map(|Lenient(v)| v)
+    }
+
+    /// Sets the read position to just before `message` (GEL-225).
+    pub async fn mark_unread(&self, channel: Uuid, message: Uuid) -> Result<ReadState> {
+        self.send(
+            Method::PUT,
+            &format!("/channels/{channel}/unread"),
+            &json!({"message_id": message}),
+        )
+        .await
+    }
+
+    /// Puts read positions back, at most [`READ_RESTORE_MAX`]: the rows
+    /// that changed (GEL-225).
+    pub async fn restore_read(&self, positions: &[ReadPosition]) -> Result<Vec<ReadState>> {
+        self.send(
+            Method::PUT,
+            "/messages/read-restore",
+            &json!({"positions": positions}),
+        )
+        .await
+        .map(|Lenient(v)| v)
     }
 
     // --------------------------------------------- notification settings

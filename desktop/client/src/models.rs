@@ -2045,6 +2045,14 @@ pub enum ReadScope {
     Dms,
 }
 
+/// A read position to put back (`PUT /messages/read-restore`, GEL-225):
+/// the newest message up to `read_order`, `None` for no position.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+pub struct ReadPosition {
+    pub channel_id: Uuid,
+    pub read_order: Option<i64>,
+}
+
 /// What "Als gelesen markieren" marks: one conversation, a server's
 /// channels, or every conversation of a scope.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
