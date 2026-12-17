@@ -50,8 +50,9 @@
   flex-wrap: wrap;
   align-items: center;
   gap: 0 4px;
+  margin-top: 2px;
   color: var(--lr-muted);
-  font-size: 14px;
+  font-size: 13px;
 }
 .profile-card__username > span:first-child {
   min-width: 0;

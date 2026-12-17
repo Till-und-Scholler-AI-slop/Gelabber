@@ -3,11 +3,12 @@
 //! current one, is saved with the account, so the dialog comes back on no
 //! device.
 
+use std::cell::Cell;
+
 use egui::Ui;
 use gelabber_i18n::{auth, common, settings as texts};
 use uuid::Uuid;
 
-use super::overlays::row;
 use crate::app::AppCtx;
 use crate::rules::{Failure, FormErrors, field_message};
 use crate::screens::auth::form_error;
@@ -64,7 +65,8 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx, s: &mut State, ready: bool) {
                 .from_failure(&Failure::from_api(&error), &["username"]);
         }
     }
-    let (mut save, mut keep) = (false, false);
+    let (save, keep) = (Cell::new(false), Cell::new(false));
+    let saving = s.saving;
     let output = Modal::new("username-prompt", auth::username_prompt_title()).show(
         &ctx,
         |ui| {
@@ -85,33 +87,49 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx, s: &mut State, ready: bool) {
             if field.response.changed() {
                 s.errors.clear_field("username");
             }
-            ui.add_space(space::S5);
-            form_error(ui, &s.errors);
-            row(ui, 36.0, 8.0, |ui| {
-                save = ui
-                    .add(
-                        Button::new(common::save())
-                            .primary()
-                            .pending(s.saving.then_some(texts::profile_saving())),
-                    )
-                    .clicked();
-                keep = ui
-                    .add(
-                        Button::new(&auth::username_prompt_keep(&current))
-                            .ghost()
-                            .disabled(s.saving),
-                    )
-                    .clicked();
-            });
-            save |= field.submitted;
+            if s.errors.form.is_some() {
+                ui.add_space(space::S5);
+                form_error(ui, &s.errors);
+            }
+            if field.submitted {
+                save.set(true);
+            }
         },
-        None,
+        Some(&mut |ui: &mut Ui| {
+            // "Behalten" first in the Tab order, the pair at the right end.
+            let label = auth::username_prompt_keep(&current);
+            let saving_label = saving.then_some(texts::profile_saving());
+            let width = |label: &str, style: text::TextStyle| {
+                let color = Theme::of(ui.ctx()).c.text;
+                text::Block::single(ui, label, style, color).width() + 34.0
+            };
+            let total = width(&label, text::UI)
+                + 8.0
+                + width(
+                    saving_label.unwrap_or(common::save()),
+                    text::UI.weight(600.0),
+                );
+            ui.allocate_ui_with_layout(
+                egui::vec2(total, 36.0),
+                egui::Layout::left_to_right(egui::Align::Center),
+                |ui| {
+                    let button = Button::new(&label).ghost().disabled(saving);
+                    if ui.add(button).clicked() {
+                        keep.set(true);
+                    }
+                    let button = Button::new(common::save()).primary().pending(saving_label);
+                    if ui.add(button).clicked() {
+                        save.set(true);
+                    }
+                },
+            );
+        }),
     );
     // A save on its way is neither sent twice nor taken back.
     if s.saving {
         return;
     }
-    if save {
+    if save.get() {
         match validate(&s.typed) {
             Some(code) => s
                 .errors
@@ -127,7 +145,7 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx, s: &mut State, ready: bool) {
                 }
             }
         }
-    } else if keep || output.close_requested {
+    } else if keep.get() || output.close_requested {
         s.kept = true;
         app.client.keep_username();
     }
