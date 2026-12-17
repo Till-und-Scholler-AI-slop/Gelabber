@@ -210,6 +210,60 @@ it("saves the limit and the words as the server stores them (GEL-154)", async ()
     });
 });
 
+it("saves the default notifications at once, Alle Nachrichten as all (GEL-203)", async () => {
+  const patches: unknown[] = [];
+  const manager = {
+    ...SERVER,
+    permissions: ["manage_server" as const],
+    default_notify_level: "mentions" as const,
+  };
+  vi.stubGlobal(
+    "fetch",
+    vi.fn((input: RequestInfo | URL, init: RequestInit = {}) => {
+      const path = new URL(String(input), location.href).pathname;
+      let body: unknown = { csrf_token: "csrf" };
+      if (path === "/api/servers/s1/invites") body = [];
+      if (path === "/api/servers/s1/safety")
+        body = {
+          mention_limit: null,
+          blocked_name_words: [],
+          wait_minutes: null,
+          min_account_age_days: null,
+          flagged_members: [],
+        };
+      if (path === "/api/servers/s1" && init.method === "PATCH") {
+        const sent = JSON.parse(String(init.body)) as object;
+        patches.push(sent);
+        body = { ...manager, ...sent };
+      }
+      return Promise.resolve(
+        new Response(JSON.stringify(body), {
+          status: 200,
+          headers: { "Content-Type": "application/json" },
+        }),
+      );
+    }),
+  );
+  await open(manager);
+  const choice = page.getByRole("group", {
+    name: "Standard-Benachrichtigungen",
+  });
+  const all = choice.getByRole("radio", { name: "Alle Nachrichten" });
+
+  await expect
+    .element(choice.getByRole("radio", { name: "Nur @Erwähnungen" }))
+    .toBeChecked();
+  await expect
+    .element(choice)
+    .toHaveAccessibleDescription(
+      "Für Mitglieder ohne eigene Einstellung für diesen Server: Push, Zähler und Hinweise folgen dieser Stufe.",
+    );
+  await all.click();
+
+  await expect.element(all).toBeChecked();
+  await expect.poll(() => patches).toEqual([{ default_notify_level: "all" }]);
+});
+
 // GEL-157: new members wait, and young accounts with them.
 it("saves the waiting period and the account age, Aus as null (GEL-157)", async () => {
   const puts = stubSafety((sent) => [

@@ -3,6 +3,7 @@
 // does not know, from a newer server, still reads as a sentence.
 
 import { translate, type Catalog, type ParamValue } from "../i18n/catalog.ts";
+import { notifications } from "../i18n/catalogs/notifications.ts";
 import { serverSettings } from "../i18n/catalogs/serverSettings.ts";
 import { formatUntil } from "../i18n/format.ts";
 import { PERMISSIONS } from "./permissions.ts";
@@ -86,6 +87,12 @@ const permissionName = (permission: string) => {
   return key ? t(key) : permission;
 };
 
+/** "Alle Nachrichten" for a server's default (GEL-203), else the value. */
+const notifyLevelName = (level: string) =>
+  level === "all" || level === "mentions"
+    ? translate(notifications, `level.${level}`)
+    : level;
+
 /** "5 Minuten" for a choice the Safety section offers, else the number. */
 const choiceName = (prefix: "safety.wait" | "safety.age") => (n: number) => {
   const key = `${prefix}${n}`;
@@ -119,6 +126,10 @@ const FIELDS: Record<string, Field> = {
   min_account_age_days: {
     label: "audit.field.minAccountAgeDays",
     amount: choiceName("safety.age"),
+  },
+  default_notify_level: {
+    label: "audit.field.defaultNotifyLevel",
+    name: notifyLevelName,
   },
 };
 

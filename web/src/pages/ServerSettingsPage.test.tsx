@@ -548,7 +548,13 @@ describe("roles editor", () => {
     ]);
     expect(html).toContain("<h3>Alle Mitglieder</h3>");
     expect(html).not.toContain("Rolle löschen");
-    expect(html).not.toContain('type="radio"');
+    // Allgemein has radios of its own (GEL-203); the roles editor none.
+    expect(
+      html.slice(
+        html.indexOf('id="server-settings-rollen"'),
+        html.indexOf('id="server-settings-einladungen"'),
+      ),
+    ).not.toContain('type="radio"');
     expect(html).not.toContain('id="role-name-');
     const rows = switches(html);
     expect(rows.map((row) => row.checked)).toEqual([
@@ -1319,12 +1325,14 @@ describe("server settings Verzeichnis", () => {
     expect(html).toContain("31 / 300 Zeichen");
     expect(html).toMatch(/<option value="de" lang="de" selected="">Deutsch/);
     expect(html).toContain(">English</option>");
-    const radios = [...html.matchAll(/<input type="radio"[^>]*>/g)].map(
-      ([input]) => [
-        input.match(/value="([^"]+)"/)?.[1],
-        input.includes('checked=""'),
-      ],
-    );
+    const radios = [
+      ...html
+        .slice(html.indexOf('id="server-settings-verzeichnis"'))
+        .matchAll(/<input type="radio"[^>]*>/g),
+    ].map(([input]) => [
+      input.match(/value="([^"]+)"/)?.[1],
+      input.includes('checked=""'),
+    ]);
     expect(radios).toEqual([
       ["open", false],
       ["request", true],

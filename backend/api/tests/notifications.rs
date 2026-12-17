@@ -492,6 +492,40 @@ async fn a_channel_setting_overrides_its_server_and_inherit_falls_back(pool: PgP
     assert_eq!(listed.body.as_array().unwrap().len(), 1, "{}", listed.body);
 }
 
+/// Without a setting of their own a member has the server's default level
+/// (GEL-203); "all" on the server is a setting like any other and wins
+/// over a default of "mentions", and a channel's own wins over both.
+#[sqlx::test]
+async fn the_server_default_ends_the_chain_of_levels(pool: PgPool) {
+    let World {
+        mut a,
+        mut b,
+        server,
+        channel,
+    } = setup(&pool).await;
+    let r = a
+        .send(
+            Method::PATCH,
+            &format!("/api/servers/{server}"),
+            Some(json!({"default_notify_level": "mentions"})),
+        )
+        .await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.body);
+    assert_eq!(row(&mut b, &channel).await["level"], "mentions");
+
+    let server_path = format!("/api/servers/{server}/notification-settings");
+    let channel_path = format!("/api/channels/{channel}/notification-settings");
+    let (status, body) = set(&mut b, &server_path, json!({"level": "all"})).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["level"], "all");
+    assert_eq!(row(&mut b, &channel).await["level"], "all");
+    set(&mut b, &channel_path, json!({"level": "none"})).await;
+    assert_eq!(row(&mut b, &channel).await["level"], "none");
+    set(&mut b, &channel_path, json!({"level": null})).await;
+    set(&mut b, &server_path, json!({"level": null})).await;
+    assert_eq!(row(&mut b, &channel).await["level"], "mentions");
+}
+
 #[sqlx::test]
 async fn a_mute_ends_on_the_server_clock(pool: PgPool) {
     let World {

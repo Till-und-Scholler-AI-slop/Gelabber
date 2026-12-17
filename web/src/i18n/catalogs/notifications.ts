@@ -106,6 +106,7 @@ export const notifications = defineCatalog(
     "level.none": "Nichts",
     "level.none.hint": "Keine Benachrichtigungen, kein Zähler",
     "level.inherit": "Wie der Server ({level})",
+    "level.serverDefault": "Server-Standard: {level}",
 
     "muted.until": "Stumm bis {until}",
     "muted.untilUnmuted": "Stumm, bis du es aufhebst",
@@ -217,6 +218,7 @@ export const notifications = defineCatalog(
     "level.none": "Nothing",
     "level.none.hint": "No notifications, no count",
     "level.inherit": "Same as the server ({level})",
+    "level.serverDefault": "Server default: {level}",
 
     "muted.until": "Muted until {until}",
     "muted.untilUnmuted": "Muted until you unmute",

@@ -16,7 +16,7 @@ import "./notificationSettings.css";
 import {
   LEVELS,
   MUTES,
-  levelName,
+  inheritLabel,
   mutedLine,
   useNotificationActions,
 } from "./notificationActions.ts";
@@ -60,6 +60,7 @@ export function NotificationSettingsForm({
   const t = useT(notifications);
   const tc = useT(common);
   const actions = useNotificationActions(target);
+  const inherit = inheritLabel(target, actions.inherited);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -131,13 +132,11 @@ export function NotificationSettingsForm({
           <legend className="mb-1 text-sm font-semibold">
             {t("dialog.levelLegend")}
           </legend>
-          {target.serverId ? (
+          {inherit ? (
             <LevelOption
               name={target.id}
               checked={actions.isLevel(null)}
-              label={t("level.inherit", {
-                level: levelName(actions.inherited),
-              })}
+              label={inherit}
               onChange={() => void save(actions.setLevel(null))}
             />
           ) : null}

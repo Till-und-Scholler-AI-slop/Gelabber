@@ -77,7 +77,9 @@ pub struct View {
 pub fn failure_text(op: &str) -> Option<&'static str> {
     let kind = op.split_once(':').map_or(op, |(kind, _)| kind);
     Some(match kind {
-        "server_update" | "member_permissions" => servers::error_server_not_saved(),
+        "server_update" | "member_permissions" | "default_notify_level" => {
+            servers::error_server_not_saved()
+        }
         "delete_server" => servers::error_server_not_deleted(),
         "leave" => servers::error_server_not_left(),
         "create_category" => servers::error_category_not_created(),

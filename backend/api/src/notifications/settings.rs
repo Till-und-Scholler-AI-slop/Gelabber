@@ -2,12 +2,13 @@
 //! and `PUT /api/channels/{id}/notification-settings`.
 //!
 //! A setting is stored as given: `level` NULL inherits (a channel its
-//! server's, a server or DM `all`). A mute is `muted` with an optional end
+//! server's, a server its default level, GEL-203; a DM `all`). A mute is `muted` with an optional end
 //! the server computes from `mute_minutes`, so a client clock cannot shorten
 //! or stretch it. A server's setting also holds `voice` (#616): a push when
 //! someone starts a call there, off unless asked for. A row that inherits,
 //! is not muted and asks for no voice push is deleted. Every change goes to
-//! the account's other sockets (`ns`), which fetch again.
+//! the account's other sockets (`ns`), which fetch again; a change of a
+//! server's default level to every member's.
 
 use axum::{
     Router,
@@ -173,4 +174,35 @@ async fn store(
         tracing::debug!(error = error.code(), "notification settings not announced");
     }
     Ok(Json(setting))
+}
+
+/// After a server's default level changed (GEL-203): every member's sockets
+/// fetch their settings and unread rows again, whose levels follow it. In
+/// the background, best effort, one frame per member.
+pub fn announce_server_default(state: &AppState, server: Uuid) {
+    let state = state.clone();
+    tokio::spawn(async move {
+        let members: Vec<Uuid> =
+            match sqlx::query_scalar("SELECT user_id FROM server_members WHERE server_id=$1")
+                .bind(server)
+                .fetch_all(&state.db)
+                .await
+            {
+                Ok(members) => members,
+                Err(error) => {
+                    tracing::warn!(%error, %server, "server default level not announced");
+                    return;
+                }
+            };
+        for user in members {
+            if let Err(error) = state
+                .gateway
+                .publish_user(user, &UserFrame::NotificationSettings)
+                .await
+            {
+                tracing::debug!(error = error.code(), "server default level not announced");
+                return;
+            }
+        }
+    });
 }

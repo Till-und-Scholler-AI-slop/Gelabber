@@ -290,11 +290,17 @@ describe("whether a new Live is announced", () => {
       id: string,
       setting: Partial<NotificationSetting>,
     ): NotificationSetting => ({ ...unset, scope, id, ...setting });
+    let defaultLevel: "all" | "mentions" = "all";
     const announced = (settings: NotificationSetting[] | undefined) =>
       liveNoticeDecision({
         ...base,
         now,
-        setting: liveNoticeSetting(settings, "srv", "lounge", now),
+        setting: liveNoticeSetting(
+          settings,
+          { id: "srv", defaultLevel },
+          "lounge",
+          now,
+        ),
       }).toast;
     // Nothing set, or not loaded yet: announced.
     expect(announced([])).toBe(true);
@@ -322,6 +328,11 @@ describe("whether a new Live is announced", () => {
     expect(announced([row("server", "srv", { level: "mentions" })])).toBe(
       false,
     );
+    // Without either, the server's default does (GEL-203).
+    defaultLevel = "mentions";
+    expect(announced([])).toBe(false);
+    expect(announced([row("server", "srv", { level: "all" })])).toBe(true);
+    defaultLevel = "all";
     // A mute of the voice channel holds as one of the server's does.
     expect(
       announced([row("channel", "lounge", { level: "all", muted: true })]),

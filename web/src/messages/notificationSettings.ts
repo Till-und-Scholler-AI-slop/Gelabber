@@ -26,7 +26,8 @@ export type NotificationScope = "server" | "channel";
 export type NotificationSetting = {
   scope: NotificationScope;
   id: string;
-  /** null: as the server (a channel) or "all" (a server). */
+  /** null: as the server (a channel) or the server's default (a server,
+   * GEL-203). */
   level: NotifyLevel | null;
   muted: boolean;
   muted_until: string | null;
@@ -90,27 +91,28 @@ export function settingOf(
 
 /** The effective level and mute of a conversation without an unread row
  * yet, in the shape of an unread row's, as the server works them out: the
- * conversation's own level, else its server's, else "all"; muted while its
+ * conversation's own level, else its server's, else the server's default
+ * (GEL-203), "all" for a DM; muted while its
  * own mute or its server's holds at `now`. A DM has no server. Unknown
  * settings: undefined. */
 export function conversationSetting(
   settings: readonly NotificationSetting[] | undefined,
   channelId: string,
-  serverId: string | null,
+  inServer: { id: string; defaultLevel: NotifyLevel } | null,
   now: number,
 ):
   | { level: NotifyLevel; muted: boolean; muted_until: string | null }
   | undefined {
   if (!settings) return undefined;
   const own = settingOf(settings, "channel", channelId);
-  const server = serverId ? settingOf(settings, "server", serverId) : null;
+  const server = inServer ? settingOf(settings, "server", inServer.id) : null;
   const holding = [own, server].filter(
     (setting): setting is NotificationSetting =>
       !!setting && isMuted(setting, now),
   );
   const ends = holding.map((setting) => setting.muted_until);
   return {
-    level: own.level ?? server?.level ?? "all",
+    level: own.level ?? server?.level ?? inServer?.defaultLevel ?? "all",
     muted: holding.length > 0,
     muted_until:
       holding.length === 0 || ends.includes(null)

@@ -199,7 +199,8 @@ async fn stage<'a>(
     let url = icon.as_ref().map(|(url, _)| url.as_str());
     let server = sqlx::query_as::<_, ServerRow>(
         "UPDATE servers SET icon_url = $2, updated_at = now() WHERE id = $1 \
-         RETURNING id, name, owner_id, member_permissions, icon_url, created_at",
+         RETURNING id, name, owner_id, member_permissions, icon_url, created_at, \
+         default_notify_level",
     )
     .bind(server_id)
     .bind(url)

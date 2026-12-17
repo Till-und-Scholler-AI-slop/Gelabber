@@ -1606,7 +1606,7 @@ pub(crate) async fn attachments_ready(state: &AppState, message_id: Uuid) -> Res
 pub(crate) enum MessagingChannel {
     /// The caller is a member who sees the channel ([`Membership::sees`]).
     Server {
-        member: Membership,
+        member: Box<Membership>,
         channel: channel::Channel,
     },
     Dm {
@@ -1714,7 +1714,10 @@ fn server_channel(
     channel: channel::Channel,
 ) -> Result<MessagingChannel, ApiError> {
     if member.sees(&channel) {
-        Ok(MessagingChannel::Server { member, channel })
+        Ok(MessagingChannel::Server {
+            member: Box::new(member),
+            channel,
+        })
     } else {
         Err(ApiError::NotFound)
     }

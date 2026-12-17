@@ -25,6 +25,9 @@ export const serverSettings = defineCatalog(
     "general.nameLabel": "Servername",
     "general.saving": "Speichert…",
     "general.unchanged": "Keine Änderungen.",
+    "general.notifyLabel": "Standard-Benachrichtigungen",
+    "general.notifyHint":
+      "Für Mitglieder ohne eigene Einstellung für diesen Server: Push, Zähler und Hinweise folgen dieser Stufe.",
     "icon.upload": "Bild hochladen",
     "icon.uploading": "Lädt hoch…",
     "icon.removing": "Entfernt…",
@@ -416,6 +419,7 @@ export const serverSettings = defineCatalog(
     "audit.field.blockedNameWords": "Gesperrte Wörter in Namen",
     "audit.field.waitMinutes": "Wartezeit für neue Mitglieder",
     "audit.field.minAccountAgeDays": "Mindestalter des Kontos",
+    "audit.field.defaultNotifyLevel": "Standard-Benachrichtigungen",
 
     "danger.ownerHint":
       "Löscht Kanäle, Kategorien, Nachrichten, Einladungen und Mitgliedschaften endgültig.",
@@ -522,6 +526,9 @@ export const serverSettings = defineCatalog(
     "general.nameLabel": "Server name",
     "general.saving": "Saving…",
     "general.unchanged": "No changes.",
+    "general.notifyLabel": "Default notifications",
+    "general.notifyHint":
+      "For members without their own setting for this server: push, badges and pop-ups follow this level.",
     "icon.upload": "Upload picture",
     "icon.uploading": "Uploading…",
     "icon.removing": "Removing…",
@@ -887,6 +894,7 @@ export const serverSettings = defineCatalog(
     "audit.field.blockedNameWords": "Blocked words in names",
     "audit.field.waitMinutes": "Waiting period for new members",
     "audit.field.minAccountAgeDays": "Minimum account age",
+    "audit.field.defaultNotifyLevel": "Default notifications",
 
     "danger.ownerHint":
       "Permanently deletes channels, categories, messages, invites and memberships.",

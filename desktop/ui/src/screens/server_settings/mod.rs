@@ -18,7 +18,8 @@ use std::sync::Arc;
 
 use egui::{Color32, Id, Rect, Sense, Ui, UiBuilder, pos2, vec2};
 use gelabber_client::{
-    ApiError, Ban, Invite, OpState, Permission, Role, Server, ServerDetail, ServerPatch,
+    ApiError, Ban, Invite, NotificationLevel, OpState, Permission, Role, Server, ServerDetail,
+    ServerPatch,
 };
 use gelabber_i18n::{Text, common, server_settings as texts};
 use parking_lot::Mutex;
@@ -200,6 +201,8 @@ struct State {
     name_errors: FormErrors,
     name_status: Status,
     saving_name: bool,
+    /// The default notification level picked, shown while its save runs.
+    notify_pick: Option<NotificationLevel>,
     icon_status: Status,
     icon: Load<gelabber_client::Server>,
     icon_removing: bool,
@@ -1201,7 +1204,7 @@ fn general(ui: &mut Ui, app: &mut AppCtx, s: &mut State, detail: &ServerDetail) 
                         id,
                         ServerPatch {
                             name: Some(name.clone()),
-                            member_permissions: None,
+                            ..Default::default()
                         },
                     );
                 }
@@ -1209,7 +1212,58 @@ fn general(ui: &mut Ui, app: &mut AppCtx, s: &mut State, detail: &ServerDetail) 
         }
         // The web form has no form ref, so focus stays where it was.
         s.name_errors.focus = None;
+        ui.add_space(crate::theme::space::S5);
+        default_notifications(ui, app, s, &detail.server);
     });
+}
+
+/// The level members without their own setting for this server get
+/// (GEL-203), saved as it is picked; a failure is the toast of a server
+/// that was not saved, and the saved level shows again.
+fn default_notifications(ui: &mut Ui, app: &mut AppCtx, s: &mut State, server: &Server) {
+    use gelabber_i18n::notifications as levels;
+    let c = Theme::of(ui.ctx()).c;
+    let op = format!("default_notify_level:{}", server.id);
+    let saving = app
+        .client
+        .with_state(|st| matches!(st.op(&op), Some(OpState::Pending)));
+    if !saving {
+        s.notify_pick = None;
+    }
+    let shown = s.notify_pick.unwrap_or_else(|| server.default_level());
+    let line = crate::widgets::field::layout_unit(text::UI.line_px());
+    controls::paint(
+        ui,
+        ui.cursor().min,
+        texts::general_notify_label(),
+        text::UI,
+        c.text,
+    );
+    ui.add_space(line + crate::theme::space::S1_5);
+    let w = ui.available_width();
+    controls::paragraph(ui, texts::general_notify_hint(), text::META, c.muted, w);
+    ui.add_space(crate::theme::space::S2);
+    let disabled = saving || !server.can(Permission::ManageServer);
+    let choices = [
+        (NotificationLevel::All, levels::level_all()),
+        (NotificationLevel::Mentions, levels::level_mentions()),
+    ];
+    for (i, (level, label)) in choices.into_iter().enumerate() {
+        if i > 0 {
+            ui.add_space(crate::theme::space::S2);
+        }
+        // The notification dialog's card, as Beitritt in Verzeichnis.
+        if crate::screens::shell::overlays::notify::radio_card(
+            ui,
+            label,
+            None,
+            shown == level,
+            disabled,
+        ) {
+            s.notify_pick = Some(level);
+            app.client.set_default_notify_level(server.id, level);
+        }
+    }
 }
 
 fn list_top(ui: &mut Ui) {
@@ -3366,6 +3420,49 @@ mod tests {
                 "wait_minutes": null, "min_account_age_days": null
             })
         );
+    }
+
+    /// GEL-203: Allgemein holds the server's default notification level,
+    /// saved as it is picked and shown as the server answered.
+    #[test]
+    fn the_default_notification_level_is_saved_as_picked() {
+        use crate::app::testkit::{FakeApi, HOME, Reply, click, launcher, wait_for, workspace};
+        use egui::accesskit::Toggled;
+        use egui_kittest::kittest::{NodeT, Queryable};
+        let _config = crate::platform::paths::testing::TempConfig::new("server-settings-notify");
+        let log = Log::default();
+        let seen = log.clone();
+        let api = FakeApi::start(true, move |method, path, body| {
+            if (method, path) == ("PATCH", format!("/servers/{HOME}").as_str()) {
+                seen.lock().push((method.into(), path.into(), body.into()));
+                let mut server = workspace("GET", "/servers")?.body[0].clone();
+                server["default_notify_level"] = "mentions".into();
+                return Some(Reply::json(server));
+            }
+            workspace(method, path)
+        });
+        let mut harness = launcher(&api, &format!("/s/{HOME}/settings"));
+        let toggled = |h: &egui_kittest::Harness<'_, crate::setup::Launcher>, label: &str| {
+            h.query_by_label(label)
+                .and_then(|n| n.accesskit_node().toggled())
+        };
+        wait_for(&mut harness, "the default level", |h| {
+            toggled(h, "Alle Nachrichten") == Some(Toggled::True)
+        });
+        assert_eq!(toggled(&harness, "Nur @Erwähnungen"), Some(Toggled::False));
+        click(&mut harness, "Nur @Erwähnungen");
+        let path = format!("/servers/{HOME}");
+        wait_for(&mut harness, "the answer", |h| {
+            toggled(h, "Nur @Erwähnungen") == Some(Toggled::True)
+                && !logged(&log, "PATCH", &path).is_empty()
+        });
+        let sent: serde_json::Value =
+            serde_json::from_str(&logged(&log, "PATCH", &path)[0]).unwrap();
+        assert_eq!(
+            sent,
+            serde_json::json!({"default_notify_level": "mentions"})
+        );
+        assert_eq!(toggled(&harness, "Alle Nachrichten"), Some(Toggled::False));
     }
 
     /// Raid protection (GEL-157): the waits the server holds are chosen,

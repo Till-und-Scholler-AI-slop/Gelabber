@@ -52,7 +52,7 @@ export function confirmedActions(
       done(
         translate(notifications, "done.level", {
           name,
-          level: levelHint(Boolean(target.serverId), level, actions.inherited),
+          level: levelHint(target, level, actions.inherited),
         }),
       );
     },

@@ -1031,8 +1031,24 @@ async fn crowd(pool: &PgPool, server: &str, total: i64) {
     .unwrap();
 }
 
+/// Sets the server's default level (GEL-203) as its owner.
+async fn default_level(owner: &mut Client, server: &str, level: &str) {
+    let r = owner
+        .send(
+            Method::PATCH,
+            &format!("/api/servers/{server}"),
+            Some(json!({ "default_notify_level": level })),
+        )
+        .await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.body);
+}
+
+/// The server's default level (GEL-203), not its size, is the level of a
+/// member without a setting of their own: at "mentions" a message that
+/// names nobody pushes only to who chose "all" for the server or the
+/// channel.
 #[sqlx::test]
-async fn a_large_server_pushes_ordinary_messages_only_where_someone_chose_all(pool: PgPool) {
+async fn the_server_default_decides_who_hears_ordinary_messages(pool: PgPool) {
     let World {
         state,
         mut a,
@@ -1047,16 +1063,14 @@ async fn a_large_server_pushes_ordinary_messages_only_where_someone_chose_all(po
     let browser = Browser::new(&service, "sub/bob");
     subscribe(&mut b, &browser).await;
     let bob = b.user_id().to_owned();
-    // 50 members are still a group: the default "all" pushes.
-    crowd(&pool, &server, 50).await;
-    post(&mut a, &channel, "klein").await;
-    assert_eq!(browser.open(&next(&mut hits).await)["body"], "klein");
-
-    // One more, and a message that names nobody pushes to nobody who did
-    // not ask for it.
+    // More than 50 members no longer go quiet on their own.
     crowd(&pool, &server, 51).await;
+    post(&mut a, &channel, "gross").await;
+    assert_eq!(browser.open(&next(&mut hits).await)["body"], "gross");
+
+    default_level(&mut a, &server, "mentions").await;
     let second = self::channel(&mut a, &server, "zwei").await;
-    post(&mut a, &second, "gross").await;
+    post(&mut a, &second, "leise").await;
     settled(&state).await;
     post(&mut a, &dm, "marker 1").await;
     assert_eq!(browser.open(&next(&mut hits).await)["body"], "marker 1");
@@ -2306,6 +2320,49 @@ async fn a_live_pushes_at_the_level_all(pool: PgPool) {
     assert!(hits.try_recv().is_err());
 }
 
+/// In a server whose default is "mentions" (GEL-203) a Live reaches only
+/// who chose "all" for the server.
+#[sqlx::test]
+async fn a_live_in_a_quiet_server_reaches_who_chose_all(pool: PgPool) {
+    let World {
+        state,
+        mut a,
+        mut b,
+        server,
+        dm,
+        mut hits,
+        service,
+        ..
+    } = setup(pool.clone()).await;
+    let browser = Browser::new(&service, "sub/bob");
+    subscribe(&mut b, &browser).await;
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let router = app(state.clone());
+    tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
+    state
+        .gateway
+        .wait_ready(Duration::from_secs(2))
+        .await
+        .unwrap();
+    let mut ada = ws::connect(addr, &a).await;
+    default_level(&mut a, &server, "mentions").await;
+
+    let lounge = voice(&mut a, &server, "Lounge").await;
+    go_live(&mut ada, &server, &lounge).await;
+    settled(&state).await;
+    post(&mut a, &dm, "marker").await;
+    assert_eq!(browser.open(&next(&mut hits).await)["body"], "marker");
+
+    level(&mut b, "servers", &server, json!("all")).await;
+    let second = voice(&mut a, &server, "Zwei").await;
+    go_live(&mut ada, &server, &second).await;
+    assert_eq!(
+        browser.open(&next(&mut hits).await)["body"],
+        "Ada ist live in Zwei."
+    );
+}
+
 /// A Live follows its voice channel's level and mute, as the chat there
 /// does (GEL-512): the channel's level wins over the server's, and a mute of
 /// the channel keeps it quiet.
@@ -2611,7 +2668,8 @@ async fn crowd_settings_left(pool: &PgPool, server: &str, left: i64) {
 
 /// More than 500 members who chose "all" are a crowd, as for `@everyone`: an
 /// ordinary message pages none of them; a mention still reaches whom it
-/// names.
+/// names. 500 who chose are paged even where the server's default "all"
+/// makes all 600 a crowd (GEL-203).
 #[sqlx::test]
 async fn an_ordinary_message_pages_no_crowd(pool: PgPool) {
     let World {

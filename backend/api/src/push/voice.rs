@@ -5,8 +5,8 @@
 //! A Live pushes by the same rule: the voice channel's level and mute
 //! decide, as for a message of its chat (GEL-512), else its server's; a
 //! Live names nobody, so it reaches the members at "all", as an ordinary
-//! message does (in a server with more than `SMALL_SERVER` members only
-//! those who chose "all" themselves). Not the people in a voice channel of
+//! message does (a member without a setting has the server's default level,
+//! GEL-203). Not the people in a voice channel of
 //! that server, whose app shows it, and nobody who uses the app right now.
 //! Once per person and voice channel in [`LIVE_COOLDOWN`], and the push
 //! service keeps it no longer than that: a Live heard of an hour late is
@@ -27,7 +27,7 @@ use futures_util::StreamExt;
 use tracing::{debug, warn};
 use uuid::Uuid;
 
-use super::{MAX_RECIPIENTS, Payload, Push, Target, default_level, navigate, send, settle};
+use super::{MAX_RECIPIENTS, Payload, Push, Target, navigate, send, settle};
 use crate::{
     auth::user::User, error::ApiError, i18n, servers::permissions::Permission, state::AppState,
 };
@@ -123,14 +123,17 @@ async fn deliver(
     };
     // Members who see the voice channel and may join it: for a Live those
     // at "all" who mute neither the channel nor the server, the channel's
-    // level winning over the server's (GEL-512); for a call those who asked
-    // on the server's setting and do not mute the server. Live
-    // sessions only, not from someone the recipient blocks (#565), not in Do
-    // not disturb (#590). More than `MAX_RECIPIENTS` of them are a crowd,
-    // as for `@everyone`, and nobody is paged.
+    // level winning over the server's (GEL-512) and the server's default
+    // level over both missing (GEL-203); for a call those who asked on the
+    // server's setting and do not mute the server. Live sessions only, not
+    // from someone the recipient blocks (#565), not in Do not disturb
+    // (#590). More than `MAX_RECIPIENTS` of them are a crowd, as for
+    // `@everyone`: only those who chose themselves stay, and if they are
+    // still more, nobody is paged.
     let targets: Vec<Target> = sqlx::query_as(concat!(
-        "WITH hearing AS (
-            SELECT m.user_id FROM server_members m
+        "WITH hearing AS MATERIALIZED (
+            SELECT m.user_id, ($5 OR COALESCE(cs.level, ss.level) IS NOT NULL) AS chose
+            FROM server_members m
             JOIN servers sv ON sv.id=m.server_id
             JOIN users u ON u.id=m.user_id
             LEFT JOIN notification_settings ss ON ss.user_id=m.user_id
@@ -141,8 +144,8 @@ async fn deliver(
               AND channel_visible_to($3, m.user_id)
               AND (m.user_id=sv.owner_id
                    OR server_member_bits(m.server_id, m.user_id) & $4 <> 0)
-              AND CASE WHEN $6 THEN ss.voice IS TRUE
-                  ELSE COALESCE(cs.level, ss.level, $5)='all'
+              AND CASE WHEN $5 THEN ss.voice IS TRUE
+                  ELSE COALESCE(cs.level, ss.level, sv.default_notify_level)='all'
                        AND NOT (cs.muted IS TRUE
                                 AND (cs.muted_until IS NULL OR cs.muted_until>now()))
                   END
@@ -151,20 +154,22 @@ async fn deliver(
                               WHERE b.blocker_id=m.user_id AND b.blocked_id=$2)
               AND NOT ",
         crate::dnd_active!(),
-        "   LIMIT $7 + 1)
+        "), picked AS (
+            SELECT user_id FROM hearing
+            WHERE chose OR (SELECT count(*) FROM hearing) <= $6
+            LIMIT $6 + 1)
          SELECT p.endpoint, p.user_id, p.p256dh, p.auth,
                 u.notifications_hide_content AS hide_content, u.locale
-         FROM hearing h
+         FROM picked h
          JOIN push_subscriptions p ON p.user_id=h.user_id
          JOIN sessions s ON s.token_hash=p.session_hash AND s.expires_at>now()
          JOIN users u ON u.id=h.user_id
-         WHERE (SELECT count(*) FROM hearing) <= $7"
+         WHERE (SELECT count(*) FROM picked) <= $6"
     ))
     .bind(server)
     .bind(who)
     .bind(channel)
     .bind(Permission::JoinVoice as i32)
-    .bind(default_level(state, server).await?)
     .bind(occasion == Occasion::Started)
     .bind(MAX_RECIPIENTS as i64)
     .fetch_all(&state.db)

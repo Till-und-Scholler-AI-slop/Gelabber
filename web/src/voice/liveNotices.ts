@@ -15,7 +15,10 @@ import {
   createNotificationPacing,
   messageNotificationDecision,
 } from "../messages/notify.ts";
-import { wantsNotification } from "../messages/notifyLevel.ts";
+import {
+  wantsNotification,
+  type NotifyLevel,
+} from "../messages/notifyLevel.ts";
 import type { MessageToast } from "../messages/toasts.ts";
 import type { MessageNotification } from "../pwa/notifications.ts";
 import { can } from "../servers/permissions.ts";
@@ -137,16 +140,17 @@ type LiveSetting = Pick<NotificationSetting, "level" | "muted" | "muted_until">;
 
 /** The level and mute a Live in `channelId` follows (GEL-512): those of
  * the voice channel, as for a message of its chat, else its server's
- * level; muted while the channel's or the server's mute holds at `now`.
- * Settings not loaded yet: none of either. */
+ * level, else the server's default (GEL-203); muted while the channel's or
+ * the server's mute holds at `now`. Settings not loaded yet: none of
+ * either. */
 export function liveNoticeSetting(
   settings: readonly NotificationSetting[] | undefined,
-  serverId: string,
+  server: { id: string; defaultLevel: NotifyLevel },
   channelId: string,
   now: number,
 ): LiveSetting {
   return (
-    conversationSetting(settings, channelId, serverId, now) ?? {
+    conversationSetting(settings, channelId, server, now) ?? {
       level: null,
       muted: false,
       muted_until: null,

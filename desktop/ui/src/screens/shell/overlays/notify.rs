@@ -222,20 +222,15 @@ impl Setting {
         }
     }
 
-    /// A new level (`None`: as the server) keeps a running mute and its
-    /// end. A server at "all" needs no row of its own.
+    /// A new level (`None`: what [`Follows`] names) keeps a running mute
+    /// and its end.
     pub fn with_level(
         &self,
         level: Option<NotificationLevel>,
-        server: bool,
         now: DateTime<Utc>,
     ) -> NotificationSettingBody {
         NotificationSettingBody {
-            level: if server && level == Some(NotificationLevel::All) {
-                None
-            } else {
-                level
-            },
+            level,
             muted: self.muted,
             mute_minutes: self.minutes_left(now),
             voice: None,
@@ -271,6 +266,44 @@ impl Setting {
             .then_some(self.until)
             .flatten()
             .map(|u| ((u - now).num_seconds() as f64 / 60.0).ceil().max(1.0) as i64)
+    }
+}
+
+/// What a target without a level of its own follows (GEL-203), as the
+/// server works it out: a channel its server's own level, else the
+/// server's default; a server its default.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) enum Follows {
+    Server(NotificationLevel),
+    Default(NotificationLevel),
+}
+
+impl Follows {
+    /// The choice's label: "Wie der Server (…)", "Server-Standard: …".
+    pub fn label(self) -> String {
+        match self {
+            Self::Server(level) => texts::level_inherit(level_name(level)),
+            Self::Default(level) => texts::level_server_default(level_name(level)),
+        }
+    }
+}
+
+/// What `target` follows without a level of its own; a conversation and
+/// every DM have no such choice. A server not (yet) in the list counts as
+/// "all", like one that names no default.
+pub(crate) fn follows(s: &gelabber_client::State, target: &Target) -> Option<Follows> {
+    let default = |id| {
+        s.server(id)
+            .map_or(NotificationLevel::All, |v| v.default_level())
+    };
+    if target.dm || target.all_dms {
+        None
+    } else if target.scope == SettingScope::Server {
+        Some(Follows::Default(default(target.id)))
+    } else {
+        let server = target.server?;
+        let own = setting_of(s, SettingScope::Server, server).level;
+        Some(Follows::Server(own.unwrap_or_else(|| default(server))))
     }
 }
 
@@ -365,12 +398,13 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx, d: &mut NotifyDialog) -> bool {
     let c = theme.c;
     let now = app.client.http().server_now();
     let target = d.target.clone();
-    let (own, server, op, failures, unread, marked) = app.client.with_state(|s| {
+    let (own, server, follows, op, failures, unread, marked) = app.client.with_state(|s| {
         (
             setting_of(s, target.scope, target.id),
             target
                 .server
                 .map(|id| setting_of(s, SettingScope::Server, id)),
+            follows(s, &target),
             s.op("notifications").cloned(),
             s.failures("notifications"),
             has_unread(s, &target),
@@ -406,7 +440,6 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx, d: &mut NotifyDialog) -> bool {
     let saving = d.saving.is_some();
     let muted = own.is_muted(now);
     let server_muted = server.is_some_and(|s| s.is_muted(now));
-    let inherited = server.and_then(|s| s.level).unwrap_or_default();
     let mut save: Option<NotificationSettingBody> = None;
     let mut done = false;
     let mut mark = false;
@@ -463,21 +496,19 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx, d: &mut NotifyDialog) -> bool {
                         Sense::hover(),
                     );
                     legend.paint(ui.painter(), r.min);
-                    let server_scope = target.server.is_none();
-                    if target.server.is_some() {
-                        let label = texts::level_inherit(level_name(inherited));
-                        if radio_card(ui, &label, None, own.level.is_none(), saving) {
-                            save = Some(own.with_level(None, false, now));
-                        }
+                    if let Some(follows) = follows
+                        && radio_card(ui, &follows.label(), None, own.level.is_none(), saving)
+                    {
+                        save = Some(own.with_level(None, now));
                     }
                     for (level, label, hint) in LEVELS {
-                        let checked = if target.server.is_some() {
+                        let checked = if follows.is_some() {
                             own.level == Some(level)
                         } else {
                             own.level.unwrap_or_default() == level
                         };
                         if radio_card(ui, label(), Some(hint()), checked, saving) {
-                            save = Some(own.with_level(Some(level), server_scope, now));
+                            save = Some(own.with_level(Some(level), now));
                         }
                     }
                 });
@@ -857,6 +888,107 @@ mod tests {
             "Diese Stufe kennt diese Version von Gelabber nicht.",
         );
         assert!(api.seen.lock().iter().all(|r| !r.starts_with("PUT")));
+    }
+
+    /// GEL-203: a server's own "all" is stored as "all", apart from its
+    /// default; the choice of the default stores no level.
+    #[test]
+    fn a_servers_all_is_its_own_choice() {
+        use gelabber_client::NotificationLevel;
+        let now = chrono::Utc::now();
+        let own = super::Setting::default();
+        let all = own.with_level(Some(NotificationLevel::All), now);
+        assert_eq!(all.level, Some(NotificationLevel::All));
+        assert_eq!(own.with_level(None, now).level, None);
+    }
+
+    /// GEL-203: a server's dialog names the default its owner chose first
+    /// and checks it while the member has no level of their own; picking
+    /// "Alle Nachrichten" saves "all" and checks that instead.
+    #[test]
+    fn a_servers_dialog_names_its_default() {
+        use crate::screens::shell::overlays::{notify::Target, open_notifications};
+        use egui::accesskit::Toggled;
+        use std::sync::{Arc, Mutex};
+
+        let _config = TempConfig::new("notify-server-default");
+        let stored = Arc::new(Mutex::new(serde_json::Value::Null));
+        let store = stored.clone();
+        let api = FakeApi::start(true, move |method, path, body| {
+            let settings = format!("/servers/{HOME}/notification-settings");
+            let row = |level: &serde_json::Value| {
+                serde_json::json!({
+                    "scope": "server", "id": HOME, "level": level,
+                    "muted": false, "muted_until": null, "voice": false
+                })
+            };
+            match (method, path) {
+                ("PUT", p) if p == settings => {
+                    let sent: serde_json::Value = serde_json::from_str(body).expect("json");
+                    *store.lock().expect("lock") = sent["level"].clone();
+                    return Some(Reply::json(row(&sent["level"])));
+                }
+                ("GET", "/notification-settings") => {
+                    let level = store.lock().expect("lock").clone();
+                    return Some(Reply::json(serde_json::json!([row(&level)])));
+                }
+                _ => {}
+            }
+            let mut reply = workspace(method, path)?;
+            match (method, path) {
+                ("GET", "/servers") => reply.body[0]["default_notify_level"] = "mentions".into(),
+                ("GET", p) if p == format!("/servers/{HOME}") => {
+                    reply.body["default_notify_level"] = "mentions".into();
+                }
+                _ => {}
+            }
+            Some(reply)
+        });
+        let mut harness = launcher(&api, &format!("/s/{HOME}/c/{ALLGEMEIN}"));
+        wait_for_label(&mut harness, "Benachrichtigungen für #allgemein");
+        let home = HOME.parse().expect("id");
+        open_notifications(&harness.ctx, Target::server(home, "Wohnzimmer"));
+        wait_for_label(&mut harness, "Server-Standard: Nur @Erwähnungen");
+        let toggled = |h: &egui_kittest::Harness<'_, _>, label: &str| {
+            h.get_by_label(label).accesskit_node().toggled()
+        };
+        assert_eq!(
+            toggled(&harness, "Server-Standard: Nur @Erwähnungen"),
+            Some(Toggled::True)
+        );
+        assert_eq!(toggled(&harness, "Alle Nachrichten"), Some(Toggled::False));
+        click(&mut harness, "Alle Nachrichten");
+        crate::app::testkit::wait_for(&mut harness, "the level to be saved", |h| {
+            h.query_by_label("Alle Nachrichten")
+                .is_some_and(|n| n.accesskit_node().toggled() == Some(Toggled::True))
+        });
+        assert_eq!(*stored.lock().expect("lock"), serde_json::json!("all"));
+        assert_eq!(
+            toggled(&harness, "Server-Standard: Nur @Erwähnungen"),
+            Some(Toggled::False)
+        );
+    }
+
+    /// A channel follows its server's default while the server has no
+    /// level of its own (GEL-203).
+    #[test]
+    fn a_channel_follows_the_servers_default() {
+        let _config = TempConfig::new("notify-channel-default");
+        let api = FakeApi::start(true, |method, path, _| {
+            let mut reply = workspace(method, path)?;
+            match (method, path) {
+                ("GET", "/servers") => reply.body[0]["default_notify_level"] = "mentions".into(),
+                ("GET", p) if p == format!("/servers/{HOME}") => {
+                    reply.body["default_notify_level"] = "mentions".into();
+                }
+                _ => {}
+            }
+            Some(reply)
+        });
+        let mut harness = launcher(&api, &format!("/s/{HOME}/c/{ALLGEMEIN}"));
+        wait_for_label(&mut harness, "Benachrichtigungen für #allgemein");
+        click(&mut harness, "Benachrichtigungen für #allgemein");
+        wait_for_label(&mut harness, "Wie der Server (Nur @Erwähnungen)");
     }
 
     /// The read row of #allgemein: `unread` unread messages.
