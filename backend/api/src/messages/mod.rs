@@ -67,6 +67,7 @@ use crate::attachments::{self, Attachment};
 use crate::auth::session::CurrentUser;
 use crate::auth::user::User;
 use crate::error::{ApiError, FieldErrors};
+use crate::gateway::protocol::{RequestEvent, RequestNotice, UserFrame};
 use crate::gateway::{EventDraft, EventKind, delivery};
 use crate::gifs::{self, Gif, GifPick};
 use crate::json::Body;
@@ -653,12 +654,15 @@ async fn send_message(
                 );
             }
             if !silent {
-                crate::dms::publish(
-                    &state,
-                    to,
-                    crate::gateway::protocol::UserFrame::MessageRequests,
-                )
-                .await;
+                // The first message is news, as its push is (GEL-242).
+                let n = announce.then(|| {
+                    RequestNotice::new(
+                        RequestEvent::Incoming,
+                        crate::friends::Person::from(&user),
+                        Some(channel_id),
+                    )
+                });
+                crate::dms::publish(&state, to, UserFrame::MessageRequests { n }).await;
             }
         }
     }

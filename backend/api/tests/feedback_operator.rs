@@ -1179,7 +1179,7 @@ async fn operator_sockets_hear_when_feedback_opens_closes_or_goes(pool: PgPool) 
     // no `oc`.
     state
         .gateway
-        .publish_user(uid(&tom), &UserFrame::Friends)
+        .publish_user(uid(&tom), &UserFrame::Friends { n: None })
         .await
         .unwrap();
     let (_, before) = ws::until_skipping(&mut tom_ws, |f| f["op"] == "fr").await;

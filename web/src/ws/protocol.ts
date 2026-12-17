@@ -171,12 +171,19 @@ export type AccountFrame =
       n: unknown;
     }
   | {
-      /** Friends or friend requests changed (#563): fetch them again. */
+      /** Friends or friend requests changed (#563): fetch them again.
+       * With `n` someone sent the account a friend request or accepted
+       * its own (GEL-242); `n` is checked where it is applied
+       * (friends/notices.ts `requestNotice`). */
       op: "fr";
+      n?: unknown;
     }
   | {
-      /** Incoming message requests changed (#563): fetch them again. */
+      /** Incoming message requests changed (#563): fetch them again. With
+       * `n` a message request came in or the account's own was accepted
+       * (GEL-242), checked as `fr`'s. */
       op: "mr";
+      n?: unknown;
     }
   | {
       /** The signed-in user blocked or unblocked someone (#565). */

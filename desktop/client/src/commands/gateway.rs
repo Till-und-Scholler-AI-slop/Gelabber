@@ -240,8 +240,8 @@ impl Client {
             ServerFrame::JoinRequests { s, n } => self.write(|st| st.set_join_requests(s, n)),
             ServerFrame::Flags { s, n } => self.write(|st| st.set_flags(s, n)),
             ServerFrame::ReportHandled { n } => self.report_handled(n),
-            ServerFrame::Friends => self.load_friends(),
-            ServerFrame::MessageRequests => self.load_dm_requests(),
+            ServerFrame::Friends { n } => self.friends_changed(n),
+            ServerFrame::MessageRequests { n } => self.dm_requests_changed(n),
             ServerFrame::Blocks => self.blocks_changed(),
             ServerFrame::Notifiers { front, native } => {
                 self.write(|s| s.notifiers = Notifiers { front, native });

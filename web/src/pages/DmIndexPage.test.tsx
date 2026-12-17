@@ -35,15 +35,9 @@ vi.mock("@tanstack/react-router", async (importOriginal) => ({
   ),
 }));
 vi.mock("../friends/queries.ts", () => ({
-  useFriends: () => ({
-    data: {
-      friends: [],
-      incoming: Array.from({ length: fixture.friendRequests }, () => ({})),
-      outgoing: [],
-    },
-  }),
-  useDmRequests: () => ({
-    data: Array.from({ length: fixture.messageRequests }, () => ({})),
+  usePendingRequests: () => ({
+    friends: fixture.friendRequests,
+    messages: fixture.messageRequests,
   }),
 }));
 vi.mock("../operatorMessages/queries.ts", () => ({

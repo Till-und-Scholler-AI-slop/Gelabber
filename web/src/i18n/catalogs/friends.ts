@@ -77,6 +77,14 @@ export const friends = defineCatalog(
     "newMessage.requestRule":
       "Bis zur Annahme {count} Nachrichten, nur Text ohne Links",
     "newMessage.friend": "Freund",
+    "notice.friend": "Freundschaftsanfrage",
+    "notice.message": "Nachrichtenanfrage",
+    "notice.friendIncoming":
+      "{name} hat dir eine Freundschaftsanfrage geschickt",
+    "notice.friendAccepted": "{name} hat deine Freundschaftsanfrage angenommen",
+    "notice.messageIncoming":
+      "{name} hat dir eine Nachrichtenanfrage geschickt",
+    "notice.messageAccepted": "{name} hat deine Nachrichtenanfrage angenommen",
   },
   {
     "nav.friends": "Friends",
@@ -148,5 +156,11 @@ export const friends = defineCatalog(
     "newMessage.requestRule":
       "{count} messages until they accept, text only without links",
     "newMessage.friend": "Friend",
+    "notice.friend": "Friend request",
+    "notice.message": "Message request",
+    "notice.friendIncoming": "{name} sent you a friend request",
+    "notice.friendAccepted": "{name} accepted your friend request",
+    "notice.messageIncoming": "{name} sent you a message request",
+    "notice.messageAccepted": "{name} accepted your message request",
   },
 );

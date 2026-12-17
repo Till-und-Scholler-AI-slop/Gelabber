@@ -884,3 +884,135 @@ async fn friend_and_request_changes_reach_every_socket(pool: PgPool) {
     text(&mut w.ada, &dm, "hello").await;
     until(&mut bob_ws, |f| f["op"] == "mr").await;
 }
+
+/// A new request and an accepted one come as news to announce (GEL-242):
+/// `n` names who asked or accepted, and for a message request its DM. The
+/// other side only reloads.
+#[sqlx::test]
+async fn requests_and_their_acceptance_reach_their_people_as_news(pool: PgPool) {
+    let state = common::ws_state(pool);
+    let addr = common::serve_ws_state(state.clone()).await;
+    let mut w = world_with(state).await;
+    let mut ada_ws = connect(addr, &w.ada).await;
+    let mut bob_ws = connect(addr, &w.bob).await;
+    let mut cara_ws = connect(addr, &w.cara).await;
+    ws::registered(&mut ada_ws).await;
+    ws::registered(&mut bob_ws).await;
+    ws::registered(&mut cara_ws).await;
+    let ada = w.ada.user_id().to_owned();
+    let bob = w.bob.user_id().to_owned();
+    let cara = w.cara.user_id().to_owned();
+
+    let dm = request_dm(&mut w).await;
+    text(&mut w.ada, &dm, "hello").await;
+    let frame = until(&mut bob_ws, |f| f["op"] == "mr").await;
+    assert_eq!(
+        frame["n"],
+        json!({"k": "incoming", "u": {"id": ada, "name": "Ada", "avatar_url": null}, "c": dm})
+    );
+    let res = w
+        .bob
+        .send(Method::POST, &format!("/api/dms/{dm}/accept"), None)
+        .await;
+    assert_eq!(res.status, StatusCode::OK, "{}", res.body);
+    let frame = until(&mut ada_ws, |f| f["op"] == "mr").await;
+    assert_eq!(
+        frame["n"],
+        json!({"k": "accepted", "u": {"id": bob, "name": "Bob", "avatar_url": null}, "c": dm})
+    );
+    let frame = until(&mut bob_ws, |f| f["op"] == "mr").await;
+    assert!(frame.get("n").is_none(), "{frame}");
+
+    ask(&mut w.ada, json!({ "user_id": bob })).await;
+    let frame = until(&mut bob_ws, |f| f["op"] == "fr").await;
+    assert_eq!(
+        frame["n"],
+        json!({"k": "incoming", "u": {"id": ada, "name": "Ada", "avatar_url": null}})
+    );
+    let frame = until(&mut ada_ws, |f| f["op"] == "fr").await;
+    assert!(frame.get("n").is_none(), "{frame}");
+    let res = w
+        .bob
+        .send(
+            Method::POST,
+            &format!("/api/friends/requests/{ada}/accept"),
+            None,
+        )
+        .await;
+    assert_eq!(res.status, StatusCode::NO_CONTENT, "{}", res.body);
+    let frame = until(&mut ada_ws, |f| f["op"] == "fr").await;
+    assert_eq!(
+        frame["n"],
+        json!({"k": "accepted", "u": {"id": bob, "name": "Bob", "avatar_url": null}})
+    );
+    let frame = until(&mut bob_ws, |f| f["op"] == "fr").await;
+    assert!(frame.get("n").is_none(), "{frame}");
+
+    // Asking back accepts: the one who asked first hears it.
+    let ada_code = code_of(&mut w.ada).await;
+    let cara_code = code_of(&mut w.cara).await;
+    ask(&mut w.cara, json!({ "code": ada_code })).await;
+    let frame = until(&mut ada_ws, |f| f["op"] == "fr").await;
+    assert_eq!(frame["n"]["k"], "incoming", "{frame}");
+    assert_eq!(frame["n"]["u"]["id"], cara, "{frame}");
+    let res = ask(&mut w.ada, json!({ "code": cara_code })).await;
+    assert_eq!(res.body["status"], "friends", "{}", res.body);
+    let frame = until(&mut cara_ws, |f| {
+        f["op"] == "fr" && f["n"]["k"] == "accepted"
+    })
+    .await;
+    assert_eq!(frame["n"]["u"]["id"], ada, "{frame}");
+}
+
+/// A request asked again within its cooldown is no news, and nothing comes
+/// from someone the account blocks (GEL-242).
+#[sqlx::test]
+async fn repeated_requests_and_blocked_people_bring_no_news(pool: PgPool) {
+    let state = common::ws_state(pool);
+    let addr = common::serve_ws_state(state.clone()).await;
+    let mut w = world_with(state).await;
+    let mut bob_ws = connect(addr, &w.bob).await;
+    ws::registered(&mut bob_ws).await;
+    let ada = w.ada.user_id().to_owned();
+    let bob = w.bob.user_id().to_owned();
+
+    ask(&mut w.ada, json!({ "user_id": bob })).await;
+    let frame = until(&mut bob_ws, |f| f["op"] == "fr").await;
+    assert_eq!(frame["n"]["k"], "incoming", "{frame}");
+    let res = w
+        .ada
+        .send(
+            Method::DELETE,
+            &format!("/api/friends/requests/{bob}"),
+            None,
+        )
+        .await;
+    assert_eq!(res.status, StatusCode::NO_CONTENT, "{}", res.body);
+    let frame = until(&mut bob_ws, |f| f["op"] == "fr").await;
+    assert!(frame.get("n").is_none(), "withdrawn: {frame}");
+    let res = ask(&mut w.ada, json!({ "user_id": bob })).await;
+    assert_eq!(res.status, StatusCode::CREATED, "{}", res.body);
+    let frame = until(&mut bob_ws, |f| f["op"] == "fr").await;
+    assert!(frame.get("n").is_none(), "asked again: {frame}");
+
+    let dm = request_dm(&mut w).await;
+    let res = w
+        .bob
+        .send(Method::PUT, &format!("/api/users/me/blocks/{ada}"), None)
+        .await;
+    assert_eq!(res.status, StatusCode::NO_CONTENT, "{}", res.body);
+    assert_eq!(
+        ask(&mut w.ada, json!({ "user_id": bob })).await.status,
+        StatusCode::NOT_FOUND
+    );
+    // Ada's message request is kept for her alone (#619).
+    let res = text(&mut w.ada, &dm, "hello").await;
+    assert_eq!(res.status, StatusCode::CREATED, "{}", res.body);
+    let bob_code = code_of(&mut w.bob).await;
+    ask(&mut w.cara, json!({ "code": bob_code })).await;
+    let frame = until(&mut bob_ws, |f| {
+        (f["op"] == "fr" || f["op"] == "mr") && f.get("n").is_some()
+    })
+    .await;
+    assert_eq!(frame["n"]["u"]["name"], "Cara", "the first news: {frame}");
+}

@@ -39,7 +39,7 @@ import { useT } from "../i18n/catalog.ts";
 import { dms as dmsCatalog } from "../i18n/catalogs/dms.ts";
 import { friends as friendsCatalog } from "../i18n/catalogs/friends.ts";
 import { shell } from "../i18n/catalogs/shell.ts";
-import { useDmRequests, useFriends } from "../friends/queries.ts";
+import { usePendingRequests } from "../friends/queries.ts";
 import { OperatorConversationEntry } from "../operatorMessages/OperatorConversation.tsx";
 import "../friends/friends.css";
 
@@ -114,10 +114,8 @@ export function DmSidebar({
 /** "Freunde" and "Anfragen" above the conversations (#563), with counts. */
 export function FriendNav() {
   const t = useT(friendsCatalog);
-  const { data: list } = useFriends();
-  const { data: requests } = useDmRequests();
-  const pendingFriends = list?.incoming.length ?? 0;
-  const pendingMessages = requests?.length ?? 0;
+  const { friends: pendingFriends, messages: pendingMessages } =
+    usePendingRequests();
   return (
     <nav aria-label={t("nav.label")} className="dm-nav">
       <Link

@@ -3620,7 +3620,7 @@ async fn operator_sockets_hear_when_reports_are_filed_and_closed(pool: PgPool) {
     let tom_id = Uuid::parse_str(tom.user_id()).unwrap();
     state
         .gateway
-        .publish_user(tom_id, &UserFrame::Friends)
+        .publish_user(tom_id, &UserFrame::Friends { n: None })
         .await
         .unwrap();
     let (_, before) = ws::until_skipping(&mut tom_ws, |f| f["op"] == "fr").await;

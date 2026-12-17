@@ -307,6 +307,8 @@ pub struct Notifier {
     live_sound: Pacing,
     /// The last official message (`State::operator_arrived`) handled.
     operator_seen: u64,
+    /// The last request (`State::request_arrived`) handled.
+    request_seen: u64,
     /// The instance's host, which names the official messages'
     /// conversation until the server's answer does.
     host: String,
@@ -346,6 +348,7 @@ impl Notifier {
             live_seen: 0,
             live_sound: Pacing::default(),
             operator_seen: 0,
+            request_seen: 0,
             host: String::new(),
         }
     }
@@ -483,6 +486,7 @@ impl Notifier {
         if state.presence_mode_now() == gelabber_client::PresenceMode::Dnd {
             self.live_seen = state.live_started.last().map_or(0, |l| l.seq);
             self.operator_seen = state.operator_arrived.last().map_or(0, |a| a.seq);
+            self.request_seen = state.request_arrived.last().map_or(0, |a| a.seq);
             self.waiting.clear();
             return out;
         }
@@ -556,6 +560,7 @@ impl Notifier {
         }
         self.live(state, me, cx, &mut out);
         self.operator(state, me, cx, &mut out);
+        self.requests(state, me, cx, &mut out);
         // The system holds notifications back (GEL-247): what they bring
         // comes without a cue, as the banner would.
         if (out.sound || out.live_sound) && self.backend.as_ref().is_some_and(|b| b.quiet()) {
@@ -750,6 +755,59 @@ impl Notifier {
             notice.no_count = text.no_count;
             let shown = Shown {
                 path: crate::route::Route::OperatorMessages.path(),
+                picture: Lookup::None,
+                missed: 0,
+            };
+            self.show(me, notice, shown, cx, out);
+        }
+    }
+
+    /// Friend and message requests and their acceptance (GEL-242), as an
+    /// official message's: a system notification out of front ("{name} hat
+    /// dir eine Freundschaftsanfrage geschickt", as the push says it), the
+    /// taskbar's flash, in front the cue with the popup. Someone the account
+    /// blocks announced nothing (`State::request_arrive`).
+    fn requests(&mut self, state: &State, me: Uuid, cx: Context, out: &mut Outcome) {
+        if state
+            .request_arrived
+            .last()
+            .is_none_or(|a| a.seq < self.request_seen)
+        {
+            // A new account counts anew.
+            self.request_seen = 0;
+        }
+        let arrived: Vec<_> = state
+            .request_arrived
+            .iter()
+            .filter(|a| a.seq > self.request_seen)
+            .cloned()
+            .collect();
+        let Some(last) = arrived.last() else {
+            return;
+        };
+        self.request_seen = last.seq;
+        if cx.in_front {
+            let wanted = rules::sound_in_front(false, cx.open_sound, cx.toasts, true, false);
+            if wanted && self.sound.take(Uuid::nil(), cx.now_ms) {
+                out.sound = true;
+            }
+            return;
+        }
+        if cx.flash && self.attention.take(Uuid::nil(), cx.now_ms) {
+            out.attention = true;
+        }
+        if !rules::wants_desktop(cx.desktop_enabled, cx.in_front, false) {
+            return;
+        }
+        for arrival in arrived {
+            let tag = rules::request_tag(me, arrival.kind, arrival.user.id);
+            let title = rules::request_text(arrival.event, arrival.kind, &arrival.user.name);
+            let Some(mut notice) = Notice::new(tag, title, String::new()) else {
+                continue;
+            };
+            notice.no_count = true;
+            let shown = Shown {
+                path: rules::request_path(arrival.event, arrival.kind),
                 picture: Lookup::None,
                 missed: 0,
             };
@@ -1150,6 +1208,108 @@ mod tests {
             deafened: false,
             operator_open: false,
         }
+    }
+
+    /// GEL-242: a friend or message request, and the acceptance of the
+    /// account's own, notifies as the push says it; a click opens the
+    /// friend list, the message requests or the DM. In front only the cue
+    /// with the popup (none with the popups switched off); under
+    /// do-not-disturb nothing, and someone the account blocks announces
+    /// nothing at all.
+    #[test]
+    fn a_request_and_its_acceptance_notify_who() {
+        use gelabber_client::RequestEvent::{Accepted, Incoming};
+        use gelabber_client::store::RequestKind;
+        let (mut notifier, fake) = notifier();
+        let me = Uuid::new_v4();
+        let mut st = state(me);
+        let jonas = gelabber_client::FriendPerson {
+            id: Uuid::new_v4(),
+            name: "Jonas".into(),
+            avatar_url: None,
+        };
+        let dm = Uuid::new_v4();
+        // A minute apart, past the cue's pacing.
+        let at = |minute: i64, in_front: bool, toasts: bool| Context {
+            now_ms: minute * 60_000,
+            toasts,
+            ..cx(in_front)
+        };
+
+        st.request_arrive(Incoming, RequestKind::Friend, jonas.clone());
+        st.request_arrive(
+            Accepted,
+            RequestKind::Message { channel: dm },
+            jonas.clone(),
+        );
+        let out = notifier.pass(&st, at(1, false, true));
+        assert!(out.sound && out.attention);
+        let shown: Vec<_> = fake
+            .shown
+            .lock()
+            .iter()
+            .map(|n| (n.title.clone(), n.body.clone()))
+            .collect();
+        assert_eq!(
+            shown,
+            [
+                (
+                    "Jonas hat dir eine Freundschaftsanfrage geschickt".to_owned(),
+                    String::new()
+                ),
+                (
+                    "Jonas hat deine Nachrichtenanfrage angenommen".to_owned(),
+                    String::new()
+                ),
+            ]
+        );
+        let target = |tag: String| notifier.targets.get(&tag).map(|(_, p)| p.clone());
+        let friend_tag = format!("gelabber:{me}:request:{}", jonas.id);
+        let dm_tag = format!("gelabber:{me}:request:{dm}");
+        assert_eq!(target(friend_tag), Some("/d/friends".into()));
+        assert_eq!(target(dm_tag), Some(format!("/d/{dm}")));
+
+        // In front: no notification, the cue with the popup.
+        st.request_arrive(
+            Incoming,
+            RequestKind::Message { channel: dm },
+            jonas.clone(),
+        );
+        let out = notifier.pass(&st, at(2, true, true));
+        assert!(out.sound && !out.attention);
+        st.request_arrive(Incoming, RequestKind::Friend, jonas.clone());
+        assert!(
+            !notifier.pass(&st, at(3, true, false)).sound,
+            "no popup, no cue"
+        );
+        assert_eq!(fake.shown.lock().len(), 2);
+
+        // Do not disturb drops what comes meanwhile.
+        st.presence_mode = gelabber_client::ModeState {
+            mode: gelabber_client::PresenceMode::Dnd,
+            until: None,
+        };
+        st.request_arrive(Incoming, RequestKind::Friend, jonas.clone());
+        let out = notifier.pass(&st, at(4, false, true));
+        assert!(!out.sound && !out.attention);
+        st.presence_mode = gelabber_client::ModeState::default();
+        assert!(
+            !notifier.pass(&st, at(5, false, true)).sound,
+            "not saved up for later"
+        );
+        assert_eq!(fake.shown.lock().len(), 2);
+
+        // Blocked: nothing arrives to announce.
+        st.blocks = Some(vec![gelabber_client::BlockedUser {
+            id: jonas.id,
+            name: jonas.name.clone(),
+            avatar_url: None,
+            created_at: Utc::now(),
+        }]);
+        st.request_arrive(Incoming, RequestKind::Friend, jonas.clone());
+        let out = notifier.pass(&st, at(6, false, true));
+        assert!(!out.sound && !out.attention);
+        assert_eq!(fake.shown.lock().len(), 2);
     }
 
     /// An official message from the operators (GEL-191) notifies like a

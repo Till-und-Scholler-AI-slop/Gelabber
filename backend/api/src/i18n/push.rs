@@ -54,6 +54,22 @@ pub fn friend_request_from(locale: Locale, sender: &str) -> String {
     }
 }
 
+/// The recipient accepted the account's friend request (GEL-242).
+pub fn friend_request_accepted(locale: Locale, recipient: &str) -> String {
+    match locale {
+        Locale::De => format!("{recipient} hat deine Freundschaftsanfrage angenommen"),
+        Locale::En => format!("{recipient} accepted your friend request"),
+    }
+}
+
+/// The recipient accepted the account's message request (GEL-242).
+pub fn message_request_accepted(locale: Locale, recipient: &str) -> String {
+    match locale {
+        Locale::De => format!("{recipient} hat deine Nachrichtenanfrage angenommen"),
+        Locale::En => format!("{recipient} accepted your message request"),
+    }
+}
+
 /// Title of an official operator message (GEL-191), and the name of its
 /// conversation in both clients: "{instance} (Operator)" in every language.
 pub fn operator_title(instance: &str) -> String {

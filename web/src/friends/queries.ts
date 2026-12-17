@@ -1,7 +1,8 @@
 // TanStack Query layer for friends, friend codes and message requests
 // (#563). Every change on any device arrives as an account frame: `fr`
 // reloads the friend list, `mr` the incoming message requests (and the DM
-// list, which an accepted request joins).
+// list, which an accepted request joins). What they say in `n` is
+// announced in notices.ts (GEL-242).
 
 import {
   useMutation,
@@ -200,6 +201,24 @@ export function useDeclineDmRequest() {
         notifyError(error, translate(friendsCatalog, "action.failed"));
     },
   });
+}
+
+/** The requests that wait for the account's answer: incoming friend
+ * requests and message requests, as "Freunde" and "Anfragen" count them. */
+export function usePendingRequests(): { friends: number; messages: number } {
+  const { data: list } = useFriends();
+  const { data: requests } = useDmRequests();
+  return {
+    friends: list?.incoming.length ?? 0,
+    messages: requests?.length ?? 0,
+  };
+}
+
+/** How many requests wait, for the DM button, the tab title and the app's
+ * badge (GEL-242). */
+export function usePendingRequestCount(): number {
+  const { friends, messages } = usePendingRequests();
+  return friends + messages;
 }
 
 /** What `fr` and `mr` change in the cache; other frames pass by. */

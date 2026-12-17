@@ -233,12 +233,12 @@ async fn block(
     dms::publish(&state, user.id, UserFrame::Blocks).await;
     if cut.friends {
         for who in [user.id, them] {
-            dms::publish(&state, who, UserFrame::Friends).await;
+            dms::publish(&state, who, UserFrame::Friends { n: None }).await;
         }
     }
     if cut.request {
         // Only the blocker's incoming list changed.
-        dms::publish(&state, user.id, UserFrame::MessageRequests).await;
+        dms::publish(&state, user.id, UserFrame::MessageRequests { n: None }).await;
     }
     Ok(StatusCode::NO_CONTENT)
 }

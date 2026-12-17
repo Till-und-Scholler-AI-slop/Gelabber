@@ -103,6 +103,7 @@ vi.mock("../servers/api.ts", async (importOriginal) => ({
 }));
 
 import { scopeGeneration } from "../auth/scope.ts";
+import { friendKeys } from "../friends/queries.ts";
 import { useLastChannel } from "../servers/lastChannel.ts";
 import { endPreview, startPreview } from "../servers/preview.ts";
 import { serverKeys } from "../servers/queries.ts";
@@ -745,6 +746,58 @@ describe("the rail's own buttons", () => {
     await userEvent.keyboard("{Tab}");
     expect(tipLines()).toEqual(["Server hinzufügen"]);
     expect(tips()).toBe(1);
+  });
+});
+
+// GEL-242: requests that wait for an answer count on the DM button, and a
+// screen reader hears them apart from the unread messages.
+describe("the rail's DM button with requests waiting", () => {
+  const person = (id: string) => ({ id, name: id, avatar_url: null });
+  /** One incoming friend request and one message request. */
+  const twoRequests = () => {
+    const generation = scopeGeneration();
+    client.setQueryData(friendKeys.list("me", generation), {
+      friends: [],
+      incoming: [{ user: person("ada"), created_at }],
+      outgoing: [],
+    });
+    client.setQueryData(friendKeys.requests("me", generation), [
+      { id: "r1", kind: "dm", created_at, peer: person("bo") },
+    ]);
+  };
+  const pill = () =>
+    tile("Direktnachrichten")?.querySelector(".unread-count")?.textContent;
+
+  it("adds them to the unread messages, and says them on their own", async () => {
+    twoRequests();
+    fixture.rows = [
+      {
+        channel_id: "dm-cy",
+        server_id: null,
+        unread_count: 3,
+        mention_count: 0,
+      } as ReadState,
+    ];
+    const screen = await mount(
+      <ServerRail activeId={undefined} dmActive={false} />,
+    );
+    await expect.poll(pill).toBe("5");
+    await expect
+      .element(screen.getByRole("link", { name: "Direktnachrichten" }))
+      .toHaveAccessibleDescription(
+        "3 ungelesene Benachrichtigungen 2 offene Anfragen",
+      );
+  });
+
+  it("shows them with nothing unread", async () => {
+    twoRequests();
+    const screen = await mount(
+      <ServerRail activeId={undefined} dmActive={false} />,
+    );
+    await expect.poll(pill).toBe("2");
+    await expect
+      .element(screen.getByRole("link", { name: "Direktnachrichten" }))
+      .toHaveAccessibleDescription("2 offene Anfragen");
   });
 });
 

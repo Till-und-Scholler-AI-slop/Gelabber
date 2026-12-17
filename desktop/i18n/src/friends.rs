@@ -59,6 +59,42 @@ crate::strings! {
         | "Couldn’t load the requests.";
     requests_open = "Ansehen" | "View";
     new_message_friend = "Freund" | "Friend";
+    /// Above the sender in the popup of a friend request (GEL-242).
+    toast_label = "Freundschaftsanfrage" | "Friend request";
+}
+
+/// The popup and the notification of a new friend request (GEL-242).
+pub fn toast_incoming(name: &str) -> String {
+    match get() {
+        Locale::De => format!("{name} hat dir eine Freundschaftsanfrage geschickt"),
+        Locale::En => format!("{name} sent you a friend request"),
+    }
+}
+
+/// The popup and the notification once someone accepted the account's
+/// friend request (GEL-242).
+pub fn toast_accepted(name: &str) -> String {
+    match get() {
+        Locale::De => format!("{name} hat deine Freundschaftsanfrage angenommen"),
+        Locale::En => format!("{name} accepted your friend request"),
+    }
+}
+
+/// What a screen reader hears of the requests in the DM button's count
+/// (GEL-242).
+pub fn pending_label(count: u64) -> String {
+    match get() {
+        Locale::De => crate::plural(
+            count,
+            format!("{count} offene Anfrage"),
+            format!("{count} offene Anfragen"),
+        ),
+        Locale::En => crate::plural(
+            count,
+            format!("{count} open request"),
+            format!("{count} open requests"),
+        ),
+    }
 }
 
 /// "{name} aus deinen Freunden entfernen?"

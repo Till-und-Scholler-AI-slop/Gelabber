@@ -15,11 +15,7 @@ import {
   privacyKey,
   type NotificationPrivacy,
 } from "../messages/notificationPrivacy.ts";
-import {
-  messageNotificationDecision,
-  messageSoundInFront,
-  previewText,
-} from "../messages/notify.ts";
+import { dmNoticeDecision, previewText } from "../messages/notify.ts";
 import { useMessageToasts } from "../messages/toasts.ts";
 import { isDoNotDisturb } from "../presence/mode.ts";
 import { useInstallation } from "../pwa/install.ts";
@@ -34,63 +30,6 @@ import {
   operatorTitle,
   type ArrivedMessage,
 } from "./inbox.ts";
-
-/** What the window and the switches say when an official message comes. */
-export type OperatorNoticeSituation = {
-  /** The `messageToasts` switch. */
-  toasts: boolean;
-  /** The `desktopNotify` switch. */
-  desktop: boolean;
-  /** The `openConversationSound` switch. */
-  openConversationSound: boolean;
-  hidden: boolean;
-  focused: boolean;
-  /** This window shows the conversation's page. */
-  viewing: boolean;
-  doNotDisturb: boolean;
-  /** Since the message was created, on the server clock. */
-  ageMs: number;
-  /** Another client shows the page in front, or the desktop app announces
-   * it (pwa/notifiers.ts `announcedElsewhere`). */
-  announcedElsewhere: boolean;
-};
-
-/** The rules of a direct message (messages/notify.ts), for the
- * conversation of the operators. */
-export function operatorNoticeDecision(situation: OperatorNoticeSituation): {
-  toast: boolean;
-  desktop: boolean;
-  sound: boolean;
-} {
-  const message = {
-    hidden: situation.hidden,
-    focused: situation.focused,
-    type: "c" as const,
-    own: false,
-    channelId: OPERATOR_CONVERSATION,
-    viewingChannelId: situation.viewing ? OPERATOR_CONVERSATION : undefined,
-    ageMs: situation.ageMs,
-    doNotDisturb: situation.doNotDisturb,
-  };
-  const decision = messageNotificationDecision({
-    ...message,
-    toastEnabled: situation.toasts,
-    desktopEnabled: situation.desktop,
-  });
-  const sound = messageSoundInFront({
-    ...message,
-    toast: decision.toast,
-    dm: true,
-    mentioned: false,
-    openConversationSound: situation.openConversationSound,
-    announcedElsewhere: situation.announcedElsewhere,
-  });
-  return {
-    toast: decision.toast,
-    desktop: decision.desktop && !situation.announcedElsewhere,
-    sound,
-  };
-}
 
 /** Title and text of its system notification: the conversation's name,
  * and the message unless the account hides what notifications say. */
@@ -123,7 +62,7 @@ export function announceOperatorMessage(
 ): void {
   const { client, stamp } = context;
   const settings = useMediaSettings.getState();
-  const decision = operatorNoticeDecision({
+  const decision = dmNoticeDecision({
     toasts: settings.messageToasts,
     desktop: settings.desktopNotify,
     openConversationSound: settings.openConversationSound,

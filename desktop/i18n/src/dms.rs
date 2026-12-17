@@ -38,6 +38,25 @@ crate::strings! {
     operator_empty = "Noch keine offiziellen Nachrichten." | "No official messages yet.";
     /// Where a new one pops up from, above its sender in the popup.
     operator_toast_label = "Offizielle Nachricht" | "Official message";
+    /// Above the sender in the popup of a message request (GEL-242).
+    request_toast_label = "Nachrichtenanfrage" | "Message request";
+}
+
+/// The popup and the notification of a new message request (GEL-242).
+pub fn request_incoming(name: &str) -> String {
+    match get() {
+        Locale::De => format!("{name} hat dir eine Nachrichtenanfrage geschickt"),
+        Locale::En => format!("{name} sent you a message request"),
+    }
+}
+
+/// The popup and the notification once someone accepted the account's
+/// message request (GEL-242).
+pub fn request_accepted(name: &str) -> String {
+    match get() {
+        Locale::De => format!("{name} hat deine Nachrichtenanfrage angenommen"),
+        Locale::En => format!("{name} accepted your message request"),
+    }
 }
 
 /// "{instance} (Operator)": the conversation of the official messages
