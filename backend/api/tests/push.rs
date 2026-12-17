@@ -349,6 +349,148 @@ async fn a_subscription_is_checked_and_can_be_removed(pool: PgPool) {
     assert_eq!(subscriptions(&pool).await, 0);
 }
 
+/// Subscribes `browser` with the device's choice merged into its body.
+async fn subscribe_with(
+    client: &mut Client,
+    browser: &Browser,
+    choice: Value,
+) -> (StatusCode, Value) {
+    let mut body = browser.json();
+    for (key, value) in choice.as_object().unwrap() {
+        body[key] = value.clone();
+    }
+    let r = client
+        .send(Method::POST, "/api/push/subscriptions", Some(body))
+        .await;
+    (r.status, r.body)
+}
+
+/// The paths of every push that went out since the last look, sorted.
+async fn pushed_to(state: &AppState, hits: &mut mpsc::UnboundedReceiver<Hit>) -> Vec<String> {
+    settled(state).await;
+    let mut paths = Vec::new();
+    while let Ok(hit) = hits.try_recv() {
+        paths.push(hit.path);
+    }
+    paths.sort();
+    paths
+}
+
+/// What a subscription takes as stored: switched on, and its kinds.
+async fn choice(pool: &PgPool, browser: &Browser) -> (Uuid, bool, Vec<String>) {
+    sqlx::query_as("SELECT user_id, enabled, kinds FROM push_subscriptions WHERE endpoint=$1")
+        .bind(&browser.endpoint)
+        .fetch_one(pool)
+        .await
+        .unwrap()
+}
+
+/// A device takes only the kinds of push it chose (GEL-235), each named
+/// once; a kind this server does not know is refused. Subscribing again
+/// without a choice keeps it, and an account that takes the subscription
+/// over starts from every kind.
+#[sqlx::test]
+async fn a_device_takes_the_kinds_it_chose(pool: PgPool) {
+    let World {
+        state,
+        mut a,
+        mut b,
+        channel,
+        dm,
+        mut hits,
+        service,
+        ..
+    } = setup(pool.clone()).await;
+    let laptop = Browser::new(&service, "sub/laptop");
+    subscribe(&mut b, &laptop).await;
+    let phone = Browser::new(&service, "sub/phone");
+    let (status, body) = subscribe_with(&mut b, &phone, json!({"kinds": ["dm", "calls"]})).await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{body}");
+    assert_eq!(body["fields"]["kinds"], "invalid", "{body}");
+    let (status, body) = subscribe_with(
+        &mut b,
+        &phone,
+        json!({"kinds": ["voice", "server", "server"]}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::NO_CONTENT, "{body}");
+    let bob = Uuid::parse_str(b.user_id()).unwrap();
+    assert_eq!(
+        choice(&pool, &phone).await,
+        (bob, true, vec!["server".to_owned(), "voice".to_owned()])
+    );
+
+    post(&mut a, &dm, "eins").await;
+    assert_eq!(pushed_to(&state, &mut hits).await, ["sub/laptop"]);
+    post(&mut a, &channel, "zwei").await;
+    assert_eq!(
+        pushed_to(&state, &mut hits).await,
+        ["sub/laptop", "sub/phone"]
+    );
+
+    // An app that sends no choice, as one of the previous version does.
+    subscribe(&mut b, &phone).await;
+    post(&mut a, &dm, "drei").await;
+    assert_eq!(pushed_to(&state, &mut hits).await, ["sub/laptop"]);
+
+    // Ada signs in on the phone: hers takes every kind.
+    subscribe(&mut a, &phone).await;
+    let ada = Uuid::parse_str(a.user_id()).unwrap();
+    assert_eq!(
+        choice(&pool, &phone).await,
+        (
+            ada,
+            true,
+            ["server", "dm", "request", "voice"]
+                .map(str::to_owned)
+                .to_vec()
+        )
+    );
+}
+
+/// A device that turned its push off (GEL-235) takes none, not even of the
+/// kinds it chose, nor the last call before its session ends; subscribing
+/// again without a choice leaves it off.
+#[sqlx::test]
+async fn a_device_with_push_off_takes_nothing(pool: PgPool) {
+    use gelabber_api::push::last_call::sweep;
+    let World {
+        state,
+        mut a,
+        mut b,
+        channel,
+        dm,
+        mut hits,
+        service,
+        ..
+    } = setup(pool.clone()).await;
+    let laptop = Browser::new(&service, "sub/laptop");
+    subscribe(&mut b, &laptop).await;
+    let phone = Browser::new(&service, "sub/phone");
+    let (status, body) = subscribe_with(&mut b, &phone, json!({"enabled": false})).await;
+    assert_eq!(status, StatusCode::NO_CONTENT, "{body}");
+    subscribe(&mut b, &phone).await;
+    let bob = b.user_id().to_owned();
+
+    post(&mut a, &dm, "eins").await;
+    post(&mut a, &channel, &format!("<@{bob}> zwei")).await;
+    assert_eq!(
+        pushed_to(&state, &mut hits).await,
+        ["sub/laptop", "sub/laptop"]
+    );
+    session_ends_in(&pool, &bob, "10 minutes").await;
+    assert_eq!(sweep(&state).await.unwrap(), 1);
+    assert_eq!(pushed_to(&state, &mut hits).await, ["sub/laptop"]);
+
+    let (status, body) = subscribe_with(&mut b, &phone, json!({"enabled": true})).await;
+    assert_eq!(status, StatusCode::NO_CONTENT, "{body}");
+    post(&mut a, &dm, "drei").await;
+    assert_eq!(
+        pushed_to(&state, &mut hits).await,
+        ["sub/laptop", "sub/phone"]
+    );
+}
+
 #[sqlx::test]
 async fn a_dm_pushes_an_encrypted_preview(pool: PgPool) {
     let World {

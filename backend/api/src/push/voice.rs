@@ -28,7 +28,7 @@ use futures_util::StreamExt;
 use tracing::{debug, warn};
 use uuid::Uuid;
 
-use super::{MAX_RECIPIENTS, Payload, Push, Target, navigate, send, settle};
+use super::{Kind, MAX_RECIPIENTS, Payload, Push, Target, navigate, send, settle};
 use crate::{
     auth::user::User, error::ApiError, i18n, servers::permissions::Permission, state::AppState,
 };
@@ -170,7 +170,7 @@ async fn deliver(
          JOIN push_subscriptions p ON p.user_id=h.user_id
          JOIN sessions s ON s.token_hash=p.session_hash AND s.expires_at>now()
          JOIN users u ON u.id=h.user_id
-         WHERE (SELECT count(*) FROM picked) <= $6"
+         WHERE (SELECT count(*) FROM picked) <= $6 AND p.enabled AND $7=ANY(p.kinds)"
     ))
     .bind(server)
     .bind(who)
@@ -178,6 +178,7 @@ async fn deliver(
     .bind(Permission::JoinVoice as i32)
     .bind(occasion == Occasion::Started)
     .bind(MAX_RECIPIENTS as i64)
+    .bind(Kind::Voice)
     .fetch_all(&state.db)
     .await?;
     if targets.is_empty() {

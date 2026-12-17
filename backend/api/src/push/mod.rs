@@ -23,6 +23,11 @@
 //!
 //! An account in Do not disturb (#590) gets no push at all while it lasts.
 //!
+//! Each device decides for its own subscription (GEL-235): `enabled` off
+//! takes no push at all, last call included, and `kinds` names the
+//! [`Kind`]s it takes. A recall still reaches whoever took the push it
+//! recalls.
+//!
 //! An account that hides the content of its notifications (#268) gets only
 //! "Neue Nachricht von Ada": no preview, no conversation.
 //!
@@ -65,6 +70,27 @@ use crate::{
     state::AppState,
 };
 use webpush::{Receiver, Vapid};
+
+/// What a push is about, as a device chooses what it takes (GEL-235):
+/// `push_subscriptions.kinds`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Deserialize, sqlx::Type)]
+#[serde(rename_all = "lowercase")]
+#[sqlx(type_name = "text", rename_all = "lowercase")]
+pub enum Kind {
+    /// A message in a server channel, mention or not.
+    Server,
+    /// A direct message, and an operator message.
+    Dm,
+    /// A friend or message request, and its acceptance.
+    Request,
+    /// A Live, and a call that began.
+    Voice,
+}
+
+impl Kind {
+    /// What a subscription takes unless its device chose otherwise.
+    const ALL: [Kind; 4] = [Kind::Server, Kind::Dm, Kind::Request, Kind::Voice];
+}
 
 /// More subscriptions per account are not kept; the oldest go first.
 const MAX_PER_USER: i64 = 20;
@@ -236,11 +262,40 @@ struct Keys {
     auth: String,
 }
 
-/// What `PushSubscription.toJSON()` gives.
+/// What `PushSubscription.toJSON()` gives, and the device's choice
+/// (GEL-235). Without one, a new subscription takes every push and one of
+/// the same account keeps what it had.
 #[derive(Deserialize)]
 struct SubscribeBody {
     endpoint: String,
     keys: Keys,
+    #[serde(default)]
+    enabled: Option<bool>,
+    #[serde(default)]
+    kinds: Option<Vec<KindField>>,
+}
+
+/// A kind as a client names it: one this server does not know is a field
+/// error, not a malformed body.
+#[derive(Deserialize)]
+#[serde(untagged)]
+enum KindField {
+    Known(Kind),
+    Unknown(serde::de::IgnoredAny),
+}
+
+/// The kinds named, each once; `None` when one is unknown.
+fn known(kinds: Vec<KindField>) -> Option<Vec<Kind>> {
+    let mut kinds = kinds
+        .into_iter()
+        .map(|kind| match kind {
+            KindField::Known(kind) => Some(kind),
+            KindField::Unknown(_) => None,
+        })
+        .collect::<Option<Vec<_>>>()?;
+    kinds.sort_unstable();
+    kinds.dedup();
+    Some(kinds)
 }
 
 async fn subscribe(
@@ -256,6 +311,13 @@ async fn subscribe(
     if Receiver::parse(&body.keys.p256dh, &body.keys.auth).is_err() {
         errors.insert("keys", "invalid");
     }
+    let kinds = match body.kinds.map(known) {
+        Some(None) => {
+            errors.insert("kinds", "invalid");
+            None
+        }
+        kinds => kinds.flatten(),
+    };
     if !errors.is_empty() {
         return Err(ApiError::Validation(errors));
     }
@@ -267,15 +329,22 @@ async fn subscribe(
         .await?
         .ok_or(ApiError::Unauthenticated)?;
     // A browser that signs in as someone else keeps its endpoint and its
-    // keys: it moves. Someone who only knows the endpoint cannot take it
-    // over; their request changes nothing.
+    // keys: it moves, and takes every push until its device chooses again.
+    // Someone who only knows the endpoint cannot take it over; their
+    // request changes nothing.
     sqlx::query(
-        "INSERT INTO push_subscriptions (endpoint,user_id,session_hash,p256dh,auth)
-         VALUES ($1,$2,$3,$4,$5) ON CONFLICT (endpoint) DO UPDATE
+        "INSERT INTO push_subscriptions (endpoint,user_id,session_hash,p256dh,auth,enabled,kinds)
+         VALUES ($1,$2,$3,$4,$5,COALESCE($6,true),COALESCE($7,$8)) ON CONFLICT (endpoint) DO UPDATE
          SET user_id=EXCLUDED.user_id, session_hash=EXCLUDED.session_hash,
              p256dh=EXCLUDED.p256dh, auth=EXCLUDED.auth, created_at=now(),
              warned_at=CASE WHEN push_subscriptions.session_hash=EXCLUDED.session_hash
-                            THEN push_subscriptions.warned_at END
+                            THEN push_subscriptions.warned_at END,
+             enabled=CASE WHEN $6::boolean IS NULL
+                               AND push_subscriptions.user_id=EXCLUDED.user_id
+                          THEN push_subscriptions.enabled ELSE EXCLUDED.enabled END,
+             kinds=CASE WHEN $7::text[] IS NULL
+                             AND push_subscriptions.user_id=EXCLUDED.user_id
+                        THEN push_subscriptions.kinds ELSE EXCLUDED.kinds END
          WHERE push_subscriptions.user_id=EXCLUDED.user_id
             OR (push_subscriptions.p256dh=EXCLUDED.p256dh
                 AND push_subscriptions.auth=EXCLUDED.auth)",
@@ -285,6 +354,9 @@ async fn subscribe(
     .bind(&session.hash)
     .bind(&body.keys.p256dh)
     .bind(&body.keys.auth)
+    .bind(body.enabled)
+    .bind(kinds)
+    .bind(Kind::ALL.as_slice())
     .execute(&mut *tx)
     .await?;
     sqlx::query(
@@ -620,7 +692,8 @@ async fn deliver(
     // over its server's, and the server's default level over both missing
     // (GEL-203); a DM has no server and "all". Someone addressed is left
     // out only at "nothing", someone listening is in only at "all".
-    // Do not disturb (#590): no push of any kind while it lasts.
+    // Do not disturb (#590): no push of any kind while it lasts. Only to
+    // devices that take this kind (GEL-235).
     let targets: Vec<Target> = sqlx::query_as(concat!(
         "SELECT p.endpoint, p.user_id, p.p256dh, p.auth,
                 u.notifications_hide_content AS hide_content, u.locale,
@@ -633,7 +706,7 @@ async fn deliver(
          LEFT JOIN notification_settings ss ON ss.user_id=p.user_id
            AND ss.scope_kind='server' AND ss.scope_id=$3
          LEFT JOIN servers sv ON sv.id=$3
-         WHERE p.user_id=ANY($1)
+         WHERE p.user_id=ANY($1) AND p.enabled AND $6=ANY(p.kinds)
            AND ((p.user_id=ANY($5) AND COALESCE(cs.level, ss.level, 'all')<>'none')
                 OR COALESCE(cs.level, ss.level, sv.default_notify_level, 'all')='all')
            AND NOT (cs.muted IS TRUE AND (cs.muted_until IS NULL OR cs.muted_until>now()))
@@ -648,6 +721,11 @@ async fn deliver(
     .bind(server)
     .bind(message.author.id)
     .bind(&addressed)
+    .bind(if server.is_some() {
+        Kind::Server
+    } else {
+        Kind::Dm
+    })
     .fetch_all(&state.db)
     .await?;
     if targets.is_empty() {
@@ -933,7 +1011,7 @@ async fn deliver_invite(
          JOIN users u ON u.id=p.user_id
          LEFT JOIN notification_settings cs ON cs.user_id=p.user_id
            AND cs.scope_kind='channel' AND cs.scope_id=$2
-         WHERE p.user_id=$1
+         WHERE p.user_id=$1 AND p.enabled AND $3=ANY(p.kinds)
            AND COALESCE(cs.level, 'all')<>'none'
            AND NOT (cs.muted IS TRUE AND (cs.muted_until IS NULL OR cs.muted_until>now()))
            AND NOT ",
@@ -941,6 +1019,7 @@ async fn deliver_invite(
     ))
     .bind(to)
     .bind(channel)
+    .bind(Kind::Request)
     .fetch_all(&state.db)
     .await?;
     if targets.is_empty() {
@@ -1018,7 +1097,8 @@ async fn deliver_operator_message(
     to: Uuid,
     message: &Arrived,
 ) -> Result<(), ApiError> {
-    let targets = own_targets(state, to).await?;
+    // An operator message is a direct message to the account (GEL-235).
+    let targets = own_targets(state, to, Kind::Dm).await?;
     if targets.is_empty() {
         return Ok(());
     }
@@ -1070,8 +1150,9 @@ async fn deliver_operator_message(
 }
 
 /// The subscriptions of `to` that a push about them alone reaches: none
-/// while a page of the app is in front, none in do not disturb (#590).
-async fn own_targets(state: &AppState, to: Uuid) -> Result<Vec<Target>, ApiError> {
+/// while a page of the app is in front, none in do not disturb (#590), and
+/// only those of a device that takes `kind` (GEL-235).
+async fn own_targets(state: &AppState, to: Uuid, kind: Kind) -> Result<Vec<Target>, ApiError> {
     if state.gateway.has_focus(to).await.unwrap_or(false) {
         return Ok(Vec::new());
     }
@@ -1081,10 +1162,11 @@ async fn own_targets(state: &AppState, to: Uuid) -> Result<Vec<Target>, ApiError
          FROM push_subscriptions p
          JOIN sessions s ON s.token_hash=p.session_hash AND s.expires_at>now()
          JOIN users u ON u.id=p.user_id
-         WHERE p.user_id=$1 AND NOT ",
+         WHERE p.user_id=$1 AND p.enabled AND $2=ANY(p.kinds) AND NOT ",
         crate::dnd_active!()
     ))
     .bind(to)
+    .bind(kind)
     .fetch_all(&state.db)
     .await?)
 }

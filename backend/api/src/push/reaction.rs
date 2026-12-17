@@ -15,7 +15,7 @@ use futures_util::StreamExt;
 use tracing::debug;
 use uuid::Uuid;
 
-use super::{Extras, Payload, Push, TTL_SECS, heading, navigate, own_targets, send, settle};
+use super::{Extras, Kind, Payload, Push, TTL_SECS, heading, navigate, own_targets, send, settle};
 use crate::{error::ApiError, gateway::protocol::ReactionNotice, i18n, state::AppState};
 
 /// Pushes `notice` to `to`, its message's author, in the background.
@@ -42,7 +42,14 @@ async fn deliver(
     to: Uuid,
     notice: &ReactionNotice,
 ) -> Result<(), ApiError> {
-    let targets = own_targets(state, to).await?;
+    // A reaction in a server is a server message's, in a DM a direct
+    // message's (GEL-235).
+    let kind = if notice.server.is_some() {
+        Kind::Server
+    } else {
+        Kind::Dm
+    };
+    let targets = own_targets(state, to, kind).await?;
     if targets.is_empty() {
         return Ok(());
     }
