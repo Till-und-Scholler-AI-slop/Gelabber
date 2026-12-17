@@ -982,6 +982,13 @@ fn older_history_fills_a_short_list() {
 fn long_history(
     page: impl Fn(usize, fn(std::ops::RangeInclusive<i64>) -> Reply) -> Reply + Send + Sync + 'static,
 ) -> FakeApi {
+    FakeApi::start(true, long_history_routes(page))
+}
+
+/// The routes of [`long_history`].
+fn long_history_routes(
+    page: impl Fn(usize, fn(std::ops::RangeInclusive<i64>) -> Reply) -> Reply + Send + Sync + 'static,
+) -> impl Fn(&str, &str, &str) -> Option<Reply> + Send + Sync + 'static {
     use crate::app::testkit::{ALLGEMEIN, HOME};
     fn id(n: i64) -> String {
         format!("00000000-0000-4000-8000-{n:012}")
@@ -1003,7 +1010,7 @@ fn long_history(
         Reply::json(json!({"messages": page, "has_more": has_more}))
     }
     let pages = std::sync::atomic::AtomicUsize::new(0);
-    FakeApi::start(true, move |method, path, _| match (method, path) {
+    move |method, path, _| match (method, path) {
         ("GET", p) if p == format!("/channels/{ALLGEMEIN}/messages") => {
             match pages.fetch_add(1, std::sync::atomic::Ordering::AcqRel) {
                 0 => Some(rows(71..=120)),
@@ -1017,7 +1024,7 @@ fn long_history(
             "unread_count": 90, "mention_count": 0,
         }]))),
         _ => workspace(method, path),
-    })
+    }
 }
 
 /// How often the API was asked for messages.
@@ -1043,6 +1050,76 @@ fn the_new_divider_waits_for_the_read_position() {
     let read = format!("PUT /channels/{ALLGEMEIN}/read");
     assert!(!api.seen.lock().contains(&read));
     assert!(message_pages(&api) >= 2);
+}
+
+/// GEL-213: Strg+Ende goes to the newest message, Umschalt+Bild↑ back to
+/// the first unread one, from the empty composer that has the focus; with
+/// text in it the keys are the field's.
+#[test]
+fn the_keys_jump_to_the_newest_and_the_first_unread_message() {
+    use crate::app::testkit::{ALLGEMEIN, HOME};
+    use egui::{Key, Modifiers};
+    let _config = TempConfig::new("unread-keys");
+    let routes = long_history_routes(|n, rows| if n == 1 { rows(21..=70) } else { rows(1..=20) });
+    // Lena may write: the composer is there.
+    let api = FakeApi::start(true, move |method, path, body| {
+        let mut reply = routes(method, path, body)?;
+        if let Some(list) = reply
+            .body
+            .get_mut("permissions")
+            .and_then(|p| p.as_array_mut())
+        {
+            list.push(json!("send_messages"));
+        }
+        Some(reply)
+    });
+    let mut harness = launcher(&api, &format!("/s/{HOME}/c/{ALLGEMEIN}"));
+    wait_for_label(&mut harness, "Neue Nachrichten");
+    click(&mut harness, "Nachricht an #allgemein");
+    harness.key_press_modifiers(Modifiers::COMMAND, Key::End);
+    harness.run_steps(4);
+    harness.get_by_label("Nachricht 120");
+    assert!(harness.query_by_label("Neue Nachrichten").is_none());
+    harness.key_press_modifiers(Modifiers::SHIFT, Key::PageUp);
+    harness.run_steps(4);
+    harness.get_by_label("Neue Nachrichten");
+    assert!(harness.query_by_label("Nachricht 120").is_none());
+    harness.event(egui::Event::Text("Hallo".into()));
+    harness.key_press_modifiers(Modifiers::SHIFT, Key::PageDown);
+    harness.run_steps(4);
+    assert!(harness.query_by_label("Nachricht 120").is_none());
+}
+
+/// GEL-213: the pills leave room under the last row. At the end with a way
+/// back, the newest message stays clear of "Zurück zur vorherigen Stelle".
+#[test]
+fn the_pills_leave_the_last_row_clear() {
+    use crate::app::testkit::{ALLGEMEIN, HOME};
+    let _config = TempConfig::new("pill-room");
+    let api = FakeApi::start(true, |method, path, _| match (method, path) {
+        ("GET", p) if p == format!("/channels/{ALLGEMEIN}/messages") => {
+            let page: Vec<_> = (1..=30)
+                .map(|n| history_message(n, &format!("Nachricht {n}")))
+                .collect();
+            Some(Reply::json(json!({"messages": page, "has_more": false})))
+        }
+        _ => workspace(method, path),
+    });
+    let mut harness = launcher(&api, &format!("/s/{HOME}/c/{ALLGEMEIN}"));
+    wait_for_label(&mut harness, "Nachricht 30");
+    super::chat_state(&harness.ctx)
+        .lock()
+        .panes
+        .get_mut(&ALLGEMEIN.parse().expect("id"))
+        .expect("the pane")
+        .back
+        .push(super::place::Place::Latest);
+    harness.run_steps(4);
+    let pill = harness
+        .get_by_label(gelabber_i18n::chat::pane_to_previous())
+        .rect();
+    let last = harness.get_by_label("Nachricht 30").rect();
+    assert!(last.bottom() <= pill.top(), "{last:?} under {pill:?}");
 }
 
 #[test]
