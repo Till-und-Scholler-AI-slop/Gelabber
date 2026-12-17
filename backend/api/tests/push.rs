@@ -2248,6 +2248,28 @@ async fn go_live(ws: &mut Ws, server: &str, channel: &str) {
     sig(ws, server, channel, "p", Some("s")).await;
 }
 
+/// As if the half hour between two Live pushes of `streamer` in `server`
+/// had run out (GEL-235).
+fn live_cooldown_over(state: &AppState, server: &str, streamer: &str) {
+    state
+        .limiter
+        .refund("push-live", &format!("{server}:{streamer}"));
+}
+
+/// Serves the app on loopback for sockets, once the gateway is ready.
+async fn serve(state: &AppState) -> std::net::SocketAddr {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let router = app(state.clone());
+    tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
+    state
+        .gateway
+        .wait_ready(Duration::from_secs(2))
+        .await
+        .unwrap();
+    addr
+}
+
 /// A Live reaches the closed apps as the pages announce it (#616): at the
 /// server's level "all", once in a while, and not who is in voice there.
 #[sqlx::test]
@@ -2299,6 +2321,7 @@ async fn a_live_pushes_at_the_level_all(pool: PgPool) {
     // At "mentions" for the server a Live, which names nobody, stays quiet.
     level(&mut b, "servers", &server, json!("mentions")).await;
     let second = voice(&mut a, &server, "Zwei").await;
+    live_cooldown_over(&state, &server, a.user_id());
     go_live(&mut ada, &server, &second).await;
     settled(&state).await;
     post(&mut a, &dm, "marker 2").await;
@@ -2311,6 +2334,7 @@ async fn a_live_pushes_at_the_level_all(pool: PgPool) {
         .await
         .unwrap();
     let third = voice(&mut a, &server, "Drei").await;
+    live_cooldown_over(&state, &server, a.user_id());
     go_live(&mut ada, &server, &third).await;
     let payload = browser.open(&next(&mut hits).await);
     assert_eq!(payload["title"], "Ada ist live");
@@ -2320,6 +2344,7 @@ async fn a_live_pushes_at_the_level_all(pool: PgPool) {
     let mut bob = ws::connect(addr, &b).await;
     sig(&mut bob, &server, &lounge, "j", None).await;
     let fourth = voice(&mut a, &server, "Vier").await;
+    live_cooldown_over(&state, &server, a.user_id());
     go_live(&mut ada, &server, &fourth).await;
     settled(&state).await;
     post(&mut a, &dm, "marker 3").await;
@@ -2366,6 +2391,7 @@ async fn a_live_in_a_quiet_server_reaches_who_chose_all(pool: PgPool) {
 
     level(&mut b, "servers", &server, json!("all")).await;
     let second = voice(&mut a, &server, "Zwei").await;
+    live_cooldown_over(&state, &server, a.user_id());
     go_live(&mut ada, &server, &second).await;
     assert_eq!(
         browser.open(&next(&mut hits).await)["body"],
@@ -2413,6 +2439,7 @@ async fn a_live_follows_its_voice_channels_level_and_mute(pool: PgPool) {
     // "Mentions" on the voice channel, which a Live never is.
     let mentions = voice(&mut a, &server, "Nur Erwähnungen").await;
     level(&mut b, "channels", &mentions, json!("mentions")).await;
+    live_cooldown_over(&state, &server, a.user_id());
     go_live(&mut ada, &server, &mentions).await;
     settled(&state).await;
     post(&mut a, &dm, "marker 2").await;
@@ -2428,6 +2455,7 @@ async fn a_live_follows_its_voice_channels_level_and_mute(pool: PgPool) {
         )
         .await;
     assert_eq!(r.status, StatusCode::OK, "{}", r.body);
+    live_cooldown_over(&state, &server, a.user_id());
     go_live(&mut ada, &server, &muted).await;
     settled(&state).await;
     post(&mut a, &dm, "marker 3").await;
@@ -2437,6 +2465,7 @@ async fn a_live_follows_its_voice_channels_level_and_mute(pool: PgPool) {
     level(&mut b, "servers", &server, json!("mentions")).await;
     let loud = voice(&mut a, &server, "Laut").await;
     level(&mut b, "channels", &loud, json!("all")).await;
+    live_cooldown_over(&state, &server, a.user_id());
     go_live(&mut ada, &server, &loud).await;
     let payload = browser.open(&next(&mut hits).await);
     assert_eq!(payload["body"], "Ada ist live in Laut.");
@@ -2460,9 +2489,194 @@ async fn a_live_follows_its_voice_channels_level_and_mute(pool: PgPool) {
     .execute(&pool)
     .await
     .unwrap();
+    live_cooldown_over(&state, &server, a.user_id());
     go_live(&mut ada, &server, &back).await;
     let payload = browser.open(&next(&mut hits).await);
     assert_eq!(payload["body"], "Ada ist live in Wieder laut.");
+    assert!(hits.try_recv().is_err());
+}
+
+/// Sets the member's own Live choice for the server (GEL-235).
+async fn live_choice(client: &mut Client, server: &str, live: bool) {
+    let r = client
+        .send(
+            Method::PUT,
+            &format!("/api/servers/{server}/notification-settings"),
+            Some(json!({ "live": live })),
+        )
+        .await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.body);
+}
+
+/// A member's Live choice for a server (GEL-235) decides whatever the
+/// level: on, a Live reaches them in a server whose default is "mentions"
+/// and at "nothing"; off, it stays quiet at "all". A mute still holds.
+#[sqlx::test]
+async fn a_live_choice_for_the_server_wins_over_the_level(pool: PgPool) {
+    let World {
+        state,
+        mut a,
+        mut b,
+        server,
+        dm,
+        mut hits,
+        service,
+        ..
+    } = setup(pool.clone()).await;
+    let browser = Browser::new(&service, "sub/bob");
+    subscribe(&mut b, &browser).await;
+    let ada_id = a.user_id().to_owned();
+    let mut ada = ws::connect(serve(&state).await, &a).await;
+    default_level(&mut a, &server, "mentions").await;
+
+    live_choice(&mut b, &server, true).await;
+    let lounge = voice(&mut a, &server, "Lounge").await;
+    go_live(&mut ada, &server, &lounge).await;
+    assert_eq!(
+        browser.open(&next(&mut hits).await)["body"],
+        "Ada ist live in Lounge."
+    );
+
+    level(&mut b, "servers", &server, json!("none")).await;
+    let second = voice(&mut a, &server, "Zwei").await;
+    live_cooldown_over(&state, &server, &ada_id);
+    go_live(&mut ada, &server, &second).await;
+    assert_eq!(
+        browser.open(&next(&mut hits).await)["body"],
+        "Ada ist live in Zwei."
+    );
+
+    // Off at "all", for the server and for the voice channel.
+    live_choice(&mut b, &server, false).await;
+    level(&mut b, "servers", &server, json!("all")).await;
+    let third = voice(&mut a, &server, "Drei").await;
+    level(&mut b, "channels", &third, json!("all")).await;
+    live_cooldown_over(&state, &server, &ada_id);
+    go_live(&mut ada, &server, &third).await;
+    settled(&state).await;
+    post(&mut a, &dm, "marker 1").await;
+    assert_eq!(browser.open(&next(&mut hits).await)["body"], "marker 1");
+
+    // On, but the server muted.
+    let r = b
+        .send(
+            Method::PUT,
+            &format!("/api/servers/{server}/notification-settings"),
+            Some(json!({"muted": true, "live": true})),
+        )
+        .await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.body);
+    let fourth = voice(&mut a, &server, "Vier").await;
+    live_cooldown_over(&state, &server, &ada_id);
+    go_live(&mut ada, &server, &fourth).await;
+    settled(&state).await;
+    post(&mut a, &dm, "marker 2").await;
+    assert_eq!(browser.open(&next(&mut hits).await)["body"], "marker 2");
+    assert!(hits.try_recv().is_err());
+}
+
+/// With the account's Live notices off (GEL-235) a Live reaches a member at
+/// "all" only in a server where they turned Lives on.
+#[sqlx::test]
+async fn the_account_switch_silences_lives_where_the_server_has_no_choice(pool: PgPool) {
+    let World {
+        state,
+        mut a,
+        mut b,
+        server,
+        dm,
+        mut hits,
+        service,
+        ..
+    } = setup(pool.clone()).await;
+    let browser = Browser::new(&service, "sub/bob");
+    subscribe(&mut b, &browser).await;
+    let ada_id = a.user_id().to_owned();
+    let mut ada = ws::connect(serve(&state).await, &a).await;
+    let r = b
+        .send(
+            Method::PUT,
+            "/api/notification-privacy",
+            Some(json!({"live_notices": false})),
+        )
+        .await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.body);
+
+    let lounge = voice(&mut a, &server, "Lounge").await;
+    go_live(&mut ada, &server, &lounge).await;
+    settled(&state).await;
+    post(&mut a, &dm, "marker").await;
+    assert_eq!(browser.open(&next(&mut hits).await)["body"], "marker");
+
+    live_choice(&mut b, &server, true).await;
+    let second = voice(&mut a, &server, "Zwei").await;
+    live_cooldown_over(&state, &server, &ada_id);
+    go_live(&mut ada, &server, &second).await;
+    assert_eq!(
+        browser.open(&next(&mut hits).await)["body"],
+        "Ada ist live in Zwei."
+    );
+    assert!(hits.try_recv().is_err());
+}
+
+/// A streamer's Live pushes once per server in half an hour (GEL-235): a
+/// second Live there, in another voice channel too, pushes nothing, while
+/// one in another server does.
+#[sqlx::test]
+async fn a_streamer_pushes_one_live_per_server_in_half_an_hour(pool: PgPool) {
+    let World {
+        state,
+        mut a,
+        mut b,
+        server,
+        dm,
+        mut hits,
+        service,
+        ..
+    } = setup(pool.clone()).await;
+    let browser = Browser::new(&service, "sub/bob");
+    subscribe(&mut b, &browser).await;
+    let mut ada = ws::connect(serve(&state).await, &a).await;
+
+    let lounge = voice(&mut a, &server, "Lounge").await;
+    go_live(&mut ada, &server, &lounge).await;
+    assert_eq!(
+        browser.open(&next(&mut hits).await)["body"],
+        "Ada ist live in Lounge."
+    );
+    let second = voice(&mut a, &server, "Zwei").await;
+    go_live(&mut ada, &server, &second).await;
+    settled(&state).await;
+    post(&mut a, &dm, "marker").await;
+    assert_eq!(browser.open(&next(&mut hits).await)["body"], "marker");
+
+    let other = a
+        .send(
+            Method::POST,
+            "/api/servers",
+            Some(json!({"name": "Andere"})),
+        )
+        .await;
+    assert_eq!(other.status, StatusCode::CREATED, "{}", other.body);
+    let other = other.body["id"].as_str().unwrap().to_owned();
+    let invite = a
+        .send(
+            Method::POST,
+            &format!("/api/servers/{other}/invites"),
+            Some(json!({})),
+        )
+        .await;
+    let code = invite.body["code"].as_str().unwrap();
+    let joined = b
+        .send(Method::POST, &format!("/api/invites/{code}/join"), None)
+        .await;
+    assert_eq!(joined.status, StatusCode::OK, "{}", joined.body);
+    let elsewhere = voice(&mut a, &other, "Dort").await;
+    go_live(&mut ada, &other, &elsewhere).await;
+    assert_eq!(
+        browser.open(&next(&mut hits).await)["body"],
+        "Ada ist live in Dort."
+    );
     assert!(hits.try_recv().is_err());
 }
 
@@ -2758,6 +2972,42 @@ async fn a_call_rings_no_crowd(pool: PgPool) {
     let payload = browser.open(&next(&mut hits).await);
     assert_eq!(payload["body"], "Ada ist im Sprachkanal Zwei.");
     assert!(hits.try_recv().is_err());
+}
+
+/// A Live choice for the server (GEL-235) is a choice of one's own: in a
+/// crowd at the default "all" the 500 who turned Lives on are paged.
+#[sqlx::test]
+async fn a_live_choice_counts_as_chosen_in_a_crowd(pool: PgPool) {
+    let World {
+        state,
+        mut a,
+        mut b,
+        server,
+        mut hits,
+        service,
+        ..
+    } = setup(pool.clone()).await;
+    let browser = Browser::new(&service, "sub/bob");
+    subscribe(&mut b, &browser).await;
+    crowd(&pool, &server, 600).await;
+    sqlx::query(
+        "INSERT INTO notification_settings (user_id, scope_kind, scope_id, live)
+         SELECT m.user_id, 'server', m.server_id, true FROM server_members m
+         JOIN servers s ON s.id=m.server_id AND s.owner_id<>m.user_id
+         WHERE m.server_id=$1::uuid",
+    )
+    .bind(&server)
+    .execute(&pool)
+    .await
+    .unwrap();
+    crowd_settings_left(&pool, &server, 500).await;
+    let mut ada = ws::connect(serve(&state).await, &a).await;
+    let lounge = voice(&mut a, &server, "Lounge").await;
+    go_live(&mut ada, &server, &lounge).await;
+    assert_eq!(
+        browser.open(&next(&mut hits).await)["body"],
+        "Ada ist live in Lounge."
+    );
 }
 
 /// GEL-107: a role mention pushes to its holders as a mention, the role
