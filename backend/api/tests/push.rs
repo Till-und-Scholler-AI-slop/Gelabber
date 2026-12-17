@@ -618,7 +618,7 @@ async fn hidden_content_pushes_only_who_wrote(pool: PgPool) {
 
     let r = b.send(Method::GET, "/api/notification-privacy", None).await;
     assert_eq!(r.status, StatusCode::OK, "{}", r.body);
-    assert_eq!(r.body, json!({"hide_content": false}));
+    assert_eq!(r.body, json!({"hide_content": false, "reactions": "dms"}));
     let r = b
         .send(Method::PUT, "/api/notification-privacy", Some(json!({})))
         .await;
@@ -631,12 +631,12 @@ async fn hidden_content_pushes_only_who_wrote(pool: PgPool) {
         )
         .await;
     assert_eq!(r.status, StatusCode::OK, "{}", r.body);
-    assert_eq!(r.body, json!({"hide_content": true}));
+    assert_eq!(r.body, json!({"hide_content": true, "reactions": "dms"}));
     let r = b.send(Method::GET, "/api/notification-privacy", None).await;
-    assert_eq!(r.body, json!({"hide_content": true}));
+    assert_eq!(r.body, json!({"hide_content": true, "reactions": "dms"}));
     // Someone else's switch stays as it was.
     let r = a.send(Method::GET, "/api/notification-privacy", None).await;
-    assert_eq!(r.body, json!({"hide_content": false}));
+    assert_eq!(r.body, json!({"hide_content": false, "reactions": "dms"}));
 
     let message = post(&mut a, &dm, "geheim").await;
     let payload = browser.open(&next(&mut hits).await);
@@ -2918,4 +2918,75 @@ async fn an_accepted_request_pushes_its_sender(pool: PgPool) {
         "Bob hat deine Freundschaftsanfrage angenommen"
     );
     assert_eq!(payload["path"], "/d/friends");
+}
+
+/// GEL-231: a reaction to Ada's message in a DM pushes to her, under a tag
+/// of that message's own, and without the text where she hides it.
+#[sqlx::test]
+async fn a_reaction_pushes_to_the_author(pool: PgPool) {
+    let World {
+        mut a,
+        mut b,
+        dm,
+        mut hits,
+        service,
+        ..
+    } = setup_at(pool, Some("https://chat.example.org")).await;
+    let browser = Browser::new(&service, "sub/ada");
+    subscribe(&mut a, &browser).await;
+    let ada = a.user_id().to_owned();
+    let react = |m: &Value| {
+        format!(
+            "/api/messages/{}/reactions/%F0%9F%91%8D",
+            m["id"].as_str().unwrap()
+        )
+    };
+
+    let message = post(&mut a, &dm, "hallo  zusammen").await;
+    let r = b.send(Method::PUT, &react(&message), None).await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.body);
+    let hit = next(&mut hits).await;
+    assert_eq!(hit.path, "sub/ada");
+    let id = Uuid::parse_str(message["id"].as_str().unwrap()).unwrap();
+    assert_eq!(hit.headers["topic"], id.simple().to_string().as_str());
+    let declared = browser.message(&hit);
+    assert_eq!(
+        declared["notification"]["tag"],
+        format!("gelabber:{ada}:{id}")
+    );
+    assert_eq!(
+        declared["notification"]["navigate"],
+        format!("https://chat.example.org/d/{dm}")
+    );
+    let payload = browser.open(&hit);
+    assert_eq!(
+        payload["title"],
+        "Bob hat mit 👍 auf deine Nachricht reagiert"
+    );
+    assert_eq!(payload["body"], "hallo zusammen");
+    assert_eq!(payload["path"], format!("/d/{dm}"));
+    assert_eq!(payload["user"], ada.as_str());
+    assert_eq!(payload["channel"], message["id"]);
+    assert_ne!(payload["message"], message["id"]);
+    // A notice counts no messages (`more`), and Bob has no picture.
+    assert!(payload.get("more").is_none(), "{payload}");
+
+    let r = a
+        .send(
+            Method::PUT,
+            "/api/notification-privacy",
+            Some(json!({"hide_content": true})),
+        )
+        .await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.body);
+    let message = post(&mut a, &dm, "geheim").await;
+    let r = b.send(Method::PUT, &react(&message), None).await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.body);
+    let payload = browser.open(&next(&mut hits).await);
+    assert_eq!(
+        payload["title"],
+        "Bob hat mit 👍 auf deine Nachricht reagiert"
+    );
+    assert_eq!(payload["body"], "");
+    assert_eq!(payload["user"], ada.as_str());
 }

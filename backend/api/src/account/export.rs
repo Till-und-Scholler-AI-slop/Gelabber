@@ -444,6 +444,7 @@ struct AccountRow {
     banner_color: Option<String>,
     avatar_decoration: Option<String>,
     notifications_hide_content: bool,
+    reaction_notices: String,
     locale: Locale,
     avatar_url: Option<String>,
     banner_url: Option<String>,
@@ -622,8 +623,8 @@ impl Archive {
             sqlx::query_as(
                 "SELECT id, email, name, created_at, email_verified_at, bio, pronouns, \
                         status_text, accent_color, banner_color, avatar_decoration, \
-                        notifications_hide_content, locale, avatar_url, banner_url, \
-                        presence_mode, presence_mode_until \
+                        notifications_hide_content, reaction_notices, locale, avatar_url, \
+                        banner_url, presence_mode, presence_mode_until \
                  FROM users WHERE id = $1",
             )
             .bind(user_id)
@@ -721,6 +722,7 @@ impl Archive {
                 "banner_color": row.banner_color,
                 "avatar_decoration": row.avatar_decoration,
                 "notifications_hide_content": row.notifications_hide_content,
+                "reaction_notices": row.reaction_notices,
                 "locale": row.locale,
                 // The manual presence (#590) as set, end included.
                 "presence_mode": row.presence_mode,
