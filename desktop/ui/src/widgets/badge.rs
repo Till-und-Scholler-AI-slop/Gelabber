@@ -82,22 +82,32 @@ pub fn count_badge(
     count: u32,
     ring: Option<Color32>,
 ) -> Rect {
-    let label = if count > 99 {
+    label_badge(painter, ui, anchor_bottom_right, &count_text(count), ring)
+}
+
+/// A count as the pill shows it: `99+` above 99.
+fn count_text(count: u32) -> String {
+    if count > 99 {
         "99+".to_owned()
     } else {
         count.to_string()
-    };
-    label_badge(painter, ui, anchor_bottom_right, &label, ring)
+    }
 }
 
-/// The same pill with an `@` for a channel with an unread mention (GEL-69).
+/// The same pill with an `@` and how many for a channel with unread
+/// mentions: GEL-69 chose the `@`, GEL-213 added the number.
 pub fn mention_badge(
     painter: &Painter,
     ui: &Ui,
     anchor_bottom_right: Pos2,
+    count: u32,
     ring: Option<Color32>,
 ) -> Rect {
-    label_badge(painter, ui, anchor_bottom_right, "@", ring)
+    label_badge(painter, ui, anchor_bottom_right, &mention_text(count), ring)
+}
+
+fn mention_text(count: u32) -> String {
+    format!("@ {}", count_text(count))
 }
 
 fn label_badge(
@@ -133,4 +143,17 @@ fn label_badge(
         ),
     );
     rect
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A channel row says how many mentions wait, after the `@` (GEL-213).
+    #[test]
+    fn a_mention_badge_says_how_many() {
+        assert_eq!(mention_text(3), "@ 3");
+        assert_eq!(mention_text(99), "@ 99");
+        assert_eq!(mention_text(100), "@ 99+");
+    }
 }

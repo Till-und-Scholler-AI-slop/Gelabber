@@ -781,6 +781,19 @@ fn channel_row(
     );
     let name_left = row.left() + 10.0 + 17.0 + 10.0;
     let mut name_right = row.right() - 3.0 - 10.0;
+    // Hover (or focus) actions cover the name's end with the row's own fill:
+    // joining a voice channel, edit for those who manage channels, then "…"
+    // for the menu, which holds deleting. Out of sight they are not drawn at
+    // all, so neither screen readers nor Tab meet them; the link is the
+    // row's way in.
+    let shown = hovered || ui.rect_contains_pointer(row) || keys.within || menu_open;
+    let actions = shown.then(|| {
+        let count = (1 + usize::from(can_manage) + usize::from(join)) as f32;
+        Rect::from_min_max(
+            pos2(row.right() - 3.0 - 6.0 - 26.0 * count, row.top() + 4.0),
+            pos2(row.right() - 3.0, row.top() + 30.0),
+        )
+    });
     // Two marks at most after the name (design review F25): the others are
     // only read out.
     let marks = trailing_marks(Marks {
@@ -803,7 +816,10 @@ fn channel_row(
         name_right = chip.left() - 10.0;
     }
     if marks.mention {
-        let r = mention_badge(&painter, ui, pos2(name_right, row.center().y + 9.0), None);
+        // Beside the hover actions, not under them (GEL-213).
+        let right = actions.map_or(name_right, |a| name_right.min(a.left() - 6.0));
+        let count = badge.count.min(i64::from(u32::MAX)) as u32;
+        let r = mention_badge(&painter, ui, pos2(right, row.center().y + 9.0), count, None);
         name_right = r.left() - 10.0;
     }
     if let Some(tip) = &bell {
@@ -871,23 +887,12 @@ fn channel_row(
             .on_hover_text(shell::channel_connected(&ch.name));
     }
 
-    // Hover (or focus) actions cover the name's end with the row's own fill:
-    // joining a voice channel, edit for those who manage channels, then "…"
-    // for the menu, which holds deleting. Out of sight they are not drawn at
-    // all, so neither screen readers nor Tab meet them; the link is the
-    // row's way in.
-    let shown = hovered || ui.rect_contains_pointer(row) || keys.within || menu_open;
-    if shown {
+    if let Some(actions) = actions {
         let label = if voice {
             ch.name.clone()
         } else {
             format!("#{}", ch.name)
         };
-        let count = (1 + usize::from(can_manage) + usize::from(join)) as f32;
-        let actions = Rect::from_min_max(
-            pos2(row.right() - 3.0 - 6.0 - 26.0 * count, row.top() + 4.0),
-            pos2(row.right() - 3.0, row.top() + 30.0),
-        );
         painter.rect(
             actions,
             corner(theme.radius.md),
@@ -2039,6 +2044,47 @@ mod tests {
         // The lock is read out, at no size.
         let lock = h.get_by_label("Nur für bestimmte Rollen").rect();
         assert_eq!(lock.width(), 0.0, "{lock:?}");
+    }
+
+    /// GEL-213: the mention badge stays in sight while the pointer shows
+    /// the row's actions: it moves to their left instead of under them.
+    #[test]
+    fn the_mention_badge_stays_beside_the_hover_actions() {
+        use crate::app::testkit::{
+            ALLGEMEIN, FakeApi, HOME, Reply, launcher, wait_for_label, workspace,
+        };
+        use crate::platform::paths::testing::TempConfig;
+        use egui_kittest::kittest::Queryable;
+
+        const MUSIK: &str = "00000000-0000-4000-8000-0000000000c4";
+        let _config = TempConfig::new("sidebar-badge-hover");
+        let api = FakeApi::start(true, |method, path, _| match (method, path) {
+            ("GET", "/messages/unread") => Some(Reply::json(serde_json::json!([{
+                "channel_id": MUSIK, "server_id": HOME, "read_message_id": null,
+                "read_at": null, "read_order": null,
+                "membership_at": "2026-01-01T00:00:00Z", "latest_order": 5,
+                "unread_count": 3, "mention_count": 3
+            }]))),
+            _ => workspace(method, path),
+        });
+        let mut h = launcher(&api, &format!("/s/{HOME}/c/{ALLGEMEIN}"));
+        wait_for_label(&mut h, "spiele");
+        let row = h
+            .query_all_by(|n| n.label().is_some_and(|l| l.starts_with("musik,")))
+            .next()
+            .expect("the musik row")
+            .rect();
+        h.hover_at(row.center());
+        h.run_steps(3);
+        // The owner's actions: edit, then the menu; their box starts 6 before.
+        let actions = h.get_by_label("#musik bearbeiten").rect().left() - 6.0;
+        let image = h.render().expect("render");
+        let accent = crate::theme::Theme::dark().c.accent.to_array();
+        let badge = (row.left() as u32 + 40..actions as u32).any(|x| {
+            (row.top() as u32..row.bottom() as u32)
+                .any(|y| image.get_pixel(x, y).0[..3] == accent[..3])
+        });
+        assert!(badge, "the badge left of the actions at {actions}");
     }
 
     /// GEL-167: the ways into a voice channel from its row. The stand-in
