@@ -315,6 +315,7 @@ describe("Sicherheit → Angemeldete Geräte", () => {
       id: "00000000-0000-0000-0000-0000000000a1",
       client: "desktop",
       os: "linux",
+      version: "0.22",
       created_at: ago(3),
       last_used_at: ago(0),
       current: true,
@@ -323,6 +324,7 @@ describe("Sicherheit → Angemeldete Geräte", () => {
       id: "00000000-0000-0000-0000-0000000000a2",
       client: "firefox",
       os: "windows",
+      version: "133",
       created_at: ago(20),
       last_used_at: ago(1),
       current: false,
@@ -331,6 +333,7 @@ describe("Sicherheit → Angemeldete Geräte", () => {
       id: "00000000-0000-0000-0000-0000000000a3",
       client: "desktop",
       os: "windows",
+      version: null,
       created_at: ago(30),
       last_used_at: ago(12),
       current: false,
@@ -351,8 +354,8 @@ describe("Sicherheit → Angemeldete Geräte", () => {
       /<h3 id="devices-heading" class="settings-group-title">Angemeldete Geräte<\/h3><p class="settings-hint">Du erkennst ein Gerät nicht\? Melde es ab und ändere dein Passwort\.<\/p>/,
     );
     expect(titles(html)).toEqual([
-      "Gelabber für Linux",
-      "Firefox unter Windows",
+      "Gelabber 0.22 für Linux",
+      "Firefox 133 unter Windows",
       "Gelabber für Windows",
       "Alle anderen Geräte abmelden",
     ]);
@@ -360,13 +363,13 @@ describe("Sicherheit → Angemeldete Geräte", () => {
 
   it("marks this device and says when the others were last active", () => {
     const html = devices(listed(SESSIONS));
-    const here = row(html, "Gelabber für Linux");
+    const here = row(html, "Gelabber 0.22 für Linux");
     expect(here).toContain(
       '<span class="ui-badge ui-badge--accent">Dieses Gerät</span>',
     );
     expect(here).toContain("Zuletzt aktiv: gerade eben");
     expect(button(here)).toEqual({ label: "Abmelden", disabled: false });
-    const firefox = row(html, "Firefox unter Windows");
+    const firefox = row(html, "Firefox 133 unter Windows");
     expect(firefox).not.toContain("ui-badge");
     expect(firefox).toContain("Zuletzt aktiv: gestern");
     expect(button(firefox)).toEqual({ label: "Abmelden", disabled: false });
@@ -394,7 +397,7 @@ describe("Sicherheit → Angemeldete Geräte", () => {
 
   it("offers no Alle anderen Geräte abmelden while this device is alone", () => {
     const html = devices(listed(SESSIONS.slice(0, 1)));
-    expect(titles(html)).toEqual(["Gelabber für Linux"]);
+    expect(titles(html)).toEqual(["Gelabber 0.22 für Linux"]);
   });
 
   it("waits for the list with skeleton rows and the hint", () => {
@@ -468,7 +471,7 @@ describe("Sicherheit → Angemeldete Geräte", () => {
         <OtherDeviceRow userId={USER} session={SESSIONS[1]!} initialFailed />
       </ul>,
     );
-    const firefox = row(html, "Firefox unter Windows");
+    const firefox = row(html, "Firefox 133 unter Windows");
     expect(firefox).toContain(
       "Das Gerät ist noch angemeldet. Versuche es erneut.",
     );
@@ -482,11 +485,13 @@ describe("Sicherheit → Angemeldete Geräte", () => {
     expect(html).toContain(
       "Don&#x27;t recognise a device? Sign it out and change your password.",
     );
-    const here = row(html, "Gelabber for Linux");
+    const here = row(html, "Gelabber 0.22 for Linux");
     expect(here).toContain(">This device</span>");
     expect(here).toContain("Last active: just now");
     expect(button(here).label).toBe("Sign out");
-    expect(row(html, "Firefox on Windows")).toContain("Last active: yesterday");
+    expect(row(html, "Firefox 133 on Windows")).toContain(
+      "Last active: yesterday",
+    );
     const others = row(html, "Sign out all other devices");
     expect(others).toContain("This device stays signed in.");
     expect(button(others).label).toBe("Sign out all other devices");
@@ -506,7 +511,7 @@ describe("the dialog that signs out other devices", () => {
         title={
           target === "others"
             ? "Alle anderen Geräte abmelden"
-            : "Firefox unter Windows abmelden?"
+            : "Firefox 133 unter Windows abmelden?"
         }
         lead={target === "others" ? "Dieses Gerät bleibt angemeldet." : null}
         submitLabel={
@@ -539,7 +544,7 @@ describe("the dialog that signs out other devices", () => {
 
   it("asks for it before signing out a single device too", () => {
     const html = dialog({ password: true, providers: [] }, { id: "a2" });
-    expect(html).toContain(">Firefox unter Windows abmelden?</h2>");
+    expect(html).toContain(">Firefox 133 unter Windows abmelden?</h2>");
     expect(html).toMatch(
       /for="sign_out_current_password"[^>]*>Aktuelles Passwort/,
     );

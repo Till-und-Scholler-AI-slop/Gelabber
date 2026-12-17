@@ -79,9 +79,18 @@ vi.mock("@tanstack/react-router", async (importOriginal) => ({
   useNavigate: () => () => Promise.resolve(),
 }));
 
+import { useSession as useAccount } from "../auth/store.ts";
+import type { User } from "../auth/types.ts";
 import { setLocale } from "../i18n/locale.ts";
+import { bindDraftAccount, saveDraft } from "../messages/drafts.ts";
+import {
+  resetPendingMessages,
+  saveAttempt,
+  type SendAttempt,
+} from "../messages/pending.ts";
 import { useConfirm } from "./confirm.ts";
-import { logOut } from "./logout.ts";
+import { resetEditDrafts, setEditDraft } from "./editDrafts.ts";
+import { logOut } from "./logout.tsx";
 import { accountStep } from "./accountKeys.ts";
 import { mayReload } from "./reload.ts";
 import { AccountMenu, UserPanel } from "./UserPanel.tsx";
@@ -99,20 +108,77 @@ describe("logging out", () => {
     fixture.voice = { status: "idle" };
     fixture.leaveVoice.mockReset();
     fixture.logout.mockReset();
+    useAccount.setState({ user: lena as User });
   });
-  afterEach(() => useConfirm.setState({ pending: null }));
+  afterEach(() => {
+    useConfirm.setState({ pending: null });
+    resetPendingMessages();
+    resetEditDrafts();
+    bindDraftAccount(null);
+    useAccount.setState({ user: null });
+  });
 
-  it("signs out at once when no call would end", async () => {
-    await expect(logOut()).resolves.toBe(true);
-    expect(useConfirm.getState().pending).toBeNull();
-    expect(fixture.logout).toHaveBeenCalledOnce();
+  const asked = async () => {
+    const result = logOut();
+    const pending = useConfirm.getState().pending;
+    if (pending) useConfirm.getState().answer(pending.id, false);
+    await expect(result).resolves.toBe(false);
+    return pending;
+  };
+  const queued = (): SendAttempt => ({
+    id: "tmp:1",
+    channelId: "c1",
+    stamp: { userId: lena.id, generation: 0 },
+    content: "hallo",
+    files: [],
+    replyMention: true,
+    createdAt: 0,
+    status: "queued",
+    stage: "bind",
+    retry: false,
+    uploadedIds: [],
+    controller: new AbortController(),
+  });
+
+  it("asks with nothing to lose too", async () => {
+    const pending = await asked();
+    expect(pending?.title).toBe("Von Gelabber abmelden?");
+    expect(pending?.message).toBeUndefined();
+    expect(renderToStaticMarkup(pending?.details)).toContain(
+      "Auf diesem Gerät nicht mehr fragen",
+    );
+    expect(fixture.logout).not.toHaveBeenCalled();
+  });
+
+  it("names a message that is not sent yet", async () => {
+    const unsent = "Noch nicht gesendete Nachrichten gehen verloren.";
+    saveAttempt(queued());
+    const pending = await asked();
+    expect(pending?.message).toBe(unsent);
+    // "Nicht mehr fragen" would not apply to this question.
+    expect(pending?.details).toBeUndefined();
+    resetPendingMessages();
+
+    saveDraft(lena.id, "c1", { text: "  ", files: [] });
+    expect((await asked())?.message).toBeUndefined();
+    saveDraft(lena.id, "c1", { text: "angefangen", files: [] });
+    expect((await asked())?.message).toBe(unsent);
+  });
+
+  it("names an open edit and the call along with it", async () => {
+    fixture.voice = { status: "joined" };
+    setEditDraft("c1", "m1", "geändert");
+    expect((await asked())?.message).toBe(
+      "Du verlässt dabei den Sprachkanal. Deine offene Bearbeitung geht verloren.",
+    );
   });
 
   it("asks first during a call, and stays on Abbrechen", async () => {
     fixture.voice = { status: "joined" };
     const result = logOut();
     const pending = useConfirm.getState().pending;
-    expect(pending?.title).toBe("Abmelden und Anruf beenden?");
+    expect(pending?.title).toBe("Von Gelabber abmelden?");
+    expect(pending?.message).toBe("Du verlässt dabei den Sprachkanal.");
     expect(pending?.confirmLabel).toBe("Abmelden");
     useConfirm.getState().answer(pending!.id, false);
     await expect(result).resolves.toBe(false);
@@ -194,6 +260,7 @@ describe("account menu", () => {
     const markup = menuMarkup();
     expect(markup).toMatch(/^<div role="menu" aria-label="Benutzermenü"/);
     expect(menuLabels(markup)).toEqual(["Profil bearbeiten", "Abmelden"]);
+    expect(markup).toMatch(/is-danger"[^>]*>Abmelden</);
     // A line under the status card, and one before signing out.
     expect(markup.match(/<hr class="shell-menu-separator"\/>/g)).toHaveLength(
       2,

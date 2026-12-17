@@ -478,7 +478,6 @@ mod tests {
             created_at,
             expires_at,
             id: uuid::Uuid::nil(),
-            device_client: crate::auth::device::DeviceClient::Unknown,
             use_unrecorded: false,
         };
         (state, session, conn)

@@ -14,8 +14,10 @@ const prefix = "gelabber:chat-draft:";
 export const DRAFT_MAX_AGE_MS = 7 * 24 * 60 * 60 * 1000;
 let account: string | null = null;
 const listeners = new Set<() => void>();
+const accountPrefix = (userId: string) =>
+  `${prefix}${encodeURIComponent(userId)}:`;
 const key = (userId: string, channelId: string) =>
-  `${prefix}${encodeURIComponent(userId)}:${encodeURIComponent(channelId)}`;
+  `${accountPrefix(userId)}${encodeURIComponent(channelId)}`;
 
 function storage(): Storage | undefined {
   try {
@@ -67,11 +69,31 @@ export function loadDraft(userId: string, channelId: string): Draft {
   return draft;
 }
 
+const unsent = (draft: Draft) =>
+  draft.text.trim().length > 0 || draft.files.length > 0;
+
 /** Whether the conversation has an unsent text or file. */
 export function hasDraft(userId: string, channelId: string): boolean {
-  if (!userId) return false;
-  const draft = loadDraft(userId, channelId);
-  return draft.text.trim().length > 0 || draft.files.length > 0;
+  return Boolean(userId) && unsent(loadDraft(userId, channelId));
+}
+
+/** Whether any conversation of the account has an unsent text or file, also
+ * one written in another tab: signing out drops them all. */
+export function hasDrafts(userId: string): boolean {
+  const own = accountPrefix(userId);
+  for (const [id, draft] of memory)
+    if (id.startsWith(own) && unsent(draft)) return true;
+  const target = storage();
+  const now = Date.now();
+  try {
+    return Object.keys(target ?? {}).some(
+      (id) =>
+        id.startsWith(own) &&
+        storedText(target?.getItem(id) ?? null, now).trim().length > 0,
+    );
+  } catch {
+    return false;
+  }
 }
 
 function subscribe(listener: () => void): () => void {
@@ -126,9 +148,7 @@ export function saveDraft(
 export function bindDraftAccount(next: string | null): void {
   const target = storage();
   const retain = next === account ? next : account === null ? next : null;
-  const retainedPrefix = retain
-    ? `${prefix}${encodeURIComponent(retain)}:`
-    : null;
+  const retainedPrefix = retain ? accountPrefix(retain) : null;
   for (const id of memory.keys())
     if (!retainedPrefix || !id.startsWith(retainedPrefix)) memory.delete(id);
   for (const [id, urls] of previews) {

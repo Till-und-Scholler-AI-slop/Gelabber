@@ -11,7 +11,6 @@ crate::strings! {
     devices_load_failed = "Deine Geräte konnten nicht geladen werden."
         | "Your devices could not be loaded.";
     devices_current = "Dieses Gerät" | "This device";
-    devices_desktop_only = "Gelabber" | "Gelabber";
     devices_browser = "Browser" | "Browser";
     devices_unknown = "Unbekanntes Gerät" | "Unknown device";
     devices_last_active_now = "gerade eben" | "just now";
@@ -77,11 +76,11 @@ crate::strings! {
     delete_deleting = "Löschen…" | "Deleting…";
 }
 
-/// `devices.desktop`: "Gelabber für Linux".
-pub fn devices_desktop(os: &str) -> String {
+/// `devices.desktop`: "Gelabber 0.22 für Linux".
+pub fn devices_desktop(app: &str, os: &str) -> String {
     match get() {
-        Locale::De => format!("Gelabber für {os}"),
-        Locale::En => format!("Gelabber for {os}"),
+        Locale::De => format!("{app} für {os}"),
+        Locale::En => format!("{app} for {os}"),
     }
 }
 
@@ -98,6 +97,14 @@ pub fn devices_browser_on(browser: &str, os: &str) -> String {
     match get() {
         Locale::De => format!("{browser} unter {os}"),
         Locale::En => format!("{browser} on {os}"),
+    }
+}
+
+/// `devices.signedIn`: "Angemeldet am 3. Mai 2026".
+pub fn devices_signed_in(date: &str) -> String {
+    match get() {
+        Locale::De => format!("Angemeldet am {date}"),
+        Locale::En => format!("Signed in {date}"),
     }
 }
 

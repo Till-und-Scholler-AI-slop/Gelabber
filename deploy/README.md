@@ -629,7 +629,7 @@ Moderators ban from a member's menu, from several selected members at once (up t
 
 Under Einstellungen → Sicherheit people see their signed-in devices, export their data and delete their account. There is nothing to turn on; the settings are how long an export is kept, how large it may get, and whether unused accounts are deleted.
 
-**Signed-in devices.** Each session records a client (desktop app, Firefox, Chrome, Edge, Safari, another browser) and an operating system, read from the `User-Agent` of the request that signed in. Only these two codes are stored, never the `User-Agent` itself. Sessions from before the upgrade show as an unknown device until their next renewal fills them in. Signing out one device ends its sockets, media tickets and push notifications at once, as "Überall abmelden" does for all of them.
+**Signed-in devices.** Each session records a client (desktop app, Firefox, Chrome, Edge, Safari, another browser) and an operating system, read from the `User-Agent` of the request that signed in. Only these two codes and a short version ("133" for a browser, "0.22" for the desktop app) are stored, never the `User-Agent` itself, an IP address or a location. Sessions from before the upgrade show as an unknown device until their next renewal fills them in. Signing out one device ends its sockets, media tickets and push notifications at once, as "Überall abmelden" does for all of them.
 
 **Data export.** A request queues an archive (a ZIP) that the API builds in the background. The person chooses its parts, all of them at first, and `README.txt` in the archive lists what was chosen and what was not:
 

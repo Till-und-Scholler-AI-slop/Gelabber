@@ -833,6 +833,45 @@ mod tests {
         drop(config);
     }
 
+    /// A text in a composer outlasts signing out: it is there again at the
+    /// account's next sign-in, so the sign-out's question does not call it
+    /// lost (user_panel.rs `losses`, GEL-277).
+    #[test]
+    fn a_draft_outlasts_signing_out() {
+        use crate::app::testkit::{ALLGEMEIN, FakeApi, LENA, eventually, workspace};
+        let _config = paths::testing::TempConfig::new("platform-draft");
+        let (channel, lena): (Uuid, Uuid) = (ALLGEMEIN.parse().unwrap(), LENA.parse().unwrap());
+        let drafts = std::collections::HashMap::from([(channel, "angefangen".to_owned())]);
+        let mut stored = state::Stored::default();
+        let account = stored.accounts.entry(lena).or_default();
+        account.set_drafts(&drafts, state::now_ms());
+        state::save(&stored);
+        assert!(paths::flush(Duration::from_secs(3)));
+
+        let api = FakeApi::start(true, |method, path, _| workspace(method, path));
+        let client = Client::new(&api.origin).unwrap();
+        let ctx = Context::default();
+        let mut app = GelabberApp::with_context(&ctx, client.clone(), Some("/settings".into()));
+        let mut platform = Platform::new(None);
+        let mut pass = || {
+            platform.next_tick = None;
+            let mut out = ctx.run_ui(egui::RawInput::default(), |ui| {
+                platform.logic(ui.ctx(), Some(&mut app));
+            });
+            out.textures_delta.clear();
+        };
+        client.restore_session();
+        eventually("the session", || client.with_state(|s| s.me().is_some()));
+        pass();
+        assert_eq!(chat::drafts(&ctx), drafts);
+        client.logout();
+        eventually("the sign-out", || client.with_state(|s| s.me().is_none()));
+        pass();
+        platform.exit(false);
+        let next_start = state::load().accounts[&lena].fresh_drafts(state::now_ms());
+        assert_eq!(next_start, drafts);
+    }
+
     /// GEL-290: the call a crash left a minute ago is joined again once the
     /// gateway is ready, and a notice says so; the running call then keeps
     /// its intent current.

@@ -244,6 +244,18 @@ pub fn with_drafts(ctx: &egui::Context) -> std::collections::HashSet<Uuid> {
         .collect()
 }
 
+/// Whether a message is being edited in the conversation on screen. Leaving
+/// a conversation ends its edit, so one left open elsewhere does not count.
+pub fn editing(ctx: &egui::Context) -> bool {
+    let state = chat_state(ctx);
+    let chat = state.lock();
+    let frame = ctx.cumulative_frame_nr();
+    chat.shown
+        .filter(|(_, at)| at + 1 >= frame)
+        .and_then(|(channel, _)| chat.panes.get(&channel))
+        .is_some_and(|pane| pane.editing.is_some())
+}
+
 /// Puts stored texts back where this run has none yet.
 pub fn restore_drafts(ctx: &egui::Context, drafts: HashMap<Uuid, String>) {
     let state = chat_state(ctx);
