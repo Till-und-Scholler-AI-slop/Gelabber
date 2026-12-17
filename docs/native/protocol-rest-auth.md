@@ -422,20 +422,32 @@ Success: `202 {"csrf_token"}` with the cookies of a logout. At that moment the a
 
 In the background a worker then deletes its messages (replies to them render as `{id, deleted: true}`, mentions as an unknown user), its DM channels with both sides' messages (the peer gets `{"op":"dm","c":<channel>}`, its rediscovery reloads `/api/dms` without the channel, and the channel's routes answer `404`), its files, avatar and banner, the reactions it gave, and last the account row. Bans it issued stay with `banned_by: null` (§4.3). Its feedback stays for the operators without its images and without a link to the account; replies it wrote as an operator stay as operator replies without an author. With account mail on, the address gets a "your account was deleted" mail in the account's language when the purge is done.
 
-**Exporting.** `ExportView`: `{state: "pending"|"running"|"ready"|"failed", requested_at: ts, finished_at: ts|null, expires_at: ts|null, size_bytes: int|null}`.
+**Exporting.** `ExportView`: `{state: "pending"|"running"|"ready"|"failed", requested_at: ts, finished_at: ts|null, expires_at: ts|null, size_bytes: int|null}`, and from v0.22 (GEL-331) `options: ExportOptions`, `failure: "too_large"|"internal"|null` and `can_request_at: ts|null`.
+
+- `ExportOptions`: `{account: bool, messages: bool, files: bool, servers: bool}`, the parts the request chose.
+- `failure` says why a `failed` export failed: `too_large` (the archive would exceed `max_bytes`) or `internal` (every attempt failed). It is `null` for a failure from before v0.22.
+- `can_request_at` is set while the export is `ready`: 24 h after `requested_at`, or `expires_at` if that is sooner. From then on a new one can be requested beside the download.
 
 | Method & path | Request | Success | Errors |
 |---|---|---|---|
-| `GET /api/me/export` | — | `200 {"export": ExportView \| null, "mail": bool}`; `mail` as `GET /api/auth/mail`. A ready export past `expires_at` shows as `null` | `401` |
-| `POST /api/me/export` | none (CSRF) | `202 {"export": ExportView, "mail": bool}` with `state: "pending"`; replaces a `failed` export, a ready one requested 24 h ago or more, and one past `expires_at` (its archive is deleted) | `401`; `409 export_pending` (one is `pending` or `running`); `429 rate_limited` with `retry_after`/`Retry-After` = seconds until 24 h after the ready export's `requested_at` |
+| `GET /api/me/export` | — | `200 {"export": ExportView \| null, "mail": bool, "max_bytes": int}`; `mail` as `GET /api/auth/mail`; `max_bytes` (v0.22) is `API_EXPORT_MAX_BYTES`, and a server without it ignores `ExportOptions`. A ready export past `expires_at` shows as `null` | `401` |
+| `POST /api/me/export` | `ExportOptions` (v0.22); a part left out is `true`, and no body asks for everything, as clients before v0.22 do (remove in v0.23) | `202 {"export": ExportView, "mail": bool, "max_bytes": int}` with `state: "pending"`; replaces a `failed` export and a ready one past `can_request_at` (its archive is deleted) | `401`; `422 options: required` (every part is `false`); `409 export_pending` (one is `pending` or `running`); `429 rate_limited` with `retry_after`/`Retry-After` = seconds until the ready export's `can_request_at` |
 | `GET /api/me/export/download` | — | the ready archive, `application/zip`, `Content-Disposition: attachment; filename="gelabber-export-YYYY-MM-DD.zip"` (UTC date of `finished_at`). Redirect mode: `307` to MinIO, `Vary: Cookie`, `Cache-Control: private, no-store`; proxy mode: `200`/`206` stream as an attachment download (§9.2) | `401`; `404` (none ready, or past `expires_at`); `416` |
 
 While an export is `pending` or `running`, clients poll `GET /api/me/export` (the web every 10 s while the page is visible). A build that fails is retried a minute later and is `failed` after its third attempt. An archive larger than `API_EXPORT_MAX_BYTES` (default 10 GiB) is `failed` at once. A ready archive is kept `API_EXPORT_RETENTION_HOURS` (default 168) and then deleted. With account mail on, the account gets a mail when it is ready that links to `/settings/security` (no token: the download needs the session). A native client streams the download to the file the person picked rather than holding it in memory.
 
-**Archive layout.** Stored (uncompressed) ZIP entries. JSON is UTF-8 and pretty-printed; times are RFC 3339 UTC.
+**Archive layout.** `README.txt` is always there; the other entries follow `ExportOptions` (before v0.22 all but `servers/` were always there):
+
+- `account`: `account.json`, `profile/`, `feedback.json`, `operator_messages.json`
+- `messages`: `messages/`, `reactions.json`
+- `files`: `files/`, `feedback/`
+- `servers`: `servers/`
+
+Stored (uncompressed) ZIP entries. JSON is UTF-8 and pretty-printed; times are RFC 3339 UTC.
 
 ```
-README.txt                                  short explanation, in the account's language
+README.txt                                  the chosen parts with their entries and the parts left out,
+                                            in the account's language
 account.json                                { id, email, name, created_at, email_verified_at, bio, pronouns,
                                               status_text, accent_color, banner_color, avatar_decoration,
                                               notifications_hide_content, locale,
@@ -456,6 +468,7 @@ reactions.json                              [ {message_id, channel_id, emoji} ]
 files/<attachment-id>/<file name>           every file the person sent with a message
 feedback.json                               the person's feedback with the replies to it (below)
 feedback/<feedback-id>.<ext>                the image of a feedback entry; ext png | jpg | webp from the stored type
+servers/<server-id>.json                    v0.22: a server the person owns (below), blocked ones included
 ```
 
 A channel file:
@@ -467,7 +480,7 @@ A channel file:
 ```
 
 - Only messages the person wrote, in `(created_at, id)` order, also in servers they have left.
-- `<file name>` is the attachment's name made safe as one path part: path separators, characters Windows forbids (`<>:"/\|?*`) and control characters become `_`, it is cut to 200 bytes, leading and trailing dots and spaces go, a Windows device name (`CON`, `COM1`, …) gets a leading `_`, and an empty name becomes `file`. `path` is `null` when the object was gone while the archive was built.
+- `<file name>` is the attachment's name made safe as one path part: path separators, characters Windows forbids (`<>:"/\|?*`) and control characters become `_`, it is cut to 200 bytes, leading and trailing dots and spaces go, a Windows device name (`CON`, `COM1`, …) gets a leading `_`, and an empty name becomes `file`. `path` is `null` when the request left `files` out, or when the object was gone while the archive was built.
 - Push endpoints and keys, the password hash, session tokens and other people's messages are never part of it.
 
 `feedback.json` (v0.10, #542), the person's entries in `(created_at, id)` order:
@@ -479,7 +492,23 @@ A channel file:
     "messages": [ { "from": "you"|"operators", "text", "created_at" } ] } ]
 ```
 
-Operator replies are included without the operator's name. `image` is `null` without an image, or when the object was gone while the archive was built.
+Operator replies are included without the operator's name. `image` is `null` without an image, when the request left `files` out, or when the object was gone while the archive was built.
+
+`servers/<server-id>.json` (v0.22, GEL-331):
+
+```json
+{ "id", "name", "created_at",
+  "settings": { "icon_url", "default_notify_level", "member_permissions": [Permission],
+                "mention_limit", "blocked_name_words", "wait_minutes", "min_account_age_days",
+                "directory": { "listed", "description", "language", "join_mode" } | null },
+  "roles": [ServerRole],
+  "categories": [Category],
+  "channels": [ { "id", "category_id", "name", "kind", "created_at",
+                  "limited", "role_ids", "single_members": int,
+                  "send_limited", "send_role_ids" } ] }
+```
+
+Nothing in it is about the other members: no names, no ids and no role assignments. `single_members` is how many single members a limited channel is opened to.
 
 ### 3.5 Feedback (v0.10, #542, `backend/api/src/feedback/person.rs`)
 

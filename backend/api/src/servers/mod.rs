@@ -12,6 +12,7 @@
 pub mod access;
 pub mod audit;
 pub mod channel;
+pub mod export;
 pub mod flags;
 pub mod icon;
 pub mod invite;

@@ -8,6 +8,7 @@ use std::time::Duration;
 
 use axum::http::header::{CONTENT_DISPOSITION, CONTENT_TYPE, RETRY_AFTER};
 use axum::http::{Method, StatusCode};
+use chrono::{DateTime, Utc};
 use gelabber_api::AppState;
 use gelabber_api::account::export;
 use gelabber_api::mail::Mailer;
@@ -49,6 +50,14 @@ fn uuid(value: &str) -> Uuid {
 
 async fn request(client: &mut Client) -> common::Response {
     client.send(Method::POST, "/api/me/export", None).await
+}
+
+/// Requests an export of the parts in `options` and expects it queued.
+async fn request_parts(client: &mut Client, options: Value) {
+    let res = client
+        .send(Method::POST, "/api/me/export", Some(options))
+        .await;
+    assert_eq!(res.status, StatusCode::ACCEPTED, "{}", res.body);
 }
 
 async fn status(client: &mut Client) -> Value {
@@ -135,7 +144,7 @@ async fn a_request_is_queued_once_and_needs_a_session(pool: PgPool) {
     let mut ada = signed_up(&state, "ada@example.com", "Ada").await;
     assert_eq!(
         status(&mut ada).await,
-        json!({ "export": null, "mail": false })
+        json!({ "export": null, "mail": false, "max_bytes": state.export_max_bytes })
     );
     let res = ada.send(Method::GET, "/api/me/export/download", None).await;
     assert_eq!(res.status, StatusCode::NOT_FOUND);
@@ -152,9 +161,20 @@ async fn a_request_is_queued_once_and_needs_a_session(pool: PgPool) {
     let queued = &res.body["export"];
     assert_eq!(queued["state"], "pending", "{queued}");
     assert!(queued["requested_at"].is_string());
-    for field in ["finished_at", "expires_at", "size_bytes"] {
+    for field in [
+        "finished_at",
+        "expires_at",
+        "size_bytes",
+        "failure",
+        "can_request_at",
+    ] {
         assert!(queued[field].is_null(), "{field}");
     }
+    // Without a body, as clients before v0.22 ask: everything.
+    assert_eq!(
+        queued["options"],
+        json!({ "account": true, "messages": true, "files": true, "servers": true })
+    );
 
     let res = request(&mut ada).await;
     assert_eq!(res.status, StatusCode::CONFLICT, "{}", res.body);
@@ -406,6 +426,13 @@ async fn a_ready_export_waits_a_day_and_a_failed_one_does_not(pool: PgPool) {
     assert_eq!(res.body["error"], "rate_limited");
     let wait: u64 = res.headers[RETRY_AFTER].to_str().unwrap().parse().unwrap();
     assert!((24 * 3600 - 60..=24 * 3600).contains(&wait), "{wait}");
+    // The status names the same moment.
+    let view = status(&mut ada).await["export"].clone();
+    let at = |field: &str| view[field].as_str().unwrap().parse::<DateTime<Utc>>();
+    assert_eq!(
+        at("can_request_at").unwrap() - at("requested_at").unwrap(),
+        chrono::Duration::hours(24)
+    );
 
     // A day later the next request replaces it, and its archive goes.
     let key: String = sqlx::query_scalar(
@@ -553,7 +580,241 @@ async fn files_past_the_size_limit_fail_the_export_at_once(pool: PgPool) {
     request(&mut ada).await;
     assert_eq!(built(&state, ada_id).await, "failed");
     assert_eq!(attempts(&pool).await, 1);
-    assert_eq!(status(&mut ada).await["export"]["state"], "failed");
+    let view = status(&mut ada).await;
+    assert_eq!(view["export"]["state"], "failed", "{view}");
+    assert_eq!(view["export"]["failure"], "too_large", "{view}");
+    assert_eq!(view["max_bytes"], 100_000, "{view}");
+
+    // Without files the same account fits: its message names the file, which
+    // is not in the archive.
+    request_parts(&mut ada, json!({ "files": false })).await;
+    let view = status(&mut ada).await;
+    assert!(view["export"]["failure"].is_null(), "{view}");
+    assert_eq!(view["export"]["options"]["files"], false, "{view}");
+    assert_eq!(view["export"]["options"]["messages"], true, "{view}");
+    assert_eq!(built(&state, ada_id).await, "ready");
+    let entries = download(&mut ada).await;
+    assert!(!entries.keys().any(|name| name.starts_with("files/")));
+    let name = entries
+        .keys()
+        .find(|name| name.starts_with("messages/servers/"))
+        .unwrap();
+    let file = json_entry(&entries, name)["messages"][0]["attachments"][0].clone();
+    assert_eq!(file["filename"], "big.bin", "{file}");
+    assert!(file["path"].is_null(), "{file}");
+    let readme = String::from_utf8_lossy(&entries["README.txt"]).into_owned();
+    assert!(
+        readme.contains("nicht enthalten:\n- Gesendete Dateien\n\n"),
+        "{readme}"
+    );
+}
+
+/// Every part on its own: only its entries are in the archive, beside the
+/// README. Choosing nothing is refused.
+#[sqlx::test]
+async fn the_archive_holds_only_the_chosen_parts(pool: PgPool) {
+    let state = without_worker(pool.clone());
+    let (mut ada, ada_id, message_id, channel_id) = wrote_once(&state).await;
+    let file_id: Uuid = sqlx::query_scalar(
+        "INSERT INTO attachments (message_id, channel_id, uploader_id, object_key, filename, \
+             content_type, size_bytes) \
+         VALUES ($1, $2, $3, 'att/cat', 'cat.png', 'image/png', $4) RETURNING id",
+    )
+    .bind(message_id)
+    .bind(channel_id)
+    .bind(ada_id)
+    .bind(PNG.len() as i64)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    let image = format!("feedback/{ada_id}/{}", Uuid::new_v4());
+    for key in ["att/cat", image.as_str()] {
+        state
+            .store
+            .put(key, "image/png", PNG.to_vec())
+            .await
+            .unwrap();
+    }
+    let feedback = feedback_entry(&pool, ada_id, "Es hakt", Some((&image, PNG.len() as i32))).await;
+    let server_id: Uuid = sqlx::query_scalar("SELECT id FROM servers")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+
+    let none = json!({ "account": false, "messages": false, "files": false, "servers": false });
+    let res = ada
+        .send(Method::POST, "/api/me/export", Some(none.clone()))
+        .await;
+    assert_eq!(res.status, StatusCode::UNPROCESSABLE_ENTITY, "{}", res.body);
+    assert_eq!(res.body["fields"]["options"], "required", "{}", res.body);
+    assert!(status(&mut ada).await["export"].is_null());
+
+    for (part, mut expected) in [
+        (
+            "account",
+            vec![
+                "account.json".to_owned(),
+                "feedback.json".to_owned(),
+                "operator_messages.json".to_owned(),
+            ],
+        ),
+        (
+            "messages",
+            vec![
+                format!("messages/servers/{server_id}/{channel_id}.json"),
+                "reactions.json".to_owned(),
+            ],
+        ),
+        (
+            "files",
+            vec![
+                format!("feedback/{feedback}.png"),
+                format!("files/{file_id}/cat.png"),
+            ],
+        ),
+        ("servers", vec![format!("servers/{server_id}.json")]),
+    ] {
+        let mut options = none.clone();
+        options[part] = json!(true);
+        request_parts(&mut ada, options).await;
+        assert_eq!(built(&state, ada_id).await, "ready", "{part}");
+        let entries = download(&mut ada).await;
+        expected.insert(0, "README.txt".to_owned());
+        assert_eq!(entries.keys().cloned().collect::<Vec<_>>(), expected);
+        sqlx::query("DELETE FROM account_exports")
+            .execute(&pool)
+            .await
+            .unwrap();
+    }
+}
+
+/// GEL-331: the structure of the servers the person owns, without a trace
+/// of who else is in them. Servers of others stay out.
+#[sqlx::test]
+async fn the_archive_holds_the_structure_of_owned_servers(pool: PgPool) {
+    let state = without_worker(pool.clone());
+    let mut ada = signed_up(&state, "ada@example.com", "Ada").await;
+    let mut bob = signed_up(&state, "bob@example.com", "Bobby").await;
+    let ada_id = uuid(ada.user_id());
+    let new_server = json!({ "name": "Team" });
+    let res = ada
+        .send(Method::POST, "/api/servers", Some(new_server.clone()))
+        .await;
+    let server_id = id_of(&res.body);
+    let res = ada
+        .send(
+            Method::POST,
+            &format!("/api/servers/{server_id}/invites"),
+            Some(json!({})),
+        )
+        .await;
+    let code = res.body["code"].as_str().unwrap().to_owned();
+    let res = bob
+        .send(Method::POST, &format!("/api/invites/{code}/join"), None)
+        .await;
+    assert_eq!(res.status, StatusCode::OK, "{}", res.body);
+    // Bob's own server, with Ada in it.
+    let res = bob
+        .send(Method::POST, "/api/servers", Some(new_server))
+        .await;
+    let foreign = id_of(&res.body);
+    sqlx::query("INSERT INTO server_members (server_id, user_id) VALUES ($1, $2)")
+        .bind(uuid(&foreign))
+        .bind(ada_id)
+        .execute(&pool)
+        .await
+        .unwrap();
+
+    let mut create = async |path: &str, body: Value| {
+        let res = ada
+            .send(
+                Method::POST,
+                &format!("/api/servers/{server_id}/{path}"),
+                Some(body),
+            )
+            .await;
+        assert_eq!(res.status, StatusCode::CREATED, "{path}: {}", res.body);
+        id_of(&res.body)
+    };
+    let role = create(
+        "roles",
+        json!({ "name": "Moderation", "color": "blue", "permissions": ["manage_messages"] }),
+    )
+    .await;
+    let category = create("categories", json!({ "name": "Intern" })).await;
+    let channel = create(
+        "channels",
+        json!({
+            "name": "leitung",
+            "kind": "text",
+            "category_id": category,
+            "limited": true,
+            "role_ids": [role],
+            "member_ids": [bob.user_id()],
+        }),
+    )
+    .await;
+    let res = ada
+        .send(
+            Method::PUT,
+            &format!("/api/servers/{server_id}/safety"),
+            Some(json!({ "mention_limit": 10, "blocked_name_words": ["spam"] })),
+        )
+        .await;
+    assert_eq!(res.status, StatusCode::OK, "{}", res.body);
+
+    request_parts(&mut ada, json!({})).await;
+    assert_eq!(built(&state, ada_id).await, "ready");
+    let entries = download(&mut ada).await;
+    let name = format!("servers/{server_id}.json");
+    let servers: Vec<&String> = entries
+        .keys()
+        .filter(|name| name.starts_with("servers/"))
+        .collect();
+    assert_eq!(servers, [&name]);
+
+    let server = json_entry(&entries, &name);
+    assert_eq!(server["name"], "Team");
+    assert_eq!(server["settings"]["default_notify_level"], "all");
+    assert_eq!(server["settings"]["mention_limit"], 10);
+    assert_eq!(server["settings"]["blocked_name_words"], json!(["spam"]));
+    assert!(
+        server["settings"]["member_permissions"]
+            .as_array()
+            .unwrap()
+            .contains(&json!("send_messages"))
+    );
+    assert!(server["settings"]["directory"].is_null());
+    assert_eq!(server["roles"][0]["id"], role.as_str());
+    assert_eq!(server["roles"][0]["name"], "Moderation");
+    assert_eq!(
+        server["roles"][0]["permissions"],
+        json!(["manage_messages"])
+    );
+    assert!(
+        server["categories"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|entry| entry["id"] == category.as_str() && entry["name"] == "Intern")
+    );
+    let leitung = server["channels"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|entry| entry["id"] == channel.as_str())
+        .unwrap();
+    assert_eq!(leitung["name"], "leitung");
+    assert_eq!(leitung["kind"], "text");
+    assert_eq!(leitung["category_id"], category.as_str());
+    assert_eq!(leitung["limited"], true);
+    assert_eq!(leitung["role_ids"], json!([role]));
+    assert_eq!(leitung["single_members"], 1);
+
+    let text = server.to_string();
+    for private in ["bob@example.com", "Bobby", bob.user_id()] {
+        assert!(!text.contains(private), "{private}");
+    }
 }
 
 /// The archive file itself refuses to grow past the limit, for messages
@@ -674,6 +935,7 @@ async fn an_export_claimed_too_often_fails(pool: PgPool) {
     assert_eq!(built(&state, ada_id).await, "failed");
     let view = status(&mut ada).await;
     assert_eq!(view["export"]["state"], "failed", "{view}");
+    assert_eq!(view["export"]["failure"], "internal", "{view}");
     assert!(view["export"]["finished_at"].is_string());
     let res = request(&mut ada).await;
     assert_eq!(res.status, StatusCode::ACCEPTED, "{}", res.body);
@@ -737,7 +999,10 @@ async fn the_archive_holds_the_persons_feedback_with_its_replies(pool: PgPool) {
     let entries = download(&mut ada).await;
     assert_eq!(entries[&format!("feedback/{with_image}.png")], PNG);
     let readme = String::from_utf8(entries["README.txt"].clone()).unwrap();
-    assert!(readme.contains("feedback.json / feedback/"), "{readme}");
+    assert!(
+        readme.contains("feedback.json") && readme.contains(" feedback/"),
+        "{readme}"
+    );
     let feedback = json_entry(&entries, "feedback.json");
     assert_eq!(
         feedback,
