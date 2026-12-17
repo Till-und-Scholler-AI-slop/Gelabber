@@ -14,7 +14,8 @@
 //! - `GET /api/auth/methods` and `DELETE /api/auth/oidc/{provider}`: how the
 //!   signed-in account can sign in, and disconnecting a provider.
 //!
-//! Every session is issued by `auth::signed_in`. Logs name the provider,
+//! Every session is issued by `auth::after_first_factor`, which asks an
+//! account with two-factor on for its code first. Logs name the provider,
 //! the account and the outcome, never a state, code, verifier, nonce, token
 //! or address.
 
@@ -39,9 +40,10 @@ use super::flow::{self, Desktop, Flow, NewFlow, NewResult, Purpose, Stored};
 use super::link::{self, Identity, SignIn};
 use super::{Claims, pkce};
 use crate::auth::session::{self, CurrentSession, CurrentUser};
+use crate::auth::two_factor::{self, TwoFactor};
 use crate::auth::{
-    Outgoing, Redacted, SessionResponse, send_mail, signed_in_parts, transport_allowed, user,
-    validate,
+    CodeRequired, FirstFactor, Outgoing, Redacted, SessionResponse, after_first_factor,
+    knows_code_step, send_mail, transport_allowed, user, validate,
 };
 use crate::config::OidcProvider;
 use crate::cookies::{self, SESSION_COOKIE, SetCookie};
@@ -506,8 +508,10 @@ async fn callback(
     }
 }
 
-/// A web sign-in: an existing account is signed in at once, a new one goes
-/// to the name step (`/sign-in/name#token=…`) once the gate admitted it.
+/// A web sign-in: an existing account is signed in at once, or goes to
+/// the code step (`/sign-in/code#ticket=…`) while it has two-factor on; a
+/// new one goes to the name step (`/sign-in/name#token=…`) once the gate
+/// admitted it.
 async fn web_sign_in(
     state: &AppState,
     provider: &OidcProvider,
@@ -524,13 +528,16 @@ async fn web_sign_in(
             if matches!(resolved, SignIn::Joined(_)) {
                 notify_connected(state, &user, provider);
             }
-            let (cookies, _) = signed_in_parts(state, headers, user).await?;
+            let (mut cookies, next) = after_first_factor(state, headers, user).await?;
             info!(provider = provider.id, %user_id, outcome = outcome_of(resolved), "oidc callback");
-            let [session_cookie, csrf_cookie] = cookies;
-            Ok(see_other(
-                flow.redirect.as_deref().unwrap_or("/"),
-                [session_cookie, csrf_cookie, clear_binding(state)],
-            ))
+            cookies.push(clear_binding(state));
+            let redirect = flow.redirect.as_deref();
+            Ok(match next {
+                FirstFactor::SignedIn(_) => see_other(redirect.unwrap_or("/"), cookies),
+                FirstFactor::CodeRequired(code) => {
+                    see_other(&code_page(&code.ticket, redirect), cookies)
+                }
+            })
         }
         SignIn::New { .. } => {
             drop(tx);
@@ -572,6 +579,19 @@ async fn web_sign_in(
             Ok(see_other(&format!("/sign-in/name#token={code}"), []))
         }
     }
+}
+
+/// The page that asks for the two-factor code. The ticket is in the
+/// fragment, like the name step's token: no server log and no `Referer`
+/// gets to see it.
+fn code_page(ticket: &str, redirect: Option<&str>) -> String {
+    let query = redirect.map_or_else(String::new, |redirect| {
+        let query = url::form_urlencoded::Serializer::new(String::new())
+            .append_pair("redirect", redirect)
+            .finish();
+        format!("?{query}")
+    });
+    format!("/sign-in/code{query}#ticket={ticket}")
 }
 
 /// A web link: the browser must still be signed in to the account that
@@ -663,6 +683,9 @@ pub struct CompleteBody {
     /// `de` or `en`, as at registration.
     #[serde(default)]
     pub locale: Option<String>,
+    /// As in `LoginBody`.
+    #[serde(default)]
+    pub mfa: bool,
 }
 
 impl std::fmt::Debug for CompleteBody {
@@ -673,14 +696,15 @@ impl std::fmt::Debug for CompleteBody {
             .field("username", &self.username)
             .field("verifier", &self.verifier.as_ref().map(|_| Redacted))
             .field("locale", &self.locale)
+            .field("mfa", &self.mfa)
             .finish()
     }
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Serialize)]
 struct CompleteResponse {
     #[serde(flatten)]
-    session: SessionResponse,
+    next: FirstFactor,
     redirect: Option<String>,
 }
 
@@ -728,7 +752,10 @@ async fn complete(
         .ok_or(ApiError::TokenInvalid)?;
     let resolved = link::sign_in(&mut tx, &identity, state.operator_contact.as_ref()).await?;
     let (user_id, revoked) = match resolved {
-        SignIn::Known(user_id) | SignIn::Joined(user_id) => (user_id, Vec::new()),
+        SignIn::Known(user_id) | SignIn::Joined(user_id) => {
+            knows_code_step(&state, &headers, user_id, body.mfa).await?;
+            (user_id, Vec::new())
+        }
         SignIn::New { takeover } => {
             let email = identity.email.ok_or(ApiError::OidcEmailUnverified)?;
             let admitted = admission::admit(
@@ -758,12 +785,12 @@ async fn complete(
     if matches!(resolved, SignIn::Joined(_)) {
         notify_connected(&state, &user, provider_config(&state, provider.id)?);
     }
-    let (cookies, session) = signed_in_parts(&state, &headers, user).await?;
+    let (cookies, next) = after_first_factor(&state, &headers, user).await?;
     info!(provider = provider.id, %user_id, outcome = outcome_of(resolved), "oidc complete");
     // `201` also when an account that appeared meanwhile was joined: the
     // name step ends the same way for every client (#518).
     let body = Json(CompleteResponse {
-        session,
+        next,
         redirect: stored.redirect,
     });
     let mut response = (StatusCode::CREATED, AppendHeaders(cookies), body).into_response();
@@ -780,6 +807,9 @@ pub struct ExchangeBody {
     pub code: String,
     #[serde(default)]
     pub verifier: String,
+    /// As in `LoginBody`.
+    #[serde(default)]
+    pub mfa: bool,
 }
 
 impl std::fmt::Debug for ExchangeBody {
@@ -787,17 +817,20 @@ impl std::fmt::Debug for ExchangeBody {
         f.debug_struct("ExchangeBody")
             .field("code", &Redacted)
             .field("verifier", &Redacted)
+            .field("mfa", &self.mfa)
             .finish()
     }
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Serialize)]
 #[serde(tag = "result", rename_all = "snake_case")]
 enum ExchangeResponse {
     SignedIn {
         #[serde(flatten)]
         session: Box<SessionResponse>,
     },
+    /// The account has two-factor on; `POST /api/auth/login/mfa` goes on.
+    MfaRequired { ticket: String },
     NeedsName {
         provider: ProviderInfo,
         email: String,
@@ -875,20 +908,21 @@ async fn desktop_exchange(
             flow::take_result(&mut tx, &body.code)
                 .await?
                 .ok_or(ApiError::TokenInvalid)?;
+            knows_code_step(&state, &headers, user_id, body.mfa).await?;
             tx.commit().await?;
             let user = session::reload(&state.db, user_id).await?;
             if matches!(resolved, SignIn::Joined(_)) {
                 notify_connected(&state, &user, provider);
             }
-            let (cookies, session) = signed_in_parts(&state, &headers, user).await?;
+            let (cookies, next) = after_first_factor(&state, &headers, user).await?;
             info!(provider = provider.id, %user_id, outcome = outcome_of(resolved), "oidc exchange");
-            Ok((
-                AppendHeaders(cookies),
-                Json(ExchangeResponse::SignedIn {
-                    session: Box::new(session),
-                }),
-            )
-                .into_response())
+            let body = match next {
+                FirstFactor::SignedIn(session) => ExchangeResponse::SignedIn { session },
+                FirstFactor::CodeRequired(CodeRequired { ticket, .. }) => {
+                    ExchangeResponse::MfaRequired { ticket }
+                }
+            };
+            Ok((AppendHeaders(cookies), Json(body)).into_response())
         }
         SignIn::New { .. } => {
             drop(tx);
@@ -921,6 +955,7 @@ async fn desktop_exchange(
 pub struct MethodsResponse {
     password: bool,
     providers: Vec<MethodsProvider>,
+    two_factor: TwoFactor,
 }
 
 #[derive(Debug, Serialize)]
@@ -940,7 +975,8 @@ struct Connected {
 }
 
 /// How the signed-in account can sign in: with a password or not, and
-/// every configured provider, connected or not.
+/// every configured provider, connected or not, and whether two-factor is
+/// on.
 async fn methods(
     State(state): State<AppState>,
     CurrentUser(user): CurrentUser,
@@ -988,7 +1024,10 @@ async fn disconnect(
 
 /// The methods body: the configured providers in their order, then any
 /// provider the account is still connected to after it was turned off.
-async fn methods_of(state: &AppState, user_id: Uuid) -> Result<MethodsResponse, ApiError> {
+pub(crate) async fn methods_of(
+    state: &AppState,
+    user_id: Uuid,
+) -> Result<MethodsResponse, ApiError> {
     let password = user::password_hash_by_id(&state.db, user_id)
         .await?
         .is_some();
@@ -1035,6 +1074,7 @@ async fn methods_of(state: &AppState, user_id: Uuid) -> Result<MethodsResponse, 
     Ok(MethodsResponse {
         password,
         providers,
+        two_factor: two_factor::status(state, user_id).await?,
     })
 }
 

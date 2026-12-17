@@ -166,6 +166,20 @@ fn german(mail: &Mail, base: &str, instance: &str) -> (String, String) {
             base,
             instance,
         ),
+        Mail::TwoFactorDisabled => (
+            "Die Anmeldung mit Code ist aus".to_owned(),
+            format!(
+                "Hallo,\n\n\
+                 ein Betreiber von {instance} hat für dein Gelabber-Konto die \
+                 Anmeldung mit der Authenticator-App abgeschaltet. Für die \
+                 Anmeldung reicht jetzt der erste Schritt, also dein Passwort \
+                 oder dein Anbieter. Deine bisherigen Wiederherstellungscodes \
+                 gelten nicht mehr.\n\n\
+                 Wieder einrichten: {base}/settings/security\n\n\
+                 Hast du nicht darum gebeten? Dann ändere dein Passwort und \
+                 melde dich bei den Betreibern.\n"
+            ),
+        ),
     }
 }
 
@@ -321,6 +335,19 @@ fn english(mail: &Mail, base: &str, instance: &str) -> (String, String) {
             base,
             instance,
         ),
+        Mail::TwoFactorDisabled => (
+            "Sign-in with a code is off".to_owned(),
+            format!(
+                "Hi,\n\n\
+                 An operator of {instance} turned off sign-in with the \
+                 authenticator app for your Gelabber account. The first step, \
+                 your password or your provider, is now enough to sign in. Your \
+                 recovery codes no longer work.\n\n\
+                 Set it up again: {base}/settings/security\n\n\
+                 Didn't ask for this? Then change your password and contact the \
+                 operators.\n"
+            ),
+        ),
     }
 }
 
@@ -333,7 +360,7 @@ mod tests {
     /// the instance, not by way of a link.
     const INSTANCE: &str = "gelabber.example.net";
 
-    fn mails() -> [Mail; 20] {
+    fn mails() -> [Mail; 21] {
         let notice = crate::mail::MeasureNotice {
             reason: "Spam".into(),
             until: None,
@@ -415,6 +442,7 @@ mod tests {
                 notice: notice.clone(),
             },
             Mail::AccountDisabled { notice },
+            Mail::TwoFactorDisabled,
         ]
     }
 

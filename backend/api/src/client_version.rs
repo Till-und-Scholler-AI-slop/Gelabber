@@ -72,16 +72,21 @@ pub fn outdated(headers: &HeaderMap, server: Minor) -> bool {
     desktop_app(headers).is_some_and(|app| app < oldest)
 }
 
+/// `426 update_required` in the request's language.
+pub fn update_required(headers: &HeaderMap) -> ApiError {
+    ApiError::UpdateRequired(
+        headers
+            .get(ACCEPT_LANGUAGE)
+            .and_then(Locale::from_accept_language)
+            .unwrap_or_default(),
+    )
+}
+
 /// The layer in front of `/api` and `/ws`.
 pub async fn refuse_outdated(request: Request, next: Next) -> Response {
     let server = minor_of(SERVER_VERSION).expect("the workspace version is semver");
     if outdated(request.headers(), server) {
-        let locale = request
-            .headers()
-            .get(ACCEPT_LANGUAGE)
-            .and_then(Locale::from_accept_language)
-            .unwrap_or_default();
-        return ApiError::UpdateRequired(locale).into_response();
+        return update_required(request.headers()).into_response();
     }
     next.run(request).await
 }

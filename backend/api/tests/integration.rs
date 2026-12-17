@@ -67,6 +67,7 @@ mod shared_files;
 mod signal;
 mod storage_lifecycle;
 mod themes;
+mod two_factor;
 mod upgrade;
 mod usernames;
 mod voice_aggregate;

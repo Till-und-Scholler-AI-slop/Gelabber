@@ -6,7 +6,8 @@
 //! (GEL-183), the mails around feedback (#542), the one that tells a
 //! reporter an operator handled their report (GEL-136), and the mails
 //! about an operator's block, delisting or disabling (GEL-176), whose
-//! replies go to the operators.
+//! replies go to the operators, and the one after an operator turned an
+//! account's two-factor sign-in off (GEL-258).
 //!
 //! Mail goes to the operator's SMTP relay (`SMTP_*`), plain text, in the
 //! account's language (`crate::i18n::mail` holds the texts). Sending runs in
@@ -210,6 +211,9 @@ pub enum Mail {
     AccountDisabled {
         notice: MeasureNotice,
     },
+    /// To the account: an operator turned its two-factor sign-in off
+    /// (GEL-258). It links to the security settings.
+    TwoFactorDisabled,
 }
 
 impl Mailer {
@@ -427,6 +431,7 @@ impl Mail {
             Self::ServerBlocked { .. } => "server_blocked",
             Self::ServerDelisted { .. } => "server_delisted",
             Self::AccountDisabled { .. } => "account_disabled",
+            Self::TwoFactorDisabled => "two_factor_disabled",
         }
     }
 

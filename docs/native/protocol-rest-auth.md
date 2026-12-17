@@ -177,6 +177,7 @@ Every answer of the API (v0.17) carries its request's id in the `x-request-id` h
 | `waiting_period` | 403 | You can write in this server soon. (also `until`: when it ends, RFC 3339) | v0.20 (GEL-157, §4.3): sending, editing, uploading, reacting and the media ticket in a server where the caller waits as a new member. `timed_out` wins while a timeout runs too |
 | `joins_paused` | 403 | This server is not accepting new members right now. | v0.20 (GEL-157, §4.3): an invite's preview and join, a directory join, a request to join and accepting one while a moderator paused joins |
 | `dms_paused` | 403 | New direct messages are paused right now. | v0.20 (GEL-157, §5.1): opening a DM, and the sender writing or reacting in their own pending request, when the two are no friends and share only servers whose pause covers DMs |
+| `two_factor_on` | 409 | Two-factor sign-in is already on. | v0.22 (GEL-258, §2.5): `auth` `error.twoFactorOn` |
 | client-only `network` | 0 | Network error. | Keine Verbindung zum Server. |
 | client-only `timeout` | 0 | Request timed out. | Der Server antwortet nicht. Bitte noch einmal versuchen. |
 
@@ -194,7 +195,8 @@ Field codes (`web/src/api/client.ts:8-20`): `required`, `invalid`, `too_short`, 
 | `too_large` | `Alle Dateien zusammen sind zu groß (max. ${message_max}).` when the client checked it (§9), `Alle Dateien zusammen sind größer, als dieser Server erlaubt.` when the server refused it. The limit reads like the upload quota: `25 MB`, `100 MB`, `1 GB`. |
 | `mismatch` | `Der Inhalt der Datei passt nicht zu ihrem Typ.` |
 | `taken` | `Diese E-Mail-Adresse ist schon registriert.` |
-| `wrong` | `Das Passwort stimmt nicht.` |
+| `wrong` | code (v0.22, §2.5): `Der Code stimmt nicht.`; else `Das Passwort stimmt nicht.` |
+| `used` | code (v0.22): `Diesen Code hast du schon benutzt. Warte auf den nächsten.` |
 | `stale` | `Dein Bild wurde inzwischen woanders geändert. Lade die Seite neu.` |
 | `exclusive` | `Ein GIF wird ohne Text und Anhang gesendet.` |
 | `unavailable` | `GIFs sind auf diesem Server nicht eingerichtet.` |
@@ -211,10 +213,11 @@ All on non-safe methods unless noted; windows are in-process per API node. Value
 
 | Bucket | Key | Limit | Routes |
 |---|---|---|---|
-| `auth` | client IP (IPv6 /64; last `X-Forwarded-For` entry, else peer) | 20 / min | POST `/api/auth/login`, `/register`, `/verify-email`, `/password-reset`, `/password-reset/confirm` (`limits.rs:422-431`), and (v0.13) `/verify-email/resend`; v0.10: every non-GET under `/api/auth/oidc/` (start, pending, complete, desktop exchange, and `DELETE /api/auth/oidc/{provider}`), and the GET callback, which counts itself (`limits::anonymous_hit`) |
+| `auth` | client IP (IPv6 /64; last `X-Forwarded-For` entry, else peer) | 20 / min | POST `/api/auth/login`, `/register`, `/verify-email`, `/password-reset`, `/password-reset/confirm` (`limits.rs:422-431`), and (v0.13) `/verify-email/resend`, (v0.22) `/login/mfa`; v0.10: every non-GET under `/api/auth/oidc/` (start, pending, complete, desktop exchange, and `DELETE /api/auth/oidc/{provider}`), and the GET callback, which counts itself (`limits::anonymous_hit`) |
 | `login` (failures) | account e-mail and client IP (as `auth`, but IPv6 per /56, v0.13) | 10 failures / 15 min → 429, also for the right password | login, verify-email wrong password |
 | `login_session` (failures, v0.13) | account e-mail, shared by all of its sessions | 10 failures / 15 min → 429, also for the right password; sign-in is not affected | change-password, `DELETE /api/me`, linking a provider, (v0.15) signing out other devices: wrong password |
 | `login_all` (failures, v0.13) | account e-mail | 100 failures / 15 min from all IPs together → 429 (`API_RATE_LOGIN_FAILURES_ACCOUNT_CEILING`) | login, verify-email wrong password; not counted for an IP that signed in to the account with its password within the session lifetime plus 30 days (`API_SESSION_TTL_HOURS`, 720 h when unset, + 720 h: 60 days by default), counted from its latest such sign-in (in memory) |
+| `mfa` (v0.22) | user | 5 wrong codes in a row → `429` for 15 min from the last one, also for the right code; a right one starts the count over | every place that takes a two-factor code (§2.5) |
 | `api` | `u:{user_id}` if cookie is a live session, else IP | 180 / min | every other mutation |
 | `msg` | same | 60 / min (plus `api`) | `POST …/messages` |
 | `up` | same | 60 / hour (plus `api`) | `POST …/attachments`, `PUT /api/me/avatar`, `PUT /api/me/banner`, `PUT /api/servers/{id}/icon`, `POST /api/feedback/images` (v0.10) |
@@ -294,7 +297,7 @@ Check order in `login` (`auth/mod.rs:273-320`): transport → `422` (email rules
 
 ### 2.3 Sign-in through a provider (v0.10, `backend/api/src/auth/oidc/`)
 
-OpenID Connect with Google as the only provider (`id` `google`, `name` `Google`). Off unless the operator sets `OIDC_GOOGLE_CLIENT_ID` and `OIDC_GOOGLE_CLIENT_SECRET` (deploy/README.md, "Sign-in with Google"). The provider's redirect URI is `{APP_PUBLIC_URL}/api/auth/oidc/{provider}/callback`. Every session issued here goes through `signed_in` (§2.2), so `403 account_disabled` and the revocation of the previous session cookie apply. Servers older than v0.10 answer `404` (or `405`) on all of these routes; treat that as "no providers".
+OpenID Connect with Google as the only provider (`id` `google`, `name` `Google`). Off unless the operator sets `OIDC_GOOGLE_CLIENT_ID` and `OIDC_GOOGLE_CLIENT_SECRET` (deploy/README.md, "Sign-in with Google"). The provider's redirect URI is `{APP_PUBLIC_URL}/api/auth/oidc/{provider}/callback`. Every session issued here goes through `signed_in` (§2.2), after the code step of an account with two-factor on (§2.5), so `403 account_disabled` and the revocation of the previous session cookie apply. Servers older than v0.10 answer `404` (or `405`) on all of these routes; treat that as "no providers".
 
 An account may have no password (created through a provider). Its password login answers `401 invalid_credentials` with the usual timing, `verify-email` answers `422 password: wrong`, a password reset mail sets a first password, and `POST /api/auth/password` sets one without `current_password` from a session younger than 10 minutes (§2.2). A password reset also disconnects every provider account whose last address is not the account's, and all of them when the account's address was not confirmed before the reset: whoever knew or chose the old password may have connected them.
 
@@ -345,6 +348,26 @@ Every session records the device it was issued to, parsed from the `User-Agent` 
 | `GET /api/auth/sessions` | — | `200 {"sessions": DeviceSession[]}`: live sessions (`expires_at > now`) of the account, the caller's own first, then `last_used_at` DESC, `id`; at most 50 | `401` |
 | `DELETE /api/auth/sessions/{id}` | another session (v0.15, GEL-139): `{current_password}`; the caller's own: nothing (CSRF) | another session of the account: `204`; its sockets close and its media tickets end, its push subscriptions go with it. The caller's own session: the same as `POST /api/auth/logout`, `200 {"csrf_token"}` with the session cookie cleared and CSRF rotated | `401`; `403 csrf_invalid`; `404 not_found` for an unknown or expired id, another account's session, or an id that is not a UUID (checked before the password); another session (v0.15): `422 current_password: required\|wrong` (no body at all counts as empty, as an app of v0.14 sends it), `403 reauth_required` for an account without a password and a sign-in older than 10 minutes, `429` (`login_session` bucket) |
 | `POST /api/auth/sessions/revoke-others` (v0.15, GEL-139) | `{current_password}` (CSRF); an account without a password sends `{}` | `204`, also with no other session: every session of the account but the caller's ends, as above; the caller stays signed in | `401`; `403 csrf_invalid`; `422 current_password: required\|wrong`; `403 reauth_required` (account without a password, sign-in older than 10 minutes); `429` (`login_session` bucket) |
+
+### 2.5 Two-factor sign-in (v0.22, GEL-258, `backend/api/src/auth/two_factor/`)
+
+An account can ask for a code of an authenticator app (TOTP: SHA-1, 6 digits, 30 seconds, one step early or late counts) or one of ten one-time recovery codes. Setting it up needs `API_TOTP_KEY` on the server.
+
+**Signing in.** While it is on, `login`, `verify-email`, `password-reset/confirm`, `oidc/complete` and `oidc/desktop/exchange` set no cookie and answer, in place of the `SessionResponse` fields, `{"mfa_required": true, "ticket": "<64 hex>"}` with their usual status and their own extra fields (`providers_removed`, `redirect`); the exchange says `{"result": "mfa_required", "ticket"}`. The web callback of a provider goes to `/sign-in/code?redirect=…#ticket=<64 hex>`. The ticket lives 5 minutes, works once and opens nothing but `login/mfa`.
+
+Those five requests take `"mfa": true` from a client that knows the step. Without it an account with two-factor on gets `426 update_required` before anything changes (until v0.23; clients send it until v0.24). Servers older than v0.22 ignore the field.
+
+A `code` is six digits or a recovery code (`XXXX-XXXX-XXXX-XXXX`); case, spaces and dashes do not matter. Wherever one is asked for, the answers are `422 code: required | wrong | used` (`used`: an app code that already worked once, the next one will do) and `429` after five wrong ones in a row (§1.6). A request refused for another reason leaves the code usable.
+
+| Method & path | Auth | Request | Success | Errors |
+|---|---|---|---|---|
+| `POST /api/auth/login/mfa` | CSRF | `{"ticket", "code"}` | `200 SessionResponse` + cookies | `422 code`; `410 token_invalid` (ticket unknown, used, expired, or the password changed): start over; `403 account_disabled`, `insecure_transport`; `429` |
+| `POST /api/auth/totp/setup` | session, CSRF | `{"current_password"?}` | `200 {"secret": "<base32>", "uri": "otpauth://totp/…"}`; nothing is on yet, and a second call starts over. The client draws the QR code itself | `404 not_found` (no `API_TOTP_KEY`); `422 current_password: required\|wrong`, or for an account without a password `403 reauth_required` as in §2.2; `409 two_factor_on`; `429` |
+| `POST /api/auth/totp/confirm` | session, CSRF | `{"code"}` of the app | `200 {"recovery_codes": [10 strings]}`: two-factor is on, and the codes are shown only here | `422 code`; `404` (no setup started); `409 two_factor_on`; `429` |
+| `DELETE /api/auth/totp` | session, CSRF | `{"code"}` | `200` methods body (§2.3); also when it was off already | `422 code`; `429` |
+| `POST /api/auth/recovery-codes` | session, CSRF | `{"code"}` | `201 {"recovery_codes": [10 strings]}`; the old ones stop working | `422 code`; `404` (off); `429` |
+
+`POST /api/auth/password` and `DELETE /api/me` take `code` too while it is on, checked after the password. The methods body (§2.3) has `"two_factor": {"available": bool, "since": ts\|null, "recovery_codes_left": int}`; `since` is null while it is off, and a server older than v0.22 omits the object.
 
 ---
 
@@ -424,7 +447,7 @@ Web flow: on sign-in `GET`; if `revision === 0` the device's current local choic
 
 ### 3.4 Deleting the account and exporting its data (v0.10, `backend/api/src/account/`)
 
-**Deleting.** `DELETE /api/me` (CSRF). Body `{"password": string}`, or for an account without a password (§2.3) `{"email": string}` (the account's own address, compared like a login address).
+**Deleting.** `DELETE /api/me` (CSRF). Body `{"password": string}`, or for an account without a password (§2.3) `{"email": string}` (the account's own address, compared like a login address). v0.22: with two-factor on also `code` (§2.5), checked between 2 and 3 below.
 
 Checks, in this order:
 
@@ -787,6 +810,7 @@ Report notices (v0.20, GEL-136, `operator/report_notices.rs`): the reporter hear
 | `POST /api/operator/accounts/{id}/enable` | — | `200 Account` |
 | `POST /api/operator/accounts/{id}/resend-confirmation` (v0.13) | — | `200 Account`; a new confirmation link is mailed. `422 {"mail": "unavailable"}` without account mail; `422 {"account": "stale"}` when the address is confirmed or the account disabled; `429 rate_limited` once the address's 5 confirmation mails an hour are used (no audit row then). Audit `accounts.resend` |
 | `POST /api/operator/accounts/{id}/confirm` (v0.13) | — | `200 Account`; the address counts as confirmed and its open confirmation links are dropped. Only for an account registered while mail was off: `422 {"account": "pending"}` for a pending registration (anyone who registers the address replaces its password, so nobody can vouch for it), `422 {"account": "stale"}` for a disabled unconfirmed account. Audit `accounts.confirm` with `changed` |
+| `POST /api/operator/accounts/{id}/totp/disable` (v0.22) | — | `200 Account` with `two_factor: false`; two-factor sign-in (§2.5) is off, the recovery codes are gone, sessions stay, and the account gets a mail. `422 {"account": "self"}` for the operator's own account. Audit `accounts.totp_off` with `changed` |
 | `POST /api/operator/accounts/{id}/delete` (v0.20) | `{"email", "note", "servers": [{"id", "action": "transfer", "to"} \| {"id", "action": "delete"}]}`; `email` the account's address, `note` 1..=500, one entry per server the account owns | `204`; the account is deleted as by `DELETE /api/me` (§3.4), after each of its servers went to the member `to` or was deleted. `422 {"account": "self"}` for the operator's own account, `403` for another operator's; `422` fields `email: required \| wrong`, `note: required \| too_long \| invalid`, `servers: not_member` (`to` is no member who can sign in); `409 owns_servers` with the servers when `servers` does not name each of them once. A new owner gets a mail. Audit `accounts.delete` |
 | `GET /api/operator/servers` | `?q=&filter=all\|listed\|reported\|blocked&owner=&offset=` | `200 {"servers": ServerAdmin[], "total": int}`; `owner` (v0.20) keeps one account's servers, `422 {"owner": "invalid"}` when it is no id |
 | `POST /api/operator/servers/{id}/delist`, `/relist`, `/block`, `/unblock` | delist `{"reason"?}` (send `{}` without one), block `{"reason"}` (1..=500, required); relist and unblock none | `200 ServerAdmin` |
@@ -1195,6 +1219,8 @@ Set-Cookie: gelabber_csrf=c3…; Path=/; Max-Age=31536000; HttpOnly; SameSite=La
 | GET | /api/auth/mail | yes | 2 |
 | GET | /api/auth/registration | yes (v0.10) | 2 |
 | POST | /api/auth/register, /login, /logout, /password, /verify-email, /password-reset, /password-reset/confirm | yes | 2 |
+| POST | /api/auth/login/mfa, /totp/setup, /totp/confirm, /recovery-codes | yes (v0.22) | 2.5 |
+| DELETE | /api/auth/totp | yes (v0.22) | 2.5 |
 | GET, PATCH | /api/me | PATCH only | 3 |
 | GET | /api/users/{id} | yes | 3 |
 | PUT | /api/me/avatar, /api/me/banner | yes | 3 |

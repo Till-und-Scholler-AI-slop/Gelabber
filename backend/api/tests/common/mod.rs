@@ -14,6 +14,7 @@ use serde_json::{Value, json};
 use sqlx::PgPool;
 use tower::ServiceExt;
 
+pub mod authenticator;
 pub mod mock_issuer;
 pub mod slow_redis;
 pub mod ws;

@@ -155,6 +155,8 @@ services:
       OIDC_GOOGLE_CLIENT_ID: ${OIDC_GOOGLE_CLIENT_ID:-}
       OIDC_GOOGLE_CLIENT_SECRET: ${OIDC_GOOGLE_CLIENT_SECRET:-}
       OIDC_GOOGLE_ISSUER: ${OIDC_GOOGLE_ISSUER:-}
+      # Two-factor sign-in (deploy/README.md); empty: nobody can set it up.
+      API_TOTP_KEY: ${API_TOTP_KEY:-}
       # Server directory "Entdecken", off by default (deploy/README.md, "Verzeichnis").
       API_DIRECTORY: ${API_DIRECTORY:-false}
       # Hours a finished data export stays downloadable; empty: 168 (7 days).

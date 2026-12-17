@@ -772,6 +772,12 @@ impl Archive {
                 .bind(user_id)
                 .fetch_optional(&db),
         )?;
+        // Only since when: the secret and the codes are keys to the account.
+        let two_factor_since: Option<DateTime<Utc>> = self.wait(
+            sqlx::query_scalar("SELECT MAX(confirmed_at) FROM user_totp WHERE user_id = $1")
+                .bind(user_id)
+                .fetch_one(&db),
+        )?;
         let notification_settings: Vec<NotificationSetting> = self.wait(
             sqlx::query_as(
                 "SELECT scope_kind, scope_id, level, muted, muted_until, voice, live, \
@@ -855,6 +861,7 @@ impl Archive {
                 "username": row.username,
                 "created_at": row.created_at,
                 "email_verified_at": row.email_verified_at,
+                "two_factor_since": two_factor_since,
                 "bio": row.bio,
                 "pronouns": row.pronouns,
                 "status_text": row.status_text,

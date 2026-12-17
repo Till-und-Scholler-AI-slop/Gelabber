@@ -18,6 +18,7 @@ use serde_json::json;
 use sqlx::PgPool;
 use uuid::Uuid;
 
+use common::authenticator::{self, Authenticator};
 use common::ws::{self, connect};
 use common::{Client, SESSION};
 
@@ -323,6 +324,11 @@ async fn the_account_routes_answer_401_and_404_like_the_area(pool: PgPool) {
         (
             Method::POST,
             format!("/api/operator/accounts/{tom_id}/confirm"),
+            None,
+        ),
+        (
+            Method::POST,
+            format!("/api/operator/accounts/{tom_id}/totp/disable"),
             None,
         ),
         (
@@ -1073,6 +1079,69 @@ async fn an_operator_marks_an_address_confirmed(pool: PgPool) {
 }
 
 /// A disabled account stays unconfirmed, as its own link leaves it.
+#[sqlx::test]
+async fn an_operator_turns_two_factor_off_for_a_locked_out_owner(pool: PgPool) {
+    let mut state = operator_state(pool.clone());
+    authenticator::available(&mut state);
+    let mut lena = registered(&state, LENA, "Lena").await;
+    let mut tom = registered(&state, TOM, "Tom").await;
+    let tom_id = tom.user_id().to_owned();
+    Authenticator::turn_on(&mut tom, PASSWORD).await;
+    Authenticator::turn_on(&mut lena, PASSWORD).await;
+    let mailer = Mailer::memory(&url::Url::parse("https://chat.example.org/").unwrap());
+    state.mail = Some(mailer.clone());
+    sqlx::query("UPDATE users SET email_verified_at = now(), locale = 'de'")
+        .execute(&pool)
+        .await
+        .unwrap();
+    let mut lena = moved(&lena, &state);
+    let mut tom = moved(&tom, &state);
+
+    let res = lena
+        .send(Method::GET, "/api/operator/accounts?q=tom", None)
+        .await;
+    assert_eq!(res.body["accounts"][0]["two_factor"], true, "{}", res.body);
+    // Not for her own account: the settings ask her for a code.
+    let lena_id = lena.user_id().to_owned();
+    let res = account_action(&mut lena, &lena_id, "totp/disable").await;
+    assert_eq!(res.status, StatusCode::UNPROCESSABLE_ENTITY, "{}", res.body);
+    assert_eq!(res.body["fields"]["account"], "self");
+    let res = account_action(&mut tom, &lena_id, "totp/disable").await;
+    assert_eq!(res.status, StatusCode::NOT_FOUND, "{}", res.body);
+
+    let res = account_action(&mut lena, &tom_id, "totp/disable").await;
+    assert_eq!(res.status, StatusCode::OK, "{}", res.body);
+    assert_eq!(res.body["two_factor"], false);
+    let mut phone = Client::from_state(state.clone());
+    phone.bootstrap().await;
+    let res = phone.login(TOM, PASSWORD).await;
+    assert_eq!(res.status, StatusCode::OK, "{}", res.body);
+    assert_eq!(res.body["user"]["email"], TOM);
+
+    // Once more changes nothing, says so, and mails nobody.
+    let res = account_action(&mut lena, &tom_id, "totp/disable").await;
+    assert_eq!(res.status, StatusCode::OK, "{}", res.body);
+    let sent = common::settled_mails(&mailer).await;
+    assert_eq!(sent.len(), 1, "{sent:?}");
+    assert_eq!(sent[0].to, TOM);
+    assert!(sent[0].body.contains("Betreiber"), "{}", sent[0].body);
+    let rows: Vec<(Option<Uuid>, serde_json::Value)> = sqlx::query_as(
+        "SELECT target_user, detail FROM operator_audit \
+         WHERE action = 'accounts.totp_off' ORDER BY id",
+    )
+    .fetch_all(&pool)
+    .await
+    .unwrap();
+    let target = Some(tom_id.parse().unwrap());
+    assert_eq!(
+        rows,
+        [
+            (target, json!({ "changed": true })),
+            (target, json!({ "changed": false })),
+        ]
+    );
+}
+
 #[sqlx::test]
 async fn a_disabled_account_is_not_marked_confirmed(pool: PgPool) {
     let (mut lena, _state, _mailer, tom_id) = unconfirmed_tom(&pool).await;

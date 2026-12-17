@@ -361,7 +361,7 @@ pub async fn password_hash_by_id(db: &PgPool, id: Uuid) -> Result<Option<String>
 
 /// Replaces the hash and drops every session of the account in `tx`, so no
 /// cookie issued under the old password outlives it, nor a mailed reset
-/// link. Returns the removed session hashes for `session::end`.
+/// link or a sign-in that still waits for its code. Returns the removed session hashes for `session::end`.
 pub async fn set_password_hash(
     tx: &mut PgConnection,
     id: Uuid,
@@ -372,10 +372,13 @@ pub async fn set_password_hash(
         .bind(password_hash)
         .execute(&mut *tx)
         .await?;
-    sqlx::query("DELETE FROM account_tokens WHERE user_id = $1 AND purpose = 'reset_password'")
-        .bind(id)
-        .execute(&mut *tx)
-        .await?;
+    sqlx::query(
+        "DELETE FROM account_tokens \
+         WHERE user_id = $1 AND purpose IN ('reset_password', 'sign_in')",
+    )
+    .bind(id)
+    .execute(&mut *tx)
+    .await?;
     let revoked =
         sqlx::query_scalar("DELETE FROM sessions WHERE user_id = $1 RETURNING token_hash")
             .bind(id)

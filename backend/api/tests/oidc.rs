@@ -518,6 +518,7 @@ mod flows {
     use url::Url;
 
     use super::{ADA, PASSWORD, outbox, token};
+    use crate::common::authenticator::{self, Authenticator};
     use crate::common::mock_issuer::{MockIssuer, MockUser};
     use crate::common::{self, Client, Response};
 
@@ -1555,6 +1556,54 @@ mod flows {
         assert_eq!(res.status, StatusCode::GONE, "{}", res.body);
     }
 
+    /// Two-factor sign-in (GEL-258): the provider is one factor like the
+    /// password, and the code step comes before any session.
+    #[sqlx::test]
+    async fn a_provider_sign_in_asks_for_the_code_too(pool: PgPool) {
+        let (issuer, mut state) = setup(pool.clone()).await;
+        authenticator::available(&mut state);
+        let mut client = registered(&state, true).await;
+        let app = Authenticator::turn_on(&mut client, PASSWORD).await;
+
+        let mut client = browser(&state).await;
+        let body = json!({ "purpose": "sign_in", "redirect": "/invite/a?b=1" });
+        let res = web_sign_in(&issuer, &mut client, body, ada()).await;
+        assert!(res.set_cookie(common::SESSION).is_none());
+        let location = location(&res);
+        let ticket = location
+            .strip_prefix("/sign-in/code?redirect=%2Finvite%2Fa%3Fb%3D1#ticket=")
+            .unwrap_or_else(|| panic!("not the code step: {location}"));
+        let code = app.unused_code(&pool).await;
+        let res = send_code(&mut client, ticket, &code).await;
+        assert_eq!(res.status, StatusCode::OK, "{}", res.body);
+        assert_eq!(client.bootstrap().await.body["user"]["email"], ADA);
+
+        let mut desktop = browser(&state).await;
+        let verifier = pkce::verifier();
+        let url = desktop_flow(&issuer, &state, &mut desktop, sign_in(), &verifier, ada()).await;
+        let mut body = json!({ "code": loopback_code(&url), "verifier": verifier });
+        let path = "/api/auth/oidc/desktop/exchange";
+        // An app from before the code step; remove in v0.23.
+        let res = desktop.send(Method::POST, path, Some(body.clone())).await;
+        assert_eq!(res.status, StatusCode::UPGRADE_REQUIRED, "{}", res.body);
+        body["mfa"] = json!(true);
+        let res = desktop.send(Method::POST, path, Some(body)).await;
+        assert_eq!(res.status, StatusCode::OK, "{}", res.body);
+        assert_eq!(res.body["result"], "mfa_required");
+        assert!(res.set_cookie(common::SESSION).is_none());
+        let ticket = res.body["ticket"].as_str().unwrap();
+        let res = send_code(&mut desktop, ticket, &app.recovery_codes[0]).await;
+        assert_eq!(res.status, StatusCode::OK, "{}", res.body);
+        assert!(res.set_cookie(common::SESSION).is_some());
+    }
+
+    async fn send_code(client: &mut Client, ticket: &str, code: &str) -> Response {
+        let body = json!({ "ticket": ticket, "code": code });
+        client
+            .send(Method::POST, "/api/auth/login/mfa", Some(body))
+            .await
+    }
+
     /// The session goes to the app, so it records the app's device, not the
     /// system browser's that ran the callback (#519).
     #[sqlx::test]
@@ -1723,6 +1772,11 @@ mod flows {
             .unwrap()
     }
 
+    /// Two-factor on an instance without `API_TOTP_KEY`.
+    fn no_two_factor() -> Value {
+        json!({ "available": false, "since": null, "recovery_codes_left": 0 })
+    }
+
     #[sqlx::test]
     async fn methods_list_the_password_and_every_provider(pool: PgPool) {
         // Signed out: nothing to show.
@@ -1736,7 +1790,10 @@ mod flows {
         let mut ada_off = registered(&off, false).await;
         let res = ada_off.send(Method::GET, "/api/auth/methods", None).await;
         assert_eq!(res.status, StatusCode::OK, "{}", res.body);
-        assert_eq!(res.body, json!({ "password": true, "providers": [] }));
+        assert_eq!(
+            res.body,
+            json!({ "password": true, "providers": [], "two_factor": no_two_factor() })
+        );
 
         let (issuer, state) = setup(pool.clone()).await;
         let mut ada_client = Client::from_state(state.clone());
@@ -1752,6 +1809,7 @@ mod flows {
                 "providers": [
                     { "id": "google", "name": "Google", "configured": true, "connected": null },
                 ],
+                "two_factor": no_two_factor(),
             })
         );
 
@@ -1886,6 +1944,7 @@ mod flows {
                 "providers": [
                     { "id": "google", "name": "Google", "configured": true, "connected": null },
                 ],
+                "two_factor": no_two_factor(),
             })
         );
         assert!(identities(&pool).await.is_empty());

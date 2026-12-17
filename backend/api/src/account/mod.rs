@@ -49,13 +49,16 @@ pub fn router() -> Router<AppState> {
 }
 
 /// The account's password, or for an account without one (it signs in
-/// through a provider) its e-mail address.
+/// through a provider) its e-mail address. `code` is a two-factor code,
+/// asked for while that is on.
 #[derive(Default, Deserialize)]
 pub struct DeleteAccountBody {
     #[serde(default)]
     pub password: String,
     #[serde(default)]
     pub email: String,
+    #[serde(default)]
+    pub code: String,
 }
 
 impl std::fmt::Debug for DeleteAccountBody {
@@ -63,6 +66,7 @@ impl std::fmt::Debug for DeleteAccountBody {
         f.debug_struct("DeleteAccountBody")
             .field("password", &Redacted)
             .field("email", &self.email)
+            .field("code", &Redacted)
             .finish()
     }
 }
@@ -71,7 +75,8 @@ impl std::fmt::Debug for DeleteAccountBody {
 /// password change: wrong guesses count against the account's signed-in
 /// sessions like failed logins. An account without a password types its address instead, from a
 /// session signed in less than [`auth::REAUTH_WINDOW`] ago
-/// (`403 reauth_required` otherwise). While the account owns a server the
+/// (`403 reauth_required` otherwise). With two-factor on a code is checked
+/// last. While the account owns a server the
 /// answer is `409 owns_servers` with those servers.
 ///
 /// Answers `202` with the cookies of a logout: the account is gone for
@@ -107,6 +112,7 @@ async fn delete_me(
     }
 
     let mut tx = state.db.begin().await?;
+    auth::two_factor::confirm_code(&state, &mut tx, user_id, &body.code).await?;
     let removed = deletion::mark_deleted(&mut tx, user_id).await?;
     tx.commit().await?;
     deletion::finish(&state, user_id, &removed).await;
