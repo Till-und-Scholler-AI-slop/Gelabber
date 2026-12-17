@@ -11,6 +11,7 @@ crate::strings! {
     devices_load_failed = "Deine Geräte konnten nicht geladen werden."
         | "Your devices could not be loaded.";
     devices_current = "Dieses Gerät" | "This device";
+    devices_new = "Neu" | "New";
     devices_browser = "Browser" | "Browser";
     devices_unknown = "Unbekanntes Gerät" | "Unknown device";
     devices_last_active_now = "gerade eben" | "just now";

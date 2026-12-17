@@ -1449,15 +1449,16 @@ pub fn action_row(
     status: Option<(&str, StatusTone)>,
     button: Option<RowButton<'_>>,
 ) -> bool {
-    action_row_badged(ui, title, None, hint, status, button)
+    action_row_badged(ui, title, &[], hint, status, button)
 }
 
-/// [`action_row`] with a tag after the title ("Dieses Gerät"): accent,
-/// 8px after it, and no taller than the title's line.
+/// [`action_row`] with tags after the title ("Dieses Gerät", "Neu"):
+/// accent, 8px after it and each other, and no taller than the title's
+/// line.
 pub fn action_row_badged(
     ui: &mut Ui,
     title: &str,
-    badge: Option<&str>,
+    badges: &[&str],
     hint: &str,
     status: Option<(&str, StatusTone)>,
     button: Option<RowButton<'_>>,
@@ -1501,17 +1502,16 @@ pub fn action_row_badged(
         Sense::hover(),
     );
     crate::widgets::announce(&label, egui::Role::Label, title);
-    if let Some(badge) = badge {
+    let mut x = rect.left() + title_block.width() + 8.0;
+    for badge in badges {
         let at = Rect::from_min_size(
-            pos2(
-                rect.left() + title_block.width() + 8.0,
-                y + ROW_TITLE.line_px() / 2.0 - 10.0,
-            ),
+            pos2(x, y + ROW_TITLE.line_px() / 2.0 - 10.0),
             vec2(200.0, 20.0),
         );
         let tag = place(ui, UiBuilder::new().max_rect(at), |ui| {
             ui.add(Badge::new(badge).tone(crate::widgets::BadgeTone::Accent))
         });
+        x = tag.rect.right() + 8.0;
         crate::widgets::announce(&tag, egui::Role::Label, badge);
     }
     y += ROW_TITLE.line_px();

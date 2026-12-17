@@ -2502,6 +2502,10 @@ pub struct DeviceSession {
     pub last_used_at: Timestamp,
     /// The session of this app.
     pub current: bool,
+    /// A device the account did not use before, for a day after its sign-in;
+    /// a server older than v0.22 does not say.
+    #[serde(default)]
+    pub new: bool,
 }
 
 #[derive(Deserialize)]
