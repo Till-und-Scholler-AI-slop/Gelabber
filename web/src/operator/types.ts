@@ -16,7 +16,24 @@ export type OperatorOverview = {
   open_reports: number;
   /** Feedback entries with status `open`. */
   open_feedback: number;
+  /** This operator gets a mail per new report; `null` from a server that
+   * sends no report mail (v0.19). */
+  report_mail: boolean | null;
+  /** What the API warned about its configuration at start (GEL-172). */
+  warnings: StartupWarning[];
 };
+
+/** A configuration warning the API logged at start. */
+export type StartupWarning = {
+  /** The log line as written; it may name hosts. */
+  text: string;
+  /** Where the docs explain it: a path in the repository with an anchor,
+   * `deploy/README.md#minio-user`. */
+  docs: string;
+};
+
+/** `PATCH /api/operator/preferences`. */
+export type OperatorPreferences = { report_mail: boolean };
 
 export type Person = { id: string; name: string };
 
@@ -27,8 +44,12 @@ export type Page = { total: number };
 // Konten
 
 export type AccountStatus = "active" | "pending" | "unconfirmed" | "disabled";
-/** `unconfirmed`: every address not confirmed yet, pending ones included. */
-export type AccountFilter = "all" | "disabled" | "pending" | "unconfirmed";
+/**
+ * `unconfirmed`: every address not confirmed yet, pending ones included.
+ * `due`: accounts the retention rule deletes (GEL-183).
+ */
+export type AccountFilter =
+  "all" | "disabled" | "pending" | "unconfirmed" | "due";
 
 export type Account = {
   id: string;
@@ -46,12 +67,34 @@ export type Account = {
   email_verified: boolean;
   disabled_at: string | null;
   disabled_reason: string | null;
+  /** When the disabling ends on its own (GEL-176). Absent from a v0.19
+   * server (remove in v0.21). */
+  disabled_until?: string | null;
   /** Named in `API_OPERATOR_EMAILS`; cannot be disabled here. */
   operator: boolean;
   owned_servers: number;
   /** Every server the account is a member of, its own included. */
   member_servers: number;
   live_sessions: number;
+  /**
+   * The day (`YYYY-MM-DD`) the retention rule deletes the unused account;
+   * `null` while none is set or the rule is off. Servers before v0.20 leave
+   * it out (remove in v0.21).
+   */
+  deletion_due_on?: string | null;
+  /** How many official messages the operators sent it (GEL-191). Absent
+   * from a v0.19 server (remove in v0.21). */
+  messages_sent?: number;
+};
+
+/** An official message as the operators see it (GEL-191). */
+export type OperatorMessageSent = {
+  id: string;
+  /** Markdown, as in messages. */
+  content: string;
+  created_at: string;
+  /** The operator's address, or `system`. */
+  sent_by: string;
 };
 
 export type AccountPage = Page & { accounts: Account[] };
@@ -83,14 +126,52 @@ export type ServerAdmin = {
   open_reports: number;
   blocked_at: string | null;
   blocked_reason: string | null;
+  /** When a block or a delisting ends on its own, and why the server was
+   * delisted (GEL-176). Absent from a v0.19 server (remove in v0.21). */
+  blocked_until?: string | null;
+  delisted_reason?: string | null;
+  delisted_until?: string | null;
 };
 
 export type ServerAdminPage = Page & { servers: ServerAdmin[] };
 
+/** Blocking or delisting a server, disabling an account (GEL-176): the
+ * reason is required, 1 to 500 characters; `until` is RFC 3339 in UTC, or
+ * `null` for no end. `message`: the notice also goes to the app as an
+ * official message (GEL-191); left out, it goes only by mail. */
+export type MeasureInput = {
+  reason: string;
+  until: string | null;
+  message?: true;
+};
+
 export type ServerQuery = {
   q?: string;
   filter?: ServerFilter;
+  /** The servers of one account, for deleting it. */
+  owner?: string;
   offset?: number;
+};
+
+/** A member who could take a server over, for the operator's picker. */
+export type TransferCandidate = Person & {
+  email: string;
+  avatar_url: string | null;
+};
+
+export type TransferServerInput = { user_id: string; note: string };
+
+/** What becomes of one server of an account an operator deletes. */
+export type ServerChoice =
+  | { id: string; action: "transfer"; to: string }
+  | { id: string; action: "delete" };
+
+export type DeleteAccountInput = {
+  /** The account's address, typed as a confirmation. */
+  email: string;
+  note: string;
+  /** One choice per server the account owns. */
+  servers: ServerChoice[];
 };
 
 // ---------------------------------------------------------------------------
@@ -101,15 +182,21 @@ export type ReportReason =
 export type ReportStatus = "open" | "dismissed" | "actioned";
 export type ReportListStatus = "open" | "closed";
 
-export type Report = {
+/** A reported server as it is now (kind `server` only). */
+export type ReportedServer = {
   id: string;
-  server: {
-    id: string;
-    name: string;
-    icon_url: string | null;
-    blocked: boolean;
-    directory: DirectoryState;
-  };
+  name: string;
+  icon_url: string | null;
+  blocked: boolean;
+  directory: DirectoryState;
+  /** The operator reading the report is a member of the server. */
+  member: boolean;
+};
+
+type ReportFields = {
+  id: string;
+  /** The server, message or account id; the target may be gone since. */
+  target_id: string;
   /** `null` once the reporting account is gone. */
   reporter: Person | null;
   reason: ReportReason;
@@ -119,15 +206,35 @@ export type Report = {
   resolved_at: string | null;
   resolved_by: Person | null;
   resolution_note: string | null;
+};
+
+/** A report on a server, a message or a person (GEL-131). */
+export type Report = ServerReport | MessageReport | AccountReport;
+
+export type ServerReport = ReportFields & {
+  kind: "server";
+  server: ReportedServer;
   /**
    * The directory listing as the reporter saw it when filing; `null` when
    * the report did not come from a listing.
    */
-  snapshot: ReportSnapshot | null;
+  snapshot: ListingReportSnapshot | null;
+};
+
+export type MessageReport = ReportFields & {
+  kind: "message";
+  server: null;
+  snapshot: MessageReportSnapshot;
+};
+
+export type AccountReport = ReportFields & {
+  kind: "account";
+  server: null;
+  snapshot: AccountReportSnapshot;
 };
 
 /** What a listing showed when it was reported (`reports.snapshot`). */
-export type ReportSnapshot = {
+export type ListingReportSnapshot = {
   name: string;
   icon_url: string | null;
   description: string;
@@ -136,10 +243,37 @@ export type ReportSnapshot = {
   join_mode: "open" | "request";
 };
 
+/** A message as it was when reported, kept after an edit or deletion. */
+export type MessageReportSnapshot = {
+  message_id: string;
+  author: { id: string; name: string; avatar_url: string | null };
+  content: string;
+  /** File names, in order. */
+  attachments: string[];
+  created_at: string;
+  edited_at: string | null;
+  /** `null` in a DM. */
+  server: { id: string; name: string } | null;
+  /** `name` is `null` in a DM. */
+  channel: { id: string; name: string | null };
+};
+
+/** A profile card as it was when reported. */
+export type AccountReportSnapshot = {
+  id: string;
+  name: string;
+  avatar_url: string | null;
+  bio: string | null;
+  pronouns: string | null;
+  status_text: string | null;
+};
+
 export type ReportPage = Page & { reports: Report[] };
 
 export type ReportQuery = {
   status?: ReportListStatus;
+  /** Only the reports on this server. */
+  server?: string;
   offset?: number;
 };
 
@@ -257,9 +391,18 @@ export type OperatorFeedback = {
   text: string;
   image: { url: string; content_type: string; size: number } | null;
   context: EntryContext;
+  /** The server and channel `context.page` names, while they exist. */
+  place: Place | null;
   /** The last word is the sender's: nobody has answered it yet. */
   awaiting_reply: boolean;
   messages: OperatorFeedbackMessage[];
+};
+
+/** Where in the app an entry was sent from: a server, and a channel of it
+ * unless the page was the server's own. */
+export type Place = {
+  server: { id: string; name: string };
+  channel: { id: string; name: string } | null;
 };
 
 export type OperatorFeedbackPage = Page & { entries: OperatorFeedback[] };

@@ -180,6 +180,10 @@ pub async fn run(socket: WebSocket, state: AppState, session: CurrentSession) {
     // expiry slides (#195): activity on this socket renews it below, and
     // requests or other sockets may have renewed it when the timer fires.
     let mut expires_at = session.expires_at;
+    // The upgrade request recorded today's use of the account
+    // (`account::retention`); a socket that stays open records each later
+    // day on its first user activity.
+    let mut recorded_on = chrono::Utc::now().date_naive();
     let expired = tokio::time::sleep_until(until(expires_at));
     tokio::pin!(expired);
     debug!(user_id = %user.id, "ws connected");
@@ -389,6 +393,10 @@ pub async fn run(socket: WebSocket, state: AppState, session: CurrentSession) {
                 if active && let Some(at) = renew(&state, &session, expires_at).await {
                     expires_at = at;
                     expired.as_mut().reset(until(at));
+                }
+                if active && chrono::Utc::now().date_naive() != recorded_on {
+                    recorded_on = chrono::Utc::now().date_naive();
+                    crate::auth::session::used(&state.db, session.user.id).await;
                 }
             }
             _ = beat.tick() => {
@@ -1456,6 +1464,7 @@ mod tests {
             expires_at,
             id: uuid::Uuid::nil(),
             device_client: crate::auth::device::DeviceClient::Unknown,
+            use_unrecorded: false,
         };
 
         let renewed = renew(&state, &session, expires_at).await.expect("renewed");
@@ -1537,6 +1546,7 @@ mod tests {
             expires_at,
             id: uuid::Uuid::nil(),
             device_client: crate::auth::device::DeviceClient::Unknown,
+            use_unrecorded: false,
         };
         let server: Uuid = sqlx::query_scalar(
             "INSERT INTO servers (name, owner_id) VALUES ('Tick', $1) RETURNING id",
@@ -1674,6 +1684,7 @@ mod tests {
             expires_at,
             id: uuid::Uuid::nil(),
             device_client: crate::auth::device::DeviceClient::Unknown,
+            use_unrecorded: false,
         };
 
         // The only connection is busy for longer than the row lock may wait.

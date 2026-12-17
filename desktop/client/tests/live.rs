@@ -386,7 +386,7 @@ fn messages_typing_and_presence_arrive_over_the_gateway() {
 
     // Kicking Jonas drops the server and reaches him as a notice, among
     // the others he has by then (the reply above is one).
-    lena.kick(server, jonas_id);
+    lena.kick(server, jonas_id, String::new());
     wait(&jonas, "server dropped", |s| s.server(server).is_none());
     let start = Instant::now();
     let mut notices = Vec::new();

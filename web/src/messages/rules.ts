@@ -6,11 +6,21 @@ import { formatNumber } from "../i18n/format.ts";
 
 export const CONTENT_MAX = 2000;
 export const PAGE_SIZE = 50;
-export const SIZE_MAX = 25 * 1024 * 1024;
 export const FILENAME_MAX = 255;
-/** Files per message and their total size (issue #255). */
+/** Files per message (issue #255). */
 export const ATTACHMENTS_MAX = 10;
-export const MESSAGE_SIZE_MAX = 100 * 1024 * 1024;
+
+/** The largest file and the largest message, all its files together, in
+ *  bytes: the server's `API_ATTACHMENT_MAX_MB` (GEL-614), which it names
+ *  in `GET /api/me/upload-quota`. */
+export type AttachmentLimits = { file: number; message: number };
+
+/** Without the setting, and on a server before v0.20, which does not name
+ *  its limits. */
+export const DEFAULT_ATTACHMENT_LIMITS: AttachmentLimits = {
+  file: 25 * 1024 * 1024,
+  message: 100 * 1024 * 1024,
+};
 /** Text files up to this size get a preview in the chat. */
 export const TEXT_PREVIEW_MAX = 100 * 1024;
 
@@ -229,11 +239,14 @@ export function decodeText(bytes: ArrayBuffer | Uint8Array): string {
   }
 }
 
-export function validateAttachment(file: {
-  name: string;
-  type: string;
-  size: number;
-}): { field: "filename" | "content_type" | "size"; code: FieldCode } | null {
+export function validateAttachment(
+  file: {
+    name: string;
+    type: string;
+    size: number;
+  },
+  limits: AttachmentLimits,
+): { field: "filename" | "content_type" | "size"; code: FieldCode } | null {
   const name = file.name.replace(/^.*[/\\]/, "").trim();
   if (!name) return { field: "filename", code: "required" };
   if (chars(name) > FILENAME_MAX)
@@ -244,18 +257,19 @@ export function validateAttachment(file: {
     return { field: "content_type", code: "invalid" };
   }
   if (file.size <= 0) return { field: "size", code: "required" };
-  if (file.size > SIZE_MAX) return { field: "size", code: "too_long" };
+  if (file.size > limits.file) return { field: "size", code: "too_long" };
   return null;
 }
 
 /** Limits of one message's files together; null when they fit. */
 export function validateAttachmentSet(
   files: readonly { size: number }[],
+  limits: AttachmentLimits,
 ): { field: "attachment_ids"; code: FieldCode } | null {
   if (files.length > ATTACHMENTS_MAX)
     return { field: "attachment_ids", code: "too_long" };
   const total = files.reduce((sum, file) => sum + file.size, 0);
-  if (total > MESSAGE_SIZE_MAX)
+  if (total > limits.message)
     return { field: "attachment_ids", code: "too_large" };
   return null;
 }

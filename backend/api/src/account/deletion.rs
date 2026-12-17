@@ -28,15 +28,20 @@
 use std::sync::atomic::Ordering;
 use std::time::Duration;
 
-use sqlx::{PgPool, Postgres, Transaction};
+use sqlx::{PgConnection, Postgres, Transaction};
 use tracing::{info, warn};
 use uuid::Uuid;
 
+use crate::auth::session;
 use crate::avatars::ImageKind;
+use crate::directory;
 use crate::error::{ApiError, OwnedServer};
+use crate::gateway::protocol::UserFrame;
 use crate::gateway::{Recheck, delivery};
 use crate::i18n::Locale;
 use crate::mail::Mail;
+use crate::operator::servers::{mail_transferred, recipient};
+use crate::servers::{self, ServerRemoval, moderation};
 use crate::state::{AppState, Worker};
 
 /// How often the worker looks for deleted accounts without being woken.
@@ -62,21 +67,136 @@ pub struct Removed {
     pub friends: Vec<Uuid>,
 }
 
-/// Phase one, in one transaction: marks the account deleted and removes its
-/// sessions, sign-in tokens, memberships (with their roles), the invites it
-/// created, its pending join requests (declined ones stay until the purge),
-/// its friendships, friend requests and friend code (#563), its blocks
-/// both ways (#565) and its data
-/// export (the trigger queues the archive). Refuses
-/// with `409 owns_servers` while the account owns a server, and with `401`
-/// when it is gone or under deletion already.
+/// The servers `user_id` owns, oldest first, as `409 owns_servers` lists
+/// them.
+pub async fn owned_servers(
+    conn: &mut PgConnection,
+    user_id: Uuid,
+) -> Result<Vec<OwnedServer>, ApiError> {
+    Ok(sqlx::query_as::<_, OwnedServer>(
+        "SELECT s.id, s.name, count(m.user_id) AS member_count \
+         FROM servers s LEFT JOIN server_members m ON m.server_id = s.id \
+         WHERE s.owner_id = $1 GROUP BY s.id, s.name ORDER BY s.created_at, s.id",
+    )
+    .bind(user_id)
+    .fetch_all(&mut *conn)
+    .await?)
+}
+
+/// A server the account owns, locked for its [`Handoff`].
+pub(crate) struct LockedServer {
+    pub id: Uuid,
+    pub name: String,
+    icon_url: Option<String>,
+}
+
+/// Locks `server_id` exclusively, `None` when `owner_id` no longer owns it
+/// (deleted or handed on meanwhile). Callers lock several in id order.
+pub(crate) async fn lock_owned(
+    tx: &mut PgConnection,
+    server_id: Uuid,
+    owner_id: Uuid,
+) -> Result<Option<LockedServer>, ApiError> {
+    let locked: Option<(String, Uuid, Option<String>)> =
+        sqlx::query_as("SELECT name, owner_id, icon_url FROM servers WHERE id = $1 FOR UPDATE")
+            .bind(server_id)
+            .fetch_optional(&mut *tx)
+            .await?;
+    Ok(locked
+        .filter(|(_, owner, _)| *owner == owner_id)
+        .map(|(name, _, icon_url)| LockedServer {
+            id: server_id,
+            name,
+            icon_url,
+        }))
+}
+
+/// What becomes of the servers an account gives up before [`mark_deleted`],
+/// in the same transaction: each is deleted or handed to a member. After
+/// the commit, [`Self::finish`] tells their members, and with account mail
+/// on each new owner gets [`Mail::ServerTransferred`]. An operator's
+/// deletion (`operator::accounts`) and the retention rule
+/// (`account::retention`) both go through it.
+#[derive(Default)]
+pub(crate) struct Handoff {
+    removals: Vec<ServerRemoval>,
+    handed: Vec<Handed>,
+}
+
+struct Handed {
+    server_id: Uuid,
+    name: String,
+    to: Uuid,
+    recipient: Option<(String, Locale)>,
+}
+
+impl Handoff {
+    pub(crate) async fn remove(
+        &mut self,
+        tx: &mut PgConnection,
+        server: &LockedServer,
+    ) -> Result<(), ApiError> {
+        self.removals
+            .push(servers::remove(tx, server.id, server.icon_url.as_deref()).await?);
+        Ok(())
+    }
+
+    /// `false`, and nothing changed, when `to` is no member who can sign in.
+    pub(crate) async fn hand_over(
+        &mut self,
+        tx: &mut PgConnection,
+        server: &LockedServer,
+        to: Uuid,
+    ) -> Result<bool, ApiError> {
+        if servers::hand_over(tx, server.id, to).await?.is_none() {
+            return Ok(false);
+        }
+        self.handed.push(Handed {
+            server_id: server.id,
+            name: server.name.clone(),
+            to,
+            recipient: recipient(tx, to).await?,
+        });
+        Ok(true)
+    }
+
+    /// After the commit: members of a deleted server lose it, those of a
+    /// handed one learn its new owner, who gets a mail.
+    pub(crate) async fn finish(self, state: &AppState, from: Uuid) {
+        for removal in self.removals {
+            // The server is gone whatever happens here; this ends what its
+            // members still hold open.
+            if let Err(err) = removal.revoke(state).await {
+                warn!(
+                    error = err.code(),
+                    "members of a deleted server not removed"
+                );
+            }
+            removal.finish(state).await;
+        }
+        for handed in self.handed {
+            servers::announce_owner(state, handed.server_id, from, handed.to).await;
+            if let Some(recipient) = handed.recipient {
+                mail_transferred(state, recipient, handed.server_id, &handed.name, true);
+            }
+        }
+    }
+}
+
+/// Phase one, in the caller's transaction, which commits it: marks the
+/// account deleted and removes its sessions, sign-in tokens, memberships
+/// (with their roles), the invites it created, its pending join requests
+/// (declined ones stay until the purge), its friendships, friend requests
+/// and friend code (#563), its blocks both ways (#565) and its data export
+/// (the trigger queues the archive). Refuses with `409 owns_servers` while
+/// the account owns a server, and with `401` when it is gone or under
+/// deletion already. After the commit, [`finish`] tells everyone.
 ///
 /// The row lock (`FOR UPDATE`) also orders this against a server being
 /// created by or handed to the person: those key-share lock the row and
 /// check `deleted_at` (`servers::account_alive`), so either they wait and
 /// then refuse, or this waits and then sees the server they made.
-pub async fn mark_deleted(db: &PgPool, user_id: Uuid) -> Result<Removed, ApiError> {
-    let mut tx = db.begin().await?;
+pub async fn mark_deleted(tx: &mut PgConnection, user_id: Uuid) -> Result<Removed, ApiError> {
     let found: Option<Uuid> =
         sqlx::query_scalar("SELECT id FROM users WHERE id = $1 AND deleted_at IS NULL FOR UPDATE")
             .bind(user_id)
@@ -85,14 +205,7 @@ pub async fn mark_deleted(db: &PgPool, user_id: Uuid) -> Result<Removed, ApiErro
     if found.is_none() {
         return Err(ApiError::Unauthenticated);
     }
-    let owned = sqlx::query_as::<_, OwnedServer>(
-        "SELECT s.id, s.name, count(m.user_id) AS member_count \
-         FROM servers s LEFT JOIN server_members m ON m.server_id = s.id \
-         WHERE s.owner_id = $1 GROUP BY s.id, s.name ORDER BY s.created_at, s.id",
-    )
-    .bind(user_id)
-    .fetch_all(&mut *tx)
-    .await?;
+    let owned = owned_servers(tx, user_id).await?;
     if !owned.is_empty() {
         return Err(ApiError::OwnsServers(owned));
     }
@@ -154,13 +267,61 @@ pub async fn mark_deleted(db: &PgPool, user_id: Uuid) -> Result<Removed, ApiErro
         .bind(user_id)
         .execute(&mut *tx)
         .await?;
-    tx.commit().await?;
     Ok(Removed {
         sessions,
         servers,
         requests,
         friends,
     })
+}
+
+/// After phase one committed: the account's sessions and sockets end, the
+/// members of every server it left see it go (`k: "x"`), the queues it
+/// waited in and its friends' lists reload, and the purge starts.
+pub async fn finish(state: &AppState, user_id: Uuid, removed: &Removed) {
+    session::disconnect(state, &removed.sessions, session::EndReason::Deleted).await;
+    if !removed.servers.is_empty() {
+        match state.db.acquire().await {
+            Ok(mut conn) => {
+                for &server_id in &removed.servers {
+                    let left = match moderation::channel_ids(&mut conn, server_id).await {
+                        Ok(channels) => {
+                            moderation::after_removal_with(
+                                state,
+                                server_id,
+                                &[user_id],
+                                &channels,
+                                "deleted",
+                            )
+                            .await
+                        }
+                        Err(err) => Err(err),
+                    };
+                    if let Err(err) = left {
+                        warn!(error = err.code(), %server_id, %user_id, "removal after account deletion failed");
+                    }
+                }
+            }
+            Err(err) => {
+                warn!(error = %err, %user_id, "removal after account deletion failed");
+            }
+        }
+    }
+    // Whoever answers those queues hears the smaller count (`jq`).
+    for &server_id in &removed.requests {
+        directory::requests::publish_queue(state, server_id).await;
+    }
+    for &friend in &removed.friends {
+        crate::dms::publish(state, friend, UserFrame::Friends).await;
+    }
+    state.gateway.announce_recheck(Recheck::User(user_id)).await;
+    wake(state);
+    info!(
+        %user_id,
+        sessions = removed.sessions.len(),
+        servers = removed.servers.len(),
+        "account deleted, purge queued"
+    );
 }
 
 /// Starts the purge worker once per process (see the module comment).

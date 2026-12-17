@@ -20,17 +20,21 @@ import {
   RowMenuButton,
   SEARCH_DEBOUNCE_MS,
   SearchField,
+  Until,
 } from "../parts.tsx";
 import { usePaging } from "../paging.ts";
 import { useOperatorAccounts, useOperatorOverview } from "../queries.ts";
 import type { Account, AccountFilter, AccountStatus } from "../types.ts";
 
 // "Unbestätigt" lists pending registrations and the accounts from a time
-// without account mail alike: both need their address confirmed.
+// without account mail alike: both need their address confirmed. "Löschung
+// fällig" lists the accounts the retention rule deletes, empty while it is
+// off.
 const ACCOUNT_FILTERS = [
   "all",
   "disabled",
   "unconfirmed",
+  "due",
 ] as const satisfies readonly AccountFilter[];
 
 const STATUS_TONE = {
@@ -40,9 +44,9 @@ const STATUS_TONE = {
   disabled: "danger",
 } as const satisfies Record<AccountStatus, string>;
 
-export function AccountsPage() {
+export function AccountsPage({ q }: { q?: string }) {
   const t = useT(operator);
-  const [input, setInput] = useState("");
+  const [input, setInput] = useState(q ?? "");
   const search = useDebouncedValue(input.trim(), SEARCH_DEBOUNCE_MS);
   const [filter, setFilter] = useState<AccountFilter>("all");
   const [offset, setOffset, settle] = usePaging(`${filter}\n${search}`);
@@ -98,6 +102,7 @@ export function AccountsPage() {
             menu={(account) =>
               accountMenuEntries(account, actions.handlers(account))
             }
+            onShowSent={actions.showSent}
           />
           <Pager offset={offset} total={data.total} onOffset={setOffset} />
         </>
@@ -110,9 +115,12 @@ export function AccountsPage() {
 export function AccountTable({
   accounts,
   menu,
+  onShowSent,
 }: {
   accounts: Account[];
   menu: (account: Account) => ReturnType<typeof accountMenuEntries>;
+  /** Opens the official messages sent to the account (GEL-191). */
+  onShowSent: (account: Account) => void;
 }) {
   const t = useT(operator);
   const column = {
@@ -196,6 +204,33 @@ export function AccountTable({
                 >
                   {t(`accounts.status.${account.status}`)}
                 </Badge>
+                {account.status === "disabled" ? (
+                  <Until at={account.disabled_until} />
+                ) : null}
+                {account.deletion_due_on ? (
+                  <div
+                    className="operator-due"
+                    title={t("accounts.deletionDueHint")}
+                  >
+                    {t("accounts.deletionDue", {
+                      date: formatDate(account.deletion_due_on, {
+                        dateStyle: "medium",
+                        timeZone: "UTC",
+                      }),
+                    })}
+                  </div>
+                ) : null}
+                {account.messages_sent ? (
+                  <button
+                    type="button"
+                    className="operator-official-sent"
+                    onClick={() => onShowSent(account)}
+                  >
+                    {t("accounts.officialSent", {
+                      count: account.messages_sent,
+                    })}
+                  </button>
+                ) : null}
               </td>
               <td className="is-menu">
                 {entries.length > 0 ? (

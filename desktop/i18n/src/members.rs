@@ -25,6 +25,7 @@ crate::strings! {
     profile_edit = "Profil bearbeiten" | "Edit profile";
     profile_message = "Nachricht senden" | "Send message";
     profile_opening = "Unterhaltung wird geöffnet…" | "Opening conversation…";
+    profile_report = "Melden" | "Report";
 
     moderation_title = "Moderation" | "Moderation";
     moderation_kick = "Vom Server entfernen" | "Remove from server";
@@ -33,6 +34,44 @@ crate::strings! {
         | "They can rejoin with a new invite link.";
     moderation_ban_message = "Sie können nicht wieder beitreten, auch nicht mit einem Einladungslink."
         | "They can’t rejoin, not even with an invite link.";
+    /// The kick and ban questions' field; the reason shows in the audit
+    /// log (GEL-140).
+    moderation_reason_label = "Grund (optional)" | "Reason (optional)";
+    /// The ban question's choice of how far back the member's messages
+    /// are deleted (GEL-118).
+    moderation_delete_messages = "Nachrichten löschen" | "Delete messages";
+    moderation_delete_none = "Keine" | "None";
+    moderation_delete_hour = "Letzte Stunde" | "Last hour";
+    moderation_delete_day = "Letzte 24 Stunden" | "Last 24 hours";
+    moderation_delete_week = "Letzte 7 Tage" | "Last 7 days";
+    /// A timeout (GEL-113): the menu's entries, the dialog's choices and
+    /// its button.
+    moderation_timeout = "Auszeit …" | "Timeout …";
+    moderation_timeout_lift = "Auszeit aufheben" | "Lift timeout";
+    moderation_timeout_give = "Auszeit geben" | "Give timeout";
+    moderation_timeout_duration = "Dauer" | "Duration";
+    moderation_timeout_60s = "60 Sekunden" | "60 seconds";
+    moderation_timeout_5m = "5 Minuten" | "5 minutes";
+    moderation_timeout_10m = "10 Minuten" | "10 minutes";
+    moderation_timeout_1h = "1 Stunde" | "1 hour";
+    moderation_timeout_1d = "1 Tag" | "1 day";
+    moderation_timeout_1w = "1 Woche" | "1 week";
+}
+
+/// "Auszeit für {name}": the timeout dialog's title (GEL-113).
+pub fn moderation_timeout_title(name: &str) -> String {
+    match get() {
+        Locale::De => format!("Auszeit für {name}"),
+        Locale::En => format!("Timeout for {name}"),
+    }
+}
+
+/// "Auszeit bis {Zeit}": the mark beside a member with a timeout (GEL-113).
+pub fn timeout_mark(time: &str) -> String {
+    match get() {
+        Locale::De => format!("Auszeit bis {time}"),
+        Locale::En => format!("Timeout until {time}"),
+    }
 }
 
 /// A member row's accessible name and tooltip.

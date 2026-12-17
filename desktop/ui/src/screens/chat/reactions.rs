@@ -116,8 +116,6 @@ pub fn layout(ui: &Ui, shown: &[Shown], width: f32) -> Chips {
     Chips { chips, height }
 }
 
-/// Paints the chips at `origin`; returns the emoji clicked and whether it
-/// adds my reaction.
 /// Which chips a click toggles: any (I may react), only those I gave, or
 /// none (a message's context, outside the loaded history).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -127,6 +125,19 @@ pub enum Toggle {
     None,
 }
 
+/// What a click on a chip asks for.
+#[derive(Clone, Debug, PartialEq)]
+pub enum ChipAction {
+    /// Give (`true`) or take back my reaction.
+    Toggle(String, bool),
+    /// A moderator's right click (GEL-149): the menu of this emoji's
+    /// reactions, under the chip.
+    Menu(String, Rect),
+}
+
+/// Paints the chips at `origin`. `moderate`: a right click opens the
+/// moderator's menu of a chip's reactions.
+#[allow(clippy::too_many_arguments)]
 pub fn paint(
     ui: &mut Ui,
     chips: &Chips,
@@ -134,8 +145,9 @@ pub fn paint(
     id: egui::Id,
     me: Uuid,
     toggle: Toggle,
+    moderate: bool,
     name_of: &dyn Fn(Uuid) -> Option<String>,
-) -> Option<(String, bool)> {
+) -> Option<ChipAction> {
     let theme = Theme::of(ui.ctx());
     let c = theme.c;
     let mut out = None;
@@ -150,7 +162,7 @@ pub fn paint(
         let response = ui.interact(
             rect,
             id.with(("reaction", &shown.emoji)),
-            if enabled {
+            if enabled || moderate {
                 Sense::click()
             } else {
                 Sense::hover()
@@ -193,8 +205,11 @@ pub fn paint(
         if !who.is_empty() {
             Tooltip::new(&who).on_hover(&response, Side::Above);
         }
-        if response.clicked() {
-            out = Some((shown.emoji.clone(), !mine));
+        if enabled && response.clicked() {
+            out = Some(ChipAction::Toggle(shown.emoji.clone(), !mine));
+        }
+        if moderate && response.secondary_clicked() {
+            out = Some(ChipAction::Menu(shown.emoji.clone(), rect));
         }
     }
     out

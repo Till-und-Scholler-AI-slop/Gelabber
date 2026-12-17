@@ -2,7 +2,8 @@
 //! overview.css, GEL-69, GEL-75): the "Übersicht" bar with "Springen zu …",
 //! a greeting, who is in which call with the way in, who is live, what was
 //! missed per text channel and voice channel chat (GEL-512) and what was
-//! shared. Who is online stays the member panel's.
+//! shared, under the notices of the user's handled reports (GEL-136). Who
+//! is online stays the member panel's.
 
 use std::collections::{HashMap, HashSet};
 use std::time::{Duration, Instant};
@@ -252,6 +253,7 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx, rect: Rect, server: Uuid) {
             // Nothing missed: "Alles gelesen" beside the greeting, no
             // "Verpasst" box (GEL-75).
             let all_read = read_loaded && cards.is_empty();
+            let top = notices(ui, app, &theme, (left, top, left_w));
             let mut y = greet(ui, app, &theme, &detail, (left, top, left_w), all_read);
             if !rooms.is_empty() {
                 y = calls_block(ui, app, &theme, server, (left, y + GAP, left_w), &rooms);
@@ -477,11 +479,85 @@ fn greet(
     let mark = ui.interact(tag, Id::unique("overview-all-read"), egui::Sense::hover());
     crate::widgets::announce(&mark, egui::Role::Label, label);
     bottom = bottom.max(tag.bottom());
-    let version = app.client.http().server_version();
-    if detail.members.len() == 1 && detail.server.may_invite(version.as_deref()) {
+    if detail.members.len() == 1 && detail.server.may_invite() {
         bottom = alone(ui, theme, detail, left, bottom + 10.0, width);
     }
     bottom
+}
+
+/// "Hinweise" (GEL-136): one row per handled report, newest first, each
+/// with "Ausblenden", on every server's overview until dismissed. Returns
+/// where the greeting starts.
+fn notices(ui: &mut Ui, app: &AppCtx, theme: &Theme, (left, top, width): (f32, f32, f32)) -> f32 {
+    let list = app.client.with_state(|s| s.report_notices.clone());
+    if list.is_empty() {
+        return top;
+    }
+    let c = theme.c;
+    let pad = 12.0;
+    let inner = (width - 2.0 * pad).max(0.0);
+    let title = gelabber_i18n::discovery::notices_title();
+    let dismiss = gelabber_i18n::discovery::notices_dismiss();
+    let button_w = Button::new(dismiss).small().natural_width(ui);
+    let heading = Block::single(ui, title, H2, c.text);
+    let rows: Vec<(Uuid, String, Block)> = list
+        .iter()
+        .map(|n| {
+            let words = n.text();
+            let block = Block::wrapped(
+                ui,
+                &words,
+                text::BODY,
+                c.text,
+                (inner - 12.0 - button_w).max(40.0),
+            );
+            (n.id, words, block)
+        })
+        .collect();
+    let row_h = |b: &Block| b.height().max(32.0);
+    let height =
+        pad + heading.height() + rows.iter().map(|(.., b)| 8.0 + row_h(b)).sum::<f32>() + pad;
+    let rect = Rect::from_min_size(pos2(left, top), vec2(width, height));
+    ui.painter().rect(
+        rect,
+        corner(theme.radius.md),
+        c.panel,
+        Stroke::new(1.0, c.border),
+        StrokeKind::Inside,
+    );
+    heading.paint(ui.painter(), pos2(left + pad, top + pad));
+    let head = ui.interact(
+        Rect::from_min_size(pos2(left + pad, top + pad), heading.size()),
+        Id::unique("overview-notices"),
+        egui::Sense::hover(),
+    );
+    crate::widgets::announce(&head, egui::Role::Heading, title);
+    let mut y = top + pad + heading.height();
+    for (id, words, block) in &rows {
+        y += 8.0;
+        let h = row_h(block);
+        let at = pos2(left + pad, y + (h - block.height()) / 2.0);
+        block.paint(ui.painter(), at);
+        let read = ui.interact(
+            Rect::from_min_size(at, block.size()),
+            Id::unique(("overview-notice", *id)),
+            egui::Sense::hover(),
+        );
+        crate::widgets::announce(&read, egui::Role::Label, words);
+        let button = Rect::from_min_size(
+            pos2(left + width - pad - button_w, y + h / 2.0 - 16.0),
+            vec2(button_w, 32.0),
+        );
+        let response = ui.put(button, Button::new(dismiss).small().ghost());
+        let described = words.clone();
+        ui.ctx()
+            .accesskit_node_builder(response.id, |node| node.set_description(described));
+        if response.clicked() {
+            app.client.dismiss_report_notice(*id);
+        }
+        y += h;
+    }
+    rect.bottom() + GAP
 }
 
 /// `.overview-alone`: "Noch keine weiteren Mitglieder." (muted 13px) and
@@ -1870,7 +1946,7 @@ fn media_action(ui: &Ui, app: &AppCtx, action: attachments::MediaAction) {
             } else {
                 url
             };
-            crate::platform::open_link(ui.ctx(), &full);
+            super::overlays::open_link(ui.ctx(), app.client.http().base(), &full);
             None
         }
         // Only the own messages' alt texts, which the chat edits.
@@ -2281,7 +2357,7 @@ fn shared_column(
 }
 
 /// The channel's page at `message`; a voice channel's with its chat open.
-fn open_message(ui: &Ui, app: &mut AppCtx, server: Uuid, channel: Uuid, message: Uuid) {
+pub(crate) fn open_message(ui: &Ui, app: &mut AppCtx, server: Uuid, channel: Uuid, message: Uuid) {
     chat::open_at(ui.ctx(), channel, message);
     let voice = app
         .client

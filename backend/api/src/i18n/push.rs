@@ -54,6 +54,21 @@ pub fn friend_request_from(locale: Locale, sender: &str) -> String {
     }
 }
 
+/// Title of an official operator message (GEL-191), and the name of its
+/// conversation in both clients: "{instance} (Operator)" in every language.
+pub fn operator_title(instance: &str) -> String {
+    format!("{instance} (Operator)")
+}
+
+/// The text of an official operator message's push for an account that
+/// hides the content of its notifications (#268).
+pub fn new_operator_message(locale: Locale) -> &'static str {
+    match locale {
+        Locale::De => "Neue offizielle Nachricht",
+        Locale::En => "New official message",
+    }
+}
+
 /// What a recalled push says instead of the deleted message (#277).
 pub fn message_deleted(locale: Locale) -> &'static str {
     match locale {

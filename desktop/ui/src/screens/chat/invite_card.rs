@@ -60,7 +60,10 @@ pub enum Shown {
     },
     /// `not_found`, `invite_invalid`, `server_blocked`.
     Invalid,
-    Banned,
+    /// With the ban's reason, if it has one (GEL-118).
+    Banned {
+        reason: Option<String>,
+    },
     /// Any other failure: a quiet line.
     Failed,
 }
@@ -112,7 +115,9 @@ impl Entry {
 fn dead(error: &ApiError) -> Option<Shown> {
     match error.code() {
         "not_found" | "invite_invalid" | "server_blocked" => Some(Shown::Invalid),
-        "banned" => Some(Shown::Banned),
+        "banned" => Some(Shown::Banned {
+            reason: error.ban_reason().map(str::to_owned),
+        }),
         _ => None,
     }
 }
@@ -256,7 +261,9 @@ fn paint_card(
     match &card.shown {
         Shown::Loading => line(ui, common::loading(), c.muted, "loading"),
         Shown::Invalid => line(ui, texts::invite_card_invalid(), c.text, "invalid"),
-        Shown::Banned => line(ui, auth::invite_banned_title(), c.text, "banned"),
+        Shown::Banned { reason } => {
+            banned(ui, inner, rect, id, reason.as_deref());
+        }
         Shown::Failed => line(ui, auth::invite_load_failed(), c.muted, "failed"),
         Shown::Server {
             id: server,
@@ -326,6 +333,42 @@ fn paint_card(
         }
     }
     None
+}
+
+/// "Kein Zutritt", the reason if there is one, and who can lift the ban,
+/// each on one line, the stack centred in the card (GEL-118).
+fn banned(ui: &Ui, inner: Rect, rect: Rect, id: egui::Id, reason: Option<&str>) {
+    let c = Theme::of(ui.ctx()).c;
+    let reason = reason.map(auth::measure_reason);
+    let lines: Vec<(&str, text::TextStyle, Color32)> =
+        std::iter::once((auth::invite_banned_title(), text::UI, c.text))
+            .chain(reason.as_deref().map(|r| (r, text::META, c.muted)))
+            .chain(std::iter::once((
+                auth::invite_banned_lift(),
+                text::META,
+                c.muted,
+            )))
+            .collect();
+    let blocks: Vec<Block> = lines
+        .iter()
+        .map(|(line, style, color)| {
+            crate::screens::shell::common::line(ui, line, *style, *color, inner.width())
+        })
+        .collect();
+    let total: f32 =
+        blocks.iter().map(Block::height).sum::<f32>() + 2.0 * (blocks.len() - 1) as f32;
+    let mut y = rect.center().y - total / 2.0;
+    for (i, (block, (line, ..))) in blocks.iter().zip(&lines).enumerate() {
+        let at = pos2(inner.left(), y);
+        block.paint(ui.painter(), at);
+        labelled(
+            ui,
+            Rect::from_min_size(at, block.size()),
+            id.with(("banned", i)),
+            line,
+        );
+        y += block.height() + 2.0;
+    }
 }
 
 /// Text the accessibility tree reads where it is painted.
@@ -401,6 +444,8 @@ mod tests {
             retry_after: None,
             request_id: None,
             scope: None,
+            limit: None,
+            measure: None,
         }
     }
 
@@ -410,7 +455,7 @@ mod tests {
             ("not_found", Shown::Invalid),
             ("invite_invalid", Shown::Invalid),
             ("server_blocked", Shown::Invalid),
-            ("banned", Shown::Banned),
+            ("banned", Shown::Banned { reason: None }),
             ("internal", Shown::Failed),
         ] {
             let entry = Entry {

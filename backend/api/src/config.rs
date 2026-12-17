@@ -8,6 +8,7 @@ use std::time::Duration;
 
 use serde::Serialize;
 
+use crate::attachments::validate::AttachmentLimits;
 use crate::limits::{FrameRate, Limits};
 use gelabber_shared::ice::{IceServer, parse_ice_servers};
 
@@ -50,6 +51,8 @@ pub const API_RATE_API_PER_MIN: &str = "API_RATE_API_PER_MIN";
 pub const API_RATE_MSG_PER_MIN: &str = "API_RATE_MSG_PER_MIN";
 pub const API_RATE_UPLOAD_PER_HOUR: &str = "API_RATE_UPLOAD_PER_HOUR";
 pub const API_UPLOAD_QUOTA_BYTES_PER_DAY: &str = "API_UPLOAD_QUOTA_BYTES_PER_DAY";
+/// Largest attachment in MiB, 1 to 1024 (GEL-614); default 25.
+pub const API_ATTACHMENT_MAX_MB: &str = "API_ATTACHMENT_MAX_MB";
 pub const API_RATE_LOGIN_FAILURES_PER_ACCOUNT: &str = "API_RATE_LOGIN_FAILURES_PER_ACCOUNT";
 pub const API_RATE_LOGIN_FAILURES_ACCOUNT_CEILING: &str = "API_RATE_LOGIN_FAILURES_ACCOUNT_CEILING";
 pub const API_RATE_GIF_PER_MIN: &str = "API_RATE_GIF_PER_MIN";
@@ -92,6 +95,9 @@ pub const APP_PUBLIC_URL: &str = "APP_PUBLIC_URL";
 pub const RUST_LOG: &str = "RUST_LOG";
 /// Comma-separated addresses of the instance operators (v0.10 "Betrieb").
 pub const API_OPERATOR_EMAILS: &str = "API_OPERATOR_EMAILS";
+/// Where people affected by an operator's block, delisting or disabling
+/// turn to object (GEL-176): `mailto:<address>` or an `https://` URL.
+pub const API_OPERATOR_CONTACT: &str = "API_OPERATOR_CONTACT";
 /// `open` (default) or `invitation`: who may create an account.
 pub const API_REGISTRATION: &str = "API_REGISTRATION";
 /// Sign-in with Google (OpenID Connect). Both client values set: on.
@@ -105,6 +111,9 @@ pub const API_DIRECTORY: &str = "API_DIRECTORY";
 pub const API_EXPORT_RETENTION_HOURS: &str = "API_EXPORT_RETENTION_HOURS";
 /// Largest data export archive in bytes (`account::export`).
 pub const API_EXPORT_MAX_BYTES: &str = "API_EXPORT_MAX_BYTES";
+/// Days after which an unused account is deleted (`account::retention`);
+/// unset: never.
+pub const API_ACCOUNT_RETENTION_DAYS: &str = "API_ACCOUNT_RETENTION_DAYS";
 
 const DEFAULT_API_ADDR: &str = "0.0.0.0:8080";
 const DEFAULT_READY_TIMEOUT_MS: u64 = 2000;
@@ -127,6 +136,11 @@ const DEFAULT_EXPORT_RETENTION_HOURS: u64 = 168;
 const MAX_EXPORT_RETENTION_HOURS: u64 = 720;
 /// 10 GiB: the archive is built in the temporary directory first.
 const DEFAULT_EXPORT_MAX_BYTES: u64 = 10 * 1024 * 1024 * 1024;
+/// A year: the warnings start 30 days before, and an account used once a
+/// year never gets one.
+const MIN_ACCOUNT_RETENTION_DAYS: u32 = 365;
+/// Ten years, as for sessions: the dates the worker reckons stay in range.
+const MAX_ACCOUNT_RETENTION_DAYS: u32 = 3650;
 
 #[derive(Debug, Clone)]
 pub struct Config {
@@ -206,6 +220,9 @@ pub struct Config {
     /// `API_OPERATOR_EMAILS`, each in the form addresses are counted under
     /// (`auth::validate::canonical`). Empty: the instance has no operator.
     pub operators: HashSet<String>,
+    /// `API_OPERATOR_CONTACT`. `None`: clients and mails point to the
+    /// instance's imprint instead.
+    pub operator_contact: Option<OperatorContact>,
     /// `API_REGISTRATION`.
     pub registration: RegistrationMode,
     /// Sign-in through OpenID Connect. `None` (off) unless a provider's
@@ -219,6 +236,37 @@ pub struct Config {
     /// `API_EXPORT_MAX_BYTES`: an export whose archive would be larger
     /// fails instead of filling the temporary directory.
     pub export_max_bytes: u64,
+    /// `API_ACCOUNT_RETENTION_DAYS`: accounts unused this long are deleted.
+    /// `None` (default): never. At least 365.
+    pub account_retention_days: Option<u32>,
+}
+
+/// Whom people affected by an operator's measure contact
+/// (`API_OPERATOR_CONTACT`), as it was configured.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum OperatorContact {
+    /// `mailto:<address>` with an ASCII domain; the address also answers
+    /// replies to the mail about the measure.
+    Mail(String),
+    /// An `https://` page, such as a contact form.
+    Web(String),
+}
+
+impl OperatorContact {
+    /// The configured value: `mailto:<address>` or the URL.
+    pub fn uri(&self) -> String {
+        match self {
+            Self::Mail(address) => format!("mailto:{address}"),
+            Self::Web(url) => url.clone(),
+        }
+    }
+
+    /// What a text shows: the address of a `mailto:`, or the URL.
+    pub fn label(&self) -> &str {
+        match self {
+            Self::Mail(address) | Self::Web(address) => address,
+        }
+    }
 }
 
 /// Who may create an account (`API_REGISTRATION`).
@@ -496,6 +544,15 @@ impl MinioConfig {
     }
 }
 
+/// A setting that works but needs fixing. The API logs `text` at start and
+/// the operators' console shows it (GEL-172) with a link to `docs`, a path
+/// in the repository with its anchor.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct StartupWarning {
+    pub text: String,
+    pub docs: &'static str,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ConfigError {
     Missing(&'static str),
@@ -522,6 +579,28 @@ impl std::error::Error for ConfigError {}
 impl Config {
     pub fn from_env() -> Result<Self, ConfigError> {
         Self::from_source(|key| std::env::var(key).ok())
+    }
+
+    /// What the API warns about at start, in that order.
+    pub fn startup_warnings(&self) -> Vec<StartupWarning> {
+        let Some(minio) = self.minio.as_ref() else {
+            return Vec::new();
+        };
+        let mut warnings: Vec<StartupWarning> = minio
+            .public_endpoint_warnings(self.cookie_secure)
+            .into_iter()
+            .map(|text| StartupWarning {
+                text,
+                docs: "deploy/README.md#minio-on-443",
+            })
+            .collect();
+        if minio.root_credentials {
+            warnings.push(StartupWarning {
+                text: "signed in to MinIO as root (MINIO_ROOT_USER): set MINIO_APP_PASSWORD and update deploy/compose so the API uses its bucket-scoped user (deploy/README.md, MinIO user)".to_owned(),
+                docs: "deploy/README.md#minio-user",
+            });
+        }
+        warnings
     }
 
     /// Builds the config from an arbitrary lookup so tests do not have to
@@ -670,6 +749,7 @@ impl Config {
         let public_url = parse_public_url(&get, cookie_secure)?;
         let mail = parse_mail(&get, public_url.as_ref())?;
         let operators = parse_operators(&get)?;
+        let operator_contact = parse_operator_contact(&get)?;
         let registration = match get(API_REGISTRATION) {
             Some(raw) => match raw.trim().to_ascii_lowercase().as_str() {
                 "open" => RegistrationMode::Open,
@@ -706,6 +786,30 @@ impl Config {
         let export_max_bytes = match get(API_EXPORT_MAX_BYTES) {
             Some(raw) => parse_positive::<u64>(API_EXPORT_MAX_BYTES, &raw)?,
             None => DEFAULT_EXPORT_MAX_BYTES,
+        };
+        let account_retention_days = match get(API_ACCOUNT_RETENTION_DAYS) {
+            Some(raw) => {
+                let days = raw
+                    .trim()
+                    .parse::<u32>()
+                    .map_err(|err| invalid(API_ACCOUNT_RETENTION_DAYS, &raw, err))?;
+                if days < MIN_ACCOUNT_RETENTION_DAYS {
+                    return Err(invalid(
+                        API_ACCOUNT_RETENTION_DAYS,
+                        &raw,
+                        "must be at least 365 days; leave it empty to keep accounts",
+                    ));
+                }
+                if days > MAX_ACCOUNT_RETENTION_DAYS {
+                    return Err(invalid(
+                        API_ACCOUNT_RETENTION_DAYS,
+                        &raw,
+                        "must be at most 3650 days; leave it empty to keep accounts",
+                    ));
+                }
+                Some(days)
+            }
+            None => None,
         };
         if cookie_secure {
             refuse_public_defaults(
@@ -746,11 +850,13 @@ impl Config {
             mail,
             public_url,
             operators,
+            operator_contact,
             registration,
             oidc,
             directory,
             export_retention: Duration::from_secs(export_retention_hours * 3600),
             export_max_bytes,
+            account_retention_days,
         })
     }
 }
@@ -798,6 +904,44 @@ fn parse_operators(get: &impl Fn(&str) -> Option<String>) -> Result<HashSet<Stri
         operators.insert(crate::auth::validate::canonical(&email));
     }
     Ok(operators)
+}
+
+/// `API_OPERATOR_CONTACT`: `mailto:` with one address that mail can be
+/// sent to (it becomes the mails' `Reply-To`), or an `https://` URL with a
+/// host. Anything else fails startup: a contact nobody can reach would leave
+/// the people a measure affects without one.
+fn parse_operator_contact(
+    get: &impl Fn(&str) -> Option<String>,
+) -> Result<Option<OperatorContact>, ConfigError> {
+    let Some(raw) = get(API_OPERATOR_CONTACT) else {
+        return Ok(None);
+    };
+    let value = raw.trim();
+    let refused = || {
+        invalid(
+            API_OPERATOR_CONTACT,
+            &raw,
+            "expected mailto:<address> or an https:// URL",
+        )
+    };
+    if let Some(address) = value.strip_prefix("mailto:") {
+        // A host name, so no `?subject=` or `#` rides along into Reply-To.
+        let host_name = address.rsplit_once('@').is_some_and(|(_, domain)| {
+            domain.contains('.')
+                && domain
+                    .chars()
+                    .all(|c| c.is_ascii_alphanumeric() || c == '.' || c == '-')
+        });
+        if !host_name || address.parse::<lettre::Address>().is_err() {
+            return Err(refused());
+        }
+        return Ok(Some(OperatorContact::Mail(address.to_owned())));
+    }
+    url::Url::parse(value)
+        .ok()
+        .filter(|url| url.scheme() == "https" && url.host_str().is_some())
+        .ok_or_else(refused)?;
+    Ok(Some(OperatorContact::Web(value.to_owned())))
 }
 
 /// `OIDC_GOOGLE_*`. Both client values unset: off. Needs `APP_PUBLIC_URL`,
@@ -1080,6 +1224,20 @@ fn parse_limits(get: &impl Fn(&str) -> Option<String>) -> Result<Limits, ConfigE
         Some(raw) => parse_u64_allow_zero(API_UPLOAD_QUOTA_BYTES_PER_DAY, &raw)?,
         None => defaults.upload_bytes_per_day,
     };
+    let attachments = match get(API_ATTACHMENT_MAX_MB) {
+        Some(raw) => {
+            let mb = parse_positive::<u64>(API_ATTACHMENT_MAX_MB, &raw)?;
+            if mb > AttachmentLimits::FILE_MB_MAX {
+                return Err(invalid(
+                    API_ATTACHMENT_MAX_MB,
+                    &raw,
+                    "must be at most 1024 (1 GiB)",
+                ));
+            }
+            AttachmentLimits::from_file_mb(mb)
+        }
+        None => defaults.attachments,
+    };
     let login_failures_per_account = match get(API_RATE_LOGIN_FAILURES_PER_ACCOUNT) {
         Some(raw) => parse_u32_allow_zero(API_RATE_LOGIN_FAILURES_PER_ACCOUNT, &raw)?,
         None => defaults.login_failures_per_account,
@@ -1126,6 +1284,7 @@ fn parse_limits(get: &impl Fn(&str) -> Option<String>) -> Result<Limits, ConfigE
         msg_per_min,
         upload_per_hour,
         upload_bytes_per_day,
+        attachments,
         login_failures_per_account,
         login_failures_ceiling,
         gif_per_min,
@@ -1474,6 +1633,44 @@ mod tests {
         assert_eq!(config.limits.gif_media_per_min, 500);
         assert_eq!(config.limits.gif_per_min, Limits::default().gif_per_min);
         assert_eq!(config.limits.api_per_min, Limits::default().api_per_min);
+    }
+
+    #[test]
+    fn the_largest_attachment_is_set_in_mib_up_to_one_gib() {
+        let base = [
+            (DATABASE_URL, "postgres://u:p@localhost/db"),
+            (REDIS_URL, "redis://localhost"),
+        ];
+        let with = |value: &'static str| {
+            let mut pairs = base.to_vec();
+            pairs.push((API_ATTACHMENT_MAX_MB, value));
+            Config::from_source(source(&pairs))
+        };
+        let config = with("100").expect("valid config");
+        assert_eq!(config.limits.attachments.file(), 100 * 1024 * 1024);
+        assert_eq!(config.limits.attachments.message(), 100 * 1024 * 1024);
+        assert_eq!(
+            with("1024")
+                .expect("valid config")
+                .limits
+                .attachments
+                .file(),
+            1024 * 1024 * 1024
+        );
+        for refused in ["0", "1025", "-1", "25MB"] {
+            assert!(
+                matches!(
+                    with(refused),
+                    Err(ConfigError::Invalid {
+                        key: API_ATTACHMENT_MAX_MB,
+                        ..
+                    })
+                ),
+                "{refused}"
+            );
+        }
+        let unset = Config::from_source(source(&base)).expect("valid config");
+        assert_eq!(unset.limits.attachments, AttachmentLimits::default());
     }
 
     #[test]
@@ -2280,6 +2477,46 @@ mod tests {
     }
 
     #[test]
+    fn the_operator_contact_is_a_mail_address_or_an_https_page() {
+        assert_eq!(base(&[]).unwrap().operator_contact, None);
+        let contact = |raw| base(&[(API_OPERATOR_CONTACT, raw)]).map(|c| c.operator_contact);
+        assert_eq!(
+            contact(" mailto:abuse@example.org ").unwrap(),
+            Some(OperatorContact::Mail("abuse@example.org".into()))
+        );
+        assert_eq!(
+            contact("https://example.org/kontakt").unwrap(),
+            Some(OperatorContact::Web("https://example.org/kontakt".into()))
+        );
+        for raw in [
+            "abuse@example.org",
+            "mailto:",
+            "mailto:abuse",
+            "mailto:a b@example.org",
+            "mailto:abuse@example.org?subject=x",
+            "http://example.org/kontakt",
+            "https://",
+            "javascript:alert(1)",
+            "ftp://example.org",
+        ] {
+            let err = contact(raw).unwrap_err();
+            assert!(
+                matches!(
+                    &err,
+                    ConfigError::Invalid {
+                        key: API_OPERATOR_CONTACT,
+                        ..
+                    }
+                ),
+                "{raw}: {err}"
+            );
+        }
+        let mail = OperatorContact::Mail("abuse@example.org".into());
+        assert_eq!(mail.uri(), "mailto:abuse@example.org");
+        assert_eq!(mail.label(), "abuse@example.org");
+    }
+
+    #[test]
     fn an_invalid_operator_email_fails_startup() {
         for raw in [
             "lena",
@@ -2482,6 +2719,30 @@ mod tests {
                     hours(raw),
                     Err(ConfigError::Invalid {
                         key: API_EXPORT_RETENTION_HOURS,
+                        ..
+                    })
+                ),
+                "{raw}"
+            );
+        }
+    }
+
+    #[test]
+    fn account_retention_is_off_unless_set_between_one_and_ten_years() {
+        let days = |raw: &'static str| {
+            base(&[(API_ACCOUNT_RETENTION_DAYS, raw)]).map(|config| config.account_retention_days)
+        };
+        assert_eq!(base(&[]).unwrap().account_retention_days, None);
+        assert_eq!(days("").unwrap(), None);
+        assert_eq!(days("365").unwrap(), Some(365));
+        assert_eq!(days(" 730 ").unwrap(), Some(730));
+        assert_eq!(days("3650").unwrap(), Some(3650));
+        for raw in ["364", "0", "-365", "a year", "365.5", "3651", "4294967295"] {
+            assert!(
+                matches!(
+                    days(raw),
+                    Err(ConfigError::Invalid {
+                        key: API_ACCOUNT_RETENTION_DAYS,
                         ..
                     })
                 ),

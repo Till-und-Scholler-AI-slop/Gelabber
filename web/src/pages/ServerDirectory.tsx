@@ -1,6 +1,6 @@
 // The server settings section "Verzeichnis" (discovery, v0.10): the owner's
 // listing form with a preview, and the join requests, which the owner and
-// `moderate_members` answer.
+// `moderate_members` answer, or ban the account that asked (GEL-121).
 
 import { useId, useRef, useState, type FormEvent } from "react";
 
@@ -8,8 +8,10 @@ import { ApiError } from "../api/client.ts";
 import { apiErrorMessage } from "../auth/rules.ts";
 import { useFormErrors } from "../auth/useFormErrors.ts";
 import { Avatar } from "../components/Avatar.tsx";
+import { BanDialog } from "../components/MemberActions.tsx";
 import { FormError } from "../components/FormError.tsx";
 import { LoadError } from "../components/LoadError.tsx";
+import { MeasureDetails } from "../components/MeasureDetails.tsx";
 import { SubmitButton } from "../components/SubmitButton.tsx";
 import { Button } from "../components/ui/Button.tsx";
 import { fieldDescription } from "../components/ui/fieldDescription.ts";
@@ -22,6 +24,7 @@ import { Textarea } from "../components/ui/Textarea.tsx";
 import { useInlineStatus } from "../components/ui/useInlineStatus.ts";
 import {
   useAnswerJoinRequest,
+  useDropJoinRequest,
   useJoinRequests,
   useListingSettings,
   useSaveListingSettings,
@@ -186,7 +189,15 @@ function ListingForm({
       className="settings-form server-directory-form"
     >
       {settings.delisted ? (
-        <p className="server-directory-delisted">{t("directory.delisted")}</p>
+        <div className="server-directory-delisted">
+          <p>{t("directory.delisted")}</p>
+          {settings.delisting ? (
+            <MeasureDetails
+              measure={settings.delisting}
+              review={server.role === "owner"}
+            />
+          ) : null}
+        </div>
       ) : null}
       <Switch
         label={t("directory.listed")}
@@ -313,6 +324,8 @@ export function JoinRequestQueue({ server }: { server: ServerDetail }) {
   } = useJoinRequests(server.id, true);
   const tc = useT(common);
   const answer = useAnswerJoinRequest(server.id);
+  const dropRequest = useDropJoinRequest(server.id);
+  const [banning, setBanning] = useState<JoinRequest | null>(null);
   const status = useInlineStatus();
   // When the section opened: "vor 2 Stunden" needs no live clock. A request
   // that came in since is clamped to it, never "in 5 Minuten".
@@ -402,11 +415,26 @@ export function JoinRequestQueue({ server }: { server: ServerDetail }) {
                 >
                   {t("joinRequests.decline")}
                 </Button>
+                <Button
+                  size="sm"
+                  variant="danger-outline"
+                  aria-describedby={`${headingId}-${request.user_id}`}
+                  disabled={answer.isPending}
+                  onClick={() => setBanning(request)}
+                >
+                  {t("joinRequests.ban")}
+                </Button>
               </div>
             </li>
           ))}
         </ul>
       )}
+      <BanDialog
+        serverId={server.id}
+        target={banning && { id: banning.user_id, name: banning.name }}
+        onClose={() => setBanning(null)}
+        onBanned={dropRequest}
+      />
     </div>
   );
 }

@@ -4,6 +4,7 @@ import { useT } from "../i18n/catalog.ts";
 import { chat } from "../i18n/catalogs/chat.ts";
 import { useReducedMotion } from "../interface/useReducedMotion.ts";
 import { removePreviews } from "../messages/api.ts";
+import { confirmLeaving } from "../messages/externalLinks.tsx";
 import { linkFileName } from "../messages/previews.ts";
 import { asPreviewList, type LinkPreview } from "../messages/types.ts";
 import { CloseIcon } from "./Icons.tsx";
@@ -137,6 +138,7 @@ export function PreviewPicture({ preview, onRemove }: CardProps) {
           href={preview.url}
           target="_blank"
           rel="noopener noreferrer nofollow"
+          onClick={confirmLeaving}
         >
           {preview.url}
         </a>
@@ -239,6 +241,7 @@ export function PreviewMedia({ preview, onRemove }: CardProps) {
           href={preview.url}
           target="_blank"
           rel="noopener noreferrer nofollow"
+          onClick={confirmLeaving}
           className="lr-preview-title"
           title={name}
         >
@@ -313,6 +316,7 @@ function PageCard({ preview, onRemove }: CardProps) {
             href={preview.url}
             target="_blank"
             rel="noopener noreferrer nofollow"
+            onClick={confirmLeaving}
             className="lr-preview-title"
             title={preview.title}
           >

@@ -10,6 +10,8 @@ const fixture = vi.hoisted(() => ({
   friendRequests: 0,
   messageRequests: 0,
   lastId: null as string | null,
+  /** The operators' official messages (GEL-191). */
+  official: 0,
 }));
 
 vi.mock("@tanstack/react-query", async (importOriginal) => ({
@@ -42,6 +44,21 @@ vi.mock("../friends/queries.ts", () => ({
   }),
   useDmRequests: () => ({
     data: Array.from({ length: fixture.messageRequests }, () => ({})),
+  }),
+}));
+vi.mock("../operatorMessages/queries.ts", () => ({
+  useOperatorInbox: () => ({
+    data: {
+      instance: "gelabber.example",
+      contact: null,
+      unread: fixture.official,
+      messages: Array.from({ length: fixture.official }, (_, n) => ({
+        id: `m${n}`,
+        content: "Hallo",
+        created_at: "2026-12-16T10:00:00Z",
+        read: false,
+      })),
+    },
   }),
 }));
 vi.mock("../auth/scope.ts", async (importOriginal) => ({
@@ -91,6 +108,7 @@ beforeEach(() => {
   fixture.friendRequests = 2;
   fixture.messageRequests = 1;
   fixture.lastId = null;
+  fixture.official = 0;
 });
 
 /** "Freunde" and "Anfragen" with their counters, as the sidebar has them. */
@@ -132,6 +150,26 @@ describe("DM index", () => {
     const html = renderToStaticMarkup(<DmIndexPage />);
     expectFriendNav(html);
     expect(html.indexOf("Anfragen")).toBeLessThan(html.indexOf(">Silas</a>"));
+  });
+
+  // GEL-191: the operators' conversation is pinned above the others.
+  it("puts the operators' conversation above the conversations in the drawer", () => {
+    fixture.drawer = true;
+    expect(renderToStaticMarkup(<DmIndexPage />)).not.toContain("(Operator)");
+    fixture.official = 1;
+    const html = renderToStaticMarkup(<DmIndexPage />);
+    expect(html).toMatch(/href="\/d\/operator"/);
+    expect(html.indexOf("Anfragen")).toBeLessThan(
+      html.indexOf("gelabber.example (Operator)"),
+    );
+    expect(html.indexOf("gelabber.example (Operator)")).toBeLessThan(
+      html.indexOf(">Silas</a>"),
+    );
+    // Also without a conversation of its own.
+    fixture.dms = [];
+    expect(renderToStaticMarkup(<DmIndexPage />)).toContain(
+      "gelabber.example (Operator)",
+    );
   });
 
   it("mounts no rows beside a visible sidebar", () => {

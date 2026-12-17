@@ -4,8 +4,8 @@
 use std::collections::BTreeMap;
 
 use gelabber_client::store::SendStage;
-use gelabber_client::{ApiError, NetworkFault};
-use gelabber_i18n::{auth, chat};
+use gelabber_client::{ApiError, AttachmentLimits, Measure, NetworkFault};
+use gelabber_i18n::{auth, chat, server_settings};
 
 use crate::screens::chat::time::format_clock;
 
@@ -165,8 +165,32 @@ fn labelled(field: &str, sentence: fn(&str) -> String) -> String {
     }
 }
 
+/// `fieldMessage(field, code, limits)`: a file or message over the size
+/// limit names the server's `limits` (GEL-614); any other code as
+/// [`field_message`], which names none, as the server's own refusal says
+/// none.
+pub fn attachment_message(field: &str, code: &str, limits: AttachmentLimits) -> String {
+    match (field, code) {
+        ("size", "too_long") => auth::field_error_file_too_large(&format_quota_bytes(limits.file)),
+        (_, "too_large") => auth::field_error_too_large(&format_quota_bytes(limits.message)),
+        _ => field_message(field, code),
+    }
+}
+
 /// `fieldMessage(field, code)`.
 pub fn field_message(field: &str, code: &str) -> String {
+    // Server settings › Sicherheit (GEL-154).
+    match (field, code) {
+        ("mention_limit", _) => return server_settings::safety_mention_invalid().into(),
+        ("blocked_name_words", "too_many") => {
+            return server_settings::safety_words_too_many().into();
+        }
+        ("blocked_name_words", "too_long") => {
+            return server_settings::safety_words_too_long().into();
+        }
+        ("blocked_name_words", _) => return server_settings::safety_words_invalid().into(),
+        _ => {}
+    }
     match code {
         // The API's `{"invitation":"required"}` (invitation_required).
         "required" if field == "invitation" => auth::error_invitation_required().into(),
@@ -175,17 +199,19 @@ pub fn field_message(field: &str, code: &str) -> String {
         "required" => labelled(field, auth::field_error_required),
         "too_short" if field == "password" => auth::field_error_password_too_short(PASSWORD_MIN),
         "too_short" => labelled(field, auth::field_error_too_short),
-        "too_long" if field == "size" => auth::field_error_file_too_large().into(),
+        "too_long" if field == "size" => auth::field_error_file_too_large_for_server().into(),
         "too_long" if field == "attachment_ids" => auth::field_error_too_many_files().into(),
         "too_long" if field.starts_with("attachment_ids.") => {
             auth::field_error_too_many_pixels().into()
         }
         "too_long" => labelled(field, auth::field_error_too_long),
-        "too_large" => auth::field_error_too_large().into(),
+        "too_large" => auth::field_error_too_large_for_server().into(),
         "mismatch" => auth::field_error_mismatch().into(),
         // Only a role's name is taken by name; an address by email.
         "taken" if field == "name" => auth::field_error_role_name_taken().into(),
         "taken" => auth::field_error_taken().into(),
+        // A display name ending in "(Operator)" (GEL-191).
+        "reserved" => auth::field_error_name_reserved().into(),
         "wrong" => auth::field_error_wrong().into(),
         "stale" => auth::field_error_stale().into(),
         "exclusive" => auth::field_error_exclusive().into(),
@@ -249,10 +275,15 @@ pub fn error_message(code: &str) -> &'static str {
         "invitation_invalid" => auth::error_invitation_invalid(),
         "account_disabled" => auth::error_account_disabled(),
         "server_blocked" => auth::error_server_blocked(),
+        "waiting_period" => auth::error_waiting_period(),
+        "joins_paused" => auth::error_joins_paused(),
+        "dms_paused" => auth::error_dms_paused(),
         "join_request_required" => auth::error_join_request_required(),
         "join_request_declined" => auth::error_join_request_declined(),
         "join_requests_full" => auth::error_join_requests_full(),
         "already_member" => auth::error_already_member(),
+        "name_blocked" => auth::error_name_blocked(),
+        "too_many_mentions" => auth::error_too_many_mentions_plain(),
         "dm_not_allowed" => auth::error_dm_not_allowed(),
         "message_request_pending" => auth::error_message_request_pending(),
         "message_request_limit" => auth::error_message_request_limit(),
@@ -299,6 +330,11 @@ pub fn failure_message(failure: &Failure, now: chrono::DateTime<chrono::Utc>) ->
     {
         return friend_request_again(wait, now);
     }
+    if failure.code == "too_many_mentions"
+        && let Some(limit) = failure.limit
+    {
+        return auth::error_too_many_mentions(limit);
+    }
     if let Some(reference) = shown_reference(failure) {
         return auth::error_server(reference);
     }
@@ -318,8 +354,11 @@ pub struct SendFailure {
 }
 
 /// Refusals whose reason the text names; the same send fails again.
-const SEND_FINAL: [&str; 7] = [
+const SEND_FINAL: [&str; 8] = [
     "dm_not_allowed",
+    // Into one's own open request while a server both share pauses new
+    // direct messages (GEL-157).
+    "dms_paused",
     "message_request_limit",
     "message_request_pending",
     "blocked",
@@ -329,7 +368,9 @@ const SEND_FINAL: [&str; 7] = [
 ];
 
 /// Passing problems whose reason the text names; a retry can work.
-const SEND_PASSING: [&str; 4] = [
+const SEND_PASSING: [&str; 5] = [
+    // A new member's wait ends by itself (GEL-157).
+    "waiting_period",
     "upstream_unavailable",
     "upstream_quota",
     "unauthenticated",
@@ -392,6 +433,12 @@ pub fn send_failure(
     }
     if code == "forbidden" {
         return say(chat::send_forbidden().to_owned(), false);
+    }
+    // The same text fails again: "Bearbeiten" takes it back to the
+    // composer with its files (GEL-154).
+    if code == "too_many_mentions" {
+        let failure = Failure::from_api(error);
+        return say(failure_message(&failure, at), false);
     }
     // A deleted channel and lost access answer alike (on purpose).
     if code == "not_found" {
@@ -591,6 +638,12 @@ pub struct Failure {
     /// Why a request got no answer, which the text names instead of the
     /// code's (GEL-540).
     pub network: Option<NetworkFault>,
+    /// The server's mention limit a `too_many_mentions` names (GEL-154).
+    pub limit: Option<u16>,
+    /// Why the caller is banned, on a `banned` (GEL-118).
+    pub ban_reason: Option<String>,
+    /// The reason, end and contact of an `account_disabled` (GEL-176).
+    pub disabled: Option<Measure>,
 }
 
 impl Failure {
@@ -600,9 +653,13 @@ impl Failure {
                 code,
                 fields,
                 retry_after,
+                limit,
                 ..
             } => Self {
                 retry_after: *retry_after,
+                limit: *limit,
+                ban_reason: error.ban_reason().map(str::to_owned),
+                disabled: error.disabled().cloned(),
                 reference: error.reference().map(str::to_owned),
                 code: if code.is_empty() {
                     "internal".into()
@@ -644,6 +701,9 @@ pub struct FormErrors {
     pub cooldown_until: Option<std::time::Instant>,
     /// The reference the form line names, for its copy button (GEL-216).
     pub reference: Option<String>,
+    /// The measure a refused sign-in names under the form line: the
+    /// account is disabled (GEL-176).
+    pub disabled: Option<Measure>,
 }
 
 impl FormErrors {
@@ -677,6 +737,7 @@ impl FormErrors {
                 Some(std::time::Instant::now() + std::time::Duration::from_secs(seconds));
             self.form = Some(auth::form_rate_limited(seconds));
             self.reference = None;
+            self.disabled = None;
             self.fields.clear();
             self.focus = None;
             return;
@@ -690,6 +751,7 @@ impl FormErrors {
             .is_empty()
             .then(|| shown_reference(failure).map(str::to_owned))
             .flatten();
+        self.disabled = failure.disabled.clone().filter(|_| fields.is_empty());
         self.form = if fields.is_empty() {
             Some(failure_message(failure, chrono::Utc::now()))
         } else if fields.len() > 1 {
@@ -709,6 +771,7 @@ impl FormErrors {
         if self.fields.remove(name).is_some() || self.form.is_some() {
             self.form = None;
             self.reference = None;
+            self.disabled = None;
         }
     }
 
@@ -1238,12 +1301,105 @@ mod tests {
             retry_after: None,
             request_id: None,
             scope: None,
+            limit: None,
+            measure: None,
         }
+    }
+
+    /// GEL-154: a send or edit over the server's mention limit names the
+    /// limit and is not offered again as it is; a name the server blocks
+    /// has its sentence wherever a join says why it failed.
+    #[test]
+    fn the_spam_limits_say_why() {
+        let now = chrono::Utc::now();
+        let mut refused = api(422, "too_many_mentions", serde_json::json!({}));
+        if let ApiError::Api { limit, .. } = &mut refused {
+            *limit = Some(20);
+        }
+        let sent = send_failure(SendStage::Bind, &refused, false, now);
+        assert_eq!(
+            sent,
+            SendFailure {
+                text: "Dieser Server erlaubt höchstens 20 Erwähnungen pro Nachricht.".into(),
+                retry: false,
+            }
+        );
+        // The edit's toast says the same.
+        let _english = gelabber_i18n::on_this_thread(gelabber_i18n::Locale::En);
+        assert_eq!(
+            failure_message(&Failure::from_api(&refused), now),
+            "This server allows at most 20 mentions per message."
+        );
+        // A refusal without its limit still says why.
+        let plain = Failure::from_api(&api(422, "too_many_mentions", serde_json::json!({})));
+        assert_eq!(
+            failure_message(&plain, now),
+            "This message has more mentions than this server allows."
+        );
+        let blocked = Failure::from_api(&api(403, "name_blocked", serde_json::json!({})));
+        assert_eq!(
+            failure_message(&blocked, now),
+            "Your name is not allowed on this server."
+        );
+        assert_eq!(
+            error_message("name_blocked"),
+            gelabber_client::error_message("name_blocked")
+        );
+    }
+
+    /// GEL-157: a join while the server pauses every way in, a direct
+    /// message while a shared server pauses them, and a write during the
+    /// waiting period each say why, here and in the client's table; a send
+    /// into one's own request is not offered again, one during the wait is.
+    #[test]
+    fn raid_protection_says_why() {
+        let now = chrono::Utc::now();
+        for (code, text) in [
+            (
+                "joins_paused",
+                "Dieser Server nimmt gerade keine neuen Mitglieder auf.",
+            ),
+            (
+                "dms_paused",
+                "Neue Direktnachrichten sind auf einem Server, den ihr teilt, gerade pausiert.",
+            ),
+            (
+                "waiting_period",
+                "Du kannst auf diesem Server bald schreiben.",
+            ),
+        ] {
+            let failure = Failure::from_api(&api(403, code, serde_json::json!({})));
+            assert_eq!(failure_message(&failure, now), text, "{code}");
+            assert_eq!(
+                error_message(code),
+                gelabber_client::error_message(code),
+                "{code}"
+            );
+        }
+        let send = |code| {
+            send_failure(
+                SendStage::Bind,
+                &api(403, code, serde_json::json!({})),
+                false,
+                now,
+            )
+        };
+        assert!(!send("dms_paused").retry);
+        assert!(send("waiting_period").retry);
+        let _english = gelabber_i18n::on_this_thread(gelabber_i18n::Locale::En);
+        assert_eq!(
+            error_message("joins_paused"),
+            "This server is not accepting new members right now."
+        );
+        assert_eq!(
+            send("dms_paused").text,
+            "New direct messages are paused right now in a server you share."
+        );
     }
 
     fn with_id(mut error: ApiError, id: &str) -> ApiError {
         if let ApiError::Api { request_id, .. } = &mut error {
-            *request_id = Some(id.into());
+            *request_id = Some(Box::new(id.into()));
         }
         error
     }
@@ -1600,6 +1756,8 @@ mod tests {
             used: 320 * MIB,
             limit: Some(1024 * MIB),
             resets_at,
+            file_max: None,
+            message_max: None,
         };
         assert_eq!(
             upload_quota_line(&quota),

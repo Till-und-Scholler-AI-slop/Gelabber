@@ -179,6 +179,7 @@ async fn the_owner_saves_the_form_and_members_read_it(pool: PgPool) {
             "join_mode": "request",
             "delisted": false,
             "listed_at": null,
+            "delisting": null,
         })
     );
     // A non-member does not learn that the server exists.
@@ -225,6 +226,7 @@ async fn the_owner_saves_the_form_and_members_read_it(pool: PgPool) {
         keys,
         [
             "delisted",
+            "delisting",
             "description",
             "join_mode",
             "language",
@@ -1862,4 +1864,107 @@ async fn a_delist_hides_the_listing_and_keeps_its_requests(pool: PgPool) {
     assert_eq!(listing["member_count"], 2);
     let res = report(&mut tom, keller, json!({ "reason": "illegal" })).await;
     assert_eq!(res.status, StatusCode::CREATED, "{}", res.body);
+}
+
+async fn block_words(client: &mut Client, server: Uuid, words: &[&str]) {
+    let res = client
+        .send(
+            Method::PUT,
+            &format!("/api/servers/{server}/safety"),
+            Some(json!({ "mention_limit": null, "blocked_name_words": words })),
+        )
+        .await;
+    assert_eq!(res.status, StatusCode::OK, "{}", res.body);
+}
+
+/// GEL-154: a name with a blocked word neither joins an open server nor
+/// asks to join one; a request filed before the word was blocked is still
+/// the moderators' to accept.
+#[sqlx::test]
+async fn a_blocked_name_neither_joins_nor_asks(pool: PgPool) {
+    let state = directory_state(pool.clone());
+    let mut ada = registered(&state, "ada@example.test", "Ada").await;
+    let mut lena = registered(&state, "lena@example.test", "Lena Spambot").await;
+    let filmclub = create_server(&mut ada, "Filmclub").await;
+    let keller = create_server(&mut ada, "Modellbau-Keller").await;
+    list(&mut ada, filmclub, "de", "Kino").await;
+    list_with(&mut ada, keller, "de", "request").await;
+    block_words(&mut ada, filmclub, &["SPAM"]).await;
+    block_words(&mut ada, keller, &["bot"]).await;
+
+    let res = join(&mut lena, filmclub).await;
+    assert_eq!(res.status, StatusCode::FORBIDDEN, "{}", res.body);
+    assert_eq!(res.body["error"], "name_blocked");
+    assert_eq!(
+        res.body["message"],
+        "Your name is not allowed on this server."
+    );
+    assert!(!is_member(&pool, filmclub, id_of(&lena)).await);
+    let res = ask(&mut lena, keller, "").await;
+    assert_eq!(res.status, StatusCode::FORBIDDEN, "{}", res.body);
+    assert_eq!(res.body["error"], "name_blocked");
+    assert!(request_rows(&pool, keller).await.is_empty());
+
+    insert_request(&pool, keller, id_of(&lena), "").await;
+    let res = answer(&mut ada, keller, id_of(&lena), "accept").await;
+    assert_eq!(res.status, StatusCode::NO_CONTENT, "{}", res.body);
+    assert!(is_member(&pool, keller, id_of(&lena)).await);
+
+    block_words(&mut ada, filmclub, &[]).await;
+    let res = join(&mut lena, filmclub).await;
+    assert_eq!(res.status, StatusCode::OK, "{}", res.body);
+}
+
+/// Each save of the form writes a `server.listing` entry with the fields it
+/// changed (GEL-140), the first against the defaults; a save that changes
+/// nothing or is refused writes none.
+#[sqlx::test]
+async fn saving_the_form_is_logged(pool: PgPool) {
+    let state = directory_state(pool);
+    let mut ada = registered(&state, "ada@example.test", "Ada").await;
+    let mut bob = registered(&state, "bob@example.test", "Bob").await;
+    let server = create_server(&mut ada, "Filmclub").await;
+    invite_and_join(&mut ada, &mut bob, server).await;
+    let unlisted = json!({
+        "listed": false,
+        "description": "",
+        "language": "en",
+        "join_mode": "request",
+    });
+
+    let res = put_listing(&mut bob, server, unlisted.clone()).await;
+    assert_eq!(res.status, StatusCode::FORBIDDEN, "{}", res.body);
+    let res = put_listing(&mut ada, server, json!({ "language": "en" })).await;
+    assert_eq!(res.status, StatusCode::UNPROCESSABLE_ENTITY, "{}", res.body);
+    for _ in 0..2 {
+        let res = put_listing(&mut ada, server, unlisted.clone()).await;
+        assert_eq!(res.status, StatusCode::OK, "{}", res.body);
+    }
+    let res = put_listing(
+        &mut ada,
+        server,
+        json!({
+            "listed": true,
+            "description": "Kino",
+            "language": "en",
+            "join_mode": "open",
+        }),
+    )
+    .await;
+    assert_eq!(res.status, StatusCode::OK, "{}", res.body);
+
+    let log = crate::server_audit::entries(&mut ada, &server.to_string(), "server").await;
+    let changes: Vec<&Value> = log.iter().map(|e| &e["changes"]).collect();
+    assert_eq!(
+        changes,
+        [
+            &json!({
+                "listed": { "old": false, "new": true },
+                "description": { "old": "", "new": "Kino" },
+                "join_mode": { "old": "request", "new": "open" },
+            }),
+            &json!({ "language": { "old": null, "new": "en" } }),
+        ]
+    );
+    assert!(log.iter().all(|e| e["action"] == "server.listing"));
 }

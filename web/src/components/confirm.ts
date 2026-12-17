@@ -1,11 +1,14 @@
 // In-app replacement for `window.confirm`: themed, and the same in the
 // browser, the PWA and the desktop webviews. Rendered by `<ConfirmHost />`.
 
+import type { ReactNode } from "react";
 import { create } from "zustand";
 
 export type ConfirmRequest = {
   title: string;
   message?: string;
+  /** More under the message, such as an address and a checkbox. */
+  details?: ReactNode;
   confirmLabel: string;
   tone?: "danger" | "neutral";
   /** A second way to go on, beside the confirm button. */

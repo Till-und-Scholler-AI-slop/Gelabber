@@ -9,7 +9,7 @@ import { language } from "../i18n/catalogs/language.ts";
 import { public as publicPages } from "../i18n/catalogs/public.ts";
 import type { Locale } from "../i18n/locale.ts";
 import { KEY, value } from "./keys.ts";
-import { Brand, PublicFrame } from "./PublicFrame.tsx";
+import { Brand, type PageAssets, PublicFrame } from "./PublicFrame.tsx";
 import { FragmentSlot, If } from "./Template.tsx";
 import { textsIn } from "./text.ts";
 import {
@@ -54,12 +54,12 @@ export function LegalTop({
 export function LegalPage({
   locale,
   page,
-  stylesheet,
+  assets,
   children,
 }: {
   locale: Locale;
   page: LegalPageId;
-  stylesheet: string;
+  assets: PageAssets;
   children: ReactNode;
 }) {
   const text = textsIn(locale);
@@ -72,7 +72,7 @@ export function LegalPage({
       description={translateIn(locale, publicPages, "meta.legalDescription", {
         page: name,
       })}
-      stylesheet={stylesheet}
+      assets={assets}
       paths={{ de: legalUrl("de", page), en: legalUrl("en", page) }}
     >
       <LegalTop locale={locale} otherPath={legalUrl(other, page)} />

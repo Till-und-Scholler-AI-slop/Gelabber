@@ -1,12 +1,14 @@
 // Server settings (`/s/$serverId/settings`): name and picture, roles,
-// invites, the directory listing and its join requests, members, bans,
-// leaving and deleting.
+// invites, spam limits, the directory listing and its join requests,
+// members, bans, the audit log, leaving and deleting.
 import { defineCatalog } from "../catalog.ts";
 
 export const serverSettings = defineCatalog(
   "serverSettings",
   {
     title: "Servereinstellungen",
+    /** The page's title without `manage_server`, as the server menu names it. */
+    membersTitle: "Mitglieder",
     loadFailed: "Die Servereinstellungen konnten nicht geladen werden.",
     navLabel: "Abschnitte",
 
@@ -191,6 +193,33 @@ export const serverSettings = defineCatalog(
     "invites.revoked": "Link widerrufen.",
     "invites.createdBy": "{name} · erstellt am {date}",
 
+    // Sicherheit: the spam limits (GEL-154).
+    "section.safety": "Sicherheit",
+    "safety.loading": "Lade die Sicherheitseinstellungen…",
+    "safety.loadFailed":
+      "Die Sicherheitseinstellungen konnten nicht geladen werden.",
+    "safety.mentionLimit": "Erwähnungen pro Nachricht",
+    "safety.mentionLimitHint":
+      "Leer lassen für kein Limit. 5 bis 100. Mitglieder mit „Server verwalten“ oder „Mitglieder moderieren“ sind ausgenommen.",
+    "safety.blockedWords": "Gesperrte Wörter in Namen",
+    "safety.blockedWordsHint":
+      "Ein Wort pro Zeile, höchstens 100. Groß- und Kleinschreibung zählt nicht, und ein Wort zählt auch innerhalb eines längeren Wortes. Wer einen Namen damit hat, kann nicht beitreten.",
+    // Raid protection (GEL-157): who just joined, or whose account is new,
+    // only reads for a while.
+    "safety.waitMinutes": "Wartezeit für neue Mitglieder",
+    "safety.waitMinutesHint":
+      "So lange können neue Mitglieder nur lesen: nicht schreiben, reagieren oder Sprachkanälen beitreten. Mitglieder mit einer Rolle warten nicht.",
+    "safety.accountAge": "Konto muss älter sein als",
+    "safety.accountAgeHint":
+      "Bis dahin können Mitglieder mit jüngeren Konten nur lesen. Mitglieder mit einer Rolle sind ausgenommen.",
+    "safety.off": "Aus",
+    "safety.wait5": "5 Minuten",
+    "safety.wait10": "10 Minuten",
+    "safety.wait60": "1 Stunde",
+    "safety.wait1440": "1 Tag",
+    "safety.age1": "1 Tag",
+    "safety.age7": "7 Tage",
+
     "members.title": "Mitglieder ({count})",
     "members.owner": "Inhaber",
     "members.hint":
@@ -201,10 +230,59 @@ export const serverSettings = defineCatalog(
     "members.editRoles": "Rollen bearbeiten",
     "members.searchRoles": "Rollen suchen",
     "members.noRoleFound": "Keine Rolle gefunden.",
+    "members.search": "Mitglieder suchen",
+    "members.sort": "Sortierung",
+    "members.sortOldest": "Älteste zuerst",
+    "members.sortNewest": "Neueste zuerst",
+    "members.sortName": "Name A–Z",
+    "members.filterRole": "Rolle",
+    "members.filterAllRoles": "Alle Rollen",
+    "members.filterNoRole": "Keine Rolle",
+    "members.filterInvite": "Einladung",
+    "members.filterAllInvites": "Alle Einladungen",
+    "members.noMatch": "Keine Mitglieder gefunden",
+    "members.joined": "Beigetreten am {date}",
+    "members.viaInviteBy": "Einladung {code} von {name}",
+    "members.viaInvite": "Einladung {code}",
+    "members.viaDirectory": "Verzeichnis",
+    "members.viaRequest": "Beitrittsanfrage",
+    "members.viaCreated": "Hat den Server erstellt",
+    "members.viaUnknown": "Unbekannt",
+    "members.flagged": "Name enthält ein gesperrtes Wort",
+    // Several members at once (GEL-121); desktop says the same.
+    "members.select": "{name} auswählen",
+    "members.selected": "{count} ausgewählt",
+    "members.selectionLabel": "Ausgewählte Mitglieder",
+    "members.bulkBan": "Sperren",
+    "members.bulkKick": "Entfernen",
+    "members.bulkRoles": "Rollen zuweisen",
+    "members.clearSelection": "Auswahl aufheben",
+    "members.bulkBanTitle": {
+      one: "{count} Mitglied sperren",
+      other: "{count} Mitglieder sperren",
+    },
+    "members.bulkKickTitle": {
+      one: "{count} Mitglied entfernen",
+      other: "{count} Mitglieder entfernen",
+    },
+    "members.bulkRole": "Rolle",
+    "members.assign": "Zuweisen",
+    "members.refused": "Nicht möglich bei: {names}",
 
     "bans.title": "Gesperrte Konten",
+    // What a ban stops and what not (GEL-121).
     "bans.hint":
-      "Gesperrte Konten können auch mit einem Einladungslink nicht wieder beitreten.",
+      "Eine Sperre gilt für das Konto. Gelabber speichert dafür keine IP-Adressen oder Gerätedaten. Mit einem zweiten Konto kann jemand über einen noch gültigen Einladungslink wieder beitreten.",
+    "bans.revokeInvites": "Alle aktiven Einladungslinks widerrufen",
+    "bans.revokeInvitesTitle": "Alle aktiven Einladungslinks widerrufen?",
+    "bans.revokeInvitesMessage":
+      "Wer einen dieser Links hat, kann damit nicht mehr beitreten.",
+    "bans.revokeInvitesConfirm": "Widerrufen",
+    "bans.invitesRevoked": {
+      one: "{count} Einladungslink widerrufen",
+      other: "{count} Einladungslinks widerrufen",
+    },
+    "bans.noInvites": "Keine aktiven Einladungslinks",
     "bans.loading": "Lade Sperren…",
     "bans.loadFailed": "Die Sperren konnten nicht geladen werden.",
     "bans.empty": "Niemand ist gesperrt.",
@@ -212,6 +290,132 @@ export const serverSettings = defineCatalog(
     "bans.unbanMessage":
       "Ein Beitritt per Einladungslink ist dann wieder möglich.",
     "bans.unban": "Entsperren",
+    // Under each banned account: when, by whom and why (GEL-118).
+    "bans.bannedBy": "Gesperrt von {name}",
+    "bans.bannedByDeleted": "Gesperrt von einem gelöschten Konto",
+    "bans.reason": "Grund: {reason}",
+
+    // Audit-Log (GEL-140): who changed what. Each action's sentence names
+    // {actor}, and {user} or {target} where the action has one.
+    "section.audit": "Audit-Log",
+    "audit.hint": "Wer was am Server geändert hat. Einträge bleiben 90 Tage.",
+    "audit.person": "Person",
+    "audit.kind": "Art",
+    "audit.all": "Alle",
+    "audit.kind.member": "Mitglieder",
+    "audit.kind.role": "Rollen",
+    "audit.kind.category": "Kategorien",
+    "audit.kind.channel": "Kanäle",
+    "audit.kind.invite": "Einladungen",
+    "audit.kind.server": "Server",
+    "audit.kind.message": "Nachrichten",
+    "audit.loading": "Lade das Audit-Log…",
+    "audit.loadFailed": "Das Audit-Log konnte nicht geladen werden.",
+    "audit.moreFailed": "Weitere Einträge konnten nicht geladen werden.",
+    "audit.empty": "Noch keine Einträge.",
+    "audit.emptyFiltered": "Keine Einträge für diese Auswahl.",
+    "audit.more": "Mehr laden",
+    "audit.loadingMore": "Lädt…",
+    "audit.deleted": "Gelöschtes Konto",
+    "audit.reason": "Grund: {reason}",
+    "audit.change": "{label}: {old} → {new}",
+    "audit.diff": "{label}: {items}",
+    "audit.added": "+{name}",
+    "audit.removed": "−{name}",
+    "audit.on": "an",
+    "audit.off": "aus",
+    "audit.none": "keine",
+    "audit.unknown": "{actor} hat etwas geändert",
+    "audit.action.member.kick": "{actor} hat {user} vom Server entfernt",
+    "audit.action.member.ban": "{actor} hat {user} gesperrt",
+    "audit.action.member.unban": "{actor} hat die Sperre von {user} aufgehoben",
+    "audit.action.member.timeout":
+      "{actor} hat {user} eine Auszeit bis {until} gegeben",
+    "audit.action.member.timeoutLift":
+      "{actor} hat die Auszeit von {user} aufgehoben",
+    "audit.action.member.prune":
+      "{actor} hat {user} wegen Inaktivität entfernt",
+    "audit.action.member.voiceDisconnect":
+      "{actor} hat {user} vom Sprachkanal {target} getrennt",
+    "audit.action.member.voiceMove":
+      "{actor} hat {user} in den Sprachkanal {target} verschoben",
+    "audit.action.member.voiceMute":
+      "{actor} hat {user} für alle stummgeschaltet",
+    "audit.action.member.voiceUnmute":
+      "{actor} hat die Stummschaltung von {user} für alle aufgehoben",
+    "audit.action.member.voiceDeafen":
+      "{actor} hat {user} für alle taub geschaltet",
+    "audit.action.member.voiceUndeafen":
+      "{actor} hat die Taubschaltung von {user} für alle aufgehoben",
+    "audit.action.role.create": "{actor} hat die Rolle {target} angelegt",
+    "audit.action.role.update": "{actor} hat die Rolle {target} geändert",
+    "audit.action.role.delete": "{actor} hat die Rolle {target} gelöscht",
+    "audit.action.role.reorder": "{actor} hat die Rollen neu geordnet",
+    "audit.action.role.assign": "{actor} hat {user} die Rolle {target} gegeben",
+    "audit.action.role.unassign":
+      "{actor} hat {user} die Rolle {target} genommen",
+    "audit.action.category.create":
+      "{actor} hat die Kategorie {target} angelegt",
+    "audit.action.category.update":
+      "{actor} hat die Kategorie {target} geändert",
+    "audit.action.category.sync":
+      "{actor} hat den Zugriff der Kategorie {target} auf ihre Kanäle übertragen",
+    "audit.action.category.delete":
+      "{actor} hat die Kategorie {target} gelöscht",
+    "audit.action.channel.create": "{actor} hat den Kanal #{target} angelegt",
+    "audit.action.channel.update": "{actor} hat den Kanal #{target} geändert",
+    "audit.action.channel.delete": "{actor} hat den Kanal #{target} gelöscht",
+    "audit.action.invite.create": "{actor} hat die Einladung {target} erstellt",
+    "audit.action.invite.revoke":
+      "{actor} hat die Einladung {target} widerrufen",
+    "audit.action.server.update": "{actor} hat den Server geändert",
+    "audit.action.server.icon": "{actor} hat das Serverbild geändert",
+    "audit.action.server.iconRemove": "{actor} hat das Serverbild entfernt",
+    "audit.action.server.transfer":
+      "{actor} hat den Server an {user} übergeben",
+    "audit.action.server.listing":
+      "{actor} hat den Verzeichniseintrag geändert",
+    "audit.action.server.safety":
+      "{actor} hat die Sicherheitseinstellungen geändert",
+    "audit.action.message.reactionRemove":
+      "{actor} hat die Reaktion {target} von {user} entfernt",
+    "audit.action.message.reactionClear":
+      "{actor} hat alle Reaktionen {target} entfernt",
+    "audit.action.server.joinsPause":
+      "{actor} hat Beitritte bis {until} pausiert",
+    "audit.action.server.joinsPauseDms":
+      "{actor} hat Beitritte und neue Direktnachrichten bis {until} pausiert",
+    "audit.action.server.joinsPauseOpen":
+      "{actor} hat Beitritte pausiert, bis sie fortgesetzt werden",
+    "audit.action.server.joinsPauseOpenDms":
+      "{actor} hat Beitritte und neue Direktnachrichten pausiert, bis sie fortgesetzt werden",
+    "audit.action.server.joinsResume": "{actor} hat Beitritte fortgesetzt",
+    "audit.renamed.role": "{actor} hat die Rolle {old} in {new} umbenannt",
+    "audit.renamed.category":
+      "{actor} hat die Kategorie {old} in {new} umbenannt",
+    "audit.renamed.channel": "{actor} hat #{old} in #{new} umbenannt",
+    "audit.renamed.server": "{actor} hat den Server {old} in {new} umbenannt",
+    "audit.field.name": "Name",
+    "audit.field.color": "Farbe",
+    "audit.field.permissions": "Berechtigungen",
+    "audit.field.basePermissions": "Berechtigungen von „Alle Mitglieder“",
+    "audit.field.hoist": "Getrennt angezeigt",
+    "audit.field.mentionable": "Erwähnbar",
+    "audit.field.limited": "Zugriff eingeschränkt",
+    "audit.field.sendLimited": "Schreiben eingeschränkt",
+    "audit.field.roles": "Rollen mit Zugriff",
+    "audit.field.sendRoles": "Rollen, die schreiben dürfen",
+    "audit.field.members": "Einzelne Mitglieder",
+    "audit.field.category": "Kategorie",
+    "audit.field.order": "Reihenfolge",
+    "audit.field.listed": "Im Verzeichnis",
+    "audit.field.description": "Beschreibung",
+    "audit.field.language": "Sprache",
+    "audit.field.joinMode": "Beitritt",
+    "audit.field.mentionLimit": "Erwähnungen pro Nachricht",
+    "audit.field.blockedNameWords": "Gesperrte Wörter in Namen",
+    "audit.field.waitMinutes": "Wartezeit für neue Mitglieder",
+    "audit.field.minAccountAgeDays": "Mindestalter des Kontos",
 
     "danger.ownerHint":
       "Löscht Kanäle, Kategorien, Nachrichten, Einladungen und Mitgliedschaften endgültig.",
@@ -227,6 +431,7 @@ export const serverSettings = defineCatalog(
 
     // Verzeichnis (discovery): the owner's listing and the join requests.
     "section.directory": "Verzeichnis",
+    "section.flags": "Gemeldete Nachrichten",
     "directory.hint": "Ob und wie dein Server unter Entdecken erscheint.",
     "directory.off": "Das Verzeichnis ist auf dieser Instanz ausgeschaltet.",
     "directory.loading": "Lade den Eintrag…",
@@ -259,6 +464,7 @@ export const serverSettings = defineCatalog(
     "joinRequests.empty": "Keine offenen Anfragen.",
     "joinRequests.accept": "Annehmen",
     "joinRequests.decline": "Ablehnen",
+    "joinRequests.ban": "Sperren",
     "joinRequests.count": {
       one: "{count} offene Anfrage",
       other: "{count} offene Anfragen",
@@ -274,9 +480,33 @@ export const serverSettings = defineCatalog(
     "transfer.pending": "Wird übergeben…",
     "transfer.confirmTitle": "„{server}“ an {name} übergeben?",
     "transfer.confirmMessage": "Du kannst das nicht selbst rückgängig machen.",
+
+    "prune.open": "Inaktive Mitglieder entfernen…",
+    "prune.title": "Inaktive Mitglieder entfernen",
+    "prune.hint":
+      "Entfernt Mitglieder, die in dieser Zeit keine Nachricht geschrieben, nicht reagiert und keinen Sprachkanal betreten haben. Mit einer Einladung können sie wieder beitreten.",
+    "prune.days": "Zeitraum ohne Aktivität",
+    "prune.dayOption": "{days} Tage",
+    "prune.roles": "Mitglieder mit Rollen einbeziehen",
+    "prune.rolesHint":
+      "Nie den Inhaber, dich oder wer so hoch steht wie du oder höher.",
+    "prune.counting": "Wird gezählt…",
+    "prune.countFailed": "Die Anzahl konnte nicht geladen werden.",
+    "prune.count": {
+      one: "Das entfernt 1 Mitglied.",
+      other: "Das entfernt {count} Mitglieder.",
+    },
+    "prune.submit": "Entfernen",
+    "prune.pending": "Wird entfernt…",
+    "prune.confirmTitle": {
+      one: "1 Mitglied entfernen?",
+      other: "{count} Mitglieder entfernen?",
+    },
+    "prune.confirmMessage": "Sie werden nicht gesperrt.",
   },
   {
     title: "Server settings",
+    membersTitle: "Members",
     loadFailed: "The server settings couldn’t be loaded.",
     navLabel: "Sections",
 
@@ -458,6 +688,29 @@ export const serverSettings = defineCatalog(
     "invites.revoked": "Link revoked.",
     "invites.createdBy": "{name} · created on {date}",
 
+    "section.safety": "Safety",
+    "safety.loading": "Loading the safety settings…",
+    "safety.loadFailed": "The safety settings couldn’t be loaded.",
+    "safety.mentionLimit": "Mentions per message",
+    "safety.mentionLimitHint":
+      "Leave empty for no limit. 5 to 100. Members with “Manage server” or “Moderate members” are exempt.",
+    "safety.blockedWords": "Blocked words in names",
+    "safety.blockedWordsHint":
+      "One word per line, up to 100. Case does not matter, and a word also counts inside a longer word. People whose name contains one cannot join.",
+    "safety.waitMinutes": "Waiting period for new members",
+    "safety.waitMinutesHint":
+      "New members can only read for this long: no writing, reacting or joining voice channels. Members with a role don’t wait.",
+    "safety.accountAge": "Account must be older than",
+    "safety.accountAgeHint":
+      "Until then, members with younger accounts can only read. Members with a role are exempt.",
+    "safety.off": "Off",
+    "safety.wait5": "5 minutes",
+    "safety.wait10": "10 minutes",
+    "safety.wait60": "1 hour",
+    "safety.wait1440": "1 day",
+    "safety.age1": "1 day",
+    "safety.age7": "7 days",
+
     "members.title": "Members ({count})",
     "members.owner": "Owner",
     "members.hint":
@@ -468,15 +721,172 @@ export const serverSettings = defineCatalog(
     "members.editRoles": "Edit roles",
     "members.searchRoles": "Search roles",
     "members.noRoleFound": "No role found.",
+    "members.search": "Search members",
+    "members.sort": "Sort",
+    "members.sortOldest": "Oldest first",
+    "members.sortNewest": "Newest first",
+    "members.sortName": "Name A–Z",
+    "members.filterRole": "Role",
+    "members.filterAllRoles": "All roles",
+    "members.filterNoRole": "No role",
+    "members.filterInvite": "Invite",
+    "members.filterAllInvites": "All invites",
+    "members.noMatch": "No members match",
+    "members.joined": "Joined {date}",
+    "members.viaInviteBy": "Invite {code} by {name}",
+    "members.viaInvite": "Invite {code}",
+    "members.viaDirectory": "Directory",
+    "members.viaRequest": "Join request",
+    "members.viaCreated": "Created the server",
+    "members.viaUnknown": "Unknown",
+    "members.flagged": "Name contains a blocked word",
+    "members.select": "Select {name}",
+    "members.selected": "{count} selected",
+    "members.selectionLabel": "Selected members",
+    "members.bulkBan": "Ban",
+    "members.bulkKick": "Remove",
+    "members.bulkRoles": "Assign role",
+    "members.clearSelection": "Clear selection",
+    "members.bulkBanTitle": {
+      one: "Ban {count} member",
+      other: "Ban {count} members",
+    },
+    "members.bulkKickTitle": {
+      one: "Remove {count} member",
+      other: "Remove {count} members",
+    },
+    "members.bulkRole": "Role",
+    "members.assign": "Assign",
+    "members.refused": "Not possible for: {names}",
 
     "bans.title": "Banned accounts",
-    "bans.hint": "Banned accounts can’t rejoin, not even with an invite link.",
+    "bans.hint":
+      "A ban applies to the account. Gelabber stores no IP addresses or device data for it. With a second account someone can rejoin through an invite link that still works.",
+    "bans.revokeInvites": "Revoke all active invite links",
+    "bans.revokeInvitesTitle": "Revoke all active invite links?",
+    "bans.revokeInvitesMessage":
+      "Whoever has one of these links can no longer join with it.",
+    "bans.revokeInvitesConfirm": "Revoke",
+    "bans.invitesRevoked": {
+      one: "{count} invite link revoked",
+      other: "{count} invite links revoked",
+    },
+    "bans.noInvites": "No active invite links",
     "bans.loading": "Loading bans…",
     "bans.loadFailed": "The bans couldn’t be loaded.",
     "bans.empty": "Nobody is banned.",
     "bans.unbanTitle": "Let {name} back in?",
     "bans.unbanMessage": "They can then join again with an invite link.",
     "bans.unban": "Unban",
+    "bans.bannedBy": "Banned by {name}",
+    "bans.bannedByDeleted": "Banned by a deleted account",
+    "bans.reason": "Reason: {reason}",
+
+    "section.audit": "Audit log",
+    "audit.hint":
+      "Who changed what on the server. Entries are kept for 90 days.",
+    "audit.person": "Person",
+    "audit.kind": "Kind",
+    "audit.all": "All",
+    "audit.kind.member": "Members",
+    "audit.kind.role": "Roles",
+    "audit.kind.category": "Categories",
+    "audit.kind.channel": "Channels",
+    "audit.kind.invite": "Invites",
+    "audit.kind.server": "Server",
+    "audit.kind.message": "Messages",
+    "audit.loading": "Loading the audit log…",
+    "audit.loadFailed": "The audit log couldn’t be loaded.",
+    "audit.moreFailed": "More entries couldn’t be loaded.",
+    "audit.empty": "No entries yet.",
+    "audit.emptyFiltered": "No entries for this choice.",
+    "audit.more": "Load more",
+    "audit.loadingMore": "Loading…",
+    "audit.deleted": "Deleted account",
+    "audit.reason": "Reason: {reason}",
+    "audit.change": "{label}: {old} → {new}",
+    "audit.diff": "{label}: {items}",
+    "audit.added": "+{name}",
+    "audit.removed": "−{name}",
+    "audit.on": "on",
+    "audit.off": "off",
+    "audit.none": "none",
+    "audit.unknown": "{actor} changed something",
+    "audit.action.member.kick": "{actor} removed {user} from the server",
+    "audit.action.member.ban": "{actor} banned {user}",
+    "audit.action.member.unban": "{actor} unbanned {user}",
+    "audit.action.member.timeout":
+      "{actor} gave {user} a timeout until {until}",
+    "audit.action.member.timeoutLift": "{actor} lifted {user}’s timeout",
+    "audit.action.member.prune": "{actor} removed {user} for inactivity",
+    "audit.action.member.voiceDisconnect":
+      "{actor} disconnected {user} from the voice channel {target}",
+    "audit.action.member.voiceMove":
+      "{actor} moved {user} to the voice channel {target}",
+    "audit.action.member.voiceMute": "{actor} muted {user} for everyone",
+    "audit.action.member.voiceUnmute": "{actor} unmuted {user} for everyone",
+    "audit.action.member.voiceDeafen": "{actor} deafened {user} for everyone",
+    "audit.action.member.voiceUndeafen":
+      "{actor} undeafened {user} for everyone",
+    "audit.action.role.create": "{actor} created the role {target}",
+    "audit.action.role.update": "{actor} changed the role {target}",
+    "audit.action.role.delete": "{actor} deleted the role {target}",
+    "audit.action.role.reorder": "{actor} reordered the roles",
+    "audit.action.role.assign": "{actor} gave {user} the role {target}",
+    "audit.action.role.unassign": "{actor} took the role {target} from {user}",
+    "audit.action.category.create": "{actor} created the category {target}",
+    "audit.action.category.update": "{actor} changed the category {target}",
+    "audit.action.category.sync":
+      "{actor} copied the access of the category {target} to its channels",
+    "audit.action.category.delete": "{actor} deleted the category {target}",
+    "audit.action.channel.create": "{actor} created the channel #{target}",
+    "audit.action.channel.update": "{actor} changed the channel #{target}",
+    "audit.action.channel.delete": "{actor} deleted the channel #{target}",
+    "audit.action.invite.create": "{actor} created the invite {target}",
+    "audit.action.invite.revoke": "{actor} revoked the invite {target}",
+    "audit.action.server.update": "{actor} changed the server",
+    "audit.action.server.icon": "{actor} changed the server picture",
+    "audit.action.server.iconRemove": "{actor} removed the server picture",
+    "audit.action.server.transfer": "{actor} transferred the server to {user}",
+    "audit.action.server.listing": "{actor} changed the directory listing",
+    "audit.action.server.safety": "{actor} changed the safety settings",
+    "audit.action.message.reactionRemove":
+      "{actor} removed {user}’s {target} reaction",
+    "audit.action.message.reactionClear":
+      "{actor} removed all {target} reactions",
+    "audit.action.server.joinsPause": "{actor} paused joins until {until}",
+    "audit.action.server.joinsPauseDms":
+      "{actor} paused joins and new direct messages until {until}",
+    "audit.action.server.joinsPauseOpen":
+      "{actor} paused joins until they are resumed",
+    "audit.action.server.joinsPauseOpenDms":
+      "{actor} paused joins and new direct messages until they are resumed",
+    "audit.action.server.joinsResume": "{actor} resumed joins",
+    "audit.renamed.role": "{actor} renamed the role {old} to {new}",
+    "audit.renamed.category": "{actor} renamed the category {old} to {new}",
+    "audit.renamed.channel": "{actor} renamed #{old} to #{new}",
+    "audit.renamed.server": "{actor} renamed the server {old} to {new}",
+    "audit.field.name": "Name",
+    "audit.field.color": "Colour",
+    "audit.field.permissions": "Permissions",
+    "audit.field.basePermissions": "Permissions of “All members”",
+    "audit.field.hoist": "Shown separately",
+    "audit.field.mentionable": "Mentionable",
+    "audit.field.limited": "Access limited",
+    "audit.field.sendLimited": "Writing limited",
+    "audit.field.roles": "Roles with access",
+    "audit.field.sendRoles": "Roles that may write",
+    "audit.field.members": "Individual members",
+    "audit.field.category": "Category",
+    "audit.field.order": "Order",
+    "audit.field.listed": "In the directory",
+    "audit.field.description": "Description",
+    "audit.field.language": "Language",
+    "audit.field.joinMode": "Joining",
+    "audit.field.mentionLimit": "Mentions per message",
+    "audit.field.blockedNameWords": "Blocked words in names",
+    "audit.field.waitMinutes": "Waiting period for new members",
+    "audit.field.minAccountAgeDays": "Minimum account age",
 
     "danger.ownerHint":
       "Permanently deletes channels, categories, messages, invites and memberships.",
@@ -490,6 +900,7 @@ export const serverSettings = defineCatalog(
     "danger.leave": "Leave server",
 
     "section.directory": "Directory",
+    "section.flags": "Flagged messages",
     "directory.hint": "Whether and how your server appears in Discover.",
     "directory.off": "The directory is switched off on this instance.",
     "directory.loading": "Loading the listing…",
@@ -522,6 +933,7 @@ export const serverSettings = defineCatalog(
     "joinRequests.empty": "No open requests.",
     "joinRequests.accept": "Accept",
     "joinRequests.decline": "Decline",
+    "joinRequests.ban": "Ban",
     "joinRequests.count": {
       one: "{count} open request",
       other: "{count} open requests",
@@ -536,5 +948,28 @@ export const serverSettings = defineCatalog(
     "transfer.pending": "Transferring…",
     "transfer.confirmTitle": "Transfer “{server}” to {name}?",
     "transfer.confirmMessage": "You can’t undo this yourself.",
+
+    "prune.open": "Remove inactive members…",
+    "prune.title": "Remove inactive members",
+    "prune.hint":
+      "Removes members who in that time sent no message, gave no reaction and joined no voice channel. They can rejoin with an invite.",
+    "prune.days": "Inactive for",
+    "prune.dayOption": "{days} days",
+    "prune.roles": "Include members with roles",
+    "prune.rolesHint":
+      "Never the owner, you, or anyone ranked as high as you or higher.",
+    "prune.counting": "Counting…",
+    "prune.countFailed": "The count could not be loaded.",
+    "prune.count": {
+      one: "This removes 1 member.",
+      other: "This removes {count} members.",
+    },
+    "prune.submit": "Remove",
+    "prune.pending": "Removing…",
+    "prune.confirmTitle": {
+      one: "Remove 1 member?",
+      other: "Remove {count} members?",
+    },
+    "prune.confirmMessage": "They are not banned.",
   },
 );

@@ -56,6 +56,11 @@ export const SETTINGS_AREAS = [
     id: "notifications",
     group: "app",
   },
+  {
+    id: "privacy",
+    scope: "device",
+    group: "app",
+  },
   // Last: installing is done once; About is reference.
   {
     id: "app",

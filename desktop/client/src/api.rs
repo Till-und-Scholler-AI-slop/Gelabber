@@ -12,6 +12,42 @@ use crate::models::*;
 
 type Result<T> = std::result::Result<T, ApiError>;
 
+/// The body of a kick or a ban.
+#[derive(Serialize)]
+struct Moderation<'a> {
+    user_id: Uuid,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    reason: Option<&'a str>,
+    /// A ban's only (GEL-118).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    delete_messages_seconds: Option<DeleteMessages>,
+}
+
+impl<'a> Moderation<'a> {
+    fn new(user_id: Uuid, reason: Option<&'a str>) -> Self {
+        Self {
+            user_id,
+            reason: given(reason),
+            delete_messages_seconds: None,
+        }
+    }
+}
+
+/// The body of a bulk ban or kick (GEL-121): [`Moderation`] for several.
+#[derive(Serialize)]
+struct BulkModeration<'a> {
+    user_ids: &'a [Uuid],
+    #[serde(skip_serializing_if = "Option::is_none")]
+    reason: Option<&'a str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    delete_messages_seconds: Option<DeleteMessages>,
+}
+
+/// A moderation reason trimmed; a blank one is none and is left out.
+fn given(reason: Option<&str>) -> Option<&str> {
+    reason.map(str::trim).filter(|r| !r.is_empty())
+}
+
 /// Whom a friend request goes to (#563): someone the user can see, or the
 /// owner of a friend code.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -446,22 +482,202 @@ impl Http {
             .await
     }
 
-    pub async fn kick(&self, server: Uuid, user: Uuid) -> Result<()> {
+    /// `reason` goes to the audit log (GEL-140); blank is none and is
+    /// left out.
+    pub async fn kick(&self, server: Uuid, user: Uuid, reason: Option<&str>) -> Result<()> {
         self.send(
             Method::POST,
             &format!("/servers/{server}/kick"),
+            &Moderation::new(user, reason),
+        )
+        .await
+    }
+
+    /// As [`Http::kick`]; `delete` also deletes the member's recent
+    /// messages in the server (GEL-118).
+    pub async fn ban(
+        &self,
+        server: Uuid,
+        user: Uuid,
+        reason: Option<&str>,
+        delete: DeleteMessages,
+    ) -> Result<()> {
+        let body = Moderation {
+            delete_messages_seconds: Some(delete),
+            ..Moderation::new(user, reason)
+        };
+        self.send(Method::POST, &format!("/servers/{server}/ban"), &body)
+            .await
+    }
+
+    /// A timeout for `user` (GEL-113), or a new end for the running one;
+    /// `reason` as in [`Http::kick`]. Answers the end.
+    pub async fn timeout(
+        &self,
+        server: Uuid,
+        user: Uuid,
+        seconds: u32,
+        reason: Option<&str>,
+    ) -> Result<TimeoutSet> {
+        let reason = reason.map(str::trim).filter(|r| !r.is_empty());
+        self.send(
+            Method::PUT,
+            &format!("/servers/{server}/members/{user}/timeout"),
+            &Timeout {
+                seconds,
+                reason: reason.map(str::to_owned),
+            },
+        )
+        .await
+    }
+
+    /// Lifts `user`'s timeout; also answers when none runs.
+    pub async fn lift_timeout(&self, server: Uuid, user: Uuid) -> Result<()> {
+        self.send_empty(
+            Method::DELETE,
+            &format!("/servers/{server}/members/{user}/timeout"),
+        )
+        .await
+    }
+
+    /// Bans `users` at once (GEL-121, from v0.20 on; at most
+    /// [`BULK_MAX`]): members ranked below the caller and accounts that are
+    /// no member. A refused one does not fail the call; `reason` and
+    /// `delete` as in [`Http::ban`].
+    pub async fn ban_many(
+        &self,
+        server: Uuid,
+        users: &[Uuid],
+        reason: Option<&str>,
+        delete: DeleteMessages,
+    ) -> Result<BulkBan> {
+        let body = BulkModeration {
+            user_ids: users,
+            reason: given(reason),
+            delete_messages_seconds: Some(delete),
+        };
+        self.send(Method::POST, &format!("/servers/{server}/bans"), &body)
+            .await
+    }
+
+    /// Removes `users` at once, as [`Http::ban_many`]; one who is no
+    /// member is refused.
+    pub async fn kick_many(
+        &self,
+        server: Uuid,
+        users: &[Uuid],
+        reason: Option<&str>,
+    ) -> Result<BulkKick> {
+        let body = BulkModeration {
+            user_ids: users,
+            reason: given(reason),
+            delete_messages_seconds: None,
+        };
+        self.send(Method::POST, &format!("/servers/{server}/kicks"), &body)
+            .await
+    }
+
+    /// Ends `user`'s seat in `server`'s voice (GEL-145, moderators).
+    pub async fn voice_disconnect(&self, server: Uuid, user: Uuid) -> Result<()> {
+        self.send(
+            Method::POST,
+            &format!("/servers/{server}/voice/disconnect"),
             &json!({"user_id": user}),
         )
         .await
     }
 
-    pub async fn ban(&self, server: Uuid, user: Uuid) -> Result<()> {
+    /// Moves `user`'s seat to `channel` (GEL-145, moderators).
+    pub async fn voice_move(&self, server: Uuid, user: Uuid, channel: Uuid) -> Result<()> {
         self.send(
             Method::POST,
-            &format!("/servers/{server}/ban"),
-            &json!({"user_id": user}),
+            &format!("/servers/{server}/voice/move"),
+            &json!({"user_id": user, "channel_id": channel}),
         )
         .await
+    }
+
+    /// Mutes or deafens `user` for everyone in `server`, or lifts it
+    /// (GEL-145, moderators); a flag left out stays.
+    pub async fn voice_mute(
+        &self,
+        server: Uuid,
+        user: Uuid,
+        muted: Option<bool>,
+        deafened: Option<bool>,
+    ) -> Result<VoiceMute> {
+        let mut body = json!({"user_id": user});
+        if let Some(muted) = muted {
+            body["muted"] = muted.into();
+        }
+        if let Some(deafened) = deafened {
+            body["deafened"] = deafened.into();
+        }
+        self.send(
+            Method::POST,
+            &format!("/servers/{server}/voice/mute"),
+            &body,
+        )
+        .await
+    }
+
+    /// The voice channels a moderator may move `user` to (GEL-145), the
+    /// one they sit in included.
+    pub async fn voice_destinations(&self, server: Uuid, user: Uuid) -> Result<Vec<Uuid>> {
+        #[derive(serde::Deserialize)]
+        struct Destinations {
+            #[serde(default)]
+            channel_ids: Vec<Uuid>,
+        }
+        let answer: Destinations = self
+            .get(&format!(
+                "/servers/{server}/voice/destinations?user_id={user}"
+            ))
+            .await?;
+        Ok(answer.channel_ids)
+    }
+
+    /// Pauses every way into `server` (GEL-157), replacing a running
+    /// pause; `manage_server` or `moderate_members`. Answers the pause.
+    pub async fn pause_joins(&self, server: Uuid, pause: PauseJoins) -> Result<JoinsPause> {
+        self.send(
+            Method::PUT,
+            &format!("/servers/{server}/joins-pause"),
+            &pause,
+        )
+        .await
+    }
+
+    /// Ends the pause; also answers when none runs.
+    pub async fn resume_joins(&self, server: Uuid) -> Result<()> {
+        self.send_empty(Method::DELETE, &format!("/servers/{server}/joins-pause"))
+            .await
+    }
+
+    /// How many members [`Self::prune`] would remove now.
+    pub async fn prunable(&self, server: Uuid, prune: Prune) -> Result<PruneCount> {
+        self.get(&format!(
+            "/servers/{server}/prune?days={}&roles={}",
+            prune.days, prune.roles
+        ))
+        .await
+    }
+
+    /// Removes the inactive members; a prune is a kick, not a ban.
+    pub async fn prune(&self, server: Uuid, prune: Prune) -> Result<PruneCount> {
+        self.send(Method::POST, &format!("/servers/{server}/prune"), &prune)
+            .await
+    }
+
+    /// One page of the server's audit log, newest first (GEL-140; owner,
+    /// `manage_server` or `moderate_members`).
+    pub async fn audit(&self, server: Uuid, q: &AuditQuery) -> Result<AuditPage> {
+        let qs = query(&[
+            ("actor", q.actor.map(|a| a.to_string())),
+            ("kind", q.kind.map(|k| k.as_str().to_owned())),
+            ("before", q.before.map(|b| b.to_string())),
+        ]);
+        self.get(&format!("/servers/{server}/audit{qs}")).await
     }
 
     pub async fn bans(&self, server: Uuid) -> Result<Vec<Ban>> {
@@ -470,8 +686,33 @@ impl Http {
             .map(|Lenient(v)| v)
     }
 
+    /// How each current member joined (GEL-166, `moderate_members`, from
+    /// v0.20 on).
+    pub async fn member_joins(&self, server: Uuid) -> Result<Vec<MemberJoin>> {
+        self.get(&format!("/servers/{server}/members/joins"))
+            .await
+            .map(|Lenient(v)| v)
+    }
+
     pub async fn unban(&self, server: Uuid, user: Uuid) -> Result<()> {
         self.send_empty(Method::DELETE, &format!("/servers/{server}/bans/{user}"))
+            .await
+    }
+
+    /// The spam limits and who they flag (GEL-154); `manage_server` or
+    /// `moderate_members`.
+    pub async fn server_safety(&self, server: Uuid) -> Result<ServerSafety> {
+        self.get(&format!("/servers/{server}/safety")).await
+    }
+
+    /// Sets the spam limits (`manage_server`); the answer is what
+    /// [`Self::server_safety`] reads afterwards.
+    pub async fn put_server_safety(
+        &self,
+        server: Uuid,
+        body: &ServerSafetyBody,
+    ) -> Result<ServerSafety> {
+        self.send(Method::PUT, &format!("/servers/{server}/safety"), body)
             .await
     }
 
@@ -627,6 +868,22 @@ impl Http {
         .await
     }
 
+    /// Revokes every link of the server that still works (GEL-121,
+    /// `manage_server`): after a ban, so that a second account of the
+    /// banned person finds no way in. How many it revoked; one revoked
+    /// meanwhile by someone else is not counted.
+    pub async fn revoke_all_invites(&self, server: Uuid) -> Result<usize> {
+        let mut revoked = 0;
+        for invite in self.invites(server).await? {
+            match self.revoke_invite(&invite.code).await {
+                Ok(()) => revoked += 1,
+                Err(e) if e.code() == "not_found" => {}
+                Err(e) => return Err(e),
+            }
+        }
+        Ok(revoked)
+    }
+
     /// Also `200` when already a member.
     pub async fn join_invite(&self, code: &str) -> Result<Server> {
         self.send_empty(
@@ -768,12 +1025,12 @@ impl Http {
             .await
     }
 
-    pub async fn create_message(&self, channel: Uuid, body: &NewMessage) -> Result<Message> {
+    pub async fn create_message(&self, channel: Uuid, body: &NewMessage) -> Result<Sent> {
         self.send(Method::POST, &format!("/channels/{channel}/messages"), body)
             .await
     }
 
-    pub async fn edit_message(&self, id: Uuid, content: &str) -> Result<Message> {
+    pub async fn edit_message(&self, id: Uuid, content: &str) -> Result<Sent> {
         self.send(
             Method::PATCH,
             &format!("/messages/{id}"),
@@ -817,6 +1074,29 @@ impl Http {
         self.send_empty(
             Method::DELETE,
             &format!("/messages/{id}/reactions/{}", encode_component(emoji)),
+        )
+        .await
+    }
+
+    /// Takes `user`'s reaction off a server message (`manage_messages`,
+    /// GEL-149).
+    pub async fn remove_user_reaction(&self, id: Uuid, emoji: &str, user: Uuid) -> Result<Message> {
+        self.send_empty(
+            Method::DELETE,
+            &format!(
+                "/messages/{id}/reactions/{}/users/{user}",
+                encode_component(emoji)
+            ),
+        )
+        .await
+    }
+
+    /// Takes every reaction of `emoji` off a server message
+    /// (`manage_messages`, GEL-149).
+    pub async fn clear_reaction(&self, id: Uuid, emoji: &str) -> Result<Message> {
+        self.send_empty(
+            Method::DELETE,
+            &format!("/messages/{id}/reactions/{}/all", encode_component(emoji)),
         )
         .await
     }
@@ -1156,6 +1436,25 @@ impl Http {
         Ok(self.get::<NoticeAnswer>("/notice").await?.notice)
     }
 
+    // ---------------------------------------------------- operator messages
+
+    /// `GET /api/me/operator-messages` (GEL-191): the account's official
+    /// messages from the operators. A server before v0.20 has no such
+    /// route and answers 404, which means none (remove in v0.21).
+    pub async fn operator_messages(&self) -> Result<Option<OperatorMessages>> {
+        match self.get::<OperatorMessages>("/me/operator-messages").await {
+            Ok(answer) => Ok(Some(answer)),
+            Err(error) if error.status() == Some(404) => Ok(None),
+            Err(error) => Err(error),
+        }
+    }
+
+    /// `PUT /api/me/operator-messages/read` (GEL-191): all of them read.
+    pub async fn read_operator_messages(&self) -> Result<()> {
+        self.send_empty(Method::PUT, "/me/operator-messages/read")
+            .await
+    }
+
     pub async fn withdraw_request(&self, server: Uuid) -> Result<()> {
         self.send_empty(
             Method::DELETE,
@@ -1168,6 +1467,48 @@ impl Http {
     /// listing.
     pub async fn report_listing(&self, server: Uuid, body: &ReportBody) -> Result<ReportFiled> {
         self.send(Method::POST, &format!("/servers/{server}/reports"), body)
+            .await
+    }
+
+    /// `POST /api/messages/{id}/reports` (GEL-131): a message the caller
+    /// can read, not their own.
+    pub async fn report_message(&self, message: Uuid, body: &ReportBody) -> Result<ReportFiled> {
+        self.send(Method::POST, &format!("/messages/{message}/reports"), body)
+            .await
+    }
+
+    /// `POST /api/users/{id}/reports` (GEL-131): a person whose profile
+    /// the caller can see, not themselves.
+    pub async fn report_user(&self, user: Uuid, body: &ReportBody) -> Result<ReportFiled> {
+        self.send(Method::POST, &format!("/users/{user}/reports"), body)
+            .await
+    }
+
+    /// `POST /api/messages/{id}/flags` (GEL-136): a message of someone
+    /// else in a server channel, to that server's moderators.
+    pub async fn flag_message(&self, message: Uuid, body: &ReportBody) -> Result<ReportFiled> {
+        self.send(Method::POST, &format!("/messages/{message}/flags"), body)
+            .await
+    }
+
+    /// The open flags of a server, oldest first (flag moderators only).
+    pub async fn flags(&self, server: Uuid) -> Result<FlagList> {
+        self.get(&format!("/servers/{server}/flags")).await
+    }
+
+    /// Marks a flag done; again is no error.
+    pub async fn flag_done(&self, flag: Uuid) -> Result<()> {
+        self.send_empty(Method::POST, &format!("/flags/{flag}/done"))
+            .await
+    }
+
+    /// The account's notices of handled reports, newest first (GEL-136).
+    pub async fn report_notices(&self) -> Result<Vec<ReportNotice>> {
+        self.get("/report-notices").await
+    }
+
+    pub async fn dismiss_report_notice(&self, id: Uuid) -> Result<()> {
+        self.send_empty(Method::DELETE, &format!("/report-notices/{id}"))
             .await
     }
 
@@ -1206,6 +1547,13 @@ impl Http {
             &format!("/servers/{server}/join-requests/{user}/decline"),
         )
         .await
+    }
+
+    // ---------------------------------------------------------- operator
+
+    /// The operator overview's counts of what waits (operators only).
+    pub async fn operator_counts(&self) -> Result<OperatorCounts> {
+        self.get("/operator").await
     }
 
     // ---------------------------------------------------------- feedback
@@ -1387,6 +1735,39 @@ mod tests {
         assert_eq!(failed.unwrap_err().status(), Some(500));
     }
 
+    /// `GET /api/me/operator-messages` (GEL-191): the conversation, and
+    /// none from a v0.19 server, which has no such route. Any other
+    /// failure stays one.
+    #[test]
+    fn official_messages_of_an_older_server_are_none() {
+        let runtime = tokio::runtime::Runtime::new().unwrap();
+        let read = |reply: &'static str| {
+            let (base, seen) = serve(reply);
+            let answer = runtime.block_on(Http::new(&base).unwrap().operator_messages());
+            let head = seen.lock()[0].clone();
+            assert!(head.starts_with("GET /api/me/operator-messages "), "{head}");
+            answer
+        };
+        let body = r#"{"instance":"gelabber.example.org","contact":null,"unread":1,"messages":[{"id":"00000000-0000-0000-0000-000000000007","content":"Hallo","created_at":"2026-12-16T10:00:00Z","read":false}]}"#;
+        let ok: &'static str = Box::leak(
+            format!(
+                "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                body.len()
+            )
+            .into_boxed_str(),
+        );
+        let messages = read(ok).unwrap().unwrap();
+        assert_eq!(messages.unread, 1);
+        assert_eq!(messages.messages[0].id, Uuid::from_u128(7));
+        let older =
+            read("HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
+        assert_eq!(older.unwrap(), None);
+        let failed = read(
+            "HTTP/1.1 500 Internal Server Error\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+        );
+        assert_eq!(failed.unwrap_err().status(), Some(500));
+    }
+
     /// One request as the fake API saw it: request line and body.
     type Seen = Arc<Mutex<Vec<(String, String)>>>;
 
@@ -1557,7 +1938,7 @@ mod tests {
                 ["POST", path] if path.ends_with("/request") => {
                     ("201 Created", r#"{"request":"pending"}"#.to_owned())
                 }
-                ["POST", path] if path.ends_with("/reports") => (
+                ["POST", path] if path.ends_with("/reports") || path.ends_with("/flags") => (
                     "201 Created",
                     r#"{"id":"00000000-0000-0000-0000-000000000004","created_at":"2026-11-10T10:00:00Z"}"#
                         .to_owned(),
@@ -1565,6 +1946,16 @@ mod tests {
                 [_, path] if path.ends_with("/listing") => (
                     "200 OK",
                     r#"{"listed":true,"description":"Filme.","language":"de","join_mode":"open","delisted":false,"listed_at":"2026-11-10T10:00:00Z"}"#
+                        .to_owned(),
+                ),
+                ["GET", path] if path.ends_with("/flags") => (
+                    "200 OK",
+                    r#"{"total":1,"flags":[{"id":"00000000-0000-0000-0000-000000000008","message_id":"00000000-0000-0000-0000-000000000006","channel_id":"00000000-0000-0000-0000-000000000002","reporter":{"id":"00000000-0000-0000-0000-000000000003","name":"Kai"},"reason":"spam","details":"","created_at":"2026-11-10T10:00:00Z","message_exists":false,"snapshot":{"message_id":"00000000-0000-0000-0000-000000000006","author":{"id":"00000000-0000-0000-0000-000000000007","name":"Jonas","avatar_url":null},"content":"Kauft Uhren!","attachments":["uhr.png"],"created_at":"2026-11-10T09:00:00Z","edited_at":null,"server":{"id":"00000000-0000-0000-0000-000000000001","name":"Wohnzimmer"},"channel":{"id":"00000000-0000-0000-0000-000000000002","name":"allgemein"}}}]}"#
+                        .to_owned(),
+                ),
+                ["GET", "/api/report-notices"] => (
+                    "200 OK",
+                    r#"[{"id":"00000000-0000-0000-0000-000000000009","target_kind":"server","target_name":"Filmclub","created_at":"2026-11-10T10:00:00Z"}]"#
                         .to_owned(),
                 ),
                 ["GET", path] if path.ends_with("/join-requests") => (
@@ -1595,6 +1986,31 @@ mod tests {
                 http.report_listing(server, &report).await.unwrap().id,
                 Uuid::from_u128(4)
             );
+            assert_eq!(
+                http.report_message(message, &report).await.unwrap().id,
+                Uuid::from_u128(4)
+            );
+            assert_eq!(
+                http.report_user(kai, &report).await.unwrap().id,
+                Uuid::from_u128(4)
+            );
+            assert_eq!(
+                http.flag_message(message, &report).await.unwrap().id,
+                Uuid::from_u128(4)
+            );
+            let flags = http.flags(server).await.unwrap();
+            assert_eq!(flags.total, 1);
+            assert_eq!(flags.flags[0].reporter.as_ref().unwrap().name, "Kai");
+            assert!(!flags.flags[0].message_exists);
+            assert_eq!(flags.flags[0].snapshot.author.name, "Jonas");
+            assert_eq!(
+                flags.flags[0].snapshot.channel.name.as_deref(),
+                Some("allgemein")
+            );
+            http.flag_done(Uuid::from_u128(8)).await.unwrap();
+            let notices = http.report_notices().await.unwrap();
+            assert_eq!(notices[0].target_kind, ReportTargetKind::Server);
+            http.dismiss_report_notice(notices[0].id).await.unwrap();
             assert!(http.listing_settings(server).await.unwrap().listed);
             let form = ListingSettingsBody {
                 listed: true,
@@ -1627,6 +2043,28 @@ mod tests {
                 format!("POST /api/servers/{s}/reports"),
                 r#"{"reason":"other","details":"Werbung"}"#,
             ),
+            (
+                format!("POST /api/messages/{m}/reports"),
+                r#"{"reason":"other","details":"Werbung"}"#,
+            ),
+            (
+                format!("POST /api/users/{u}/reports"),
+                r#"{"reason":"other","details":"Werbung"}"#,
+            ),
+            (
+                format!("POST /api/messages/{m}/flags"),
+                r#"{"reason":"other","details":"Werbung"}"#,
+            ),
+            (format!("GET /api/servers/{s}/flags"), ""),
+            (
+                "POST /api/flags/00000000-0000-0000-0000-000000000008/done".to_owned(),
+                "",
+            ),
+            ("GET /api/report-notices".to_owned(), ""),
+            (
+                "DELETE /api/report-notices/00000000-0000-0000-0000-000000000009".to_owned(),
+                "",
+            ),
             (format!("GET /api/servers/{s}/listing"), ""),
             (
                 format!("PUT /api/servers/{s}/listing"),
@@ -1649,6 +2087,376 @@ mod tests {
                 format!("PATCH /api/messages/{m}"),
                 r#"{"attachment_descriptions":{"00000000-0000-0000-0000-000000000005":null}}"#,
             ),
+        ];
+        let seen = seen.lock();
+        assert_eq!(seen.len(), expected.len(), "{seen:?}");
+        for ((line, body), (want_line, want_body)) in seen.iter().zip(expected) {
+            assert_eq!(line, &format!("{want_line} HTTP/1.1"));
+            assert_eq!(body, want_body, "{line}");
+        }
+    }
+
+    /// The audit log (GEL-140): the filters set go in the query, the next
+    /// page asks with `before` = the last `next`; an entry this client
+    /// cannot read is left out. A kick or ban sends its reason trimmed, a
+    /// blank one not at all; a ban also how far back the member's messages
+    /// go (GEL-118).
+    #[test]
+    fn the_audit_log_pages_and_moderation_sends_its_reason() {
+        let runtime = tokio::runtime::Runtime::new().unwrap();
+        let (base, seen) = fake_api(|line| {
+            if !line.starts_with("GET ") {
+                return ("204 No Content", String::new());
+            }
+            let next = if line.contains("before=") {
+                serde_json::Value::Null
+            } else {
+                serde_json::json!(73)
+            };
+            let body = serde_json::json!({
+                "entries": [
+                    {
+                        "id": 123, "action": "channel.update",
+                        "actor": {"id": Uuid::from_u128(4), "name": "Ada", "avatar_url": null},
+                        "user": null,
+                        "target": {"id": null, "name": "chat"},
+                        "changes": {
+                            "name": {"old": "allgemein", "new": "chat"},
+                            "roles": {"old": [], "new": ["Mods"]},
+                            "limited": {"old": false, "new": true}
+                        },
+                        "reason": null, "created_at": "2026-12-16T10:00:00Z"
+                    },
+                    {"id": "broken"}
+                ],
+                "next": next,
+            });
+            ("200 OK", body.to_string())
+        });
+        let http = Http::new(&base).unwrap();
+        let (server, ada) = (Uuid::from_u128(1), Uuid::from_u128(4));
+        runtime.block_on(async {
+            let first = http.audit(server, &AuditQuery::default()).await.unwrap();
+            assert_eq!(first.next, Some(73));
+            assert_eq!(first.entries.len(), 1, "the broken entry is left out");
+            let e = &first.entries[0];
+            assert_eq!(e.action, "channel.update");
+            assert_eq!(e.actor.as_ref().map(|a| a.name.as_str()), Some("Ada"));
+            let changes = e.changes.as_ref().unwrap();
+            assert_eq!(changes["name"].new, Some(AuditValue::Text("chat".into())));
+            assert_eq!(changes["roles"].old, Some(AuditValue::List(vec![])));
+            assert_eq!(changes["limited"].new, Some(AuditValue::Bool(true)));
+            let q = AuditQuery {
+                actor: Some(ada),
+                kind: Some(AuditKind::Channel),
+                before: first.next,
+            };
+            assert_eq!(http.audit(server, &q).await.unwrap().next, None);
+            http.kick(server, ada, Some("  Spam  ")).await.unwrap();
+            http.ban(server, ada, Some(" "), DeleteMessages::None)
+                .await
+                .unwrap();
+            http.ban(server, ada, Some(" Spam "), DeleteMessages::LastDay)
+                .await
+                .unwrap();
+            http.ban(server, ada, None, DeleteMessages::LastWeek)
+                .await
+                .unwrap();
+        });
+        let s = "00000000-0000-0000-0000-000000000001";
+        let u = "00000000-0000-0000-0000-000000000004";
+        let expected = [
+            (format!("GET /api/servers/{s}/audit"), String::new()),
+            (
+                format!("GET /api/servers/{s}/audit?actor={u}&kind=channel&before=73"),
+                String::new(),
+            ),
+            (
+                format!("POST /api/servers/{s}/kick"),
+                format!(r#"{{"user_id":"{u}","reason":"Spam"}}"#),
+            ),
+            (
+                format!("POST /api/servers/{s}/ban"),
+                format!(r#"{{"user_id":"{u}","delete_messages_seconds":0}}"#),
+            ),
+            (
+                format!("POST /api/servers/{s}/ban"),
+                format!(r#"{{"user_id":"{u}","reason":"Spam","delete_messages_seconds":86400}}"#),
+            ),
+            (
+                format!("POST /api/servers/{s}/ban"),
+                format!(r#"{{"user_id":"{u}","delete_messages_seconds":604800}}"#),
+            ),
+        ];
+        let seen = seen.lock();
+        assert_eq!(seen.len(), expected.len(), "{seen:?}");
+        for ((line, body), (want_line, want_body)) in seen.iter().zip(expected) {
+            assert_eq!(line, &format!("{want_line} HTTP/1.1"));
+            assert_eq!(body, &want_body, "{line}");
+        }
+    }
+
+    /// GEL-113: a timeout is a PUT of its length and the trimmed reason (a
+    /// blank one is left out) that answers the end; lifting is a DELETE.
+    #[test]
+    fn a_timeout_is_put_and_lifted() {
+        let runtime = tokio::runtime::Runtime::new().unwrap();
+        let (base, seen) = fake_api(|line| {
+            if line.starts_with("PUT ") {
+                (
+                    "200 OK",
+                    r#"{"timeout_until":"2026-12-16T15:00:00Z"}"#.to_owned(),
+                )
+            } else {
+                ("204 No Content", String::new())
+            }
+        });
+        let http = Http::new(&base).unwrap();
+        let (server, ada) = (Uuid::from_u128(1), Uuid::from_u128(4));
+        runtime.block_on(async {
+            let set = http
+                .timeout(server, ada, 600, Some("  Spam  "))
+                .await
+                .unwrap();
+            assert_eq!(
+                set.timeout_until,
+                "2026-12-16T15:00:00Z".parse::<Timestamp>().unwrap()
+            );
+            http.timeout(server, ada, 60, Some(" ")).await.unwrap();
+            http.lift_timeout(server, ada).await.unwrap();
+        });
+        let path = "/api/servers/00000000-0000-0000-0000-000000000001/members/\
+                    00000000-0000-0000-0000-000000000004/timeout";
+        let expected = [
+            (
+                format!("PUT {path}"),
+                r#"{"seconds":600,"reason":"Spam"}"#.to_owned(),
+            ),
+            (format!("PUT {path}"), r#"{"seconds":60}"#.to_owned()),
+            (format!("DELETE {path}"), String::new()),
+        ];
+        let seen = seen.lock();
+        assert_eq!(seen.len(), expected.len(), "{seen:?}");
+        for ((line, body), (want_line, want_body)) in seen.iter().zip(expected) {
+            assert_eq!(line, &format!("{want_line} HTTP/1.1"));
+            assert_eq!(body, &want_body, "{line}");
+        }
+    }
+
+    /// A bulk ban or kick (GEL-121) sends every id, the trimmed reason and,
+    /// for a ban, how far back messages go, and reads who was refused.
+    #[test]
+    fn bulk_moderation_sends_the_ids_and_reads_the_refused() {
+        let runtime = tokio::runtime::Runtime::new().unwrap();
+        let (base, seen) = fake_api(|line| {
+            let (done, refused) = (
+                "00000000-0000-0000-0000-000000000004",
+                "00000000-0000-0000-0000-000000000005",
+            );
+            let body = if line.contains("/bans ") {
+                format!(r#"{{"banned":["{done}"],"refused":["{refused}"]}}"#)
+            } else {
+                format!(r#"{{"kicked":["{done}"],"refused":[]}}"#)
+            };
+            ("200 OK", body)
+        });
+        let http = Http::new(&base).unwrap();
+        let server = Uuid::from_u128(1);
+        let users = [Uuid::from_u128(4), Uuid::from_u128(5)];
+        runtime.block_on(async {
+            let banned = http
+                .ban_many(server, &users, Some(" Spam "), DeleteMessages::LastHour)
+                .await
+                .unwrap();
+            assert_eq!(banned.banned, [users[0]]);
+            assert_eq!(banned.refused, [users[1]]);
+            let kicked = http.kick_many(server, &users, Some(" ")).await.unwrap();
+            assert_eq!(kicked.kicked, [users[0]]);
+            assert!(kicked.refused.is_empty());
+        });
+        let (s, a, b) = (
+            "00000000-0000-0000-0000-000000000001",
+            "00000000-0000-0000-0000-000000000004",
+            "00000000-0000-0000-0000-000000000005",
+        );
+        let expected = [
+            (
+                format!("POST /api/servers/{s}/bans HTTP/1.1"),
+                format!(
+                    r#"{{"user_ids":["{a}","{b}"],"reason":"Spam","delete_messages_seconds":3600}}"#
+                ),
+            ),
+            (
+                format!("POST /api/servers/{s}/kicks HTTP/1.1"),
+                format!(r#"{{"user_ids":["{a}","{b}"]}}"#),
+            ),
+        ];
+        assert_eq!(*seen.lock(), expected);
+    }
+
+    /// "Alle aktiven Einladungslinks widerrufen" (GEL-121) lists the links,
+    /// revokes each and counts them; one gone meanwhile is no failure.
+    #[test]
+    fn revoking_all_links_revokes_each_listed_one() {
+        let runtime = tokio::runtime::Runtime::new().unwrap();
+        let (base, seen) = fake_api(|line| {
+            if line.starts_with("GET ") {
+                let invite = |code: &str| {
+                    serde_json::json!({
+                        "code": code, "server_id": Uuid::from_u128(1),
+                        "created_by": Uuid::from_u128(4), "creator_name": "Ada",
+                        "creator_avatar_url": null, "uses": 0, "max_uses": null,
+                        "expires_at": null, "created_at": "2026-12-01T10:00:00Z"
+                    })
+                };
+                let list = serde_json::json!([invite("abc123"), invite("gone99")]);
+                return ("200 OK", list.to_string());
+            }
+            if line.contains("gone99") {
+                return (
+                    "404 Not Found",
+                    r#"{"error":"not_found","message":"x"}"#.to_owned(),
+                );
+            }
+            ("204 No Content", String::new())
+        });
+        let http = Http::new(&base).unwrap();
+        let revoked = runtime
+            .block_on(http.revoke_all_invites(Uuid::from_u128(1)))
+            .unwrap();
+        assert_eq!(revoked, 1);
+        let lines: Vec<String> = seen.lock().iter().map(|(l, _)| l.clone()).collect();
+        assert_eq!(
+            lines,
+            [
+                "GET /api/servers/00000000-0000-0000-0000-000000000001/invites HTTP/1.1",
+                "DELETE /api/invites/abc123 HTTP/1.1",
+                "DELETE /api/invites/gone99 HTTP/1.1",
+            ]
+        );
+    }
+
+    /// Voice moderation (GEL-145): each action's route and body, a mute
+    /// with only the flag it changes, and the destinations read.
+    #[test]
+    fn voice_moderation_goes_to_its_routes() {
+        let runtime = tokio::runtime::Runtime::new().unwrap();
+        let (base, seen) = fake_api(|line| {
+            if line.starts_with("GET ") {
+                let body = serde_json::json!({"channel_ids": [Uuid::from_u128(3)]});
+                ("200 OK", body.to_string())
+            } else if line.contains("/voice/mute") {
+                ("200 OK", r#"{"muted":true,"deafened":false}"#.into())
+            } else {
+                ("204 No Content", String::new())
+            }
+        });
+        let http = Http::new(&base).unwrap();
+        let (server, ada, kino) = (Uuid::from_u128(1), Uuid::from_u128(4), Uuid::from_u128(3));
+        runtime.block_on(async {
+            http.voice_disconnect(server, ada).await.unwrap();
+            http.voice_move(server, ada, kino).await.unwrap();
+            let state = http
+                .voice_mute(server, ada, Some(true), None)
+                .await
+                .unwrap();
+            assert_eq!(
+                state,
+                VoiceMute {
+                    muted: true,
+                    deafened: false
+                }
+            );
+            http.voice_mute(server, ada, None, Some(false))
+                .await
+                .unwrap();
+            assert_eq!(http.voice_destinations(server, ada).await.unwrap(), [kino]);
+        });
+        let s = "00000000-0000-0000-0000-000000000001";
+        let u = "00000000-0000-0000-0000-000000000004";
+        let c = "00000000-0000-0000-0000-000000000003";
+        let expected = [
+            (
+                format!("POST /api/servers/{s}/voice/disconnect"),
+                format!(r#"{{"user_id":"{u}"}}"#),
+            ),
+            (
+                format!("POST /api/servers/{s}/voice/move"),
+                format!(r#"{{"channel_id":"{c}","user_id":"{u}"}}"#),
+            ),
+            (
+                format!("POST /api/servers/{s}/voice/mute"),
+                format!(r#"{{"muted":true,"user_id":"{u}"}}"#),
+            ),
+            (
+                format!("POST /api/servers/{s}/voice/mute"),
+                format!(r#"{{"deafened":false,"user_id":"{u}"}}"#),
+            ),
+            (
+                format!("GET /api/servers/{s}/voice/destinations?user_id={u}"),
+                String::new(),
+            ),
+        ];
+        let seen = seen.lock();
+        assert_eq!(seen.len(), expected.len(), "{seen:?}");
+        for ((line, body), (want_line, want_body)) in seen.iter().zip(expected) {
+            assert_eq!(line, &format!("{want_line} HTTP/1.1"));
+            assert_eq!(body, &want_body, "{line}");
+        }
+    }
+
+    /// GEL-157: a pause of every way in is a PUT of its hours (`null`: no
+    /// end) and whether direct messages pause too, answering the pause;
+    /// resuming is a DELETE.
+    #[test]
+    fn a_pause_of_joins_is_put_and_resumed() {
+        let runtime = tokio::runtime::Runtime::new().unwrap();
+        let (base, seen) = fake_api(|line| {
+            if line.starts_with("PUT ") {
+                (
+                    "200 OK",
+                    r#"{"until":"2026-12-16T15:00:00Z","dms":true}"#.to_owned(),
+                )
+            } else {
+                ("204 No Content", String::new())
+            }
+        });
+        let http = Http::new(&base).unwrap();
+        let server = Uuid::from_u128(1);
+        runtime.block_on(async {
+            let pause = http
+                .pause_joins(
+                    server,
+                    PauseJoins {
+                        hours: Some(6),
+                        dms: true,
+                    },
+                )
+                .await
+                .unwrap();
+            assert_eq!(
+                pause,
+                JoinsPause {
+                    until: Some("2026-12-16T15:00:00Z".parse::<Timestamp>().unwrap()),
+                    dms: true
+                }
+            );
+            http.pause_joins(
+                server,
+                PauseJoins {
+                    hours: None,
+                    dms: false,
+                },
+            )
+            .await
+            .unwrap();
+            http.resume_joins(server).await.unwrap();
+        });
+        let path = "/api/servers/00000000-0000-0000-0000-000000000001/joins-pause";
+        let expected = [
+            (format!("PUT {path}"), r#"{"hours":6,"dms":true}"#),
+            (format!("PUT {path}"), r#"{"hours":null,"dms":false}"#),
+            (format!("DELETE {path}"), ""),
         ];
         let seen = seen.lock();
         assert_eq!(seen.len(), expected.len(), "{seen:?}");

@@ -6,6 +6,7 @@ import {
   sumBadges,
   type Badge,
 } from "./notifyLevel.ts";
+import { useOperatorUnread } from "../operatorMessages/queries.ts";
 import { useMuteClock } from "./notificationSettings.ts";
 import { useReadState, useReadingChannel } from "./readState.ts";
 
@@ -19,7 +20,9 @@ export type BadgeScope = {
 };
 
 /** The badge of one conversation, a whole server or all direct messages
- * (notifyLevel.ts): muted ones and the one being read count for nothing. */
+ * (notifyLevel.ts): muted ones and the one being read count for nothing.
+ * The operators' unread official messages count as direct messages
+ * (GEL-191). */
 export function useBadge({
   channelId,
   serverId,
@@ -29,7 +32,8 @@ export function useBadge({
   const reading = useReadingChannel();
   const now = useMuteClock();
   const { data } = useReadState();
-  return sumBadges(
+  const official = useOperatorUnread();
+  const badge = sumBadges(
     (data ?? [])
       .filter((row) => !except?.has(row.channel_id))
       .filter((row) =>
@@ -41,6 +45,9 @@ export function useBadge({
       )
       .map((row) => badgeOf(row, reading, now)),
   );
+  return dms && !channelId
+    ? { ...badge, count: badge.count + official }
+    : badge;
 }
 
 /** Every conversation's badge, by channel id. */

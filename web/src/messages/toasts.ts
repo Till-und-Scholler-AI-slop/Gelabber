@@ -22,6 +22,9 @@ export type MessageToast = {
   mentioned?: boolean;
   /** From a voice channel's chat: opening it opens the chat there. */
   voiceChat?: boolean;
+  /** An official message from the operators (GEL-191): opening it opens
+   * their page, `/d/operator`, not a direct message's. */
+  operator?: boolean;
   /** Shown over the stage of its voice channel, whose page is open with
    * the chat closed (VoiceChat.tsx), not with the other toasts. It holds,
    * counts and leaves as they do. */

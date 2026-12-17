@@ -447,7 +447,7 @@ fn a_queue_frame_sets_the_count() {
     let count = client.with_state(|s| s.join_requests.get(&home).copied());
     assert_eq!(
         count,
-        Some(crate::store::JoinRequestCount {
+        Some(crate::store::QueueCount {
             pending: 3,
             changes: 2
         })
@@ -458,6 +458,53 @@ fn a_queue_frame_sets_the_count() {
     // A server that goes takes its count along.
     client.write(|s| s.forget_server(home));
     assert!(client.with_state(|s| s.join_requests.is_empty()));
+}
+
+/// `fl` sets a server's open-flag count, as `jq` does, without a toast;
+/// `rh` adds its notice first in the list and toasts it once, even when
+/// the frame comes twice (GEL-136).
+#[test]
+fn report_frames_set_the_flag_count_and_add_a_notice() {
+    let _de = gelabber_i18n::on_this_thread(gelabber_i18n::Locale::De);
+    let (url, seen) = broken_server();
+    let client = Client::new(&url).unwrap();
+    signed_in(&client, Uuid::from_u128(5));
+    let home = Uuid::from_u128(7);
+    client.on_gateway(GatewayEvent::Frame(ServerFrame::Flags { s: home, n: 2 }));
+    assert_eq!(
+        client.with_state(|s| s.flags.get(&home).copied()),
+        Some(crate::store::QueueCount {
+            pending: 2,
+            changes: 1
+        })
+    );
+    assert!(client.take_notices().is_empty());
+
+    let notice = |id: u128, kind: &str, name: &str| -> ReportNotice {
+        serde_json::from_value(serde_json::json!({
+            "id": Uuid::from_u128(id), "target_kind": kind, "target_name": name,
+            "created_at": "2026-12-16T10:00:00Z"
+        }))
+        .unwrap()
+    };
+    client.write(|s| s.report_notices = vec![notice(20, "server", "Filmclub")]);
+    let handled = notice(21, "message", "Jonas");
+    for _ in 0..2 {
+        client.on_gateway(GatewayEvent::Frame(ServerFrame::ReportHandled {
+            n: handled.clone(),
+        }));
+    }
+    let ids: Vec<Uuid> = client.with_state(|s| s.report_notices.iter().map(|n| n.id).collect());
+    assert_eq!(ids, [Uuid::from_u128(21), Uuid::from_u128(20)]);
+    let toasts = client.take_notices();
+    assert!(
+        matches!(toasts.as_slice(), [Notice::Info(text)]
+            if text == "Deine Meldung zur Nachricht von Jonas wurde bearbeitet."),
+        "{toasts:?}"
+    );
+    assert!(seen.lock().is_empty(), "{:?}", seen.lock());
+    client.write(|s| s.forget_server(home));
+    assert!(client.with_state(|s| s.flags.is_empty()));
 }
 
 /// A fake API: the session route hands out a CSRF token, `answer`
@@ -602,6 +649,8 @@ fn a_member_permissions_refusal_is_said_unless_a_newer_write_was_taken() {
         retry_after: None,
         request_id: None,
         scope: None,
+        limit: None,
+        measure: None,
     };
     let said = |client: &Client| {
         client
@@ -1355,6 +1404,80 @@ fn only_the_asked_join_takes_the_call_over_and_a_move_sends_no_leave() {
     );
 }
 
+/// GEL-145: a moderator's `vr` lets this device's seat go without a
+/// leave and says why; a rejoin is not held back, and a `vr` for a seat
+/// this device no longer holds says nothing.
+#[test]
+fn a_moderator_taking_the_seat_sends_no_leave_and_says_so() {
+    let client = Client::new("http://127.0.0.1:1").unwrap();
+    let sent = Arc::new(parking_lot::Mutex::new(Vec::new()));
+    let tap = sent.clone();
+    client.set_frame_tap(Some(Arc::new(move |frame: &ClientFrame| {
+        if let ClientFrame::Sig { t, c, .. } = frame {
+            tap.lock().push((*t, *c));
+        }
+    })));
+    let wait_for = |count: usize| {
+        let start = std::time::Instant::now();
+        while sent.lock().len() < count {
+            assert!(
+                start.elapsed() < Duration::from_secs(5),
+                "{:?}",
+                sent.lock()
+            );
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    };
+    let (server, sofa, kino) = (Uuid::from_u128(1), Uuid::from_u128(2), Uuid::from_u128(3));
+    let voice = |id: Uuid, name: &str| {
+        serde_json::json!({"id": id, "server_id": server, "limited": false,
+            "role_ids": [], "category_id": null, "name": name, "kind": "voice",
+            "created_at": "2026-10-01T00:00:00Z"})
+    };
+    let detail: ServerDetail = serde_json::from_value(serde_json::json!({
+        "id": server, "name": "Filmclub", "owner_id": Uuid::from_u128(9), "icon_url": null,
+        "created_at": "2026-10-01T00:00:00Z", "role": "member",
+        "permissions": [], "member_permissions": [], "blocked": false,
+        "categories": [], "members": [], "roles": [],
+        "channels": [voice(sofa, "Sofa"), voice(kino, "Kino")],
+    }))
+    .unwrap();
+    client.write(|s| {
+        s.server_details.insert(server, detail);
+    });
+    let removed = |c, to| GatewayEvent::Frame(ServerFrame::VoiceRemoved { s: server, c, to });
+
+    client.voice_join(server, sofa);
+    wait_for(1);
+    // Not this device's seat: nothing changes.
+    client.on_gateway(removed(kino, None));
+    client.on_gateway(removed(sofa, None));
+    let start = std::time::Instant::now();
+    while client.with_state(|s| s.voice_self.channel.is_some()) {
+        assert!(start.elapsed() < Duration::from_secs(5), "the seat goes");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    assert!(!client.with_state(|s| s.voice_moved), "a rejoin may follow");
+    // Moved: the call joins the new room after the seat went, no leave.
+    client.voice_join(server, sofa);
+    wait_for(2);
+    client.on_gateway(removed(sofa, Some(kino)));
+    client.voice_join(server, kino);
+    wait_for(3);
+    std::thread::sleep(Duration::from_millis(50));
+    assert_eq!(
+        *sent.lock(),
+        [(SigKind::J, sofa), (SigKind::J, sofa), (SigKind::J, kino)]
+    );
+    assert_eq!(
+        client.take_notices(),
+        [
+            Notice::Info(gelabber_i18n::voice::moderator_disconnected_you("Sofa")),
+            Notice::Info(gelabber_i18n::voice::moderator_moved_you("Kino")),
+        ]
+    );
+}
+
 /// A watch between a dropped socket and the next one's join is not sent:
 /// the gateway would refuse it as a failed join. The call resends its
 /// watches once the join is confirmed.
@@ -1784,4 +1907,58 @@ fn a_read_that_left_before_the_server_was_forgotten_does_not_bring_it_back() {
             "it is listed again"
         );
     });
+}
+
+/// The instance caps a send or an edit met are said in one notice
+/// (GEL-154); a send without them says nothing.
+#[test]
+fn dropped_mentions_are_said_after_a_send_and_an_edit() {
+    let (url, _) = routes(|line| {
+        let message = |content: &str, dropped: &str| {
+            format!(
+                r#"{{"id":"00000000-0000-0000-0000-000000000009","channel_id":"00000000-0000-0000-0000-000000000005","author":{{"id":"00000000-0000-0000-0000-000000000001","name":"Ich"}},"content":"{content}","created_at":"2026-11-01T00:00:00Z","edited_at":null,"revision":1,"created_order":1{dropped}}}"#
+            )
+        };
+        if line.starts_with("POST /api/channels/") {
+            (
+                "201 Created",
+                message("@everyone", r#","dropped_mentions":["everyone"]"#),
+            )
+        } else if line.starts_with("PATCH /api/messages/") {
+            (
+                "200 OK",
+                message("viele", r#","dropped_mentions":["everyone","named"]"#),
+            )
+        } else {
+            ("200 OK", message("still", ""))
+        }
+    });
+    let client = Client::new(&url).unwrap();
+    let dm = Uuid::from_u128(5);
+    signed_in(&client, dm);
+    client.send_message(dm, "@everyone", None);
+    wait("the send", || {
+        client.with_state(|s| s.channels[&dm].pending.is_empty())
+    });
+    wait("its notice", || !client.inner.notices.lock().is_empty());
+    assert_eq!(
+        client.take_notices(),
+        [Notice::Info(
+            gelabber_i18n::chat::send_dropped_everyone().into()
+        )]
+    );
+    client.edit_message(Uuid::from_u128(9), "viele");
+    wait("the edit", || {
+        client.with_state(|s| {
+            s.op("edit:00000000-0000-0000-0000-000000000009") == Some(&OpState::Done)
+        })
+    });
+    assert_eq!(
+        client.take_notices(),
+        [Notice::Info(format!(
+            "{} {}",
+            gelabber_i18n::chat::send_dropped_named(),
+            gelabber_i18n::chat::send_dropped_everyone()
+        ))]
+    );
 }

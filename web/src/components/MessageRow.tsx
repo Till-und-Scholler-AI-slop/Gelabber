@@ -76,11 +76,14 @@ import { plainText } from "../messages/markdown.ts";
 import {
   AttemptActionsContext,
   AuthorColors,
+  BanAuthor,
   ConversationPath,
+  FlagsToModerators,
   JumpTo,
 } from "./messagePaneContext.ts";
 import { RoleName } from "./RoleDot.tsx";
 import { copyLink } from "./copyLink.ts";
+import { openReport } from "../reports/reportTarget.ts";
 import { InviteCards } from "./InviteCard.tsx";
 import { formatClock, formatFull, formatWhen } from "./messageTime.ts";
 import { translate, useT } from "../i18n/catalog.ts";
@@ -97,6 +100,8 @@ type MessageRowProps = {
   /** May add reactions (`add_reactions`); independent of `canSend`. */
   canReact: boolean;
   canDelete: boolean;
+  /** `manage_messages` in a server: takes away others' reactions (GEL-149). */
+  canModerate?: boolean;
   /** A role preview (GEL-110): nothing in the row changes anything, not
    * even the user's own reactions, messages or alt texts. */
   readOnly?: boolean;
@@ -168,6 +173,7 @@ function MessageRowContent({
   canSend: sends,
   canReact: reacts,
   canDelete: deletes,
+  canModerate: moderates = false,
   readOnly = false,
   attempt,
   onEdit,
@@ -176,6 +182,7 @@ function MessageRowContent({
   const canSend = sends && !readOnly;
   const canReact = reacts && !readOnly;
   const canDelete = deletes && !readOnly;
+  const canModerate = moderates && !readOnly;
   const t = useT(chat);
   const tc = useT(common);
   const pending = isPendingId(message.id);
@@ -344,6 +351,18 @@ function MessageRowContent({
   const showEdit = mine && canSend && !pending && !editing && !gif;
   const offerReactions = canReact && !pending && !editing;
   const canReply = canSend && !pending && !editing;
+  // Someone else's message goes to the operator (GEL-131); a role preview
+  // changes nothing, so it files nothing either.
+  const canReport = !mine && !readOnly && !pending && !editing;
+  const flags = useContext(FlagsToModerators);
+  const canFlag = canReport && flags;
+  // An author who left the server (not in its member list) is banned from
+  // here; a member's row keeps its menu as it was (GEL-121).
+  const banAuthor = useContext(BanAuthor);
+  const canBanAuthor =
+    banAuthor !== null &&
+    canReport &&
+    !members.some((member) => member.id === message.author.id);
   const reply = asReply(message.reply);
   const [reactionSlot, setReactionSlot] = useState<HTMLSpanElement | null>(
     null,
@@ -371,6 +390,29 @@ function MessageRowContent({
           copyLink: conversation
             ? () => void copyLink(conversation, message.id)
             : undefined,
+          flag: canFlag
+            ? () =>
+                openReport({
+                  kind: "flag",
+                  id: message.id,
+                  author: { id: message.author.id, name: message.author.name },
+                  excerpt:
+                    fromWire(message.content, members, roles) ||
+                    message.attachments.map((file) => file.filename).join(", "),
+                })
+            : undefined,
+          report: canReport
+            ? () =>
+                openReport({
+                  kind: "message",
+                  id: message.id,
+                  author: { id: message.author.id, name: message.author.name },
+                })
+            : undefined,
+          banAuthor: canBanAuthor
+            ? () =>
+                banAuthor({ id: message.author.id, name: message.author.name })
+            : undefined,
           remove: showDelete ? onDelete : undefined,
         };
   const hasMenu =
@@ -380,6 +422,7 @@ function MessageRowContent({
       canReply ||
       showEdit ||
       showDelete ||
+      canReport ||
       conversation !== null ||
       Boolean(message.content));
   const myReactions = message.reactions
@@ -599,6 +642,7 @@ function MessageRowContent({
           <ReactionBar
             message={message}
             canReact={canReact}
+            canModerate={canModerate}
             readOnly={readOnly}
             reaction={reaction}
             addSlot={reactionSlot}
@@ -750,6 +794,7 @@ function MessageRowContent({
           <ReactionBar
             message={message}
             canReact={canReact}
+            canModerate={canModerate}
             readOnly={readOnly}
             reaction={reaction}
             addSlot={reactionSlot}

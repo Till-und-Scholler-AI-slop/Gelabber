@@ -88,6 +88,8 @@ impl Client {
                         retry_after: None,
                         request_id: None,
                         scope: None,
+                        limit: None,
+                        measure: None,
                     });
                 }
                 match target {
@@ -382,5 +384,7 @@ fn owns_servers() -> ApiError {
         retry_after: None,
         request_id: None,
         scope: None,
+        limit: None,
+        measure: None,
     }
 }

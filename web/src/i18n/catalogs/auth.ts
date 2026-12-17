@@ -102,6 +102,20 @@ export const auth = defineCatalog(
       "Du kannst dir „Server verwalten“ nicht selbst wegnehmen.",
     "error.administratorOwnerOnly":
       "Nur der Inhaber kann „Administrator“ vergeben oder wegnehmen.",
+    "error.tooManyMentions":
+      "Dieser Server erlaubt höchstens {limit} Erwähnungen pro Nachricht.",
+    // Only if the refusal came without its `limit`.
+    "error.mentionLimit":
+      "Diese Nachricht hat mehr Erwähnungen, als dieser Server erlaubt.",
+    "error.nameBlocked": "Dein Name ist auf diesem Server nicht erlaubt.",
+    // Only if the refusal came without its `until` (GEL-113).
+    "error.timedOut": "Du hast auf diesem Server eine Auszeit.",
+    // Only if the refusal came without its `until` (GEL-157).
+    "error.waitingPeriod": "Du kannst auf diesem Server bald schreiben.",
+    "error.joinsPaused":
+      "Dieser Server nimmt gerade keine neuen Mitglieder auf.",
+    "error.dmsPaused":
+      "Neue Direktnachrichten sind auf einem Server, den ihr teilt, gerade pausiert.",
 
     // Field names inside field messages (auth/rules.ts `FIELD_LABEL`).
     "fieldLabel.email": "E-Mail-Adresse",
@@ -133,6 +147,7 @@ export const auth = defineCatalog(
     "fieldLabel.roles": "Rollen",
     "fieldLabel.roleIds": "Zugriff",
     "fieldLabel.invitation": "Einladungscode",
+    "fieldLabel.blockedNameWords": "Gesperrte Wörter in Namen",
     "fieldLabel.details": "Details",
     "fieldLabel.reason": "Grund",
     "fieldLabel.description": "Beschreibung",
@@ -145,12 +160,16 @@ export const auth = defineCatalog(
     "fieldError.passwordTooShort": "Mindestens {min} Zeichen.",
     "fieldError.tooShort": "{label}: zu kurz.",
     "fieldError.fileEmpty": "Die Datei ist leer.",
-    "fieldError.fileTooLarge": "Die Datei ist zu groß (max. 25 MB).",
+    "fieldError.fileTooLarge": "Die Datei ist zu groß (max. {max}).",
+    "fieldError.fileTooLargeForServer":
+      "Die Datei ist größer, als dieser Server erlaubt.",
     "fieldError.tooManyFiles": "Höchstens 10 Dateien pro Nachricht.",
     "fieldError.tooManyPixels":
       "Das Bild hat zu viele Pixel (max. 16384 px pro Seite, 64 Megapixel).",
     "fieldError.tooLong": "{label}: zu lang.",
-    "fieldError.tooLarge": "Alle Dateien zusammen sind zu groß (max. 100 MB).",
+    "fieldError.tooLarge": "Alle Dateien zusammen sind zu groß (max. {max}).",
+    "fieldError.tooLargeForServer":
+      "Alle Dateien zusammen sind größer, als dieser Server erlaubt.",
     "fieldError.mismatch": "Der Inhalt der Datei passt nicht zu ihrem Typ.",
     "fieldError.taken": "Diese E-Mail-Adresse ist schon registriert.",
     "fieldError.wrong": "Das Passwort stimmt nicht.",
@@ -160,6 +179,8 @@ export const auth = defineCatalog(
     "fieldError.unavailable": "GIFs sind auf diesem Server nicht eingerichtet.",
     "fieldError.notEditable": "Ein GIF lässt sich nicht bearbeiten.",
     "fieldError.self": "Das bist du selbst.",
+    "fieldError.notMember":
+      "Nur ein Mitglied, das sich anmelden kann, kann den Server übernehmen.",
     "fieldError.requestLink":
       "In einer Nachrichtenanfrage gehen keine Links. Erst wenn sie angenommen ist.",
     "fieldError.requestMention":
@@ -188,6 +209,17 @@ export const auth = defineCatalog(
       "Eine Nachricht kann höchstens 20 verschiedene Reaktionen haben.",
     "fieldError.roleIdsInvalid":
       "Eine Rolle wurde inzwischen gelöscht. Prüfe die Auswahl und speichere noch einmal.",
+    "fieldError.mentionLimitInvalid":
+      "Gib eine Zahl von 5 bis 100 ein oder lass das Feld leer.",
+    "fieldError.tooManyWords": "Höchstens 100 Wörter.",
+    "fieldError.wordTooLong": "Ein Wort darf höchstens 32 Zeichen haben.",
+    "fieldError.wordInvalid":
+      "Ein Wort enthält Zeichen, die nicht erlaubt sind.",
+    // The end of an operator measure (GEL-176).
+    "fieldError.untilInvalid": "Kein gültiger Zeitpunkt.",
+    "fieldError.untilPast": "Das Ende muss in der Zukunft liegen.",
+    "fieldError.nameReserved":
+      "Namen, die auf „(Operator)“ enden, sind den Betreibern vorbehalten.",
 
     // A rate limit with a known wait (auth/useFormErrors.ts).
     "form.rateLimited": {
@@ -305,6 +337,8 @@ export const auth = defineCatalog(
 
     // /invite/$code
     "invite.loadFailed": "Einladung konnte nicht geladen werden",
+    // The server pauses joins (GEL-157); "Erneut versuchen" stays.
+    "invite.joinsPausedTitle": "Beitritt gerade pausiert",
     "invite.toServers": "Zu deinen Servern",
     "invite.toServer": "Zum Server",
     "invite.join": "Beitreten",
@@ -314,6 +348,18 @@ export const auth = defineCatalog(
     "invite.alreadyMember": "Du bist bereits Mitglied von",
     "invite.invitedTo": "Einladung zu",
     "invite.bannedTitle": "Kein Zutritt",
+    // Under "Kein Zutritt": why, if given, and who can lift it (GEL-118).
+    "invite.bannedReason": "Grund: {reason}",
+    "invite.bannedLift":
+      "Nur die Moderatoren dieses Servers können die Sperre aufheben.",
+    // An operator measure as the person it hits reads it (GEL-176).
+    "measure.reason": "Grund: {reason}",
+    "measure.until": "Bis {date}",
+    "measure.contact": "Wende dich an den Betreiber: <link>{contact}</link>",
+    "measure.contactImprint":
+      "Wende dich an den Betreiber: <link>Impressum</link>",
+    "measure.review":
+      "Um eine Überprüfung zu bitten, antworte auf die E-Mail, die du dazu bekommen hast.",
     "invite.deadTitle": "Einladung nicht nutzbar",
     "invite.notFound":
       "Dieser Einladungslink existiert nicht oder wurde widerrufen.",
@@ -443,6 +489,16 @@ export const auth = defineCatalog(
       "You cannot take “Manage server” away from yourself.",
     "error.administratorOwnerOnly":
       "Only the owner can grant or take away “Administrator”.",
+    "error.tooManyMentions":
+      "This server allows at most {limit} mentions per message.",
+    "error.mentionLimit":
+      "This message has more mentions than this server allows.",
+    "error.nameBlocked": "Your name is not allowed on this server.",
+    "error.timedOut": "You have a timeout on this server.",
+    "error.waitingPeriod": "You can write in this server soon.",
+    "error.joinsPaused": "This server is not accepting new members right now.",
+    "error.dmsPaused":
+      "New direct messages are paused right now in a server you share.",
 
     "fieldLabel.email": "Email address",
     "fieldLabel.password": "Password",
@@ -473,6 +529,7 @@ export const auth = defineCatalog(
     "fieldLabel.roles": "Roles",
     "fieldLabel.roleIds": "Access",
     "fieldLabel.invitation": "Invitation code",
+    "fieldLabel.blockedNameWords": "Blocked words in names",
     "fieldLabel.details": "Details",
     "fieldLabel.reason": "Reason",
     "fieldLabel.description": "Description",
@@ -484,12 +541,16 @@ export const auth = defineCatalog(
     "fieldError.passwordTooShort": "At least {min} characters.",
     "fieldError.tooShort": "{label}: too short.",
     "fieldError.fileEmpty": "The file is empty.",
-    "fieldError.fileTooLarge": "The file is too large (max. 25 MB).",
+    "fieldError.fileTooLarge": "The file is too large (max. {max}).",
+    "fieldError.fileTooLargeForServer":
+      "The file is larger than this server allows.",
     "fieldError.tooManyFiles": "At most 10 files per message.",
     "fieldError.tooManyPixels":
       "The image has too many pixels (max. 16384 px per side, 64 megapixels).",
     "fieldError.tooLong": "{label}: too long.",
-    "fieldError.tooLarge": "All files together are too large (max. 100 MB).",
+    "fieldError.tooLarge": "All files together are too large (max. {max}).",
+    "fieldError.tooLargeForServer":
+      "All files together are larger than this server allows.",
     "fieldError.mismatch": "The file’s content doesn’t match its type.",
     "fieldError.taken": "This email address is already registered.",
     "fieldError.wrong": "The password is wrong.",
@@ -499,6 +560,8 @@ export const auth = defineCatalog(
     "fieldError.unavailable": "GIFs aren’t set up on this server.",
     "fieldError.notEditable": "A GIF can’t be edited.",
     "fieldError.self": "That is you.",
+    "fieldError.notMember":
+      "Only a member who can sign in can take the server over.",
     "fieldError.requestLink":
       "Links can’t go in a message request, only once it is accepted.",
     "fieldError.requestMention": "Mentions can’t go in a message request.",
@@ -525,6 +588,15 @@ export const auth = defineCatalog(
       "A message can have at most 20 different reactions.",
     "fieldError.roleIdsInvalid":
       "A role was deleted in the meantime. Check the selection and save again.",
+    "fieldError.mentionLimitInvalid":
+      "Enter a number from 5 to 100, or leave it empty.",
+    "fieldError.tooManyWords": "At most 100 words.",
+    "fieldError.wordTooLong": "A word can have at most 32 characters.",
+    "fieldError.wordInvalid": "A word contains characters that aren’t allowed.",
+    "fieldError.untilInvalid": "Not a valid time.",
+    "fieldError.untilPast": "The end has to be in the future.",
+    "fieldError.nameReserved":
+      "Names ending in “(Operator)” are reserved for the operators.",
 
     "form.rateLimited": {
       one: "Too many attempts. Please wait {count} second.",
@@ -626,6 +698,7 @@ export const auth = defineCatalog(
     "verify.signInForNew": "Sign in to get a new one.",
 
     "invite.loadFailed": "The invite couldn’t be loaded",
+    "invite.joinsPausedTitle": "Joining is paused",
     "invite.toServers": "Go to your servers",
     "invite.toServer": "Go to server",
     "invite.join": "Join",
@@ -635,6 +708,14 @@ export const auth = defineCatalog(
     "invite.alreadyMember": "You’re already a member of",
     "invite.invitedTo": "Invitation to",
     "invite.bannedTitle": "No entry",
+    "invite.bannedReason": "Reason: {reason}",
+    "invite.bannedLift": "Only this server’s moderators can lift the ban.",
+    "measure.reason": "Reason: {reason}",
+    "measure.until": "Until {date}",
+    "measure.contact": "Contact the operator: <link>{contact}</link>",
+    "measure.contactImprint": "Contact the operator: <link>Imprint</link>",
+    "measure.review":
+      "To ask for a review, reply to the email you received about this.",
     "invite.deadTitle": "Invite can’t be used",
     "invite.notFound": "This invite link doesn’t exist or has been revoked.",
     "invite.askForNew": "Ask for a new link.",

@@ -8,49 +8,11 @@ import { defineCatalog } from "../catalog.ts";
 const publicPages = defineCatalog(
   "public",
   {
-    "meta.landingTitle":
-      "Gelabber: Voice, Chat und Live-Bildschirme für deine Gruppe",
+    "meta.landingTitle": "Gelabber: Voicechat mit 4K-Streams für alle",
+    "meta.landingDescription":
+      "Reden, schreiben und Bildschirme zeigen in bis zu 4K mit 60 FPS. Kostenlos und Open Source, im Browser und als App für Windows und Linux.",
     "meta.pageTitle": "{page} – Gelabber",
     "meta.legalDescription": "{page} dieser Gelabber-Instanz.",
-
-    "landing.nav.label": "Hauptnavigation",
-    "landing.nav.selfHost": "Selbst hosten",
-    "landing.nav.source": "Quellcode",
-    "landing.nav.signIn": "Anmelden",
-    "landing.cta.invite": "Einladung anfragen",
-    "landing.invite.subject": "Einladung für Gelabber",
-    // A non-breaking hyphen (U+2011): the heading does not break after "Live-".
-    "landing.hero.title": "Voice, Chat und Live‑Bildschirme für deine Gruppe.",
-    "landing.hero.lead":
-      "Wer live geht, zeigt allen im Sprachkanal einen Bildschirm oder ein Fenster. Mehrere können gleichzeitig live sein, und du wählst, wessen Bild du schaust.",
-    "landing.hero.note":
-      "Die gehostete Instanz ist eine kostenlose Beta, nur mit Einladung. Auf Deutsch und Englisch.",
-    "landing.desktop.text":
-      "Neben dem Browser gibt es eine Desktop-App für Windows und Linux, mit Push-to-Talk auch hinter anderen Programmen.",
-    "landing.desktop.link": "Desktop-App einrichten",
-    "landing.screenshotAlt":
-      "Gelabber im Browser: ein Server mit seinen Kanälen und dem Chat, während jemand im Sprachkanal live ist.",
-    // The tag on a monitor whose screen is live, as in the app.
-    "landing.monitors.live": "Live",
-    "landing.features.lives.title": "Mehrere Lives gleichzeitig",
-    "landing.features.lives.body":
-      "Jede Person, die live geht, bekommt ein eigenes Bild. Schau eins groß, alle nebeneinander oder eins über das ganze Fenster.",
-    "landing.features.open.title": "Open Source",
-    "landing.features.open.body":
-      "Gelabber steht unter der MIT-Lizenz. Die Instanz, die wir betreiben, läuft mit demselben Code, den du selbst betreiben kannst.",
-    "landing.features.private.title": "Privat von Anfang an",
-    "landing.features.private.body":
-      "Einer Community trittst du über einen Einladungslink bei. Nichts davon ist öffentlich, solange ihr Inhaber es nicht so entscheidet.",
-    "landing.selfHost.title": "Auf deinem eigenen Server",
-    "landing.selfHost.body":
-      "Drei Befehle starten Gelabber mit Docker Compose, sobald die Passwörter in .env gesetzt sind. Die Betriebsanleitung behandelt TLS, TURN, Backups und Updates.",
-    "landing.selfHost.guide": "Betriebsanleitung lesen",
-    "landing.managed.title": "Oder eine eigene Instanz, von uns betrieben",
-    "landing.managed.body":
-      "Deine eigene Adresse und deine eigenen Daten, ohne dich um einen Server zu kümmern. Erzähl uns von deiner Gruppe, und wir melden uns.",
-    "landing.managed.write": "Schreib an {email}",
-    "landing.footer.label": "Rechtliches und Sprache",
-    "landing.footer.licence": "Gelabber · MIT-Lizenz",
 
     "legal.imprint": "Impressum",
     "legal.privacy": "Datenschutz",
@@ -104,47 +66,11 @@ const publicPages = defineCatalog(
       "Dein Feedback wurde nicht verschickt. Vielleicht kamen von deinem Anschluss gerade zu viele Nachrichten, oder eine Angabe fehlte. <link>Versuch es später noch einmal</link>.",
   },
   {
-    "meta.landingTitle":
-      "Gelabber: voice, chat and live screens for your group",
+    "meta.landingTitle": "Gelabber: voice chat with 4K streams for everyone",
+    "meta.landingDescription":
+      "Talk, write and show your screen in up to 4K at 60 FPS. Free and open source, in the browser and as an app for Windows and Linux.",
     "meta.pageTitle": "{page} – Gelabber",
     "meta.legalDescription": "{page} of this Gelabber instance.",
-
-    "landing.nav.label": "Main navigation",
-    "landing.nav.selfHost": "Host it yourself",
-    "landing.nav.source": "Source code",
-    "landing.nav.signIn": "Sign in",
-    "landing.cta.invite": "Request an invite",
-    "landing.invite.subject": "Gelabber invite",
-    "landing.hero.title": "Voice, chat and live screens for your group.",
-    "landing.hero.lead":
-      "Whoever goes live shows everyone in the voice channel a screen or a window. Several people can be live at the same time, and you choose whose picture you watch.",
-    "landing.hero.note":
-      "The hosted instance is in a free, invitation-only beta. In German and English.",
-    "landing.desktop.text":
-      "Besides the browser, there is a desktop app for Windows and Linux, with push to talk that works behind other programs.",
-    "landing.desktop.link": "Set up the desktop app",
-    "landing.screenshotAlt":
-      "Gelabber in the browser: a server with its channels and chat while someone is live in a voice channel.",
-    "landing.monitors.live": "Live",
-    "landing.features.lives.title": "Several Lives at once",
-    "landing.features.lives.body":
-      "Each person who goes live gets a picture of their own. Watch one large, all of them side by side, or one across the whole window.",
-    "landing.features.open.title": "Open source",
-    "landing.features.open.body":
-      "Gelabber is published under the MIT licence. The instance we host runs the same code you can run yourself.",
-    "landing.features.private.title": "Private by default",
-    "landing.features.private.body":
-      "A community is joined through an invite link. Nothing about it is public unless its owner decides so.",
-    "landing.selfHost.title": "Run it on your own server",
-    "landing.selfHost.body":
-      "Three commands start Gelabber with Docker Compose once the passwords in .env are set. The operator guide covers TLS, TURN, backups and updates.",
-    "landing.selfHost.guide": "Read the operator guide",
-    "landing.managed.title": "Or get an instance of your own, run by us",
-    "landing.managed.body":
-      "Your own address and your own data, without looking after a server. Tell us about your group and we will get back to you.",
-    "landing.managed.write": "Write to {email}",
-    "landing.footer.label": "Legal and language",
-    "landing.footer.licence": "Gelabber · MIT licence",
 
     "legal.imprint": "Imprint",
     "legal.privacy": "Privacy",

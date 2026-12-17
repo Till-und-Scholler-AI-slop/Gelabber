@@ -10,7 +10,10 @@ use sqlx::PgPool;
 use common::Client;
 
 async fn two_users(pool: PgPool) -> (Client, Client) {
-    let shared = common::state(pool);
+    two_users_in(common::state(pool)).await
+}
+
+async fn two_users_in(shared: gelabber_api::AppState) -> (Client, Client) {
     let mut owner = Client::from_state(shared.clone());
     owner.bootstrap().await;
     let res = owner
@@ -189,6 +192,65 @@ async fn type_and_size_are_enforced(pool: PgPool) {
         .await;
     assert_eq!(empty.body["fields"]["filename"], "required");
     assert_eq!(empty.body["fields"]["size"], "required");
+}
+
+/// GEL-614: the operator raises the largest file. A 90 MB file goes up,
+/// joins a message and comes down whole; the clients read both limits
+/// from the upload quota, and a file over the setting is still refused.
+#[sqlx::test]
+async fn the_operator_sets_the_largest_file(pool: PgPool) {
+    const MIB: i64 = 1024 * 1024;
+    let state = common::state_with(pool, &[("API_ATTACHMENT_MAX_MB", "100")]);
+    let (mut owner, mut member) = two_users_in(state).await;
+    let server = server_with_member(&mut owner, &mut member).await;
+    let channel_id = text_channel_id(&server);
+
+    let quota = owner.send(Method::GET, "/api/me/upload-quota", None).await;
+    assert_eq!(quota.status, StatusCode::OK, "{}", quota.body);
+    assert_eq!(quota.body["file_max"], 100 * MIB, "{}", quota.body);
+    assert_eq!(quota.body["message_max"], 100 * MIB, "{}", quota.body);
+
+    let over = owner
+        .send(
+            Method::POST,
+            &format!("/api/channels/{channel_id}/attachments"),
+            Some(json!({
+                "filename": "big.zip",
+                "content_type": "application/zip",
+                "size": 100 * MIB + 1,
+            })),
+        )
+        .await;
+    assert_eq!(over.status, StatusCode::UNPROCESSABLE_ENTITY);
+    assert_eq!(over.body["fields"]["size"], "too_long");
+
+    let mut zip = b"PK\x03\x04".to_vec();
+    zip.resize(90 * MIB as usize, 7);
+    let id = upload(&mut owner, &channel_id, "big.zip", "application/zip", &zip).await;
+    let (status, body) = post_files(&mut owner, &channel_id, std::slice::from_ref(&id)).await;
+    assert_eq!(status, StatusCode::CREATED, "{body}");
+    assert_eq!(body["attachments"][0]["size"], 90 * MIB, "{body}");
+    let (status, _, bytes) = member
+        .send_raw(Method::GET, &format!("/api/attachments/{id}"), None)
+        .await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(bytes == zip, "the download differs from the upload");
+}
+
+/// Without the setting the limits stay as they were: 25 MiB a file and
+/// 100 MiB a message, as the upload quota tells the clients.
+#[sqlx::test]
+async fn without_the_setting_the_limits_stay(pool: PgPool) {
+    let (mut owner, _) = two_users(pool).await;
+    let quota = owner.send(Method::GET, "/api/me/upload-quota", None).await;
+    assert_eq!(quota.status, StatusCode::OK, "{}", quota.body);
+    assert_eq!(quota.body["file_max"], 25 * 1024 * 1024, "{}", quota.body);
+    assert_eq!(
+        quota.body["message_max"],
+        100 * 1024 * 1024,
+        "{}",
+        quota.body
+    );
 }
 
 #[sqlx::test]

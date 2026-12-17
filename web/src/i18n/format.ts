@@ -3,6 +3,8 @@
 // here instead of naming a locale itself. Search folding
 // (`toLocaleLowerCase()`) stays locale-neutral and does not.
 
+import { translate } from "./catalog.ts";
+import { notifications } from "./catalogs/notifications.ts";
 import { currentLocale, intlLocale } from "./locale.ts";
 
 type DateInput = Date | number | string;
@@ -51,6 +53,24 @@ export function formatTime(
   ).format(toDate(value));
 }
 
+/** "14:30 Uhr" today, else "Mi., 5. Nov., 14:30 Uhr" ("14:30", "Wed 5 Nov,
+ * 14:30" in English). */
+export function formatUntil(until: string): string {
+  const date = new Date(until);
+  const today = new Date();
+  const time = formatTime(date, { hour: "2-digit", minute: "2-digit" });
+  return date.toDateString() === today.toDateString()
+    ? translate(notifications, "until.today", { time })
+    : translate(notifications, "until.later", {
+        date: formatDate(date, {
+          weekday: "short",
+          day: "numeric",
+          month: "short",
+        }),
+        time,
+      });
+}
+
 /** "in 3 Tagen" / "in 3 days", "gestern" / "yesterday" with `numeric: "auto"`. */
 export function formatRelative(
   value: number,
@@ -94,4 +114,18 @@ export function compareNames(a: string, b: string): number {
     undefined,
     () => new Intl.Collator(intlLocale(currentLocale())),
   ).compare(a, b);
+}
+
+const KIB = 1024;
+const MIB = 1024 * KIB;
+const GIB = 1024 * MIB;
+
+/** A quota or limit: "320 MB", "1 GB", "1,5 GB", "12 KB", whole units
+ *  below a gigabyte. */
+export function formatWholeBytes(bytes: number): string {
+  if (bytes >= GIB)
+    return `${formatNumber(bytes / GIB, { maximumFractionDigits: 1, useGrouping: false })} GB`;
+  if (bytes >= MIB || bytes === 0)
+    return `${formatNumber(Math.round(bytes / MIB), { useGrouping: false })} MB`;
+  return `${formatNumber(Math.max(1, Math.round(bytes / KIB)), { useGrouping: false })} KB`;
 }

@@ -2,7 +2,16 @@
 //! disable or enable them. A disabled account cannot sign in
 //! (`auth::signed_in`), its cookies resolve to nobody (`session::SESSION_ROW`)
 //! and disabling ends its sessions, sockets and media tickets at once. The
-//! servers it owns stay as they are.
+//! servers it owns stay as they are. Disabling takes a reason, may end on
+//! its own and mails the account (`operator::measure`, GEL-176).
+//!
+//! Operators can also delete an account (GEL-179), the way its owner does
+//! in the settings (`account::deletion`), after handing each server it owns
+//! to a member or deleting it.
+//!
+//! With `API_ACCOUNT_RETENTION_DAYS` set, an account nobody used for that
+//! long shows the day it is deleted (`account::retention`, GEL-183), and
+//! the filter `due` lists those accounts.
 //!
 //! An account whose address was never confirmed (GEL-40) gets a new
 //! confirmation mail here, or its address marked confirmed once the operator
@@ -11,8 +20,9 @@
 //! (`auth::oidc::link`, case 5).
 
 use axum::extract::{Query, State};
+use axum::http::StatusCode;
 use axum::response::Json;
-use chrono::{DateTime, Utc};
+use chrono::{DateTime, NaiveDate, Utc};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 use sqlx::PgConnection;
@@ -21,10 +31,16 @@ use uuid::Uuid;
 
 use super::access::{self, Operator};
 use super::audit::{self, Action, Targets};
+use super::measure::{self, Imposed, MeasureBody};
+use super::messages;
+use super::servers::{note, recipient};
+use crate::account::deletion::{self, Handoff};
 use crate::auth::{self, session, validate};
 use crate::error::{ApiError, FieldErrors};
+use crate::i18n::Locale;
 use crate::json::Body;
 use crate::limits::{self, MailBudget};
+use crate::mail::Mail;
 use crate::path::Id;
 use crate::state::AppState;
 
@@ -32,8 +48,6 @@ use crate::state::AppState;
 pub const PAGE: i64 = 50;
 /// Longest search text.
 pub const QUERY_MAX: usize = 100;
-/// Longest reason for disabling (the column's check).
-pub const REASON_MAX: usize = 500;
 
 /// One account as the operator sees it.
 #[derive(Debug, Serialize)]
@@ -52,12 +66,19 @@ pub struct Account {
     pub email_verified: bool,
     pub disabled_at: Option<DateTime<Utc>>,
     pub disabled_reason: Option<String>,
+    /// When the disabling ends on its own; `None`: no end date.
+    pub disabled_until: Option<DateTime<Utc>>,
     /// Named in `API_OPERATOR_EMAILS` (and confirmed while mail is on).
     pub operator: bool,
     pub owned_servers: i64,
     /// Every server the account is a member of, its own included.
     pub member_servers: i64,
     pub live_sessions: i64,
+    /// The day the retention rule deletes the unused account; `None` while
+    /// none is set or the rule is off.
+    pub deletion_due_on: Option<NaiveDate>,
+    /// Official messages the operators sent it (GEL-191).
+    pub messages_sent: i64,
 }
 
 #[derive(Debug, sqlx::FromRow)]
@@ -69,11 +90,14 @@ struct AccountRow {
     created_at: DateTime<Utc>,
     disabled_at: Option<DateTime<Utc>>,
     disabled_reason: Option<String>,
+    disabled_until: Option<DateTime<Utc>>,
     pending: bool,
     verified: bool,
     owned_servers: i64,
     member_servers: i64,
     live_sessions: i64,
+    retention_delete_on: Option<NaiveDate>,
+    messages_sent: i64,
 }
 
 impl AccountRow {
@@ -98,9 +122,14 @@ impl AccountRow {
             status,
             disabled_at: self.disabled_at,
             disabled_reason: self.disabled_reason,
+            disabled_until: self.disabled_until,
             owned_servers: self.owned_servers,
             member_servers: self.member_servers,
             live_sessions: self.live_sessions,
+            deletion_due_on: self
+                .retention_delete_on
+                .filter(|_| state.account_retention_days.is_some()),
+            messages_sent: self.messages_sent,
         }
     }
 }
@@ -110,19 +139,21 @@ impl AccountRow {
 macro_rules! account_select {
     () => {
         "SELECT u.id, u.name, u.email, u.avatar_url, u.created_at, u.disabled_at, \
-             u.disabled_reason, \
+             u.disabled_reason, u.disabled_until, u.retention_delete_on, \
              (u.registration_pending AND u.email_verified_at IS NULL) AS pending, \
              u.email_verified_at IS NOT NULL AS verified, \
              (SELECT COUNT(*) FROM servers s WHERE s.owner_id = u.id) AS owned_servers, \
              (SELECT COUNT(*) FROM server_members m WHERE m.user_id = u.id) AS member_servers, \
              (SELECT COUNT(*) FROM sessions x \
-                 WHERE x.user_id = u.id AND x.expires_at > now()) AS live_sessions \
+                 WHERE x.user_id = u.id AND x.expires_at > now()) AS live_sessions, \
+             (SELECT COUNT(*) FROM operator_messages o WHERE o.user_id = u.id) AS messages_sent \
          FROM users u "
     };
 }
 
-/// The list's search (`$1`, an `ILIKE` pattern or NULL) and filter (`$2`).
-/// An account under deletion (`deleted_at`) is left out.
+/// The list's search (`$1`, an `ILIKE` pattern or NULL) and filter (`$2`),
+/// and whether the retention rule is on (`$3`). An account under deletion
+/// (`deleted_at`) is left out.
 macro_rules! account_filter {
     () => {
         "WHERE u.deleted_at IS NULL \
@@ -133,6 +164,7 @@ macro_rules! account_filter {
              WHEN 'pending' THEN u.disabled_at IS NULL \
                  AND u.registration_pending AND u.email_verified_at IS NULL \
              WHEN 'unconfirmed' THEN u.disabled_at IS NULL AND u.email_verified_at IS NULL \
+             WHEN 'due' THEN $3 AND u.retention_delete_on IS NOT NULL \
              ELSE true END "
     };
 }
@@ -145,6 +177,8 @@ enum Filter {
     Pending,
     /// Every address not confirmed yet, pending registrations included.
     Unconfirmed,
+    /// Due for deletion under the retention rule.
+    Due,
 }
 
 impl Filter {
@@ -154,6 +188,7 @@ impl Filter {
             "disabled" => Some(Self::Disabled),
             "pending" => Some(Self::Pending),
             "unconfirmed" => Some(Self::Unconfirmed),
+            "due" => Some(Self::Due),
             _ => None,
         }
     }
@@ -164,6 +199,7 @@ impl Filter {
             Self::Disabled => "disabled",
             Self::Pending => "pending",
             Self::Unconfirmed => "unconfirmed",
+            Self::Due => "due",
         }
     }
 }
@@ -222,7 +258,7 @@ pub fn offset(raw: Option<&str>, errors: &mut FieldErrors) -> i64 {
     }
 }
 
-/// `GET /api/operator/accounts?q=&filter=all|disabled|pending|unconfirmed&offset=`:
+/// `GET /api/operator/accounts?q=&filter=all|disabled|pending|unconfirmed|due&offset=`:
 /// newest first, [`PAGE`] at a time. `q` matches name or address.
 async fn list(
     State(state): State<AppState>,
@@ -239,19 +275,22 @@ async fn list(
     validate::finish(errors)?;
     let filter = filter.expect("validated");
 
+    let retention = state.account_retention_days.is_some();
     let total: i64 =
         sqlx::query_scalar(concat!("SELECT COUNT(*) FROM users u ", account_filter!()))
             .bind(&pattern)
             .bind(filter.as_str())
+            .bind(retention)
             .fetch_one(&state.db)
             .await?;
     let rows: Vec<AccountRow> = sqlx::query_as(concat!(
         account_select!(),
         account_filter!(),
-        "ORDER BY u.created_at DESC, u.id DESC LIMIT $3 OFFSET $4"
+        "ORDER BY u.created_at DESC, u.id DESC LIMIT $4 OFFSET $5"
     ))
     .bind(&pattern)
     .bind(filter.as_str())
+    .bind(retention)
     .bind(PAGE)
     .bind(offset)
     .fetch_all(&state.db)
@@ -315,40 +354,22 @@ async fn lock_target(
     .await?)
 }
 
-#[derive(Debug, Deserialize)]
-pub struct DisableBody {
-    #[serde(default)]
-    reason: Option<String>,
-}
-
-/// `POST /api/operator/accounts/{id}/disable`. Operators cannot disable
-/// themselves nor each other: who is one is set by the deployment. An
-/// account that is disabled already stays as it is, without an audit row.
+/// `POST /api/operator/accounts/{id}/disable` with a required reason and
+/// an optional end date. Operators cannot disable themselves nor each
+/// other: who is one is set by the deployment. An account that is disabled
+/// already stays as it is, without an audit row or a mail; otherwise the
+/// account gets [`Mail::AccountDisabled`].
 async fn disable(
     State(state): State<AppState>,
     op: Operator,
     Id(id): Id,
-    Body(body): Body<DisableBody>,
+    Body(body): Body<MeasureBody>,
 ) -> Result<Json<Account>, ApiError> {
-    let reason = body
-        .reason
-        .as_deref()
-        .map(str::trim)
-        .filter(|reason| !reason.is_empty());
-    if reason.is_some_and(|reason| reason.chars().count() > REASON_MAX) {
-        return Err(ApiError::Validation(FieldErrors::from([(
-            "reason", "too_long",
-        )])));
-    }
-    if reason.is_some_and(|reason| reason.chars().any(char::is_control)) {
-        return Err(ApiError::Validation(FieldErrors::from([(
-            "reason", "invalid",
-        )])));
-    }
+    let imposed = body.parse(Utc::now())?;
 
     let mut attempt = 1;
-    let revoked = loop {
-        match disable_once(&state, &op, id, reason).await? {
+    let (revoked, to) = loop {
+        match disable_once(&state, &op, id, &imposed).await? {
             Some(revoked) => break revoked,
             None if attempt < DISABLE_ATTEMPTS => {
                 tracing::debug!(attempt, user_id = %id, "disabling met a socket in a deadlock, again");
@@ -361,6 +382,16 @@ async fn disable(
     // Closes at once what the deleted sessions still hold open; the sockets'
     // and leases' own session checks end them even if this is lost.
     session::disconnect(&state, &revoked, session::EndReason::Disabled).await;
+    if let Some(to) = to {
+        if imposed.message {
+            let kind = crate::i18n::measure::Kind::Disabled;
+            messages::after_measure(&state, &op, (id, to.1), kind, &imposed).await;
+        }
+        let mail = Mail::AccountDisabled {
+            notice: measure::notice(&state, &imposed),
+        };
+        measure::send(&state, to, mail, id);
+    }
     let mut conn = state.db.acquire().await?;
     let account = load(&state, &mut conn, id)
         .await?
@@ -374,14 +405,15 @@ async fn disable(
 /// socket's transaction done.
 const DISABLE_ATTEMPTS: u32 = 3;
 
-/// One attempt of [`disable`]: the hashes of the sessions it ended, or
-/// `None` when it met a deadlock and was rolled back whole.
+/// One attempt of [`disable`]: the hashes of the sessions it ended and,
+/// when it disabled the account, where to mail it; or `None` when it met a
+/// deadlock and was rolled back whole.
 async fn disable_once(
     state: &AppState,
     op: &Operator,
     id: Uuid,
-    reason: Option<&str>,
-) -> Result<Option<Vec<Vec<u8>>>, ApiError> {
+    imposed: &Imposed,
+) -> Result<Option<Disabled>, ApiError> {
     let mut tx = state.db.begin().await?;
     let (email, verified, disabled) = lock_target(&mut tx, id).await?.ok_or(ApiError::NotFound)?;
     if id == op.user.id {
@@ -395,13 +427,16 @@ async fn disable_once(
         ));
     }
     let mut revoked = Vec::new();
+    let mut to = None;
     if !disabled {
         sqlx::query(
-            "UPDATE users SET disabled_at = now(), disabled_reason = $2, updated_at = now() \
+            "UPDATE users SET disabled_at = now(), disabled_reason = $2, disabled_until = $3, \
+                 updated_at = now() \
              WHERE id = $1",
         )
         .bind(id)
-        .bind(reason)
+        .bind(&imposed.reason)
+        .bind(imposed.until)
         .execute(&mut *tx)
         .await?;
         // In the same transaction, like account deletion: the account is
@@ -426,13 +461,18 @@ async fn disable_once(
                 user: Some(id),
                 ..Targets::default()
             },
-            json!({ "reason": reason }),
+            json!({ "reason": imposed.reason, "until": imposed.until }),
         )
         .await?;
+        to = recipient(&mut tx, id).await?;
     }
     tx.commit().await?;
-    Ok(Some(revoked))
+    Ok(Some((revoked, to)))
 }
+
+/// What [`disable_once`] ended, and the account's address and language
+/// when it disabled it.
+type Disabled = (Vec<Vec<u8>>, Option<(String, Locale)>);
 
 fn deadlocked(err: &sqlx::Error) -> bool {
     // 40P01 deadlock_detected.
@@ -440,8 +480,9 @@ fn deadlocked(err: &sqlx::Error) -> bool {
 }
 
 /// `POST /api/operator/accounts/{id}/enable`. The account can sign in
-/// again; an account that is not disabled stays as it is. Either way the
-/// call writes an audit row, with `changed` saying which.
+/// again, and its reason and end date are gone; an account that is not
+/// disabled stays as it is. Either way the call writes an audit row, with
+/// `changed` saying which.
 async fn enable(
     State(state): State<AppState>,
     op: Operator,
@@ -451,7 +492,8 @@ async fn enable(
     let (_, _, disabled) = lock_target(&mut tx, id).await?.ok_or(ApiError::NotFound)?;
     if disabled {
         sqlx::query(
-            "UPDATE users SET disabled_at = NULL, disabled_reason = NULL, updated_at = now() \
+            "UPDATE users SET disabled_at = NULL, disabled_reason = NULL, disabled_until = NULL, \
+                 updated_at = now() \
              WHERE id = $1",
         )
         .bind(id)
@@ -588,10 +630,157 @@ async fn confirm(
     Ok(Json(account))
 }
 
+/// What becomes of one server the account owns.
+#[derive(Debug, Clone, Copy, Deserialize)]
+#[serde(tag = "action", rename_all = "lowercase")]
+pub enum ServerChoice {
+    /// Hand it to the member `to`.
+    Transfer {
+        id: Uuid,
+        to: Uuid,
+    },
+    Delete {
+        id: Uuid,
+    },
+}
+
+impl ServerChoice {
+    fn server(self) -> Uuid {
+        match self {
+            Self::Transfer { id, .. } | Self::Delete { id } => id,
+        }
+    }
+}
+
+#[derive(Debug, Deserialize)]
+pub struct DeleteBody {
+    #[serde(default)]
+    email: String,
+    #[serde(default)]
+    note: Option<String>,
+    /// One choice per server the account owns.
+    #[serde(default)]
+    servers: Vec<ServerChoice>,
+}
+
+/// `POST /api/operator/accounts/{id}/delete`: deletes the account the way
+/// `DELETE /api/me` does, with a note for the audit trail and the account's
+/// address typed as a confirmation (`422 {"email": "wrong"}`). Operators
+/// cannot delete themselves nor each other, as with disabling.
+///
+/// `servers` says, for each server the account owns, whether it goes to a
+/// member (`transfer`, `to` a member who can sign in, otherwise
+/// `422 {"servers": "not_member"}`) or is deleted. A list that does not
+/// name each of them once answers `409 owns_servers` with the servers, so
+/// the dialog can ask again. The servers, the account's first phase and the
+/// audit row commit together; after that the members of each server hear of
+/// it, a new owner gets [`crate::mail::Mail::ServerTransferred`], and the
+/// purge mails the account's address as for a deletion of its own.
+async fn delete(
+    State(state): State<AppState>,
+    op: Operator,
+    Id(id): Id,
+    Body(body): Body<DeleteBody>,
+) -> Result<StatusCode, ApiError> {
+    let mut tx = state.db.begin().await?;
+    let (email, verified): (String, bool) = sqlx::query_as(
+        "SELECT email, email_verified_at IS NOT NULL FROM users \
+         WHERE id = $1 AND deleted_at IS NULL",
+    )
+    .bind(id)
+    .fetch_optional(&mut *tx)
+    .await?
+    .ok_or(ApiError::NotFound)?;
+    if id == op.user.id {
+        return Err(ApiError::Validation(FieldErrors::from([(
+            "account", "self",
+        )])));
+    }
+    if access::is_operator_address(&state, &email, verified) {
+        return Err(ApiError::Forbidden(
+            "Operators are set in API_OPERATOR_EMAILS.",
+        ));
+    }
+    let mut errors = FieldErrors::new();
+    let typed = body.email.trim();
+    if typed.is_empty() {
+        errors.insert("email", "required");
+    } else if validate::canonical(typed) != validate::canonical(&email) {
+        errors.insert("email", "wrong");
+    }
+    let note = note(body.note.as_deref(), &mut errors);
+    validate::finish(errors)?;
+
+    // In id order, the order every server lock is taken in here.
+    let mut choices = body.servers;
+    choices.sort_by_key(|choice| choice.server());
+    let owned = deletion::owned_servers(&mut tx, id).await?;
+    let mut owned_ids: Vec<Uuid> = owned.iter().map(|server| server.id).collect();
+    owned_ids.sort_unstable();
+    if choices.iter().map(|choice| choice.server()).ne(owned_ids) {
+        return Err(ApiError::OwnsServers(owned));
+    }
+
+    let mut handoff = Handoff::default();
+    let mut detail = Vec::new();
+    for choice in choices {
+        let server_id = choice.server();
+        // Deleted or handed on since the list was read: ask again.
+        let Some(server) = deletion::lock_owned(&mut tx, server_id, id).await? else {
+            return Err(ApiError::OwnsServers(
+                deletion::owned_servers(&mut tx, id).await?,
+            ));
+        };
+        let name = &server.name;
+        match choice {
+            ServerChoice::Delete { .. } => {
+                handoff.remove(&mut tx, &server).await?;
+                detail.push(json!({ "id": server_id, "name": name, "action": "delete" }));
+            }
+            ServerChoice::Transfer { to, .. } => {
+                let usable = to != id && handoff.hand_over(&mut tx, &server, to).await?;
+                if !usable {
+                    return Err(ApiError::Validation(FieldErrors::from([(
+                        "servers",
+                        "not_member",
+                    )])));
+                }
+                detail
+                    .push(json!({ "id": server_id, "name": name, "action": "transfer", "to": to }));
+            }
+        }
+    }
+    // Under deletion meanwhile: gone, as far as the console is concerned.
+    let removed = deletion::mark_deleted(&mut tx, id)
+        .await
+        .map_err(|err| match err {
+            ApiError::Unauthenticated => ApiError::NotFound,
+            err => err,
+        })?;
+    audit::record(
+        &mut tx,
+        &op,
+        Action::AccountsDelete,
+        Targets {
+            user: Some(id),
+            ..Targets::default()
+        },
+        json!({ "note": note, "servers": detail }),
+    )
+    .await?;
+    tx.commit().await?;
+
+    handoff.finish(&state, id).await;
+    deletion::finish(&state, id, &removed).await;
+    info!(user_id = %id, operator_id = %op.user.id, "account deleted by an operator");
+    Ok(StatusCode::NO_CONTENT)
+}
+
 pub fn router() -> axum::Router<AppState> {
     use axum::routing::{get, post};
     axum::Router::new()
         .route("/api/operator/accounts", get(list))
+        .route("/api/operator/accounts/{id}/delete", post(delete))
         .route("/api/operator/accounts/{id}/disable", post(disable))
         .route("/api/operator/accounts/{id}/enable", post(enable))
         .route(
@@ -641,6 +830,7 @@ mod tests {
         assert_eq!(Filter::parse(None), Some(Filter::All));
         assert_eq!(Filter::parse(Some("pending")), Some(Filter::Pending));
         assert_eq!(Filter::parse(Some("disabled")), Some(Filter::Disabled));
+        assert_eq!(Filter::parse(Some("due")), Some(Filter::Due));
         assert_eq!(Filter::parse(Some("blocked")), None);
     }
 }

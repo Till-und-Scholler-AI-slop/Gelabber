@@ -1,9 +1,10 @@
 //! The workspace's overlays beside the server dialogs: the quick switcher
 //! (Strg+K) and the shortcut sheet (Strg+/), the profile dialogs with
-//! moderation, the notification settings, the confirm host and the
-//! new-message toasts (web QuickSwitcher.tsx, MemberProfileDialog.tsx,
-//! UserProfileDialog.tsx, MemberActions.tsx, NotificationSettingsDialog.tsx,
-//! ConfirmHost.tsx, MessageToasts.tsx). One overlay is open at a time; a
+//! moderation, the notification settings, the report dialog (GEL-131),
+//! the confirm host and the new-message toasts (web QuickSwitcher.tsx,
+//! MemberProfileDialog.tsx, UserProfileDialog.tsx, MemberActions.tsx,
+//! NotificationSettingsDialog.tsx, ConfirmHost.tsx, MessageToasts.tsx).
+//! One overlay is open at a time; a
 //! question of the confirm host stacks on top of it.
 
 pub mod confirm;
@@ -11,6 +12,7 @@ pub mod message_toasts;
 pub mod notify;
 pub mod picker;
 pub mod profile;
+pub mod report;
 pub mod switcher;
 
 use std::sync::Arc;
@@ -23,7 +25,7 @@ use crate::app::AppCtx;
 use crate::route::Route;
 use crate::screens::chat::{self, ChatRequest};
 
-pub use confirm::{ConfirmAction, Question};
+pub use confirm::{ConfirmAction, Question, open_link};
 pub use notify::Target;
 
 pub enum Overlay {
@@ -32,6 +34,7 @@ pub enum Overlay {
     Member(profile::MemberDialog),
     User(profile::UserDialog),
     Notify(notify::NotifyDialog),
+    Report(report::ReportDialog),
 }
 
 #[derive(Default)]
@@ -75,7 +78,7 @@ pub(super) fn follow_route(ctx: &egui::Context, client: &gelabber_client::Client
     };
     let dms = matches!(
         route,
-        Route::Dms | Route::Friends | Route::DmRequests | Route::Dm(_)
+        Route::Dms | Route::Friends | Route::DmRequests | Route::OperatorMessages | Route::Dm(_)
     );
     s.overlay = match s.overlay.take() {
         Some(Overlay::Member(m)) if Some(m.server()) != server => None,
@@ -172,6 +175,12 @@ pub fn open_notifications(ctx: &egui::Context, target: Target) {
     open(ctx, Overlay::Notify(notify::NotifyDialog::new(target)));
 }
 
+/// The report dialog for `target`, in place of the overlay it opens from
+/// (a profile).
+pub fn open_report(ctx: &egui::Context, target: report::Target) {
+    open(ctx, Overlay::Report(report::ReportDialog::new(target)));
+}
+
 /// `confirmAction`: a new question replaces an open one.
 pub fn ask(ctx: &egui::Context, question: Question) {
     let state = shared(ctx);
@@ -254,6 +263,30 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx) {
                 },
             ),
             ChatRequest::Profile { user } => open_user(&ctx, user),
+            ChatRequest::Report {
+                message,
+                author,
+                name,
+            } => open_report(
+                &ctx,
+                report::Target::Message {
+                    id: message,
+                    author,
+                    name,
+                },
+            ),
+            ChatRequest::Flag {
+                message,
+                name,
+                excerpt,
+            } => open_report(
+                &ctx,
+                report::Target::Flag {
+                    id: message,
+                    name,
+                    excerpt,
+                },
+            ),
         }
     }
     let state = shared(&ctx);
@@ -272,6 +305,7 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx) {
         Some(Overlay::Member(m)) => profile::member_dialog(ui, app, m),
         Some(Overlay::User(u)) => profile::user_dialog(ui, app, u),
         Some(Overlay::Notify(n)) => notify::show(ui, app, n),
+        Some(Overlay::Report(r)) => report::show(ui, app, r),
         None => false,
     };
     let answered = match &mut question {

@@ -7,12 +7,13 @@
 use uuid::Uuid;
 
 use super::hub::ConnId;
-use super::protocol::{ClientFrame, ServerFrame, SigKind, TrackKind};
+use super::protocol::{ClientFrame, ModeratorFlag, ServerFrame, SigEvent, SigKind, TrackKind};
 use crate::auth::user::User;
 use crate::error::ApiError;
 use crate::servers::channel::{Channel, ChannelKind};
 use crate::servers::membership;
 use crate::servers::permissions::Permission;
+use crate::servers::voice_moderation;
 use crate::state::AppState;
 
 /// The frames this socket gets back. The caller writes them once the frame's
@@ -81,7 +82,7 @@ pub async fn handle(
         SigKind::L => leave(&mut call).await,
         SigKind::P | SigKind::U => publish(&mut call).await,
         SigKind::M | SigKind::D => mute_deafen(&mut call).await,
-        SigKind::R => bad(&mut call).await,
+        SigKind::R | SigKind::Sm | SigKind::Sd => bad(&mut call).await,
         SigKind::W => watch(&mut call).await,
     }
 }
@@ -97,12 +98,14 @@ async fn join(call: &mut Call<'_>) -> Result<(), ApiError> {
         .bind_server(call.conn, &mut *call.db, call.server_id, call.user.id)
         .await?;
     let (conn, user, server, channel) = (call.conn, call.user.id, call.server_id, call.channel_id);
-    let gateway = &call.state.gateway;
-    let joined = if call.take_over {
-        gateway.take_over_voice(conn, user, server, channel).await?
-    } else {
-        gateway.join_voice(conn, user, server, channel).await?
-    };
+    // Read under the server lock a moderator's change takes too (GEL-145).
+    let moderated = voice_moderation::load(&mut *call.db, server, user).await?;
+    let joined = call
+        .state
+        .gateway
+        .seat_voice(conn, user, server, channel, call.take_over, moderated)
+        .await?;
+    membership::touch(&mut *call.db, server, user).await?;
     // Nobody there, not even this user on another device or a socket from
     // before a reconnect: a call begins, and those who asked hear of it by
     // push (#616).
@@ -111,6 +114,17 @@ async fn join(call: &mut Call<'_>) -> Result<(), ApiError> {
     }
     call.out
         .extend(joined.snapshot.into_iter().map(ServerFrame::sig));
+    // The joining socket locks its microphone or sound at once.
+    for (flag, on) in [
+        (ModeratorFlag::Mute, moderated.muted),
+        (ModeratorFlag::Deafen, moderated.deafened),
+    ] {
+        if on {
+            call.out.push(ServerFrame::sig(SigEvent::moderator(
+                flag, server, channel, user, true,
+            )));
+        }
+    }
     Ok(())
 }
 
@@ -175,6 +189,15 @@ async fn publish(call: &mut Call<'_>) -> Result<(), ApiError> {
             return reject(call, err).await;
         }
         if track == TrackKind::A {
+            // GEL-145: muted for everyone by a moderator, the seat shows no
+            // microphone. Ignored, not refused: an app before v0.20 does
+            // not know the mute, and a refusal while it waits for its own
+            // join ends its call. Serves apps before v0.20;
+            // remove in v0.21: refuse with `forbidden`.
+            let moderated = voice_moderation::load(&mut *call.db, call.server_id, call.user.id);
+            if moderated.await?.muted {
+                return Ok(());
+            }
             let channel = match load_channel(&mut *call.db, call.server_id, call.channel_id).await {
                 Ok(channel) => channel,
                 Err(err) => return reject(call, err).await,
@@ -278,6 +301,8 @@ async fn reject(call: &mut Call<'_>, err: ApiError) -> Result<(), ApiError> {
         ApiError::Forbidden(_) => "forbidden",
         ApiError::BadRequest(_) => "bad_request",
         ApiError::ServerBlocked => "server_blocked",
+        ApiError::TimedOut { .. } => "timed_out",
+        ApiError::WaitingPeriod { .. } => "waiting_period",
         other => return Err(other),
     };
     send_err(call.out, code, Some(call.server_id), Some(call.channel_id)).await

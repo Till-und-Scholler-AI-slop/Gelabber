@@ -40,7 +40,7 @@ import {
   type VoiceFlags,
 } from "../voice/roster.ts";
 import { liveSentence } from "../voice/roomSummary.ts";
-import { can, seesChannels } from "../servers/permissions.ts";
+import { can, mayPauseJoins, seesChannels } from "../servers/permissions.ts";
 import { useHoldMenu } from "./useHoldMenu.ts";
 import { rowMenuKeys } from "./rowMenuTrigger.ts";
 import { copyLink } from "./copyLink.ts";
@@ -81,6 +81,7 @@ import {
   BellOffIcon,
   ChatIcon,
   ChevronIcon,
+  FlagIcon,
   GearIcon,
   HashIcon,
   HeadsetOffIcon,
@@ -89,6 +90,7 @@ import {
   MicOffIcon,
   LinkIcon,
   MoreIcon,
+  PauseIcon,
   PencilIcon,
   PhoneIcon,
   PlusIcon,
@@ -96,11 +98,13 @@ import {
   UsersIcon,
 } from "./Icons.tsx";
 import { UserPanel } from "./UserPanel.tsx";
+import { Badge } from "./ui/Badge.tsx";
 import { Button } from "./ui/Button.tsx";
 import { MemberProfileDialog } from "./MemberProfileDialog.tsx";
 import { LocallyMutedIcon } from "./UserVolumeControl.tsx";
 import { InviteDialog } from "./InviteDialog.tsx";
 import { useLeaveFromMenu } from "../servers/leave.ts";
+import { PauseJoinsDialog } from "../servers/JoinsPause.tsx";
 import { confirmAction } from "./confirm.ts";
 import {
   CategoryDialog,
@@ -111,7 +115,11 @@ import {
 import "./shell.css";
 import { translate, useT } from "../i18n/catalog.ts";
 import { shell } from "../i18n/catalogs/shell.ts";
+import { reports } from "../i18n/catalogs/reports.ts";
+import { useFlagCount } from "../reports/queries.ts";
+import { openReport } from "../reports/reportTarget.ts";
 import { roles as rolesCatalog } from "../i18n/catalogs/roles.ts";
+import { voice as voiceCatalog } from "../i18n/catalogs/voice.ts";
 import { compareNames } from "../i18n/format.ts";
 import { useCurrentLocale } from "../i18n/locale.ts";
 import { trailingMarks } from "./channelRowMarks.ts";
@@ -180,9 +188,11 @@ function sidebarRowHeight(row: SidebarRow | undefined, touch: boolean): number {
 }
 
 /**
- * The entries of the server menu: invite for those who may, notifications, creating channels
- * and categories for those who may, the settings (or the member list), and
- * for everyone but the owner, last and red, leaving.
+ * The entries of the server menu: invite for those who may, notifications,
+ * creating channels and categories for those who may, the settings (or the
+ * member list) with the open flags for their moderators, pausing joins for
+ * moderators (GEL-157), and for everyone but the owner reporting the server
+ * and, last and red, leaving.
  */
 export function ServerMenuItems({
   server,
@@ -191,6 +201,8 @@ export function ServerMenuItems({
   onNotifications,
   onCreateChannel,
   onCreateCategory,
+  onPauseJoins,
+  onReport,
   onLeave,
 }: {
   server: ServerDetail;
@@ -199,9 +211,13 @@ export function ServerMenuItems({
   onNotifications: () => void;
   onCreateChannel: () => void;
   onCreateCategory: () => void;
+  onPauseJoins: () => void;
+  onReport: () => void;
   onLeave: () => void;
 }) {
   const t = useT(shell);
+  const tr = useT(reports);
+  const flags = useFlagCount(server);
   const manageServer = can(server, "manage_server");
   // A role preview shows the server as a member, but the user stays who
   // they are: the owner cannot leave, and nothing leaves from a preview
@@ -250,16 +266,40 @@ export function ServerMenuItems({
       >
         {manageServer ? <GearIcon size={16} /> : <UsersIcon size={16} />}
         {t(manageServer ? "serverMenu.settings" : "serverMenu.members")}
+        {flags > 0 ? (
+          <Badge tone="count" className="shell-menu-count">
+            <span aria-hidden="true">{flags}</span>
+            <span className="sr-only">
+              {tr("flags.count", { count: flags })}
+            </span>
+          </Badge>
+        ) : null}
       </Link>
-      {server.role !== "owner" && !preview ? (
+      {mayPauseJoins(server) ? (
         <button
           type="button"
-          className="shell-menu-item is-danger"
-          onClick={onLeave}
+          className="shell-menu-item"
+          onClick={onPauseJoins}
         >
-          <ArrowRightIcon size={16} />
-          {t("serverMenu.leave")}
+          <PauseIcon size={16} />
+          {t("serverMenu.pauseJoins")}
         </button>
+      ) : null}
+      {server.role !== "owner" && !preview ? (
+        <>
+          <button type="button" className="shell-menu-item" onClick={onReport}>
+            <FlagIcon size={16} />
+            {t("serverMenu.report")}
+          </button>
+          <button
+            type="button"
+            className="shell-menu-item is-danger"
+            onClick={onLeave}
+          >
+            <ArrowRightIcon size={16} />
+            {t("serverMenu.leave")}
+          </button>
+        </>
       ) : null}
     </>
   );
@@ -297,6 +337,7 @@ export function ChannelSidebar({
   const [categoryDialog, setCategoryDialog] =
     useState<CategoryDialogState | null>(null);
   const [inviting, setInviting] = useState(false);
+  const [pausing, setPausing] = useState(false);
   const [profileId, setProfileId] = useState<string | null>(null);
   const serverMenu = useMenuDetails();
   const serverMuted = useServerMuted(server.id);
@@ -358,6 +399,16 @@ export function ChannelSidebar({
               }
               onCreateCategory={() =>
                 fromDrawer(() => setCategoryDialog({ mode: "create" }))
+              }
+              onPauseJoins={() => fromDrawer(() => setPausing(true))}
+              onReport={() =>
+                fromDrawer(() =>
+                  openReport({
+                    kind: "server",
+                    id: server.id,
+                    name: server.name,
+                  }),
+                )
               }
               onLeave={() => fromDrawer(() => void leave(server))}
             />
@@ -429,6 +480,11 @@ export function ChannelSidebar({
                 server={server}
                 open={inviting}
                 onClose={() => setInviting(false)}
+              />
+              <PauseJoinsDialog
+                serverId={server.id}
+                open={pausing}
+                onClose={() => setPausing(false)}
               />
               {profileId ? (
                 <MemberProfileDialog
@@ -904,14 +960,21 @@ export function ParticipantRowView({
   onOpenProfile: (memberId: string) => void;
 }) {
   const t = useT(shell);
+  const tv = useT(voiceCatalog);
   const me = useSession((s) => s.user?.id);
   const self = row.member.user_id === me;
   const { member, flags, live } = row;
-  const state = flags.deafened
-    ? t("participant.deafened")
-    : flags.muted
-      ? t("participant.muted")
-      : null;
+  // What a moderator closed for everyone (GEL-145) before the own choice.
+  const headsetOff = flags.deafened || flags.modDeafened;
+  const state = flags.modDeafened
+    ? tv("moderation.deafened")
+    : flags.deafened
+      ? t("participant.deafened")
+      : flags.modMuted
+        ? tv("moderation.muted")
+        : flags.muted
+          ? t("participant.muted")
+          : null;
   const speaking =
     useSpeaking(serverId, flags.channelId, member.user_id) && state === null;
   return (
@@ -961,11 +1024,7 @@ export function ParticipantRowView({
       {self ? null : <LocallyMutedIcon userId={row.member.user_id} />}
       {state ? (
         <span className="sidebar-participant-state" title={state}>
-          {flags.deafened ? (
-            <HeadsetOffIcon size={13} />
-          ) : (
-            <MicOffIcon size={13} />
-          )}
+          {headsetOff ? <HeadsetOffIcon size={13} /> : <MicOffIcon size={13} />}
           <span className="sr-only">{state}</span>
         </span>
       ) : null}

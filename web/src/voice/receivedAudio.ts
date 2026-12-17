@@ -23,6 +23,12 @@ import { useVoice } from "./voiceStore.ts";
 type VoiceAudio = { el: HTMLAudioElement; userId: string | null };
 type SourceKind = "s";
 
+/** Deafened by the user or by a moderator (GEL-145): the call is silent. */
+function callDeafened(): boolean {
+  const state = useVoice.getState();
+  return state.deafened || state.modDeafened;
+}
+
 export class ReceivedAudio {
   private readonly voiceAudio = new Map<MediaStreamTrack, VoiceAudio>();
   private readonly receivedAudioSources = new Map<
@@ -141,7 +147,7 @@ export class ReceivedAudio {
   }
 
   applyPlayback(): void {
-    const deafened = useVoice.getState().deafened;
+    const deafened = callDeafened();
     const settings = useMediaSettings.getState();
     this.applyVoiceVolumes();
     for (const { el } of this.voiceAudio.values()) void this.applySink(el);
@@ -312,7 +318,7 @@ export class ReceivedAudio {
 
   /** Each microphone at the output volume times its participant's own. */
   private applyVoiceVolumes(): void {
-    const deafened = useVoice.getState().deafened;
+    const deafened = callDeafened();
     const output = useMediaSettings.getState().outputVolume;
     const users = useUserVolumes.getState().users;
     for (const { el, userId } of this.voiceAudio.values()) {

@@ -402,6 +402,9 @@ fn person(id: uuid::Uuid, name: &str, me: bool) -> Person {
         member: true,
         muted: false,
         deafened: false,
+        moderator_muted: false,
+        moderator_deafened: false,
+        moderate: false,
         speaking: false,
         live: me,
         camera: !me,
@@ -1170,8 +1173,7 @@ fn only_a_room_nobody_else_is_in_asks_for_company() {
 }
 
 /// GEL-327: a member without `create_invites` is not asked for company
-/// under an empty room; on a v0.18 server, which has no such flag and
-/// lets everyone invite, they still are.
+/// under an empty room.
 #[test]
 fn an_empty_room_asks_company_only_of_those_who_may_invite() {
     let mut s = super::state();
@@ -1180,27 +1182,17 @@ fn an_empty_room_asks_company_only_of_those_who_may_invite() {
             .permissions
             .retain(|p| *p != Permission::CreateInvites);
     }
-    let draw = |version: &str| {
-        let room = crate::screens::voice::session::build_for(
-            &s,
-            &CallState::default(),
-            SERVER,
-            super::KINO,
-            Some(version),
-        )
-        .expect("room");
-        let (client, call) = offline();
-        let mut h = harness(client, call, move |ui, app| {
-            crate::screens::voice::page::room_content(ui, app, &room, 288.0, 52.0, 992.0);
-        });
-        h.run_steps(4);
-        h.get_by_label("Beitreten");
-        h
-    };
-    let current = draw("0.19.0");
-    assert!(current.query_by_label("Einladen").is_none());
-    assert!(current.query_by_label("Fehlt noch jemand?").is_none());
-    draw("0.18.2").get_by_label("Einladen");
+    let room =
+        crate::screens::voice::session::build(&s, &CallState::default(), SERVER, super::KINO)
+            .expect("room");
+    let (client, call) = offline();
+    let mut h = harness(client, call, move |ui, app| {
+        crate::screens::voice::page::room_content(ui, app, &room, 288.0, 52.0, 992.0);
+    });
+    h.run_steps(4);
+    h.get_by_label("Beitreten");
+    assert!(h.query_by_label("Einladen").is_none());
+    assert!(h.query_by_label("Fehlt noch jemand?").is_none());
 }
 
 /// GEL-114: beside "Beitreten" the microphone and headset to join with,

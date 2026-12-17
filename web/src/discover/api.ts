@@ -9,7 +9,6 @@ import type {
   ListingQuery,
   ListingSettings,
   ListingSettingsInput,
-  ReportInput,
   RequestState,
 } from "./types.ts";
 
@@ -45,13 +44,6 @@ export const requestJoin = (serverId: string, message: string) =>
 
 export const withdrawRequest = (serverId: string) =>
   api<null>(`/directory/listings/${serverId}/request`, { method: "DELETE" });
-
-/** Operator's report route, open to members and to whoever sees the listing. */
-export const reportListing = (serverId: string, input: ReportInput) =>
-  api<unknown>(`/servers/${serverId}/reports`, {
-    method: "POST",
-    body: input,
-  });
 
 export const getListingSettings = (serverId: string, signal?: AbortSignal) =>
   api<ListingSettings>(`/servers/${serverId}/listing`, { signal });

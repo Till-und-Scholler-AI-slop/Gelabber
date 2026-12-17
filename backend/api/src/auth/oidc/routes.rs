@@ -517,7 +517,7 @@ async fn web_sign_in(
 ) -> Result<Response, ApiError> {
     let identity = identity_of(provider, claims);
     let mut tx = state.db.begin().await?;
-    match link::sign_in(&mut tx, &identity).await? {
+    match link::sign_in(&mut tx, &identity, state.operator_contact.as_ref()).await? {
         resolved @ (SignIn::Known(user_id) | SignIn::Joined(user_id)) => {
             tx.commit().await?;
             let user = session::reload(&state.db, user_id).await?;
@@ -704,7 +704,7 @@ async fn complete(
         return Err(ApiError::TokenInvalid);
     }
     let mut errors = FieldErrors::new();
-    let name = validate::name(&body.name, &mut errors);
+    let name = validate::display_name(&body.name, None, &mut errors);
     let locale = locale_of(body.locale.as_deref(), &headers, &mut errors);
     validate::finish(errors)?;
     let (name, locale) = (name.expect("validated"), locale.expect("validated"));
@@ -719,7 +719,7 @@ async fn complete(
     flow::take_result(&mut tx, &body.token)
         .await?
         .ok_or(ApiError::TokenInvalid)?;
-    let resolved = link::sign_in(&mut tx, &identity).await?;
+    let resolved = link::sign_in(&mut tx, &identity, state.operator_contact.as_ref()).await?;
     let (user_id, revoked) = match resolved {
         SignIn::Known(user_id) | SignIn::Joined(user_id) => (user_id, Vec::new()),
         SignIn::New { takeover } => {
@@ -856,7 +856,7 @@ async fn desktop_exchange(
     }
 
     let mut tx = state.db.begin().await?;
-    match link::sign_in(&mut tx, &identity).await? {
+    match link::sign_in(&mut tx, &identity, state.operator_contact.as_ref()).await? {
         resolved @ (SignIn::Known(user_id) | SignIn::Joined(user_id)) => {
             flow::take_result(&mut tx, &body.code)
                 .await?
@@ -1098,7 +1098,7 @@ fn oidc_error_code(err: &ApiError) -> Option<&'static str> {
         ApiError::IdentityTaken => "identity_taken",
         ApiError::InvitationRequired => "invitation_required",
         ApiError::InvitationInvalid => "invitation_invalid",
-        ApiError::AccountDisabled => "account_disabled",
+        ApiError::AccountDisabled(_) => "account_disabled",
         ApiError::InsecureTransport => "insecure_transport",
         ApiError::SessionChanged => "session_changed",
         _ => return None,

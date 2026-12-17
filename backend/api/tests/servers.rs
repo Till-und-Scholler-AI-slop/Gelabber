@@ -1550,3 +1550,343 @@ async fn a_rename_reaches_members_once(pool: PgPool) {
         );
     }
 }
+
+fn safety_path(server_id: &str) -> String {
+    format!("/api/servers/{server_id}/safety")
+}
+
+/// A custom role holding `permissions`, given to `user`.
+async fn give_role(pool: &PgPool, server_id: &str, user: &str, permissions: i32) {
+    let server: uuid::Uuid = server_id.parse().unwrap();
+    let user: uuid::Uuid = user.parse().unwrap();
+    let role: uuid::Uuid = sqlx::query_scalar(
+        "INSERT INTO server_roles (server_id, name, color, permissions, position) \
+         VALUES ($1, $3, 'blue', $2, 0) RETURNING id",
+    )
+    .bind(server)
+    .bind(permissions)
+    .bind(format!("Rolle {permissions}"))
+    .fetch_one(pool)
+    .await
+    .unwrap();
+    sqlx::query(
+        "INSERT INTO server_member_roles (server_id, user_id, role_id) VALUES ($1, $2, $3)",
+    )
+    .bind(server)
+    .bind(user)
+    .bind(role)
+    .execute(pool)
+    .await
+    .unwrap();
+}
+
+/// GEL-154: moderators read the limits, those who manage the server set
+/// them; the words come back cleaned up, with the members they match.
+#[sqlx::test]
+async fn safety_is_read_by_moderators_and_set_by_managers(pool: PgPool) {
+    let (mut owner, mut member) = two_users(pool.clone()).await;
+    let server = server_with_member(&mut owner, &mut member).await;
+    let id = id_of(&server);
+
+    let mut stranger = Client::new(pool.clone());
+    stranger.bootstrap().await;
+    stranger
+        .register("stranger@example.com", "password123", "Cleo")
+        .await;
+    let res = stranger.send(Method::GET, &safety_path(&id), None).await;
+    assert_eq!(res.status, StatusCode::NOT_FOUND, "{}", res.body);
+
+    let res = member.send(Method::GET, &safety_path(&id), None).await;
+    assert_eq!(res.status, StatusCode::FORBIDDEN, "{}", res.body);
+    assert_eq!(res.body["error"], "forbidden");
+
+    let res = owner.send(Method::GET, &safety_path(&id), None).await;
+    assert_eq!(res.status, StatusCode::OK, "{}", res.body);
+    assert_eq!(
+        res.body,
+        json!({
+            "mention_limit": null,
+            "blocked_name_words": [],
+            "flagged_members": [],
+            "wait_minutes": null,
+            "min_account_age_days": null,
+            "joins_pause": null,
+        })
+    );
+
+    let res = owner
+        .send(
+            Method::PUT,
+            &safety_path(&id),
+            Some(json!({
+                "mention_limit": 20,
+                "blocked_name_words": ["  BO ", "", "xy", "bo", "Ä"],
+            })),
+        )
+        .await;
+    assert_eq!(res.status, StatusCode::OK, "{}", res.body);
+    assert_eq!(
+        res.body,
+        json!({
+            "mention_limit": 20,
+            "blocked_name_words": ["bo", "xy", "ä"],
+            "flagged_members": [member.user_id()],
+            "wait_minutes": null,
+            "min_account_age_days": null,
+            "joins_pause": null,
+        })
+    );
+
+    // A moderator reads, and the owner can be flagged too.
+    give_role(&pool, &id, member.user_id(), 256).await;
+    let res = member.send(Method::GET, &safety_path(&id), None).await;
+    assert_eq!(res.status, StatusCode::OK, "{}", res.body);
+    assert_eq!(res.body["mention_limit"], 20);
+    let body = json!({ "mention_limit": null, "blocked_name_words": ["a"] });
+    let res = member
+        .send(Method::PUT, &safety_path(&id), Some(body.clone()))
+        .await;
+    assert_eq!(res.status, StatusCode::FORBIDDEN, "{}", res.body);
+    let res = owner.send(Method::PUT, &safety_path(&id), Some(body)).await;
+    assert_eq!(res.status, StatusCode::OK, "{}", res.body);
+    let owner_id = owner.user_id().to_owned();
+    assert_eq!(res.body["flagged_members"], json!([owner_id]));
+    assert_eq!(res.body["mention_limit"], Value::Null);
+
+    // Whoever manages the server sets them.
+    give_role(&pool, &id, member.user_id(), 1).await;
+    let res = member
+        .send(
+            Method::PUT,
+            &safety_path(&id),
+            Some(json!({ "mention_limit": 5, "blocked_name_words": [] })),
+        )
+        .await;
+    assert_eq!(res.status, StatusCode::OK, "{}", res.body);
+    assert_eq!(res.body["mention_limit"], 5);
+}
+
+/// A change of the spam limits writes a `server.safety` entry with the
+/// fields it changed (GEL-140); a refused or unchanged save writes none.
+#[sqlx::test]
+async fn a_safety_change_is_logged(pool: PgPool) {
+    let (mut owner, mut member) = two_users(pool.clone()).await;
+    let server = server_with_member(&mut owner, &mut member).await;
+    let id = id_of(&server);
+    let limits = json!({ "mention_limit": 20, "blocked_name_words": ["spam"] });
+    for _ in 0..2 {
+        let res = owner
+            .send(Method::PUT, &safety_path(&id), Some(limits.clone()))
+            .await;
+        assert_eq!(res.status, StatusCode::OK, "{}", res.body);
+    }
+    let res = member
+        .send(Method::PUT, &safety_path(&id), Some(limits))
+        .await;
+    assert_eq!(res.status, StatusCode::FORBIDDEN, "{}", res.body);
+    let res = owner
+        .send(
+            Method::PUT,
+            &safety_path(&id),
+            Some(json!({ "mention_limit": 2, "blocked_name_words": [] })),
+        )
+        .await;
+    assert_eq!(res.status, StatusCode::UNPROCESSABLE_ENTITY, "{}", res.body);
+    let res = owner
+        .send(
+            Method::PUT,
+            &safety_path(&id),
+            Some(json!({ "mention_limit": null, "blocked_name_words": ["spam"] })),
+        )
+        .await;
+    assert_eq!(res.status, StatusCode::OK, "{}", res.body);
+
+    let log = crate::server_audit::entries(&mut owner, &id, "server").await;
+    let changes: Vec<&Value> = log.iter().map(|e| &e["changes"]).collect();
+    assert_eq!(
+        changes,
+        [
+            &json!({ "mention_limit": { "old": 20, "new": null } }),
+            &json!({
+                "mention_limit": { "old": null, "new": 20 },
+                "blocked_name_words": { "old": [], "new": ["spam"] },
+            }),
+        ]
+    );
+    assert!(log.iter().all(|e| e["action"] == "server.safety"));
+    assert!(log.iter().all(|e| e["actor"]["id"] == owner.user_id()));
+}
+
+#[sqlx::test]
+async fn safety_is_validated(pool: PgPool) {
+    let (mut owner, _) = two_users(pool).await;
+    let server = create_server(&mut owner, "Team").await;
+    let id = id_of(&server);
+    let many: Vec<String> = (0..101).map(|n| format!("w{n}")).collect();
+    for (body, field, code) in [
+        (json!({ "mention_limit": 4 }), "mention_limit", "invalid"),
+        (json!({ "mention_limit": 101 }), "mention_limit", "invalid"),
+        (
+            json!({ "blocked_name_words": many }),
+            "blocked_name_words",
+            "too_many",
+        ),
+        (
+            json!({ "blocked_name_words": ["x".repeat(33)] }),
+            "blocked_name_words",
+            "too_long",
+        ),
+        (
+            json!({ "blocked_name_words": ["a\u{0}b"] }),
+            "blocked_name_words",
+            "invalid",
+        ),
+    ] {
+        let res = owner
+            .send(Method::PUT, &safety_path(&id), Some(body.clone()))
+            .await;
+        assert_eq!(res.status, StatusCode::UNPROCESSABLE_ENTITY, "{body}");
+        assert_eq!(res.body["error"], "validation_failed");
+        assert_eq!(res.body["fields"][field], code, "{body}");
+    }
+    let res = owner.send(Method::GET, &safety_path(&id), None).await;
+    assert_eq!(res.body["mention_limit"], Value::Null);
+}
+
+/// GEL-154: an invite does not bring in a name with a blocked word, and
+/// spends no use on it.
+#[sqlx::test]
+async fn a_blocked_name_cannot_join_by_invite(pool: PgPool) {
+    let (mut owner, mut member) = two_users(pool).await;
+    let server = create_server(&mut owner, "Team").await;
+    let id = id_of(&server);
+    let res = owner
+        .send(
+            Method::PUT,
+            &safety_path(&id),
+            Some(json!({ "blocked_name_words": ["OB"] })),
+        )
+        .await;
+    assert_eq!(res.status, StatusCode::OK, "{}", res.body);
+    let invite = create_invite(&mut owner, &id, json!({ "max_uses": 1 })).await;
+    let join = format!("/api/invites/{}/join", invite["code"].as_str().unwrap());
+
+    let res = member.send(Method::POST, &join, None).await;
+    assert_eq!(res.status, StatusCode::FORBIDDEN, "{}", res.body);
+    assert_eq!(res.body["error"], "name_blocked");
+    assert_eq!(
+        res.body["message"],
+        "Your name is not allowed on this server."
+    );
+    let res = member
+        .send(Method::GET, &format!("/api/servers/{id}"), None)
+        .await;
+    assert_eq!(res.status, StatusCode::NOT_FOUND, "{}", res.body);
+
+    let res = owner
+        .send(
+            Method::PUT,
+            &safety_path(&id),
+            Some(json!({ "blocked_name_words": [] })),
+        )
+        .await;
+    assert_eq!(res.status, StatusCode::OK, "{}", res.body);
+    let res = member.send(Method::POST, &join, None).await;
+    assert_eq!(res.status, StatusCode::OK, "{}", res.body);
+}
+
+/// Invites, server edits and the transfer write their entries to the
+/// server's audit log (GEL-140); a refused request writes none.
+#[sqlx::test]
+async fn invite_and_server_routes_write_the_audit_log(pool: PgPool) {
+    let (mut owner, mut member) = two_users(pool).await;
+    let server = server_with_member(&mut owner, &mut member).await;
+    let id = id_of(&server);
+    let bob = member.user_id().to_owned();
+
+    let link = create_invite(&mut member, &id, json!({})).await;
+    let code = link["code"].as_str().unwrap().to_owned();
+    let server_path = format!("/api/servers/{id}");
+    let res = owner
+        .send(Method::PATCH, &server_path, Some(json!({ "name": " " })))
+        .await;
+    assert_eq!(res.status, StatusCode::UNPROCESSABLE_ENTITY, "{}", res.body);
+    let res = member
+        .send(
+            Method::PATCH,
+            &server_path,
+            Some(json!({ "name": "Meins" })),
+        )
+        .await;
+    assert_eq!(res.status, StatusCode::FORBIDDEN, "{}", res.body);
+    let res = member
+        .send(
+            Method::POST,
+            &transfer_path(&id),
+            Some(json!({ "user_id": bob })),
+        )
+        .await;
+    assert_eq!(res.status, StatusCode::FORBIDDEN, "{}", res.body);
+    let res = member
+        .send(Method::DELETE, &format!("/api/invites/{code}"), None)
+        .await;
+    assert_eq!(res.status, StatusCode::NO_CONTENT, "{}", res.body);
+    let res = owner
+        .send(
+            Method::PATCH,
+            &format!("/api/servers/{id}"),
+            Some(
+                json!({ "name": "Crew", "member_permissions": ["view_channels", "send_messages"] }),
+            ),
+        )
+        .await;
+    assert_eq!(res.status, StatusCode::OK, "{}", res.body);
+    let res = owner
+        .send(
+            Method::POST,
+            &transfer_path(&id),
+            Some(json!({ "user_id": bob })),
+        )
+        .await;
+    assert_eq!(res.status, StatusCode::OK, "{}", res.body);
+
+    let invites = crate::server_audit::entries(&mut member, &id, "invite").await;
+    let actions: Vec<(&str, &str)> = invites
+        .iter()
+        .map(|e| {
+            (
+                e["action"].as_str().unwrap(),
+                e["actor"]["name"].as_str().unwrap(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        actions,
+        [
+            ("invite.revoke", "Bob"),
+            ("invite.create", "Bob"),
+            ("invite.create", "Ada"),
+        ],
+        "the link Bob joined with is the first"
+    );
+    for entry in &invites[..2] {
+        assert_eq!(entry["target"], json!({ "id": null, "name": code }));
+    }
+
+    let log = crate::server_audit::entries(&mut member, &id, "server").await;
+    assert_eq!(log.len(), 2, "{log:?}");
+    assert_eq!(log[0]["action"], "server.transfer");
+    assert_eq!(log[0]["actor"]["name"], "Ada");
+    assert_eq!(log[0]["user"]["name"], "Bob");
+    assert_eq!(log[1]["action"], "server.update");
+    assert_eq!(
+        log[1]["changes"],
+        json!({
+            "name": { "old": "Team", "new": "Crew" },
+            "permissions": {
+                "old": server["member_permissions"],
+                "new": ["view_channels", "send_messages"],
+            },
+        })
+    );
+}

@@ -35,3 +35,18 @@ describe("feedback entry", () => {
     expect(validateOperatorSearch({ entry: 7 })).toEqual({});
   });
 });
+
+describe("reports of one server", () => {
+  const id = "7c1e6a4b-0b9d-4c55-8a51-2d7c1e6a4b10";
+
+  it("keeps a server's UUID, in lower case", () => {
+    expect(validateOperatorSearch({ server: id.toUpperCase() })).toEqual({
+      server: id,
+    });
+  });
+
+  it("drops anything else", () => {
+    expect(validateOperatorSearch({ server: "Filmclub" })).toEqual({});
+    expect(validateOperatorSearch({ server: 7 })).toEqual({});
+  });
+});

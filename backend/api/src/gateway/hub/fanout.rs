@@ -3,6 +3,7 @@
 //! and the cached command connection.
 
 use super::*;
+use crate::gateway::protocol::UserFrame;
 
 const SUBSCRIBER_RETRY: Duration = Duration::from_millis(200);
 pub(super) const CATCH_UP_CAPACITY: usize = 128;
@@ -154,15 +155,29 @@ impl ConnTable {
         if let Some(raw_user) = channel.strip_prefix(USER_PREFIX) {
             match (
                 raw_user.parse::<Uuid>(),
-                serde_json::from_str::<super::super::protocol::UserFrame>(raw),
+                serde_json::from_str::<UserFrame>(raw),
             ) {
-                (Ok(user), Ok(super::super::protocol::UserFrame::VoiceMoved { s, c, n })) => {
-                    // Off the subscriber loop: it waits for `voice_ops`.
+                // Off the subscriber loop, these three: they wait for `voice_ops`.
+                (Ok(user), Ok(UserFrame::VoiceMoved { s, c, n })) => {
                     let this = self.clone();
                     tokio::spawn(async move { this.voice_moved(user, s, c, n).await });
                 }
+                (Ok(user), Ok(UserFrame::VoiceModerated { s, f })) => {
+                    let voice = VoiceRoster {
+                        connections: self.clone(),
+                    };
+                    tokio::spawn(async move { voice.apply_moderation(user, s, f).await });
+                }
+                (Ok(user), Ok(UserFrame::VoiceRemoved { s, c, to })) => {
+                    let voice = VoiceRoster {
+                        connections: self.clone(),
+                    };
+                    tokio::spawn(async move { voice.remove_seats(user, s, c, to).await });
+                }
                 (Ok(user), Ok(frame)) => {
-                    let frame = ServerFrame::from(frame);
+                    let Some(frame) = frame.for_sockets() else {
+                        return;
+                    };
                     for socket in self
                         .inner
                         .sockets

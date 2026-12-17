@@ -1,6 +1,7 @@
 // Wire shapes of `/api/servers/*` (see `backend/api/src/servers`).
 
 import type { ProfileCard } from "../auth/types.ts";
+import type { Measure } from "../components/measure.ts";
 
 export type Permission =
   | "administrator"
@@ -43,23 +44,47 @@ export type Server = {
   /** An operator blocked the server: it stays listed, but everything else
    * answers `403 server_blocked`. */
   blocked: boolean;
+  /** The end of the caller's own timeout here (GEL-113): until then they
+   * do not write, react or join voice, while `permissions` still lists
+   * what their roles grant. An end that has passed means nothing
+   * (`activeHold`). Absent from a server before v0.20 (remove in
+   * v0.21). */
+  timeout_until?: string | null;
+  /** The block's reason, end and contact while `blocked` (GEL-176).
+   * Optional: lists cached before the field existed lack it. */
+  block?: Measure | null;
+  /** The end of the caller's waiting period as a new member (GEL-157):
+   * until then, as with a timeout, they do not write, react or join voice.
+   * `null` when they do not wait (`activeHold`). Absent from a server
+   * before v0.20 (remove in v0.21). */
+  waiting_until?: string | null;
+  /** The running pause of joins (GEL-157), sent only to holders of
+   * `manage_server` or `moderate_members`; `null` for everyone else and
+   * when none runs. A pause whose `until` has passed means nothing
+   * (`activeJoinsPause`). Absent before v0.20 (remove in v0.21). */
+  joins_pause?: JoinsPause | null;
 };
+
+/** A pause of every way into a server (GEL-157): invites, the directory
+ * and join requests, and with `dms` new direct messages between its
+ * members who are not friends. `until: null` lasts until a moderator
+ * resumes joins. */
+export type JoinsPause = { until: string | null; dms: boolean };
 
 /** A category carries a channel's two role lists (GEL-95): new channels in
  * it start with them, and "Auch auf … übertragen" sets them on its
- * channels. Absent from a server before v0.19: open to everyone (remove in
- * v0.20). */
+ * channels. */
 export type Category = {
   id: string;
   server_id: string;
   name: string;
   created_at: string;
   /** Who sees new channels, as `Channel.limited`. */
-  limited?: boolean;
-  role_ids?: string[];
+  limited: boolean;
+  role_ids: string[];
   /** Who writes or speaks in new channels, as `Channel.send_limited`. */
-  send_limited?: boolean;
-  send_role_ids?: string[];
+  send_limited: boolean;
+  send_role_ids: string[];
 };
 
 export type Channel = {
@@ -97,6 +122,9 @@ export type Member = Pick<
   role: Role;
   /** The member's custom roles, by position. */
   role_ids: string[];
+  /** The end of the member's timeout (GEL-113), as on `Server`: sent to
+   * moderators for everyone, to anyone else only on their own row. */
+  timeout_until?: string | null;
 };
 
 /** The twelve colours a role can show (GEL-323). */
@@ -238,6 +266,56 @@ export type Ban = {
   /** Who issued the ban; `null` once their account is deleted. */
   banned_by: string | null;
   banned_at: string;
+  /** The issuer's name; `null` once their account is deleted (GEL-118). */
+  banned_by_name: string | null;
+  /** Why, if the moderator said (GEL-118). */
+  reason: string | null;
+};
+
+/** How a member joined (GEL-166), from `GET /servers/{id}/members/joins`,
+ * which only moderators read. A member it does not list joined before
+ * v0.20: the source is unknown. */
+export type MemberJoin =
+  | {
+      user_id: string;
+      via: "invite";
+      invite_code: string;
+      /** `null` once the inviter's account is deleted. */
+      invited_by: { id: string; name: string } | null;
+    }
+  | {
+      user_id: string;
+      via: "directory" | "request" | "created";
+      invite_code: null;
+      invited_by: null;
+    };
+
+/** A server's spam limits (GEL-154): `manage_server` changes them, and
+ * `moderate_members` reads them for `flagged_members`. */
+export type ServerSafetyInput = {
+  /** Distinct mentions a message may have, 5 to 100; `null` for no limit. */
+  mention_limit: number | null;
+  /** Stored trimmed and lower-case; a name containing one cannot join. */
+  blocked_name_words: string[];
+  /** How long a new member waits before writing, reacting or joining
+   * voice (GEL-157); `null` for no wait. */
+  wait_minutes: WaitMinutes | null;
+  /** How old an account must be before its member may write, react or
+   * join voice (GEL-157); `null` for any age. */
+  min_account_age_days: AccountAgeDays | null;
+};
+
+/** The waiting periods a server may set (GEL-157): 5 and 10 minutes, an
+ * hour, a day. */
+export type WaitMinutes = 5 | 10 | 60 | 1440;
+/** The account ages a server may ask for (GEL-157): a day, a week. */
+export type AccountAgeDays = 1 | 7;
+
+export type ServerSafety = ServerSafetyInput & {
+  /** Members whose name contains a blocked word. */
+  flagged_members: string[];
+  /** The running pause of joins, as on `Server` (GEL-157). */
+  joins_pause?: JoinsPause | null;
 };
 
 export type CreateRoleInput = {
@@ -274,3 +352,46 @@ export type RoleMembers = {
   role_id: string;
   user_ids: string[];
 };
+
+/** The kinds of the audit log's filter (GEL-140): the part of an
+ * action before the dot. */
+export type AuditKind =
+  "member" | "role" | "category" | "channel" | "invite" | "server" | "message";
+
+/** Someone an audit entry names; `null` in its place once the account was
+ * deleted. */
+export type AuditPerson = {
+  id: string;
+  name: string;
+  avatar_url: string | null;
+};
+
+/** A field's value before or after an edit. */
+export type AuditValue = string | number | boolean | null | string[];
+
+/** One management action of a server, as `GET /servers/{id}/audit` lists
+ * it (GEL-140). */
+export type AuditEntry = {
+  id: number;
+  /** `<kind>.<verb>`; a newer server may send one this client lacks. */
+  action: string;
+  /** Who did it; `null` once that account was deleted. */
+  actor: AuditPerson | null;
+  /** The account acted on: `null` when the action names none, or names a
+   * deleted one. */
+  user: AuditPerson | null;
+  /** The channel, category, role or invite, named as it was then. An
+   * invite has no id; its name is the code. */
+  target: { id: string | null; name: string } | null;
+  /** On edits only: each changed field. */
+  changes: Record<string, { old: AuditValue; new: AuditValue }> | null;
+  reason: string | null;
+  created_at: string;
+};
+
+/** Newest first; `next` is the `before` of the following page, `null` on
+ * the last. */
+export type AuditPage = { entries: AuditEntry[]; next: number | null };
+
+/** The audit log's filter: one person, one kind, or both. */
+export type AuditFilter = { actor?: string; kind?: AuditKind };

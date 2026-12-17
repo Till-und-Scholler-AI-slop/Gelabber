@@ -686,18 +686,30 @@ fn the_editors_emoji_button_opens_the_picker() {
 
 #[test]
 fn menu_entries_follow_what_was_clicked() {
-    use super::{MenuEntry::*, menu_entries, row};
+    use super::{MenuEntry::*, MenuRights, menu_entries, row};
     let on = |link: Option<&str>, selection: Option<&str>| row::MenuTarget {
         link: link.map(str::to_owned),
         selection: selection.map(str::to_owned),
     };
+    let text = MenuRights {
+        text: true,
+        ..MenuRights::default()
+    };
+    // Someone else's message, as a member who may write.
+    let theirs = MenuRights {
+        reply: true,
+        report: true,
+        ..text
+    };
     assert_eq!(
         menu_entries(
             &on(Some("https://example.org"), Some("Plan")),
-            true,
-            true,
-            true,
-            true
+            MenuRights {
+                reply: true,
+                edit: true,
+                delete: true,
+                ..text
+            }
         ),
         [
             CopySelection,
@@ -710,12 +722,47 @@ fn menu_entries_follow_what_was_clicked() {
             Delete
         ]
     );
+    // Someone else's message: in a server channel "An Moderation melden"
+    // (GEL-136), then "Nachricht melden", before the moderator's "Löschen".
     assert_eq!(
-        menu_entries(&on(None, None), true, false, true, false),
-        [Reply, CopyText, CopyMessageLink]
+        menu_entries(
+            &on(None, None),
+            MenuRights {
+                flag: true,
+                delete: true,
+                ..theirs
+            }
+        ),
+        [Reply, CopyText, CopyMessageLink, Flag, Report, Delete]
     );
     assert_eq!(
-        menu_entries(&on(None, Some("Plan")), false, false, true, false),
+        menu_entries(&on(None, None), theirs),
+        [Reply, CopyText, CopyMessageLink, Report]
+    );
+    // A former member's, to a moderator: "Konto sperren" after the reports
+    // and before "Löschen" (GEL-121).
+    assert_eq!(
+        menu_entries(
+            &on(None, None),
+            MenuRights {
+                flag: true,
+                ban: true,
+                delete: true,
+                ..theirs
+            }
+        ),
+        [
+            Reply,
+            CopyText,
+            CopyMessageLink,
+            Flag,
+            Report,
+            BanAccount,
+            Delete
+        ]
+    );
+    assert_eq!(
+        menu_entries(&on(None, Some("Plan")), text),
         [CopySelection, CopyText, CopyMessageLink]
     );
 }
@@ -1133,7 +1180,8 @@ fn a_click_on_a_search_hit_text_opens_it() {
     });
 }
 
-/// The workspace where Lena may write: the composer is there.
+/// The workspace where Lena may write, so the composer is there, and
+/// speak in a call.
 fn writable(api_name: &str) -> (TempConfig, FakeApi) {
     let config = TempConfig::new(api_name);
     let api = FakeApi::start(true, |method, path, _| {
@@ -1145,11 +1193,13 @@ fn writable(api_name: &str) -> (TempConfig, FakeApi) {
         {
             list.push(json!("send_messages"));
             list.push(json!("send_files"));
+            list.push(json!("speak"));
         }
         if let Some(list) = reply.body.as_array_mut() {
             for server in list {
                 if let Some(list) = server["permissions"].as_array_mut() {
                     list.push(json!("send_messages"));
+                    list.push(json!("speak"));
                 }
             }
         }
@@ -1502,18 +1552,15 @@ fn a_role_is_mentioned_and_its_chip_opens_its_card() {
 }
 
 /// GEL-329: whether Lena may join Jonas's 👍 follows `add_reactions`, also
-/// without `send_messages`. A server before v0.19, or one that has not
-/// named its version, has no such flag and lets react whoever may write.
+/// without `send_messages`.
 #[test]
 fn reacting_follows_add_reactions() {
     use crate::app::testkit::{ALLGEMEIN, HOME, lena};
     use egui_kittest::kittest::NodeT;
-    for (flags, version, may) in [
-        (&["add_reactions"][..], Some("0.19.0"), true),
-        (&["send_messages"][..], Some("0.19.0"), false),
-        (&["send_messages"][..], Some("0.18.3"), true),
-        (&["send_messages"][..], None, true),
-        (&[][..], None, false),
+    for (flags, may) in [
+        (&["add_reactions"][..], true),
+        (&["send_messages"][..], false),
+        (&[][..], false),
     ] {
         let _config = TempConfig::new("react-permission");
         let api = FakeApi::start(true, move |method, path, _| {
@@ -1521,7 +1568,7 @@ fn reacting_follows_add_reactions() {
                 ("GET", "/auth/session") => {
                     return Some(Reply::json(json!({
                         "user": lena(), "csrf_token": "csrf", "operator": false,
-                        "server_version": version
+                        "server_version": "0.19.0"
                     })));
                 }
                 ("GET", p) if p == format!("/channels/{ALLGEMEIN}/messages") => {
@@ -1550,11 +1597,121 @@ fn reacting_follows_add_reactions() {
         wait_for_label(&mut harness, "👍: 1 Reaktion");
         harness.run_steps(2);
         let chip = harness.get_by_label("👍: 1 Reaktion");
-        assert_eq!(
-            !chip.accesskit_node().is_disabled(),
-            may,
-            "{flags:?} on {version:?}"
-        );
+        assert_eq!(!chip.accesskit_node().is_disabled(), may, "{flags:?}");
+    }
+}
+
+/// GEL-149: on a v0.20 server a member with `manage_messages` right-clicks
+/// a reaction chip for its menu: all of the emoji's reactions come off, or
+/// one person's. Without the right, or on an older server, the right click
+/// opens the message's menu, which has no such entries.
+#[test]
+fn moderators_take_reactions_off_from_the_chip() {
+    use crate::app::testkit::{ALLGEMEIN, HOME, LENA, lena};
+    use egui::accesskit::Role;
+    const MIA: &str = "00000000-0000-4000-8000-000000000038";
+    const MESSAGE: &str = "00000000-0000-4000-8000-000000000101";
+    for (flags, version, moderates) in [
+        (&["manage_messages"][..], "0.20.0", true),
+        (&[][..], "0.20.0", false),
+        (&["manage_messages"][..], "0.19.0", false),
+    ] {
+        let _config = TempConfig::new("reaction-moderation");
+        let reactions = std::sync::Arc::new(parking_lot::Mutex::new(json!([
+            {"emoji": "👍", "user_ids": [MIA]},
+            {"emoji": "🎉", "user_ids": [MIA, LENA]}
+        ])));
+        let api = FakeApi::start(true, move |method, path, _| {
+            // Each change raises the revision, as the server's do.
+            let message = |reactions: &serde_json::Value| {
+                let mut message = history_message(1, "Hallo");
+                message["revision"] = json!(2 - reactions.as_array().unwrap().len());
+                message["reactions"] = reactions.clone();
+                message
+            };
+            match (method, path) {
+                ("GET", "/auth/session") => {
+                    return Some(Reply::json(json!({
+                        "user": lena(), "csrf_token": "csrf", "operator": false,
+                        "server_version": version
+                    })));
+                }
+                ("GET", p) if p == format!("/channels/{ALLGEMEIN}/messages") => {
+                    let message = message(&reactions.lock());
+                    return Some(Reply::json(
+                        json!({"messages": [message], "has_more": false}),
+                    ));
+                }
+                ("DELETE", p) if p.starts_with(&format!("/messages/{MESSAGE}/reactions/")) => {
+                    let mut kept = reactions.lock();
+                    // "/all" takes 🎉 off, Mia's 👍 goes by "/users/".
+                    let gone = if p.ends_with("/all") { "🎉" } else { "👍" };
+                    kept.as_array_mut().unwrap().retain(|r| r["emoji"] != gone);
+                    return Some(Reply::json(message(&kept)));
+                }
+                _ => {}
+            }
+            let mut reply = workspace(method, path)?;
+            if let Some(list) = reply.body.get_mut("permissions") {
+                *list = json!(flags);
+            }
+            if path == "/servers"
+                && let Some(servers) = reply.body.as_array_mut()
+            {
+                for server in servers {
+                    server["permissions"] = json!(flags);
+                }
+            }
+            if let Some(members) = reply.body.get_mut("members").and_then(|m| m.as_array_mut()) {
+                let mut mia = members[0].clone();
+                mia["user_id"] = json!(MIA);
+                mia["name"] = json!("Mia");
+                mia["role"] = json!("member");
+                members.push(mia);
+            }
+            Some(reply)
+        });
+        let mut harness = launcher(&api, &format!("/s/{HOME}/c/{ALLGEMEIN}"));
+        wait_for_label(&mut harness, "👍: 1 Reaktion");
+        harness.run_steps(2);
+        if !moderates {
+            harness.get_by_label("👍: 1 Reaktion").click_secondary();
+            wait_for_label(&mut harness, "Text kopieren");
+            assert!(
+                harness
+                    .query_by_label("Alle 👍-Reaktionen entfernen")
+                    .is_none()
+                    && harness.query_by_label("Entfernen").is_none(),
+                "{flags:?} on {version}"
+            );
+            continue;
+        }
+        harness
+            .get_by_label("🎉: 2 Reaktionen, du hast reagiert")
+            .click_secondary();
+        wait_for_label(&mut harness, "Alle 🎉-Reaktionen entfernen");
+        // The people who reacted, I as "Du"; not the message's menu.
+        harness.get_by_label("Mia");
+        harness.get_by_label("Du");
+        assert_eq!(harness.query_all_by_label("Entfernen").count(), 2);
+        assert!(harness.query_by_label("Text kopieren").is_none());
+        click(&mut harness, "Alle 🎉-Reaktionen entfernen");
+        wait_for(&mut harness, "🎉 to come off", |h| {
+            h.query_by_label_contains("🎉: ").is_none()
+        });
+        assert!(api.asked(&format!(
+            "DELETE /api/messages/{MESSAGE}/reactions/%F0%9F%8E%89/all"
+        )));
+
+        harness.get_by_label("👍: 1 Reaktion").click_secondary();
+        wait_for_label(&mut harness, "Alle 👍-Reaktionen entfernen");
+        click_role(&mut harness, Role::Button, "Entfernen");
+        wait_for(&mut harness, "Mia's 👍 to come off", |h| {
+            h.query_by_label("👍: 1 Reaktion").is_none()
+        });
+        assert!(api.asked(&format!(
+            "DELETE /api/messages/{MESSAGE}/reactions/%F0%9F%91%8D/users/{MIA}"
+        )));
     }
 }
 
@@ -1639,6 +1796,142 @@ fn only_the_roles_of_the_list_write() {
         // Reacting follows `add_reactions` alone.
         let chip = harness.get_by_label("👍: 1 Reaktion");
         assert!(!chip.accesskit_node().is_disabled(), "{case}");
+    }
+}
+
+/// GEL-113: during her timeout Lena, who may write and react, reads until
+/// when instead of the composer and cannot join Jonas's 👍; once it ended
+/// she writes and reacts again.
+#[test]
+fn a_timeout_holds_back_writing_and_reacting() {
+    use crate::app::testkit::{ALLGEMEIN, HOME, lena};
+    use egui_kittest::kittest::NodeT;
+    let now = chrono::Utc::now();
+    for (end, timed_out) in [
+        (now + chrono::Duration::hours(1), true),
+        (now - chrono::Duration::minutes(1), false),
+    ] {
+        let _config = TempConfig::new("timeout-composer");
+        let api = FakeApi::start(true, move |method, path, _| {
+            match (method, path) {
+                ("GET", "/auth/session") => {
+                    return Some(Reply::json(json!({
+                        "user": lena(), "csrf_token": "csrf", "operator": false,
+                        "server_version": "0.20.0"
+                    })));
+                }
+                ("GET", p) if p == format!("/channels/{ALLGEMEIN}/messages") => {
+                    let mut message = history_message(1, "Hallo");
+                    message["reactions"] = json!([{"emoji": "👍", "user_ids": ["00000000-0000-4000-8000-00000000007c"]}]);
+                    return Some(Reply::json(
+                        json!({"messages": [message], "has_more": false}),
+                    ));
+                }
+                _ => {}
+            }
+            let mut reply = workspace(method, path)?;
+            let servers = match reply.body.as_array_mut() {
+                Some(list) => list.iter_mut().collect(),
+                None => vec![&mut reply.body],
+            };
+            for server in servers {
+                server["role"] = json!("member");
+                server["permissions"] = json!(["send_messages", "add_reactions"]);
+                server["timeout_until"] = json!(end);
+            }
+            Some(reply)
+        });
+        let mut harness = launcher(&api, &format!("/s/{HOME}/c/{ALLGEMEIN}"));
+        wait_for_label(&mut harness, "👍: 1 Reaktion");
+        harness.run_steps(2);
+        let note = format!(
+            "Du hast eine Auszeit bis {}.",
+            crate::screens::chat::time::format_when(end, chrono::Utc::now())
+        );
+        assert_eq!(harness.query_by_label(&note).is_some(), timed_out, "{note}");
+        assert_eq!(
+            harness.query_by_label_contains("Nachricht an").is_none(),
+            timed_out,
+            "{note}"
+        );
+        let chip = harness.get_by_label("👍: 1 Reaktion");
+        assert_eq!(chip.accesskit_node().is_disabled(), timed_out, "{note}");
+    }
+}
+
+/// GEL-157: during her waiting period as a new member Lena, who may write
+/// and react, reads when she can write instead of the composer and cannot
+/// join Jonas's 👍; a timeout that runs as well is said instead; once the
+/// wait ended she writes and reacts again.
+#[test]
+fn a_waiting_period_holds_back_writing_and_reacting() {
+    use crate::app::testkit::{ALLGEMEIN, HOME, lena};
+    use egui_kittest::kittest::NodeT;
+    let now = chrono::Utc::now();
+    let hour = chrono::Duration::hours(1);
+    for (waiting, timeout) in [
+        (now + hour, None),
+        (now + hour, Some(now + hour * 2)),
+        (now - chrono::Duration::minutes(1), None),
+    ] {
+        let _config = TempConfig::new("waiting-composer");
+        let api = FakeApi::start(true, move |method, path, _| {
+            match (method, path) {
+                ("GET", "/auth/session") => {
+                    return Some(Reply::json(json!({
+                        "user": lena(), "csrf_token": "csrf", "operator": false,
+                        "server_version": "0.20.0"
+                    })));
+                }
+                ("GET", p) if p == format!("/channels/{ALLGEMEIN}/messages") => {
+                    let mut message = history_message(1, "Hallo");
+                    message["reactions"] = json!([{"emoji": "👍", "user_ids": ["00000000-0000-4000-8000-00000000007c"]}]);
+                    return Some(Reply::json(
+                        json!({"messages": [message], "has_more": false}),
+                    ));
+                }
+                _ => {}
+            }
+            let mut reply = workspace(method, path)?;
+            let servers = match reply.body.as_array_mut() {
+                Some(list) => list.iter_mut().collect(),
+                None => vec![&mut reply.body],
+            };
+            for server in servers {
+                server["role"] = json!("member");
+                server["permissions"] = json!(["send_messages", "add_reactions"]);
+                server["waiting_until"] = json!(waiting);
+                server["timeout_until"] = json!(timeout);
+            }
+            Some(reply)
+        });
+        let mut harness = launcher(&api, &format!("/s/{HOME}/c/{ALLGEMEIN}"));
+        wait_for_label(&mut harness, "👍: 1 Reaktion");
+        harness.run_steps(2);
+        let note = match timeout {
+            Some(end) => Some(format!(
+                "Du hast eine Auszeit bis {}.",
+                crate::screens::chat::time::format_when(end, chrono::Utc::now())
+            )),
+            None if waiting > now => Some("Du kannst in 1 Stunde schreiben.".to_owned()),
+            None => None,
+        };
+        let held = note.is_some();
+        if let Some(note) = &note {
+            assert!(harness.query_by_label(note).is_some(), "{note}");
+        }
+        assert_eq!(
+            harness.query_by_label_contains("Du kannst").is_some(),
+            timeout.is_none() && held,
+            "{note:?}"
+        );
+        assert_eq!(
+            harness.query_by_label_contains("Nachricht an").is_none(),
+            held,
+            "{note:?}"
+        );
+        let chip = harness.get_by_label("👍: 1 Reaktion");
+        assert_eq!(chip.accesskit_node().is_disabled(), held, "{note:?}");
     }
 }
 

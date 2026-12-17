@@ -25,7 +25,8 @@ cleanup() {
   docker rm -f "$old_name" "$new_name" >/dev/null 2>&1 || true
 }
 
-new_image=$(docker compose config --images | grep '^postgres:' || true)
+# The postgres service's image only: other services may run it too.
+new_image=$(docker compose config --images postgres | grep '^postgres:' || true)
 case "$new_image" in
   postgres:[0-9]*) ;;
   *) fail "compose.yaml names no postgres:<version> image (found: '${new_image:-nothing}'). Run from deploy/compose." ;;

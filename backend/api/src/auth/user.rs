@@ -5,8 +5,10 @@ use serde::{Deserialize, Serialize};
 use sqlx::{FromRow, PgConnection, PgPool};
 use uuid::Uuid;
 
+use crate::config::OperatorContact;
 use crate::error::ApiError;
 use crate::i18n::Locale;
+use crate::operator::measure::Measure;
 
 /// What the API returns about an account. Never carries the password hash.
 #[derive(Debug, Clone, Serialize, FromRow, PartialEq, Eq)]
@@ -253,7 +255,8 @@ pub async fn insert_unverified_in(
          VALUES ($1, $2, $3, true, $4) \
          ON CONFLICT ((lower(email))) DO UPDATE \
          SET name = EXCLUDED.name, password_hash = EXCLUDED.password_hash, \
-             locale = EXCLUDED.locale, updated_at = now() \
+             locale = EXCLUDED.locale, updated_at = now(), \
+             last_seen_on = current_date, retention_delete_on = NULL, retention_mails = 0 \
          WHERE users.registration_pending AND users.email_verified_at IS NULL \
              AND users.disabled_at IS NULL AND users.deleted_at IS NULL \
          RETURNING id",
@@ -301,15 +304,32 @@ pub async fn credentials_by_email(
     .await?)
 }
 
-/// Whether an operator disabled the account; `false` for an unknown id.
-pub async fn is_disabled(db: &PgPool, id: Uuid) -> Result<bool, ApiError> {
-    Ok(
-        sqlx::query_scalar::<_, bool>("SELECT disabled_at IS NOT NULL FROM users WHERE id = $1")
-            .bind(id)
-            .fetch_optional(db)
-            .await?
-            .unwrap_or(false),
+/// The `403 account_disabled` of an account an operator disabled, with
+/// the reason, the end date and `contact` (GEL-176); `None` while it is not
+/// disabled, and for an unknown id. Only for a caller who proved who they
+/// are.
+pub async fn refusal(
+    db: &PgPool,
+    id: Uuid,
+    contact: Option<&OperatorContact>,
+) -> Result<Option<ApiError>, ApiError> {
+    let disabled: Option<(Option<String>, Option<DateTime<Utc>>)> = sqlx::query_as(
+        "SELECT disabled_reason, disabled_until FROM users \
+         WHERE id = $1 AND disabled_at IS NOT NULL",
     )
+    .bind(id)
+    .fetch_optional(db)
+    .await?;
+    Ok(disabled.map(|(reason, until)| disabled_error(reason, until, contact)))
+}
+
+/// `403 account_disabled` with the operator's reason, end date and contact.
+pub fn disabled_error(
+    reason: Option<String>,
+    until: Option<DateTime<Utc>>,
+    contact: Option<&OperatorContact>,
+) -> ApiError {
+    ApiError::AccountDisabled(Box::new(Measure::new(reason, until, contact)))
 }
 
 /// The account's password hash; `None` for an unknown id and for an

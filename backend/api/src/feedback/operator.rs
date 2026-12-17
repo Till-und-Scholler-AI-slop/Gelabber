@@ -7,7 +7,7 @@
 //! does: a read after it succeeded, a mutation inside its transaction. The
 //! image is left out, because the list or read that showed it wrote one.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use axum::Router;
 use axum::extract::{Query, State};
@@ -97,10 +97,90 @@ pub struct OperatorEntry {
     pub text: String,
     pub image: Option<Image>,
     pub context: Context,
+    /// The server and channel of `context.page` as they are now; `null` for
+    /// another page or a server that is gone.
+    pub place: Option<Place>,
     /// The last word is the sender's: no messages yet, or the last one is
     /// the person's.
     pub awaiting_reply: bool,
     pub messages: Vec<OperatorMessage>,
+}
+
+/// A server or channel an entry was sent from.
+#[derive(Debug, Clone, Serialize)]
+pub struct Named {
+    pub id: Uuid,
+    pub name: String,
+}
+
+/// Where in the app an entry was sent from. `channel` is `null` on a
+/// server's own pages and once the channel is gone.
+#[derive(Debug, Clone, Serialize)]
+pub struct Place {
+    pub server: Named,
+    pub channel: Option<Named>,
+}
+
+/// The ids in a server page of the app: `/s/<server>`, or
+/// `/s/<server>/c/<channel>`, and whatever follows.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+struct PageIds {
+    server: Uuid,
+    channel: Option<Uuid>,
+}
+
+/// The ids of a server page; `None` for every other page.
+fn page_ids(page: &str) -> Option<PageIds> {
+    let mut parts = page.split('/');
+    if parts.next() != Some("") || parts.next() != Some("s") {
+        return None;
+    }
+    let server = Uuid::parse_str(parts.next()?).ok()?;
+    let channel = match (parts.next(), parts.next()) {
+        (Some("c"), Some(raw)) => Uuid::parse_str(raw).ok(),
+        _ => None,
+    };
+    Some(PageIds { server, channel })
+}
+
+/// The places of `pages` that still exist, in one query. A channel counts
+/// only in its own server.
+async fn places(
+    conn: &mut PgConnection,
+    pages: impl IntoIterator<Item = PageIds>,
+) -> Result<HashMap<PageIds, Place>, ApiError> {
+    let (servers, channels): (Vec<Uuid>, Vec<Option<Uuid>>) = pages
+        .into_iter()
+        .map(|ids| (ids.server, ids.channel))
+        .unzip();
+    if servers.is_empty() {
+        return Ok(HashMap::new());
+    }
+    let rows: Vec<(Uuid, Option<Uuid>, String, Option<String>)> = sqlx::query_as(
+        "SELECT DISTINCT p.server_id, p.channel_id, s.name, c.name \
+         FROM unnest($1::uuid[], $2::uuid[]) AS p(server_id, channel_id) \
+         JOIN servers s ON s.id = p.server_id \
+         LEFT JOIN channels c ON c.id = p.channel_id AND c.server_id = p.server_id",
+    )
+    .bind(&servers)
+    .bind(&channels)
+    .fetch_all(&mut *conn)
+    .await?;
+    Ok(rows
+        .into_iter()
+        .map(|(server, channel, server_name, channel_name)| {
+            let place = Place {
+                server: Named {
+                    id: server,
+                    name: server_name,
+                },
+                channel: channel
+                    .zip(channel_name)
+                    .map(|(id, name)| Named { id, name }),
+            };
+            (PageIds { server, channel }, place)
+        })
+        .collect())
 }
 
 /// The columns of [`Row`] over `feedback f`, with sender and closer; a
@@ -182,8 +262,18 @@ impl Row {
         }
     }
 
-    /// The entry with `messages` of this entry in thread order.
-    fn into_entry(self, messages: Vec<MessageRow>) -> OperatorEntry {
+    fn page_ids(&self) -> Option<PageIds> {
+        self.page.as_deref().and_then(page_ids)
+    }
+
+    /// The entry with `messages` of this entry in thread order, and the
+    /// places of the entries' pages.
+    fn into_entry(
+        self,
+        messages: Vec<MessageRow>,
+        places: &HashMap<PageIds, Place>,
+    ) -> OperatorEntry {
+        let place = self.page_ids().and_then(|ids| places.get(&ids).cloned());
         let awaiting_reply = messages
             .last()
             .is_none_or(|message| message.author_kind == "person");
@@ -199,6 +289,7 @@ impl Row {
         OperatorEntry {
             sender: self.sender(),
             image,
+            place,
             context: Context {
                 client: self.client,
                 os: self.os,
@@ -276,7 +367,8 @@ async fn load(conn: &mut PgConnection, id: Uuid) -> Result<OperatorEntry, ApiErr
     .await?
     .ok_or(ApiError::NotFound)?;
     let messages = threads(conn, &[id]).await?.remove(&id).unwrap_or_default();
-    Ok(row.into_entry(messages))
+    let places = places(conn, row.page_ids()).await?;
+    Ok(row.into_entry(messages, &places))
 }
 
 /// The audit targets of an entry: itself, and the sender's account if any.
@@ -383,11 +475,13 @@ async fn list(
     .await?;
     let ids: Vec<Uuid> = rows.iter().map(|row| row.id).collect();
     let mut threads = threads(&mut conn, &ids).await?;
+    let pages: HashSet<PageIds> = rows.iter().filter_map(Row::page_ids).collect();
+    let places = places(&mut conn, pages).await?;
     let entries = rows
         .into_iter()
         .map(|row| {
             let messages = threads.remove(&row.id).unwrap_or_default();
-            row.into_entry(messages)
+            row.into_entry(messages, &places)
         })
         .collect();
 
@@ -601,6 +695,9 @@ async fn set_status(
     .await?;
     let entry = load(&mut tx, id).await?;
     tx.commit().await?;
+    if changed {
+        crate::operator::counts_changed(state);
+    }
     Ok(entry)
 }
 
@@ -645,6 +742,7 @@ async fn delete_entry(
     )
     .await?;
     tx.commit().await?;
+    crate::operator::counts_changed(&state);
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -658,6 +756,36 @@ mod tests {
         assert_eq!(Status::parse(Some("done")), Some(Status::Done));
         assert_eq!(Status::parse(Some("pending")), None);
         assert_eq!(Status::parse(Some("closed")), None);
+    }
+
+    #[test]
+    fn server_pages_name_their_server_and_channel() {
+        let server = Uuid::from_u128(1);
+        let channel = Uuid::from_u128(2);
+        let ids = |channel| Some(PageIds { server, channel });
+        assert_eq!(page_ids(&format!("/s/{server}")), ids(None));
+        assert_eq!(page_ids(&format!("/s/{server}/settings")), ids(None));
+        assert_eq!(
+            page_ids(&format!("/s/{server}/c/{channel}")),
+            ids(Some(channel))
+        );
+        assert_eq!(
+            page_ids(&format!("/s/{server}/c/{channel}/threads")),
+            ids(Some(channel))
+        );
+        assert_eq!(page_ids(&format!("/s/{server}/c/nope")), ids(None));
+        for other in [
+            "/",
+            "/settings/appearance",
+            "/s",
+            "/s/",
+            "/s/nope",
+            "/dm/x",
+            &format!("s/{server}"),
+            &format!("/x/s/{server}"),
+        ] {
+            assert_eq!(page_ids(other), None, "{other}");
+        }
     }
 
     #[test]

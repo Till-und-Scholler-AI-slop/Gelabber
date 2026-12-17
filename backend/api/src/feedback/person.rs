@@ -265,6 +265,7 @@ async fn create(
         }
     };
     notify::new_entry(&state, row.id);
+    crate::operator::counts_changed(&state);
     info!(feedback_id = %row.id, kind = kind.as_str(), "feedback received");
     Ok((StatusCode::CREATED, Json(row.for_person(Vec::new()))))
 }
@@ -361,17 +362,15 @@ async fn reply(
         ));
     };
     let mut tx = state.db.begin().await?;
-    let found: Option<Uuid> = sqlx::query_scalar(
-        "SELECT id FROM feedback WHERE id = $1 AND user_id = $2 AND status <> 'pending' \
+    let status: String = sqlx::query_scalar(
+        "SELECT status FROM feedback WHERE id = $1 AND user_id = $2 AND status <> 'pending' \
          FOR UPDATE",
     )
     .bind(id)
     .bind(user.id)
     .fetch_optional(&mut *tx)
-    .await?;
-    if found.is_none() {
-        return Err(ApiError::NotFound);
-    }
+    .await?
+    .ok_or(ApiError::NotFound)?;
     let count: i64 =
         sqlx::query_scalar("SELECT COUNT(*) FROM feedback_messages WHERE feedback_id = $1")
             .bind(id)
@@ -410,6 +409,9 @@ async fn reply(
     .await?;
     tx.commit().await?;
     notify::person_reply(&state, id, message.body.clone());
+    if status == "done" {
+        crate::operator::counts_changed(&state);
+    }
     Ok((StatusCode::CREATED, Json(message.for_person(None))))
 }
 

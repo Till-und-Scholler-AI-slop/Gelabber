@@ -171,7 +171,10 @@ impl Client {
             GatewayEvent::Frame(frame) => {
                 let voice = matches!(
                     frame,
-                    ServerFrame::Sig(_) | ServerFrame::Err { .. } | ServerFrame::VoiceMoved { .. }
+                    ServerFrame::Sig(_)
+                        | ServerFrame::Err { .. }
+                        | ServerFrame::VoiceMoved { .. }
+                        | ServerFrame::VoiceRemoved { .. }
                 );
                 let event = voice.then(|| GatewayEvent::Frame(frame.clone()));
                 self.on_frame(frame);
@@ -236,6 +239,8 @@ impl Client {
                 self.spawn(async move { this.joined(s).await });
             }
             ServerFrame::JoinRequests { s, n } => self.write(|st| st.set_join_requests(s, n)),
+            ServerFrame::Flags { s, n } => self.write(|st| st.set_flags(s, n)),
+            ServerFrame::ReportHandled { n } => self.report_handled(n),
             ServerFrame::Friends => self.load_friends(),
             ServerFrame::MessageRequests => self.load_dm_requests(),
             ServerFrame::Blocks => self.blocks_changed(),
@@ -244,7 +249,10 @@ impl Client {
             }
             ServerFrame::Profile { p } => self.write(|s| s.apply_profile(&p)),
             ServerFrame::OperatorNotice => self.load_notice(),
+            ServerFrame::OperatorMessages { m } => self.operator_messages_changed(m),
+            ServerFrame::OperatorCounts => self.write(|s| s.operator_changes += 1),
             ServerFrame::VoiceMoved { .. } => self.voice_moved(),
+            ServerFrame::VoiceRemoved { s, c, to } => self.voice_removed(s, c, to),
             _ => {}
         }
     }
@@ -409,6 +417,13 @@ impl Client {
         // A notice published or removed while the socket was down sent
         // its `nt` to nobody here.
         self.load_notice();
+        // And an official message's `om` (GEL-191).
+        self.load_operator_messages();
+        // Likewise a count's `oc`.
+        self.write(|s| s.operator_changes += 1);
+        // So were handled reports and new flags.
+        self.load_report_notices();
+        self.reload_flag_counts();
         let http = self.http().clone();
         let epoch = self.epoch();
         let (servers, dms, unread) = tokio::join!(http.servers(), http.dms(), http.unread());

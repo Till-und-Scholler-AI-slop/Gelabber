@@ -280,10 +280,11 @@ mod tests {
         ] {
             harness.get_by_label(label);
         }
+        // The sidebar's area "Datenschutz" (GEL-161) is a link too.
+        let legal = harness.get_by_role_and_label(Role::Navigation, "Rechtliches");
         for label in ["Datenschutz", "Nutzungsbedingungen"] {
-            harness.get_by_role_and_label(Role::Link, label);
+            legal.get_by_role_and_label(Role::Link, label);
         }
-        harness.get_by_role_and_label(Role::Navigation, "Rechtliches");
 
         for (role, label, url) in [
             (

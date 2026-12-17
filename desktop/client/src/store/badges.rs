@@ -22,21 +22,23 @@ impl State {
     }
 
     /// The DM button badge: every DM's count but those in `except`, which
-    /// the rail shows as avatars (GEL-65).
+    /// the rail shows as avatars (GEL-65), and the official messages not
+    /// read yet (GEL-191).
     pub fn dms_badge(&self, now: Timestamp, except: &[Uuid]) -> Badge {
         self.read
             .values()
             .filter(|r| r.server_id.is_none() && !except.contains(&r.channel_id))
-            .fold(Badge::default(), |acc, r| {
+            .fold(self.operator_badge(), |acc, r| {
                 acc + r.badge(self.view.channel, now)
             })
     }
 
     /// What is unread outside the window's lists: the tray, the title and
-    /// the launcher's count (the web's `unreadMark`). `reading` is the
-    /// conversation in front, if the window is.
+    /// the launcher's count (the web's `unreadMark`), official messages
+    /// included (GEL-191). `reading` is the conversation in front, if the
+    /// window is.
     pub fn outside_badge(&self, reading: Option<Uuid>, now: Timestamp) -> Badge {
-        self.read.values().fold(Badge::default(), |acc, r| {
+        self.read.values().fold(self.operator_badge(), |acc, r| {
             acc + r.outside_badge(reading, now)
         })
     }

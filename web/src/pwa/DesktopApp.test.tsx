@@ -6,7 +6,7 @@ import {
   ARCH_INSTALL_COMMAND,
   LINUX_TARBALL_URL,
   WINDOWS_SETUP_URL,
-} from "./desktopApp.ts";
+} from "./desktopRelease.ts";
 
 const SERVER = "https://gelabber.example";
 

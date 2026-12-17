@@ -236,6 +236,8 @@ fn seat(s: &mut State, user: u128, channel: u128) {
             channel_id: id(channel),
             muted: false,
             deafened: false,
+            moderator_muted: false,
+            moderator_deafened: false,
         },
     );
 }
@@ -491,6 +493,8 @@ fn api(status: u16, code: &str, fields: serde_json::Value) -> ApiError {
         retry_after: None,
         request_id: None,
         scope: None,
+        limit: None,
+        measure: None,
     }
 }
 
@@ -691,6 +695,8 @@ fn live(u: Uuid, c: Uuid) -> VoiceEntry {
         d: false,
         s: true,
         ls: None,
+        sm: false,
+        sd: false,
     }
 }
 
@@ -792,6 +798,8 @@ fn frames_queue_only_new_lives_of_others() {
         d: None,
         snap: None,
         replay,
+        sm: false,
+        sd: false,
         w: None,
     };
     let at = chrono::Utc::now();
@@ -848,6 +856,8 @@ fn a_live_is_queued_only_on_the_open_or_last_server_and_the_calls() {
         d: None,
         snap: None,
         replay: false,
+        sm: false,
+        sd: false,
         w: None,
     };
     let stop = |s: Uuid| SigFrame {
@@ -907,6 +917,15 @@ fn failed_writes_name_what_did_not_happen() {
     assert_eq!(failure_text("login"), None);
     assert_eq!(
         gone_text("react:1"),
+        Some("Die Nachricht gibt es nicht mehr.")
+    );
+    // A moderator's removal of others' reactions (GEL-149).
+    assert_eq!(
+        failure_text("react_remove:1"),
+        Some("Reaktion nicht entfernt.")
+    );
+    assert_eq!(
+        gone_text("react_remove:1"),
         Some("Die Nachricht gibt es nicht mehr.")
     );
     assert_eq!(gone_text("delete:1"), None);
@@ -994,6 +1013,8 @@ fn a_seat_elsewhere_is_the_own_one_outside_this_call() {
         channel_id,
         muted: false,
         deafened: false,
+        moderator_muted: false,
+        moderator_deafened: false,
     };
     let mut s = State::default();
     s.voice.insert(home, [(me, seat(sofa))].into());
@@ -1039,6 +1060,8 @@ fn voice_roster_follows_sig() {
         d: None,
         snap: None,
         replay: false,
+        sm: false,
+        sd: false,
         w: None,
     };
     s.apply_sig(&SigFrame {
@@ -1049,6 +1072,8 @@ fn voice_roster_follows_sig() {
             d: false,
             s: true,
             ls: None,
+            sm: false,
+            sd: false,
         }]),
         u: None,
         ..sig(SigKind::R, None)
@@ -1072,6 +1097,61 @@ fn voice_roster_follows_sig() {
     assert!(s.voice_occupants(srv, b).is_empty());
 }
 
+/// GEL-145: a moderator's mute and deafen from the snapshot, a join and
+/// their own events, apart from the person's own flags.
+#[test]
+fn the_roster_keeps_a_moderators_mute_and_deafen_apart() {
+    let mut s = State::default();
+    let (srv, room, u) = (id(1), id(2), id(4));
+    let sig = |t, on| SigFrame {
+        t,
+        s: srv,
+        c: Some(room),
+        u: Some(u),
+        k: None,
+        on,
+        m: None,
+        d: None,
+        snap: None,
+        replay: false,
+        sm: false,
+        sd: false,
+        w: None,
+    };
+    let flags = |s: &State| {
+        let o = s.voice_occupants(srv, room)[0].1;
+        (o.muted, o.deafened, o.moderator_muted, o.moderator_deafened)
+    };
+    s.apply_sig(&SigFrame {
+        snap: Some(vec![VoiceEntry {
+            u,
+            c: room,
+            m: false,
+            d: false,
+            s: false,
+            ls: None,
+            sm: true,
+            sd: false,
+        }]),
+        c: None,
+        u: None,
+        ..sig(SigKind::R, None)
+    });
+    assert_eq!(flags(&s), (false, false, true, false));
+    s.apply_sig(&sig(SigKind::Sd, Some(true)));
+    assert_eq!(flags(&s), (false, false, true, true));
+    s.apply_sig(&sig(SigKind::Sm, Some(false)));
+    assert_eq!(flags(&s), (false, false, false, true));
+    // A join says both; without them they are off.
+    s.apply_sig(&SigFrame {
+        sm: true,
+        ..sig(SigKind::J, None)
+    });
+    assert_eq!(flags(&s), (false, false, true, false));
+    s.apply_sig(&sig(SigKind::J, None));
+    assert_eq!(flags(&s), (false, false, false, false));
+}
+
 /// GEL-109: a snapshot (a reconnect, a subscribe) keeps the order people
 /// went live in, not its own order by user id.
 #[test]
@@ -1085,6 +1165,8 @@ fn a_snapshot_keeps_the_order_lives_began_in() {
         d: false,
         s: true,
         ls,
+        sm: false,
+        sd: false,
     };
     let snap = |entries| SigFrame {
         t: SigKind::R,
@@ -1097,6 +1179,8 @@ fn a_snapshot_keeps_the_order_lives_began_in() {
         d: None,
         snap: Some(entries),
         replay: false,
+        sm: false,
+        sd: false,
         w: None,
     };
     // id(9) went live first, id(5) after.
@@ -1144,6 +1228,8 @@ fn watches_follow_sig_and_split_the_room() {
         d: None,
         snap: None,
         replay: false,
+        sm: false,
+        sd: false,
         w: None,
     };
     let watch = |u: Uuid, c: Uuid, owners: Vec<Uuid>| SigFrame {
@@ -1184,6 +1270,8 @@ fn watches_follow_sig_and_split_the_room() {
         d: false,
         s: u == owner,
         ls: None,
+        sm: false,
+        sd: false,
     };
     s.apply_sig(&watch(cid, room, vec![owner]));
     s.apply_sig(&SigFrame {

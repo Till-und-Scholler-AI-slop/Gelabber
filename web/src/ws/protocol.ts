@@ -11,8 +11,11 @@ export type Topic = {
   c?: string;
 };
 
-/** Presence plane. SDP and ICE are not gateway ops. */
-export type SigType = "j" | "l" | "p" | "u" | "m" | "d" | "r" | "w";
+/** Presence plane. SDP and ICE are not gateway ops. `sm` and `sd`: a
+ * moderator muted or deafened `u` for everyone (GEL-145); only the server
+ * sends them. */
+export type SigType =
+  "j" | "l" | "p" | "u" | "m" | "d" | "r" | "w" | "sm" | "sd";
 export type TrackKind = "a" | "v" | "s" | "sa";
 
 export type VoiceEntry = {
@@ -20,6 +23,9 @@ export type VoiceEntry = {
   c: string;
   m?: boolean;
   d?: boolean;
+  /** Muted, deafened by a moderator (GEL-145). */
+  sm?: boolean;
+  sd?: boolean;
   /** Publishes a screen: Live. Not the server, unlike a frame's `s`. */
   s?: boolean;
   /** With `s`: when the Live began (ms since the epoch). Lives stand in
@@ -29,7 +35,7 @@ export type VoiceEntry = {
 
 export type SigClientFrame = {
   op: "sig";
-  t: Exclude<SigType, "r">;
+  t: Exclude<SigType, "r" | "sm" | "sd">;
   s: string;
   c: string;
   k?: TrackKind;
@@ -87,6 +93,9 @@ export type SigEvent = {
   on?: boolean;
   m?: boolean;
   d?: boolean;
+  /** `t: "j"`: muted, deafened by a moderator (GEL-145). */
+  sm?: boolean;
+  sd?: boolean;
   snap?: VoiceEntry[];
   /** Existing occupant replay, not a new arrival. */
   replay?: boolean;
@@ -149,6 +158,19 @@ export type AccountFrame =
       n: number;
     }
   | {
+      /** The open flags of server `s` changed (GEL-136); `n` are open.
+       * Only its flag moderators get it. */
+      op: "fl";
+      s: string;
+      n: number;
+    }
+  | {
+      /** One of the account's reports was handled (GEL-136): the notice
+       * `n`, checked where it is applied. */
+      op: "rh";
+      n: unknown;
+    }
+  | {
       /** Friends or friend requests changed (#563): fetch them again. */
       op: "fr";
     }
@@ -180,11 +202,33 @@ export type AccountFrame =
       op: "nt";
     }
   | {
+      /** What waits for the operators changed (GEL-172): fetch
+       * `/api/operator` again. Every socket of every operator gets it. */
+      op: "oc";
+    }
+  | {
+      /** The account's official messages from the operators changed
+       * (GEL-191): fetch `/api/me/operator-messages` again. With `m` a new
+       * one arrived, to announce like a direct message; `m` is checked
+       * where it is applied. */
+      op: "om";
+      m?: unknown;
+    }
+  | {
       /** The call moved to another device of the account (GEL-304), to
        * channel `c` of server `s`: this socket lost its seat. */
       op: "vm";
       s: string;
       c: string;
+    }
+  | {
+      /** A moderator took this socket's seat in channel `c` of server `s`
+       * (GEL-145): disconnected it, or with `to` moved it to that channel
+       * of the same server. */
+      op: "vr";
+      s: string;
+      c: string;
+      to?: string;
     };
 
 /** A conversation's new read position, as `PUT …/read` answers it. */
@@ -257,13 +301,18 @@ export function decode(raw: string): ServerFrame | null {
     op === "pm" ||
     op === "jn" ||
     op === "jq" ||
+    op === "fl" ||
+    op === "rh" ||
     op === "fr" ||
     op === "mr" ||
     op === "bl" ||
     op === "nf" ||
     op === "pf" ||
     op === "nt" ||
-    op === "vm"
+    op === "oc" ||
+    op === "om" ||
+    op === "vm" ||
+    op === "vr"
   ) {
     if (op === "p") return presenceFrame(value as PresenceFrame);
     return value as ServerFrame;

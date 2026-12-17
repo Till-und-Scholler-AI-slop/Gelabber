@@ -11,11 +11,14 @@ import type {
 import { setLocale } from "../i18n/locale.ts";
 
 import type {
+  Ban,
   Invite,
   Member,
+  MemberJoin,
   Permission,
   ServerDetail,
   ServerRole,
+  ServerSafety,
 } from "../servers/types.ts";
 
 const fixture = vi.hoisted(() => ({
@@ -26,7 +29,11 @@ const fixture = vi.hoisted(() => ({
   requestCount: undefined as number | undefined,
   user: null as { id: string } | null,
   invites: [] as Invite[],
+  joins: undefined as MemberJoin[] | undefined,
   preview: null as { server: string; roles: string[] } | null,
+  safety: undefined as ServerSafety | undefined,
+  prunable: undefined as number | undefined,
+  bans: [] as Ban[],
 }));
 // Static markup reads a store's initial state: hand the page the user.
 vi.mock("../auth/session.ts", async (importOriginal) => {
@@ -62,10 +69,32 @@ vi.mock("../servers/queries.ts", () => {
     isPendingId: (id: string) => id.startsWith("tmp:"),
     readServer: vi.fn(),
     useServer: () => ({ data: fixture.server, error: null }),
-    useBans: () => ({ data: [] }),
+    useBans: () => ({ data: fixture.bans }),
+    useAuditLog: () => ({ data: undefined, isPending: true }),
     useInvites: () => ({ data: fixture.invites }),
+    // Like the real query: a disabled one still answers from its cache.
+    useMemberJoins: () => ({ data: fixture.joins }),
+    useServerSafety: (_serverId: string, enabled: boolean) => ({
+      data: enabled ? fixture.safety : undefined,
+      error: null,
+    }),
+    useSaveServerSafety: mutation,
+    usePrunableCount: () => ({
+      data:
+        fixture.prunable === undefined
+          ? undefined
+          : { count: fixture.prunable },
+      isError: false,
+    }),
+    usePruneMembers: mutation,
     useBanMember: mutation,
+    useBanMembers: mutation,
     useKickMember: mutation,
+    useTimeoutMember: mutation,
+    useLiftTimeout: mutation,
+    useKickMembers: mutation,
+    useRevokeAllInvites: mutation,
+    useSetRoleMembers: mutation,
     useCreateRole: mutation,
     useDeleteRole: mutation,
     useDuplicateRole: mutation,
@@ -94,6 +123,7 @@ vi.mock("../discover/queries.ts", () => {
     useJoinRequestCount: () => ({ data: fixture.requestCount }),
     useSaveListingSettings: mutation,
     useAnswerJoinRequest: mutation,
+    useDropJoinRequest: () => vi.fn(),
     useJoinListing: mutation,
     useWithdrawRequest: mutation,
   };
@@ -112,6 +142,7 @@ import {
   serverSettingsSections,
   transferCandidates,
 } from "./serverSettingsSections.ts";
+import { PruneMembersDialog } from "./PruneMembers.tsx";
 import { RolesEditor } from "./ServerRoles.tsx";
 import { ServerSettingsPage, TransferDialog } from "./ServerSettingsPage.tsx";
 
@@ -260,21 +291,29 @@ describe("server settings sections", () => {
       "allgemein",
       "rollen",
       "einladungen",
+      "sicherheit",
+      "gemeldet",
       "mitglieder",
       "sperren",
+      "protokoll",
       "gefahrenzone",
     ]);
-    // The ban list needs moderate_members, as unbanning does.
+    // The ban list needs moderate_members, as unbanning does; the audit
+    // log either (GEL-140).
     expect(sections(["manage_server"])).toEqual([
       "allgemein",
       "rollen",
       "einladungen",
+      "sicherheit",
       "mitglieder",
+      "protokoll",
       "gefahrenzone",
     ]);
     expect(sections(["moderate_members"])).toEqual([
+      "gemeldet",
       "mitglieder",
       "sperren",
+      "protokoll",
       "gefahrenzone",
     ]);
     expect(sections(["send_messages"])).toEqual(["mitglieder", "gefahrenzone"]);
@@ -288,15 +327,38 @@ describe("server settings sections", () => {
       "Allgemein",
       "Rollen",
       "Einladungen",
+      "Sicherheit",
+      "Gemeldete Nachrichten",
       "Mitglieder",
       "Sperren",
+      "Audit-Log",
       "Gefahrenzone",
     ]);
     expect(anchors(page(["moderate_members"]))).toEqual([
+      "Gemeldete Nachrichten",
       "Mitglieder",
       "Sperren",
+      "Audit-Log",
       "Gefahrenzone",
     ]);
+  });
+
+  // GEL-136: flags go to whoever may act on a message or its author.
+  it("show Gemeldete Nachrichten only to flag moderators", () => {
+    expect(sections(["manage_messages"])).toContain("gemeldet");
+    expect(sections(["moderate_members"])).toContain("gemeldet");
+    expect(sections([], true)).toContain("gemeldet");
+    expect(sections(["manage_server", "send_messages"])).not.toContain(
+      "gemeldet",
+    );
+    expect(anchors(page(["manage_messages"]))).toEqual([
+      "Gemeldete Nachrichten",
+      "Mitglieder",
+      "Gefahrenzone",
+    ]);
+    expect(anchors(page(["send_messages"]))).not.toContain(
+      "Gemeldete Nachrichten",
+    );
   });
 });
 
@@ -603,6 +665,282 @@ describe("members section", () => {
   });
 });
 
+describe("members: remove inactive members (GEL-126)", () => {
+  afterEach(() => {
+    fixture.prunable = undefined;
+  });
+
+  it("offers it only to members who moderate", () => {
+    expect(page(["moderate_members"], withRoles)).toContain(
+      "Inaktive Mitglieder entfernen…",
+    );
+    expect(page(["manage_server"], withRoles)).not.toContain(
+      "Inaktive Mitglieder entfernen…",
+    );
+  });
+
+  it("says how many it removes before anything happens", () => {
+    fixture.prunable = 3;
+    const html = render(
+      <PruneMembersDialog serverId="s1" open onClose={() => {}} />,
+    );
+    expect(html).toContain(">Inaktive Mitglieder entfernen</h2>");
+    const days = [
+      ...html.matchAll(
+        /<button[^>]*role="radio" aria-checked="(true|false)"[^>]*>([^<]+)</g,
+      ),
+    ].map((match) => [match[2], match[1] === "true"]);
+    expect(days).toEqual([
+      ["7 Tage", false],
+      ["30 Tage", true],
+      ["90 Tage", false],
+    ]);
+    expect(html).toMatch(
+      /<input type="checkbox"(?![^>]*checked)[^>]*>.*?Mitglieder mit Rollen einbeziehen/,
+    );
+    expect(html).toContain('aria-live="polite">Das entfernt 3 Mitglieder.</p>');
+    expect(html).toMatch(
+      /<button type="submit"(?![^>]*disabled)[^>]*>Entfernen</,
+    );
+  });
+
+  it("removes nothing while counting or when nobody is inactive", () => {
+    let html = render(
+      <PruneMembersDialog serverId="s1" open onClose={() => {}} />,
+    );
+    expect(html).toContain("Wird gezählt…");
+    expect(html).toMatch(/<button type="submit"[^>]*disabled[^>]*>Entfernen</);
+    fixture.prunable = 0;
+    html = render(<PruneMembersDialog serverId="s1" open onClose={() => {}} />);
+    expect(html).toContain("Das entfernt 0 Mitglieder.");
+    expect(html).toMatch(/<button type="submit"[^>]*disabled[^>]*>Entfernen</);
+  });
+});
+
+describe("members: when and how each joined (GEL-166)", () => {
+  const JOINS: MemberJoin[] = [
+    { user_id: "lena", via: "created", invite_code: null, invited_by: null },
+    {
+      user_id: "jonas",
+      via: "invite",
+      invite_code: "abc123",
+      invited_by: { id: "lena", name: "Lena" },
+    },
+    { user_id: "mira", via: "invite", invite_code: "xyz789", invited_by: null },
+    { user_id: "tom", via: "directory", invite_code: null, invited_by: null },
+  ];
+  beforeEach(() => {
+    fixture.joins = JOINS;
+  });
+  afterEach(() => {
+    fixture.joins = undefined;
+  });
+  /** The row's line under the name, tags stripped. */
+  const line = (html: string, name: string) =>
+    new RegExp(`>${name}</span><span class="settings-hint">(.*?)</span></div>`)
+      .exec(html)?.[1]
+      .replace(/<[^>]+>/g, "");
+
+  it("shows a moderator the join date and how each member joined", () => {
+    const html = page(["moderate_members"], withRoles);
+    expect(line(html, "Lena")).toBe(
+      "Beigetreten am 13.09.2026 · Hat den Server erstellt",
+    );
+    expect(line(html, "Jonas")).toBe(
+      "Beigetreten am 13.09.2026 · Einladung abc123 von Lena",
+    );
+    expect(line(html, "Mira")).toBe(
+      "Beigetreten am 13.09.2026 · Einladung xyz789",
+    );
+    expect(line(html, "Tom")).toBe("Beigetreten am 13.09.2026 · Verzeichnis");
+    // Not in the list: joined before sources were kept.
+    expect(line(html, "Ada")).toBe("Beigetreten am 13.09.2026 · Unbekannt");
+    // The date is a tab stop for its exact time.
+    expect(html).toMatch(/<time dateTime="2026-09-13T00:00:00Z" tabindex="0"/);
+  });
+
+  it("offers a moderator the invite filter with each code once", () => {
+    const html = page(["moderate_members"], withRoles);
+    expect(html).toContain(">Alle Einladungen</option>");
+    expect(html).toContain('<option value="abc123">abc123</option>');
+    expect(html).toContain('<option value="xyz789">xyz789</option>');
+  });
+
+  it("shows a plain member only the join date, and no invite filter", () => {
+    const html = page([], withRoles);
+    expect(line(html, "Jonas")).toBe("Beigetreten am 13.09.2026");
+    expect(line(html, "Ada")).toBe("Beigetreten am 13.09.2026");
+    expect(html).not.toContain("Einladung");
+    expect(html).not.toContain("Unbekannt");
+  });
+
+  it("offers search, sort and the role filter with every custom role", () => {
+    const html = page([], withRoles);
+    expect(html).toMatch(
+      /<input[^>]*type="search"[^>]*aria-label="Mitglieder suchen"/,
+    );
+    for (const option of [
+      "Älteste zuerst",
+      "Neueste zuerst",
+      "Name A–Z",
+      "Alle Rollen",
+      "Keine Rolle",
+      "Stammgäste",
+      "Moderation",
+    ])
+      expect(html).toContain(`>${option}</option>`);
+  });
+
+  it("speaks English", () => {
+    setLocale("en", { persist: false });
+    try {
+      const html = page(["moderate_members"], withRoles);
+      expect(line(html, "Jonas")).toBe(
+        "Joined 13 Sept 2026 · Invite abc123 by Lena",
+      );
+    } finally {
+      setLocale("de", { persist: false });
+    }
+  });
+});
+
+describe("bans: when, by whom and why (GEL-118)", () => {
+  const ban = (overrides: Partial<Ban>): Ban => ({
+    user_id: "mira",
+    name: "Mira",
+    avatar_url: null,
+    banned_by: "lena",
+    banned_at: "2026-09-13T00:00:00Z",
+    banned_by_name: "Lena",
+    reason: null,
+    ...overrides,
+  });
+  beforeEach(() => {
+    fixture.bans = [
+      ban({ reason: "Spam im Chat" }),
+      ban({
+        user_id: "tom",
+        name: "Tom",
+        banned_by: null,
+        banned_by_name: null,
+      }),
+    ];
+  });
+  afterEach(() => {
+    fixture.bans = [];
+  });
+  /** The row's lines under the name, tags stripped. */
+  const lines = (html: string, name: string) =>
+    [
+      ...(new RegExp(
+        `>${name}</span>((?:<span class="settings-hint[^"]*">.*?</span>)+)</div>`,
+      )
+        .exec(html)?.[1]
+        .matchAll(/<span class="settings-hint[^"]*">(.*?)<\/span>/g) ?? []),
+    ].map((match) => match[1].replace(/<[^>]+>/g, ""));
+
+  it("shows the date, who banned and the reason given", () => {
+    const html = page(["moderate_members"]);
+    expect(lines(html, "Mira")).toEqual([
+      "13.09.2026 · Gesperrt von Lena",
+      "Grund: Spam im Chat",
+    ]);
+    expect(html).toContain('<time dateTime="2026-09-13T00:00:00Z">');
+  });
+
+  it("names a deleted issuer's account as such, without a reason line", () => {
+    expect(lines(page(["moderate_members"]), "Tom")).toEqual([
+      "13.09.2026 · Gesperrt von einem gelöschten Konto",
+    ]);
+  });
+
+  it("speaks English", () => {
+    setLocale("en", { persist: false });
+    try {
+      const html = page(["moderate_members"]);
+      expect(lines(html, "Mira")).toEqual([
+        "13 Sept 2026 · Banned by Lena",
+        "Reason: Spam im Chat",
+      ]);
+      expect(lines(html, "Tom")).toEqual([
+        "13 Sept 2026 · Banned by a deleted account",
+      ]);
+    } finally {
+      setLocale("de", { persist: false });
+    }
+  });
+});
+
+describe("server settings title (GEL-166)", () => {
+  const title = (html: string) =>
+    /<h1>(.*?)<\/h1>/.exec(html)?.[1].replace(/<[^>]+>/g, "");
+
+  it("says Mitglieder, as the server menu does, without manage_server", () => {
+    expect(title(page(["moderate_members"]))).toBe("Mitglieder · Wohnzimmer");
+    expect(title(page([]))).toBe("Mitglieder · Wohnzimmer");
+  });
+
+  it("stays Servereinstellungen with manage_server", () => {
+    expect(title(page(["manage_server"]))).toBe(
+      "Servereinstellungen · Wohnzimmer",
+    );
+  });
+});
+
+describe("Sicherheit (GEL-154)", () => {
+  const FLAG = "Name enthält ein gesperrtes Wort";
+  beforeEach(() => {
+    fixture.user = { id: "lena" };
+    fixture.safety = {
+      mention_limit: 20,
+      blocked_name_words: ["spam", "bot"],
+      wait_minutes: null,
+      min_account_age_days: null,
+      flagged_members: ["lena", "mira"],
+    };
+  });
+  afterEach(() => {
+    fixture.user = null;
+    fixture.safety = undefined;
+  });
+  /** The member's row, from their name to the next one's. */
+  const row = (html: string, name: string, next: string) =>
+    html.slice(html.indexOf(`>${name}<`), html.indexOf(`>${next}<`));
+
+  it("shows the saved limit and words, one a line, with what they do", () => {
+    const html = page(["manage_server"], withRoles);
+    const section = html.slice(
+      html.indexOf('id="server-settings-sicherheit"'),
+      html.indexOf('id="server-settings-mitglieder"'),
+    );
+    expect(section).toMatch(
+      /<label[^>]*>Erwähnungen pro Nachricht<\/label><input[^>]*inputMode="numeric"[^>]*value="20"/,
+    );
+    expect(section).toContain(
+      "Leer lassen für kein Limit. 5 bis 100. Mitglieder mit „Server verwalten“ oder „Mitglieder moderieren“ sind ausgenommen.",
+    );
+    expect(section).toMatch(
+      /<label[^>]*>Gesperrte Wörter in Namen<\/label><textarea[^>]*>spam\nbot<\/textarea>/,
+    );
+    expect(section).toContain(
+      "Ein Wort pro Zeile, höchstens 100. Groß- und Kleinschreibung zählt nicht, und ein Wort zählt auch innerhalb eines längeren Wortes. Wer einen Namen damit hat, kann nicht beitreten.",
+    );
+  });
+
+  it("marks flagged members, the owner too, for moderators only", () => {
+    for (const permissions of [
+      ["moderate_members"],
+      ["manage_server"],
+    ] as Permission[][]) {
+      const html = page(permissions, withRoles);
+      expect(row(html, "Lena", "Jonas")).toContain(FLAG);
+      expect(row(html, "Jonas", "Mira")).not.toContain(FLAG);
+      expect(row(html, "Mira", "Tom")).toContain(FLAG);
+    }
+    expect(page(["send_messages"], withRoles)).not.toContain(FLAG);
+  });
+});
+
 describe("role hierarchy (GEL-317)", () => {
   // Kai holds Stammgäste and Helfer: ranked below Admins and Moderation,
   // above Helfer and Gäste, and managing the server only through Helfer.
@@ -851,6 +1189,7 @@ describe("server settings page in English", () => {
     expect(html).toContain("Roles for Jonas");
     expect(html).toContain("Go Live");
     expect(html).toContain("Danger zone");
+    expect(anchors(html)).toContain("Audit log");
     expect(html).not.toContain("Servereinstellungen");
   });
 });
@@ -905,15 +1244,20 @@ describe("server settings Verzeichnis", () => {
       "allgemein",
       "rollen",
       "einladungen",
+      "sicherheit",
       "verzeichnis",
+      "gemeldet",
       "mitglieder",
       "sperren",
+      "protokoll",
       "gefahrenzone",
     ]);
     expect(sections(["moderate_members"])).toEqual([
       "verzeichnis",
+      "gemeldet",
       "mitglieder",
       "sperren",
+      "protokoll",
       "gefahrenzone",
     ]);
     // manage_server alone does not answer requests.
@@ -937,9 +1281,12 @@ describe("server settings Verzeichnis", () => {
       "Allgemein",
       "Rollen",
       "Einladungen",
+      "Sicherheit",
       "Verzeichnis",
+      "Gemeldete Nachrichten",
       "Mitglieder",
       "Sperren",
+      "Audit-Log",
       "Gefahrenzone",
     ]);
     expect(anchors(page(["send_messages"]))).not.toContain("Verzeichnis");
@@ -1030,12 +1377,30 @@ describe("server settings Verzeichnis", () => {
     );
   });
 
-  it("lists the requests with Annehmen and Ablehnen", () => {
+  it("tells the owner why, until when and whom to ask (GEL-176)", () => {
+    fixture.listing = listing({
+      delisted: true,
+      delisting: {
+        reason: "Beschreibung passt nicht",
+        until: null,
+        contact: "https://example.org/kontakt",
+      },
+    });
+    const html = owner();
+    expect(html).toContain('<a href="https://example.org/kontakt"');
+    const body = text(html);
+    expect(body).toContain(
+      "Der Betreiber hat diesen Server aus dem Verzeichnis genommen. Grund: Beschreibung passt nicht Wende dich an den Betreiber: https://example.org/kontakt Um eine Überprüfung zu bitten, antworte auf die E-Mail, die du dazu bekommen hast.",
+    );
+    expect(body).not.toContain("Bis ");
+  });
+
+  it("lists the requests with Annehmen, Ablehnen and Sperren (GEL-121)", () => {
     const html = owner();
     expect(html).toContain(">Beitrittsanfragen</h3>");
     const queue = text(html.slice(html.indexOf(">Beitrittsanfragen<")));
     expect(queue).toMatch(
-      /^>Beitrittsanfragen K Kai · \S.* Ich bin Jonas’ Bruder\. Annehmen Ablehnen/,
+      /^>Beitrittsanfragen K Kai · \S.* Ich bin Jonas’ Bruder\. Annehmen Ablehnen Sperren/,
     );
     expect(html).toContain(`<time dateTime="${created_at}">`);
     // Each button names whose request it answers.
@@ -1043,7 +1408,7 @@ describe("server settings Verzeichnis", () => {
     expect(id).toBeTruthy();
     expect(
       html.match(new RegExp(`aria-describedby="${id}"`, "g")),
-    ).toHaveLength(2);
+    ).toHaveLength(3);
   });
 
   it("says when no request waits", () => {
@@ -1073,7 +1438,9 @@ describe("server settings Verzeichnis", () => {
     fixture.requestCount = 1;
     fixture.listing = listing({ delisted: true });
     const body = text(owner());
-    expect(body).toContain("Invites Directory 1 1 open request Members");
+    expect(body).toContain(
+      "Invites Safety Directory 1 1 open request Flagged messages Members",
+    );
     expect(body).toContain("Show in the directory");
     expect(body).toContain("31 / 300 characters");
     expect(body).toContain("Joining Open Anyone can join straight away.");

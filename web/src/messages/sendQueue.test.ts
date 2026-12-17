@@ -335,35 +335,6 @@ describe("after a reload", () => {
     stop();
   });
 
-  // A v0.18 tab kept a bind whose answer got lost as `uncertain`
-  // (remove in v0.20).
-  it("sends a message an older tab kept as uncertain, with its nonce", async () => {
-    await login(ada.email, "password");
-    up = false;
-    void settled(sendMessageAttempt("c", author, { content: "A" }));
-    await vi.waitFor(() =>
-      expect(attempts()).toMatchObject([{ status: "queued" }]),
-    );
-    const nonce = nonceOf("A");
-    for (const [key, value] of Object.entries(stored))
-      stored[key] = JSON.stringify({
-        ...JSON.parse(value),
-        status: "uncertain",
-        error: "Nachricht speichern fehlgeschlagen.",
-      });
-
-    await reload();
-    expect(attempts()).toMatchObject([
-      { content: "A", status: "queued", error: undefined },
-    ]);
-    up = true;
-    const stop = watchOutbox(gateway());
-    await vi.waitFor(() => expect(attempts()).toEqual([]));
-    expect(posts).toEqual([{ content: "A", nonce }]);
-    expect(stored).toEqual({});
-    stop();
-  });
-
   it("keeps the text of a message with files and says the files are lost", async () => {
     await login(ada.email, "password");
     up = false;

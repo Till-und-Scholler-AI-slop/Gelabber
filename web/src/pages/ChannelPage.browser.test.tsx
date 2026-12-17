@@ -29,31 +29,47 @@ vi.mock("../ws/client.ts", async (importOriginal) => ({
 }));
 // The pane as far as the page decides it: whether the composer's field or
 // a line why not shows (Composer.test.tsx draws the line), reacting, and
-// what the channel's start shows under its first line.
-vi.mock("../components/MessagePane.tsx", () => ({
-  MessagePane: (props: {
-    channelName: string;
-    canSend: boolean;
-    readOnlyNote?: string;
-    preview?: { writes: boolean };
-    canReact: boolean;
-    start?: (empty: boolean) => ReactNode;
-  }) => (
-    <>
-      <p>Kanal {props.channelName}</p>
-      <section aria-label="Anfang">{props.start?.(wire.empty)}</section>
-      {props.canSend ? (
-        <textarea aria-label="Nachricht" />
-      ) : (
-        <p>{props.readOnlyNote ?? "Ohne Grund"}</p>
-      )}
-      {props.canReact ? <button type="button">Reagieren</button> : null}
-      {props.preview ? (
-        <p>Zeilen nur ansehen{props.preview.writes ? ", schreibt" : ""}</p>
-      ) : null}
-    </>
-  ),
-}));
+// what the channel's start shows under its first line, and whether a
+// former member's message offers "Konto sperren" (MessageRow tests the row).
+vi.mock("../components/MessagePane.tsx", async () => {
+  const { useContext } = await import("react");
+  const { BanAuthor } = await import("../components/messagePaneContext.ts");
+  return {
+    MessagePane: (props: {
+      channelName: string;
+      canSend: boolean;
+      readOnlyNote?: string;
+      preview?: { writes: boolean };
+      canReact: boolean;
+      start?: (empty: boolean) => ReactNode;
+    }) => {
+      const banAuthor = useContext(BanAuthor);
+      return (
+        <>
+          <p>Kanal {props.channelName}</p>
+          <section aria-label="Anfang">{props.start?.(wire.empty)}</section>
+          {props.canSend ? (
+            <textarea aria-label="Nachricht" />
+          ) : (
+            <p>{props.readOnlyNote ?? "Ohne Grund"}</p>
+          )}
+          {props.canReact ? <button type="button">Reagieren</button> : null}
+          {props.preview ? (
+            <p>Zeilen nur ansehen{props.preview.writes ? ", schreibt" : ""}</p>
+          ) : null}
+          {banAuthor ? (
+            <button
+              type="button"
+              onClick={() => banAuthor({ id: "kai", name: "Kai" })}
+            >
+              Konto sperren
+            </button>
+          ) : null}
+        </>
+      );
+    },
+  };
+});
 vi.mock("../components/MemberPanel.tsx", () => ({
   MemberPanel: () => null,
   MemberPanelToggle: () => null,
@@ -392,6 +408,75 @@ describe("a text channel that lets only some roles write", () => {
   });
 });
 
+// GEL-113: a timeout holds back writing and reacting until it ends, and
+// ends by itself, without the server being read again.
+describe("a member with a timeout", () => {
+  afterEach(() => vi.useRealTimers());
+  const field = () => page.getByRole("textbox", { name: "Nachricht" });
+  const react = () => page.getByRole("button", { name: "Reagieren" });
+
+  it("says until when in place of the field, and gives it back at the end", async () => {
+    vi.useFakeTimers({
+      toFake: ["setTimeout", "clearTimeout", "Date"],
+      shouldAdvanceTime: true,
+    });
+    vi.setSystemTime(new Date(2026, 11, 16, 18, 0));
+    served = {
+      ...server(["allgemein"]),
+      permissions: ["send_messages", "add_reactions"],
+      timeout_until: new Date(2026, 11, 16, 18, 30).toISOString(),
+    };
+    await mount("allgemein");
+    await expect
+      .element(page.getByText("Du hast eine Auszeit bis 18:30 Uhr."))
+      .toBeVisible();
+    expect(field().query()).toBeNull();
+    expect(react().query()).toBeNull();
+
+    await vi.advanceTimersByTimeAsync(30 * 60_000);
+    await expect.element(field()).toBeVisible();
+    await expect.element(react()).toBeVisible();
+    expect(page.getByText(/Auszeit/).query()).toBeNull();
+  });
+});
+
+// GEL-157: a new member's waiting period holds back writing and reacting
+// like a timeout, counts down by the clock and ends by itself.
+describe("a new member who waits", () => {
+  afterEach(() => vi.useRealTimers());
+  const field = () => page.getByRole("textbox", { name: "Nachricht" });
+  const react = () => page.getByRole("button", { name: "Reagieren" });
+
+  it("says how long in place of the field, and gives it back at the end", async () => {
+    vi.useFakeTimers({
+      toFake: ["setTimeout", "clearTimeout", "Date"],
+      shouldAdvanceTime: true,
+    });
+    vi.setSystemTime(new Date(2026, 11, 16, 18, 0));
+    served = {
+      ...server(["allgemein"]),
+      permissions: ["send_messages", "add_reactions"],
+      waiting_until: new Date(2026, 11, 16, 18, 5).toISOString(),
+    };
+    await mount("allgemein");
+    await expect
+      .element(page.getByText("Du kannst in 5 Minuten schreiben."))
+      .toBeVisible();
+    expect(field().query()).toBeNull();
+    expect(react().query()).toBeNull();
+
+    await vi.advanceTimersByTimeAsync(60_000);
+    await expect
+      .element(page.getByText("Du kannst in 4 Minuten schreiben."))
+      .toBeVisible();
+
+    await vi.advanceTimersByTimeAsync(4 * 60_000);
+    await expect.element(field()).toBeVisible();
+    await expect.element(react()).toBeVisible();
+    expect(page.getByText(/Du kannst in/).query()).toBeNull();
+  });
+});
+
 // GEL-103: the start says whom a limited channel is for and offers the
 // next step.
 describe("the start of a channel", () => {
@@ -535,5 +620,80 @@ describe("a DM peer's new profile (pf)", () => {
           )?.members[0]?.name,
       )
       .toBe("Bea Neu");
+  });
+});
+
+describe("„Konto sperren“ on a former member's message (GEL-121)", () => {
+  const banAccount = () => page.getByRole("button", { name: "Konto sperren" });
+
+  it("asks like a member ban and sends the single ban", async () => {
+    served = {
+      ...server(["allgemein"]),
+      permissions: ["send_messages", "moderate_members"],
+    };
+    await mount("allgemein");
+    await banAccount().click();
+    const dialog = page.getByRole("alertdialog", { name: "Kai sperren?" });
+    await dialog.getByRole("radio", { name: "Letzte 7 Tage" }).click();
+    await dialog.getByRole("button", { name: "Sperren" }).click();
+
+    await expect
+      .element(page.getByRole("status"))
+      .toHaveTextContent("Kai wurde gesperrt");
+    const bans = vi
+      .mocked(fetch)
+      .mock.calls.filter(([input]) => String(input).endsWith("/s1/ban"))
+      .map(([, init]) => JSON.parse(String(init?.body)) as unknown);
+    expect(bans).toEqual([{ user_id: "kai", delete_messages_seconds: 604800 }]);
+  });
+
+  it("is not there without moderate_members", async () => {
+    await mount("allgemein");
+    expect(banAccount().query()).toBeNull();
+  });
+
+  // GEL-110: the owner looks as a moderating role would; a preview bans
+  // nobody, as it holds no management flag.
+  it("is not there in a role preview", async () => {
+    served = {
+      ...server(["allgemein"]),
+      owner_id: "lena",
+      role: "owner",
+      permissions: ["administrator"],
+      member_permissions: ["view_channels", "send_messages"],
+      roles: [
+        {
+          id: "r-mod",
+          server_id: "s1",
+          name: "Moderation",
+          color: "blue",
+          permissions: ["moderate_members"],
+          position: 0,
+          hoist: false,
+          mentionable: false,
+          created_at,
+        },
+      ],
+      members: [
+        {
+          user_id: "lena",
+          name: "Lena",
+          avatar_url: null,
+          joined_at: created_at,
+          role: "owner",
+          role_ids: [],
+        },
+      ],
+    };
+    startPreview({ server: "s1", roles: ["r-mod"] });
+    try {
+      await mount("allgemein");
+      await expect
+        .element(page.getByText("Vorschau: Hier wird nichts gesendet."))
+        .toBeVisible();
+      expect(banAccount().query()).toBeNull();
+    } finally {
+      endPreview();
+    }
   });
 });

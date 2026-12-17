@@ -159,6 +159,246 @@ fn messages_and_dms() {
     let _: DirectMessage = round_trip("dm");
 }
 
+/// A send's and an edit's answer is the message, plus the instance caps
+/// the server applied when there were any (GEL-154); a cap this app does
+/// not know is left out.
+#[test]
+fn a_send_answer_names_the_mentions_it_dropped() {
+    for name in ["message_create", "edit"] {
+        let plain: Message = round_trip(name);
+        let sent: Sent = serde_json::from_value(fixture(name)).unwrap();
+        assert_eq!(sent.message, plain, "{name}");
+        assert!(sent.dropped_mentions.is_empty(), "{name}");
+        let mut capped = fixture(name);
+        capped["dropped_mentions"] = serde_json::json!(["named", "everyone", "later"]);
+        let sent: Sent = serde_json::from_value(capped).unwrap();
+        assert_eq!(sent.message, plain, "{name}");
+        assert_eq!(
+            sent.dropped_mentions,
+            [DroppedMention::Named, DroppedMention::Everyone]
+        );
+    }
+}
+
+/// GEL-113: the server and its members carry the end of a running
+/// timeout; a v0.19 server sends none, and `null` is none too.
+#[test]
+fn a_timeout_reads_from_the_server_and_its_members() {
+    let end = "2026-12-16T15:00:00Z".parse::<Timestamp>().unwrap();
+    let mut detail = fixture("server_wohnzimmer");
+    let old: ServerDetail = serde_json::from_value(detail.clone()).unwrap();
+    assert_eq!(old.server.timeout_until, None);
+    assert!(old.members.iter().all(|m| m.timeout_until.is_none()));
+    detail["timeout_until"] = "2026-12-16T15:00:00Z".into();
+    detail["members"][1]["timeout_until"] = "2026-12-16T15:00:00Z".into();
+    detail["members"][2]["timeout_until"] = serde_json::Value::Null;
+    let new: ServerDetail = serde_json::from_value(detail).unwrap();
+    assert_eq!(new.server.timeout_until, Some(end));
+    assert_eq!(new.members[1].timeout_until, Some(end));
+    assert_eq!(new.members[2].timeout_until, None);
+    let mut servers = fixture("servers");
+    servers[0]["timeout_until"] = "2026-12-16T15:00:00Z".into();
+    let servers: Vec<Server> = serde_json::from_value(servers).unwrap();
+    assert_eq!(servers[0].timeout_until, Some(end));
+    assert_eq!(servers[1].timeout_until, None);
+    let set: TimeoutSet =
+        serde_json::from_value(serde_json::json!({"timeout_until": "2026-12-16T15:00:00Z"}))
+            .unwrap();
+    assert_eq!(set.timeout_until, end);
+}
+
+/// GEL-113: a timeout lasts until its end and not a moment longer.
+#[test]
+fn a_timeout_lasts_until_its_end() {
+    let end = "2026-12-16T15:00:00Z".parse::<Timestamp>().unwrap();
+    let second = chrono::Duration::seconds(1);
+    assert_eq!(timeout_end(Some(end), end - second), Some(end));
+    assert_eq!(timeout_end(Some(end), end), None);
+    assert_eq!(timeout_end(Some(end), end + second), None);
+    assert_eq!(timeout_end(None, end - second), None);
+}
+
+/// `GET /servers/{id}/safety` (GEL-154); a server that set nothing
+/// answers no limit and no words.
+#[test]
+fn a_servers_safety() {
+    let safety: ServerSafety = serde_json::from_value(serde_json::json!({
+        "mention_limit": 20,
+        "blocked_name_words": ["spam", "gratis"],
+        "flagged_members": ["00000000-0000-4000-8000-000000000042", "kaputt"],
+    }))
+    .unwrap();
+    assert_eq!(safety.mention_limit, Some(20));
+    assert_eq!(safety.blocked_name_words, ["spam", "gratis"]);
+    assert_eq!(
+        safety.flagged_members,
+        ["00000000-0000-4000-8000-000000000042"
+            .parse::<uuid::Uuid>()
+            .unwrap()]
+    );
+    let none: ServerSafety = serde_json::from_value(serde_json::json!({
+        "mention_limit": null, "blocked_name_words": [], "flagged_members": [],
+    }))
+    .unwrap();
+    assert_eq!(none, ServerSafety::default());
+    // `null` switches the limit off; it is sent, not left out.
+    let body = ServerSafetyBody {
+        mention_limit: None,
+        blocked_name_words: vec!["spam".into()],
+        wait_minutes: None,
+        min_account_age_days: None,
+    };
+    assert_eq!(
+        serde_json::to_value(&body).unwrap(),
+        serde_json::json!({
+            "mention_limit": null, "blocked_name_words": ["spam"],
+            "wait_minutes": null, "min_account_age_days": null
+        })
+    );
+}
+
+/// GEL-157: the safety settings carry the two waits and the running
+/// pause, and the form sends the waits; a server before them sends none.
+#[test]
+fn a_servers_raid_protection() {
+    let safety: ServerSafety = serde_json::from_value(serde_json::json!({
+        "mention_limit": null, "blocked_name_words": [], "flagged_members": [],
+        "wait_minutes": 10, "min_account_age_days": 7,
+        "joins_pause": {"until": null, "dms": true},
+    }))
+    .unwrap();
+    assert_eq!(safety.wait_minutes, Some(10));
+    assert_eq!(safety.min_account_age_days, Some(7));
+    assert_eq!(
+        safety.joins_pause,
+        Some(JoinsPause {
+            until: None,
+            dms: true
+        })
+    );
+    let old: ServerSafety = serde_json::from_value(serde_json::json!({
+        "mention_limit": null, "blocked_name_words": [], "flagged_members": [],
+    }))
+    .unwrap();
+    assert_eq!(
+        (old.wait_minutes, old.min_account_age_days, old.joins_pause),
+        (None, None, None)
+    );
+    let body = ServerSafetyBody {
+        mention_limit: None,
+        blocked_name_words: vec![],
+        wait_minutes: Some(1440),
+        min_account_age_days: Some(1),
+    };
+    assert_eq!(
+        serde_json::to_value(&body).unwrap(),
+        serde_json::json!({
+            "mention_limit": null, "blocked_name_words": [],
+            "wait_minutes": 1440, "min_account_age_days": 1
+        })
+    );
+}
+
+/// GEL-157: the server names the caller's waiting period, and to its
+/// moderators the running pause; a v0.19 server sends neither, and `null`
+/// is none too.
+#[test]
+fn a_wait_and_a_pause_read_from_the_server() {
+    let end = "2026-12-16T15:00:00Z".parse::<Timestamp>().unwrap();
+    let mut detail = fixture("server_wohnzimmer");
+    let old: ServerDetail = serde_json::from_value(detail.clone()).unwrap();
+    assert_eq!(
+        (old.server.waiting_until, old.server.joins_pause),
+        (None, None)
+    );
+    detail["waiting_until"] = "2026-12-16T15:00:00Z".into();
+    detail["joins_pause"] = serde_json::json!({"until": "2026-12-16T15:00:00Z", "dms": false});
+    let new: ServerDetail = serde_json::from_value(detail).unwrap();
+    assert_eq!(new.server.waiting_until, Some(end));
+    assert_eq!(
+        new.server.joins_pause,
+        Some(JoinsPause {
+            until: Some(end),
+            dms: false
+        })
+    );
+    let mut servers = fixture("servers");
+    servers[0]["waiting_until"] = serde_json::Value::Null;
+    servers[0]["joins_pause"] = serde_json::Value::Null;
+    servers[1]["joins_pause"] = serde_json::json!({"until": null, "dms": true});
+    let servers: Vec<Server> = serde_json::from_value(servers).unwrap();
+    assert_eq!(
+        (servers[0].waiting_until, servers[0].joins_pause),
+        (None, None)
+    );
+    assert_eq!(
+        servers[1].joins_pause,
+        Some(JoinsPause {
+            until: None,
+            dms: true
+        })
+    );
+    let paused: JoinsPause =
+        serde_json::from_value(serde_json::json!({"until": null, "dms": true})).unwrap();
+    assert!(paused.dms);
+}
+
+/// GEL-157: what holds a member back ends at its end, and a timeout wins
+/// over the waiting period while both run.
+#[test]
+fn a_timeout_wins_over_the_wait() {
+    let now = "2026-12-16T12:00:00Z".parse::<Timestamp>().unwrap();
+    let hour = chrono::Duration::hours(1);
+    let mut server: Server = serde_json::from_value(fixture("servers")[0].clone()).unwrap();
+    assert_eq!(server.hold(now), None);
+    server.waiting_until = Some(now + hour);
+    assert_eq!(server.hold(now), Some(Hold::Waiting(now + hour)));
+    assert_eq!(server.hold(now + hour), None);
+    server.timeout_until = Some(now + hour * 2);
+    assert_eq!(server.hold(now), Some(Hold::Timeout(now + hour * 2)));
+    server.timeout_until = Some(now - hour);
+    assert_eq!(server.hold(now), Some(Hold::Waiting(now + hour)));
+}
+
+/// GEL-157: a timed pause runs until its end by the clock, an open one
+/// until it is resumed; the body asks for hours or for no end.
+#[test]
+fn a_pause_runs_until_its_end() {
+    let now = "2026-12-16T12:00:00Z".parse::<Timestamp>().unwrap();
+    let timed = JoinsPause {
+        until: Some(now),
+        dms: false,
+    };
+    let second = chrono::Duration::seconds(1);
+    assert_eq!(JoinsPause::running(Some(timed), now - second), Some(timed));
+    assert_eq!(JoinsPause::running(Some(timed), now), None);
+    let open = JoinsPause {
+        until: None,
+        dms: true,
+    };
+    assert_eq!(
+        JoinsPause::running(Some(open), now + chrono::Duration::days(30)),
+        Some(open)
+    );
+    assert_eq!(JoinsPause::running(None, now), None);
+    assert_eq!(
+        serde_json::to_value(PauseJoins {
+            hours: Some(6),
+            dms: true
+        })
+        .unwrap(),
+        serde_json::json!({"hours": 6, "dms": true})
+    );
+    assert_eq!(
+        serde_json::to_value(PauseJoins {
+            hours: None,
+            dms: false
+        })
+        .unwrap(),
+        serde_json::json!({"hours": null, "dms": false})
+    );
+}
+
 #[test]
 fn read_state_and_notifications() {
     let rows: Vec<ReadState> = round_trip("unread_seeded");
@@ -549,18 +789,15 @@ fn roles_and_limited_channels() {
         );
     }
 
-    // GEL-84: what a member may do in a call. From v0.19 each flag decides
-    // on its own; a v0.18 server, or one that has not named its version,
-    // has none of them and lets whoever may join speak, show the camera
-    // and use voice activity.
-    let rights = |flags: &[Permission], version| {
+    // GEL-84: what a member may do in a call. Each flag decides on its own.
+    let rights = |flags: &[Permission]| {
         let mut server = decoded.server.clone();
         server.permissions = flags.to_vec();
-        server.voice_rights(version, &Talk::Yes)
+        server.voice_rights(&Talk::Yes)
     };
     let listener = [Permission::JoinVoice];
     assert_eq!(
-        rights(&listener, Some("0.19.0")),
+        rights(&listener),
         VoiceRights {
             speak: false,
             speak_limited: false,
@@ -568,10 +805,8 @@ fn roles_and_limited_channels() {
             voice_activity: false
         }
     );
-    assert_eq!(rights(&listener, Some("0.18.4")), VoiceRights::ALL);
-    assert_eq!(rights(&listener, None), VoiceRights::ALL);
     assert_eq!(
-        rights(&[Permission::JoinVoice, Permission::Speak], Some("0.20.1")),
+        rights(&[Permission::JoinVoice, Permission::Speak]),
         VoiceRights {
             speak: true,
             speak_limited: false,
@@ -580,14 +815,11 @@ fn roles_and_limited_channels() {
         }
     );
     assert_eq!(
-        rights(
-            &[
-                Permission::JoinVoice,
-                Permission::Camera,
-                Permission::VoiceActivity
-            ],
-            Some("0.19.0")
-        ),
+        rights(&[
+            Permission::JoinVoice,
+            Permission::Camera,
+            Permission::VoiceActivity
+        ]),
         VoiceRights {
             speak: false,
             speak_limited: false,
@@ -595,62 +827,43 @@ fn roles_and_limited_channels() {
             voice_activity: true
         }
     );
-    // Without join_voice an old server gives nothing either.
-    assert!(!rights(&[Permission::SendMessages], None).speak);
     // Push-to-talk: the choice where voice activity is allowed, always
     // where it is not.
     assert!(!VoiceRights::ALL.push_to_talk(false));
     assert!(VoiceRights::ALL.push_to_talk(true));
-    assert!(rights(&listener, Some("0.19.0")).push_to_talk(false));
+    assert!(rights(&listener).push_to_talk(false));
 
-    // GEL-329: who may react. From v0.19 add_reactions decides, also
-    // without send_messages; a v0.18 server, or one that has not named its
-    // version, has no such flag and lets react whoever may write.
+    // GEL-329: who may react. add_reactions decides, also without
+    // send_messages.
     let mut reader = decoded.server.clone();
     reader.permissions = vec![Permission::AddReactions];
-    assert!(reader.may_react(Some("0.19.0")));
-    assert!(reader.may_react(None));
+    assert!(reader.may_react());
     let mut writer = decoded.server.clone();
     writer.permissions = vec![Permission::SendMessages];
-    assert!(!writer.may_react(Some("0.19.0")));
-    assert!(!writer.may_react(Some("0.20.1")));
-    assert!(writer.may_react(Some("0.18.2")));
-    assert!(writer.may_react(None));
-    let mut silent = decoded.server.clone();
-    silent.permissions = vec![Permission::ReadHistory];
-    assert!(!silent.may_react(Some("0.19.0")));
-    assert!(!silent.may_react(Some("0.18.2")));
+    assert!(!writer.may_react());
 
-    // GEL-103: who sees channels at all. From v0.19 view_channels decides
-    // for members; the owner and administrators always see them; a v0.18
-    // server, or one that has not named its version, shows them to all.
+    // GEL-103: who sees channels at all. view_channels decides for
+    // members; the owner and administrators always see them.
     let mut blind = decoded.server.clone();
     blind.role = Role::Member;
     blind.permissions = vec![Permission::SendMessages];
-    assert!(!blind.views_channels(Some("0.19.0")));
-    assert!(!blind.views_channels(Some("0.20.1")));
-    assert!(blind.views_channels(Some("0.18.2")));
-    assert!(blind.views_channels(None));
+    assert!(!blind.views_channels());
     let mut viewer = blind.clone();
     viewer.permissions.push(Permission::ViewChannels);
-    assert!(viewer.views_channels(Some("0.19.0")));
+    assert!(viewer.views_channels());
     let mut admin = blind.clone();
     admin.permissions = vec![Permission::Administrator];
-    assert!(admin.views_channels(Some("0.19.0")));
+    assert!(admin.views_channels());
     let mut owner = blind.clone();
     owner.role = Role::Owner;
-    assert!(owner.views_channels(Some("0.19.0")));
+    assert!(owner.views_channels());
 
-    // GEL-327: who may invite. A v0.18 server, or one that has not named
-    // its version, has no such flag and lets everyone.
+    // GEL-327: who may invite: create_invites decides.
     let mut member = decoded.server.clone();
     member.permissions = vec![Permission::SendMessages];
-    assert!(!member.may_invite(Some("0.19.0")));
-    assert!(!member.may_invite(Some("0.20.1")));
-    assert!(member.may_invite(Some("0.18.2")));
-    assert!(member.may_invite(None));
+    assert!(!member.may_invite());
     member.permissions.push(Permission::CreateInvites);
-    assert!(member.may_invite(Some("0.19.0")));
+    assert!(member.may_invite());
     assert_eq!(
         serde_json::to_value(Permission::ModerateMembers).unwrap(),
         "moderate_members"
@@ -663,8 +876,8 @@ fn roles_and_limited_channels() {
         serde_json::to_value(Permission::Administrator).unwrap(),
         "administrator"
     );
-    // GEL-323: twelve colours, then "Keine Farbe" as "none" (not `null`,
-    // which a v0.18 app cannot read); each name reads back as its colour.
+    // GEL-323: twelve colours, then "Keine Farbe" as "none", not `null`;
+    // each name reads back as its colour.
     let names = json!([
         "amber", "blue", "green", "pink", "violet", "coral", "red", "yellow", "lime", "teal",
         "indigo", "fuchsia", "none"
@@ -743,13 +956,12 @@ fn who_talks_in_a_channel() {
     json["members"][0]["user_id"] = json!(me);
     json["members"][0]["role"] = json!("member");
     json["members"][0]["role_ids"] = json!([]);
-    // A server before v0.19 sends no list: nobody is held back.
-    let mut old = json["channels"][0].clone();
-    old["id"] = json!(channel);
-    let object = old.as_object_mut().unwrap();
-    object.remove("send_limited");
-    object.remove("send_role_ids");
-    json["channels"] = json!([old]);
+    // An open list holds nobody back.
+    let mut open = json["channels"][0].clone();
+    open["id"] = json!(channel);
+    open["send_limited"] = json!(false);
+    open["send_role_ids"] = json!([]);
+    json["channels"] = json!([open]);
     let decoded: ServerDetail = serde_json::from_value(json.clone()).unwrap();
     assert!(!decoded.channels[0].send_limited);
     assert!(decoded.channels[0].send_role_ids.is_empty());
@@ -792,14 +1004,14 @@ fn who_talks_in_a_channel() {
     // In a call: speak and the channel's list together; the mic's hint
     // names the list only when the server's flag is held.
     let server = decoded.server.clone();
-    let limited = server.voice_rights(Some("0.19.0"), &only_both);
+    let limited = server.voice_rights(&only_both);
     assert!(!limited.speak && limited.speak_limited);
-    assert!(limited.camera == server.voice_rights(Some("0.19.0"), &Talk::Yes).camera);
-    let open = server.voice_rights(Some("0.19.0"), &Talk::Yes);
+    assert!(limited.camera == server.voice_rights(&Talk::Yes).camera);
+    let open = server.voice_rights(&Talk::Yes);
     assert!(open.speak && !open.speak_limited);
     let mut listener = server.clone();
     listener.permissions = vec![Permission::JoinVoice];
-    let both = listener.voice_rights(Some("0.19.0"), &only_both);
+    let both = listener.voice_rights(&only_both);
     assert!(!both.speak && !both.speak_limited);
 
     // Request bodies: absent stays absent, `[]` lets all who see it.
@@ -868,9 +1080,8 @@ fn a_category_carries_role_lists() {
 }
 
 /// GEL-99: a limited channel opened to single members besides its roles.
-/// A server before v0.19 sends no `member_ids`: nobody single. A request
-/// names its lists' flags as well, so a limited list with neither roles nor
-/// members ("Nur Inhaber") is not read as open.
+/// A request names its lists' flags as well, so a limited list with
+/// neither roles nor members ("Nur Inhaber") is not read as open.
 #[test]
 fn single_members_of_a_channel() {
     use serde_json::json;
@@ -883,14 +1094,8 @@ fn single_members_of_a_channel() {
         .position(|c| c["name"] == "spiele")
         .unwrap();
     json["channels"][spiele]["member_ids"] = json!([member]);
-    let detail: ServerDetail = serde_json::from_value(json.clone()).unwrap();
+    let detail: ServerDetail = serde_json::from_value(json).unwrap();
     assert_eq!(detail.channels[spiele].member_ids, [member]);
-    json["channels"][spiele]
-        .as_object_mut()
-        .unwrap()
-        .remove("member_ids");
-    let old: ServerDetail = serde_json::from_value(json).unwrap();
-    assert!(old.channels[spiele].member_ids.is_empty());
 
     let owner_only = ChannelPatch {
         lists: ChannelLists {
@@ -1086,6 +1291,79 @@ fn the_operator_notice_and_its_frame() {
     assert_eq!(serde_json::to_value(&frame).unwrap(), json!({"op": "nt"}));
 }
 
+/// The official messages from the operators (GEL-191) as
+/// `GET /api/me/operator-messages` sends them, and the gateway frame `om`
+/// with a new one or without (read on another device).
+#[test]
+fn official_messages_and_their_frame() {
+    use serde_json::json;
+    let answer = json!({
+        "instance": "gelabber.example.org",
+        "contact": "mailto:betrieb@example.org",
+        "unread": 1,
+        "messages": [
+            {"id": "00000000-0000-0000-0000-000000000001",
+             "content": "Willkommen!", "created_at": "2026-12-10T09:00:00Z", "read": true},
+            {"id": "00000000-0000-0000-0000-000000000002",
+             "content": "Dein Server wurde **ausgeblendet**.",
+             "created_at": "2026-12-16T10:00:00.123456Z", "read": false},
+        ],
+    });
+    let mut messages: OperatorMessages = serde_json::from_value(answer.clone()).unwrap();
+    assert_eq!(serde_json::to_value(&messages).unwrap(), answer);
+    assert_eq!(messages.instance, "gelabber.example.org");
+    assert_eq!(messages.unread, 1);
+    let ids: Vec<_> = messages.messages.iter().map(|m| m.id).collect();
+    assert_eq!(ids, [uuid::Uuid::from_u128(1), uuid::Uuid::from_u128(2)]);
+    assert_eq!(
+        messages.contact(),
+        Some(OperatorContact::Mail("mailto:betrieb@example.org".into()))
+    );
+    messages.mark_read();
+    assert_eq!(messages.unread, 0);
+    assert!(messages.messages.iter().all(|m| m.read));
+
+    // The contact is a mail address, an https page or nothing.
+    let contact = |value: serde_json::Value| {
+        let mut answer = answer.clone();
+        answer["contact"] = value;
+        serde_json::from_value::<OperatorMessages>(answer)
+            .unwrap()
+            .contact()
+    };
+    assert_eq!(
+        contact(json!("https://example.org/kontakt")),
+        Some(OperatorContact::Page("https://example.org/kontakt".into()))
+    );
+    for none in [
+        json!(null),
+        json!(""),
+        json!("http://example.org/kontakt"),
+        json!("javascript:alert(1)"),
+        json!("betrieb@example.org"),
+        json!("mailto:"),
+    ] {
+        assert_eq!(contact(none.clone()), None, "{none}");
+    }
+
+    let new = json!({"op": "om", "m": {
+        "id": "00000000-0000-0000-0000-000000000003",
+        "content": "Wartung heute Abend.",
+        "created_at": "2026-12-16T11:00:00Z",
+    }});
+    let frame: ServerFrame = serde_json::from_value(new.clone()).unwrap();
+    let ServerFrame::OperatorMessages { m: Some(arrived) } = &frame else {
+        panic!("{frame:?}");
+    };
+    assert_eq!(arrived.id, uuid::Uuid::from_u128(3));
+    assert_eq!(arrived.content, "Wartung heute Abend.");
+    assert_eq!(serde_json::to_value(&frame).unwrap(), new);
+
+    let read: ServerFrame = serde_json::from_str(r#"{"op":"om"}"#).unwrap();
+    assert_eq!(read, ServerFrame::OperatorMessages { m: None });
+    assert_eq!(serde_json::to_value(&read).unwrap(), json!({"op": "om"}));
+}
+
 /// The sign-in-through-a-provider shapes (#518), as
 /// backend/api/src/auth/oidc/routes.rs writes them and
 /// backend/api/tests/oidc.rs checks them.
@@ -1184,7 +1462,26 @@ fn operator_flags_registration_and_admission_codes() {
     blocked["blocked"] = true.into();
     let read: Server = serde_json::from_value(blocked.clone()).unwrap();
     assert!(read.blocked);
+    // A server before v0.20 sends no `block`.
+    assert_eq!(read.block, None);
     assert_eq!(serde_json::to_value(&read).unwrap(), blocked);
+    // From v0.20 on the block names its reason, end and contact (GEL-176).
+    blocked["block"] = json!({"reason": "Spam im Verzeichnis",
+        "until": "2027-01-31T23:00:00Z", "contact": "mailto:abuse@example.org"});
+    let read: Server = serde_json::from_value(blocked.clone()).unwrap();
+    let block = read.block.clone().unwrap();
+    assert_eq!(block.reason.as_deref(), Some("Spam im Verzeichnis"));
+    assert_eq!(block.until, Some("2027-01-31T23:00:00Z".parse().unwrap()));
+    assert_eq!(block.contact.as_deref(), Some("mailto:abuse@example.org"));
+    assert_eq!(serde_json::to_value(&read).unwrap(), blocked);
+    blocked["block"] = json!({"reason": null, "until": null, "contact": null});
+    let read: Server = serde_json::from_value(blocked.clone()).unwrap();
+    assert_eq!(read.block, Some(Measure::default()));
+    assert_eq!(serde_json::to_value(&read).unwrap(), blocked);
+    let mut unblocked = fixture("join");
+    unblocked["block"] = Value::Null;
+    let read: Server = serde_json::from_value(unblocked).unwrap();
+    assert_eq!(read.block, None);
 
     for (mode, expected) in [
         ("open", RegistrationMode::Open),
@@ -1292,7 +1589,24 @@ fn directory_listings_settings_requests_and_reports() {
         "listed_at": "2026-11-10T10:00:00Z"});
     let read: ListingSettings = serde_json::from_value(saved.clone()).unwrap();
     assert!(read.listed && read.delisted);
+    // A server before v0.20 names no delisting.
+    assert_eq!(read.delisting, None);
     assert_eq!(serde_json::to_value(&read).unwrap(), saved);
+    // From v0.20 on the owner reads why and until when (GEL-176); a
+    // member reads `null`.
+    let mut owned = saved.clone();
+    owned["delisting"] = json!({"reason": "Werbung", "until": null,
+        "contact": "https://example.org/kontakt"});
+    let read: ListingSettings = serde_json::from_value(owned.clone()).unwrap();
+    let delisting = read.delisting.clone().unwrap();
+    assert_eq!(
+        (delisting.reason.as_deref(), delisting.until),
+        (Some("Werbung"), None)
+    );
+    assert_eq!(serde_json::to_value(&read).unwrap(), owned);
+    owned["delisting"] = Value::Null;
+    let read: ListingSettings = serde_json::from_value(owned).unwrap();
+    assert!(read.delisted && read.delisting.is_none());
     let body = ListingSettingsBody {
         listed: true,
         description: "Gemütliche Abende mit Freunden.".into(),
@@ -1412,6 +1726,55 @@ fn devices_export_and_deletion() {
         "banned_by": null, "banned_at": "2026-11-10T10:00:00Z"}]))
     .unwrap();
     assert_eq!(bans[0].banned_by, None);
+}
+
+/// How members joined (GEL-166), as `GET /servers/{id}/members/joins`
+/// answers: the invite's fields only on an invite, its inviter gone once
+/// the account was deleted, and a way this client does not know left
+/// out, so that member reads "Unbekannt".
+#[test]
+fn member_joins_say_how_each_member_came() {
+    use serde_json::json;
+    let user = |n: u8| format!("00000000-0000-0000-0000-0000000000{n:02}");
+    let Lenient(joins): Lenient<MemberJoin> = serde_json::from_value(json!([
+        {"user_id": user(1), "via": "invite", "invite_code": "abc123",
+         "invited_by": {"id": user(9), "name": "Lena"}},
+        {"user_id": user(2), "via": "invite", "invite_code": "abc123", "invited_by": null},
+        {"user_id": user(3), "via": "directory", "invite_code": null, "invited_by": null},
+        {"user_id": user(4), "via": "request", "invite_code": null, "invited_by": null},
+        {"user_id": user(5), "via": "created", "invite_code": null, "invited_by": null},
+        {"user_id": user(6), "via": "carrier_pigeon", "invite_code": null, "invited_by": null}
+    ]))
+    .unwrap();
+    let vias: Vec<(String, JoinedVia)> = joins
+        .into_iter()
+        .map(|j| (j.user_id.to_string(), j.via))
+        .collect();
+    assert_eq!(
+        vias,
+        [
+            (
+                user(1),
+                JoinedVia::Invite {
+                    invite_code: "abc123".into(),
+                    invited_by: Some(Inviter {
+                        id: user(9).parse().unwrap(),
+                        name: "Lena".into()
+                    })
+                }
+            ),
+            (
+                user(2),
+                JoinedVia::Invite {
+                    invite_code: "abc123".into(),
+                    invited_by: None
+                }
+            ),
+            (user(3), JoinedVia::Directory),
+            (user(4), JoinedVia::Request),
+            (user(5), JoinedVia::Created),
+        ]
+    );
 }
 
 /// Feedback (#542): the person's entries as `feedback/mod.rs` serialises
@@ -1556,4 +1919,29 @@ fn blocked_dms_and_the_block_list() {
     )
     .unwrap();
     assert_eq!(list[0].name, "Jonas");
+}
+
+/// GEL-614: the upload quota names the server's attachment limits; one of
+/// a server before v0.20 names none and the defaults hold, 25 and 100 MiB.
+#[test]
+fn the_upload_quota_names_the_attachment_limits() {
+    const MIB: u64 = 1024 * 1024;
+    let old: UploadQuota = serde_json::from_value(serde_json::json!({
+        "used": 0, "limit": null, "resets_at": "2026-12-17T00:00:00Z"
+    }))
+    .unwrap();
+    assert_eq!(
+        old.attachment_limits(),
+        AttachmentLimits {
+            file: 25 * MIB,
+            message: 100 * MIB
+        }
+    );
+    let json = serde_json::json!({
+        "used": 0, "limit": null, "resets_at": "2026-12-17T00:00:00Z",
+        "file_max": 100 * MIB, "message_max": 100 * MIB
+    });
+    let new: UploadQuota = serde_json::from_value(json.clone()).unwrap();
+    assert_eq!(new.attachment_limits().file, 100 * MIB);
+    assert_eq!(serde_json::to_value(&new).unwrap(), json);
 }

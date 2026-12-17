@@ -50,20 +50,20 @@ fn the_three_are_taken_once_per_opened_conversation() {
 }
 
 #[test]
-fn the_gif_status_is_asked_per_account_and_again_after_a_failure() {
+fn the_gif_status_and_the_limits_are_asked_per_account_and_again_after_a_failure() {
     let t0 = std::time::Instant::now();
     let mut asked = None;
-    assert!(ask_gifs(&mut asked, 1, true, false, t0));
+    assert!(ask_again(&mut asked, 1, true, false, t0));
     // Asked: not again while it runs or once it is in.
-    assert!(!ask_gifs(&mut asked, 1, true, false, t0));
-    assert!(!ask_gifs(&mut asked, 1, false, false, t0));
+    assert!(!ask_again(&mut asked, 1, true, false, t0));
+    assert!(!ask_again(&mut asked, 1, false, false, t0));
     // Signed out and in: the status was dropped, it is asked again.
-    assert!(ask_gifs(&mut asked, 2, true, false, t0));
+    assert!(ask_again(&mut asked, 2, true, false, t0));
     // A failed ask waits, then goes again.
-    assert!(!ask_gifs(&mut asked, 2, false, true, t0));
-    assert!(!ask_gifs(&mut asked, 2, false, true, t0 + GIFS_RETRY / 2));
-    assert!(ask_gifs(&mut asked, 2, false, true, t0 + GIFS_RETRY));
-    assert!(!ask_gifs(&mut asked, 2, false, true, t0 + GIFS_RETRY));
+    assert!(!ask_again(&mut asked, 2, false, true, t0));
+    assert!(!ask_again(&mut asked, 2, false, true, t0 + ASK_RETRY / 2));
+    assert!(ask_again(&mut asked, 2, false, true, t0 + ASK_RETRY));
+    assert!(!ask_again(&mut asked, 2, false, true, t0 + ASK_RETRY));
 }
 
 #[test]

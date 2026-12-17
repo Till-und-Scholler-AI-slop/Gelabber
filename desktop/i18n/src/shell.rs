@@ -150,6 +150,9 @@ crate::strings! {
     server_menu_settings = "Servereinstellungen" | "Server settings";
     server_menu_members = "Mitglieder" | "Members";
     server_menu_leave = "Server verlassen" | "Leave server";
+    server_menu_report = "Server melden" | "Report server";
+    /// For `manage_server` or `moderate_members` (GEL-157).
+    server_menu_pause_joins = "Beitritte pausieren…" | "Pause joins…";
 
     channels_empty = "Noch keine Kanäle." | "No channels yet.";
     channels_empty_member = "Für dich gibt es hier noch keine Kanäle." | "There are no channels for you here yet.";
@@ -251,6 +254,15 @@ crate::strings! {
     user_panel_feedback_unread = "neue Antwort auf dein Feedback" | "new reply to your feedback";
     /// Ends the preview of a server as a role (GEL-110).
     preview_end = "Beenden" | "End";
+}
+
+/// "Betrieb (3 offen)": the user menu's way to the operator area while
+/// `count` reports and feedback entries are open (GEL-172).
+pub fn user_panel_operator_open(count: i64) -> String {
+    match get() {
+        Locale::De => format!("Betrieb ({count} offen)"),
+        Locale::En => format!("Operations ({count} open)"),
+    }
 }
 
 /// "Du wurdest aus Lounge entfernt." (web `removed.kickedFrom`).

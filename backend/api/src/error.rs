@@ -22,11 +22,13 @@
 //! a server the caller is not a member of answers `404`, never `403`, so the
 //! API does not confirm that a foreign server id exists.
 
+use std::borrow::Cow;
 use std::collections::BTreeMap;
 
 use axum::http::header::RETRY_AFTER;
 use axum::http::{HeaderValue, StatusCode};
 use axum::response::{IntoResponse, Json, Response};
+use chrono::{DateTime, Utc};
 use serde::Serialize;
 use tracing::error;
 
@@ -67,7 +69,8 @@ pub enum ApiError {
     /// 410: the invite link exists but is expired or used up.
     InviteInvalid,
     /// 403: the caller is banned from this server (invite rejoin included).
-    Banned,
+    /// `reason` is the ban's, for the banned account alone (GEL-118).
+    Banned { reason: Option<String> },
     /// 429: a request window (auth / API / messages / uploads) is exhausted.
     RateLimited { retry_after: u64 },
     /// 429 `rate_limited` with `scope: "uploads"`: the hourly upload window
@@ -85,8 +88,10 @@ pub enum ApiError {
     /// 500: anything unexpected. The string is logged, not returned.
     Internal(String),
     /// 403: an operator disabled the account (`users.disabled_at`). Only
-    /// answered to someone who proved the password or held a mailed link.
-    AccountDisabled,
+    /// answered to someone who proved the password or held a mailed link,
+    /// with the operator's reason, end date and contact (GEL-176). Boxed:
+    /// the measure would make every `Result<_, ApiError>` larger.
+    AccountDisabled(Box<crate::operator::measure::Measure>),
     /// 403: registration on an invitation-only instance without a beta
     /// invitation or a server invite (`operator::admission`).
     InvitationRequired,
@@ -164,6 +169,22 @@ pub enum ApiError {
     OwnManageServer,
     /// 403: only the owner switches `administrator` on or off (GEL-319).
     AdministratorOwnerOnly,
+    /// 422: a message names more users and roles than the server's
+    /// `mention_limit` (GEL-154); the body carries `limit`.
+    TooManyMentions { limit: u8 },
+    /// 403: the caller's name contains a word the server blocks (GEL-154).
+    NameBlocked,
+    /// 403: a moderator gave the caller a timeout in this server (GEL-113)
+    /// that suspends the flag; the body carries `until`.
+    TimedOut { until: DateTime<Utc> },
+    /// 403: the caller is a new member who waits before writing, reacting
+    /// and voice (GEL-157); the body carries `until`.
+    WaitingPeriod { until: DateTime<Utc> },
+    /// 403: a moderator paused joins to the server (GEL-157).
+    JoinsPaused,
+    /// 403: a pause of a server the two share keeps a new DM or a message
+    /// request from starting (GEL-157).
+    DmsPaused,
 }
 
 /// A server that keeps an account from being deleted (`owns_servers`).
@@ -177,7 +198,7 @@ pub struct OwnedServer {
 #[derive(Debug, Serialize)]
 pub struct ErrorBody {
     pub error: &'static str,
-    pub message: &'static str,
+    pub message: Cow<'static, str>,
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     pub fields: FieldErrors,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -191,6 +212,21 @@ pub struct ErrorBody {
     /// The provider's address on `oidc_account_unverified`.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub email: Option<String>,
+    /// The server's mention limit on `too_many_mentions`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub limit: Option<u8>,
+    /// The ban's reason on `banned`, the operator's on `account_disabled`,
+    /// when it has one.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub reason: Option<String>,
+    /// When the caller's timeout ends, on `timed_out`, or their waiting
+    /// period, on `waiting_period`; when the disabling ends on
+    /// `account_disabled`, when it does.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub until: Option<DateTime<Utc>>,
+    /// `API_OPERATOR_CONTACT` on `account_disabled`, when it is set.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub contact: Option<String>,
     /// The failed request's id, on a 5xx only (set by `into_response`).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub request_id: Option<String>,
@@ -212,13 +248,13 @@ impl ApiError {
             Self::TokenInvalid => "token_invalid",
             Self::ThemeConflict => "theme_conflict",
             Self::InviteInvalid => "invite_invalid",
-            Self::Banned => "banned",
+            Self::Banned { .. } => "banned",
             Self::RateLimited { .. } | Self::UploadRateLimited { .. } => "rate_limited",
             Self::QuotaExceeded => "quota_exceeded",
             Self::Upstream(_) => "upstream_unavailable",
             Self::UpstreamQuota { .. } => "upstream_quota",
             Self::Internal(_) => "internal",
-            Self::AccountDisabled => "account_disabled",
+            Self::AccountDisabled(_) => "account_disabled",
             Self::InvitationRequired => "invitation_required",
             Self::InvitationInvalid => "invitation_invalid",
             Self::ServerBlocked => "server_blocked",
@@ -249,6 +285,12 @@ impl ApiError {
             Self::PermissionNotHeld => "permission_not_held",
             Self::OwnManageServer => "own_manage_server",
             Self::AdministratorOwnerOnly => "administrator_owner_only",
+            Self::TooManyMentions { .. } => "too_many_mentions",
+            Self::NameBlocked => "name_blocked",
+            Self::TimedOut { .. } => "timed_out",
+            Self::WaitingPeriod { .. } => "waiting_period",
+            Self::JoinsPaused => "joins_paused",
+            Self::DmsPaused => "dms_paused",
         }
     }
 
@@ -260,7 +302,7 @@ impl ApiError {
             Self::Csrf
             | Self::InsecureTransport
             | Self::Forbidden(_)
-            | Self::Banned
+            | Self::Banned { .. }
             | Self::EmailUnverified => StatusCode::FORBIDDEN,
             Self::NotFound => StatusCode::NOT_FOUND,
             Self::EmailTaken | Self::ThemeConflict => StatusCode::CONFLICT,
@@ -271,7 +313,7 @@ impl ApiError {
             Self::Upstream(_) => StatusCode::BAD_GATEWAY,
             Self::UpstreamQuota { .. } => StatusCode::SERVICE_UNAVAILABLE,
             Self::Internal(_) => StatusCode::INTERNAL_SERVER_ERROR,
-            Self::AccountDisabled => StatusCode::FORBIDDEN,
+            Self::AccountDisabled(_) => StatusCode::FORBIDDEN,
             Self::InvitationRequired => StatusCode::FORBIDDEN,
             Self::InvitationInvalid => StatusCode::GONE,
             Self::ServerBlocked => StatusCode::FORBIDDEN,
@@ -301,11 +343,17 @@ impl ApiError {
             | Self::PermissionNotHeld
             | Self::OwnManageServer
             | Self::AdministratorOwnerOnly => StatusCode::FORBIDDEN,
+            Self::TooManyMentions { .. } => StatusCode::UNPROCESSABLE_ENTITY,
+            Self::NameBlocked
+            | Self::TimedOut { .. }
+            | Self::WaitingPeriod { .. }
+            | Self::JoinsPaused
+            | Self::DmsPaused => StatusCode::FORBIDDEN,
         }
     }
 
-    fn message(&self) -> &'static str {
-        match self {
+    fn message(&self) -> Cow<'static, str> {
+        let text = match self {
             Self::Validation(_) => "Some fields are invalid.",
             Self::BadRequest(_) => "Request body could not be read.",
             Self::Unauthenticated => "Sign in required.",
@@ -321,7 +369,7 @@ impl ApiError {
             Self::TokenInvalid => "This link has expired or has already been used.",
             Self::ThemeConflict => "Themes changed on another device. Reload and try again.",
             Self::InviteInvalid => "This invite link has expired or been used up.",
-            Self::Banned => "You are banned from this server.",
+            Self::Banned { .. } => "You are banned from this server.",
             Self::RateLimited { .. } => "Too many requests. Try again in a moment.",
             Self::UploadRateLimited { .. } => "Upload limit reached. Try again later.",
             Self::QuotaExceeded => "Daily upload quota reached.",
@@ -330,7 +378,7 @@ impl ApiError {
                 "This server has used up its GIF requests for now. Try again later."
             }
             Self::Internal(_) => "Something went wrong on our side.",
-            Self::AccountDisabled => "This account has been disabled.",
+            Self::AccountDisabled(_) => "This account has been disabled.",
             Self::InvitationRequired => "Registration needs an invitation.",
             Self::InvitationInvalid => "This invitation is unknown, expired or already used.",
             Self::ServerBlocked => "This server has been blocked by the operator.",
@@ -382,7 +430,18 @@ impl ApiError {
             Self::AdministratorOwnerOnly => {
                 "Only the server owner can switch the administrator permission."
             }
-        }
+            Self::TooManyMentions { limit } => {
+                return Cow::Owned(format!(
+                    "This server allows at most {limit} mentions per message."
+                ));
+            }
+            Self::NameBlocked => "Your name is not allowed on this server.",
+            Self::TimedOut { .. } => "You have a timeout in this server.",
+            Self::WaitingPeriod { .. } => "You can write in this server soon.",
+            Self::JoinsPaused => "This server is not accepting new members right now.",
+            Self::DmsPaused => "New direct messages are paused right now.",
+        };
+        Cow::Borrowed(text)
     }
 
     pub fn body(&self) -> ErrorBody {
@@ -413,6 +472,20 @@ impl ApiError {
             Self::OidcAccountUnverified { email } => Some(email.clone()),
             _ => None,
         };
+        let limit = match self {
+            Self::TooManyMentions { limit } => Some(*limit),
+            _ => None,
+        };
+        let (reason, until, contact) = match self {
+            Self::Banned { reason } => (reason.clone(), None, None),
+            Self::AccountDisabled(measure) => (
+                measure.reason.clone(),
+                measure.until,
+                measure.contact.clone(),
+            ),
+            Self::TimedOut { until } | Self::WaitingPeriod { until } => (None, Some(*until), None),
+            _ => (None, None, None),
+        };
         ErrorBody {
             error: self.code(),
             message: self.message(),
@@ -421,6 +494,10 @@ impl ApiError {
             scope,
             servers,
             email,
+            limit,
+            reason,
+            until,
+            contact,
             request_id: None,
         }
     }
@@ -501,6 +578,43 @@ mod tests {
     }
 
     #[test]
+    fn too_many_mentions_names_the_limit() {
+        let err = ApiError::TooManyMentions { limit: 20 };
+        let json = serde_json::to_value(err.body()).unwrap();
+        assert_eq!(json["error"], "too_many_mentions");
+        assert_eq!(json["limit"], 20);
+        assert_eq!(
+            json["message"],
+            "This server allows at most 20 mentions per message."
+        );
+        assert_eq!(err.status(), StatusCode::UNPROCESSABLE_ENTITY);
+        assert!(ApiError::NotFound.body().limit.is_none());
+    }
+
+    #[test]
+    fn timed_out_names_the_end() {
+        let until = "2026-12-16T18:30:00Z".parse::<DateTime<Utc>>().unwrap();
+        let err = ApiError::TimedOut { until };
+        let json = serde_json::to_value(err.body()).unwrap();
+        assert_eq!(json["error"], "timed_out");
+        assert_eq!(json["message"], "You have a timeout in this server.");
+        assert_eq!(json["until"], "2026-12-16T18:30:00Z");
+        assert_eq!(err.status(), StatusCode::FORBIDDEN);
+        assert!(ApiError::NotFound.body().until.is_none());
+    }
+
+    #[test]
+    fn waiting_period_names_the_end() {
+        let until = "2026-12-16T18:30:00Z".parse::<DateTime<Utc>>().unwrap();
+        let err = ApiError::WaitingPeriod { until };
+        let json = serde_json::to_value(err.body()).unwrap();
+        assert_eq!(json["error"], "waiting_period");
+        assert_eq!(json["message"], "You can write in this server soon.");
+        assert_eq!(json["until"], "2026-12-16T18:30:00Z");
+        assert_eq!(err.status(), StatusCode::FORBIDDEN);
+    }
+
+    #[test]
     fn rate_limited_body_carries_retry_after() {
         let err = ApiError::RateLimited { retry_after: 12 };
         let json = serde_json::to_value(err.body()).unwrap();
@@ -532,12 +646,52 @@ mod tests {
         assert_eq!(err.status(), StatusCode::BAD_GATEWAY);
     }
 
+    #[test]
+    fn a_disabled_account_hears_the_reason_end_and_contact() {
+        use crate::config::OperatorContact;
+        use crate::operator::measure::Measure;
+
+        let until = chrono::DateTime::parse_from_rfc3339("2027-01-31T23:00:00Z")
+            .unwrap()
+            .into();
+        let contact = OperatorContact::Mail("abuse@example.org".into());
+        let err = ApiError::AccountDisabled(Box::new(Measure::new(
+            Some("Spam".into()),
+            Some(until),
+            Some(&contact),
+        )));
+        assert_eq!(err.status(), StatusCode::FORBIDDEN);
+        assert_eq!(
+            serde_json::to_value(err.body()).unwrap(),
+            serde_json::json!({
+                "error": "account_disabled",
+                "message": "This account has been disabled.",
+                "reason": "Spam",
+                "until": "2027-01-31T23:00:00Z",
+                "contact": "mailto:abuse@example.org",
+            })
+        );
+        // A disabling from before v0.20, on an instance without a contact.
+        let err = ApiError::AccountDisabled(Box::new(Measure::new(None, None, None)));
+        assert_eq!(
+            serde_json::to_value(err.body()).unwrap(),
+            serde_json::json!({
+                "error": "account_disabled",
+                "message": "This account has been disabled.",
+            })
+        );
+    }
+
     /// Errors that are about no field of the form: a client would mark the
     /// field a `fields` entry named.
     #[test]
     fn errors_about_no_field_carry_no_fields() {
         for err in [
-            ApiError::AccountDisabled,
+            ApiError::AccountDisabled(Box::new(crate::operator::measure::Measure::new(
+                Some("Spam".into()),
+                None,
+                None,
+            ))),
             ApiError::ExportPending,
             ApiError::ServerBlocked,
             ApiError::OidcUnavailable("discovery: timeout".into()),

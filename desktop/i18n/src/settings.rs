@@ -35,6 +35,8 @@ crate::strings! {
         | "Camera, Go Live and picture quality.";
     area_notifications_label = "Benachrichtigungen" | "Notifications";
     area_notifications_description = "Hinweise auf neue Nachrichten." | "Alerts for new messages.";
+    area_privacy_label = "Datenschutz" | "Privacy";
+    area_privacy_description = "Vertrauenswürdige Domains" | "Trusted domains";
     area_app_label = "App" | "App";
     /// The desktop app's "App" area: its updates and its window.
     area_app_description_desktop = "Updates und was beim Schließen des Fensters passiert."
@@ -53,6 +55,13 @@ crate::strings! {
         | "What you sent and the replies to it.";
     /// The nav row's accessible suffix while a reply is unread.
     area_feedback_unread = "neue Antwort" | "new reply";
+
+    /// The domains whose links open without the question (GEL-161).
+    privacy_trusted_title = "Vertrauenswürdige Domains" | "Trusted domains";
+    privacy_trusted_hint = "Links zu diesen Domains öffnen sich ohne Rückfrage."
+        | "Links to these domains open without asking.";
+    privacy_trusted_empty = "Noch keine. Im Dialog vor einem Link kannst du einer Domain vertrauen."
+        | "None yet. You can trust a domain in the dialog before a link opens.";
 
     appearance_color_scheme = "Farbschema" | "Colour scheme";
     appearance_mode_light = "Hell" | "Light";

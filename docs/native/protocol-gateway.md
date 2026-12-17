@@ -340,12 +340,15 @@ these ops and drops anything else (`web/src/ws/protocol.ts:139-167`).
 | `lc` | `{"op":"lc","l":"en"}` | the account's language changed (`PUT /api/me/locale`) → switch to `l` (`de` \| `en`) and keep it as the device's cached language. Servers older than v0.10 never send it; older clients ignore it | `protocol.rs` (`ServerFrame::Locale`, `UserFrame::Locale`), `profile.rs` (`put_locale`) |
 | `jn` | `{"op":"jn","s":"<srv>"}` | v0.10: this account is now a member of server `s`, because its request to join was accepted (protocol-rest-auth §4.7) → refetch the server list and show "Du bist jetzt Mitglied von {name}." | `protocol.rs` (`ServerFrame::Joined`, `UserFrame::Joined`), `directory/requests.rs` (`accept`) |
 | `jq` | `{"op":"jq","s":"<srv>","n":3}` | v0.10: server `s` now has `n` pending requests to join. Only to the owner and the members holding `moderate_members`, after a new request, a withdrawal, an accept or a decline → set the queue's count badge and refetch the queue if it is open | `protocol.rs` (`ServerFrame::JoinRequests`, `UserFrame::JoinRequests`), `directory/requests.rs` (`publish_queue`) |
+| `fl` | `{"op":"fl","s":"<srv>","n":2}` | v0.20 (GEL-136): server `s` now has `n` open flagged messages. Only to its flag moderators (the owner and the members holding `moderate_members` or `manage_messages`) who can see the flag's channel, after a new flag and after a flag is marked done; `n` counts only the flags in channels the recipient can see → set the count badge of "Gemeldete Nachrichten" and refetch `GET /api/servers/{id}/flags` if it is open | `protocol.rs` (`ServerFrame::Flags`, `UserFrame::Flags`), `servers/flags.rs` (`publish_count`) |
+| `rh` | `{"op":"rh","n":{"id":"<uuid>","target_kind":"message","target_name":"Ali","created_at":"<ts>"}}` | v0.20 (GEL-136): one of this account's reports or flags was handled; `n` is the new `ReportNotice` (protocol-rest-auth §4.5) → add it to the notices and show a toast. Only to the reporter | `protocol.rs` (`ServerFrame::ReportHandled`, `UserFrame::ReportHandled`), `operator/report_notices.rs` (`announce`) |
 | `fr` | `{"op":"fr"}` | v0.11 (#563): friends or friend requests of this account changed (a new, accepted, declined or withdrawn request, a removed friend) → refetch `GET /api/friends` | `protocol.rs` (`ServerFrame::Friends`, `UserFrame::Friends`), `friends/mod.rs` (`announce`) |
 | `mr` | `{"op":"mr"}` | v0.11: the incoming message requests of this account changed (a first message, an accept, a decline) → refetch `GET /api/dms/requests` | `protocol.rs` (`ServerFrame::MessageRequests`), `dms/mod.rs`, `messages/mod.rs` |
 | `bl` | `{"op":"bl"}` | v0.11 (#565): this account blocked or unblocked someone, on any device → refetch `GET /api/users/me/blocks` and `GET /api/dms` (their `blocked`). Only to the blocker | `protocol.rs` (`ServerFrame::Blocks`, `UserFrame::Blocks`), `blocks/mod.rs` |
 | `nf` | `{"op":"nf","front":["<chan>"],"native":true}` | v0.15 (GEL-125): who announces this account's messages. `front`: the conversations its clients show in front (from their `f` with `c`), `native`: a client with `n:true` is connected. Sent to every socket of the account when that changes, and to a socket right after it connects while either is set; a socket that hears none has the empty state. A client shows no system notification for a conversation in `front`, and a browser tab none while `native` is true: the native app announces | `protocol.rs` (`ServerFrame::Notifiers`, `UserFrame::Notifiers`), `live.rs` (`set_notifier`, `publish_notifiers`), `conn.rs` |
+| `vr` | `{"op":"vr","s":"<srv>","c":"<chan>"[,"to":"<chan>"]}` | v0.20 (GEL-145): a moderator took this socket's seat in `c`; the server dropped it already. Without `to`: disconnected → end the call without `l`, notice "A moderator disconnected you from {channel}". With `to`: moved → end the call without `l` and send `j` for `to` at once, keeping the own mute and deafen. Only to the sockets that held the seat. Older clients ignore it | `protocol.rs` (`ServerFrame::VoiceRemoved`), `hub/fanout.rs`, `servers/voice_moderation.rs` |
 
-`ns`, `rd`, `lc`, `pm`, `jn`, `jq`, `fr`, `mr`, `bl`, `nf`, `dm`, `resync` go to every socket of the account regardless of subscriptions (`hub.rs:659-665`, `hub/fanout.rs:123-161`). `jn` and `jq` are best effort: they are not replayed, `n` is read after the change commits (two quick changes can both carry the final count), and a client that missed one catches up on its next REST read. Servers older than v0.10 never send them; `fr`, `mr` and `bl` are best effort the same way and come from v0.11 on.
+`ns`, `rd`, `lc`, `pm`, `jn`, `jq`, `fl`, `rh`, `fr`, `mr`, `bl`, `nf`, `dm`, `resync` go to every socket of the account regardless of subscriptions (`hub.rs:659-665`, `hub/fanout.rs:123-161`). `jn` and `jq` are best effort: they are not replayed, `n` is read after the change commits (two quick changes can both carry the final count), and a client that missed one catches up on its next REST read. Servers older than v0.10 never send them; `fr`, `mr` and `bl` are best effort the same way and come from v0.11 on. `fl` and `rh` (v0.20) are best effort the same way: `fl` carries the count read after the commit, and a missed `rh` shows up in `GET /api/report-notices`.
 
 ### 3.1 Error codes on `/ws`
 
@@ -357,6 +360,8 @@ these ops and drops anything else (`web/src/ws/protocol.ts:139-167`).
 | `forbidden` | s, c | sig join without `join_voice` permission; sig `p` with `k:"s"`/`"sa"` without `go_live`, `k:"a"` without `speak` or where the room's "who speaks" list (`send_role_ids`) leaves the member out, `k:"v"` without `camera` (v0.19, GEL-84, GEL-92) | join abort, or Live refused (§7.3) | `signal.rs:198-232` |
 | `kicked` | s | this account was kicked from server `s` | leave server (§6.3) | `hub.rs:475-515`, `moderation.rs:83` |
 | `banned` | s | banned from server `s` | leave server (§6.3) | `moderation.rs:120` |
+| `timed_out` | s, c | v0.20 (GEL-113): sig join, or sig `p`, while the caller has a timeout in `s` (REST answers `403 timed_out` with `until`). Clients before v0.20 ignore the code; their media ticket gets `403 timed_out` and ends the join | join abort with "Du hast eine Auszeit bis {Zeit}.", or the source refused | `signal.rs` (`reject`) |
+| `waiting_period` | s, c | v0.20 (GEL-157): sig join, or sig `p`, while the caller waits as a new member of `s` (REST answers `403 waiting_period` with `until`). Clients before v0.20 ignore the code; their media ticket gets `403 waiting_period` and ends the join | join abort with the waiting sentence, or the source refused | `signal.rs` (`reject`) |
 | `server_blocked` | s, c? | v0.10: an operator blocked server `s`. Sent to every member's sockets when the block happens (with `s` only; voice seats in `s` are ended), and in reply to a subscribe, typing or sig on `s` while it stays blocked (with `c` when the frame named one) | leave voice on `s`, toast, leave the view like `kicked`, but keep the server in the list as blocked (§6.3) | `operator/servers.rs` (`block`), `conn.rs` (`subscribe`, typing), `signal.rs` (`reject`), `hub.rs` (`reconcile_access`) |
 
 A block that another API process made reaches this one's sockets through the access recheck, which then sends `server_blocked` instead of `not_found`. Unblocking sends nothing; the server's `blocked` flag is `false` again on the next `GET /api/servers`, and subscribing works again.
@@ -413,7 +418,7 @@ without orders compare `read_at`. Never move a cached read position backwards.
 | message deleted | channel | `d` | message id | omitted | yes | `messages/mod.rs:542-556` |
 | member kicked | server | `d` | kicked user id | `{"k":"k"}` | omitted | `servers/moderation.rs:256-276` |
 | member banned | server | `d` | banned user id | `{"k":"b"}` | omitted | same |
-| access changed: roles, role assignments, `member_permissions`, a channel's `limited`, `role_ids`, `member_ids`, `send_limited` or `send_role_ids` | server | `e` | omitted | `{"k":"a"}` | omitted | `servers/access.rs` |
+| access changed: roles, role assignments, `member_permissions`, a channel's `limited`, `role_ids`, `member_ids`, `send_limited` or `send_role_ids`; v0.20: a timeout, the waiting period settings (GEL-157), a pause of joins paused or resumed | server | `e` | omitted | `{"k":"a"}` | omitted | `servers/access.rs` |
 | member deleted their account (`DELETE /api/me`, v0.10) | server | `d` | the deleted user's id | `{"k":"x"}` | omitted | `servers/moderation.rs` (`after_removal_with`, reason `deleted`) |
 | ownership transferred (`POST /api/servers/{id}/transfer`, v0.10) | server | `e` | omitted | `{"k":"o","owner_id":"<new owner>"}` | omitted | `servers/mod.rs` (`transfer_server`) |
 | member joined: invite, open listing, accepted join request (v0.12, #621) | server | `c` | the new member's user id | `{"k":"j","member":<Member>}`: the row `GET /api/servers/{id}` lists in `members` (role `member`) | omitted | `servers/mod.rs` (`publish_joined`) |
@@ -495,6 +500,8 @@ Client hardening (keep it): the web normalises lists defensively —
 | `d` | deafen flag | `s, c, on` | `s, c, u, on` |
 | `r` | occupancy snapshot (server only; seats in channels hidden from the user are left out) | — (→ `bad_request`) | `s, snap` |
 | `w` | watch someone's Live (#521) | `s, c, o, on, k?` | `s, c, u, w` |
+| `sm` | muted for everyone by a moderator (v0.20, GEL-145) | — (→ `bad_request`) | `s, c, u, on` |
+| `sd` | deafened for everyone by a moderator (v0.20, GEL-145) | — (→ `bad_request`) | `s, c, u, on` |
 
 Track kinds `k` (`protocol.rs:187-222`): `a` microphone, `v` camera, `s` screen
 (= "Live"; several per channel), `sa` screen audio (requires `s` published by
@@ -539,6 +546,47 @@ If the gateway socket dies the seat expires ≤ 5 s later and others see `l`
 user keeps another seat in that channel, its `u` for `s` and `sa` waits one
 lease and is not sent if one of the user's seats publishes the kind again by
 then (GEL-493). After reconnect the client must send `j` again (§7.4).
+
+### 5.2.1 Moderator mute, deafen, disconnect and move (v0.20, GEL-145)
+
+A member with `moderate_members` acts over REST on a member ranked below them
+(the kick rule): `POST /api/servers/{id}/voice/disconnect` `{user_id}`,
+`POST /api/servers/{id}/voice/move` `{user_id, channel_id}`,
+`POST /api/servers/{id}/voice/mute` `{user_id, muted?, deafened?}` →
+`{muted, deafened}`, and `GET /api/servers/{id}/voice/destinations?user_id=`
+→ `{channel_ids}` (voice channels the caller sees and the target may join).
+Each writes `member.voice_*` audit entries.
+
+Mute and deafen are stored per server (`server_voice_mutes`) and outlive the
+call. The seat carries them (`SeatRecord.sm/sd`): the snapshot row and every
+`j`, replayed or live, add `"sm":true` / `"sd":true` when set, and a change
+publishes `{"op":"sig","t":"sm"|"sd","s","c","u","on":<bool>}` to the
+broadcast audience. A joining socket that is muted or deafened by a moderator
+also gets its own `sm`/`sd` with `on:true` after the replay. Between API
+processes the change travels on the account channel as
+`{"op":"vf","s","f":{"muted","deafened"}}` and a removal as
+`{"op":"vr","s","c"[,"to"]}`; sockets never see `vf`.
+
+Enforcement is in the media path: the ticket's `m` (absent = no) is true
+while muted and its `h` ("may hear", absent = yes) false while deafened. The
+SFU takes a muted peer's microphone but creates no consumer of it for
+anyone, and creates no microphone or screen-audio consumer for a peer whose
+`h` is false. `a` stays what `speak` allows: an app before v0.20 sends its
+microphone on every seat and rebuilds the seat when it is refused. For the
+same reason the gateway ignores `sig p k:"a"` from a muted member (no `p`,
+no error) instead of answering `forbidden`. Every
+change, disconnect and move rotates the member's media generation after the
+commit, so the open media peer ends and the client's rebuilt seat gets a
+ticket with the new state. A moderator deafen does not mute.
+
+A disconnect or move also marks the channel it took the member out of
+(`gb:voice:removed:{user}:{channel}`, 10 minutes): `POST
+/api/channels/{channel}/media-ticket` answers `403 forbidden` ("A moderator
+took you out of this voice channel.") while the mark stands, and a gateway
+`j` for that channel removes it. The ticket waits up to 2 s for that `j`,
+since apps send it and then ask for the ticket at once. An app before
+v0.20 ignores `vr` and its own `l`; its media rebuild meets the refusal and
+its call ends, instead of staying audible without a seat (remove in v0.21).
 
 ### 5.3 Client-side roster (server-wide occupancy)
 
@@ -834,6 +882,8 @@ register and logout, which rotate it — `backend/api/src/auth/mod.rs:6-7`).
 Do not send `Sec-Fetch-Site: cross-site` (refused). Missing/mismatched → REST `csrf_invalid`.
 Requires session; server row locked; caller member with `JoinVoice`; channel
 kind voice (DM → 404; non-voice → 400 `"Media tickets are for voice channels."`).
+v0.20: `403 forbidden` for a channel a moderator took the caller out of,
+until they join it again (§5.2.1).
 
 Response 200:
 

@@ -1,11 +1,18 @@
 //! Reports: `POST /api/servers/{id}/reports` for the people who can see a
-//! server, and the page "Meldungen" for operators (`/api/operator/reports`).
+//! server, `POST /api/messages/{id}/reports` and `POST /api/users/{id}/reports`
+//! for whoever reads the message or sees the profile card (GEL-131), and the
+//! page "Meldungen" for operators (`/api/operator/reports`).
 //!
 //! Every report goes through [`file`], also the directory's report button
-//! (discovery). One person has at most one open report per server; filing
-//! again returns that one. Reporters are shown only to operators; owners
-//! never see reports. Blocking or delisting a server closes its open
-//! reports as `actioned` (`operator::servers`).
+//! (discovery). One person has at most one open report per [`Target`];
+//! filing again returns that one. Message and account reports keep a
+//! snapshot of what the reporter saw, which outlives edits and deletion.
+//! Reporters are shown only to operators; owners never see reports.
+//! Blocking or delisting a server closes its open server reports as
+//! `actioned` (`operator::servers`). A new report and every close tell the
+//! operators' sockets ([`super::counts_changed`]); a new one also sends the
+//! report mails that are due ([`super::report_mail`]). Every closure tells
+//! the reporter ([`super::report_notices`]).
 
 use std::time::Duration;
 
@@ -22,11 +29,14 @@ use uuid::Uuid;
 use super::access::Operator;
 use super::accounts::{PAGE, offset};
 use super::audit::{self, Action, Targets};
+use super::report_notices::{self, ClosedBy};
 use crate::auth::session::CurrentUser;
+use crate::auth::user::{PublicProfile, public_profile};
 use crate::auth::validate;
 use crate::directory::state_of;
 use crate::error::{ApiError, FieldErrors};
 use crate::json::Body;
+use crate::messages::{self, Author, Message, MessagingChannel};
 use crate::path::Id;
 use crate::servers::membership;
 use crate::state::AppState;
@@ -46,32 +56,79 @@ pub fn router() -> axum::Router<AppState> {
     use axum::routing::{get, post};
     axum::Router::new()
         .route("/api/servers/{id}/reports", post(create))
+        .route("/api/messages/{id}/reports", post(report_message))
+        .route("/api/users/{id}/reports", post(report_account))
         .route("/api/operator/reports", get(list))
         .route("/api/operator/reports/{id}/resolve", post(resolve))
 }
 
+/// What a report is about (`reports.target_kind`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, sqlx::Type)]
+#[serde(rename_all = "lowercase")]
+#[sqlx(type_name = "text", rename_all = "lowercase")]
+pub enum Kind {
+    Server,
+    Message,
+    Account,
+}
+
+/// The server, message or account a report is about.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Target {
+    Server(Uuid),
+    Message(Uuid),
+    Account(Uuid),
+}
+
+impl Target {
+    pub fn kind(self) -> Kind {
+        match self {
+            Self::Server(_) => Kind::Server,
+            Self::Message(_) => Kind::Message,
+            Self::Account(_) => Kind::Account,
+        }
+    }
+
+    /// `reports.target_id`.
+    pub fn id(self) -> Uuid {
+        match self {
+            Self::Server(id) | Self::Message(id) | Self::Account(id) => id,
+        }
+    }
+
+    /// `reports.server_id`: set for server reports only.
+    pub fn server_id(self) -> Option<Uuid> {
+        match self {
+            Self::Server(id) => Some(id),
+            Self::Message(_) | Self::Account(_) => None,
+        }
+    }
+}
+
 /// A report to file. `reason` and `details` are checked by [`file`];
-/// `snapshot` keeps what the reporter saw (the directory listing), if any.
+/// `snapshot` keeps what the reporter saw: the directory listing, if any,
+/// for a server; always for a message or an account.
 #[derive(Debug, Clone)]
 pub struct NewReport {
-    pub server_id: Uuid,
+    pub target: Target,
     pub reporter_id: Uuid,
     pub reason: String,
     pub details: Option<String>,
     pub snapshot: Option<serde_json::Value>,
 }
 
-/// The reason and the trimmed details, or the field errors.
-fn checked(report: &NewReport) -> Result<(&'static str, String), ApiError> {
+/// The reason and the trimmed details of a report or a flag
+/// (`servers::flags`), or the field errors.
+pub(crate) fn checked(
+    reason: &str,
+    details: Option<&str>,
+) -> Result<(&'static str, String), ApiError> {
     let mut errors = FieldErrors::new();
-    let reason = REASONS
-        .iter()
-        .copied()
-        .find(|reason| *reason == report.reason);
+    let reason = REASONS.iter().copied().find(|known| *known == reason);
     if reason.is_none() {
         errors.insert("reason", "invalid");
     }
-    let details = report.details.as_deref().unwrap_or_default().trim();
+    let details = details.unwrap_or_default().trim();
     if details.chars().count() > DETAILS_MAX {
         errors.insert("details", "too_long");
     } else if validate::has_control(details) {
@@ -84,21 +141,26 @@ fn checked(report: &NewReport) -> Result<(&'static str, String), ApiError> {
 }
 
 /// Files `report` on `conn`. Returns its id and whether it is new: when the
-/// reporter already has an open report on the server, that one comes back
-/// unchanged. The caller has checked that the reporter may see the server;
+/// reporter already has an open report on the target, that one comes back
+/// unchanged. The caller has checked that the reporter may see the target;
 /// an unknown server or reporter is `404`.
 pub async fn file(conn: &mut PgConnection, report: NewReport) -> Result<(Uuid, bool), ApiError> {
-    let (reason, details) = checked(&report)?;
+    let (reason, details) = checked(&report.reason, report.details.as_deref())?;
+    let target = report.target;
     // The open report may be closed between the insert and the read; then
     // the next insert goes through.
     for _ in 0..3 {
         let inserted: Option<Uuid> = sqlx::query_scalar(
-            "INSERT INTO reports (server_id, reporter_id, reason, details, snapshot) \
-             VALUES ($1, $2, $3, $4, $5) \
-             ON CONFLICT (server_id, reporter_id) WHERE status = 'open' DO NOTHING \
+            "INSERT INTO reports \
+                 (target_kind, target_id, server_id, reporter_id, reason, details, snapshot) \
+             VALUES ($1, $2, $3, $4, $5, $6, $7) \
+             ON CONFLICT (target_kind, target_id, reporter_id) WHERE status = 'open' \
+                 DO NOTHING \
              RETURNING id",
         )
-        .bind(report.server_id)
+        .bind(target.kind())
+        .bind(target.id())
+        .bind(target.server_id())
         .bind(report.reporter_id)
         .bind(reason)
         .bind(&details)
@@ -112,14 +174,16 @@ pub async fn file(conn: &mut PgConnection, report: NewReport) -> Result<(Uuid, b
             _ => err.into(),
         })?;
         if let Some(id) = inserted {
-            info!(report_id = %id, server_id = %report.server_id, "server reported");
+            info!(report_id = %id, kind = ?target.kind(), target_id = %target.id(), "reported");
             return Ok((id, true));
         }
         let open: Option<Uuid> = sqlx::query_scalar(
             "SELECT id FROM reports \
-             WHERE server_id = $1 AND reporter_id = $2 AND status = 'open'",
+             WHERE target_kind = $1 AND target_id = $2 AND reporter_id = $3 \
+                 AND status = 'open'",
         )
-        .bind(report.server_id)
+        .bind(target.kind())
+        .bind(target.id())
         .bind(report.reporter_id)
         .fetch_optional(&mut *conn)
         .await?;
@@ -148,9 +212,9 @@ pub fn rate_limit(state: &AppState, user: Uuid) -> Result<(), ApiError> {
 #[derive(Debug, Deserialize)]
 pub struct CreateBody {
     #[serde(default)]
-    reason: Option<String>,
+    pub(crate) reason: Option<String>,
     #[serde(default)]
-    details: Option<String>,
+    pub(crate) details: Option<String>,
 }
 
 #[derive(Debug, Serialize)]
@@ -180,12 +244,187 @@ async fn create(
         Err(err) => return Err(err),
     };
     rate_limit(&state, user.id)?;
+    submit(&state, Target::Server(server_id), user.id, body, snapshot).await
+}
+
+/// A server and its name, in a message snapshot.
+#[derive(Debug, Serialize)]
+struct SnapshotServer {
+    id: Uuid,
+    name: String,
+}
+
+/// A channel in a message snapshot; a DM has no name.
+#[derive(Debug, Serialize)]
+struct SnapshotChannel {
+    id: Uuid,
+    name: Option<String>,
+}
+
+/// A reported or flagged message as the reporter read it.
+#[derive(Debug, Serialize)]
+struct MessageSnapshot {
+    message_id: Uuid,
+    author: Author,
+    content: String,
+    /// The file names, in order.
+    attachments: Vec<String>,
+    created_at: DateTime<Utc>,
+    edited_at: Option<DateTime<Utc>>,
+    /// `None` in a DM.
+    server: Option<SnapshotServer>,
+    channel: SnapshotChannel,
+}
+
+impl MessageSnapshot {
+    /// `content` is the message's text with mentions as names.
+    fn new(access: &MessagingChannel, message: Message, content: String) -> Self {
+        let (server, channel_name) = match access {
+            MessagingChannel::Server { member, channel } => (
+                Some(SnapshotServer {
+                    id: member.server.id,
+                    name: member.server.name.clone(),
+                }),
+                Some(channel.name.clone()),
+            ),
+            MessagingChannel::Dm { .. } => (None, None),
+        };
+        Self {
+            message_id: message.id,
+            author: message.author,
+            content,
+            attachments: message
+                .attachments
+                .into_iter()
+                .map(|attachment| attachment.filename)
+                .collect(),
+            created_at: message.created_at,
+            edited_at: message.edited_at,
+            server,
+            channel: SnapshotChannel {
+                id: message.channel_id,
+                name: channel_name,
+            },
+        }
+    }
+}
+
+/// A reported person's profile card as the reporter saw it.
+#[derive(Debug, Serialize)]
+struct AccountSnapshot {
+    id: Uuid,
+    name: String,
+    avatar_url: Option<String>,
+    bio: Option<String>,
+    pronouns: Option<String>,
+    status_text: Option<String>,
+}
+
+impl From<PublicProfile> for AccountSnapshot {
+    fn from(profile: PublicProfile) -> Self {
+        Self {
+            id: profile.id,
+            name: profile.name,
+            avatar_url: profile.avatar_url,
+            bio: profile.card.bio,
+            pronouns: profile.card.pronouns,
+            status_text: profile.card.status_text,
+        }
+    }
+}
+
+/// `422` field `target: self`: nobody reports or flags themselves.
+pub(crate) fn reported_self() -> ApiError {
+    ApiError::Validation(FieldErrors::from([("target", "self")]))
+}
+
+/// `POST /api/messages/{id}/reports`: like the server route, for a message
+/// the caller may read (`404` otherwise) and did not write. The report keeps
+/// a [`MessageSnapshot`], so an edit or a deletion cannot hide it.
+async fn report_message(
+    State(state): State<AppState>,
+    CurrentUser(user): CurrentUser,
+    Id(message_id): Id,
+    Body(body): Body<CreateBody>,
+) -> Result<(StatusCode, Json<Filed>), ApiError> {
+    let (access, message) = messages::message_for(&state.db, message_id, user.id).await?;
+    rate_limit(&state, user.id)?;
+    if message.author.id == user.id {
+        return Err(reported_self());
+    }
+    let snapshot = message_snapshot(&state, &access, message).await?;
+    submit(
+        &state,
+        Target::Message(message_id),
+        user.id,
+        body,
+        Some(snapshot),
+    )
+    .await
+}
+
+/// The [`MessageSnapshot`] of `message`, read through `access`, as a report
+/// or a flag (`servers::flags`) stores it. Mentions become names: the
+/// operator may share no server with the people named.
+pub(crate) async fn message_snapshot(
+    state: &AppState,
+    access: &MessagingChannel,
+    message: Message,
+) -> Result<serde_json::Value, ApiError> {
+    let server = match access {
+        MessagingChannel::Server { member, .. } => Some(member.server.id),
+        MessagingChannel::Dm { .. } => None,
+    };
+    let content = crate::push::with_names(state, &message, server).await?;
+    Ok(
+        serde_json::to_value(MessageSnapshot::new(access, message, content))
+            .expect("a snapshot is plain JSON"),
+    )
+}
+
+/// `POST /api/users/{id}/reports`: like the server route, for someone else
+/// whose profile card the caller may see (`404` otherwise,
+/// [`public_profile`]). The report keeps an [`AccountSnapshot`].
+async fn report_account(
+    State(state): State<AppState>,
+    CurrentUser(user): CurrentUser,
+    Id(account_id): Id,
+    Body(body): Body<CreateBody>,
+) -> Result<(StatusCode, Json<Filed>), ApiError> {
+    let profile = public_profile(&state.db, user.id, account_id)
+        .await?
+        .ok_or(ApiError::NotFound)?;
+    rate_limit(&state, user.id)?;
+    if account_id == user.id {
+        return Err(reported_self());
+    }
+    let snapshot =
+        serde_json::to_value(AccountSnapshot::from(profile)).expect("a snapshot is plain JSON");
+    submit(
+        &state,
+        Target::Account(account_id),
+        user.id,
+        body,
+        Some(snapshot),
+    )
+    .await
+}
+
+/// Files the report and answers it: `201` when new, `200` with the
+/// reporter's open report on `target`.
+async fn submit(
+    state: &AppState,
+    target: Target,
+    reporter_id: Uuid,
+    body: CreateBody,
+    snapshot: Option<serde_json::Value>,
+) -> Result<(StatusCode, Json<Filed>), ApiError> {
     let mut conn = state.db.acquire().await?;
     let (id, created) = file(
         &mut conn,
         NewReport {
-            server_id,
-            reporter_id: user.id,
+            target,
+            reporter_id,
             reason: body.reason.unwrap_or_default(),
             details: body.details,
             snapshot,
@@ -198,6 +437,8 @@ async fn create(
             .fetch_one(&mut *conn)
             .await?;
     let status = if created {
+        super::counts_changed(state);
+        super::report_mail::report_filed(state);
         StatusCode::CREATED
     } else {
         StatusCode::OK
@@ -221,13 +462,19 @@ pub struct ReportedServer {
     pub blocked: bool,
     /// See [`state_of`].
     pub directory: &'static str,
+    /// The calling operator is a member.
+    pub member: bool,
 }
 
 /// One report as the operator sees it.
 #[derive(Debug, Serialize)]
 pub struct Report {
     pub id: Uuid,
-    pub server: ReportedServer,
+    pub kind: Kind,
+    /// The server, message or account id.
+    pub target_id: Uuid,
+    /// The reported server as it is now; `null` for other kinds.
+    pub server: Option<ReportedServer>,
     /// `null` once the reporter's account is gone.
     pub reporter: Option<Person>,
     pub reason: String,
@@ -238,21 +485,25 @@ pub struct Report {
     pub resolved_at: Option<DateTime<Utc>>,
     pub resolved_by: Option<Person>,
     pub resolution_note: Option<String>,
-    /// The directory listing as the reporter saw it (`name`, `icon_url`,
-    /// `description`, `language`, `join_mode`); `null` when the report was
-    /// not filed from a listing the reporter could see.
+    /// What the reporter saw: for a server the directory listing (`name`,
+    /// `icon_url`, `description`, `language`, `join_mode`), `null` when the
+    /// report was not filed from a listing the reporter could see; for a
+    /// message a [`MessageSnapshot`], for an account an [`AccountSnapshot`].
     pub snapshot: Option<serde_json::Value>,
 }
 
 #[derive(Debug, sqlx::FromRow)]
 struct ReportRow {
     id: Uuid,
-    server_id: Uuid,
-    server_name: String,
+    target_kind: Kind,
+    target_id: Uuid,
+    server_id: Option<Uuid>,
+    server_name: Option<String>,
     server_icon_url: Option<String>,
     server_blocked: bool,
     server_delisted: bool,
     server_listed: bool,
+    server_member: bool,
     reporter_id: Option<Uuid>,
     reporter_name: Option<String>,
     reason: String,
@@ -275,15 +526,22 @@ fn person(id: Option<Uuid>, name: Option<String>) -> Option<Person> {
 
 impl From<ReportRow> for Report {
     fn from(row: ReportRow) -> Self {
-        Self {
-            id: row.id,
-            server: ReportedServer {
-                id: row.server_id,
-                name: row.server_name,
+        let server = row
+            .server_id
+            .zip(row.server_name)
+            .map(|(id, name)| ReportedServer {
+                id,
+                name,
                 icon_url: row.server_icon_url,
                 blocked: row.server_blocked,
                 directory: state_of(row.server_delisted, row.server_listed),
-            },
+                member: row.server_member,
+            });
+        Self {
+            id: row.id,
+            kind: row.target_kind,
+            target_id: row.target_id,
+            server,
             reporter: person(row.reporter_id, row.reporter_name),
             reason: row.reason,
             details: row.details,
@@ -297,20 +555,23 @@ impl From<ReportRow> for Report {
     }
 }
 
-/// The report columns plus server and people, over `reports r`; a macro so
-/// the queries stay `&'static str`.
+/// The report columns plus server (server reports only) and people, over
+/// `reports r`; `$1` is the calling operator. A macro so the queries stay
+/// `&'static str`.
 macro_rules! report_select {
     () => {
-        "SELECT r.id, r.server_id, s.name AS server_name, s.icon_url AS server_icon_url, \
+        "SELECT r.id, r.target_kind, r.target_id, r.server_id, s.name AS server_name, s.icon_url AS server_icon_url, \
              s.blocked_at IS NOT NULL AS server_blocked, \
              s.delisted_at IS NOT NULL AS server_delisted, \
              EXISTS (SELECT 1 FROM server_listings l \
                       WHERE l.server_id = s.id AND l.listed) AS server_listed, \
+             EXISTS (SELECT 1 FROM server_members m \
+                      WHERE m.server_id = s.id AND m.user_id = $1) AS server_member, \
              r.reporter_id, rep.name AS reporter_name, r.reason, r.details, r.status, \
              r.created_at, r.resolved_at, r.resolved_by, res.name AS resolved_by_name, \
              r.resolution_note, r.snapshot \
          FROM reports r \
-         JOIN servers s ON s.id = r.server_id \
+         LEFT JOIN servers s ON s.id = r.server_id \
          LEFT JOIN users rep ON rep.id = r.reporter_id \
          LEFT JOIN users res ON res.id = r.resolved_by "
     };
@@ -345,6 +606,7 @@ pub struct ListParams {
     // Strings, so that a bad value is a field error, not axum's plain 400.
     status: Option<String>,
     offset: Option<String>,
+    server: Option<String>,
 }
 
 #[derive(Debug, Serialize)]
@@ -353,8 +615,9 @@ pub struct ReportPage {
     pub total: i64,
 }
 
-/// `GET /api/operator/reports?status=open|closed&offset=`: open reports
-/// oldest first, closed ones most recently closed first, [`PAGE`] at a time.
+/// `GET /api/operator/reports?status=open|closed&server=&offset=`: open
+/// reports oldest first, closed ones most recently closed first, [`PAGE`]
+/// at a time. With `server`, only the server reports of that server.
 async fn list(
     State(state): State<AppState>,
     op: Operator,
@@ -366,32 +629,55 @@ async fn list(
         None
     });
     let offset = offset(params.offset.as_deref(), &mut errors);
+    let server = match params.server.as_deref() {
+        None => None,
+        Some(raw) => {
+            let server = Uuid::parse_str(raw).ok();
+            if server.is_none() {
+                errors.insert("server", "invalid");
+            }
+            server
+        }
+    };
     validate::finish(errors)?;
     let status = status.expect("validated");
 
     let (total, rows): (i64, Vec<ReportRow>) = match status {
         Status::Open => (
-            sqlx::query_scalar("SELECT COUNT(*) FROM reports WHERE status = 'open'")
-                .fetch_one(&state.db)
-                .await?,
+            sqlx::query_scalar(
+                "SELECT COUNT(*) FROM reports \
+                 WHERE status = 'open' AND ($1::uuid IS NULL OR server_id = $1)",
+            )
+            .bind(server)
+            .fetch_one(&state.db)
+            .await?,
             sqlx::query_as(concat!(
                 report_select!(),
-                "WHERE r.status = 'open' ORDER BY r.created_at, r.id LIMIT $1 OFFSET $2"
+                "WHERE r.status = 'open' AND ($2::uuid IS NULL OR r.server_id = $2) \
+                 ORDER BY r.created_at, r.id LIMIT $3 OFFSET $4"
             ))
+            .bind(op.user.id)
+            .bind(server)
             .bind(PAGE)
             .bind(offset)
             .fetch_all(&state.db)
             .await?,
         ),
         Status::Closed => (
-            sqlx::query_scalar("SELECT COUNT(*) FROM reports WHERE status <> 'open'")
-                .fetch_one(&state.db)
-                .await?,
+            sqlx::query_scalar(
+                "SELECT COUNT(*) FROM reports \
+                 WHERE status <> 'open' AND ($1::uuid IS NULL OR server_id = $1)",
+            )
+            .bind(server)
+            .fetch_one(&state.db)
+            .await?,
             sqlx::query_as(concat!(
                 report_select!(),
-                "WHERE r.status <> 'open' \
-                 ORDER BY r.resolved_at DESC, r.id DESC LIMIT $1 OFFSET $2"
+                "WHERE r.status <> 'open' AND ($2::uuid IS NULL OR r.server_id = $2) \
+                 ORDER BY r.resolved_at DESC, r.id DESC LIMIT $3 OFFSET $4"
             ))
+            .bind(op.user.id)
+            .bind(server)
             .bind(PAGE)
             .bind(offset)
             .fetch_all(&state.db)
@@ -404,7 +690,10 @@ async fn list(
         &mut conn,
         &op,
         Action::ReportsList,
-        Targets::default(),
+        Targets {
+            server,
+            ..Targets::default()
+        },
         json!({ "status": status.as_str(), "offset": offset }),
     )
     .await?;
@@ -451,8 +740,11 @@ fn resolution(body: &ResolveBody) -> Result<(&'static str, Option<String>), ApiE
 }
 
 /// `POST /api/operator/reports/{id}/resolve` with `{"status":
-/// "dismissed"|"actioned","note"?}`: closes an open report. It changes
-/// nothing on the server; blocking and delisting have their own routes.
+/// "dismissed"|"actioned","note"?}`: closes an open report of any kind. It
+/// changes nothing on the server, message or account; blocking, delisting
+/// and disabling have their own routes. The audit row names the server of
+/// a server report and the account of an account report. The reporter gets
+/// a notice ([`report_notices`]).
 async fn resolve(
     State(state): State<AppState>,
     op: Operator,
@@ -461,12 +753,15 @@ async fn resolve(
 ) -> Result<Json<Report>, ApiError> {
     let (status, note) = resolution(&body)?;
     let mut tx = state.db.begin().await?;
-    let (current, server_id): (String, Uuid) =
-        sqlx::query_as("SELECT status, server_id FROM reports WHERE id = $1 FOR UPDATE")
-            .bind(id)
-            .fetch_optional(&mut *tx)
-            .await?
-            .ok_or(ApiError::NotFound)?;
+    let (current, target_kind, target_id, server_id): (String, Kind, Uuid, Option<Uuid>) =
+        sqlx::query_as(
+            "SELECT status, target_kind, target_id, server_id FROM reports \
+             WHERE id = $1 FOR UPDATE",
+        )
+        .bind(id)
+        .fetch_optional(&mut *tx)
+        .await?
+        .ok_or(ApiError::NotFound)?;
     if current != "open" {
         return Err(ApiError::Validation(FieldErrors::from([(
             "report", "closed",
@@ -489,33 +784,28 @@ async fn resolve(
         Action::ReportsResolve,
         Targets {
             report: Some(id),
-            server: Some(server_id),
+            server: server_id,
+            user: (target_kind == Kind::Account).then_some(target_id),
             ..Targets::default()
         },
         json!({ "status": status, "note": note }),
     )
     .await?;
-    let row: ReportRow = sqlx::query_as(concat!(report_select!(), "WHERE r.id = $1"))
+    let notices = report_notices::for_reports(&mut tx, &[id]).await?;
+    let row: ReportRow = sqlx::query_as(concat!(report_select!(), "WHERE r.id = $2"))
+        .bind(op.user.id)
         .bind(id)
         .fetch_one(&mut *tx)
         .await?;
     tx.commit().await?;
+    super::counts_changed(&state);
+    report_notices::announce(&state, notices, ClosedBy::Operator).await;
     Ok(Json(row.into()))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    fn new(reason: &str, details: Option<&str>) -> NewReport {
-        NewReport {
-            server_id: Uuid::nil(),
-            reporter_id: Uuid::nil(),
-            reason: reason.to_owned(),
-            details: details.map(str::to_owned),
-            snapshot: None,
-        }
-    }
 
     fn fields(result: Result<impl std::fmt::Debug, ApiError>) -> FieldErrors {
         match result {
@@ -527,31 +817,22 @@ mod tests {
     #[test]
     fn reports_take_the_known_reasons_and_bounded_details() {
         for reason in REASONS.into_iter().filter(|reason| *reason != "other") {
-            assert_eq!(
-                checked(&new(reason, None)).unwrap(),
-                (reason, String::new())
-            );
+            assert_eq!(checked(reason, None).unwrap(), (reason, String::new()));
         }
         assert_eq!(
-            checked(&new("other", Some("  Werbung\nüberall  "))).unwrap(),
+            checked("other", Some("  Werbung\nüberall  ")).unwrap(),
             ("other", "Werbung\nüberall".to_owned())
         );
-        assert_eq!(fields(checked(&new("abuse", None)))["reason"], "invalid");
-        assert_eq!(fields(checked(&new("", None)))["reason"], "invalid");
-        assert_eq!(fields(checked(&new("other", None)))["details"], "required");
+        assert_eq!(fields(checked("abuse", None))["reason"], "invalid");
+        assert_eq!(fields(checked("", None))["reason"], "invalid");
+        assert_eq!(fields(checked("other", None))["details"], "required");
+        assert_eq!(fields(checked("other", Some("   ")))["details"], "required");
+        assert!(checked("spam", Some(&"ä".repeat(DETAILS_MAX))).is_ok());
         assert_eq!(
-            fields(checked(&new("other", Some("   "))))["details"],
-            "required"
-        );
-        assert!(checked(&new("spam", Some(&"ä".repeat(DETAILS_MAX)))).is_ok());
-        assert_eq!(
-            fields(checked(&new("spam", Some(&"x".repeat(DETAILS_MAX + 1)))))["details"],
+            fields(checked("spam", Some(&"x".repeat(DETAILS_MAX + 1))))["details"],
             "too_long"
         );
-        assert_eq!(
-            fields(checked(&new("spam", Some("a\0b"))))["details"],
-            "invalid"
-        );
+        assert_eq!(fields(checked("spam", Some("a\0b")))["details"], "invalid");
     }
 
     #[test]

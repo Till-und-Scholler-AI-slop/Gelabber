@@ -514,7 +514,13 @@ fn serve(
         if let Some(delay) = answer_delay() {
             std::thread::sleep(delay);
         }
-        let text = reply.body.to_string();
+        // A 204 has no body (RFC 9110, 15.3.5): a client reads none, so a
+        // `null` sent anyway would open the next answer on this connection.
+        let text = if reply.status == 204 {
+            String::new()
+        } else {
+            reply.body.to_string()
+        };
         let mut head = format!(
             "HTTP/1.1 {} X\r\ncontent-type: application/json\r\ncontent-length: {}\r\n",
             reply.status,
@@ -659,7 +665,7 @@ pub fn member_workspace(method: &str, path: &str) -> Option<Reply> {
         _ => return Some(reply),
     };
     server["role"] = json!("member");
-    server["permissions"] = json!(["create_invites"]);
+    server["permissions"] = json!(["view_channels", "create_invites"]);
     Some(reply)
 }
 
@@ -1108,6 +1114,36 @@ pub fn open_account(harness: &mut Harness<'_, Launcher>, name: &str) {
         account_button(h, name).map(|n| n.accesskit_node().locate().0)
     });
     wait_for_label(harness, "Abmelden");
+}
+
+/// Two answers without content on one connection stay apart: the first
+/// sends no body that the second would start with ("invalid HTTP version
+/// parsed" when "Alle aktiven Einladungslinks widerrufen" revoked two links
+/// in a row, GEL-121).
+#[test]
+fn a_204_leaves_the_connection_clean_for_the_next_answer() {
+    let api = FakeApi::start(true, |method, _, _| {
+        (method == "DELETE").then(|| Reply::status(204, Value::Null))
+    });
+    let mut stream = TcpStream::connect(api.origin.trim_start_matches("http://")).expect("connect");
+    let request = "DELETE /api/invites/abc123 HTTP/1.1\r\nhost: x\r\ncontent-length: 0\r\n\r\n";
+    stream
+        .write_all(request.repeat(2).as_bytes())
+        .expect("send");
+    stream
+        .set_read_timeout(Some(Duration::from_secs(10)))
+        .expect("timeout");
+    let mut read = Vec::new();
+    let mut chunk = [0; 512];
+    while read.windows(4).filter(|w| w == b"\r\n\r\n").count() < 2 {
+        let n = stream.read(&mut chunk).expect("answer");
+        assert!(n > 0, "closed after {:?}", String::from_utf8_lossy(&read));
+        read.extend_from_slice(&chunk[..n]);
+    }
+    let text = String::from_utf8_lossy(&read);
+    let answers: Vec<&str> = text.split("\r\n\r\n").collect();
+    assert!(answers[1].starts_with("HTTP/1.1 204"), "{text:?}");
+    assert!(text.contains("content-length: 0\r\n"), "{text:?}");
 }
 
 /// Frames pushed to a socket that ended before it sent them are no longer

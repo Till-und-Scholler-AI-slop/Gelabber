@@ -228,6 +228,8 @@ pub struct Context {
     /// The voice channel this device's call is in, `(server, channel)`.
     pub joined: Option<(Uuid, Uuid)>,
     pub deafened: bool,
+    /// The page shows the official messages (`/d/operator`, GEL-191).
+    pub operator_open: bool,
 }
 
 /// How a decided notice shows ([`Notifier::show`]).
@@ -294,6 +296,11 @@ pub struct Notifier {
     /// The last Live start (`State::live_started`) handled.
     live_seen: u64,
     live_sound: Pacing,
+    /// The last official message (`State::operator_arrived`) handled.
+    operator_seen: u64,
+    /// The instance's host, which names the official messages'
+    /// conversation until the server's answer does.
+    host: String,
 }
 
 impl Notifier {
@@ -328,6 +335,8 @@ impl Notifier {
             hid_content: false,
             live_seen: 0,
             live_sound: Pacing::default(),
+            operator_seen: 0,
+            host: String::new(),
         }
     }
 
@@ -361,6 +370,9 @@ impl Notifier {
 
     /// One pass on the UI thread.
     pub fn frame(&mut self, client: &Client, cx: Context) -> Outcome {
+        if let Some(host) = crate::platform::title::instance_host(client.http().base()) {
+            self.host = host;
+        }
         let state = client.state();
         let out = self.pass(&state, cx);
         for url in self.pictures.take_wanted() {
@@ -453,6 +465,7 @@ impl Notifier {
         // meanwhile is dropped, not saved up for later.
         if state.presence_mode_now() == gelabber_client::PresenceMode::Dnd {
             self.live_seen = state.live_started.last().map_or(0, |l| l.seq);
+            self.operator_seen = state.operator_arrived.last().map_or(0, |a| a.seq);
             self.waiting.clear();
             return out;
         }
@@ -525,6 +538,7 @@ impl Notifier {
             }
         }
         self.live(state, me, cx, &mut out);
+        self.operator(state, me, cx, &mut out);
         out.wake_in_ms = self
             .waiting
             .iter()
@@ -654,6 +668,69 @@ impl Notifier {
                     out.live_sound = true;
                 }
             }
+        }
+    }
+
+    /// New official messages from the operators (GEL-191), as a direct
+    /// message's: a system notification out of front, the taskbar's flash,
+    /// in front the cue with the popup or, on their page, where
+    /// `openConversationSound` asks for it. They come whatever the
+    /// message-request rules, and no level or mute holds them back.
+    fn operator(&mut self, state: &State, me: Uuid, cx: Context, out: &mut Outcome) {
+        let tag = rules::operator_tag(me);
+        if cx.in_front && cx.operator_open && self.targets.remove(&tag).is_some() {
+            // Read on their page: what stands for them goes.
+            if let Some(backend) = &self.backend {
+                backend.close(&tag, false);
+            }
+            self.counts.remove(&tag);
+        }
+        if state
+            .operator_arrived
+            .last()
+            .is_none_or(|a| a.seq < self.operator_seen)
+        {
+            // A new account counts anew.
+            self.operator_seen = 0;
+        }
+        let arrived: Vec<_> = state
+            .operator_arrived
+            .iter()
+            .filter(|a| a.seq > self.operator_seen)
+            .cloned()
+            .collect();
+        let Some(last) = arrived.last() else {
+            return;
+        };
+        self.operator_seen = last.seq;
+        if cx.in_front {
+            let wanted =
+                rules::sound_in_front(cx.operator_open, cx.open_sound, cx.toasts, true, false);
+            if wanted && self.sound.take(Uuid::nil(), cx.now_ms) {
+                out.sound = true;
+            }
+            return;
+        }
+        if cx.flash && self.attention.take(Uuid::nil(), cx.now_ms) {
+            out.attention = true;
+        }
+        if !rules::wants_desktop(cx.desktop_enabled, cx.in_front, false) {
+            return;
+        }
+        let instance = state.operator_instance(&self.host).to_owned();
+        for arrival in arrived {
+            let text =
+                rules::operator_text(hides_content(state), &instance, &arrival.message.content);
+            let Some(mut notice) = Notice::new(tag.clone(), text.title, text.body) else {
+                continue;
+            };
+            notice.no_count = text.no_count;
+            let shown = Shown {
+                path: crate::route::Route::OperatorMessages.path(),
+                picture: Lookup::None,
+                missed: 0,
+            };
+            self.show(me, notice, shown, cx, out);
         }
     }
 
@@ -1030,7 +1107,115 @@ mod tests {
             server_now: Utc::now(),
             joined: None,
             deafened: false,
+            operator_open: false,
         }
+    }
+
+    /// An official message from the operators (GEL-191) notifies like a
+    /// direct message: titled "{instance} (Operator)", its text or only
+    /// that one came, a click opens their conversation. In front only the
+    /// cue; on their page, under do-not-disturb, nothing.
+    #[test]
+    fn an_official_message_notifies_like_a_direct_message() {
+        let (mut notifier, fake) = notifier();
+        let me = Uuid::new_v4();
+        let mut st = state(me);
+        st.operator_messages = Some(
+            serde_json::from_value(json!({
+                "instance": "gelabber.example.org", "contact": null, "unread": 1,
+                "messages": [],
+            }))
+            .unwrap(),
+        );
+        let arrive = |st: &mut State, content: &str| {
+            st.operator_arrive(gelabber_client::OperatorMessageArrived {
+                id: Uuid::new_v4(),
+                content: content.into(),
+                created_at: Utc::now(),
+            });
+        };
+        arrive(&mut st, "Dein Server ist **wieder sichtbar**.");
+        let out = notifier.pass(&st, cx(false));
+        let shown = fake.shown.lock().clone();
+        assert_eq!(shown.len(), 1);
+        assert_eq!(shown[0].title, "gelabber.example.org (Operator)");
+        assert_eq!(shown[0].body, "Dein Server ist wieder sichtbar.");
+        assert!(out.sound && out.attention);
+        let tag = format!("gelabber:{me}:operator");
+        assert_eq!(shown[0].tag, tag);
+        assert_eq!(
+            notifier.targets.get(&tag).map(|(_, p)| p.clone()),
+            Some("/d/operator".into())
+        );
+        // Each once.
+        notifier.pass(
+            &st,
+            Context {
+                now_ms: 60_000,
+                ..cx(false)
+            },
+        );
+        assert_eq!(fake.shown.lock().len(), 1);
+
+        // Hidden content: only that one came.
+        st.notification_privacy = Some(NotificationPrivacy { hide_content: true });
+        arrive(&mut st, "Geheim");
+        notifier.pass(
+            &st,
+            Context {
+                now_ms: 120_000,
+                ..cx(false)
+            },
+        );
+        let last = fake.shown.lock().last().cloned().unwrap();
+        assert_eq!(last.title, "gelabber.example.org (Operator)");
+        assert_eq!(last.body, "Neue Nachricht");
+
+        // In front: no system notification, the cue with the popup; on
+        // their page the cue only where it is asked for.
+        arrive(&mut st, "Vorne");
+        let out = notifier.pass(
+            &st,
+            Context {
+                now_ms: 180_000,
+                ..cx(true)
+            },
+        );
+        assert!(out.sound);
+        arrive(&mut st, "Auf der Seite");
+        let page = Context {
+            now_ms: 240_000,
+            operator_open: true,
+            ..cx(true)
+        };
+        assert!(!notifier.pass(&st, page).sound);
+        assert_eq!(fake.shown.lock().len(), 2);
+        // Read there, their notification goes.
+        assert!(fake.closed.lock().contains(&(tag.clone(), false)));
+
+        // Do not disturb drops what comes meanwhile.
+        st.presence_mode = gelabber_client::ModeState {
+            mode: gelabber_client::PresenceMode::Dnd,
+            until: None,
+        };
+        arrive(&mut st, "Still");
+        notifier.pass(
+            &st,
+            Context {
+                now_ms: 300_000,
+                ..cx(false)
+            },
+        );
+        st.presence_mode = gelabber_client::ModeState::default();
+        let out = notifier.pass(
+            &st,
+            Context {
+                now_ms: 360_000,
+                ..cx(false)
+            },
+        );
+        assert_eq!(fake.shown.lock().len(), 2);
+        assert!(!out.sound);
     }
 
     /// liveNotices.test.ts "announces a start event with a toast, a

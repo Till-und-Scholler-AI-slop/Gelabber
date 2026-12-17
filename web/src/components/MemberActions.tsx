@@ -1,21 +1,46 @@
-// Kick / ban of a member. Hidden unless the caller holds `moderate_members`
-// and ranks above the target (GEL-317), so never the owner or themselves. Never one click away:
-// both sit behind a disclosure or a menu, and both ask first.
+// Timeout, kick and ban of a member. Hidden unless the caller holds
+// `moderate_members` and ranks above the target (GEL-317), so never the
+// owner or themselves. Never one click away: all sit behind a disclosure or
+// a menu, and all ask first, with room for a reason the server's audit log
+// keeps (GEL-140). A ban can also delete the member's recent messages in
+// the server (GEL-118). Lifting a running timeout (GEL-113) takes nobody's
+// rights away, so it does not ask. The same ban question bans several
+// members at once, or an account that is no member (GEL-121).
 
-import { useRef, useState } from "react";
+import { useId, useRef, useState, type FormEvent, type ReactNode } from "react";
 
+import { fieldMessage } from "../auth/rules.ts";
 import { useSession } from "../auth/session.ts";
-import { useT } from "../i18n/catalog.ts";
+import { translate, useT } from "../i18n/catalog.ts";
 import { common } from "../i18n/catalogs/common.ts";
 import { members } from "../i18n/catalogs/members.ts";
-import { useBanMember, useKickMember } from "../servers/queries.ts";
+import { servers } from "../i18n/catalogs/servers.ts";
+import {
+  DELETE_MESSAGES_SECONDS,
+  TIMEOUT_SECONDS,
+  type DeleteMessagesSeconds,
+  type TimeoutSeconds,
+} from "../servers/api.ts";
+import {
+  useBanMember,
+  useKickMember,
+  useLiftTimeout,
+  useTimeoutMember,
+} from "../servers/queries.ts";
 import { mayModerate } from "../servers/roles.ts";
+import { REASON_MAX, validateReason } from "../servers/rules.ts";
+import { useActiveTimeout } from "../servers/timeout.ts";
 import type { Member, ServerDetail } from "../servers/types.ts";
-import { confirmAction } from "./confirm.ts";
 import { ChevronIcon, MoreIcon } from "./Icons.tsx";
+import { Modal } from "./Modal.tsx";
 import { Button } from "./ui/Button.tsx";
+import { ChipGroup } from "./ui/ChipGroup.tsx";
+import { fieldDescription } from "./ui/fieldDescription.ts";
+import { FormField } from "./ui/FormField.tsx";
 import { IconButton } from "./ui/IconButton.tsx";
 import { Popover } from "./ui/Popover.tsx";
+import { Textarea } from "./ui/Textarea.tsx";
+import { notify } from "./toasts.ts";
 import "./memberActions.css";
 
 type ModerationProps = {
@@ -26,80 +51,428 @@ type ModerationProps = {
   member: Member;
 };
 
+export type Removal = "kick" | "ban";
+
 function useModeration({ server, member }: ModerationProps) {
   const t = useT(members);
-  const tc = useT(common);
   const me = useSession((s) => s.user?.id ?? "");
   const kickMember = useKickMember(server.id);
   const banMember = useBanMember(server.id);
+  const timeoutMember = useTimeoutMember(server.id);
+  const liftTimeout = useLiftTimeout(server.id);
+  const timedOut = useActiveTimeout(member.timeout_until) !== null;
+  const [asking, setAsking] = useState<Removal | "timeout" | null>(null);
   const allowed = mayModerate(server, me, member);
+  const memberId = member.user_id;
+  const remove = ({ reason, deleteMessagesSeconds }: Answer) => {
+    if (asking === "kick") kickMember.mutate({ memberId, reason });
+    else if (asking === "ban")
+      banMember.mutate({ memberId, reason, deleteMessagesSeconds });
+    setAsking(null);
+  };
   return {
     allowed,
     // Without a session stamp the row is not dropped optimistically, so the
-    // buttons stay on screen: one kick or ban at a time, never a second one.
-    busy: kickMember.isPending || banMember.isPending,
-    kick: async () => {
-      if (
-        await confirmAction({
-          title: t("moderation.kickTitle", { name: member.name }),
-          message: t("moderation.kickMessage"),
-          confirmLabel: tc("remove"),
-        })
-      )
-        kickMember.mutate(member.user_id);
-    },
-    ban: async () => {
-      if (
-        await confirmAction({
-          title: t("moderation.banTitle", { name: member.name }),
-          message: t("moderation.banMessage"),
-          confirmLabel: t("moderation.ban"),
-        })
-      )
-        banMember.mutate(member.user_id);
-    },
+    // buttons stay on screen: one action at a time, never a second one.
+    busy:
+      kickMember.isPending ||
+      banMember.isPending ||
+      timeoutMember.isPending ||
+      liftTimeout.isPending,
+    kick: () => setAsking("kick"),
+    ban: () => setAsking("ban"),
+    timeout: () => setAsking("timeout"),
+    lift: timedOut ? () => liftTimeout.mutate(memberId) : null,
+    dialog: (
+      <>
+        <RemovalDialog
+          removal={asking === "timeout" ? null : asking}
+          title={
+            asking && asking !== "timeout"
+              ? t(REMOVAL_TEXT[asking].title, { name: member.name })
+              : ""
+          }
+          onClose={() => setAsking(null)}
+          onConfirm={remove}
+        />
+        <TimeoutDialog
+          open={asking === "timeout"}
+          name={member.name}
+          onClose={() => setAsking(null)}
+          onConfirm={(seconds, reason) => {
+            timeoutMember.mutate({ memberId, seconds, reason });
+            setAsking(null);
+          }}
+        />
+      </>
+    ),
   };
+}
+
+/** What the dialog asked: the reason, and for a ban how far back its
+ * messages go. A kick never sends the window. */
+export type Answer = {
+  reason: string;
+  deleteMessagesSeconds: DeleteMessagesSeconds;
+};
+
+const DELETE_MESSAGES_LABEL = {
+  0: "moderation.deleteNone",
+  3600: "moderation.deleteHour",
+  86400: "moderation.deleteDay",
+  604800: "moderation.deleteWeek",
+} as const satisfies Record<DeleteMessagesSeconds, string>;
+
+const REMOVAL_TEXT = {
+  kick: { title: "moderation.kickTitle", message: "moderation.kickMessage" },
+  ban: { title: "moderation.banTitle", message: "moderation.banMessage" },
+} as const;
+
+/**
+ * "Jonas sperren?" with an optional reason; the confirm button sends.
+ * `names`, when given, lists whom it removes (several members at once).
+ */
+export function RemovalDialog({
+  removal,
+  title,
+  names,
+  onClose,
+  onConfirm,
+}: {
+  removal: Removal | null;
+  title: string;
+  names?: readonly string[];
+  onClose: () => void;
+  onConfirm: (answer: Answer) => void;
+}) {
+  const t = useT(members);
+  const tc = useT(common);
+  const formId = useId();
+  const messageId = useId();
+  return (
+    <Modal
+      open={removal !== null}
+      onClose={onClose}
+      title={title}
+      role="alertdialog"
+      describedBy={messageId}
+      footer={
+        removal ? (
+          <>
+            <Button variant="ghost" onClick={onClose}>
+              {tc("cancel")}
+            </Button>
+            <Button type="submit" form={formId} variant="danger">
+              {removal === "kick" ? tc("remove") : t("moderation.ban")}
+            </Button>
+          </>
+        ) : null
+      }
+    >
+      {removal ? (
+        <RemovalForm
+          // A new question starts with an empty reason.
+          key={removal}
+          id={formId}
+          removal={removal}
+          message={t(REMOVAL_TEXT[removal].message)}
+          messageId={messageId}
+          names={names}
+          onConfirm={onConfirm}
+        />
+      ) : null}
+    </Modal>
+  );
+}
+
+function RemovalForm({
+  id,
+  removal,
+  message,
+  messageId,
+  names,
+  onConfirm,
+}: {
+  id: string;
+  removal: Removal;
+  message: string;
+  messageId: string;
+  names?: readonly string[];
+  onConfirm: (answer: Answer) => void;
+}) {
+  const t = useT(members);
+  const [deleteMessagesSeconds, setDeleteMessagesSeconds] =
+    useState<DeleteMessagesSeconds>(0);
+  return (
+    <ReasonForm
+      id={id}
+      message={message}
+      messageId={messageId}
+      names={names}
+      onConfirm={(reason) => onConfirm({ reason, deleteMessagesSeconds })}
+      after={
+        removal === "ban" ? (
+          <div className="ui-form-field">
+            <span className="ui-label" aria-hidden="true">
+              {t("moderation.deleteMessages")}
+            </span>
+            <ChipGroup
+              label={t("moderation.deleteMessages")}
+              options={DELETE_MESSAGES_SECONDS.map((seconds) => ({
+                value: String(seconds),
+                label: t(DELETE_MESSAGES_LABEL[seconds]),
+              }))}
+              value={String(deleteMessagesSeconds)}
+              onChange={(value) =>
+                setDeleteMessagesSeconds(Number(value) as DeleteMessagesSeconds)
+              }
+            />
+          </div>
+        ) : null
+      }
+    />
+  );
+}
+
+const TIMEOUT_LABELS = {
+  60: "moderation.timeout60s",
+  300: "moderation.timeout5m",
+  600: "moderation.timeout10m",
+  3600: "moderation.timeout1h",
+  86400: "moderation.timeout1d",
+  604800: "moderation.timeout1w",
+} as const satisfies Record<TimeoutSeconds, keyof typeof members.de>;
+
+/** "Auszeit für Jonas": how long, and an optional reason. */
+function TimeoutDialog({
+  open,
+  name,
+  onClose,
+  onConfirm,
+}: {
+  open: boolean;
+  name: string;
+  onClose: () => void;
+  onConfirm: (seconds: TimeoutSeconds, reason: string) => void;
+}) {
+  const t = useT(members);
+  const tc = useT(common);
+  const formId = useId();
+  const messageId = useId();
+  return (
+    <Modal
+      open={open}
+      onClose={onClose}
+      title={t("moderation.timeoutTitle", { name })}
+      role="alertdialog"
+      describedBy={messageId}
+      footer={
+        <>
+          <Button variant="ghost" onClick={onClose}>
+            {tc("cancel")}
+          </Button>
+          <Button type="submit" form={formId} variant="danger">
+            {t("moderation.timeoutSubmit")}
+          </Button>
+        </>
+      }
+    >
+      {/* Each time it opens: 10 minutes and no reason. */}
+      {open ? (
+        <TimeoutForm
+          id={formId}
+          name={name}
+          messageId={messageId}
+          onConfirm={onConfirm}
+        />
+      ) : null}
+    </Modal>
+  );
+}
+
+function TimeoutForm({
+  id,
+  name,
+  messageId,
+  onConfirm,
+}: {
+  id: string;
+  name: string;
+  messageId: string;
+  onConfirm: (seconds: TimeoutSeconds, reason: string) => void;
+}) {
+  const t = useT(members);
+  const [seconds, setSeconds] = useState<TimeoutSeconds>(600);
+  const label = t("moderation.timeoutLength");
+  return (
+    <ReasonForm
+      id={id}
+      message={t("moderation.timeoutMessage", { name })}
+      messageId={messageId}
+      onConfirm={(reason) => onConfirm(seconds, reason)}
+      before={
+        <div className="ui-form-field">
+          {/* The group carries the same name for assistive technology. */}
+          <span className="ui-label" aria-hidden>
+            {label}
+          </span>
+          <ChipGroup
+            label={label}
+            options={TIMEOUT_SECONDS.map((value) => ({
+              value: String(value),
+              label: t(TIMEOUT_LABELS[value]),
+            }))}
+            value={String(seconds)}
+            onChange={(value) => setSeconds(Number(value) as TimeoutSeconds)}
+          />
+        </div>
+      }
+    />
+  );
+}
+
+function ReasonForm({
+  id,
+  message,
+  messageId,
+  names,
+  onConfirm,
+  before,
+  after,
+}: {
+  id: string;
+  message: string;
+  messageId: string;
+  /** Whom the action reaches, listed above the message (several at once). */
+  names?: readonly string[];
+  onConfirm: (reason: string) => void;
+  /** What the action asks besides the reason, above and below it. */
+  before?: ReactNode;
+  after?: ReactNode;
+}) {
+  const t = useT(members);
+  const fieldId = useId();
+  const countId = `${fieldId}-count`;
+  const [reason, setReason] = useState("");
+  const [error, setError] = useState<string | null>(null);
+  const hint = t("moderation.reasonHint");
+  const onSubmit = (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    const code = validateReason(reason);
+    if (code) setError(fieldMessage("reason", code));
+    else onConfirm(reason);
+  };
+  return (
+    <form
+      id={id}
+      onSubmit={onSubmit}
+      noValidate
+      className="flex flex-col gap-4"
+    >
+      {names ? (
+        <ul className="removal-names">
+          {names.map((name, at) => (
+            <li key={at}>{name}</li>
+          ))}
+        </ul>
+      ) : null}
+      <p id={messageId} className="text-lr-muted">
+        {message}
+      </p>
+      {before}
+      <FormField
+        id={fieldId}
+        label={t("moderation.reason")}
+        hint={hint}
+        error={error}
+      >
+        <Textarea
+          id={fieldId}
+          rows={3}
+          maxLength={REASON_MAX}
+          autoFocus
+          value={reason}
+          onChange={(event) => {
+            setReason(event.target.value);
+            setError(null);
+          }}
+          invalid={Boolean(error)}
+          aria-describedby={fieldDescription(fieldId, {
+            error,
+            hint,
+            extra: countId,
+          })}
+          className="resize-y"
+        />
+        <p id={countId} className="ui-hint">
+          {t("moderation.reasonCount", {
+            length: Array.from(reason).length,
+            max: REASON_MAX,
+          })}
+        </p>
+      </FormField>
+      {after}
+    </form>
+  );
 }
 
 /** In a member's profile: a collapsed "Moderation" section below a divider. */
 export function MemberActions(props: ModerationProps) {
   const t = useT(members);
-  const { allowed, busy, kick, ban } = useModeration(props);
+  const { allowed, busy, kick, ban, timeout, lift, dialog } =
+    useModeration(props);
   if (!allowed) return null;
   return (
-    <details className="member-moderation">
-      <summary>
-        {t("moderation.title")}
-        <ChevronIcon size={14} />
-      </summary>
-      <div className="member-moderation__actions">
-        <Button
-          variant="danger-outline"
-          size="sm"
-          onClick={kick}
-          disabled={busy}
-        >
-          {t("moderation.kick")}
-        </Button>
-        <Button variant="danger" size="sm" onClick={ban} disabled={busy}>
-          {t("moderation.ban")}
-        </Button>
-      </div>
-    </details>
+    <>
+      <details className="member-moderation">
+        <summary>
+          {t("moderation.title")}
+          <ChevronIcon size={14} />
+        </summary>
+        <div className="member-moderation__actions">
+          {lift ? (
+            <Button size="sm" onClick={lift} disabled={busy}>
+              {t("moderation.timeoutLift")}
+            </Button>
+          ) : null}
+          <Button
+            variant="danger-outline"
+            size="sm"
+            onClick={timeout}
+            disabled={busy}
+          >
+            {t("moderation.timeout")}
+          </Button>
+          <Button
+            variant="danger-outline"
+            size="sm"
+            onClick={kick}
+            disabled={busy}
+          >
+            {t("moderation.kick")}
+          </Button>
+          <Button variant="danger" size="sm" onClick={ban} disabled={busy}>
+            {t("moderation.ban")}
+          </Button>
+        </div>
+      </details>
+      {dialog}
+    </>
   );
 }
 
 /** On a member row: a "…" button whose menu holds kick and ban. */
 export function MemberActionsMenu(props: ModerationProps) {
   const t = useT(members);
-  const { allowed, busy, kick, ban } = useModeration(props);
+  const { allowed, busy, kick, ban, timeout, lift, dialog } =
+    useModeration(props);
   const button = useRef<HTMLButtonElement>(null);
   const [open, setOpen] = useState(false);
   if (!allowed) return null;
   const label = t("moderation.menuLabel", { name: props.member.name });
-  const choose = (action: () => Promise<void>) => () => {
+  const choose = (action: () => void) => () => {
     setOpen(false);
-    void action();
+    action();
   };
   return (
     <>
@@ -121,6 +494,22 @@ export function MemberActionsMenu(props: ModerationProps) {
         placement="bottom-end"
       >
         <div className="member-menu">
+          {lift ? (
+            <button
+              type="button"
+              className="member-menu__item"
+              onClick={choose(lift)}
+            >
+              {t("moderation.timeoutLift")}
+            </button>
+          ) : null}
+          <button
+            type="button"
+            className="member-menu__item"
+            onClick={choose(timeout)}
+          >
+            {t("moderation.timeout")}
+          </button>
           <button
             type="button"
             className="member-menu__item"
@@ -137,6 +526,50 @@ export function MemberActionsMenu(props: ModerationProps) {
           </button>
         </div>
       </Popover>
+      {dialog}
     </>
+  );
+}
+
+/**
+ * The ban question for an account that is no member, or no longer one
+ * (GEL-121): a join request's author, or the author of an older message.
+ * It sends the single ban, which bans a non-member too.
+ */
+export function BanDialog({
+  serverId,
+  target,
+  onClose,
+  onBanned,
+}: {
+  serverId: string;
+  target: { id: string; name: string } | null;
+  onClose: () => void;
+  onBanned?: (userId: string) => void;
+}) {
+  const t = useT(members);
+  const banMember = useBanMember(serverId);
+  const ban = ({ reason, deleteMessagesSeconds }: Answer) => {
+    if (!target) return;
+    const { id, name } = target;
+    banMember.mutate(
+      { memberId: id, reason, deleteMessagesSeconds },
+      {
+        onSuccess: () => {
+          // No member row vanished to show it: say so.
+          notify(translate(servers, "member.banned", { name }));
+          onBanned?.(id);
+        },
+      },
+    );
+    onClose();
+  };
+  return (
+    <RemovalDialog
+      removal={target ? "ban" : null}
+      title={target ? t("moderation.banTitle", { name: target.name }) : ""}
+      onClose={onClose}
+      onConfirm={ban}
+    />
   );
 }

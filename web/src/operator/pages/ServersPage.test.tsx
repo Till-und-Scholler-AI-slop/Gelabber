@@ -1,6 +1,7 @@
 import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+import { formatDate } from "../../i18n/format.ts";
 import { setLocale } from "../../i18n/locale.ts";
 import type { ServerAdmin, ServerAdminPage, ServerQuery } from "../types.ts";
 
@@ -36,6 +37,7 @@ vi.mock("../queries.ts", () => ({
     return { refetch: vi.fn(), ...fixture.result };
   },
   useOperatorRefresh: () => vi.fn(),
+  useOperatorOverview: () => ({ data: undefined }),
 }));
 // The chips' values are the API's filters; record what the page offers.
 vi.mock("../../components/ui/ChipGroup.tsx", () => ({
@@ -136,6 +138,11 @@ describe("Server page", () => {
     );
     expect(body).toContain("Fi Filmclub Ada 48 6,8 GB – Nicht im Verzeichnis");
     expect(body).toContain("2 2 offene Meldungen");
+    // The count leads to those reports; nothing to follow at zero.
+    expect(html).toContain(
+      '<a class="operator-count-link" href="/operator/reports?server=s1">',
+    );
+    expect(html).not.toContain("server=s2");
     expect(body).toContain("Sp Spieleabend Tom 12 340 MB Entfernt 0");
     expect(html).toContain('title="ada@example.test"');
     expect(html).toContain('aria-label="Aktionen für Filmclub"');
@@ -163,6 +170,30 @@ describe("Server page", () => {
     expect(render()).toMatch(
       /Filmclub<\/span><span class="ui-badge ui-badge--danger">Gesperrt<\/span>/,
     );
+  });
+
+  it("says until when a block or a delisting lasts (GEL-176)", () => {
+    const until = "2027-01-31T23:00:00Z";
+    const date = formatDate(until, { dateStyle: "medium", timeStyle: "short" });
+    fixture.result = {
+      data: page([
+        server({
+          blocked_at: "2026-11-01T00:00:00Z",
+          blocked_until: until,
+          directory: "delisted",
+          delisted_until: until,
+        }),
+      ]),
+    };
+    const body = text(render());
+    expect(body).toContain(`Filmclub Gesperrt bis ${date}`);
+    expect(body).toContain(`Entfernt bis ${date}`);
+    fixture.result = {
+      data: page([
+        server({ blocked_at: "2026-11-01T00:00:00Z", directory: "delisted" }),
+      ]),
+    };
+    expect(text(render())).not.toContain("bis ");
   });
 
   it("pages through more than 50 servers", () => {

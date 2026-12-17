@@ -1,4 +1,5 @@
 import { BlockButton } from "../blocks/BlockButton.tsx";
+import { ReportButton } from "../reports/ReportButton.tsx";
 import { FriendButton } from "../friends/FriendButton.tsx";
 import { useQueryClient } from "@tanstack/react-query";
 import { Link, useNavigate } from "@tanstack/react-router";
@@ -199,7 +200,10 @@ export function MemberProfileDialog({
             )}
             {self ? null : <FriendButton userId={member.user_id} />}
             {self ? null : (
-              <BlockButton userId={member.user_id} name={member.name} />
+              <>
+                <BlockButton userId={member.user_id} name={member.name} />
+                <ReportButton userId={member.user_id} name={member.name} />
+              </>
             )}
             <GhostButton onClick={close}>{tc("close")}</GhostButton>
           </div>

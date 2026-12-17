@@ -1,5 +1,6 @@
-// Direct messages: their sidebar, the list page, a conversation's page and
-// the "Neue Nachricht" dialog.
+// Direct messages: their sidebar, the list page, a conversation's page,
+// the "Neue Nachricht" dialog and the operators' official messages
+// (GEL-191).
 import { defineCatalog } from "../catalog.ts";
 
 export const dms = defineCatalog(
@@ -29,6 +30,17 @@ export const dms = defineCatalog(
     "index.empty": "Keine Direktnachrichten",
     "index.emptyHint":
       "Schreiben kannst du Freunden und Mitgliedern deiner Server.",
+    "operator.title": "{instance} (Operator)",
+    "operator.official": "Offiziell",
+    "operator.note":
+      "Nachrichten der Betreiber dieser Instanz. Antworten ist hier nicht möglich.",
+    "operator.messages": "Nachrichten der Betreiber",
+    "operator.empty": "Noch keine Nachrichten.",
+    "operator.loadFailed":
+      "Die Nachrichten der Betreiber konnten nicht geladen werden.",
+    "operator.replyByEmail": "Per E-Mail antworten",
+    "operator.contact": "Betreiber kontaktieren",
+    "operator.hiddenBody": "Neue offizielle Nachricht",
   },
   {
     "sidebar.label": "Direct messages",
@@ -53,5 +65,15 @@ export const dms = defineCatalog(
     "index.pick": "Pick a conversation.",
     "index.empty": "No direct messages",
     "index.emptyHint": "You can message friends and members of your servers.",
+    "operator.title": "{instance} (Operator)",
+    "operator.official": "Official",
+    "operator.note":
+      "Messages from the operators of this instance. Replies are not possible here.",
+    "operator.messages": "Messages from the operators",
+    "operator.empty": "No messages yet.",
+    "operator.loadFailed": "Couldn’t load the messages from the operators.",
+    "operator.replyByEmail": "Reply by email",
+    "operator.contact": "Contact the operators",
+    "operator.hiddenBody": "New official message",
   },
 );

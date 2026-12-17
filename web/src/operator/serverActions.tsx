@@ -1,7 +1,9 @@
 // What an operator can do to a server, from the Server page and from a
-// report: write to its owner, take it out of the directory or allow it
-// again, block it or lift the block. Each change asks first; blocking asks
-// for a reason. The menus are data, so tests can choose their entries.
+// report: write to its owner, hand it to a member (GEL-179), take it out of
+// the directory or allow it again, block it or lift the block. Each change
+// asks first; delisting and blocking ask for a reason and an optional end
+// (GEL-176), a transfer for a note. The menus are data, so tests can choose
+// their entries.
 
 import { useQueryClient } from "@tanstack/react-query";
 import { useNavigate } from "@tanstack/react-router";
@@ -15,10 +17,14 @@ import { notify, notifyError } from "../components/toasts.ts";
 import { findCachedDm, useOpenDm } from "../dms/queries.ts";
 import { translate } from "../i18n/catalog.ts";
 import { operator } from "../i18n/catalogs/operator.ts";
+import {
+  TransferServerDialog,
+  type TransferTarget,
+} from "./OwnershipDialogs.tsx";
 import * as remote from "./api.ts";
 import { ReasonDialog, type ReasonRequest } from "./parts.tsx";
 import { useOperatorRefresh } from "./queries.ts";
-import type { DirectoryState, Report } from "./types.ts";
+import type { DirectoryState, MeasureInput, Report } from "./types.ts";
 
 export type ServerTarget = {
   id: string;
@@ -30,6 +36,8 @@ export type ServerTarget = {
 export type ServerHandlers = {
   /** Absent when there is nobody to write to (the owner is you). */
   message?: () => void;
+  /** Absent where the page does not hand servers over (a report). */
+  transfer?: () => void;
   delist: () => void;
   relist: () => void;
   block: () => void;
@@ -47,6 +55,12 @@ export function serverMenuEntries(
       kind: "item",
       label: translate(operator, "servers.menu.message"),
       onSelect: on.message,
+    });
+  if (on.transfer)
+    entries.push({
+      kind: "item",
+      label: translate(operator, "servers.menu.transfer"),
+      onSelect: on.transfer,
     });
   if (entries.length > 0) entries.push({ kind: "separator" });
   entries.push(
@@ -78,40 +92,55 @@ export function serverMenuEntries(
 }
 
 export type ReportHandlers = {
+  /** To the server in the server list, the conversation or the account. */
   open: () => void;
+  /** To the server itself or its listing; absent when neither is open to
+   * the operator. A server's report only. */
+  openServer?: () => void;
   dismiss: () => void;
-  delist: () => void;
-  block: () => void;
+  /** A server's report only. */
+  delist?: () => void;
+  block?: () => void;
 };
 
 /**
- * A report's menu. An open one can be closed three ways; a closed one only
- * leads to its server.
+ * A report's menu. An open one is closed without action, or for a server
+ * also by taking it out of the directory or blocking it; a closed one only
+ * leads to what was reported.
  */
 export function reportMenuEntries(
-  report: Pick<Report, "status" | "server">,
+  report: Pick<Report, "status" | "kind" | "server">,
   on: ReportHandlers,
 ): MenuEntry[] {
-  const open: MenuEntry = {
-    kind: "item",
-    label: translate(operator, "reports.menu.open"),
-    onSelect: on.open,
-  };
-  if (report.status !== "open") return [open];
+  const open: MenuEntry[] = [
+    {
+      kind: "item",
+      label: translate(operator, `reports.menu.open.${report.kind}`),
+      onSelect: on.open,
+    },
+  ];
+  if (on.openServer)
+    open.push({
+      kind: "item",
+      label: translate(operator, "reports.menu.openServer"),
+      onSelect: on.openServer,
+    });
+  if (report.status !== "open") return open;
   const entries: MenuEntry[] = [
-    open,
+    ...open,
     { kind: "separator" },
     {
       kind: "item",
       label: translate(operator, "reports.menu.dismiss"),
       onSelect: on.dismiss,
     },
-    {
-      kind: "item",
-      label: translate(operator, "servers.menu.delist"),
-      onSelect: on.delist,
-    },
   ];
+  if (!report.server || !on.delist || !on.block) return entries;
+  entries.push({
+    kind: "item",
+    label: translate(operator, "servers.menu.delist"),
+    onSelect: on.delist,
+  });
   if (!report.server.blocked)
     entries.push({
       kind: "item",
@@ -162,19 +191,6 @@ export async function askThenRun({
   }
 }
 
-export function delistServer(server: ServerTarget, refresh: () => void) {
-  const name = server.name;
-  return askThenRun({
-    title: translate(operator, "dialogs.delistTitle", { name }),
-    message: translate(operator, "dialogs.delistMessage"),
-    confirmLabel: translate(operator, "servers.menu.delist"),
-    run: () => remote.delistServer(server.id),
-    done: translate(operator, "toasts.delisted", { name }),
-    failed: translate(operator, "toasts.delistFailed"),
-    refresh,
-  });
-}
-
 export function relistServer(server: ServerTarget, refresh: () => void) {
   const name = server.name;
   return askThenRun({
@@ -203,7 +219,52 @@ export function unblockServer(server: ServerTarget, refresh: () => void) {
   });
 }
 
-/** The dialog that blocks a server: a reason is required. */
+/** The reason field, the end and the official message of a measure's
+ * dialog (GEL-176, GEL-191): the person affected reads the reason, so it
+ * is required. */
+export const measureFields = () =>
+  ({
+    label: translate(operator, "dialogs.reason"),
+    hint: translate(operator, "dialogs.reasonHint"),
+    field: "reason",
+    required: true,
+    until: true,
+    officialMessage: true,
+  }) as const;
+
+/** What a measure's dialog sends: `message` only when it was asked for. */
+export const measureInput = (
+  reason: string,
+  until: string | null,
+  message: boolean,
+): MeasureInput => ({ reason, until, ...(message ? { message } : {}) });
+
+/** The dialog that takes a server out of the directory. */
+export function delistRequest(
+  server: ServerTarget,
+  refresh: () => void,
+): ReasonRequest {
+  const name = server.name;
+  return {
+    title: translate(operator, "dialogs.delistTitle", { name }),
+    message: translate(operator, "dialogs.delistMessage"),
+    ...measureFields(),
+    confirmLabel: translate(operator, "servers.menu.delist"),
+    submit: async (reason, until, message) => {
+      try {
+        await remote.delistServer(
+          server.id,
+          measureInput(reason, until, message),
+        );
+      } finally {
+        refresh();
+      }
+      notify(translate(operator, "toasts.delisted", { name }));
+    },
+  };
+}
+
+/** The dialog that blocks a server. */
 export function blockRequest(
   server: ServerTarget,
   refresh: () => void,
@@ -212,14 +273,15 @@ export function blockRequest(
   return {
     title: translate(operator, "dialogs.blockTitle", { name }),
     message: translate(operator, "dialogs.blockMessage"),
-    label: translate(operator, "dialogs.blockReason"),
-    field: "reason",
-    required: true,
+    ...measureFields(),
     confirmLabel: translate(operator, "servers.menu.block"),
     danger: true,
-    submit: async (reason) => {
+    submit: async (reason, until, message) => {
       try {
-        await remote.blockServer(server.id, reason);
+        await remote.blockServer(
+          server.id,
+          measureInput(reason, until, message),
+        );
       } finally {
         refresh();
       }
@@ -228,15 +290,16 @@ export function blockRequest(
   };
 }
 
-/** The dialog that closes a report without action: a note is optional. */
+/**
+ * The dialog that closes a report without action: a note is optional.
+ * `name` is what was reported: the server, or the person.
+ */
 export function dismissRequest(
-  report: Pick<Report, "id" | "server">,
+  report: { id: string; name: string },
   refresh: () => void,
 ): ReasonRequest {
   return {
-    title: translate(operator, "dialogs.dismissTitle", {
-      name: report.server.name,
-    }),
+    title: translate(operator, "dialogs.dismissTitle", { name: report.name }),
     label: translate(operator, "dialogs.dismissNote"),
     field: "note",
     required: false,
@@ -275,14 +338,17 @@ export function useMessagePerson() {
 }
 
 /**
- * The server actions of a page plus the reason dialog they open; the page
- * renders `dialog` once. `ask` opens any reason dialog (a report's note).
+ * The server actions of a page plus the dialogs they open; the page renders
+ * `dialog` once. `ask` opens any reason dialog (a report's note).
  */
 export function useServerActions() {
   const me = useSession((state) => state.user?.id);
   const refresh = useOperatorRefresh();
   const message = useMessagePerson();
   const [request, setRequest] = useState<ReasonRequest | null>(null);
+  const [transferring, setTransferring] = useState<TransferTarget | null>(null);
+  /** With the owner (the Server page), the owner can be written to and the
+   * server handed over. */
   const handlers = (
     server: ServerTarget,
     ownerId?: string,
@@ -291,7 +357,8 @@ export function useServerActions() {
       ownerId !== undefined && ownerId !== me
         ? () => message(ownerId)
         : undefined,
-    delist: () => void delistServer(server, refresh),
+    transfer: ownerId !== undefined ? () => setTransferring(server) : undefined,
+    delist: () => setRequest(delistRequest(server, refresh)),
     relist: () => void relistServer(server, refresh),
     block: () => setRequest(blockRequest(server, refresh)),
     unblock: () => void unblockServer(server, refresh),
@@ -300,6 +367,14 @@ export function useServerActions() {
     handlers,
     refresh,
     ask: setRequest,
-    dialog: <ReasonDialog request={request} onClose={() => setRequest(null)} />,
+    dialog: (
+      <>
+        <ReasonDialog request={request} onClose={() => setRequest(null)} />
+        <TransferServerDialog
+          server={transferring}
+          onClose={() => setTransferring(null)}
+        />
+      </>
+    ),
   };
 }

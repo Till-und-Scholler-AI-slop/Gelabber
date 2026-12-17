@@ -43,6 +43,7 @@ import { useT } from "../i18n/catalog.ts";
 import { shell } from "../i18n/catalogs/shell.ts";
 import { common } from "../i18n/catalogs/common.ts";
 import { DEFAULT_OPERATOR_PAGE } from "../operator/areas.ts";
+import { useOperatorOverview } from "../operator/queries.ts";
 import { openFeedbackDialog } from "../feedback/dialogStore.ts";
 import { useInstallation } from "../pwa/install.ts";
 import { mayReload } from "./reload.ts";
@@ -67,6 +68,7 @@ export function UserPanel({ contextId }: { contextId?: string }) {
   const feedbackStatus = useFeedbackStatus().data;
   const feedback = feedbackStatus?.enabled === true;
   const unread = feedback && feedbackStatus.unread > 0;
+  const waiting = useOperatorWaiting();
   if (!user) return null;
 
   return (
@@ -91,7 +93,9 @@ export function UserPanel({ contextId }: { contextId?: string }) {
               decoration={user.avatar_decoration}
               accent={user.accent_color}
             />
-            {unread ? <span className="unread-dot" aria-hidden="true" /> : null}
+            {unread || waiting > 0 ? (
+              <span className="unread-dot" aria-hidden="true" />
+            ) : null}
           </span>
           <span>
             <strong>{user.name}</strong>
@@ -100,6 +104,12 @@ export function UserPanel({ contextId }: { contextId?: string }) {
               <span className="sr-only">
                 {", "}
                 {t("userPanel.feedbackUnread")}
+              </span>
+            ) : null}
+            {waiting > 0 ? (
+              <span className="sr-only">
+                {", "}
+                {t("userPanel.operatorWaiting", { count: waiting })}
               </span>
             ) : null}
           </span>
@@ -117,6 +127,7 @@ export function UserPanel({ contextId }: { contextId?: string }) {
             <AccountMenu
               feedback={feedback}
               unread={unread}
+              waiting={waiting}
               onDone={closeAccountMenu}
               onFeedback={() => {
                 // The popover closes first, and the avatar holds the focus,
@@ -144,17 +155,29 @@ export function UserPanel({ contextId }: { contextId?: string }) {
   );
 }
 
+/** Open reports and feedback entries, for an operator; 0 for anyone else. */
+function useOperatorWaiting(): number {
+  const operator = useSession((state) => state.operator);
+  const overview = useOperatorOverview().data;
+  return operator && overview
+    ? overview.open_reports + overview.open_feedback
+    : 0;
+}
+
 /** The account's entries under the status card: the presence modes
  * (#590), then profile, feedback, the desktop app on Windows and Linux,
- * operator, then signing out after a line. */
+ * operator, then signing out after a line. `waiting`: what is open in
+ * Betrieb. */
 export function AccountMenu({
   feedback,
   unread,
+  waiting,
   onDone,
   onFeedback,
 }: {
   feedback: boolean;
   unread: boolean;
+  waiting: number;
   onDone: () => void;
   onFeedback: () => void;
 }) {
@@ -218,7 +241,14 @@ export function AccountMenu({
           className="shell-menu-item"
           onClick={onDone}
         >
-          {t("userPanel.operator")}
+          {waiting > 0 ? (
+            <>
+              {t("userPanel.operatorOpen", { count: waiting })}
+              <span className="unread-dot" aria-hidden="true" />
+            </>
+          ) : (
+            t("userPanel.operator")
+          )}
         </Link>
       ) : null}
       {standalone ? (

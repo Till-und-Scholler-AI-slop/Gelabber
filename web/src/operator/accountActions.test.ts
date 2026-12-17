@@ -10,9 +10,12 @@ const fixture = vi.hoisted(() => ({
   notify: vi.fn(),
   notifyError: vi.fn(),
   api: {
-    disableAccount: vi.fn<(id: string, reason?: string) => Promise<unknown>>(
-      async () => ({}),
-    ),
+    disableAccount: vi.fn<
+      (
+        id: string,
+        input: { reason: string; until: string | null },
+      ) => Promise<unknown>
+    >(async () => ({})),
     enableAccount: vi.fn<(id: string) => Promise<unknown>>(async () => ({})),
     resendConfirmation: vi.fn<(id: string) => Promise<unknown>>(
       async () => ({}),
@@ -39,12 +42,14 @@ import {
 const account: AccountTarget = {
   id: "u1",
   name: "Tom",
+  email: "tom@example.test",
   status: "active",
   operator: false,
   email_verified: true,
 };
 const handlers = () => ({
   message: vi.fn(),
+  official: vi.fn(),
   disable: vi.fn(),
   enable: vi.fn(),
   resend: vi.fn(),
@@ -72,6 +77,7 @@ describe("account row menu", () => {
     const entries = accountMenuEntries(account, on);
     expect(labels(entries)).toEqual([
       "Direktnachricht",
+      "Offizielle Nachricht senden",
       "separator",
       "Konto sperren",
     ]);
@@ -87,6 +93,7 @@ describe("account row menu", () => {
     const entries = accountMenuEntries({ ...account, status: "disabled" }, on);
     expect(labels(entries)).toEqual([
       "Direktnachricht",
+      "Offizielle Nachricht senden",
       "separator",
       "Konto entsperren",
     ]);
@@ -94,22 +101,63 @@ describe("account row menu", () => {
     expect(on.enable).toHaveBeenCalledOnce();
   });
 
+  it("deletes any account but an operator's and your own (GEL-179)", () => {
+    const on = { ...handlers(), remove: vi.fn() };
+    const entries = accountMenuEntries(account, on);
+    expect(labels(entries)).toEqual([
+      "Direktnachricht",
+      "Offizielle Nachricht senden",
+      "separator",
+      "Konto sperren",
+      "Konto löschen",
+    ]);
+    expect(pick(entries, "Konto löschen").danger).toBe(true);
+    pick(entries, "Konto löschen").onSelect();
+    expect(on.remove).toHaveBeenCalledOnce();
+    expect(
+      labels(accountMenuEntries({ ...account, status: "disabled" }, on)),
+    ).toEqual([
+      "Direktnachricht",
+      "Offizielle Nachricht senden",
+      "separator",
+      "Konto entsperren",
+      "Konto löschen",
+    ]);
+    expect(
+      labels(accountMenuEntries({ ...account, operator: true }, on)),
+    ).toEqual(["Direktnachricht", "Offizielle Nachricht senden"]);
+    // Your own row has no handler for it.
+    expect(
+      labels(accountMenuEntries(account, { ...on, remove: undefined })),
+    ).not.toContain("Konto löschen");
+  });
+
   it("never disables an operator, and has nothing for your own row", () => {
     expect(
       labels(accountMenuEntries({ ...account, operator: true }, handlers())),
-    ).toEqual(["Direktnachricht"]);
+    ).toEqual(["Direktnachricht", "Offizielle Nachricht senden"]);
     expect(
       accountMenuEntries(
         { ...account, operator: true },
-        { ...handlers(), message: undefined },
+        { ...handlers(), message: undefined, official: undefined },
       ),
     ).toEqual([]);
+  });
+
+  it("writes an official message to any account (GEL-191)", () => {
+    const on = handlers();
+    pick(
+      accountMenuEntries({ ...account, status: "disabled" }, on),
+      "Offizielle Nachricht senden",
+    ).onSelect();
+    expect(on.official).toHaveBeenCalledOnce();
   });
 
   it("speaks English", () => {
     setLocale("en", { persist: false });
     expect(labels(accountMenuEntries(account, handlers()))).toEqual([
       "Direct message",
+      "Send official message",
       "separator",
       "Disable account",
     ]);
@@ -125,6 +173,7 @@ describe("account row menu", () => {
     const entries = accountMenuEntries(unconfirmed, on);
     expect(labels(entries)).toEqual([
       "Direktnachricht",
+      "Offizielle Nachricht senden",
       "separator",
       "Bestätigungsmail senden",
       "Adresse als bestätigt markieren",
@@ -141,6 +190,7 @@ describe("account row menu", () => {
       labels(accountMenuEntries({ ...unconfirmed, status: "pending" }, on)),
     ).toEqual([
       "Direktnachricht",
+      "Offizielle Nachricht senden",
       "separator",
       "Bestätigungsmail senden",
       "separator",
@@ -153,12 +203,18 @@ describe("account row menu", () => {
           { ...on, resend: undefined },
         ),
       ),
-    ).toEqual(["Direktnachricht", "separator", "Konto sperren"]);
+    ).toEqual([
+      "Direktnachricht",
+      "Offizielle Nachricht senden",
+      "separator",
+      "Konto sperren",
+    ]);
     // Without account mail there is nothing to send.
     expect(
       labels(accountMenuEntries(unconfirmed, { ...on, resend: undefined })),
     ).toEqual([
       "Direktnachricht",
+      "Offizielle Nachricht senden",
       "separator",
       "Adresse als bestätigt markieren",
       "separator",
@@ -167,37 +223,57 @@ describe("account row menu", () => {
     // A disabled account gets neither: its links would not sign it in.
     expect(
       labels(accountMenuEntries({ ...unconfirmed, status: "disabled" }, on)),
-    ).toEqual(["Direktnachricht", "separator", "Konto entsperren"]);
+    ).toEqual([
+      "Direktnachricht",
+      "Offizielle Nachricht senden",
+      "separator",
+      "Konto entsperren",
+    ]);
   });
 });
 
 describe("account actions", () => {
-  it("disables with an optional reason from the dialog", async () => {
+  it("disables with the reason and end from the dialog (GEL-176)", async () => {
     const refresh = vi.fn();
     const request = disableRequest(account, refresh);
     expect(request).toMatchObject({
       title: "Tom sperren?",
-      label: "Grund (optional)",
+      label: "Grund",
+      hint: "Die betroffene Person sieht diesen Grund und bekommt ihn per E-Mail.",
       field: "reason",
-      required: false,
+      required: true,
+      until: true,
       danger: true,
       confirmLabel: "Konto sperren",
     });
-    await request.submit("");
-    expect(fixture.api.disableAccount).toHaveBeenLastCalledWith(
-      "u1",
-      undefined,
-    );
-    await request.submit("Spam");
-    expect(fixture.api.disableAccount).toHaveBeenLastCalledWith("u1", "Spam");
+    await request.submit("Spam", null, false);
+    expect(fixture.api.disableAccount).toHaveBeenLastCalledWith("u1", {
+      reason: "Spam",
+      until: null,
+    });
+    await request.submit("Spam", "2027-01-31T23:00:00.000Z", false);
+    expect(fixture.api.disableAccount).toHaveBeenLastCalledWith("u1", {
+      reason: "Spam",
+      until: "2027-01-31T23:00:00.000Z",
+    });
+    // GEL-191: the notice also goes to the app when asked for.
+    expect(request.officialMessage).toBe(true);
+    await request.submit("Spam", null, true);
+    expect(fixture.api.disableAccount).toHaveBeenLastCalledWith("u1", {
+      reason: "Spam",
+      until: null,
+      message: true,
+    });
     expect(fixture.notify).toHaveBeenCalledWith("Tom ist gesperrt.");
-    expect(refresh).toHaveBeenCalledTimes(2);
+    expect(refresh).toHaveBeenCalledTimes(3);
   });
 
   it("keeps the disable dialog's error for the dialog", async () => {
     const refresh = vi.fn();
     fixture.api.disableAccount.mockRejectedValueOnce(new Error("403"));
-    await expect(disableRequest(account, refresh).submit("")).rejects.toThrow();
+    await expect(
+      disableRequest(account, refresh).submit("Spam", null, false),
+    ).rejects.toThrow();
     expect(fixture.notify).not.toHaveBeenCalled();
     expect(refresh).toHaveBeenCalledOnce();
   });

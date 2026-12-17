@@ -14,13 +14,27 @@ use serde::de::DeserializeOwned;
 
 use gelabber_i18n::{auth, shell as texts};
 
-use crate::models::CsrfResponse;
+use crate::models::{CsrfResponse, Measure};
 use crate::network::{self, NetworkFault};
 
 /// Per REST request, as the web (`REQUEST_TIMEOUT_MS`).
 pub const REQUEST_TIMEOUT: Duration = Duration::from_secs(10);
 /// Uploads of attachment bytes (web `messages/api.ts`).
 pub const UPLOAD_TIMEOUT: Duration = Duration::from_secs(120);
+
+/// An attachment upload's whole time (web `uploadTimeoutMs`): two minutes
+/// plus what `size` bytes take at 256 kbit/s, 32 bytes a millisecond. The
+/// request reports no progress, so a stall cannot be told from a slow
+/// line, and the server allows files up to 1 GiB (GEL-614).
+pub fn upload_timeout(size: usize) -> Duration {
+    UPLOAD_TIMEOUT + Duration::from_millis((size as u64).div_ceil(32))
+}
+
+/// A rare text of an [`ApiError`] behind one pointer, not two as a
+/// `Box<str>`: so `ApiError`, and the errors that wrap it, stay small
+/// enough to return (`clippy::result_large_err`).
+#[allow(clippy::box_collection)]
+pub type Thin = Box<String>;
 
 /// Serialized for the unsent messages the app keeps across a restart
 /// (`store::StoredSend`).
@@ -42,12 +56,18 @@ pub enum ApiError {
         /// else its `Retry-After` header).
         retry_after: Option<f64>,
         /// The failed request's id (`request_id`, GEL-216); servers before
-        /// v0.17 send none. Boxed, so that `ApiError` stays small enough
-        /// to return.
-        request_id: Option<Box<str>>,
+        /// v0.17 send none.
+        request_id: Option<Thin>,
         /// Which limit a `429 rate_limited` hit (`scope`); only the hourly
         /// upload limit names one (GEL-227).
         scope: Option<LimitScope>,
+        /// The server's mention limit a `422 too_many_mentions` names
+        /// (`limit`, GEL-154).
+        limit: Option<u16>,
+        /// The `reason`, `until` and `contact` of the measure a `403
+        /// banned` (GEL-118) or `403 account_disabled` (GEL-176) names,
+        /// shown only to the account it is against; boxed as [`Thin`] is.
+        measure: Option<Box<Measure>>,
     },
     #[error("{}", texts::error_decode(.0))]
     Decode(String),
@@ -96,7 +116,10 @@ impl ApiError {
         match self {
             Self::Api {
                 status, request_id, ..
-            } if *status >= 500 => request_id.as_deref().filter(|id| !id.is_empty()),
+            } if *status >= 500 => request_id
+                .as_deref()
+                .map(String::as_str)
+                .filter(|id| !id.is_empty()),
             _ => None,
         }
     }
@@ -114,6 +137,32 @@ impl ApiError {
     pub fn scope(&self) -> Option<LimitScope> {
         match self {
             Self::Api { scope, .. } => *scope,
+            _ => None,
+        }
+    }
+
+    /// The mention limit a `too_many_mentions` names (`ApiError.limit`).
+    pub fn limit(&self) -> Option<u16> {
+        match self {
+            Self::Api { limit, .. } => *limit,
+            _ => None,
+        }
+    }
+
+    /// Why the caller is banned, on a `banned` that names a reason.
+    pub fn ban_reason(&self) -> Option<&str> {
+        self.measure("banned")?.reason.as_deref()
+    }
+
+    /// The reason, end and contact of an `account_disabled` that names
+    /// any of them (GEL-176); servers before v0.20 name none.
+    pub fn disabled(&self) -> Option<&Measure> {
+        self.measure("account_disabled")
+    }
+
+    fn measure(&self, of: &str) -> Option<&Measure> {
+        match self {
+            Self::Api { code, measure, .. } if code == of => measure.as_deref(),
             _ => None,
         }
     }
@@ -196,7 +245,7 @@ impl ApiError {
     }
 }
 
-const KNOWN_CODES: [&str; 49] = [
+const KNOWN_CODES: [&str; 55] = [
     "validation_failed",
     "bad_request",
     "unauthenticated",
@@ -246,6 +295,12 @@ const KNOWN_CODES: [&str; 49] = [
     "dm_closed",
     "blocks_full",
     "update_required",
+    "too_many_mentions",
+    "name_blocked",
+    "timed_out",
+    "waiting_period",
+    "joins_paused",
+    "dms_paused",
 ];
 
 /// The copy per error code, as web/src/auth/rules.ts (the auth catalog's
@@ -283,10 +338,16 @@ pub fn error_message(code: &str) -> &'static str {
         "invitation_invalid" => auth::error_invitation_invalid(),
         "account_disabled" => auth::error_account_disabled(),
         "server_blocked" => auth::error_server_blocked(),
+        "timed_out" => auth::error_timed_out(),
+        "waiting_period" => auth::error_waiting_period(),
+        "joins_paused" => auth::error_joins_paused(),
+        "dms_paused" => auth::error_dms_paused(),
         "join_request_required" => auth::error_join_request_required(),
         "join_request_declined" => auth::error_join_request_declined(),
         "join_requests_full" => auth::error_join_requests_full(),
         "already_member" => auth::error_already_member(),
+        "name_blocked" => auth::error_name_blocked(),
+        "too_many_mentions" => auth::error_too_many_mentions_plain(),
         "dm_not_allowed" => auth::error_dm_not_allowed(),
         "message_request_pending" => auth::error_message_request_pending(),
         "message_request_limit" => auth::error_message_request_limit(),
@@ -331,8 +392,10 @@ pub enum Download {
 impl Download {
     pub const fn max_bytes(self) -> usize {
         match self {
-            // An attachment's limit (attachments/validate.rs `SIZE_MAX`).
-            Self::Image | Self::File => 25 * 1024 * 1024,
+            // An attachment's limit without the operator's setting.
+            Self::Image => 25 * 1024 * 1024,
+            // The largest attachment any server allows (GEL-614).
+            Self::File => crate::AttachmentLimits::FILE_CEILING as usize,
             Self::Text => 100 * 1024,
         }
     }
@@ -824,7 +887,7 @@ impl Http {
         } else {
             upload_url.to_owned()
         };
-        let mut req = client.put(target).timeout(UPLOAD_TIMEOUT);
+        let mut req = client.put(target).timeout(upload_timeout(data.len()));
         for (name, value) in headers {
             req = req.header(name.as_str(), value.as_str());
         }
@@ -844,6 +907,8 @@ impl Http {
                 retry_after: None,
                 request_id: None,
                 scope: None,
+                limit: None,
+                measure: None,
             })
         }
     }
@@ -973,12 +1038,12 @@ impl Http {
         } else {
             &self.foreign
         };
-        // Attachments can be large: the upload timeout, not the REST one.
-        let mut res = client
-            .get(url)
-            .timeout(UPLOAD_TIMEOUT)
-            .send()
+        // Attachments can be large (up to 1 GiB, GEL-614): as in
+        // `download_to`, the whole may take long, a pause may not.
+        let request = client.get(url).timeout(DOWNLOAD_TOTAL).send();
+        let mut res = tokio::time::timeout(DOWNLOAD_IDLE, request)
             .await
+            .map_err(ApiError::timeout)?
             .map_err(ApiError::from_reqwest)?;
         let status = res.status();
         let max = kind.max_bytes();
@@ -987,7 +1052,7 @@ impl Http {
             return Err(too_large());
         }
         let mut bytes = Vec::new();
-        while let Some(chunk) = res.chunk().await.map_err(ApiError::from_reqwest)? {
+        while let Some(chunk) = next_chunk(&mut res).await? {
             if bytes.len() + chunk.len() > max {
                 return Err(too_large());
             }
@@ -1125,9 +1190,10 @@ pub enum DownloadError {
     File(String),
 }
 
-/// [`Http::download_to`]: the whole may take long, a pause may not.
+/// [`Http::download_to`] and [`Http::bytes`]: the whole may take long, a
+/// pause may not.
 const DOWNLOAD_TOTAL: Duration = Duration::from_secs(24 * 60 * 60);
-/// [`Http::download_to`]: the longest wait for the next bytes.
+/// The longest wait for an answer's head or its next bytes.
 const DOWNLOAD_IDLE: Duration = UPLOAD_TIMEOUT;
 /// The most of an error answer read for its envelope.
 const ERROR_BODY_MAX: usize = 64 * 1024;
@@ -1195,12 +1261,38 @@ fn envelope(status: StatusCode, bytes: &[u8], header_wait: Option<f64>) -> ApiEr
         request_id: value
             .get("request_id")
             .and_then(|v| v.as_str())
-            .map(Box::from),
+            .map(|id| Box::new(id.to_owned())),
         scope: value
             .get("scope")
             .and_then(|v| v.as_str())
             .and_then(LimitScope::parse),
+        limit: value
+            .get("limit")
+            .and_then(serde_json::Value::as_u64)
+            .and_then(|n| u16::try_from(n).ok()),
+        measure: measure(&value).map(Box::new),
     }
+}
+
+/// The measure an error body names in `reason`, `until` and `contact`;
+/// `None` when it names none of them. A blank text or an unreadable time
+/// counts as missing.
+fn measure(body: &serde_json::Value) -> Option<Measure> {
+    let text = |key: &str| {
+        body.get(key)
+            .and_then(|v| v.as_str())
+            .map(str::trim)
+            .filter(|t| !t.is_empty())
+            .map(str::to_owned)
+    };
+    let measure = Measure {
+        reason: text("reason"),
+        until: text("until")
+            .and_then(|t| chrono::DateTime::parse_from_rfc3339(&t).ok())
+            .map(|t| t.with_timezone(&chrono::Utc)),
+        contact: text("contact"),
+    };
+    (measure != Measure::default()).then_some(measure)
 }
 
 /// TLS for `/ws` and `/media/ws`, verified like REST (reqwest's
@@ -1270,6 +1362,17 @@ pub fn query(pairs: &[(&str, Option<String>)]) -> String {
 mod tests {
     use super::*;
 
+    /// GEL-614: an attachment of the largest size a server allows still
+    /// goes up on a 256 kbit/s line, as on the web (`uploadTimeoutMs`).
+    #[test]
+    fn an_upload_has_time_for_its_size() {
+        assert_eq!(upload_timeout(0), UPLOAD_TIMEOUT);
+        let gib = crate::AttachmentLimits::FILE_CEILING as usize;
+        let at_256_kbit = Duration::from_secs_f64(gib as f64 * 8.0 / 256_000.0);
+        assert!(upload_timeout(gib) > at_256_kbit);
+        assert!(upload_timeout(gib) < at_256_kbit + UPLOAD_TIMEOUT + Duration::from_secs(1));
+    }
+
     #[test]
     fn encodes_like_encode_uri_component() {
         assert_eq!(encode_component("👍"), "%F0%9F%91%8D");
@@ -1295,9 +1398,15 @@ mod tests {
             retry_after: None,
             request_id: None,
             scope: None,
+            limit: None,
+            measure: None,
         };
         assert_eq!(api("not_found").code(), "not_found");
         assert_eq!(api("weird").code(), "internal");
+        // Raid protection's refusals (GEL-157).
+        for code in ["waiting_period", "joins_paused", "dms_paused"] {
+            assert_eq!(api(code).code(), code);
+        }
         assert_eq!(api("x").field("email"), Some("invalid"));
         assert_eq!(
             ApiError::network(crate::NetworkFault::Interrupted, "x").code(),
@@ -1365,6 +1474,95 @@ mod tests {
         );
         assert_eq!(other.scope(), None);
         assert_eq!(uploads.retry_after(), Some(1800.0));
+    }
+
+    /// A `banned` hands its reason on to the banned account; one without
+    /// a reason, or another error's `reason`, names none (GEL-118).
+    #[test]
+    fn a_ban_names_its_reason() {
+        let banned = |body: &[u8]| envelope(StatusCode::FORBIDDEN, body, None);
+        let with = banned(br#"{"error":"banned","message":"x","reason":"Spam im Chat"}"#);
+        assert_eq!(with.ban_reason(), Some("Spam im Chat"));
+        assert_eq!(
+            banned(br#"{"error":"banned","message":"x"}"#).ban_reason(),
+            None
+        );
+        assert_eq!(
+            banned(br#"{"error":"banned","reason":"  "}"#).ban_reason(),
+            None
+        );
+        assert_eq!(
+            banned(br#"{"error":"forbidden","reason":"x"}"#).ban_reason(),
+            None
+        );
+    }
+
+    /// An `account_disabled` hands its reason, end and contact on to the
+    /// account (GEL-176); one from a server before v0.20 names none, and
+    /// an unreadable end counts as none.
+    #[test]
+    fn a_disabled_account_names_reason_end_and_contact() {
+        let disabled = |body: &[u8]| envelope(StatusCode::FORBIDDEN, body, None);
+        let full = disabled(
+            br#"{"error":"account_disabled","message":"x","reason":"Spam",
+                "until":"2027-01-31T23:00:00Z","contact":"mailto:abuse@example.org"}"#,
+        );
+        assert_eq!(
+            full.disabled(),
+            Some(&Measure {
+                reason: Some("Spam".into()),
+                until: Some("2027-01-31T23:00:00Z".parse().unwrap()),
+                contact: Some("mailto:abuse@example.org".into()),
+            })
+        );
+        assert_eq!(full.ban_reason(), None);
+        let contact_only = disabled(
+            br#"{"error":"account_disabled","until":"soon","contact":"https://example.org/abuse"}"#,
+        );
+        assert_eq!(
+            contact_only.disabled(),
+            Some(&Measure {
+                contact: Some("https://example.org/abuse".into()),
+                ..Measure::default()
+            })
+        );
+        let old = disabled(br#"{"error":"account_disabled","message":"x"}"#);
+        assert_eq!(old.disabled(), None);
+        let _german = gelabber_i18n::on_this_thread(gelabber_i18n::Locale::De);
+        assert_eq!(old.text(), "Dieses Konto ist gesperrt.");
+        // Kept across a restart with the unsent messages.
+        let kept: ApiError = serde_json::from_value(serde_json::to_value(&full).unwrap()).unwrap();
+        assert_eq!(kept.disabled(), full.disabled());
+    }
+
+    /// A send over the server's mention limit names the limit; the
+    /// GEL-154 codes are known, with their copy where it has no number.
+    #[test]
+    fn a_mention_refusal_names_its_limit() {
+        let refused = envelope(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            br#"{"error":"too_many_mentions","message":"This server allows at most 20 mentions per message.","limit":20}"#,
+            None,
+        );
+        assert_eq!(refused.code(), "too_many_mentions");
+        assert_eq!(refused.limit(), Some(20));
+        let other = envelope(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            br#"{"error":"validation_failed","fields":{"content":"too_long"}}"#,
+            None,
+        );
+        assert_eq!(other.limit(), None);
+        let blocked = envelope(
+            StatusCode::FORBIDDEN,
+            br#"{"error":"name_blocked","message":"Your name is not allowed on this server."}"#,
+            None,
+        );
+        assert_eq!(blocked.code(), "name_blocked");
+        let _german = gelabber_i18n::on_this_thread(gelabber_i18n::Locale::De);
+        assert_eq!(
+            blocked.text(),
+            "Dein Name ist auf diesem Server nicht erlaubt."
+        );
     }
 
     /// A server fault names its request (GEL-216); a refusal and an answer
@@ -1670,6 +1868,8 @@ mod tests {
             retry_after: None,
             request_id: None,
             scope: None,
+            limit: None,
+            measure: None,
         };
         for code in [
             "oidc_unavailable",
@@ -1700,6 +1900,8 @@ mod tests {
             retry_after: None,
             request_id: None,
             scope: None,
+            limit: None,
+            measure: None,
         };
         let german = gelabber_i18n::on_this_thread(gelabber_i18n::Locale::De);
         for (code, text) in [
@@ -1789,12 +1991,13 @@ mod tests {
         }
     }
 
-    /// The export goes to disk as it comes, past what an attachment may
-    /// be; an error answer keeps its code and leaves no file behind.
+    /// The export goes to disk as it comes, past the caps of what is held
+    /// in memory; an error answer keeps its code and leaves no file behind.
     #[test]
     fn a_download_to_a_file_has_no_cap() {
         let runtime = tokio::runtime::Runtime::new().unwrap();
-        let size = Download::File.max_bytes() + 1;
+        // Past a picture's cap; `Download::File`'s 1 GiB would take seconds.
+        let size = Download::Image.max_bytes() + 1;
         let (base, seen) = serve(move |head| {
             if head.starts_with("GET /api/me/export/download ") {
                 ok_body(size)
@@ -1851,6 +2054,8 @@ mod tests {
             retry_after: None,
             request_id: None,
             scope: None,
+            limit: None,
+            measure: None,
         };
         let german = gelabber_i18n::on_this_thread(gelabber_i18n::Locale::De);
         assert_eq!(api("owns_servers").code(), "owns_servers");

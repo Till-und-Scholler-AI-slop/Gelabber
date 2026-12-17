@@ -37,6 +37,7 @@ import {
   senderName,
   setFeedbackDone,
   technicalDetails,
+  type DetailRow,
 } from "./feedbackActions.ts";
 import { mailPendingRefetch } from "./feedbackMail.ts";
 import type { FeedbackSender, OperatorFeedback } from "./types.ts";
@@ -175,7 +176,24 @@ describe("the reply note", () => {
 
 describe("technical details", () => {
   const rows = (context: OperatorFeedback["context"]) =>
-    technicalDetails(context).map(({ label, value }) => [label, value]);
+    technicalDetails({ context, place: null }).map(({ label, value }) => [
+      label,
+      value,
+    ]);
+  const pageRow = (
+    page: string,
+    place: OperatorFeedback["place"],
+  ): DetailRow | undefined =>
+    technicalDetails({
+      context: {
+        client: "web",
+        os: "linux",
+        app_version: "0.20.0",
+        locale: "de",
+        page,
+      },
+      place,
+    }).at(-1);
 
   it("lists app, system, version, language and page", () => {
     expect(
@@ -220,6 +238,33 @@ describe("technical details", () => {
       ["Sprache", "Deutsch"],
       ["Seite", null],
     ]);
+  });
+
+  it("names the server and channel of the page and links there, path beside", () => {
+    const server = { id: "s1", name: "Lobby" };
+    expect(
+      pageRow("/s/s1/c/c1", {
+        server,
+        channel: { id: "c1", name: "allgemein" },
+      }),
+    ).toEqual({
+      label: "Seite",
+      value: "/s/s1/c/c1",
+      code: true,
+      link: { text: "Lobby › #allgemein", href: "/s/s1/c/c1" },
+    });
+    expect(pageRow("/s/s1/settings", { server, channel: null })?.link).toEqual({
+      text: "Lobby",
+      href: "/s/s1",
+    });
+  });
+
+  it("keeps the raw path alone without a place", () => {
+    expect(pageRow("/settings/appearance", null)).toEqual({
+      label: "Seite",
+      value: "/settings/appearance",
+      code: true,
+    });
   });
 });
 

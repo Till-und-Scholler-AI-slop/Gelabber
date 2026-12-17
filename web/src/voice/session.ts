@@ -31,7 +31,12 @@ import type {
   SigEvent,
   TrackKind,
 } from "../ws/protocol.ts";
-import { applyVoiceJoin, applyVoiceLeave } from "./roster.ts";
+import {
+  applyVoiceJoin,
+  applyVoiceLeave,
+  useVoiceRoster,
+  voiceOf,
+} from "./roster.ts";
 import {
   createStream,
   type IceServer,
@@ -81,6 +86,7 @@ import {
 } from "./settings.ts";
 import { configurePushToTalk, onPushToTalkGate } from "./pushToTalk.ts";
 import {
+  callMayCapture,
   callVoicePolicy,
   channelTalk,
   knownMembership,
@@ -260,7 +266,8 @@ function ensureBound(): void {
     if (
       next.status !== prev.status ||
       next.muted !== prev.muted ||
-      next.deafened !== prev.deafened
+      next.deafened !== prev.deafened ||
+      next.modMuted !== prev.modMuted
     )
       syncMicrophoneActive(next);
     if (
@@ -307,12 +314,84 @@ function syncCallIntent(state: VoiceState): void {
  * leave, and neither a reload nor a rejoin still waiting brings it back.
  */
 function onAccount(frame: AccountFrame): void {
+  if (frame.op === "vr") {
+    followModeratorMove(frame);
+    return;
+  }
   if (frame.op !== "vm") return;
   if (useVoice.getState().status === "joined") {
     endCall(false);
     notify(translate(texts, "call.movedAway"));
   }
   keepCallIntent(null);
+}
+
+/**
+ * GEL-145: a moderator took this device's seat. The gateway dropped it
+ * already, so the call ends here without a leave, and says so. Moved (`to`),
+ * the call goes on in that channel at once, with the user's own microphone
+ * and headset; disconnected, the user may join again.
+ */
+function followModeratorMove(frame: {
+  s: string;
+  c: string;
+  to?: string;
+}): void {
+  const state = useVoice.getState();
+  if (
+    state.status !== "joined" ||
+    state.serverId !== frame.s ||
+    state.channelId !== frame.c
+  )
+    return;
+  const from = state.channelName ?? translate(texts, "call.voiceChannel");
+  endCall(false);
+  if (!frame.to) {
+    notify(translate(texts, "moderation.disconnected", { channel: from }));
+    return;
+  }
+  const channelName = voiceChannelName(frame.s, frame.to);
+  joinVoice({ serverId: frame.s, channelId: frame.to, channelName });
+  notify(translate(texts, "moderation.moved", { channel: channelName }));
+}
+
+/** A channel's name as the cached server holds it. */
+function voiceChannelName(serverId: string, channelId: string): string {
+  const server = knownMembership(serverId);
+  const channel =
+    server && "channels" in server
+      ? server.channels.find((item) => item.id === channelId)
+      : undefined;
+  return channel?.name ?? translate(texts, "call.voiceChannel");
+}
+
+/**
+ * GEL-145: a moderator muted or deafened the user for everyone, or lifted
+ * it. Muted, the microphone goes and stays unpublished; the gateway and the
+ * media server refuse it anyway. Lifted, the user's own choice applies
+ * again: a new seat, whose ticket allows the microphone, captures it.
+ * Deafened, the call is silent.
+ */
+function followModeration(next: {
+  modMuted: boolean;
+  modDeafened: boolean;
+}): void {
+  const state = useVoice.getState();
+  if (
+    state.modMuted === next.modMuted &&
+    state.modDeafened === next.modDeafened
+  )
+    return;
+  useVoice.setState(next);
+  // Each change ends the media seat on purpose: the revocation it brings is
+  // no disagreement between the servers, so it must not end the call.
+  voice.seatRevocations = [];
+  if (next.modMuted && !state.modMuted) dropMic();
+  applyLocalAudio();
+  if (!next.modMuted && state.modMuted && callVoicePolicy().speak) {
+    voice.micCaptureJoin = -1;
+    rebuildSeat();
+  }
 }
 
 /** How long the notice of a resumed call stays: long enough to leave. */
@@ -379,7 +458,9 @@ function syncMicrophoneActive(state: VoiceState): void {
   if (!session?.setMicrophoneActive || state.status !== "joined") return;
   try {
     void Promise.resolve(
-      session.setMicrophoneActive(!(state.muted || state.deafened)),
+      session.setMicrophoneActive(
+        !(state.muted || state.deafened || state.modMuted),
+      ),
     ).catch(() => undefined);
   } catch {
     // Best effort, like the actions.
@@ -507,6 +588,11 @@ function onSig(event: SigEvent): void {
   if (!userId) return;
   switch (event.t) {
     case "j":
+      if (userId === currentUserId())
+        followModeration({
+          modMuted: event.sm === true,
+          modDeafened: event.sd === true,
+        });
       if (userId !== currentUserId()) {
         if (!event.replay && !state.participants[userId])
           playCallSound("joinOther");
@@ -567,6 +653,18 @@ function onSig(event: SigEvent): void {
       voice.peers.set(userId, { since: peer?.since ?? Date.now(), muted });
       return;
     }
+    case "sm":
+    case "sd": {
+      if (userId !== currentUserId()) return;
+      const on = event.on === true;
+      const { modMuted, modDeafened } = useVoice.getState();
+      followModeration(
+        event.t === "sm"
+          ? { modMuted: on, modDeafened }
+          : { modMuted, modDeafened: on },
+      );
+      return;
+    }
     case "p":
     case "u": {
       if (!event.k) return;
@@ -612,13 +710,25 @@ function onSig(event: SigEvent): void {
   }
 }
 
+/** Why the gateway refused a join, as the error the user is shown. The end
+ * of a timeout or a waiting period is not in the frame: its sentence goes
+ * without it. */
+const JOIN_REFUSALS: readonly ApiErrorCode[] = [
+  "forbidden",
+  "not_found",
+  "bad_request",
+  "timed_out",
+  "waiting_period",
+];
+
 function onErr(err: ErrFrame): void {
   const pending = voice.awaitingJoin;
+  const refusal = JOIN_REFUSALS.find((code) => code === err.e);
   if (
     pending &&
     err.s === pending.serverId &&
     err.c === pending.channelId &&
-    (err.e === "forbidden" || err.e === "not_found" || err.e === "bad_request")
+    refusal
   ) {
     const state = useVoice.getState();
     if (state.channelId === pending.channelId) {
@@ -630,13 +740,7 @@ function onErr(err: ErrFrame): void {
         ...IDLE_VOICE,
         playbackBlocked: state.playbackBlocked,
       });
-      const code: ApiErrorCode =
-        err.e === "forbidden" ||
-        err.e === "not_found" ||
-        err.e === "bad_request"
-          ? err.e
-          : "bad_request";
-      voice.deps?.onError?.(new ApiError(code, 0, errorMessage(code)));
+      voice.deps?.onError?.(new ApiError(refusal, 0, errorMessage(refusal)));
     }
     return;
   }
@@ -1501,6 +1605,13 @@ export function joinVoice(input: {
   const self = userId;
   voice.peers.clear();
   voice.watchedAway.clear();
+  // What a moderator set holds from the start, as far as the server's
+  // roster says; the gateway confirms it with the join (GEL-145).
+  const moderated = voiceOf(
+    useVoiceRoster.getState().byServer,
+    input.serverId,
+    self,
+  );
   useVoice.setState({
     status: "joined",
     connection: "connecting",
@@ -1510,6 +1621,8 @@ export function joinVoice(input: {
     channelName: input.channelName,
     muted,
     deafened,
+    modMuted: moderated?.modMuted ?? false,
+    modDeafened: moderated?.modDeafened ?? false,
     camera: false,
     sharing: false,
     localCamera: null,
@@ -1609,8 +1722,9 @@ export function toggleMute(): void {
     toggleJoinMute();
     return;
   }
-  // Locked: the server does not let the user speak (GEL-84).
-  if (!callVoicePolicy().speak) return;
+  // Locked: the server does not let the user speak (GEL-84), or a
+  // moderator muted them (GEL-145).
+  if (!callMayCapture()) return;
   const prevMuted = state.muted;
   const prevDeafened = state.deafened;
   const muted = !(state.muted || state.deafened);
@@ -1641,6 +1755,8 @@ export function toggleDeafen(): void {
     toggleJoinDeafen();
     return;
   }
+  // Locked: a moderator deafened the user (GEL-145).
+  if (state.modDeafened) return;
   const prevMuted = state.muted;
   const prevDeafened = state.deafened;
   const deafened = !state.deafened;
@@ -2076,8 +2192,8 @@ async function startPeer(
     return;
   }
 
-  if (!callVoicePolicy().speak) {
-    // Listening only (GEL-84): nothing to capture or send.
+  if (!callMayCapture()) {
+    // Listening only (GEL-84, GEL-145): nothing to capture or send.
   } else if (hasLiveTrack(voice.localStream, "audio")) {
     try {
       await commitMicSend(pc, voice.localStream!, mine);

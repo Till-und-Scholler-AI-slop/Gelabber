@@ -26,6 +26,7 @@ vi.mock("../messages/types.ts", async (original) => ({
 }));
 
 import { useSession } from "../auth/store.ts";
+import { useReportTarget } from "../reports/reportTarget.ts";
 import {
   bindEmojiUsageAccount,
   recordEmojiUse,
@@ -46,7 +47,9 @@ import { MentionContext } from "./mentionContext.ts";
 import {
   AttemptActionsContext,
   AuthorColors,
+  BanAuthor,
   ConversationPath,
+  FlagsToModerators,
 } from "./messagePaneContext.ts";
 import { MessageRow } from "./MessageRow.tsx";
 
@@ -86,6 +89,7 @@ type RowProps = {
   canSend?: boolean;
   canReact?: boolean;
   canDelete?: boolean;
+  canModerate?: boolean;
   readOnly?: boolean;
 };
 
@@ -97,6 +101,7 @@ function rowElement(
     canSend = true,
     canReact = true,
     canDelete = true,
+    canModerate = false,
     readOnly = false,
   }: RowProps = {},
   onEdit: () => void = () => {},
@@ -110,6 +115,7 @@ function rowElement(
         canSend={canSend}
         canReact={canReact}
         canDelete={canDelete}
+        canModerate={canModerate}
         readOnly={readOnly}
         onEdit={onEdit}
         onDelete={onDelete}
@@ -277,6 +283,96 @@ describe("message menu", () => {
       .not.toBeInTheDocument();
   });
 
+  it("reports someone else's message from „Nachricht melden“", async () => {
+    useReportTarget.setState({ target: null });
+    const bea = {
+      ...message,
+      author: { id: "u2", name: "Bea", avatar_url: null },
+    };
+    const screen = await render(
+      rowElement(bea, () => {}, { mine: false, canDelete: false }),
+    );
+    await userEvent.click(
+      screen.getByRole("button", { name: "Weitere Aktionen" }),
+    );
+    await userEvent.click(
+      page
+        .getByRole("menu", { name: "Nachricht von Bea" })
+        .getByRole("menuitem", { name: "Nachricht melden" }),
+    );
+    expect(useReportTarget.getState().target).toEqual({
+      kind: "message",
+      id: "m1",
+      author: { id: "u2", name: "Bea" },
+    });
+  });
+
+  it("flags someone else's message in a server channel to its moderators (GEL-136)", async () => {
+    useReportTarget.setState({ target: null });
+    const bea = {
+      ...message,
+      author: { id: "u2", name: "Bea", avatar_url: null },
+    };
+    const menuOf = async (inServer: boolean) => {
+      const row = rowElement(bea, () => {}, { mine: false, canDelete: false });
+      const screen = await render(
+        <FlagsToModerators.Provider value={inServer}>
+          {row}
+        </FlagsToModerators.Provider>,
+      );
+      await userEvent.click(
+        screen.getByRole("button", { name: "Weitere Aktionen" }),
+      );
+      const menu = page.getByRole("menu", { name: "Nachricht von Bea" });
+      await expect.element(menu).toBeVisible();
+      return { screen, menu };
+    };
+    // A DM has no moderators: only the operator's report.
+    const dm = await menuOf(false);
+    await expect
+      .element(dm.menu.getByRole("menuitem", { name: "Nachricht melden" }))
+      .toBeVisible();
+    await expect
+      .element(dm.menu.getByRole("menuitem", { name: "An Moderation melden" }))
+      .not.toBeInTheDocument();
+    await dm.screen.unmount();
+
+    const channel = await menuOf(true);
+    await expect
+      .element(channel.menu.getByRole("menuitem", { name: "Nachricht melden" }))
+      .toBeVisible();
+    await userEvent.click(
+      channel.menu.getByRole("menuitem", { name: "An Moderation melden" }),
+    );
+    expect(useReportTarget.getState().target).toEqual({
+      kind: "flag",
+      id: "m1",
+      author: { id: "u2", name: "Bea" },
+      excerpt: "Treffen wir uns um acht?",
+    });
+  });
+
+  it("offers no report for my own message", async () => {
+    const { more, menu } = await renderRow();
+    await userEvent.click(more);
+    await expect.element(menu).toBeVisible();
+    await expect
+      .element(menu.getByRole("menuitem", { name: "Nachricht melden" }))
+      .not.toBeInTheDocument();
+  });
+
+  it("offers no report in a role preview", async () => {
+    const { more, menu } = await renderRow(
+      { ...message, author: { id: "u2", name: "Ada", avatar_url: null } },
+      { mine: false, readOnly: true },
+    );
+    await userEvent.click(more);
+    await expect.element(menu).toBeVisible();
+    await expect
+      .element(menu.getByRole("menuitem", { name: "Nachricht melden" }))
+      .not.toBeInTheDocument();
+  });
+
   it("deletes with the confirmation left on without Shift", async () => {
     const { more, menu, onDelete } = await renderRow();
     await userEvent.click(more);
@@ -291,6 +387,87 @@ describe("message menu", () => {
     await userEvent.click(menu.getByRole("menuitem", { name: "Löschen" }));
     await userEvent.keyboard("{/Shift}");
     expect(onDelete).toHaveBeenCalledExactlyOnceWith(true);
+  });
+});
+
+describe("„Konto sperren“ for a former member (GEL-121)", () => {
+  const bea = {
+    ...message,
+    author: { id: "u2", name: "Bea", avatar_url: null },
+  };
+  /** Bea's message in a server channel whose members are `members`; `ban`
+   * is the moderator's, none for anyone else. */
+  async function openMenu(
+    shown: Message,
+    members: string[],
+    ban: ((author: { id: string; name: string }) => void) | null,
+  ) {
+    const screen = await render(
+      <QueryClientProvider client={new QueryClient()}>
+        <MentionContext.Provider
+          value={{
+            members: members.map((id) => ({ id, name: id })),
+            mentionable: [],
+            roles: [],
+            me: "u1",
+            keywords: true,
+          }}
+        >
+          <BanAuthor.Provider value={ban}>
+            <MessageRow
+              message={shown}
+              continued={false}
+              mine={shown.author.id === "u1"}
+              canSend
+              canReact
+              canDelete
+              onEdit={() => {}}
+              onDelete={() => {}}
+            />
+          </BanAuthor.Provider>
+        </MentionContext.Provider>
+      </QueryClientProvider>,
+    );
+    await userEvent.click(
+      screen.getByRole("button", { name: "Weitere Aktionen" }),
+    );
+    const menu = page.getByRole("menu", {
+      name: `Nachricht von ${shown.author.name}`,
+    });
+    await expect.element(menu).toBeVisible();
+    return menu;
+  }
+  const entry = { name: "Konto sperren" } as const;
+
+  it("bans the author who left the server", async () => {
+    const ban = vi.fn();
+    const menu = await openMenu(bea, ["u1"], ban);
+    await userEvent.click(menu.getByRole("menuitem", entry));
+    expect(ban).toHaveBeenCalledExactlyOnceWith({ id: "u2", name: "Bea" });
+  });
+
+  it("is not offered for a member's message", async () => {
+    const menu = await openMenu(bea, ["u1", "u2"], vi.fn());
+    await expect
+      .element(menu.getByRole("menuitem", { name: "Nachricht melden" }))
+      .toBeVisible();
+    await expect
+      .element(menu.getByRole("menuitem", entry))
+      .not.toBeInTheDocument();
+  });
+
+  it("is not offered to someone who does not moderate", async () => {
+    const menu = await openMenu(bea, ["u1"], null);
+    await expect
+      .element(menu.getByRole("menuitem", entry))
+      .not.toBeInTheDocument();
+  });
+
+  it("is not offered for my own message", async () => {
+    const menu = await openMenu(message, [], vi.fn());
+    await expect
+      .element(menu.getByRole("menuitem", entry))
+      .not.toBeInTheDocument();
   });
 });
 
@@ -512,6 +689,84 @@ describe("reactions (GEL-181)", () => {
     );
     await expect.element(dialog).not.toBeInTheDocument();
     expect(sent.api).toHaveBeenCalledTimes(2);
+  });
+});
+
+describe("removing others' reactions (GEL-149)", () => {
+  beforeEach(() => {
+    sent.api.mockReset();
+    // A request that stays open.
+    sent.api.mockImplementation(() => new Promise(() => {}));
+  });
+
+  const reacted: Message = {
+    ...message,
+    author: { id: "u2", name: "Bob", avatar_url: null },
+    reactions: [{ emoji: "😀", user_ids: ["u2", "u3"] }],
+  };
+  const named = (props: RowProps) => (
+    <MentionContext.Provider
+      value={{
+        members: [
+          { id: "u2", name: "Bob" },
+          { id: "u3", name: "Cleo" },
+        ],
+        mentionable: [],
+        roles: [],
+        me: "u1",
+        keywords: false,
+      }}
+    >
+      {rowElement(reacted, () => {}, { mine: false, ...props })}
+    </MentionContext.Provider>
+  );
+  const chip = () => page.getByRole("button", { name: /^😀/ });
+  const reactionMenu = page.getByRole("menu", { name: "Reaktionen 😀" });
+
+  it("a right click on a chip lists who reacted; „Entfernen“ takes one person's reaction away", async () => {
+    await render(named({ canModerate: true }));
+    await userEvent.click(chip(), { button: "right" });
+    await expect.element(reactionMenu).toBeVisible();
+    // Not the message's own menu as well.
+    await expect
+      .element(page.getByRole("menu", { name: "Nachricht von Bob" }))
+      .not.toBeInTheDocument();
+    const entries = reactionMenu.getByRole("menuitem");
+    expect(entries.elements().map((entry) => entry.textContent)).toEqual([
+      "Alle 😀-Reaktionen entfernen",
+      "BobEntfernen",
+      "CleoEntfernen",
+    ]);
+    await userEvent.click(reactionMenu.getByRole("menuitem", { name: /Cleo/ }));
+    expect(sent.api).toHaveBeenCalledTimes(1);
+    expect(sent.api.mock.calls[0]).toEqual([
+      "/messages/m1/reactions/%F0%9F%98%80/users/u3",
+      { method: "DELETE" },
+    ]);
+    // At once, before the answer: only Bob's is left.
+    await expect.element(chip()).toHaveAccessibleName("😀: 1 Reaktion");
+  });
+
+  it("„Alle 😀-Reaktionen entfernen“ takes the whole chip away", async () => {
+    await render(named({ canModerate: true }));
+    await userEvent.click(chip(), { button: "right" });
+    await userEvent.click(
+      reactionMenu.getByRole("menuitem", {
+        name: "Alle 😀-Reaktionen entfernen",
+      }),
+    );
+    expect(sent.api.mock.calls[0]).toEqual([
+      "/messages/m1/reactions/%F0%9F%98%80/all",
+      { method: "DELETE" },
+    ]);
+    await expect.element(chip()).not.toBeInTheDocument();
+  });
+
+  it("without „Nachrichten verwalten“ a right click opens no reaction menu", async () => {
+    await render(named({}));
+    await userEvent.click(chip(), { button: "right" });
+    await expect.element(reactionMenu).not.toBeInTheDocument();
+    expect(sent.api).not.toHaveBeenCalled();
   });
 });
 

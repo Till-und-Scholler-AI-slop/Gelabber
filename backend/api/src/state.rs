@@ -11,7 +11,7 @@ use uuid::Uuid;
 
 use gelabber_shared::ice::{self, IceServer};
 
-use crate::config::{Config, RegistrationMode};
+use crate::config::{Config, OperatorContact, RegistrationMode, StartupWarning};
 use crate::gateway::{ConnTable, EventLog, Gateway, VoiceRoster};
 use crate::gifs::Gifs;
 use crate::limits::{Limiter, Limits};
@@ -86,8 +86,13 @@ pub struct AppState {
     pub public_url: Option<url::Url>,
     /// `API_OPERATOR_EMAILS`, canonical (`operator::access`).
     pub operators: Arc<HashSet<String>>,
+    /// `API_OPERATOR_CONTACT` (`operator::measure`).
+    pub operator_contact: Option<OperatorContact>,
     /// `API_REGISTRATION`.
     pub registration: RegistrationMode,
+    /// [`Config::startup_warnings`]: `main` logs them, `GET /api/operator`
+    /// shows them.
+    pub startup_warnings: Arc<[StartupWarning]>,
     /// Sign-in through OpenID Connect; `None` while it is off.
     pub oidc: Option<Arc<crate::auth::oidc::Oidc>>,
     /// `API_DIRECTORY`: the server directory is on (`directory`).
@@ -102,8 +107,18 @@ pub struct AppState {
     /// Wakes the data export worker (`account::export`).
     pub(crate) account_export: Arc<tokio::sync::Notify>,
     pub(crate) export_worker_started: Arc<AtomicBool>,
+    /// `API_ACCOUNT_RETENTION_DAYS`: unused accounts are deleted after this
+    /// many days (`account::retention`); `None` keeps them.
+    pub account_retention_days: Option<u32>,
+    pub(crate) retention_worker_started: Arc<AtomicBool>,
     /// The sweeper of the public feedback form (`feedback::public`).
     pub(crate) feedback_worker_started: Arc<AtomicBool>,
+    /// The sweeper of old server audit entries (`servers::audit`).
+    pub(crate) audit_worker_started: Arc<AtomicBool>,
+    /// The operators' report mails (`operator::report_mail`).
+    pub(crate) report_mail_worker_started: Arc<AtomicBool>,
+    /// The end of operator measures (`operator::measure`).
+    pub(crate) measure_worker_started: Arc<AtomicBool>,
     pub(crate) presence_worker_started: Arc<AtomicBool>,
     /// How long one media ticket keeps the session's media authority
     /// renewed (`media::MEDIA_DEMAND`).
@@ -137,6 +152,9 @@ pub struct Workers {
     pub account_purge: Option<Duration>,
     /// Data exports and their retention (`account::export`), between wakes.
     pub account_export: Option<Duration>,
+    /// Warnings and deletions of unused accounts (`account::retention`).
+    /// Off as well while `API_ACCOUNT_RETENTION_DAYS` is unset.
+    pub account_retention: Option<Duration>,
     /// Link preview jobs, and the sweep of old previews at this interval
     /// (`previews`). Off as well while previews are off.
     pub link_previews: Option<Duration>,
@@ -148,6 +166,14 @@ pub struct Workers {
     /// Sweep of the public feedback form's pending entries
     /// (`feedback::public`).
     pub feedback_sweep: Option<Duration>,
+    /// Removal of server audit entries older than 90 days
+    /// (`servers::audit`).
+    pub audit_sweep: Option<Duration>,
+    /// The trailing report mails to operators (`operator::report_mail`).
+    pub report_mail: Option<Duration>,
+    /// The end of blocks, delistings and disablings whose end date passed
+    /// (`operator::measure`).
+    pub measure_expiry: Option<Duration>,
 }
 
 impl Workers {
@@ -159,10 +185,14 @@ impl Workers {
             pictures: None,
             account_purge: None,
             account_export: None,
+            account_retention: None,
             link_previews: None,
             presence_modes: None,
             last_call: None,
             feedback_sweep: None,
+            audit_sweep: None,
+            report_mail: None,
+            measure_expiry: None,
         }
     }
 }
@@ -175,10 +205,14 @@ impl Default for Workers {
             pictures: Some(crate::attachments::media::TICK),
             account_purge: Some(crate::account::deletion::TICK),
             account_export: Some(crate::account::export::TICK),
+            account_retention: Some(crate::account::retention::TICK),
             link_previews: Some(crate::previews::SWEEP_EVERY),
             presence_modes: Some(crate::presence::SWEEP_EVERY),
             last_call: Some(crate::push::last_call::SWEEP_EVERY),
             feedback_sweep: Some(crate::feedback::public::SWEEP_EVERY),
+            audit_sweep: Some(crate::servers::audit::SWEEP_EVERY),
+            report_mail: Some(crate::operator::report_mail::SWEEP_EVERY),
+            measure_expiry: Some(crate::operator::measure::SWEEP_EVERY),
         }
     }
 }
@@ -194,10 +228,14 @@ pub enum Worker {
     Pictures,
     AccountPurge,
     AccountExport,
+    AccountRetention,
     PreviewSweep,
     PresenceModes,
     LastCall,
     FeedbackSweep,
+    AuditSweep,
+    ReportMail,
+    MeasureExpiry,
 }
 
 /// The background workers that finished a pass in this process; a pass
@@ -359,7 +397,9 @@ impl AppState {
             mail,
             public_url: config.public_url.clone(),
             operators: Arc::new(config.operators.clone()),
+            operator_contact: config.operator_contact.clone(),
             registration: config.registration,
+            startup_warnings: config.startup_warnings().into(),
             oidc,
             directory: config.directory,
             account_purge: Arc::new(tokio::sync::Notify::new()),
@@ -368,7 +408,12 @@ impl AppState {
             export_max_bytes: config.export_max_bytes,
             account_export: Arc::new(tokio::sync::Notify::new()),
             export_worker_started: Arc::new(AtomicBool::new(false)),
+            account_retention_days: config.account_retention_days,
+            retention_worker_started: Arc::new(AtomicBool::new(false)),
             feedback_worker_started: Arc::new(AtomicBool::new(false)),
+            audit_worker_started: Arc::new(AtomicBool::new(false)),
+            report_mail_worker_started: Arc::new(AtomicBool::new(false)),
+            measure_worker_started: Arc::new(AtomicBool::new(false)),
             presence_worker_started: Arc::new(AtomicBool::new(false)),
             media_demand: crate::media::MEDIA_DEMAND,
             server_lock_wait: crate::servers::membership::SERVER_LOCK_WAIT,

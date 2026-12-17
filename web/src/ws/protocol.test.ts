@@ -124,6 +124,18 @@ describe("ws protocol", () => {
     });
   });
 
+  it("accepts the reports' account frames (GEL-136)", () => {
+    expect(decode('{"op":"fl","s":"srv","n":2}')).toEqual({
+      op: "fl",
+      s: "srv",
+      n: 2,
+    });
+    expect(decode('{"op":"rh","n":{"id":"n1"}}')).toEqual({
+      op: "rh",
+      n: { id: "n1" },
+    });
+  });
+
   it("resumes with last seq and drops duplicates", () => {
     expect(resumeFrame({ s: "srv", c: "ch" }, 9)).toEqual({
       op: "s",
@@ -179,6 +191,15 @@ describe("ws protocol", () => {
       },
       // The operator's notice changed (GEL-308).
       { op: "nt" },
+      // What waits for the operators changed (GEL-172).
+      { op: "oc" },
+      // An official message from the operators, or their read state
+      // (GEL-191).
+      { op: "om" },
+      {
+        op: "om",
+        m: { id: "m1", content: "Hallo", created_at: "2026-12-16T10:00:00Z" },
+      },
       // The call moved to another device of the account (GEL-304).
       { op: "vm", s: "srv", c: "voice" },
     ])

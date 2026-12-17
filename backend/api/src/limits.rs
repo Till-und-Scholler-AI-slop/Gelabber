@@ -32,6 +32,8 @@ use axum::middleware::Next;
 use axum::response::Response;
 use uuid::Uuid;
 
+use crate::attachments::validate::AttachmentLimits;
+
 use crate::auth::session;
 use crate::cookies::{self, SESSION_COOKIE};
 use crate::error::ApiError;
@@ -156,6 +158,8 @@ pub struct Limits {
     pub msg_per_min: u32,
     pub upload_per_hour: u32,
     pub upload_bytes_per_day: u64,
+    /// Largest file and message (`API_ATTACHMENT_MAX_MB`, GEL-614).
+    pub attachments: AttachmentLimits,
     /// Failed password checks per account and guesser within
     /// [`LOGIN_FAILURE_WINDOW`]; `0` turns this count off.
     pub login_failures_per_account: u32,
@@ -194,6 +198,7 @@ impl Default for Limits {
             msg_per_min: MSG_PER_MIN,
             upload_per_hour: UPLOAD_PER_HOUR,
             upload_bytes_per_day: UPLOAD_BYTES_PER_DAY,
+            attachments: AttachmentLimits::default(),
             login_failures_per_account: LOGIN_FAILURES_PER_ACCOUNT,
             login_failures_ceiling: LOGIN_FAILURES_ACCOUNT_CEILING,
             gif_per_min: GIF_PER_MIN,

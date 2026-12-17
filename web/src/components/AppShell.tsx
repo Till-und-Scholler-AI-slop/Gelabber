@@ -16,6 +16,8 @@ import { useBlocksBridge } from "../blocks/queries.ts";
 import { useFriendsBridge } from "../friends/queries.ts";
 import { NoticeBanner } from "../notice/NoticeBanner.tsx";
 import { useNoticeBridge } from "../notice/queries.ts";
+import { useOperatorBridge } from "../operator/queries.ts";
+import { useOperatorInboxBridge } from "../operatorMessages/queries.ts";
 import { FeedbackDialog } from "../feedback/FeedbackDialog.tsx";
 import { FloatingLiveHost } from "../voice/FloatingLiveHost.tsx";
 import { useVoice } from "../voice/session.ts";
@@ -50,6 +52,8 @@ import { SessionRecoveryNotice } from "./SessionRecoveryNotice.tsx";
 import { useT } from "../i18n/catalog.ts";
 import { shell } from "../i18n/catalogs/shell.ts";
 import { useOutbox } from "../messages/queries.ts";
+import { ReportHost } from "../reports/ReportDialog.tsx";
+import { useReportBridge } from "../reports/queries.ts";
 
 function AuthenticatedRealtime() {
   useAuthenticatedSubscriptions();
@@ -61,6 +65,9 @@ function AuthenticatedRealtime() {
   useFriendsBridge();
   useBlocksBridge();
   useNoticeBridge();
+  useOperatorBridge();
+  useOperatorInboxBridge();
+  useReportBridge();
   return null;
 }
 
@@ -155,6 +162,7 @@ export function AppShell() {
         <NotificationSettingsHost key={`notifications-${user.id}`} />
       ) : null}
       {user ? <InvitePromptHost /> : null}
+      {user ? <ReportHost key={`report-${user.id}`} /> : null}
       {user ? <FeedbackDialog key={`feedback-${user.id}`} /> : null}
       {user ? <FloatingLiveHost shownChannel={shownChannel} /> : null}
       {user ? <VoiceSessionControls /> : null}

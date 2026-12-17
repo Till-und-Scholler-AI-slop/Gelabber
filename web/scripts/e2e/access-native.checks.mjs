@@ -128,12 +128,20 @@ test("actual heldMedia hung getStats is phase-labelled, quarantined, never fabri
   assert.equal(r.evaluates(), count);
   assert.equal(r.closes(), 1);
 });
-test("actual heldMedia pending outer evaluate cannot bypass quarantine or trigger a second probe", async () => {
+test("actual heldMedia pending outer evaluate cannot bypass quarantine or trigger a second probe", async (t) => {
+  // A mocked clock: the 5 ms budget expires only when the test ticks it, so a
+  // slow runner cannot expire it before heldMedia asks the page.
+  t.mock.timers.enable({ apis: ["Date", "setTimeout"], now: Date.now() });
   const r = actorFor(() => Promise.resolve(report(5)), true);
-  await assert.rejects(
-    deadlineProbe(() => heldMedia(r.actor), Date.now() + 5),
-    NativeInterfaceFailure,
-  );
+  const probe = deadlineProbe(() => heldMedia(r.actor), Date.now() + 5);
+  probe.catch(() => {});
+  for (let i = 0; i < 20; i++) await Promise.resolve();
+  assert.equal(r.evaluates(), 1, "heldMedia did not ask the page");
+  t.mock.timers.tick(5);
+  await assert.rejects(probe, NativeInterfaceFailure);
+  // The real clock again: a page that escaped quarantine is asked again and
+  // fails on its own deadline instead of hanging the test.
+  t.mock.timers.reset();
   await assert.rejects(
     heldMedia(r.actor),
     (e) => e.metrics.stage === "page-quarantined",

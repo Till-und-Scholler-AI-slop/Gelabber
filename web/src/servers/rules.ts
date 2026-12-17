@@ -1,7 +1,7 @@
 // Client-side mirror of `backend/api/src/servers/validate.rs`.
 
 import type { FieldCode } from "../api/client.ts";
-import type { ChannelKind } from "./types.ts";
+import type { ChannelKind, ServerSafetyInput } from "./types.ts";
 
 export const SERVER_NAME_MAX = 100;
 
@@ -15,6 +15,20 @@ export function validateName(raw: string): FieldCode | null {
   if (value.length === 0) return "required";
   if (chars(value) > SERVER_NAME_MAX) return "too_long";
   if (CONTROL.test(value)) return "invalid";
+  return null;
+}
+
+/** The longest reason of a kick or ban, in characters (GEL-140). */
+export const REASON_MAX = 500;
+
+/** A kick's or ban's reason, as `audit::reason` checks it: optional,
+ * trimmed, no control characters but line breaks and tabs. */
+export function validateReason(raw: string): FieldCode | null {
+  const value = raw.trim();
+  if (chars(value) > REASON_MAX) return "too_long";
+  // eslint-disable-next-line no-control-regex
+  if (/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f-\u009f]/.test(value))
+    return "invalid";
   return null;
 }
 
@@ -87,4 +101,66 @@ export function validateRoleName(
   )
     return "taken";
   return null;
+}
+
+/** The Safety form as typed (GEL-154): the limit as text, one word a
+ * line; the waiting period and account age (GEL-157) as chosen. */
+export type SafetyForm = {
+  mention_limit: string;
+  blocked_name_words: string;
+  wait_minutes: ServerSafetyInput["wait_minutes"];
+  min_account_age_days: ServerSafetyInput["min_account_age_days"];
+};
+
+export function safetyFormOf(safety: ServerSafetyInput): SafetyForm {
+  return {
+    mention_limit:
+      safety.mention_limit === null ? "" : String(safety.mention_limit),
+    blocked_name_words: safety.blocked_name_words.join("\n"),
+    wait_minutes: safety.wait_minutes,
+    min_account_age_days: safety.min_account_age_days,
+  };
+}
+
+/**
+ * What the Safety form saves, as `server_safety` stores it: the words
+ * trimmed and lower-case, without empty lines or repeats, in order. Or the
+ * codes of the fields that keep it from saving.
+ */
+export function safetyInput(
+  form: SafetyForm,
+):
+  | { input: ServerSafetyInput; errors?: never }
+  | { errors: Partial<Record<keyof SafetyForm, FieldCode>> } {
+  const errors: Partial<Record<keyof SafetyForm, FieldCode>> = {};
+  const limit = form.mention_limit.trim();
+  const mention_limit = limit === "" ? null : Number(limit);
+  if (
+    mention_limit !== null &&
+    !(/^\d+$/.test(limit) && mention_limit >= 5 && mention_limit <= 100)
+  )
+    errors.mention_limit = "invalid";
+  const words = [
+    ...new Set(
+      form.blocked_name_words
+        .split("\n")
+        .map((word) => word.trim().toLowerCase())
+        .filter((word) => word.length > 0),
+    ),
+  ];
+  if (words.length > 100) errors.blocked_name_words = "too_many";
+  else if (words.some((word) => chars(word) > 32))
+    errors.blocked_name_words = "too_long";
+  else if (words.some((word) => ROLE_CONTROL.test(word)))
+    errors.blocked_name_words = "invalid";
+  return Object.keys(errors).length > 0
+    ? { errors }
+    : {
+        input: {
+          mention_limit,
+          blocked_name_words: words,
+          wait_minutes: form.wait_minutes,
+          min_account_age_days: form.min_account_age_days,
+        },
+      };
 }

@@ -9,6 +9,8 @@ mod conversations;
 mod directory;
 mod gateway;
 mod messages;
+mod operator;
+mod reports;
 mod servers;
 mod session;
 mod voice;

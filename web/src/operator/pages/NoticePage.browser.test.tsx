@@ -18,6 +18,9 @@ vi.mock("../../notice/queries.ts", () => ({
   useNotice: () => ({ data: fixture.notice, isError: false }),
   useNoticeRefresh: () => fixture.refresh,
 }));
+vi.mock("../queries.ts", () => ({
+  useOperatorOverview: () => ({ data: undefined }),
+}));
 vi.mock("../../components/confirm.ts", () => ({
   confirmAction: fixture.confirm,
 }));

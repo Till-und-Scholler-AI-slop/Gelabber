@@ -2,7 +2,7 @@ import { ChevronIcon } from "../components/Icons.tsx";
 import { useT } from "../i18n/catalog.ts";
 import { pwa } from "../i18n/catalogs/pwa.ts";
 import { DesktopApp } from "./DesktopApp.tsx";
-import { DESKTOP_PLATFORM_LABEL } from "./desktopApp.ts";
+import { DESKTOP_PLATFORM_LABEL } from "./desktopRelease.ts";
 import {
   promptInstallation,
   useInstallation,

@@ -1,11 +1,14 @@
 import { useState } from "react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 
-import { stampHolds, takeStamp } from "../auth/scope.ts";
+import { stampHolds, takeStamp, type ScopeStamp } from "../auth/scope.ts";
 import { useSession } from "../auth/session.ts";
 import { useReducedMotion } from "../interface/useReducedMotion.ts";
 import { recordEmojiUse } from "../messages/emojiUsage.ts";
-import { reactionMutationOptions } from "../messages/reactions.ts";
+import {
+  reactionMutationOptions,
+  removalMutationOptions,
+} from "../messages/reactions.ts";
 import type { Message } from "../messages/types.ts";
 
 /** The viewer's reaction to one message, shared by its chips, the toolbar
@@ -16,13 +19,20 @@ export function useReaction(message: Message, canReact: boolean) {
   const mutation = useMutation(
     reactionMutationOptions(client, message.channel_id, message.id),
   );
-  const intent =
-    mutation.isPending &&
-    mutation.variables &&
-    stampHolds(mutation.variables.scope)
-      ? mutation.variables
+  const removing = useMutation(
+    removalMutationOptions(client, message.channel_id, message.id),
+  );
+  // A request of this session still open.
+  const pending = <T extends { scope: ScopeStamp }>(state: {
+    isPending: boolean;
+    variables?: T;
+  }) =>
+    state.isPending && state.variables && stampHolds(state.variables.scope)
+      ? state.variables
       : undefined;
-  const busy = Boolean(intent);
+  const intent = pending(mutation);
+  const removal = pending(removing);
+  const busy = Boolean(intent || removal);
   // The chip of a reaction the viewer just added pops once (ReactionBar).
   const reduced = useReducedMotion();
   const [popped, setPopped] = useState<string | null>(null);
@@ -35,6 +45,13 @@ export function useReaction(message: Message, canReact: boolean) {
     if (add) recordEmojiUse(emoji, "reaction");
     setPopped(add && !reduced ? emoji : null);
     return scope;
+  };
+  /** A moderator takes `emoji` off: `of` one person's, or `null` for
+   *  everyone's (GEL-149). */
+  const remove = (emoji: string, of: string | null) => {
+    const scope = takeStamp();
+    if (!scope || scope.userId !== userId || busy) return;
+    removing.mutate({ emoji, of, scope });
   };
   /** Adds `emoji`, or takes the viewer's own one back. */
   const toggle = (emoji: string) =>
@@ -52,8 +69,10 @@ export function useReaction(message: Message, canReact: boolean) {
   return {
     userId,
     intent,
+    removal,
     busy,
     react,
+    remove,
     toggle,
     picking,
     setPicking,

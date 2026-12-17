@@ -23,13 +23,13 @@ services:
     restart: unless-stopped
 
   web:
-    image: ${GELABBER_WEB_IMAGE:-ghcr.io/till-und-scholler-ai-slop/gelabber/web:v0.19.0}
+    image: ${GELABBER_WEB_IMAGE:-ghcr.io/till-und-scholler-ai-slop/gelabber/web:v0.20.0}
     pull_policy: missing
     build:
       context: ../../web
       dockerfile: Dockerfile
       tags:
-        - gelabber/web:v0.19.0
+        - gelabber/web:v0.20.0
     environment:
       # The same values as the API's: the app shell's Content-Security-Policy
       # allows uploads and attachments on this origin only (#288), or on the
@@ -46,8 +46,6 @@ services:
       GELABBER_OPERATOR_PHONE: ${GELABBER_OPERATOR_PHONE:-}
       GELABBER_CONTENT_RESPONSIBLE: ${GELABBER_CONTENT_RESPONSIBLE:-}
       GELABBER_REPORT_EMAIL: ${GELABBER_REPORT_EMAIL:-}
-      GELABBER_CONTACT_EMAIL: ${GELABBER_CONTACT_EMAIL:-}
-      GELABBER_INVITE_REQUEST: ${GELABBER_INVITE_REQUEST:-}
       GELABBER_SOURCE_URL: ${GELABBER_SOURCE_URL:-}
       GELABBER_OPERATOR_GUIDE_URL: ${GELABBER_OPERATOR_GUIDE_URL:-}
       # The status page the app links while the server does not answer.
@@ -64,13 +62,13 @@ services:
     restart: unless-stopped
 
   api:
-    image: ${GELABBER_API_IMAGE:-ghcr.io/till-und-scholler-ai-slop/gelabber/api:v0.19.0}
+    image: ${GELABBER_API_IMAGE:-ghcr.io/till-und-scholler-ai-slop/gelabber/api:v0.20.0}
     pull_policy: missing
     build:
       context: ../..
       dockerfile: backend/api/Dockerfile
       tags:
-        - gelabber/api:v0.19.0
+        - gelabber/api:v0.20.0
     environment:
       API_ADDR: 0.0.0.0:8080
       DATABASE_URL: postgres://${POSTGRES_USER:-gelabber}:${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env (see deploy/README.md)}@postgres:5432/${POSTGRES_DB:-gelabber}
@@ -132,6 +130,7 @@ services:
       API_RATE_LOGIN_FAILURES_PER_ACCOUNT: ${API_RATE_LOGIN_FAILURES_PER_ACCOUNT:-}
       API_RATE_LOGIN_FAILURES_ACCOUNT_CEILING: ${API_RATE_LOGIN_FAILURES_ACCOUNT_CEILING:-}
       API_UPLOAD_QUOTA_BYTES_PER_DAY: ${API_UPLOAD_QUOTA_BYTES_PER_DAY:-}
+      API_ATTACHMENT_MAX_MB: ${API_ATTACHMENT_MAX_MB:-}
       API_READY_TIMEOUT_MS: ${API_READY_TIMEOUT_MS:-}
       API_WS_HEARTBEAT_MS: ${API_WS_HEARTBEAT_MS:-}
       API_WS_DEAD_MS: ${API_WS_DEAD_MS:-}
@@ -150,6 +149,7 @@ services:
       RUST_LOG: ${RUST_LOG:-}
       # Operators of this instance and who may register (deploy/README.md, "Betrieb").
       API_OPERATOR_EMAILS: ${API_OPERATOR_EMAILS:-}
+      API_OPERATOR_CONTACT: ${API_OPERATOR_CONTACT:-}
       API_REGISTRATION: ${API_REGISTRATION:-open}
       # Sign-in with Google (deploy/README.md); both client values empty: off.
       OIDC_GOOGLE_CLIENT_ID: ${OIDC_GOOGLE_CLIENT_ID:-}
@@ -161,6 +161,8 @@ services:
       API_EXPORT_RETENTION_HOURS: ${API_EXPORT_RETENTION_HOURS:-}
       # Largest export archive in bytes; empty: 10737418240 (10 GiB).
       API_EXPORT_MAX_BYTES: ${API_EXPORT_MAX_BYTES:-}
+      # Days after which unused accounts are deleted, at least 365; empty: never.
+      API_ACCOUNT_RETENTION_DAYS: ${API_ACCOUNT_RETENTION_DAYS:-}
     expose:
       - "8080"
     depends_on:
@@ -173,13 +175,13 @@ services:
     restart: unless-stopped
 
   media:
-    image: ${GELABBER_MEDIA_IMAGE:-ghcr.io/till-und-scholler-ai-slop/gelabber/media:v0.19.0}
+    image: ${GELABBER_MEDIA_IMAGE:-ghcr.io/till-und-scholler-ai-slop/gelabber/media:v0.20.0}
     pull_policy: missing
     build:
       context: ../..
       dockerfile: backend/media/Dockerfile
       tags:
-        - gelabber/media:v0.19.0
+        - gelabber/media:v0.20.0
     environment:
       MEDIA_ADDR: 0.0.0.0:8081
       REDIS_URL: redis://redis:6379

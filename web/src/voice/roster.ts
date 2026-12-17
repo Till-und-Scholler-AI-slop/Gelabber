@@ -11,7 +11,20 @@ export type VoiceFlags = {
   channelId: string;
   muted: boolean;
   deafened: boolean;
+  /** A moderator muted, deafened them for everyone (GEL-145); their own
+   * choice is `muted` and `deafened`. Absent: no. */
+  modMuted?: boolean;
+  modDeafened?: boolean;
 };
+
+type FlagPatch = Partial<Omit<VoiceFlags, "channelId">>;
+
+const sameFlags = (a: VoiceFlags, b: VoiceFlags) =>
+  a.channelId === b.channelId &&
+  a.muted === b.muted &&
+  a.deafened === b.deafened &&
+  (a.modMuted ?? false) === (b.modMuted ?? false) &&
+  (a.modDeafened ?? false) === (b.modDeafened ?? false);
 
 export type LiveKind = "s";
 /** What one person is live with. */
@@ -54,7 +67,7 @@ export function applyVoiceJoin(
   serverId: string,
   userId: string,
   channelId: string,
-  flags?: { muted?: boolean; deafened?: boolean },
+  flags?: FlagPatch,
 ): void {
   useVoiceRoster.setState((state) => {
     const current = state.byServer[serverId] ?? {};
@@ -63,13 +76,10 @@ export function applyVoiceJoin(
       channelId,
       muted: flags?.muted ?? prev?.muted ?? false,
       deafened: flags?.deafened ?? prev?.deafened ?? false,
+      modMuted: flags?.modMuted ?? prev?.modMuted ?? false,
+      modDeafened: flags?.modDeafened ?? prev?.modDeafened ?? false,
     };
-    if (
-      prev &&
-      prev.channelId === next.channelId &&
-      prev.muted === next.muted &&
-      prev.deafened === next.deafened
-    ) {
+    if (prev && sameFlags(prev, next)) {
       return state;
     }
     return {
@@ -243,17 +253,13 @@ export function applyLiveEnd(
   });
 }
 
-function patchFlags(
-  serverId: string,
-  userId: string,
-  patch: Partial<Pick<VoiceFlags, "muted" | "deafened">>,
-): void {
+function patchFlags(serverId: string, userId: string, patch: FlagPatch): void {
   useVoiceRoster.setState((state) => {
     const current = state.byServer[serverId] ?? {};
     const prev = current[userId];
     if (!prev) return state;
     const next = { ...prev, ...patch };
-    if (prev.muted === next.muted && prev.deafened === next.deafened) {
+    if (sameFlags(prev, next)) {
       return state;
     }
     return {
@@ -312,6 +318,8 @@ export function applyVoiceSnap(serverId: string, entries: VoiceEntry[]): void {
       channelId: entry.c,
       muted: entry.m === true,
       deafened: entry.d === true,
+      modMuted: entry.sm === true,
+      modDeafened: entry.sd === true,
     };
   }
   // `live` keeps the order people went live in, not the snapshot's.
@@ -351,6 +359,8 @@ export function applyVoiceSig(event: SigEvent): void {
       applyVoiceJoin(event.s, userId, channelId, {
         muted: event.m,
         deafened: event.d,
+        modMuted: event.sm === true,
+        modDeafened: event.sd === true,
       });
       return;
     case "l":
@@ -361,6 +371,12 @@ export function applyVoiceSig(event: SigEvent): void {
       return;
     case "d":
       applyVoiceDeafen(event.s, userId, event.on === true);
+      return;
+    case "sm":
+      patchFlags(event.s, userId, { modMuted: event.on === true });
+      return;
+    case "sd":
+      patchFlags(event.s, userId, { modDeafened: event.on === true });
       return;
     case "p":
       if (event.k === "s") applyLiveStart(event.s, channelId, userId, event.k);

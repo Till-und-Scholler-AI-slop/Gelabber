@@ -8,9 +8,7 @@ use crate::common;
 
 use std::time::Duration;
 
-use axum::http::header::USER_AGENT;
 use axum::http::{Method, StatusCode};
-use gelabber_api::client_version::{SERVER_VERSION, minor_of};
 use gelabber_api::{AppState, EventKind, publish_channel};
 use gelabber_shared::ticket::member_authority_key;
 use serde_json::{Value, json};
@@ -2586,42 +2584,131 @@ async fn without_view_channels_a_member_sees_no_channel(pool: PgPool) {
     subscribe(&mut ws, sid, text).await;
 }
 
-/// GEL-103: a desktop app before v0.19 does not know `view_channels` and
-/// leaves it out of every set it sends. The server keeps the stored flag, so
-/// such an app's change hides no channel; a current app means what it sends.
+/// The action and target name of each entry, newest first.
+fn logged(entries: &[Value]) -> Vec<(String, String)> {
+    entries
+        .iter()
+        .map(|e| {
+            (
+                e["action"].as_str().unwrap().to_owned(),
+                e["target"]["name"].as_str().unwrap().to_owned(),
+            )
+        })
+        .collect()
+}
+
+fn pairs(list: &[(&str, &str)]) -> Vec<(String, String)> {
+    list.iter()
+        .map(|(a, b)| ((*a).to_owned(), (*b).to_owned()))
+        .collect()
+}
+
+/// Every channel and category route writes its entry to the server's audit
+/// log (GEL-140): edits with the fields they changed, roles and members by
+/// name; a refused request writes none.
 #[sqlx::test]
-async fn an_app_before_view_channels_keeps_the_stored_flag(pool: PgPool) {
+async fn channel_and_category_routes_write_the_audit_log(pool: PgPool) {
     let state = common::state(pool.clone());
     let Team {
         mut ada,
         mut bob,
+        cara,
         sid,
-        text,
         ..
     } = team(&state).await;
-    let (major, minor) = minor_of(SERVER_VERSION).unwrap();
-    let agent = format!("Gelabber-Desktop/{major}.{}.0 (linux)", minor - 1);
-    let path = format!("/api/servers/{sid}");
-    let body = json!({"member_permissions": ["send_messages"]});
+    let mods = role(&mut ada, sid, "Mods").await;
 
+    let res = create_channel(&mut bob, sid, json!({"name": "heimlich", "kind": "text"})).await;
+    assert_eq!(res.status, StatusCode::FORBIDDEN, "{}", res.body);
+    let res = create_channel(&mut ada, sid, json!({"name": " ", "kind": "text"})).await;
+    assert_eq!(res.status, StatusCode::UNPROCESSABLE_ENTITY, "{}", res.body);
+
+    let cat = category(&mut ada, sid, "Info").await;
     let res = ada
-        .send_with(Method::PATCH, &path, Some(body.clone()), |req| {
-            *req = std::mem::take(req).header(USER_AGENT, agent);
-        })
+        .send(
+            Method::PATCH,
+            &format!("/api/categories/{cat}"),
+            Some(json!({"name": "News", "role_ids": [mods]})),
+        )
         .await;
     assert_eq!(res.status, StatusCode::OK, "{}", res.body);
-    assert!(
-        res.body["member_permissions"]
-            .as_array()
-            .unwrap()
-            .contains(&json!("view_channels")),
-        "{}",
-        res.body
-    );
-    assert!(has(&detail(&mut bob, sid).await["channels"], text));
-
-    let res = ada.send(Method::PATCH, &path, Some(body)).await;
+    // Without a list or category: the route's path without the lock.
+    let res = create_channel(&mut ada, sid, json!({"name": "plaudern", "kind": "text"})).await;
+    assert_eq!(res.status, StatusCode::CREATED, "{}", res.body);
+    let plain = id(&res.body["id"]);
+    let inside = channel_in(&mut ada, sid, "neu", cat, json!([])).await;
+    // Name and category alone: again without the lock.
+    let res = ada
+        .send(
+            Method::PATCH,
+            &format!("/api/channels/{plain}"),
+            Some(json!({"name": "chat", "category_id": cat})),
+        )
+        .await;
     assert_eq!(res.status, StatusCode::OK, "{}", res.body);
-    assert_eq!(res.body["member_permissions"], json!(["send_messages"]));
-    assert_eq!(detail(&mut bob, sid).await["channels"], json!([]));
+    let res = ada
+        .send(
+            Method::PATCH,
+            &format!("/api/channels/{plain}"),
+            Some(json!({"member_ids": [cara.user_id()], "send_role_ids": [mods]})),
+        )
+        .await;
+    assert_eq!(res.status, StatusCode::OK, "{}", res.body);
+    let res = apply_access(&mut ada, cat, json!([plain])).await;
+    assert_eq!(res.status, StatusCode::NO_CONTENT, "{}", res.body);
+    for path in [
+        format!("/api/channels/{inside}"),
+        format!("/api/categories/{cat}"),
+    ] {
+        let res = ada.send(Method::DELETE, &path, None).await;
+        assert_eq!(res.status, StatusCode::NO_CONTENT, "{}", res.body);
+    }
+
+    let server = sid.to_string();
+    let categories = crate::server_audit::entries(&mut ada, &server, "category").await;
+    assert_eq!(
+        logged(&categories),
+        pairs(&[
+            ("category.delete", "News"),
+            ("category.sync", "News"),
+            ("category.update", "News"),
+            ("category.create", "Info"),
+        ])
+    );
+    assert_eq!(
+        categories[2]["changes"],
+        json!({
+            "name": {"old": "Info", "new": "News"},
+            "limited": {"old": false, "new": true},
+            "roles": {"old": [], "new": ["Mods"]},
+        })
+    );
+    let channels = crate::server_audit::entries(&mut ada, &server, "channel").await;
+    assert_eq!(
+        logged(&channels),
+        pairs(&[
+            ("channel.delete", "neu"),
+            ("channel.update", "chat"),
+            ("channel.update", "chat"),
+            ("channel.create", "neu"),
+            ("channel.create", "plaudern"),
+        ])
+    );
+    assert_eq!(
+        channels[2]["changes"],
+        json!({
+            "name": {"old": "plaudern", "new": "chat"},
+            "category": {"old": null, "new": "News"},
+        })
+    );
+    assert_eq!(
+        channels[1]["changes"],
+        json!({
+            "limited": {"old": false, "new": true},
+            "members": {"old": [], "new": ["cara"]},
+            "send_limited": {"old": false, "new": true},
+            "send_roles": {"old": [], "new": ["Mods"]},
+        })
+    );
+    assert_eq!(channels[4]["target"]["id"], json!(plain.to_string()));
 }

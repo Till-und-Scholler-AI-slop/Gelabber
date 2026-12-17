@@ -62,6 +62,12 @@ export const chat = defineCatalog(
     "link.copy": "Link kopieren",
     "link.copied": "Link kopiert.",
     "link.copyFailed": "Der Link konnte nicht kopiert werden.",
+    // Before a link to another site opens (GEL-161). `domain` is the
+    // domain without "www.".
+    "leave.title": "Gelabber verlassen?",
+    "leave.message": "Dieser Link führt zu einer anderen Website:",
+    "leave.trust": "{domain} immer vertrauen",
+    "leave.open": "Link öffnen",
     "inviteCard.open": "Öffnen",
     "inviteCard.invalid": "Einladung ungültig",
     "inviteCard.loadFailed": "Die Einladung konnte nicht geladen werden.",
@@ -89,6 +95,10 @@ export const chat = defineCatalog(
     "menu.removeReaction": "Reaktion {emoji} entfernen",
     "menu.otherReaction": "Andere Reaktion auswählen",
     "menu.copyText": "Text kopieren",
+    "menu.report": "Nachricht melden",
+    "menu.flag": "An Moderation melden",
+    // A former member's message, for a moderator (GEL-121).
+    "menu.banAccount": "Konto sperren",
     "menu.deleteHint": "Löschen (Umschalt: ohne Nachfrage)",
 
     // Composer.
@@ -168,6 +178,10 @@ export const chat = defineCatalog(
       "Diesen Kanal oder diese Unterhaltung gibt es nicht mehr, oder du hast keinen Zugriff mehr.",
     "send.tooLong": "Die Nachricht ist zu lang.",
     "send.reference": "Referenz: {reference}",
+    // Sent, but an instance cap left mentions out (GEL-154).
+    "send.droppedNamed": "Nur die ersten 100 Erwähnungen wurden gesendet.",
+    "send.droppedEveryone":
+      "@everyone und @here gehen 3-mal in 10 Minuten. Diese Nachricht wurde ohne sie gesendet.",
     "upload.timedOut":
       "Der Upload hat zu lange gedauert und wurde abgebrochen.",
     "upload.aborted": "Der Upload wurde abgebrochen.",
@@ -243,6 +257,10 @@ export const chat = defineCatalog(
     "reactions.namesAndMore": "{names} und {rest} weitere",
     "reactions.notSaved": "Reaktion nicht gespeichert.",
     "reactions.gone": "Die Nachricht gibt es nicht mehr.",
+    "reactions.menuLabel": "Reaktionen {emoji}",
+    "reactions.removeAll": "Alle {emoji}-Reaktionen entfernen",
+    "reactions.remove": "Entfernen",
+    "reactions.notRemoved": "Reaktion nicht entfernt.",
 
     // Mentions and typing.
     "mention.listLabel": "Erwähnen",
@@ -388,6 +406,10 @@ export const chat = defineCatalog(
     "link.copy": "Copy link",
     "link.copied": "Link copied.",
     "link.copyFailed": "Couldn’t copy the link.",
+    "leave.title": "Leave Gelabber?",
+    "leave.message": "This link leads to another site:",
+    "leave.trust": "Always trust {domain}",
+    "leave.open": "Open link",
     "inviteCard.open": "Open",
     "inviteCard.invalid": "Invalid invite",
     "inviteCard.loadFailed": "Couldn’t load the invite.",
@@ -412,6 +434,9 @@ export const chat = defineCatalog(
     "menu.removeReaction": "Remove reaction {emoji}",
     "menu.otherReaction": "Choose another reaction",
     "menu.copyText": "Copy text",
+    "menu.report": "Report message",
+    "menu.flag": "Flag to moderators",
+    "menu.banAccount": "Ban account",
     "menu.deleteHint": "Delete (Shift: without asking)",
 
     "composer.readOnly": "You can’t write in this channel.",
@@ -478,6 +503,9 @@ export const chat = defineCatalog(
       "This channel or conversation no longer exists, or you no longer have access to it.",
     "send.tooLong": "The message is too long.",
     "send.reference": "Reference: {reference}",
+    "send.droppedNamed": "Only the first 100 mentions were sent.",
+    "send.droppedEveryone":
+      "@everyone and @here work 3 times per 10 minutes. This message went out without them.",
     "upload.timedOut": "The upload took too long and was cancelled.",
     "upload.aborted": "The upload was cancelled.",
     "upload.failed": "The upload failed.",
@@ -548,6 +576,10 @@ export const chat = defineCatalog(
     "reactions.namesAndMore": "{names} and {rest} more",
     "reactions.notSaved": "Reaction not saved.",
     "reactions.gone": "That message no longer exists.",
+    "reactions.menuLabel": "{emoji} reactions",
+    "reactions.removeAll": "Remove all {emoji} reactions",
+    "reactions.remove": "Remove",
+    "reactions.notRemoved": "Reaction not removed.",
 
     "mention.listLabel": "Mention",
     "mention.everyone": "All members",

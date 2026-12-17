@@ -211,3 +211,35 @@ async fn icon_changes_reach_members(pool: PgPool) {
         vec![json!({ "k": "a" })]
     );
 }
+
+/// Setting, replacing and removing the icon write their entries to the
+/// server's audit log (GEL-140); a refused upload and removing an icon the
+/// server does not have write none.
+#[sqlx::test(migrations = "./migrations")]
+async fn icon_changes_are_logged(pool: PgPool) {
+    let state = common::state(pool);
+    let mut ada = signed_in(&state, "ada@example.com", "Ada").await;
+    let mut bob = signed_in(&state, "bob@example.com", "Bob").await;
+    let server = create_server(&mut ada).await;
+    join(&mut ada, &mut bob, &server).await;
+    let icon = format!("/api/servers/{server}/icon");
+
+    let (status, body) = put_icon(&mut bob, &server, PNG).await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
+    let res = ada.send(Method::DELETE, &icon, None).await;
+    assert_eq!(res.status, StatusCode::OK, "{}", res.body);
+    for bytes in [PNG, WEBP] {
+        let (status, body) = put_icon(&mut ada, &server, bytes).await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+    }
+    let res = ada.send(Method::DELETE, &icon, None).await;
+    assert_eq!(res.status, StatusCode::OK, "{}", res.body);
+
+    let log = crate::server_audit::entries(&mut ada, &server, "server").await;
+    let actions: Vec<&str> = log.iter().map(|e| e["action"].as_str().unwrap()).collect();
+    assert_eq!(
+        actions,
+        ["server.icon_remove", "server.icon", "server.icon"]
+    );
+    assert!(log.iter().all(|e| e["actor"]["name"] == "Ada"));
+}

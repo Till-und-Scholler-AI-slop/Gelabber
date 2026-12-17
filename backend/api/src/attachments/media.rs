@@ -48,9 +48,12 @@ const DECODE_TIMEOUT: Duration = Duration::from_secs(60);
 const DECODE_ALLOC_MAX: u64 = 320 * 1024 * 1024;
 const ATTEMPTS_MAX: i16 = 5;
 
-/// Whole originals in memory at once while binding: each is at most
-/// 25 MiB (`validate::FILE_SIZE_MAX`).
-static PREPARING: Semaphore = Semaphore::const_new(2);
+/// MiB of whole originals in memory at once while binding. A picture
+/// takes one permit per MiB, but never more than all of them, so binding
+/// holds at most this much, or one picture larger than it alone: the
+/// operator may allow files up to 1 GiB (`validate::AttachmentLimits`).
+const PREPARING_MIB: u32 = 50;
+static PREPARING: Semaphore = Semaphore::const_new(PREPARING_MIB as usize);
 /// One decode at a time. The permit moves into the blocking task, so a
 /// decode past [`DECODE_TIMEOUT`] still holds it until it really ends.
 static DECODING: Semaphore = Semaphore::const_new(1);
@@ -78,6 +81,15 @@ async fn read_all(store: &ObjectStore, key: &str, size: i64) -> Result<Vec<u8>, 
         }
     }
     Ok(bytes)
+}
+
+/// [`PREPARING`]'s permits for a picture of `size` bytes: its MiB rounded
+/// up, at least one and at most all.
+fn preparing_permits(size: i64) -> u32 {
+    let mib = u64::try_from(size).unwrap_or(0).div_ceil(1024 * 1024);
+    u32::try_from(mib)
+        .unwrap_or(u32::MAX)
+        .clamp(1, PREPARING_MIB)
 }
 
 /// What [`prepare`] made of a picture.
@@ -114,7 +126,10 @@ pub async fn prepare(
     content_type: &str,
     size: i64,
 ) -> Result<Prepared, ApiError> {
-    let _permit = PREPARING.acquire().await.expect("never closed");
+    let _permit = PREPARING
+        .acquire_many(preparing_permits(size))
+        .await
+        .expect("never closed");
     let bytes = match read_all(store, object_key, size).await {
         Ok(bytes) => bytes,
         Err(StoreError::NotFound | StoreError::SizeMismatch) => return Err(super::invalid()),
@@ -523,6 +538,20 @@ fn average_colour(picture: &DynamicImage) -> String {
 mod tests {
     use super::*;
     use image::{Rgb, RgbImage, Rgba, RgbaImage};
+
+    /// Two pictures of the old 25 MiB limit still prepare side by side; a
+    /// larger one prepares alone and is never left waiting for permits
+    /// that do not exist.
+    #[test]
+    fn preparing_holds_fifty_mib_or_one_larger_picture() {
+        const MIB: i64 = 1024 * 1024;
+        assert_eq!(preparing_permits(1), 1);
+        assert_eq!(preparing_permits(25 * MIB), 25);
+        assert_eq!(preparing_permits(25 * MIB + 1), 26);
+        assert_eq!(preparing_permits(90 * MIB), PREPARING_MIB);
+        assert_eq!(preparing_permits(1024 * MIB), PREPARING_MIB);
+        assert_eq!(preparing_permits(0), 1);
+    }
 
     fn jpeg(width: u32, height: u32) -> Vec<u8> {
         let picture = RgbImage::from_fn(width, height, |x, _| {

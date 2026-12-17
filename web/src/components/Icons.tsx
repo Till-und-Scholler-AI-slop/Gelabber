@@ -342,6 +342,16 @@ export function SpeakerOffIcon(props: IconProps) {
   );
 }
 
+/** A ban: a circle struck through. */
+export function BanIcon(props: IconProps) {
+  return (
+    <svg {...base(props)}>
+      <circle cx="12" cy="12" r="9" />
+      <path d="m5.6 5.6 12.8 12.8" />
+    </svg>
+  );
+}
+
 export function UsersIcon(props: IconProps) {
   return (
     <svg {...base(props)}>
@@ -522,6 +532,34 @@ export function WarningIcon(props: IconProps) {
   );
 }
 
+/** Two bars: "Beitritte pausieren" (GEL-157). */
+export function PauseIcon(props: IconProps) {
+  return (
+    <svg {...base(props)}>
+      <path d="M9 5v14M15 5v14" />
+    </svg>
+  );
+}
+
+/** A shield: "An Moderation melden" (GEL-136). */
+export function ShieldIcon(props: IconProps) {
+  return (
+    <svg {...base(props)}>
+      <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10Z" />
+    </svg>
+  );
+}
+
+/** A flag on its pole: "Melden". */
+export function FlagIcon(props: IconProps) {
+  return (
+    <svg {...base(props)}>
+      <path d="M4 15s1-1 4-1 5 2 8 2 4-1 4-1V3s-1 1-4 1-5-2-8-2-4 1-4 1z" />
+      <path d="M4 22v-7" />
+    </svg>
+  );
+}
+
 export function ShareIcon(props: IconProps) {
   return (
     <svg {...base(props)}>
@@ -605,6 +643,16 @@ export function CrownIcon(props: IconProps) {
     <svg {...base(props)}>
       <path d="M3 7.5 7.5 11 12 5l4.5 6L21 7.5 19 17H5Z" />
       <path d="M5 20.5h14" />
+    </svg>
+  );
+}
+
+/** A member's running timeout in the member list (GEL-113). */
+export function ClockIcon(props: IconProps) {
+  return (
+    <svg {...base(props)}>
+      <circle cx="12" cy="12" r="9" />
+      <path d="M12 7v5l3 2" />
     </svg>
   );
 }

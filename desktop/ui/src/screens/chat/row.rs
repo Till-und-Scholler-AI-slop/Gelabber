@@ -14,7 +14,7 @@ use uuid::Uuid;
 use super::attachments::{self, Media, MediaAction, Previews};
 use super::content::{self, ContentAction, Laid, Mentions};
 use super::mentions::{self, Member, Suggestion};
-use super::reactions::{self, Chips, Shown};
+use super::reactions::{self, ChipAction, Chips, Shown};
 use super::time;
 use crate::icons::{self, Icon};
 use crate::images::{ImageState, Images, cover_uv};
@@ -135,6 +135,9 @@ pub struct RowCx<'a> {
     /// Add reactions (GEL-329); taking one's own away needs no flag.
     pub can_react: bool,
     pub can_delete: bool,
+    /// A right click on a reaction chip opens the moderator's menu of its
+    /// reactions (GEL-149).
+    pub moderate_reactions: bool,
     pub me: Uuid,
     /// Name by token key (`mentions::Member::key`), for mentions.
     pub names: &'a HashMap<String, String>,
@@ -199,6 +202,9 @@ pub enum RowAction {
     Reply(Uuid),
     StartEdit(Uuid),
     Menu(Uuid, Rect, MenuTarget),
+    /// A moderator's menu of one emoji's reactions, under its chip
+    /// (GEL-149).
+    Reactions(Uuid, String, Rect),
     JumpTo(Uuid),
     Content(Uuid, ContentAction),
     Media(MediaAction),
@@ -1055,7 +1061,7 @@ pub fn paint(
     }
     if let Some((y, chips)) = &layout.reactions {
         let name_of = |u: Uuid| cx.name_of(u);
-        if let Some((emoji, add)) = reactions::paint(
+        match reactions::paint(
             ui,
             chips,
             pos2(x, top + y),
@@ -1066,9 +1072,16 @@ pub fn paint(
                 (true, true) => reactions::Toggle::Any,
                 (true, false) => reactions::Toggle::Mine,
             },
+            cx.actions && cx.moderate_reactions,
             &name_of,
         ) {
-            actions.push(RowAction::React(msg.id, emoji, add));
+            Some(ChipAction::Toggle(emoji, add)) => {
+                actions.push(RowAction::React(msg.id, emoji, add));
+            }
+            Some(ChipAction::Menu(emoji, at)) => {
+                actions.push(RowAction::Reactions(msg.id, emoji, at));
+            }
+            None => {}
         }
     }
     if let Some((y, block)) = &layout.status_line {
@@ -1487,6 +1500,7 @@ mod tests {
             can_send: true,
             can_react: true,
             can_delete: true,
+            moderate_reactions: false,
             me,
             names: &names,
             roles: crate::screens::chat::content::no_roles(),
@@ -1566,6 +1580,7 @@ mod tests {
                 can_send: true,
                 can_react: true,
                 can_delete: true,
+                moderate_reactions: false,
                 me: self.me,
                 names: &self.names,
                 roles: crate::screens::chat::content::no_roles(),
@@ -1705,6 +1720,7 @@ mod tests {
         let theirs = RowCx {
             mine: false,
             can_delete: true,
+            moderate_reactions: false,
             shift: true,
             ..f.cx()
         };
@@ -1808,6 +1824,7 @@ mod tests {
                     can_send: true,
                     can_react: true,
                     can_delete: true,
+                    moderate_reactions: false,
                     me,
                     names: &names,
                     roles: crate::screens::chat::content::no_roles(),
@@ -1903,6 +1920,7 @@ mod tests {
                         can_send: true,
                         can_react: true,
                         can_delete: true,
+                        moderate_reactions: false,
                         me: ME,
                         names: &names,
                         roles: crate::screens::chat::content::no_roles(),
@@ -2107,6 +2125,7 @@ mod tests {
                     can_send: true,
                     can_react: true,
                     can_delete: true,
+                    moderate_reactions: false,
                     me,
                     names: &names,
                     roles: crate::screens::chat::content::no_roles(),
@@ -2156,6 +2175,8 @@ mod tests {
             retry_after: None,
             request_id: None,
             scope: None,
+            limit: None,
+            measure: None,
         });
         let failure = failure_line(&p);
         assert!(!failure.retry, "the same GIF is refused again");
@@ -2187,6 +2208,8 @@ mod tests {
                 retry_after: Some(1800.0),
                 request_id: None,
                 scope: Some(gelabber_client::LimitScope::Uploads),
+                limit: None,
+                measure: None,
             },
             at: "2026-12-10T08:00:00Z".parse().unwrap(),
         });
@@ -2221,6 +2244,8 @@ mod tests {
             retry_after: None,
             request_id: None,
             scope: None,
+            limit: None,
+            measure: None,
         });
         let failure = failure_line(&p);
         assert!(!failure.retry, "the same file is refused again");
@@ -2376,6 +2401,7 @@ mod tests {
                         can_send: true,
                         can_react: true,
                         can_delete: true,
+                        moderate_reactions: false,
                         me,
                         names,
                         roles: crate::screens::chat::content::no_roles(),

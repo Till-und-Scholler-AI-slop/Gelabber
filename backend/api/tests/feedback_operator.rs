@@ -355,6 +355,8 @@ async fn an_entry_shows_its_sender_context_and_image(pool: PgPool) {
         })
     );
     assert_eq!(entry["context"], context());
+    // `/settings/appearance` is no server page.
+    assert_eq!(entry["place"], Value::Null);
     assert_eq!(entry["done_at"], Value::Null);
     assert_eq!(entry["done_by"], Value::Null);
     assert_eq!(entry["awaiting_reply"], true);
@@ -1040,4 +1042,146 @@ async fn without_mail_a_reply_to_a_visitor_fails_at_once(pool: PgPool) {
     let message = reply_as(&mut lena, id, "Thanks").await;
     let message = message["id"].as_str().unwrap();
     assert_eq!(settled_mail_state(&pool, message).await, "failed");
+}
+
+/// A new server of `client`: its id and its text channel's id and name.
+async fn server_of(client: &mut Client, name: &str) -> (Uuid, Uuid, String) {
+    let res = client
+        .send(Method::POST, "/api/servers", Some(json!({ "name": name })))
+        .await;
+    assert_eq!(res.status, StatusCode::CREATED, "{}", res.body);
+    let text = res.body["channels"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|channel| channel["kind"] == "text")
+        .unwrap();
+    (
+        res.body["id"].as_str().unwrap().parse().unwrap(),
+        text["id"].as_str().unwrap().parse().unwrap(),
+        text["name"].as_str().unwrap().to_owned(),
+    )
+}
+
+#[sqlx::test]
+async fn entries_name_the_server_and_channel_they_were_sent_from(pool: PgPool) {
+    let state = state_with(pool.clone(), true);
+    let mut lena = registered(&state, LENA, "Lena").await;
+    let (lobby, allgemein, allgemein_name) = server_of(&mut lena, "Lobby").await;
+    let (_, keller_channel, _) = server_of(&mut lena, "Keller").await;
+    let entry = |page: String| {
+        let pool = pool.clone();
+        async move {
+            sqlx::query_scalar::<_, Uuid>(
+                "INSERT INTO feedback (kind, client, os, app_version, locale, page, body) \
+                 VALUES ('problem', 'web', 'linux', '0.20.0', 'de', $1, 'Text') RETURNING id",
+            )
+            .bind(page)
+            .fetch_one(&pool)
+            .await
+            .unwrap()
+        }
+    };
+    let in_channel = entry(format!("/s/{lobby}/c/{allgemein}")).await;
+    let on_server = entry(format!("/s/{lobby}/settings")).await;
+    let foreign_channel = entry(format!("/s/{lobby}/c/{keller_channel}")).await;
+    let gone = entry(format!("/s/{}/c/{allgemein}", Uuid::new_v4())).await;
+    let elsewhere = entry("/settings/appearance".to_owned()).await;
+
+    let lobby_place =
+        |channel: Value| json!({ "server": { "id": lobby, "name": "Lobby" }, "channel": channel });
+    let expected = [
+        (
+            in_channel,
+            lobby_place(json!({ "id": allgemein, "name": allgemein_name })),
+        ),
+        (on_server, lobby_place(Value::Null)),
+        (foreign_channel, lobby_place(Value::Null)),
+        (gone, Value::Null),
+        (elsewhere, Value::Null),
+    ];
+    let res = lena.send(Method::GET, "/api/operator/feedback", None).await;
+    assert_eq!(res.status, StatusCode::OK, "{}", res.body);
+    let entries = res.body["entries"].as_array().unwrap();
+    for (id, place) in &expected {
+        let listed = entries
+            .iter()
+            .find(|entry| entry["id"] == id.to_string())
+            .unwrap();
+        assert_eq!(listed["place"], *place, "{id}");
+        let res = lena
+            .send(Method::GET, &format!("/api/operator/feedback/{id}"), None)
+            .await;
+        assert_eq!(res.body["place"], *place, "{id}");
+        assert!(res.body["context"]["page"].is_string());
+    }
+}
+
+#[sqlx::test]
+async fn operator_sockets_hear_when_feedback_opens_closes_or_goes(pool: PgPool) {
+    use common::ws::{self, connect};
+    use gelabber_api::gateway::protocol::UserFrame;
+
+    let mut state = common::ws_state(pool);
+    state.operators = Arc::new(HashSet::from([LENA.to_owned()]));
+    let addr = common::serve_ws_state(state.clone()).await;
+    let mut lena = registered(&state, LENA, "Lena").await;
+    let mut tom = registered(&state, "tom@example.test", "Tom").await;
+    let mut lena_ws = connect(addr, &lena).await;
+    let mut tom_ws = connect(addr, &tom).await;
+    ws::registered(&mut lena_ws).await;
+    ws::registered(&mut tom_ws).await;
+    let oc = |f: &Value| f["op"] == "oc";
+
+    let res = tom
+        .send(
+            Method::POST,
+            "/api/feedback",
+            Some(json!({ "kind": "idea", "text": "Dunkles Thema", "context": context() })),
+        )
+        .await;
+    assert_eq!(res.status, StatusCode::CREATED, "{}", res.body);
+    assert_eq!(ws::until(&mut lena_ws, oc).await, json!({ "op": "oc" }));
+    let id = res.body["id"].as_str().unwrap().to_owned();
+
+    let res = lena
+        .send(
+            Method::POST,
+            &format!("/api/operator/feedback/{id}/done"),
+            None,
+        )
+        .await;
+    assert_eq!(res.status, StatusCode::OK, "{}", res.body);
+    ws::until(&mut lena_ws, oc).await;
+
+    // Tom's reply opens it again.
+    let res = tom
+        .send(
+            Method::POST,
+            &format!("/api/feedback/{id}/messages"),
+            Some(json!({ "text": "Noch da?" })),
+        )
+        .await;
+    assert_eq!(res.status, StatusCode::CREATED, "{}", res.body);
+    ws::until(&mut lena_ws, oc).await;
+
+    let res = lena
+        .send(
+            Method::DELETE,
+            &format!("/api/operator/feedback/{id}"),
+            None,
+        )
+        .await;
+    assert_eq!(res.status, StatusCode::NO_CONTENT, "{}", res.body);
+    ws::until(&mut lena_ws, oc).await;
+
+    // Tom is no operator: what came before a marker sent to him now holds
+    // no `oc`.
+    state
+        .gateway
+        .publish_user(uid(&tom), &UserFrame::Friends)
+        .await
+        .unwrap();
+    let (_, before) = ws::until_skipping(&mut tom_ws, |f| f["op"] == "fr").await;
+    assert!(!before.iter().any(oc), "{before:?}");
 }

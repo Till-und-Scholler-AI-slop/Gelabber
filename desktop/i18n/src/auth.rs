@@ -86,14 +86,14 @@ crate::strings! {
 
     // Field codes without a parameter (rules.rs `field_message`).
     field_error_file_empty = "Die Datei ist leer." | "The file is empty.";
-    field_error_file_too_large = "Die Datei ist zu groß (max. 25 MB)."
-        | "The file is too large (max. 25 MB).";
+    field_error_file_too_large_for_server = "Die Datei ist größer, als dieser Server erlaubt."
+        | "The file is larger than this server allows.";
     field_error_too_many_files = "Höchstens 10 Dateien pro Nachricht."
         | "At most 10 files per message.";
     field_error_too_many_pixels = "Das Bild hat zu viele Pixel (max. 16384 px pro Seite, 64 Megapixel)."
         | "The image has too many pixels (max. 16384 px per side, 64 megapixels).";
-    field_error_too_large = "Alle Dateien zusammen sind zu groß (max. 100 MB)."
-        | "All files together are too large (max. 100 MB).";
+    field_error_too_large_for_server = "Alle Dateien zusammen sind größer, als dieser Server erlaubt."
+        | "All files together are larger than this server allows.";
     field_error_mismatch = "Der Inhalt der Datei passt nicht zu ihrem Typ."
         | "The file’s content doesn’t match its type.";
     field_error_taken = "Diese E-Mail-Adresse ist schon registriert."
@@ -120,6 +120,10 @@ crate::strings! {
         | "This file type isn’t allowed.";
     field_error_role_name_taken = "Diesen Namen hat schon eine Rolle."
         | "A role already has this name.";
+    // A display name ending in "(Operator)" (GEL-191): only the operators'
+    // official messages carry it.
+    field_error_name_reserved = "Namen, die auf „(Operator)“ enden, sind den Betreibern vorbehalten."
+        | "Names ending in “(Operator)” are reserved for the operators.";
     field_error_too_many_roles = "Ein Server hat höchstens 50 Rollen."
         | "A server has at most 50 roles.";
     field_error_reaction_limit = "Eine Nachricht kann höchstens 20 verschiedene Reaktionen haben."
@@ -237,6 +241,9 @@ crate::strings! {
     invite_already_member = "Du bist bereits Mitglied von" | "You’re already a member of";
     invite_invited_to = "Einladung zu" | "Invitation to";
     invite_banned_title = "Kein Zutritt" | "No entry";
+    /// Under a ban's reason, if it has one (GEL-118).
+    invite_banned_lift = "Nur die Moderatoren dieses Servers können die Sperre aufheben."
+        | "Only this server’s moderators can lift the ban.";
     invite_dead_title = "Einladung nicht nutzbar" | "Invite can’t be used";
     invite_not_found = "Dieser Einladungslink existiert nicht oder wurde widerrufen."
         | "This invite link doesn’t exist or has been revoked.";
@@ -255,6 +262,11 @@ crate::strings! {
     legal_imprint = "Impressum" | "Imprint";
     legal_privacy = "Datenschutz" | "Privacy";
     legal_terms = "Nutzungsbedingungen" | "Terms";
+    // Under an operator's measure (GEL-176): whom to object to, followed
+    // by the contact's address or URL, else "Impressum" as a link.
+    measure_contact = "Wende dich an den Betreiber:" | "Contact the operator:";
+    measure_review = "Um eine Überprüfung zu bitten, antworte auf die E-Mail, die du dazu bekommen hast."
+        | "To ask for a review, reply to the email you received about this.";
     // Sign-in through a provider (#518): its API error codes, the
     // `oidc_error` a flow can end with, and the page the system browser
     // shows when it hands the result back to the app.
@@ -289,6 +301,24 @@ crate::strings! {
     error_account_disabled = "Dieses Konto ist gesperrt." | "This account has been disabled.";
     error_server_blocked = "Dieser Server wurde vom Betreiber gesperrt."
         | "This server has been blocked by the operator.";
+    /// A write, reaction or voice join during one's own timeout (GEL-113)
+    /// that this client did not know of yet; once it does, the sentence
+    /// names the end (`servers::timed_out_until`).
+    error_timed_out = "Du hast in diesem Server eine Auszeit." | "You have a timeout in this server.";
+    /// A write, reaction or voice join during one's own waiting period as a
+    /// new member (GEL-157) that this client did not know of yet; once it
+    /// does, the sentence says when (`servers::waiting_until`).
+    error_waiting_period = "Du kannst auf diesem Server bald schreiben." | "You can write in this server soon.";
+    /// A join while the server pauses every way in (GEL-157).
+    error_joins_paused = "Dieser Server nimmt gerade keine neuen Mitglieder auf."
+        | "This server is not accepting new members right now.";
+    /// A new direct message, or one into one's own open request, while a
+    /// server both share pauses new direct messages (GEL-157).
+    error_dms_paused = "Neue Direktnachrichten sind auf einem Server, den ihr teilt, gerade pausiert."
+        | "New direct messages are paused right now in a server you share.";
+    /// The invite page's heading when the server pauses joins (GEL-157);
+    /// "Erneut versuchen" stays.
+    invite_joins_paused_title = "Beitritt gerade pausiert" | "Joining is paused";
     error_join_request_required = "Diesem Server trittst du nur auf Anfrage bei."
         | "This server can only be joined by request.";
     error_join_request_declined = "Deine Anfrage wurde nicht angenommen. Du kannst in ein paar Tagen wieder anfragen."
@@ -297,6 +327,12 @@ crate::strings! {
         | "Too many requests are open right now. Please try again later.";
     error_already_member = "Du bist schon Mitglied dieses Servers."
         | "You are already a member of this server.";
+    // A server's blocked words in names (GEL-154).
+    error_name_blocked = "Dein Name ist auf diesem Server nicht erlaubt."
+        | "Your name is not allowed on this server.";
+    /// `too_many_mentions` without the answer's `limit`.
+    error_too_many_mentions_plain = "Diese Nachricht hat mehr Erwähnungen, als dieser Server erlaubt."
+        | "This message has more mentions than this server allows.";
     error_owns_servers = "Dir gehören noch Server. Übergib sie an ein anderes Mitglied oder lösche sie zuerst."
         | "You still own servers. Hand them over to another member or delete them first.";
     error_export_pending = "Dein Export wird schon erstellt." | "Your export is already being prepared.";
@@ -406,6 +442,23 @@ pub fn field_error_required(label: &str) -> String {
     }
 }
 
+/// `fieldError.fileTooLarge`: a file over the server's limit, `max` as
+/// "100 MB" (GEL-614).
+pub fn field_error_file_too_large(max: &str) -> String {
+    match get() {
+        Locale::De => format!("Die Datei ist zu groß (max. {max})."),
+        Locale::En => format!("The file is too large (max. {max})."),
+    }
+}
+
+/// `fieldError.tooLarge`: a message's files over the server's limit.
+pub fn field_error_too_large(max: &str) -> String {
+    match get() {
+        Locale::De => format!("Alle Dateien zusammen sind zu groß (max. {max})."),
+        Locale::En => format!("All files together are too large (max. {max})."),
+    }
+}
+
 /// `fieldError.passwordTooShort`, also the password fields' hint
 /// (`page.passwordHint`).
 pub fn field_error_password_too_short(min: usize) -> String {
@@ -458,6 +511,25 @@ pub fn page_resend_in(seconds: u64) -> String {
     }
 }
 
+/// "Grund: {reason}": why a measure was taken against the account or
+/// server, as its moderators (a ban, GEL-118) or the operator (GEL-176)
+/// gave it.
+pub fn measure_reason(reason: &str) -> String {
+    match get() {
+        Locale::De => format!("Grund: {reason}"),
+        Locale::En => format!("Reason: {reason}"),
+    }
+}
+
+/// "Bis {date}": when the operator's measure ends; `date` is the local
+/// date and time (GEL-176).
+pub fn measure_until(date: &str) -> String {
+    match get() {
+        Locale::De => format!("Bis {date}"),
+        Locale::En => format!("Until {date}"),
+    }
+}
+
 /// `invite.members`.
 pub fn invite_members(count: u64) -> String {
     let n = crate::intl::count(count);
@@ -503,6 +575,15 @@ pub fn error_friend_request_declined_from(time: &str) -> String {
     match get() {
         Locale::De => format!("Eine neue Freundschaftsanfrage geht ab {time} wieder."),
         Locale::En => format!("You can send a new friend request from {time}."),
+    }
+}
+
+/// `error.tooManyMentions`: a send or edit over the server's mention
+/// limit (GEL-154); `limit` is the answer's.
+pub fn error_too_many_mentions(limit: u16) -> String {
+    match get() {
+        Locale::De => format!("Dieser Server erlaubt höchstens {limit} Erwähnungen pro Nachricht."),
+        Locale::En => format!("This server allows at most {limit} mentions per message."),
     }
 }
 

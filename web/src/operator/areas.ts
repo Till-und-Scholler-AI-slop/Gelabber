@@ -39,10 +39,11 @@ export function isOperatorPage(value: unknown): value is OperatorPage {
 }
 
 /**
- * `?q=`: what a page's search starts with ("Zum Server" from Meldungen).
- * `?entry=`: the feedback entry an operator mail links to.
+ * `?q=`: what a page's search starts with ("In Serverliste zeigen" from
+ * Meldungen). `?entry=`: the feedback entry an operator mail links to.
+ * `?server=`: Meldungen shows only that server's reports.
  */
-export type OperatorSearch = { q?: string; entry?: string };
+export type OperatorSearch = { q?: string; entry?: string; server?: string };
 
 /** The API takes searches of up to 100 characters. */
 export const SEARCH_MAX = 100;
@@ -53,12 +54,14 @@ export function validateOperatorSearch(
   search: Record<string, unknown>,
 ): OperatorSearch {
   const q = typeof search.q === "string" ? search.q.trim() : "";
-  const entry =
-    typeof search.entry === "string" && UUID.test(search.entry)
-      ? search.entry.toLowerCase()
-      : "";
+  const entry = uuidOf(search.entry);
+  const server = uuidOf(search.server);
   return {
     ...(q ? { q: q.slice(0, SEARCH_MAX) } : {}),
     ...(entry ? { entry } : {}),
+    ...(server ? { server } : {}),
   };
 }
+
+const uuidOf = (value: unknown): string =>
+  typeof value === "string" && UUID.test(value) ? value.toLowerCase() : "";

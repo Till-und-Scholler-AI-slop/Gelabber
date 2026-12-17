@@ -21,6 +21,7 @@ import { recordEmojiUse } from "../messages/emojiUsage.ts";
 import { fieldMessage } from "../auth/rules.ts";
 import { discardAttempt, type SendAttempt } from "../messages/pending.ts";
 import { useSendMessage } from "../messages/queries.ts";
+import { useAttachmentLimits } from "../messages/attachmentLimits.ts";
 import { altTextOf, setAltText } from "../messages/altText.ts";
 import { AltTextDialog } from "./AltTextDialog.tsx";
 import {
@@ -129,6 +130,7 @@ export function Composer({
     author?.id ?? "",
     channelId,
   );
+  const limits = useAttachmentLimits(author?.id ?? "");
   const draft = savedDraft.text;
   const files = savedDraft.files;
   const setDraft = (text: string) => updateDraft({ text });
@@ -266,17 +268,17 @@ export function Composer({
         notes.push(t("composer.empty", { name: candidate.name }));
         continue;
       }
-      const invalid = validateAttachment(candidate);
+      const invalid = validateAttachment(candidate, limits);
       if (invalid) {
         notes.push(
-          `${candidate.name}: ${fieldMessage(invalid.field, invalid.code)}`,
+          `${candidate.name}: ${fieldMessage(invalid.field, invalid.code, limits)}`,
         );
         continue;
       }
       // A smaller file further on may still fit under the size limit.
-      const limit = validateAttachmentSet([...kept, candidate]);
+      const limit = validateAttachmentSet([...kept, candidate], limits);
       if (limit) {
-        const reason = fieldMessage(limit.field, limit.code);
+        const reason = fieldMessage(limit.field, limit.code, limits);
         over.set(reason, [...(over.get(reason) ?? []), candidate.name]);
         continue;
       }

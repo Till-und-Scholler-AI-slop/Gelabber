@@ -144,6 +144,9 @@ pub struct ComposerInput<'a> {
     /// Without `can_send`, the roles that write here (GEL-92): the note
     /// names them instead of saying one cannot write.
     pub only_roles: Option<&'a [String]>,
+    /// Without `can_send` because of one's own timeout (GEL-113) or
+    /// waiting period (GEL-157): the note, which says until when.
+    pub held: Option<&'a str>,
     /// Without `can_send` only because a preview of the server as a role
     /// runs (GEL-110): the role writes here, and the note says nothing is
     /// sent.
@@ -161,6 +164,8 @@ pub struct ComposerInput<'a> {
     pub mentionable: &'a [Member],
     /// The conversation page's height: the draft grows up to half of it.
     pub page_height: f32,
+    /// The server's largest file and message (GEL-614).
+    pub limits: gelabber_client::AttachmentLimits,
 }
 
 /// What the composer asks for.
@@ -469,10 +474,11 @@ pub fn show(
         );
         ui.painter().rect_filled(r, corner(7.0), c.panel);
         crate::toasts::set_anchor(ui.ctx(), r);
-        let note = match input.only_roles {
-            Some(roles) => texts::composer_only_roles(roles),
-            None if input.preview => texts::composer_preview().to_owned(),
-            None => texts::composer_read_only().to_owned(),
+        let note = match (input.held, input.only_roles) {
+            (Some(held), _) => held.to_owned(),
+            (None, Some(roles)) => texts::composer_only_roles(roles),
+            (None, None) if input.preview => texts::composer_preview().to_owned(),
+            (None, None) => texts::composer_read_only().to_owned(),
         };
         Block::single(ui, &note, TextStyle::new(13.0, 400.0, 1.5), c.muted)
             .paint(ui.painter(), pos2(r.left() + 14.0, r.top() + 12.0));
@@ -1160,7 +1166,7 @@ pub fn show(
             }
             if resp.clicked() {
                 let file = files::text_file(&state.draft);
-                let note = files::add_files(&mut state.files, vec![file]);
+                let note = files::add_files(&mut state.files, vec![file], input.limits);
                 // A file that does not fit leaves the draft as it is.
                 if note.is_none() {
                     state.draft.clear();
@@ -1266,14 +1272,17 @@ pub fn show(
     // Read (and a picture encoded) on a worker: a large file must not stop
     // the window, and one over the limit is not read at all.
     if !sources.is_empty() {
-        state
-            .loading
-            .push(files::load(ui.ctx(), sources, chrono::Utc::now()));
+        state.loading.push(files::load(
+            ui.ctx(),
+            sources,
+            chrono::Utc::now(),
+            input.limits,
+        ));
     }
     while let Some(done) = state.loading.first().and_then(|l| l.lock().take()) {
         state.loading.remove(0);
         let (next, mut notes) = done;
-        if let Some(note) = files::add_files(&mut state.files, next) {
+        if let Some(note) = files::add_files(&mut state.files, next, input.limits) {
             notes.push(note);
         }
         state.set_file_error((!notes.is_empty()).then(|| notes.join(" ")));
@@ -1349,6 +1358,7 @@ mod tests {
                     bottom: BOTTOM,
                     can_send: true,
                     only_roles: None,
+                    held: None,
                     preview: false,
                     can_send_files,
                     gifs: Gifs::Unknown,
@@ -1358,6 +1368,7 @@ mod tests {
                     unsent: 0,
                     mentionable: members,
                     page_height: 400.0,
+                    limits: Default::default(),
                 };
                 let pane = ui.max_rect();
                 let _ = show(ui, pane, &mut state.borrow_mut(), &input);
@@ -1631,6 +1642,7 @@ mod tests {
                     bottom: BOTTOM,
                     can_send: true,
                     only_roles: None,
+                    held: None,
                     preview: false,
                     can_send_files: true,
                     gifs: Gifs::Unknown,
@@ -1640,6 +1652,7 @@ mod tests {
                     unsent: 0,
                     mentionable: &members,
                     page_height: 300.0,
+                    limits: Default::default(),
                 };
                 let pane = ui.max_rect();
                 for action in show(ui, pane, &mut state.borrow_mut(), &input) {
@@ -1848,6 +1861,7 @@ mod tests {
             bottom: BOTTOM,
             can_send: true,
             only_roles: None,
+            held: None,
             preview: false,
             can_send_files: true,
             gifs: Gifs::Unknown,
@@ -1857,6 +1871,7 @@ mod tests {
             unsent: 0,
             mentionable: members,
             page_height,
+            limits: Default::default(),
         }
     }
 

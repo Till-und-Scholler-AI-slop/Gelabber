@@ -8,10 +8,13 @@ import {
   useMutation,
   useQuery,
   useQueryClient,
+  type QueryClient,
 } from "@tanstack/react-query";
+import { useEffect } from "react";
 
-import { scopeGeneration, useUserId } from "../auth/scope.ts";
+import { scopeGeneration, useUserId, type ScopeStamp } from "../auth/scope.ts";
 import { useSession } from "../auth/store.ts";
+import { getGateway, type Gateway } from "../ws/client.ts";
 import * as remote from "./api.ts";
 import { ApiError } from "../api/client.ts";
 import { mailPendingRefetch } from "./feedbackMail.ts";
@@ -32,6 +35,21 @@ export const operatorKeys = {
     ["user", userId, generation, "operator", "accounts", query] as const,
   servers: (userId: string, generation: number, query: ServerQuery) =>
     ["user", userId, generation, "operator", "servers", query] as const,
+  candidates: (
+    userId: string,
+    generation: number,
+    serverId: string,
+    q: string | undefined,
+  ) =>
+    [
+      "user",
+      userId,
+      generation,
+      "operator",
+      "candidates",
+      serverId,
+      q ?? "",
+    ] as const,
   reports: (userId: string, generation: number, query: ReportQuery) =>
     ["user", userId, generation, "operator", "reports", query] as const,
   invitations: (userId: string, generation: number, query: InvitationQuery) =>
@@ -42,6 +60,15 @@ export const operatorKeys = {
     ["user", userId, generation, "operator", "feedback", query] as const,
   feedbackEntry: (userId: string, generation: number, id: string) =>
     ["user", userId, generation, "operator", "feedbackEntry", id] as const,
+  officialMessages: (userId: string, generation: number, accountId: string) =>
+    [
+      "user",
+      userId,
+      generation,
+      "operator",
+      "officialMessages",
+      accountId,
+    ] as const,
 };
 
 /** The reports badge refreshes this often while the area is open. */
@@ -69,6 +96,42 @@ export function useOperatorOverview() {
   });
 }
 
+/**
+ * Reads the overview again on the frame `oc` (a report or a feedback entry
+ * opened or closed) and after every (re)connect or resync, which may have
+ * missed one.
+ */
+export function attachOperatorRefresh(
+  client: QueryClient,
+  stamp: ScopeStamp,
+  gateway: Pick<Gateway, "onAccount" | "onReady" | "onResync">,
+): () => void {
+  const refresh = () =>
+    void client.invalidateQueries({
+      queryKey: operatorKeys.overview(stamp.userId, stamp.generation),
+    });
+  const offAccount = gateway.onAccount((frame) => {
+    if (frame.op === "oc") refresh();
+  });
+  const offReady = gateway.onReady(refresh);
+  const offResync = gateway.onResync(refresh);
+  return () => {
+    offAccount();
+    offReady();
+    offResync();
+  };
+}
+
+/** Mounted once in the app shell; does nothing for anyone but operators. */
+export function useOperatorBridge(): void {
+  const client = useQueryClient();
+  const { userId, generation, enabled } = useOperatorScope();
+  useEffect(() => {
+    if (!enabled) return;
+    return attachOperatorRefresh(client, { userId, generation }, getGateway());
+  }, [client, userId, generation, enabled]);
+}
+
 export function useOperatorAccounts(query: AccountQuery) {
   const { userId, generation, enabled } = useOperatorScope();
   return useQuery({
@@ -84,6 +147,30 @@ export function useOperatorServers(query: ServerQuery) {
   return useQuery({
     queryKey: operatorKeys.servers(userId, generation, query),
     queryFn: ({ signal }) => remote.listServerAdmins(query, signal),
+    enabled,
+    placeholderData: keepPreviousData,
+  });
+}
+
+/** The servers an account owns, for its deletion; idle without one. */
+export function useOperatorOwnedServers(ownerId: string | null) {
+  const { userId, generation, enabled } = useOperatorScope();
+  const query: ServerQuery = { owner: ownerId ?? "" };
+  return useQuery({
+    queryKey: operatorKeys.servers(userId, generation, query),
+    queryFn: ({ signal }) => remote.listServerAdmins(query, signal),
+    enabled: enabled && ownerId !== null,
+  });
+}
+
+/** Who could take a server over: its members but the owner. */
+export function useTransferCandidates(serverId: string, q: string) {
+  const { userId, generation, enabled } = useOperatorScope();
+  const search = q || undefined;
+  return useQuery({
+    queryKey: operatorKeys.candidates(userId, generation, serverId, search),
+    queryFn: ({ signal }) =>
+      remote.listTransferCandidates(serverId, search, signal),
     enabled,
     placeholderData: keepPreviousData,
   });
@@ -142,6 +229,21 @@ export function useOperatorFeedbackEntry(id: string | undefined) {
     // A deleted entry stays deleted; say so at once.
     retry: (count, error) =>
       count < 2 && !(error instanceof ApiError && error.code === "not_found"),
+  });
+}
+
+/** The official messages sent to an account (GEL-191); idle without one. */
+export function useOfficialMessages(accountId: string | null) {
+  const { userId, generation, enabled } = useOperatorScope();
+  return useQuery({
+    queryKey: operatorKeys.officialMessages(
+      userId,
+      generation,
+      accountId ?? "",
+    ),
+    queryFn: ({ signal }) =>
+      remote.listOfficialMessages(accountId ?? "", signal),
+    enabled: enabled && accountId !== null,
   });
 }
 

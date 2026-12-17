@@ -14,7 +14,7 @@ App: `http://localhost` (Caddy :80). Data and MinIO on `127.0.0.1` only. Set the
 
 Since v0.6 (#188) the stack no longer starts with known values:
 
-- **No default passwords.** `POSTGRES_PASSWORD`, `MINIO_ROOT_PASSWORD`, `MINIO_APP_PASSWORD` and `TURN_PASSWORD` (plus `GRAFANA_ADMIN_PASSWORD` with observability) must be set in `.env`; otherwise `docker compose` stops with a message. Generate one with `openssl rand -hex 24`. `POSTGRES_PASSWORD` only applies when the database volume is created; an existing volume keeps its password until you change it with `ALTER USER gelabber PASSWORD '…'`.
+- **No default passwords.** `POSTGRES_PASSWORD`, `MINIO_ROOT_PASSWORD`, `MINIO_APP_PASSWORD` and `TURN_PASSWORD` (plus `GRAFANA_ADMIN_PASSWORD` and `POSTGRES_MONITOR_PASSWORD` with observability) must be set in `.env`; otherwise `docker compose` stops with a message. Generate one with `openssl rand -hex 24`. `POSTGRES_PASSWORD` only applies when the database volume is created; an existing volume keeps its password until you change it with `ALTER USER gelabber PASSWORD '…'`.
 - **With `API_COOKIE_SECURE=true`** (that is, behind TLS) the API refuses to start while one of these passwords is still a former repository default (`gelabber`, `gelabbergelabber`, `gelabberturn`, `change-me…`). Change the password first (Postgres as above, MinIO and TURN in `.env`), then restart.
 - **The API has no MinIO root access** (#196). The one-shot service `minio-init` signs in as root, creates the bucket and the user `MINIO_APP_USER` (default `gelabber-api`) with a policy for `MINIO_BUCKET` only (read, write, delete objects; no other bucket, no admin API), and exits. The API gets only that user (`MINIO_ACCESS_KEY` / `MINIO_SECRET_KEY` in the container); the root credentials stay in `minio` and `minio-init`. A leaked API environment therefore exposes the attachments, not the whole MinIO instance. Upgrading an existing install: see "MinIO user" below.
 - **Plain HTTP on this machine only.** The bundled Caddy listens on `127.0.0.1` by default. Without `API_COOKIE_SECURE=true` the API signs in only on `localhost`/`127.0.0.1`; other machines get `insecure_transport`, because the session cookie would otherwise cross the network unencrypted. For other machines put TLS in front (your own Caddy, see below) and set `API_COOKIE_SECURE=true`. For a trusted test network only: `API_ALLOW_PLAIN_HTTP=true`. In this mode browser tabs do not coordinate sign-in and sign-out with each other, and browsers allow microphone, camera and screen share only in a secure context, so voice and video in the browser need TLS (the desktop app uses native media).
@@ -232,7 +232,7 @@ The cost is traffic: every attachment byte now passes through the API and your r
 
 1. `.env`: `ATTACHMENT_DELIVERY=proxy`. Keep `MINIO_API_BIND=127.0.0.1` (the default).
 2. `docker compose up -d api web`. Both need the setting: the API for the links, the web container for its Content-Security-Policy (its log says `uploads and attachments go through the API`). The API logs `attachments go through the API (ATTACHMENT_DELIVERY=proxy)` at startup.
-3. A proxy in front of the stack must let request bodies of 25 MiB through on `/api` (Nginx: `client_max_body_size 26m;`, its default is 1 MiB). Caddy has no limit by default.
+3. A proxy in front of the stack must let request bodies as large as the largest attachment through on `/api`: 25 MiB by default, `API_ATTACHMENT_MAX_MB` when set (see "Attachments"; Nginx: `client_max_body_size 26m;`, or one MiB above the setting, its default is 1 MiB). Caddy has no limit by default.
 4. In the app, upload a new image and check that it loads, then hard-reload (Ctrl+Shift+R) and check that an older one still loads.
 
 Switching from `redirect`: pages that are already open keep their cached redirects to the old MinIO URL for up to 30 minutes; if that URL was never reachable, nothing gets worse. Once every client has reloaded, the MinIO site in your Caddy and any published 9000/9001 can go. Switching back to `redirect` needs a reachable `MINIO_PUBLIC_ENDPOINT` again, and `docker compose up -d api web`.
@@ -241,7 +241,16 @@ Switching from `redirect`: pages that are already open keep their cached redirec
 
 How the bytes travel: see "MinIO on 443" (`ATTACHMENT_DELIVERY=redirect`, the default) and "Attachments through the API" (`proxy`). A picture that does not load shows "Bild konnte nicht geladen werden." with a retry and a download link instead of an empty box; if that happens for every picture, check the API's startup warnings about `MINIO_PUBLIC_ENDPOINT`.
 
-A message carries up to 10 files, at most 25 MiB each and 100 MiB together. Uploads count against a per-user daily quota, `API_UPLOAD_QUOTA_BYTES_PER_DAY` (default 1 GiB, `0` turns it off):
+A message carries up to 10 files, by default at most 25 MiB each and 100 MiB together.
+
+**Largest file.** `API_ATTACHMENT_MAX_MB` sets the largest file in MiB, from 1 to 1024 (default `25`; other values stop the API at start). A message may then hold 100 MiB or one file of that size, whichever is larger: with `API_ATTACHMENT_MAX_MB=500` a message takes up to 500 MiB. Change it in `.env` and recreate the API (`docker compose up -d --no-deps --force-recreate api`). The web and desktop apps read the limit from the server when a chat opens, refuse a larger file before uploading it and name the limit ("Die Datei ist zu groß (max. 500 MB)."); apps older than v0.20 still check against 25 MiB, so they refuse a larger file before the server is asked. Keep in mind:
+
+- A proxy in front of Gelabber must let a request body of that size through on `/api` (Nginx: `client_max_body_size` one MiB above the setting) with `ATTACHMENT_DELIVERY=proxy`, and on the MinIO host with `redirect`, where the browser uploads to MinIO directly. Caddy, including the bundled one, has no limit.
+- Uploads stay limited by the daily quota below; a file larger than the quota never goes up.
+- The upload link is valid for ten minutes from its signing; a large file on a slow line must start within that time.
+- The API reads a picture whole once to remove its metadata. It holds at most 50 MiB of pictures at a time for this, or one larger picture alone, so a raised limit costs the API up to the largest picture in memory, twice over while it strips one.
+
+Uploads count against a per-user daily quota, `API_UPLOAD_QUOTA_BYTES_PER_DAY` (default 1 GiB, `0` turns it off):
 
 - The size is reserved when the upload is signed.
 - An upload that never joins a message waits up to one hour for it (ten files go up one after another on slow lines), plus 15 minutes for an unfinished transfer. Only then is it removed: bytes that never arrived go back to the quota, bytes that did stay counted.
@@ -419,7 +428,7 @@ The socket stays open either way and gets no error, so the apps do not reconnect
 
 ## Public pages
 
-An instance can publish a landing page and the legal pages Impressum, Datenschutz (privacy) and Nutzungsbedingungen (terms), in German and English. They are static HTML without any script. The web container builds them at every start from values in `.env` and text files in `deploy/compose/legal/`; Gelabber ships no legal texts of its own. With none of it set, nothing changes: `/` goes to sign-in, and no links appear.
+An instance can publish a landing page and the legal pages Impressum, Datenschutz (privacy) and Nutzungsbedingungen (terms), in German and English. They are static HTML. The legal pages have no script; the landing page loads two from the instance itself, for its light or dark design and for what moves and answers there, and reads in full without them. The web container builds them at every start from values in `.env` and text files in `deploy/compose/legal/`; Gelabber ships no legal texts of its own. With none of it set, nothing changes: `/` goes to sign-in, and no links appear.
 
 | Page | German | English |
 |---|---|---|
@@ -438,10 +447,8 @@ Values, all empty by default (commented in `.env.example`):
 | `GELABBER_OPERATOR_PHONE` | Impressum phone line | the line is left out |
 | `GELABBER_CONTENT_RESPONSIBLE` | Impressum "Verantwortlich für den Inhalt", one line with name and address | operator name, street and city |
 | `GELABBER_REPORT_EMAIL` | address for reporting content, in the Impressum | `GELABBER_OPERATOR_EMAIL` |
-| `GELABBER_CONTACT_EMAIL` | landing page "Write to …", for instances you run for others | that column is left out |
-| `GELABBER_INVITE_REQUEST` | target of "Request an invite": an `https://` URL, or an email address (opened as a mail) | `GELABBER_CONTACT_EMAIL`; with neither, both buttons are left out |
-| `GELABBER_SOURCE_URL` | "Source code" links | the Gelabber repository on GitHub |
-| `GELABBER_OPERATOR_GUIDE_URL` | "Read the operator guide" | this file on GitHub |
+| `GELABBER_SOURCE_URL` | "GitHub" and "Code on GitHub" on the landing page | the Gelabber repository on GitHub |
+| `GELABBER_OPERATOR_GUIDE_URL` | "Documentation" on the landing page | this file on GitHub |
 | `GELABBER_STATUS_URL` | a status page you run elsewhere; the app's card "Server antwortet nicht" links it as "Status ansehen" ("View status") in a new tab, and the desktop app opens it in the browser | the card has no such link |
 | `APP_PUBLIC_URL` | the same value as for account mail; absolute canonical and language links, and the sitemap | those links and the sitemap are left out |
 
@@ -462,7 +469,7 @@ What is left out when something is missing: a page that is not published has no 
 - **`/public-pages.json`** says which pages are published, and holds `status_url` when `GELABBER_STATUS_URL` is set; the sign-in pages and the desktop app read it for their links.
 - **Proxies:** the bundled Caddy and `Caddyfile.homelab` already hand these paths to `web`; a proxy of your own needs no change either, as long as it sends everything that is not `/api`, `/ws` or `/media` to `web`.
 
-**The feedback form** (`/de/feedback`, `/en/feedback`) lets visitors without an account send feedback to the operators (see "Feedback"). It is static HTML without script like the other pages, and it is published only when all three hold:
+**The feedback form** (`/de/feedback`, `/en/feedback`) lets visitors without an account send feedback to the operators (see "Feedback"). It is static HTML without script like the legal pages, and it is published only when all three hold:
 
 - the landing page is on (`GELABBER_LANDING=true`); the landing page's footer and the legal pages' side navigation link the form;
 - account mail is on;
@@ -490,6 +497,16 @@ API_OPERATOR_EMAILS=lena@example.org,tom@example.org
 - With account mail on, an address counts only once its account has confirmed it. With mail off, nothing proves who owns an address: whoever registers a listed address first holds operator rights. Register operator accounts before you list them, and keep mail on for a public instance.
 - Removing an address from the list and recreating the API takes the rights away. Nobody can grant them in the app, and operators cannot disable each other.
 
+**Contact for objections** is set with `API_OPERATOR_CONTACT`:
+
+```sh
+API_OPERATOR_CONTACT=mailto:abuse@example.org
+```
+
+- Either `mailto:` with one address, or an `https://` page such as a contact form. Any other value stops the API at start.
+- People whose server is blocked or delisted, or whose account is disabled, see it next to the reason and the end date, and so does the mail they get about it. Without it, the apps and the mail point to the imprint (`/de/impressum`, `/en/imprint`; see "Public pages").
+- Replies to that mail go to the `mailto:` address, or else to the first address of `API_OPERATOR_EMAILS` in alphabetical order.
+
 **Registration** is set with `API_REGISTRATION`:
 
 - `open` (default): anyone may register; invitation codes are ignored.
@@ -497,11 +514,15 @@ API_OPERATOR_EMAILS=lena@example.org,tom@example.org
 
 The page shows the mode but cannot change it; change `.env` and recreate the API.
 
-**Disabling an account** (Konten) ends all of its sessions at once: open sockets close, voice seats and media tickets end, and its cookies stop working. Sign-in with the right password then answers `403 account_disabled`, and password reset and address confirmation do not sign it in either. Its messages and its servers stay as they are; a server it owns keeps working for its members. Enabling it restores sign-in.
+**Blocking, delisting and disabling** each need a reason (at most 500 characters) and may have an end date. The person affected reads the reason, the end date and the contact (`API_OPERATOR_CONTACT`) in the app, and gets them by mail while account mail is on: the owner of a blocked or delisted server, the holder of a disabled account. A measure taken again while it holds changes nothing and mails nobody. At its end date the API lifts the measure within a minute, as unblocking, relisting or enabling would; the audit row of that lift names the operator `system`, has no `operator_id` and has `{"expired": true}` in `detail`. Unblocking, relisting and enabling by hand clear the reason and the end date.
+
+**Official messages** (Konten, "Offizielle Nachricht senden") go to one account: Markdown like a message, at most 2000 characters. The account reads them in a conversation "{instance} (Operator)" at the top of its direct messages, with the instance named by the host of `APP_PUBLIC_URL`, and cannot reply there; with `API_OPERATOR_CONTACT` set it offers that contact instead. A new one counts as unread and notifies like a DM, whatever the account set for message requests. The account never sees which operator wrote; the operators' list shows the sender. No account can name itself "… (Operator)". Blocking, delisting and disabling can post their notice there as well as by mail. A disabled account reads its messages once it is enabled. Migration 0078 adds the table `operator_messages`.
+
+**Disabling an account** (Konten) ends all of its sessions at once: open sockets close, voice seats and media tickets end, and its cookies stop working. Sign-in with the right password then answers `403 account_disabled` with the reason, the end date and the contact, and password reset and address confirmation do not sign it in either. A wrong password still answers `401 invalid_credentials`, so the answer tells nothing to someone who does not know the password. Its messages and its servers stay as they are; a server it owns keeps working for its members. Enabling it restores sign-in.
 
 **Unconfirmed addresses** (Konten, filter "Unbestätigt"): a pending registration, or an account registered while account mail was off ("Nie bestätigt"; while mail is still off it shows as active, since nothing asks for the confirmation then). Its menu has up to two actions. "Bestätigungsmail senden" mails a new link, as a sign-in would; it needs account mail and comes out of the address's 5 confirmation mails an hour (`429` past them). "Adresse als bestätigt markieren" confirms the address without a link and drops the open ones. Do that only after you checked with the person who owns the address: the account keeps the password whoever registered chose, and a confirmed account also takes a Google sign-in with that address, which is why Google refuses an unconfirmed one. A pending registration does not get it: its password is replaced by anyone who registers the address again, so nobody can vouch for it, and its owner gets a new link instead (the API answers `422 {"account":"pending"}`). A disabled account gets neither action (`422 {"account":"stale"}`).
 
-**Blocking a server** (Server, or Meldungen) closes it for everyone, its owner included: every request answers `403 server_blocked`, members in voice are removed, open sockets get `{"op":"err","e":"server_blocked"}`, and its invite links answer as invalid. It stays in its members' server list with a notice; members can still leave it and the owner can still delete it. Its open reports are closed as actioned. Unblocking restores access; nothing was deleted. **Delisting** only removes a server from the directory and closes its open reports; its members notice nothing, and only an operator can let it be listed again.
+**Blocking a server** (Server, or Meldungen) closes it for everyone, its owner included: every request answers `403 server_blocked`, members in voice are removed, open sockets get `{"op":"err","e":"server_blocked"}`, and its invite links answer as invalid. It stays in its members' server list with a notice that names the reason, the end date and the contact; members can still leave it and the owner can still delete it. Its open reports are closed as actioned. Unblocking restores access; nothing was deleted. **Delisting** only removes a server from the directory and closes its open reports; its members notice nothing, its owner gets the mail, and only an operator (or its end date) lets it be listed again.
 
 **Feedback** from people and visitors is read and answered under "Feedback"; see the section "Feedback".
 
@@ -518,11 +539,11 @@ docker compose exec postgres psql -U gelabber gelabber -c "
   FROM operator_audit ORDER BY created_at DESC LIMIT 50"
 ```
 
-The actions are `invitations.list|create|revoke`, `accounts.list|disable|enable|resend|confirm` (a confirm records `changed`), `servers.list|delist|relist|block|unblock`, `reports.list|resolve`, `feedback.list|read|reply|done|reopen|delete`, `notice.publish|remove` (`detail` names the notice and, on publish, its kind; reading the notice is not audited, since everyone signed in reads it) and `usage.read`. The targets carry no foreign keys, so a row outlives the account, server, report or feedback it names. Each row is also logged by the API.
+The actions are `invitations.list|create|revoke`, `accounts.list|disable|enable|resend|confirm|delete|message|messages` (a confirm records `changed`; a delete records the note and, per server the account owned, whether it was handed over and to whom or deleted; `message` records the id of an official message, never its text, and `messages` is reading the ones an account was sent), `servers.list|delist|relist|block|unblock|transfer|members` (a transfer records the note and the former and new owner; `members` is the list of members who could take a server over), `reports.list|resolve`, `feedback.list|read|reply|done|reopen|delete`, `notice.publish|remove` (`detail` names the notice and, on publish, its kind; reading the notice is not audited, since everyone signed in reads it) and `usage.read`. The targets carry no foreign keys, so a row outlives the account, server, report or feedback it names. Each row is also logged by the API.
 
 **Usage** (Auslastung) shows numbers from the database, from Redis (who is in voice and live) and from this one API process (open sockets). Media-server numbers (rooms, peers, forwarded bytes) are not there: they stay in Grafana, on the dashboard under "Metrics" (SFU rooms, SFU peers, Forwarded RTP).
 
-Migration 0032 adds the columns and tables for this. Migration 0053 adds `operator_notices` for the notice operators publish under Betrieb (GEL-308). As with every migration, an older API binary does not start against the migrated database.
+Migration 0032 adds the columns and tables for this. Migration 0053 adds `operator_notices` for the notice operators publish under Betrieb (GEL-308). Migration 0073 adds the end dates and the delisting's reason (GEL-176). As with every migration, an older API binary does not start against the migrated database.
 
 ## Feedback
 
@@ -592,17 +613,25 @@ While it is off, `GET /api/directory` answers `enabled: false`, the apps show no
 
 **Reports:** "Melden" on a listing files a report through the same route as from inside a server, and it lands under Betrieb → "Meldungen" like any other. Anyone who can see the listing may report it, members or not. The report keeps a copy of the listing as it was then (name, icon, description, language and join mode), so a later edit by the owner does not change what was reported; it is stored in `reports.snapshot`. Owners never see reports.
 
-**Delisting** is under Betrieb → "Server": "Aus dem Verzeichnis nehmen" hides the listing at once and closes the server's open reports as actioned. Members notice nothing, and pending requests stay in the queue. The owner can still edit the listing, but it stays hidden and the settings say that the operator took it out; only an operator lets it back in ("Wieder zulassen"). It then shows again if the owner still has it listed. Blocking a server hides its listing too.
+**Delisting** is under Betrieb → "Server": "Aus dem Verzeichnis nehmen" hides the listing at once and closes the server's open reports as actioned. Members notice nothing, and pending requests stay in the queue. The owner can still edit the listing, but it stays hidden and the settings say that the operator took it out, with the reason, the end date and the contact (for the owner and members with "Server verwalten"); only an operator, or the end date, lets it back in ("Wieder zulassen"). It then shows again if the owner still has it listed. Blocking a server hides its listing too.
 
 Migration 0035 adds the tables for this (`server_listings`, `server_join_requests`).
 
+## Bans
+
+A server ban applies to one account. `server_bans` stores the server, the account, who banned it, when and the optional reason; Gelabber stores no IP address and no device data for a ban. The banned account cannot join through an invite link, the directory or a join request.
+
+A second account of the same person is a new account and can join through any link that still works. A ban therefore deletes the invite links the banned account made, and the ban section in the server settings offers "Alle aktiven Einladungslinks widerrufen" to members who may manage the server. To keep a person off the whole instance, an operator disables the account under Betrieb → "Konten"; that, too, stops only that account.
+
+Moderators ban from a member's menu, from several selected members at once (up to 50, `POST /api/servers/{id}/bans`), from a join request and from the menu of a message by a former member. The single route `POST /api/servers/{id}/ban` stays for v0.19 clients.
+
 ## Account data
 
-Under Einstellungen → Sicherheit people see their signed-in devices, export their data and delete their account. There is nothing to turn on; the only settings are how long an export is kept and how large it may get.
+Under Einstellungen → Sicherheit people see their signed-in devices, export their data and delete their account. There is nothing to turn on; the settings are how long an export is kept, how large it may get, and whether unused accounts are deleted.
 
 **Signed-in devices.** Each session records a client (desktop app, Firefox, Chrome, Edge, Safari, another browser) and an operating system, read from the `User-Agent` of the request that signed in. Only these two codes are stored, never the `User-Agent` itself. Sessions from before the upgrade show as an unknown device until their next renewal fills them in. Signing out one device ends its sockets, media tickets and push notifications at once, as "Überall abmelden" does for all of them.
 
-**Data export.** A request queues an archive (a ZIP) that the API builds in the background: the account's details and settings, its profile images, every message it wrote (in servers and DMs, also in servers it has left), the files it sent, the reactions it gave, and the feedback it sent with the replies to it (`feedback.json`, with its images under `feedback/`; replies read "operators", without names). Other people's messages, push keys, the password hash and session tokens are not part of it.
+**Data export.** A request queues an archive (a ZIP) that the API builds in the background: the account's details and settings, its profile images, every message it wrote (in servers and DMs, also in servers it has left), the files it sent, the reactions it gave, the feedback it sent with the replies to it (`feedback.json`, with its images under `feedback/`; replies read "operators", without names), and the official messages the operators sent it (`operator_messages.json`, without names). Other people's messages, push keys, the password hash and session tokens are not part of it.
 
 - One request per 24 hours; a failed export can be requested again at once, and a new request replaces the previous archive. With account mail on, the person gets a mail when the archive is ready; without it, the page shows when it is ready.
 - The archive is stored in the bucket under `exports/{user}/` and downloaded only by its signed-in account (like an attachment, so `ATTACHMENT_DELIVERY` applies). It is kept for `API_EXPORT_RETENTION_HOURS` (default `168`, 7 days; 1 to 720, other values stop the API at start), then deleted within seconds. Change it in `.env` and recreate the API (`docker compose up -d --no-deps --force-recreate api`); archives that are ready already keep their expiry.
@@ -618,7 +647,21 @@ What happens and when:
 
 The logs record `account deleted, purge queued` and `account purged` with the user id, never the address. A purge that fails is logged (`account purge failed, will retry`) and retried on the next pass. Deleted data is still in backups made before the purge until those backups rotate out, and recent message bodies can stay in a channel's Redis replay log until it rolls over.
 
-Migration 0034 adds the device columns of `sessions`, `users.deleted_at` and `account_exports`, and makes `server_bans.banned_by` nullable (`ON DELETE SET NULL`), so a ban outlives the account that issued it. Migration 0036 adds the feedback tables, whose sender and author columns are set to empty in the same way when an account is purged. As with every migration, an older API binary does not start against the migrated database.
+**Deleting unused accounts** is off by default. `API_ACCOUNT_RETENTION_DAYS` turns it on: a whole number of days from `365` to `3650`; any other value stops the API at start. Change it in `.env` and recreate the API (`docker compose up -d --no-deps --force-recreate api`).
+
+```sh
+API_ACCOUNT_RETENTION_DAYS=730
+```
+
+- The API stores the day of each account's last sign-in or session use (`users.last_seen_on`). Accounts that exist at the upgrade start at the day of migration 0068, so nobody is due before a whole period has passed after it.
+- Once an account has not been used for the period minus 30 days, it gets a deletion date: the end of the period, but at least 30 days away. With account mail on, it gets a mail in its language ("Your account will be deleted on {date}. Sign in to keep it.") and a second one 7 days before the date. A reminder that goes out late moves the date so that it still comes 7 days ahead, and an account is deleted only after both mails went out; a mail the relay refuses is sent again on the next pass. Without account mail, Betrieb → Konten shows the account as "Löschung fällig am …" (filter "Löschung fällig") for at least 30 days.
+- Signing in, or any use of a signed-in session, cancels the deletion. Nothing else is needed.
+- On the date, the account is deleted as described above. Each server it owns goes to the member with the highest role, then to the member who joined first, with a mail to the new owner as for an operator's transfer; a server without another member who can sign in is deleted.
+- Skipped, and their date cleared: operators, disabled accounts (a disabled account is an operator's ban, and deleting it would let the person register the address again) and accounts with a data export that is queued, being built or ready to download.
+- The worker runs every hour, on the database's date. Each pass sets at most 200 dates and deletes at most 50 accounts. The log records `unused account scheduled for deletion` with the date, `account used again, deletion cancelled`, the servers handed over or deleted, and `unused account deleted`, each with the user id, never the address.
+- Unsetting the variable stops the process; dates already set wait and are not shown in Betrieb until it is set again. State the period in your privacy policy (see `compose/legal/README.md`).
+
+Migration 0034 adds the device columns of `sessions`, `users.deleted_at` and `account_exports`, and makes `server_bans.banned_by` nullable (`ON DELETE SET NULL`), so a ban outlives the account that issued it. Migration 0036 adds the feedback tables, whose sender and author columns are set to empty in the same way when an account is purged. Migration 0068 adds `users.last_seen_on`, `retention_delete_on` and `retention_mails` for deleting unused accounts. As with every migration, an older API binary does not start against the migrated database.
 
 ## Backup
 
@@ -730,7 +773,27 @@ docker compose -f compose.yaml -f compose.observability.yaml up -d
 # Homelab: a third -f compose.homelab.yaml
 ```
 
-Grafana 13.3.1: `http://127.0.0.1:3000/d/gelabber/gelabber` (user `GRAFANA_ADMIN_USER`, default `admin`, with the `GRAFANA_ADMIN_PASSWORD` from `.env`; anonymous viewer). File: `deploy/compose/grafana/dashboards/gelabber.json`. Prometheus v3.16.0: `http://127.0.0.1:9090`, scrapes `api:8080/metrics` and `media:8081/metrics`. Not behind Caddy. Process tracing is JSON on stdout (`RUST_LOG`), no Jaeger.
+Grafana 13.3.1: `http://127.0.0.1:3000/d/gelabber/gelabber` (user `GRAFANA_ADMIN_USER`, default `admin`, with the `GRAFANA_ADMIN_PASSWORD` from `.env`; anonymous viewer). File: `deploy/compose/grafana/dashboards/gelabber.json`. Prometheus v3.16.0: `http://127.0.0.1:9090`, scrapes `api:8080/metrics`, `media:8081/metrics` and the exporters below. Not behind Caddy. Process tracing is JSON on stdout (`RUST_LOG`), no Jaeger.
+
+The overlay needs `GRAFANA_ADMIN_PASSWORD` and `POSTGRES_MONITOR_PASSWORD` in `.env` (`openssl rand -hex 24` each). An instance that already runs the overlay adds `POSTGRES_MONITOR_PASSWORD` before its next `up`; Compose stops with a message until it is set. Besides Prometheus and Grafana it starts:
+
+- `node-exporter` (v1.13.1): host CPU, memory and free disk space. It reads the host's root file system read-only (`/:/host:ro,rslave`) and reports the host's mount points. Docker volumes live in `/var/lib/docker`, so the free space of the file system holding it is the space left for PostgreSQL and MinIO.
+- `postgres-exporter` (v0.21.1): connections, transactions and database size. It logs in as `gelabber_monitor`, a role with `pg_monitor` that reads statistics and no table. `postgres-monitor-init` creates the role on every `up` and sets its password from `POSTGRES_MONITOR_PASSWORD`; it changes no data. Without the overlay the role is never created. To remove it later: `docker compose exec postgres sh -c 'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -c "DROP ROLE gelabber_monitor"'`.
+- `minio-metrics-init`: writes the token Prometheus sends to MinIO's bucket metrics into the volume `minio_metrics_token`. The MinIO API is public, so its metrics stay behind this token. MinIO counts bucket usage in the background, so the bucket size appears a few minutes after the first start.
+
+The "Gelabber" dashboard shows, besides the SFU and API panels:
+
+| Panel | Shows |
+| --- | --- |
+| Host CPU | Share of CPU time the host is busy, all cores together. |
+| Host memory | Used and total memory of the host. |
+| Free disk / Free disk space | Free share and free bytes per host file system. Orange below 20 percent, red below 10. |
+| Postgres connections | Open connections and `max_connections`. |
+| Postgres transactions/s | Commits and rollbacks per second in the app database. |
+| Database size | Size of the app database on disk. |
+| MinIO bucket size | Bytes stored in each bucket (attachments). |
+
+Check free disk first when a backup fails: `backup.sh` writes the dump and the MinIO archive to `deploy/compose/backups/` on the host.
 
 An error the server caused shows a reference in the app ("Referenz: 9f2c41d07ab3e815"). It is the `request_id` of that request's lines in the API log, the error line and the access line, so `docker compose logs api | grep 9f2c41d07ab3e815` finds them. Every answer also carries the id in its `x-request-id` header.
 
@@ -742,7 +805,7 @@ Each image keeps two layer caches in the registry: `buildcache`, which `publish-
 
 The slow local cache acceptance starts with `python3 backend/build/check-rust-cache.py --baseline-ref <commit-before-cache-change> --output /tmp/gelabber-rust-cache`. It checks source, shared, version, feature and test-only changes in buildx caches of their own and compares three different source rebuilds with the previous Dockerfiles. JSON and full logs contain the cache hits and the measured run times of the build stage, without image export; at least 20 percent improvement is checked. `--keep-images` then exports images from the unchanged source state for a separate readiness check. This runner belongs to local acceptance and does not run in CI.
 
-The Compose default is the published version `v0.19.0`. Existing release tags are not overwritten. MinIO independently uses the existing CE pin `RELEASE.2025-10-15T17-29-55Z`. Org packages can be private: `docker login ghcr.io` or build locally. All stack pins stay. The source build sets `CARGO_HTTP_CAINFO`. Behind a TLS-inspecting proxy the build stops when crates.io's certificate does not verify; `docker build --build-arg TRUST_PRESENTED_CRATES_CA=true` (or `docker compose build --build-arg TRUST_PRESENTED_CRATES_CA=true api media`) makes `backend/build/rust-build-ca.sh` trust the chain the proxy presents, for the build stage only.
+The Compose default is the published version `v0.20.0`. Existing release tags are not overwritten. MinIO independently uses the existing CE pin `RELEASE.2025-10-15T17-29-55Z`. Org packages can be private: `docker login ghcr.io` or build locally. All stack pins stay. The source build sets `CARGO_HTTP_CAINFO`. Behind a TLS-inspecting proxy the build stops when crates.io's certificate does not verify; `docker build --build-arg TRUST_PRESENTED_CRATES_CA=true` (or `docker compose build --build-arg TRUST_PRESENTED_CRATES_CA=true api media`) makes `backend/build/rust-build-ca.sh` trust the chain the proxy presents, for the build stage only.
 
 CI runs every area for each push to main, so that deploy/workflow changes have a definite CI SHA too. Pushes that arrive while a run is going wait in one queue, and GitHub keeps only the newest waiting run: the commits in between get no CI run and no images. A pull request runs only the areas its files touch (`.github/workflows/scripts/changes.py`); `ci-ok` sums them up. CI builds the touched images for a PR without pushing. The image workflow starts on main only after a successful `CI` push run of the same SHA; failed/cancelled CI starts no publish job.
 

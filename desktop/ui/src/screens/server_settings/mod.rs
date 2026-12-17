@@ -1,10 +1,16 @@
 //! Server settings (web pages/ServerSettingsPage.tsx, settings.css): name
-//! and icon, roles, invites, members, bans and the danger zone, each for
-//! whom [`sections`] shows it.
+//! and icon, roles, invites, safety, members, bans, the audit log and the
+//! danger zone, each for whom [`sections`] shows it.
 
+mod audit;
+mod bulk;
 mod directory;
+mod flags;
 mod hierarchy;
+mod members;
+mod prune;
 pub(crate) mod roles;
+mod safety;
 mod transfer;
 
 use std::collections::HashMap;
@@ -12,8 +18,7 @@ use std::sync::Arc;
 
 use egui::{Color32, Id, Rect, Sense, Ui, UiBuilder, pos2, vec2};
 use gelabber_client::{
-    ApiError, Ban, Invite, Member, OpState, Permission, PresenceStatus, Role, Server, ServerDetail,
-    ServerPatch,
+    ApiError, Ban, Invite, OpState, Permission, Role, Server, ServerDetail, ServerPatch,
 };
 use gelabber_i18n::{Text, common, server_settings as texts};
 use parking_lot::Mutex;
@@ -27,14 +32,11 @@ use crate::rules::{Failure, FormErrors, failure_message, field_message};
 use crate::screens::auth::form_error;
 use crate::screens::settings::close;
 use crate::screens::settings::controls::{self, Confirm, Picked, Status};
-use crate::screens::settings::{ensure_workspace, me};
+use crate::screens::settings::ensure_workspace;
 use crate::task::{Pending, poll};
 use crate::text::{self, Block, TextStyle};
 use crate::theme::{Theme, corner};
-use crate::widgets::{
-    Avatar, Badge, BadgeTone, Button, ButtonVariant, IconButton, Popover, Presence, TextField,
-    eased,
-};
+use crate::widgets::{Avatar, Button, ButtonVariant, Presence, TextField, eased};
 
 /// `PERMISSIONS` of servers/permissions.ts, in canonical order.
 const PERMISSIONS: [(Permission, Text, Text); 18] = [
@@ -131,39 +133,51 @@ const PERMISSIONS: [(Permission, Text, Text); 18] = [
 ];
 
 /// Each section's label; the ids stay German, as the web's URL fragments.
-const SECTIONS: [(&str, Text); 7] = [
+const SECTIONS: [(&str, Text); 10] = [
     ("allgemein", texts::section_general),
     ("rollen", texts::section_roles),
     ("einladungen", texts::section_invites),
+    ("sicherheit", texts::section_safety),
     ("verzeichnis", texts::section_directory),
+    ("gemeldet", texts::section_flags),
     ("mitglieder", texts::section_members),
     ("sperren", texts::section_bans),
+    ("protokoll", texts::section_audit),
     ("gefahrenzone", texts::section_danger),
 ];
 
 /// The sections the caller sees, in page order: the one place that decides
 /// who sees which (web pages/serverSettingsSections.ts
 /// `serverSettingsSections`; later packages add their line here).
-/// `manage_server` edits the server; `moderate_members` kicks, bans and so
+/// `manage_server` edits the server and its spam limits (Sicherheit,
+/// GEL-154); `moderate_members` kicks, bans and so
 /// sees the ban list; everyone sees the members and can leave. The owner
 /// (the listing) and `moderate_members` (the join requests) see
 /// Verzeichnis, after Einladungen, once the instance answered whether it
 /// runs a directory: switched off, the section only says so (GEL-219).
-/// `directory` is that answer. The owner holds every right, as the web's
-/// `can`.
+/// `directory` is that answer. Either right shows the audit log (GEL-140).
+/// The owner holds every right, as the web's `can`. Flag moderators
+/// (GEL-136: the owner, `moderate_members` or `manage_messages`) see
+/// Gemeldete Nachrichten, after Verzeichnis.
 fn sections(server: &Server, directory: Option<bool>) -> Vec<&'static str> {
     let manage = server.can(Permission::ManageServer);
     let moderate = server.role == Role::Owner || server.can(Permission::ModerateMembers);
     let mut out = Vec::new();
     if manage {
-        out.extend(["allgemein", "rollen", "einladungen"]);
+        out.extend(["allgemein", "rollen", "einladungen", "sicherheit"]);
     }
     if directory.is_some() && moderate {
         out.push("verzeichnis");
     }
+    if server.moderates_flags() {
+        out.push("gemeldet");
+    }
     out.push("mitglieder");
     if moderate {
         out.push("sperren");
+    }
+    if manage || moderate {
+        out.push("protokoll");
     }
     out.push("gefahrenzone");
     out
@@ -204,6 +218,11 @@ struct State {
     /// A ban on its way; the list reloads once it is in.
     ban: Load<()>,
     unban: Load<()>,
+    /// "Alle aktiven Einladungslinks widerrufen" on its way (GEL-121): how
+    /// many it revoked.
+    revoke_all: Load<usize>,
+    /// The ban section's line: how the revoke went.
+    bans_status: Status,
     menu: Option<Uuid>,
     /// Who a kick/ban question is about.
     target: Option<Uuid>,
@@ -222,8 +241,18 @@ struct State {
     from_address: Option<&'static str>,
     /// "Server übergeben", while its dialog is open.
     transfer: Option<transfer::Dialog>,
+    /// "Inaktive Mitglieder entfernen" (GEL-126).
+    prune: Option<prune::Dialog>,
     /// Verzeichnis: the listing form and the join requests.
     directory: directory::Directory,
+    /// Mitglieder: the search, sort and filters, and how members joined.
+    members: members::Members,
+    /// Sicherheit, and who Mitglieder marks for a blocked word.
+    safety: safety::Safety,
+    /// Audit-Log: the entries read so far and the filters.
+    audit: audit::Audit,
+    /// Gemeldete Nachrichten (GEL-136).
+    flags: flags::Flags,
 }
 
 /// How far below the anchor row a heading may sit and still count as
@@ -287,6 +316,17 @@ fn jump_offset(y: f32, content: f32, view: f32) -> f32 {
     (y - 64.0).min(content - view).max(0.0)
 }
 
+/// The page's title: the server menu's entry that leads here (GEL-166,
+/// channel_sidebar.rs), "Servereinstellungen" for who manages the server
+/// and "Mitglieder" for everyone else.
+fn title(server: &Server) -> &'static str {
+    if server.can(Permission::ManageServer) {
+        texts::title()
+    } else {
+        gelabber_i18n::shell::server_menu_members()
+    }
+}
+
 /// Where [`open_role`] leaves the role to choose.
 fn role_asked() -> Id {
     Id::unique("gelabber-server-settings-role")
@@ -324,7 +364,8 @@ pub fn page(ui: &mut Ui, app: &mut AppCtx, server: Uuid) {
     let c = &theme.c;
     let detail = app.client.with_state(|s| s.detail(server).cloned());
     let Some(detail) = detail else {
-        controls::header(ui, rect, texts::title(), None);
+        let listed = app.client.with_state(|s| s.server(server).map(title));
+        controls::header(ui, rect, listed.unwrap_or_else(texts::title), None);
         let failed = app
             .client
             .with_state(|s| matches!(s.op(&format!("server:{server}")), Some(OpState::Failed(_))));
@@ -336,7 +377,7 @@ pub fn page(ui: &mut Ui, app: &mut AppCtx, server: Uuid) {
         }
         return;
     };
-    controls::header(ui, rect, texts::title(), Some(&detail.server.name));
+    controls::header(ui, rect, title(&detail.server), Some(&detail.server.name));
     let closing = close::button(ui, rect);
     let shared = state(&ctx);
     let mut s = shared.lock();
@@ -378,6 +419,12 @@ pub fn page(ui: &mut Ui, app: &mut AppCtx, server: Uuid) {
     if app.client.with_state(|s| s.previewing(server)) {
         shown.retain(|id| *id != "gefahrenzone");
     }
+    let safety_served = safety::served(app.client.http().server_version().as_deref());
+    // Sicherheit (GEL-154) and the audit log (GEL-140) came with v0.20.
+    if !safety_served {
+        // Flags came with v0.20 as well (remove in v0.21).
+        shown.retain(|id| !matches!(*id, "sicherheit" | "protokoll" | "gemeldet"));
+    }
     let shows = |id: &str| shown.contains(&id);
     let languages = if directory_on && shows("verzeichnis") {
         crate::screens::discover::languages(&ctx, app)
@@ -392,9 +439,16 @@ pub fn page(ui: &mut Ui, app: &mut AppCtx, server: Uuid) {
         shows("einladungen"),
         shows("sperren"),
     );
+    // How members joined: for who sees the bans, the same right (GEL-166).
+    let version = app.client.http().server_version();
+    // A v0.19 server has no such list (remove in v0.21).
+    let joins =
+        shows("sperren") && version.is_some_and(|v| gelabber_client::version::at_least(&v, 0, 20));
+    members::poll_joins(app, &mut s.members, &detail, joins);
+    let mut banned = s.members.bulk.poll(ui, app, &detail);
     roles::confirm_answers(ui, app, &mut s.roles, &detail);
     roles::poll(ui, app, &mut s.roles, &detail);
-    directory::poll_loads(
+    banned |= directory::poll_loads(
         ui,
         app,
         &mut s.directory,
@@ -402,7 +456,35 @@ pub fn page(ui: &mut Ui, app: &mut AppCtx, server: Uuid) {
         directory_on && shows("verzeichnis"),
         owner,
     );
-    let requests = s.directory.pending();
+    if banned && shows("sperren") {
+        reload_bans(app, &mut s, server);
+    }
+    audit::poll_loads(app, &mut s.audit, server, shows("protokoll"));
+    flags::poll_loads(ui, app, &mut s.flags, server, shows("gemeldet"));
+    // The anchors that count something, with what a screen reader says:
+    // the open requests, the open flags.
+    type Said = fn(u64) -> String;
+    let counts: [(&str, Option<u64>, Said); 2] = [
+        (
+            "verzeichnis",
+            s.directory.pending(),
+            texts::join_requests_count,
+        ),
+        ("gemeldet", s.flags.open(), texts::flags_count),
+    ];
+    let badge = |id: &str| {
+        counts
+            .iter()
+            .find(|(b, ..)| *b == id)
+            .and_then(|(_, n, said)| Some(((*n)?, *said)))
+    };
+    safety::poll_loads(
+        ui,
+        app,
+        &mut s.safety,
+        server,
+        safety_served && (manage || moderate || owner),
+    );
 
     // The anchor row: sticky at the top of the page's scroller, as the web's
     // `.server-settings-nav` in `.settings-scroll`, so a scroll offset, a
@@ -437,20 +519,18 @@ pub fn page(ui: &mut Ui, app: &mut AppCtx, server: Uuid) {
         let mut x = nav.left() + 32.0;
         for (id, label) in &ids {
             let b = Block::single(ui, label, text::UI, c.muted);
-            // Verzeichnis counts the open requests in a badge, 6px after it.
-            let badge = requests
-                .filter(|_| *id == "verzeichnis")
-                .map_or(0.0, |n| 6.0 + count_width(ui, n));
+            // A count in a badge, 6px after the label.
+            let count = badge(id);
+            let badge_w = count.map_or(0.0, |(n, _)| 6.0 + count_width(ui, n));
             let r = Rect::from_min_size(
                 pos2(x, nav.top() + 8.0),
-                vec2(b.width() + badge + 24.0, 32.0),
+                vec2(b.width() + badge_w + 24.0, 32.0),
             );
             let wid = Id::unique(("gelabber-server-nav", *id));
             let response = ui.interact(r, wid, Sense::click());
             response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Link, true, *label));
-            if let Some(n) = requests.filter(|_| *id == "verzeichnis") {
-                let count = texts::join_requests_count(n);
-                ctx.accesskit_node_builder(wid, |node| node.set_description(count));
+            if let Some((n, said)) = count {
+                ctx.accesskit_node_builder(wid, |node| node.set_description(said(n)));
             }
             if response.clicked() {
                 st.scroll_to = Some(id);
@@ -534,6 +614,10 @@ pub fn page(ui: &mut Ui, app: &mut AppCtx, server: Uuid) {
             );
             invites(&mut col, app, st, &detail);
         }
+        if shows("sicherheit") {
+            section(&mut col, "sicherheit", texts::section_safety(), None, st);
+            safety::section(&mut col, app, &mut st.safety, server);
+        }
         if shows("verzeichnis") && directory_on {
             section(
                 &mut col,
@@ -553,10 +637,14 @@ pub fn page(ui: &mut Ui, app: &mut AppCtx, server: Uuid) {
                 st,
             );
         }
+        if shows("gemeldet") {
+            section(&mut col, "gemeldet", texts::section_flags(), None, st);
+            flags::section(&mut col, app, &mut st.flags, &detail);
+        }
         let title = texts::members_title(detail.members.len());
         let hint = manage.then(texts::members_hint);
         section(&mut col, "mitglieder", &title, hint, st);
-        members(&mut col, app, st, &detail, manage, moderate);
+        members::section(&mut col, app, st, &detail);
         if shows("sperren") {
             section(
                 &mut col,
@@ -565,7 +653,17 @@ pub fn page(ui: &mut Ui, app: &mut AppCtx, server: Uuid) {
                 Some(texts::bans_hint()),
                 st,
             );
-            bans(&mut col, app, st);
+            bans(&mut col, app, st, manage);
+        }
+        if shows("protokoll") {
+            section(
+                &mut col,
+                "protokoll",
+                texts::section_audit(),
+                Some(texts::audit_hint()),
+                st,
+            );
+            audit::section(&mut col, app, &mut st.audit, &detail);
         }
         // The owner's rows each say what they do (#519); members keep the
         // section's sentence.
@@ -631,7 +729,7 @@ pub fn page(ui: &mut Ui, app: &mut AppCtx, server: Uuid) {
                 c.muted
             }),
         );
-        if let Some(n) = requests.filter(|_| *id == "verzeichnis") {
+        if let Some((n, _)) = badge(id) {
             crate::widgets::count_badge(
                 ui.painter(),
                 ui,
@@ -660,6 +758,12 @@ pub fn page(ui: &mut Ui, app: &mut AppCtx, server: Uuid) {
     {
         st.transfer = None;
     }
+    if let Some(dialog) = &mut st.prune
+        && !dialog.show(&ctx, app, server)
+    {
+        st.prune = None;
+    }
+    st.members.bulk.dialog(&ctx, app, &detail);
     drop(s);
     if closing || close::escape(&ctx) {
         close::server_settings(&ctx, app, server);
@@ -767,6 +871,26 @@ fn poll_loads(
         }
         reload_invites(app, s, id);
     }
+    if let Some(true) = controls::answer(ui.ctx(), &format!("revoke-all:{id}")) {
+        let http = app.client.http().clone();
+        s.bans_status.clear();
+        s.revoke_all = Some(Pending::spawn(app.client, async move {
+            http.revoke_all_invites(id).await
+        }));
+    }
+    if let Some(r) = poll(&mut s.revoke_all) {
+        match r {
+            Ok(0) => s.bans_status.success(ui, texts::bans_revoke_all_none()),
+            Ok(n) => s.bans_status.success(ui, texts::bans_revoked_all(n)),
+            Err(e) => s.bans_status.error(
+                ui,
+                failure_message(&Failure::from_api(&e), chrono::Utc::now()),
+            ),
+        }
+        if invites {
+            reload_invites(app, s, id);
+        }
+    }
     if let Some(r) = poll(&mut s.unban) {
         if let Err(e) = r {
             app.toasts
@@ -810,14 +934,24 @@ fn poll_loads(
     }
     // Kick and ban answers, then the server detail reloads by itself.
     if let Some(user) = s.target {
-        if let Some(true) = controls::answer(ui.ctx(), &format!("kick:{user}")) {
-            app.client.kick(id, user);
+        if let Some((true, moderation)) =
+            controls::answer_moderation(ui.ctx(), &format!("kick:{user}"))
+        {
+            app.client.kick(id, user, moderation.reason);
             s.target = None;
-        } else if let Some(true) = controls::answer(ui.ctx(), &format!("ban:{user}")) {
+        } else if let Some((true, moderation)) =
+            controls::answer_moderation(ui.ctx(), &format!("ban:{user}"))
+        {
             // Not the client's op: a list fetched beside it raced the ban.
             let http = app.client.http().clone();
+            let announce =
+                app.client
+                    .removal_notice(id, user, gelabber_i18n::servers::member_banned);
             s.ban = Some(Pending::spawn(app.client, async move {
-                http.ban(id, user).await
+                let delete = moderation.delete.unwrap_or_default();
+                http.ban(id, user, Some(&moderation.reason), delete)
+                    .await
+                    .map(|()| announce())
             }));
             s.target = None;
         }
@@ -1131,10 +1265,19 @@ fn expiry(at: Option<&chrono::DateTime<chrono::Utc>>, now_ms: f64) -> String {
 /// The row's second line: "Jonas · erstellt am 01.12.2026 · 2/∞ benutzt ·
 /// läuft nie ab".
 fn invite_hint(invite: &Invite, now_ms: f64) -> String {
-    use chrono::{Datelike, Timelike};
     let line = invite_line(invite, now_ms);
-    let local = invite.created_at.with_timezone(&chrono::Local);
-    let date = gelabber_i18n::intl::format_date(
+    let date = medium_date(invite.created_at);
+    format!(
+        "{} · {line}",
+        texts::invites_created_by(&invite.creator_name, &date)
+    )
+}
+
+/// `dateStyle: "medium"` in local time: "01.12.2026" / "1 Dec 2026".
+fn medium_date(at: chrono::DateTime<chrono::Utc>) -> String {
+    use chrono::{Datelike, Timelike};
+    let local = at.with_timezone(&chrono::Local);
+    gelabber_i18n::intl::format_date(
         &gelabber_i18n::intl::DateTime {
             year: local.year(),
             month: local.month(),
@@ -1144,10 +1287,6 @@ fn invite_hint(invite: &Invite, now_ms: f64) -> String {
             minute: local.minute(),
         },
         gelabber_i18n::intl::DateStyle::Medium,
-    );
-    format!(
-        "{} · {line}",
-        texts::invites_created_by(&invite.creator_name, &date)
     )
 }
 
@@ -1166,11 +1305,10 @@ pub(crate) fn invite_line(invite: &Invite, now_ms: f64) -> String {
 fn invites(ui: &mut Ui, app: &mut AppCtx, s: &mut State, detail: &ServerDetail) {
     let theme = Theme::of(ui.ctx());
     let c = &theme.c;
-    let version = app.client.http().server_version();
     let may_invite = app.client.with_state(|s| {
         s.server(detail.server.id)
             .unwrap_or(&detail.server)
-            .may_invite(version.as_deref())
+            .may_invite()
     });
     controls::row(ui, 12.0, 36.0, |ui| {
         if may_invite && ui.add(Button::new(texts::invites_create())).clicked() {
@@ -1302,162 +1440,40 @@ fn invites(ui: &mut Ui, app: &mut AppCtx, s: &mut State, detail: &ServerDetail) 
     }
 }
 
-fn presence(p: PresenceStatus) -> Presence {
-    match p {
-        PresenceStatus::Online => Presence::Online,
-        PresenceStatus::Idle => Presence::Away,
-        PresenceStatus::Dnd => Presence::Dnd,
-        PresenceStatus::Offline => Presence::Offline,
-    }
-}
-
-fn members(
-    ui: &mut Ui,
-    app: &mut AppCtx,
-    s: &mut State,
-    detail: &ServerDetail,
-    manage: bool,
-    moderate: bool,
-) {
+/// The ban list; `manage` (`manage_server`) offers, while someone is
+/// banned, to revoke every invite link (GEL-121).
+fn bans(ui: &mut Ui, app: &mut AppCtx, s: &mut State, manage: bool) {
     let theme = Theme::of(ui.ctx());
     let c = &theme.c;
-    let me_id = me(app).map(|u| u.id);
-    list_top(ui);
-    let members: Vec<Member> = detail.members.clone();
-    for m in &members {
-        let rect = row_frame(ui);
-        let status = app
-            .client
-            .with_state(|st| st.presence_of(detail.server.id, m.user_id));
-        let av = Rect::from_min_size(pos2(rect.left(), rect.top() + 11.5), vec2(32.0, 32.0));
-        Avatar::new(&m.name)
-            .image(m.avatar_url.as_deref(), app.images)
-            .presence(Some(presence(status)))
-            .paint(ui, av);
-        let owner = m.role == Role::Owner;
-        // Only members ranked below oneself (GEL-317): never the owner or
-        // oneself.
-        let allowed = moderate
-            && me_id
-                .is_some_and(|me| gelabber_client::rank::outranks_member(me, m.user_id, detail));
-        // Without a "…" (the owner, oneself) its column stays, so the
-        // badge and the chips line up.
-        let menu_w = if moderate { 32.0 + 12.0 } else { 0.0 };
-        let mid = rect.top() + 27.5;
-        let mut right = rect.right() - menu_w;
-        if owner {
-            let label = texts::members_owner();
-            let badge_w =
-                Block::single(ui, &label.to_uppercase(), text::CAPS, c.text).width() + 12.0;
-            let badge = Rect::from_min_size(pos2(right - badge_w, mid - 10.0), vec2(badge_w, 20.0));
-            controls::place(ui, UiBuilder::new().max_rect(badge), |ui| {
-                ui.add(Badge::new(label).tone(BadgeTone::Accent))
-            });
-            right = badge.left() - 12.0;
-        } else {
-            // The chips, then the "+" for managers (`.role-chips`, gap 8).
-            if manage {
-                let pr = Rect::from_min_size(pos2(right - 24.0, mid - 12.0), vec2(24.0, 24.0));
-                if let roles::Picked::Manage = roles::picker(ui, app, &mut s.roles, detail, m, pr) {
-                    s.scroll_to = Some("rollen");
-                }
-                right = pr.left() - 12.0;
+    let banned = s
+        .bans
+        .as_ref()
+        .is_some_and(|b| b.as_ref().is_ok_and(|l| !l.is_empty()));
+    if manage && banned {
+        controls::row(ui, 12.0, 36.0, |ui| {
+            let revoke = Button::new(texts::bans_revoke_all())
+                .small()
+                .variant(ButtonVariant::DangerOutline)
+                .pending(s.revoke_all.is_some().then_some(texts::bans_revoke_all()));
+            if ui.add(revoke).clicked()
+                && let Some(server) = s.server
+            {
+                controls::ask(
+                    ui.ctx(),
+                    Confirm::danger(
+                        &format!("revoke-all:{server}"),
+                        texts::bans_revoke_all_title(),
+                        Some(texts::bans_revoke_all_message()),
+                        texts::invites_revoke(),
+                    ),
+                );
             }
-            let held = roles::held(&s.roles, detail, m);
-            if !held.is_empty() {
-                let widths: Vec<f32> = held
-                    .iter()
-                    .map(|(name, color)| roles::chip_width(ui, name, *color))
-                    .collect();
-                let total = widths.iter().sum::<f32>() + 8.0 * (widths.len() - 1) as f32;
-                let mut x = right - total;
-                for ((name, color), w) in held.iter().zip(&widths) {
-                    let chip = Rect::from_min_size(pos2(x, mid - 12.0), vec2(*w, 24.0));
-                    roles::chip(ui, chip, name, *color);
-                    x += w + 8.0;
-                }
-                right -= total + 12.0;
+            if let Some((m, t)) = s.bans_status.current(ui) {
+                ui.add(crate::widgets::InlineStatus::new(Some(&m), t));
             }
-        }
-        let nb = Block::single(ui, &m.name, text::UI, c.text);
-        let name_left = av.right() + 12.0;
-        let clip = Rect::from_min_max(
-            pos2(name_left, rect.top()),
-            pos2(right.max(name_left), rect.bottom()),
-        );
-        nb.paint(
-            &ui.painter().with_clip_rect(clip.intersect(ui.clip_rect())),
-            pos2(clip.left(), rect.top() + (55.0 - nb.height()) / 2.0),
-        );
-        if allowed {
-            let br = Rect::from_min_size(
-                pos2(rect.right() - 32.0, rect.top() + 11.5),
-                vec2(32.0, 32.0),
-            );
-            let resp = ui.add(
-                IconButton::new(Icon::More, &texts::moderation_menu_label(&m.name))
-                    .size(32.0)
-                    .icon_size(18.0)
-                    .pressed(false)
-                    .at(br),
-            );
-            if resp.clicked() {
-                s.menu = if s.menu == Some(m.user_id) {
-                    None
-                } else {
-                    Some(m.user_id)
-                };
-            }
-            if s.menu == Some(m.user_id) {
-                let shown = Popover::new(("member-menu", m.user_id), br)
-                    .align_end()
-                    // `.member-menu`: min-width 200 inside the 8px padding.
-                    .min_width(218.0)
-                    .show(ui.ctx(), |ui| {
-                        use crate::screens::shell::overlays::profile::member_menu_item;
-                        ui.spacing_mut().item_spacing.y = 0.0;
-                        let kick = member_menu_item(ui, texts::moderation_kick(), false).clicked();
-                        let ban = member_menu_item(ui, texts::moderation_ban(), true).clicked();
-                        (kick, ban)
-                    });
-                match shown {
-                    Some((true, _)) => {
-                        s.menu = None;
-                        s.target = Some(m.user_id);
-                        controls::ask(
-                            ui.ctx(),
-                            Confirm::danger(
-                                &format!("kick:{}", m.user_id),
-                                texts::moderation_kick_title(&m.name),
-                                Some(texts::moderation_kick_message()),
-                                common::remove(),
-                            ),
-                        );
-                    }
-                    Some((_, true)) => {
-                        s.menu = None;
-                        s.target = Some(m.user_id);
-                        controls::ask(
-                            ui.ctx(),
-                            Confirm::danger(
-                                &format!("ban:{}", m.user_id),
-                                texts::moderation_ban_title(&m.name),
-                                Some(texts::moderation_ban_message()),
-                                texts::moderation_ban(),
-                            ),
-                        );
-                    }
-                    Some(_) => {}
-                    None => s.menu = None,
-                }
-            }
-        }
+        });
+        ui.add_space(14.0);
     }
-}
-
-fn bans(ui: &mut Ui, app: &mut AppCtx, s: &mut State) {
-    let theme = Theme::of(ui.ctx());
-    let c = &theme.c;
     match &s.bans {
         None => hint(ui, texts::bans_loading()),
         Some(Err(_)) => {
@@ -1481,12 +1497,26 @@ fn bans(ui: &mut Ui, app: &mut AppCtx, s: &mut State) {
                     .image(b.avatar_url.as_deref(), app.images)
                     .presence(Some(Presence::Offline))
                     .paint(ui, av);
-                let nb = Block::single(ui, &b.name, text::UI, c.text);
-                nb.paint(
-                    ui.painter(),
-                    pos2(av.right() + 12.0, rect.top() + (55.0 - nb.height()) / 2.0),
-                );
                 let bw = Block::single(ui, texts::bans_unban(), text::UI, c.text).width() + 26.0;
+                let left = av.right() + 12.0;
+                let room = (rect.right() - bw - 12.0 - left).max(0.0);
+                let nb = crate::screens::shell::common::line(ui, &b.name, text::UI, c.text, room);
+                let about = ban_line(b);
+                let hb =
+                    crate::screens::shell::common::line(ui, &about, controls::HINT, c.muted, room);
+                let y = rect.top() + (55.0 - (nb.height() + 2.0 + hb.height())) / 2.0;
+                nb.paint(ui.painter(), pos2(left, y));
+                let at = pos2(left, y + nb.height() + 2.0);
+                hb.paint(ui.painter(), at);
+                // A long reason is cut; hovered, the line shows all of it.
+                let line = ui
+                    .interact(
+                        Rect::from_min_size(at, hb.size()),
+                        Id::unique(("ban-line", b.user_id)),
+                        Sense::hover(),
+                    )
+                    .on_hover_text(&about);
+                line.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Label, true, &about));
                 let br = Rect::from_min_size(
                     pos2(rect.right() - bw, rect.center().y - 16.5),
                     vec2(bw, 32.0),
@@ -1501,6 +1531,7 @@ fn bans(ui: &mut Ui, app: &mut AppCtx, s: &mut State) {
                                 message: Some(texts::bans_unban_message().into()),
                                 label: texts::bans_unban().into(),
                                 neutral: true,
+                                moderation: None,
                             },
                         );
                     }
@@ -1508,6 +1539,22 @@ fn bans(ui: &mut Ui, app: &mut AppCtx, s: &mut State) {
             }
         }
     }
+}
+
+/// Under a banned account's name: when, by whom and why (GEL-118).
+fn ban_line(ban: &gelabber_client::Ban) -> String {
+    let by = match (&ban.banned_by_name, ban.banned_by) {
+        (Some(name), _) => Some(texts::bans_banned_by(name)),
+        (None, None) => Some(texts::bans_deleted_account().to_owned()),
+        // A v0.19 server names no one (remove in v0.21).
+        (None, Some(_)) => None,
+    };
+    let reason = ban.reason.as_deref().map(texts::bans_reason);
+    std::iter::once(crate::rules::format_day(ban.banned_at))
+        .chain(by)
+        .chain(reason)
+        .collect::<Vec<_>>()
+        .join(" · ")
 }
 
 /// Gefahrenzone (web `DangerSection`): for the owner one list of two rows,
@@ -1580,6 +1627,9 @@ fn danger(ui: &mut Ui, _app: &mut AppCtx, s: &mut State, detail: &ServerDetail) 
         );
     }
 }
+
+#[cfg(test)]
+mod tests_moderation;
 
 #[cfg(test)]
 mod tests {
@@ -1903,6 +1953,50 @@ mod tests {
             .map(|b| b.iter().map(|x| x.user_id).collect())
     }
 
+    /// A ban list row says when, by whom and why (GEL-118): a deleted
+    /// issuer reads as one, a ban without a reason names none, and a v0.19
+    /// server, which names no issuer, gets no "Gesperrt von".
+    #[test]
+    fn a_ban_row_says_when_by_whom_and_why() {
+        use crate::app::testkit::{FakeApi, HOME, LENA, Reply, launcher, wait_for_label};
+        use egui_kittest::kittest::Queryable;
+        use serde_json::json;
+        let _config = crate::platform::paths::testing::TempConfig::new("ban-rows");
+        let inner = with_jonas(std::sync::Arc::default(), std::sync::Arc::default());
+        let api = FakeApi::start(true, move |method, path, body| {
+            if method == "GET" && path == format!("/servers/{HOME}/bans") {
+                return Some(Reply::json(json!([
+                    {
+                        "user_id": JONAS, "name": "Jonas", "avatar_url": null,
+                        "banned_by": LENA, "banned_by_name": "Lena",
+                        "banned_at": "2026-01-02T12:00:00Z", "reason": "Spam im Chat"
+                    },
+                    {
+                        "user_id": "00000000-0000-4000-8000-000000000043", "name": "Mia",
+                        "avatar_url": null, "banned_by": null, "banned_by_name": null,
+                        "banned_at": "2026-03-04T12:00:00Z", "reason": null
+                    },
+                    {
+                        "user_id": "00000000-0000-4000-8000-000000000044", "name": "Tom",
+                        "avatar_url": null, "banned_by": LENA,
+                        "banned_at": "2026-05-06T12:00:00Z"
+                    }
+                ])));
+            }
+            inner(method, path, body)
+        });
+        let mut harness = launcher(
+            &api,
+            &format!("/s/{HOME}/settings#server-settings-mitglieder"),
+        );
+        wait_for_label(
+            &mut harness,
+            "2. Januar 2026 · Gesperrt von Lena · Grund: Spam im Chat",
+        );
+        harness.get_by_label("4. März 2026 · Gesperrt von einem gelöschten Konto");
+        harness.get_by_label("6. Mai 2026");
+    }
+
     /// The ban list is fetched after the ban, not beside it.
     #[test]
     fn a_ban_shows_in_the_ban_list() {
@@ -1921,6 +2015,221 @@ mod tests {
         wait_for(&mut harness, "Jonas in the ban list", |h| {
             banned_users(&h.ctx).is_some_and(|b| b == [jonas])
         });
+        wait_for_label(&mut harness, "Jonas wurde gesperrt");
+    }
+
+    /// Wohnzimmer with Jonas, who a kick or a prune of two removes.
+    fn kickable(
+        gone: std::sync::Arc<std::sync::atomic::AtomicBool>,
+    ) -> impl Fn(&str, &str, &str) -> Option<crate::app::testkit::Reply> + Send + Sync + 'static
+    {
+        use crate::app::testkit::{HOME, Reply};
+        use serde_json::{Value, json};
+        use std::sync::atomic::Ordering;
+        let jonas = with_jonas(gone.clone(), std::sync::Arc::default());
+        move |method, path, body| {
+            let base = format!("/servers/{HOME}");
+            match method {
+                "POST" if path == format!("{base}/kick") => {
+                    gone.store(true, Ordering::SeqCst);
+                    Some(Reply::json(Value::Null))
+                }
+                "GET" if path == format!("{base}/prune") => Some(Reply::json(json!({"count": 2}))),
+                "POST" if path == format!("{base}/prune") => {
+                    assert_eq!(
+                        serde_json::from_str::<Value>(body).unwrap(),
+                        json!({"days": 30, "roles": false})
+                    );
+                    gone.store(true, Ordering::SeqCst);
+                    Some(Reply::json(json!({"count": 2})))
+                }
+                _ => jonas(method, path, body),
+            }
+        }
+    }
+
+    /// GEL-126: a kick names the member in a notice screen readers announce.
+    #[test]
+    fn a_kick_is_announced() {
+        use crate::app::testkit::{FakeApi, HOME, launcher, wait_for_label};
+        use egui_kittest::kittest::{NodeT, Queryable};
+        let _config = crate::platform::paths::testing::TempConfig::new("kick-notice");
+        let api = FakeApi::start(true, kickable(std::sync::Arc::default()));
+        let mut harness = launcher(&api, &format!("/s/{HOME}/settings"));
+        wait_for_label(&mut harness, "Servername");
+        let jonas: Uuid = JONAS.parse().unwrap();
+        state(&harness.ctx).lock().target = Some(jonas);
+        controls::answer_for_test(&harness.ctx, &format!("kick:{jonas}"), true);
+        wait_for_label(&mut harness, "Jonas wurde entfernt");
+        let live = harness
+            .query_by_label("Jonas wurde entfernt")
+            .unwrap()
+            .accesskit_node()
+            .live();
+        assert_eq!(live, egui::accesskit::Live::Polite);
+    }
+
+    /// GEL-126: the prune dialog says how many it removes, asks, then says
+    /// how many it removed.
+    #[test]
+    fn a_prune_counts_asks_and_announces() {
+        use crate::app::testkit::{FakeApi, HOME, click_role, launcher, wait_for_label};
+        let _config = crate::platform::paths::testing::TempConfig::new("prune-dialog");
+        let api = FakeApi::start(true, kickable(std::sync::Arc::default()));
+        let mut harness = launcher(&api, &format!("/s/{HOME}/settings"));
+        wait_for_label(&mut harness, "Servername");
+        state(&harness.ctx).lock().prune = Some(prune::Dialog::default());
+        wait_for_label(&mut harness, "Das entfernt 2 Mitglieder.");
+        assert!(api.asked(&format!(
+            "GET /api/servers/{HOME}/prune?days=30&roles=false"
+        )));
+        click_role(&mut harness, egui::accesskit::Role::Button, "Entfernen");
+        wait_for_label(&mut harness, "2 Mitglieder entfernen?");
+        controls::answer_for_test(&harness.ctx, "prune-members", true);
+        wait_for_label(&mut harness, "2 Mitglieder entfernt");
+        assert!(state(&harness.ctx).lock().prune.is_none());
+    }
+
+    /// The ban question takes an optional reason, which goes with the ban
+    /// for the audit log (GEL-140), and how far back the member's messages
+    /// are deleted, none unless chosen (GEL-118).
+    #[test]
+    fn a_ban_sends_the_reason_typed_and_the_messages_chosen() {
+        use crate::app::testkit::{FakeApi, HOME, launcher, wait_for, wait_for_label};
+        use egui::accesskit::Role as A11y;
+        use egui_kittest::kittest::{NodeT, Queryable};
+        let _config = crate::platform::paths::testing::TempConfig::new("ban-reason");
+        let sent = std::sync::Arc::new(parking_lot::Mutex::new(Vec::<String>::new()));
+        let inner = with_jonas(std::sync::Arc::default(), std::sync::Arc::default());
+        let log = sent.clone();
+        let api = FakeApi::start(true, move |method, path, body| {
+            if method == "POST" && path.ends_with("/ban") {
+                log.lock().push(body.to_owned());
+            }
+            inner(method, path, body)
+        });
+        let mut harness = launcher(
+            &api,
+            &format!("/s/{HOME}/settings#server-settings-mitglieder"),
+        );
+        wait_for_label(&mut harness, "Aktionen für Jonas");
+        click(&mut harness, "Aktionen für Jonas");
+        click_role(&mut harness, A11y::Button, "Sperren");
+        wait_for_label(&mut harness, "Jonas sperren?");
+        let field = |h: &egui_kittest::Harness<'_, crate::setup::Launcher>| {
+            h.query_all_by_label("Grund (optional)")
+                .find(|n| n.accesskit_node().role() == A11y::TextInput)
+                .map(id_of)
+        };
+        click_node(&mut harness, "the reason", field);
+        harness
+            .query_all_by_label("Grund (optional)")
+            .find(|n| n.accesskit_node().role() == A11y::TextInput)
+            .expect("the reason")
+            .type_text("Spam");
+        harness.run_steps(2);
+        // The role editor's permission of that name lies under the dialog.
+        click_node(&mut harness, "the delete select", |h| {
+            h.query_all_by_label("Nachrichten löschen")
+                .last()
+                .map(id_of)
+        });
+        click_role(&mut harness, A11y::ListBoxOption, "Letzte 24 Stunden");
+        harness.run_steps(2);
+        assert!(
+            harness
+                .query_by_role_and_label(A11y::ListBoxOption, "Keine")
+                .is_none(),
+            "the list closed"
+        );
+        click_role(&mut harness, A11y::Button, "Sperren");
+        wait_for(&mut harness, "the ban", |_| !sent.lock().is_empty());
+        let body: serde_json::Value = serde_json::from_str(&sent.lock()[0]).unwrap();
+        assert_eq!(
+            body,
+            serde_json::json!({
+                "user_id": JONAS, "reason": "Spam", "delete_messages_seconds": 86400
+            })
+        );
+    }
+
+    /// GEL-113: from Jonas's menu a timeout of the length chosen goes to
+    /// the server; while it runs, the menu offers to lift it.
+    #[test]
+    fn a_timeout_is_given_and_lifted_from_the_menu() {
+        use crate::app::testkit::{FakeApi, HOME, Reply, launcher, wait_for, wait_for_label};
+        use egui::accesskit::Role as A11y;
+        use egui_kittest::kittest::Queryable;
+        use serde_json::json;
+        let _config = crate::platform::paths::testing::TempConfig::new("timeout-menu");
+        let sent = std::sync::Arc::new(parking_lot::Mutex::new(Vec::<(String, String)>::new()));
+        let until = std::sync::Arc::new(parking_lot::Mutex::new(None::<String>));
+        let inner = with_jonas(std::sync::Arc::default(), std::sync::Arc::default());
+        let (log, end) = (sent.clone(), until.clone());
+        let api = FakeApi::start(true, move |method, path, body| {
+            let timeout = format!("/servers/{HOME}/members/{JONAS}/timeout");
+            match (method, path) {
+                ("GET", "/auth/session") => {
+                    return Some(Reply::json(json!({
+                        "user": crate::app::testkit::lena(), "csrf_token": "csrf",
+                        "operator": false, "server_version": "0.20.0"
+                    })));
+                }
+                ("PUT", p) if p == timeout => {
+                    log.lock().push((method.to_owned(), body.to_owned()));
+                    let at = (chrono::Utc::now() + chrono::Duration::hours(1)).to_rfc3339();
+                    *end.lock() = Some(at.clone());
+                    return Some(Reply::json(json!({"timeout_until": at})));
+                }
+                ("DELETE", p) if p == timeout => {
+                    log.lock().push((method.to_owned(), body.to_owned()));
+                    *end.lock() = None;
+                    return Some(Reply::status(204, serde_json::Value::Null));
+                }
+                _ => {}
+            }
+            let mut reply = inner(method, path, body)?;
+            if let Some(members) = reply.body["members"].as_array_mut() {
+                for m in members.iter_mut().filter(|m| m["user_id"] == JONAS) {
+                    m["timeout_until"] = json!(*end.lock());
+                }
+            }
+            Some(reply)
+        });
+        let mut harness = launcher(
+            &api,
+            &format!("/s/{HOME}/settings#server-settings-mitglieder"),
+        );
+        wait_for_label(&mut harness, "Aktionen für Jonas");
+        click(&mut harness, "Aktionen für Jonas");
+        wait_for_label(&mut harness, "Auszeit …");
+        assert!(harness.query_by_label("Auszeit aufheben").is_none());
+        click_role(&mut harness, A11y::Button, "Auszeit …");
+        wait_for_label(&mut harness, "Auszeit für Jonas");
+        click_role(&mut harness, A11y::RadioButton, "1 Stunde");
+        click_role(&mut harness, A11y::Button, "Auszeit geben");
+        wait_for(&mut harness, "the timeout", |_| !sent.lock().is_empty());
+        assert_eq!(sent.lock()[0].0, "PUT");
+        assert_eq!(
+            serde_json::from_str::<serde_json::Value>(&sent.lock()[0].1).unwrap(),
+            json!({"seconds": 3600})
+        );
+        // The detail read again has its end: the menu offers to lift it.
+        let client = harness.state_mut().app().expect("app").client().clone();
+        wait_for(&mut harness, "the end in the detail", |_| {
+            client.with_state(|s| {
+                s.detail(HOME.parse().unwrap()).is_some_and(|d| {
+                    d.members
+                        .iter()
+                        .any(|m| m.user_id.to_string() == JONAS && m.timeout_until.is_some())
+                })
+            })
+        });
+        click(&mut harness, "Aktionen für Jonas");
+        wait_for_label(&mut harness, "Auszeit aufheben");
+        click_role(&mut harness, A11y::Button, "Auszeit aufheben");
+        wait_for(&mut harness, "the lift", |_| sent.lock().len() == 2);
+        assert_eq!(sent.lock()[1].0, "DELETE");
     }
 
     /// Back on the page, the invites are fetched again.
@@ -1945,6 +2254,134 @@ mod tests {
         wait_for(&mut harness, "the invites again", |_| {
             invites.load(Ordering::SeqCst) == 2
         });
+    }
+
+    /// Wohnzimmer with Jonas, on a server of `version` with its gateway:
+    /// Lena created it, Jonas came with abc123, and Kai, once `kai` is
+    /// set, through a join request. `asked` counts the joins asked for.
+    fn with_joins(
+        version: &'static str,
+        asked: std::sync::Arc<std::sync::atomic::AtomicUsize>,
+        kai: std::sync::Arc<std::sync::atomic::AtomicBool>,
+    ) -> crate::app::testkit::FakeApi {
+        use crate::app::testkit::{FakeApi, HOME, LENA, Reply, lena};
+        use serde_json::json;
+        use std::sync::atomic::Ordering;
+        let inner = with_jonas(std::sync::Arc::default(), std::sync::Arc::default());
+        FakeApi::with_gateway(true, move |method, path, body| match (method, path) {
+            ("GET", "/auth/session") => Some(Reply::json(json!({
+                "user": lena(), "csrf_token": "csrf", "operator": false,
+                "server_version": version
+            }))),
+            ("GET", p) if p == format!("/servers/{HOME}/members/joins") => {
+                asked.fetch_add(1, Ordering::SeqCst);
+                let mut list = vec![
+                    json!({"user_id": LENA, "via": "created",
+                           "invite_code": null, "invited_by": null}),
+                    json!({"user_id": JONAS, "via": "invite", "invite_code": "abc123",
+                           "invited_by": {"id": LENA, "name": "Lena"}}),
+                ];
+                if kai.load(Ordering::SeqCst) {
+                    list.push(json!({"user_id": KAI, "via": "request",
+                                     "invite_code": null, "invited_by": null}));
+                }
+                Some(Reply::json(json!(list)))
+            }
+            // Fetched again after the join, Kai is listed.
+            ("GET", p) if p == format!("/servers/{HOME}") => {
+                let mut reply = inner(method, path, body)?;
+                if kai.load(Ordering::SeqCst)
+                    && let Some(members) = reply.body["members"].as_array_mut()
+                {
+                    members.push(kai_member());
+                }
+                Some(reply)
+            }
+            _ => inner(method, path, body),
+        })
+    }
+
+    /// Kai's member row, as the join event and the server's detail carry it.
+    fn kai_member() -> serde_json::Value {
+        serde_json::json!({
+            "user_id": KAI, "name": "Kai", "avatar_url": null,
+            "joined_at": "2026-11-17T10:00:00Z", "status_text": null,
+            "accent_color": null, "avatar_decoration": null,
+            "role": "member", "role_ids": []
+        })
+    }
+
+    /// A moderator on a v0.20 server sees on each row how the member
+    /// joined, and the page asks again once someone joins (GEL-166).
+    #[test]
+    fn moderators_see_how_members_joined_and_follow_a_join() {
+        use crate::app::testkit::{EPOCH, HOME, launcher, wait_for, wait_for_label};
+        use egui_kittest::kittest::{NodeT, Queryable};
+        use std::sync::atomic::Ordering;
+        let _config = crate::platform::paths::testing::TempConfig::new("member-joins");
+        let asked = std::sync::Arc::<std::sync::atomic::AtomicUsize>::default();
+        let kai = std::sync::Arc::<std::sync::atomic::AtomicBool>::default();
+        let api = with_joins("0.20.0", asked.clone(), kai.clone());
+        let mut harness = launcher(&api, &format!("/s/{HOME}/settings"));
+        wait_for_label(&mut harness, "Einladung abc123 von Lena");
+        wait_for_label(&mut harness, "Hat den Server erstellt");
+        // Each row's join date, with its exact time for who asks.
+        let dates: Vec<Option<String>> = harness
+            .query_all(egui_kittest::kittest::By::new().label_contains("Beigetreten am"))
+            .map(|n| n.accesskit_node().description().map(|d| d.to_string()))
+            .collect();
+        assert_eq!(dates.len(), 2, "{dates:?}");
+        assert!(
+            dates
+                .iter()
+                .all(|d| d.as_ref().is_some_and(|d| d.contains(" um "))),
+            "{dates:?}"
+        );
+        assert_eq!(asked.load(Ordering::SeqCst), 1);
+        // A v0.20 server prunes (GEL-126).
+        assert!(
+            harness
+                .query_by_label("Inaktive Mitglieder entfernen…")
+                .is_some()
+        );
+        wait_for(&mut harness, "the server's topic", |_| {
+            api.gateway.subscribed(HOME, None)
+        });
+        kai.store(true, Ordering::SeqCst);
+        api.gateway.push(serde_json::json!({
+            "op": "e", "t": "c", "s": HOME, "n": 1, "ep": EPOCH, "i": KAI,
+            "d": {"k": "j", "member": kai_member()}
+        }));
+        wait_for_label(&mut harness, "Beitrittsanfrage");
+        assert_eq!(asked.load(Ordering::SeqCst), 2);
+    }
+
+    /// A v0.19 server has no join list and no prune: the page does not ask
+    /// for the list, the rows show only the date, and there is no "Inaktive
+    /// Mitglieder entfernen…".
+    #[test]
+    fn an_older_server_is_not_asked_how_members_joined() {
+        use crate::app::testkit::{HOME, launcher, wait_for};
+        use egui_kittest::kittest::Queryable;
+        use std::sync::atomic::Ordering;
+        let _config = crate::platform::paths::testing::TempConfig::new("member-joins-old");
+        let asked = std::sync::Arc::<std::sync::atomic::AtomicUsize>::default();
+        let api = with_joins("0.19.0", asked.clone(), std::sync::Arc::default());
+        let mut harness = launcher(&api, &format!("/s/{HOME}/settings"));
+        wait_for(&mut harness, "the ban list and the join dates", |h| {
+            banned_users(&h.ctx).is_some()
+                && h.query_all(egui_kittest::kittest::By::new().label_contains("Beigetreten am"))
+                    .count()
+                    == 2
+        });
+        assert_eq!(asked.load(Ordering::SeqCst), 0);
+        assert!(harness.query_by_label("Hat den Server erstellt").is_none());
+        // Nor can it prune (GEL-126): no button whose count would 404.
+        assert!(
+            harness
+                .query_by_label("Inaktive Mitglieder entfernen…")
+                .is_none()
+        );
     }
 
     /// "Neuen Link erstellen" opens the shell's invite dialog: it asks for
@@ -2656,7 +3093,7 @@ mod tests {
     fn the_members_tab_adds_several_at_once_and_removes_one() {
         use crate::app::testkit::{FakeApi, HOME, MODERATION, launcher, wait_for, wait_for_label};
         use egui::accesskit::Role as A11y;
-        use egui_kittest::kittest::{NodeT, Queryable};
+        use egui_kittest::kittest::Queryable;
         let _config = crate::platform::paths::testing::TempConfig::new("role-members");
         let log = Log::default();
         let api = FakeApi::start(true, with_members(log.clone(), Held::default(), |_| {}));
@@ -2676,15 +3113,22 @@ mod tests {
                 .query_by_role_and_label(A11y::CheckBox, "Lena")
                 .is_none()
         );
+        // The list's own search, not the member list's (GEL-166) of the
+        // same name.
+        let own = crate::widgets::field::field_id((
+            "role-add-search",
+            MODERATION.parse::<Uuid>().unwrap(),
+        ))
+        .accesskit_id();
         let search = |h: &egui_kittest::Harness<'_, crate::setup::Launcher>| {
             h.query_all_by_label("Mitglieder suchen")
-                .find(|n| n.accesskit_node().role() == A11y::TextInput)
                 .map(id_of)
+                .find(|id| *id == own)
         };
         click_node(&mut harness, "the search", search);
         harness
             .query_all_by_label("Mitglieder suchen")
-            .find(|n| n.accesskit_node().role() == A11y::TextInput)
+            .find(|n| id_of(*n) == own)
             .expect("the search")
             .type_text("a");
         harness.run_steps(2);
@@ -2834,7 +3278,17 @@ mod tests {
                 .find(|n| n.accesskit_node().role() == A11y::TextInput)
                 .map(id_of)
         };
-        assert_eq!(harness.query_all_by_role(A11y::CheckBox).count(), 8);
+        // The picker's boxes; the rows' own select their member (GEL-121).
+        let roles = |h: &egui_kittest::Harness<'_, crate::setup::Launcher>| {
+            h.query_all_by_role(A11y::CheckBox)
+                .filter(|n| {
+                    !n.accesskit_node()
+                        .label()
+                        .is_some_and(|l| l.ends_with(" auswählen"))
+                })
+                .count()
+        };
+        assert_eq!(roles(&harness), 8);
         click_node(&mut harness, "the search", search);
         let typed = |h: &mut egui_kittest::Harness<'_, crate::setup::Launcher>, text: &str| {
             h.query_all_by_label("Rollen suchen")
@@ -2844,9 +3298,7 @@ mod tests {
             h.run_steps(2);
         };
         typed(&mut harness, "STAMM");
-        wait_for(&mut harness, "one role left", |h| {
-            h.query_all_by_role(A11y::CheckBox).count() == 1
-        });
+        wait_for(&mut harness, "one role left", |h| roles(h) == 1);
         assert!(
             harness
                 .query_by_role_and_label(A11y::CheckBox, "Stammgäste")
@@ -2854,7 +3306,169 @@ mod tests {
         );
         typed(&mut harness, "x");
         wait_for_label(&mut harness, "Keine Rolle gefunden.");
-        assert_eq!(harness.query_all_by_role(A11y::CheckBox).count(), 0);
+        assert_eq!(roles(&harness), 0);
+    }
+
+    /// Sicherheit (GEL-154): Mitglieder marks the member whose name holds
+    /// a blocked word, and the form sends the limit typed with the words
+    /// the server holds.
+    #[test]
+    fn the_safety_section_marks_and_saves() {
+        use crate::app::testkit::{FakeApi, HOME, Reply, launcher, wait_for, wait_for_label};
+        use egui::accesskit::Role as A11y;
+        use egui_kittest::kittest::{NodeT, Queryable};
+        let _config = crate::platform::paths::testing::TempConfig::new("server-settings-safety");
+        let log = Log::default();
+        let seen = log.clone();
+        let inner = with_jonas(std::sync::Arc::default(), std::sync::Arc::default());
+        let api = FakeApi::start(true, move |method, path, body| {
+            if (method, path) == ("GET", "/auth/session") {
+                return Some(Reply::json(serde_json::json!({
+                    "user": crate::app::testkit::lena(), "csrf_token": "csrf",
+                    "operator": false, "server_version": "0.20.0"
+                })));
+            }
+            if path == format!("/servers/{HOME}/safety") {
+                seen.lock().push((method.into(), path.into(), body.into()));
+                return Some(Reply::json(serde_json::json!({
+                    "mention_limit": null, "blocked_name_words": ["spam"],
+                    "flagged_members": [JONAS]
+                })));
+            }
+            inner(method, path, body)
+        });
+        let mut harness = launcher(&api, &format!("/s/{HOME}/settings"));
+        wait_for_label(&mut harness, "Name enthält ein gesperrtes Wort");
+        click_role(&mut harness, A11y::Link, "Sicherheit");
+        harness.run_steps(4);
+        let field = |h: &egui_kittest::Harness<'_, crate::setup::Launcher>| {
+            h.query_all_by_label("Erwähnungen pro Nachricht")
+                .find(|n| n.accesskit_node().role() == A11y::TextInput)
+                .map(id_of)
+        };
+        click_node(&mut harness, "the mention limit", field);
+        harness
+            .query_all_by_label("Erwähnungen pro Nachricht")
+            .find(|n| n.accesskit_node().role() == A11y::TextInput)
+            .expect("the field")
+            .type_text("20");
+        harness.run_steps(2);
+        harness.key_press(egui::Key::Enter);
+        let path = format!("/servers/{HOME}/safety");
+        wait_for(&mut harness, "the save", |_| {
+            !logged(&log, "PUT", &path).is_empty()
+        });
+        let sent: serde_json::Value = serde_json::from_str(&logged(&log, "PUT", &path)[0]).unwrap();
+        assert_eq!(
+            sent,
+            serde_json::json!({
+                "mention_limit": 20, "blocked_name_words": ["spam"],
+                "wait_minutes": null, "min_account_age_days": null
+            })
+        );
+    }
+
+    /// Raid protection (GEL-157): the waits the server holds are chosen,
+    /// and the ones picked go with the other safety fields.
+    #[test]
+    fn the_safety_section_saves_the_waits() {
+        use crate::app::testkit::{FakeApi, HOME, Reply, launcher, wait_for, wait_for_label};
+        use egui::accesskit::Role as A11y;
+        use egui_kittest::kittest::{NodeT, Queryable};
+        let _config = crate::platform::paths::testing::TempConfig::new("server-settings-waits");
+        let log = Log::default();
+        let seen = log.clone();
+        let inner = with_jonas(std::sync::Arc::default(), std::sync::Arc::default());
+        let api = FakeApi::start(true, move |method, path, body| {
+            if (method, path) == ("GET", "/auth/session") {
+                return Some(Reply::json(serde_json::json!({
+                    "user": crate::app::testkit::lena(), "csrf_token": "csrf",
+                    "operator": false, "server_version": "0.20.0"
+                })));
+            }
+            if path == format!("/servers/{HOME}/safety") {
+                seen.lock().push((method.into(), path.into(), body.into()));
+                return Some(Reply::json(serde_json::json!({
+                    "mention_limit": null, "blocked_name_words": [],
+                    "flagged_members": [], "wait_minutes": 60,
+                    "min_account_age_days": null, "joins_pause": null
+                })));
+            }
+            inner(method, path, body)
+        });
+        let mut harness = launcher(
+            &api,
+            &format!("/s/{HOME}/settings#server-settings-sicherheit"),
+        );
+        wait_for_label(&mut harness, "Konto muss älter sein als");
+        click(&mut harness, "Konto muss älter sein als");
+        click_role(&mut harness, A11y::ListBoxOption, "7 Tage");
+        click(&mut harness, "Wartezeit für neue Mitglieder");
+        click_role(&mut harness, A11y::ListBoxOption, "Aus");
+        // The section's own button, the only one with a change to save.
+        click_node(&mut harness, "the save", |h| {
+            h.query_all_by_role_and_label(A11y::Button, "Speichern")
+                .find(|n| !n.accesskit_node().is_disabled())
+                .map(id_of)
+        });
+        let path = format!("/servers/{HOME}/safety");
+        wait_for(&mut harness, "the save", |_| {
+            !logged(&log, "PUT", &path).is_empty()
+        });
+        let sent: serde_json::Value = serde_json::from_str(&logged(&log, "PUT", &path)[0]).unwrap();
+        assert_eq!(
+            sent,
+            serde_json::json!({
+                "mention_limit": null, "blocked_name_words": [],
+                "wait_minutes": null, "min_account_age_days": 7
+            })
+        );
+    }
+
+    /// A v0.19 server has no `/safety` (GEL-154) and no `/audit` (GEL-140):
+    /// no Sicherheit, no Audit-Log, no read, the rest of the page as
+    /// before. Remove in v0.21.
+    #[test]
+    fn a_v0_19_server_shows_no_safety() {
+        use crate::app::testkit::{FakeApi, HOME, Reply, launcher, wait_for_label};
+        use egui::accesskit::Role as A11y;
+        use egui_kittest::kittest::{NodeT, Queryable};
+        let _config = crate::platform::paths::testing::TempConfig::new("server-settings-no-safety");
+        let log = Log::default();
+        let seen = log.clone();
+        let inner = with_jonas(std::sync::Arc::default(), std::sync::Arc::default());
+        let api = FakeApi::start(true, move |method, path, body| {
+            if (method, path) == ("GET", "/auth/session") {
+                return Some(Reply::json(serde_json::json!({
+                    "user": crate::app::testkit::lena(), "csrf_token": "csrf",
+                    "operator": false, "server_version": "0.19.0"
+                })));
+            }
+            if path == format!("/servers/{HOME}/safety")
+                || path.starts_with(&format!("/servers/{HOME}/audit"))
+            {
+                seen.lock().push((method.into(), path.into(), body.into()));
+                return Some(Reply::error(404, "not_found"));
+            }
+            inner(method, path, body)
+        });
+        let mut harness = launcher(&api, &format!("/s/{HOME}/settings"));
+        wait_for_label(&mut harness, "Einladungen");
+        harness.run_steps(8);
+        assert!(
+            harness
+                .query_all_by_label("Sicherheit")
+                .all(|n| n.accesskit_node().role() != A11y::Link)
+        );
+        assert!(
+            harness
+                .query_all_by_label("Audit-Log")
+                .all(|n| n.accesskit_node().role() != A11y::Link)
+        );
+        assert!(log.lock().is_empty(), "{:?}", log.lock());
+        assert!(!safety::served(None));
+        assert!(!safety::served(Some("0.19.3")));
+        assert!(safety::served(Some("0.20.0")));
     }
 
     /// `serverSettingsSections`: who sees which section, with the
@@ -2876,8 +3490,11 @@ mod tests {
                 "allgemein",
                 "rollen",
                 "einladungen",
+                "sicherheit",
+                "gemeldet",
                 "mitglieder",
                 "sperren",
+                "protokoll",
                 "gefahrenzone"
             ]
         );
@@ -2887,34 +3504,60 @@ mod tests {
                 "allgemein",
                 "rollen",
                 "einladungen",
+                "sicherheit",
                 "verzeichnis",
+                "gemeldet",
                 "mitglieder",
                 "sperren",
+                "protokoll",
                 "gefahrenzone"
             ]
         );
+        // Either right shows the audit log (GEL-140).
         assert_eq!(
             sections(&member(&["manage_server"]), Some(true)),
             [
                 "allgemein",
                 "rollen",
                 "einladungen",
+                "sicherheit",
                 "mitglieder",
+                "protokoll",
                 "gefahrenzone"
             ]
         );
         assert_eq!(
             sections(&member(&["moderate_members"]), Some(true)),
-            ["verzeichnis", "mitglieder", "sperren", "gefahrenzone"]
+            [
+                "verzeichnis",
+                "gemeldet",
+                "mitglieder",
+                "sperren",
+                "protokoll",
+                "gefahrenzone"
+            ]
         );
         assert_eq!(
             sections(&member(&["moderate_members"]), None),
-            ["mitglieder", "sperren", "gefahrenzone"]
+            [
+                "gemeldet",
+                "mitglieder",
+                "sperren",
+                "protokoll",
+                "gefahrenzone"
+            ]
         );
         // Switched off, it stays to say so (GEL-219); unknown, it waits.
         assert_eq!(
             sections(&member(&["moderate_members"]), Some(false)),
-            ["verzeichnis", "mitglieder", "sperren", "gefahrenzone"]
+            [
+                "verzeichnis",
+                "gemeldet",
+                "mitglieder",
+                "sperren",
+                "protokoll",
+                "gefahrenzone"
+            ]
         );
         assert_eq!(
             sections(&member(&[]), Some(false)),
@@ -2928,7 +3571,43 @@ mod tests {
         // list says so.
         assert_eq!(
             sections(&server("owner", &[]), Some(true)),
-            ["verzeichnis", "mitglieder", "sperren", "gefahrenzone"]
+            [
+                "verzeichnis",
+                "gemeldet",
+                "mitglieder",
+                "sperren",
+                "protokoll",
+                "gefahrenzone"
+            ]
         );
+        // Flagged messages (GEL-136): `manage_messages` alone is enough;
+        // `manage_server` alone is not.
+        assert_eq!(
+            sections(&member(&["manage_messages"]), Some(true)),
+            ["gemeldet", "mitglieder", "gefahrenzone"]
+        );
+        assert!(!sections(&member(&["manage_server"]), None).contains(&"gemeldet"));
+    }
+
+    /// The page is called what the server menu's entry to it says
+    /// (GEL-166): "Servereinstellungen" for who manages the server,
+    /// "Mitglieder" for everyone else, moderators too.
+    #[test]
+    fn the_title_matches_the_menu_entry() {
+        let _german = gelabber_i18n::on_this_thread(gelabber_i18n::Locale::De);
+        let member = |perms: &[&str]| -> Server {
+            serde_json::from_value(serde_json::json!({
+                "id": Uuid::nil(), "name": "W", "owner_id": Uuid::nil(), "icon_url": null,
+                "created_at": "2026-01-01T00:00:00Z", "role": "member",
+                "permissions": perms, "blocked": false, "member_permissions": []
+            }))
+            .unwrap()
+        };
+        assert_eq!(title(&member(&["manage_server"])), "Servereinstellungen");
+        assert_eq!(title(&member(&["moderate_members"])), "Mitglieder");
+        assert_eq!(title(&member(&[])), "Mitglieder");
+        let _english = gelabber_i18n::on_this_thread(gelabber_i18n::Locale::En);
+        assert_eq!(title(&member(&[])), "Members");
+        assert_eq!(title(&member(&["manage_server"])), "Server settings");
     }
 }

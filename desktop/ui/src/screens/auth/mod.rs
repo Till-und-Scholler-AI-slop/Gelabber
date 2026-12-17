@@ -75,6 +75,20 @@ pub fn form_error(ui: &mut Ui, errors: &FormErrors) {
     }
 }
 
+/// [`form_error`] of a sign-in, with what a disabled account reads under
+/// it: the reason, the end, the contact and how to ask for a review
+/// (GEL-176).
+pub fn sign_in_error(ui: &mut Ui, app: &crate::app::AppCtx, errors: &FormErrors) {
+    let (Some(form), Some(disabled)) = (&errors.form, &errors.disabled) else {
+        form_error(ui, errors);
+        return;
+    };
+    let theme = Theme::of(ui.ctx());
+    ui.add(FormError::new(form).on(theme.c.panel));
+    crate::screens::measure::show(ui, app, disabled, true, theme.c.muted);
+    ui.add_space(space::S5);
+}
+
 /// Why a provider sign-in came back to this page (`?oidc_error=`), in
 /// `<FormError>`'s place while the form has no error of its own; true when
 /// shown.

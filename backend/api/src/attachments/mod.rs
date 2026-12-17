@@ -315,7 +315,7 @@ async fn presign(
     let mut errors = FieldErrors::new();
     let filename = validate::filename(&body.filename, &mut errors);
     let content_type = validate::content_type(&body.content_type, &mut errors);
-    let size = validate::size(body.size, &mut errors);
+    let size = validate::size(body.size, state.limits.attachments, &mut errors);
     validate::finish(errors)?;
     let filename = filename.expect("validated");
     let content_type = content_type.expect("validated");
@@ -806,6 +806,7 @@ pub(super) fn invalid() -> ApiError {
 pub async fn check_uploads(
     db: &PgPool,
     store: &ObjectStore,
+    limits: validate::AttachmentLimits,
     channel_id: Uuid,
     uploader_id: Uuid,
     ids: &[Uuid],
@@ -836,7 +837,7 @@ pub async fn check_uploads(
         total += row.size_bytes;
         ordered.push(row);
     }
-    if total > validate::MESSAGE_SIZE_MAX {
+    if total > limits.message() {
         return Err(ApiError::Validation(FieldErrors::from([(
             "attachment_ids",
             "too_large",

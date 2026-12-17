@@ -16,6 +16,7 @@ import { FeedbackPage } from "./FeedbackPage.tsx";
 import { ImprintBody } from "./ImprintBody.tsx";
 import { LandingPage } from "./LandingPage.tsx";
 import { LegalPage } from "./LegalPage.tsx";
+import { themesCss } from "./themes.ts";
 import {
   FEEDBACK_SLUGS,
   FEEDBACK_STATES,
@@ -23,7 +24,24 @@ import {
   legalSlug,
 } from "./urls.ts";
 
+export { themesCss };
+
 export type PublicTemplate = { file: string; html: string };
+
+/** The hashed files scripts/public-pages/prerender.mjs built, as paths. */
+export type BuiltAssets = {
+  /** themes.ts, for every page. */
+  themesCss: string;
+  /** public.css, for every page. */
+  publicCss: string;
+  /** landing/landing.css, for the landing page after public.css. */
+  landingCss: string;
+  /** landing/client/early.ts, which runs before the landing page's first
+   * paint. */
+  earlyScript: string;
+  /** landing/client/main.ts, everything else that moves or answers there. */
+  landingScript: string;
+};
 
 /** Turns the stand-ins of Template.tsx into the template's marker lines. */
 export function markerLines(markup: string): string {
@@ -51,30 +69,33 @@ function document(element: ReactElement): string {
  * Every public page in both languages: `de/index.html`,
  * `de/impressum.html` … `en/terms.html`, and the feedback form with its
  * four answer pages, `de/feedback.html` and `de/feedback/gesendet.html` …
- * `en/feedback/error.html`. `stylesheet` is the built public.css.
+ * `en/feedback/error.html`. Only the landing page gets scripts; nginx
+ * allows scripts on its two addresses alone (nginx.conf).
  */
-export function renderPublicTemplates({
-  stylesheet,
-}: {
-  stylesheet: string;
-}): PublicTemplate[] {
+export function renderPublicTemplates(built: BuiltAssets): PublicTemplate[] {
+  const page = { stylesheets: [built.themesCss, built.publicCss] };
+  const landing = {
+    stylesheets: [...page.stylesheets, built.landingCss],
+    blockingScript: built.earlyScript,
+    script: built.landingScript,
+  };
   return LOCALES.flatMap((locale) => [
     {
       file: `${locale}/index.html`,
-      html: document(<LandingPage locale={locale} stylesheet={stylesheet} />),
+      html: document(<LandingPage locale={locale} assets={landing} />),
     },
-    ...LEGAL_PAGES.map((page) => ({
-      file: `${locale}/${legalSlug(locale, page)}.html`,
+    ...LEGAL_PAGES.map((legal) => ({
+      file: `${locale}/${legalSlug(locale, legal)}.html`,
       html: document(
-        <LegalPage locale={locale} page={page} stylesheet={stylesheet}>
-          {page === "imprint" ? <ImprintBody locale={locale} /> : null}
+        <LegalPage locale={locale} page={legal} assets={page}>
+          {legal === "imprint" ? <ImprintBody locale={locale} /> : null}
         </LegalPage>,
       ),
     })),
     ...FEEDBACK_STATES.map((state) => ({
       file: `${locale}/${FEEDBACK_SLUGS[locale][state]}.html`,
       html: document(
-        <FeedbackPage locale={locale} state={state} stylesheet={stylesheet} />,
+        <FeedbackPage locale={locale} state={state} assets={page} />,
       ),
     })),
   ]);

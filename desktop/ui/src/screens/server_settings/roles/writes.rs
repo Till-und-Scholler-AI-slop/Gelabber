@@ -974,6 +974,8 @@ pub(super) mod tests {
             retry_after: None,
             request_id: None,
             scope: None,
+            limit: None,
+            measure: None,
         }
     }
 
@@ -1195,6 +1197,8 @@ pub(super) mod tests {
                     retry_after: None,
                     request_id: None,
                     scope: None,
+                    limit: None,
+                    measure: None,
                 },
             ]
         };

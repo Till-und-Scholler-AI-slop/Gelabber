@@ -2,6 +2,7 @@
 // sees which (mirrored natively in `server_settings/mod.rs`). Later packages
 // add their line here.
 
+import { isFlagModerator } from "../reports/rules.ts";
 import { can } from "../servers/permissions.ts";
 import type { Member, Server, ServerDetail } from "../servers/types.ts";
 
@@ -9,19 +10,26 @@ export type SectionId =
   | "allgemein"
   | "rollen"
   | "einladungen"
+  | "sicherheit"
   | "mitglieder"
   | "sperren"
+  | "protokoll"
   | "gefahrenzone"
-  | "verzeichnis";
+  | "verzeichnis"
+  | "gemeldet";
 
 /**
  * The sections the caller sees, in page order. `manage_server` edits the
- * server; `moderate_members` kicks, bans and so sees the ban list;
- * everyone sees the members and can leave. The owner (the listing) and
+ * server and its spam limits (Sicherheit, GEL-154); `moderate_members`
+ * kicks, bans and so sees the ban list; either reads the audit log
+ * (Protokoll, GEL-140); everyone sees the members and can leave. The
+ * owner (the listing) and
  * `moderate_members` (the join requests) see Verzeichnis, after
  * Einladungen, once the instance answered whether it runs a directory:
  * switched off, the section only says so (GEL-219). `directory` is that
- * answer, `undefined` while unknown or after a failed check.
+ * answer, `undefined` while unknown or after a failed check. Flag
+ * moderators (`moderate_members` or `manage_messages`) see the flagged
+ * messages after it (GEL-136).
  */
 export function serverSettingsSections(
   server: Pick<Server, "role" | "permissions">,
@@ -30,10 +38,14 @@ export function serverSettingsSections(
   const manage = can(server, "manage_server");
   const moderate = can(server, "moderate_members");
   return [
-    ...(manage ? (["allgemein", "rollen", "einladungen"] as const) : []),
+    ...(manage
+      ? (["allgemein", "rollen", "einladungen", "sicherheit"] as const)
+      : []),
     ...(directory !== undefined && moderate ? (["verzeichnis"] as const) : []),
+    ...(isFlagModerator(server) ? (["gemeldet"] as const) : []),
     "mitglieder",
     ...(moderate ? (["sperren"] as const) : []),
+    ...(manage || moderate ? (["protokoll"] as const) : []),
     "gefahrenzone",
   ];
 }

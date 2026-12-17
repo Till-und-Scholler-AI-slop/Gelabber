@@ -14,11 +14,13 @@ import { operator } from "../../i18n/catalogs/operator.ts";
 import { OperatorPageFrame } from "../OperatorPageFrame.tsx";
 import { formatBytes, formatCount } from "../format.ts";
 import {
+  AppLink,
   Pager,
   RowMenuButton,
   SEARCH_DEBOUNCE_MS,
   SearchField,
   ServerName,
+  Until,
 } from "../parts.tsx";
 import { usePaging } from "../paging.ts";
 import { useOperatorServers } from "../queries.ts";
@@ -149,7 +151,10 @@ export function ServerTable({
                 server={server}
                 badge={
                   server.blocked_at ? (
-                    <Badge tone="danger">{t("servers.blocked")}</Badge>
+                    <>
+                      <Badge tone="danger">{t("servers.blocked")}</Badge>
+                      <Until at={server.blocked_until} />
+                    </>
                   ) : null
                 }
               />
@@ -164,10 +169,13 @@ export function ServerTable({
               {formatBytes(server.storage_bytes)}
             </td>
             <td data-label={column.directory}>
-              <DirectoryCell directory={server.directory} />
+              <DirectoryCell
+                directory={server.directory}
+                until={server.delisted_until}
+              />
             </td>
             <td data-label={column.reports} className="is-number">
-              <ReportCount count={server.open_reports} />
+              <ReportCount server={server.id} count={server.open_reports} />
             </td>
             <td className="is-menu">
               <RowMenuButton
@@ -182,7 +190,14 @@ export function ServerTable({
   );
 }
 
-function DirectoryCell({ directory }: { directory: ServerAdmin["directory"] }) {
+function DirectoryCell({
+  directory,
+  until,
+}: {
+  directory: ServerAdmin["directory"];
+  /** When a delisting ends on its own. */
+  until: string | null | undefined;
+}) {
   const t = useT(operator);
   if (directory === "off")
     return (
@@ -191,19 +206,28 @@ function DirectoryCell({ directory }: { directory: ServerAdmin["directory"] }) {
         <span className="sr-only">{t("servers.directory.offLabel")}</span>
       </>
     );
-  return <Badge>{t(`servers.directory.${directory}`)}</Badge>;
+  return (
+    <>
+      <Badge>{t(`servers.directory.${directory}`)}</Badge>
+      {directory === "delisted" ? <Until at={until} /> : null}
+    </>
+  );
 }
 
-/** Red when there is anything open, as in the reference. */
-function ReportCount({ count }: { count: number }) {
+/** Red when there is anything open, as in the reference, and the way to
+ * those reports. */
+function ReportCount({ server, count }: { server: string; count: number }) {
   const t = useT(operator);
   if (count === 0) return <>{formatCount(0)}</>;
   return (
-    <>
+    <AppLink
+      className="operator-count-link"
+      href={`/operator/reports?server=${server}`}
+    >
       <Badge tone="count" className="operator-count" aria-hidden="true">
         {count > 99 ? "99+" : formatCount(count)}
       </Badge>
       <span className="sr-only">{t("nav.reportsLabel", { count })}</span>
-    </>
+    </AppLink>
   );
 }

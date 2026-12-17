@@ -406,6 +406,57 @@ crate::strings! {
         | "Live now";
     strip_watching = "Schaut zu"
         | "Watching";
+    /// The participant menu's moderation (GEL-145), for a moderator who
+    /// ranks above the person.
+    participant_disconnect = "Trennen"
+        | "Disconnect";
+    participant_mute_everyone = "Für alle stummschalten"
+        | "Mute for everyone";
+    participant_unmute_everyone = "Stummschaltung für alle aufheben"
+        | "Unmute for everyone";
+    participant_deafen_everyone = "Für alle taub schalten"
+        | "Deafen for everyone";
+    participant_undeafen_everyone = "Taubschaltung für alle aufheben"
+        | "Undeafen for everyone";
+    participant_move_to = "Verschieben nach …"
+        | "Move to…";
+    /// The list of "Verschieben nach …" while it loads, and without a
+    /// channel to go to.
+    participant_move_loading = "Lädt …"
+        | "Loading…";
+    participant_move_none = "Kein anderer Sprachkanal"
+        | "No other voice channel";
+    /// A moderator's mute and deafen (GEL-145) on the person's tile and
+    /// the own locked controls.
+    moderator_muted = "Von einem Moderator stummgeschaltet"
+        | "Muted by a moderator";
+    moderator_deafened = "Von einem Moderator taub geschaltet"
+        | "Deafened by a moderator";
+    error_not_disconnected = "Nicht getrennt."
+        | "Not disconnected.";
+    error_not_moved = "Nicht verschoben."
+        | "Not moved.";
+    error_mute_not_changed = "Stummschaltung nicht geändert."
+        | "Mute not changed.";
+    error_deafen_not_changed = "Taubschaltung nicht geändert."
+        | "Deafen not changed.";
+}
+
+/// A moderator disconnected the user from `channel` (GEL-145).
+pub fn moderator_disconnected_you(channel: &str) -> String {
+    match get() {
+        Locale::De => format!("Ein Moderator hat dich von {channel} getrennt."),
+        Locale::En => format!("A moderator disconnected you from {channel}."),
+    }
+}
+
+/// A moderator moved the user to `channel` (GEL-145); the call goes on
+/// there.
+pub fn moderator_moved_you(channel: &str) -> String {
+    match get() {
+        Locale::De => format!("Ein Moderator hat dich nach {channel} verschoben."),
+        Locale::En => format!("A moderator moved you to {channel}."),
+    }
 }
 
 /// The stage header's view menu button (GEL-512): "Ansicht: Raster".

@@ -58,8 +58,8 @@ pub fn show(
                 d.clone(),
                 me.can(Permission::ManageChannels),
                 me.can(Permission::ManageServer),
-                me.may_invite(version.as_deref()),
-                me.views_channels(version.as_deref()),
+                me.may_invite(),
+                me.views_channels(),
             )
         })
     }) else {
@@ -168,20 +168,46 @@ pub fn show(
         rect.top() + 51.0,
     );
 
+    // The open flags for their moderators (GEL-136), beside the entry to
+    // the settings.
+    let flags = if detail.server.moderates_flags() {
+        app.client.load_flag_count(server);
+        app.client
+            .with_state(|s| s.flags.get(&server).map(|f| f.pending))
+            .filter(|n| *n > 0)
+            .map(|n| n.min(i64::from(u32::MAX)) as u32)
+    } else {
+        None
+    };
     if menu_open {
+        let owner = detail.server.role == gelabber_client::Role::Owner;
+        // A preview of the server as a role (GEL-110) leaves nothing.
+        let previewing = app.client.with_state(|s| s.previewing(server));
         server_menu(
             ui,
             app,
             button,
             server,
             &detail.server.name,
-            muted,
-            can_invite,
-            can_manage,
-            can_settings,
-            // A preview of the server as a role (GEL-110) leaves nothing.
-            detail.server.role == gelabber_client::Role::Owner
-                || app.client.with_state(|s| s.previewing(server)),
+            ServerMenu {
+                muted,
+                can_invite,
+                can_manage,
+                can_settings,
+                stays: owner || previewing,
+                // Everyone but the owner (GEL-136), from v0.20.
+                reports: !owner
+                    && !previewing
+                    && super::overlays::report::reports_people(version.as_deref()),
+                // `manage_server` or `moderate_members` (GEL-157), from
+                // v0.20.
+                pauses: (owner
+                    || detail.server.can(Permission::ManageServer)
+                    || detail.server.can(Permission::ModerateMembers))
+                    && !previewing
+                    && crate::timeout::offered(version.as_deref()),
+                flags,
+            },
         );
     }
 
@@ -989,10 +1015,21 @@ fn person_row(
         Vec2::splat(20.0),
     );
     let speaking = app.call.with_state(|call| {
-        crate::screens::voice::session::speaking(call, user, occupant.muted, occupant.deafened)
+        crate::screens::voice::session::speaking(
+            call,
+            user,
+            occupant.muted || occupant.moderator_muted,
+            occupant.deafened,
+        )
     });
     response.widget_info(|| {
-        let label = participant_label(name, speaking, live, occupant.muted, occupant.deafened);
+        let label = participant_label(
+            name,
+            speaking,
+            live,
+            occupant.muted || occupant.moderator_muted,
+            occupant.deafened || occupant.moderator_deafened,
+        );
         egui::WidgetInfo::labeled(egui::Role::Button, true, label)
     });
     if speaking {
@@ -1013,9 +1050,10 @@ fn person_row(
     if live {
         marks.push((Icon::Live, 13.0, c.live_text));
     }
-    if occupant.deafened {
+    // A moderator's deafen and mute (GEL-145) as the person's own.
+    if occupant.deafened || occupant.moderator_deafened {
         marks.push((Icon::HeadsetOff, 13.0, c.danger));
-    } else if occupant.muted {
+    } else if occupant.muted || occupant.moderator_muted {
         marks.push((Icon::MicOff, 13.0, c.danger));
     }
     for (icon, size, color) in marks.iter().rev() {
@@ -1145,6 +1183,22 @@ pub fn shell_icon_button_stop(
     response
 }
 
+/// What the server menu offers.
+struct ServerMenu {
+    muted: bool,
+    can_invite: bool,
+    can_manage: bool,
+    can_settings: bool,
+    /// No "Server verlassen": the owner's, or a preview's (GEL-110).
+    stays: bool,
+    /// "Server melden" (GEL-136).
+    reports: bool,
+    /// "Beitritte pausieren…" (GEL-157).
+    pauses: bool,
+    /// The open flags, counted beside the entry to the settings.
+    flags: Option<u32>,
+}
+
 /// The server menu under the name (`.shell-menu`): 208 wide at least,
 /// 36px items with muted icons.
 #[allow(clippy::too_many_arguments)]
@@ -1154,15 +1208,24 @@ fn server_menu(
     anchor: Rect,
     server: Uuid,
     name: &str,
-    muted: bool,
-    can_invite: bool,
-    can_manage: bool,
-    can_settings: bool,
-    // No "Server verlassen": the owner's, or a preview's (GEL-110).
-    stays: bool,
+    menu: ServerMenu,
 ) {
     /// The one red row.
     const LEAVE: u8 = 5;
+    const REPORT: u8 = 6;
+    const PAUSE: u8 = 7;
+    /// The entry to the settings, which counts the open flags.
+    const SETTINGS: u8 = 4;
+    let ServerMenu {
+        muted,
+        can_invite,
+        can_manage,
+        can_settings,
+        stays,
+        reports,
+        pauses,
+        flags,
+    } = menu;
     let mut items: Vec<(Icon, &str, u8)> = Vec::new();
     if can_invite {
         items.push((Icon::Link, shell::server_menu_invite(), 0));
@@ -1177,9 +1240,15 @@ fn server_menu(
         items.push((Icon::Plus, shell::server_menu_create_category(), 3));
     }
     if can_settings {
-        items.push((Icon::Gear, shell::server_menu_settings(), 4));
+        items.push((Icon::Gear, shell::server_menu_settings(), SETTINGS));
     } else {
-        items.push((Icon::Users, shell::server_menu_members(), 4));
+        items.push((Icon::Users, shell::server_menu_members(), SETTINGS));
+    }
+    if pauses {
+        items.push((Icon::Lock, shell::server_menu_pause_joins(), PAUSE));
+    }
+    if reports {
+        items.push((Icon::Warning, shell::server_menu_report(), REPORT));
     }
     if !stays {
         items.push((Icon::ArrowRight, shell::server_menu_leave(), LEAVE));
@@ -1191,7 +1260,21 @@ fn server_menu(
             let mut picked = None;
             ui.spacing_mut().item_spacing.y = 2.0;
             for (icon, label, action) in &items {
-                if menu_row(ui, *icon, label, width - 18.0, *action == LEAVE).clicked() {
+                let count = flags.filter(|_| *action == SETTINGS);
+                let row = menu_row(ui, *icon, label, width - 18.0, *action == LEAVE);
+                if let Some(n) = count {
+                    crate::widgets::count_badge(
+                        ui.painter(),
+                        ui,
+                        pos2(row.rect.right() - 10.0, row.rect.center().y + 9.0),
+                        n,
+                        None,
+                    );
+                    let said = gelabber_i18n::server_settings::flags_count(u64::from(n));
+                    ui.ctx()
+                        .accesskit_node_builder(row.id, |node| node.set_description(said));
+                }
+                if row.clicked() {
                     picked = Some(*action);
                 }
             }
@@ -1223,6 +1306,16 @@ fn server_menu(
                 LEAVE => {
                     super::overlays::ask(ui.ctx(), super::overlays::Question::leave(server, name))
                 }
+                PAUSE => {
+                    super::overlays::ask(ui.ctx(), super::overlays::Question::pause_joins(server))
+                }
+                REPORT => super::overlays::open_report(
+                    ui.ctx(),
+                    super::overlays::report::Target::Server {
+                        id: server,
+                        name: name.to_owned(),
+                    },
+                ),
                 _ => app.nav.navigate(&format!("/s/{server}/settings")),
             }
         }
@@ -1639,8 +1732,7 @@ mod tests {
     }
 
     /// GEL-327: a member without `create_invites` gets neither the
-    /// header's invite button nor the menu's row; on a v0.18 server, which
-    /// has no such flag and lets everyone invite, they get both.
+    /// header's invite button nor the menu's row.
     #[test]
     fn a_member_without_create_invites_is_offered_no_invite() {
         use egui::accesskit::Role;
@@ -1652,32 +1744,27 @@ mod tests {
         };
         use crate::platform::paths::testing::TempConfig;
 
-        let invites = |version: &'static str| {
-            let _config = TempConfig::new(&format!("server-menu-invite-{version}"));
-            let api = FakeApi::start(true, move |method, path, _| {
-                if (method, path) == ("GET", "/auth/session") {
-                    return Some(Reply::json(json!({
-                        "user": lena(), "csrf_token": "csrf", "operator": false,
-                        "server_version": version
-                    })));
-                }
-                let mut reply = member_workspace(method, path)?;
-                match path {
-                    "/servers" => reply.body[0]["permissions"] = json!([]),
-                    p if p == format!("/servers/{HOME}") => reply.body["permissions"] = json!([]),
-                    _ => {}
-                }
-                Some(reply)
-            });
-            let mut harness = launcher(&api, &format!("/s/{HOME}"));
-            wait_for_label(&mut harness, "allgemein");
-            click_role(&mut harness, Role::DisclosureTriangle, "Wohnzimmer");
-            wait_for_label(&mut harness, "Server verlassen");
-            harness.query_all_by_label("Leute einladen").count()
-        };
-        assert_eq!(invites("0.19.0"), 0);
-        // The header's button and the menu's first row.
-        assert_eq!(invites("0.18.2"), 2);
+        let _config = TempConfig::new("server-menu-invite");
+        let api = FakeApi::start(true, move |method, path, _| {
+            if (method, path) == ("GET", "/auth/session") {
+                return Some(Reply::json(json!({
+                    "user": lena(), "csrf_token": "csrf", "operator": false,
+                    "server_version": "0.19.0"
+                })));
+            }
+            let mut reply = member_workspace(method, path)?;
+            match path {
+                "/servers" => reply.body[0]["permissions"] = json!([]),
+                p if p == format!("/servers/{HOME}") => reply.body["permissions"] = json!([]),
+                _ => {}
+            }
+            Some(reply)
+        });
+        let mut harness = launcher(&api, &format!("/s/{HOME}"));
+        wait_for_label(&mut harness, "allgemein");
+        click_role(&mut harness, Role::DisclosureTriangle, "Wohnzimmer");
+        wait_for_label(&mut harness, "Server verlassen");
+        assert_eq!(harness.query_all_by_label("Leute einladen").count(), 0);
     }
 
     /// The owner cannot leave their server, so their menu has no
@@ -2110,6 +2197,68 @@ mod tests {
             session::join_and_open(&ctx, &mut app, id(HOME), id(VOICE));
             assert_eq!(call.join_attempts(), 0);
             assert_eq!(app.nav.location().path, "/");
+        }
+
+        /// GEL-113: during her timeout Lena, who may join, is told until
+        /// when instead of joining.
+        #[test]
+        fn a_timeout_refuses_the_join() {
+            let _config = TempConfig::new("sidebar-join-timeout");
+            let end = chrono::Utc::now() + chrono::Duration::hours(1);
+            let api = FakeApi::start(true, move |method, path, body| {
+                let mut reply = as_member(&["join_voice"])(method, path, body)?;
+                if path.starts_with("/servers") {
+                    match &mut reply.body {
+                        serde_json::Value::Array(servers) => {
+                            for server in servers {
+                                server["timeout_until"] = serde_json::json!(end);
+                            }
+                        }
+                        server => server["timeout_until"] = serde_json::json!(end),
+                    }
+                }
+                Some(reply)
+            });
+            let mut h = open(&api);
+            let at = row(&h).center();
+            press_at(&mut h, at);
+            press_at(&mut h, at);
+            let sentence = format!(
+                "Du hast eine Auszeit bis {}.",
+                crate::screens::chat::time::format_when(end, chrono::Utc::now())
+            );
+            wait_for_label(&mut h, &sentence);
+            wait_until_idle(&mut h);
+            assert_eq!(call(&mut h).join_attempts(), 0);
+        }
+
+        /// GEL-157: during her waiting period as a new member Lena, who may
+        /// join, is told when she can instead of joining.
+        #[test]
+        fn a_waiting_period_refuses_the_join() {
+            let _config = TempConfig::new("sidebar-join-waiting");
+            let end = chrono::Utc::now() + chrono::Duration::minutes(10);
+            let api = FakeApi::start(true, move |method, path, body| {
+                let mut reply = as_member(&["join_voice"])(method, path, body)?;
+                if path.starts_with("/servers") {
+                    match &mut reply.body {
+                        serde_json::Value::Array(servers) => {
+                            for server in servers {
+                                server["waiting_until"] = serde_json::json!(end);
+                            }
+                        }
+                        server => server["waiting_until"] = serde_json::json!(end),
+                    }
+                }
+                Some(reply)
+            });
+            let mut h = open(&api);
+            let at = row(&h).center();
+            press_at(&mut h, at);
+            press_at(&mut h, at);
+            wait_for_label(&mut h, "Du kannst in 10 Minuten schreiben.");
+            wait_until_idle(&mut h);
+            assert_eq!(call(&mut h).join_attempts(), 0);
         }
 
         /// A member who may join has the button and the menu, which starts

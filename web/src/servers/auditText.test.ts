@@ -1,0 +1,296 @@
+import { afterEach, describe, expect, it, vi } from "vitest";
+
+import { setLocale } from "../i18n/locale.ts";
+import { auditText } from "./auditText.ts";
+import type { AuditEntry } from "./types.ts";
+
+const ada = { id: "ada", name: "Ada", avatar_url: null };
+const bob = { id: "bob", name: "Bob", avatar_url: null };
+
+const entry = (overrides: Partial<AuditEntry>): AuditEntry => ({
+  id: 1,
+  action: "channel.update",
+  actor: ada,
+  user: null,
+  target: null,
+  changes: null,
+  reason: null,
+  created_at: "2026-12-16T10:00:00Z",
+  ...overrides,
+});
+
+afterEach(() => {
+  vi.useRealTimers();
+  setLocale("de", { persist: false });
+});
+
+describe("an audit entry's text", () => {
+  it("says a rename in one sentence", () => {
+    const renamed = entry({
+      target: { id: "c1", name: "chat" },
+      changes: { name: { old: "allgemein", new: "chat" } },
+    });
+    expect(auditText(renamed)).toEqual({
+      sentence: "Ada hat #allgemein in #chat umbenannt",
+      changes: [],
+    });
+    setLocale("en", { persist: false });
+    expect(auditText(renamed).sentence).toBe("Ada renamed #allgemein to #chat");
+  });
+
+  it("names the role after the change and lists each other field", () => {
+    const changed = auditText(
+      entry({
+        action: "role.update",
+        target: { id: "r1", name: "Mods" },
+        changes: {
+          name: { old: "Moderation", new: "Mods" },
+          color: { old: "blue", new: "red" },
+          permissions: {
+            old: ["moderate_members", "send_messages"],
+            new: ["send_messages", "manage_channels"],
+          },
+          hoist: { old: false, new: true },
+        },
+      }),
+    );
+    expect(changed).toEqual({
+      sentence: "Ada hat die Rolle Mods geändert",
+      changes: [
+        "Name: Moderation → Mods",
+        "Farbe: Blau → Rot",
+        "Berechtigungen: +Kanäle verwalten, −Mitglieder moderieren",
+        "Getrennt angezeigt: aus → an",
+      ],
+    });
+  });
+
+  it("says whose permissions changed on the server: Alle Mitglieder's", () => {
+    const changed = auditText(
+      entry({
+        action: "server.update",
+        changes: { permissions: { old: [], new: ["speak"] } },
+      }),
+    );
+    expect(changed).toEqual({
+      sentence: "Ada hat den Server geändert",
+      changes: ["Berechtigungen von „Alle Mitglieder“: +Sprechen"],
+    });
+  });
+
+  it("names the member acted on, with the reason left to the row", () => {
+    const ban = entry({ action: "member.ban", user: bob, reason: "Spam" });
+    expect(auditText(ban)).toEqual({
+      sentence: "Ada hat Bob gesperrt",
+      changes: [],
+    });
+    const pruned = entry({ action: "member.prune", user: bob });
+    expect(auditText(pruned).sentence).toBe(
+      "Ada hat Bob wegen Inaktivität entfernt",
+    );
+  });
+
+  it("names the end of a timeout given and who lifted one", () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date(2026, 11, 16, 9, 0));
+    const until = (day: number) =>
+      entry({
+        action: "member.timeout",
+        user: bob,
+        reason: "Spam",
+        changes: {
+          timeout_until: {
+            old: null,
+            new: new Date(2026, 11, day, 18, 30).toISOString(),
+          },
+        },
+      });
+    expect(auditText(until(16))).toEqual({
+      sentence: "Ada hat Bob eine Auszeit bis 18:30 Uhr gegeben",
+      changes: [],
+    });
+    expect(auditText(until(17)).sentence).toBe(
+      "Ada hat Bob eine Auszeit bis Do., 17. Dez., 18:30 Uhr gegeben",
+    );
+    const lifted = entry({ action: "member.timeout_lift", user: bob });
+    expect(auditText(lifted)).toEqual({
+      sentence: "Ada hat die Auszeit von Bob aufgehoben",
+      changes: [],
+    });
+
+    setLocale("en", { persist: false });
+    expect(auditText(until(16)).sentence).toBe(
+      "Ada gave Bob a timeout until 18:30",
+    );
+    expect(auditText(lifted).sentence).toBe("Ada lifted Bob’s timeout");
+  });
+
+  it("says whose reaction a moderator removed, or that all of one emoji went (GEL-149)", () => {
+    const one = entry({
+      action: "message.reaction_remove",
+      user: bob,
+      target: { id: "m1", name: "😀" },
+    });
+    const all = entry({
+      action: "message.reaction_clear",
+      target: { id: "m1", name: "😀" },
+    });
+    expect(auditText(one)).toEqual({
+      sentence: "Ada hat die Reaktion 😀 von Bob entfernt",
+      changes: [],
+    });
+    expect(auditText(all).sentence).toBe("Ada hat alle Reaktionen 😀 entfernt");
+    setLocale("en", { persist: false });
+    expect(auditText(one).sentence).toBe("Ada removed Bob’s 😀 reaction");
+    expect(auditText(all).sentence).toBe("Ada removed all 😀 reactions");
+  });
+
+  // GEL-157: a pause of joins says until when and whether DMs too.
+  it("says until when joins were paused, with DMs, and who resumed them", () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date(2026, 11, 16, 9, 0));
+    const paused = (until: string | null, dms: boolean) =>
+      entry({
+        action: "server.joins_pause",
+        changes: {
+          joins_paused_until: { old: null, new: until },
+          dms_paused: { old: false, new: dms },
+        },
+      });
+    const at = new Date(2026, 11, 16, 15, 0).toISOString();
+    expect(auditText(paused(at, false))).toEqual({
+      sentence: "Ada hat Beitritte bis 15:00 Uhr pausiert",
+      changes: [],
+    });
+    expect(auditText(paused(at, true)).sentence).toBe(
+      "Ada hat Beitritte und neue Direktnachrichten bis 15:00 Uhr pausiert",
+    );
+    expect(auditText(paused(null, false)).sentence).toBe(
+      "Ada hat Beitritte pausiert, bis sie fortgesetzt werden",
+    );
+    const resumed = entry({ action: "server.joins_resume" });
+    expect(auditText(resumed)).toEqual({
+      sentence: "Ada hat Beitritte fortgesetzt",
+      changes: [],
+    });
+
+    setLocale("en", { persist: false });
+    expect(auditText(paused(at, true)).sentence).toBe(
+      "Ada paused joins and new direct messages until 15:00",
+    );
+    expect(auditText(paused(null, false)).sentence).toBe(
+      "Ada paused joins until they are resumed",
+    );
+    expect(auditText(resumed).sentence).toBe("Ada resumed joins");
+  });
+
+  it("names the waiting period and account age a safety change set (GEL-157)", () => {
+    const changed = entry({
+      action: "server.safety",
+      changes: {
+        wait_minutes: { old: null, new: 60 },
+        min_account_age_days: { old: 1, new: 7 },
+      },
+    });
+    expect(auditText(changed).changes).toEqual([
+      "Wartezeit für neue Mitglieder: keine → 1 Stunde",
+      "Mindestalter des Kontos: 1 Tag → 7 Tage",
+    ]);
+  });
+
+  it("says what a moderator did in voice, and where (GEL-145)", () => {
+    const lounge = { id: "v1", name: "Lounge" };
+    const said = (action: string) =>
+      auditText(entry({ action, user: bob, target: lounge })).sentence;
+    expect(
+      [
+        "member.voice_disconnect",
+        "member.voice_move",
+        "member.voice_mute",
+        "member.voice_unmute",
+        "member.voice_deafen",
+        "member.voice_undeafen",
+      ].map(said),
+    ).toEqual([
+      "Ada hat Bob vom Sprachkanal Lounge getrennt",
+      "Ada hat Bob in den Sprachkanal Lounge verschoben",
+      "Ada hat Bob für alle stummgeschaltet",
+      "Ada hat die Stummschaltung von Bob für alle aufgehoben",
+      "Ada hat Bob für alle taub geschaltet",
+      "Ada hat die Taubschaltung von Bob für alle aufgehoben",
+    ]);
+    setLocale("en", { persist: false });
+    expect(said("member.voice_move")).toBe(
+      "Ada moved Bob to the voice channel Lounge",
+    );
+  });
+
+  it("says Gelöschtes Konto for a deleted actor or member", () => {
+    const kick = entry({ action: "member.kick", actor: null, user: null });
+    expect(auditText(kick).sentence).toBe(
+      "Gelöschtes Konto hat Gelöschtes Konto vom Server entfernt",
+    );
+    setLocale("en", { persist: false });
+    expect(auditText(kick).sentence).toBe(
+      "Deleted account removed Deleted account from the server",
+    );
+  });
+
+  it("reads an action or field from a newer server without failing", () => {
+    const newer = entry({
+      action: "sticker.create",
+      changes: {
+        size: { old: "small", new: "large" },
+        constructor: { old: null, new: true },
+      },
+    });
+    expect(auditText(newer)).toEqual({
+      sentence: "Ada hat etwas geändert",
+      changes: ["size: small → large", "constructor: keine → an"],
+    });
+    setLocale("en", { persist: false });
+    expect(auditText(newer).sentence).toBe("Ada changed something");
+  });
+
+  it("shows a changed spam limit and the blocked words added", () => {
+    expect(
+      auditText(
+        entry({
+          action: "server.safety",
+          changes: {
+            mention_limit: { old: null, new: 20 },
+            blocked_name_words: { old: ["bo"], new: ["bo", "spam"] },
+          },
+        }),
+      ),
+    ).toEqual({
+      sentence: "Ada hat die Sicherheitseinstellungen geändert",
+      changes: [
+        "Erwähnungen pro Nachricht: keine → 20",
+        "Gesperrte Wörter in Namen: +spam",
+      ],
+    });
+  });
+
+  it("names the join mode and the new role order in words", () => {
+    expect(
+      auditText(
+        entry({
+          action: "server.listing",
+          changes: { join_mode: { old: "open", new: "request" } },
+        }),
+      ).changes,
+    ).toEqual(["Beitritt: Offen → Auf Anfrage"]);
+    expect(
+      auditText(
+        entry({
+          action: "role.reorder",
+          changes: { order: { old: ["A", "B"], new: ["B", "A"] } },
+        }),
+      ),
+    ).toEqual({
+      sentence: "Ada hat die Rollen neu geordnet",
+      changes: ["Reihenfolge: B, A"],
+    });
+  });
+});

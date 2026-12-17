@@ -1,12 +1,8 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 
+import { formatUntil } from "../i18n/format.ts";
 import { setLocale } from "../i18n/locale.ts";
-import {
-  LEVELS,
-  MUTES,
-  formatUntil,
-  mutedLine,
-} from "./notificationActions.ts";
+import { LEVELS, MUTES, mutedLine } from "./notificationActions.ts";
 
 describe("notification choices", () => {
   afterEach(() => {

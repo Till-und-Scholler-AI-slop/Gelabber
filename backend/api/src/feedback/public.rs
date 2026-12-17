@@ -306,6 +306,7 @@ async fn confirm(
     if let Some((id, locale)) = confirmed {
         info!(feedback_id = %id, "feedback form: entry confirmed");
         notify::new_entry(&state, id);
+        crate::operator::counts_changed(&state);
         return Ok(to(locale, Page::Thanks));
     }
 

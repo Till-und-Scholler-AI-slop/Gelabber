@@ -862,15 +862,22 @@ test("a Live's pixels count as changing wherever in the fixture's sweep its firs
   assert.equal(changed(at(5, 172)), false);
   assert.equal(changed(at(7, 208)), false);
 });
-test("a socket records when it opened, for waits on the app's recovery round", () => {
-  const { window } = consumerProbeFixture();
-  const socket = new window.WebSocket("ws://127.0.0.1/ws");
-  const item = window.__e2e.sockets[0];
-  assert.equal(item.plane, "gateway");
-  assert.equal(item.openedAt, null);
-  const before = Date.now();
-  for (const listener of socket.listeners.get("open") ?? []) listener({});
-  assert.ok(item.openedAt >= before && item.openedAt <= Date.now());
+test("the open gateway socket counts the history rereads that landed, for waits on them", () => {
+  const { window, hooks } = consumerProbeFixture();
+  new window.WebSocket("ws://127.0.0.1/ws").readyState = 3;
+  new window.WebSocket("ws://127.0.0.1/ws").readyState = 1;
+  new window.WebSocket("ws://127.0.0.1/media/ws").readyState = 1;
+  const landed = hooks.get("gelabber:realtime-read");
+  landed({ detail: { channel: "channel" } });
+  landed({ detail: { round: true } });
+  const [closed, open, media] = window.__e2e.sockets;
+  assert.equal(open.plane, "gateway");
+  assert.equal(open.recoveryRounds, 1);
+  assert.deepEqual([...open.firstReads], ["channel"]);
+  for (const other of [closed, media]) {
+    assert.equal(other.recoveryRounds, 0);
+    assert.equal(other.firstReads.size, 0);
+  }
 });
 test("received streams say which source they are, and consumers when they came and on which layer", async () => {
   const stats = (rows) =>

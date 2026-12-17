@@ -25,6 +25,7 @@ export function ConfirmDialog({
 }) {
   const t = useT(common);
   const messageId = useId();
+  const detailsId = useId();
   const formId = useId();
   const cancel = () => {
     if (pending) answer(pending.id, false);
@@ -39,7 +40,14 @@ export function ConfirmDialog({
       onClose={cancel}
       title={pending?.title ?? ""}
       role="alertdialog"
-      describedBy={pending?.message ? messageId : undefined}
+      describedBy={
+        [
+          pending?.message ? messageId : null,
+          pending?.details ? detailsId : null,
+        ]
+          .filter(Boolean)
+          .join(" ") || undefined
+      }
       footer={
         pending ? (
           // A replacing question remounts, so its own initial focus applies.
@@ -78,6 +86,7 @@ export function ConfirmDialog({
               {pending.message}
             </p>
           ) : null}
+          {pending.details ? <div id={detailsId}>{pending.details}</div> : null}
         </form>
       ) : null}
     </Modal>

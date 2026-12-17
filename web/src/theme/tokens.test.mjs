@@ -11,6 +11,7 @@ import { readFileSync, writeFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 
+import { themesCss } from "../public/themes.ts";
 import { themeVariables } from "./model.ts";
 import { BUILTIN_THEMES } from "./presets.ts";
 
@@ -56,15 +57,12 @@ describe("theme tokens shared with the desktop app", () => {
     expect(now).toEqual(fixture);
   });
 
-  it("match the field tokens public.css copies from the dark theme", () => {
-    // The public pages load without the theme runtime, so public.css
-    // carries the dark preset's field tokens as literals.
-    const css = readFileSync(
-      fileURLToPath(new URL("../public/public.css", import.meta.url)),
-      "utf8",
-    );
+  it("match the field tokens the public pages get", () => {
+    // The public pages load without the theme runtime; their stylesheet of
+    // themes (public/themes.ts) starts with the dark preset for `:root`.
+    const root = themesCss().match(/^:root\{([^}]*)\}/)?.[1] ?? "";
     const copied = Object.fromEntries(
-      [...css.matchAll(/(--lr-field-[\w-]+):\s*([^;]+);/g)].map(
+      [...root.matchAll(/(--lr-field-[\w-]+):([^;]+)/g)].map(
         ([, name, value]) => [name, value.trim().toLowerCase()],
       ),
     );

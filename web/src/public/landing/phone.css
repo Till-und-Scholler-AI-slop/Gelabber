@@ -1,0 +1,672 @@
+/* The landing page on a phone. The app looks as it does there: one channel
+   fills it, the servers and channels lie in a drawer, and the large Live has
+   the others under it. Text never lies on a picture. The bar and the footer
+   are in landing.css. */
+
+@media (max-width: 759px) {
+  .lp-themes,
+  .lp-features,
+  .lp-memory,
+  .lp-compare,
+  .lp-open,
+  .lp-host,
+  .lp-get {
+    padding-top: 84px;
+  }
+
+  /* The app. */
+  .lp-opening,
+  .lp-themes .lp-themes-try {
+    --app: min(var(--width), 430px);
+  }
+  .ga {
+    grid-template: "main" minmax(0, 1fr) "bar" auto / minmax(0, 1fr);
+    height: clamp(400px, 100svh - 142px, 600px);
+    font-size: 16px;
+  }
+  .ga .ga-menu {
+    position: absolute;
+    top: 0;
+    left: 0;
+    z-index: 2;
+    display: grid;
+    place-items: center;
+    width: 48px;
+    height: 48px;
+    color: var(--lr-muted);
+  }
+  .ga-menu svg {
+    width: 22px;
+    height: 22px;
+  }
+  .ga :is(.ga-rail, .ga-side) {
+    position: absolute;
+    top: 0;
+    bottom: 0;
+    z-index: 4;
+    visibility: hidden;
+    transform: translateX(-320px);
+    transition:
+      transform 260ms cubic-bezier(0.2, 0.7, 0.1, 1),
+      visibility 0s 260ms;
+  }
+  .ga[data-drawer] :is(.ga-rail, .ga-side) {
+    visibility: visible;
+    transform: none;
+    transition: transform 260ms cubic-bezier(0.2, 0.7, 0.1, 1);
+  }
+  .ga-rail {
+    left: 0;
+    width: 64px;
+  }
+  .ga-side {
+    left: 64px;
+    width: min(236px, 100% - 108px);
+  }
+  .ga::before {
+    position: absolute;
+    inset: 0;
+    z-index: 3;
+    background: rgb(0 0 0 / 0.55);
+    content: "";
+    opacity: 0;
+    pointer-events: none;
+    transition: opacity 260ms;
+  }
+  .ga[data-drawer]::before {
+    opacity: 1;
+    pointer-events: auto;
+  }
+  .ga-channels {
+    min-height: 0;
+    overflow-y: auto;
+  }
+  .ga-channel {
+    height: 44px;
+    font-size: 16px;
+  }
+  .ga .ga-head {
+    height: 48px;
+    padding: 0 14px 0 50px;
+  }
+  .ga-count {
+    margin-left: auto;
+    font-size: 14px;
+  }
+  .ga .ga-head :is(.ga-views, .ga-cinema) {
+    display: none;
+  }
+  .ga .ga-tiles[data-tiles] {
+    flex: none;
+    grid-template: auto / repeat(var(--others, 3), minmax(0, 1fr));
+    grid-auto-rows: auto;
+    gap: 8px;
+    padding: 10px 10px 0;
+  }
+  .ga .ga-tiles[data-tiles] .ga-tile:not([data-front]) {
+    grid-column: auto;
+    aspect-ratio: 16 / 10;
+    border-radius: var(--lr-radius-md);
+  }
+  .ga .ga-tiles[data-tiles] .ga-person:not([data-front]) {
+    aspect-ratio: 16 / 9;
+  }
+  .ga .ga-tiles[data-tiles] .ga-tile[data-front],
+  .ga .ga-tiles[data-tiles]:not(:has([data-front])) .ga-tile:first-child {
+    grid-column: 1 / -1;
+    order: -1;
+    aspect-ratio: 16 / 9;
+  }
+  .ga .ga-tile:not([data-front]) :is(.ga-tag, .ga-eyes),
+  .ga .ga-person span {
+    display: none;
+  }
+  .ga .ga-tile:not([data-front]) .ga-label {
+    bottom: 5px;
+    left: 5px;
+    padding: 2px 7px;
+    font-size: 12px;
+  }
+  .ga-person .ga-avatar {
+    inset: 0;
+  }
+  .ga-foot {
+    flex: 1;
+    flex-direction: column;
+    justify-content: center;
+    min-height: 0;
+    gap: 14px;
+    padding: 10px;
+  }
+  .ga-foot > * {
+    width: 100%;
+    margin: 0;
+  }
+  .ga .ga-people {
+    display: grid;
+    grid-auto-columns: minmax(0, 1fr);
+    grid-auto-flow: column;
+    gap: 4px;
+    margin: 0;
+  }
+  .ga-people li {
+    position: relative;
+    flex-direction: column;
+    gap: 6px;
+    padding: 0;
+    background: none;
+    font-size: 13px;
+  }
+  .ga-people .ga-avatar {
+    width: 46px;
+    height: 46px;
+    box-shadow: 0 0 0 0 var(--lr-online);
+  }
+  .ga .ga-people [data-speaking] .ga-avatar {
+    box-shadow:
+      0 0 0 2px var(--lr-bg),
+      0 0 0 4px var(--lr-online);
+  }
+  .ga-people .ga-muted {
+    position: absolute;
+    top: 30px;
+    left: calc(50% + 10px);
+    width: 20px;
+    height: 20px;
+    padding: 3px;
+    border-radius: 50%;
+    background: var(--lr-bg);
+  }
+  .ga .ga-foot .ga-primary {
+    flex-shrink: 0;
+    height: 46px;
+  }
+  .ga-bar {
+    flex-wrap: wrap;
+    gap: 6px 8px;
+    padding: 9px 10px 10px;
+  }
+  .ga-signal {
+    margin-left: 4px;
+  }
+  .ga-where {
+    display: flex;
+    align-items: baseline;
+    gap: 8px;
+  }
+  .ga-where strong {
+    font-size: 14px;
+  }
+  .ga-where small {
+    font-size: 13px;
+  }
+  .ga-controls {
+    width: 100%;
+    margin: 0;
+    gap: 6px;
+  }
+  .ga .ga-controls button {
+    min-width: 50px;
+  }
+  .ga-controls svg {
+    width: 21px;
+    height: 21px;
+  }
+  .ga .ga-controls :is(.ga-go-live, .ga-leave) {
+    margin: 0;
+  }
+  .ga-controls .ga-go-live {
+    flex: 1;
+    white-space: nowrap;
+  }
+  .ga .ga-leave span {
+    display: none;
+  }
+  .ga .ga-messages {
+    padding: 16px 14px 4px;
+  }
+  .ga-typing {
+    padding: 0 14px;
+  }
+  .ga-composer {
+    height: 46px;
+    margin: 0 10px;
+  }
+  .ga-chat {
+    padding-bottom: 10px;
+  }
+  /* Safari zooms into fields with smaller text. */
+  .ga .ga-composer input {
+    font-size: 16px;
+  }
+
+  /* The offer. */
+  .lp-column {
+    padding-top: 36px;
+  }
+  .lp-hero {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 18px;
+  }
+  .lp-hero h1 {
+    font-size: clamp(2.6rem, 13.2vw, 4rem);
+  }
+  .lp-actions {
+    margin-top: 6px;
+  }
+  .lp-actions .lp-button {
+    flex: 1 1 auto;
+    max-width: 420px;
+    min-height: 50px;
+  }
+  [data-app="none"] .lp-actions .lp-button-accent {
+    display: none;
+  }
+  .lp-app {
+    margin-top: 34px;
+  }
+  .lp-hint {
+    padding-inline: 12px;
+  }
+
+  /* 720p and 4K: text, picture and note, one under the other. */
+  [data-motion="on"] .lp-opening {
+    height: 320svh;
+  }
+  [data-motion="on"] .lp-column {
+    padding-top: calc(var(--bar) + 36px);
+  }
+  .lp-quality:not([hidden]) {
+    display: flex;
+    flex-direction: column;
+    width: auto;
+    aspect-ratio: auto;
+    border-radius: 0;
+    color: inherit;
+    text-shadow:
+      0 0 3px var(--page),
+      0 0 5px var(--page),
+      0 0 7px var(--page);
+  }
+  [data-motion="on"] .lp-quality {
+    justify-content: center;
+    padding-top: var(--bar);
+  }
+  .lp-quality::after {
+    content: none;
+  }
+  /* It comes out of the app, which is taller than its place here. */
+  [data-motion="on"] :is(.lp-quality-frame, .lp-quality-picture) {
+    overflow: visible;
+  }
+  .lp-quality-frame {
+    position: relative;
+    inset: auto;
+    flex: 0 1 68.75vw;
+    min-height: 150px;
+  }
+  :root:not([data-motion]) .lp-quality-frame {
+    flex: none;
+    height: 56.25vw;
+  }
+  .lp-quality .lp-quality-text {
+    position: static;
+    order: -1;
+    padding: 0 var(--gutter) 22px;
+  }
+  .lp-quality-text p {
+    color: var(--lr-muted);
+  }
+  .lp-quality-note {
+    position: static;
+    padding: 14px var(--gutter) 0;
+    color: var(--lr-muted);
+    text-align: left;
+    text-shadow: none;
+  }
+  [data-scripted] .lp-quality-closer {
+    display: inline;
+  }
+  /* The handle and the two names in one row over the car. */
+  .lp-quality-line::after {
+    top: 34px;
+  }
+  .lp-quality input {
+    top: 11px;
+  }
+  .lp-quality-tag {
+    top: 18px;
+    padding: 6px 10px;
+    color: #fff;
+    font-size: 14px;
+    text-shadow: none;
+    transform: none;
+  }
+  .lp-quality-low {
+    right: auto;
+    left: 12px;
+  }
+  .lp-quality-high {
+    right: 12px;
+    left: auto;
+  }
+
+  /* The themes: a row to swipe, right over the app that changes. */
+  .lp-themes-try {
+    gap: 14px;
+    margin-top: 20px;
+  }
+  .lp-themes .ga {
+    height: 440px;
+    margin-inline: auto;
+  }
+  .lp-swatches {
+    order: -1;
+    display: flex;
+    gap: 2px;
+    margin: 0 calc(-1 * var(--gutter));
+    padding: 4px calc(var(--gutter) - 8px) 6px;
+    overflow-x: auto;
+    scroll-padding-inline: calc(var(--gutter) - 8px);
+    scroll-snap-type: x proximity;
+    scrollbar-width: none;
+  }
+  .lp-swatches .lp-swatch {
+    flex: 0 0 104px;
+    flex-direction: column;
+    justify-content: flex-start;
+    gap: 8px;
+    padding: 8px;
+    font-size: 12.5px;
+    scroll-snap-align: start;
+    text-align: center;
+  }
+  .lp-swatch-app {
+    width: 100%;
+  }
+
+  /* The parts to try. */
+  .lp-parts {
+    gap: 10px;
+    margin-top: 22px;
+  }
+  .lp-part,
+  .lp-part-ptt,
+  .lp-part-noise {
+    grid-column: 1 / -1;
+    row-gap: 18px;
+    padding: 20px;
+    border-radius: 18px;
+  }
+  .lp-part-ptt .lp-try {
+    column-gap: 20px;
+  }
+  .lp-key {
+    width: 104px;
+    height: 104px;
+    border-radius: 18px;
+  }
+  .lp-part .lp-key {
+    font-size: 40px;
+  }
+  .lp-ptt-state {
+    font-size: 16px;
+  }
+  .lp-voice {
+    height: 56px;
+  }
+  .lp-part-noise .lp-voice {
+    height: 92px;
+  }
+
+  /* Memory: a number to the right of what it counts. */
+  .lp-machines {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 34px;
+    margin-top: 26px;
+  }
+  .lp-squares {
+    --gap: 1px;
+    margin-top: 12px;
+  }
+  .lp-memory dl {
+    display: block;
+    margin-top: 12px;
+  }
+  .lp-memory dl div {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 16px;
+    padding-block: 5px;
+  }
+  .lp-memory dl div::before {
+    top: 14px;
+  }
+  .lp-memory dd {
+    font-size: 1.5rem;
+    white-space: nowrap;
+  }
+
+  /* The comparison: its head stays in sight, so no row repeats the names. */
+  .lp-compare :is(table, thead, tbody) {
+    display: block;
+  }
+  .lp-compare table {
+    margin-top: 14px;
+    font-size: 16px;
+  }
+  .lp-compare tr {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 4px 16px;
+    padding: 13px 0;
+    border-bottom: 1px solid var(--lr-border);
+  }
+  .lp-compare :is(th, td),
+  .lp-compare :is(th, td):first-child {
+    width: auto;
+    padding: 0;
+    border: 0;
+  }
+  .lp-compare thead {
+    position: sticky;
+    top: var(--bar);
+    z-index: 2;
+    background: var(--page);
+  }
+  .lp-compare thead tr {
+    padding: 12px 0;
+    border-color: var(--lr-border-strong);
+  }
+  .lp-compare thead th:first-child {
+    position: absolute;
+  }
+  .lp-compare tbody th {
+    grid-column: 1 / -1;
+    color: var(--lr-muted);
+    font-size: 14px;
+  }
+  .lp-compare td {
+    display: flex;
+    line-height: 1.35;
+  }
+  .lp-compare td svg {
+    flex-shrink: 0;
+    margin: 2px 8px 0 0;
+  }
+
+  /* Open source: a list across the page. */
+  .lp-open {
+    gap: 26px;
+  }
+  .lp-open .lp-button {
+    margin-top: 18px;
+  }
+  .lp-open dl {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 0;
+    margin: 0;
+  }
+  .lp-open dl div {
+    padding: 14px 0;
+    border-top: 1px solid var(--lr-border);
+  }
+  .lp-open dt {
+    font-size: 1.16rem;
+  }
+  .lp-open dd {
+    margin-top: 4px;
+  }
+
+  /* The terminal and what came up. */
+  .lp-host-head {
+    grid-template-columns: minmax(0, 1fr);
+    justify-items: start;
+  }
+  .lp-desk {
+    margin-top: 24px;
+  }
+  .lp-terminal pre {
+    height: calc(18 * 1.62em + 78px);
+    padding: 14px;
+    /* The longest command fits on one line: 47 letters, each up to 0.62em
+       wide. */
+    font-size: min(12px, (100vw - 64px) / 29.6);
+    line-height: 1.62;
+  }
+  /* The folder says enough in a narrow window. */
+  .lp-prompt-user,
+  .lp-result-side {
+    display: none;
+  }
+  /* The browser window is there from the start and waits for the address to
+     answer: a gap below the terminal would look broken. */
+  .lp-result {
+    width: 92%;
+    margin: -58px -6px 0 auto;
+    opacity: 1;
+    transform: none;
+  }
+  .lp-result-app {
+    opacity: 0;
+    transform: scale(0.96);
+    transition:
+      opacity 200ms,
+      transform 200ms;
+  }
+  [data-up] .lp-result-app {
+    opacity: 1;
+    transform: none;
+    transition:
+      opacity 320ms,
+      transform 520ms cubic-bezier(0.16, 1.1, 0.3, 1);
+  }
+  :not([data-up]) > .lp-result::after {
+    position: absolute;
+    top: calc(50% + 10px);
+    left: 50%;
+    width: 26px;
+    height: 26px;
+    margin: -13px;
+    border: 3px solid color-mix(in srgb, var(--lr-text) 14%, transparent);
+    border-top-color: var(--lr-accent);
+    border-radius: 50%;
+    animation: lp-turn 800ms linear infinite;
+    content: "";
+  }
+  .lp-result-app {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .lp-terminal-keys button {
+    flex: 1;
+    padding: 0 10px;
+    font-size: 15px;
+  }
+
+  /* The free place, and the downloads as one list. */
+  .lp-ending {
+    margin-top: 84px;
+  }
+  .lp-room {
+    grid-template:
+      "mira jonas" auto
+      "free free" auto
+      "tom ada" auto / minmax(0, 1fr) minmax(0, 1fr);
+    gap: 8px;
+  }
+  .lp-place-free {
+    padding: 44px 16px;
+  }
+  .lp-place-actions {
+    align-self: stretch;
+  }
+  .lp-place-free .lp-button {
+    flex: 1 1 auto;
+    min-height: 50px;
+    padding: 0 18px;
+    font-size: 16px;
+  }
+  .lp-room > [aria-hidden] > span {
+    bottom: 8px;
+    left: 8px;
+    font-size: 14px;
+  }
+  .lp-room .ga-avatar {
+    width: 24px;
+    height: 24px;
+  }
+  .lp-downloads {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 0;
+    margin-top: 20px;
+    border-radius: 18px;
+    overflow: hidden;
+    background: var(--raised);
+  }
+  .lp-downloads li {
+    border-radius: 0;
+  }
+  .lp-downloads li + li {
+    border-top: 1px solid var(--lr-border);
+  }
+  .lp-downloads :is(a, summary) {
+    min-height: 0;
+    padding: 14px 18px;
+    border-radius: 0;
+  }
+  .lp-downloads strong {
+    font-size: 17px;
+  }
+  .lp-downloads span {
+    margin-top: 1px;
+  }
+}
+
+/* The smallest phones. */
+@media (max-width: 359px) {
+  .ga .ga-controls button {
+    min-width: 44px;
+  }
+  .ga-go-live svg {
+    display: none;
+  }
+}
+@media (max-width: 759px) and (max-height: 600px) {
+  .ga .ga-tiles[data-tiles] .ga-tile:not([data-front]) {
+    aspect-ratio: 16 / 9;
+  }
+  .ga .ga-tiles[data-tiles] .ga-person:not([data-front]) {
+    aspect-ratio: 16 / 7;
+  }
+  .ga .ga-foot {
+    padding-block: 4px;
+  }
+  .ga-people .ga-avatar {
+    width: 38px;
+    height: 38px;
+  }
+  .ga .ga-people li {
+    gap: 3px;
+  }
+}

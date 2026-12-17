@@ -80,6 +80,9 @@ fn german(mail: &Mail, base: &str, instance: &str) -> (String, String) {
         Mail::ExportReady { expires_at } => {
             super::account::export_ready(Locale::De, base, instance, *expires_at)
         }
+        Mail::RetentionWarning { delete_on } => {
+            super::account::retention_warning(Locale::De, base, instance, *delete_on)
+        }
         Mail::FeedbackConfirm { link } => super::feedback::confirm(Locale::De, instance, link),
         Mail::FeedbackNotice {
             kind,
@@ -94,6 +97,72 @@ fn german(mail: &Mail, base: &str, instance: &str) -> (String, String) {
             sent_on,
             text,
         } => super::feedback::reply(Locale::De, base, instance, *kind, *sent_on, text),
+        Mail::ServerTransferred {
+            server_id,
+            server_name,
+            to_you,
+        } => super::servers::transferred(
+            Locale::De,
+            base,
+            instance,
+            *server_id,
+            server_name,
+            *to_you,
+        ),
+        Mail::ReportNotice { count, link } => {
+            let (subject, arrived) = if *count == 1 {
+                (
+                    "Neue Meldung".to_owned(),
+                    "ist eine neue Meldung eingegangen".to_owned(),
+                )
+            } else {
+                (
+                    format!("{count} neue Meldungen"),
+                    format!("sind {count} neue Meldungen eingegangen"),
+                )
+            };
+            (
+                subject,
+                format!(
+                    "Hallo,\n\n\
+                     auf {instance} {arrived}.\n\n\
+                     Zu den Meldungen:\n\
+                     {link}\n\n\
+                     Meldungen der nächsten 15 Minuten kommen zusammen in einer Mail. \
+                     Abschalten kannst du diese Mails in Betrieb.\n"
+                ),
+            )
+        }
+        Mail::ReportHandled { kind, name } => {
+            super::reports::handled_mail(Locale::De, base, instance, *kind, name)
+        }
+        Mail::ServerBlocked {
+            server_name,
+            notice,
+        } => super::measure::render(
+            Locale::De,
+            super::measure::Kind::Blocked { server_name },
+            notice,
+            base,
+            instance,
+        ),
+        Mail::ServerDelisted {
+            server_name,
+            notice,
+        } => super::measure::render(
+            Locale::De,
+            super::measure::Kind::Delisted { server_name },
+            notice,
+            base,
+            instance,
+        ),
+        Mail::AccountDisabled { notice } => super::measure::render(
+            Locale::De,
+            super::measure::Kind::Disabled,
+            notice,
+            base,
+            instance,
+        ),
     }
 }
 
@@ -163,6 +232,9 @@ fn english(mail: &Mail, base: &str, instance: &str) -> (String, String) {
         Mail::ExportReady { expires_at } => {
             super::account::export_ready(Locale::En, base, instance, *expires_at)
         }
+        Mail::RetentionWarning { delete_on } => {
+            super::account::retention_warning(Locale::En, base, instance, *delete_on)
+        }
         Mail::FeedbackConfirm { link } => super::feedback::confirm(Locale::En, instance, link),
         Mail::FeedbackNotice {
             kind,
@@ -177,6 +249,72 @@ fn english(mail: &Mail, base: &str, instance: &str) -> (String, String) {
             sent_on,
             text,
         } => super::feedback::reply(Locale::En, base, instance, *kind, *sent_on, text),
+        Mail::ServerTransferred {
+            server_id,
+            server_name,
+            to_you,
+        } => super::servers::transferred(
+            Locale::En,
+            base,
+            instance,
+            *server_id,
+            server_name,
+            *to_you,
+        ),
+        Mail::ReportNotice { count, link } => {
+            let (subject, arrived) = if *count == 1 {
+                (
+                    "New report".to_owned(),
+                    "A new report has arrived".to_owned(),
+                )
+            } else {
+                (
+                    format!("{count} new reports"),
+                    format!("{count} new reports have arrived"),
+                )
+            };
+            (
+                subject,
+                format!(
+                    "Hi,\n\n\
+                     {arrived} on {instance}.\n\n\
+                     Open the reports:\n\
+                     {link}\n\n\
+                     Reports of the next 15 minutes come together in one email. \
+                     You can turn these emails off in Operations.\n"
+                ),
+            )
+        }
+        Mail::ReportHandled { kind, name } => {
+            super::reports::handled_mail(Locale::En, base, instance, *kind, name)
+        }
+        Mail::ServerBlocked {
+            server_name,
+            notice,
+        } => super::measure::render(
+            Locale::En,
+            super::measure::Kind::Blocked { server_name },
+            notice,
+            base,
+            instance,
+        ),
+        Mail::ServerDelisted {
+            server_name,
+            notice,
+        } => super::measure::render(
+            Locale::En,
+            super::measure::Kind::Delisted { server_name },
+            notice,
+            base,
+            instance,
+        ),
+        Mail::AccountDisabled { notice } => super::measure::render(
+            Locale::En,
+            super::measure::Kind::Disabled,
+            notice,
+            base,
+            instance,
+        ),
     }
 }
 
@@ -189,7 +327,15 @@ mod tests {
     /// the instance, not by way of a link.
     const INSTANCE: &str = "gelabber.example.net";
 
-    fn mails() -> [Mail; 9] {
+    fn mails() -> [Mail; 19] {
+        let notice = crate::mail::MeasureNotice {
+            reason: "Spam".into(),
+            until: None,
+            contact: Some(crate::config::OperatorContact::Web(format!(
+                "{BASE}/kontakt"
+            ))),
+            reply_to: None,
+        };
         [
             Mail::ConfirmEmail {
                 token: "abc".into(),
@@ -214,12 +360,50 @@ mod tests {
                 excerpt: "Es hakt".into(),
                 link: format!("{BASE}/operator/feedback?entry=abc"),
             },
+            Mail::RetentionWarning {
+                delete_on: chrono::NaiveDate::from_ymd_opt(2027, 3, 1).unwrap(),
+            },
             Mail::FeedbackAnswered,
             Mail::FeedbackReply {
                 kind: crate::feedback::Kind::Idea,
                 sent_on: chrono::Utc::now(),
                 text: "Danke".into(),
             },
+            Mail::ServerTransferred {
+                server_id: uuid::Uuid::nil(),
+                server_name: "Keller".into(),
+                to_you: true,
+            },
+            Mail::ServerTransferred {
+                server_id: uuid::Uuid::nil(),
+                server_name: "Keller".into(),
+                to_you: false,
+            },
+            Mail::ReportNotice {
+                count: 1,
+                link: format!("{BASE}/operator/reports"),
+            },
+            Mail::ReportNotice {
+                count: 3,
+                link: format!("{BASE}/operator/reports"),
+            },
+            Mail::ReportHandled {
+                kind: crate::operator::reports::Kind::Server,
+                name: "Keller".into(),
+            },
+            Mail::ReportHandled {
+                kind: crate::operator::reports::Kind::Message,
+                name: "Tom".into(),
+            },
+            Mail::ServerBlocked {
+                server_name: "Keller".into(),
+                notice: notice.clone(),
+            },
+            Mail::ServerDelisted {
+                server_name: "Keller".into(),
+                notice: notice.clone(),
+            },
+            Mail::AccountDisabled { notice },
         ]
     }
 

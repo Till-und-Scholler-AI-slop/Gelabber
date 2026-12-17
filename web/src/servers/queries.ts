@@ -9,6 +9,7 @@
 import {
   mutationOptions,
   queryOptions,
+  useInfiniteQuery,
   useMutation,
   useQueries,
   useQuery,
@@ -25,8 +26,9 @@ import {
   takeStamp,
   useUserId,
 } from "../auth/scope.ts";
-import { notifyError } from "../components/toasts.ts";
+import { notify, notifyError } from "../components/toasts.ts";
 import { translate } from "../i18n/catalog.ts";
+import { formatUntil } from "../i18n/format.ts";
 import { servers } from "../i18n/catalogs/servers.ts";
 import type { ProfileChange } from "../profile/changes.ts";
 import { randomUuid } from "../lib/uuid.ts";
@@ -35,6 +37,7 @@ import { endPreview, usePreviewLens } from "./preview.ts";
 import { effectivePermissions } from "./roles.ts";
 import { slugifyChannelName } from "./rules.ts";
 import type {
+  AuditFilter,
   Ban,
   Category,
   Channel,
@@ -44,12 +47,14 @@ import type {
   CreateRoleInput,
   Invite,
   InvitePreview,
+  JoinsPause,
   Member,
   Permission,
   RoleMembersChange,
   Server,
   ServerDetail,
   ServerRole,
+  ServerSafetyInput,
   UpdateCategoryInput,
   UpdateChannelInput,
   UpdateRoleInput,
@@ -67,6 +72,23 @@ export const serverKeys = {
     ["user", userId, generation, "servers", "invites", id] as const,
   bans: (userId: string, generation: number, id: string) =>
     ["user", userId, generation, "servers", "bans", id] as const,
+  memberJoins: (userId: string, generation: number, id: string) =>
+    ["user", userId, generation, "servers", "memberJoins", id] as const,
+  /** Without `id`: every server's, for a change that may touch them all. */
+  safety: (userId: string, generation: number, id?: string) =>
+    [
+      "user",
+      userId,
+      generation,
+      "servers",
+      "safety",
+      ...(id === undefined ? [] : [id]),
+    ] as const,
+  prunable: (userId: string, generation: number, id: string) =>
+    ["user", userId, generation, "servers", "prunable", id] as const,
+  /** Every filter of a server's audit log; the filter follows. */
+  audit: (userId: string, generation: number, id: string) =>
+    ["user", userId, generation, "servers", "audit", id] as const,
   invite: (userId: string, generation: number, code: string) =>
     ["user", userId, generation, "invite", code] as const,
 };
@@ -240,6 +262,132 @@ export function useBans(serverId: string, enabled: boolean) {
   });
 }
 
+/** How each member joined (GEL-166); only `moderate_members` may read it.
+ * A member's join reads it again (applyMemberJoined). */
+export function useMemberJoins(serverId: string, enabled: boolean) {
+  const userId = useUserId();
+  const generation = scopeGeneration();
+  return useQuery({
+    queryKey: serverKeys.memberJoins(userId, generation, serverId),
+    queryFn: ({ signal }) => remote.listMemberJoins(serverId, signal),
+    enabled: userId.length > 0 && enabled,
+    staleTime: STALE_MS,
+  });
+}
+
+/** The spam limits and the members they flag (GEL-154). Read again each
+ * time a section shows them; a profile change invalidates them. */
+export function useServerSafety(serverId: string, enabled: boolean) {
+  const userId = useUserId();
+  const generation = scopeGeneration();
+  return useQuery({
+    queryKey: serverKeys.safety(userId, generation, serverId),
+    queryFn: ({ signal }) => remote.getSafety(serverId, signal),
+    enabled: userId.length > 0 && enabled,
+    staleTime: STALE_MS,
+    refetchOnMount: "always",
+  });
+}
+
+export function useSaveServerSafety(serverId: string) {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: (input: ServerSafetyInput) => remote.putSafety(serverId, input),
+    onMutate: () => takeStamp(),
+    onSuccess: (safety, _input, stamp) => {
+      if (!stampHolds(stamp)) return;
+      client.setQueryData(
+        serverKeys.safety(stamp.userId, stamp.generation, serverId),
+        safety,
+      );
+    },
+  });
+}
+
+/** Shows a pause of joins (GEL-157), or its end, at once in the list
+ * and the detail; the `{"k":"a"}` that follows reads both again. */
+function setJoinsPause(
+  client: QueryClient,
+  ctx: { userId: string; generation: number },
+  serverId: string,
+  pause: JoinsPause | null,
+): void {
+  patchList(client, ctx.userId, ctx.generation, (rows) =>
+    rows.map((row) =>
+      row.id === serverId ? { ...row, joins_pause: pause } : row,
+    ),
+  );
+  patchDetail(client, ctx.userId, ctx.generation, serverId, (detail) => ({
+    ...detail,
+    joins_pause: pause,
+  }));
+}
+
+/** Pauses every way into the server (GEL-157), or replaces the pause. */
+export function usePauseJoins(serverId: string) {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: (input: remote.PauseInput) =>
+      remote.pauseJoins(serverId, input),
+    onMutate: () => takeStamp(),
+    onSuccess: (pause, _input, ctx) => {
+      if (!stampHolds(ctx)) return;
+      setJoinsPause(client, ctx, serverId, pause);
+      refreshAudit(client, ctx, serverId);
+    },
+    onError: (error, _input, ctx) => {
+      if (!stampHolds(ctx)) return;
+      notifyError(error, translate(servers, "error.joinsNotPaused"));
+    },
+  });
+}
+
+/** Ends the pause of joins now. */
+export function useResumeJoins(serverId: string) {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: () => remote.resumeJoins(serverId),
+    onMutate: () => takeStamp(),
+    onSuccess: (_data, _input, ctx) => {
+      if (!stampHolds(ctx)) return;
+      setJoinsPause(client, ctx, serverId, null);
+      refreshAudit(client, ctx, serverId);
+    },
+    onError: (error, _input, ctx) => {
+      if (!stampHolds(ctx)) return;
+      notifyError(error, translate(servers, "error.joinsNotResumed"));
+    },
+  });
+}
+
+/** The audit log (GEL-140), a page at a time, newest first. */
+export function useAuditLog(serverId: string, filter: AuditFilter) {
+  const userId = useUserId();
+  const generation = scopeGeneration();
+  return useInfiniteQuery({
+    queryKey: [
+      ...serverKeys.audit(userId, generation, serverId),
+      filter,
+    ] as const,
+    queryFn: ({ pageParam, signal }) =>
+      remote.listAudit(serverId, filter, pageParam, signal),
+    initialPageParam: undefined as number | undefined,
+    getNextPageParam: (page) => page.next ?? undefined,
+    enabled: userId.length > 0,
+  });
+}
+
+/** After a change the log names, its pages are read again. */
+function refreshAudit(
+  client: QueryClient,
+  ctx: { userId: string; generation: number },
+  serverId: string,
+): void {
+  void client.invalidateQueries({
+    queryKey: serverKeys.audit(ctx.userId, ctx.generation, serverId),
+  });
+}
+
 // ---------------------------------------------------------------------------
 // Cache helpers
 
@@ -254,6 +402,9 @@ function toListItem(detail: ServerDetail): Server {
     permissions,
     member_permissions,
     blocked,
+    timeout_until,
+    waiting_until,
+    joins_pause,
   } = detail;
   return {
     id,
@@ -265,6 +416,9 @@ function toListItem(detail: ServerDetail): Server {
     permissions,
     member_permissions,
     blocked,
+    timeout_until,
+    waiting_until,
+    joins_pause,
   };
 }
 
@@ -333,6 +487,9 @@ function removeServer(
   });
   client.removeQueries({
     queryKey: serverKeys.bans(userId, generation, serverId),
+  });
+  client.removeQueries({
+    queryKey: serverKeys.memberJoins(userId, generation, serverId),
   });
 }
 
@@ -777,7 +934,16 @@ export function createCategoryOptions(client: QueryClient, serverId: string) {
       if (!stamp) return;
       const tmp = tmpId();
       const pending: Category = patchCategory(
-        { id: tmp, server_id: serverId, name: "", created_at: now() },
+        {
+          id: tmp,
+          server_id: serverId,
+          name: "",
+          created_at: now(),
+          limited: false,
+          role_ids: [],
+          send_limited: false,
+          send_role_ids: [],
+        },
         input,
       );
       patchDetail(
@@ -815,11 +981,7 @@ export function createCategoryOptions(client: QueryClient, serverId: string) {
 function patchCategory(c: Category, patch: UpdateCategoryInput): Category {
   const { limited, role_ids, send_limited, send_role_ids } = {
     ...c,
-    ...patchAccess(
-      { limited: c.limited ?? false, role_ids: c.role_ids ?? [] },
-      c,
-      patch,
-    ),
+    ...patchAccess(c, c, patch),
   };
   return {
     ...c,
@@ -835,11 +997,11 @@ function patchCategory(c: Category, patch: UpdateCategoryInput): Category {
  * exactly them, so its single members go (GEL-99). */
 const alignChannel = (ch: Channel, category: Category): Channel => ({
   ...ch,
-  limited: category.limited ?? false,
-  role_ids: category.role_ids ?? [],
+  limited: category.limited,
+  role_ids: category.role_ids,
   member_ids: [],
-  send_limited: category.send_limited ?? false,
-  send_role_ids: category.send_role_ids ?? [],
+  send_limited: category.send_limited,
+  send_role_ids: category.send_role_ids,
 });
 
 /**
@@ -1286,6 +1448,33 @@ export function useRevokeInvite(serverId: string) {
   });
 }
 
+/** Revokes every usable invite link of the server, read afresh (GEL-121),
+ * and answers how many there were. A link gone in the meantime counts as
+ * revoked. */
+export function useRevokeAllInvites(serverId: string) {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: async () => {
+      const invites = await remote.listInvites(serverId);
+      for (const { code } of invites)
+        await remote.revokeInvite(code).catch((error: unknown) => {
+          if (!(error instanceof ApiError && error.code === "not_found"))
+            throw error;
+        });
+      return invites.length;
+    },
+    onMutate: () => takeStamp(),
+    onSettled: (_count, error, _input, ctx) => {
+      if (!stampHolds(ctx)) return;
+      void client.invalidateQueries({
+        queryKey: serverKeys.invites(ctx.userId, ctx.generation, serverId),
+      });
+      if (error)
+        notifyError(error, translate(servers, "error.invitesNotRevoked"));
+    },
+  });
+}
+
 function dropMember(
   client: QueryClient,
   ownerId: string,
@@ -1335,6 +1524,10 @@ export function applyMemberJoined(
     const members = [...detail.members];
     members[at] = { ...members[at], ...member };
     return { ...detail, members };
+  });
+  // The event leaves out how they joined; a moderator's list reads it.
+  void client.invalidateQueries({
+    queryKey: serverKeys.memberJoins(ownerId, generation, serverId),
   });
 }
 
@@ -1396,20 +1589,40 @@ function undoDropMember(
 
 export function kickMemberOptions(client: QueryClient, serverId: string) {
   return mutationOptions({
-    mutationFn: (memberId: string) => remote.kickMember(serverId, memberId),
-    onMutate: (memberId) => {
+    mutationFn: (removal: remote.Removal) =>
+      remote.kickMember(serverId, removal),
+    onMutate: ({ memberId }) => {
       const stamp = takeStamp();
       if (!stamp) return;
       const snap = snapshot(client, stamp.userId, stamp.generation, serverId);
       dropMember(client, stamp.userId, stamp.generation, serverId, memberId);
       return { ...stamp, snap };
     },
-    onError: (error, memberId, ctx) => {
+    onError: (error, { memberId }, ctx) => {
       if (!stampHolds(ctx)) return;
       undoDropMember(client, ctx, serverId, memberId, error);
       notifyError(error, translate(servers, "error.memberNotKicked"));
     },
+    onSuccess: (_data, { memberId }, ctx) => {
+      if (!stampHolds(ctx)) return;
+      announceRemoval(ctx, memberId, "member.kicked");
+      refreshAudit(client, ctx, serverId);
+    },
   });
+}
+
+/** "{name} was removed" in the polite toast region, so a screen reader
+ * hears what the vanished row shows (GEL-126). The name comes from the
+ * list as it was before the row was dropped. */
+function announceRemoval(
+  ctx: { snap: Snapshot },
+  memberId: string,
+  key: "member.kicked" | "member.banned",
+): void {
+  const name = ctx.snap.detail?.members.find(
+    (member) => member.user_id === memberId,
+  )?.name;
+  if (name) notify(translate(servers, key, { name }));
 }
 
 export function useKickMember(serverId: string) {
@@ -1419,24 +1632,26 @@ export function useKickMember(serverId: string) {
 
 export function banMemberOptions(client: QueryClient, serverId: string) {
   return mutationOptions({
-    mutationFn: (memberId: string) => remote.banMember(serverId, memberId),
-    onMutate: (memberId) => {
+    mutationFn: (ban: remote.BanInput) => remote.banMember(serverId, ban),
+    onMutate: ({ memberId }) => {
       const stamp = takeStamp();
       if (!stamp) return;
       const snap = snapshot(client, stamp.userId, stamp.generation, serverId);
       dropMember(client, stamp.userId, stamp.generation, serverId, memberId);
       return { ...stamp, snap };
     },
-    onError: (error, memberId, ctx) => {
+    onError: (error, { memberId }, ctx) => {
       if (!stampHolds(ctx)) return;
       undoDropMember(client, ctx, serverId, memberId, error);
       notifyError(error, translate(servers, "error.memberNotBanned"));
     },
-    onSuccess: (_data, _memberId, ctx) => {
+    onSuccess: (_data, { memberId }, ctx) => {
       if (!stampHolds(ctx)) return;
+      announceRemoval(ctx, memberId, "member.banned");
       void client.invalidateQueries({
         queryKey: serverKeys.bans(ctx.userId, ctx.generation, serverId),
       });
+      refreshAudit(client, ctx, serverId);
     },
   });
 }
@@ -1444,6 +1659,174 @@ export function banMemberOptions(client: QueryClient, serverId: string) {
 export function useBanMember(serverId: string) {
   const client = useQueryClient();
   return useMutation(banMemberOptions(client, serverId));
+}
+
+/** Writes a member's timeout as the server answered it (GEL-113): its end,
+ * or `null` once lifted. Answers the member's name, for the toast. */
+function setMemberTimeout(
+  client: QueryClient,
+  ctx: { userId: string; generation: number },
+  serverId: string,
+  memberId: string,
+  until: string | null,
+): string | undefined {
+  patchDetail(client, ctx.userId, ctx.generation, serverId, (detail) => ({
+    ...detail,
+    members: detail.members.map((member) =>
+      member.user_id === memberId
+        ? { ...member, timeout_until: until }
+        : member,
+    ),
+  }));
+  return client
+    .getQueryData<ServerDetail>(
+      serverKeys.detail(ctx.userId, ctx.generation, serverId),
+    )
+    ?.members.find((member) => member.user_id === memberId)?.name;
+}
+
+/** Gives a member a timeout, or a new end for the one running. */
+export function useTimeoutMember(serverId: string) {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: (timeout: remote.Timeout) =>
+      remote.timeoutMember(serverId, timeout),
+    onMutate: () => takeStamp(),
+    onSuccess: ({ timeout_until }, { memberId }, ctx) => {
+      if (!stampHolds(ctx)) return;
+      const name = setMemberTimeout(
+        client,
+        ctx,
+        serverId,
+        memberId,
+        timeout_until,
+      );
+      if (name)
+        notify(
+          translate(servers, "member.timedOut", {
+            name,
+            time: formatUntil(timeout_until),
+          }),
+        );
+      refreshAudit(client, ctx, serverId);
+    },
+    onError: (error, _timeout, ctx) => {
+      if (!stampHolds(ctx)) return;
+      notifyError(error, translate(servers, "error.timeoutNotGiven"));
+    },
+  });
+}
+
+/** Members a bulk ban or kick took out (GEL-121) leave the cached list;
+ * the refused stay, the caller names them. */
+function dropMembers(
+  client: QueryClient,
+  ctx: { userId: string; generation: number },
+  serverId: string,
+  gone: readonly string[],
+): void {
+  const ids = new Set(gone);
+  patchDetail(client, ctx.userId, ctx.generation, serverId, (detail) => ({
+    ...detail,
+    members: detail.members.filter((member) => !ids.has(member.user_id)),
+  }));
+  refreshAudit(client, ctx, serverId);
+}
+
+export function useBanMembers(serverId: string) {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: (input: remote.BulkBanInput) =>
+      remote.banMembers(serverId, input),
+    onMutate: () => takeStamp(),
+    onSuccess: ({ banned }, _input, ctx) => {
+      if (!stampHolds(ctx)) return;
+      dropMembers(client, ctx, serverId, banned);
+      void client.invalidateQueries({
+        queryKey: serverKeys.bans(ctx.userId, ctx.generation, serverId),
+      });
+    },
+    onError: (error, _input, ctx) => {
+      if (stampHolds(ctx))
+        notifyError(error, translate(servers, "error.membersNotBanned"));
+    },
+  });
+}
+
+export function useLiftTimeout(serverId: string) {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: (memberId: string) => remote.liftTimeout(serverId, memberId),
+    onMutate: () => takeStamp(),
+    onSuccess: (_data, memberId, ctx) => {
+      if (!stampHolds(ctx)) return;
+      const name = setMemberTimeout(client, ctx, serverId, memberId, null);
+      if (name) notify(translate(servers, "member.timeoutLifted", { name }));
+      refreshAudit(client, ctx, serverId);
+    },
+    onError: (error, _memberId, ctx) => {
+      if (!stampHolds(ctx)) return;
+      notifyError(error, translate(servers, "error.timeoutNotLifted"));
+    },
+  });
+}
+
+export function useKickMembers(serverId: string) {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: (input: remote.BulkRemoval) =>
+      remote.kickMembers(serverId, input),
+    onMutate: () => takeStamp(),
+    onSuccess: ({ kicked }, _input, ctx) => {
+      if (stampHolds(ctx)) dropMembers(client, ctx, serverId, kicked);
+    },
+    onError: (error, _input, ctx) => {
+      if (stampHolds(ctx))
+        notifyError(error, translate(servers, "error.membersNotKicked"));
+    },
+  });
+}
+
+/** How many members a prune would remove; read afresh each time the
+ * dialog opens or its choice changes. */
+export function usePrunableCount(
+  serverId: string,
+  input: remote.PruneInput,
+  enabled: boolean,
+) {
+  const userId = useUserId();
+  const generation = scopeGeneration();
+  return useQuery({
+    queryKey: [
+      ...serverKeys.prunable(userId, generation, serverId),
+      input.days,
+      input.roles,
+    ],
+    queryFn: ({ signal }) => remote.countPrunable(serverId, input, signal),
+    enabled: userId.length > 0 && enabled,
+    staleTime: 0,
+  });
+}
+
+export function usePruneMembers(serverId: string) {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: (input: remote.PruneInput) =>
+      remote.pruneMembers(serverId, input),
+    onMutate: () => takeStamp(),
+    onSuccess: ({ count }, _input, ctx) => {
+      if (!stampHolds(ctx)) return;
+      notify(translate(servers, "member.pruned", { count }));
+      refetchServer(client, ctx.userId, ctx.generation, serverId);
+      void client.invalidateQueries({
+        queryKey: serverKeys.prunable(ctx.userId, ctx.generation, serverId),
+      });
+    },
+    onError: (error, _input, ctx) => {
+      if (!stampHolds(ctx)) return;
+      notifyError(error, translate(servers, "error.membersNotPruned"));
+    },
+  });
 }
 
 export function useUnbanMember(serverId: string) {
@@ -1471,6 +1854,9 @@ export function useUnbanMember(serverId: string) {
         );
       }
       notifyError(error, translate(servers, "error.memberNotUnbanned"));
+    },
+    onSuccess: (_data, _memberId, ctx) => {
+      if (stampHolds(ctx)) refreshAudit(client, ctx, serverId);
     },
   });
 }

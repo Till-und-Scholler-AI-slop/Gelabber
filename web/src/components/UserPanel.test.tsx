@@ -11,6 +11,8 @@ const fixture = vi.hoisted(() => ({
     operator: false,
   },
   feedback: undefined as { enabled: boolean; unread: number } | undefined,
+  overview: undefined as
+    { open_reports: number; open_feedback: number } | undefined,
   install: { standalone: false, desktop: null } as {
     standalone: boolean;
     desktop: "windows" | "linux" | null;
@@ -39,6 +41,9 @@ vi.mock("../auth/session.ts", () => ({
 }));
 vi.mock("../feedback/queries.ts", () => ({
   useFeedbackStatus: () => ({ data: fixture.feedback }),
+}));
+vi.mock("../operator/queries.ts", () => ({
+  useOperatorOverview: () => ({ data: fixture.overview }),
 }));
 vi.mock("@tanstack/react-router", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@tanstack/react-router")>()),
@@ -74,6 +79,7 @@ vi.mock("@tanstack/react-router", async (importOriginal) => ({
   useNavigate: () => () => Promise.resolve(),
 }));
 
+import { setLocale } from "../i18n/locale.ts";
 import { useConfirm } from "./confirm.ts";
 import { logOut } from "./logout.ts";
 import { accountStep } from "./accountKeys.ts";
@@ -140,11 +146,12 @@ describe("user panel subtitle", () => {
 });
 
 /** The account menu's entries (the popover's lower part), as rendered. */
-const menuMarkup = (feedback = false, unread = false) =>
+const menuMarkup = (feedback = false, unread = false, waiting = 0) =>
   renderToStaticMarkup(
     <AccountMenu
       feedback={feedback}
       unread={unread}
+      waiting={waiting}
       onDone={() => undefined}
       onFeedback={() => undefined}
     />,
@@ -180,6 +187,24 @@ describe("account menu", () => {
       "Abmelden",
     ]);
     expect(markup).toContain('href="/operator/servers"');
+  });
+
+  it("says how much is open in Betrieb, with a dot", () => {
+    fixture.session = { user: lena, operator: true };
+    expect(menuLabels(menuMarkup(false, false, 3))).toEqual([
+      "Profil bearbeiten",
+      "Betrieb (3 offen)",
+      "Abmelden",
+    ]);
+    expect(menuMarkup(false, false, 3)).toContain(
+      'Betrieb (3 offen)<span class="unread-dot" aria-hidden="true"></span></a>',
+    );
+    expect(menuMarkup()).not.toContain("unread-dot");
+    setLocale("en", { persist: false });
+    expect(menuLabels(menuMarkup(false, false, 3))).toContain(
+      "Operations (3 open)",
+    );
+    setLocale("de", { persist: false });
   });
 
   it("puts Feedback geben after the profile while feedback is on", () => {
@@ -305,6 +330,40 @@ describe("user panel", () => {
       fixture.feedback = status;
       expect(html()).not.toContain("unread-dot");
       expect(html()).not.toContain("neue Antwort");
+    }
+  });
+});
+
+describe("user panel of an operator", () => {
+  afterEach(() => {
+    fixture.session = { user: null, operator: false };
+    fixture.overview = undefined;
+  });
+  const html = () => renderToStaticMarkup(<UserPanel />);
+  const avatarDot =
+    /<span class="user-panel-avatar" aria-hidden="true">[^]*?<span class="unread-dot" aria-hidden="true"><\/span><\/span>/;
+
+  it("carries a dot on the avatar while reports or feedback are open, and says how many", () => {
+    fixture.session = { user: lena, operator: true };
+    fixture.overview = { open_reports: 2, open_feedback: 1 };
+    const markup = html();
+    expect(markup).toMatch(avatarDot);
+    const button = markup.slice(0, markup.indexOf("</button>"));
+    expect(button).toContain(
+      '<span class="sr-only">, 3 offene Einträge im Betrieb</span>',
+    );
+  });
+
+  it("has no dot with nothing open, nor for anyone but an operator", () => {
+    for (const [operator, overview] of [
+      [true, { open_reports: 0, open_feedback: 0 }],
+      [true, undefined],
+      [false, { open_reports: 2, open_feedback: 1 }],
+    ] as const) {
+      fixture.session = { user: lena, operator };
+      fixture.overview = overview;
+      expect(html()).not.toContain("unread-dot");
+      expect(html()).not.toContain("im Betrieb");
     }
   });
 });

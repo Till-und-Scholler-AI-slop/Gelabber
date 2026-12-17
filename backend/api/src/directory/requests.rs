@@ -20,8 +20,10 @@ use crate::gateway::protocol::UserFrame;
 use crate::path::{Id, Ids};
 use crate::servers;
 use crate::servers::access;
+use crate::servers::joins::{self, JoinedVia};
 use crate::servers::membership;
 use crate::servers::permissions::Permission;
+use crate::servers::safety::Safety;
 use crate::state::AppState;
 
 pub fn router() -> axum::Router<AppState> {
@@ -99,6 +101,8 @@ async fn accept(
     if pending.is_none() {
         return Err(ApiError::NotFound);
     }
+    // The request stays pending, to be accepted once joins resume.
+    Safety::load(&mut *tx, server_id).await?.allow_join()?;
     sqlx::query("DELETE FROM server_join_requests WHERE server_id = $1 AND user_id = $2")
         .bind(server_id)
         .bind(requester)
@@ -116,11 +120,7 @@ async fn accept(
     // A ban deletes the request itself; this is the race with one.
     let joined = !banned && !already;
     if joined {
-        sqlx::query("INSERT INTO server_members (server_id, user_id) VALUES ($1, $2)")
-            .bind(server_id)
-            .bind(requester)
-            .execute(&mut *tx)
-            .await?;
+        joins::insert_member(&mut tx, server_id, requester, &JoinedVia::Request).await?;
     }
     tx.commit().await?;
 

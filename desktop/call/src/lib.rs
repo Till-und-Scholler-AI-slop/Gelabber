@@ -26,7 +26,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, OnceLock, Weak};
 use std::time::{Duration, Instant};
 
-use gelabber_client::{Client, GatewayEvent, ServerFrame, Talk, VoiceRights};
+use gelabber_client::{Client, GatewayEvent, ServerFrame, SigFrame, SigKind, Talk, VoiceRights};
 use parking_lot::{Mutex, RwLock};
 use uuid::Uuid;
 
@@ -215,6 +215,14 @@ pub struct CallState {
     /// The microphone choice under deafen: what undeafening returns to, and
     /// what the next call starts with (GEL-114). Without deafen it is `muted`.
     pub pre_deafen_muted: bool,
+    /// A moderator muted this account for everyone in the call's server
+    /// (GEL-145): the microphone is closed and not sent, and its control
+    /// locked. `muted` stays the person's own choice, which holds again
+    /// once the moderator lifts it.
+    pub moderator_muted: bool,
+    /// A moderator deafened this account (GEL-145): nobody is heard, and
+    /// the headset's control is locked.
+    pub moderator_deafened: bool,
     pub camera: bool,
     pub live: bool,
     /// The own Live sends application sound.
@@ -250,6 +258,19 @@ pub struct CallState {
     pub mic_back: bool,
     /// The call whose connection was lost, to offer joining it again.
     pub lost_call: Option<LostCall>,
+}
+
+impl CallState {
+    /// The microphone sends nothing: muted, deafened or muted by a
+    /// moderator (push-to-talk aside).
+    pub fn mic_closed(&self) -> bool {
+        self.muted || self.deafened || self.moderator_muted
+    }
+
+    /// Nobody is heard: deafened, or deafened by a moderator.
+    pub fn headset_closed(&self) -> bool {
+        self.deafened || self.moderator_deafened
+    }
 }
 
 /// A call whose connection was lost: where it was, and why (GEL-237).
@@ -509,14 +530,12 @@ impl Inner {
     /// preview of the server (GEL-110) does not change the running call:
     /// it reads the server as the API sent it.
     pub(crate) fn rights_in(&self, server: Uuid, channel: Uuid) -> Option<VoiceRights> {
-        let version = self.client.http().server_version();
         self.client.with_state(|s| {
             let talk = match (s.raw_detail(server), s.me()) {
                 (Some(detail), Some(me)) => detail.talks_in(channel, me.id),
                 _ => Talk::Yes,
             };
-            s.raw_server(server)
-                .map(|v| v.voice_rights(version.as_deref(), &talk))
+            s.raw_server(server).map(|v| v.voice_rights(&talk))
         })
     }
 
@@ -1102,8 +1121,12 @@ impl Call {
         self.sync_push_to_talk();
     }
 
-    /// Mute on or off; unmuting while deafened also undeafens.
+    /// Mute on or off; unmuting while deafened also undeafens. Locked
+    /// while a moderator mutes the account (GEL-145).
     pub fn set_muted(&self, muted: bool) {
+        if self.with_state(|s| s.moderator_muted) {
+            return;
+        }
         #[cfg(feature = "media")]
         media::set_muted(&self.inner, muted);
         #[cfg(not(feature = "media"))]
@@ -1111,7 +1134,11 @@ impl Call {
     }
 
     /// Deafen also mutes; undeafening restores the mute from before.
+    /// Locked while a moderator deafens the account (GEL-145).
     pub fn set_deafened(&self, deafened: bool) {
+        if self.with_state(|s| s.moderator_deafened) {
+            return;
+        }
         #[cfg(feature = "media")]
         media::set_deafened(&self.inner, deafened);
         #[cfg(not(feature = "media"))]
@@ -1366,11 +1393,67 @@ impl Call {
     }
 
     fn on_gateway(&self, event: &GatewayEvent) {
-        if let GatewayEvent::Frame(ServerFrame::VoiceMoved { .. }) = event {
-            return self.moved_away();
+        match event {
+            GatewayEvent::Frame(ServerFrame::VoiceMoved { .. }) => return self.moved_away(),
+            GatewayEvent::Frame(ServerFrame::VoiceRemoved { s, c, to }) => {
+                return self.removed(*s, *c, *to);
+            }
+            GatewayEvent::Frame(ServerFrame::Sig(sig)) => self.follow_moderation(sig),
+            _ => {}
         }
         #[cfg(feature = "media")]
         media::on_gateway(&self.inner, event);
+    }
+
+    /// A moderator took the call's seat (`vr`, GEL-145): the call ends
+    /// here without a leave, as a move to another device ends it; with
+    /// `to` it joins there at once, as a switch of channels keeps the
+    /// microphone and headset. The client lets the seat go and says why.
+    fn removed(&self, server: Uuid, channel: Uuid, to: Option<Uuid>) {
+        if self.with_state(|s| (s.server, s.channel)) != (Some(server), Some(channel)) {
+            return;
+        }
+        match to {
+            Some(to) => self.join(server, to),
+            None => self.moved_away(),
+        }
+    }
+
+    /// The account's own mute and deafen by a moderator in the call's
+    /// server (GEL-145), from their events, the own join and a snapshot.
+    fn follow_moderation(&self, sig: &SigFrame) {
+        let Some(me) = self.inner.client.with_state(|s| s.me().map(|u| u.id)) else {
+            return;
+        };
+        let (server, channel, muted, deafened) =
+            self.with_state(|s| (s.server, s.channel, s.moderator_muted, s.moderator_deafened));
+        if channel.is_none() || server != Some(sig.s) {
+            return;
+        }
+        let next = match sig.t {
+            SigKind::Sm if sig.u == Some(me) => (sig.on == Some(true), deafened),
+            SigKind::Sd if sig.u == Some(me) => (muted, sig.on == Some(true)),
+            SigKind::J if sig.u == Some(me) => (sig.sm, sig.sd),
+            SigKind::R => match sig.snap.iter().flatten().find(|e| e.u == me) {
+                Some(seat) => (seat.sm, seat.sd),
+                None => return,
+            },
+            _ => return,
+        };
+        self.set_moderation(next);
+    }
+
+    fn set_moderation(&self, (muted, deafened): (bool, bool)) {
+        let before = self.with_state(|s| (s.moderator_muted, s.moderator_deafened));
+        if before == (muted, deafened) {
+            return;
+        }
+        self.inner.write(|s| {
+            s.moderator_muted = muted;
+            s.moderator_deafened = deafened;
+        });
+        #[cfg(feature = "media")]
+        media::moderation_changed(&self.inner, before, (muted, deafened));
     }
 
     /// The account took its call to another device (`vm`, GEL-304): the
@@ -1515,6 +1598,58 @@ mod tests {
         call.inner.write(|s| *s = lost.clone());
         call.on_gateway(&moved);
         assert_eq!(call.state(), lost);
+    }
+
+    /// GEL-145: a moderator's disconnect ends the call in its room as a
+    /// move to another device does; one for another room changes nothing.
+    #[test]
+    fn a_moderators_disconnect_ends_the_call_in_its_room() {
+        let call = in_a_call(CallSettings::default());
+        let running = call.state();
+        let (server, sofa) = (running.server.unwrap(), running.channel.unwrap());
+        let removed = |c| {
+            GatewayEvent::Frame(ServerFrame::VoiceRemoved {
+                s: server,
+                c,
+                to: None,
+            })
+        };
+        call.on_gateway(&removed(Uuid::from_u128(9)));
+        assert_eq!(call.state(), running);
+        call.on_gateway(&removed(sofa));
+        assert_eq!(
+            call.state(),
+            CallState {
+                push_to_talk_open: true,
+                ..CallState::default()
+            }
+        );
+    }
+
+    /// GEL-145: muted by a moderator the microphone is closed whatever the
+    /// person chose, and their choice holds again once it is lifted;
+    /// deafened by one, nobody is heard. A call ends with neither.
+    #[test]
+    fn a_moderators_mute_closes_the_microphone_over_the_own_choice() {
+        let call = in_a_call(CallSettings::default());
+        call.set_moderation((true, false));
+        let state = call.state();
+        assert!(state.mic_closed() && state.moderator_muted);
+        assert!(!state.muted, "the own choice stays open underneath");
+        assert!(!state.headset_closed());
+        call.set_moderation((false, false));
+        assert!(!call.state().mic_closed(), "back to the own choice");
+        // Closed by the person, it stays closed after the lift.
+        call.inner.write(|s| s.muted = true);
+        call.set_moderation((true, true));
+        assert!(call.state().headset_closed());
+        call.set_moderation((false, false));
+        let state = call.state();
+        assert!(state.mic_closed() && state.muted && !state.headset_closed());
+        call.set_moderation((true, true));
+        call.moved_away();
+        let state = call.state();
+        assert!(!state.moderator_muted && !state.moderator_deafened);
     }
 
     /// A call in Sofa, unmuted, with the person's own settings.

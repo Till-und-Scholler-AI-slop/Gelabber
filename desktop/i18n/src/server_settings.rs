@@ -178,16 +178,47 @@ crate::strings! {
     members_no_roles = "Noch keine Rollen." | "No roles yet.";
     members_search_roles = "Rollen suchen" | "Search roles";
     members_no_role_found = "Keine Rolle gefunden." | "No role found.";
+    // Finding, sorting and filtering the members (GEL-166).
+    members_search = "Mitglieder suchen" | "Search members";
+    members_sort = "Sortierung" | "Sort";
+    members_sort_oldest = "Älteste zuerst" | "Oldest first";
+    members_sort_newest = "Neueste zuerst" | "Newest first";
+    members_sort_name = "Name A–Z" | "Name A–Z";
+    members_role = "Rolle" | "Role";
+    /// The bar over the members selected (GEL-121).
+    members_bulk_assign = "Rollen zuweisen" | "Assign roles";
+    members_bulk_assign_submit = "Zuweisen" | "Assign";
+    members_bulk_clear = "Auswahl aufheben" | "Clear selection";
+    members_role_all = "Alle Rollen" | "All roles";
+    members_role_none = "Keine Rolle" | "No role";
+    members_invite = "Einladung" | "Invite";
+    members_invite_all = "Alle Einladungen" | "All invites";
+    members_none_match = "Keine Mitglieder gefunden" | "No members match";
+    // How a member joined, for moderators (GEL-166).
+    members_via_directory = "Verzeichnis" | "Directory";
+    members_via_request = "Beitrittsanfrage" | "Join request";
+    members_via_created = "Hat den Server erstellt" | "Created the server";
+    members_via_unknown = "Unbekannt" | "Unknown";
 
     bans_title = "Gesperrte Konten" | "Banned accounts";
-    bans_hint = "Gesperrte Konten können auch mit einem Einladungslink nicht wieder beitreten."
-        | "Banned accounts can’t rejoin, not even with an invite link.";
+    /// What a ban does and does not stop (GEL-121).
+    bans_hint = "Eine Sperre gilt für das Konto. Gelabber speichert dafür keine IP-Adressen oder Gerätedaten. Mit einem zweiten Konto kann jemand über einen noch gültigen Einladungslink wieder beitreten."
+        | "A ban applies to the account. Gelabber keeps no IP addresses or device data for it. With a second account, someone can rejoin through an invite link that still works.";
+    /// Under the hint, for `manage_server` while someone is banned
+    /// (GEL-121).
+    bans_revoke_all = "Alle aktiven Einladungslinks widerrufen" | "Revoke all active invite links";
+    bans_revoke_all_title = "Alle aktiven Einladungslinks widerrufen?" | "Revoke all active invite links?";
+    bans_revoke_all_message = "Wer einen dieser Links hat, kann damit nicht mehr beitreten."
+        | "Anyone who has one of these links can no longer join with it.";
+    bans_revoke_all_none = "Keine aktiven Einladungslinks" | "No active invite links";
     bans_loading = "Lade Sperren…" | "Loading bans…";
     bans_load_failed = "Die Sperren konnten nicht geladen werden." | "The bans couldn’t be loaded.";
     bans_empty = "Niemand ist gesperrt." | "Nobody is banned.";
     bans_unban_message = "Ein Beitritt per Einladungslink ist dann wieder möglich."
         | "They can then join again with an invite link.";
     bans_unban = "Entsperren" | "Unban";
+    /// [`bans_banned_by`] for a ban whose issuer's account is gone (GEL-118).
+    bans_deleted_account = "Gesperrt von einem gelöschten Konto" | "Banned by a deleted account";
 
     danger_owner_hint = "Löscht Kanäle, Kategorien, Nachrichten, Einladungen und Mitgliedschaften endgültig."
         | "Permanently deletes channels, categories, messages, invites and memberships.";
@@ -229,6 +260,21 @@ crate::strings! {
     transfer_confirm_message = "Du kannst das nicht selbst rückgängig machen."
         | "You can’t undo this yourself.";
 
+    // Inaktive Mitglieder entfernen (web serverSettings prune.*, GEL-126).
+    prune_open = "Inaktive Mitglieder entfernen…" | "Remove inactive members…";
+    prune_title = "Inaktive Mitglieder entfernen" | "Remove inactive members";
+    prune_hint = "Entfernt Mitglieder, die in dieser Zeit keine Nachricht geschrieben, nicht reagiert und keinen Sprachkanal betreten haben. Mit einer Einladung können sie wieder beitreten."
+        | "Removes members who in that time sent no message, gave no reaction and joined no voice channel. They can rejoin with an invite.";
+    prune_days = "Zeitraum ohne Aktivität" | "Inactive for";
+    prune_roles = "Mitglieder mit Rollen einbeziehen" | "Include members with roles";
+    prune_roles_hint = "Nie den Inhaber, dich oder wer so hoch steht wie du oder höher."
+        | "Never the owner, you, or anyone ranked as high as you or higher.";
+    prune_counting = "Wird gezählt…" | "Counting…";
+    prune_count_failed = "Die Anzahl konnte nicht geladen werden." | "The count could not be loaded.";
+    prune_submit = "Entfernen" | "Remove";
+    prune_pending = "Wird entfernt…" | "Removing…";
+    prune_confirm_message = "Sie werden nicht gesperrt." | "They are not banned.";
+
     // Verzeichnis (web serverSettings directory.* and joinRequests.*, #520).
     section_directory = "Verzeichnis" | "Directory";
     directory_hint = "Ob und wie dein Server unter Entdecken erscheint."
@@ -267,6 +313,194 @@ crate::strings! {
     join_requests_empty = "Keine offenen Anfragen." | "No open requests.";
     join_requests_accept = "Annehmen" | "Accept";
     join_requests_decline = "Ablehnen" | "Decline";
+
+    // Sicherheit (web serverSettings safety.*, GEL-154).
+    section_safety = "Sicherheit" | "Safety";
+    section_flags = "Gemeldete Nachrichten" | "Flagged messages";
+    flags_loading = "Meldungen werden geladen…" | "Loading flags…";
+    flags_load_failed = "Die Meldungen konnten nicht geladen werden."
+        | "The flags could not be loaded.";
+    flags_by_unnamed = "Gemeldet, ohne Namen" | "Flagged, name not shown";
+    flags_empty = "Keine offenen Meldungen." | "No open flags.";
+    flags_go = "Zur Nachricht" | "Go to message";
+    flags_deleted = "Gelöscht" | "Deleted";
+    flags_done = "Erledigt" | "Done";
+    flags_delete = "Nachricht löschen" | "Delete message";
+    safety_mention_label = "Erwähnungen pro Nachricht" | "Mentions per message";
+    safety_mention_hint = "Leer lassen für kein Limit. 5 bis 100. Mitglieder mit „Server verwalten“ oder „Mitglieder moderieren“ sind ausgenommen."
+        | "Leave empty for no limit. 5 to 100. Members with “Manage server” or “Moderate members” are exempt.";
+    safety_words_label = "Gesperrte Wörter in Namen" | "Blocked words in names";
+    safety_words_hint = "Ein Wort pro Zeile, höchstens 100. Groß- und Kleinschreibung zählt nicht, und ein Wort zählt auch innerhalb eines längeren Wortes. Wer einen Namen damit hat, kann nicht beitreten."
+        | "One word per line, up to 100. Case does not matter, and a word also counts inside a longer word. People whose name contains one cannot join.";
+    safety_mention_invalid = "Gib eine Zahl von 5 bis 100 ein oder lass das Feld leer."
+        | "Enter a number from 5 to 100, or leave it empty.";
+    safety_words_too_many = "Höchstens 100 Wörter." | "At most 100 words.";
+    safety_words_too_long = "Ein Wort darf höchstens 32 Zeichen haben."
+        | "A word can have at most 32 characters.";
+    safety_words_invalid = "Ein Wort enthält Zeichen, die nicht erlaubt sind."
+        | "A word contains characters that aren’t allowed.";
+    safety_loading = "Lade die Einstellungen…" | "Loading the settings…";
+    safety_load_failed = "Die Einstellungen konnten nicht geladen werden."
+        | "The settings couldn’t be loaded.";
+    /// The marker on a member whose name holds a blocked word.
+    safety_flagged = "Name enthält ein gesperrtes Wort" | "Name contains a blocked word";
+    /// Raid protection (GEL-157): how long new members wait, and how old
+    /// an account must be, before they write, react or join voice.
+    safety_wait_label = "Wartezeit für neue Mitglieder" | "Waiting period for new members";
+    safety_wait_hint = "So lange können neue Mitglieder nur lesen: nicht schreiben, reagieren oder Sprachkanälen beitreten. Mitglieder mit einer Rolle warten nicht."
+        | "New members can only read for this long: no writing, reacting or joining voice channels. Members with a role don’t wait.";
+    safety_age_label = "Konto muss älter sein als" | "Account must be older than";
+    safety_age_hint = "Bis dahin können Mitglieder mit jüngeren Konten nur lesen. Mitglieder mit einer Rolle sind ausgenommen."
+        | "Until then, members with younger accounts can only read. Members with a role are exempt.";
+    safety_off = "Aus" | "Off";
+    safety_5_minutes = "5 Minuten" | "5 minutes";
+    safety_10_minutes = "10 Minuten" | "10 minutes";
+    safety_1_hour = "1 Stunde" | "1 hour";
+    safety_1_day = "1 Tag" | "1 day";
+    safety_7_days = "7 Tage" | "7 days";
+    // Audit-Log (GEL-140): who did what in the server, newest first.
+    section_audit = "Audit-Log" | "Audit log";
+    audit_hint = "Wer im Server was verwaltet hat, neueste Einträge zuerst. Einträge bleiben 90 Tage."
+        | "Who managed what in the server, newest entries first. Entries are kept for 90 days.";
+    audit_filter_person = "Person" | "Person";
+    audit_filter_kind = "Art" | "Kind";
+    audit_filter_all = "Alle" | "All";
+    audit_kind_member = "Mitglieder" | "Members";
+    audit_kind_role = "Rollen" | "Roles";
+    audit_kind_category = "Kategorien" | "Categories";
+    audit_kind_channel = "Kanäle" | "Channels";
+    audit_kind_invite = "Einladungen" | "Invites";
+    audit_kind_server = "Server" | "Server";
+    audit_kind_message = "Nachrichten" | "Messages";
+    audit_loading = "Lade Audit-Log…" | "Loading the audit log…";
+    audit_load_failed = "Das Audit-Log konnte nicht geladen werden."
+        | "The audit log couldn’t be loaded.";
+    audit_empty = "Noch keine Einträge." | "No entries yet.";
+    audit_empty_filtered = "Keine Einträge für diese Filter." | "No entries match these filters.";
+    audit_more = "Mehr laden" | "Load more";
+    audit_more_loading = "Lädt…" | "Loading…";
+    audit_deleted_account = "Gelöschtes Konto" | "Deleted account";
+    audit_on = "an" | "on";
+    audit_off = "aus" | "off";
+    audit_none = "keine" | "none";
+    /// One sentence per action; `{old}` and `{new}` are the names of a
+    /// rename.
+    audit_member_kick = "{actor} hat {user} vom Server entfernt"
+        | "{actor} removed {user} from the server";
+    audit_member_ban = "{actor} hat {user} gesperrt" | "{actor} banned {user}";
+    audit_member_unban = "{actor} hat {user} entsperrt" | "{actor} unbanned {user}";
+    audit_member_prune = "{actor} hat {user} wegen Inaktivität entfernt"
+        | "{actor} removed {user} for inactivity";
+    /// `{until}` is the timeout's end (GEL-113).
+    audit_member_timeout = "{actor} hat {user} eine Auszeit bis {until} gegeben"
+        | "{actor} gave {user} a timeout until {until}";
+    audit_member_timeout_lift = "{actor} hat die Auszeit von {user} aufgehoben"
+        | "{actor} lifted {user}’s timeout";
+    audit_member_voice_disconnect = "{actor} hat {user} vom Sprachkanal {target} getrennt"
+        | "{actor} disconnected {user} from the voice channel {target}";
+    audit_member_voice_move = "{actor} hat {user} in den Sprachkanal {target} verschoben"
+        | "{actor} moved {user} to the voice channel {target}";
+    audit_member_voice_mute = "{actor} hat {user} für alle stummgeschaltet"
+        | "{actor} muted {user} for everyone";
+    audit_member_voice_unmute = "{actor} hat die Stummschaltung von {user} für alle aufgehoben"
+        | "{actor} unmuted {user} for everyone";
+    audit_member_voice_deafen = "{actor} hat {user} für alle taub geschaltet"
+        | "{actor} deafened {user} for everyone";
+    audit_member_voice_undeafen = "{actor} hat die Taubschaltung von {user} für alle aufgehoben"
+        | "{actor} undeafened {user} for everyone";
+    audit_role_create = "{actor} hat die Rolle „{target}“ erstellt"
+        | "{actor} created the role “{target}”";
+    audit_role_update = "{actor} hat die Rolle „{target}“ geändert"
+        | "{actor} changed the role “{target}”";
+    audit_role_rename = "{actor} hat die Rolle „{old}“ in „{new}“ umbenannt"
+        | "{actor} renamed the role “{old}” to “{new}”";
+    audit_role_delete = "{actor} hat die Rolle „{target}“ gelöscht"
+        | "{actor} deleted the role “{target}”";
+    audit_role_reorder = "{actor} hat die Rollen neu geordnet" | "{actor} reordered the roles";
+    audit_role_assign = "{actor} hat {user} die Rolle „{target}“ gegeben"
+        | "{actor} gave {user} the role “{target}”";
+    audit_role_unassign = "{actor} hat {user} die Rolle „{target}“ genommen"
+        | "{actor} took the role “{target}” from {user}";
+    audit_category_create = "{actor} hat die Kategorie „{target}“ erstellt"
+        | "{actor} created the category “{target}”";
+    audit_category_update = "{actor} hat die Kategorie „{target}“ geändert"
+        | "{actor} changed the category “{target}”";
+    audit_category_rename = "{actor} hat die Kategorie „{old}“ in „{new}“ umbenannt"
+        | "{actor} renamed the category “{old}” to “{new}”";
+    audit_category_sync = "{actor} hat den Zugriff der Kategorie „{target}“ auf ihre Kanäle übertragen"
+        | "{actor} applied the access of the category “{target}” to its channels";
+    audit_category_delete = "{actor} hat die Kategorie „{target}“ gelöscht"
+        | "{actor} deleted the category “{target}”";
+    audit_channel_create = "{actor} hat #{target} erstellt" | "{actor} created #{target}";
+    audit_channel_update = "{actor} hat #{target} geändert" | "{actor} changed #{target}";
+    audit_channel_rename = "{actor} hat #{old} in #{new} umbenannt"
+        | "{actor} renamed #{old} to #{new}";
+    audit_channel_delete = "{actor} hat #{target} gelöscht" | "{actor} deleted #{target}";
+    audit_invite_create = "{actor} hat die Einladung {target} erstellt"
+        | "{actor} created the invite {target}";
+    audit_invite_revoke = "{actor} hat die Einladung {target} widerrufen"
+        | "{actor} revoked the invite {target}";
+    audit_server_update = "{actor} hat die Servereinstellungen geändert"
+        | "{actor} changed the server settings";
+    audit_server_rename = "{actor} hat den Server „{old}“ in „{new}“ umbenannt"
+        | "{actor} renamed the server “{old}” to “{new}”";
+    audit_server_icon = "{actor} hat das Serverbild geändert"
+        | "{actor} changed the server picture";
+    audit_server_icon_remove = "{actor} hat das Serverbild entfernt"
+        | "{actor} removed the server picture";
+    audit_server_transfer = "{actor} hat den Server an {user} übergeben"
+        | "{actor} transferred the server to {user}";
+    audit_server_listing = "{actor} hat den Verzeichniseintrag geändert"
+        | "{actor} changed the directory listing";
+    audit_server_safety = "{actor} hat die Sicherheitseinstellungen geändert"
+        | "{actor} changed the safety settings";
+    /// A moderator took reactions off a message (GEL-149); `{target}` is
+    /// the emoji.
+    audit_message_reaction_remove = "{actor} hat die Reaktion {target} von {user} entfernt"
+        | "{actor} removed {user}’s {target} reaction";
+    audit_message_reaction_clear = "{actor} hat alle Reaktionen {target} entfernt"
+        | "{actor} removed all {target} reactions";
+    /// A pause of every way in (GEL-157); `{until}` is its end.
+    audit_server_joins_pause = "{actor} hat Beitritte bis {until} pausiert"
+        | "{actor} paused joins until {until}";
+    audit_server_joins_pause_dms = "{actor} hat Beitritte und neue Direktnachrichten bis {until} pausiert"
+        | "{actor} paused joins and new direct messages until {until}";
+    audit_server_joins_pause_open = "{actor} hat Beitritte pausiert, bis sie fortgesetzt werden"
+        | "{actor} paused joins until they are resumed";
+    audit_server_joins_pause_open_dms = "{actor} hat Beitritte und neue Direktnachrichten pausiert, bis sie fortgesetzt werden"
+        | "{actor} paused joins and new direct messages until they are resumed";
+    audit_server_joins_resume = "{actor} hat Beitritte fortgesetzt" | "{actor} resumed joins";
+    /// An action this app does not know yet (a newer server).
+    audit_unknown = "{actor} hat etwas geändert" | "{actor} changed something";
+    /// The changed fields' labels.
+    audit_field_name = "Name" | "Name";
+    audit_field_color = "Farbe" | "Colour";
+    audit_field_permissions = "Berechtigungen" | "Permissions";
+    audit_field_hoist = "Getrennt anzeigen" | "Shown separately";
+    audit_field_mentionable = "Erwähnbar" | "Mentionable";
+    audit_field_order = "Reihenfolge" | "Order";
+    audit_field_limited = "Nur für bestimmte Rollen" | "Limited to certain roles";
+    audit_field_send_limited = "Schreiben eingeschränkt" | "Writing limited";
+    audit_field_roles = "Rollen" | "Roles";
+    audit_field_send_roles = "Rollen, die schreiben dürfen" | "Roles that may write";
+    audit_field_category = "Kategorie" | "Category";
+    audit_field_members = "Mitglieder" | "Members";
+    audit_field_listed = "Im Verzeichnis" | "In the directory";
+    audit_field_description = "Beschreibung" | "Description";
+    audit_field_language = "Sprache" | "Language";
+    audit_field_join_mode = "Beitritt" | "Joining";
+    audit_field_mention_limit = "Erwähnungen pro Nachricht" | "Mentions per message";
+    audit_field_blocked_name_words = "Gesperrte Wörter in Namen" | "Blocked words in names";
+    audit_field_wait_minutes = "Wartezeit für neue Mitglieder" | "Waiting period for new members";
+    audit_field_min_account_age_days = "Mindestalter des Kontos" | "Minimum account age";
+}
+
+/// "Grund: {reason}": a kick's or ban's reason in the audit log.
+pub fn audit_reason(reason: &str) -> String {
+    match get() {
+        Locale::De => format!("Grund: {reason}"),
+        Locale::En => format!("Reason: {reason}"),
+    }
 }
 
 /// The hint under "Jeder darf diese Rolle erwähnen" (GEL-107): who reaches
@@ -285,6 +519,117 @@ pub fn members_title(count: usize) -> String {
     match get() {
         Locale::De => format!("Mitglieder ({n})"),
         Locale::En => format!("Members ({n})"),
+    }
+}
+
+/// "Beigetreten am {date}" (GEL-166).
+pub fn members_joined(date: &str) -> String {
+    match get() {
+        Locale::De => format!("Beigetreten am {date}"),
+        Locale::En => format!("Joined {date}"),
+    }
+}
+
+/// "Einladung {code} von {name}", or "Einladung {code}" once the inviter's
+/// account is gone (GEL-166).
+pub fn members_via_invite(code: &str, inviter: Option<&str>) -> String {
+    match (get(), inviter) {
+        (Locale::De, Some(name)) => format!("Einladung {code} von {name}"),
+        (Locale::En, Some(name)) => format!("Invite {code} by {name}"),
+        (Locale::De, None) => format!("Einladung {code}"),
+        (Locale::En, None) => format!("Invite {code}"),
+    }
+}
+
+/// "{n} ausgewählt": the members selected (GEL-121).
+pub fn members_selected(count: usize) -> String {
+    let n = crate::intl::count(count as u64);
+    match get() {
+        Locale::De => format!("{n} ausgewählt"),
+        Locale::En => format!("{n} selected"),
+    }
+}
+
+/// A member row's checkbox (GEL-121).
+pub fn members_select(name: &str) -> String {
+    match get() {
+        Locale::De => format!("{name} auswählen"),
+        Locale::En => format!("Select {name}"),
+    }
+}
+
+/// "{n} Mitglieder sperren": the bulk ban's question (GEL-121).
+pub fn members_bulk_ban_title(count: usize) -> String {
+    let n = crate::intl::count(count as u64);
+    match get() {
+        Locale::De => plural(
+            count as u64,
+            "1 Mitglied sperren".to_owned(),
+            format!("{n} Mitglieder sperren"),
+        ),
+        Locale::En => plural(
+            count as u64,
+            "Ban 1 member".to_owned(),
+            format!("Ban {n} members"),
+        ),
+    }
+}
+
+/// "{n} Mitglieder entfernen": the bulk kick's question (GEL-121).
+pub fn members_bulk_kick_title(count: usize) -> String {
+    let n = crate::intl::count(count as u64);
+    match get() {
+        Locale::De => plural(
+            count as u64,
+            "1 Mitglied entfernen".to_owned(),
+            format!("{n} Mitglieder entfernen"),
+        ),
+        Locale::En => plural(
+            count as u64,
+            "Remove 1 member".to_owned(),
+            format!("Remove {n} members"),
+        ),
+    }
+}
+
+/// "Nicht möglich bei: {names}": whom a bulk call refused (GEL-121).
+pub fn members_bulk_refused(names: &str) -> String {
+    match get() {
+        Locale::De => format!("Nicht möglich bei: {names}"),
+        Locale::En => format!("Not possible for: {names}"),
+    }
+}
+
+/// "{n} Einladungslinks widerrufen" (GEL-121).
+pub fn bans_revoked_all(count: usize) -> String {
+    let n = crate::intl::count(count as u64);
+    match get() {
+        Locale::De => plural(
+            count as u64,
+            "1 Einladungslink widerrufen".to_owned(),
+            format!("{n} Einladungslinks widerrufen"),
+        ),
+        Locale::En => plural(
+            count as u64,
+            "1 invite link revoked".to_owned(),
+            format!("{n} invite links revoked"),
+        ),
+    }
+}
+
+/// "Gesperrt von {name}": who banned, in the ban list (GEL-118).
+pub fn bans_banned_by(name: &str) -> String {
+    match get() {
+        Locale::De => format!("Gesperrt von {name}"),
+        Locale::En => format!("Banned by {name}"),
+    }
+}
+
+/// "Grund: {reason}": why, in the ban list (GEL-118).
+pub fn bans_reason(reason: &str) -> String {
+    match get() {
+        Locale::De => format!("Grund: {reason}"),
+        Locale::En => format!("Reason: {reason}"),
     }
 }
 
@@ -526,6 +871,48 @@ pub fn members_roles_for(name: &str) -> String {
     }
 }
 
+/// "30 Tage": a choice of [`prune_days`].
+pub fn prune_day_option(days: u32) -> String {
+    match get() {
+        Locale::De => format!("{days} Tage"),
+        Locale::En => format!("{days} days"),
+    }
+}
+
+/// "Das entfernt 3 Mitglieder.": the prune dialog's count.
+pub fn prune_count(count: u64) -> String {
+    let n = crate::intl::count(count);
+    match get() {
+        Locale::De => plural(
+            count,
+            "Das entfernt 1 Mitglied.".to_owned(),
+            format!("Das entfernt {n} Mitglieder."),
+        ),
+        Locale::En => plural(
+            count,
+            "This removes 1 member.".to_owned(),
+            format!("This removes {n} members."),
+        ),
+    }
+}
+
+/// "3 Mitglieder entfernen?": the prune's confirmation.
+pub fn prune_confirm_title(count: u64) -> String {
+    let n = crate::intl::count(count);
+    match get() {
+        Locale::De => plural(
+            count,
+            "1 Mitglied entfernen?".to_owned(),
+            format!("{n} Mitglieder entfernen?"),
+        ),
+        Locale::En => plural(
+            count,
+            "Remove 1 member?".to_owned(),
+            format!("Remove {n} members?"),
+        ),
+    }
+}
+
 /// "„{server}“ an {name} übergeben?"
 pub fn transfer_confirm_title(server: &str, name: &str) -> String {
     match get() {
@@ -540,6 +927,26 @@ pub fn directory_description_count(length: usize, max: usize) -> String {
     match get() {
         Locale::De => format!("{length} / {max} Zeichen"),
         Locale::En => format!("{length} / {max} characters"),
+    }
+}
+
+/// Who flagged the message: "Gemeldet von {name}" (GEL-136).
+pub fn flags_by(name: &str) -> String {
+    match get() {
+        Locale::De => format!("Gemeldet von {name}"),
+        Locale::En => format!("Flagged by {name}"),
+    }
+}
+
+/// The open flags' badge for screen readers: "1 offene Meldung"
+/// (GEL-136).
+pub fn flags_count(count: u64) -> String {
+    match get() {
+        Locale::De => format!(
+            "{count} {}",
+            plural(count, "offene Meldung", "offene Meldungen")
+        ),
+        Locale::En => format!("{count} {}", plural(count, "open flag", "open flags")),
     }
 }
 

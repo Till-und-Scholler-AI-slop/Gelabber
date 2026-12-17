@@ -75,6 +75,7 @@ use crate::previews::{self, LinkPreview, urls::preview_urls};
 use crate::servers::channel::{self, ChannelKind};
 use crate::servers::membership::{self, Membership};
 use crate::servers::permissions::Permission;
+use crate::servers::safety::{self, Safety};
 use crate::state::AppState;
 
 use self::replies::Reader;
@@ -155,6 +156,16 @@ pub struct Message {
     /// links still in it show ([`previews::own_text_only`]).
     #[serde(skip)]
     pub own_text: bool,
+}
+
+/// The answer to a send or an edit: the message, and the instance caps
+/// it met (GEL-154), left out when none.
+#[derive(Debug, Serialize)]
+struct Written {
+    #[serde(flatten)]
+    message: Message,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    dropped_mentions: Vec<mentions::Dropped>,
 }
 
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]
@@ -434,6 +445,8 @@ async fn send_message(
     let content = content.expect("validated");
     let attachment_ids = attachment_ids.expect("validated");
     let descriptions = descriptions.expect("validated");
+    // Before anything is spent: the uploads stay, no `@everyone` is used.
+    within_mention_limit(&state.db, &access, &content).await?;
     if descriptions
         .iter()
         .any(|(id, _)| !attachment_ids.contains(id))
@@ -470,6 +483,7 @@ async fn send_message(
     if let Err(err) = attachments::check_uploads(
         &state.db,
         &state.store,
+        state.limits.attachments,
         channel_id,
         user.id,
         &attachment_ids,
@@ -584,6 +598,9 @@ async fn send_message(
         attachments::describe(&mut tx, row.id, &descriptions).await?;
         with_descriptions(bound, &descriptions)
     };
+    if let MessagingChannel::Server { member, .. } = &access {
+        crate::servers::membership::touch(&mut tx, member.server.id, user.id).await?;
+    }
     let mut message = row.into_message(&user);
     message.attachments = bound;
     message.nonce = body.nonce;
@@ -652,7 +669,31 @@ async fn send_message(
             },
         );
     }
-    Ok((StatusCode::CREATED, Json(message)).into_response())
+    let written = Written {
+        message,
+        dropped_mentions: mentioned.dropped,
+    };
+    Ok((StatusCode::CREATED, Json(written)).into_response())
+}
+
+/// `422 too_many_mentions` for a server message naming more users and
+/// roles than the server allows (GEL-154); DMs have no limit.
+async fn within_mention_limit(
+    db: &PgPool,
+    access: &MessagingChannel,
+    content: &str,
+) -> Result<(), ApiError> {
+    let MessagingChannel::Server { member, .. } = access else {
+        return Ok(());
+    };
+    let named = mentions::parse(content).named;
+    // No limit is that low: most messages need no read.
+    if named <= usize::from(safety::MENTION_LIMIT_MIN) {
+        return Ok(());
+    }
+    Safety::load(db, member.server.id)
+        .await?
+        .allow_mentions(named, safety::exempt(member))
 }
 
 /// `attachments` with the alt texts just written.
@@ -684,7 +725,7 @@ async fn update_message(
     Id(message_id): Id,
     headers: HeaderMap,
     Body(body): Body<UpdateBody>,
-) -> Result<Json<Message>, ApiError> {
+) -> Result<Response, ApiError> {
     let (access, current) = message_for(&state.db, message_id, user.id).await?;
     if current.author.id != user.id {
         return Err(ApiError::Forbidden("You can only edit your own messages."));
@@ -732,7 +773,7 @@ async fn update_message(
     });
 
     if content == current.content && !texts_change {
-        return Ok(Json(current));
+        return Ok(Json(current).into_response());
     }
     // Alt texts only, also with the text sent along unchanged (the desktop
     // app does, for servers from before #575).
@@ -746,8 +787,10 @@ async fn update_message(
             &descriptions,
         )
         .await
-        .map(Json);
+        .map(|message| Json(message).into_response());
     }
+    // Before the mentions are resolved, which may use an `@everyone`.
+    within_mention_limit(&state.db, &access, &content).await?;
 
     // An edit names its mentions anew. Only a mention still unread counts:
     // one added to a message the user has read stays read.
@@ -807,7 +850,7 @@ async fn update_message(
             &descriptions,
         )
         .await
-        .map(Json);
+        .map(|message| Json(message).into_response());
     }
     // Only a new text marks the message edited; alt texts alone do not.
     // The text is everyone's now, also for an author who kept their own
@@ -882,7 +925,11 @@ async fn update_message(
             },
         );
     }
-    Ok(Json(message))
+    let written = Written {
+        message,
+        dropped_mentions: mentioned.dropped,
+    };
+    Ok(Json(written).into_response())
 }
 
 /// An edit of alt texts only: the text, its mentions and previews stay as
@@ -1109,8 +1156,96 @@ async fn delete_message(
         MessagingChannel::Server { member, .. } => Some(member.server.id),
         MessagingChannel::Dm { .. } => None,
     };
-    crate::push::recall(&state, &current, server);
+    crate::push::recall(&state, (&current).into(), server);
     Ok(StatusCode::NO_CONTENT)
+}
+
+/// How many messages one transaction of [`delete_recent_in_server`] deletes.
+const DELETE_BATCH: i64 = 200;
+
+/// A message [`delete_recent_in_server`] deleted.
+#[derive(FromRow)]
+struct Deleted {
+    id: Uuid,
+    created_at: DateTime<Utc>,
+    sender_only: bool,
+    author_name: String,
+    mentions_everyone: bool,
+    mentioned: Vec<Uuid>,
+    /// Some push of it may still be shown ([`crate::push::recall`]).
+    pushed: bool,
+}
+
+/// Deletes `author`'s messages in the server's channels written at or after
+/// `since` (a ban, GEL-118), each as [`delete_message`] does: a delete
+/// event for the channel and a recall of its pushes. One channel and up to
+/// [`DELETE_BATCH`] messages per transaction, so no channel lock is held
+/// long. The caller makes sure `author` writes nothing new there.
+pub(crate) async fn delete_recent_in_server(
+    state: &AppState,
+    server: Uuid,
+    author: Uuid,
+    since: DateTime<Utc>,
+) -> Result<(), ApiError> {
+    loop {
+        let mut tx = state.db.begin().await?;
+        let channel: Option<Uuid> = sqlx::query_scalar(
+            "SELECT m.channel_id FROM messages m JOIN channels c ON c.id = m.channel_id \
+             WHERE c.server_id = $1 AND m.author_id = $2 AND m.created_at >= $3 LIMIT 1",
+        )
+        .bind(server)
+        .bind(author)
+        .bind(since)
+        .fetch_optional(&mut *tx)
+        .await?;
+        let Some(channel) = channel else {
+            return Ok(());
+        };
+        delivery::lock_channel(&mut tx, channel).await?;
+        let deleted: Vec<Deleted> = sqlx::query_as(
+            "DELETE FROM messages m USING users u \
+             WHERE u.id = m.author_id AND m.id IN (SELECT id FROM messages \
+                 WHERE channel_id = $1 AND author_id = $2 AND created_at >= $3 LIMIT $4) \
+             RETURNING m.id, m.created_at, m.sender_only, u.name AS author_name, \
+                 m.mentions_everyone, m.mentions || m.hidden_mentions AS mentioned, \
+                 EXISTS (SELECT 1 FROM push_receipts r WHERE r.message_id = m.id) AS pushed",
+        )
+        .bind(channel)
+        .bind(author)
+        .bind(since)
+        .bind(DELETE_BATCH)
+        .fetch_all(&mut *tx)
+        .await?;
+        for message in deleted.iter().filter(|message| !message.sender_only) {
+            let revision = delivery::revision(&mut tx).await?;
+            delivery::enqueue(
+                &mut tx,
+                revision,
+                EventDraft {
+                    kind: EventKind::D,
+                    server_id: server,
+                    channel_id: Some(channel),
+                    entity_id: Some(message.id),
+                    delta: None,
+                },
+            )
+            .await?;
+        }
+        tx.commit().await?;
+        delivery::wake(state);
+        info!(%server, %channel, count = deleted.len(), "messages of a banned member deleted");
+        for message in deleted.into_iter().filter(|message| message.pushed) {
+            let recalled = crate::push::Recalled {
+                id: message.id,
+                channel_id: channel,
+                created_at: message.created_at,
+                author_name: message.author_name,
+                mention_everyone: message.mentions_everyone,
+                mentioned: message.mentioned,
+            };
+            crate::push::recall(state, recalled, Some(server));
+        }
+    }
 }
 
 async fn persist_event(
@@ -1621,7 +1756,9 @@ macro_rules! written_from {
 }
 pub(crate) use written_from;
 
-async fn message_for(
+/// Message `message_id` as `user_id` reads it, and the channel access it is
+/// read through; `404` when the caller may not read it.
+pub(crate) async fn message_for(
     db: &PgPool,
     message_id: Uuid,
     user_id: Uuid,

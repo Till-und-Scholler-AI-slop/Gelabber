@@ -41,13 +41,23 @@ pub async fn create(
     .bind(device.os)
     .execute(db)
     .await?;
+    used(db, user_id).await;
     Ok(raw)
+}
+
+/// [`crate::account::retention::seen`] after a sign-in or a use of the
+/// session, which a failure here must not fail.
+pub(crate) async fn used(db: &PgPool, user_id: Uuid) {
+    if let Err(err) = crate::account::retention::seen(db, user_id).await {
+        warn!(error = err.code(), %user_id, "account use not recorded");
+    }
 }
 
 const SESSION_ROW: &str = "SELECT u.id, u.email, u.name, u.avatar_url, u.created_at, u.bio, \
          u.pronouns, u.status_text, u.accent_color, u.banner_color, u.banner_url, \
          u.avatar_decoration, u.locale, s.created_at AS session_created_at, s.expires_at, \
-         s.id AS session_id, s.device_client \
+         s.id AS session_id, s.device_client, \
+         (u.last_seen_on < current_date OR u.retention_delete_on IS NOT NULL) AS use_unrecorded \
      FROM sessions s JOIN users u ON u.id = s.user_id \
      WHERE s.token_hash = $1 AND s.expires_at > now() AND u.disabled_at IS NULL \
          AND u.deleted_at IS NULL";
@@ -60,6 +70,7 @@ struct SessionRow {
     expires_at: DateTime<Utc>,
     session_id: Uuid,
     device_client: DeviceClient,
+    use_unrecorded: bool,
 }
 
 async fn row_of<'e, E: sqlx::Executor<'e, Database = sqlx::Postgres>>(
@@ -330,6 +341,9 @@ pub struct CurrentSession {
     pub id: Uuid,
     /// As stored; `unknown` for a row issued before devices were recorded.
     pub device_client: DeviceClient,
+    /// The account's use today is not recorded yet, or a deletion is
+    /// scheduled (`account::retention`): this use records it.
+    pub use_unrecorded: bool,
 }
 
 impl CurrentSession {
@@ -408,6 +422,7 @@ pub async fn lookup(db: &PgPool, raw: &str) -> Result<Option<CurrentSession>, Ap
         expires_at: row.expires_at,
         id: row.session_id,
         device_client: row.device_client,
+        use_unrecorded: row.use_unrecorded,
     }))
 }
 
@@ -431,6 +446,12 @@ async fn session_of(
         return Ok(None);
     };
     let renewed = renew(state, &session, Device::from_headers(&parts.headers)).await;
+    // Also when the end cannot move: a session at its absolute end
+    // (`API_SESSION_TTL_HOURS`) is used without being renewed.
+    if session.use_unrecorded {
+        used(&state.db, session.user.id).await;
+        session.use_unrecorded = false;
+    }
     if renewed > session.expires_at
         && let Some(CookieRefresh(flag)) = parts.extensions.get::<CookieRefresh>()
     {

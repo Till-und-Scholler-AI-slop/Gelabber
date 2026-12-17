@@ -28,9 +28,12 @@ use crate::path::Id;
 use crate::state::AppState;
 
 use super::ServerView;
+use super::audit::{self, Action, Entry};
+use super::joins::{self, JoinedVia};
 use super::membership::{self, Membership};
 use super::moderation;
 use super::permissions::Permission;
+use super::safety::Safety;
 use super::validate;
 
 pub fn router() -> Router<AppState> {
@@ -193,6 +196,7 @@ async fn create_invite(
     // retrying a couple of times keeps it from ever being a user-facing error.
     for _ in 0..3 {
         let code = generate_code();
+        let mut tx = state.db.begin().await?;
         let inserted = sqlx::query_as::<_, Invite>(
             "INSERT INTO invites (code, server_id, created_by, expires_at, max_uses) \
              VALUES ($1, $2, $3, $4, $5) \
@@ -204,9 +208,17 @@ async fn create_invite(
         .bind(user.id)
         .bind(expires_at)
         .bind(max_uses)
-        .fetch_optional(&state.db)
+        .fetch_optional(&mut *tx)
         .await?;
         if let Some(invite) = inserted {
+            audit::record(
+                &mut tx,
+                server_id,
+                user.id,
+                Entry::new(Action::InviteCreate).named(&invite.code),
+            )
+            .await?;
+            tx.commit().await?;
             info!(server_id = %server_id, user_id = %user.id, "invite created");
             let view = InviteView {
                 invite,
@@ -232,10 +244,23 @@ async fn revoke_invite(
         member.require(Permission::ManageServer)?;
     }
 
-    sqlx::query("DELETE FROM invites WHERE code = $1")
+    let mut tx = state.db.begin().await?;
+    let deleted = sqlx::query("DELETE FROM invites WHERE code = $1")
         .bind(&invite.code)
-        .execute(&state.db)
+        .execute(&mut *tx)
+        .await?
+        .rows_affected();
+    // A revoke that lost the race to another has nothing left to log.
+    if deleted > 0 {
+        audit::record(
+            &mut tx,
+            invite.server_id,
+            user.id,
+            Entry::new(Action::InviteRevoke).named(&invite.code),
+        )
         .await?;
+    }
+    tx.commit().await?;
     info!(server_id = %invite.server_id, "invite revoked");
     Ok(StatusCode::NO_CONTENT)
 }
@@ -253,9 +278,7 @@ async fn preview_invite(
     if is_blocked(&state.db, invite.server_id).await? {
         return Err(ApiError::InviteInvalid);
     }
-    if moderation::is_banned(&state.db, invite.server_id, user.id).await? {
-        return Err(ApiError::Banned);
-    }
+    moderation::require_not_banned(&state.db, invite.server_id, user.id).await?;
     let member = membership::load(&state.db, invite.server_id, user.id)
         .await
         .map(|_| true)
@@ -263,9 +286,15 @@ async fn preview_invite(
             ApiError::NotFound => Ok(false),
             other => Err(other),
         })?;
-    // A member may still see their own server through a dead link.
-    if !member && !invite.is_usable(Utc::now()) {
-        return Err(ApiError::InviteInvalid);
+    // A member may still see their own server through a dead link, or
+    // while joins are paused.
+    if !member {
+        if !invite.is_usable(Utc::now()) {
+            return Err(ApiError::InviteInvalid);
+        }
+        Safety::load(&state.db, invite.server_id)
+            .await?
+            .allow_join()?;
     }
     let server = server_summary(&state.db, invite.server_id).await?;
     Ok(Json(InvitePreview {
@@ -306,25 +335,19 @@ async fn join(
     .fetch_one(&mut *tx)
     .await?;
 
-    let banned: bool = sqlx::query_scalar(
-        "SELECT EXISTS (SELECT 1 FROM server_bans WHERE server_id = $1 AND user_id = $2)",
-    )
-    .bind(invite.server_id)
-    .bind(user.id)
-    .fetch_one(&mut *tx)
-    .await?;
-    if banned {
-        return Err(ApiError::Banned);
-    }
+    moderation::require_not_banned(&mut *tx, invite.server_id, user.id).await?;
     if !already {
         if !invite.is_usable(Utc::now()) {
             return Err(ApiError::InviteInvalid);
         }
-        sqlx::query("INSERT INTO server_members (server_id, user_id) VALUES ($1, $2)")
-            .bind(invite.server_id)
-            .bind(user.id)
-            .execute(&mut *tx)
-            .await?;
+        let safety = Safety::load(&mut *tx, invite.server_id).await?;
+        safety.allow_join()?;
+        safety.allow_name(&user.name)?;
+        let via = JoinedVia::Invite {
+            code: invite.code.clone(),
+            created_by: invite.created_by,
+        };
+        joins::insert_member(&mut tx, invite.server_id, user.id, &via).await?;
         sqlx::query("UPDATE invites SET uses = uses + 1 WHERE code = $1")
             .bind(&invite.code)
             .execute(&mut *tx)

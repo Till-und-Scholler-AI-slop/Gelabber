@@ -944,7 +944,7 @@ where
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::models::ProfileUpdate;
+    use crate::models::{ProfileUpdate, SigKind};
 
     fn id(n: u128) -> Uuid {
         Uuid::from_u128(n)
@@ -1105,6 +1105,29 @@ mod tests {
         );
     }
 
+    /// The report frames of GEL-136, as the contract spells them: `fl`
+    /// carries a server's open flags, `rh` a handled report's notice. A
+    /// kind this client does not know still reads, named as a server is.
+    #[test]
+    fn report_frames_decode_like_the_server_sends_them() {
+        let fl = r#"{"op":"fl","s":"00000000-0000-0000-0000-000000000001","n":2}"#;
+        let f: ServerFrame = serde_json::from_str(fl).unwrap();
+        assert_eq!(f, ServerFrame::Flags { s: id(1), n: 2 });
+        let rh = r#"{"op":"rh","n":{"id":"00000000-0000-0000-0000-000000000002","target_kind":"message","target_name":"Jonas","created_at":"2026-12-16T10:00:00Z"}}"#;
+        let f: ServerFrame = serde_json::from_str(rh).unwrap();
+        let ServerFrame::ReportHandled { n } = f else {
+            panic!("{f:?}");
+        };
+        assert_eq!(n.id, id(2));
+        assert_eq!(n.target_kind, crate::ReportTargetKind::Message);
+        assert_eq!(n.target_name, "Jonas");
+        let later = r#"{"op":"rh","n":{"id":"00000000-0000-0000-0000-000000000002","target_kind":"channel","target_name":"x","created_at":"2026-12-16T10:00:00Z"}}"#;
+        let f: ServerFrame = serde_json::from_str(later).unwrap();
+        assert!(
+            matches!(f, ServerFrame::ReportHandled { ref n } if n.target_kind == crate::ReportTargetKind::Other)
+        );
+    }
+
     /// The friend, message request and block frames (#563, #565) carry
     /// nothing but their op.
     #[test]
@@ -1119,6 +1142,15 @@ mod tests {
             assert_eq!(f, frame);
             assert_eq!(serde_json::to_string(&f).unwrap(), text);
         }
+    }
+
+    /// `oc` (GEL-172) carries nothing but its op.
+    #[test]
+    fn the_operator_counts_frame_decodes_like_the_server_sends_it() {
+        let text = r#"{"op":"oc"}"#;
+        let f: ServerFrame = serde_json::from_str(text).unwrap();
+        assert_eq!(f, ServerFrame::OperatorCounts);
+        assert_eq!(serde_json::to_string(&f).unwrap(), text);
     }
 
     /// `pf` (GEL-278) as the server sends it reads as a profile; one whose
@@ -1163,6 +1195,74 @@ mod tests {
                 r#"{"op":"vm","s":"00000000-0000-0000-0000-000000000001"}"#
             )
             .is_err()
+        );
+    }
+
+    /// `vr` (GEL-145): a moderator's disconnect names the seat, a move
+    /// also where it goes.
+    #[test]
+    fn a_voice_removed_frame_decodes_like_the_server_sends_it() {
+        let out = r#"{"op":"vr","s":"00000000-0000-0000-0000-000000000001","c":"00000000-0000-0000-0000-000000000002"}"#;
+        let f: ServerFrame = serde_json::from_str(out).unwrap();
+        assert_eq!(
+            f,
+            ServerFrame::VoiceRemoved {
+                s: id(1),
+                c: id(2),
+                to: None
+            }
+        );
+        assert_eq!(serde_json::to_string(&f).unwrap(), out);
+        let moved = r#"{"op":"vr","s":"00000000-0000-0000-0000-000000000001","c":"00000000-0000-0000-0000-000000000002","to":"00000000-0000-0000-0000-000000000003"}"#;
+        let f: ServerFrame = serde_json::from_str(moved).unwrap();
+        assert_eq!(
+            f,
+            ServerFrame::VoiceRemoved {
+                s: id(1),
+                c: id(2),
+                to: Some(id(3))
+            }
+        );
+        assert_eq!(serde_json::to_string(&f).unwrap(), moved);
+    }
+
+    /// GEL-145: a moderator's mute and deafen as their own kinds, and on
+    /// a join and a snapshot's seat; absent is off.
+    #[test]
+    fn moderator_flags_decode_like_the_server_sends_them() {
+        let sm = r#"{"op":"sig","t":"sm","s":"00000000-0000-0000-0000-000000000001","c":"00000000-0000-0000-0000-000000000002","u":"00000000-0000-0000-0000-000000000003","on":true}"#;
+        let ServerFrame::Sig(sig) = serde_json::from_str(sm).unwrap() else {
+            panic!("a sig frame");
+        };
+        assert_eq!(
+            (sig.t, sig.u, sig.on),
+            (SigKind::Sm, Some(id(3)), Some(true))
+        );
+        let sd = sm
+            .replace(r#""t":"sm""#, r#""t":"sd""#)
+            .replace("true", "false");
+        let ServerFrame::Sig(sig) = serde_json::from_str(&sd).unwrap() else {
+            panic!("a sig frame");
+        };
+        assert_eq!((sig.t, sig.on), (SigKind::Sd, Some(false)));
+        let join = r#"{"op":"sig","t":"j","s":"00000000-0000-0000-0000-000000000001","c":"00000000-0000-0000-0000-000000000002","u":"00000000-0000-0000-0000-000000000003","sm":true,"sd":true}"#;
+        let ServerFrame::Sig(sig) = serde_json::from_str(join).unwrap() else {
+            panic!("a sig frame");
+        };
+        assert!(sig.sm && sig.sd);
+        let plain = r#"{"op":"sig","t":"j","s":"00000000-0000-0000-0000-000000000001","c":"00000000-0000-0000-0000-000000000002","u":"00000000-0000-0000-0000-000000000003"}"#;
+        let ServerFrame::Sig(sig) = serde_json::from_str(plain).unwrap() else {
+            panic!("a sig frame");
+        };
+        assert!(!sig.sm && !sig.sd);
+        let snap = r#"{"op":"sig","t":"r","s":"00000000-0000-0000-0000-000000000001","snap":[{"u":"00000000-0000-0000-0000-000000000003","c":"00000000-0000-0000-0000-000000000002","sm":true},{"u":"00000000-0000-0000-0000-000000000004","c":"00000000-0000-0000-0000-000000000002","sd":true}]}"#;
+        let ServerFrame::Sig(sig) = serde_json::from_str(snap).unwrap() else {
+            panic!("a sig frame");
+        };
+        let seats = sig.snap.unwrap();
+        assert_eq!(
+            seats.iter().map(|e| (e.sm, e.sd)).collect::<Vec<_>>(),
+            [(true, false), (false, true)]
         );
     }
 

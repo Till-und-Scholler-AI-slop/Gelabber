@@ -7,6 +7,7 @@ import { page } from "vitest/browser";
 import { render } from "vitest-browser-react";
 
 import "../index.css";
+import { formatUntil } from "../i18n/format.ts";
 import type { Member, ServerDetail, ServerRole } from "../servers/types.ts";
 import { contrast, derivedColors, ROLE_HEX } from "../theme/model.ts";
 import { BUILTIN_THEMES } from "../theme/presets.ts";
@@ -129,6 +130,29 @@ describe("member list roles", () => {
       nameOf("Ada").querySelector(".member-owner")?.getAttribute("title"),
     ).toBe("Inhaber");
     expect(nameOf("Bob").querySelector(".member-owner")).toBeNull();
+  });
+
+  // GEL-113: moderators see whose timeout runs, and until when.
+  it("marks a member with a running timeout", async () => {
+    const until = new Date(Date.now() + 60 * 60_000).toISOString();
+    const mark = `Auszeit bis ${formatUntil(until)}`;
+    await show(
+      [
+        member("Ada"),
+        { ...member("Bob"), timeout_until: until },
+        { ...member("Cy"), timeout_until: "2000-01-01T00:00:00Z" },
+      ],
+      [],
+    );
+    await expect
+      .element(page.getByRole("button", { name: `Profil von Bob, ${mark}` }))
+      .toBeVisible();
+    expect(
+      nameOf("Bob").querySelector(".member-timeout")?.getAttribute("title"),
+    ).toBe(mark);
+    // An end that has passed means nothing.
+    expect(nameOf("Cy").querySelector(".member-timeout")).toBeNull();
+    expect(nameOf("Ada").querySelector(".member-timeout")).toBeNull();
   });
 
   it.each(BUILTIN_THEMES.map((theme) => [theme.id, theme] as const))(

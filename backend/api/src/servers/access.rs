@@ -192,13 +192,13 @@ async fn publish_detail(state: &AppState, server_id: Uuid, delta: serde_json::Va
     }
 }
 
-/// Everyone in the server who holds `permission`: the owner, plus every
-/// member whose base role or custom roles grant it. By join order. Nobody
-/// in a blocked server.
+/// Everyone in the server who holds one of the flags in `any`: the owner,
+/// plus every member whose base role or custom roles grant one. By join
+/// order. Nobody in a blocked server.
 pub async fn holders<'e, E: sqlx::Executor<'e, Database = sqlx::Postgres>>(
     db: E,
     server_id: Uuid,
-    permission: Permission,
+    any: impl Into<Permissions>,
 ) -> Result<Vec<Uuid>, ApiError> {
     Ok(sqlx::query_scalar(
         "SELECT m.user_id FROM server_members m JOIN servers s ON s.id = m.server_id \
@@ -207,7 +207,7 @@ pub async fn holders<'e, E: sqlx::Executor<'e, Database = sqlx::Postgres>>(
          ORDER BY m.joined_at, m.user_id",
     )
     .bind(server_id)
-    .bind(permission as i32)
+    .bind(any.into().bits())
     .fetch_all(db)
     .await?)
 }

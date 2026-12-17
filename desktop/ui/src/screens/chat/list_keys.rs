@@ -588,6 +588,7 @@ mod tests {
                         .and_then(|p| p.as_array_mut())
                     {
                         list.push(json!("send_messages"));
+                        list.push(json!("add_reactions"));
                     }
                     Some(reply)
                 }
@@ -846,6 +847,7 @@ mod tests {
                     .and_then(|p| p.as_array_mut())
                 {
                     list.push(json!("send_messages"));
+                    list.push(json!("add_reactions"));
                 }
                 Some(reply)
             }

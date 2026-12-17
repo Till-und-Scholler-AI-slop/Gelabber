@@ -383,6 +383,10 @@ summary {
   color: var(--lr-text);
   font-weight: 600;
 }
+/* A pause of joins (GEL-157): the same strip in the warning colour. */
+.lr-joins-pause-banner {
+  background: color-mix(in srgb, var(--lr-warning) 14%, var(--lr-bg));
+}
 /* A conversation header names its server only on a phone, where the rail
    is out of sight. */
 .lr-channel-title {
@@ -2009,6 +2013,13 @@ html[data-reduced-motion="true"] .gel-avatar.is-speaking::after {
   margin-inline-start: 4px;
   vertical-align: -0.1em;
   color: var(--lr-warning);
+}
+/* A running timeout after the name (GEL-113). */
+.member-timeout {
+  display: inline-flex;
+  margin-inline-start: 4px;
+  vertical-align: -0.1em;
+  color: var(--lr-muted);
 }
 .member-description strong > small {
   font-size: 11px;

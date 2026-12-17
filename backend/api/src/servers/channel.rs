@@ -34,6 +34,7 @@ use crate::path::Id;
 use crate::state::AppState;
 
 use super::access;
+use super::audit::{self, Action, Changes, Entry};
 use super::membership::{self, Membership};
 use super::permissions::Permission;
 use super::roles;
@@ -743,6 +744,13 @@ async fn create_category(
     let category = get_category(&mut *tx, created.id)
         .await?
         .ok_or(ApiError::NotFound)?;
+    audit::record(
+        &mut tx,
+        server_id,
+        user.id,
+        Entry::new(Action::CategoryCreate).target(category.id, &category.name),
+    )
+    .await?;
     tx.commit().await?;
     info!(server_id = %server_id, category_id = %category.id, limited = category.limited, send_limited = category.send_limited, "category created");
     access::publish_changed(&state, server_id).await;
@@ -787,6 +795,37 @@ async fn update_category(
     .fetch_optional(&mut *tx)
     .await?
     .ok_or(ApiError::NotFound)?;
+    let changes = Changes::default()
+        .field("name", &current.name, &updated.name)
+        .field("limited", current.limited, updated.limited)
+        .field("send_limited", current.send_limited, updated.send_limited);
+    let changes = names_changed(
+        &mut tx,
+        changes,
+        "roles",
+        ROLE_NAMES,
+        &current.role_ids,
+        &updated.role_ids,
+    )
+    .await?;
+    let changes = names_changed(
+        &mut tx,
+        changes,
+        "send_roles",
+        ROLE_NAMES,
+        &current.send_role_ids,
+        &updated.send_role_ids,
+    )
+    .await?;
+    audit::record(
+        &mut tx,
+        server_id,
+        user.id,
+        Entry::new(Action::CategoryUpdate)
+            .target(category_id, &updated.name)
+            .changes(changes),
+    )
+    .await?;
     tx.commit().await?;
     if updated != current {
         info!(server_id = %server_id, category_id = %category_id, limited = updated.limited, send_limited = updated.send_limited, "category changed");
@@ -807,7 +846,7 @@ async fn delete_category(
     // Locked so a channel created in it meanwhile does not lose it between
     // reading its lists and the insert.
     let mut tx = membership::lock_server(&state.db, server_id, true).await?;
-    let (member, _) = category_for_conn(&mut tx, category_id, user.id).await?;
+    let (member, category) = category_for_conn(&mut tx, category_id, user.id).await?;
     member.require(Permission::ManageChannels)?;
     // Channels stay (category_id → NULL via the foreign key) with their own
     // role lists; only the category's go.
@@ -815,6 +854,13 @@ async fn delete_category(
         .bind(category_id)
         .execute(&mut *tx)
         .await?;
+    audit::record(
+        &mut tx,
+        server_id,
+        user.id,
+        Entry::new(Action::CategoryDelete).target(category_id, &category.name),
+    )
+    .await?;
     tx.commit().await?;
     info!(server_id = %server_id, category_id = %category_id, "category deleted");
     access::publish_changed(&state, server_id).await;
@@ -874,6 +920,13 @@ async fn apply_category_access(
     }
     let after = access::snapshot(&mut tx, server_id).await?;
     access::after_change(&state, server_id, &before, &after).await?;
+    audit::record(
+        &mut tx,
+        server_id,
+        user.id,
+        Entry::new(Action::CategorySync).target(category_id, &category.name),
+    )
+    .await?;
     tx.commit().await?;
     info!(server_id = %server_id, category_id = %category_id, channels = channels.len(), limited = category.limited, send_limited = category.send_limited, "category access applied");
     access::announce(&state, server_id).await;
@@ -900,7 +953,16 @@ async fn create_channel(
     let lists = touched.resolve(|_| Setting::Open)?;
 
     if !any && category_id.is_none() {
-        let channel = insert_channel(&state.db, server_id, category_id, &name, kind).await?;
+        let mut tx = state.db.begin().await?;
+        let channel = insert_channel(&mut *tx, server_id, category_id, &name, kind).await?;
+        audit::record(
+            &mut tx,
+            server_id,
+            user.id,
+            Entry::new(Action::ChannelCreate).target(channel.id, &channel.name),
+        )
+        .await?;
+        tx.commit().await?;
         info!(server_id = %server_id, channel_id = %channel.id, kind = kind.name(), "channel created");
         access::publish_changed(&state, server_id).await;
         return Ok((StatusCode::CREATED, Json(channel)).into_response());
@@ -928,6 +990,13 @@ async fn create_channel(
     let channel = get(&mut *tx, created.id).await?.ok_or(ApiError::NotFound)?;
     let after = access::snapshot(&mut tx, server_id).await?;
     access::after_change(&state, server_id, &before, &after).await?;
+    audit::record(
+        &mut tx,
+        server_id,
+        user.id,
+        Entry::new(Action::ChannelCreate).target(channel.id, &channel.name),
+    )
+    .await?;
     tx.commit().await?;
     info!(server_id = %server_id, channel_id = %channel.id, kind = kind.name(), limited = channel.limited, members = channel.member_ids.len(), send_limited = channel.send_limited, "channel created");
     access::announce(&state, server_id).await;
@@ -966,6 +1035,18 @@ async fn update_channel(
     } else {
         state.db.begin().await?
     };
+    // The channel as this change finds it, for the audit entry. The lock is
+    // the one the update below takes, held from here so a concurrent rename
+    // cannot slip in between.
+    let old = sqlx::query_as::<_, Channel>(concat!(
+        "SELECT ",
+        channel_columns!(),
+        " FROM channels c WHERE c.id = $1 FOR NO KEY UPDATE OF c"
+    ))
+    .bind(channel_id)
+    .fetch_optional(&mut *tx)
+    .await?
+    .ok_or(ApiError::NotFound)?;
     let before = if any {
         // Again inside the lock: the caller's access and the lists may have
         // changed.
@@ -1002,6 +1083,53 @@ async fn update_channel(
         let after = access::snapshot(&mut tx, server_id).await?;
         access::after_change(&state, server_id, before, &after).await?;
     }
+    let mut changes = Changes::default()
+        .field("name", &old.name, &updated.name)
+        .field("limited", old.limited, updated.limited)
+        .field("send_limited", old.send_limited, updated.send_limited);
+    if old.category_id != updated.category_id {
+        changes = changes.field(
+            "category",
+            category_name(&mut tx, old.category_id).await?,
+            category_name(&mut tx, updated.category_id).await?,
+        );
+    }
+    let changes = names_changed(
+        &mut tx,
+        changes,
+        "roles",
+        ROLE_NAMES,
+        &old.role_ids,
+        &updated.role_ids,
+    )
+    .await?;
+    let changes = names_changed(
+        &mut tx,
+        changes,
+        "send_roles",
+        ROLE_NAMES,
+        &old.send_role_ids,
+        &updated.send_role_ids,
+    )
+    .await?;
+    let changes = names_changed(
+        &mut tx,
+        changes,
+        "members",
+        USER_NAMES,
+        &old.member_ids,
+        &updated.member_ids,
+    )
+    .await?;
+    audit::record(
+        &mut tx,
+        server_id,
+        user.id,
+        Entry::new(Action::ChannelUpdate)
+            .target(channel_id, &updated.name)
+            .changes(changes),
+    )
+    .await?;
     tx.commit().await?;
     if before.is_some() {
         info!(server_id = %server_id, channel_id = %channel_id, limited = updated.limited, roles = updated.role_ids.len(), members = updated.member_ids.len(), send_limited = updated.send_limited, send_roles = updated.send_role_ids.len(), "channel access changed");
@@ -1020,7 +1148,7 @@ async fn delete_channel(
     let (_, channel) = channel_for(&state.db, channel_id, user.id).await?;
     let server_id = channel.server_id.ok_or(ApiError::NotFound)?;
     let mut tx = membership::lock_server(&state.db, server_id, true).await?;
-    let (member, _) = channel_for_conn(&mut tx, channel_id, user.id).await?;
+    let (member, channel) = channel_for_conn(&mut tx, channel_id, user.id).await?;
     member.require(Permission::ManageChannels)?;
     state.gateway.revoke_channel(server_id, channel_id).await?;
 
@@ -1034,6 +1162,13 @@ async fn delete_channel(
         .bind(channel_id)
         .execute(&mut *tx)
         .await?;
+    audit::record(
+        &mut tx,
+        server_id,
+        user.id,
+        Entry::new(Action::ChannelDelete).target(channel_id, &channel.name),
+    )
+    .await?;
     tx.commit().await?;
     state.gateway.drop_channel_log(channel_id).await;
     state
@@ -1043,6 +1178,52 @@ async fn delete_channel(
     info!(server_id = %member.server.id, channel_id = %channel_id, "channel deleted");
     access::publish_channel_deleted(&state, server_id, channel_id).await;
     Ok(StatusCode::NO_CONTENT)
+}
+
+/// Role names for the audit log, by id (`$1`).
+const ROLE_NAMES: &str =
+    "SELECT name FROM server_roles WHERE id = ANY($1) ORDER BY lower(name), id";
+/// Member names likewise.
+const USER_NAMES: &str = "SELECT name FROM users WHERE id = ANY($1) ORDER BY lower(name), id";
+
+/// `changes` with `field` when the ids `old` and `new` (both sorted) differ,
+/// as the names `sql` reads for them, so the entry outlives what it names.
+async fn names_changed(
+    db: &mut PgConnection,
+    changes: Changes,
+    field: &str,
+    sql: &'static str,
+    old: &[Uuid],
+    new: &[Uuid],
+) -> Result<Changes, ApiError> {
+    if old == new {
+        return Ok(changes);
+    }
+    let old: Vec<String> = sqlx::query_scalar(sql)
+        .bind(old)
+        .fetch_all(&mut *db)
+        .await?;
+    let new: Vec<String> = sqlx::query_scalar(sql)
+        .bind(new)
+        .fetch_all(&mut *db)
+        .await?;
+    Ok(changes.field(field, old, new))
+}
+
+/// A category's name for the audit log; `None` for no category.
+async fn category_name(
+    db: &mut PgConnection,
+    category_id: Option<Uuid>,
+) -> Result<Option<String>, ApiError> {
+    let Some(category_id) = category_id else {
+        return Ok(None);
+    };
+    Ok(
+        sqlx::query_scalar("SELECT name FROM categories WHERE id = $1")
+            .bind(category_id)
+            .fetch_optional(db)
+            .await?,
+    )
 }
 
 /// Resolves a category to the caller's membership in its server. A category

@@ -1,6 +1,8 @@
-// `/s/$serverId/settings`: name, roles, invites, the directory, members,
-// bans, leave, transfer and delete. Open to every member; `serverSettingsSections`
-// says who sees which section and row; transfer and deletion need the owner.
+// `/s/$serverId/settings`: name, roles, invites, spam limits, the
+// directory, flagged messages, members, bans, the audit log, leave,
+// transfer and delete.
+// Open to every member; `serverSettingsSections` says who sees which
+// section and row; transfer and deletion need the owner.
 
 import { useNavigate, useParams, useRouterState } from "@tanstack/react-router";
 import {
@@ -23,10 +25,11 @@ import {
   avatarImageMessage,
   prepareAvatar,
 } from "../auth/avatarImage.ts";
-import { apiErrorMessage, fieldMessage } from "../auth/rules.ts";
+import { apiErrorMessage, fieldMessage, fieldMessages } from "../auth/rules.ts";
 import { useFormErrors } from "../auth/useFormErrors.ts";
 import { useT } from "../i18n/catalog.ts";
 import { common } from "../i18n/catalogs/common.ts";
+import { reports } from "../i18n/catalogs/reports.ts";
 import { serverSettings } from "../i18n/catalogs/serverSettings.ts";
 import { formatDate } from "../i18n/format.ts";
 import { Avatar } from "../components/Avatar.tsx";
@@ -46,10 +49,16 @@ import {
   MemberRolePicker,
 } from "../components/MemberRoles.tsx";
 import { SubmitButton } from "../components/SubmitButton.tsx";
+import { SearchIcon } from "../components/Icons.tsx";
+import { formatFull } from "../components/messageTime.ts";
 import { Badge } from "../components/ui/Badge.tsx";
 import { Button } from "../components/ui/Button.tsx";
+import { fieldDescription } from "../components/ui/fieldDescription.ts";
 import { FormField } from "../components/ui/FormField.tsx";
+import { Input } from "../components/ui/Input.tsx";
 import { Select } from "../components/ui/Select.tsx";
+import { useTooltip } from "../components/ui/Tooltip.tsx";
+import { Textarea } from "../components/ui/Textarea.tsx";
 import { CopyButton } from "../components/ui/CopyButton.tsx";
 import { InlineStatus } from "../components/ui/InlineStatus.tsx";
 import { useInlineStatus } from "../components/ui/useInlineStatus.ts";
@@ -57,10 +66,18 @@ import {
   useDirectoryStatus,
   useJoinRequestCount,
 } from "../discover/queries.ts";
-import { inviteUrl } from "../servers/api.ts";
+import { FlaggedMessages } from "../reports/FlaggedMessages.tsx";
+import { useFlagCount } from "../reports/queries.ts";
+import { ACCOUNT_AGE_DAYS, inviteUrl, WAIT_MINUTES } from "../servers/api.ts";
 import { copyText } from "../servers/clipboard.ts";
 import { inviteLine } from "../servers/inviteText.ts";
 import { lastChannelsFor, useLastChannel } from "../servers/lastChannel.ts";
+import {
+  inviteCodes,
+  visibleMembers,
+  type MemberSort,
+  type RoleFilter,
+} from "../servers/memberList.ts";
 import { can } from "../servers/permissions.ts";
 import { previewDetail, startPreview, usePreview } from "../servers/preview.ts";
 import { channelOrder } from "../servers/rows.ts";
@@ -69,20 +86,35 @@ import {
   useDeleteServer,
   useInvites,
   useLeaveServer,
+  useMemberJoins,
+  useRevokeAllInvites,
   useRevokeInvite,
+  useSaveServerSafety,
   useServer,
   useServerIcon,
+  useServerSafety,
   useTransferServer,
   useUnbanMember,
   useUpdateServer,
 } from "../servers/queries.ts";
-import { mayModerate } from "../servers/roles.ts";
-import { validateName } from "../servers/rules.ts";
+import { SELECTION_MAX, mayModerate, maySelect } from "../servers/roles.ts";
+import { safetyFormOf, safetyInput, validateName } from "../servers/rules.ts";
 import type { DirectoryLanguage } from "../discover/types.ts";
-import type { Invite, ServerDetail } from "../servers/types.ts";
+import type {
+  AccountAgeDays,
+  Invite,
+  Member,
+  MemberJoin,
+  ServerDetail,
+  ServerSafetyInput,
+  WaitMinutes,
+} from "../servers/types.ts";
 import { presenceOf, usePresenceStore } from "../ws/live.ts";
 import { sectionInView, type SectionJump } from "./sectionSpy.ts";
+import { AuditLog } from "./ServerAuditLog.tsx";
 import { JoinRequestQueue, ListingSettingsPanel } from "./ServerDirectory.tsx";
+import { MemberSelectionBar } from "./MemberSelection.tsx";
+import { PruneMembersButton } from "./PruneMembers.tsx";
 import { RolesEditor } from "./ServerRoles.tsx";
 import { SettingsCloseButton } from "./SettingsClose.tsx";
 import { serverSettingsFallback } from "./settingsClose.ts";
@@ -117,10 +149,13 @@ const SECTION_LABEL = {
   allgemein: "section.general",
   rollen: "section.roles",
   einladungen: "section.invites",
+  sicherheit: "section.safety",
   mitglieder: "section.members",
   sperren: "section.bans",
+  protokoll: "section.audit",
   gefahrenzone: "section.danger",
   verzeichnis: "section.directory",
+  gemeldet: "section.flags",
 } as const satisfies Record<SectionId, string>;
 
 const sectionId = (id: SectionId) => `server-settings-${id}`;
@@ -264,6 +299,21 @@ function Settings({ server }: { server: ServerDetail }) {
   const [current, jump] = useCurrentSection(sections, scroller, nav);
   // Only read here: the queue in the section loads it, `jq` keeps it current.
   const { data: requestCount } = useJoinRequestCount(server.id, false);
+  const tr = useT(reports);
+  // Read with the list in its section, like the requests.
+  const flagCount = useFlagCount(server, false);
+  /** What waits in a section, as its anchor's count and how it is read. */
+  const waiting: Partial<Record<SectionId, { n: number; label: string }>> = {
+    verzeichnis: requestCount
+      ? {
+          n: requestCount,
+          label: t("joinRequests.count", { count: requestCount }),
+        }
+      : undefined,
+    gemeldet: flagCount
+      ? { n: flagCount, label: tr("flags.count", { count: flagCount }) }
+      : undefined,
+  };
   const userId = useUserId();
   const lastChannel = useLastChannel(
     (s) => lastChannelsFor(s.byUser, userId)[server.id],
@@ -272,7 +322,8 @@ function Settings({ server }: { server: ServerDetail }) {
     <div className="settings-screen">
       <header className="lr-channel-header settings-header">
         <h1>
-          {t("title")}
+          {/* The server menu's word for this page (ChannelSidebar). */}
+          {t(can(server, "manage_server") ? "title" : "membersTitle")}
           <span className="settings-header-context"> · {server.name}</span>
         </h1>
         <SettingsCloseButton
@@ -297,12 +348,10 @@ function Settings({ server }: { server: ServerDetail }) {
               }}
             >
               {t(SECTION_LABEL[id])}
-              {id === "verzeichnis" && requestCount ? (
+              {waiting[id] ? (
                 <Badge tone="count">
-                  <span aria-hidden="true">{requestCount}</span>
-                  <span className="sr-only">
-                    {t("joinRequests.count", { count: requestCount })}
-                  </span>
+                  <span aria-hidden="true">{waiting[id].n}</span>
+                  <span className="sr-only">{waiting[id].label}</span>
                 </Badge>
               ) : null}
             </a>
@@ -312,6 +361,7 @@ function Settings({ server }: { server: ServerDetail }) {
           {shows("allgemein") ? <NameSection server={server} /> : null}
           {shows("rollen") ? <RolesSection server={server} /> : null}
           {shows("einladungen") ? <InvitesSection server={server} /> : null}
+          {shows("sicherheit") ? <SafetySection server={server} /> : null}
           {shows("verzeichnis") && directory ? (
             directory.enabled ? (
               <DirectorySection
@@ -323,11 +373,21 @@ function Settings({ server }: { server: ServerDetail }) {
               <Section id="verzeichnis" hint={t("directory.off")} />
             )
           ) : null}
+          {shows("gemeldet") ? (
+            <Section id="gemeldet">
+              <FlaggedMessages server={server} />
+            </Section>
+          ) : null}
           <MembersSection
             server={server}
             onManageRoles={() => jump("rollen")}
           />
           {shows("sperren") ? <BansSection server={server} /> : null}
+          {shows("protokoll") ? (
+            <Section id="protokoll" hint={t("audit.hint")}>
+              <AuditLog server={server} />
+            </Section>
+          ) : null}
           {shows("gefahrenzone") ? <DangerSection server={server} /> : null}
         </div>
       </div>
@@ -688,6 +748,221 @@ function InviteRow({
   );
 }
 
+/** Sicherheit (GEL-154): the mention limit and the blocked words in names. */
+function SafetySection({ server }: { server: ServerDetail }) {
+  const t = useT(serverSettings);
+  const { data, error, isFetching, refetch } = useServerSafety(server.id, true);
+  return (
+    <Section id="sicherheit">
+      {data ? (
+        <SafetyForm server={server} saved={data} />
+      ) : error ? (
+        <LoadError
+          message={t("safety.loadFailed")}
+          pending={isFetching}
+          onRetry={() => void refetch()}
+        />
+      ) : (
+        <p className="settings-hint">{t("safety.loading")}</p>
+      )}
+    </Section>
+  );
+}
+
+function SafetyForm({
+  server,
+  saved,
+}: {
+  server: ServerDetail;
+  saved: ServerSafetyInput;
+}) {
+  const t = useT(serverSettings);
+  const tc = useT(common);
+  const ids = useId();
+  const formRef = useRef<HTMLFormElement>(null);
+  const [form, setForm] = useState(() => safetyFormOf(saved));
+  const { errors, clearField, setFields, fromError } = useFormErrors(formRef);
+  const save = useSaveServerSafety(server.id);
+  const status = useInlineStatus();
+  const parsed = safetyInput(form);
+  const dirty =
+    parsed.errors !== undefined ||
+    parsed.input.mention_limit !== saved.mention_limit ||
+    parsed.input.blocked_name_words.join("\n") !==
+      saved.blocked_name_words.join("\n") ||
+    form.wait_minutes !== saved.wait_minutes ||
+    form.min_account_age_days !== saved.min_account_age_days;
+  const unchanged = !dirty && !save.isPending && !status.status;
+  const unchangedId = `${ids}-unchanged`;
+  const wordsId = `${ids}-words`;
+  const wordsError = errors.fields.blocked_name_words;
+  const wordsHint = t("safety.blockedWordsHint");
+
+  const edit = <K extends keyof typeof form>(
+    field: K,
+    value: (typeof form)[K],
+  ) => {
+    setForm((current) => ({ ...current, [field]: value }));
+    clearField(field);
+  };
+
+  const onSubmit = (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    if (parsed.errors) {
+      setFields(fieldMessages(parsed.errors));
+      return;
+    }
+    status.clear();
+    save.mutate(parsed.input, {
+      // The words as stored: trimmed, lower-case, each once.
+      onSuccess: (answer) => {
+        setForm(safetyFormOf(answer));
+        status.show({ tone: "success", message: tc("saved") });
+      },
+      onError: fromError,
+    });
+  };
+
+  return (
+    <form
+      ref={formRef}
+      onSubmit={onSubmit}
+      noValidate
+      className="settings-form"
+    >
+      <Field
+        id={`${ids}-mentions`}
+        label={t("safety.mentionLimit")}
+        hint={t("safety.mentionLimitHint")}
+        type="text"
+        inputMode="numeric"
+        value={form.mention_limit}
+        onChange={(event) => edit("mention_limit", event.target.value)}
+        error={errors.fields.mention_limit}
+      />
+      <FormField
+        id={wordsId}
+        label={t("safety.blockedWords")}
+        hint={wordsHint}
+        error={wordsError}
+      >
+        <Textarea
+          id={wordsId}
+          rows={5}
+          value={form.blocked_name_words}
+          onChange={(event) => edit("blocked_name_words", event.target.value)}
+          invalid={Boolean(wordsError)}
+          aria-describedby={fieldDescription(wordsId, {
+            error: wordsError,
+            hint: wordsHint,
+          })}
+          spellCheck={false}
+          autoCapitalize="none"
+          className="resize-y"
+        />
+      </FormField>
+      <SafetyChoice
+        id={`${ids}-wait`}
+        label={t("safety.waitMinutes")}
+        hint={t("safety.waitMinutesHint")}
+        choices={WAIT_MINUTES.map((value) => ({
+          value,
+          label: t(WAIT_LABEL[value]),
+        }))}
+        value={form.wait_minutes}
+        onChange={(value) => edit("wait_minutes", value)}
+        error={errors.fields.wait_minutes}
+      />
+      <SafetyChoice
+        id={`${ids}-age`}
+        label={t("safety.accountAge")}
+        hint={t("safety.accountAgeHint")}
+        choices={ACCOUNT_AGE_DAYS.map((value) => ({
+          value,
+          label: t(AGE_LABEL[value]),
+        }))}
+        value={form.min_account_age_days}
+        onChange={(value) => edit("min_account_age_days", value)}
+        error={errors.fields.min_account_age_days}
+      />
+      <FormError message={errors.form} reference={errors.reference} />
+      <div className="settings-actions">
+        <SubmitButton
+          pending={save.isPending}
+          pendingLabel={t("general.saving")}
+          disabled={!dirty}
+          aria-describedby={unchanged ? unchangedId : undefined}
+        >
+          {tc("save")}
+        </SubmitButton>
+        {unchanged ? (
+          <span id={unchangedId} className="settings-hint">
+            {t("general.unchanged")}
+          </span>
+        ) : null}
+        <InlineStatus status={status.status} />
+      </div>
+    </form>
+  );
+}
+
+const WAIT_LABEL = {
+  5: "safety.wait5",
+  10: "safety.wait10",
+  60: "safety.wait60",
+  1440: "safety.wait1440",
+} as const satisfies Record<WaitMinutes, keyof typeof serverSettings.de>;
+
+const AGE_LABEL = {
+  1: "safety.age1",
+  7: "safety.age7",
+} as const satisfies Record<AccountAgeDays, keyof typeof serverSettings.de>;
+
+/** A Sicherheit setting that is off or one of a few values (GEL-157). */
+function SafetyChoice<T extends number>({
+  id,
+  label,
+  hint,
+  choices,
+  value,
+  onChange,
+  error,
+}: {
+  id: string;
+  label: string;
+  hint: string;
+  choices: { value: T; label: string }[];
+  value: T | null;
+  onChange: (value: T | null) => void;
+  error?: string;
+}) {
+  const t = useT(serverSettings);
+  return (
+    <FormField id={id} label={label} hint={hint} error={error}>
+      <Select
+        id={id}
+        value={value === null ? "" : String(value)}
+        invalid={Boolean(error)}
+        aria-describedby={fieldDescription(id, { error, hint })}
+        onChange={(event) =>
+          onChange(
+            choices.find(
+              (choice) => String(choice.value) === event.target.value,
+            )?.value ?? null,
+          )
+        }
+      >
+        <option value="">{t("safety.off")}</option>
+        {choices.map((choice) => (
+          <option key={choice.value} value={String(choice.value)}>
+            {choice.label}
+          </option>
+        ))}
+      </Select>
+    </FormField>
+  );
+}
+
 /** The owner's listing, then the join requests for everyone who answers. */
 function DirectorySection({
   server,
@@ -708,6 +983,22 @@ function DirectorySection({
   );
 }
 
+const SORT_LABEL = {
+  oldest: "members.sortOldest",
+  newest: "members.sortNewest",
+  name: "members.sortName",
+} as const satisfies Record<MemberSort, string>;
+
+const VIA_LABEL = {
+  directory: "members.viaDirectory",
+  request: "members.viaRequest",
+  created: "members.viaCreated",
+} as const;
+
+/** The role select's value: "all", "none" or a role id. */
+const roleFilter = (value: string): RoleFilter =>
+  value === "all" || value === "none" ? value : { roleId: value };
+
 function MembersSection({
   server,
   onManageRoles,
@@ -720,45 +1011,230 @@ function MembersSection({
   const manage = can(server, "manage_server");
   const moderate = can(server, "moderate_members");
   const me = useSession((s) => s.user?.id);
+  // How each member joined: moderators only (GEL-166). A disabled query
+  // still answers from its cache, so a role preview or a lost right must
+  // not show what was loaded before.
+  const { data: cachedJoins } = useMemberJoins(server.id, moderate);
+  const joins = moderate ? cachedJoins : undefined;
+  const [search, setSearch] = useState("");
+  const [sort, setSort] = useState<MemberSort>("oldest");
+  const [pickedRole, setRole] = useState("all");
+  const [pickedInvite, setInvite] = useState("");
+  const codes = joins ? inviteCodes(server.members, joins) : [];
+  // A role deleted or a code no member holds any more: everyone again.
+  const role =
+    pickedRole === "all" ||
+    pickedRole === "none" ||
+    server.roles.some((r) => r.id === pickedRole)
+      ? pickedRole
+      : "all";
+  const invite = codes.includes(pickedInvite) ? pickedInvite : "";
+  const shown = visibleMembers(server.members, joins, {
+    search,
+    sort,
+    role: roleFilter(role),
+    invite: invite || null,
+  });
+  const joinOf = new Map(joins?.map((join) => [join.user_id, join]));
+  const id = useId();
+  // Whose name holds one of the server's blocked words (GEL-154).
+  const { data: safety } = useServerSafety(server.id, manage || moderate);
+  const flagged = new Set(safety?.flagged_members);
+  // Selected user ids (GEL-121). Only members still here and still
+  // selectable count, so one who left or rose above the caller drops out.
+  const [selected, setSelected] = useState<ReadonlySet<string>>(new Set());
+  const selectable = (member: Member) => maySelect(server, me ?? "", member);
+  const chosen = server.members.filter(
+    (member) => selected.has(member.user_id) && selectable(member),
+  );
+  const toggle = (userId: string) =>
+    setSelected((current) => {
+      const next = new Set(current);
+      if (!next.delete(userId)) next.add(userId);
+      return next;
+    });
+  const selects = server.members.some(selectable);
   return (
     <Section
       id="mitglieder"
       title={t("members.title", { count: server.members.length })}
       hint={manage ? t("members.hint") : undefined}
     >
-      <ul className="server-settings-list">
-        {server.members.map((member) => (
-          <li key={member.user_id} className="server-settings-row">
-            <PresenceAvatar
-              name={member.name}
-              url={member.avatar_url}
-              status={presenceOf(byServer, server.id, member.user_id)}
-            />
-            <span className="server-settings-row__name">{member.name}</span>
-            {member.role === "owner" ? (
-              <Badge tone="accent">{t("members.owner")}</Badge>
-            ) : (
-              <>
-                <MemberRoleChips server={server} member={member} />
-                {manage ? (
-                  <MemberRolePicker
-                    server={server}
-                    member={member}
-                    onManage={onManageRoles}
-                  />
-                ) : null}
-              </>
-            )}
-            {moderate && !mayModerate(server, me ?? "", member) ? (
-              // No "…" here: keep its column, so the badge and chips line up.
-              <span className="server-settings-row__menu-slot" aria-hidden />
-            ) : (
-              <MemberActionsMenu server={server} member={member} />
-            )}
-          </li>
-        ))}
-      </ul>
+      <div className="server-settings-members-tools">
+        <div className="server-settings-search">
+          <SearchIcon size={16} aria-hidden="true" />
+          <Input
+            type="search"
+            aria-label={t("members.search")}
+            placeholder={t("members.search")}
+            value={search}
+            onChange={(event) => setSearch(event.target.value)}
+          />
+        </div>
+        <FormField id={`${id}-sort`} label={t("members.sort")}>
+          <Select
+            id={`${id}-sort`}
+            value={sort}
+            onChange={(event) => setSort(event.target.value as MemberSort)}
+          >
+            {(Object.keys(SORT_LABEL) as MemberSort[]).map((key) => (
+              <option key={key} value={key}>
+                {t(SORT_LABEL[key])}
+              </option>
+            ))}
+          </Select>
+        </FormField>
+        <FormField id={`${id}-role`} label={t("members.filterRole")}>
+          <Select
+            id={`${id}-role`}
+            value={role}
+            onChange={(event) => setRole(event.target.value)}
+          >
+            <option value="all">{t("members.filterAllRoles")}</option>
+            <option value="none">{t("members.filterNoRole")}</option>
+            {server.roles.map((r) => (
+              <option key={r.id} value={r.id}>
+                {r.name}
+              </option>
+            ))}
+          </Select>
+        </FormField>
+        {codes.length > 0 ? (
+          <FormField id={`${id}-invite`} label={t("members.filterInvite")}>
+            <Select
+              id={`${id}-invite`}
+              value={invite}
+              onChange={(event) => setInvite(event.target.value)}
+            >
+              <option value="">{t("members.filterAllInvites")}</option>
+              {codes.map((code) => (
+                <option key={code} value={code}>
+                  {code}
+                </option>
+              ))}
+            </Select>
+          </FormField>
+        ) : null}
+        {moderate ? <PruneMembersButton serverId={server.id} /> : null}
+      </div>
+      {selects ? (
+        <MemberSelectionBar
+          server={server}
+          chosen={chosen}
+          onClear={() => setSelected(new Set())}
+        />
+      ) : null}
+      {shown.length === 0 ? (
+        <p className="settings-hint">{t("members.noMatch")}</p>
+      ) : (
+        <ul className="server-settings-list">
+          {shown.map((member) => (
+            <li key={member.user_id} className="server-settings-row">
+              {selects ? (
+                <span className="server-settings-row__check">
+                  {selectable(member) ? (
+                    <input
+                      type="checkbox"
+                      className="ui-check"
+                      aria-label={t("members.select", { name: member.name })}
+                      checked={chosen.includes(member)}
+                      disabled={
+                        !chosen.includes(member) &&
+                        chosen.length >= SELECTION_MAX
+                      }
+                      onChange={() => toggle(member.user_id)}
+                    />
+                  ) : null}
+                </span>
+              ) : null}
+              <PresenceAvatar
+                name={member.name}
+                url={member.avatar_url}
+                status={presenceOf(byServer, server.id, member.user_id)}
+              />
+              <div className="server-settings-row__main">
+                <span className="server-settings-row__name">{member.name}</span>
+                <JoinedLine
+                  member={member}
+                  // Without the list (no right, loading, failed): no source.
+                  join={
+                    joins ? (joinOf.get(member.user_id) ?? null) : undefined
+                  }
+                />
+              </div>
+              {flagged.has(member.user_id) ? (
+                <Badge tone="warning">{t("members.flagged")}</Badge>
+              ) : null}
+              {member.role === "owner" ? (
+                <Badge tone="accent">{t("members.owner")}</Badge>
+              ) : (
+                <>
+                  <MemberRoleChips server={server} member={member} />
+                  {manage ? (
+                    <MemberRolePicker
+                      server={server}
+                      member={member}
+                      onManage={onManageRoles}
+                    />
+                  ) : null}
+                </>
+              )}
+              {moderate && !mayModerate(server, me ?? "", member) ? (
+                // No "…" here: keep its column, so the badge and chips line up.
+                <span className="server-settings-row__menu-slot" aria-hidden />
+              ) : (
+                <MemberActionsMenu server={server} member={member} />
+              )}
+            </li>
+          ))}
+        </ul>
+      )}
     </Section>
+  );
+}
+
+/**
+ * "Beigetreten am 03.05.2026", the exact time on hover and keyboard focus;
+ * for moderators also how: `join` is the member's entry, `null` for one
+ * who joined before sources were kept, `undefined` without the list.
+ */
+function JoinedLine({
+  member,
+  join,
+}: {
+  member: Member;
+  join: MemberJoin | null | undefined;
+}) {
+  const t = useT(serverSettings);
+  const tip = useTooltip({ label: formatFull(member.joined_at) });
+  const source =
+    join === undefined
+      ? null
+      : join === null
+        ? t("members.viaUnknown")
+        : join.via === "invite"
+          ? join.invited_by
+            ? t("members.viaInviteBy", {
+                code: join.invite_code,
+                name: join.invited_by.name,
+              })
+            : t("members.viaInvite", { code: join.invite_code })
+          : t(VIA_LABEL[join.via]);
+  return (
+    <span className="settings-hint">
+      <time
+        dateTime={member.joined_at}
+        tabIndex={0}
+        className="server-settings-joined"
+        {...tip.trigger}
+      >
+        {t("members.joined", {
+          date: formatDate(member.joined_at, { dateStyle: "medium" }),
+        })}
+      </time>
+      {tip.tooltip}
+      {source ? <> · {source}</> : null}
+    </span>
   );
 }
 
@@ -775,6 +1251,10 @@ function BansSection({ server }: { server: ServerDetail }) {
 
   return (
     <Section id="sperren" title={t("bans.title")} hint={t("bans.hint")}>
+      {/* A second account can still come in by a live link (GEL-121). */}
+      {can(server, "manage_server") && bans && bans.length > 0 ? (
+        <RevokeAllInvites serverId={server.id} />
+      ) : null}
       {isPending ? (
         <p className="settings-hint">{t("bans.loading")}</p>
       ) : error ? (
@@ -790,7 +1270,23 @@ function BansSection({ server }: { server: ServerDetail }) {
           {bans.map((ban) => (
             <li key={ban.user_id} className="server-settings-row">
               <PresenceAvatar name={ban.name} url={ban.avatar_url} status="x" />
-              <span className="server-settings-row__name">{ban.name}</span>
+              <div className="server-settings-row__main">
+                <span className="server-settings-row__name">{ban.name}</span>
+                <span className="settings-hint">
+                  <time dateTime={ban.banned_at}>
+                    {formatDate(ban.banned_at, { dateStyle: "medium" })}
+                  </time>
+                  {" · "}
+                  {ban.banned_by_name
+                    ? t("bans.bannedBy", { name: ban.banned_by_name })
+                    : t("bans.bannedByDeleted")}
+                </span>
+                {ban.reason ? (
+                  <span className="settings-hint server-settings-ban-reason">
+                    {t("bans.reason", { reason: ban.reason })}
+                  </span>
+                ) : null}
+              </div>
               <Button
                 size="sm"
                 onClick={async () => {
@@ -812,6 +1308,48 @@ function BansSection({ server }: { server: ServerDetail }) {
         </ul>
       )}
     </Section>
+  );
+}
+
+/** "Alle aktiven Einladungslinks widerrufen", after a question, and how
+ * many it revoked. */
+function RevokeAllInvites({ serverId }: { serverId: string }) {
+  const t = useT(serverSettings);
+  const revokeAll = useRevokeAllInvites(serverId);
+  const status = useInlineStatus();
+  const revoke = async () => {
+    if (
+      !(await confirmAction({
+        title: t("bans.revokeInvitesTitle"),
+        message: t("bans.revokeInvitesMessage"),
+        confirmLabel: t("bans.revokeInvitesConfirm"),
+      }))
+    )
+      return;
+    status.clear();
+    revokeAll.mutate(undefined, {
+      onSuccess: (count) =>
+        status.show({
+          tone: count > 0 ? "success" : "neutral",
+          message:
+            count > 0
+              ? t("bans.invitesRevoked", { count })
+              : t("bans.noInvites"),
+        }),
+    });
+  };
+  return (
+    <div className="settings-actions">
+      <Button
+        variant="danger-outline"
+        pending={revokeAll.isPending}
+        pendingLabel={t("bans.revokeInvites")}
+        onClick={() => void revoke()}
+      >
+        {t("bans.revokeInvites")}
+      </Button>
+      <InlineStatus status={status.status} />
+    </div>
   );
 }
 

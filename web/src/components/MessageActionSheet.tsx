@@ -4,11 +4,14 @@ import { useT } from "../i18n/catalog.ts";
 import { chat } from "../i18n/catalogs/chat.ts";
 import { common } from "../i18n/catalogs/common.ts";
 import {
+  BanIcon,
   CopyIcon,
+  FlagIcon,
   LinkIcon,
   PencilIcon,
   PlusIcon,
   ReplyIcon,
+  ShieldIcon,
   TrashIcon,
 } from "./Icons.tsx";
 import { Popover } from "./ui/Popover.tsx";
@@ -26,6 +29,13 @@ export type MessageActions = {
   copy?: () => void;
   /** The message's address, to send someone. */
   copyLink?: () => void;
+  /** To the server's moderators (GEL-136): someone else's message in a
+   * server channel. */
+  flag?: () => void;
+  /** To the operator: only someone else's message. */
+  report?: () => void;
+  /** A moderator bans the account of an author who left (GEL-121). */
+  banAuthor?: () => void;
   /** `skipConfirm` with Shift held, as on desktop. */
   remove?: (skipConfirm: boolean) => void;
 };
@@ -55,9 +65,9 @@ function moveFocus(event: KeyboardEvent<HTMLElement>) {
 
 /**
  * The entries: a row of quick reactions, then reply, edit, copy the text
- * and the link, and delete last. `mine` marks the reactions the viewer
- * already gave; picking one of those takes it back. Every entry closes the
- * menu through `onDone`.
+ * and the link, then flag, report, ban the author and delete last. `mine`
+ * marks the reactions the viewer already gave; picking one of those takes it
+ * back. Every entry closes the menu through `onDone`.
  */
 export function MessageActionItems({
   actions,
@@ -131,20 +141,33 @@ export function MessageActionItems({
       {row(t("row.edit"), <PencilIcon size={18} />, actions.edit)}
       {row(t("menu.copyText"), <CopyIcon size={18} />, actions.copy)}
       {row(t("link.copy"), <LinkIcon size={18} />, actions.copyLink)}
+      {actions.flag || actions.report || actions.banAuthor || actions.remove ? (
+        <hr className="lr-message-menu-divider" />
+      ) : null}
+      {row(t("menu.flag"), <ShieldIcon size={18} />, actions.flag)}
+      {row(t("menu.report"), <FlagIcon size={18} />, actions.report)}
+      {actions.banAuthor ? (
+        <button
+          type="button"
+          role="menuitem"
+          className="lr-message-menu-item is-danger"
+          onClick={run(actions.banAuthor)}
+        >
+          <BanIcon size={18} />
+          {t("menu.banAccount")}
+        </button>
+      ) : null}
       {actions.remove ? (
-        <>
-          <hr className="lr-message-menu-divider" />
-          <button
-            type="button"
-            role="menuitem"
-            className="lr-message-menu-item is-danger"
-            title={t("menu.deleteHint")}
-            onClick={(event) => run(() => actions.remove?.(event.shiftKey))()}
-          >
-            <TrashIcon size={18} />
-            {tc("delete")}
-          </button>
-        </>
+        <button
+          type="button"
+          role="menuitem"
+          className="lr-message-menu-item is-danger"
+          title={t("menu.deleteHint")}
+          onClick={(event) => run(() => actions.remove?.(event.shiftKey))()}
+        >
+          <TrashIcon size={18} />
+          {tc("delete")}
+        </button>
       ) : null}
     </div>
   );

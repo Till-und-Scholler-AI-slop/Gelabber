@@ -19,6 +19,7 @@ import { isPlainClick } from "../components/plainClick.ts";
 import { copyText } from "../servers/clipboard.ts";
 import { ownOrigin, parseAppLink } from "./appLinks.ts";
 import { emojiRuns, isJumbo } from "./emojiText.ts";
+import { confirmLeaving } from "./externalLinks.tsx";
 import { loadEmojiTitles, noTitle, useEmojiTitles } from "./emojiTitles.ts";
 import { parseMessage, type Block, type Inline } from "./markdown.ts";
 import { markMatches } from "./searchTerms.ts";
@@ -274,9 +275,10 @@ function rawMention(part: MentionPart): string {
   }
 }
 
-/** Web links open in a new tab. A mail link would leave an empty one, and
- * a page of this app opens in place on a plain click (GEL-310); a middle or
- * Ctrl click still gives it a tab of its own. */
+/** Web links open in a new tab, after asking when they lead to another
+ * site (GEL-161). A mail link would leave an empty one, and a page of this
+ * app opens in place on a plain click (GEL-310); a middle or Ctrl click
+ * still gives it a tab of its own. */
 function linkTarget(href: string, ctx: Ctx) {
   const inApp = ctx.origin ? parseAppLink(href, ctx.origin) : null;
   if (inApp)
@@ -287,7 +289,11 @@ function linkTarget(href: string, ctx: Ctx) {
       },
     };
   if (/^https?:/i.test(href))
-    return { target: "_blank", rel: "noopener noreferrer nofollow" };
+    return {
+      target: "_blank",
+      rel: "noopener noreferrer nofollow",
+      onClick: confirmLeaving,
+    };
   return {};
 }
 

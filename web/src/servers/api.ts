@@ -3,12 +3,17 @@
 import { api } from "../api/client.ts";
 import {
   isChannel,
+  isMemberJoin,
   isServer,
   isServerDetail,
   whole,
+  wholeAuditPage,
   wholeRows,
 } from "../api/wire.ts";
 import type {
+  AccountAgeDays,
+  AuditFilter,
+  AuditPage,
   Ban,
   Category,
   Channel,
@@ -18,16 +23,20 @@ import type {
   CreateRoleInput,
   Invite,
   InvitePreview,
+  JoinsPause,
   MemberRoles,
   RoleMembers,
   RoleMembersChange,
   Server,
   ServerDetail,
   ServerRole,
+  ServerSafety,
+  ServerSafetyInput,
   UpdateCategoryInput,
   UpdateChannelInput,
   UpdateRoleInput,
   UpdateServerInput,
+  WaitMinutes,
 } from "./types.ts";
 
 /** A server row the server answered with, whole, or the request fails. */
@@ -157,23 +166,245 @@ export const joinInvite = (code: string) =>
     method: "POST",
   }).then(wholeServer);
 
-export const kickMember = (serverId: string, userId: string) =>
+/** Who leaves the server, and why if the moderator said so. */
+export type Removal = { memberId: string; reason?: string };
+
+/** A blank reason is left out: the API stores none. */
+const removalBody = ({ memberId, reason }: Removal) => {
+  const why = reason?.trim();
+  return why ? { user_id: memberId, reason: why } : { user_id: memberId };
+};
+
+export const kickMember = (serverId: string, removal: Removal) =>
   api<null>(`/servers/${serverId}/kick`, {
+    method: "POST",
+    body: removalBody(removal),
+  });
+
+/** How far back a ban deletes the member's messages in the server, in
+ * seconds: none, the last hour, day or week (GEL-118). */
+export const DELETE_MESSAGES_SECONDS = [0, 3600, 86400, 604800] as const;
+export type DeleteMessagesSeconds = (typeof DELETE_MESSAGES_SECONDS)[number];
+
+export type BanInput = Removal & {
+  deleteMessagesSeconds: DeleteMessagesSeconds;
+};
+
+export const banMember = (
+  serverId: string,
+  { deleteMessagesSeconds, ...removal }: BanInput,
+) =>
+  api<null>(`/servers/${serverId}/ban`, {
+    method: "POST",
+    body: {
+      ...removalBody(removal),
+      delete_messages_seconds: deleteMessagesSeconds,
+    },
+  });
+
+/** The lengths a timeout may have, in seconds (GEL-113): 60 seconds,
+ * 5 and 10 minutes, an hour, a day, a week. */
+export const TIMEOUT_SECONDS = [60, 300, 600, 3600, 86400, 604800] as const;
+export type TimeoutSeconds = (typeof TIMEOUT_SECONDS)[number];
+
+/** Who gets a timeout, for how long, and why if the moderator said so. */
+export type Timeout = Removal & { seconds: TimeoutSeconds };
+
+/** Sets or replaces the member's timeout; answers its end. */
+export const timeoutMember = (
+  serverId: string,
+  { memberId, seconds, reason }: Timeout,
+) => {
+  const why = reason?.trim();
+  return api<{ timeout_until: string }>(
+    `/servers/${serverId}/members/${memberId}/timeout`,
+    { method: "PUT", body: why ? { seconds, reason: why } : { seconds } },
+  );
+};
+
+/** Ends the member's timeout now; also fine when none runs. */
+export const liftTimeout = (serverId: string, memberId: string) =>
+  api<null>(`/servers/${serverId}/members/${memberId}/timeout`, {
+    method: "DELETE",
+  });
+
+/** Several members at once (GEL-121), up to 50; the reason as for one. */
+export type BulkRemoval = { userIds: string[]; reason?: string };
+export type BulkBanInput = BulkRemoval & {
+  deleteMessagesSeconds: DeleteMessagesSeconds;
+};
+
+const bulkBody = ({ userIds, reason }: BulkRemoval) => {
+  const why = reason?.trim();
+  return why ? { user_ids: userIds, reason: why } : { user_ids: userIds };
+};
+
+/** Who was banned, and whom the server refused (owner, self, not ranked
+ * below the caller, no such account); both sorted. */
+export type BulkBanResult = { banned: string[]; refused: string[] };
+export type BulkKickResult = { kicked: string[]; refused: string[] };
+
+export const banMembers = (
+  serverId: string,
+  { deleteMessagesSeconds, ...removal }: BulkBanInput,
+) =>
+  api<BulkBanResult>(`/servers/${serverId}/bans`, {
+    method: "POST",
+    body: {
+      ...bulkBody(removal),
+      delete_messages_seconds: deleteMessagesSeconds,
+    },
+  });
+
+export const kickMembers = (serverId: string, removal: BulkRemoval) =>
+  api<BulkKickResult>(`/servers/${serverId}/kicks`, {
+    method: "POST",
+    body: bulkBody(removal),
+  });
+
+/** What a moderator set for a member's voice in the server (GEL-145). */
+export type VoiceMutes = { muted: boolean; deafened: boolean };
+
+/** Voice moderation (GEL-145) needs `moderate_members` and a rank above
+ * the member's. Takes the member's seat in the server's voice. */
+export const disconnectVoice = (serverId: string, userId: string) =>
+  api<null>(`/servers/${serverId}/voice/disconnect`, {
     method: "POST",
     body: { user_id: userId },
   });
 
-export const banMember = (serverId: string, userId: string) =>
-  api<null>(`/servers/${serverId}/ban`, {
+/** Moves the member's seat to `channelId`, a voice channel of the server. */
+export const moveVoice = (
+  serverId: string,
+  userId: string,
+  channelId: string,
+) =>
+  api<null>(`/servers/${serverId}/voice/move`, {
     method: "POST",
-    body: { user_id: userId },
+    body: { user_id: userId, channel_id: channelId },
   });
+
+/** Mutes or deafens the member for everyone, or lifts it; answers what
+ * holds now. */
+export const muteVoice = (
+  serverId: string,
+  userId: string,
+  change: Partial<VoiceMutes>,
+) =>
+  api<VoiceMutes>(`/servers/${serverId}/voice/mute`, {
+    method: "POST",
+    body: { user_id: userId, ...change },
+  });
+
+/** The voice channels the member may be moved to, the current one too. */
+export const voiceDestinations = (
+  serverId: string,
+  userId: string,
+  signal?: AbortSignal,
+) =>
+  api<{ channel_ids: string[] }>(
+    `/servers/${serverId}/voice/destinations?user_id=${encodeURIComponent(userId)}`,
+    { signal },
+  );
+
+/** The inactivity choices of "Remove inactive members" (GEL-126). */
+export const PRUNE_DAYS = [7, 30, 90] as const;
+export type PruneDays = (typeof PRUNE_DAYS)[number];
+/** Members inactive for `days`; holders of a custom role only with `roles`. */
+export type PruneInput = { days: PruneDays; roles: boolean };
+
+/** How many members `pruneMembers` would remove now. */
+export const countPrunable = (
+  serverId: string,
+  { days, roles }: PruneInput,
+  signal?: AbortSignal,
+) =>
+  api<{ count: number }>(
+    `/servers/${serverId}/prune?days=${days}&roles=${roles}`,
+    { signal },
+  );
+
+/** Removes them; a prune is a kick, so they may rejoin by invite. */
+export const pruneMembers = (serverId: string, input: PruneInput) =>
+  api<{ count: number }>(`/servers/${serverId}/prune`, {
+    method: "POST",
+    body: input,
+  });
+
+/** Needs `manage_server` or `moderate_members`; fifty entries a page. */
+export function auditPath(
+  serverId: string,
+  filter: AuditFilter,
+  before: number | undefined,
+): string {
+  const search = new URLSearchParams();
+  if (filter.actor) search.set("actor", filter.actor);
+  if (filter.kind) search.set("kind", filter.kind);
+  if (before !== undefined) search.set("before", String(before));
+  const query = search.toString();
+  return `/servers/${serverId}/audit${query ? `?${query}` : ""}`;
+}
+
+export const listAudit = (
+  serverId: string,
+  filter: AuditFilter,
+  before: number | undefined,
+  signal?: AbortSignal,
+): Promise<AuditPage> =>
+  api<unknown>(auditPath(serverId, filter, before), { signal }).then(
+    wholeAuditPage,
+  );
 
 export const listBans = (serverId: string, signal?: AbortSignal) =>
   api<Ban[]>(`/servers/${serverId}/bans`, { signal });
 
+/** How each member joined, for moderators (GEL-166); a member left out
+ * joined before v0.20. */
+export const listMemberJoins = (serverId: string, signal?: AbortSignal) =>
+  api<unknown>(`/servers/${serverId}/members/joins`, { signal }).then((rows) =>
+    wholeRows(rows, isMemberJoin, "member join"),
+  );
+
 export const unbanMember = (serverId: string, userId: string) =>
   api<null>(`/servers/${serverId}/bans/${userId}`, { method: "DELETE" });
+
+/** Needs `manage_server` or `moderate_members`. */
+export const getSafety = (serverId: string, signal?: AbortSignal) =>
+  api<ServerSafety>(`/servers/${serverId}/safety`, { signal });
+
+/** Needs `manage_server`. */
+export const putSafety = (serverId: string, input: ServerSafetyInput) =>
+  api<ServerSafety>(`/servers/${serverId}/safety`, {
+    method: "PUT",
+    body: input,
+  });
+
+/** The choices of Sicherheit's waiting period and account age (GEL-157). */
+export const WAIT_MINUTES = [
+  5, 10, 60, 1440,
+] as const satisfies readonly WaitMinutes[];
+export const ACCOUNT_AGE_DAYS = [
+  1, 7,
+] as const satisfies readonly AccountAgeDays[];
+
+/** How long a pause of joins lasts, in hours (GEL-157); `null` until a
+ * moderator resumes joins. */
+export const PAUSE_HOURS = [1, 6, 24, null] as const;
+export type PauseHours = (typeof PAUSE_HOURS)[number];
+export type PauseInput = { hours: PauseHours; dms: boolean };
+
+/** Needs `manage_server` or `moderate_members`; replaces a running pause
+ * and answers the new one. */
+export const pauseJoins = (serverId: string, input: PauseInput) =>
+  api<JoinsPause>(`/servers/${serverId}/joins-pause`, {
+    method: "PUT",
+    body: input,
+  });
+
+/** Needs `manage_server` or `moderate_members`; also fine when no pause
+ * runs. */
+export const resumeJoins = (serverId: string) =>
+  api<null>(`/servers/${serverId}/joins-pause`, { method: "DELETE" });
 
 /** Needs `manage_server`; the role lands after the others. */
 export const createRole = (serverId: string, input: CreateRoleInput) =>

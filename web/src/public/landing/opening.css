@@ -1,0 +1,287 @@
+/* The landing page's first scene (client/opening.ts): the offer, the app
+   under it, and the comparison of 720p with 4K that grows out of it. */
+
+.lp-opening {
+  --app: min(var(--wide), (100svh - 130px) * 1.6);
+}
+@media (max-height: 439px) {
+  .lp-opening {
+    --app: min(var(--wide), 760px);
+  }
+}
+.lp-column {
+  padding-top: clamp(36px, 8.4svh, 92px);
+}
+.lp-hero {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: end;
+  gap: clamp(20px, 3.4svh, 34px) 40px;
+  width: max(var(--width), var(--app));
+  margin: 0 auto;
+}
+.lp-hero h1 {
+  grid-column: 1 / -1;
+  font-size: clamp(2.7rem, min(8.2vw, 14.5svh), 9.4rem);
+  font-weight: 700;
+  letter-spacing: -0.042em;
+  line-height: 0.95;
+}
+.lp-hero p {
+  max-width: 31em;
+  color: var(--lr-muted);
+  font-size: clamp(1.06rem, 1.5vw, 1.3rem);
+  line-height: 1.45;
+}
+.lp-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+[data-app="none"] .lp-actions .lp-button {
+  background: var(--lr-accent);
+  color: var(--lr-accent-ink);
+}
+[data-app="none"] .lp-actions .lp-button-accent {
+  order: 1;
+  background: var(--quiet);
+  color: inherit;
+}
+.lp-app {
+  --focus: 1;
+  position: relative;
+  isolation: isolate;
+  width: var(--app);
+  margin: clamp(36px, 6.4svh, 68px) auto 0;
+  transform-origin: 50% 0;
+}
+/* What the Lives show, spread over the page around the app
+   (client/glow.ts). */
+.lp-glow {
+  position: absolute;
+  top: 0;
+  left: 0;
+  z-index: -1;
+  width: 100%;
+  height: calc(var(--app) / 1.6);
+  filter: blur(60px);
+  opacity: calc(0.12 + var(--focus) * 0.48);
+  pointer-events: none;
+}
+.lp-hint {
+  padding: 14px 0 0;
+  color: var(--lr-muted);
+  font-size: 15px;
+  text-align: center;
+}
+
+.lp-quality {
+  position: relative;
+  width: var(--width);
+  margin: 72px auto 0;
+  aspect-ratio: 16 / 9;
+  border-radius: 20px;
+  color: #fff;
+  user-select: none;
+  --split: 50%;
+  --said: 1;
+}
+.lp-quality[hidden] {
+  display: none;
+}
+.lp-quality-frame,
+.lp-quality-picture,
+.lp-quality-sharp,
+.lp-quality-soft {
+  position: absolute;
+  inset: 0;
+}
+.lp-quality-frame {
+  border-radius: inherit;
+  overflow: hidden;
+  cursor: ew-resize;
+  touch-action: pan-y;
+}
+.lp-quality-picture {
+  overflow: hidden;
+  background: #2a2a3d;
+}
+.lp-quality-soft {
+  clip-path: inset(0 calc(100% - var(--split)) 0 0);
+}
+.lp-quality :is(img, canvas) {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  max-width: none;
+  height: 100%;
+  object-fit: cover;
+}
+/* The text reads on the picture's sky whatever drives by. */
+.lp-quality::after {
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  background: linear-gradient(rgb(16 20 42 / 0.62), rgb(16 20 42 / 0) 58%);
+  content: "";
+  opacity: var(--said);
+  pointer-events: none;
+}
+.lp-quality-line {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: var(--split);
+  z-index: 2;
+  width: 2px;
+  margin-left: -1px;
+  background: #fff;
+  opacity: min(1, var(--said) * 8);
+}
+.lp-quality-line::after {
+  position: absolute;
+  top: 62%;
+  left: 50%;
+  width: 46px;
+  height: 46px;
+  border-radius: 50%;
+  background:
+    linear-gradient(#17191a, #17191a) 17px 50% / 2px 14px no-repeat,
+    linear-gradient(#17191a, #17191a) 22px 50% / 2px 14px no-repeat,
+    linear-gradient(#17191a, #17191a) 27px 50% / 2px 14px no-repeat,
+    #fff;
+  box-shadow: 0 4px 18px rgb(0 0 0 / 0.35);
+  content: "";
+  transform: translate(-50%, -50%);
+}
+/* The same line for the keyboard and for assistive technology. */
+.lp-quality input {
+  position: absolute;
+  top: 62%;
+  left: 0;
+  z-index: 3;
+  width: 100%;
+  height: 46px;
+  margin: 0;
+  opacity: 0;
+  pointer-events: none;
+}
+.lp-quality:has(input:focus-visible) .lp-quality-line::after {
+  outline: 3px solid var(--lr-accent);
+  outline-offset: 3px;
+}
+.lp-quality-text {
+  position: absolute;
+  top: clamp(32px, 11%, 120px);
+  left: calc((100vw - var(--width)) / 2);
+  z-index: 3;
+  max-width: 41rem;
+  opacity: var(--said);
+  pointer-events: none;
+  transform: translateY(calc((1 - var(--said)) * 28px));
+}
+.lp-quality-text a {
+  pointer-events: auto;
+}
+:root:not([data-motion]) .lp-quality-text {
+  left: clamp(20px, 4vw, 56px);
+}
+.lp-quality-text p {
+  max-width: 28em;
+  margin-top: 0.9em;
+  font-size: clamp(1.06rem, 1.5vw, 1.3rem);
+  line-height: 1.45;
+}
+.lp-quality-tag {
+  position: absolute;
+  top: 62%;
+  z-index: 3;
+  padding: 8px 14px;
+  border-radius: 10px;
+  background: rgb(12 14 24 / 0.78);
+  font-size: 16px;
+  font-weight: 700;
+  opacity: var(--said);
+  pointer-events: none;
+  transform: translateY(-50%);
+  white-space: nowrap;
+}
+.lp-quality-tag b {
+  margin-left: 6px;
+  font-weight: 450;
+}
+.lp-quality-low {
+  right: calc(100% - var(--split) + 34px);
+}
+.lp-quality-high {
+  left: calc(var(--split) + 34px);
+}
+.lp-quality-note {
+  position: absolute;
+  right: var(--gutter);
+  bottom: 20px;
+  left: var(--gutter);
+  z-index: 3;
+  font-size: 13px;
+  opacity: var(--said);
+  pointer-events: none;
+  text-align: center;
+  text-shadow: 0 1px 3px rgb(10 12 24 / 0.9);
+}
+:root:not([data-motion]) .lp-quality-note {
+  top: calc(100% + 10px);
+  bottom: auto;
+  color: var(--lr-muted);
+  text-shadow: none;
+}
+/* Without a script there is nothing to compare: the sharp picture stays. */
+:root:not([data-motion])
+  .lp-quality:not(:has(.lp-quality-soft [data-playing]))
+  :is(.lp-quality-line, .lp-quality-tag, .lp-quality-note, input) {
+  display: none;
+}
+
+[data-motion="on"] .lp-opening {
+  height: 430svh;
+  margin-top: calc(-1 * var(--bar));
+}
+[data-motion="on"] .lp-stage {
+  position: sticky;
+  top: 0;
+  height: 100svh;
+  overflow: clip;
+}
+[data-motion="on"] .lp-column {
+  padding-top: calc(var(--bar) + clamp(36px, 8.4svh, 92px));
+  perspective: calc(var(--app) * 1.4);
+  perspective-origin: 50% 62%;
+}
+/* The app starts in the window's lower half, cut off by its edge. A tall
+   window shows all of it at once. */
+@media (min-aspect-ratio: 1/1) {
+  [data-motion="on"] .lp-hero {
+    align-content: space-between;
+    min-height: calc(
+      54svh - var(--bar) - clamp(36px, 8.4svh, 92px) - clamp(36px, 6.4svh, 68px)
+    );
+  }
+}
+[data-motion="on"] .lp-quality {
+  position: absolute;
+  inset: 0;
+  width: auto;
+  margin: 0;
+  aspect-ratio: auto;
+  border-radius: 0;
+}
+[data-motion="on"] .lp-quality :is(img, canvas) {
+  inset: 0 auto auto 0;
+  width: var(--picture-width);
+  height: auto;
+  aspect-ratio: 16 / 9;
+  transform: var(--picture);
+  transform-origin: 0 0;
+}
+[data-motion="on"] .lp-quality:not([data-open]) {
+  pointer-events: none;
+}

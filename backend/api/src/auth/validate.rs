@@ -125,6 +125,33 @@ pub fn name(raw: &str, errors: &mut FieldErrors) -> Option<String> {
     Some(value.to_owned())
 }
 
+/// An account's display name: [`name`], and not one that ends with
+/// "(Operator)", the name of the operators' conversation (GEL-191), in any
+/// case and with any spacing: `reserved`. `current`, the account's name, is
+/// kept as it is, so a profile saved with an older such name still saves.
+pub fn display_name(raw: &str, current: Option<&str>, errors: &mut FieldErrors) -> Option<String> {
+    let value = name(raw, errors)?;
+    if current != Some(value.as_str()) && reserved_name(&value) {
+        errors.insert("name", "reserved");
+        return None;
+    }
+    Some(value)
+}
+
+/// Whether `name` ends with "(Operator)", read without case, whitespace and
+/// invisible characters (soft hyphen, zero-width space, joiners, BOM).
+fn reserved_name(name: &str) -> bool {
+    let folded: String = name
+        .chars()
+        .filter(|c| {
+            !c.is_whitespace()
+                && !matches!(c, '\u{ad}' | '\u{200b}'..='\u{200f}' | '\u{2060}'..='\u{2064}' | '\u{feff}')
+        })
+        .flat_map(char::to_lowercase)
+        .collect();
+    folded.ends_with("(operator)")
+}
+
 /// `None` (empty string) clears the avatar; otherwise an absolute `https://`
 /// URL — plain `http://` would be mixed content once the app sits behind
 /// TLS — or an uploaded avatar's own path (`crate::avatars`), which the
@@ -392,6 +419,35 @@ mod tests {
         assert_eq!(
             run(|e| name(&"x".repeat(NAME_MAX + 1), e)).1.get("name"),
             Some(&"too_long")
+        );
+    }
+
+    #[test]
+    fn display_names_cannot_pass_for_the_operators() {
+        for raw in [
+            "Gelabber (Operator)",
+            "  chat.example.org (operator) ",
+            "X(OPERATOR)",
+            "X \u{3000}( Operator )",
+            "X (Operator)\u{200b}",
+        ] {
+            assert_eq!(
+                run(|e| display_name(raw, None, e)).1.get("name"),
+                Some(&"reserved"),
+                "{raw:?}"
+            );
+        }
+        for raw in ["Operator", "(Operator) Ada", "Ada (Operatorin)", "Ada"] {
+            assert!(run(|e| display_name(raw, None, e)).1.is_empty(), "{raw:?}");
+        }
+        // An account that has such a name already keeps it.
+        let kept = run(|e| display_name("Ada (Operator)", Some("Ada (Operator)"), e));
+        assert_eq!(kept.0.as_deref(), Some("Ada (Operator)"));
+        assert!(kept.1.is_empty());
+        // The usual errors come first.
+        assert_eq!(
+            run(|e| display_name("  ", None, e)).1.get("name"),
+            Some(&"required")
         );
     }
 

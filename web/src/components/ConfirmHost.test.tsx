@@ -1,3 +1,4 @@
+import type { ReactNode } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 
@@ -9,6 +10,7 @@ import { ConfirmDialog } from "./ConfirmHost.tsx";
 function render(request: {
   title: string;
   message?: string;
+  details?: ReactNode;
   confirmLabel: string;
   tone?: "danger" | "neutral";
 }) {
@@ -37,6 +39,20 @@ describe("confirm dialog markup", () => {
     expect(describedBy).toBeTruthy();
     expect(html).toContain(`<p id="${describedBy}"`);
     expect(html).toContain("Es gibt kein Zurück.");
+  });
+
+  it("is described by its details as well, such as a link's address", () => {
+    const html = render({
+      title: "Gelabber verlassen?",
+      message: "Dieser Link führt zu einer anderen Website:",
+      details: <p>https://example.com/</p>,
+      confirmLabel: "Link öffnen",
+    });
+    const ids = /aria-describedby="([^"]+)"/.exec(html)![1]!.split(" ");
+    expect(ids).toHaveLength(2);
+    expect(html).toContain(
+      `<div id="${ids[1]}"><p>https://example.com/</p></div>`,
+    );
   });
 
   it("has no description reference without a message", () => {

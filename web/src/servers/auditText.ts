@@ -1,0 +1,310 @@
+// What an audit log entry (GEL-140) says: one sentence per action, from the
+// table below, and a line per changed field. An action or field this client
+// does not know, from a newer server, still reads as a sentence.
+
+import { translate, type Catalog, type ParamValue } from "../i18n/catalog.ts";
+import { serverSettings } from "../i18n/catalogs/serverSettings.ts";
+import { formatUntil } from "../i18n/format.ts";
+import { PERMISSIONS } from "./permissions.ts";
+import type { AuditEntry, AuditKind, AuditValue } from "./types.ts";
+
+type Key = keyof typeof serverSettings.de & string;
+type FieldKey = Extract<Key, `audit.field.${string}`>;
+type SentenceKey = Extract<Key, `audit.action.${string}`>;
+
+/** The kinds in the order the filter offers them. */
+export const AUDIT_KINDS = [
+  "member",
+  "role",
+  "category",
+  "channel",
+  "invite",
+  "server",
+  "message",
+] as const satisfies readonly AuditKind[];
+
+/** How a field's change reads. `value`: "old → new"; `set`: what was added
+ * and removed; `permissions`: the same with the permissions' labels;
+ * `order`: the new order. */
+type Field = {
+  label: FieldKey;
+  show?: "set" | "permissions" | "order";
+  /** The words for a string value, such as a colour's name. */
+  name?: (value: string) => string;
+  /** The words for a number, such as "1 Stunde" for 60 minutes. */
+  amount?: (value: number) => string;
+};
+
+type Action = {
+  /** `{actor}`, and `{user}` and `{target}` where the action has them. */
+  sentence: SentenceKey;
+  /** Picks the sentence by the new values of the changes; the fields it
+   * reads get no line of their own. */
+  pick?: {
+    fields: readonly string[];
+    sentence: (next: (field: string) => AuditValue | undefined) => SentenceKey;
+  };
+  /** For an edit that only renamed: `{old}` and `{new}`. */
+  renamed?: Extract<Key, `audit.renamed.${string}`>;
+  /** Fields that read differently for this action. */
+  fields?: Record<string, Field>;
+  /** The field whose new value, a time, the sentence names as `{until}`;
+   * it gets no line of its own. */
+  until?: string;
+};
+
+const say = translate as (
+  catalog: Catalog,
+  key: Key,
+  params?: Record<string, ParamValue>,
+) => string;
+const t = (key: Key, params?: Record<string, ParamValue>) =>
+  say(serverSettings as Catalog, key, params);
+
+const COLOR_NAMES = new Set(
+  Object.keys(serverSettings.de)
+    .filter((key) => key.startsWith("roles.colorName."))
+    .map((key) => key.slice("roles.colorName.".length)),
+);
+const colorName = (color: string) =>
+  COLOR_NAMES.has(color) ? t(`roles.colorName.${color}` as Key) : color;
+
+const JOIN_MODES: Record<string, Key> = {
+  open: "directory.joinOpen",
+  request: "directory.joinRequest",
+};
+const joinModeName = (mode: string) => {
+  const key = Object.hasOwn(JOIN_MODES, mode) ? JOIN_MODES[mode] : undefined;
+  return key ? t(key) : mode;
+};
+
+const PERMISSION_LABELS = new Map<string, Key>(
+  PERMISSIONS.map((p) => [p.id, `permission.${p.key}.label` as Key]),
+);
+const permissionName = (permission: string) => {
+  const key = PERMISSION_LABELS.get(permission);
+  return key ? t(key) : permission;
+};
+
+/** "5 Minuten" for a choice the Safety section offers, else the number. */
+const choiceName = (prefix: "safety.wait" | "safety.age") => (n: number) => {
+  const key = `${prefix}${n}`;
+  return Object.hasOwn(serverSettings.de, key) ? t(key as Key) : String(n);
+};
+
+/** Every field an edit names, by its name in `changes`. */
+const FIELDS: Record<string, Field> = {
+  name: { label: "audit.field.name" },
+  color: { label: "audit.field.color", name: colorName },
+  permissions: { label: "audit.field.permissions", show: "permissions" },
+  hoist: { label: "audit.field.hoist" },
+  mentionable: { label: "audit.field.mentionable" },
+  limited: { label: "audit.field.limited" },
+  send_limited: { label: "audit.field.sendLimited" },
+  roles: { label: "audit.field.roles", show: "set" },
+  send_roles: { label: "audit.field.sendRoles", show: "set" },
+  members: { label: "audit.field.members", show: "set" },
+  category: { label: "audit.field.category" },
+  order: { label: "audit.field.order", show: "order" },
+  listed: { label: "audit.field.listed" },
+  description: { label: "audit.field.description" },
+  language: { label: "audit.field.language" },
+  join_mode: { label: "audit.field.joinMode", name: joinModeName },
+  mention_limit: { label: "audit.field.mentionLimit" },
+  blocked_name_words: { label: "audit.field.blockedNameWords", show: "set" },
+  wait_minutes: {
+    label: "audit.field.waitMinutes",
+    amount: choiceName("safety.wait"),
+  },
+  min_account_age_days: {
+    label: "audit.field.minAccountAgeDays",
+    amount: choiceName("safety.age"),
+  },
+};
+
+/** Each action the API writes (`backend/api/src/servers/audit.rs`). */
+const ACTIONS: Record<string, Action> = {
+  "member.kick": { sentence: "audit.action.member.kick" },
+  "member.ban": { sentence: "audit.action.member.ban" },
+  "member.unban": { sentence: "audit.action.member.unban" },
+  "member.prune": { sentence: "audit.action.member.prune" },
+  "member.timeout": {
+    sentence: "audit.action.member.timeout",
+    until: "timeout_until",
+  },
+  "member.timeout_lift": { sentence: "audit.action.member.timeoutLift" },
+  "member.voice_disconnect": {
+    sentence: "audit.action.member.voiceDisconnect",
+  },
+  "member.voice_move": { sentence: "audit.action.member.voiceMove" },
+  "member.voice_mute": { sentence: "audit.action.member.voiceMute" },
+  "member.voice_unmute": { sentence: "audit.action.member.voiceUnmute" },
+  "member.voice_deafen": { sentence: "audit.action.member.voiceDeafen" },
+  "member.voice_undeafen": { sentence: "audit.action.member.voiceUndeafen" },
+  "role.create": { sentence: "audit.action.role.create" },
+  "role.update": {
+    sentence: "audit.action.role.update",
+    renamed: "audit.renamed.role",
+  },
+  "role.delete": { sentence: "audit.action.role.delete" },
+  "role.reorder": { sentence: "audit.action.role.reorder" },
+  "role.assign": { sentence: "audit.action.role.assign" },
+  "role.unassign": { sentence: "audit.action.role.unassign" },
+  "category.create": { sentence: "audit.action.category.create" },
+  "category.update": {
+    sentence: "audit.action.category.update",
+    renamed: "audit.renamed.category",
+  },
+  "category.sync": { sentence: "audit.action.category.sync" },
+  "category.delete": { sentence: "audit.action.category.delete" },
+  "channel.create": { sentence: "audit.action.channel.create" },
+  "channel.update": {
+    sentence: "audit.action.channel.update",
+    renamed: "audit.renamed.channel",
+  },
+  "channel.delete": { sentence: "audit.action.channel.delete" },
+  "invite.create": { sentence: "audit.action.invite.create" },
+  "invite.revoke": { sentence: "audit.action.invite.revoke" },
+  "server.update": {
+    sentence: "audit.action.server.update",
+    renamed: "audit.renamed.server",
+    // The permissions of the base role "Alle Mitglieder".
+    fields: {
+      permissions: {
+        label: "audit.field.basePermissions",
+        show: "permissions",
+      },
+    },
+  },
+  "server.icon": { sentence: "audit.action.server.icon" },
+  "server.icon_remove": { sentence: "audit.action.server.iconRemove" },
+  "server.transfer": { sentence: "audit.action.server.transfer" },
+  "server.listing": { sentence: "audit.action.server.listing" },
+  "server.safety": { sentence: "audit.action.server.safety" },
+  "message.reaction_remove": {
+    sentence: "audit.action.message.reactionRemove",
+  },
+  "message.reaction_clear": { sentence: "audit.action.message.reactionClear" },
+  // A pause of joins (GEL-157): until when, and whether DMs too.
+  "server.joins_pause": {
+    sentence: "audit.action.server.joinsPause",
+    until: "joins_paused_until",
+    pick: {
+      fields: ["dms_paused"],
+      sentence: (next) => {
+        const dms = next("dms_paused") === true;
+        if (typeof next("joins_paused_until") === "string")
+          return dms
+            ? "audit.action.server.joinsPauseDms"
+            : "audit.action.server.joinsPause";
+        return dms
+          ? "audit.action.server.joinsPauseOpenDms"
+          : "audit.action.server.joinsPauseOpen";
+      },
+    },
+  },
+  "server.joins_resume": { sentence: "audit.action.server.joinsResume" },
+};
+
+/** A table's row; a name such as `constructor` is no row. */
+const own = <T>(table: Record<string, T> | undefined, key: string) =>
+  table && Object.hasOwn(table, key) ? table[key] : undefined;
+
+/** The name of whom an entry names, or "Gelöschtes Konto". */
+export function personName(person: AuditEntry["actor"]): string {
+  return person?.name ?? t("audit.deleted");
+}
+
+function value(field: Field | undefined, raw: AuditValue): string {
+  if (raw === null) return t("audit.none");
+  if (typeof raw === "boolean") return t(raw ? "audit.on" : "audit.off");
+  if (typeof raw === "number") return field?.amount?.(raw) ?? String(raw);
+  const name = field?.name ?? ((text: string) => text);
+  return Array.isArray(raw) ? raw.map(name).join(", ") : name(raw);
+}
+
+function changeLine(
+  name: string,
+  field: Field | undefined,
+  change: { old: AuditValue; new: AuditValue },
+): string {
+  const label = field ? t(field.label) : name;
+  const { old: before, new: after } = change;
+  if (field?.show === "order" && Array.isArray(after))
+    return t("audit.diff", { label, items: after.join(", ") });
+  if (
+    (field?.show === "set" || field?.show === "permissions") &&
+    Array.isArray(before) &&
+    Array.isArray(after)
+  ) {
+    const shown = field.show === "permissions" ? permissionName : String;
+    const items = [
+      ...after
+        .filter((item) => !before.includes(item))
+        .map((item) => t("audit.added", { name: shown(item) })),
+      ...before
+        .filter((item) => !after.includes(item))
+        .map((item) => t("audit.removed", { name: shown(item) })),
+    ];
+    return t("audit.diff", { label, items: items.join(", ") });
+  }
+  return t("audit.change", {
+    label,
+    old: value(field, before),
+    new: value(field, after),
+  });
+}
+
+export type AuditText = {
+  /** "Ada hat #allgemein in #chat umbenannt". */
+  sentence: string;
+  /** One line per changed field the sentence does not already say. */
+  changes: string[];
+};
+
+/** The sentence and change lines of an entry, in the interface's language. */
+export function auditText(entry: AuditEntry): AuditText {
+  const action = own(ACTIONS, entry.action);
+  const end = action?.until
+    ? own(entry.changes ?? {}, action.until)?.new
+    : undefined;
+  const changes = Object.entries(entry.changes ?? {}).filter(
+    ([name]) => name !== action?.until && !action?.pick?.fields.includes(name),
+  );
+  const actor = personName(entry.actor);
+  const lines = () =>
+    changes.map(([name, change]) =>
+      changeLine(name, own(action?.fields, name) ?? own(FIELDS, name), change),
+    );
+  if (!action)
+    return { sentence: t("audit.unknown", { actor }), changes: lines() };
+
+  const [only] = changes;
+  if (
+    action.renamed &&
+    changes.length === 1 &&
+    only[0] === "name" &&
+    typeof only[1].old === "string" &&
+    typeof only[1].new === "string"
+  )
+    return {
+      sentence: t(action.renamed, {
+        actor,
+        old: only[1].old,
+        new: only[1].new,
+      }),
+      changes: [],
+    };
+  const sentence = action.pick
+    ? action.pick.sentence((field) => own(entry.changes ?? {}, field)?.new)
+    : action.sentence;
+  return {
+    sentence: t(sentence, {
+      actor,
+      user: personName(entry.user),
+      target: entry.target?.name ?? t("audit.none"),
+      until: typeof end === "string" ? formatUntil(end) : t("audit.none"),
+    }),
+    changes: lines(),
+  };
+}

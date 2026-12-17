@@ -6,16 +6,23 @@ import {
   createRouter,
   RouterProvider,
 } from "@tanstack/react-router";
-import { afterEach, beforeEach, expect, it } from "vitest";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { page } from "vitest/browser";
 import { render } from "vitest-browser-react";
 
 import { scopeGeneration } from "../auth/scope.ts";
+import { ConfirmHost } from "../components/ConfirmHost.tsx";
+import { useConfirm } from "../components/confirm.ts";
 import { useSession } from "../auth/session.ts";
 import { directoryKeys } from "../discover/queries.ts";
 import { useLastChannel } from "../servers/lastChannel.ts";
 import { serverKeys } from "../servers/queries.ts";
-import type { ServerDetail } from "../servers/types.ts";
+import type {
+  Member,
+  Permission,
+  ServerDetail,
+  ServerRole,
+} from "../servers/types.ts";
 import { ServerSettingsPage } from "./ServerSettingsPage.tsx";
 import { recordSettingsOrigin } from "./settingsClose.ts";
 
@@ -45,17 +52,19 @@ beforeEach(() => {
 afterEach(() => {
   useLastChannel.setState({ byUser: {} });
   useSession.setState({ status: "anonymous", user: null });
+  useConfirm.setState({ pending: null });
+  vi.unstubAllGlobals();
 });
 
-it("opened without an origin, the page closes to the server's last channel", async () => {
-  useLastChannel.getState().remember("u1", "s1", "c9");
+/** The settings page of `server` at `/s/s1/settings`, as u1 sees it. */
+async function open(server: ServerDetail, directory = false) {
   const client = new QueryClient({
     defaultOptions: { queries: { retry: false, staleTime: Infinity } },
   });
   const generation = scopeGeneration();
-  client.setQueryData(serverKeys.detail("u1", generation, "s1"), SERVER);
+  client.setQueryData(serverKeys.detail("u1", generation, "s1"), server);
   client.setQueryData(directoryKeys.status("u1", generation), {
-    enabled: false,
+    enabled: directory,
     languages: [],
   });
   const root = createRootRoute();
@@ -83,9 +92,553 @@ it("opened without an origin, the page closes to the server's last channel", asy
   await render(
     <QueryClientProvider client={client}>
       <RouterProvider router={router as never} />
+      <ConfirmHost />
     </QueryClientProvider>,
   );
+  return router;
+}
+
+it("opened without an origin, the page closes to the server's last channel", async () => {
+  useLastChannel.getState().remember("u1", "s1", "c9");
+  const router = await open(SERVER);
 
   await page.getByRole("button", { name: "Einstellungen schließen" }).click();
   await expect.poll(() => router.state.location.pathname).toBe("/s/s1/c/c9");
+});
+
+it("filters the members as one types into the search (GEL-166)", async () => {
+  const member = (user_id: string, name: string) => ({
+    user_id,
+    name,
+    avatar_url: null,
+    joined_at: "2026-09-13T00:00:00Z",
+    role: "member" as const,
+    role_ids: [],
+  });
+  await open({
+    ...SERVER,
+    members: [member("u1", "Mira"), member("u2", "Jonas"), member("u3", "Ada")],
+  });
+  const row = (name: string) =>
+    page.getByRole("listitem").filter({ hasText: name });
+  const search = page.getByRole("searchbox", { name: "Mitglieder suchen" });
+
+  await search.fill("jo");
+  await expect.element(row("Jonas")).toBeVisible();
+  await expect.element(row("Mira")).not.toBeInTheDocument();
+  await expect.element(row("Ada")).not.toBeInTheDocument();
+
+  await search.fill("niemand");
+  await expect
+    .element(page.getByText("Keine Mitglieder gefunden"))
+    .toBeVisible();
+});
+
+/** Each `PUT /api/servers/s1/safety` body; `answer` says what it gets. */
+function stubSafety(answer: (body: unknown) => [number, unknown]) {
+  const puts: unknown[] = [];
+  vi.stubGlobal(
+    "fetch",
+    vi.fn((input: RequestInfo | URL, init: RequestInit = {}) => {
+      const path = new URL(String(input), location.href).pathname;
+      let status = 200;
+      let body: unknown = { csrf_token: "csrf" };
+      if (path === "/api/servers/s1/invites") body = [];
+      if (path === "/api/servers/s1/safety")
+        if (init.method === "PUT") {
+          const sent: unknown = JSON.parse(String(init.body));
+          puts.push(sent);
+          [status, body] = answer(sent);
+        } else
+          body = {
+            mention_limit: 20,
+            blocked_name_words: ["spam"],
+            wait_minutes: null,
+            min_account_age_days: 7,
+            flagged_members: [],
+          };
+      return Promise.resolve(
+        new Response(JSON.stringify(body), {
+          status,
+          headers: { "Content-Type": "application/json" },
+        }),
+      );
+    }),
+  );
+  return puts;
+}
+
+const safety = () => page.getByRole("region", { name: "Sicherheit" });
+const limitField = () =>
+  safety().getByRole("textbox", { name: "Erwähnungen pro Nachricht" });
+const wordsField = () =>
+  safety().getByRole("textbox", { name: "Gesperrte Wörter in Namen" });
+
+it("saves the limit and the words as the server stores them (GEL-154)", async () => {
+  const puts = stubSafety((sent) => [
+    200,
+    { ...(sent as object), flagged_members: [] },
+  ]);
+  await open({ ...SERVER, permissions: ["manage_server"] });
+
+  await expect.element(limitField()).toHaveValue("20");
+  await expect.element(wordsField()).toHaveValue("spam");
+  await limitField().fill("30");
+  await wordsField().fill(" Spam \n\nBOT\nspam");
+  await safety().getByRole("button", { name: "Speichern" }).click();
+
+  await expect.element(safety().getByText("Gespeichert.")).toBeVisible();
+  expect(puts).toEqual([
+    {
+      mention_limit: 30,
+      blocked_name_words: ["spam", "bot"],
+      wait_minutes: null,
+      min_account_age_days: 7,
+    },
+  ]);
+  await expect.element(wordsField()).toHaveValue("spam\nbot");
+  // Empty is no limit.
+  await limitField().fill("");
+  await safety().getByRole("button", { name: "Speichern" }).click();
+  await expect
+    .poll(() => puts.at(-1))
+    .toEqual({
+      mention_limit: null,
+      blocked_name_words: ["spam", "bot"],
+      wait_minutes: null,
+      min_account_age_days: 7,
+    });
+});
+
+// GEL-157: new members wait, and young accounts with them.
+it("saves the waiting period and the account age, Aus as null (GEL-157)", async () => {
+  const puts = stubSafety((sent) => [
+    200,
+    { ...(sent as object), flagged_members: [] },
+  ]);
+  await open({ ...SERVER, permissions: ["manage_server"] });
+  const wait = () =>
+    safety().getByRole("combobox", { name: "Wartezeit für neue Mitglieder" });
+  const age = () =>
+    safety().getByRole("combobox", { name: "Konto muss älter sein als" });
+
+  await expect.element(wait()).toHaveDisplayValue("Aus");
+  await expect.element(age()).toHaveDisplayValue("7 Tage");
+  await wait().selectOptions("10 Minuten");
+  await age().selectOptions("Aus");
+  await safety().getByRole("button", { name: "Speichern" }).click();
+
+  await expect.element(safety().getByText("Gespeichert.")).toBeVisible();
+  expect(puts).toEqual([
+    {
+      mention_limit: 20,
+      blocked_name_words: ["spam"],
+      wait_minutes: 10,
+      min_account_age_days: null,
+    },
+  ]);
+  await expect.element(wait()).toHaveDisplayValue("10 Minuten");
+  await expect.element(age()).toHaveDisplayValue("Aus");
+});
+
+it("shows what keeps the safety settings from saving under the field (GEL-154)", async () => {
+  const puts = stubSafety(() => [
+    422,
+    {
+      error: "validation_failed",
+      message: "invalid",
+      fields: { blocked_name_words: "too_many" },
+    },
+  ]);
+  await open({ ...SERVER, permissions: ["manage_server"] });
+  await expect.element(limitField()).toHaveValue("20");
+
+  // Out of range: said before anything is sent.
+  await limitField().fill("3");
+  await safety().getByRole("button", { name: "Speichern" }).click();
+  await expect
+    .element(limitField())
+    .toHaveAccessibleDescription(
+      "Gib eine Zahl von 5 bis 100 ein oder lass das Feld leer.",
+    );
+  expect(puts).toEqual([]);
+
+  // The server's refusal, under the field it names.
+  await limitField().fill("5");
+  await safety().getByRole("button", { name: "Speichern" }).click();
+  await expect
+    .element(wordsField())
+    .toHaveAccessibleDescription("Höchstens 100 Wörter.");
+  expect(puts).toHaveLength(1);
+});
+
+// GEL-121: several members at once, a requester's account, and what a ban
+// does not stop.
+
+type Call = { method: string; path: string; body: unknown };
+const SAFETY = {
+  mention_limit: null,
+  blocked_name_words: [],
+  flagged_members: [],
+};
+
+/** Answers each request by `route` (status and body); a list read the
+ * route leaves out is empty. Returns every write the page sent. */
+function stubApi(route: (call: Call) => [number, unknown] | undefined) {
+  const writes: Call[] = [];
+  vi.stubGlobal(
+    "fetch",
+    vi.fn((input: RequestInfo | URL, init: RequestInit = {}) => {
+      const path = new URL(String(input), location.href).pathname;
+      const method = init.method ?? "GET";
+      const body: unknown = init.body
+        ? JSON.parse(String(init.body))
+        : undefined;
+      const call = { method, path, body };
+      if (method !== "GET") writes.push(call);
+      const [status, answer] =
+        route(call) ??
+        (method !== "GET"
+          ? [200, { csrf_token: "csrf" }]
+          : path === "/api/servers/s1/safety"
+            ? [200, SAFETY]
+            : path === "/api/servers/s1/flags"
+              ? [200, { total: 0, flags: [] }]
+              : /\/(bans|invites|join-requests|joins)$/.test(path)
+                ? [200, []]
+                : [200, { csrf_token: "csrf" }]);
+      return Promise.resolve(
+        status === 204
+          ? new Response(null, { status })
+          : new Response(JSON.stringify(answer), {
+              status,
+              headers: { "Content-Type": "application/json" },
+            }),
+      );
+    }),
+  );
+  return writes;
+}
+
+const role = (id: string, name: string, position: number): ServerRole => ({
+  id,
+  server_id: "s1",
+  name,
+  color: "blue",
+  permissions: [],
+  position,
+  hoist: false,
+  mentionable: false,
+  created_at: "2026-09-13T00:00:00Z",
+});
+const person = (user_id: string, name: string, role_ids: string[] = []) =>
+  ({
+    user_id,
+    name,
+    avatar_url: null,
+    joined_at: "2026-09-13T00:00:00Z",
+    role: user_id === "lena" ? "owner" : "member",
+    role_ids,
+  }) satisfies Member;
+
+/** u1 (Mira) holds `permissions` by the top role; Tom holds it too, so
+ * ranks as high as she does. */
+function moderated(permissions: Permission[]): ServerDetail {
+  return {
+    ...SERVER,
+    permissions,
+    roles: [
+      { ...role("r-mod", "Moderation", 0), permissions },
+      role("r-reg", "Stammgäste", 1),
+    ],
+    members: [
+      person("lena", "Lena"),
+      person("u1", "Mira", ["r-mod"]),
+      person("u2", "Jonas"),
+      person("u3", "Ada", ["r-reg"]),
+      person("u4", "Tom", ["r-mod"]),
+    ],
+  };
+}
+
+const members = () => page.getByRole("region", { name: /^Mitglieder/ });
+const checkbox = (name: string) =>
+  members().getByRole("checkbox", { name: `${name} auswählen` });
+const bar = () => page.getByRole("group", { name: "Ausgewählte Mitglieder" });
+
+it("offers a checkbox only on members ranked below the caller (GEL-121)", async () => {
+  stubApi(() => undefined);
+  await open(moderated(["moderate_members"]));
+
+  await expect.element(checkbox("Jonas")).toBeVisible();
+  await expect.element(checkbox("Ada")).toBeVisible();
+  for (const name of ["Lena", "Mira", "Tom"])
+    await expect.element(checkbox(name)).not.toBeInTheDocument();
+  await expect.element(bar()).not.toBeInTheDocument();
+
+  await checkbox("Jonas").click();
+  await expect.element(bar().getByText("1 ausgewählt")).toBeVisible();
+  // Without manage_server there is no role to give.
+  await expect
+    .element(bar().getByRole("button", { name: "Rollen zuweisen" }))
+    .not.toBeInTheDocument();
+  await bar().getByRole("button", { name: "Auswahl aufheben" }).click();
+  await expect.element(bar()).not.toBeInTheDocument();
+  await expect.element(checkbox("Jonas")).not.toBeChecked();
+});
+
+it("bans the selected in one request and names whom the server refused (GEL-121)", async () => {
+  const writes = stubApi(({ method, path }) =>
+    method === "POST" && path === "/api/servers/s1/bans"
+      ? [200, { banned: ["u2"], refused: ["u3"] }]
+      : undefined,
+  );
+  await open(moderated(["moderate_members"]));
+
+  await checkbox("Jonas").click();
+  await checkbox("Ada").click();
+  await expect.element(bar().getByText("2 ausgewählt")).toBeVisible();
+  await bar().getByRole("button", { name: "Sperren" }).click();
+
+  const dialog = page.getByRole("alertdialog", {
+    name: "2 Mitglieder sperren",
+  });
+  await expect.element(dialog.getByText("Jonas")).toBeVisible();
+  await expect.element(dialog.getByText("Ada")).toBeVisible();
+  await dialog
+    .getByRole("textbox", { name: "Grund (optional)" })
+    .fill(" Spam ");
+  await dialog.getByRole("radio", { name: "Letzte Stunde" }).click();
+  await dialog.getByRole("button", { name: "Sperren" }).click();
+
+  await expect
+    .element(members().getByText("Nicht möglich bei: Ada"))
+    .toBeVisible();
+  expect(writes.filter((call) => call.path === "/api/servers/s1/bans")).toEqual(
+    [
+      {
+        method: "POST",
+        path: "/api/servers/s1/bans",
+        body: {
+          user_ids: ["u2", "u3"],
+          reason: "Spam",
+          delete_messages_seconds: 3600,
+        },
+      },
+    ],
+  );
+  // The banned left the list; the selection is gone.
+  await expect
+    .element(members().getByRole("listitem").filter({ hasText: "Jonas" }))
+    .not.toBeInTheDocument();
+  await expect.element(bar()).not.toBeInTheDocument();
+  await expect.element(checkbox("Ada")).not.toBeChecked();
+});
+
+it("removes the selected in one request, a reason only when typed (GEL-121)", async () => {
+  const writes = stubApi(({ method, path }) =>
+    method === "POST" && path === "/api/servers/s1/kicks"
+      ? [200, { kicked: ["u2"], refused: [] }]
+      : undefined,
+  );
+  await open(moderated(["moderate_members"]));
+
+  await checkbox("Jonas").click();
+  await bar().getByRole("button", { name: "Entfernen" }).click();
+  const dialog = page.getByRole("alertdialog", {
+    name: "1 Mitglied entfernen",
+  });
+  await expect.element(dialog.getByRole("radiogroup")).not.toBeInTheDocument();
+  await dialog.getByRole("button", { name: "Entfernen" }).click();
+
+  await expect
+    .element(members().getByRole("listitem").filter({ hasText: "Jonas" }))
+    .not.toBeInTheDocument();
+  await expect.element(checkbox("Ada")).not.toBeChecked();
+  await expect.element(bar()).not.toBeInTheDocument();
+  expect(
+    writes.filter((call) => call.path === "/api/servers/s1/kicks"),
+  ).toEqual([
+    {
+      method: "POST",
+      path: "/api/servers/s1/kicks",
+      body: { user_ids: ["u2"] },
+    },
+  ]);
+  await expect
+    .element(members().getByText(/Nicht möglich bei/))
+    .not.toBeInTheDocument();
+});
+
+it("gives the selected one role the caller may assign (GEL-121)", async () => {
+  const server = moderated(["moderate_members", "manage_server"]);
+  const writes = stubApi(({ method, path }) => {
+    if (method === "POST" && path === "/api/roles/r-reg/members")
+      return [200, { role_id: "r-reg", user_ids: ["u2", "u3"] }];
+    // A role change reads the server list again.
+    if (path === "/api/servers") return [200, [server]];
+    return undefined;
+  });
+  await open(server);
+
+  await checkbox("Jonas").click();
+  await checkbox("Ada").click();
+  await bar().getByRole("button", { name: "Rollen zuweisen" }).click();
+  const dialog = page.getByRole("dialog", { name: "Rollen zuweisen" });
+  const choice = dialog.getByRole("combobox", { name: "Rolle" });
+  // Moderation is Mira's own rank: not hers to give.
+  await expect.element(choice).toHaveValue("r-reg");
+  await expect
+    .element(choice.getByRole("option", { name: "Moderation" }))
+    .not.toBeInTheDocument();
+  await dialog.getByRole("button", { name: "Zuweisen" }).click();
+
+  // Both stay members, and neither stays selected.
+  await expect.element(checkbox("Jonas")).not.toBeChecked();
+  await expect.element(checkbox("Ada")).not.toBeChecked();
+  await expect.element(bar()).not.toBeInTheDocument();
+  expect(writes.filter((call) => call.path.startsWith("/api/roles/"))).toEqual([
+    {
+      method: "POST",
+      path: "/api/roles/r-reg/members",
+      body: { add: ["u2", "u3"], remove: [] },
+    },
+  ]);
+});
+
+it("bans the account behind a join request and takes the request off the queue (GEL-121)", async () => {
+  let requests = [
+    {
+      user_id: "kai",
+      name: "Kai",
+      avatar_url: null,
+      message: "",
+      created_at: "2026-09-13T00:00:00Z",
+    },
+  ];
+  const writes = stubApi(({ method, path }) => {
+    if (path === "/api/servers/s1/join-requests") return [200, requests];
+    if (method === "POST" && path === "/api/servers/s1/ban") {
+      // The server deletes the request with the ban.
+      requests = [];
+      return [204, null];
+    }
+    return undefined;
+  });
+  await open(moderated(["moderate_members"]), true);
+
+  const queue = page.getByRole("list", { name: "Beitrittsanfragen" });
+  await queue.getByRole("button", { name: "Sperren" }).click();
+  const dialog = page.getByRole("alertdialog", { name: "Kai sperren?" });
+  await expect
+    .element(dialog.getByRole("radiogroup", { name: "Nachrichten löschen" }))
+    .toBeVisible();
+  await dialog.getByRole("button", { name: "Sperren" }).click();
+
+  await expect.element(page.getByText("Keine offenen Anfragen.")).toBeVisible();
+  expect(writes.filter((call) => call.path.endsWith("/ban"))).toEqual([
+    {
+      method: "POST",
+      path: "/api/servers/s1/ban",
+      body: { user_id: "kai", delete_messages_seconds: 0 },
+    },
+  ]);
+});
+
+const BAN = {
+  user_id: "u9",
+  name: "Bea",
+  avatar_url: null,
+  banned_by: "u1",
+  banned_at: "2026-09-13T00:00:00Z",
+  banned_by_name: "Mira",
+  reason: null,
+};
+const bansRegion = () => page.getByRole("region", { name: "Gesperrte Konten" });
+const revokeAll = () =>
+  bansRegion().getByRole("button", {
+    name: "Alle aktiven Einladungslinks widerrufen",
+  });
+
+it("says what a ban does not stop, and revokes every live invite link after asking (GEL-121)", async () => {
+  const live = ["abc", "def"];
+  const writes = stubApi(({ method, path }) => {
+    if (path === "/api/servers/s1/bans") return [200, [BAN]];
+    if (method === "GET" && path === "/api/servers/s1/invites")
+      return [
+        200,
+        live.map((code) => ({
+          code,
+          server_id: "s1",
+          creator_id: "u1",
+          creator_name: "Mira",
+          creator_avatar_url: null,
+          created_at: "2026-09-13T00:00:00Z",
+          expires_at: null,
+          max_uses: null,
+          uses: 0,
+        })),
+      ];
+    if (method === "DELETE") return [204, null];
+    return undefined;
+  });
+  await open(moderated(["moderate_members", "manage_server"]));
+
+  await expect
+    .element(
+      bansRegion().getByText(
+        "Eine Sperre gilt für das Konto. Gelabber speichert dafür keine IP-Adressen oder Gerätedaten. Mit einem zweiten Konto kann jemand über einen noch gültigen Einladungslink wieder beitreten.",
+      ),
+    )
+    .toBeVisible();
+  await revokeAll().click();
+  const question = page.getByRole("alertdialog", {
+    name: "Alle aktiven Einladungslinks widerrufen?",
+  });
+  await expect
+    .element(
+      question.getByText(
+        "Wer einen dieser Links hat, kann damit nicht mehr beitreten.",
+      ),
+    )
+    .toBeVisible();
+  await question.getByRole("button", { name: "Widerrufen" }).click();
+
+  await expect
+    .element(bansRegion().getByText("2 Einladungslinks widerrufen"))
+    .toBeVisible();
+  expect(writes.filter((call) => call.method === "DELETE")).toEqual([
+    { method: "DELETE", path: "/api/invites/abc", body: undefined },
+    { method: "DELETE", path: "/api/invites/def", body: undefined },
+  ]);
+
+  live.length = 0;
+  await revokeAll().click();
+  await page
+    .getByRole("alertdialog", {
+      name: "Alle aktiven Einladungslinks widerrufen?",
+    })
+    .getByRole("button", { name: "Widerrufen" })
+    .click();
+  await expect
+    .element(bansRegion().getByText("Keine aktiven Einladungslinks"))
+    .toBeVisible();
+});
+
+it("offers no invite revocation without manage_server (GEL-121)", async () => {
+  stubApi(({ path }) =>
+    path === "/api/servers/s1/bans" ? [200, [BAN]] : undefined,
+  );
+  await open(moderated(["moderate_members"]));
+  await expect.element(bansRegion().getByText("Bea")).toBeVisible();
+  await expect.element(revokeAll()).not.toBeInTheDocument();
+});
+
+it("offers no invite revocation while nobody is banned (GEL-121)", async () => {
+  stubApi(() => undefined);
+  await open(moderated(["moderate_members", "manage_server"]));
+  await expect
+    .element(bansRegion().getByText("Niemand ist gesperrt."))
+    .toBeVisible();
+  await expect.element(revokeAll()).not.toBeInTheDocument();
 });

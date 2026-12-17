@@ -311,7 +311,7 @@ async fn register(
     transport_allowed(&state, &headers)?;
     let mut errors = FieldErrors::new();
     let email = validate::new_email(&body.email, &mut errors);
-    let name = validate::name(&body.name, &mut errors);
+    let name = validate::display_name(&body.name, None, &mut errors);
     let pw = validate::password(&body.password, &mut errors);
     let locale = match body.locale.as_deref() {
         Some(raw) => Locale::parse(raw).or_else(|| {
@@ -568,8 +568,11 @@ async fn login(
     // Only after the password matched, so the answer tells nothing to
     // someone who does not know it. A disabled account gets no new
     // confirmation link either.
-    if credentials.disabled {
-        return Err(ApiError::AccountDisabled);
+    if credentials.disabled
+        && let Some(refusal) =
+            user::refusal(&state.db, credentials.id, state.operator_contact.as_ref()).await?
+    {
+        return Err(refusal);
     }
     if !credentials.email_verified
         && let Some(mailer) = state.mail.as_ref()
@@ -622,8 +625,9 @@ async fn signed_in_parts(
 ) -> Result<(SessionCookies, SessionResponse), ApiError> {
     // One read for both: a disabled account gets no session (#517), and
     // the operator flag needs the confirmation while mail is on.
-    let (disabled, verified): (bool, bool) = sqlx::query_as(
-        "SELECT disabled_at IS NOT NULL, email_verified_at IS NOT NULL FROM users WHERE id = $1",
+    let (disabled, reason, until, verified): (bool, _, _, bool) = sqlx::query_as(
+        "SELECT disabled_at IS NOT NULL, disabled_reason, disabled_until, \
+             email_verified_at IS NOT NULL FROM users WHERE id = $1",
     )
     .bind(user.id)
     .fetch_optional(&state.db)
@@ -631,7 +635,11 @@ async fn signed_in_parts(
     .ok_or_else(|| ApiError::Internal(format!("user {} vanished mid-request", user.id)))?;
     if disabled {
         info!(user_id = %user.id, "sign-in refused, account disabled");
-        return Err(ApiError::AccountDisabled);
+        return Err(user::disabled_error(
+            reason,
+            until,
+            state.operator_contact.as_ref(),
+        ));
     }
     let operator = operator::access::is_operator(state, &user, verified);
     let previous = cookies::get(headers, SESSION_COOKIE);
@@ -792,8 +800,10 @@ async fn verify_email(
     }
     limits::login_succeeded(&state, guess);
     // A disabled account stays unconfirmed and keeps its link (#517).
-    if user::is_disabled(&state.db, user_id).await? {
-        return Err(ApiError::AccountDisabled);
+    if let Some(refusal) =
+        user::refusal(&state.db, user_id, state.operator_contact.as_ref()).await?
+    {
+        return Err(refusal);
     }
 
     // Re-registering a pending address in the meantime replaced the token,
@@ -914,8 +924,10 @@ async fn confirm_password_reset(
         .await?
         .ok_or(ApiError::TokenInvalid)?;
     // A disabled account keeps its password (#517).
-    if user::is_disabled(&state.db, user_id).await? {
-        return Err(ApiError::AccountDisabled);
+    if let Some(refusal) =
+        user::refusal(&state.db, user_id, state.operator_contact.as_ref()).await?
+    {
+        return Err(refusal);
     }
     let hash = password::hash(new_password).await?;
     let mut tx = state.db.begin().await?;

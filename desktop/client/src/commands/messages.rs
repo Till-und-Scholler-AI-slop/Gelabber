@@ -1,9 +1,9 @@
 use crate::Client;
 use crate::http::ApiError;
-use crate::models::{GifPick, NewMessage, PresignRequest};
+use crate::models::{DroppedMention, GifPick, NewMessage, PresignRequest};
 use crate::outbox::Delivery;
 use crate::store::{
-    OpState, OutgoingFile, PendingMessage, SendError, SendStage, SendStatus, State,
+    Notice, OpState, OutgoingFile, PendingMessage, SendError, SendStage, SendStatus, State,
 };
 use uuid::Uuid;
 
@@ -162,18 +162,19 @@ impl Client {
                     nonce: Some(nonce),
                 };
                 // A repeated nonce answers 200 with the message saved
-                // before (v0.18 on): the same as a 201 here.
+                // before: the same as a 201 here.
                 http.create_message(channel, &body)
                     .await
                     .map_err(|e| (SendStage::Bind, e))
             }
         };
         match result {
-            Ok(message) => {
+            Ok(sent) => {
                 self.outbox_sent();
+                self.say_dropped(&sent.dropped_mentions);
                 let request = self
                     .write_in(epoch, |s| {
-                        s.apply_message(message);
+                        s.apply_message(sent.message);
                         s.count_request_send(channel)
                     })
                     .unwrap_or(false);
@@ -289,14 +290,35 @@ impl Client {
         });
     }
 
+    /// One notice naming each instance cap the server applied to a
+    /// message just sent or edited (GEL-154); none without one.
+    fn say_dropped(&self, dropped: &[DroppedMention]) {
+        let said: Vec<&str> = [DroppedMention::Named, DroppedMention::Everyone]
+            .into_iter()
+            .filter(|cap| dropped.contains(cap))
+            .map(|cap| match cap {
+                DroppedMention::Named => gelabber_i18n::chat::send_dropped_named(),
+                DroppedMention::Everyone => gelabber_i18n::chat::send_dropped_everyone(),
+            })
+            .collect();
+        if !said.is_empty() {
+            self.notify(Notice::Info(said.join(" ")));
+        }
+    }
+
     /// Op key `edit:<id>`.
     pub fn edit_message(&self, id: Uuid, content: &str) {
         let http = self.http().clone();
         let content = content.to_owned();
+        let this = self.clone();
         self.message_write(
             format!("edit:{id}"),
             id,
-            async move { http.edit_message(id, &content).await },
+            async move {
+                let sent = http.edit_message(id, &content).await?;
+                this.say_dropped(&sent.dropped_mentions);
+                Ok(sent.message)
+            },
             |s, m| s.apply_message(m),
         );
     }
@@ -355,6 +377,24 @@ impl Client {
                     http.add_reaction(id, &emoji).await
                 } else {
                     http.remove_reaction(id, &emoji).await
+                }
+            },
+            |s, m| s.apply_message(m),
+        );
+    }
+
+    /// A moderator takes reactions off a message (GEL-149): `user`'s, or
+    /// with `None` every reaction of `emoji`. Op key `react_remove:<id>`.
+    pub fn remove_reactions(&self, id: Uuid, emoji: &str, user: Option<Uuid>) {
+        let http = self.http().clone();
+        let emoji = emoji.to_owned();
+        self.message_write(
+            format!("react_remove:{id}"),
+            id,
+            async move {
+                match user {
+                    Some(user) => http.remove_user_reaction(id, &emoji, user).await,
+                    None => http.clear_reaction(id, &emoji).await,
                 }
             },
             |s, m| s.apply_message(m),

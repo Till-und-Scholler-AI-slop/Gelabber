@@ -12,6 +12,7 @@ pub mod feedback;
 pub mod media;
 pub mod notifications;
 pub mod prefs;
+pub mod privacy;
 pub mod profile;
 pub mod security;
 pub mod sign_in;
@@ -43,7 +44,7 @@ pub struct Area {
     pub scope: Option<Scope>,
 }
 
-pub const AREAS: [Area; 11] = [
+pub const AREAS: [Area; 12] = [
     Area {
         id: "profile",
         group: "account",
@@ -107,6 +108,13 @@ pub const AREAS: [Area; 11] = [
         label: texts::area_notifications_label,
         description: texts::area_notifications_description,
         scope: None,
+    },
+    Area {
+        id: "privacy",
+        group: "app",
+        label: texts::area_privacy_label,
+        description: texts::area_privacy_description,
+        scope: Some(Scope::Device),
     },
     Area {
         id: "app",
@@ -588,6 +596,7 @@ pub fn page(ui: &mut Ui, app: &mut AppCtx, area: Option<&str>) {
             }
             "video" => media::video(&mut child, app, &mut st.media),
             "notifications" => notifications::area(&mut child, app, &mut st.notifications),
+            "privacy" => privacy::area(&mut child),
             "app" => desktop_app::area(&mut child, &mut st.desktop_app),
             "about" => about::area(&mut child, app, &mut st.about),
             "feedback" => feedback::area(&mut child, app, &mut st.feedback),

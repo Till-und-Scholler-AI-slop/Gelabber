@@ -38,6 +38,7 @@ fn server_conversation(
     ensure_workspace(app.client, &mut chat.lock());
     app.client.open_server_channel(server, channel);
     let now = app.client.http().server_now();
+    // The chips' menu for moderators needs a v0.20 server (GEL-149).
     let version = app.client.http().server_version();
     let kind = if voice_chat.is_some() {
         ChannelKind::Voice
@@ -46,6 +47,7 @@ fn server_conversation(
     };
     // None: the server is not loaded yet; Some(None): no such channel of
     // that kind.
+    let ctx = ui.ctx().clone();
     let conversation = app.client.with_state(|s| {
         let detail = s.detail(server)?;
         let me = s.me().map(|u| u.id).unwrap_or_default();
@@ -70,6 +72,12 @@ fn server_conversation(
                 _ => None,
             };
             let writes = can(Permission::SendMessages) && only_roles.is_none();
+            // One's own timeout (GEL-113) or waiting period (GEL-157)
+            // holds back writing and reacting.
+            let hold = crate::timeout::hold(&ctx, &detail.server, now);
+            let held = hold
+                .filter(|_| writes && !preview)
+                .map(|hold| crate::timeout::sentence(hold, now));
             Conversation {
                 channel,
                 server: Some(server),
@@ -78,15 +86,23 @@ fn server_conversation(
                 start: Start::Channel {
                     name: ch.name.clone(),
                     voice: voice_chat.is_some(),
-                    note: StartNote::of(detail, ch, empty, version.as_deref()),
+                    note: StartNote::of(detail, ch, empty),
                 },
-                can_send: writes && !preview,
+                can_send: writes && !preview && held.is_none(),
                 only_roles,
+                held,
                 preview,
                 preview_writes: preview && writes,
-                can_react: detail.server.may_react(version.as_deref()) && !preview,
+                can_react: detail.server.may_react() && !preview && hold.is_none(),
                 can_send_files: can(Permission::SendFiles) && !preview,
                 can_moderate: can(Permission::ManageMessages),
+                can_ban: can(Permission::ModerateMembers) && !preview,
+                // A server before v0.20 has no such call. Serves v0.19
+                // servers; remove in v0.21.
+                moderate_reactions: can(Permission::ManageMessages)
+                    && version
+                        .as_deref()
+                        .is_some_and(|v| gelabber_client::version::at_least(v, 0, 20)),
                 can_everyone: can(Permission::MentionEveryone),
                 // Names in messages resolve against every member and role.
                 members: detail
@@ -97,15 +113,11 @@ fn server_conversation(
                     .collect(),
                 peer: None,
                 muted: s.read.get(&channel).is_some_and(|r| r.is_muted(now)),
-                mentionable: crate::screens::shell::access::members_who_see(
-                    detail,
-                    ch,
-                    version.as_deref(),
-                )
-                .into_iter()
-                .map(|m| Member::person(m.user_id, m.name.clone()))
-                .chain(mentions::offered_roles(detail))
-                .collect(),
+                mentionable: crate::screens::shell::access::members_who_see(detail, ch)
+                    .into_iter()
+                    .map(|m| Member::person(m.user_id, m.name.clone()))
+                    .chain(mentions::offered_roles(detail))
+                    .collect(),
                 limited: ch.limited,
                 request: None,
                 closed: None,
@@ -180,11 +192,14 @@ pub fn dm_page(ui: &mut Ui, app: &mut AppCtx, channel: Uuid) {
             },
             can_send: !dm.blocked,
             only_roles: None,
+            held: None,
             preview: false,
             preview_writes: false,
             can_react: !dm.blocked,
             can_send_files: dm.request.is_none(),
             can_moderate: false,
+            can_ban: false,
+            moderate_reactions: false,
             can_everyone: false,
             mentionable: members.clone(),
             members,

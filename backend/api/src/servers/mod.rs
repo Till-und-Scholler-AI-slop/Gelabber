@@ -10,18 +10,23 @@
 //! two role lists, who sees it and who writes or speaks in it (GEL-92).
 
 pub mod access;
+pub mod audit;
 pub mod channel;
+pub mod flags;
 pub mod icon;
 pub mod invite;
+pub mod joins;
 pub mod membership;
 pub mod moderation;
 pub mod permissions;
 pub mod roles;
+pub mod safety;
 pub mod validate;
+pub mod voice_moderation;
 
 use axum::Router;
 use axum::extract::State;
-use axum::http::{HeaderMap, StatusCode};
+use axum::http::StatusCode;
 use axum::response::{IntoResponse, Json, Response};
 use axum::routing::{get, post};
 use chrono::{DateTime, Utc};
@@ -31,17 +36,19 @@ use tracing::{info, warn};
 use uuid::Uuid;
 
 use crate::auth::session::CurrentUser;
-use crate::client_version;
 use crate::error::{ApiError, FieldErrors};
 use crate::gateway::{EventKind, Recheck, publish_server};
 use crate::i18n;
 use crate::json::Body;
+use crate::operator::measure::Measure;
 use crate::path::Id;
 use crate::state::AppState;
 
+use self::audit::{Action, Changes, Entry};
 use self::channel::{Category, Channel, ChannelKind};
+use self::joins::JoinedVia;
 use self::membership::{Membership, Role};
-use self::permissions::{NEW_FLAGS_SINCE, Permission, Permissions};
+use self::permissions::{Permission, Permissions};
 
 pub fn router() -> Router<AppState> {
     Router::new()
@@ -52,11 +59,16 @@ pub fn router() -> Router<AppState> {
         )
         .route("/api/servers/{id}/leave", post(leave_server))
         .route("/api/servers/{id}/transfer", post(transfer_server))
+        .merge(audit::router())
         .merge(channel::router())
+        .merge(flags::router())
         .merge(icon::router())
         .merge(invite::router())
+        .merge(joins::router())
         .merge(moderation::router())
         .merge(roles::router())
+        .merge(safety::router())
+        .merge(voice_moderation::router())
 }
 
 /// The `servers` row as stored.
@@ -82,7 +94,8 @@ pub struct ServerView {
     pub icon_url: Option<String>,
     pub created_at: DateTime<Utc>,
     pub role: Role,
-    /// The caller's effective flags.
+    /// The caller's effective flags, as their roles grant them: a timeout
+    /// leaves them as they are.
     pub permissions: Permissions,
     /// The mask every non-owner member holds (editable by `manage_server`).
     pub member_permissions: Permissions,
@@ -90,6 +103,18 @@ pub struct ServerView {
     /// can explain, and everything but leaving and deleting answers
     /// `403 server_blocked`.
     pub blocked: bool,
+    /// When the caller's timeout ends (GEL-113); `None` without one.
+    pub timeout_until: Option<DateTime<Utc>>,
+    /// The operator's reason, end date and contact while `blocked`
+    /// (GEL-176). Only the server list carries a blocked server, so every
+    /// other answer has `null`.
+    pub block: Option<Measure>,
+    /// When the caller's waiting period as a new member ends (GEL-157);
+    /// `None` while they do not wait.
+    pub waiting_until: Option<DateTime<Utc>>,
+    /// The server's active pause of joins (GEL-157), for callers holding
+    /// `manage_server` or `moderate_members`; `None` for everyone else.
+    pub joins_pause: Option<safety::JoinsPause>,
 }
 
 impl From<Membership> for ServerView {
@@ -97,6 +122,7 @@ impl From<Membership> for ServerView {
         let role = m.role();
         let permissions = m.permissions();
         let blocked = m.blocked;
+        let joins_pause = m.joins_pause().filter(|_| safety::exempt(&m));
         Self {
             id: m.server.id,
             name: m.server.name,
@@ -107,6 +133,10 @@ impl From<Membership> for ServerView {
             permissions,
             member_permissions: m.server.member_permissions,
             blocked,
+            timeout_until: m.timeout_until,
+            block: None,
+            waiting_until: m.waiting_until,
+            joins_pause,
         }
     }
 }
@@ -124,6 +154,9 @@ pub struct MemberRow {
     pub avatar_decoration: Option<String>,
     /// The member's custom roles, by position.
     pub role_ids: Vec<Uuid>,
+    /// When the member's timeout ends (GEL-113). Only moderators and the
+    /// member themselves get it; `None` for everyone else.
+    pub timeout_until: Option<DateTime<Utc>>,
 }
 
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]
@@ -165,21 +198,41 @@ pub struct UpdateServerBody {
     pub member_permissions: Option<Vec<String>>,
 }
 
+/// A membership of the server list, with the block's reason and end.
+#[derive(Debug, FromRow)]
+struct ListedRow {
+    #[sqlx(flatten)]
+    membership: Membership,
+    blocked_reason: Option<String>,
+    blocked_until: Option<DateTime<Utc>>,
+}
+
 async fn list_servers(
     State(state): State<AppState>,
     CurrentUser(user): CurrentUser,
 ) -> Result<Json<Vec<ServerView>>, ApiError> {
-    let rows = sqlx::query_as::<_, Membership>(concat!(
+    let rows = sqlx::query_as::<_, ListedRow>(concat!(
         "SELECT ",
         membership::membership_columns!(),
-        " FROM server_members m JOIN servers s ON s.id = m.server_id \
+        ", s.blocked_reason, s.blocked_until \
+         FROM server_members m JOIN servers s ON s.id = m.server_id \
          WHERE m.user_id = $1 \
          ORDER BY m.joined_at, s.id"
     ))
     .bind(user.id)
     .fetch_all(&state.db)
     .await?;
-    let views = rows.into_iter().map(ServerView::from).collect();
+    let contact = state.operator_contact.as_ref();
+    let views = rows
+        .into_iter()
+        .map(|row| {
+            let blocked = row.membership.blocked;
+            let mut view = ServerView::from(row.membership);
+            view.block =
+                blocked.then(|| Measure::new(row.blocked_reason, row.blocked_until, contact));
+            view
+        })
+        .collect();
     Ok(Json(views))
 }
 
@@ -214,11 +267,7 @@ async fn create_server(
     .bind(Permissions::DEFAULT_MEMBER.bits())
     .fetch_one(&mut *tx)
     .await?;
-    sqlx::query("INSERT INTO server_members (server_id, user_id) VALUES ($1, $2)")
-        .bind(server.id)
-        .bind(user.id)
-        .execute(&mut *tx)
-        .await?;
+    joins::insert_member(&mut tx, server.id, user.id, &JoinedVia::Created).await?;
     let names = i18n::default_channels(user.locale);
     let category = channel::insert_category(&mut *tx, server.id, names.text_category).await?;
     channel::insert_channel(
@@ -269,15 +318,21 @@ async fn load_detail(db: &PgPool, member: Membership) -> Result<ServerDetail, Ap
         roles::list(db, server_id),
     )?;
     let (categories, channels) = visible_to(&member, categories, channels);
+    let moderates = member.can(Permission::ModerateMembers);
     let members = members
         .into_iter()
-        .map(|user| Member {
-            role: if user.user_id == owner_id {
-                Role::Owner
-            } else {
-                Role::Member
-            },
-            user,
+        .map(|mut user| {
+            if !moderates && user.user_id != member.user_id {
+                user.timeout_until = None;
+            }
+            Member {
+                role: if user.user_id == owner_id {
+                    Role::Owner
+                } else {
+                    Role::Member
+                },
+                user,
+            }
         })
         .collect();
     Ok(ServerDetail {
@@ -322,7 +377,10 @@ macro_rules! member_rows {
              ARRAY(SELECT mr.role_id FROM server_member_roles mr \
                      JOIN server_roles r ON r.id = mr.role_id \
                     WHERE mr.server_id = m.server_id AND mr.user_id = m.user_id \
-                    ORDER BY r.position, r.id) AS role_ids \
+                    ORDER BY r.position, r.id) AS role_ids, \
+             (SELECT t.until FROM server_timeouts t \
+               WHERE t.server_id = m.server_id AND t.user_id = m.user_id \
+                 AND t.until > now()) AS timeout_until \
          FROM server_members m JOIN users u ON u.id = m.user_id \
          WHERE m.server_id = $1"
     };
@@ -371,9 +429,14 @@ pub(crate) async fn publish_joined(state: &AppState, server_id: Uuid, user_id: U
             return;
         }
     };
-    // Joining never makes the owner: the owner created the server.
+    // Joining never makes the owner: the owner created the server. Every
+    // member gets the event, so it names no timeout a rejoin kept; the
+    // moderators' next detail read does.
     let member = Member {
-        user: row,
+        user: MemberRow {
+            timeout_until: None,
+            ..row
+        },
         role: Role::Member,
     };
     if let Err(err) = publish_server(
@@ -402,7 +465,6 @@ async fn update_server(
     State(state): State<AppState>,
     CurrentUser(user): CurrentUser,
     Id(server_id): Id,
-    headers: HeaderMap,
     Body(body): Body<UpdateServerBody>,
 ) -> Result<Json<ServerView>, ApiError> {
     let mut tx = membership::lock_server(&state.db, server_id, true).await?;
@@ -411,11 +473,9 @@ async fn update_server(
 
     let mut errors = FieldErrors::new();
     let name = body.name.and_then(|raw| validate::name(&raw, &mut errors));
-    let before_new_flags = client_version::predates(&headers, NEW_FLAGS_SINCE);
     let member_permissions = body
         .member_permissions
-        .and_then(|names| validate::permissions(&names, "member_permissions", &mut errors))
-        .map(|flags| flags.as_meant(member.server.member_permissions, before_new_flags));
+        .and_then(|names| validate::permissions(&names, "member_permissions", &mut errors));
     if member_permissions.is_some_and(|flags| flags.contains(Permission::Administrator)) {
         // Only custom roles carry it (GEL-319): everyone would be one.
         errors.insert("member_permissions", "invalid");
@@ -456,6 +516,20 @@ async fn update_server(
         let after = access::snapshot(&mut tx, server_id).await?;
         access::after_change(&state, server_id, before, &after).await?;
     }
+    let changes = Changes::default()
+        .field("name", &member.server.name, &server.name)
+        .field(
+            "permissions",
+            member.server.member_permissions,
+            server.member_permissions,
+        );
+    audit::record(
+        &mut tx,
+        server_id,
+        user.id,
+        Entry::new(Action::ServerUpdate).changes(changes),
+    )
+    .await?;
     tx.commit().await?;
     if before.is_some() {
         access::announce(&state, server_id).await;
@@ -477,29 +551,74 @@ async fn delete_server(
     let member = membership::load_even_blocked(&mut *tx, server_id, user.id).await?;
     member.require_owner()?;
 
+    let deleted = remove(&mut tx, server_id, member.server.icon_url.as_deref()).await?;
+    deleted.revoke(&state).await?;
+    tx.commit().await?;
+    deleted.finish(&state).await;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+/// A server [`remove`] deleted in a transaction not committed yet: what
+/// its members held, for after the commit.
+pub(crate) struct ServerRemoval {
+    server_id: Uuid,
+    members: Vec<Uuid>,
+    channel_ids: Vec<Uuid>,
+    icon: Option<String>,
+}
+
+/// Deletes the server in the caller's transaction, which holds its row
+/// exclusively, and queues its icon at `icon_url` for removal.
+pub(crate) async fn remove(
+    tx: &mut sqlx::PgConnection,
+    server_id: Uuid,
+    icon_url: Option<&str>,
+) -> Result<ServerRemoval, ApiError> {
     let members: Vec<Uuid> =
         sqlx::query_scalar("SELECT user_id FROM server_members WHERE server_id = $1")
             .bind(server_id)
             .fetch_all(&mut *tx)
             .await?;
-    let channel_ids = moderation::channel_ids(&mut tx, server_id).await?;
-    moderation::after_removal_with(&state, server_id, &members, &channel_ids, "not_found").await?;
-    let icon =
-        icon::schedule_removal(&mut tx, server_id, member.server.icon_url.as_deref()).await?;
+    let channel_ids = moderation::channel_ids(tx, server_id).await?;
+    let icon = icon::schedule_removal(tx, server_id, icon_url).await?;
     sqlx::query("DELETE FROM servers WHERE id = $1")
         .bind(server_id)
         .execute(&mut *tx)
         .await?;
-    tx.commit().await?;
-    if let Some(key) = icon {
-        crate::avatars::discard(&state, &key).await;
+    Ok(ServerRemoval {
+        server_id,
+        members,
+        channel_ids,
+        icon,
+    })
+}
+
+impl ServerRemoval {
+    /// Every member loses their seat and subscriptions (`err not_found`).
+    /// The owner's route runs this before its commit, so a failure keeps
+    /// the server.
+    pub(crate) async fn revoke(&self, state: &AppState) -> Result<(), ApiError> {
+        moderation::after_removal_with(
+            state,
+            self.server_id,
+            &self.members,
+            &self.channel_ids,
+            "not_found",
+        )
+        .await
     }
-    state
-        .gateway
-        .announce_recheck(Recheck::Server(server_id))
-        .await;
-    info!(server_id = %server_id, "server deleted");
-    Ok(StatusCode::NO_CONTENT)
+
+    /// After the commit: the icon goes and every socket rechecks.
+    pub(crate) async fn finish(self, state: &AppState) {
+        if let Some(key) = self.icon {
+            crate::avatars::discard(state, &key).await;
+        }
+        state
+            .gateway
+            .announce_recheck(Recheck::Server(self.server_id))
+            .await;
+        info!(server_id = %self.server_id, "server deleted");
+    }
 }
 
 /// Members can leave; the owner cannot and must transfer the server
@@ -578,6 +697,36 @@ async fn transfer_server(
         _ => Err("invalid"),
     }
     .map_err(|code| ApiError::Validation(FieldErrors::from([("user_id", code)])))?;
+    let server = hand_over(&mut tx, server_id, target_id)
+        .await?
+        .ok_or(ApiError::NotFound)?;
+    // The former owner now holds only the base role and their own roles.
+    if access::former_owner_lost_voice(&mut tx, server_id, user.id).await? {
+        state
+            .gateway
+            .revoke_voice_access(&[user.id], server_id)
+            .await?;
+    }
+    audit::record(
+        &mut tx,
+        server_id,
+        user.id,
+        Entry::new(Action::ServerTransfer).user(target_id),
+    )
+    .await?;
+    tx.commit().await?;
+    announce_owner(&state, server_id, user.id, target_id).await;
+    Ok(Json(Membership { server, ..member }.into()))
+}
+
+/// Makes `target_id` the owner of `server_id`, in the caller's transaction,
+/// which holds the server row exclusively. `None` when the target is no
+/// member or cannot sign in. The former owner stays a member.
+pub(crate) async fn hand_over(
+    tx: &mut sqlx::PgConnection,
+    server_id: Uuid,
+    target_id: Uuid,
+) -> Result<Option<ServerRow>, ApiError> {
     let is_member: bool = sqlx::query_scalar(
         "SELECT EXISTS (SELECT 1 FROM server_members WHERE server_id = $1 AND user_id = $2)",
     )
@@ -588,43 +737,47 @@ async fn transfer_server(
     // An account under deletion has left every server already; one that is
     // being deleted right now is waited for. A disabled account cannot sign
     // in to manage the server, so it is refused like a non-member.
-    if !is_member || !account_usable(&mut tx, target_id).await? {
-        return Err(ApiError::NotFound);
+    if !is_member || !account_usable(tx, target_id).await? {
+        return Ok(None);
     }
+    // The owner holds every flag; a timeout would come back with a handover
+    // away from them.
+    sqlx::query("DELETE FROM server_timeouts WHERE server_id = $1 AND user_id = $2")
+        .bind(server_id)
+        .bind(target_id)
+        .execute(&mut *tx)
+        .await?;
+    Ok(Some(
+        sqlx::query_as::<_, ServerRow>(
+            "UPDATE servers SET owner_id = $2, updated_at = now() WHERE id = $1 \
+             RETURNING id, name, owner_id, member_permissions, icon_url, created_at",
+        )
+        .bind(server_id)
+        .bind(target_id)
+        .fetch_one(&mut *tx)
+        .await?,
+    ))
+}
 
-    let server = sqlx::query_as::<_, ServerRow>(
-        "UPDATE servers SET owner_id = $2, updated_at = now() WHERE id = $1 \
-         RETURNING id, name, owner_id, member_permissions, icon_url, created_at",
-    )
-    .bind(server_id)
-    .bind(target_id)
-    .fetch_one(&mut *tx)
-    .await?;
-    // The former owner now holds only the base role and their own roles.
-    if access::former_owner_lost_voice(&mut tx, server_id, user.id).await? {
-        state
-            .gateway
-            .revoke_voice_access(&[user.id], server_id)
-            .await?;
-    }
-    tx.commit().await?;
+/// After a [`hand_over`] committed: every socket of the server rechecks,
+/// and members learn the new owner (`k: "o"`).
+pub(crate) async fn announce_owner(state: &AppState, server_id: Uuid, from: Uuid, to: Uuid) {
     state
         .gateway
         .announce_recheck(Recheck::Server(server_id))
         .await;
     if let Err(err) = publish_server(
-        &state,
+        state,
         server_id,
         EventKind::E,
         None,
-        Some(serde_json::json!({ "k": "o", "owner_id": target_id })),
+        Some(serde_json::json!({ "k": "o", "owner_id": to })),
     )
     .await
     {
         warn!(error = err.code(), %server_id, "ownership event not published");
     }
-    info!(server_id = %server_id, from = %user.id, to = %target_id, "server ownership transferred");
-    Ok(Json(Membership { server, ..member }.into()))
+    info!(server_id = %server_id, %from, %to, "server ownership transferred");
 }
 
 /// Key-share locks the account's row until commit unless it is under

@@ -1,10 +1,10 @@
 use crate::Client;
 use crate::http::ApiError;
 use crate::models::{
-    CategoryPatch, ChannelKind, ChannelLists, ChannelPatch, NewRole, Permission, RolePatch, Server,
-    ServerPatch,
+    CategoryPatch, ChannelKind, ChannelLists, ChannelPatch, DeleteMessages, NewRole, PauseJoins,
+    Permission, RolePatch, Server, ServerPatch,
 };
-use crate::store::{OpState, State};
+use crate::store::{Notice, OpState, State};
 use uuid::Uuid;
 
 impl Client {
@@ -260,18 +260,132 @@ impl Client {
         });
     }
 
-    pub fn kick(&self, server: Uuid, user: Uuid) {
+    /// A kick; once through, "{name} wurde entfernt" (GEL-126). `reason`
+    /// goes to the audit log (GEL-140); blank is none.
+    pub fn kick(&self, server: Uuid, user: Uuid, reason: String) {
         let http = self.http().clone();
+        let announce = self.removal_notice(server, user, gelabber_i18n::servers::member_kicked);
         self.server_change(format!("kick:{user}"), server, async move {
-            http.kick(server, user).await
+            http.kick(server, user, Some(&reason)).await?;
+            announce();
+            Ok(())
         });
     }
 
-    pub fn ban(&self, server: Uuid, user: Uuid) {
+    /// A ban; once through, "{name} wurde gesperrt" (GEL-126). `reason` as
+    /// in [`Self::kick`]; `delete` deletes the member's recent messages in
+    /// the server too (GEL-118).
+    pub fn ban(&self, server: Uuid, user: Uuid, reason: String, delete: DeleteMessages) {
         let http = self.http().clone();
+        let announce = self.removal_notice(server, user, gelabber_i18n::servers::member_banned);
         self.server_change(format!("ban:{user}"), server, async move {
-            http.ban(server, user).await
+            http.ban(server, user, Some(&reason), delete).await?;
+            announce();
+            Ok(())
         });
+    }
+
+    /// A timeout of `seconds` for `user` (GEL-113); `reason` as in
+    /// [`Self::kick`]. The detail read again shows its end.
+    pub fn timeout_member(&self, server: Uuid, user: Uuid, seconds: u32, reason: String) {
+        let http = self.http().clone();
+        self.server_change(format!("timeout:{user}"), server, async move {
+            http.timeout(server, user, seconds, Some(&reason)).await
+        });
+    }
+
+    /// Ends `user`'s timeout before its time (GEL-113).
+    pub fn lift_timeout(&self, server: Uuid, user: Uuid) {
+        let http = self.http().clone();
+        self.server_change(format!("lift_timeout:{user}"), server, async move {
+            http.lift_timeout(server, user).await
+        });
+    }
+
+    /// A moderator ends `user`'s seat in `server`'s voice (GEL-145).
+    pub fn voice_disconnect(&self, server: Uuid, user: Uuid) {
+        let http = self.http().clone();
+        self.voice_moderation(format!("voice_disconnect:{user}"), async move {
+            http.voice_disconnect(server, user).await
+        });
+    }
+
+    /// A moderator moves `user`'s seat in `server` to `channel` (GEL-145).
+    pub fn voice_move(&self, server: Uuid, user: Uuid, channel: Uuid) {
+        let http = self.http().clone();
+        self.voice_moderation(format!("voice_move:{user}"), async move {
+            http.voice_move(server, user, channel).await
+        });
+    }
+
+    /// A moderator mutes `user` for everyone in `server`, or lifts it
+    /// (GEL-145); the gateway's `sm` shows it.
+    pub fn voice_mute(&self, server: Uuid, user: Uuid, muted: bool) {
+        let http = self.http().clone();
+        self.voice_moderation(format!("voice_mute:{user}"), async move {
+            http.voice_mute(server, user, Some(muted), None).await
+        });
+    }
+
+    /// As [`Self::voice_mute`] for deafen (`sd`).
+    pub fn voice_deafen(&self, server: Uuid, user: Uuid, deafened: bool) {
+        let http = self.http().clone();
+        self.voice_moderation(format!("voice_deafen:{user}"), async move {
+            http.voice_mute(server, user, None, Some(deafened)).await
+        });
+    }
+
+    /// The request of a voice moderation; a refusal toasts (`failure_text`).
+    fn voice_moderation<T: Send + 'static>(
+        &self,
+        op: String,
+        work: impl Future<Output = Result<T, ApiError>> + Send + 'static,
+    ) {
+        let this = self.clone();
+        self.spawn(async move {
+            this.op(&op, work).await;
+        });
+    }
+
+    /// Pauses every way into `server` (GEL-157). The detail read again
+    /// shows the pause.
+    pub fn pause_joins(&self, server: Uuid, pause: PauseJoins) {
+        let http = self.http().clone();
+        self.server_change(format!("pause_joins:{server}"), server, async move {
+            http.pause_joins(server, pause).await
+        });
+    }
+
+    /// Ends the pause of `server`'s ways in (GEL-157).
+    pub fn resume_joins(&self, server: Uuid) {
+        let http = self.http().clone();
+        self.server_change(format!("resume_joins:{server}"), server, async move {
+            http.resume_joins(server).await
+        });
+    }
+
+    /// The info toast that names a removed member, read before the request
+    /// goes: once it is through, the member is gone from the detail. Says
+    /// nothing for someone this client does not know by name.
+    pub fn removal_notice(
+        &self,
+        server: Uuid,
+        user: Uuid,
+        text: fn(&str) -> String,
+    ) -> impl FnOnce() + Send + 'static {
+        let this = self.clone();
+        let name = self.with_state(|s| {
+            s.detail(server)?
+                .members
+                .iter()
+                .find(|m| m.user_id == user)
+                .map(|m| m.name.clone())
+        });
+        move || {
+            if let Some(name) = name {
+                this.notify(Notice::Info(text(&name)));
+            }
+        }
     }
 
     /// A role write, then the server's detail and the list are read again:

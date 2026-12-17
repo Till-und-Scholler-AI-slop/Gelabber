@@ -258,6 +258,30 @@ describe("copy in English", () => {
     );
     expect(errorMessage("bad_request")).toBe(errorMessage("internal"));
   });
+
+  it("a file over the limit names the server's own limit (GEL-614)", () => {
+    const mib = 1024 * 1024;
+    const limits = { file: 100 * mib, message: 400 * mib };
+    expect(fieldMessage("size", "too_long", limits)).toBe(
+      "Die Datei ist zu groß (max. 100 MB).",
+    );
+    expect(fieldMessage("attachment_ids", "too_large", limits)).toBe(
+      "Alle Dateien zusammen sind zu groß (max. 400 MB).",
+    );
+    expect(fieldMessage("size", "too_long")).toBe(
+      "Die Datei ist größer, als dieser Server erlaubt.",
+    );
+    setLocale("en", { persist: false });
+    expect(fieldMessage("size", "too_long", limits)).toBe(
+      "The file is too large (max. 100 MB).",
+    );
+    expect(
+      fieldMessage("size", "too_long", { file: 1024 * mib, message: 0 }),
+    ).toBe("The file is too large (max. 1 GB).");
+    expect(fieldMessage("attachment_ids", "too_large")).toBe(
+      "All files together are larger than this server allows.",
+    );
+  });
 });
 
 describe("admission and operator codes (#517)", () => {
@@ -623,6 +647,53 @@ describe("role hierarchy refusals (GEL-317)", () => {
     );
     expect(errorMessage("administrator_owner_only")).toBe(
       "Only the owner can grant or take away “Administrator”.",
+    );
+  });
+});
+
+describe("spam limits (GEL-154)", () => {
+  afterEach(() => setLocale("de", { persist: false }));
+  const overLimit = new ApiError(
+    "too_many_mentions",
+    422,
+    "This server allows at most 20 mentions per message.",
+    {},
+    null,
+    { error: "too_many_mentions", limit: 20 },
+  );
+
+  it("names the server's mention limit and a refused name", () => {
+    expect(apiErrorMessage(overLimit)).toBe(
+      "Dieser Server erlaubt höchstens 20 Erwähnungen pro Nachricht.",
+    );
+    expect(errorMessage("name_blocked")).toBe(
+      "Dein Name ist auf diesem Server nicht erlaubt.",
+    );
+    setLocale("en", { persist: false });
+    expect(apiErrorMessage(overLimit)).toBe(
+      "This server allows at most 20 mentions per message.",
+    );
+    expect(errorMessage("name_blocked")).toBe(
+      "Your name is not allowed on this server.",
+    );
+  });
+
+  it("says what is wrong with the Safety fields", () => {
+    expect(fieldMessage("mention_limit", "invalid")).toBe(
+      "Gib eine Zahl von 5 bis 100 ein oder lass das Feld leer.",
+    );
+    expect(fieldMessage("blocked_name_words", "too_many")).toBe(
+      "Höchstens 100 Wörter.",
+    );
+    expect(fieldMessage("blocked_name_words", "too_long")).toBe(
+      "Ein Wort darf höchstens 32 Zeichen haben.",
+    );
+    expect(fieldMessage("blocked_name_words", "invalid")).toBe(
+      "Ein Wort enthält Zeichen, die nicht erlaubt sind.",
+    );
+    // A role's name keeps its own limit.
+    expect(fieldMessage("name", "too_many")).toBe(
+      "Ein Server hat höchstens 50 Rollen.",
     );
   });
 });

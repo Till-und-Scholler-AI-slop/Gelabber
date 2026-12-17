@@ -11,6 +11,7 @@ import { common } from "../i18n/catalogs/common.ts";
 import { language } from "../i18n/catalogs/language.ts";
 import { operator } from "../i18n/catalogs/operator.ts";
 import * as remote from "./api.ts";
+import { placePath } from "./format.ts";
 import { askThenRun } from "./serverActions.tsx";
 import type {
   FeedbackListStatus,
@@ -119,10 +120,25 @@ export function replyNote(
   }
 }
 
-/** "Technische Angaben": label and value, `null` where nothing was sent. */
+/** One row of "Technische Angaben". */
+export type DetailRow = {
+  label: string;
+  /** `null` where nothing was sent. */
+  value: string | null;
+  /** A path, shown as code. */
+  code?: boolean;
+  /** Where the value leads in the app, by name; the value follows it. */
+  link?: { text: string; href: string };
+};
+
+/**
+ * "Technische Angaben". The page reads as the server and channel it names
+ * while they exist, "Lobby › #allgemein", with the path beside it.
+ */
 export function technicalDetails(
-  context: OperatorFeedback["context"],
-): { label: string; value: string | null; code?: boolean }[] {
+  entry: Pick<OperatorFeedback, "context" | "place">,
+): DetailRow[] {
+  const { context, place } = entry;
   return [
     {
       label: translate(operator, "feedback.detail.app"),
@@ -149,6 +165,16 @@ export function technicalDetails(
       label: translate(operator, "feedback.detail.page"),
       value: context.page,
       code: true,
+      ...(place
+        ? {
+            link: {
+              text: place.channel
+                ? `${place.server.name} › #${place.channel.name}`
+                : place.server.name,
+              href: placePath(place),
+            },
+          }
+        : {}),
     },
   ];
 }

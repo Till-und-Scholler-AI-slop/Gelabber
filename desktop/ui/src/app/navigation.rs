@@ -278,6 +278,7 @@ impl Nav {
                         | Route::Dms
                         | Route::Friends
                         | Route::DmRequests
+                        | Route::OperatorMessages
                         | Route::Dm(_)
                         | Route::Discover(_)
                         | Route::Operator(_)

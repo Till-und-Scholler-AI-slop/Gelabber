@@ -12,6 +12,7 @@ import { DiagnosticsSection } from "../voice/DiagnosticsSection.tsx";
 import { MediaSettingsForm } from "../voice/VoiceSettings.tsx";
 import { AboutArea } from "./AboutArea.tsx";
 import { AppearanceSettings } from "./AppearanceSettings.tsx";
+import { PrivacyArea } from "./PrivacyArea.tsx";
 import { ProfileArea } from "./ProfilePage.tsx";
 import { SecurityArea } from "./SecurityArea.tsx";
 import type { SettingsArea } from "./settingsAreas.ts";
@@ -47,6 +48,8 @@ export function SettingsAreaContent({ area }: { area: SettingsArea }) {
           <PresenceSetting />
         </>
       );
+    case "privacy":
+      return <PrivacyArea />;
     case "app":
       return <InstallApp />;
     case "about":

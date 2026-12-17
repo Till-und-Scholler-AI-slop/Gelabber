@@ -11,7 +11,7 @@ import {
   LINUX_TARBALL_URL,
   WINDOWS_SETUP_URL,
   type DesktopPlatform,
-} from "./desktopApp.ts";
+} from "./desktopRelease.ts";
 import { useInstallation } from "./install.ts";
 import "./install.css";
 

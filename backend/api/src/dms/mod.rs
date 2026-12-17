@@ -7,8 +7,11 @@
 //! Who may open one is the relation (#563): friends open an ordinary DM,
 //! people who share a server a message request ([`request`]), anyone else
 //! gets `403 dm_not_allowed` and can only send a friend request by code
-//! (`crate::friends`). A DM that exists stays usable: every DM from before
-//! #563 counts as accepted, and removing a friend does not close one.
+//! (`crate::friends`). A server whose pause of joins covers DMs (GEL-157)
+//! does not count as shared: people who share only such servers get
+//! `403 dms_paused`, and the sender of a request cannot write into it. A
+//! DM that exists stays usable: every DM from before #563 counts as
+//! accepted, and removing a friend does not close one.
 //! Incoming requests are not in `GET /api/dms` but in
 //! `GET /api/dms/requests`, answered with `accept` or `decline`.
 //!
@@ -362,6 +365,9 @@ fn parse_user_id(raw: &str, errors: &mut FieldErrors) -> Option<Uuid> {
 pub enum Relation {
     Friends,
     SharedServer,
+    /// They share servers, but each has a pause of joins that covers DMs
+    /// (GEL-157).
+    PausedServer,
     Strangers,
 }
 
@@ -370,12 +376,16 @@ pub async fn relation<'e, E: PgExecutor<'e>>(
     a: Uuid,
     b: Uuid,
 ) -> Result<Relation, ApiError> {
-    let (friends, shared): (bool, bool) = sqlx::query_as(
-        "SELECT EXISTS (SELECT 1 FROM friendships \
+    let (friends, shared, open): (bool, bool, bool) = sqlx::query_as(
+        "WITH shared AS (SELECT x.server_id FROM server_members x \
+                         JOIN server_members y ON y.server_id = x.server_id \
+                         WHERE x.user_id = $1 AND y.user_id = $2) \
+         SELECT EXISTS (SELECT 1 FROM friendships \
                         WHERE user_low = LEAST($1, $2) AND user_high = GREATEST($1, $2)), \
-                EXISTS (SELECT 1 FROM server_members x \
-                        JOIN server_members y ON y.server_id = x.server_id \
-                        WHERE x.user_id = $1 AND y.user_id = $2)",
+                EXISTS (SELECT 1 FROM shared), \
+                EXISTS (SELECT 1 FROM shared WHERE NOT EXISTS \
+                        (SELECT 1 FROM server_joins_pauses p \
+                         WHERE p.server_id = shared.server_id AND p.dms))",
     )
     .bind(a)
     .bind(b)
@@ -383,8 +393,10 @@ pub async fn relation<'e, E: PgExecutor<'e>>(
     .await?;
     Ok(if friends {
         Relation::Friends
-    } else if shared {
+    } else if open {
         Relation::SharedServer
+    } else if shared {
+        Relation::PausedServer
     } else {
         Relation::Strangers
     })
@@ -421,6 +433,7 @@ async fn open_or_create(
     let request = match relation(&mut *tx, user_id, peer.id).await? {
         Relation::Friends => false,
         Relation::SharedServer => true,
+        Relation::PausedServer => return Err(ApiError::DmsPaused),
         Relation::Strangers => return Err(ApiError::DmNotAllowed),
     };
 

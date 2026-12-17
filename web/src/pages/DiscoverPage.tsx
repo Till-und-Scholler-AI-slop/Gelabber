@@ -4,10 +4,7 @@
 import { Link, useNavigate, useSearch } from "@tanstack/react-router";
 import { useEffect, useId, useRef, useState, type CSSProperties } from "react";
 
-import {
-  ReportListingDialog,
-  RequestJoinDialog,
-} from "../components/DirectoryDialogs.tsx";
+import { RequestJoinDialog } from "../components/DirectoryDialogs.tsx";
 import { MoreIcon, SearchIcon } from "../components/Icons.tsx";
 import { LoadError } from "../components/LoadError.tsx";
 import { RowMenu } from "../components/RowMenu.tsx";
@@ -41,6 +38,7 @@ import type { DirectoryLanguage, Listing } from "../discover/types.ts";
 import { useT } from "../i18n/catalog.ts";
 import { discovery } from "../i18n/catalogs/discovery.ts";
 import { formatDate } from "../i18n/format.ts";
+import { openReport } from "../reports/reportTarget.ts";
 import { NotFoundCard } from "./NotFoundPage.tsx";
 import "./settings.css";
 import "./discover.css";
@@ -155,7 +153,6 @@ export function DiscoverPage({ q, lang }: DiscoverSearch) {
   const off = status?.enabled === false;
   const listings = useListings(q ?? "", lang, !off);
   const [requesting, setRequesting] = useState<Listing | null>(null);
-  const [reporting, setReporting] = useState<Listing | null>(null);
   const rows = listings.data?.pages.flatMap((page) => page.listings);
 
   if (off)
@@ -205,7 +202,13 @@ export function DiscoverPage({ q, lang }: DiscoverSearch) {
                     listing={listing}
                     languages={status?.languages ?? []}
                     onRequest={setRequesting}
-                    onReport={setReporting}
+                    onReport={(reported) =>
+                      openReport({
+                        kind: "server",
+                        id: reported.server_id,
+                        name: reported.name,
+                      })
+                    }
                   />
                 ))}
               </ul>
@@ -241,10 +244,6 @@ export function DiscoverPage({ q, lang }: DiscoverSearch) {
       <RequestJoinDialog
         listing={requesting}
         onClose={() => setRequesting(null)}
-      />
-      <ReportListingDialog
-        listing={reporting}
-        onClose={() => setReporting(null)}
       />
     </div>
   );

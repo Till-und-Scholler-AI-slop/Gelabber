@@ -15,7 +15,12 @@ import {
 import { LoadError } from "../components/LoadError.tsx";
 import { NoAccess } from "../components/NoAccess.tsx";
 import { MemberPanel, MemberPanelToggle } from "../components/MemberPanel.tsx";
-import { AuthorColors } from "../components/messagePaneContext.ts";
+import { BanDialog } from "../components/MemberActions.tsx";
+import {
+  AuthorColors,
+  BanAuthor,
+  FlagsToModerators,
+} from "../components/messagePaneContext.ts";
 import { MessagePane } from "../components/MessagePane.tsx";
 import "../components/chat.css";
 import { Redirect } from "../components/Redirect.tsx";
@@ -48,6 +53,7 @@ import {
   talksIn,
 } from "../servers/roles.ts";
 import { channelOrder } from "../servers/rows.ts";
+import { holdSentence, useActiveHold } from "../servers/timeout.ts";
 import type { Channel, ServerDetail } from "../servers/types.ts";
 import { useTypingInput } from "../ws/useLive.ts";
 
@@ -253,13 +259,17 @@ function TextChat({
   const talk = voice ? null : talksIn(server, userId, channel);
   const held = can(server, "send_messages");
   const writes = held && (talk === null || talk.talks);
-  const readOnlyNote =
-    held && talk && !talk.talks
+  // A timeout (GEL-113) or a new member's waiting period (GEL-157) holds
+  // back writing and reacting until it ends.
+  const hold = useActiveHold(server);
+  const readOnlyNote = hold
+    ? holdSentence(hold)
+    : held && talk && !talk.talks
       ? onlyRolesNote("write", talk.roles)
       : preview && writes
         ? tr("preview.composer")
         : undefined;
-  const canWrite = writes && !preview;
+  const canWrite = writes && !preview && !hold;
   const typing = useTypingInput(server.id, channel.id, canWrite);
   const members = useMemo(
     () => server.members.map((m) => ({ id: m.user_id, name: m.name })),
@@ -278,6 +288,10 @@ function TextChat({
   const roles = useMemo(() => mentionRoles(server), [server]);
   // "Kanal bearbeiten" at the start opens the dialog the row menu opens.
   const [editing, setEditing] = useState(false);
+  // "Konto sperren" on a former member's message (GEL-121).
+  const [banning, setBanning] = useState<{ id: string; name: string } | null>(
+    null,
+  );
   const start = (empty: boolean) => (
     <ChannelStartLines
       start={channelStart(server, channel, empty)}
@@ -300,40 +314,56 @@ function TextChat({
   );
   return (
     <AuthorColors.Provider value={authorColors}>
-      <MessagePane
-        key={channel.id}
-        title={title}
-        notice={notice}
-        actions={actions}
-        channelId={channel.id}
-        channelName={channel.name}
-        path={conversationPath({ serverId: server.id, channelId: channel.id })}
-        voice={voice}
-        canSend={canWrite}
-        readOnlyNote={readOnlyNote}
-        preview={preview ? { writes } : undefined}
-        canReact={!preview && can(server, "add_reactions")}
-        canSendFiles={!preview && can(server, "send_files")}
-        canModerate={can(server, "manage_messages")}
-        canMentionEveryone={can(server, "mention_everyone")}
-        members={members}
-        mentionable={mentionable}
-        roles={roles}
-        notify={{
-          scope: "channel",
-          id: channel.id,
-          name: voice ? channel.name : `#${channel.name}`,
-          serverId: server.id,
-        }}
-        start={start}
-        footer={<TypingBar channelId={channel.id} members={server.members} />}
-        onDraftChange={typing.onChange}
-        onDraftStop={typing.stop}
-      />
+      <FlagsToModerators.Provider value={true}>
+        <BanAuthor.Provider
+          value={can(server, "moderate_members") ? setBanning : null}
+        >
+          <MessagePane
+            key={channel.id}
+            title={title}
+            notice={notice}
+            actions={actions}
+            channelId={channel.id}
+            channelName={channel.name}
+            path={conversationPath({
+              serverId: server.id,
+              channelId: channel.id,
+            })}
+            voice={voice}
+            canSend={canWrite}
+            readOnlyNote={readOnlyNote}
+            preview={preview ? { writes } : undefined}
+            canReact={!preview && !hold && can(server, "add_reactions")}
+            canSendFiles={!preview && !hold && can(server, "send_files")}
+            canModerate={can(server, "manage_messages")}
+            canMentionEveryone={can(server, "mention_everyone")}
+            members={members}
+            mentionable={mentionable}
+            roles={roles}
+            notify={{
+              scope: "channel",
+              id: channel.id,
+              name: voice ? channel.name : `#${channel.name}`,
+              serverId: server.id,
+            }}
+            start={start}
+            footer={
+              <TypingBar channelId={channel.id} members={server.members} />
+            }
+            onDraftChange={typing.onChange}
+            onDraftStop={typing.stop}
+          />
+        </BanAuthor.Provider>
+      </FlagsToModerators.Provider>
       <ChannelDialog
         server={server}
         state={editing ? { mode: "edit", channel } : null}
         onClose={() => setEditing(false)}
+      />
+      <BanDialog
+        serverId={server.id}
+        target={banning}
+        onClose={() => setBanning(null)}
       />
     </AuthorColors.Provider>
   );

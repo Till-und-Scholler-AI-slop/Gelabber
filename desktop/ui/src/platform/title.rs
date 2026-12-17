@@ -49,6 +49,10 @@ pub fn place(route: &Route, state: &State) -> Option<String> {
             .chain(state.dm_requests.iter().flatten())
             .find(|d| d.id == *id)
             .map(|d| d.peer.name.clone()),
+        Route::OperatorMessages => state
+            .operator_messages
+            .as_ref()
+            .map(|m| gelabber_i18n::dms::operator_title(&m.instance)),
         Route::Settings(_) => Some(gelabber_i18n::settings::title().to_owned()),
         _ => None,
     }

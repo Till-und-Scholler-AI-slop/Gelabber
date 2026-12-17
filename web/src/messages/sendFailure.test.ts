@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it } from "vitest";
 
 import { ApiError, type FieldErrors } from "../api/client.ts";
 import { errorMessage, fieldMessage } from "../auth/rules.ts";
-import { formatTime } from "../i18n/format.ts";
+import { formatTime, formatUntil } from "../i18n/format.ts";
 import { setLocale } from "../i18n/locale.ts";
 import { sendFailure, sendOutcome, uploadRetryHelps } from "./sendFailure.ts";
 
@@ -41,6 +41,34 @@ describe("sendFailure (#581)", () => {
         true,
       ),
     ).toBe("GIFs are switched off on this instance.");
+  });
+
+  // GEL-113: a send while the server refuses it for a timeout.
+  it("names the end of a timeout, and the generic line without one", () => {
+    const until = new Date(Date.now() + 60 * 60_000).toISOString();
+    const timedOut = (body: Record<string, unknown>) =>
+      new ApiError("timed_out", 403, "server text", {}, null, body);
+    expect(sendFailure(timedOut({ until }), "bind", false)).toEqual({
+      text: `Du hast eine Auszeit bis ${formatUntil(until)}.`,
+      retry: true,
+    });
+    expect(sendFailureText(timedOut({}), "bind", false)).toBe(
+      "Du hast auf diesem Server eine Auszeit.",
+    );
+  });
+
+  // GEL-157: a send while the server refuses it for a waiting period.
+  it("says how long a new member still waits, and the generic line without it", () => {
+    const until = new Date(Date.now() + 10 * 60_000).toISOString();
+    const waiting = (body: Record<string, unknown>) =>
+      new ApiError("waiting_period", 403, "server text", {}, null, body);
+    expect(sendFailure(waiting({ until }), "bind", false)).toEqual({
+      text: "Du kannst in 10 Minuten schreiben.",
+      retry: true,
+    });
+    expect(sendFailureText(waiting({}), "bind", false)).toBe(
+      "Du kannst auf diesem Server bald schreiben.",
+    );
   });
 
   it("names the wait on a 429, for GIFs and for other sends", () => {

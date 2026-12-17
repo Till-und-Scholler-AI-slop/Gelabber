@@ -38,6 +38,8 @@ export const settings = defineCatalog(
     "area.notifications.label": "Benachrichtigungen",
     "area.notifications.description":
       "Hinweise auf neue Nachrichten und wann du als abwesend giltst.",
+    "area.privacy.label": "Datenschutz",
+    "area.privacy.description": "Vertrauenswürdige Domains",
     "area.app.label": "App",
     "area.app.description": "Desktop-App und Web-App installieren.",
     "area.about.label": "Über",
@@ -189,6 +191,12 @@ export const settings = defineCatalog(
     "about.licences.title": "Lizenzen Dritter",
     "about.licences.hint":
       "Lizenztexte der mitgelieferten Schriften, Emoji-Daten und Audiofilter.",
+
+    "privacy.trusted.title": "Vertrauenswürdige Domains",
+    "privacy.trusted.hint":
+      "Links zu diesen Domains öffnen sich ohne Rückfrage.",
+    "privacy.trusted.empty":
+      "Noch keine. Im Dialog vor einem Link kannst du einer Domain vertrauen.",
   },
   {
     title: "Settings",
@@ -222,6 +230,8 @@ export const settings = defineCatalog(
     "area.notifications.label": "Notifications",
     "area.notifications.description":
       "Alerts for new messages and when you count as away.",
+    "area.privacy.label": "Privacy",
+    "area.privacy.description": "Trusted domains",
     "area.app.label": "App",
     "area.app.description": "Install the desktop app and the web app.",
     "area.about.label": "About",
@@ -367,5 +377,10 @@ export const settings = defineCatalog(
     "about.licences.title": "Third-party licences",
     "about.licences.hint":
       "Licence texts of the bundled fonts, emoji data and audio filters.",
+
+    "privacy.trusted.title": "Trusted domains",
+    "privacy.trusted.hint": "Links to these domains open without asking.",
+    "privacy.trusted.empty":
+      "None yet. You can trust a domain in the dialog before a link opens.",
   },
 );

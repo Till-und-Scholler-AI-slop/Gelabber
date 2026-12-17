@@ -1100,6 +1100,46 @@ it("an off-screen history is only invalidated and reads its canonical snapshot w
   expect(calls.filter((path) => path.includes("/messages"))).toHaveLength(2);
 });
 
+it("says on the window when the history rereads it started have landed", async () => {
+  const queryClient = client();
+  const sockets: Socket[] = [];
+  const ws = new Gateway({
+    open: () => {
+      const socket = new Socket();
+      sockets.push(socket);
+      return socket;
+    },
+  });
+  gateways.push(ws);
+  let reads = 0;
+  install(() => json({ messages: rows(1, ++reads), has_more: false }));
+  await login(ada.email, "password123");
+  const stamp = takeStamp()!;
+  await observe(queryClient);
+  // The E2E probe waits for these before it changes a row (GEL-609).
+  // The session reads its shared cookie state from the window's storage.
+  const target = Object.assign(new EventTarget(), {
+    localStorage: { getItem: () => null, setItem: () => undefined },
+  });
+  vi.stubGlobal("window", target);
+  const landed: unknown[] = [];
+  target.addEventListener("gelabber:realtime-read", (event) =>
+    landed.push((event as CustomEvent).detail),
+  );
+  cleanups.push(
+    attachRealtimeRecovery(queryClient, stamp, ws, { readySpreadMs: 0 }),
+  );
+  ws.start();
+  sockets[0]!.emit("open");
+  await vi.waitFor(() => expect(landed).toEqual([{ round: true }]));
+  expect(reads).toBe(2);
+  sockets[0]!.frame({ op: "ok", s: "server", c: "channel", n: 1 });
+  await vi.waitFor(() =>
+    expect(landed).toEqual([{ round: true }, { channel: "channel" }]),
+  );
+  expect(reads).toBe(3);
+});
+
 it("spreads the refetch after a reconnect and folds the resume gaps into it", async () => {
   vi.useFakeTimers();
   cleanups.push(() => vi.useRealTimers());
@@ -1563,6 +1603,25 @@ describe("member joined (#621)", () => {
     ]);
   });
 
+  it("marks a moderator's join sources stale, so the open list reads how they joined (GEL-166)", () => {
+    const queryClient = client();
+    queryClient.setQueryData(serverKeys.detail("user-a", 1, "s1"), {
+      id: "s1",
+      channels: [],
+      members: [row("user-a")],
+    });
+    queryClient.setQueryData(serverKeys.memberJoins("user-a", 1, "s1"), []);
+    queryClient.setQueryData(serverKeys.memberJoins("user-a", 1, "s2"), []);
+
+    applyGatewayEvent(queryClient, "user-a", 1, joined("user-b"));
+
+    const stale = (id: string) =>
+      queryClient.getQueryState(serverKeys.memberJoins("user-a", 1, id))
+        ?.isInvalidated;
+    expect(stale("s1")).toBe(true);
+    expect(stale("s2")).toBe(false);
+  });
+
   it("leaves a server whose detail is not cached, and this account's own join", () => {
     const queryClient = client();
     applyGatewayEvent(queryClient, "user-a", 1, joined("user-b"));
@@ -1884,6 +1943,20 @@ describe("live profile changes (GEL-278)", () => {
     expect(applyGatewayEvent(queryClient, "user-a", 1, changed())).toBeNull();
 
     expect(shown(queryClient)).toEqual(updated);
+  });
+
+  it('reads which names hold a blocked word again on {"k":"m"} (GEL-154)', () => {
+    const queryClient = seeded();
+    const safety = serverKeys.safety("user-a", 1, "s1");
+    queryClient.setQueryData(safety, {
+      mention_limit: null,
+      blocked_name_words: ["neu"],
+      flagged_members: [],
+    });
+
+    applyGatewayEvent(queryClient, "user-a", 1, changed());
+
+    expect(queryClient.getQueryState(safety)?.isInvalidated).toBe(true);
   });
 
   it("shows a DM peer's new profile everywhere on pf", () => {

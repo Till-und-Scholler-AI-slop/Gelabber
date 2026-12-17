@@ -52,6 +52,7 @@ import {
   type MentionRole,
 } from "../messages/mentions.ts";
 import { previewText } from "../messages/notify.ts";
+import { ReportNotices } from "../reports/ReportNotices.tsx";
 import { requestMessageJump } from "../messages/messageJump.ts";
 import { useSendMessage } from "../messages/queries.ts";
 import { useMarkManyRead, useReadState } from "../messages/readState.ts";
@@ -79,6 +80,7 @@ import {
 import { can } from "../servers/permissions.ts";
 import { channelOrder } from "../servers/rows.ts";
 import { listSharedFiles, type SharedFile } from "../servers/sharedFiles.ts";
+import { useActiveHold } from "../servers/timeout.ts";
 import type { ServerDetail } from "../servers/types.ts";
 import {
   EMPTY_LIVE,
@@ -94,9 +96,9 @@ import "./overview.css";
 
 /**
  * The server's front door (GEL-69, GEL-75): the sidebar has the channels,
- * the member list who is online, the call bar the call; here are who is in
- * which call with the way in, the Lives, what was missed and what was
- * shared.
+ * the member list who is online, the call bar the call; here are the
+ * account's handled reports (GEL-136), who is in which call with the way
+ * in, the Lives, what was missed and what was shared.
  */
 export function CommunityOverview({ server }: { server: ServerDetail }) {
   const t = useT(servers);
@@ -114,6 +116,7 @@ export function CommunityOverview({ server }: { server: ServerDetail }) {
         </div>
         <div className="community-overview__body">
           <div className="overview-main">
+            <ReportNotices />
             <Greeting server={server} missed={missed} />
             <Calls server={server} />
             <Streams server={server} />
@@ -666,6 +669,9 @@ export function MissedChannel({
   const t = useT(servers);
   const markRead = useMarkManyRead();
   const heading = useId();
+  // No reply field during a timeout (GEL-113) or a waiting period
+  // (GEL-157); the chat says until when.
+  const hold = useActiveHold(server);
   const { channel } = card;
   const voice = channel.kind === "voice";
   // A voice channel's card leads to its chat, beside the stage (GEL-512).
@@ -772,7 +778,7 @@ export function MissedChannel({
           <ArrowRightIcon size={14} />
         </Link>
       ) : null}
-      {reply && can(server, "send_messages") ? (
+      {reply && !hold && can(server, "send_messages") ? (
         <ReplyField
           channelId={channel.id}
           channelName={channelTag(channel)}

@@ -60,6 +60,9 @@ export type Message = {
   /** The sender's attempt id, echoed by the create response and its live
    *  event only (#355): the uuid of the `tmp:` row the message replaces. */
   nonce?: string;
+  /** The send and edit answers only: the mentions an instance cap left out
+   *  (GEL-154), `named` past the first 100 and `everyone` past its window. */
+  dropped_mentions?: string[];
 };
 
 /** Preview of an answered message. A deleted original is only

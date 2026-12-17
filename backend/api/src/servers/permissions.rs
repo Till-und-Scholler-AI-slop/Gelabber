@@ -17,15 +17,6 @@ use std::fmt;
 use serde::ser::SerializeSeq;
 use serde::{Serialize, Serializer};
 
-use crate::client_version::Minor;
-
-/// The version that brought `create_invites` (GEL-327), the text flags
-/// `add_reactions`, `embed_links` and `read_history` (GEL-329), the voice
-/// flags `speak`, `camera` and `voice_activity` (GEL-84) and
-/// `view_channels` (GEL-103).
-/// remove in v0.20
-pub const NEW_FLAGS_SINCE: Minor = (0, 19);
-
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 #[repr(i32)]
 pub enum Permission {
@@ -138,18 +129,28 @@ impl Permissions {
     pub const DEFAULT_MEMBER: Permissions =
         Permissions(4 | 8 | 16 | 32 | 1024 | 2048 | 4096 | 8192 | 16384 | 32768 | 65536 | 131072);
     pub const ALL: Permissions = Permissions(262143);
-    /// The flags a desktop app before v0.19 does not know
-    /// ([`NEW_FLAGS_SINCE`]). remove in v0.20
-    const NEW_IN_0_19: Permissions =
-        Permissions(1024 | 2048 | 4096 | 8192 | 16384 | 32768 | 65536 | 131072);
     /// The flags a voice seat and its media ticket are issued with:
     /// `join_voice`, `speak`, `camera` and `go_live`. Losing one cuts the
     /// seat, so the member rejoins with a ticket that matches. Not
     /// `voice_activity`: only the clients enforce it.
     pub const VOICE_SEAT: Permissions = Permissions(16 | 16384 | 32768 | 32);
+    /// Either flag makes a member one of the server's flag moderators
+    /// (GEL-136): `moderate_members` or `manage_messages`.
+    pub const FLAG_MODERATION: Permissions =
+        Permissions(Permission::ModerateMembers as i32 | Permission::ManageMessages as i32);
+    /// The flags a member does not act with while a timeout runs (GEL-113):
+    /// writing, sending files, reacting and every voice flag but
+    /// `voice_activity`. The SQL function `server_member_bits` strips the
+    /// same mask, 51260.
+    pub const TIMEOUT: Permissions = Permissions(4 | 8 | 16 | 32 | 2048 | 16384 | 32768);
 
     pub fn contains(self, permission: Permission) -> bool {
         self.0 & permission as i32 != 0
+    }
+
+    /// Whether the set holds at least one flag of `any`.
+    pub fn intersects(self, any: Permissions) -> bool {
+        self.0 & any.0 != 0
     }
 
     /// The flags a holder of this set acts with: all of them with
@@ -187,21 +188,6 @@ impl Permissions {
             .filter(move |p| self.contains(*p))
     }
 
-    /// `self`, a whole set a client sent in place of `stored`, as the
-    /// client means it. A desktop app from before v0.19
-    /// (`client_version::predates`) does not know `create_invites`,
-    /// `add_reactions`, `embed_links`, `read_history`, `speak`, `camera`,
-    /// `voice_activity` and `view_channels` and leaves them out of every set it sends, so they
-    /// stay as `stored` has them instead of switching off with every other
-    /// change. remove in v0.20
-    pub fn as_meant(self, stored: Permissions, before_new_flags: bool) -> Self {
-        if before_new_flags {
-            Self(self.0 | (stored.0 & Self::NEW_IN_0_19.0))
-        } else {
-            self
-        }
-    }
-
     /// Parses the JSON-array shape. Unknown names are reported back so the
     /// handler can turn them into a field error instead of a 400.
     pub fn from_names<S: AsRef<str>>(names: &[S]) -> Result<Self, String> {
@@ -214,6 +200,13 @@ impl Permissions {
             }
         }
         Ok(set)
+    }
+}
+
+/// The set of one flag.
+impl From<Permission> for Permissions {
+    fn from(permission: Permission) -> Self {
+        Self::NONE.with(permission)
     }
 }
 
@@ -301,6 +294,24 @@ mod tests {
     }
 
     #[test]
+    fn a_timeout_suspends_writing_reacting_and_voice() {
+        let names: Vec<&str> = Permissions::TIMEOUT.iter().map(Permission::name).collect();
+        assert_eq!(
+            names,
+            [
+                "send_messages",
+                "send_files",
+                "add_reactions",
+                "join_voice",
+                "speak",
+                "camera",
+                "go_live"
+            ]
+        );
+        assert_eq!(Permissions::TIMEOUT.bits(), 51260, "the mask in SQL");
+    }
+
+    #[test]
     fn default_member_can_talk_but_not_manage() {
         let set = Permissions::DEFAULT_MEMBER;
         assert!(set.contains(Permission::ViewChannels));
@@ -319,34 +330,6 @@ mod tests {
         assert!(!set.contains(Permission::ManageChannels));
         assert!(!set.contains(Permission::ModerateMembers));
         assert_eq!(set.bits(), 261180, "matches the column default");
-    }
-
-    #[test]
-    fn an_app_before_v0_19_keeps_the_stored_new_flags() {
-        let stored = Permissions::DEFAULT_MEMBER;
-        let sent = Permissions::NONE.with(Permission::SendMessages);
-        assert_eq!(
-            sent.as_meant(stored, true),
-            sent.with(Permission::CreateInvites)
-                .with(Permission::AddReactions)
-                .with(Permission::EmbedLinks)
-                .with(Permission::ReadHistory)
-                .with(Permission::Speak)
-                .with(Permission::Camera)
-                .with(Permission::VoiceActivity)
-                .with(Permission::ViewChannels)
-        );
-        assert_eq!(
-            sent.as_meant(Permissions::NONE.with(Permission::ReadHistory), true),
-            sent.with(Permission::ReadHistory),
-            "only what was stored"
-        );
-        assert_eq!(sent.as_meant(stored, false), sent, "a current app means it");
-        assert_eq!(
-            sent.as_meant(Permissions::NONE, true),
-            sent,
-            "nothing to keep"
-        );
     }
 
     #[test]

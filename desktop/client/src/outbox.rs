@@ -338,7 +338,7 @@ mod tests {
     /// in order and with their nonces, once the gateway is connected again.
     #[test]
     fn sends_without_connection_go_in_order_once_the_gateway_is_back() {
-        let api = Api::start(Some("0.18.0"), 503);
+        let api = Api::start(Some("0.19.0"), 503);
         let client = signed_in(&api.url);
         client.send_message(DM, "eins", None);
         wait("eins waits", || {
@@ -377,7 +377,7 @@ mod tests {
     /// also when the connection is back before the gateway says so.
     #[test]
     fn a_new_send_does_not_overtake_the_waiting_ones() {
-        let api = Api::start(Some("0.18.0"), 503);
+        let api = Api::start(Some("0.19.0"), 503);
         let client = signed_in(&api.url);
         client.send_message(DM, "eins", None);
         wait("eins waits", || {
@@ -411,7 +411,7 @@ mod tests {
     /// A send the server refused keeps its error and is not sent again.
     #[test]
     fn a_refused_send_is_not_sent_again() {
-        let api = Api::start(Some("0.18.0"), 403);
+        let api = Api::start(Some("0.19.0"), 403);
         let client = signed_in(&api.url);
         client.send_message(DM, "eins", None);
         wait("eins failed", || {
@@ -432,7 +432,7 @@ mod tests {
     /// "Abbrechen" takes a waiting send back: nothing goes later.
     #[test]
     fn a_cancelled_send_is_never_sent() {
-        let api = Api::start(Some("0.18.0"), 503);
+        let api = Api::start(Some("0.19.0"), 503);
         let client = signed_in(&api.url);
         client.send_message(DM, "eins", None);
         wait("eins waits", || {
@@ -452,7 +452,7 @@ mod tests {
     /// gets nothing.
     #[test]
     fn a_kept_text_goes_after_a_restart_and_lost_files_are_named() {
-        let api = Api::start(Some("0.18.0"), 503);
+        let api = Api::start(Some("0.19.0"), 503);
         let before = signed_in(&api.url);
         before.send_message(DM, "Hallo", None);
         let file = OutgoingFile {

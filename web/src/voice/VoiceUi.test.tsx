@@ -2,6 +2,7 @@ import type { ReactNode } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+import { formatUntil } from "../i18n/format.ts";
 import { useLocale } from "../i18n/locale.ts";
 import type { ServerDetail } from "../servers/types.ts";
 import type { VoiceFlags } from "./roster.ts";
@@ -216,6 +217,8 @@ beforeEach(() => {
     channelName: null,
     muted: false,
     deafened: false,
+    modMuted: false,
+    modDeafened: false,
     camera: false,
     sharing: false,
     sourceWatchSupported: true,
@@ -700,6 +703,35 @@ describe("active media UI", () => {
     expect(html).toContain("Mikrofon testen");
   });
 
+  // GEL-113: a timeout says until when in place of "Beitreten".
+  it("says until when a timeout keeps the user out", () => {
+    const until = new Date(Date.now() + 60 * 60_000).toISOString();
+    const html = renderToStaticMarkup(
+      <VoiceRoom
+        server={{ ...server, timeout_until: until }}
+        channelId="stage"
+        channelName="Stage"
+      />,
+    );
+    expect(html).not.toMatch(/>Beitreten<\/button>/);
+    expect(html).toContain(`Du hast eine Auszeit bis ${formatUntil(until)}.`);
+    expect(html).not.toContain("Keine Berechtigung für Sprachkanäle.");
+  });
+
+  // GEL-157: and a new member's waiting period how long it still runs.
+  it("says how long a new member still waits in place of Beitreten", () => {
+    const until = new Date(Date.now() + 3 * 60_000 - 1_000).toISOString();
+    const html = renderToStaticMarkup(
+      <VoiceRoom
+        server={{ ...server, waiting_until: until }}
+        channelId="stage"
+        channelName="Stage"
+      />,
+    );
+    expect(html).not.toMatch(/>Beitreten<\/button>/);
+    expect(html).toContain("Du kannst in 3 Minuten schreiben.");
+  });
+
   it("shows no bar outside a call", () => {
     const html = renderToStaticMarkup(<VoiceSessionControls />);
     expect(html).toContain('role="status" class="sr-only"');
@@ -840,6 +872,29 @@ describe("active media UI", () => {
       null,
       null,
     ]);
+  });
+  it("locks the microphone and the headset a moderator closed, and says so (GEL-145)", () => {
+    Object.assign(fixture.voice, {
+      status: "joined",
+      serverId: "a",
+      channelId: "stage",
+      modMuted: true,
+      modDeafened: true,
+    });
+    const html = renderToStaticMarkup(<VoiceControls />);
+    const mic = control(html, "Stummschalten");
+    const headset = control(html, "Taubschalten");
+    for (const tag of [mic, headset]) {
+      expect(tag).toContain('aria-pressed="true"');
+      expect(tag).toContain('aria-disabled="true"');
+    }
+    expect(mic).toContain(
+      'aria-description="Von einem Moderator stummgeschaltet"',
+    );
+    expect(headset).toContain(
+      'aria-description="Von einem Moderator taub geschaltet"',
+    );
+    expect(headset).not.toContain("aria-keyshortcuts");
   });
   // GEL-169: the call settings without leaving the stage.
   it("puts an arrow to the call settings beside the microphone and the headset", () => {
@@ -1207,6 +1262,52 @@ describe("active media UI", () => {
     } finally {
       resetUserVolumesForTests();
     }
+  });
+
+  it("shows on every card what a moderator closed, apart from the person's own mute (GEL-145)", () => {
+    fixture.live = {};
+    const members = ["alice", "bob", "cara"].map((id) => ({
+      user_id: id,
+      name: id[0]!.toUpperCase() + id.slice(1),
+      avatar_url: null,
+      joined_at: "",
+      role: "member",
+    }));
+    fixture.roster = {
+      a: {
+        alice: { channelId: "stage", muted: true, deafened: false },
+        bob: {
+          channelId: "stage",
+          muted: false,
+          deafened: false,
+          modMuted: true,
+        },
+        cara: {
+          channelId: "stage",
+          muted: false,
+          deafened: false,
+          modDeafened: true,
+        },
+      },
+    };
+    const html = renderToStaticMarkup(
+      <VoiceRoom
+        server={{ ...server, members } as unknown as ServerDetail}
+        channelId="stage"
+        channelName="Stage"
+      />,
+    );
+    const status = [
+      ...html.matchAll(/class="voice-room-participant-status">([^<]*)</g),
+    ].map((match) => match[1]);
+    expect(status).toEqual([
+      "Stumm",
+      "Von einem Moderator stummgeschaltet",
+      "Von einem Moderator taub geschaltet",
+    ]);
+    expect(html).toContain('title="Von einem Moderator stummgeschaltet"');
+    expect(html).toContain('title="Von einem Moderator taub geschaltet"');
+    expect(html.match(/voice-state-icons-moderator/g)).toHaveLength(2);
   });
 
   it("asks no company of a member without create_invites (GEL-327)", () => {

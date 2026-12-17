@@ -14,6 +14,7 @@ use egui::{
 use parking_lot::Mutex;
 
 use crate::icons::{self, Icon};
+use crate::screens::shell::overlays::confirm::Moderation;
 use crate::text::{self, Block, TextStyle};
 use crate::theme::{Theme, corner, mix};
 use crate::widgets::{
@@ -609,9 +610,14 @@ pub fn select_takes_escape(ctx: &egui::Context, id: &str) -> bool {
     {
         return false;
     }
+    close_select(ctx, id);
+    true
+}
+
+/// Closes the list of the [`select`] named `id`.
+pub fn close_select(ctx: &egui::Context, id: &str) {
     let open_id = scoped(ctx, Id::unique(("gelabber-select-open", id)));
     ctx.data_mut(|d| d.insert_temp(open_id, false));
-    true
 }
 
 pub fn select(
@@ -1075,6 +1081,8 @@ pub struct Confirm {
     pub label: String,
     /// `tone: "neutral"`: a primary confirm button instead of danger.
     pub neutral: bool,
+    /// A kick or ban: what was filled in so far; `None` asks for nothing.
+    pub moderation: Option<Moderation>,
 }
 
 impl Confirm {
@@ -1085,14 +1093,38 @@ impl Confirm {
             message: message.map(str::to_owned),
             label: label.into(),
             neutral: false,
+            moderation: None,
         }
     }
+
+    /// A kick or ban: [`Confirm::danger`] with the fields of `moderation`;
+    /// [`answer_moderation`] reads them back.
+    pub fn moderation(
+        key: &str,
+        title: impl Into<String>,
+        message: Option<&str>,
+        label: &str,
+        moderation: Moderation,
+    ) -> Self {
+        Self {
+            moderation: Some(moderation),
+            ..Self::danger(key, title, message, label)
+        }
+    }
+}
+
+/// An answered question: its key, yes or no, and what was filled in.
+#[derive(Clone)]
+struct Answered {
+    key: String,
+    yes: bool,
+    moderation: Option<Moderation>,
 }
 
 #[derive(Clone, Default)]
 struct ConfirmSlot {
     open: Option<Confirm>,
-    answered: Option<(String, bool)>,
+    answered: Option<Answered>,
 }
 
 fn confirm_slot(ctx: &egui::Context) -> Arc<Mutex<ConfirmSlot>> {
@@ -1113,10 +1145,18 @@ pub fn ask(ctx: &egui::Context, confirm: Confirm) {
 
 /// The answer to the question asked with `key`, once, when there is one.
 pub fn answer(ctx: &egui::Context, key: &str) -> Option<bool> {
+    answer_moderation(ctx, key).map(|(yes, _)| yes)
+}
+
+/// [`answer`] with what was filled into a [`Confirm::moderation`].
+pub fn answer_moderation(ctx: &egui::Context, key: &str) -> Option<(bool, Moderation)> {
     let slot = confirm_slot(ctx);
     let mut s = slot.lock();
-    if s.answered.as_ref().is_some_and(|(k, _)| k == key) {
-        return s.answered.take().map(|(_, a)| a);
+    if s.answered.as_ref().is_some_and(|a| a.key == key) {
+        return s
+            .answered
+            .take()
+            .map(|a| (a.yes, a.moderation.unwrap_or_default()));
     }
     None
 }
@@ -1127,7 +1167,11 @@ pub fn answer_for_test(ctx: &egui::Context, key: &str, yes: bool) {
     let slot = confirm_slot(ctx);
     let mut s = slot.lock();
     s.open = None;
-    s.answered = Some((key.to_owned(), yes));
+    s.answered = Some(Answered {
+        key: key.to_owned(),
+        yes,
+        moderation: None,
+    });
 }
 
 /// The question open now, as its dialog shows it.
@@ -1143,24 +1187,49 @@ pub fn asking(ctx: &egui::Context) -> bool {
 
 /// Draws the open question (ConfirmHost). Call once per frame.
 pub fn show_confirm(ctx: &egui::Context) {
+    use crate::screens::shell::overlays::confirm;
     let slot = confirm_slot(ctx);
-    let Some(q) = slot.lock().open.clone() else {
+    let Some(mut q) = slot.lock().open.clone() else {
         return;
     };
     // The workspace's ConfirmDialog: starts on "Abbrechen" unless neutral,
     // so Enter answers with the focused button.
-    let result = crate::screens::shell::overlays::confirm::dialog(
-        ctx,
-        &q.title,
-        q.message.as_deref(),
-        &q.label,
-        q.neutral,
-        false,
-    );
-    if let Some(a) = result {
-        let mut s = slot.lock();
-        s.open = None;
-        s.answered = Some((q.key, a));
+    let result = match &mut q.moderation {
+        Some(moderation) => confirm::moderation_dialog(
+            ctx,
+            &q.title,
+            q.message.as_deref(),
+            &q.label,
+            moderation,
+            false,
+        ),
+        None => confirm::dialog(
+            ctx,
+            &q.title,
+            q.message.as_deref(),
+            &q.label,
+            q.neutral,
+            false,
+        ),
+    };
+    let mut s = slot.lock();
+    match result {
+        Some(yes) => {
+            s.open = None;
+            s.answered = Some(Answered {
+                key: q.key,
+                yes,
+                moderation: q.moderation,
+            });
+        }
+        // What was filled in this frame stays with the open question.
+        None => {
+            if let Some(open) = &mut s.open
+                && open.key == q.key
+            {
+                open.moderation = q.moderation;
+            }
+        }
     }
 }
 

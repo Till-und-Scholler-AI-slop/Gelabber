@@ -10,9 +10,12 @@ import type { Message, MessagePage } from "../messages/types.ts";
 import type { ReadState } from "../messages/readState.ts";
 import type { ReadSync } from "../ws/protocol.ts";
 import type {
+  AuditEntry,
+  AuditPage,
   Category,
   Channel,
   Member,
+  MemberJoin,
   Server,
   ServerDetail,
   ServerRole,
@@ -69,7 +72,13 @@ export const isMessage: Check<Message> = (value): value is Message =>
   // against edits and events; only an unsent message lacks one, and that is
   // built here, never checked.
   count(value.revision) &&
-  absentOr(value.created_order, count);
+  absentOr(value.created_order, count) &&
+  absentOr(value.dropped_mentions, texts);
+
+/** A running pause of joins (GEL-157), or none. */
+const isJoinsPauseOrNull = (value: unknown) =>
+  value === null ||
+  (record(value) && textOrNull(value.until) && flag(value.dms));
 
 export const isServer: Check<Server> = (value): value is Server =>
   record(value) &&
@@ -81,7 +90,10 @@ export const isServer: Check<Server> = (value): value is Server =>
   text(value.role) &&
   texts(value.permissions) &&
   texts(value.member_permissions) &&
-  flag(value.blocked);
+  flag(value.blocked) &&
+  absentOr(value.timeout_until, textOrNull) &&
+  absentOr(value.waiting_until, textOrNull) &&
+  absentOr(value.joins_pause, isJoinsPauseOrNull);
 
 const isCategory: Check<Category> = (value): value is Category =>
   record(value) &&
@@ -118,7 +130,23 @@ export const isMember: Check<Member> = (value): value is Member =>
   texts(value.role_ids) &&
   absentOr(value.status_text, textOrNull) &&
   absentOr(value.accent_color, textOrNull) &&
-  absentOr(value.avatar_decoration, textOrNull);
+  absentOr(value.avatar_decoration, textOrNull) &&
+  absentOr(value.timeout_until, textOrNull);
+
+const isInviter = (value: unknown) =>
+  record(value) && text(value.id) && text(value.name);
+
+export const isMemberJoin: Check<MemberJoin> = (value): value is MemberJoin =>
+  record(value) &&
+  text(value.user_id) &&
+  (value.via === "invite"
+    ? text(value.invite_code) &&
+      (value.invited_by === null || isInviter(value.invited_by))
+    : (value.via === "directory" ||
+        value.via === "request" ||
+        value.via === "created") &&
+      value.invite_code === null &&
+      value.invited_by === null);
 
 const isRole: Check<ServerRole> = (value): value is ServerRole =>
   record(value) &&
@@ -140,6 +168,53 @@ export const isServerDetail: Check<ServerDetail> = (
   listOf((value as Fields).channels, isChannel) &&
   listOf((value as Fields).members, isMember) &&
   listOf((value as Fields).roles, isRole);
+
+const isAuditPerson = (value: unknown) =>
+  value === null ||
+  (record(value) &&
+    text(value.id) &&
+    text(value.name) &&
+    textOrNull(value.avatar_url));
+
+const isAuditValue = (value: unknown) =>
+  value === null ||
+  text(value) ||
+  count(value) ||
+  flag(value) ||
+  texts(value);
+
+const isAuditChanges = (value: unknown) =>
+  value === null ||
+  (record(value) &&
+    Object.values(value).every(
+      (change) =>
+        record(change) && isAuditValue(change.old) && isAuditValue(change.new),
+    ));
+
+const isAuditEntry: Check<AuditEntry> = (value): value is AuditEntry =>
+  record(value) &&
+  count(value.id) &&
+  text(value.action) &&
+  isAuditPerson(value.actor) &&
+  isAuditPerson(value.user) &&
+  (value.target === null ||
+    (record(value.target) &&
+      textOrNull(value.target.id) &&
+      text(value.target.name))) &&
+  isAuditChanges(value.changes) &&
+  textOrNull(value.reason) &&
+  text(value.created_at);
+
+/** A page of the audit log with its whole entries; the others are
+ *  reported and left out. */
+export function wholeAuditPage(value: unknown): AuditPage {
+  if (!record(value) || !countOrNull(value.next))
+    throw malformed("audit page", value);
+  return {
+    entries: wholeRows(value.entries, isAuditEntry, "audit entry"),
+    next: value.next as number | null,
+  };
+}
 
 export const isReadSync: Check<ReadSync> = (value): value is ReadSync =>
   record(value) &&

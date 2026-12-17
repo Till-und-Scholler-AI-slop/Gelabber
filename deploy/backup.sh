@@ -14,7 +14,7 @@ if [ -n "$backup_age_recipient" ] && ! printf '' | age -r "$backup_age_recipient
   printf '%s\n' "GELABBER_BACKUP_AGE_RECIPIENT is not a valid age recipient. Nothing was stopped." >&2
   exit 1
 fi
-trap 'code=$?; if [ "$code" -ne 0 ]; then printf "%s\n" "Backup fehlgeschlagen. Teilbackup prüfen; ggf. docker compose start minio api web media ausführen." >&2; fi' 0
+trap 'code=$?; if [ "$code" -ne 0 ]; then printf "%s\n" "Backup failed. Check the partial backup, then run docker compose start minio api web media if needed." >&2; fi' 0
 umask 077
 restore_backup_dir="$PWD/backups/$(date -u +%Y%m%dT%H%M%SZ)"
 mkdir -p "$PWD/backups"

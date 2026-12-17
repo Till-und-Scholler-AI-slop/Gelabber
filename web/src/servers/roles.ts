@@ -611,6 +611,29 @@ export function mayModerate(
   );
 }
 
+/** Members one bulk ban, removal or role change takes at most (GEL-121). */
+export const SELECTION_MAX = 50;
+
+/**
+ * Whom the members list lets the actor select (GEL-121): with a bulk action
+ * to offer (`moderate_members` or `manage_server`), the members ranked
+ * below them, the rule a kick, a ban and a role change all follow. Never
+ * themselves or the owner.
+ */
+export function maySelect(
+  server: Pick<
+    ServerDetail,
+    "role" | "permissions" | "owner_id" | "members" | "roles"
+  >,
+  userId: string,
+  member: Person,
+): boolean {
+  return (
+    (can(server, "moderate_members") || can(server, "manage_server")) &&
+    outranksMember(actorIn(server, userId), member, server)
+  );
+}
+
 /** Whether the actor may switch the flag on: the owner, or who holds it. */
 export function canGrant(
   actor: Person,

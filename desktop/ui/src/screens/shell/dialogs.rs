@@ -12,7 +12,7 @@ use std::sync::atomic::Ordering;
 
 use uuid::Uuid;
 
-use super::access::{Edit, List, Selection, Wire};
+use super::access::{Edit, List, Selection};
 use super::common::{self, line, paint_mid};
 use super::overlays::picker::{PickerState, Row, RowIcon};
 use super::state::ChannelAccess;
@@ -965,14 +965,6 @@ fn slug(name: &str) -> String {
     out.trim_matches('-').to_owned()
 }
 
-/// What the server reads of the lists: from v0.19 "Schreiben" and
-/// "Sprechen" (GEL-92), a category's lists (GEL-95), "Nur Inhaber" and
-/// single members (GEL-99). One that has not named its version yet counts
-/// as old.
-fn wire(app: &AppCtx) -> Wire {
-    Wire::of(app.client.http().server_version().as_deref())
-}
-
 #[allow(clippy::too_many_arguments)]
 fn channel_dialog(
     ui: &mut Ui,
@@ -1005,11 +997,9 @@ fn channel_dialog(
     let select_id = Id::unique(("channel-category", server));
     let access_id = Id::unique(("channel-access", server));
     let talk_id = Id::unique(("channel-talk", server));
-    let wire = wire(app);
-    let talk_shown = wire == Wire::Explicit;
     let roles_href = crate::screens::server_settings::roles_href(&detail.server);
     // A new channel starts with the chosen category's lists (GEL-95).
-    if *follow && talk_shown {
+    if *follow {
         let chosen = detail.categories.iter().find(|x| Some(x.id) == *category);
         access.value = chosen.and_then(|x| List::See.of_category(x));
         access.talk = chosen.and_then(|x| List::Talk.of_category(x));
@@ -1143,12 +1133,11 @@ fn channel_dialog(
                 access_id,
                 List::See,
                 List::See.hint(),
-                wire,
                 &detail,
                 roles_href.as_deref(),
                 &mut access.value,
             );
-            if wire == Wire::Explicit && access.value.is_some() {
+            if access.value.is_some() {
                 super::access::single_members(
                     ui,
                     app,
@@ -1159,19 +1148,16 @@ fn channel_dialog(
                 );
             }
             super::access::seen_by_list(ui, app, access_id.with("seen"), &detail, &access.value);
-            if talk_shown {
-                let list = List::talk(*voice);
-                to_roles |= super::access::field(
-                    ui,
-                    talk_id,
-                    list,
-                    list.hint(),
-                    wire,
-                    &detail,
-                    roles_href.as_deref(),
-                    &mut access.talk,
-                );
-            }
+            let list = List::talk(*voice);
+            to_roles |= super::access::field(
+                ui,
+                talk_id,
+                list,
+                list.hint(),
+                &detail,
+                roles_href.as_deref(),
+                &mut access.talk,
+            );
             if before != (access.value.clone(), access.talk.clone()) {
                 *follow = false;
             }
@@ -1209,7 +1195,6 @@ fn channel_dialog(
                         // category's unless edited (GEL-95).
                         let initial = |list| editing.map(|_| list);
                         let lists = super::access::request(
-                            wire,
                             Edit {
                                 initial: initial(&access.initial),
                                 value: &access.value,
@@ -1281,8 +1266,6 @@ fn category_dialog(
     } else {
         servers::category_create_title()
     };
-    let wire = wire(app);
-    let shown = wire == Wire::Explicit;
     let access_id = Id::unique(("category-access", server));
     let talk_id = Id::unique(("category-talk", server));
     for list in [access_id, talk_id] {
@@ -1312,33 +1295,13 @@ fn category_dialog(
             }
             // A category's lists have "Nur Inhaber" but no single members
             // and no "Sehen den Kanal" (GEL-99).
-            if shown {
-                let hint = servers::category_access_hint();
-                super::access::field(
-                    ui,
-                    access_id,
-                    List::See,
-                    hint,
-                    wire,
-                    &detail,
-                    None,
-                    form.access,
-                );
-                let talk = List::Talk;
-                super::access::field(
-                    ui,
-                    talk_id,
-                    talk,
-                    talk.hint(),
-                    wire,
-                    &detail,
-                    None,
-                    form.talk,
-                );
-            }
+            let hint = servers::category_access_hint();
+            super::access::field(ui, access_id, List::See, hint, &detail, None, form.access);
+            let talk = List::Talk;
+            super::access::field(ui, talk_id, talk, talk.hint(), &detail, None, form.talk);
             // The channels the lists would change, offered only on edit.
             let differing: Vec<(Uuid, String)> = match editing {
-                Some(id) if shown => super::access::differing(&detail, id, form.access, form.talk)
+                Some(id) => super::access::differing(&detail, id, form.access, form.talk)
                     .into_iter()
                     .map(|ch| (ch.id, channel_name(ch)))
                     .collect(),
@@ -2437,9 +2400,6 @@ mod tests {
         let home: Uuid = HOME.parse().expect("id");
         open_channel(&harness.ctx.clone(), home, Some(&spiele), None);
         wait_for_label(&mut harness, "Zugriff");
-        // A server that has not named its version has no "Schreiben"
-        // (GEL-92).
-        assert!(harness.query_by_label("Schreiben").is_none());
         let trigger = harness.get_by_role_and_label(Role::Button, "Zugriff");
         assert!(
             trigger
@@ -2486,8 +2446,8 @@ mod tests {
         assert_eq!(body["role_ids"], serde_json::json!([MODERATION]));
         assert!(body.get("send_role_ids").is_none(), "{body}");
 
-        // A new channel: "Alle Mitglieder" sends no `role_ids`; choosing
-        // a role clears "Alle Mitglieder" and limits it.
+        // A new channel sends its list as shown: "Alle Mitglieder" open;
+        // choosing a role clears "Alle Mitglieder" and limits it.
         for limit in [false, true] {
             open_channel(&harness.ctx.clone(), home, None, None);
             wait_for_label(&mut harness, "Zugriff");
@@ -2510,7 +2470,13 @@ mod tests {
                 harness.key_press(egui::Key::Escape);
                 harness.run_steps(4);
             }
-            click_role(&mut harness, Role::Button, "Erstellen");
+            // "Sehen den Kanal" and "Schreiben" run the dialog past the
+            // window; Enter in "Name" saves it as the button does.
+            harness
+                .get_by_role_and_label(Role::TextInput, "Name")
+                .focus();
+            harness.step();
+            harness.key_press(egui::Key::Enter);
             let post = format!("POST /servers/{HOME}/channels");
             let count = if limit { 2 } else { 1 };
             wait_for(&mut harness, "the create", |_| {
@@ -2521,16 +2487,17 @@ mod tests {
                 let (_, body) = sent.iter().rfind(|(r, _)| *r == post).expect("post");
                 serde_json::from_str(body).expect("json")
             };
+            assert_eq!(body["limited"], serde_json::json!(limit), "{body}");
             if limit {
                 assert_eq!(body["role_ids"], serde_json::json!([MODERATION]));
             } else {
-                assert!(body.get("role_ids").is_none(), "{body}");
+                assert_eq!(body["role_ids"], serde_json::json!([]), "{body}");
             }
             harness.run_steps(4);
         }
     }
 
-    /// GEL-92: a server of v0.19 has "Schreiben" for a text channel and
+    /// GEL-92: the dialog has "Schreiben" for a text channel and
     /// "Sprechen" for a voice channel under "Zugriff", with the same
     /// checklist; everyone is "Alle, die den Kanal sehen". The submit sends
     /// `send_role_ids` only when the list changed, both lists together.

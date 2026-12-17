@@ -5,12 +5,14 @@
 mod badges;
 mod history;
 mod live;
+mod operator;
 mod outgoing;
 mod presence;
 mod voice;
 
 pub use history::{ChannelMessages, excerpt};
 pub use live::{LIVE_NOTICE_COOLDOWN_MS, LIVE_ROSTER_GRACE_MS, LiveStart, LiveStarts};
+pub use operator::OperatorArrival;
 pub use outgoing::{
     OutgoingFile, PendingMessage, SendError, SendStage, SendStatus, StoredSend, UploadState,
     connection_lost, rejected_uploads,
@@ -86,9 +88,18 @@ pub fn failure_text(op: &str) -> Option<&'static str> {
         "kick" => servers::error_member_not_kicked(),
         "ban" => servers::error_member_not_banned(),
         "unban" => servers::error_member_not_unbanned(),
+        "timeout" => servers::error_member_not_timed_out(),
+        "lift_timeout" => servers::error_timeout_not_lifted(),
+        "pause_joins" => servers::error_joins_not_paused(),
+        "resume_joins" => servers::error_joins_not_resumed(),
+        "voice_disconnect" => gelabber_i18n::voice::error_not_disconnected(),
+        "voice_move" => gelabber_i18n::voice::error_not_moved(),
+        "voice_mute" => gelabber_i18n::voice::error_mute_not_changed(),
+        "voice_deafen" => gelabber_i18n::voice::error_deafen_not_changed(),
         "edit" => chat::row_edit_failed(),
         "delete" => chat::delete_failed(),
         "react" => chat::reactions_not_saved(),
+        "react_remove" => chat::reactions_not_removed(),
         "alt" => chat::alt_save_failed(),
         "dm" => dms::open_failed(),
         "friend_send" => friends::send_failed(),
@@ -121,7 +132,7 @@ pub fn form_fields(op: &str) -> &'static [&'static str] {
 pub fn gone_text(op: &str) -> Option<&'static str> {
     let kind = op.split_once(':').map_or(op, |(kind, _)| kind);
     // The message, its conversation or your access to it is gone.
-    (kind == "react").then(chat::reactions_gone)
+    matches!(kind, "react" | "react_remove").then(chat::reactions_gone)
 }
 
 /// Where someone sits in voice (`voice/roster.ts`).
@@ -130,6 +141,11 @@ pub struct VoiceOccupant {
     pub channel_id: Uuid,
     pub muted: bool,
     pub deafened: bool,
+    /// Muted for everyone by a moderator (GEL-145); `muted` stays the
+    /// person's own choice.
+    pub moderator_muted: bool,
+    /// Deafened for everyone by a moderator (GEL-145).
+    pub moderator_deafened: bool,
 }
 
 /// Names in one line of a rail tooltip; the others are counted ("+2")
@@ -218,11 +234,12 @@ pub enum Notice {
     },
 }
 
-/// A server's pending requests to join, as the last `jq` said.
+/// A server's open queue for its moderators, as the last frame said: the
+/// requests to join (`jq`) or the flagged messages (`fl`, GEL-136).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct JoinRequestCount {
+pub struct QueueCount {
     pub pending: i64,
-    /// Bumped by every `jq`, so a queue on screen reads itself again even
+    /// Bumped by every frame, so a queue on screen reads itself again even
     /// when the number stayed (one answered, one new).
     pub changes: u64,
 }
@@ -348,7 +365,12 @@ pub struct State {
     pub live_started: Vec<LiveStart>,
     /// server → its pending requests to join, from `jq` (owner and
     /// `moderate_members` only); absent until the first frame.
-    pub join_requests: HashMap<Uuid, JoinRequestCount>,
+    pub join_requests: HashMap<Uuid, QueueCount>,
+    /// server → its open flags (GEL-136), for its flag moderators: seeded
+    /// by `GET /servers/{id}/flags`, then set by `fl`.
+    pub flags: HashMap<Uuid, QueueCount>,
+    /// The account's notices of handled reports, newest first (GEL-136).
+    pub report_notices: Vec<ReportNotice>,
     /// The account's signed-in devices (`load_devices`); `None` until read.
     pub devices: Option<Vec<DeviceSession>>,
     /// The account's data export (`load_export`); `None` until read.
@@ -390,6 +412,20 @@ pub struct State {
     /// and dropped.
     pub(crate) notice_reads_sent: u64,
     pub(crate) notice_read_written: u64,
+    /// The account's official messages from the operators (GEL-191), as
+    /// `/me/operator-messages` last answered; `None` before the first
+    /// answer and from a server without them.
+    pub operator_messages: Option<OperatorMessages>,
+    /// Numbered reads of `/me/operator-messages`, as for `/notice`.
+    pub(crate) operator_reads_sent: u64,
+    pub(crate) operator_read_written: u64,
+    /// The official messages the gateway announced (`om` with `m`), oldest
+    /// first, for the popup and the system notification; each consumer
+    /// keeps the last `seq` it handled.
+    pub operator_arrived: Vec<OperatorArrival>,
+    /// Bumped by every `oc` and every recovery after a (re)connect: the
+    /// operator counts on screen read themselves again (GEL-172).
+    pub operator_changes: u64,
     /// The server as a role would see it (GEL-110), while that preview
     /// runs; never kept, and gone with the account's data.
     pub(crate) preview: Option<Preview>,
@@ -862,6 +898,7 @@ impl State {
             self.voice_self = VoiceSelf::default();
         }
         self.join_requests.remove(&server);
+        self.flags.remove(&server);
     }
 
     /// An operator blocked the server (`markServerBlocked`): everything of
@@ -890,6 +927,22 @@ impl State {
         let count = self.join_requests.entry(server).or_default();
         count.pending = pending;
         count.changes += 1;
+    }
+
+    /// `fl`: the number of a server's open flags changed.
+    pub fn set_flags(&mut self, server: Uuid, open: i64) {
+        let count = self.flags.entry(server).or_default();
+        count.pending = open;
+        count.changes += 1;
+    }
+
+    /// `rh`: a report was handled; false when the notice is known already.
+    pub fn add_report_notice(&mut self, notice: ReportNotice) -> bool {
+        if self.report_notices.iter().any(|n| n.id == notice.id) {
+            return false;
+        }
+        self.report_notices.insert(0, notice);
+        true
     }
 
     // ----------------------------------------------------------- presence

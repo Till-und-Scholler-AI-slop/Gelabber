@@ -645,9 +645,35 @@
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+/* A ban's reason keeps its line breaks and wraps a long word (GEL-118). */
+.server-settings-ban-reason {
+  overflow-wrap: anywhere;
+  white-space: pre-line;
+}
 .server-settings-row__actions {
   display: flex;
   gap: 8px;
+}
+/* Audit-Log (GEL-140): the filters above the list; an entry's change
+   lines and reason under its sentence. */
+.server-audit-filters {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(12rem, 1fr));
+  gap: 12px 16px;
+}
+.server-audit-row {
+  align-items: flex-start;
+}
+.server-audit-sentence {
+  font: var(--lr-type-ui);
+  overflow-wrap: anywhere;
+}
+.server-audit-changes,
+.server-audit-reason {
+  font: var(--lr-type-meta);
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+  white-space: pre-line;
 }
 /* The width of a member row's "…" (a small IconButton), where it has none. */
 .server-settings-row__menu-slot {
@@ -657,6 +683,37 @@
 .server-settings-code {
   font-family: ui-monospace, "SF Mono", Menlo, monospace;
   font-size: 13px;
+}
+/* Members (GEL-166): the search over the whole width, the selects beside
+   each other, two to a line on a phone. */
+.server-settings-members-tools {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(9rem, 1fr));
+  gap: 12px;
+}
+/* Its own row under the filters, so its label never wraps. */
+.server-settings-members-prune {
+  grid-column: 1 / -1;
+  justify-self: start;
+}
+.server-settings-search {
+  position: relative;
+  grid-column: 1 / -1;
+}
+.server-settings-search svg {
+  position: absolute;
+  top: 50%;
+  left: 12px;
+  translate: 0 -50%;
+  color: var(--lr-muted);
+  pointer-events: none;
+}
+.server-settings-search .ui-field {
+  width: 100%;
+  padding-left: 38px;
+}
+.server-settings-joined {
+  border-radius: var(--lr-radius-sm);
 }
 
 /* Audio and video reuse the in-call form. */
@@ -904,4 +961,24 @@
   font: var(--lr-type-meta);
   line-height: 1.5;
   color: var(--lr-muted);
+}
+/* Members (GEL-121): a row's checkbox, and what the selection does. */
+.server-settings-row__check {
+  display: flex;
+  flex-shrink: 0;
+  width: 20px;
+}
+.server-settings-selection {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 12px;
+  border-radius: var(--lr-radius-md);
+  background: var(--lr-surface);
+}
+.server-settings-selection__count {
+  margin-right: auto;
+  font: var(--lr-type-ui);
+  font-weight: 600;
 }

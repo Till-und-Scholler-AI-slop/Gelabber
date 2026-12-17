@@ -1,0 +1,243 @@
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { page } from "vitest/browser";
+import { render } from "vitest-browser-react";
+
+import { useSession } from "../auth/session.ts";
+import type { Member, ServerDetail } from "../servers/types.ts";
+import { MemberActions } from "./MemberActions.tsx";
+
+const member = (user_id: string, name: string): Member => ({
+  user_id,
+  name,
+  avatar_url: null,
+  joined_at: "2026-01-01T00:00:00Z",
+  role: user_id === "lena" ? "owner" : "member",
+  role_ids: [],
+});
+const SERVER: Pick<
+  ServerDetail,
+  "id" | "role" | "permissions" | "owner_id" | "members" | "roles"
+> = {
+  id: "s1",
+  role: "owner",
+  permissions: [],
+  owner_id: "lena",
+  roles: [],
+  members: [member("lena", "Lena"), member("jonas", "Jonas")],
+};
+
+/** The JSON body of each kick or ban the page sent. */
+let removals: { path: string; body: unknown }[] = [];
+/** Each timeout given or lifted (GEL-113). */
+let timeouts: { method: string; path: string; body?: unknown }[] = [];
+
+beforeEach(() => {
+  removals = [];
+  timeouts = [];
+  useSession.setState({
+    status: "authenticated",
+    user: { id: "lena", name: "Lena", email: "lena@example.test" } as never,
+  });
+  vi.stubGlobal(
+    "fetch",
+    vi.fn((url: string, init?: RequestInit) => {
+      if (/\/(kick|ban)$/.test(url)) {
+        removals.push({ path: url, body: JSON.parse(String(init?.body)) });
+        return Promise.resolve(new Response(null, { status: 204 }));
+      }
+      if (url.endsWith("/timeout")) {
+        const method = init?.method ?? "GET";
+        if (method === "DELETE") {
+          timeouts.push({ method, path: url });
+          return Promise.resolve(new Response(null, { status: 204 }));
+        }
+        timeouts.push({
+          method,
+          path: url,
+          body: JSON.parse(String(init?.body)),
+        });
+        return Promise.resolve(
+          new Response(
+            JSON.stringify({ timeout_until: "2999-01-01T00:00:00Z" }),
+            { headers: { "Content-Type": "application/json" } },
+          ),
+        );
+      }
+      return Promise.resolve(
+        new Response(JSON.stringify({ csrf_token: "csrf" }), {
+          headers: { "Content-Type": "application/json" },
+        }),
+      );
+    }),
+  );
+});
+
+afterEach(() => {
+  useSession.setState({ status: "anonymous", user: null });
+  vi.unstubAllGlobals();
+});
+
+async function open(action: "Vom Server entfernen" | "Sperren" | "Auszeit …") {
+  await render(
+    <QueryClientProvider client={new QueryClient()}>
+      <MemberActions server={SERVER} member={SERVER.members[1]!} />
+    </QueryClientProvider>,
+  );
+  await page.getByText("Moderation").click();
+  await page.getByRole("button", { name: action }).click();
+  return page.getByRole("alertdialog");
+}
+
+it("sends a ban with the reason typed, trimmed", async () => {
+  const dialog = await open("Sperren");
+  await expect.element(dialog.getByText("Jonas sperren?")).toBeVisible();
+  const reason = dialog.getByRole("textbox", { name: "Grund (optional)" });
+  await expect.element(reason).toHaveAttribute("maxlength", "500");
+  await reason.fill("  Spam im Chat ");
+  await expect.element(dialog.getByText("15 / 500 Zeichen")).toBeVisible();
+  await dialog.getByRole("button", { name: "Sperren" }).click();
+
+  await expect
+    .poll(() => removals)
+    .toEqual([
+      {
+        path: "/api/servers/s1/ban",
+        body: {
+          user_id: "jonas",
+          reason: "Spam im Chat",
+          delete_messages_seconds: 0,
+        },
+      },
+    ]);
+});
+
+it("deletes the member's recent messages as far back as chosen (GEL-118)", async () => {
+  const dialog = await open("Sperren");
+  const choice = dialog.getByRole("radiogroup", {
+    name: "Nachrichten löschen",
+  });
+  await expect
+    .element(choice.getByRole("radio", { name: "Keine" }))
+    .toBeChecked();
+  for (const option of ["Letzte Stunde", "Letzte 7 Tage"])
+    await expect
+      .element(choice.getByRole("radio", { name: option }))
+      .toBeVisible();
+  await choice.getByRole("radio", { name: "Letzte 24 Stunden" }).click();
+  await dialog.getByRole("button", { name: "Sperren" }).click();
+
+  await expect
+    .poll(() => removals)
+    .toEqual([
+      {
+        path: "/api/servers/s1/ban",
+        body: { user_id: "jonas", delete_messages_seconds: 86400 },
+      },
+    ]);
+});
+
+it("sends a kick without a reason when none was typed", async () => {
+  const dialog = await open("Vom Server entfernen");
+  // A kick deletes nothing: no choice, and no window in the request.
+  await expect.element(dialog.getByRole("radiogroup")).not.toBeInTheDocument();
+  await dialog.getByRole("textbox").fill("   ");
+  await dialog.getByRole("button", { name: "Entfernen" }).click();
+
+  await expect
+    .poll(() => removals)
+    .toEqual([{ path: "/api/servers/s1/kick", body: { user_id: "jonas" } }]);
+});
+
+it("sends nothing on Abbrechen", async () => {
+  const dialog = await open("Sperren");
+  await dialog.getByRole("textbox").fill("Spam");
+  await dialog.getByRole("button", { name: "Abbrechen" }).click();
+
+  await expect.element(dialog).not.toBeInTheDocument();
+  expect(removals).toEqual([]);
+});
+
+it("says what is wrong with a reason the server would refuse", async () => {
+  const dialog = await open("Sperren");
+  await dialog.getByRole("textbox").fill("Spam\u0007");
+  await dialog.getByRole("button", { name: "Sperren" }).click();
+
+  await expect
+    .element(dialog.getByText("Grund: ungültige Angabe."))
+    .toBeVisible();
+  expect(removals).toEqual([]);
+});
+
+// GEL-113: a timeout, the step before kick and ban.
+it("gives a timeout of the length picked, with the reason typed", async () => {
+  const dialog = await open("Auszeit …");
+  await expect.element(dialog.getByText("Auszeit für Jonas")).toBeVisible();
+  const lengths = dialog.getByRole("radiogroup", { name: "Dauer" });
+  expect(
+    lengths
+      .getByRole("radio")
+      .elements()
+      .map((chip) => chip.textContent),
+  ).toEqual([
+    "60 Sekunden",
+    "5 Minuten",
+    "10 Minuten",
+    "1 Stunde",
+    "1 Tag",
+    "1 Woche",
+  ]);
+  await lengths.getByRole("radio", { name: "1 Stunde" }).click();
+  await dialog
+    .getByRole("textbox", { name: "Grund (optional)" })
+    .fill(" Streit ");
+  await dialog.getByRole("button", { name: "Auszeit geben" }).click();
+
+  await expect
+    .poll(() => timeouts)
+    .toEqual([
+      {
+        method: "PUT",
+        path: "/api/servers/s1/members/jonas/timeout",
+        body: { seconds: 3600, reason: "Streit" },
+      },
+    ]);
+  await expect.element(dialog).not.toBeInTheDocument();
+});
+
+it("gives 10 minutes without a reason when nothing was changed", async () => {
+  const dialog = await open("Auszeit …");
+  await dialog.getByRole("button", { name: "Auszeit geben" }).click();
+
+  await expect
+    .poll(() => timeouts)
+    .toEqual([
+      {
+        method: "PUT",
+        path: "/api/servers/s1/members/jonas/timeout",
+        body: { seconds: 600 },
+      },
+    ]);
+});
+
+it("lifts a running timeout at once", async () => {
+  await render(
+    <QueryClientProvider client={new QueryClient()}>
+      <MemberActions
+        server={SERVER}
+        member={{
+          ...SERVER.members[1]!,
+          timeout_until: "2999-01-01T00:00:00Z",
+        }}
+      />
+    </QueryClientProvider>,
+  );
+  await page.getByText("Moderation").click();
+  await page.getByRole("button", { name: "Auszeit aufheben" }).click();
+
+  await expect
+    .poll(() => timeouts)
+    .toEqual([
+      { method: "DELETE", path: "/api/servers/s1/members/jonas/timeout" },
+    ]);
+});

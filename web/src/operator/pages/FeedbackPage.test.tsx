@@ -87,6 +87,7 @@ const entry = (
     locale: "de",
     page: "/s/home/c/sofa",
   },
+  place: null,
   awaiting_reply: true,
   messages: [],
   ...overrides,
@@ -272,6 +273,20 @@ describe("an open feedback card", () => {
       "Technische Angaben App Web-App System Linux Version 0.10.0 Sprache Deutsch Seite /s/home/c/sofa",
     );
     expect(html).toContain("<code>/s/home/c/sofa</code>");
+  });
+
+  it("links the page to the server and channel it was, path beside", () => {
+    const html = card({
+      entry: entry({
+        place: {
+          server: { id: "home", name: "Lobby" },
+          channel: { id: "sofa", name: "allgemein" },
+        },
+      }),
+    });
+    expect(html).toContain(
+      '<dt>Seite</dt><dd><a class="operator-place" href="/s/home/c/sofa">Lobby › #allgemein</a> <code class="operator-muted">/s/home/c/sofa</code></dd>',
+    );
   });
 
   it("names the thread's authors and the mail states of visitor replies", () => {

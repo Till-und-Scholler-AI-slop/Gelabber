@@ -1,6 +1,6 @@
 import { create } from "zustand";
 
-import { desktopPlatform, type DesktopPlatform } from "./desktopApp.ts";
+import { desktopPlatform, type DesktopPlatform } from "./desktopRelease.ts";
 
 type InstallChoice = { outcome: "accepted" | "dismissed" };
 export interface InstallPromptEvent extends Event {

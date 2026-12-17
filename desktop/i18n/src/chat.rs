@@ -64,11 +64,22 @@ crate::strings! {
     menu_react = "Reagieren" | "React";
     menu_other_reaction = "Andere Reaktion auswählen" | "Choose another reaction";
     menu_copy_text = "Text kopieren" | "Copy text";
+    menu_report = "Nachricht melden" | "Report message";
+    /// To the server's moderators, not the operator (GEL-136).
+    menu_flag = "An Moderation melden" | "Flag to moderators";
+    /// A moderator's ban of the author of a message who is no member any
+    /// more (GEL-121).
+    menu_ban_account = "Konto sperren" | "Ban account";
     /// The address of the link that was right-clicked (GEL-310: "Link
     /// kopieren" is the message's own link).
     menu_copy_link = "Linkadresse kopieren" | "Copy link address";
     menu_open_link = "Link öffnen" | "Open link";
     menu_delete_hint = "Löschen (Umschalt: ohne Nachfrage)" | "Delete (Shift: without asking)";
+
+    // The question before a link to another site opens (GEL-161).
+    leave_title = "Gelabber verlassen?" | "Leave Gelabber?";
+    leave_message = "Dieser Link führt zu einer anderen Website:" | "This link leads to another site:";
+    leave_open = "Link öffnen" | "Open link";
 
     // Composer.
     composer_read_only = "Du kannst in diesem Kanal nicht schreiben." | "You can’t write in this channel.";
@@ -105,6 +116,12 @@ crate::strings! {
     send_gone = "Diesen Kanal oder diese Unterhaltung gibt es nicht mehr, oder du hast keinen Zugriff mehr."
         | "This channel or conversation no longer exists, or you no longer have access to it.";
     send_too_long = "Die Nachricht ist zu lang." | "The message is too long.";
+    /// An instance cap the server applied to a sent or edited message
+    /// (`dropped_mentions`, GEL-154).
+    send_dropped_named = "Nur die ersten 100 Erwähnungen wurden gesendet."
+        | "Only the first 100 mentions were sent.";
+    send_dropped_everyone = "@everyone und @here gehen 3-mal in 10 Minuten. Diese Nachricht wurde ohne sie gesendet."
+        | "@everyone and @here work 3 times per 10 minutes. This message went out without them.";
     /// The hourly upload limit without a wait (`send.uploadRateLimited`).
     send_upload_rate_limited = "Upload-Limit erreicht. Versuch es später noch mal."
         | "Upload limit reached. Try again later.";
@@ -160,6 +177,8 @@ crate::strings! {
     reactions_you = "du" | "you";
     reactions_not_saved = "Reaktion nicht gespeichert." | "Reaction not saved.";
     reactions_gone = "Die Nachricht gibt es nicht mehr." | "That message no longer exists.";
+    reactions_not_removed = "Reaktion nicht entfernt." | "Reaction not removed.";
+    reactions_remove_user = "Entfernen" | "Remove";
 
     // Mentions and typing.
     mention_list_label = "Erwähnen" | "Mention";
@@ -251,6 +270,14 @@ crate::strings! {
     /// Manual presence (#590), web shell `presence.d`, `presence.v`.
     presence_dnd = "Nicht stören" | "Do not disturb";
     presence_invisible = "Unsichtbar" | "Invisible";
+}
+
+/// The question's checkbox: links to `domain` open without asking.
+pub fn leave_trust(domain: &str) -> String {
+    match get() {
+        Locale::De => format!("{domain} immer vertrauen"),
+        Locale::En => format!("Always trust {domain}"),
+    }
 }
 
 /// "seit {when}", after the unread bar's count.
@@ -649,6 +676,14 @@ pub fn reactions_chip_label(emoji: &str, count: u64, mine: bool) -> String {
             format!("{emoji}: {count} reaction, you reacted"),
             format!("{emoji}: {count} reactions, you reacted"),
         ),
+    }
+}
+
+/// A moderator's "Alle {emoji}-Reaktionen entfernen" (GEL-149).
+pub fn reactions_remove_all(emoji: &str) -> String {
+    match get() {
+        Locale::De => format!("Alle {emoji}-Reaktionen entfernen"),
+        Locale::En => format!("Remove all {emoji} reactions"),
     }
 }
 

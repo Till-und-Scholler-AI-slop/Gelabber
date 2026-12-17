@@ -1,0 +1,20 @@
+/* Reason, end, contact and review of an operator measure (GEL-176), under
+   the sentence that names the measure. */
+.measure-details {
+  display: flex;
+  flex-direction: column;
+  gap: var(--lr-space-1);
+  margin-top: var(--lr-space-3);
+  font: var(--lr-type-body);
+  color: var(--lr-text);
+}
+.measure-details a {
+  color: var(--lr-accent-text);
+  font-weight: 500;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+  overflow-wrap: anywhere;
+}
+.measure-details__review {
+  color: var(--lr-muted);
+}

@@ -1,6 +1,8 @@
 // The server directory "Entdecken" (v0.10): what `/api/directory…` and the
 // listing and join-request routes of a server answer.
 
+import type { Measure } from "../components/measure.ts";
+
 /** One of the backend's fixed languages (`directory/languages.rs`). The
  * name is its endonym, the same in every interface language. */
 export type DirectoryLanguage = {
@@ -58,6 +60,10 @@ export type ListingSettings = {
   join_mode: JoinMode;
   /** The operator took the server out of the directory. */
   delisted: boolean;
+  /** Why, until when and whom to ask, while `delisted` (GEL-176); `null`
+   * for members without `manage_server`. Absent from a v0.19 server
+   * (remove in v0.21). */
+  delisting?: Measure | null;
   listed_at: string | null;
 };
 
@@ -75,14 +81,4 @@ export type JoinRequest = {
   avatar_url: string | null;
   message: string;
   created_at: string;
-};
-
-/** The reasons of operator's `POST /api/servers/{id}/reports`. */
-export type ReportReason =
-  "spam" | "harassment" | "sexual" | "illegal" | "other";
-
-export type ReportInput = {
-  reason: ReportReason;
-  /** Required for `other`. */
-  details?: string;
 };

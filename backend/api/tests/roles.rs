@@ -2483,3 +2483,104 @@ async fn only_the_owner_switches_administrator(pool: PgPool) {
     assert_eq!(res.status, StatusCode::OK, "{}", res.body);
     assert_eq!(res.body["owner_id"], owner_id.as_str());
 }
+
+/// The entry's action, target name and `user` name, for a compact compare.
+fn logged(entry: &Value) -> (String, Value, Value) {
+    (
+        entry["action"].as_str().unwrap().to_owned(),
+        entry["target"]["name"].clone(),
+        entry["user"]["name"].clone(),
+    )
+}
+
+/// Every role route writes its entry to the server's audit log (GEL-140),
+/// with the names at the time; a refused or no-op request writes none.
+#[sqlx::test]
+async fn role_routes_write_the_audit_log(pool: PgPool) {
+    let (mut owner, mut member, server) = owner_and_member(&pool).await;
+    let sid = uuid(&server["id"]);
+    let bob = uuid(&json!(member.user_id()));
+
+    let res = create_role(&mut member, sid, json!({ "name": "Heimlich" })).await;
+    assert_eq!(res.status, StatusCode::FORBIDDEN, "{}", res.body);
+    let res = create_role(&mut owner, sid, json!({ "name": " " })).await;
+    assert_eq!(field(&res, "name"), "required");
+
+    let res = create_role(
+        &mut owner,
+        sid,
+        json!({ "name": "Moderation", "color": "blue", "permissions": ["manage_messages"] }),
+    )
+    .await;
+    assert_eq!(res.status, StatusCode::CREATED, "{}", res.body);
+    let mods = res.body["id"].as_str().unwrap().to_owned();
+    let patch = json!({
+        "name": "Mods",
+        "color": "none",
+        "permissions": ["manage_messages", "mention_everyone"],
+        "hoist": true,
+    });
+    for _ in 0..2 {
+        let res = owner
+            .send(
+                Method::PATCH,
+                &format!("/api/roles/{mods}"),
+                Some(patch.clone()),
+            )
+            .await;
+        assert_eq!(res.status, StatusCode::OK, "{}", res.body);
+    }
+    let res = duplicate(&mut owner, &mods, "Mods (Kopie)").await;
+    assert_eq!(res.status, StatusCode::CREATED, "{}", res.body);
+    let copy = res.body["id"].as_str().unwrap().to_owned();
+    let res = set_roles(&mut owner, sid, bob, json!([mods, copy])).await;
+    assert_eq!(res.status, StatusCode::OK, "{}", res.body);
+    let res = change_members(&mut owner, &copy, json!({ "remove": [bob] })).await;
+    assert_eq!(res.status, StatusCode::OK, "{}", res.body);
+    let res = owner
+        .send(
+            Method::PUT,
+            &format!("/api/servers/{sid}/roles/order"),
+            Some(json!({ "role_ids": [copy, mods] })),
+        )
+        .await;
+    assert_eq!(res.status, StatusCode::OK, "{}", res.body);
+    let res = owner
+        .send(Method::DELETE, &format!("/api/roles/{copy}"), None)
+        .await;
+    assert_eq!(res.status, StatusCode::NO_CONTENT, "{}", res.body);
+
+    let log = crate::server_audit::entries(&mut owner, &sid.to_string(), "role").await;
+    let copy_name = json!("Mods (Kopie)");
+    assert_eq!(
+        log.iter().map(logged).collect::<Vec<_>>(),
+        [
+            ("role.delete".into(), copy_name.clone(), Value::Null),
+            ("role.reorder".into(), Value::Null, Value::Null),
+            ("role.unassign".into(), copy_name.clone(), json!("Bob")),
+            ("role.assign".into(), copy_name.clone(), json!("Bob")),
+            ("role.assign".into(), json!("Mods"), json!("Bob")),
+            ("role.create".into(), copy_name.clone(), Value::Null),
+            ("role.update".into(), json!("Mods"), Value::Null),
+            ("role.create".into(), json!("Moderation"), Value::Null),
+        ]
+    );
+    assert_eq!(
+        log[1]["changes"],
+        json!({ "order": { "old": ["Mods", "Mods (Kopie)"], "new": ["Mods (Kopie)", "Mods"] } })
+    );
+    assert_eq!(
+        log[6]["changes"],
+        json!({
+            "name": { "old": "Moderation", "new": "Mods" },
+            "color": { "old": "blue", "new": null },
+            "permissions": {
+                "old": ["manage_messages"],
+                "new": ["manage_messages", "mention_everyone"],
+            },
+            "hoist": { "old": false, "new": true },
+        })
+    );
+    assert_eq!(log[7]["target"]["id"], json!(mods), "the role's id stays");
+    assert!(log.iter().all(|e| e["actor"]["name"] == "Ada"));
+}

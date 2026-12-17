@@ -35,7 +35,7 @@ mod pages;
 use actions::{go_back, here, jump_to, pane_quick, row_action, settle_edit};
 use overlays::overlays;
 #[cfg(test)]
-use overlays::{MenuEntry, menu_entries};
+use overlays::{MenuEntry, MenuRights, menu_entries};
 pub use pages::{channel_page, dm_page, voice_chat};
 
 use std::collections::HashMap;
@@ -81,6 +81,9 @@ struct ChatState {
     /// The account data's epoch the GIF status was asked in, and when that
     /// ask was seen to fail.
     gifs_asked: Option<(u64, Option<std::time::Instant>)>,
+    /// As `gifs_asked`, for the upload quota with the server's attachment
+    /// limits (GEL-614).
+    limits_asked: Option<(u64, Option<std::time::Instant>)>,
     /// The conversation shown last and the frame it was shown in.
     shown: Option<(Uuid, u64)>,
     /// The signed-in account all of this belongs to.
@@ -131,26 +134,38 @@ fn ensure_workspace(client: &Client, chat: &mut ChatState) {
             unknown && matches!(s.op("gifs"), Some(gelabber_client::OpState::Failed(_))),
         )
     });
-    if ask_gifs(
-        &mut chat.gifs_asked,
-        epoch,
-        unknown,
-        failed,
-        std::time::Instant::now(),
-    ) {
+    let now = std::time::Instant::now();
+    if ask_again(&mut chat.gifs_asked, epoch, unknown, failed, now) {
         client.load_gif_status();
+    }
+    // The composer's limits come with the upload quota; until it is here,
+    // or while it fails, the defaults, and the server refuses the rest.
+    let (unknown, failed) = client.with_state(|s| {
+        let unknown = s.upload_quota.is_none();
+        (
+            unknown && s.op("upload_quota").is_none(),
+            unknown
+                && matches!(
+                    s.op("upload_quota"),
+                    Some(gelabber_client::OpState::Failed(_))
+                ),
+        )
+    });
+    if ask_again(&mut chat.limits_asked, epoch, unknown, failed, now) {
+        client.load_upload_quota();
     }
 }
 
-/// A failed GIF status is asked for again after this long.
-const GIFS_RETRY: std::time::Duration = std::time::Duration::from_secs(30);
+/// A failed ask of [`ask_again`] goes again after this long.
+const ASK_RETRY: std::time::Duration = std::time::Duration::from_secs(30);
 /// How long a request to open a channel at a message waits for its page
 /// (`messageJump.ts`'s `JUMP_TTL_MS`).
 const JUMP_TTL: std::time::Duration = std::time::Duration::from_secs(10);
 
-/// Whether to ask for the GIF status (the composer's GIF button): once per
-/// account data (a sign-in drops it), and again a while after a failure.
-fn ask_gifs(
+/// Whether to ask for what the composer needs of the server (the GIF
+/// status, the upload quota with its limits): once per account data (a
+/// sign-in drops it), and again [`ASK_RETRY`] after a failure.
+fn ask_again(
     asked: &mut Option<(u64, Option<std::time::Instant>)>,
     epoch: u64,
     unknown: bool,
@@ -168,7 +183,7 @@ fn ask_gifs(
                     *failed_at = Some(now);
                     false
                 }
-                Some(at) if now.duration_since(*at) >= GIFS_RETRY => {
+                Some(at) if now.duration_since(*at) >= ASK_RETRY => {
                     *failed_at = None;
                     true
                 }
@@ -251,6 +266,20 @@ pub enum ChatRequest {
     },
     /// The DM header's person (`UserProfileDialog`).
     Profile { user: Uuid },
+    /// The message menu's "Nachricht melden" (GEL-131): `name` is the
+    /// author's.
+    Report {
+        message: Uuid,
+        author: Uuid,
+        name: String,
+    },
+    /// The message menu's "An Moderation melden" (GEL-136): `name` is the
+    /// author's, `excerpt` the text in one line.
+    Flag {
+        message: Uuid,
+        name: String,
+        excerpt: String,
+    },
 }
 
 /// Opens `channel` at `message` when its page shows next: a loaded
@@ -308,6 +337,10 @@ struct Conversation {
     /// leaves this account out although it holds `send_messages` (GEL-92):
     /// the composer names them.
     only_roles: Option<Vec<String>>,
+    /// Why one's own timeout (GEL-113) or waiting period (GEL-157) holds
+    /// back writing here, where one would write otherwise: the composer
+    /// says it.
+    held: Option<String>,
     /// A preview of the server as a role runs (GEL-110): nothing is sent
     /// or changed, and the messages take no actions.
     preview: bool,
@@ -319,6 +352,12 @@ struct Conversation {
     can_react: bool,
     can_send_files: bool,
     can_moderate: bool,
+    /// `moderate_members` in a server: the message menu bans the author of
+    /// a message who is no member any more (GEL-121).
+    can_ban: bool,
+    /// Take others' reactions off a message (GEL-149): `manage_messages`
+    /// in a server, never in a DM.
+    moderate_reactions: bool,
     can_everyone: bool,
     /// The members and, in a server, its roles (GEL-107).
     members: Vec<Member>,
@@ -534,6 +573,7 @@ fn show_conversation(ui: &mut Ui, app: &mut AppCtx, conv: Conversation) -> bool 
         bottom: if column { 12.0 } else { composer::BOTTOM },
         can_send: conv.can_send,
         only_roles: conv.only_roles.as_deref(),
+        held: conv.held.as_deref(),
         preview: conv.preview_writes,
         can_send_files: conv.can_send_files,
         gifs,
@@ -543,6 +583,12 @@ fn show_conversation(ui: &mut Ui, app: &mut AppCtx, conv: Conversation) -> bool 
         unsent,
         mentionable: &conv.mentionable,
         page_height: page.height(),
+        limits: client.with_state(|s| {
+            s.upload_quota
+                .as_ref()
+                .map(gelabber_client::UploadQuota::attachment_limits)
+                .unwrap_or_default()
+        }),
     };
     let composer_state = chat.composers.entry(channel).or_default();
     // A message request (#563): the peer's waits for an answer in a bar
@@ -632,6 +678,7 @@ fn show_conversation(ui: &mut Ui, app: &mut AppCtx, conv: Conversation) -> bool 
             can_send: conv.can_send,
             can_react: conv.can_react,
             can_moderate: conv.can_moderate,
+            moderate_reactions: conv.moderate_reactions,
             actions: !conv.preview,
             start: conv.start.clone(),
             now,
@@ -700,6 +747,7 @@ fn show_conversation(ui: &mut Ui, app: &mut AppCtx, conv: Conversation) -> bool 
             can_send: conv.can_send,
             can_react: conv.can_react,
             can_moderate: conv.can_moderate,
+            moderate_reactions: conv.moderate_reactions,
             actions: !conv.preview,
             start: conv.start.clone(),
             now,
@@ -1035,6 +1083,8 @@ fn paint_typing(ui: &Ui, rect: Rect, text: &str) {
 mod tests_jumps;
 #[cfg(test)]
 mod tests_links;
+#[cfg(test)]
+mod tests_moderation;
 
 #[cfg(test)]
 mod tests;

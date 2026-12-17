@@ -28,7 +28,14 @@ export type FieldCode =
   | "request_text_only"
   | "limit"
   /** A friend code no account has (GEL-265). */
-  | "unknown";
+  | "unknown"
+  /** The person picked to own a server is no member who can sign in. */
+  | "not_member"
+  /** A time that has to lie ahead, such as a measure's end (GEL-176). */
+  | "past"
+  /** A name only the operators' conversation may carry: one ending in
+   * "(Operator)" (GEL-191). */
+  | "reserved";
 
 export type FieldErrors = Partial<Record<string, FieldCode>>;
 
@@ -87,7 +94,22 @@ export type ApiErrorCode =
   | "role_hierarchy"
   | "permission_not_held"
   | "own_manage_server"
-  | "administrator_owner_only";
+  | "administrator_owner_only"
+  /** More distinct mentions than the server allows; the body's `limit`
+   * says how many (GEL-154). */
+  | "too_many_mentions"
+  /** The person's name contains a word the server blocks (GEL-154). */
+  | "name_blocked"
+  /** The caller has a timeout in the server; the body's `until` says
+   * until when (GEL-113). */
+  | "timed_out"
+  /** The caller is a new member still waiting in the server; the body's
+   * `until` says until when (GEL-157). */
+  | "waiting_period"
+  /** The server pauses joins right now (GEL-157). */
+  | "joins_paused"
+  /** A pause in a shared server holds back new direct messages (GEL-157). */
+  | "dms_paused";
 
 export class ApiError extends Error {
   readonly code: ApiErrorCode;
@@ -483,6 +505,12 @@ const KNOWN_CODES: ReadonlySet<string> = new Set<ApiErrorCode>([
   "permission_not_held",
   "own_manage_server",
   "administrator_owner_only",
+  "too_many_mentions",
+  "name_blocked",
+  "timed_out",
+  "waiting_period",
+  "joins_paused",
+  "dms_paused",
 ]);
 
 function toErrorCode(raw: string | undefined): ApiErrorCode {

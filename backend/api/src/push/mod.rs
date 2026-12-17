@@ -57,6 +57,7 @@ use crate::{
     i18n::{self, Locale},
     json::Body,
     messages::Message,
+    operator::{self, messages::Arrived},
     state::AppState,
 };
 use webpush::{Receiver, Vapid};
@@ -619,7 +620,7 @@ async fn deliver(
     if targets.is_empty() {
         return Ok(());
     }
-    let (place, path) = heading(state, message, server).await?;
+    let (place, path) = heading(state, message.channel_id, server).await?;
     let link = navigate(state, &path);
     let link = link.as_str();
     // An uploaded picture only: a link to another host is left alone, so a
@@ -748,7 +749,9 @@ async fn deliver(
         let recalled = match exists {
             Ok(true) => Ok(()),
             Ok(false) => match take_receipts(state, message.id).await {
-                Ok(targets) => send_recall(state, push, message, server, targets).await,
+                Ok(targets) => {
+                    send_recall(state, push, &Recalled::from(message), server, targets).await
+                }
                 Err(err) => Err(err),
             },
             Err(err) => Err(err.into()),
@@ -937,13 +940,130 @@ async fn deliver_invite(
     Ok(())
 }
 
-/// After a message is deleted: recall its pushes in the background.
-pub fn recall(state: &AppState, message: &Message, server: Option<Uuid>) {
+/// An official operator message (GEL-191) to `to`, in the background. Like
+/// a DM push, but no conversation setting or message request rule applies:
+/// not while a page of the app is in front, not during do not disturb, and
+/// without the text for an account that hides it.
+pub fn operator_message(state: &AppState, to: Uuid, message: &Arrived) {
     let Some(push) = state.push.clone() else {
+        return;
+    };
+    let Ok(slot) = push.dm_deliveries.clone().try_acquire_owned() else {
+        state.metrics.rate_limited("push_dropped");
         return;
     };
     let state = state.clone();
     let message = message.clone();
+    tokio::spawn(async move {
+        if let Err(err) = deliver_operator_message(&state, &push, to, &message).await {
+            debug!(error = err.code(), "operator message push not sent");
+        }
+        drop(slot);
+    });
+}
+
+async fn deliver_operator_message(
+    state: &AppState,
+    push: &Push,
+    to: Uuid,
+    message: &Arrived,
+) -> Result<(), ApiError> {
+    if state.gateway.has_focus(to).await.unwrap_or(false) {
+        return Ok(());
+    }
+    let targets: Vec<Target> = sqlx::query_as(concat!(
+        "SELECT p.endpoint, p.user_id, p.p256dh, p.auth,
+                u.notifications_hide_content AS hide_content, u.locale
+         FROM push_subscriptions p
+         JOIN sessions s ON s.token_hash=p.session_hash AND s.expires_at>now()
+         JOIN users u ON u.id=p.user_id
+         WHERE p.user_id=$1 AND NOT ",
+        crate::dnd_active!()
+    ))
+    .bind(to)
+    .fetch_all(&state.db)
+    .await?;
+    if targets.is_empty() {
+        return Ok(());
+    }
+    let title = i18n::operator_title(&operator::messages::instance(state));
+    let path = operator::messages::PATH;
+    let link = navigate(state, path);
+    let link = link.as_str();
+    let results = futures_util::stream::iter(targets.into_iter().filter_map(|target| {
+        let locale = target.locale;
+        let body = if target.hide_content {
+            i18n::new_operator_message(locale).to_owned()
+        } else {
+            cut(&readable(&message.content, locale))
+        };
+        let payload = Payload {
+            title: &title,
+            body: &body,
+            path,
+            user: target.user_id,
+            channel: operator::messages::CONVERSATION,
+            message: message.id,
+            at: message.created_at,
+            recall: false,
+        };
+        let extras = Extras {
+            more: Some(if target.hide_content {
+                ""
+            } else {
+                i18n::new_messages(locale)
+            }),
+            ..Extras::default()
+        };
+        payload
+            .encode_with(link, locale, &extras)
+            .ok()
+            .map(|raw| (target, raw))
+    }))
+    .map(|(target, raw)| async move {
+        (
+            send(push, &target, &raw, "high", message.id, TTL_SECS).await,
+            target.endpoint,
+        )
+    })
+    .buffer_unordered(8)
+    .collect::<Vec<_>>()
+    .await;
+    settle(state, push, results).await;
+    Ok(())
+}
+
+/// What a recall needs of a deleted message: what its push showed.
+#[derive(Debug, Clone)]
+pub struct Recalled {
+    pub id: Uuid,
+    pub channel_id: Uuid,
+    pub created_at: chrono::DateTime<chrono::Utc>,
+    pub author_name: String,
+    pub mention_everyone: bool,
+    /// Everyone it mentions, hidden or not ([`Message::mentioned`]).
+    pub mentioned: Vec<Uuid>,
+}
+
+impl From<&Message> for Recalled {
+    fn from(message: &Message) -> Self {
+        Self {
+            id: message.id,
+            channel_id: message.channel_id,
+            created_at: message.created_at,
+            author_name: message.author.name.clone(),
+            mention_everyone: message.mention_everyone,
+            mentioned: message.mentioned(),
+        }
+    }
+}
+
+/// After a message is deleted: recall its pushes in the background.
+pub fn recall(state: &AppState, message: Recalled, server: Option<Uuid>) {
+    let Some(push) = state.push.clone() else {
+        return;
+    };
+    let state = state.clone();
     let recalling = Recalling::start(&push.recalls);
     tokio::spawn(async move {
         let _recalling = recalling;
@@ -997,14 +1117,14 @@ async fn take_receipts(state: &AppState, message: Uuid) -> Result<Vec<Target>, A
 async fn send_recall(
     state: &AppState,
     push: &Push,
-    message: &Message,
+    message: &Recalled,
     server: Option<Uuid>,
     targets: Vec<Target>,
 ) -> Result<(), ApiError> {
     if targets.is_empty() {
         return Ok(());
     }
-    let (place, path) = heading(state, message, server).await?;
+    let (place, path) = heading(state, message.channel_id, server).await?;
     let link = navigate(state, &path);
     let link = link.as_str();
     let results = futures_util::stream::iter(targets.into_iter().filter_map(|target| {
@@ -1012,9 +1132,9 @@ async fn send_recall(
         // Titled as the message's own push was.
         let title = Texts::of(
             locale,
-            &message.author.name,
+            &message.author_name,
             &place,
-            mentions(message, target.user_id),
+            message.mention_everyone || message.mentioned.contains(&target.user_id),
             (!target.hide_content).then(String::new),
         )
         .title;
@@ -1266,18 +1386,18 @@ enum Place {
 /// channel's chat its page with the chat open (`#chat`, GEL-511).
 async fn heading(
     state: &AppState,
-    message: &Message,
+    channel_id: Uuid,
     server: Option<Uuid>,
 ) -> Result<(Place, String), ApiError> {
     let Some(server) = server else {
-        return Ok((Place::Dm, format!("/d/{}", message.channel_id)));
+        return Ok((Place::Dm, format!("/d/{channel_id}")));
     };
     let names: Option<(Option<String>, Option<String>, String)> = sqlx::query_as(
         "SELECT c.name, c.kind, s.name FROM servers s
          LEFT JOIN channels c ON c.id=$1 AND c.server_id=s.id
          WHERE s.id=$2",
     )
-    .bind(message.channel_id)
+    .bind(channel_id)
     .bind(server)
     .fetch_optional(&state.db)
     .await?;
@@ -1293,7 +1413,7 @@ async fn heading(
             voice,
             server: server_name,
         },
-        format!("/s/{server}/c/{}{fragment}", message.channel_id),
+        format!("/s/{server}/c/{channel_id}{fragment}"),
     ))
 }
 
@@ -1412,8 +1532,8 @@ fn title_part(text: &str) -> String {
 
 /// The text with the mentions of people still around, and of the server's
 /// roles (GEL-107), as names; the same for every recipient, so it is read
-/// once.
-async fn with_names(
+/// once. Reports keep it too (`operator::reports`).
+pub(crate) async fn with_names(
     state: &AppState,
     message: &Message,
     server: Option<Uuid>,

@@ -1,13 +1,9 @@
 import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, describe, expect, it } from "vitest";
 
-import { formatTime } from "../i18n/format.ts";
+import { formatTime, formatWholeBytes } from "../i18n/format.ts";
 import { setLocale } from "../i18n/locale.ts";
-import {
-  formatQuotaBytes,
-  quotaLine,
-  UploadQuotaRows,
-} from "./uploadQuota.tsx";
+import { quotaLine, UploadQuotaRows } from "./uploadQuota.tsx";
 
 const MIB = 1024 * 1024;
 const GIB = 1024 * MIB;
@@ -44,13 +40,13 @@ describe("upload quota (GEL-227)", () => {
 
   it("rounds sizes to whole units below a gigabyte", () => {
     setLocale("en", { persist: false });
-    expect(formatQuotaBytes(0)).toBe("0 MB");
-    expect(formatQuotaBytes(100)).toBe("1 KB");
-    expect(formatQuotaBytes(12 * 1024)).toBe("12 KB");
-    expect(formatQuotaBytes(320.4 * MIB)).toBe("320 MB");
-    expect(formatQuotaBytes(GIB)).toBe("1 GB");
-    expect(formatQuotaBytes(1.5 * GIB)).toBe("1.5 GB");
+    expect(formatWholeBytes(0)).toBe("0 MB");
+    expect(formatWholeBytes(100)).toBe("1 KB");
+    expect(formatWholeBytes(12 * 1024)).toBe("12 KB");
+    expect(formatWholeBytes(320.4 * MIB)).toBe("320 MB");
+    expect(formatWholeBytes(GIB)).toBe("1 GB");
+    expect(formatWholeBytes(1.5 * GIB)).toBe("1.5 GB");
     setLocale("de", { persist: false });
-    expect(formatQuotaBytes(1.5 * GIB)).toBe("1,5 GB");
+    expect(formatWholeBytes(1.5 * GIB)).toBe("1,5 GB");
   });
 });

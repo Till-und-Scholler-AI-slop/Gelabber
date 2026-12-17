@@ -2,6 +2,8 @@
 
 use crate::common;
 
+use std::collections::HashSet;
+use std::sync::Arc;
 use std::time::Duration;
 
 use axum::http::{Method, StatusCode};
@@ -360,8 +362,9 @@ async fn the_purge_removes_messages_files_reactions_and_the_row(pool: PgPool) {
         .await;
     assert_eq!(res.status, StatusCode::OK, "{}", res.body);
 
-    // Rows the purge must leave: a ban she issued, a report she filed and
-    // the beta invitation she used. And an identity, which goes.
+    // Rows the purge must leave: a ban she issued, a report and a flag she
+    // filed and the beta invitation she used. An identity and a notice
+    // that one of her reports was handled go.
     sqlx::query("INSERT INTO server_bans (server_id, user_id, banned_by) VALUES ($1, $2, $3)")
         .bind(sid)
         .bind(cara_id)
@@ -376,11 +379,30 @@ async fn the_purge_removes_messages_files_reactions_and_the_row(pool: PgPool) {
         .await
         .unwrap();
     let report: Uuid = sqlx::query_scalar(
-        "INSERT INTO reports (server_id, reporter_id, reason) VALUES ($1, $2, 'spam') RETURNING id",
+        "INSERT INTO reports (target_kind, target_id, server_id, reporter_id, reason) \
+         VALUES ('server', $1, $1, $2, 'spam') RETURNING id",
     )
     .bind(sid)
     .bind(ada_id)
     .fetch_one(&pool)
+    .await
+    .unwrap();
+    let flag: Uuid = sqlx::query_scalar(
+        "INSERT INTO message_flags \
+             (server_id, channel_id, message_id, reporter_id, reason, snapshot) \
+         VALUES ($1, gen_random_uuid(), gen_random_uuid(), $2, 'spam', '{}') RETURNING id",
+    )
+    .bind(sid)
+    .bind(ada_id)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    sqlx::query(
+        "INSERT INTO report_notices (user_id, target_kind, target_name) \
+         VALUES ($1, 'server', 'Keller')",
+    )
+    .bind(ada_id)
+    .execute(&pool)
     .await
     .unwrap();
     let invitation: Uuid = sqlx::query_scalar(
@@ -428,6 +450,10 @@ async fn the_purge_removes_messages_files_reactions_and_the_row(pool: PgPool) {
         (
             "SELECT COUNT(*) FROM sessions WHERE user_id = $1",
             "sessions",
+        ),
+        (
+            "SELECT COUNT(*) FROM report_notices WHERE user_id = $1",
+            "report notices",
         ),
     ] {
         assert_eq!(count(&pool, sql, ada_id).await, 0, "{what}");
@@ -483,6 +509,13 @@ async fn the_purge_removes_messages_files_reactions_and_the_row(pool: PgPool) {
             .await
             .unwrap();
     assert_eq!(reporter, Some(None));
+    let flagger: Option<Option<Uuid>> =
+        sqlx::query_scalar("SELECT reporter_id FROM message_flags WHERE id = $1")
+            .bind(flag)
+            .fetch_optional(&pool)
+            .await
+            .unwrap();
+    assert_eq!(flagger, Some(None));
     let used_by: Option<Option<Uuid>> =
         sqlx::query_scalar("SELECT used_by FROM beta_invitations WHERE id = $1")
             .bind(invitation)
@@ -600,6 +633,49 @@ async fn the_purge_mails_the_old_address_in_its_language(pool: PgPool) {
     assert_eq!(last.subject, "Your Gelabber account has been deleted");
 }
 
+/// GEL-179: an operator's deletion is the same deletion. The person is
+/// signed out at once and leaves the servers, and the purge removes the
+/// account and mails its address in its language.
+#[sqlx::test]
+async fn an_operator_deletes_an_account_like_its_owner_does(pool: PgPool) {
+    let mut state = state(pool.clone());
+    state.operators = Arc::new(HashSet::from(["lena@example.com".to_owned()]));
+    let mut lena = signed_up(&state, "lena@example.com", "Lena").await;
+    let mut ada = signed_up(&state, "ada@example.com", "Ada").await;
+    let home = create_server(&mut lena, "Wohnzimmer").await;
+    let code = invite(&mut lena, &id_of(&home)).await;
+    join(&mut ada, &code).await;
+    sqlx::query("UPDATE users SET locale = 'en' WHERE email = 'ada@example.com'")
+        .execute(&pool)
+        .await
+        .unwrap();
+    let ada_id = Uuid::parse_str(ada.user_id()).unwrap();
+
+    let res = lena
+        .send(
+            Method::POST,
+            &format!("/api/operator/accounts/{ada_id}/delete"),
+            Some(json!({ "email": "ada@example.com", "note": "Asked by mail", "servers": [] })),
+        )
+        .await;
+    assert_eq!(res.status, StatusCode::NO_CONTENT, "{}", res.body);
+    let res = ada.send(Method::GET, "/api/me", None).await;
+    assert_eq!(res.status, StatusCode::UNAUTHORIZED, "{}", res.body);
+    let detail = lena
+        .send(Method::GET, &format!("/api/servers/{}", id_of(&home)), None)
+        .await;
+    assert_eq!(detail.body["members"].as_array().unwrap().len(), 1);
+
+    let mut mailed = state.clone();
+    let mailer = Mailer::memory(&url::Url::parse("https://chat.example.org/").unwrap());
+    mailed.mail = Some(mailer.clone());
+    purged(&mailed, ada_id).await;
+    let sent = common::settled_mails(&mailer).await;
+    assert_eq!(sent.len(), 1, "{sent:?}");
+    assert_eq!(sent[0].to, "ada@example.com");
+    assert_eq!(sent[0].subject, "Your Gelabber account has been deleted");
+}
+
 #[sqlx::test]
 async fn an_account_without_a_password_confirms_with_its_address(pool: PgPool) {
     let state = state(pool.clone());
@@ -673,7 +749,7 @@ async fn a_provider_sign_in_does_not_find_an_account_under_deletion(pool: PgPool
         email: Some("ada@example.com"),
         email_verified: true,
     };
-    let found = link::sign_in(&mut conn, &identity).await.unwrap();
+    let found = link::sign_in(&mut conn, &identity, None).await.unwrap();
     assert_eq!(found, SignIn::New { takeover: None });
 }
 

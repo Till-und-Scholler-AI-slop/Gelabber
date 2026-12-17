@@ -1122,3 +1122,171 @@ async fn without_read_history_a_member_reads_from_their_join(pool: PgPool) {
     let (_, found) = get(&mut member, search).await;
     assert_eq!(ids(&found), [old_id, new_id]);
 }
+
+/// `count` distinct user tokens, of nobody in particular.
+fn user_tokens(count: usize) -> String {
+    (0..count)
+        .map(|_| format!("<@{}> ", Uuid::new_v4()))
+        .collect()
+}
+
+async fn set_mention_limit(owner: &mut Client, server: &Value, limit: Value) {
+    let res = owner
+        .send(
+            Method::PUT,
+            &format!("/api/servers/{}/safety", server["id"].as_str().unwrap()),
+            Some(json!({ "mention_limit": limit, "blocked_name_words": [] })),
+        )
+        .await;
+    assert_eq!(res.status, StatusCode::OK, "{}", res.body);
+}
+
+async fn send_text(client: &mut Client, channel_id: &str, content: &str) -> common::Response {
+    client
+        .send(
+            Method::POST,
+            &format!("/api/channels/{channel_id}/messages"),
+            Some(json!({ "content": content })),
+        )
+        .await
+}
+
+async fn grant_mention_everyone(owner: &mut Client, server: &Value) {
+    let res = owner
+        .send(
+            Method::PATCH,
+            &format!("/api/servers/{}", server["id"].as_str().unwrap()),
+            Some(json!({"member_permissions": ["view_channels", "send_messages", "mention_everyone"]})),
+        )
+        .await;
+    assert_eq!(res.status, StatusCode::OK, "{}", res.body);
+}
+
+/// GEL-154: above the server's limit of distinct users and roles a send
+/// and an edit are refused; who manages the server or moderates members
+/// is exempt, and without a limit nothing changes.
+#[sqlx::test]
+async fn a_server_mention_limit_refuses_more_mentions(pool: PgPool) {
+    let (mut owner, mut member) = two_users(pool.clone()).await;
+    let server = server_with_member(&mut owner, &mut member).await;
+    let channel_id = text_channel_id(&server);
+
+    let res = send_text(&mut member, &channel_id, &user_tokens(40)).await;
+    assert_eq!(res.status, StatusCode::CREATED, "{}", res.body);
+    assert!(res.body.get("dropped_mentions").is_none(), "{}", res.body);
+
+    set_mention_limit(&mut owner, &server, json!(5)).await;
+    let posted = post_message(&mut member, &channel_id, &user_tokens(5)).await;
+    for content in [
+        user_tokens(6),
+        format!("{}{}", user_tokens(3), user_tokens(3).replace("<@", "<@&")),
+    ] {
+        let res = send_text(&mut member, &channel_id, &content).await;
+        assert_eq!(res.status, StatusCode::UNPROCESSABLE_ENTITY, "{}", res.body);
+        assert_eq!(res.body["error"], "too_many_mentions");
+        assert_eq!(res.body["limit"], 5);
+        assert_eq!(
+            res.body["message"],
+            "This server allows at most 5 mentions per message."
+        );
+    }
+    let edit = format!("/api/messages/{}", posted["id"].as_str().unwrap());
+    let res = member
+        .send(
+            Method::PATCH,
+            &edit,
+            Some(json!({ "content": user_tokens(6) })),
+        )
+        .await;
+    assert_eq!(res.status, StatusCode::UNPROCESSABLE_ENTITY, "{}", res.body);
+    assert_eq!(res.body["error"], "too_many_mentions");
+
+    // The owner holds every flag.
+    let res = send_text(&mut owner, &channel_id, &user_tokens(6)).await;
+    assert_eq!(res.status, StatusCode::CREATED, "{}", res.body);
+    // So does a member whose only role moderates members or manages the
+    // server.
+    let server_id = Uuid::parse_str(server["id"].as_str().unwrap()).unwrap();
+    let member_id = Uuid::parse_str(member.user_id()).unwrap();
+    for (name, flag) in [("Moderation", 256), ("Verwaltung", 1)] {
+        sqlx::query("DELETE FROM server_member_roles WHERE user_id = $1")
+            .bind(member_id)
+            .execute(&pool)
+            .await
+            .unwrap();
+        sqlx::query(
+            "WITH role AS (INSERT INTO server_roles (server_id, name, color, permissions, position) \
+                           VALUES ($1, $3, 'blue', $4, 0) RETURNING id) \
+             INSERT INTO server_member_roles (server_id, user_id, role_id) \
+             SELECT $1, $2, id FROM role",
+        )
+        .bind(server_id)
+        .bind(member_id)
+        .bind(name)
+        .bind(flag)
+        .execute(&pool)
+        .await
+        .unwrap();
+        let res = send_text(&mut member, &channel_id, &user_tokens(6)).await;
+        assert_eq!(res.status, StatusCode::CREATED, "{name}: {}", res.body);
+    }
+}
+
+/// GEL-154: a send the limit refuses spends no `@everyone` of the window.
+#[sqlx::test]
+async fn a_refused_send_spends_no_everyone(pool: PgPool) {
+    let (mut owner, mut member) = two_users(pool).await;
+    let server = server_with_member(&mut owner, &mut member).await;
+    let channel_id = text_channel_id(&server);
+    grant_mention_everyone(&mut owner, &server).await;
+    set_mention_limit(&mut owner, &server, json!(5)).await;
+
+    for _ in 0..3 {
+        let content = format!("@everyone {}", user_tokens(6));
+        let res = send_text(&mut member, &channel_id, &content).await;
+        assert_eq!(res.status, StatusCode::UNPROCESSABLE_ENTITY, "{}", res.body);
+    }
+    let message = post_message(&mut member, &channel_id, "@everyone Essen!").await;
+    assert_eq!(message["mention_everyone"], true);
+}
+
+/// GEL-154: a ping the `@everyone` window dropped is named in the answer
+/// to the send and the edit, not in the message others read.
+#[sqlx::test]
+async fn the_answer_names_an_everyone_the_window_dropped(pool: PgPool) {
+    let (mut owner, mut member) = two_users(pool).await;
+    let server = server_with_member(&mut owner, &mut member).await;
+    let channel_id = text_channel_id(&server);
+    grant_mention_everyone(&mut owner, &server).await;
+
+    for _ in 0..3 {
+        let message = post_message(&mut member, &channel_id, "@everyone").await;
+        assert_eq!(message["mention_everyone"], true);
+        assert!(message.get("dropped_mentions").is_none(), "{message}");
+    }
+    let dropped = post_message(&mut member, &channel_id, "@here jetzt").await;
+    assert_eq!(dropped["dropped_mentions"], json!(["everyone"]));
+    let plain = post_message(&mut member, &channel_id, "ohne").await;
+    assert!(plain.get("dropped_mentions").is_none(), "{plain}");
+    let res = member
+        .send(
+            Method::PATCH,
+            &format!("/api/messages/{}", plain["id"].as_str().unwrap()),
+            Some(json!({ "content": "@everyone doch" })),
+        )
+        .await;
+    assert_eq!(res.status, StatusCode::OK, "{}", res.body);
+    assert_eq!(res.body["dropped_mentions"], json!(["everyone"]));
+    let page = owner
+        .send(
+            Method::GET,
+            &format!("/api/channels/{channel_id}/messages"),
+            None,
+        )
+        .await;
+    assert!(
+        !page.body.to_string().contains("dropped_mentions"),
+        "{}",
+        page.body
+    );
+}

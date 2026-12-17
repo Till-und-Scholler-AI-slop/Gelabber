@@ -11,6 +11,9 @@
 //! of the limit can still be written, stored without a push, and the
 //! sender's view is the same as for a request nobody answers.
 //!
+//! While a pause of joins that covers DMs (GEL-157) is all the sender
+//! shares with the recipient, the sender's writes answer `dms_paused`.
+//!
 //! A block (#565) refuses the blocker's writes with `blocked`. The one
 //! blocked writes on as before (#619): the same rules apply, and what passes
 //! is stored for them alone ([`Gate::SenderOnly`]), so they learn nothing.
@@ -19,6 +22,7 @@ use sqlx::{FromRow, PgConnection, PgExecutor};
 use uuid::Uuid;
 
 use crate::blocks::Block;
+use crate::dms::Relation;
 use crate::error::{ApiError, FieldErrors};
 
 pub const MAX_MESSAGES: i64 = 3;
@@ -91,7 +95,35 @@ pub async fn precheck_in(
     match row(&mut *db, channel_id).await?.request_by {
         None => Ok(()),
         Some(by) if by != user_id => Err(ApiError::MessageRequestPending),
-        Some(_) => refuse(draft),
+        Some(_) => {
+            let to = recipient(&mut *db, channel_id, user_id).await?;
+            require_not_paused(&mut *db, user_id, to).await?;
+            refuse(draft)
+        }
+    }
+}
+
+/// The other member of the DM.
+async fn recipient(
+    db: &mut PgConnection,
+    channel_id: Uuid,
+    user_id: Uuid,
+) -> Result<Uuid, ApiError> {
+    Ok(sqlx::query_scalar(
+        "SELECT user_id FROM channel_members WHERE channel_id = $1 AND user_id <> $2",
+    )
+    .bind(channel_id)
+    .bind(user_id)
+    .fetch_one(&mut *db)
+    .await?)
+}
+
+/// `403 dms_paused` when the sender of a request shares no server with its
+/// recipient but ones whose pause covers DMs, and they are no friends.
+async fn require_not_paused(db: &mut PgConnection, from: Uuid, to: Uuid) -> Result<(), ApiError> {
+    match super::relation(&mut *db, from, to).await? {
+        Relation::PausedServer => Err(ApiError::DmsPaused),
+        Relation::Friends | Relation::SharedServer | Relation::Strangers => Ok(()),
     }
 }
 
@@ -116,6 +148,8 @@ pub async fn gate(
     if by != user_id {
         return Err(ApiError::MessageRequestPending);
     }
+    let to = recipient(&mut *tx, channel_id, user_id).await?;
+    require_not_paused(&mut *tx, user_id, to).await?;
     refuse(draft)?;
     let sent = i64::from(current.sent);
     if sent >= MAX_MESSAGES {
@@ -130,13 +164,6 @@ pub async fn gate(
     if hidden {
         return Ok(Gate::SenderOnly);
     }
-    let to: Uuid = sqlx::query_scalar(
-        "SELECT user_id FROM channel_members WHERE channel_id = $1 AND user_id <> $2",
-    )
-    .bind(channel_id)
-    .bind(user_id)
-    .fetch_one(&mut *tx)
-    .await?;
     Ok(Gate::Request {
         to,
         announce: !current.declined && sent == 0,

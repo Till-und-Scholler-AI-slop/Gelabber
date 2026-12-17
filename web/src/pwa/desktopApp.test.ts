@@ -1,13 +1,13 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { clearToasts, useToasts } from "../components/toasts.ts";
+import { offerDesktopApp } from "./desktopApp.ts";
 import {
   ARCH_INSTALL_COMMAND,
   desktopPlatform,
   LINUX_TARBALL_URL,
-  offerDesktopApp,
   WINDOWS_SETUP_URL,
-} from "./desktopApp.ts";
+} from "./desktopRelease.ts";
 import { trackInstallation, useInstallation } from "./install.ts";
 
 const UA = {
