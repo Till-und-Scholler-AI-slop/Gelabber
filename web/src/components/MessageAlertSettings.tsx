@@ -1,3 +1,4 @@
+import { Link } from "@tanstack/react-router";
 import { useT } from "../i18n/catalog.ts";
 import { notifications } from "../i18n/catalogs/notifications.ts";
 import { useUserId } from "../auth/scope.ts";
@@ -116,6 +117,20 @@ export function MessageAlertSettings() {
             settings.patch({ openConversationSound: event.target.checked })
           }
         />
+        {/* The browser plays these sounds itself: the system's Do Not
+            Disturb holds its banners, not them (GEL-247). */}
+        {mobile ? null : (
+          <p className="settings-hint">{t("alerts.systemDnd")}</p>
+        )}
+        <p className="settings-hint">
+          <Link
+            to="/settings/$area"
+            params={{ area: "audio" }}
+            className="settings-link"
+          >
+            {t("alerts.callSoundsLink")}
+          </Link>
+        </p>
       </div>
       <Switch
         id="unread-dot"

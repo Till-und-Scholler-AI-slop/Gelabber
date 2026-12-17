@@ -1,12 +1,31 @@
 import { afterEach, expect, it, vi } from "vitest";
 import { page, userEvent } from "vitest/browser";
 import { render } from "vitest-browser-react";
+import type { ReactNode } from "react";
 
 import { useMediaSettings } from "../voice/settings.ts";
 import { MessageAlertSettings } from "./MessageAlertSettings.tsx";
 // The settings page's styles, which draw the rows.
 import "../pages/settings.css";
 
+// Outside a router: a link is its address (GEL-247).
+vi.mock("@tanstack/react-router", () => ({
+  Link: ({
+    to,
+    params,
+    className,
+    children,
+  }: {
+    to: string;
+    params?: { area?: string };
+    className?: string;
+    children: ReactNode;
+  }) => (
+    <a href={to.replace("$area", params?.area ?? "")} className={className}>
+      {children}
+    </a>
+  ),
+}));
 // No push service in a test browser.
 vi.mock("../pwa/push.ts", () => ({ syncPush: async () => "off" }));
 // What the browser answers about notifications.

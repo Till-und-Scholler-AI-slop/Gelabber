@@ -19,6 +19,9 @@ export const notifications = defineCatalog(
       "Bei Benachrichtigungen und beim Popup einer Direktnachricht oder Erwähnung. Nie, während du taubgeschaltet bist.",
     "alerts.soundHintPhone":
       "Auf dem Handy klingen Benachrichtigungen so, wie das Gerät eingestellt ist.",
+    "alerts.callSoundsLink": "Lautstärke und Signaltöne stehen unter Audio",
+    "alerts.systemDnd":
+      "„Nicht stören“ deines Systems schaltet Gelabbers Töne im Browser nicht stumm. Dafür wählst du im Benutzermenü „Nicht stören“.",
     "alerts.openSound": "Ton für die geöffnete Unterhaltung",
     "alerts.openSoundHint":
       "Auch Nachrichten in der Unterhaltung, die du gerade liest, spielen den Ton.",
@@ -122,6 +125,9 @@ export const notifications = defineCatalog(
       "With notifications and with the pop-up of a direct message or mention. Never while you are deafened.",
     "alerts.soundHintPhone":
       "On a phone, notifications sound the way the device is set up.",
+    "alerts.callSoundsLink": "Volume and call sounds are under Audio",
+    "alerts.systemDnd":
+      "Your system’s Do Not Disturb does not mute Gelabber’s sounds in the browser. To mute them, choose “Do not disturb” in the user menu.",
     "alerts.openSound": "Sound for the open conversation",
     "alerts.openSoundHint":
       "Messages in the conversation you are reading play the sound too.",

@@ -31,6 +31,13 @@ crate::strings! {
     alerts_sound_listen = "Anhören" | "Listen";
     alerts_sound_hint = "Bei Benachrichtigungen und beim Popup einer Direktnachricht oder Erwähnung. Nie, während du taubgeschaltet bist."
         | "With notifications and with the pop-up of a direct message or mention. Never while you are deafened.";
+    /// The link to Settings › Audio under the message sound (GEL-247).
+    alerts_call_sounds_link = "Lautstärke und Signaltöne stehen unter Audio"
+        | "Volume and call sounds are under Audio";
+    /// The desktop app's line under its notification switch where it has a
+    /// tray: closed without one, the app ends (GEL-247).
+    alerts_tray_hint = "Bei geschlossenem Fenster kommen Benachrichtigungen nur an, solange Gelabber im Infobereich weiterläuft."
+        | "With the window closed, notifications only arrive while Gelabber keeps running in the notification area.";
     alerts_open_sound = "Ton für die geöffnete Unterhaltung" | "Sound for the open conversation";
     alerts_open_sound_hint = "Auch Nachrichten in der Unterhaltung, die du gerade liest, spielen den Ton."
         | "Messages in the conversation you are reading play the sound too.";

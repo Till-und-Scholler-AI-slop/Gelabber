@@ -17,6 +17,8 @@ use windows::{
     core::{HSTRING, IInspectable, Ref},
 };
 
+use windows_sys::Win32::UI::Shell;
+
 use super::{Callback, Notice, Report, matches, toast_xml};
 
 /// All of the app's toasts are in one group; the tags tell them apart.
@@ -157,6 +159,59 @@ impl super::Backend for Backend {
         }
         let _ = std::fs::remove_dir_all(pictures_dir());
     }
+
+    fn quiet(&self) -> bool {
+        let mut state = 0;
+        // SAFETY: the call writes one `QUERY_USER_NOTIFICATION_STATE` into
+        // the local it is given.
+        let shell = unsafe { Shell::SHQueryUserNotificationState(&mut state) } >= 0;
+        (shell && holds_notifications(state)) || focus_assist().is_some_and(|p| p > 0)
+    }
+}
+
+/// Whether the user asked Windows to hold notifications back: presentation
+/// mode or quiet time. A full-screen game or app, a locked screen also hold
+/// the banners, but nobody chose quiet there: in a game the cue is the only
+/// sign of a message. Focus assist's rules for those cases count through
+/// [`focus_assist`].
+fn holds_notifications(state: Shell::QUERY_USER_NOTIFICATION_STATE) -> bool {
+    matches!(
+        state,
+        Shell::QUNS_PRESENTATION_MODE | Shell::QUNS_QUIET_TIME
+    )
+}
+
+/// Focus assist's profile (Windows 11: Do not disturb): 0 off, 1 priority
+/// only, 2 alarms only. `SHQueryUserNotificationState` does not say it, so
+/// it is read from the shell's WNF state, as other apps do; undocumented,
+/// hence `None` where the read fails.
+fn focus_assist() -> Option<u32> {
+    /// `WNF_SHEL_QUIETHOURS_ACTIVE_PROFILE_CHANGED`.
+    const STATE: u64 = 0x0D83_063E_A3BF_1C75;
+    #[link(name = "ntdll")]
+    unsafe extern "system" {
+        fn NtQueryWnfStateData(
+            state_name: *const u64,
+            type_id: *const std::ffi::c_void,
+            explicit_scope: *const std::ffi::c_void,
+            change_stamp: *mut u32,
+            buffer: *mut std::ffi::c_void,
+            buffer_size: *mut u32,
+        ) -> i32;
+    }
+    let (mut stamp, mut profile, mut size) = (0u32, 0u32, 4u32);
+    // SAFETY: the buffer is the four bytes of `profile`, and `size` says so.
+    let status = unsafe {
+        NtQueryWnfStateData(
+            &STATE,
+            std::ptr::null(),
+            std::ptr::null(),
+            &mut stamp,
+            (&raw mut profile).cast(),
+            &mut size,
+        )
+    };
+    (status >= 0 && size == 4).then_some(profile)
 }
 
 /// Where the senders' pictures of this run's toasts are; emptied at the
@@ -214,5 +269,29 @@ fn register(aumid: &str) {
         .filter(|icon| icon.is_file())
     {
         set("IconUri", &icon.display().to_string());
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// GEL-247: the app's own cues stay quiet where the user asked Windows
+    /// for quiet, and play where Windows only holds the banners on its own
+    /// (a full-screen game, a locked screen).
+    #[test]
+    fn the_cues_stay_quiet_where_the_user_asked_windows_for_quiet() {
+        for quiet in [Shell::QUNS_PRESENTATION_MODE, Shell::QUNS_QUIET_TIME] {
+            assert!(holds_notifications(quiet), "{quiet}");
+        }
+        for open in [
+            Shell::QUNS_ACCEPTS_NOTIFICATIONS,
+            Shell::QUNS_APP,
+            Shell::QUNS_NOT_PRESENT,
+            Shell::QUNS_BUSY,
+            Shell::QUNS_RUNNING_D3D_FULL_SCREEN,
+        ] {
+            assert!(!holds_notifications(open), "{open}");
+        }
     }
 }

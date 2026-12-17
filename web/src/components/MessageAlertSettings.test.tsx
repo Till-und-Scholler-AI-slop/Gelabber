@@ -1,3 +1,4 @@
+import type { ReactNode } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -37,6 +38,24 @@ vi.mock("../pwa/notificationOffer.ts", () => ({
 }));
 vi.mock("../pwa/push.ts", () => ({ syncPush: async () => "off" }));
 vi.mock("../voice/callSounds.ts", () => ({ playMessageSound: () => {} }));
+// Outside a router: a link is its address (GEL-247).
+vi.mock("@tanstack/react-router", () => ({
+  Link: ({
+    to,
+    params,
+    className,
+    children,
+  }: {
+    to: string;
+    params?: { area?: string };
+    className?: string;
+    children: ReactNode;
+  }) => (
+    <a href={to.replace("$area", params?.area ?? "")} className={className}>
+      {children}
+    </a>
+  ),
+}));
 
 import { MessageAlertSettings } from "./MessageAlertSettings.tsx";
 
@@ -152,5 +171,24 @@ describe("message alert settings", () => {
     expect(phone).not.toContain(">Anhören</button>");
     page.mobile = false;
     expect(render("default")).toContain(">Anhören</button>");
+  });
+
+  // GEL-247: the browser plays Gelabber's sounds itself, so the system's
+  // Do Not Disturb holds the banners but not them; volume and the call
+  // sounds are set under Audio.
+  it("says the system's Do Not Disturb leaves the sounds on, and points to Audio", () => {
+    const dnd =
+      "„Nicht stören“ deines Systems schaltet Gelabbers Töne im Browser nicht stumm. Dafür wählst du im Benutzermenü „Nicht stören“.";
+    const audio =
+      '<a href="/settings/audio" class="settings-link">Lautstärke und Signaltöne stehen unter Audio</a>';
+    const desktop = render("default");
+    expect(desktop).toContain(dnd);
+    expect(desktop).toContain(audio);
+    // A phone's notifications sound as the device is set, its Do Not
+    // Disturb included.
+    page.mobile = true;
+    const phone = render("default");
+    expect(phone).not.toContain(dnd);
+    expect(phone).toContain(audio);
   });
 });

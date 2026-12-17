@@ -65,6 +65,21 @@ pub fn area(ui: &mut Ui, app: &mut AppCtx, s: &mut State) {
             texts::alerts_desktop_app_none(),
         );
     }
+    // Closed without a tray to run in, the app ends and nothing arrives
+    // (GEL-247); the switch for it is in "App".
+    if crate::platform::desktop_info(&ctx).is_some_and(|d| d.tray) {
+        ui.add_space(10.0);
+        let w = ui.available_width();
+        controls::paragraph(ui, texts::alerts_tray_hint(), controls::HINT, c.muted, w);
+        if controls::link_line(
+            ui,
+            "close-to-tray",
+            gelabber_i18n::settings::app_close_to_tray(),
+        ) {
+            app.nav.navigate("/settings/app");
+        }
+        ui.add_space(12.0);
+    }
     // The cue goes with the popup too (GEL-201), so it does not hang on the
     // system notifications.
     // The sound, a way to hear it, and the switch that hangs on it, drawn
@@ -94,6 +109,11 @@ pub fn area(ui: &mut Ui, app: &mut AppCtx, s: &mut State) {
             silent,
         )
     });
+    // Volume and the call sounds are under "Audio" (GEL-247).
+    if controls::link_line(ui, "call-sounds", texts::alerts_call_sounds_link()) {
+        app.nav.navigate("/settings/audio");
+    }
+    ui.add_space(12.0);
     controls::group_end(ui);
     controls::switch_row(
         ui,

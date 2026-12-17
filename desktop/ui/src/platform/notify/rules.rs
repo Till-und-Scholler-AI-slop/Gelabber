@@ -367,7 +367,8 @@ pub fn live_decision(
     now: DateTime<Utc>,
 ) -> (bool, bool) {
     let none = (false, false);
-    if state.me().map(|m| m.id) == Some(start.user) || here {
+    // Someone blocked raises nothing (#565), a Live start neither (GEL-247).
+    if state.me().map(|m| m.id) == Some(start.user) || here || state.blocks_user(start.user) {
         return none;
     }
     let Some(detail) = state.detail(start.server) else {
@@ -506,6 +507,25 @@ mod tests {
             );
             assert_eq!(
                 live_decision(&s, &start(ADA, LOUNGE), true, HIDDEN, now),
+                (false, false)
+            );
+        }
+
+        /// Someone blocked raises nothing (#565): their Live neither pops
+        /// up nor notifies (GEL-247).
+        #[test]
+        fn a_blocked_persons_live_is_not_announced() {
+            let mut s = state("member", &["join_voice"]);
+            s.blocks = Some(vec![
+                serde_json::from_value(serde_json::json!({
+                    "id": id(ADA), "name": "Ada", "avatar_url": null,
+                    "created_at": "2026-10-01T00:00:00Z",
+                }))
+                .unwrap(),
+            ]);
+            let now = chrono::Utc::now();
+            assert_eq!(
+                live_decision(&s, &start(ADA, LOUNGE), false, HIDDEN, now),
                 (false, false)
             );
         }
