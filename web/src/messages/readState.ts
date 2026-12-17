@@ -23,6 +23,12 @@ import type { Message } from "./types.ts";
 import { getGateway, type Gateway } from "../ws/client.ts";
 import type { ReadSync } from "../ws/protocol.ts";
 import { closeMessageNotifications } from "../pwa/notifications.ts";
+import {
+  holdUnread,
+  releaseUnreadHold,
+  useUnreadHeld,
+  viewAtEnd,
+} from "./unreadHold.ts";
 
 export type ReadState = {
   channel_id: string;
@@ -74,6 +80,26 @@ export const markRead = (channelId: string, messageId: string) =>
     method: "PUT",
     body: { message_id: messageId },
   }).then(readRow);
+/** The conversation unread again from `messageId` on (GEL-225). */
+export const markUnread = (channelId: string, messageId: string) =>
+  api<unknown>(`/channels/${channelId}/unread`, {
+    method: "PUT",
+    body: { message_id: messageId },
+  }).then(readRow);
+
+/** A conversation's read position as "Rückgängig" puts it back; `null`
+ * for none. */
+export type ReadPosition = { channel_id: string; read_order: number | null };
+/** Puts back the read positions a mark read moved. */
+export type UndoRead = () => Promise<void>;
+/** At most this many positions per `read-restore`. */
+const RESTORE_LIMIT = 500;
+/** The answer is the rows that moved. */
+const restoreRead = (positions: ReadPosition[]) =>
+  api<unknown>("/messages/read-restore", {
+    method: "PUT",
+    body: { positions },
+  }).then(readRows);
 
 const readingView = create<{
   channel: string | null;
@@ -348,8 +374,9 @@ function wholeSyncRows(value: unknown): ReadSync[] {
   });
 }
 
-/** Read positions from elsewhere into the cached rows. Forward only: a row
- * this window already has further along stays; settings stay as cached.
+/** Read positions from elsewhere into the cached rows. Forward only, except
+ * a `rewound` row: a row this window already has further along stays;
+ * settings stay as cached.
  * When the cached row counted messages the frame did not know yet, the
  * position is taken and the counts are asked for again. */
 export function applyReadSync(
@@ -367,7 +394,7 @@ export function applyReadSync(
     cached?.map((current) => {
       const next = byChannel.get(current.channel_id);
       if (!next) return current;
-      if (compare(next, current) < 0) {
+      if (!next.rewound && compare(next, current) < 0) {
         keepOpen.add(next.channel_id);
         return current;
       }
@@ -396,33 +423,93 @@ export function applyReadSync(
       });
 }
 
-/** "Als gelesen markieren" for a server, or everything / all DMs. */
+/** Rows a write of this window answered with. A snapshot asked for before
+ * the write may still count them: it is asked again once the write is in. */
+async function applyAnswer(
+  client: QueryClient,
+  stamp: ScopeStamp,
+  rows: readonly ReadSync[],
+): Promise<void> {
+  const inFlight =
+    client.getQueryState(readKey(stamp))?.fetchStatus === "fetching";
+  await client.cancelQueries({ queryKey: readKey(stamp), exact: true });
+  applyReadSync(client, stamp, rows);
+  if (inFlight)
+    void client.invalidateQueries(
+      { queryKey: readKey(stamp), exact: true },
+      { cancelRefetch: false },
+    );
+}
+
+/** Where the moved conversations were before: the cached position, or none
+ * when the membership changed since. Uncached ones are not put back. */
+function previousPositions(
+  before: readonly ReadState[],
+  moved: readonly ReadState[],
+): ReadPosition[] {
+  const cached = new Map(before.map((row) => [row.channel_id, row]));
+  return moved.flatMap((row) => {
+    const was = cached.get(row.channel_id);
+    if (!was) return [];
+    const read_order =
+      Date.parse(was.membership_at) === Date.parse(row.membership_at)
+        ? was.read_order
+        : null;
+    return read_order === row.read_order
+      ? []
+      : [{ channel_id: row.channel_id, read_order }];
+  });
+}
+
+/** "Als gelesen markieren" for a server, a conversation, or everything /
+ * all DMs. Ends the unread hold of what it read; resolves to its undo. */
 export function useMarkManyRead() {
   const client = useQueryClient();
   const userId = useUserId();
   const generation = scopeGeneration();
   return async (
     what: { server: string } | { channel: string } | { all: "all" | "dms" },
-  ) => {
+  ): Promise<UndoRead> => {
     const stamp = { userId, generation };
+    const before = client.getQueryData<ReadState[]>(readKey(stamp)) ?? [];
     const rows =
       "server" in what
         ? await markServerRead(what.server)
         : "channel" in what
           ? [await markChannelRead(what.channel)]
           : await markAllRead(what.all);
-    // A snapshot asked for before the write may still count these rows;
-    // asked again once the write is in.
-    const inFlight =
-      client.getQueryState(readKey(stamp))?.fetchStatus === "fetching";
-    await client.cancelQueries({ queryKey: readKey(stamp), exact: true });
-    applyReadSync(client, stamp, rows);
-    if (inFlight)
-      void client.invalidateQueries(
-        { queryKey: readKey(stamp), exact: true },
-        { cancelRefetch: false },
-      );
-    return rows.length;
+    await applyAnswer(client, stamp, rows);
+    for (const row of rows) releaseUnreadHold(row.channel_id);
+    const positions = previousPositions(before, rows);
+    return async () => {
+      for (let at = 0; at < positions.length; at += RESTORE_LIMIT) {
+        const restored = await restoreRead(
+          positions.slice(at, at + RESTORE_LIMIT),
+        );
+        await applyAnswer(
+          client,
+          stamp,
+          restored.map((row) => ({ ...row, rewound: true })),
+        );
+      }
+    };
+  };
+}
+
+/** "Als ungelesen markieren": the conversation from `messageId` on, held
+ * unread while it stays open (unreadHold.ts). */
+export function useMarkUnread() {
+  const client = useQueryClient();
+  const userId = useUserId();
+  const generation = scopeGeneration();
+  return async (channelId: string, messageId: string): Promise<void> => {
+    const stamp = { userId, generation };
+    holdUnread(channelId);
+    const row = await markUnread(channelId, messageId).catch((error) => {
+      releaseUnreadHold(channelId);
+      throw error;
+    });
+    await applyAnswer(client, stamp, [{ ...row, rewound: true }]);
   };
 }
 
@@ -479,6 +566,11 @@ export function useMarkRead(
   const generation = scopeGeneration();
   const [error, setError] = useState(false);
   const [retry, setRetry] = useState(0);
+  // Marked unread here: not read again while open (unreadHold.ts), and
+  // leaving the pane ends the hold.
+  const held = useUnreadHeld(channelId);
+  useEffect(() => viewAtEnd(channelId, atLatest), [channelId, atLatest, held]);
+  useEffect(() => () => releaseUnreadHold(channelId), [channelId]);
   useEffect(() => {
     const stamp = { userId, generation };
     const update = () =>
@@ -486,6 +578,7 @@ export function useMarkRead(
         channel:
           userId &&
           !error &&
+          !held &&
           mayMarkRead(
             atLatest,
             ready,
@@ -507,7 +600,7 @@ export function useMarkRead(
       if (readingView.getState().stamp === stamp)
         readingView.setState({ channel: null, stamp: null });
     };
-  }, [userId, generation, channelId, atLatest, ready, error]);
+  }, [userId, generation, channelId, atLatest, ready, error, held]);
   useEffect(() => {
     if (!userId || !messageId) return;
     let active = true,
@@ -519,6 +612,7 @@ export function useMarkRead(
         !active ||
         running ||
         done ||
+        held ||
         !stampHolds(stamp) ||
         !mayMarkRead(
           atLatest,
@@ -561,6 +655,7 @@ export function useMarkRead(
     atLatest,
     ready,
     retry,
+    held,
   ]);
   return { error, retry: () => setRetry((value) => value + 1) };
 }

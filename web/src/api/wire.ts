@@ -231,7 +231,8 @@ export const isReadSync: Check<ReadSync> = (value): value is ReadSync =>
   text(value.membership_at) &&
   countOrNull(value.latest_order) &&
   count(value.unread_count) &&
-  count(value.mention_count);
+  count(value.mention_count) &&
+  absentOr(value.rewound, flag);
 
 export const isReadState: Check<ReadState> = (value): value is ReadState =>
   isReadSync(value) &&
