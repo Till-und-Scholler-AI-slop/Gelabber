@@ -497,6 +497,33 @@ pub fn announce(state: &AppState, message: &Message, server: Option<Uuid>) {
     });
 }
 
+/// After an edit of a server message: push it to whom it mentions for the
+/// first time ([`Message::mentioned_now`], GEL-217), as a new message that
+/// mentions them would be.
+pub fn announce_mentions(state: &AppState, message: &Message, server: Uuid) {
+    if message.mentioned_now.is_empty() {
+        return;
+    }
+    let Some(push) = state.push.clone() else {
+        return;
+    };
+    // Not through [`slot`]: an edit leaves the channel's window for
+    // ordinary messages alone.
+    let Ok(slot) = push.server_deliveries.clone().try_acquire_owned() else {
+        state.metrics.rate_limited("push_dropped");
+        debug!(channel_id = %message.channel_id, "push dropped, deliveries busy");
+        return;
+    };
+    let state = state.clone();
+    let message = message.clone();
+    tokio::spawn(async move {
+        if let Err(err) = deliver(&state, &push, &message, Some(server), false).await {
+            debug!(error = err.code(), "push not sent");
+        }
+        drop(slot);
+    });
+}
+
 /// A delivery slot for a new message, and whether the message may also go
 /// to the members who listen to every message of its channel; a mention
 /// goes out either way. `None`: nothing to push, or no slot free.
@@ -538,6 +565,12 @@ async fn deliver(
     // Whom the message is for by name: the other side of a direct message,
     // the people a server message mentions.
     let addressed: Vec<Uuid> = match server {
+        // An edit: only whom it mentions for the first time.
+        Some(server) if !message.mentioned_now.is_empty() => {
+            let mut named = named(state, message, server).await?;
+            named.retain(|id| message.mentioned_now.contains(id));
+            named
+        }
         None => {
             sqlx::query_scalar(
                 "SELECT user_id FROM channel_members WHERE channel_id=$1 AND user_id<>$2",
@@ -689,7 +722,14 @@ async fn deliver(
                     user: target.user_id,
                     channel: message.channel_id,
                     message: message.id,
-                    at: message.created_at,
+                    // An edit's push is as new as the edit: a notification
+                    // of the channel stands for the newest message it
+                    // knows (`notOlder` in web/public/sw.js).
+                    at: if message.mentioned_now.is_empty() {
+                        message.created_at
+                    } else {
+                        message.edited_at.unwrap_or(message.created_at)
+                    },
                     recall: false,
                 };
                 // Who wrote is said either way, so the picture stays with
