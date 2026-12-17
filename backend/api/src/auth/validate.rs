@@ -155,7 +155,7 @@ fn reserved_name(name: &str) -> bool {
 }
 
 /// A username (GEL-269): [`USERNAME_MIN`] to [`USERNAME_MAX`] of a–z, 0–9, `_`
-/// and `.`, no two dots in a row (`users_username_format`, migration 0087).
+/// and `.`, no two dots in a row (`users_username_format`, migration 0090).
 /// Capitals are taken as lower case, so no two usernames differ in case alone.
 pub fn username(raw: &str, errors: &mut FieldErrors) -> Option<String> {
     let value = raw.trim().to_ascii_lowercase();

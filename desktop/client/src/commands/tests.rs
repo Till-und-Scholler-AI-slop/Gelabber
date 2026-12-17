@@ -2214,6 +2214,7 @@ fn a_dm_list_read_answered_late_does_not_drop_a_newer_dm() {
                 u: FriendPerson {
                     id: Uuid::from_u128(5),
                     name: "Jonas".into(),
+                    username: None,
                     avatar_url: None,
                 },
                 c: None,
