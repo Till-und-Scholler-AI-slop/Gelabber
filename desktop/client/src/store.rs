@@ -420,6 +420,11 @@ pub struct State {
     /// answer to an earlier read is older than that one and is dropped.
     pub(crate) server_reads_sent: u64,
     pub(crate) server_read_written: HashMap<Uuid, u64>,
+    /// Likewise for the reads of the server list and of the DM list.
+    pub(crate) server_list_reads_sent: u64,
+    pub(crate) server_list_read_written: u64,
+    pub(crate) dm_list_reads_sent: u64,
+    pub(crate) dm_list_read_written: u64,
     /// Bumped by every account reset; answers started before are dropped.
     pub(crate) epoch: u64,
     /// The queued send the outbox's flush has on its way: a new send in its
@@ -900,6 +905,40 @@ impl State {
                 history.remove(id);
             }
         }
+    }
+
+    /// The answer to the server list's read number `read`
+    /// (`Client::read_servers`): what belongs to a server it no longer
+    /// holds goes. Dropped when a later read's answer is already shown.
+    pub(crate) fn show_servers(&mut self, read: u64, list: Vec<Server>) {
+        if read <= self.server_list_read_written {
+            return;
+        }
+        self.server_list_read_written = read;
+        let gone: Vec<Uuid> = self
+            .server_details
+            .keys()
+            .filter(|id| !list.iter().any(|v| v.id == **id))
+            .copied()
+            .collect();
+        for id in gone {
+            self.forget_server(id);
+        }
+        self.servers = list;
+        self.servers_loaded = true;
+        self.servers_fetched = Some(Instant::now());
+    }
+
+    /// The answer to the DM list's read number `read`
+    /// (`Client::read_dms`). Dropped when a later read's answer is already
+    /// shown.
+    pub(crate) fn show_dms(&mut self, read: u64, list: Vec<DirectMessage>) {
+        if read <= self.dm_list_read_written {
+            return;
+        }
+        self.dm_list_read_written = read;
+        self.dms = list;
+        self.dms_loaded = true;
     }
 
     /// Kicked, banned, left or deleted: drop everything of that server.

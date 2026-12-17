@@ -1,5 +1,6 @@
 use crate::Client;
 use crate::http::ApiError;
+use crate::models::{DirectMessage, Server};
 use crate::store::{OpState, State, View};
 use std::time::{Duration, Instant};
 use uuid::Uuid;
@@ -43,23 +44,33 @@ impl Client {
         self.spawn(async move { this.reload_servers().await });
     }
 
+    /// `GET /api/servers` with the read's number, for
+    /// [`State::show_servers`]. Reads of the list can overlap (the start,
+    /// every connect and every join read it): without the number the
+    /// answer to one that left before a join could take the joined server
+    /// off the list again (GEL-642).
+    pub(super) async fn read_servers(&self) -> Result<(u64, Vec<Server>), ApiError> {
+        let read = self.write(|s| {
+            s.server_list_reads_sent += 1;
+            s.server_list_reads_sent
+        });
+        Ok((read, self.http().servers().await?))
+    }
+
+    /// `GET /api/dms` with the read's number, for [`State::show_dms`]; see
+    /// [`Self::read_servers`].
+    pub(crate) async fn read_dms(&self) -> Result<(u64, Vec<DirectMessage>), ApiError> {
+        let read = self.write(|s| {
+            s.dm_list_reads_sent += 1;
+            s.dm_list_reads_sent
+        });
+        Ok((read, self.http().dms().await?))
+    }
+
     pub(super) async fn reload_servers(&self) {
         let epoch = self.epoch();
-        if let Ok(list) = self.http().servers().await {
-            self.write_in(epoch, |s| {
-                let gone: Vec<Uuid> = s
-                    .server_details
-                    .keys()
-                    .filter(|id| !list.iter().any(|v| v.id == **id))
-                    .copied()
-                    .collect();
-                for id in gone {
-                    s.forget_server(id);
-                }
-                s.servers = list;
-                s.servers_loaded = true;
-                s.servers_fetched = Some(Instant::now());
-            });
+        if let Ok((read, list)) = self.read_servers().await {
+            self.write_in(epoch, |s| s.show_servers(read, list));
             self.sync_topics();
         }
     }
