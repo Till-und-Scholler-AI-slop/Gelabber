@@ -164,9 +164,14 @@ pub(super) fn row_action(
         }
         RowAction::Picker(id) => pane.picker = Some(id),
         RowAction::Reply(id) => {
-            let author = client.with_state(|s| s.find_message(id).map(|m| m.author.name.clone()));
-            if let Some(author) = author {
-                composer.reply = Some((id, author));
+            // Shift+click starts without notifying the author (GEL-228).
+            let notify = !ui.input(|i| i.modifiers.shift);
+            let reply = client.with_state(|s| {
+                s.find_message(id)
+                    .map(|m| super::composer::Replying::to(m, notify))
+            });
+            if let Some(reply) = reply {
+                composer.reply = Some(reply);
                 composer.focus = true;
             }
         }

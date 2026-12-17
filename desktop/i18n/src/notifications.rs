@@ -62,6 +62,13 @@ crate::strings! {
     permission_failed = "Die Berechtigung konnte nicht abgefragt werden. Versuche es erneut."
         | "Could not ask for permission. Try again.";
 
+    /// Who hears about reactions to their own messages (GEL-231), an
+    /// account setting.
+    reactions_title = "Reaktionen auf meine Nachrichten" | "Reactions to my messages";
+    reactions_off = "Aus" | "Off";
+    reactions_dms = "In Direktnachrichten" | "In direct messages";
+    reactions_all = "Überall" | "Everywhere";
+
     privacy_title = "Sperrbildschirm" | "Lock screen";
     privacy_hide_content = "Inhalt in Benachrichtigungen verbergen" | "Hide content in notifications";
     privacy_hide_content_hint = "Benachrichtigungen zeigen nur „Neue Nachricht von …“, ohne Text und ohne Chat. Gilt für alle Geräte deines Kontos."
@@ -118,6 +125,24 @@ crate::strings! {
     /// The button of a menu change's notice: saves the setting before it
     /// back.
     undo = "Rückgängig" | "Undo";
+}
+
+/// A reaction notice (GEL-231): the system notification's title and the
+/// popup's line. `others`: further people besides `name` with a reaction
+/// on the message.
+pub fn reaction_sentence(name: &str, emoji: &str, others: u32) -> String {
+    match (get(), others) {
+        (Locale::De, 0) => format!("{name} hat mit {emoji} auf deine Nachricht reagiert"),
+        (Locale::De, 1) => {
+            format!("{name} und 1 weitere Person haben mit {emoji} auf deine Nachricht reagiert")
+        }
+        (Locale::De, n) => {
+            format!("{name} und {n} weitere haben mit {emoji} auf deine Nachricht reagiert")
+        }
+        (Locale::En, 0) => format!("{name} reacted with {emoji} to your message"),
+        (Locale::En, 1) => format!("{name} and 1 other reacted with {emoji} to your message"),
+        (Locale::En, n) => format!("{name} and {n} others reacted with {emoji} to your message"),
+    }
 }
 
 /// "Benachrichtigungen: {name}".
@@ -270,5 +295,47 @@ mod tests {
         assert_eq!(undo(), "Undo");
         assert_eq!(row_level_none(), "Notifications: Nothing");
         assert_eq!(mute_forever_short(), "Until turned on");
+    }
+
+    /// GEL-231: who reacted, with what, and how many more, in both
+    /// languages, as the web and the push say it.
+    #[test]
+    fn a_reaction_notice_counts_the_others() {
+        let _de = crate::on_this_thread(Locale::De);
+        assert_eq!(
+            reaction_sentence("Ada", "👍", 0),
+            "Ada hat mit 👍 auf deine Nachricht reagiert"
+        );
+        assert_eq!(
+            reaction_sentence("Ada", "👍", 1),
+            "Ada und 1 weitere Person haben mit 👍 auf deine Nachricht reagiert"
+        );
+        assert_eq!(
+            reaction_sentence("Ada", "🎉", 3),
+            "Ada und 3 weitere haben mit 🎉 auf deine Nachricht reagiert"
+        );
+        assert_eq!(reactions_title(), "Reaktionen auf meine Nachrichten");
+        assert_eq!(
+            [reactions_off(), reactions_dms(), reactions_all()],
+            ["Aus", "In Direktnachrichten", "Überall"]
+        );
+        let _en = crate::on_this_thread(Locale::En);
+        assert_eq!(
+            reaction_sentence("Ada", "👍", 0),
+            "Ada reacted with 👍 to your message"
+        );
+        assert_eq!(
+            reaction_sentence("Ada", "👍", 1),
+            "Ada and 1 other reacted with 👍 to your message"
+        );
+        assert_eq!(
+            reaction_sentence("Ada", "🎉", 3),
+            "Ada and 3 others reacted with 🎉 to your message"
+        );
+        assert_eq!(reactions_title(), "Reactions to my messages");
+        assert_eq!(
+            [reactions_off(), reactions_dms(), reactions_all()],
+            ["Off", "In direct messages", "Everywhere"]
+        );
     }
 }

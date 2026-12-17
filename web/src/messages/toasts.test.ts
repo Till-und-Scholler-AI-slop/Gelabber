@@ -41,6 +41,30 @@ describe("message toast store", () => {
     expect(toasts[1]?.channelId).toBe("c2");
   });
 
+  // GEL-231: reactions to a message are news of their own, not one more
+  // message of the conversation.
+  it("keeps reactions apart from their conversation's messages", () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(1_000);
+    const reaction = {
+      ...sample,
+      author: "Ada hat mit 👍 auf deine Nachricht reagiert",
+      reaction: { message: "m1", by: "Ada" },
+    };
+    useMessageToasts.getState().push(sample);
+    useMessageToasts.getState().push(reaction);
+    useMessageToasts.getState().push({ ...sample, preview: "nochmal" });
+    const toasts = useMessageToasts.getState().toasts;
+    expect(toasts).toHaveLength(2);
+    expect(toasts[0]).toMatchObject({ preview: "nochmal", count: 2 });
+    expect(toasts[1]).toMatchObject({ reaction: { message: "m1" }, count: 1 });
+    // Another message's reactions get a popup of their own.
+    useMessageToasts
+      .getState()
+      .push({ ...reaction, reaction: { message: "m2", by: "Bea" } });
+    expect(useMessageToasts.getState().toasts).toHaveLength(3);
+  });
+
   it("pauses while pointed at or focused, and resumes with time to read", () => {
     vi.useFakeTimers();
     useMessageToasts.getState().push(sample);

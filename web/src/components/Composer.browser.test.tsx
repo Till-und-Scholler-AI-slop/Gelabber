@@ -209,19 +209,21 @@ describe("composer sending", () => {
     expect(sent.mutate).toHaveBeenCalledOnce();
   });
 
+  // The store is keyed by the composer's channel, not this one.
+  const answered: Message = {
+    id: "m1",
+    channel_id: "c0",
+    author: { id: "u2", name: "Bea", avatar_url: null },
+    content: "Wer kommt mit?",
+    created_at: "2026-11-27T18:00:00Z",
+    edited_at: null,
+    attachments: [],
+    reactions: [],
+    mentions: [],
+    mention_everyone: false,
+  };
+
   it("sends a reply to the message answered and closes its banner", async () => {
-    const answered: Message = {
-      id: "m1",
-      channel_id: `c${channel}`,
-      author: { id: "u2", name: "Bea", avatar_url: null },
-      content: "Wer kommt mit?",
-      created_at: "2026-11-27T18:00:00Z",
-      edited_at: null,
-      attachments: [],
-      reactions: [],
-      mentions: [],
-      mention_everyone: false,
-    };
     setReplyTarget(`c${channel}`, answered);
     const { screen, field } = await renderComposer();
     const banner = screen.getByText(/^Antwort an/);
@@ -231,9 +233,41 @@ describe("composer sending", () => {
     await userEvent.keyboard("Ich{Enter}");
     expect(sent.mutate.mock.calls[0]![0]).toMatchObject({
       content: "Ich",
-      replyTo: answered,
+      replyTo: { message: answered, notify: true },
     });
     await expect.element(banner).not.toBeInTheDocument();
+  });
+
+  it("notifies the answered author unless the reply bar's switch is off (GEL-228)", async () => {
+    setReplyTarget(`c${channel}`, answered);
+    const { screen, field } = await renderComposer();
+    const notify = screen.getByRole("switch", {
+      name: "@ Bea benachrichtigen",
+    });
+    await expect.element(notify).toBeChecked();
+    await userEvent.click(notify);
+    await expect.element(notify).not.toBeChecked();
+    await userEvent.click(field);
+    await userEvent.keyboard("Leise{Enter}");
+    expect(sent.mutate.mock.calls[0]![0]).toMatchObject({
+      content: "Leise",
+      replyTo: { message: answered, notify: false },
+    });
+  });
+
+  it("starts with the switch off after Shift+click, and offers none for one's own message (GEL-228)", async () => {
+    setReplyTarget(`c${channel}`, answered, false);
+    const { screen } = await renderComposer();
+    await expect
+      .element(screen.getByRole("switch", { name: "@ Bea benachrichtigen" }))
+      .not.toBeChecked();
+    setReplyTarget(`c${channel}`, {
+      ...answered,
+      id: "m2",
+      author: { id: "u1", name: "Ada", avatar_url: null },
+    });
+    await expect.element(screen.getByText(/^Antwort an Ada/)).toBeVisible();
+    expect(screen.getByRole("switch").query()).toBeNull();
   });
 
   it("sends nothing while the field is empty or blank", async () => {
@@ -824,6 +858,7 @@ describe("composer long text (GEL-185)", () => {
       status: "failed",
       stage: "bind",
       retry: true,
+      replyMention: true,
       uploadedIds: [],
       controller: new AbortController(),
     });

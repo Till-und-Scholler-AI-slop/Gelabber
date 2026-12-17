@@ -217,15 +217,23 @@ pub fn parse(content: &str) -> Parsed {
 }
 
 /// The members a message by `author` mentions, for storing with it.
-/// `granted` is what the message reached before an edit.
+/// `granted` is what the message reached before an edit. `replied` is the
+/// author of the message it answers, mentioned as if the text named them
+/// (GEL-228); outside the conversation or the author themselves, nobody.
 pub(crate) async fn resolve(
     state: &AppState,
     access: &MessagingChannel,
     author: Uuid,
     content: &str,
     granted: Granted,
+    replied: Option<Uuid>,
 ) -> Result<Resolved, ApiError> {
-    let parsed = parse(content);
+    let mut parsed = parse(content);
+    if let Some(id) = replied
+        && !parsed.users.contains(&id)
+    {
+        parsed.users.push(id);
+    }
     let mut dropped = Vec::new();
     if parsed.capped {
         dropped.push(Dropped::Named);

@@ -2,6 +2,7 @@
 //! NotificationPrivacy.tsx, NotificationPermission.tsx).
 
 use egui::Ui;
+use gelabber_client::{NotificationPrivacy, ReactionNotices};
 use gelabber_i18n::notifications as texts;
 
 use super::controls::{self, Scope};
@@ -12,9 +13,27 @@ use crate::theme::Theme;
 
 #[derive(Default)]
 pub struct State {
-    failed: bool,
+    /// The account setting whose save failed last: its note shows under it.
+    failed: Option<Part>,
     saving: bool,
+    /// The choice for reactions on its way to the server: shown until it
+    /// answers.
+    reactions: Option<ReactionNotices>,
 }
+
+/// The two account settings `PUT /api/notification-privacy` saves.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Part {
+    Reactions,
+    HideContent,
+}
+
+/// The choices for reactions to my messages (GEL-231), in their order.
+const REACTIONS: [ReactionNotices; 3] = [
+    ReactionNotices::Off,
+    ReactionNotices::Dms,
+    ReactionNotices::All,
+];
 
 pub fn area(ui: &mut Ui, app: &mut AppCtx, s: &mut State) {
     let ctx = ui.ctx().clone();
@@ -136,19 +155,53 @@ pub fn area(ui: &mut Ui, app: &mut AppCtx, s: &mut State) {
     }
     // Closing into the tray (CloseToTray.tsx) is in "App".
 
-    ui.add_space(32.0);
-    controls::group_legend(ui, texts::privacy_title(), Some(Scope::Account));
     if s.saving
         && let Some(result) = settled(app, "privacy")
     {
         s.saving = false;
-        s.failed = result.is_err();
+        let part = if s.reactions.take().is_some() {
+            Part::Reactions
+        } else {
+            Part::HideContent
+        };
+        s.failed = result.is_err().then_some(part);
     }
     let known = app.client.with_state(|st| st.notification_privacy);
-    let mut hide = known.is_some_and(|p| p.hide_content);
     let busy = known.is_none() && !app.client.with_state(|st| st.bootstrapped)
         || s.saving
         || op_pending(app, "privacy");
+    // Until the server answered, the default (a server before v0.21 never
+    // says, and keeps nothing of a change).
+    let stored = known.unwrap_or_default();
+
+    ui.add_space(32.0);
+    controls::group_legend(ui, texts::reactions_title(), Some(Scope::Account));
+    let labels = [
+        texts::reactions_off(),
+        texts::reactions_dms(),
+        texts::reactions_all(),
+    ];
+    let shown = s.reactions.unwrap_or(stored.reactions);
+    let current = REACTIONS.iter().position(|r| *r == shown).unwrap_or(1);
+    // The PUT carries both settings: not before the server said what the
+    // other one is.
+    if let Some(i) = controls::chips(ui, "reaction-notices", &labels, current, 36.0, None)
+        && !busy
+        && known.is_some()
+    {
+        s.saving = true;
+        s.failed = None;
+        s.reactions = Some(REACTIONS[i]);
+        app.client.set_notification_privacy(NotificationPrivacy {
+            reactions: REACTIONS[i],
+            ..stored
+        });
+    }
+    failed_note(ui, s, Part::Reactions);
+
+    ui.add_space(32.0);
+    controls::group_legend(ui, texts::privacy_title(), Some(Scope::Account));
+    let mut hide = stored.hide_content;
     if controls::switch_row(
         ui,
         "hide-content",
@@ -158,19 +211,33 @@ pub fn area(ui: &mut Ui, app: &mut AppCtx, s: &mut State) {
         busy,
     ) {
         s.saving = true;
-        s.failed = false;
-        app.client.set_notification_privacy(hide);
+        s.failed = None;
+        app.client.set_notification_privacy(NotificationPrivacy {
+            hide_content: hide,
+            ..stored
+        });
     }
-    if s.failed {
-        ui.add_space(6.0);
-        let w = ui.available_width();
-        controls::paragraph(ui, texts::privacy_failed(), text::META, c.danger, w);
+    failed_note(ui, s, Part::HideContent);
+}
+
+/// "Die Einstellung konnte nicht gespeichert werden." under `part` when
+/// its save failed.
+fn failed_note(ui: &mut Ui, s: &State, part: Part) {
+    if s.failed != Some(part) {
+        return;
     }
+    let danger = Theme::of(ui.ctx()).c.danger;
+    ui.add_space(6.0);
+    let w = ui.available_width();
+    controls::paragraph(ui, texts::privacy_failed(), text::META, danger, w);
 }
 
 #[cfg(test)]
 mod tests {
-    use crate::app::testkit::{FakeApi, click_node, id_of, launcher, wait_for, workspace};
+    use crate::app::testkit::{
+        FakeApi, Reply, click_node, click_role, id_of, launcher, wait_for, wait_until_idle,
+        workspace,
+    };
     use crate::platform::paths::testing::TempConfig;
     use crate::platform::{DesktopInfo, show_desktop_info};
     use crate::setup::Launcher;
@@ -276,6 +343,62 @@ mod tests {
         harness.run_steps(3);
         assert!(!super::prefs::get(&harness.ctx).message_sound);
         assert!(listen(&harness));
+    }
+
+    /// GEL-231: "Reaktionen auf meine Nachrichten" reads as "In
+    /// Direktnachrichten" from a server that does not say (before v0.21),
+    /// and a choice is saved with the account's other setting as it was.
+    #[test]
+    fn the_reactions_choice_is_saved_for_the_account() {
+        use parking_lot::Mutex;
+        use serde_json::{Value, json};
+        use std::sync::Arc;
+
+        let _config = TempConfig::new("settings-reaction-notices");
+        let puts: Arc<Mutex<Vec<Value>>> = Arc::default();
+        let sent = puts.clone();
+        let api = FakeApi::start(true, move |method, path, body| match (method, path) {
+            ("GET", "/notification-privacy") => Some(Reply::json(json!({"hide_content": true}))),
+            ("PUT", "/notification-privacy") => {
+                let body: Value = serde_json::from_str(body).ok()?;
+                sent.lock().push(body.clone());
+                Some(Reply::json(body))
+            }
+            _ => workspace(method, path),
+        });
+        let mut harness = launcher(&api, "/settings/notifications");
+        /// The choice the chips show.
+        fn chosen(h: &egui_kittest::Harness<'_, Launcher>) -> Vec<&'static str> {
+            ["Aus", "In Direktnachrichten", "Überall"]
+                .into_iter()
+                .filter(|label| {
+                    h.query_all_by_role_and_label(Role::RadioButton, label)
+                        .any(|n| n.accesskit_node().toggled() == Some(Toggled::True))
+                })
+                .collect()
+        }
+        wait_for(&mut harness, "the stored choice", |h| {
+            api.saw("GET /notification-privacy")
+                && h.query_all_by_role_and_label(Role::RadioButton, "Überall")
+                    .next()
+                    .is_some()
+        });
+        wait_until_idle(&mut harness);
+        assert_eq!(chosen(&harness), ["In Direktnachrichten"]);
+        // Further down the page than the window reaches.
+        harness
+            .get_by_role_and_label(Role::RadioButton, "Überall")
+            .scroll_to_me();
+        harness.run_steps(4);
+        click_role(&mut harness, Role::RadioButton, "Überall");
+        wait_for(&mut harness, "the save", |_| !puts.lock().is_empty());
+        assert_eq!(
+            *puts.lock(),
+            [json!({"hide_content": true, "reactions": "all"})]
+        );
+        wait_for(&mut harness, "the saved choice", |h| {
+            chosen(h) == ["Überall"]
+        });
     }
 
     /// GEL-201 design pass: a system without a notification service shows

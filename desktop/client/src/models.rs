@@ -1848,8 +1848,20 @@ pub struct NewMessage {
     pub gif: Option<GifPick>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub reply_to: Option<Uuid>,
+    /// The reply mentions the original's author (GEL-228); left out, it
+    /// does.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub reply_mention: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub nonce: Option<Uuid>,
+}
+
+/// The message a send answers, and whether the answer mentions its author
+/// like an @mention (GEL-228).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ReplyTo {
+    pub id: Uuid,
+    pub mention: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -2069,6 +2081,23 @@ pub struct NotificationSettingBody {
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct NotificationPrivacy {
     pub hide_content: bool,
+    /// Who hears about reactions to the account's messages (GEL-231). A
+    /// server before v0.21 leaves it out: read as the default, and a PUT
+    /// there keeps nothing of it.
+    #[serde(default)]
+    pub reactions: ReactionNotices,
+}
+
+/// Where reactions to the account's own messages are announced (GEL-231).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum ReactionNotices {
+    Off,
+    /// In direct messages only.
+    #[default]
+    Dms,
+    /// In direct messages and server channels.
+    All,
 }
 
 // ------------------------------------------------------ attachments, media
@@ -2867,6 +2896,27 @@ impl OperatorMessages {
     }
 }
 
+/// Someone reacted to one of the account's messages (`rx`, GEL-231). The
+/// server sends it once per message in ten minutes, after its own checks:
+/// the account's choice, blocks, access and mutes.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct ReactionNotice {
+    pub message: Uuid,
+    pub channel: Uuid,
+    /// None in a direct message.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub server: Option<Uuid>,
+    /// The emoji just added.
+    pub emoji: String,
+    /// Who added it.
+    pub from: Author,
+    /// Others besides `from` with a reaction on the message.
+    pub others: u32,
+    /// The message as a push previews it, in the account's language.
+    pub excerpt: String,
+    pub at: Timestamp,
+}
+
 /// A new official message as the gateway frame `om` carries it.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct OperatorMessageArrived {
@@ -3263,6 +3313,9 @@ pub enum ServerFrame {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         m: Option<OperatorMessageArrived>,
     },
+    /// Someone reacted to one of the account's messages (GEL-231).
+    #[serde(rename = "rx")]
+    Reaction(ReactionNotice),
     /// The account took its call to another device (GEL-304): the gateway
     /// dropped this socket's seat. `s`/`c` name where the call went.
     #[serde(rename = "vm")]

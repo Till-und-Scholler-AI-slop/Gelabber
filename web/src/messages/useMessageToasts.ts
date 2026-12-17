@@ -95,12 +95,15 @@ function announcedMessage(
   };
 }
 
+/** Where an event or a notice happened: server `s`, channel `c`. */
+type Place = Pick<ChatEvent, "s" | "c">;
+
 /** The server channel of an event, from what is cached. */
-function channelOf(
+export function channelOf(
   client: ReturnType<typeof useQueryClient>,
   userId: string,
   generation: number,
-  event: ChatEvent,
+  event: Place,
 ): Channel | undefined {
   return client
     .getQueryData<ServerDetail>(serverKeys.detail(userId, generation, event.s))
@@ -112,7 +115,7 @@ export function channelLabel(
   client: ReturnType<typeof useQueryClient>,
   userId: string,
   generation: number,
-  event: ChatEvent,
+  event: Place,
   dm: boolean,
 ): string {
   // A DM's author already names the conversation: the place says what it is.
@@ -163,7 +166,7 @@ export function serverName(
   client: ReturnType<typeof useQueryClient>,
   userId: string,
   generation: number,
-  event: ChatEvent,
+  event: Place,
 ): string | undefined {
   return client.getQueryData<ServerDetail>(
     serverKeys.detail(userId, generation, event.s),

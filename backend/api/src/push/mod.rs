@@ -34,6 +34,7 @@
 //! (#314).
 
 pub mod last_call;
+pub mod reaction;
 pub mod voice;
 pub mod webpush;
 
@@ -1016,21 +1017,7 @@ async fn deliver_operator_message(
     to: Uuid,
     message: &Arrived,
 ) -> Result<(), ApiError> {
-    if state.gateway.has_focus(to).await.unwrap_or(false) {
-        return Ok(());
-    }
-    let targets: Vec<Target> = sqlx::query_as(concat!(
-        "SELECT p.endpoint, p.user_id, p.p256dh, p.auth,
-                u.notifications_hide_content AS hide_content, u.locale
-         FROM push_subscriptions p
-         JOIN sessions s ON s.token_hash=p.session_hash AND s.expires_at>now()
-         JOIN users u ON u.id=p.user_id
-         WHERE p.user_id=$1 AND NOT ",
-        crate::dnd_active!()
-    ))
-    .bind(to)
-    .fetch_all(&state.db)
-    .await?;
+    let targets = own_targets(state, to).await?;
     if targets.is_empty() {
         return Ok(());
     }
@@ -1079,6 +1066,26 @@ async fn deliver_operator_message(
     .await;
     settle(state, push, results).await;
     Ok(())
+}
+
+/// The subscriptions of `to` that a push about them alone reaches: none
+/// while a page of the app is in front, none in do not disturb (#590).
+async fn own_targets(state: &AppState, to: Uuid) -> Result<Vec<Target>, ApiError> {
+    if state.gateway.has_focus(to).await.unwrap_or(false) {
+        return Ok(Vec::new());
+    }
+    Ok(sqlx::query_as(concat!(
+        "SELECT p.endpoint, p.user_id, p.p256dh, p.auth,
+                u.notifications_hide_content AS hide_content, u.locale
+         FROM push_subscriptions p
+         JOIN sessions s ON s.token_hash=p.session_hash AND s.expires_at>now()
+         JOIN users u ON u.id=p.user_id
+         WHERE p.user_id=$1 AND NOT ",
+        crate::dnd_active!()
+    ))
+    .bind(to)
+    .fetch_all(&state.db)
+    .await?)
 }
 
 /// What a recall needs of a deleted message: what its push showed.
@@ -1627,6 +1634,17 @@ fn preview(locale: Locale, message: &Message, named: &str) -> String {
     } else {
         String::new()
     }
+}
+
+/// The text of `message` as its push previews it to a reader in `locale`.
+pub(crate) async fn excerpt(
+    state: &AppState,
+    message: &Message,
+    server: Option<Uuid>,
+    locale: Locale,
+) -> Result<String, ApiError> {
+    let named = with_names(state, message, server).await?;
+    Ok(preview(locale, message, &named))
 }
 
 /// Tokens of people no longer around as "@Unbekannt", of roles not of the

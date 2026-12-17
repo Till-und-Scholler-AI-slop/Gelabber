@@ -1854,6 +1854,17 @@ video.lr-preview-media {
   background: var(--lr-hover);
   color: var(--lr-text);
 }
+.lr-composer-reply-notify {
+  display: flex;
+  flex-shrink: 0;
+  align-items: center;
+  gap: 6px;
+  cursor: pointer;
+  white-space: nowrap;
+}
+.lr-composer-reply-notify:has(:checked) {
+  color: var(--lr-text);
+}
 @media (pointer: coarse) {
   .lr-composer-reply-hint {
     display: none;

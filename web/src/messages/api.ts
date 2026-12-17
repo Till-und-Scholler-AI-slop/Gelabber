@@ -37,7 +37,9 @@ export const createMessage = (
   content: string,
   attachmentIds: string[] = [],
   gif?: GifPick,
-  replyTo?: string,
+  /** The answered message, and whether the reply mentions its author
+   *  (GEL-228). */
+  reply?: { id: string; mention: boolean },
   nonce?: string,
   /** Alt texts by attachment id (#575). */
   descriptions: Record<string, string> = {},
@@ -54,7 +56,7 @@ export const createMessage = (
               ? { attachment_descriptions: descriptions }
               : {}),
           }),
-      ...(replyTo ? { reply_to: replyTo } : {}),
+      ...(reply ? { reply_to: reply.id, reply_mention: reply.mention } : {}),
       ...(nonce ? { nonce } : {}),
     },
   }).then(wholeMessage);

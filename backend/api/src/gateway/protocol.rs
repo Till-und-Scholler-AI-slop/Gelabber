@@ -838,6 +838,32 @@ pub enum ServerFrame {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         to: Option<Uuid>,
     },
+    /// Someone reacted to one of the account's messages (GEL-231), and the
+    /// account wants to hear of it there. Only to the author's sockets.
+    #[serde(rename = "rx")]
+    Reaction(ReactionNotice),
+}
+
+/// What the author of a message hears of a reaction to it (GEL-231): the
+/// `rx` frame and the push (`push::reaction`) say the same.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ReactionNotice {
+    pub message: Uuid,
+    pub channel: Uuid,
+    /// None in a DM.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub server: Option<Uuid>,
+    /// The emoji just added, in its canonical form.
+    pub emoji: String,
+    /// Who added it.
+    pub from: crate::messages::Author,
+    /// Everyone else, the author aside, with an open reaction on the
+    /// message whom the author does not block: those a bundled notice
+    /// stands for too.
+    pub others: i64,
+    /// The message as its push previews it, in the author's language.
+    pub excerpt: String,
+    pub at: DateTime<Utc>,
 }
 
 /// A conversation's new read position and what is still unread after it.
@@ -1200,6 +1226,8 @@ pub enum UserFrame {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         to: Option<Uuid>,
     },
+    #[serde(rename = "rx")]
+    Reaction(ReactionNotice),
 }
 
 impl UserFrame {
@@ -1225,6 +1253,7 @@ impl UserFrame {
             UserFrame::Profile { p } => ServerFrame::Profile { p },
             UserFrame::VoiceMoved { s, c, .. } => ServerFrame::VoiceMoved { s, c },
             UserFrame::VoiceRemoved { s, c, to } => ServerFrame::VoiceRemoved { s, c, to },
+            UserFrame::Reaction(notice) => ServerFrame::Reaction(notice),
             UserFrame::VoiceModerated { .. } => return None,
         })
     }
@@ -1878,6 +1907,46 @@ mod tests {
                 r#"{"op":"om","m":{"id":"00000000-0000-0000-0000-000000000003","content":"**Wartung** heute","created_at":"2026-12-16T10:00:00Z"}}"#,
             ),
         ] {
+            let raw = serde_json::to_string(&frame).unwrap();
+            assert_eq!(raw, wire);
+            assert_eq!(
+                serde_json::from_str::<super::UserFrame>(&raw).unwrap(),
+                frame
+            );
+            assert_eq!(frame.for_sockets().unwrap().to_json().unwrap(), wire);
+        }
+    }
+
+    /// GEL-231: a reaction notice survives Redis and reaches the author's
+    /// socket as `rx`, without `server` in a DM.
+    #[test]
+    fn reaction_frame_wire_format() {
+        let notice = |server| super::ReactionNotice {
+            message: Uuid::from_u128(1),
+            channel: Uuid::from_u128(2),
+            server,
+            emoji: "👍".into(),
+            from: crate::messages::Author {
+                id: Uuid::from_u128(4),
+                name: "Ada".into(),
+                avatar_url: None,
+            },
+            others: 3,
+            excerpt: "hallo zusammen".into(),
+            at: "2026-12-17T10:00:00Z".parse().unwrap(),
+        };
+        let ids = r#""message":"00000000-0000-0000-0000-000000000001","channel":"00000000-0000-0000-0000-000000000002""#;
+        let rest = r#""emoji":"👍","from":{"id":"00000000-0000-0000-0000-000000000004","name":"Ada","avatar_url":null},"others":3,"excerpt":"hallo zusammen","at":"2026-12-17T10:00:00Z""#;
+        for (server, wire) in [
+            (None, format!(r#"{{"op":"rx",{ids},{rest}}}"#)),
+            (
+                Some(Uuid::from_u128(3)),
+                format!(
+                    r#"{{"op":"rx",{ids},"server":"00000000-0000-0000-0000-000000000003",{rest}}}"#
+                ),
+            ),
+        ] {
+            let frame = super::UserFrame::Reaction(notice(server));
             let raw = serde_json::to_string(&frame).unwrap();
             assert_eq!(raw, wire);
             assert_eq!(
