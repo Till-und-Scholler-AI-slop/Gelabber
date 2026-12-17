@@ -71,10 +71,11 @@ const OPERATOR_MESSAGE: &str = "00000000-0000-4000-8000-000000000901";
 const ROWS: &str = r#"
 INSERT INTO users (id, email, name, password_hash, email_verified_at, locale, bio, pronouns,
                    status_text, accent_color, banner_color, avatar_decoration, friend_code,
-                   presence_mode, presence_mode_until, notifications_hide_content)
+                   presence_mode, presence_mode_until, notifications_hide_content,
+                   reaction_notices, live_notices)
 VALUES ('00000000-0000-4000-8000-00000000000a', 'ada@example.test', 'Ada', '{hash}', now(), 'en',
         'Baut Möbel', 'sie/ihr', 'In der Werkstatt', '#336699', '#996633', 'ring', 'ABCD-EFGH',
-        'dnd', now() + interval '1 hour', true);
+        'dnd', now() + interval '1 hour', true, 'all', false);
 INSERT INTO users (id, email, name, password_hash, email_verified_at, locale)
 VALUES ('00000000-0000-4000-8000-00000000000b', 'bob@example.test', 'Bob', '{hash}', now(), 'de');
 INSERT INTO users (id, email, name, email_verified_at, locale, last_seen_on, retention_delete_on,
@@ -105,9 +106,10 @@ INSERT INTO user_blocks (blocker_id, blocked_id)
 VALUES ('00000000-0000-4000-8000-00000000000a', '00000000-0000-4000-8000-00000000000e');
 
 INSERT INTO servers (id, name, owner_id, member_permissions, created_at, delisted_at,
-                     delisted_reason, delisted_until)
+                     delisted_reason, delisted_until, default_notify_level)
 VALUES ('00000000-0000-4000-8000-000000000101', 'Werkstatt', '00000000-0000-4000-8000-00000000000a', 261180,
-        now() - interval '60 days', now(), 'Werbung', now() + interval '7 days');
+        now() - interval '60 days', now(), 'Werbung', now() + interval '7 days',
+        'mentions');
 INSERT INTO server_members (server_id, user_id, joined_at, joined_via, invite_code, invited_by,
                             last_active_at) VALUES
   ('00000000-0000-4000-8000-000000000101', '00000000-0000-4000-8000-00000000000a',
@@ -184,20 +186,24 @@ VALUES ('account', '00000000-0000-4000-8000-00000000000e', '00000000-0000-4000-8
         'actioned', now());
 INSERT INTO report_notices (id, user_id, target_kind, target_name)
 VALUES ('00000000-0000-4000-8000-000000000702', '00000000-0000-4000-8000-00000000000a', 'account', 'Eve');
-INSERT INTO notification_settings (user_id, scope_kind, scope_id, level)
-VALUES ('00000000-0000-4000-8000-00000000000a', 'server', '00000000-0000-4000-8000-000000000101', 'mentions');
+INSERT INTO notification_settings (user_id, scope_kind, scope_id, level, live, suppress_everyone)
+VALUES ('00000000-0000-4000-8000-00000000000a', 'server', '00000000-0000-4000-8000-000000000101',
+        'mentions', true, true);
 
 INSERT INTO messages (id, channel_id, author_id, content, created_at, edited_at, mentions,
-                      mention_roles)
+                      mention_roles, announced_mentions)
 VALUES ('00000000-0000-4000-8000-000000000201', '00000000-0000-4000-8000-000000000103',
         '00000000-0000-4000-8000-00000000000a',
         'Hallo <@00000000-0000-4000-8000-00000000000b> und <@&00000000-0000-4000-8000-000000000106>',
         now() - interval '5 minutes', now() - interval '4 minutes',
-        '{00000000-0000-4000-8000-00000000000b}', '{00000000-0000-4000-8000-000000000106}');
-INSERT INTO messages (id, channel_id, author_id, content, created_at, reply_to, client_nonce)
+        '{00000000-0000-4000-8000-00000000000b}', '{00000000-0000-4000-8000-000000000106}',
+        '{00000000-0000-4000-8000-00000000000b}');
+INSERT INTO messages (id, channel_id, author_id, content, created_at, reply_to, client_nonce,
+                      mentions, reply_mention)
 VALUES ('00000000-0000-4000-8000-000000000202', '00000000-0000-4000-8000-000000000103',
         '00000000-0000-4000-8000-00000000000b', 'Der Plan', now() - interval '4 minutes',
-        '00000000-0000-4000-8000-000000000201', '00000000-0000-4000-8000-000000000601');
+        '00000000-0000-4000-8000-000000000201', '00000000-0000-4000-8000-000000000601',
+        '{00000000-0000-4000-8000-00000000000a}', true);
 INSERT INTO messages (id, channel_id, author_id, content, created_at, gif)
 VALUES ('00000000-0000-4000-8000-000000000203', '00000000-0000-4000-8000-000000000103',
         '00000000-0000-4000-8000-00000000000a', '', now() - interval '3 minutes',
@@ -256,12 +262,13 @@ INSERT INTO messages (channel_id, author_id, content) VALUES
   ('00000000-0000-4000-8000-000000000107', '00000000-0000-4000-8000-00000000000b', 'Kommst du morgen?'),
   ('00000000-0000-4000-8000-000000000108', '00000000-0000-4000-8000-00000000000c', 'Hallo Ada');
 
-INSERT INTO push_subscriptions (endpoint, user_id, session_hash, p256dh, auth)
+INSERT INTO push_subscriptions (endpoint, user_id, session_hash, p256dh, auth, enabled, kinds)
 VALUES ('https://push.example.test/ada', '00000000-0000-4000-8000-00000000000a', '\x{session}',
         'BNcRdreALRFXTkOOUHK1EtK2wtaz5Ry4YfYCA_0QTpQtUbVlUls0VJXg7A8u-Ts1XbjhazAkj7I99e8QcYP7DkM',
-        'tBHItJI5svbpez7KI4CCXg');
-INSERT INTO push_receipts (message_id, endpoint)
-VALUES ('00000000-0000-4000-8000-000000000201', 'https://push.example.test/ada');
+        'tBHItJI5svbpez7KI4CCXg', false, '{dm,voice}');
+INSERT INTO push_receipts (message_id, endpoint, channel_id)
+VALUES ('00000000-0000-4000-8000-000000000201', 'https://push.example.test/ada',
+        '00000000-0000-4000-8000-000000000103');
 INSERT INTO upload_daily_usage (uploader_id, day, reserved, consumed)
 VALUES ('00000000-0000-4000-8000-00000000000e', CURRENT_DATE - 1, 0, 8192)
 ON CONFLICT (uploader_id, day) DO NOTHING;
@@ -524,6 +531,7 @@ async fn a_server_upgrades_from_the_previous_release_with_its_rows(pool: PgPool)
         ]),
         "{server}"
     );
+    assert_eq!(server["default_notify_level"], "mentions", "{server}");
     let listing = get(&mut ada, &format!("/api/servers/{SERVER}/listing")).await;
     assert_eq!(listing["listed"], true, "{listing}");
     assert_eq!(listing["description"], "Holz und Metall", "{listing}");
@@ -565,6 +573,7 @@ async fn a_server_upgrades_from_the_previous_release_with_its_rows(pool: PgPool)
     assert_eq!(greeting["mention_roles"], json!([ROLE]), "{greeting}");
     let plan = find(messages, "id", PLAN);
     assert_eq!(plan["reply"]["id"], GREETING, "{plan}");
+    assert_eq!(plan["mentions"], json!([ADA]), "{plan}");
     let file = &plan["attachments"][0];
     assert_eq!(file["id"], FILE, "{plan}");
     assert_eq!(file["filename"], "plan.png", "{file}");
@@ -672,11 +681,21 @@ async fn a_server_upgrades_from_the_previous_release_with_its_rows(pool: PgPool)
     assert_eq!(flag["snapshot"]["author"]["name"], "Bob", "{flag}");
 
     let settings = get(&mut ada, "/api/notification-settings").await;
+    let setting = find(&settings, "id", SERVER);
+    assert_eq!(setting["level"], "mentions", "{settings}");
+    assert_eq!(setting["live"], true, "{settings}");
+    assert_eq!(setting["suppress_everyone"], true, "{settings}");
+    let privacy = get(&mut ada, "/api/notification-privacy").await;
     assert_eq!(
-        find(&settings, "id", SERVER)["level"],
-        "mentions",
-        "{settings}"
+        privacy,
+        json!({"hide_content": true, "reactions": "all", "live_notices": false}),
+        "{privacy}"
     );
+    // Bob's plan answered Ada: the one message that mentions her.
+    let mentions = get(&mut ada, "/api/me/mentions").await;
+    let mentions = &mentions["mentions"];
+    assert_eq!(mentions.as_array().map(Vec::len), Some(1), "{mentions}");
+    assert_eq!(mentions[0]["message"]["id"], PLAN, "{mentions}");
     let notice = get(&mut ada, "/api/notice").await;
     assert_eq!(notice["notice"]["id"], NOTICE, "{notice}");
     assert_eq!(notice["notice"]["kind"], "maintenance", "{notice}");
