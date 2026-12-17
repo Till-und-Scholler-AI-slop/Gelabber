@@ -299,13 +299,21 @@ fn messages_typing_and_presence_arrive_over_the_gateway() {
     assert_eq!(message.author.id, jonas_id);
     assert!(message.nonce.is_some());
 
-    // A reply from Lena, a reaction, an edit and a delete, all live.
-    lena.send_message(text, "Antwort", Some(message.id));
+    // A reply from Lena, a reaction, an edit and a delete, all live. The
+    // reply mentions Jonas, whom it answers (GEL-228).
+    lena.send_message(
+        text,
+        "Antwort",
+        Some(ReplyTo {
+            id: message.id,
+            mention: true,
+        }),
+    );
     wait(&jonas, "reply arrives", |s| {
         s.messages(text).is_some_and(|h| {
-            h.messages
-                .iter()
-                .any(|m| m.reply.as_ref().is_some_and(|r| r.id == message.id))
+            h.messages.iter().any(|m| {
+                m.reply.as_ref().is_some_and(|r| r.id == message.id) && m.mentions == [jonas_id]
+            })
         })
     });
     lena.toggle_reaction(message.id, "👍");

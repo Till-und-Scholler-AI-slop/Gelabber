@@ -48,6 +48,9 @@ pub struct Mentions<'a> {
     pub mentions: &'a [Uuid],
     /// The roles the message mentioned with effect.
     pub mention_roles: &'a [Uuid],
+    /// The author of the message it answers, whom the reply may mention
+    /// without a token (GEL-228).
+    pub replied: Option<Uuid>,
 }
 
 /// A role as its mentions show it (GEL-107).
@@ -520,6 +523,8 @@ fn named_tokens(blocks: &[MdBlock], mentions: &Mentions) -> HashSet<String> {
             walk(n, mentions, &mut out);
         }
     }
+    // Reached by the reply, not by `@here`.
+    out.extend(mentions.replied.map(|id| id.to_string()));
     out
 }
 
@@ -1355,6 +1360,7 @@ mod tests {
                         everyone: false,
                         mentions: &[],
                         mention_roles: &mention_roles,
+                        replied: None,
                     };
                     let laid = layout(ui, &content, 600.0, &mentions, &state.revealed, false);
                     let id = egui::Id::unique("message");
@@ -1534,6 +1540,7 @@ mod tests {
                 everyone: false,
                 mentions: &[],
                 mention_roles: &[],
+                replied: None,
             };
             let laid = layout_hit(
                 ui,
@@ -1584,6 +1591,7 @@ mod tests {
                     everyone: false,
                     mentions: &[],
                     mention_roles: &[],
+                    replied: None,
                 };
                 let laid = if hit {
                     layout_hit(ui, content, 2000.0, &mentions, &[])
@@ -1708,6 +1716,7 @@ mod tests {
         mention_roles: &[Uuid],
         me: Uuid,
         mentions: &[Uuid],
+        replied: Option<Uuid>,
     ) -> Vec<(String, Span)> {
         let _german = gelabber_i18n::on_this_thread(gelabber_i18n::Locale::De);
         let out = std::cell::RefCell::new(Vec::new());
@@ -1722,6 +1731,7 @@ mod tests {
                 everyone: false,
                 mentions,
                 mention_roles,
+                replied,
             };
             let laid = layout(ui, content, 600.0, &m, &HashSet::new(), false);
             let Some(PartKind::Text(t)) = laid.parts.first().map(|p| &p.kind) else {
@@ -1757,6 +1767,7 @@ mod tests {
             &[moderation],
             me,
             &[],
+            None,
         );
         let chip = Span::Role {
             id: moderation,
@@ -1789,6 +1800,7 @@ mod tests {
             &[moderation],
             me,
             &[me],
+            None,
         );
         let chip = Span::Role {
             id: moderation,
@@ -1804,6 +1816,17 @@ mod tests {
                 ("@here".to_owned(), Span::Plain),
             ]
         );
+    }
+
+    /// GEL-228: the author a reply mentioned was reached by the reply, so
+    /// an `@here` that went out as text stays plain for them.
+    #[test]
+    fn the_author_a_reply_mentioned_is_no_here() {
+        let me = Uuid::from_u128(9);
+        let got = spans("@here", &HashMap::new(), &[], me, &[me], Some(me));
+        assert_eq!(got, [("@here".to_owned(), Span::Plain)]);
+        let got = spans("@here", &HashMap::new(), &[], me, &[me], None);
+        assert_eq!(got, [("@here".to_owned(), Span::Mention { me: true })]);
     }
 
     /// A click on a role's chip asks for its card.

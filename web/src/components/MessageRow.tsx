@@ -383,7 +383,7 @@ function MessageRowContent({
             ? () => reaction.setPicking(true)
             : undefined,
           reply: canReply
-            ? () => setReplyTarget(message.channel_id, message)
+            ? (quiet) => setReplyTarget(message.channel_id, message, !quiet)
             : undefined,
           edit: showEdit ? startEdit : undefined,
           copy: message.content ? () => void copy() : undefined,
@@ -516,7 +516,10 @@ function MessageRowContent({
       {canReply ? (
         <IconButton
           label={t("row.reply")}
-          onClick={() => setReplyTarget(message.channel_id, message)}
+          title={t("row.replyHint")}
+          onClick={(event) =>
+            setReplyTarget(message.channel_id, message, !event.shiftKey)
+          }
         >
           <ReplyIcon size={14} />
         </IconButton>
@@ -941,7 +944,7 @@ function IconButton({
   label: string;
   /** The tooltip, when it says less than the name (GEL-250). */
   title?: string;
-  onClick: () => void;
+  onClick: (event: MouseEvent<HTMLButtonElement>) => void;
   children: ReactNode;
   /** Opens a menu: whether it is open. */
   menu?: boolean;

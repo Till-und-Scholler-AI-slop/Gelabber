@@ -311,7 +311,8 @@ pub(super) fn overlays(
                 }
                 MenuChoice::Entry(MenuEntry::Reply) => {
                     let composer = chat.composers.entry(channel).or_default();
-                    composer.reply = Some((id, message.author.name.clone()));
+                    let notify = !ctx.input(|i| i.modifiers.shift);
+                    composer.reply = Some(super::composer::Replying::to(&message, notify));
                     composer.focus = true;
                 }
                 MenuChoice::Entry(MenuEntry::Edit) => {
@@ -581,7 +582,7 @@ pub(super) fn overlays(
             Some(Some(pick)) => {
                 let composer = chat.composers.entry(channel).or_default();
                 composer.gif_open = false;
-                let reply = composer.reply.take().map(|(id, _)| id);
+                let reply = composer.reply.take().map(super::composer::Replying::sent);
                 composer.focus = true;
                 client.send_gif(channel, pick, reply);
                 chat.panes.entry(channel).or_default().to_latest = true;

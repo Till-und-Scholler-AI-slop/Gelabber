@@ -1848,8 +1848,20 @@ pub struct NewMessage {
     pub gif: Option<GifPick>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub reply_to: Option<Uuid>,
+    /// The reply mentions the original's author (GEL-228); left out, it
+    /// does.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub reply_mention: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub nonce: Option<Uuid>,
+}
+
+/// The message a send answers, and whether the answer mentions its author
+/// like an @mention (GEL-228).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ReplyTo {
+    pub id: Uuid,
+    pub mention: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]

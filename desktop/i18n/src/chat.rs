@@ -43,6 +43,7 @@ crate::strings! {
 
     // A message row.
     row_reply = "Antworten" | "Reply";
+    row_reply_hint = "Antworten (Umschalt: ohne Benachrichtigung)" | "Reply (Shift: without notifying)";
     row_edit_label = "Nachricht bearbeiten" | "Edit message";
     row_more_label = "Weitere Aktionen" | "More actions";
     row_edited = "(bearbeitet)" | "(edited)";
@@ -412,6 +413,15 @@ pub fn row_edited_at(when: &str) -> String {
     match get() {
         Locale::De => format!("Bearbeitet am {when}"),
         Locale::En => format!("Edited on {when}"),
+    }
+}
+
+/// The reply bar's switch (GEL-228): on, the reply reaches the original's
+/// author like an @mention.
+pub fn composer_reply_notify(name: &str) -> String {
+    match get() {
+        Locale::De => format!("@ {name} benachrichtigen"),
+        Locale::En => format!("@ Notify {name}"),
     }
 }
 

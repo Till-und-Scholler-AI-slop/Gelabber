@@ -1,6 +1,6 @@
 use crate::Client;
 use crate::http::ApiError;
-use crate::models::{DroppedMention, GifPick, NewMessage, PresignRequest};
+use crate::models::{DroppedMention, GifPick, NewMessage, PresignRequest, ReplyTo};
 use crate::outbox::Delivery;
 use crate::store::{
     Notice, OpState, OutgoingFile, PendingMessage, SendError, SendStage, SendStatus, State,
@@ -10,8 +10,8 @@ use uuid::Uuid;
 impl Client {
     /// Sends text, optionally as a reply. A pending row with a fresh nonce
     /// shows at once and is swapped for the server's message.
-    pub fn send_message(&self, channel: Uuid, text: &str, reply_to: Option<Uuid>) {
-        self.send_with(channel, text, reply_to, None, Vec::new());
+    pub fn send_message(&self, channel: Uuid, text: &str, reply: Option<ReplyTo>) {
+        self.send_with(channel, text, reply, None, Vec::new());
     }
 
     /// Text and files (uploaded one after another, then bound).
@@ -20,21 +20,21 @@ impl Client {
         channel: Uuid,
         text: &str,
         files: Vec<OutgoingFile>,
-        reply_to: Option<Uuid>,
+        reply: Option<ReplyTo>,
     ) {
-        self.send_with(channel, text, reply_to, None, files);
+        self.send_with(channel, text, reply, None, files);
     }
 
     /// A GIF goes alone: no text, no files.
-    pub fn send_gif(&self, channel: Uuid, gif: GifPick, reply_to: Option<Uuid>) {
-        self.send_with(channel, "", reply_to, Some(gif), Vec::new());
+    pub fn send_gif(&self, channel: Uuid, gif: GifPick, reply: Option<ReplyTo>) {
+        self.send_with(channel, "", reply, Some(gif), Vec::new());
     }
 
     fn send_with(
         &self,
         channel: Uuid,
         text: &str,
-        reply_to: Option<Uuid>,
+        reply: Option<ReplyTo>,
         gif: Option<GifPick>,
         files: Vec<OutgoingFile>,
     ) {
@@ -47,7 +47,7 @@ impl Client {
             SendStage::Presign
         };
         let pending = PendingMessage {
-            reply_to,
+            reply,
             gif,
             files,
             stage,
@@ -158,7 +158,8 @@ impl Client {
                     attachment_ids: pending.gif.is_none().then_some(ids),
                     attachment_descriptions,
                     gif: pending.gif.clone(),
-                    reply_to: pending.reply_to,
+                    reply_to: pending.reply.map(|r| r.id),
+                    reply_mention: pending.reply.map(|r| r.mention),
                     nonce: Some(nonce),
                 };
                 // A repeated nonce answers 200 with the message saved

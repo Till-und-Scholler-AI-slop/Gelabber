@@ -323,3 +323,112 @@ async fn without_read_history_older_originals_stay_hidden(pool: PgPool) {
     let rows = history(&mut ada, &channel).await;
     assert_eq!(rows[1]["reply"]["excerpt"], "alt, bearbeitet");
 }
+
+/// A server of Ada's with Bob as a member: its id and its text channel.
+async fn shared_server(ada: &mut Client, bob: &mut Client) -> (String, String) {
+    let res = ada
+        .send(
+            Method::POST,
+            "/api/servers",
+            Some(json!({ "name": "Team" })),
+        )
+        .await;
+    assert_eq!(res.status, StatusCode::CREATED, "{}", res.body);
+    let sid = res.body["id"].as_str().unwrap().to_owned();
+    let channel = res.body["channels"][0]["id"].as_str().unwrap().to_owned();
+    let invite = ada
+        .send(
+            Method::POST,
+            &format!("/api/servers/{sid}/invites"),
+            Some(json!({})),
+        )
+        .await;
+    let code = invite.body["code"].as_str().unwrap();
+    let res = bob
+        .send(Method::POST, &format!("/api/invites/{code}/join"), None)
+        .await;
+    assert_eq!(res.status, StatusCode::OK, "{}", res.body);
+    (sid, channel)
+}
+
+async fn edit(client: &mut Client, id: &Value, content: &str) -> Value {
+    let id = id.as_str().unwrap();
+    let res = client
+        .send(
+            Method::PATCH,
+            &format!("/api/messages/{id}"),
+            Some(json!({ "content": content })),
+        )
+        .await;
+    assert_eq!(res.status, StatusCode::OK, "{}", res.body);
+    res.body
+}
+
+/// GEL-228: a reply mentions the original's author unless the replier
+/// switched that off, without an `@Name` in its text, and also after an
+/// edit. Replying to oneself mentions nobody.
+#[sqlx::test]
+async fn reply_mentions_the_original_author_unless_switched_off(pool: PgPool) {
+    let mut ada = user(&pool, "ada@example.com", "Ada").await;
+    let mut bob = user(&pool, "bob@example.com", "Bob").await;
+    let (_, channel) = shared_server(&mut ada, &mut bob).await;
+    let (_, original) = post(&mut ada, &channel, json!({ "content": "frage" })).await;
+
+    let (status, mentioned) = post(
+        &mut bob,
+        &channel,
+        json!({ "content": "antwort", "reply_to": original["id"] }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{mentioned}");
+    assert_eq!(mentioned["mentions"], json!([ada.user_id()]), "{mentioned}");
+    assert_eq!(mentioned["content"], "antwort");
+    let (_, quiet) = post(
+        &mut bob,
+        &channel,
+        json!({ "content": "leise", "reply_to": original["id"], "reply_mention": false }),
+    )
+    .await;
+    assert_eq!(quiet["mentions"], json!([]), "{quiet}");
+    let (_, own) = post(
+        &mut ada,
+        &channel,
+        json!({ "content": "nachtrag", "reply_to": original["id"] }),
+    )
+    .await;
+    assert_eq!(own["mentions"], json!([]), "{own}");
+
+    // Ada reads herself mentioned, in the history too.
+    let rows = history(&mut ada, &channel).await;
+    let read = rows.iter().find(|m| m["id"] == mentioned["id"]).unwrap();
+    assert_eq!(read["mentions"], json!([ada.user_id()]), "{read}");
+
+    // An edit resolves the mentions from the text again and keeps the
+    // reply's; it adds none to a reply that had it off.
+    let edited = edit(&mut bob, &mentioned["id"], "antwort, bearbeitet").await;
+    assert_eq!(edited["mentions"], json!([ada.user_id()]), "{edited}");
+    let edited = edit(&mut bob, &quiet["id"], "leise, bearbeitet").await;
+    assert_eq!(edited["mentions"], json!([]), "{edited}");
+}
+
+/// GEL-228: an original's author who left the server is not mentioned.
+#[sqlx::test]
+async fn reply_to_someone_who_left_mentions_nobody(pool: PgPool) {
+    let mut ada = user(&pool, "ada@example.com", "Ada").await;
+    let mut bob = user(&pool, "bob@example.com", "Bob").await;
+    let (sid, channel) = shared_server(&mut ada, &mut bob).await;
+    let (_, original) = post(&mut bob, &channel, json!({ "content": "tschüss" })).await;
+    let res = bob
+        .send(Method::POST, &format!("/api/servers/{sid}/leave"), None)
+        .await;
+    assert!(res.status.is_success(), "{} {}", res.status, res.body);
+
+    let (status, reply) = post(
+        &mut ada,
+        &channel,
+        json!({ "content": "schade", "reply_to": original["id"] }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{reply}");
+    assert_eq!(reply["mentions"], json!([]), "{reply}");
+}

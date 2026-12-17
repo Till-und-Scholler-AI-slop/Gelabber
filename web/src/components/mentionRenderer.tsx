@@ -14,6 +14,7 @@ import {
   type MentionMember,
   type MentionRole,
 } from "../messages/mentions.ts";
+import type { Reply } from "../messages/types.ts";
 import { useMentions } from "./mentionContext.ts";
 import { RoleMention } from "./RoleMention.tsx";
 
@@ -25,6 +26,9 @@ export interface MessagePing {
   mentions: readonly string[];
   /** The roles mentioned with effect. */
   roles: readonly string[];
+  /** The author of the message it answers, whom the reply may mention
+   * without a token (GEL-228). */
+  replied?: string;
 }
 
 /** What a stored message pinged, for `mentionRenderer`. */
@@ -32,11 +36,13 @@ export function messagePing(message: {
   mentions?: string[];
   mention_everyone?: boolean;
   mention_roles?: string[];
+  reply?: Reply | null;
 }): MessagePing {
   return {
     everyone: message.mention_everyone === true,
     mentions: message.mentions ?? [],
     roles: message.mention_roles ?? [],
+    replied: message.reply?.author?.id,
   };
 }
 
@@ -62,6 +68,7 @@ export function mentionRenderer(
   for (const id of pinged)
     for (const holder of roleById.get(id)?.holders ?? [])
       reachedOtherwise.add(holder.toLowerCase());
+  if (ping?.replied) reachedOtherwise.add(ping.replied.toLowerCase());
   // `@here` is stored as the users it reached, beyond the named ones.
   const hereReached =
     !!ping &&
@@ -108,20 +115,19 @@ export function useMentionRenderer(message: {
   mentions?: string[];
   mention_everyone?: boolean;
   mention_roles?: string[];
+  reply?: Reply | null;
 }): MentionRenderer {
   const { members, roles, me } = useMentions();
-  const { content, mentions, mention_everyone, mention_roles } = message;
+  const { content, mentions, mention_everyone, mention_roles, reply } = message;
+  const replied = reply?.author?.id;
   // The renderer's words are in the language it was made in.
   const locale = useCurrentLocale();
   return useMemo(
     () =>
-      mentionRenderer(
-        members,
-        roles,
-        me,
-        content,
-        messagePing({ mentions, mention_everyone, mention_roles }),
-      ),
+      mentionRenderer(members, roles, me, content, {
+        ...messagePing({ mentions, mention_everyone, mention_roles }),
+        replied,
+      }),
     // eslint-disable-next-line react-hooks/exhaustive-deps -- `locale` remakes it
     [
       members,
@@ -131,6 +137,7 @@ export function useMentionRenderer(message: {
       mentions,
       mention_everyone,
       mention_roles,
+      replied,
       locale,
     ],
   );

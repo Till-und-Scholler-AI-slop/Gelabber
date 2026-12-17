@@ -39,6 +39,8 @@ export type SendAttempt = {
   gif?: GifPick;
   /** The answered message, kept for a retry. */
   reply?: Reply;
+  /** The reply mentions the original's author (GEL-228). */
+  replyMention: boolean;
   /** Epoch ms of the first try: queued sends go in this order. */
   createdAt: number;
   status: SendStatus;
@@ -307,6 +309,7 @@ export function saveAttempt(attempt: SendAttempt): void {
       content: attempt.content,
       gif: attempt.gif,
       reply: attempt.reply,
+      replyMention: attempt.replyMention,
       createdAt: attempt.createdAt,
       status: attempt.status,
       stage: attempt.stage,
@@ -387,6 +390,7 @@ export function restorePendingMessages(): void {
       files: [],
       gif: send.gif,
       reply: send.reply,
+      replyMention: send.replyMention,
       createdAt: send.createdAt,
       stage: send.files.length > 0 ? send.stage : "bind",
       uploadedIds: [],

@@ -15,7 +15,11 @@ import {
   type Ref,
   type RefObject,
 } from "react";
-import { setReplyTarget, useReplyTarget } from "../messages/replyTarget.ts";
+import {
+  setReplyNotify,
+  setReplyTarget,
+  useReplyTarget,
+} from "../messages/replyTarget.ts";
 import { useChatDraft } from "../messages/drafts.ts";
 import { recordEmojiUse } from "../messages/emojiUsage.ts";
 import { fieldMessage } from "../auth/rules.ts";
@@ -70,6 +74,7 @@ import { type ComposerHandle } from "./messagePaneContext.ts";
 import { T, useT } from "../i18n/catalog.ts";
 import { chat } from "../i18n/catalogs/chat.ts";
 import { Button } from "./ui/Button.tsx";
+import { Switch } from "./ui/Switch.tsx";
 import { FieldShell } from "./ui/FieldShell.tsx";
 import { Textarea } from "./ui/Textarea.tsx";
 import { useMediaQuery } from "./useMediaQuery.ts";
@@ -145,6 +150,7 @@ export function Composer({
   // (GEL-219).
   const gifsOff = gifs.data?.enabled === false;
   const replyTarget = useReplyTarget(channelId);
+  const replied = replyTarget?.message;
   const composerInput = useRef<HTMLTextAreaElement>(null);
   const composerForm = useRef<HTMLFormElement>(null);
   const keepKeyboard = useRef(false);
@@ -169,8 +175,8 @@ export function Composer({
   }, []);
   // "Antworten" moves the keyboard to the field it fills.
   useEffect(() => {
-    if (replyTarget) composerInput.current?.focus({ preventScroll: true });
-  }, [replyTarget]);
+    if (replied) composerInput.current?.focus({ preventScroll: true });
+  }, [replied]);
   // The shell hands letters typed on the page to this field (GEL-143).
   useLayoutEffect(() => {
     const input = composerInput.current;
@@ -518,14 +524,14 @@ export function Composer({
           {t("composer.messageTo", { target: `${mention}${channelName}` })}
         </label>
         <FieldShell className="lr-composer-field">
-          {replyTarget ? (
+          {replyTarget && replied ? (
             <div className="lr-composer-reply">
               <ReplyIcon size={14} />
               <p>
                 <T
                   catalog={chat}
                   k="composer.replyTo"
-                  params={{ name: replyTarget.author.name }}
+                  params={{ name: replied.author.name }}
                   tags={{ b: (name) => <strong>{name}</strong> }}
                 />
                 <span className="lr-composer-reply-hint">
@@ -533,6 +539,18 @@ export function Composer({
                   {t("composer.replyHint")}
                 </span>
               </p>
+              {/* Answering oneself notifies nobody (GEL-228). */}
+              {replied.author.id !== author?.id ? (
+                <label className="lr-composer-reply-notify">
+                  <Switch
+                    checked={replyTarget.notify}
+                    onChange={(event) =>
+                      setReplyNotify(channelId, event.currentTarget.checked)
+                    }
+                  />
+                  {t("composer.replyNotify", { name: replied.author.name })}
+                </label>
+              ) : null}
               <button
                 type="button"
                 onClick={() => {

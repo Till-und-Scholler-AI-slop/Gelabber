@@ -52,6 +52,7 @@ export const chat = defineCatalog(
 
     // A message row.
     "row.reply": "Antworten",
+    "row.replyHint": "Antworten (Umschalt: ohne Benachrichtigung)",
     "row.editLabel": "Nachricht bearbeiten",
     "row.moreLabel": "Weitere Aktionen",
     "row.edited": "(bearbeitet)",
@@ -115,6 +116,9 @@ export const chat = defineCatalog(
     "composer.replyTo": "Antwort an <b>{name}</b>",
     "composer.replyHint": "· Esc bricht ab",
     "composer.cancelReplyLabel": "Antworten abbrechen",
+    // The switch in the reply bar (GEL-228): on, the reply reaches the
+    // original's author like an @mention.
+    "composer.replyNotify": "@ {name} benachrichtigen",
     "composer.dropHint": "Loslassen zum Anhängen",
     "composer.attachmentsLabel": "Anhänge",
     "composer.removeFileLabel": "{name} entfernen",
@@ -397,6 +401,7 @@ export const chat = defineCatalog(
     "unread.notificationsMany": "More than 99 unread notifications",
 
     "row.reply": "Reply",
+    "row.replyHint": "Reply (Shift: without notifying)",
     "row.editLabel": "Edit message",
     "row.moreLabel": "More actions",
     "row.edited": "(edited)",
@@ -450,6 +455,7 @@ export const chat = defineCatalog(
     "composer.replyTo": "Replying to <b>{name}</b>",
     "composer.replyHint": "· Esc cancels",
     "composer.cancelReplyLabel": "Cancel reply",
+    "composer.replyNotify": "@ Notify {name}",
     "composer.dropHint": "Drop to attach",
     "composer.attachmentsLabel": "Attachments",
     "composer.removeFileLabel": "Remove {name}",

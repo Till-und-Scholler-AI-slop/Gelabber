@@ -349,6 +349,10 @@ pub struct CreateBody {
     /// Answer this message of the same channel.
     #[serde(default)]
     pub reply_to: Option<Uuid>,
+    /// The reply mentions the original's author (GEL-228); left out, it
+    /// does, as for clients from before.
+    #[serde(default)]
+    pub reply_mention: Option<bool>,
     /// The client's id for this send attempt, echoed back as `nonce`.
     #[serde(default)]
     pub nonce: Option<Uuid>,
@@ -519,6 +523,13 @@ async fn send_message(
             )])));
         }
     }
+    let reply_mention = body.reply_mention.unwrap_or(true);
+    let replied = match body.reply_to {
+        Some(id) if reply_mention => {
+            replies::mentioned_author(&state.db, channel_id, id, access.history_from()).await?
+        }
+        _ => None,
+    };
     // After the uploads check: a send that fails on its files does not use
     // up an `@everyone` of the limit.
     let mentioned = match mentions::resolve(
@@ -527,6 +538,7 @@ async fn send_message(
         user.id,
         &content,
         mentions::Granted::default(),
+        replied,
     )
     .await
     {
@@ -570,8 +582,8 @@ async fn send_message(
         other => other,
     };
     let row = sqlx::query_as::<_, MessageInsert>(
-        "INSERT INTO messages (channel_id, author_id, content, gif, mentions, mentions_everyone, reply_to, here_users, sender_only, hidden_mentions, client_nonce, mention_roles) \
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12) \
+        "INSERT INTO messages (channel_id, author_id, content, gif, mentions, mentions_everyone, reply_to, here_users, sender_only, hidden_mentions, client_nonce, mention_roles, reply_mention) \
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13) \
          RETURNING id, channel_id, content, created_at, edited_at, revision, created_order, gif, mentions, hidden_mentions, mentions_everyone, mention_roles",
     )
     .bind(channel_id)
@@ -586,6 +598,7 @@ async fn send_message(
     .bind(&mentioned.hidden)
     .bind(body.nonce)
     .bind(&mentioned.roles)
+    .bind(reply_to.is_some() && reply_mention)
     .fetch_one(&mut *tx)
     .await?;
     let bound =
@@ -806,16 +819,39 @@ async fn update_message(
     // An edit names its mentions anew. Only a mention still unread counts:
     // one added to a message the user has read stays read.
     // What everyone reads, also where the author reads their own (GEL-21).
-    let (here_users, hidden, shared): (Option<Vec<Uuid>>, Vec<Uuid>, String) =
-        sqlx::query_as("SELECT here_users, hidden_mentions, content FROM messages WHERE id = $1")
-            .bind(message_id)
-            .fetch_optional(&state.db)
-            .await?
-            .unwrap_or_default();
+    let (here_users, hidden, shared, reply_to, reply_mention): (
+        Option<Vec<Uuid>>,
+        Vec<Uuid>,
+        String,
+        Option<Uuid>,
+        bool,
+    ) = sqlx::query_as(
+        "SELECT here_users, hidden_mentions, content, reply_to, reply_mention \
+         FROM messages WHERE id = $1",
+    )
+    .bind(message_id)
+    .fetch_optional(&state.db)
+    .await?
+    .unwrap_or_default();
+    // The reply keeps mentioning the original's author (GEL-228).
+    let replied = match reply_to {
+        Some(id) if reply_mention => {
+            replies::mentioned_author(&state.db, current.channel_id, id, access.history_from())
+                .await?
+        }
+        _ => None,
+    };
+    // Whom the reply reached is not `@here`'s (`Granted::of`).
+    let earlier: Vec<Uuid> = current
+        .mentions
+        .iter()
+        .filter(|id| Some(**id) != replied)
+        .copied()
+        .collect();
     let granted = mentions::Granted::of(
         &shared,
         current.mention_everyone,
-        &current.mentions,
+        &earlier,
         here_users.as_deref(),
         &hidden,
     );
@@ -832,7 +868,7 @@ async fn update_message(
         )
         .await?;
     }
-    let mentioned = mentions::resolve(&state, &access, user.id, &content, granted).await?;
+    let mentioned = mentions::resolve(&state, &access, user.id, &content, granted, replied).await?;
     let mut tx = state.db.begin().await?;
     let access = lock_access(&mut tx, current.channel_id, user.id).await?;
     access.require_send()?;

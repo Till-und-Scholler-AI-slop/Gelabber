@@ -296,6 +296,11 @@ pub fn layout(ui: &Ui, cx: &RowCx, width: f32) -> RowLayout {
         everyone: msg.mention_everyone,
         mentions: &msg.mentions,
         mention_roles: &msg.mention_roles,
+        replied: msg
+            .reply
+            .as_ref()
+            .and_then(|r| r.author.as_ref())
+            .map(|a| a.id),
     };
     let mut out = RowLayout {
         height: 0.0,
@@ -706,10 +711,11 @@ pub fn bar_buttons(cx: &RowCx) -> Vec<BarButton> {
         ));
     }
     if can_reply {
-        out.push(BarButton::named(
-            BarItem::Reply,
-            texts::row_reply().to_owned(),
-        ));
+        out.push(BarButton {
+            item: BarItem::Reply,
+            label: texts::row_reply().to_owned(),
+            tooltip: texts::row_reply_hint().to_owned(),
+        });
     }
     if show_edit {
         out.push(BarButton {
@@ -1730,9 +1736,10 @@ mod tests {
     }
 
     /// GEL-250: the bar's tooltips are its names, but "Nachricht bearbeiten"
-    /// shows "Bearbeiten" as the menu names it, and "Löschen" its hint.
+    /// shows "Bearbeiten" as the menu names it, and "Löschen" and
+    /// "Antworten" their Shift hints (GEL-228).
     #[test]
-    fn the_bar_shows_its_names_as_tooltips_but_edit_and_delete() {
+    fn the_bar_shows_its_names_as_tooltips_but_edit_delete_and_reply() {
         let _german = gelabber_i18n::on_this_thread(gelabber_i18n::Locale::De);
         let f = Fixture::new();
         let held = RowCx {
@@ -1752,8 +1759,17 @@ mod tests {
             .expect("delete");
         assert_eq!(delete.label, "Löschen");
         assert_eq!(delete.tooltip, "Löschen (Umschalt: ohne Nachfrage)");
+        let reply = buttons
+            .iter()
+            .find(|b| b.item == BarItem::Reply)
+            .expect("reply");
+        assert_eq!(reply.label, "Antworten");
+        assert_eq!(reply.tooltip, "Antworten (Umschalt: ohne Benachrichtigung)");
         for button in &buttons {
-            if !matches!(button.item, BarItem::Edit | BarItem::Delete) {
+            if !matches!(
+                button.item,
+                BarItem::Edit | BarItem::Delete | BarItem::Reply
+            ) {
                 assert_eq!(button.tooltip, button.label, "{:?}", button.item);
             }
         }

@@ -546,7 +546,10 @@ fn a_kept_send_comes_back_queued_or_as_it_was_and_without_its_files() {
     let row = |n: u128, status: SendStatus| PendingMessage {
         nonce: id(n),
         status,
-        reply_to: Some(id(50)),
+        reply: Some(ReplyTo {
+            id: id(50),
+            mention: n != 2,
+        }),
         ..PendingMessage::new(id(100), format!("Nachricht {n}"), at)
     };
     let forbidden = api(403, "forbidden", serde_json::Value::Null);
@@ -589,9 +592,23 @@ fn a_kept_send_comes_back_queued_or_as_it_was_and_without_its_files() {
     assert_eq!(again[2].content, "Nachricht 3");
     assert!(again[2].files.is_empty());
     assert_eq!(
-        (again[0].nonce, again[0].reply_to, again[0].channel_id),
-        (id(1), Some(id(50)), id(100))
+        (again[0].nonce, again[0].reply, again[0].channel_id),
+        (
+            id(1),
+            Some(ReplyTo {
+                id: id(50),
+                mention: true
+            }),
+            id(100)
+        )
     );
+    // GEL-228: the reply bar's switch comes back as it was, and a reply
+    // kept before it existed mentions, as the server takes it.
+    assert_eq!(again[1].reply.map(|r| r.mention), Some(false));
+    let mut before = serde_json::to_value(&kept[0]).unwrap();
+    before.as_object_mut().unwrap().remove("reply_mention");
+    let before: StoredSend = serde_json::from_value(before).unwrap();
+    assert!(PendingMessage::restored(before).reply.unwrap().mention);
 }
 
 /// The live echo of my own message settles the queued send it names.
