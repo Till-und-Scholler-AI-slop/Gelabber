@@ -86,6 +86,9 @@ const server: ServerDetail = {
   permissions: [],
   member_permissions: ["view_channels", "send_messages", "join_voice"],
   blocked: false,
+  timeout_until: null,
+  waiting_until: null,
+  joins_pause: null,
   categories: [
     category("intern"),
     category("leer", { limited: true, role_ids: ["mod"] }),

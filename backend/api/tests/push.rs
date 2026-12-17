@@ -349,6 +349,148 @@ async fn a_subscription_is_checked_and_can_be_removed(pool: PgPool) {
     assert_eq!(subscriptions(&pool).await, 0);
 }
 
+/// Subscribes `browser` with the device's choice merged into its body.
+async fn subscribe_with(
+    client: &mut Client,
+    browser: &Browser,
+    choice: Value,
+) -> (StatusCode, Value) {
+    let mut body = browser.json();
+    for (key, value) in choice.as_object().unwrap() {
+        body[key] = value.clone();
+    }
+    let r = client
+        .send(Method::POST, "/api/push/subscriptions", Some(body))
+        .await;
+    (r.status, r.body)
+}
+
+/// The paths of every push that went out since the last look, sorted.
+async fn pushed_to(state: &AppState, hits: &mut mpsc::UnboundedReceiver<Hit>) -> Vec<String> {
+    settled(state).await;
+    let mut paths = Vec::new();
+    while let Ok(hit) = hits.try_recv() {
+        paths.push(hit.path);
+    }
+    paths.sort();
+    paths
+}
+
+/// What a subscription takes as stored: switched on, and its kinds.
+async fn choice(pool: &PgPool, browser: &Browser) -> (Uuid, bool, Vec<String>) {
+    sqlx::query_as("SELECT user_id, enabled, kinds FROM push_subscriptions WHERE endpoint=$1")
+        .bind(&browser.endpoint)
+        .fetch_one(pool)
+        .await
+        .unwrap()
+}
+
+/// A device takes only the kinds of push it chose (GEL-235), each named
+/// once; a kind this server does not know is refused. Subscribing again
+/// without a choice keeps it, and an account that takes the subscription
+/// over starts from every kind.
+#[sqlx::test]
+async fn a_device_takes_the_kinds_it_chose(pool: PgPool) {
+    let World {
+        state,
+        mut a,
+        mut b,
+        channel,
+        dm,
+        mut hits,
+        service,
+        ..
+    } = setup(pool.clone()).await;
+    let laptop = Browser::new(&service, "sub/laptop");
+    subscribe(&mut b, &laptop).await;
+    let phone = Browser::new(&service, "sub/phone");
+    let (status, body) = subscribe_with(&mut b, &phone, json!({"kinds": ["dm", "calls"]})).await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{body}");
+    assert_eq!(body["fields"]["kinds"], "invalid", "{body}");
+    let (status, body) = subscribe_with(
+        &mut b,
+        &phone,
+        json!({"kinds": ["voice", "server", "server"]}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::NO_CONTENT, "{body}");
+    let bob = Uuid::parse_str(b.user_id()).unwrap();
+    assert_eq!(
+        choice(&pool, &phone).await,
+        (bob, true, vec!["server".to_owned(), "voice".to_owned()])
+    );
+
+    post(&mut a, &dm, "eins").await;
+    assert_eq!(pushed_to(&state, &mut hits).await, ["sub/laptop"]);
+    post(&mut a, &channel, "zwei").await;
+    assert_eq!(
+        pushed_to(&state, &mut hits).await,
+        ["sub/laptop", "sub/phone"]
+    );
+
+    // An app that sends no choice, as one of the previous version does.
+    subscribe(&mut b, &phone).await;
+    post(&mut a, &dm, "drei").await;
+    assert_eq!(pushed_to(&state, &mut hits).await, ["sub/laptop"]);
+
+    // Ada signs in on the phone: hers takes every kind.
+    subscribe(&mut a, &phone).await;
+    let ada = Uuid::parse_str(a.user_id()).unwrap();
+    assert_eq!(
+        choice(&pool, &phone).await,
+        (
+            ada,
+            true,
+            ["server", "dm", "request", "voice"]
+                .map(str::to_owned)
+                .to_vec()
+        )
+    );
+}
+
+/// A device that turned its push off (GEL-235) takes none, not even of the
+/// kinds it chose, nor the last call before its session ends; subscribing
+/// again without a choice leaves it off.
+#[sqlx::test]
+async fn a_device_with_push_off_takes_nothing(pool: PgPool) {
+    use gelabber_api::push::last_call::sweep;
+    let World {
+        state,
+        mut a,
+        mut b,
+        channel,
+        dm,
+        mut hits,
+        service,
+        ..
+    } = setup(pool.clone()).await;
+    let laptop = Browser::new(&service, "sub/laptop");
+    subscribe(&mut b, &laptop).await;
+    let phone = Browser::new(&service, "sub/phone");
+    let (status, body) = subscribe_with(&mut b, &phone, json!({"enabled": false})).await;
+    assert_eq!(status, StatusCode::NO_CONTENT, "{body}");
+    subscribe(&mut b, &phone).await;
+    let bob = b.user_id().to_owned();
+
+    post(&mut a, &dm, "eins").await;
+    post(&mut a, &channel, &format!("<@{bob}> zwei")).await;
+    assert_eq!(
+        pushed_to(&state, &mut hits).await,
+        ["sub/laptop", "sub/laptop"]
+    );
+    session_ends_in(&pool, &bob, "10 minutes").await;
+    assert_eq!(sweep(&state).await.unwrap(), 1);
+    assert_eq!(pushed_to(&state, &mut hits).await, ["sub/laptop"]);
+
+    let (status, body) = subscribe_with(&mut b, &phone, json!({"enabled": true})).await;
+    assert_eq!(status, StatusCode::NO_CONTENT, "{body}");
+    post(&mut a, &dm, "drei").await;
+    assert_eq!(
+        pushed_to(&state, &mut hits).await,
+        ["sub/laptop", "sub/phone"]
+    );
+}
+
 #[sqlx::test]
 async fn a_dm_pushes_an_encrypted_preview(pool: PgPool) {
     let World {
@@ -462,6 +604,8 @@ async fn a_push_declares_its_notification(pool: PgPool) {
                 // What the worker ends the text with when this replaces
                 // an older notification of the conversation.
                 "more": "{count} neue Nachrichten",
+                // The action that marks the conversation read (GEL-239).
+                "read_action": "Als gelesen markieren",
             },
         })
     );
@@ -618,11 +762,24 @@ async fn hidden_content_pushes_only_who_wrote(pool: PgPool) {
 
     let r = b.send(Method::GET, "/api/notification-privacy", None).await;
     assert_eq!(r.status, StatusCode::OK, "{}", r.body);
-    assert_eq!(r.body, json!({"hide_content": false}));
+    assert_eq!(
+        r.body,
+        json!({"hide_content": false, "reactions": "dms", "live_notices": true})
+    );
+    // Live notices off, then hidden content alone: each switch the body
+    // does not name stays as it is (GEL-235).
     let r = b
-        .send(Method::PUT, "/api/notification-privacy", Some(json!({})))
+        .send(
+            Method::PUT,
+            "/api/notification-privacy",
+            Some(json!({"live_notices": false})),
+        )
         .await;
-    assert_eq!(r.status, StatusCode::BAD_REQUEST, "{}", r.body);
+    assert_eq!(r.status, StatusCode::OK, "{}", r.body);
+    assert_eq!(
+        r.body,
+        json!({"hide_content": false, "reactions": "dms", "live_notices": false})
+    );
     let r = b
         .send(
             Method::PUT,
@@ -631,12 +788,21 @@ async fn hidden_content_pushes_only_who_wrote(pool: PgPool) {
         )
         .await;
     assert_eq!(r.status, StatusCode::OK, "{}", r.body);
-    assert_eq!(r.body, json!({"hide_content": true}));
+    assert_eq!(
+        r.body,
+        json!({"hide_content": true, "reactions": "dms", "live_notices": false})
+    );
     let r = b.send(Method::GET, "/api/notification-privacy", None).await;
-    assert_eq!(r.body, json!({"hide_content": true}));
-    // Someone else's switch stays as it was.
+    assert_eq!(
+        r.body,
+        json!({"hide_content": true, "reactions": "dms", "live_notices": false})
+    );
+    // Someone else's switches stay as they were.
     let r = a.send(Method::GET, "/api/notification-privacy", None).await;
-    assert_eq!(r.body, json!({"hide_content": false}));
+    assert_eq!(
+        r.body,
+        json!({"hide_content": false, "reactions": "dms", "live_notices": true})
+    );
 
     let message = post(&mut a, &dm, "geheim").await;
     let payload = browser.open(&next(&mut hits).await);
@@ -1031,8 +1197,24 @@ async fn crowd(pool: &PgPool, server: &str, total: i64) {
     .unwrap();
 }
 
+/// Sets the server's default level (GEL-203) as its owner.
+async fn default_level(owner: &mut Client, server: &str, level: &str) {
+    let r = owner
+        .send(
+            Method::PATCH,
+            &format!("/api/servers/{server}"),
+            Some(json!({ "default_notify_level": level })),
+        )
+        .await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.body);
+}
+
+/// The server's default level (GEL-203), not its size, is the level of a
+/// member without a setting of their own: at "mentions" a message that
+/// names nobody pushes only to who chose "all" for the server or the
+/// channel.
 #[sqlx::test]
-async fn a_large_server_pushes_ordinary_messages_only_where_someone_chose_all(pool: PgPool) {
+async fn the_server_default_decides_who_hears_ordinary_messages(pool: PgPool) {
     let World {
         state,
         mut a,
@@ -1047,16 +1229,14 @@ async fn a_large_server_pushes_ordinary_messages_only_where_someone_chose_all(po
     let browser = Browser::new(&service, "sub/bob");
     subscribe(&mut b, &browser).await;
     let bob = b.user_id().to_owned();
-    // 50 members are still a group: the default "all" pushes.
-    crowd(&pool, &server, 50).await;
-    post(&mut a, &channel, "klein").await;
-    assert_eq!(browser.open(&next(&mut hits).await)["body"], "klein");
-
-    // One more, and a message that names nobody pushes to nobody who did
-    // not ask for it.
+    // More than 50 members no longer go quiet on their own.
     crowd(&pool, &server, 51).await;
+    post(&mut a, &channel, "gross").await;
+    assert_eq!(browser.open(&next(&mut hits).await)["body"], "gross");
+
+    default_level(&mut a, &server, "mentions").await;
     let second = self::channel(&mut a, &server, "zwei").await;
-    post(&mut a, &second, "gross").await;
+    post(&mut a, &second, "leise").await;
     settled(&state).await;
     post(&mut a, &dm, "marker 1").await;
     assert_eq!(browser.open(&next(&mut hits).await)["body"], "marker 1");
@@ -1285,6 +1465,143 @@ async fn a_recall_shows_who_wrote_only_where_content_is_hidden(pool: PgPool) {
     assert_eq!(payload["path"], format!("/s/{server}/c/{channel}"));
 }
 
+/// Another device of the same account, signed in on its own.
+async fn second_device(state: &AppState, email: &str) -> Client {
+    let mut client = Client::from_state(state.clone());
+    client.bootstrap().await;
+    let r = client.login(email, "password123").await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.body);
+    client
+}
+
+async fn read(client: &mut Client, channel: &str, message: Option<&str>) {
+    let body = match message {
+        Some(id) => json!({"message_id": id}),
+        None => json!({}),
+    };
+    let r = client
+        .send(
+            Method::PUT,
+            &format!("/api/channels/{channel}/read"),
+            Some(body),
+        )
+        .await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.body);
+}
+
+/// GEL-239: what is read on one device leaves the screens of the others,
+/// also where the app is closed. Not the screen of the device that read:
+/// its own pages and worker see to that.
+#[sqlx::test]
+async fn a_read_elsewhere_withdraws_the_notification(pool: PgPool) {
+    let World {
+        state,
+        mut a,
+        mut b,
+        dm,
+        mut hits,
+        service,
+        ..
+    } = setup(pool.clone()).await;
+    let phone = Browser::new(&service, "sub/phone");
+    subscribe(&mut b, &phone).await;
+    let mut laptop = second_device(&state, "b@test.example").await;
+    let first = post(&mut a, &dm, "eins").await;
+    let first = first["id"].as_str().unwrap();
+    next(&mut hits).await;
+    let second = post(&mut a, &dm, "zwei").await;
+    let second = second["id"].as_str().unwrap();
+    next(&mut hits).await;
+    receipts_are(&pool, second, 1).await;
+
+    // Up to the first: the notification stands for the second, unread.
+    read(&mut laptop, &dm, Some(first)).await;
+    let hit = next(&mut hits).await;
+    assert_eq!(hit.path, "sub/phone");
+    let topic = Uuid::parse_str(first).unwrap().simple().to_string();
+    assert_eq!(hit.headers["topic"], topic.as_str());
+    let withdrawn = phone.open(&hit);
+    assert_eq!(withdrawn["recall"], true);
+    assert_eq!(withdrawn["read"], true);
+    assert_eq!(withdrawn["message"], first);
+    assert_eq!(withdrawn["channel"], dm.as_str());
+    assert_eq!(withdrawn["user"], b.user_id());
+    assert_eq!(withdrawn["title"], "Auf einem anderen Gerät gelesen");
+    assert_eq!(withdrawn["path"], format!("/d/{dm}"));
+    assert_eq!(receipts(&pool, first).await, 0);
+    assert_eq!(receipts(&pool, second).await, 1);
+
+    // Then all of it, under the topic of the newest push.
+    read(&mut laptop, &dm, None).await;
+    let hit = next(&mut hits).await;
+    let topic = Uuid::parse_str(second).unwrap().simple().to_string();
+    assert_eq!(hit.headers["topic"], topic.as_str());
+    let withdrawn = phone.open(&hit);
+    assert_eq!(withdrawn["read"], true);
+    assert_eq!(withdrawn["message"], second);
+    assert_eq!(receipts(&pool, second).await, 0);
+
+    // Withdrawn once: reading again sends nothing.
+    read(&mut laptop, &dm, None).await;
+    // Nor does a read on the phone itself.
+    let third = post(&mut a, &dm, "drei").await;
+    let third = third["id"].as_str().unwrap();
+    next(&mut hits).await;
+    receipts_are(&pool, third, 1).await;
+    read(&mut b, &dm, None).await;
+    settled(&state).await;
+    assert!(
+        hits.try_recv().is_err(),
+        "nothing withdrawn twice or at home"
+    );
+    assert_eq!(receipts(&pool, third).await, 1);
+}
+
+/// GEL-239: everything read at once, or a server, withdraws each of its
+/// conversations.
+#[sqlx::test]
+async fn a_bulk_read_withdraws_each_conversation(pool: PgPool) {
+    let World {
+        state,
+        mut a,
+        mut b,
+        server,
+        channel,
+        dm,
+        mut hits,
+        service,
+        ..
+    } = setup(pool.clone()).await;
+    let phone = Browser::new(&service, "sub/phone");
+    subscribe(&mut b, &phone).await;
+    let mut laptop = second_device(&state, "b@test.example").await;
+    let bob = b.user_id().to_owned();
+    post(&mut a, &channel, &format!("<@{bob}> hier")).await;
+    next(&mut hits).await;
+    post(&mut a, &dm, "und hier").await;
+    next(&mut hits).await;
+    settled(&state).await;
+
+    let r = laptop
+        .send(Method::PUT, &format!("/api/servers/{server}/read"), None)
+        .await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.body);
+    let withdrawn = phone.open(&next(&mut hits).await);
+    assert_eq!(withdrawn["read"], true);
+    assert_eq!(withdrawn["channel"], channel.as_str());
+    assert_eq!(withdrawn["path"], format!("/s/{server}/c/{channel}"));
+
+    let r = laptop
+        .send(Method::PUT, "/api/messages/read-all", Some(json!({})))
+        .await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.body);
+    let withdrawn = phone.open(&next(&mut hits).await);
+    assert_eq!(withdrawn["read"], true);
+    assert_eq!(withdrawn["channel"], dm.as_str());
+    settled(&state).await;
+    assert!(hits.try_recv().is_err(), "each conversation once");
+}
+
 /// Issue #515: a push is in its recipient's language, also a recall.
 #[sqlx::test]
 async fn a_push_speaks_the_recipient_language(pool: PgPool) {
@@ -1323,6 +1640,7 @@ async fn a_push_speaks_the_recipient_language(pool: PgPool) {
     // GEL-514 (F14): no count is said with the content hidden.
     assert_eq!(payload["more"], "");
     assert_eq!(payload["many"], "New messages from Ada");
+    assert_eq!(payload["read_action"], "Mark as read");
     receipts_are(&pool, id, 1).await;
     let r = a
         .send(Method::DELETE, &format!("/api/messages/{id}"), None)
@@ -2224,6 +2542,28 @@ async fn go_live(ws: &mut Ws, server: &str, channel: &str) {
     sig(ws, server, channel, "p", Some("s")).await;
 }
 
+/// As if the half hour between two Live pushes of `streamer` in `server`
+/// had run out (GEL-235).
+fn live_cooldown_over(state: &AppState, server: &str, streamer: &str) {
+    state
+        .limiter
+        .refund("push-live", &format!("{server}:{streamer}"));
+}
+
+/// Serves the app on loopback for sockets, once the gateway is ready.
+async fn serve(state: &AppState) -> std::net::SocketAddr {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let router = app(state.clone());
+    tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
+    state
+        .gateway
+        .wait_ready(Duration::from_secs(2))
+        .await
+        .unwrap();
+    addr
+}
+
 /// A Live reaches the closed apps as the pages announce it (#616): at the
 /// server's level "all", once in a while, and not who is in voice there.
 #[sqlx::test]
@@ -2275,6 +2615,7 @@ async fn a_live_pushes_at_the_level_all(pool: PgPool) {
     // At "mentions" for the server a Live, which names nobody, stays quiet.
     level(&mut b, "servers", &server, json!("mentions")).await;
     let second = voice(&mut a, &server, "Zwei").await;
+    live_cooldown_over(&state, &server, a.user_id());
     go_live(&mut ada, &server, &second).await;
     settled(&state).await;
     post(&mut a, &dm, "marker 2").await;
@@ -2287,6 +2628,7 @@ async fn a_live_pushes_at_the_level_all(pool: PgPool) {
         .await
         .unwrap();
     let third = voice(&mut a, &server, "Drei").await;
+    live_cooldown_over(&state, &server, a.user_id());
     go_live(&mut ada, &server, &third).await;
     let payload = browser.open(&next(&mut hits).await);
     assert_eq!(payload["title"], "Ada ist live");
@@ -2296,6 +2638,7 @@ async fn a_live_pushes_at_the_level_all(pool: PgPool) {
     let mut bob = ws::connect(addr, &b).await;
     sig(&mut bob, &server, &lounge, "j", None).await;
     let fourth = voice(&mut a, &server, "Vier").await;
+    live_cooldown_over(&state, &server, a.user_id());
     go_live(&mut ada, &server, &fourth).await;
     settled(&state).await;
     post(&mut a, &dm, "marker 3").await;
@@ -2304,6 +2647,50 @@ async fn a_live_pushes_at_the_level_all(pool: PgPool) {
         "Neue Nachricht von Ada"
     );
     assert!(hits.try_recv().is_err());
+}
+
+/// In a server whose default is "mentions" (GEL-203) a Live reaches only
+/// who chose "all" for the server.
+#[sqlx::test]
+async fn a_live_in_a_quiet_server_reaches_who_chose_all(pool: PgPool) {
+    let World {
+        state,
+        mut a,
+        mut b,
+        server,
+        dm,
+        mut hits,
+        service,
+        ..
+    } = setup(pool.clone()).await;
+    let browser = Browser::new(&service, "sub/bob");
+    subscribe(&mut b, &browser).await;
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let router = app(state.clone());
+    tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
+    state
+        .gateway
+        .wait_ready(Duration::from_secs(2))
+        .await
+        .unwrap();
+    let mut ada = ws::connect(addr, &a).await;
+    default_level(&mut a, &server, "mentions").await;
+
+    let lounge = voice(&mut a, &server, "Lounge").await;
+    go_live(&mut ada, &server, &lounge).await;
+    settled(&state).await;
+    post(&mut a, &dm, "marker").await;
+    assert_eq!(browser.open(&next(&mut hits).await)["body"], "marker");
+
+    level(&mut b, "servers", &server, json!("all")).await;
+    let second = voice(&mut a, &server, "Zwei").await;
+    live_cooldown_over(&state, &server, a.user_id());
+    go_live(&mut ada, &server, &second).await;
+    assert_eq!(
+        browser.open(&next(&mut hits).await)["body"],
+        "Ada ist live in Zwei."
+    );
 }
 
 /// A Live follows its voice channel's level and mute, as the chat there
@@ -2346,6 +2733,7 @@ async fn a_live_follows_its_voice_channels_level_and_mute(pool: PgPool) {
     // "Mentions" on the voice channel, which a Live never is.
     let mentions = voice(&mut a, &server, "Nur Erwähnungen").await;
     level(&mut b, "channels", &mentions, json!("mentions")).await;
+    live_cooldown_over(&state, &server, a.user_id());
     go_live(&mut ada, &server, &mentions).await;
     settled(&state).await;
     post(&mut a, &dm, "marker 2").await;
@@ -2361,6 +2749,7 @@ async fn a_live_follows_its_voice_channels_level_and_mute(pool: PgPool) {
         )
         .await;
     assert_eq!(r.status, StatusCode::OK, "{}", r.body);
+    live_cooldown_over(&state, &server, a.user_id());
     go_live(&mut ada, &server, &muted).await;
     settled(&state).await;
     post(&mut a, &dm, "marker 3").await;
@@ -2370,6 +2759,7 @@ async fn a_live_follows_its_voice_channels_level_and_mute(pool: PgPool) {
     level(&mut b, "servers", &server, json!("mentions")).await;
     let loud = voice(&mut a, &server, "Laut").await;
     level(&mut b, "channels", &loud, json!("all")).await;
+    live_cooldown_over(&state, &server, a.user_id());
     go_live(&mut ada, &server, &loud).await;
     let payload = browser.open(&next(&mut hits).await);
     assert_eq!(payload["body"], "Ada ist live in Laut.");
@@ -2393,9 +2783,194 @@ async fn a_live_follows_its_voice_channels_level_and_mute(pool: PgPool) {
     .execute(&pool)
     .await
     .unwrap();
+    live_cooldown_over(&state, &server, a.user_id());
     go_live(&mut ada, &server, &back).await;
     let payload = browser.open(&next(&mut hits).await);
     assert_eq!(payload["body"], "Ada ist live in Wieder laut.");
+    assert!(hits.try_recv().is_err());
+}
+
+/// Sets the member's own Live choice for the server (GEL-235).
+async fn live_choice(client: &mut Client, server: &str, live: bool) {
+    let r = client
+        .send(
+            Method::PUT,
+            &format!("/api/servers/{server}/notification-settings"),
+            Some(json!({ "live": live })),
+        )
+        .await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.body);
+}
+
+/// A member's Live choice for a server (GEL-235) decides whatever the
+/// level: on, a Live reaches them in a server whose default is "mentions"
+/// and at "nothing"; off, it stays quiet at "all". A mute still holds.
+#[sqlx::test]
+async fn a_live_choice_for_the_server_wins_over_the_level(pool: PgPool) {
+    let World {
+        state,
+        mut a,
+        mut b,
+        server,
+        dm,
+        mut hits,
+        service,
+        ..
+    } = setup(pool.clone()).await;
+    let browser = Browser::new(&service, "sub/bob");
+    subscribe(&mut b, &browser).await;
+    let ada_id = a.user_id().to_owned();
+    let mut ada = ws::connect(serve(&state).await, &a).await;
+    default_level(&mut a, &server, "mentions").await;
+
+    live_choice(&mut b, &server, true).await;
+    let lounge = voice(&mut a, &server, "Lounge").await;
+    go_live(&mut ada, &server, &lounge).await;
+    assert_eq!(
+        browser.open(&next(&mut hits).await)["body"],
+        "Ada ist live in Lounge."
+    );
+
+    level(&mut b, "servers", &server, json!("none")).await;
+    let second = voice(&mut a, &server, "Zwei").await;
+    live_cooldown_over(&state, &server, &ada_id);
+    go_live(&mut ada, &server, &second).await;
+    assert_eq!(
+        browser.open(&next(&mut hits).await)["body"],
+        "Ada ist live in Zwei."
+    );
+
+    // Off at "all", for the server and for the voice channel.
+    live_choice(&mut b, &server, false).await;
+    level(&mut b, "servers", &server, json!("all")).await;
+    let third = voice(&mut a, &server, "Drei").await;
+    level(&mut b, "channels", &third, json!("all")).await;
+    live_cooldown_over(&state, &server, &ada_id);
+    go_live(&mut ada, &server, &third).await;
+    settled(&state).await;
+    post(&mut a, &dm, "marker 1").await;
+    assert_eq!(browser.open(&next(&mut hits).await)["body"], "marker 1");
+
+    // On, but the server muted.
+    let r = b
+        .send(
+            Method::PUT,
+            &format!("/api/servers/{server}/notification-settings"),
+            Some(json!({"muted": true, "live": true})),
+        )
+        .await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.body);
+    let fourth = voice(&mut a, &server, "Vier").await;
+    live_cooldown_over(&state, &server, &ada_id);
+    go_live(&mut ada, &server, &fourth).await;
+    settled(&state).await;
+    post(&mut a, &dm, "marker 2").await;
+    assert_eq!(browser.open(&next(&mut hits).await)["body"], "marker 2");
+    assert!(hits.try_recv().is_err());
+}
+
+/// With the account's Live notices off (GEL-235) a Live reaches a member at
+/// "all" only in a server where they turned Lives on.
+#[sqlx::test]
+async fn the_account_switch_silences_lives_where_the_server_has_no_choice(pool: PgPool) {
+    let World {
+        state,
+        mut a,
+        mut b,
+        server,
+        dm,
+        mut hits,
+        service,
+        ..
+    } = setup(pool.clone()).await;
+    let browser = Browser::new(&service, "sub/bob");
+    subscribe(&mut b, &browser).await;
+    let ada_id = a.user_id().to_owned();
+    let mut ada = ws::connect(serve(&state).await, &a).await;
+    let r = b
+        .send(
+            Method::PUT,
+            "/api/notification-privacy",
+            Some(json!({"live_notices": false})),
+        )
+        .await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.body);
+
+    let lounge = voice(&mut a, &server, "Lounge").await;
+    go_live(&mut ada, &server, &lounge).await;
+    settled(&state).await;
+    post(&mut a, &dm, "marker").await;
+    assert_eq!(browser.open(&next(&mut hits).await)["body"], "marker");
+
+    live_choice(&mut b, &server, true).await;
+    let second = voice(&mut a, &server, "Zwei").await;
+    live_cooldown_over(&state, &server, &ada_id);
+    go_live(&mut ada, &server, &second).await;
+    assert_eq!(
+        browser.open(&next(&mut hits).await)["body"],
+        "Ada ist live in Zwei."
+    );
+    assert!(hits.try_recv().is_err());
+}
+
+/// A streamer's Live pushes once per server in half an hour (GEL-235): a
+/// second Live there, in another voice channel too, pushes nothing, while
+/// one in another server does.
+#[sqlx::test]
+async fn a_streamer_pushes_one_live_per_server_in_half_an_hour(pool: PgPool) {
+    let World {
+        state,
+        mut a,
+        mut b,
+        server,
+        dm,
+        mut hits,
+        service,
+        ..
+    } = setup(pool.clone()).await;
+    let browser = Browser::new(&service, "sub/bob");
+    subscribe(&mut b, &browser).await;
+    let mut ada = ws::connect(serve(&state).await, &a).await;
+
+    let lounge = voice(&mut a, &server, "Lounge").await;
+    go_live(&mut ada, &server, &lounge).await;
+    assert_eq!(
+        browser.open(&next(&mut hits).await)["body"],
+        "Ada ist live in Lounge."
+    );
+    let second = voice(&mut a, &server, "Zwei").await;
+    go_live(&mut ada, &server, &second).await;
+    settled(&state).await;
+    post(&mut a, &dm, "marker").await;
+    assert_eq!(browser.open(&next(&mut hits).await)["body"], "marker");
+
+    let other = a
+        .send(
+            Method::POST,
+            "/api/servers",
+            Some(json!({"name": "Andere"})),
+        )
+        .await;
+    assert_eq!(other.status, StatusCode::CREATED, "{}", other.body);
+    let other = other.body["id"].as_str().unwrap().to_owned();
+    let invite = a
+        .send(
+            Method::POST,
+            &format!("/api/servers/{other}/invites"),
+            Some(json!({})),
+        )
+        .await;
+    let code = invite.body["code"].as_str().unwrap();
+    let joined = b
+        .send(Method::POST, &format!("/api/invites/{code}/join"), None)
+        .await;
+    assert_eq!(joined.status, StatusCode::OK, "{}", joined.body);
+    let elsewhere = voice(&mut a, &other, "Dort").await;
+    go_live(&mut ada, &other, &elsewhere).await;
+    assert_eq!(
+        browser.open(&next(&mut hits).await)["body"],
+        "Ada ist live in Dort."
+    );
     assert!(hits.try_recv().is_err());
 }
 
@@ -2611,7 +3186,8 @@ async fn crowd_settings_left(pool: &PgPool, server: &str, left: i64) {
 
 /// More than 500 members who chose "all" are a crowd, as for `@everyone`: an
 /// ordinary message pages none of them; a mention still reaches whom it
-/// names.
+/// names. 500 who chose are paged even where the server's default "all"
+/// makes all 600 a crowd (GEL-203).
 #[sqlx::test]
 async fn an_ordinary_message_pages_no_crowd(pool: PgPool) {
     let World {
@@ -2692,6 +3268,42 @@ async fn a_call_rings_no_crowd(pool: PgPool) {
     assert!(hits.try_recv().is_err());
 }
 
+/// A Live choice for the server (GEL-235) is a choice of one's own: in a
+/// crowd at the default "all" the 500 who turned Lives on are paged.
+#[sqlx::test]
+async fn a_live_choice_counts_as_chosen_in_a_crowd(pool: PgPool) {
+    let World {
+        state,
+        mut a,
+        mut b,
+        server,
+        mut hits,
+        service,
+        ..
+    } = setup(pool.clone()).await;
+    let browser = Browser::new(&service, "sub/bob");
+    subscribe(&mut b, &browser).await;
+    crowd(&pool, &server, 600).await;
+    sqlx::query(
+        "INSERT INTO notification_settings (user_id, scope_kind, scope_id, live)
+         SELECT m.user_id, 'server', m.server_id, true FROM server_members m
+         JOIN servers s ON s.id=m.server_id AND s.owner_id<>m.user_id
+         WHERE m.server_id=$1::uuid",
+    )
+    .bind(&server)
+    .execute(&pool)
+    .await
+    .unwrap();
+    crowd_settings_left(&pool, &server, 500).await;
+    let mut ada = ws::connect(serve(&state).await, &a).await;
+    let lounge = voice(&mut a, &server, "Lounge").await;
+    go_live(&mut ada, &server, &lounge).await;
+    assert_eq!(
+        browser.open(&next(&mut hits).await)["body"],
+        "Ada ist live in Lounge."
+    );
+}
+
 /// GEL-107: a role mention pushes to its holders as a mention, the role
 /// read by its name and one not of the server as "unbekannte Rolle".
 #[sqlx::test]
@@ -2733,4 +3345,261 @@ async fn a_role_mention_pushes_to_its_holders_by_name(pool: PgPool) {
         declared["body"],
         "#allgemein · Chat\n@Moderation schau @unbekannte Rolle"
     );
+}
+
+async fn edit(client: &mut Client, message: &Value, text: &str) -> Value {
+    let id = message["id"].as_str().unwrap();
+    let r = client
+        .send(
+            Method::PATCH,
+            &format!("/api/messages/{id}"),
+            Some(json!({"content": text})),
+        )
+        .await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.body);
+    r.body
+}
+
+/// GEL-217: an edit that mentions someone for the first time pushes to
+/// them as a new mention does, and as new as the edit; taking the mention
+/// out and putting it back pushes nothing more.
+#[sqlx::test]
+async fn an_edit_that_adds_a_mention_pushes_it_once(pool: PgPool) {
+    let World {
+        state,
+        mut a,
+        mut b,
+        server,
+        channel,
+        dm,
+        mut hits,
+        service,
+        ..
+    } = setup(pool).await;
+    let browser = Browser::new(&service, "sub/bob");
+    subscribe(&mut b, &browser).await;
+    let bob = b.user_id().to_owned();
+    // Only what names Bob pushes.
+    level(&mut b, "servers", &server, json!("mentions")).await;
+    let message = post(&mut a, &channel, "Essen ist fertig").await;
+    settled(&state).await;
+
+    let edited = edit(&mut a, &message, &format!("<@{bob}> Essen ist fertig")).await;
+    assert_eq!(edited["mentioned_now"], json!([bob]), "{edited}");
+    let hit = next(&mut hits).await;
+    assert_eq!(hit.headers["urgency"], "high");
+    let payload = browser.open(&hit);
+    assert_eq!(payload["title"], "Ada hat dich erwähnt");
+    assert_eq!(payload["body"], "#allgemein · Chat\n@Bob Essen ist fertig");
+    assert_eq!(payload["message"], message["id"]);
+    assert_eq!(payload["at"], edited["edited_at"]);
+
+    let removed = edit(&mut a, &message, "Essen ist fertig!").await;
+    assert_eq!(removed.get("mentioned_now"), None, "{removed}");
+    let again = edit(&mut a, &message, &format!("<@{bob}> Essen!")).await;
+    assert_eq!(again.get("mentioned_now"), None, "{again}");
+    settled(&state).await;
+    post(&mut a, &dm, "marker").await;
+    assert_eq!(browser.open(&next(&mut hits).await)["body"], "marker");
+}
+
+/// The sender hears when a request is accepted (GEL-242): a message
+/// request opens its DM, a friend request the friend list.
+#[sqlx::test]
+async fn an_accepted_request_pushes_its_sender(pool: PgPool) {
+    let World {
+        state,
+        mut a,
+        mut b,
+        server,
+        mut hits,
+        service,
+        ..
+    } = setup(pool).await;
+    let mut cara = user(&state, "c@test.example", "Cara").await;
+    let invite = a
+        .send(
+            Method::POST,
+            &format!("/api/servers/{server}/invites"),
+            Some(json!({})),
+        )
+        .await;
+    let code = invite.body["code"].as_str().unwrap();
+    let joined = cara
+        .send(Method::POST, &format!("/api/invites/{code}/join"), None)
+        .await;
+    assert_eq!(joined.status, StatusCode::OK, "{}", joined.body);
+    let browser = Browser::new(&service, "sub/cara");
+    subscribe(&mut cara, &browser).await;
+    let bob = b.user_id().to_owned();
+    let cara_id = cara.user_id().to_owned();
+
+    let request = cara
+        .send(Method::POST, "/api/dms", Some(json!({"user_id": bob})))
+        .await;
+    let request = request.body["id"].as_str().unwrap().to_owned();
+    post(&mut cara, &request, "hallo").await;
+    let r = b
+        .send(Method::POST, &format!("/api/dms/{request}/accept"), None)
+        .await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.body);
+    let payload = browser.open(&next(&mut hits).await);
+    assert_eq!(
+        payload["title"],
+        "Bob hat deine Nachrichtenanfrage angenommen"
+    );
+    assert_eq!(payload["path"], format!("/d/{request}"));
+
+    let r = cara
+        .send(
+            Method::POST,
+            "/api/friends/requests",
+            Some(json!({"user_id": bob})),
+        )
+        .await;
+    assert_eq!(r.status, StatusCode::CREATED, "{}", r.body);
+    let r = b
+        .send(
+            Method::POST,
+            &format!("/api/friends/requests/{cara_id}/accept"),
+            None,
+        )
+        .await;
+    assert_eq!(r.status, StatusCode::NO_CONTENT, "{}", r.body);
+    let payload = browser.open(&next(&mut hits).await);
+    assert_eq!(
+        payload["title"],
+        "Bob hat deine Freundschaftsanfrage angenommen"
+    );
+    assert_eq!(payload["path"], "/d/friends");
+}
+
+/// GEL-231: a reaction to Ada's message in a DM pushes to her, under a tag
+/// of that message's own, and without the text where she hides it.
+#[sqlx::test]
+async fn a_reaction_pushes_to_the_author(pool: PgPool) {
+    let World {
+        state,
+        mut a,
+        mut b,
+        dm,
+        mut hits,
+        service,
+        ..
+    } = setup_at(pool, Some("https://chat.example.org")).await;
+    let browser = Browser::new(&service, "sub/ada");
+    subscribe(&mut a, &browser).await;
+    let ada = a.user_id().to_owned();
+    let react = |m: &Value| {
+        format!(
+            "/api/messages/{}/reactions/%F0%9F%91%8D",
+            m["id"].as_str().unwrap()
+        )
+    };
+
+    let message = post(&mut a, &dm, "hallo  zusammen").await;
+    let r = b.send(Method::PUT, &react(&message), None).await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.body);
+    let hit = next(&mut hits).await;
+    assert_eq!(hit.path, "sub/ada");
+    let id = Uuid::parse_str(message["id"].as_str().unwrap()).unwrap();
+    assert_eq!(hit.headers["topic"], id.simple().to_string().as_str());
+    let declared = browser.message(&hit);
+    assert_eq!(
+        declared["notification"]["tag"],
+        format!("gelabber:{ada}:{id}")
+    );
+    assert_eq!(
+        declared["notification"]["navigate"],
+        format!("https://chat.example.org/d/{dm}")
+    );
+    let payload = browser.open(&hit);
+    assert_eq!(
+        payload["title"],
+        "Bob hat mit 👍 auf deine Nachricht reagiert"
+    );
+    assert_eq!(payload["body"], "hallo zusammen");
+    assert_eq!(payload["path"], format!("/d/{dm}"));
+    assert_eq!(payload["user"], ada.as_str());
+    assert_eq!(payload["channel"], message["id"]);
+    assert_ne!(payload["message"], message["id"]);
+    // A notice counts no messages (`more`), and Bob has no picture.
+    assert!(payload.get("more").is_none(), "{payload}");
+
+    let r = a
+        .send(
+            Method::PUT,
+            "/api/notification-privacy",
+            Some(json!({"hide_content": true})),
+        )
+        .await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.body);
+    let message = post(&mut a, &dm, "geheim").await;
+    let r = b.send(Method::PUT, &react(&message), None).await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.body);
+    let payload = browser.open(&next(&mut hits).await);
+    assert_eq!(
+        payload["title"],
+        "Bob hat mit 👍 auf deine Nachricht reagiert"
+    );
+    assert_eq!(payload["body"], "");
+    assert_eq!(payload["user"], ada.as_str());
+
+    // A device that takes no direct messages takes no reaction in one
+    // (GEL-235).
+    let (status, body) = subscribe_with(&mut a, &browser, json!({"kinds": ["server"]})).await;
+    assert_eq!(status, StatusCode::NO_CONTENT, "{body}");
+    let message = post(&mut a, &dm, "leise").await;
+    let r = b.send(Method::PUT, &react(&message), None).await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.body);
+    assert!(pushed_to(&state, &mut hits).await.is_empty());
+}
+
+/// GEL-207: who ignores `@everyone` and `@here` in a server gets no
+/// mention push for them; `<@id>` still pushes as a mention. At "all" the
+/// crowd's message pushes as any message there does, titled as one.
+#[sqlx::test]
+async fn ignoring_crowds_pushes_only_personal_mentions(pool: PgPool) {
+    let World {
+        state,
+        mut a,
+        mut b,
+        server,
+        channel,
+        dm,
+        mut hits,
+        service,
+        ..
+    } = setup(pool).await;
+    let browser = Browser::new(&service, "sub/bob");
+    subscribe(&mut b, &browser).await;
+    let bob = b.user_id().to_owned();
+    let r = b
+        .send(
+            Method::PUT,
+            &format!("/api/servers/{server}/notification-settings"),
+            Some(json!({"level": "mentions", "suppress_everyone": true})),
+        )
+        .await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.body);
+
+    post(&mut a, &channel, "@everyone Essen").await;
+    settled(&state).await;
+    post(&mut a, &dm, "marker").await;
+    assert_eq!(browser.open(&next(&mut hits).await)["body"], "marker");
+
+    post(&mut a, &channel, &format!("<@{bob}> schau")).await;
+    let hit = next(&mut hits).await;
+    assert_eq!(hit.headers["urgency"], "high");
+    assert_eq!(browser.open(&hit)["title"], "Ada hat dich erwähnt");
+
+    // At "all" (the default, the switch kept) as an ordinary message.
+    level(&mut b, "servers", &server, Value::Null).await;
+    let quiet = self::channel(&mut a, &server, "zwei").await;
+    post(&mut a, &quiet, "@everyone Kuchen").await;
+    let hit = next(&mut hits).await;
+    assert_eq!(hit.headers["urgency"], "normal");
+    let payload = browser.open(&hit);
+    assert_eq!(payload["title"], "Ada · #zwei · Chat");
+    assert_eq!(payload["body"], "@everyone Kuchen");
 }

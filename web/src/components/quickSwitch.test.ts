@@ -31,6 +31,9 @@ const server: ServerDetail = {
   permissions: [],
   member_permissions: [],
   blocked: false,
+  timeout_until: null,
+  waiting_until: null,
+  joins_pause: null,
   categories: [],
   channels: [channel("allgemein"), channel("wohnzimmer", "voice")],
   members: [],
@@ -61,6 +64,7 @@ describe("quick switcher entries", () => {
       dms: [dm],
       badges: new Map([["allgemein", { count: 2, dot: true }]]),
       current: undefined,
+      unread: false,
     });
     expect(entries.map((item) => item.id)).toEqual([
       "dm:d1",
@@ -84,6 +88,7 @@ describe("quick switcher entries", () => {
       dms: [dm],
       badges: new Map(),
       current: undefined,
+      unread: false,
     });
     expect(entries[0]).toMatchObject({ id: "dm:d1", peerId: "u2" });
     expect(entryPresence({ d1: { u2: "d" } }, entries[0]!)).toBe("d");
@@ -100,6 +105,7 @@ describe("quick switcher entries", () => {
       dms: [dm],
       badges: new Map(),
       current: "allgemein",
+      unread: false,
     });
     expect(entries.map((item) => item.id)).not.toContain("channel:allgemein");
   });
@@ -111,8 +117,34 @@ describe("quick switcher entries", () => {
       dms: [],
       badges: new Map(),
       current: undefined,
+      unread: false,
     });
     expect(entries.map((item) => item.id)).toEqual(["server:s1"]);
+  });
+
+  // GEL-225: after what is unread, before what is read; found by its words.
+  it("offers marking everything read while something is unread", () => {
+    const of = (unread: boolean) =>
+      switchEntries({
+        servers: [server],
+        details: [server],
+        dms: [dm],
+        badges: new Map([["wohnzimmer", { count: 2, dot: true }]]),
+        current: undefined,
+        unread,
+      });
+    expect(rankEntries(of(true), "").map((item) => item.label)).toEqual([
+      "wohnzimmer",
+      "Spieleabend",
+      "Alles als gelesen markieren",
+      "Mia",
+      "allgemein",
+    ]);
+    expect(rankEntries(of(true), "gelesen")[0]).toMatchObject({
+      kind: "action",
+      target: { kind: "markEverythingRead" },
+    });
+    expect(of(false).map((item) => item.kind)).not.toContain("action");
   });
 });
 

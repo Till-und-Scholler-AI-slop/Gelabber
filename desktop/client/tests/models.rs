@@ -85,8 +85,25 @@ fn auth_and_account() {
     assert!(!mail.enabled);
     let themes: ThemeDocument = round_trip("themes");
     assert_eq!(themes.active, "dark");
-    let privacy: NotificationPrivacy = round_trip("notification_privacy");
-    assert!(!privacy.hide_content);
+    // Recorded from a server before v0.21, without `reactions` (GEL-231)
+    // and `live_notices` (GEL-235): read as the defaults, "only in direct
+    // messages" and Lives on.
+    let privacy: NotificationPrivacy =
+        serde_json::from_value(fixture("notification_privacy")).unwrap();
+    assert_eq!(
+        privacy,
+        NotificationPrivacy {
+            hide_content: false,
+            reactions: ReactionNotices::Dms,
+            live_notices: true,
+        }
+    );
+    let mut answer = fixture("notification_privacy");
+    answer["reactions"] = "all".into();
+    answer["live_notices"] = false.into();
+    let privacy: NotificationPrivacy = serde_json::from_value(answer.clone()).unwrap();
+    assert!(!privacy.live_notices);
+    assert_eq!(serde_json::to_value(privacy).unwrap(), answer);
     let gifs: GifStatus = round_trip("gifs");
     assert!(!gifs.enabled && gifs.provider.is_none());
 }
@@ -181,7 +198,7 @@ fn a_send_answer_names_the_mentions_it_dropped() {
 }
 
 /// GEL-113: the server and its members carry the end of a running
-/// timeout; a v0.19 server sends none, and `null` is none too.
+/// timeout; a field left out and `null` both read as none.
 #[test]
 fn a_timeout_reads_from_the_server_and_its_members() {
     let end = "2026-12-16T15:00:00Z".parse::<Timestamp>().unwrap();
@@ -300,8 +317,8 @@ fn a_servers_raid_protection() {
 }
 
 /// GEL-157: the server names the caller's waiting period, and to its
-/// moderators the running pause; a v0.19 server sends neither, and `null`
-/// is none too.
+/// moderators the running pause; a field left out and `null` both read as
+/// none.
 #[test]
 fn a_wait_and_a_pause_read_from_the_server() {
     let end = "2026-12-16T15:00:00Z".parse::<Timestamp>().unwrap();
@@ -341,6 +358,36 @@ fn a_wait_and_a_pause_read_from_the_server() {
     let paused: JoinsPause =
         serde_json::from_value(serde_json::json!({"until": null, "dms": true})).unwrap();
     assert!(paused.dms);
+}
+
+/// GEL-203: a server names its default notification level, which a v0.20
+/// server does not: there everyone without a setting of their own gets
+/// every message. An update sends only the level.
+#[test]
+fn a_server_names_its_default_notification_level() {
+    let mut detail = fixture("server_wohnzimmer");
+    let old: ServerDetail = serde_json::from_value(detail.clone()).unwrap();
+    assert_eq!(old.server.default_level(), NotificationLevel::All);
+    detail["default_notify_level"] = "mentions".into();
+    let new: ServerDetail = serde_json::from_value(detail.clone()).unwrap();
+    assert_eq!(new.server.default_level(), NotificationLevel::Mentions);
+    assert_eq!(serde_json::to_value(&new).unwrap(), detail);
+    let mut servers = fixture("servers");
+    servers[0]["default_notify_level"] = "all".into();
+    servers[1]["default_notify_level"] = "mentions".into();
+    let servers: Vec<Server> = serde_json::from_value(servers).unwrap();
+    assert_eq!(
+        (servers[0].default_level(), servers[1].default_level()),
+        (NotificationLevel::All, NotificationLevel::Mentions)
+    );
+    let patch = ServerPatch {
+        default_notify_level: Some(NotificationLevel::Mentions),
+        ..Default::default()
+    };
+    assert_eq!(
+        serde_json::to_value(&patch).unwrap(),
+        serde_json::json!({"default_notify_level": "mentions"})
+    );
 }
 
 /// GEL-157: what holds a member back ends at its end, and a timeout wins
@@ -406,6 +453,11 @@ fn read_state_and_notifications() {
     let _: Vec<ReadState> = round_trip("unread");
     let row: ReadState = round_trip("read");
     assert_eq!(row.unread_count, 0);
+    assert!(!row.suppress_everyone);
+    let mut suppressed = fixture("read");
+    suppressed["suppress_everyone"] = true.into();
+    let row: ReadState = serde_json::from_value(suppressed).unwrap();
+    assert!(row.suppress_everyone);
     let setting: NotificationSetting = round_trip("ns_set");
     assert_eq!(setting.level, Some(NotificationLevel::Mentions));
     assert!(setting.muted && setting.muted_until.is_some());
@@ -423,10 +475,51 @@ fn read_state_and_notifications() {
         muted: false,
         mute_minutes: None,
         voice: None,
+        live: None,
+        suppress_everyone: None,
     };
     assert_eq!(
         serde_json::to_value(&body).unwrap(),
         serde_json::json!({"level": null, "muted": false})
+    );
+    // GEL-235: recorded without `live`, a server's row has no choice of
+    // its own; a server's own choice and a change of it are named.
+    assert_eq!(setting.live, None);
+    assert!(
+        round_trip::<Vec<NotificationSetting>>("ns_list")
+            .iter()
+            .all(|s| s.live.is_none())
+    );
+    asked["live"] = false.into();
+    let setting: NotificationSetting = serde_json::from_value(asked.clone()).unwrap();
+    assert_eq!(setting.live, Some(false));
+    assert_eq!(serde_json::to_value(&setting).unwrap(), asked);
+    asked["live"] = serde_json::Value::Null;
+    let setting: NotificationSetting = serde_json::from_value(asked).unwrap();
+    assert_eq!(setting.live, None);
+    let live = NotificationSettingBody {
+        live: Some(true),
+        ..body.clone()
+    };
+    assert_eq!(
+        serde_json::to_value(&live).unwrap(),
+        serde_json::json!({"level": null, "muted": false, "live": true})
+    );
+    // GEL-207: an older server sends no `suppress_everyone`; the switch
+    // goes out only when it is turned.
+    assert!(!setting.suppress_everyone);
+    let mut server = fixture("ns_set");
+    server["scope"] = "server".into();
+    server["suppress_everyone"] = true.into();
+    let setting: NotificationSetting = serde_json::from_value(server).unwrap();
+    assert!(setting.suppress_everyone);
+    let body = NotificationSettingBody {
+        suppress_everyone: Some(true),
+        ..body
+    };
+    assert_eq!(
+        serde_json::to_value(&body).unwrap(),
+        serde_json::json!({"level": null, "muted": false, "suppress_everyone": true})
     );
 }
 
@@ -1032,9 +1125,9 @@ fn who_talks_in_a_channel() {
     );
 }
 
-/// GEL-95: a category carries a channel's two role lists. A server before
-/// v0.19 sends neither, and the category is open; the dialog's body sends
-/// only what it sets, with the flag of a list it sets (GEL-99).
+/// GEL-95: a category carries a channel's two role lists, and without them it
+/// is open; the dialog's body sends only what it sets, with the flag of a
+/// list it sets (GEL-99).
 #[test]
 fn a_category_carries_role_lists() {
     use serde_json::json;
@@ -1364,6 +1457,53 @@ fn official_messages_and_their_frame() {
     assert_eq!(serde_json::to_value(&read).unwrap(), json!({"op": "om"}));
 }
 
+/// `fr` and `mr` with the notice of GEL-242 (backend `RequestNotice`):
+/// who asked or accepted, and for `mr` the DM. Without `n` they only
+/// reload, as from servers before it; an `n` this client cannot read
+/// (an unknown `k`) reads as none, and the frame still reloads.
+#[test]
+fn request_frames_carry_who_asked_or_accepted() {
+    use serde_json::json;
+    let jonas = json!({"id": "00000000-0000-0000-0000-00000000007c", "name": "Jonas",
+                       "avatar_url": "/api/files/jonas.webp"});
+    let incoming = json!({"op": "fr", "n": {"k": "incoming", "u": jonas}});
+    let frame: ServerFrame = serde_json::from_value(incoming.clone()).unwrap();
+    let ServerFrame::Friends { n: Some(notice) } = &frame else {
+        panic!("{frame:?}");
+    };
+    assert_eq!(notice.k, RequestEvent::Incoming);
+    assert_eq!(notice.u.id, uuid::Uuid::from_u128(0x7c));
+    assert_eq!(notice.u.name, "Jonas");
+    assert_eq!(
+        notice.u.avatar_url.as_deref(),
+        Some("/api/files/jonas.webp")
+    );
+    assert_eq!(notice.c, None);
+    assert_eq!(serde_json::to_value(&frame).unwrap(), incoming);
+
+    let accepted = json!({"op": "mr", "n": {"k": "accepted", "u": jonas,
+                          "c": "00000000-0000-0000-0000-0000000000d1"}});
+    let frame: ServerFrame = serde_json::from_value(accepted.clone()).unwrap();
+    let ServerFrame::MessageRequests { n: Some(notice) } = &frame else {
+        panic!("{frame:?}");
+    };
+    assert_eq!(notice.k, RequestEvent::Accepted);
+    assert_eq!(notice.c, Some(uuid::Uuid::from_u128(0xd1)));
+    assert_eq!(serde_json::to_value(&frame).unwrap(), accepted);
+
+    for (op, bare) in [
+        ("fr", ServerFrame::Friends { n: None }),
+        ("mr", ServerFrame::MessageRequests { n: None }),
+    ] {
+        let plain: ServerFrame = serde_json::from_value(json!({"op": op})).unwrap();
+        assert_eq!(plain, bare);
+        assert_eq!(serde_json::to_value(&plain).unwrap(), json!({"op": op}));
+        let unknown: ServerFrame =
+            serde_json::from_value(json!({"op": op, "n": {"k": "withdrawn", "u": jonas}})).unwrap();
+        assert_eq!(unknown, bare, "{op} with an unknown k");
+    }
+}
+
 /// The sign-in-through-a-provider shapes (#518), as
 /// backend/api/src/auth/oidc/routes.rs writes them and
 /// backend/api/tests/oidc.rs checks them.
@@ -1462,10 +1602,10 @@ fn operator_flags_registration_and_admission_codes() {
     blocked["blocked"] = true.into();
     let read: Server = serde_json::from_value(blocked.clone()).unwrap();
     assert!(read.blocked);
-    // A server before v0.20 sends no `block`.
+    // Without a `block` there is no measure to name.
     assert_eq!(read.block, None);
     assert_eq!(serde_json::to_value(&read).unwrap(), blocked);
-    // From v0.20 on the block names its reason, end and contact (GEL-176).
+    // The block names its reason, end and contact (GEL-176).
     blocked["block"] = json!({"reason": "Spam im Verzeichnis",
         "until": "2027-01-31T23:00:00Z", "contact": "mailto:abuse@example.org"});
     let read: Server = serde_json::from_value(blocked.clone()).unwrap();
@@ -1589,11 +1729,10 @@ fn directory_listings_settings_requests_and_reports() {
         "listed_at": "2026-11-10T10:00:00Z"});
     let read: ListingSettings = serde_json::from_value(saved.clone()).unwrap();
     assert!(read.listed && read.delisted);
-    // A server before v0.20 names no delisting.
+    // Without a `delisting` there is none to name.
     assert_eq!(read.delisting, None);
     assert_eq!(serde_json::to_value(&read).unwrap(), saved);
-    // From v0.20 on the owner reads why and until when (GEL-176); a
-    // member reads `null`.
+    // The owner reads why and until when (GEL-176); a member reads `null`.
     let mut owned = saved.clone();
     owned["delisting"] = json!({"reason": "Werbung", "until": null,
         "contact": "https://example.org/kontakt"});
@@ -1921,27 +2060,76 @@ fn blocked_dms_and_the_block_list() {
     assert_eq!(list[0].name, "Jonas");
 }
 
-/// GEL-614: the upload quota names the server's attachment limits; one of
-/// a server before v0.20 names none and the defaults hold, 25 and 100 MiB.
+/// GEL-614: the upload quota names the server's attachment limits.
 #[test]
 fn the_upload_quota_names_the_attachment_limits() {
     const MIB: u64 = 1024 * 1024;
-    let old: UploadQuota = serde_json::from_value(serde_json::json!({
-        "used": 0, "limit": null, "resets_at": "2026-12-17T00:00:00Z"
-    }))
-    .unwrap();
+    let json = serde_json::json!({
+        "used": 0, "limit": null, "resets_at": "2026-12-17T00:00:00Z",
+        "file_max": 50 * MIB, "message_max": 100 * MIB
+    });
+    let quota: UploadQuota = serde_json::from_value(json.clone()).unwrap();
     assert_eq!(
-        old.attachment_limits(),
+        quota.attachment_limits(),
         AttachmentLimits {
-            file: 25 * MIB,
+            file: 50 * MIB,
             message: 100 * MIB
         }
     );
-    let json = serde_json::json!({
-        "used": 0, "limit": null, "resets_at": "2026-12-17T00:00:00Z",
-        "file_max": 100 * MIB, "message_max": 100 * MIB
-    });
-    let new: UploadQuota = serde_json::from_value(json.clone()).unwrap();
-    assert_eq!(new.attachment_limits().file, 100 * MIB);
-    assert_eq!(serde_json::to_value(&new).unwrap(), json);
+    assert_eq!(serde_json::to_value(&quota).unwrap(), json);
+}
+
+/// GEL-231: the account's choice for reactions as the API spells it, both
+/// ways, and the gateway frame `rx` that announces one.
+#[test]
+fn reaction_notices_and_their_frame() {
+    use serde_json::json;
+    for (choice, word) in [
+        (ReactionNotices::Off, "off"),
+        (ReactionNotices::Dms, "dms"),
+        (ReactionNotices::All, "all"),
+    ] {
+        let answer = json!({"hide_content": true, "reactions": word, "live_notices": true});
+        let privacy: NotificationPrivacy = serde_json::from_value(answer.clone()).unwrap();
+        assert_eq!(privacy.reactions, choice);
+        assert_eq!(serde_json::to_value(privacy).unwrap(), answer);
+    }
+
+    let channel = json!({"op": "rx",
+        "message": "00000000-0000-4000-8000-000000000001",
+        "channel": "00000000-0000-4000-8000-000000000002",
+        "server": "00000000-0000-4000-8000-000000000003",
+        "emoji": "👍",
+        "from": {"id": "00000000-0000-4000-8000-000000000004", "name": "Ada",
+                 "avatar_url": "/api/avatars/ada.png"},
+        "others": 3,
+        "excerpt": "hallo zusammen",
+        "at": "2026-12-17T10:00:00Z"});
+    let frame: ServerFrame = serde_json::from_value(channel.clone()).unwrap();
+    let ServerFrame::Reaction(notice) = &frame else {
+        panic!("{frame:?}");
+    };
+    assert_eq!(
+        notice.message,
+        uuid::Uuid::from_u128(0x4000_8000_0000_0000_0001)
+    );
+    assert_eq!(
+        notice.server,
+        Some(uuid::Uuid::from_u128(0x4000_8000_0000_0000_0003))
+    );
+    assert_eq!(notice.emoji, "👍");
+    assert_eq!(notice.from.name, "Ada");
+    assert_eq!(notice.others, 3);
+    assert_eq!(notice.excerpt, "hallo zusammen");
+    assert_eq!(serde_json::to_value(&frame).unwrap(), channel);
+
+    // A direct message has no server.
+    let mut dm = channel.clone();
+    dm.as_object_mut().unwrap().remove("server");
+    let frame: ServerFrame = serde_json::from_value(dm.clone()).unwrap();
+    let ServerFrame::Reaction(notice) = &frame else {
+        panic!("{frame:?}");
+    };
+    assert_eq!(notice.server, None);
+    assert_eq!(serde_json::to_value(&frame).unwrap(), dm);
 }

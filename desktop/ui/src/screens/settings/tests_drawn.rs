@@ -121,6 +121,44 @@ fn more_themes_leads_to_the_themes_area() {
     });
 }
 
+/// GEL-247: Benachrichtigungen and Audio point to each other. With a
+/// tray, Benachrichtigungen say that closed the window brings nothing
+/// unless Gelabber runs on there, with the way to that switch; without
+/// one (the web's page, a desktop without a tray) they do not.
+#[test]
+fn notifications_and_audio_point_to_each_other_and_to_the_tray() {
+    with_config("notification-links", || {
+        let (mut h, world, _client, _call) =
+            harness("/settings/notifications", settings_page("notifications"));
+        h.set_size(vec2(1280.0, 2400.0));
+        let path = |world: &Rc<RefCell<World>>| world.borrow().nav.location().path.clone();
+        let tray_hint = "nur an, solange Gelabber im Infobereich weiterläuft";
+        let tray_switch = "Fenster schließen minimiert in den Infobereich";
+        h.run_steps(4);
+        assert!(!painted(&h, tray_hint));
+        assert!(h.query_by_label(tray_switch).is_none());
+        h.get_by_label("Lautstärke und Signaltöne stehen unter Audio")
+            .click();
+        h.run_steps(4);
+        assert_eq!(path(&world), "/settings/audio");
+        h.get_by_label("Der Ton für Nachrichten steht unter Benachrichtigungen")
+            .click();
+        h.run_steps(4);
+        assert_eq!(path(&world), "/settings/notifications");
+        let info = crate::platform::DesktopInfo {
+            tray: true,
+            close_to_tray: false,
+            system_notifications: true,
+        };
+        crate::platform::show_desktop_info(&h.ctx, Some(info));
+        h.run_steps(4);
+        assert!(painted(&h, tray_hint));
+        h.get_by_label(tray_switch).click();
+        h.run_steps(4);
+        assert_eq!(path(&world), "/settings/app");
+    });
+}
+
 /// The areas' German addresses until GEL-257, which mails already sent
 /// carry, forward to the English ones in place, with the query and the
 /// fragment (`?connected=google` after linking a provider).

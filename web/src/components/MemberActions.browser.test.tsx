@@ -221,13 +221,17 @@ it("gives 10 minutes without a reason when nothing was changed", async () => {
 });
 
 it("lifts a running timeout at once", async () => {
+  // A timeout as the server gives one, a week at most: an hour from now.
+  // The view waits for its end with `setTimeout`, which holds about 24.8
+  // days; a far end wraps around and, depending on the date, fires the
+  // timer at once and renders again without end (GEL-637).
   await render(
     <QueryClientProvider client={new QueryClient()}>
       <MemberActions
         server={SERVER}
         member={{
           ...SERVER.members[1]!,
-          timeout_until: "2999-01-01T00:00:00Z",
+          timeout_until: new Date(Date.now() + 3_600_000).toISOString(),
         }}
       />
     </QueryClientProvider>,

@@ -1160,6 +1160,18 @@
   .ui-message-toast:hover {
     background: color-mix(in srgb, var(--lr-elevated) 92%, var(--lr-text));
   }
+  /* One that mentions me, in the colours of such a message in the chat
+     (.lr-message-row.is-mentioned; GEL-217). */
+  .ui-message-toast[data-mentioned] {
+    border-color: color-mix(in srgb, var(--lr-warning) 40%, var(--lr-border));
+    background: color-mix(in srgb, var(--lr-warning) 9%, var(--lr-elevated));
+    box-shadow:
+      inset 2px 0 0 var(--lr-warning),
+      var(--lr-shadow-2);
+  }
+  .ui-message-toast[data-mentioned]:hover {
+    background: color-mix(in srgb, var(--lr-warning) 13%, var(--lr-elevated));
+  }
   .ui-message-toast__open > span {
     overflow: hidden;
     white-space: nowrap;
@@ -1203,6 +1215,25 @@
     align-self: flex-end;
     /* Under the close button, as far from the edge as the avatar. */
     margin-right: calc(var(--lr-space-3) - var(--lr-space-10));
+  }
+  /* A friend or message request (GEL-242): no link over the card, its
+     own buttons under the text. */
+  .ui-message-toast__body {
+    display: flex;
+    flex: 1;
+    flex-direction: column;
+    gap: 2px;
+    min-width: 0;
+  }
+  .ui-message-toast__request {
+    font: var(--lr-type-body);
+    color: var(--lr-text);
+  }
+  .ui-message-toast__actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--lr-space-2);
+    margin-top: var(--lr-space-2);
   }
   .ui-message-toast__close {
     position: absolute;

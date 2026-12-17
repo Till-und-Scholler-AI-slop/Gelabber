@@ -53,7 +53,10 @@ for (const engine of engines) {
       const dependency=(name)=>import(formSource.match(new RegExp('from "(/src/voice/'+name+'\\\\.ts[^"]*)"'))[1]);
       const {MediaSettingsForm}=await import('/src/voice/VoiceSettings.tsx');const settings=await dependency('settings');const processing=await dependency('audioProcessing');
       window.settings=settings;window.processing=processing;
-      createRoot(document.querySelector('#settings')).render(React.createElement(MediaSettingsForm,{section:'all'}));
+      // The form links to the notification settings (GEL-247), so it renders in a router, as in the app.
+      const router=await import(formSource.match(/from "(\\/node_modules\\/\\.vite\\/deps\\/@tanstack_react-router\\.js[^"]*)"/)[1]);
+      const routes=router.createRootRoute({component:()=>React.createElement(MediaSettingsForm,{section:'all'})});
+      createRoot(document.querySelector('#settings')).render(React.createElement(router.RouterProvider,{router:router.createRouter({routeTree:routes,history:router.createMemoryHistory()})}));
       document.querySelector('#probe').onclick=async()=>{try{const result=await processing.captureMicrophone(c=>navigator.mediaDevices.getUserMedia(c), settings.useMediaSettings.getState());window.captured=result;window.audioProbe=result.processor.info;}catch(e){window.audioProbe={error:e.message};}};
       document.querySelector('#play').onclick=()=>document.querySelector('audio').play().then(()=>window.played=true);
       window.ready=true;

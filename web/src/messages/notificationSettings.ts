@@ -1,5 +1,6 @@
 // Notification settings per server and per channel or DM (issue #242):
-// a level and a mute. The unread rows carry the effective result, so badges
+// a level and a mute, and a server's choice of Live notices (GEL-235). The
+// unread rows carry the effective result, so badges
 // and notifications read those; this module only lists and changes the own
 // settings, for the menu that shows them.
 import {
@@ -26,12 +27,19 @@ export type NotificationScope = "server" | "channel";
 export type NotificationSetting = {
   scope: NotificationScope;
   id: string;
-  /** null: as the server (a channel) or "all" (a server). */
+  /** null: as the server (a channel) or the server's default (a server,
+   * GEL-203). */
   level: NotifyLevel | null;
   muted: boolean;
   muted_until: string | null;
   /** A server's only (#616): push when someone starts a call there. */
   voice: boolean;
+  /** A server's only (GEL-235): Live notices on or off, whatever the
+   * level; null while no choice is made (liveNotices.ts `liveWanted`). */
+  live: boolean | null;
+  /** A server's only (GEL-207): `@everyone` and `@here` neither notify
+   * nor count as a mention there. */
+  suppress_everyone: boolean;
 };
 
 export type SettingChange = {
@@ -41,6 +49,9 @@ export type SettingChange = {
   mute_minutes?: number;
   /** A server's only; absent leaves it as it is. */
   voice?: boolean;
+  /** A server's only; absent leaves it as it is. */
+  live?: boolean;
+  suppress_everyone?: boolean;
 };
 
 export const settingsKey = (stamp: ScopeStamp) =>
@@ -84,38 +95,48 @@ export function settingOf(
       muted: false,
       muted_until: null,
       voice: false,
+      live: null,
+      suppress_everyone: false,
     }
   );
 }
 
 /** The effective level and mute of a conversation without an unread row
  * yet, in the shape of an unread row's, as the server works them out: the
- * conversation's own level, else its server's, else "all"; muted while its
- * own mute or its server's holds at `now`. A DM has no server. Unknown
+ * conversation's own level, else its server's, else the server's default
+ * (GEL-203), "all" for a DM; muted while its
+ * own mute or its server's holds at `now`; `@everyone` and `@here`
+ * ignored as its server says (GEL-207). A DM has no server. Unknown
  * settings: undefined. */
 export function conversationSetting(
   settings: readonly NotificationSetting[] | undefined,
   channelId: string,
-  serverId: string | null,
+  inServer: { id: string; defaultLevel: NotifyLevel } | null,
   now: number,
 ):
-  | { level: NotifyLevel; muted: boolean; muted_until: string | null }
+  | {
+      level: NotifyLevel;
+      muted: boolean;
+      muted_until: string | null;
+      suppress_everyone: boolean;
+    }
   | undefined {
   if (!settings) return undefined;
   const own = settingOf(settings, "channel", channelId);
-  const server = serverId ? settingOf(settings, "server", serverId) : null;
+  const server = inServer ? settingOf(settings, "server", inServer.id) : null;
   const holding = [own, server].filter(
     (setting): setting is NotificationSetting =>
       !!setting && isMuted(setting, now),
   );
   const ends = holding.map((setting) => setting.muted_until);
   return {
-    level: own.level ?? server?.level ?? "all",
+    level: own.level ?? server?.level ?? inServer?.defaultLevel ?? "all",
     muted: holding.length > 0,
     muted_until:
       holding.length === 0 || ends.includes(null)
         ? null
         : ends.reduce((a, b) => (Date.parse(a!) >= Date.parse(b!) ? a : b)),
+    suppress_everyone: server?.suppress_everyone ?? false,
   };
 }
 
@@ -143,7 +164,13 @@ export function useChangeNotificationSetting() {
     if (!stampHolds(stamp)) return saved;
     client.setQueryData<NotificationSetting[]>(settingsKey(stamp), (rows) => [
       ...(rows ?? []).filter((row) => row.scope !== scope || row.id !== id),
-      ...(saved.level || saved.muted || saved.voice ? [saved] : []),
+      ...(saved.level ||
+      saved.muted ||
+      saved.voice ||
+      saved.live !== null ||
+      saved.suppress_everyone
+        ? [saved]
+        : []),
     ]);
     await refreshReadState(client, stamp);
     return saved;
@@ -178,14 +205,23 @@ export function useMuteClock(): number {
   return serverNow();
 }
 
-/** The conversation is muted (its own mute or its server's) right now. */
-export function useChannelMuted(channelId: string): boolean {
+/** The conversation's mute (its own or its server's) that holds right
+ * now, with its end; null when none does. */
+export function useChannelMute(
+  channelId: string,
+): { muted_until: string | null } | null {
   const now = useMuteClock();
   const { data } = useReadState();
-  return isMuted(
-    data?.find((row) => row.channel_id === channelId),
-    now,
-  );
+  const row = data?.find((row) => row.channel_id === channelId);
+  return row && isMuted(row, now)
+    ? { muted_until: row.muted_until ?? null }
+    : null;
+}
+
+/** The conversation's own level; null while it follows its server. */
+export function useOwnLevel(channelId: string): NotifyLevel | null {
+  const { data } = useNotificationSettings();
+  return settingOf(data, "channel", channelId).level;
 }
 
 /** The server itself is muted right now. */

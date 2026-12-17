@@ -171,12 +171,19 @@ export type AccountFrame =
       n: unknown;
     }
   | {
-      /** Friends or friend requests changed (#563): fetch them again. */
+      /** Friends or friend requests changed (#563): fetch them again.
+       * With `n` someone sent the account a friend request or accepted
+       * its own (GEL-242); `n` is checked where it is applied
+       * (friends/notices.ts `requestNotice`). */
       op: "fr";
+      n?: unknown;
     }
   | {
-      /** Incoming message requests changed (#563): fetch them again. */
+      /** Incoming message requests changed (#563): fetch them again. With
+       * `n` a message request came in or the account's own was accepted
+       * (GEL-242), checked as `fr`'s. */
       op: "mr";
+      n?: unknown;
     }
   | {
       /** The signed-in user blocked or unblocked someone (#565). */
@@ -215,6 +222,14 @@ export type AccountFrame =
       m?: unknown;
     }
   | {
+      /** Someone reacted to one of the account's messages (GEL-231): a
+       * notice to announce, at most one per message in ten minutes. Its
+       * fields are checked where it is applied
+       * (messages/reactionNotices.ts). */
+      op: "rx";
+      [field: string]: unknown;
+    }
+  | {
       /** The call moved to another device of the account (GEL-304), to
        * channel `c` of server `s`: this socket lost its seat. */
       op: "vm";
@@ -242,6 +257,9 @@ export type ReadSync = {
   latest_order: number | null;
   unread_count: number;
   mention_count: number;
+  /** Moved back ("Als ungelesen markieren", "Rückgängig"; GEL-225): taken
+   * as it is, also behind the position this window holds. */
+  rewound?: boolean;
 };
 
 export type ServerFrame =
@@ -311,6 +329,7 @@ export function decode(raw: string): ServerFrame | null {
     op === "nt" ||
     op === "oc" ||
     op === "om" ||
+    op === "rx" ||
     op === "vm" ||
     op === "vr"
   ) {

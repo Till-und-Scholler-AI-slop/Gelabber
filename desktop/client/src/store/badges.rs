@@ -35,12 +35,18 @@ impl State {
 
     /// What is unread outside the window's lists: the tray, the title and
     /// the launcher's count (the web's `unreadMark`), official messages
-    /// included (GEL-191). `reading` is the conversation in front, if the
-    /// window is.
+    /// (GEL-191) and the requests that wait for an answer (GEL-242)
+    /// included. `reading` is the conversation in front, if the window is.
     pub fn outside_badge(&self, reading: Option<Uuid>, now: Timestamp) -> Badge {
-        self.read.values().fold(self.operator_badge(), |acc, r| {
-            acc + r.outside_badge(reading, now)
-        })
+        let requests = Badge {
+            count: self.pending_requests(),
+            dot: false,
+        };
+        self.read
+            .values()
+            .fold(self.operator_badge() + requests, |acc, r| {
+                acc + r.outside_badge(reading, now)
+            })
     }
 
     /// The DMs the rail shows as avatars above the servers (GEL-65, the
@@ -78,6 +84,14 @@ impl State {
                     self.read.insert(row.channel_id, row);
                 }
             }
+        }
+    }
+
+    /// Read rows set back on purpose (`PUT /channels/{id}/unread`,
+    /// `PUT /messages/read-restore`, GEL-225): taken as they are.
+    pub fn take_read_states(&mut self, rows: Vec<ReadState>) {
+        for row in rows {
+            self.read.insert(row.channel_id, row);
         }
     }
 

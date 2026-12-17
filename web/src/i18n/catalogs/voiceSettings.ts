@@ -41,6 +41,8 @@ export const voiceSettings = defineCatalog(
       "Nutzt deinen gewählten Lautsprecher und die Wiedergabelautstärke.",
     "output.callSoundVolumeHint": "Nutzt die Wiedergabelautstärke.",
     "output.testSound": "Testton abspielen",
+    "output.messageSoundLink":
+      "Der Ton für Nachrichten steht unter Benachrichtigungen",
     "advanced.title": "Echo und Browserfilter",
     "advanced.subtitle": "Für Musik oder Lautsprecher",
     "advanced.echo": "Echo",
@@ -276,6 +278,7 @@ export const voiceSettings = defineCatalog(
       "Uses your chosen speaker and the playback volume.",
     "output.callSoundVolumeHint": "Uses the playback volume.",
     "output.testSound": "Play test sound",
+    "output.messageSoundLink": "Message sound is under Notifications",
     "advanced.title": "Echo and browser filters",
     "advanced.subtitle": "For music or speakers",
     "advanced.echo": "Echo",

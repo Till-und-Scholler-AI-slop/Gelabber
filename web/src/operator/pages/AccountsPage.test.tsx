@@ -62,10 +62,13 @@ const account = (overrides: Partial<Account> = {}): Account => ({
   email_verified: true,
   disabled_at: null,
   disabled_reason: null,
+  disabled_until: null,
   operator: false,
   owned_servers: 2,
   member_servers: 5,
   live_sessions: 1,
+  deletion_due_on: null,
+  messages_sent: 0,
   ...overrides,
 });
 const page = (accounts: Account[], total = accounts.length) =>

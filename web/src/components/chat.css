@@ -194,6 +194,13 @@
   max-width: calc(100% - 24px);
   transform: translateX(-50%);
 }
+/* While they show, the list stops above them, so they cover none of it
+   (GEL-213): their height, their distance from the bottom and a gap. A
+   smaller viewport, not padding inside the list: where its end is stays
+   where its last row is. */
+.lr-pill-space {
+  margin-bottom: calc(32px + 10px + 10px);
+}
 .lr-jump-pill {
   display: inline-flex;
   align-items: center;
@@ -1847,6 +1854,17 @@ video.lr-preview-media {
   background: var(--lr-hover);
   color: var(--lr-text);
 }
+.lr-composer-reply-notify {
+  display: flex;
+  flex-shrink: 0;
+  align-items: center;
+  gap: 6px;
+  cursor: pointer;
+  white-space: nowrap;
+}
+.lr-composer-reply-notify:has(:checked) {
+  color: var(--lr-text);
+}
 @media (pointer: coarse) {
   .lr-composer-reply-hint {
     display: none;
@@ -2536,10 +2554,16 @@ button.lr-mention--role:focus-visible {
   font-size: 12px;
 }
 
-/* Muted conversations (#242) */
+/* Muted conversations (#242), and the crossed bell that says so beside
+   the name (GEL-195), undimmed in the muted colour. */
 .channel-row.is-muted .channel-row-name,
-.dm-row.is-muted > span {
+.dm-row.is-muted > span:not(.row-bell) {
   opacity: 0.5;
+}
+.row-bell {
+  display: inline-flex;
+  flex-shrink: 0;
+  color: var(--lr-muted);
 }
 .server-tile.is-muted {
   opacity: 0.6;

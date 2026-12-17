@@ -11,15 +11,27 @@
 //! the pages announce it (`wantsNotification` in
 //! web/src/messages/notifyLevel.ts). A mention reaches everyone it names
 //! but those at "nothing", at once. A message that names nobody reaches the
-//! members at "all": not while they use the app on any device, at most once
-//! per channel in [`ORDINARY_WINDOW`], and in a server with more than
-//! [`SMALL_SERVER`] members only those who chose "all" themselves.
+//! members at "all": not while they use the app on any device, and at most
+//! once per channel in [`ORDINARY_WINDOW`]. A member without a setting of
+//! their own has the server's default level, which its owner chooses
+//! (GEL-203).
 //!
-//! Someone going live in a voice channel pushes like a message that names
-//! nobody (`voice`), by its server's level: the voice channel's own setting
-//! is its chat's (GEL-211), whose messages push like a text channel's.
+//! A member whose server setting ignores `@everyone` and `@here` (GEL-207)
+//! and whom the message does not name personally (`names_personally`,
+//! migration 0084) is not mentioned by it: they hear it as a message that
+//! names nobody, titled as one.
+//!
+//! Someone going live in a voice channel pushes by the member's Live choice
+//! for the server, else like a message that names nobody ([`voice`]): the
+//! voice channel's own setting is its chat's (GEL-211), whose messages push
+//! like a text channel's.
 //!
 //! An account in Do not disturb (#590) gets no push at all while it lasts.
+//!
+//! Each device decides for its own subscription (GEL-235): `enabled` off
+//! takes no push at all, last call included, and `kinds` names the
+//! [`Kind`]s it takes. A recall still reaches whoever took the push it
+//! recalls.
 //!
 //! An account that hides the content of its notifications (#268) gets only
 //! "Neue Nachricht von Ada": no preview, no conversation.
@@ -29,10 +41,18 @@
 //! holding the first (a phone offline) replaces it; one already shown is
 //! replaced on screen by "Nachricht gelöscht" (`web/public/sw.js`).
 //!
+//! A read withdraws (GEL-239): once the account reads a conversation on one
+//! device, each of its other subscriptions that took a push of it up to the
+//! read message gets a quiet push that closes those notifications
+//! ([`withdraw`]). A message's push offers "Als gelesen markieren" where the
+//! browser shows actions; the worker then marks the conversation read with
+//! the device's session, as the app would.
+//!
 //! The words of a push come from `crate::i18n`, in each recipient's locale
 //! (#314).
 
 pub mod last_call;
+pub mod reaction;
 pub mod voice;
 pub mod webpush;
 
@@ -58,20 +78,47 @@ use crate::{
     json::Body,
     messages::Message,
     operator::{self, messages::Arrived},
+    servers::DefaultLevel,
     state::AppState,
 };
 use webpush::{Receiver, Vapid};
+
+/// What a push is about, as a device chooses what it takes (GEL-235):
+/// `push_subscriptions.kinds`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Deserialize, sqlx::Type)]
+#[serde(rename_all = "lowercase")]
+#[sqlx(type_name = "text", rename_all = "lowercase")]
+pub enum Kind {
+    /// A message in a server channel, mention or not.
+    Server,
+    /// A direct message, and an operator message.
+    Dm,
+    /// A friend or message request, and its acceptance.
+    Request,
+    /// A Live, and a call that began.
+    Voice,
+}
+
+impl Kind {
+    /// What a subscription takes unless its device chose otherwise.
+    const ALL: [Kind; 4] = [Kind::Server, Kind::Dm, Kind::Request, Kind::Voice];
+}
 
 /// More subscriptions per account are not kept; the oldest go first.
 const MAX_PER_USER: i64 = 20;
 const MAX_ENDPOINT: usize = 1024;
 /// A push older than this is not worth showing any more. As long, a push
-/// service may still hold it, and `push_receipts` keep who took it.
+/// service may still hold it, and a deleted message recalls it.
 const TTL_SECS: u64 = 3600;
+/// How long `push_receipts` keep who took a push: as long, a read on
+/// another device withdraws its notification, which may stay on a screen
+/// long after the push service let go of it.
+const RECEIPTS_KEPT: Duration = Duration::from_secs(7 * 24 * 3600);
 /// `@everyone` in a server with more members than this pushes only to the
 /// ones named in the message: a crowd that large is not paged by phone.
-/// More who chose "all" ([`listening`]), or who would hear of a voice
-/// channel ([`voice`]), than this are paged by none.
+/// More at "all" by the server's default level than this are not paged by
+/// that default: only those who chose "all" themselves are ([`listening`],
+/// [`voice`]), and more of them than this by none.
 const MAX_RECIPIENTS: usize = 500;
 /// `@everyone` pushes per server within [`EVERYONE_WINDOW`], whoever wrote
 /// them; beyond that only the members named in the message are pushed to.
@@ -84,12 +131,6 @@ const EVERYONE_WINDOW: Duration = Duration::from_secs(10 * 60);
 /// `push_dropped`): pushes are best effort, and the pages show everything on
 /// their own.
 const MAX_DELIVERIES: usize = 16;
-/// A server with at most this many members counts as a group that wants to
-/// hear every message: "all" is what a member without a setting has there.
-/// In a larger one an ordinary message (one that names nobody) pushes only
-/// to the members who set the channel or the server to "all" themselves;
-/// the default would page a crowd by phone for every line.
-const SMALL_SERVER: i64 = 50;
 /// The ordinary messages of one channel push at most once in this time: a
 /// lively conversation is one buzz on a phone, not one per line. Mentions
 /// are not held back by it.
@@ -169,8 +210,8 @@ impl Push {
         })
     }
 
-    /// Drops receipts past the TTL, at most once per [`PRUNE_EVERY`] and
-    /// process: a recall ignores them anyway, so they only take room.
+    /// Drops receipts past [`RECEIPTS_KEPT`], at most once per
+    /// [`PRUNE_EVERY`] and process: nothing reads them any more.
     async fn prune_receipts(&self, state: &AppState) {
         use std::sync::atomic::Ordering;
         let now = chrono::Utc::now().timestamp();
@@ -186,7 +227,7 @@ impl Push {
         let _ = sqlx::query(
             "DELETE FROM push_receipts WHERE sent_at < now() - make_interval(secs => $1)",
         )
-        .bind(TTL_SECS as f64)
+        .bind(RECEIPTS_KEPT.as_secs_f64())
         .execute(&state.db)
         .await;
     }
@@ -237,11 +278,40 @@ struct Keys {
     auth: String,
 }
 
-/// What `PushSubscription.toJSON()` gives.
+/// What `PushSubscription.toJSON()` gives, and the device's choice
+/// (GEL-235). Without one, a new subscription takes every push and one of
+/// the same account keeps what it had.
 #[derive(Deserialize)]
 struct SubscribeBody {
     endpoint: String,
     keys: Keys,
+    #[serde(default)]
+    enabled: Option<bool>,
+    #[serde(default)]
+    kinds: Option<Vec<KindField>>,
+}
+
+/// A kind as a client names it: one this server does not know is a field
+/// error, not a malformed body.
+#[derive(Deserialize)]
+#[serde(untagged)]
+enum KindField {
+    Known(Kind),
+    Unknown(serde::de::IgnoredAny),
+}
+
+/// The kinds named, each once; `None` when one is unknown.
+fn known(kinds: Vec<KindField>) -> Option<Vec<Kind>> {
+    let mut kinds = kinds
+        .into_iter()
+        .map(|kind| match kind {
+            KindField::Known(kind) => Some(kind),
+            KindField::Unknown(_) => None,
+        })
+        .collect::<Option<Vec<_>>>()?;
+    kinds.sort_unstable();
+    kinds.dedup();
+    Some(kinds)
 }
 
 async fn subscribe(
@@ -257,6 +327,13 @@ async fn subscribe(
     if Receiver::parse(&body.keys.p256dh, &body.keys.auth).is_err() {
         errors.insert("keys", "invalid");
     }
+    let kinds = match body.kinds.map(known) {
+        Some(None) => {
+            errors.insert("kinds", "invalid");
+            None
+        }
+        kinds => kinds.flatten(),
+    };
     if !errors.is_empty() {
         return Err(ApiError::Validation(errors));
     }
@@ -268,15 +345,22 @@ async fn subscribe(
         .await?
         .ok_or(ApiError::Unauthenticated)?;
     // A browser that signs in as someone else keeps its endpoint and its
-    // keys: it moves. Someone who only knows the endpoint cannot take it
-    // over; their request changes nothing.
+    // keys: it moves, and takes every push until its device chooses again.
+    // Someone who only knows the endpoint cannot take it over; their
+    // request changes nothing.
     sqlx::query(
-        "INSERT INTO push_subscriptions (endpoint,user_id,session_hash,p256dh,auth)
-         VALUES ($1,$2,$3,$4,$5) ON CONFLICT (endpoint) DO UPDATE
+        "INSERT INTO push_subscriptions (endpoint,user_id,session_hash,p256dh,auth,enabled,kinds)
+         VALUES ($1,$2,$3,$4,$5,COALESCE($6,true),COALESCE($7,$8)) ON CONFLICT (endpoint) DO UPDATE
          SET user_id=EXCLUDED.user_id, session_hash=EXCLUDED.session_hash,
              p256dh=EXCLUDED.p256dh, auth=EXCLUDED.auth, created_at=now(),
              warned_at=CASE WHEN push_subscriptions.session_hash=EXCLUDED.session_hash
-                            THEN push_subscriptions.warned_at END
+                            THEN push_subscriptions.warned_at END,
+             enabled=CASE WHEN $6::boolean IS NULL
+                               AND push_subscriptions.user_id=EXCLUDED.user_id
+                          THEN push_subscriptions.enabled ELSE EXCLUDED.enabled END,
+             kinds=CASE WHEN $7::text[] IS NULL
+                             AND push_subscriptions.user_id=EXCLUDED.user_id
+                        THEN push_subscriptions.kinds ELSE EXCLUDED.kinds END
          WHERE push_subscriptions.user_id=EXCLUDED.user_id
             OR (push_subscriptions.p256dh=EXCLUDED.p256dh
                 AND push_subscriptions.auth=EXCLUDED.auth)",
@@ -286,6 +370,9 @@ async fn subscribe(
     .bind(&session.hash)
     .bind(&body.keys.p256dh)
     .bind(&body.keys.auth)
+    .bind(body.enabled)
+    .bind(kinds)
+    .bind(Kind::ALL.as_slice())
     .execute(&mut *tx)
     .await?;
     sqlx::query(
@@ -329,8 +416,18 @@ struct Payload<'a> {
     channel: Uuid,
     message: Uuid,
     at: chrono::DateTime<chrono::Utc>,
-    /// The message was deleted: its notification goes, whatever it said.
-    recall: bool,
+    /// The push takes back what an earlier one showed.
+    recall: Option<Recall>,
+}
+
+/// Why a push takes back what an earlier one of its conversation showed.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Recall {
+    /// The message was deleted: its notification says so instead.
+    Deleted,
+    /// The account read the conversation up to the message on another
+    /// device (GEL-239): its notifications up to then close.
+    Read,
 }
 
 impl Payload<'_> {
@@ -383,6 +480,11 @@ impl Payload<'_> {
             at: chrono::DateTime<chrono::Utc>,
             #[serde(skip_serializing_if = "std::ops::Not::not")]
             recall: bool,
+            /// With `recall`: the conversation was read, nothing deleted. A
+            /// worker of the release before reads only `recall` and shows
+            /// the title and body in place of the message.
+            #[serde(skip_serializing_if = "std::ops::Not::not")]
+            read: bool,
             #[serde(skip_serializing_if = "Option::is_none")]
             icon: Option<&'a str>,
             #[serde(skip_serializing_if = "Option::is_none")]
@@ -393,6 +495,8 @@ impl Payload<'_> {
             many_title: Option<&'a str>,
             #[serde(skip_serializing_if = "Option::is_none")]
             many_body: Option<&'a str>,
+            #[serde(skip_serializing_if = "Option::is_none")]
+            read_action: Option<&'a str>,
         }
         serde_json::to_vec(&Message {
             web_push: 8030,
@@ -403,20 +507,22 @@ impl Payload<'_> {
                 tag: format!("gelabber:{}:{}", self.user, self.channel),
                 lang: locale.as_str(),
                 // A recall replaces what is on screen without a sound.
-                renotify: !self.recall,
-                silent: self.recall,
+                renotify: self.recall.is_none(),
+                silent: self.recall.is_some(),
                 data: Data {
                     path: self.path,
                     user: self.user,
                     channel: self.channel,
                     message: self.message,
                     at: self.at,
-                    recall: self.recall,
+                    recall: self.recall.is_some(),
+                    read: self.recall == Some(Recall::Read),
                     icon: extras.icon,
                     more: extras.more,
                     many: extras.many,
                     many_title: extras.many_title,
                     many_body: extras.many_body,
+                    read_action: extras.read_action,
                 },
             },
             mutable: true,
@@ -449,6 +555,10 @@ struct Extras<'a> {
     /// The body from the second message on, before the count: "Ada: hallo"
     /// under a channel's place. None: the body holds.
     many_body: Option<&'a str>,
+    /// "Als gelesen markieren" in the recipient's language (GEL-239): the
+    /// title of the notification's action that marks the conversation read
+    /// up to the message, where the browser shows actions.
+    read_action: Option<&'a str>,
 }
 
 /// Where a tap on a declared notification leads: the page of `path` under
@@ -497,6 +607,33 @@ pub fn announce(state: &AppState, message: &Message, server: Option<Uuid>) {
     });
 }
 
+/// After an edit of a server message: push it to whom it mentions for the
+/// first time ([`Message::mentioned_now`], GEL-217), as a new message that
+/// mentions them would be.
+pub fn announce_mentions(state: &AppState, message: &Message, server: Uuid) {
+    if message.mentioned_now.is_empty() {
+        return;
+    }
+    let Some(push) = state.push.clone() else {
+        return;
+    };
+    // Not through [`slot`]: an edit leaves the channel's window for
+    // ordinary messages alone.
+    let Ok(slot) = push.server_deliveries.clone().try_acquire_owned() else {
+        state.metrics.rate_limited("push_dropped");
+        debug!(channel_id = %message.channel_id, "push dropped, deliveries busy");
+        return;
+    };
+    let state = state.clone();
+    let message = message.clone();
+    tokio::spawn(async move {
+        if let Err(err) = deliver(&state, &push, &message, Some(server), false).await {
+            debug!(error = err.code(), "push not sent");
+        }
+        drop(slot);
+    });
+}
+
 /// A delivery slot for a new message, and whether the message may also go
 /// to the members who listen to every message of its channel; a mention
 /// goes out either way. `None`: nothing to push, or no slot free.
@@ -537,7 +674,13 @@ async fn deliver(
     let author = message.author.id;
     // Whom the message is for by name: the other side of a direct message,
     // the people a server message mentions.
-    let addressed: Vec<Uuid> = match server {
+    let mut addressed: Vec<Uuid> = match server {
+        // An edit: only whom it mentions for the first time.
+        Some(server) if !message.mentioned_now.is_empty() => {
+            let mut named = named(state, message, server).await?;
+            named.retain(|id| message.mentioned_now.contains(id));
+            named
+        }
         None => {
             sqlx::query_scalar(
                 "SELECT user_id FROM channel_members WHERE channel_id=$1 AND user_id<>$2",
@@ -568,11 +711,32 @@ async fn deliver(
         }
         Some(server) => named(state, message, server).await?,
     };
-    // Who else may hear it, and the level of a member without a setting.
-    let (listening, default_level) = match server {
+    // Who else may hear it.
+    let listening = match server {
         Some(server) if ordinary => listening(state, message, server).await?,
-        _ => (Vec::new(), "all"),
+        _ => Vec::new(),
     };
+    let mentioned = message.mentioned();
+    let crowd = match server {
+        Some(server) if message.mention_everyone || !mentioned.is_empty() => {
+            let mut heard = addressed.clone();
+            heard.extend(&listening);
+            crowd_only(
+                state,
+                server,
+                &heard,
+                &Mention {
+                    content: &message.content,
+                    roles: &message.mention_roles,
+                    reply_to: message.reply.as_ref().map(|reply| reply.id),
+                    mentioned: &mentioned,
+                },
+            )
+            .await?
+        }
+        _ => Vec::new(),
+    };
+    addressed.retain(|id| !crowd.contains(id));
     let recipients: Vec<Uuid> = {
         let mut all = addressed.clone();
         all.extend(&listening);
@@ -585,9 +749,11 @@ async fn deliver(
     }
     // Live sessions only, not from someone the recipient blocks (#565), and
     // not where the conversation is muted; the channel's own level wins
-    // over its server's. Someone addressed is left out only at "nothing",
-    // someone listening is in only at "all".
-    // Do not disturb (#590): no push of any kind while it lasts.
+    // over its server's, and the server's default level over both missing
+    // (GEL-203); a DM has no server and "all". Someone addressed is left
+    // out only at "nothing", someone listening is in only at "all".
+    // Do not disturb (#590): no push of any kind while it lasts. Only to
+    // devices that take this kind (GEL-235).
     let targets: Vec<Target> = sqlx::query_as(concat!(
         "SELECT p.endpoint, p.user_id, p.p256dh, p.auth,
                 u.notifications_hide_content AS hide_content, u.locale,
@@ -599,9 +765,10 @@ async fn deliver(
            AND cs.scope_kind='channel' AND cs.scope_id=$2
          LEFT JOIN notification_settings ss ON ss.user_id=p.user_id
            AND ss.scope_kind='server' AND ss.scope_id=$3
-         WHERE p.user_id=ANY($1)
+         LEFT JOIN servers sv ON sv.id=$3
+         WHERE p.user_id=ANY($1) AND p.enabled AND $6=ANY(p.kinds)
            AND ((p.user_id=ANY($5) AND COALESCE(cs.level, ss.level, 'all')<>'none')
-                OR COALESCE(cs.level, ss.level, $6)='all')
+                OR COALESCE(cs.level, ss.level, sv.default_notify_level, 'all')='all')
            AND NOT (cs.muted IS TRUE AND (cs.muted_until IS NULL OR cs.muted_until>now()))
            AND NOT (ss.muted IS TRUE AND (ss.muted_until IS NULL OR ss.muted_until>now()))
            AND NOT EXISTS (SELECT 1 FROM user_blocks b
@@ -614,7 +781,11 @@ async fn deliver(
     .bind(server)
     .bind(message.author.id)
     .bind(&addressed)
-    .bind(default_level)
+    .bind(if server.is_some() {
+        Kind::Server
+    } else {
+        Kind::Dm
+    })
     .fetch_all(&state.db)
     .await?;
     if targets.is_empty() {
@@ -679,7 +850,7 @@ async fn deliver(
                     locale,
                     &message.author.name,
                     &place,
-                    mentions(message, target.user_id),
+                    mentions(message.mention_everyone, &mentioned, &crowd, target.user_id),
                     (!target.hide_content).then(|| preview(locale, message, &named)),
                 );
                 let payload = Payload {
@@ -689,8 +860,15 @@ async fn deliver(
                     user: target.user_id,
                     channel: message.channel_id,
                     message: message.id,
-                    at: message.created_at,
-                    recall: false,
+                    // An edit's push is as new as the edit: a notification
+                    // of the channel stands for the newest message it
+                    // knows (`notOlder` in web/public/sw.js).
+                    at: if message.mentioned_now.is_empty() {
+                        message.created_at
+                    } else {
+                        message.edited_at.unwrap_or(message.created_at)
+                    },
+                    recall: None,
                 };
                 // Who wrote is said either way, so the picture stays with
                 // the content hidden.
@@ -704,6 +882,7 @@ async fn deliver(
                     many: shown.many.as_deref().filter(|_| target.hide_content),
                     many_title: shown.many.as_deref().filter(|_| !target.hide_content),
                     many_body: shown.many_body.as_deref(),
+                    read_action: Some(i18n::mark_as_read(locale)),
                 };
                 match payload.encode_with(link, locale, &extras) {
                     Ok(raw) => Some((target, raw)),
@@ -729,12 +908,13 @@ async fn deliver(
     let sent = settle(state, push, results).await;
     if !sent.is_empty() {
         let _ = sqlx::query(
-            "INSERT INTO push_receipts (message_id, endpoint)
-             SELECT $1, endpoint FROM push_subscriptions WHERE endpoint=ANY($2)
+            "INSERT INTO push_receipts (message_id, endpoint, channel_id)
+             SELECT $1, endpoint, $3 FROM push_subscriptions WHERE endpoint=ANY($2)
              ON CONFLICT DO NOTHING",
         )
         .bind(message.id)
         .bind(&sent)
+        .bind(message.channel_id)
         .execute(&state.db)
         .await;
         push.prune_receipts(state).await;
@@ -840,12 +1020,18 @@ pub enum Invite {
     Friend,
     /// The first message of a message request; a tap opens the requests.
     Message { channel: Uuid, message: Uuid },
+    /// The recipient accepted the account's friend request (GEL-242); a tap
+    /// opens the friend list.
+    FriendAccepted,
+    /// The recipient accepted the account's message request (GEL-242); a
+    /// tap opens the DM.
+    MessageAccepted { channel: Uuid },
 }
 
-/// "X wants to message you" / "X sent you a friend request" to `to`, in the
-/// background. Like a DM push: not while a page of the app is in front, and
-/// a message request not where the recipient set that DM to "nothing" or
-/// muted it.
+/// "X wants to message you" / "X sent you a friend request", or that X
+/// accepted one, to `to`, in the background. Like a DM push: not while a
+/// page of the app is in front, and one about a DM not where `to` set that
+/// DM to "nothing" or muted it.
 pub fn invite(state: &AppState, to: Uuid, from: &str, kind: Invite) {
     let Some(push) = state.push.clone() else {
         return;
@@ -875,8 +1061,8 @@ async fn deliver_invite(
         return Ok(());
     }
     let channel = match kind {
-        Invite::Message { channel, .. } => Some(channel),
-        Invite::Friend => None,
+        Invite::Message { channel, .. } | Invite::MessageAccepted { channel } => Some(channel),
+        Invite::Friend | Invite::FriendAccepted => None,
     };
     // Do not disturb (#590) holds these back too.
     let targets: Vec<Target> = sqlx::query_as(concat!(
@@ -887,7 +1073,7 @@ async fn deliver_invite(
          JOIN users u ON u.id=p.user_id
          LEFT JOIN notification_settings cs ON cs.user_id=p.user_id
            AND cs.scope_kind='channel' AND cs.scope_id=$2
-         WHERE p.user_id=$1
+         WHERE p.user_id=$1 AND p.enabled AND $3=ANY(p.kinds)
            AND COALESCE(cs.level, 'all')<>'none'
            AND NOT (cs.muted IS TRUE AND (cs.muted_until IS NULL OR cs.muted_until>now()))
            AND NOT ",
@@ -895,15 +1081,18 @@ async fn deliver_invite(
     ))
     .bind(to)
     .bind(channel)
+    .bind(Kind::Request)
     .fetch_all(&state.db)
     .await?;
     if targets.is_empty() {
         return Ok(());
     }
     let (path, tag, message) = match kind {
-        Invite::Friend => ("/d/friends", to, Uuid::new_v4()),
-        Invite::Message { channel, message } => ("/d/requests", channel, message),
+        Invite::Friend | Invite::FriendAccepted => ("/d/friends".to_owned(), to, Uuid::new_v4()),
+        Invite::Message { channel, message } => ("/d/requests".to_owned(), channel, message),
+        Invite::MessageAccepted { channel } => (format!("/d/{channel}"), channel, Uuid::new_v4()),
     };
+    let path = path.as_str();
     let at = chrono::Utc::now();
     let link = navigate(state, path);
     let link = link.as_str();
@@ -911,6 +1100,8 @@ async fn deliver_invite(
         let title = match kind {
             Invite::Friend => i18n::friend_request_from(target.locale, from),
             Invite::Message { .. } => i18n::message_request_from(target.locale, from),
+            Invite::FriendAccepted => i18n::friend_request_accepted(target.locale, from),
+            Invite::MessageAccepted { .. } => i18n::message_request_accepted(target.locale, from),
         };
         let payload = Payload {
             title: &title,
@@ -920,7 +1111,7 @@ async fn deliver_invite(
             channel: tag,
             message,
             at,
-            recall: false,
+            recall: None,
         };
         payload
             .encode(link, target.locale)
@@ -968,21 +1159,8 @@ async fn deliver_operator_message(
     to: Uuid,
     message: &Arrived,
 ) -> Result<(), ApiError> {
-    if state.gateway.has_focus(to).await.unwrap_or(false) {
-        return Ok(());
-    }
-    let targets: Vec<Target> = sqlx::query_as(concat!(
-        "SELECT p.endpoint, p.user_id, p.p256dh, p.auth,
-                u.notifications_hide_content AS hide_content, u.locale
-         FROM push_subscriptions p
-         JOIN sessions s ON s.token_hash=p.session_hash AND s.expires_at>now()
-         JOIN users u ON u.id=p.user_id
-         WHERE p.user_id=$1 AND NOT ",
-        crate::dnd_active!()
-    ))
-    .bind(to)
-    .fetch_all(&state.db)
-    .await?;
+    // An operator message is a direct message to the account (GEL-235).
+    let targets = own_targets(state, to, Kind::Dm).await?;
     if targets.is_empty() {
         return Ok(());
     }
@@ -1005,7 +1183,7 @@ async fn deliver_operator_message(
             channel: operator::messages::CONVERSATION,
             message: message.id,
             at: message.created_at,
-            recall: false,
+            recall: None,
         };
         let extras = Extras {
             more: Some(if target.hide_content {
@@ -1033,6 +1211,28 @@ async fn deliver_operator_message(
     Ok(())
 }
 
+/// The subscriptions of `to` that a push about them alone reaches: none
+/// while a page of the app is in front, none in do not disturb (#590), and
+/// only those of a device that takes `kind` (GEL-235).
+async fn own_targets(state: &AppState, to: Uuid, kind: Kind) -> Result<Vec<Target>, ApiError> {
+    if state.gateway.has_focus(to).await.unwrap_or(false) {
+        return Ok(Vec::new());
+    }
+    Ok(sqlx::query_as(concat!(
+        "SELECT p.endpoint, p.user_id, p.p256dh, p.auth,
+                u.notifications_hide_content AS hide_content, u.locale
+         FROM push_subscriptions p
+         JOIN sessions s ON s.token_hash=p.session_hash AND s.expires_at>now()
+         JOIN users u ON u.id=p.user_id
+         WHERE p.user_id=$1 AND p.enabled AND $2=ANY(p.kinds) AND NOT ",
+        crate::dnd_active!()
+    ))
+    .bind(to)
+    .bind(kind)
+    .fetch_all(&state.db)
+    .await?)
+}
+
 /// What a recall needs of a deleted message: what its push showed.
 #[derive(Debug, Clone)]
 pub struct Recalled {
@@ -1043,6 +1243,11 @@ pub struct Recalled {
     pub mention_everyone: bool,
     /// Everyone it mentions, hidden or not ([`Message::mentioned`]).
     pub mentioned: Vec<Uuid>,
+    /// Its text, the roles it mentions and the message it answers: whom
+    /// it names personally (GEL-207).
+    pub content: String,
+    pub mention_roles: Vec<Uuid>,
+    pub reply_to: Option<Uuid>,
 }
 
 impl From<&Message> for Recalled {
@@ -1054,6 +1259,9 @@ impl From<&Message> for Recalled {
             author_name: message.author.name.clone(),
             mention_everyone: message.mention_everyone,
             mentioned: message.mentioned(),
+            content: message.content.clone(),
+            mention_roles: message.mention_roles.clone(),
+            reply_to: message.reply.as_ref().map(|reply| reply.id),
         }
     }
 }
@@ -1127,6 +1335,24 @@ async fn send_recall(
     let (place, path) = heading(state, message.channel_id, server).await?;
     let link = navigate(state, &path);
     let link = link.as_str();
+    let crowd = match server {
+        Some(server) if message.mention_everyone || !message.mentioned.is_empty() => {
+            let users: Vec<Uuid> = targets.iter().map(|t| t.user_id).collect();
+            crowd_only(
+                state,
+                server,
+                &users,
+                &Mention {
+                    content: &message.content,
+                    roles: &message.mention_roles,
+                    reply_to: message.reply_to,
+                    mentioned: &message.mentioned,
+                },
+            )
+            .await?
+        }
+        _ => Vec::new(),
+    };
     let results = futures_util::stream::iter(targets.into_iter().filter_map(|target| {
         let locale = target.locale;
         // Titled as the message's own push was.
@@ -1134,7 +1360,12 @@ async fn send_recall(
             locale,
             &message.author_name,
             &place,
-            message.mention_everyone || message.mentioned.contains(&target.user_id),
+            mentions(
+                message.mention_everyone,
+                &message.mentioned,
+                &crowd,
+                target.user_id,
+            ),
             (!target.hide_content).then(String::new),
         )
         .title;
@@ -1146,7 +1377,7 @@ async fn send_recall(
             channel: message.channel_id,
             message: message.id,
             at: message.created_at,
-            recall: true,
+            recall: Some(Recall::Deleted),
         };
         match payload.encode(link, locale) {
             Ok(raw) => Some((target, raw)),
@@ -1167,6 +1398,150 @@ async fn send_recall(
     .await;
     let sent = settle(state, push, results).await.len();
     debug!(message_id = %message.id, sent, "push recalled");
+    Ok(())
+}
+
+/// A conversation the account read up to a message, for [`withdraw`].
+#[derive(Debug, Clone)]
+pub struct Read {
+    pub channel: Uuid,
+    /// Its server; none for a DM.
+    pub server: Option<Uuid>,
+    pub message: Uuid,
+    pub at: chrono::DateTime<chrono::Utc>,
+    pub order: i64,
+}
+
+/// A push service endpoint of Apple's (`strictAboutSilentPushes` in
+/// web/public/sw.js).
+const APPLE_ENDPOINT: &str = r"^https://([^/?#]*\.)?push\.apple\.com(:[0-9]+)?/";
+
+/// After reads moved the account's positions forward: close, in the
+/// background, the notifications they cover on the account's other devices
+/// (GEL-239). The session that read keeps its own: its pages close them
+/// (`silenceWhileViewing` in web/src/pwa/notifications.ts), and its worker
+/// closed the one whose action marked the conversation read.
+///
+/// A subscription is sent something only where it took a push of the
+/// conversation up to the read message, and once: the withdrawal takes the
+/// receipts. Apple's are left as they are: Safari ends a subscription whose
+/// pushes show nothing, and a notification that only says "read" would be
+/// one more on the screen.
+pub fn withdraw(state: &AppState, user: Uuid, session: &[u8], reads: Vec<Read>) {
+    let Some(push) = state.push.clone() else {
+        return;
+    };
+    if reads.is_empty() {
+        return;
+    }
+    let state = state.clone();
+    let session = session.to_vec();
+    let recalling = Recalling::start(&push.recalls);
+    tokio::spawn(async move {
+        let _recalling = recalling;
+        for read in reads {
+            if let Err(err) = withdraw_read(&state, &push, user, &session, &read).await {
+                debug!(error = err.code(), "read not withdrawn");
+            }
+        }
+    });
+}
+
+/// A subscription that took pushes [`Read`] covers.
+#[derive(sqlx::FromRow)]
+struct Held {
+    #[sqlx(flatten)]
+    target: Target,
+    /// The newest of them: its message, the push's topic.
+    message: Uuid,
+    /// The latest time those pushes stand for, an edit's included
+    /// (`notOlder` in web/public/sw.js).
+    at: chrono::DateTime<chrono::Utc>,
+}
+
+async fn withdraw_read(
+    state: &AppState,
+    push: &Push,
+    user: Uuid,
+    session: &[u8],
+    read: &Read,
+) -> Result<(), ApiError> {
+    let held: Vec<Held> = sqlx::query_as(
+        "WITH taken AS (
+            DELETE FROM push_receipts r USING push_subscriptions p, messages m
+            WHERE p.endpoint=r.endpoint AND m.id=r.message_id
+              AND p.user_id=$1 AND p.session_hash IS DISTINCT FROM $2
+              AND r.channel_id=$3 AND m.channel_id=$3 AND m.created_order<=$4
+              AND p.endpoint !~ $5
+            RETURNING r.endpoint, m.id, m.created_order,
+                      COALESCE(m.edited_at, m.created_at) AS at
+         )
+         SELECT p.endpoint, p.user_id, p.p256dh, p.auth,
+                u.notifications_hide_content AS hide_content, u.locale,
+                (array_agg(t.id ORDER BY t.created_order DESC))[1] AS message,
+                max(t.at) AS at
+         FROM taken t
+         JOIN push_subscriptions p ON p.endpoint=t.endpoint
+         JOIN users u ON u.id=p.user_id
+         GROUP BY p.endpoint, u.id",
+    )
+    .bind(user)
+    .bind(session)
+    .bind(read.channel)
+    .bind(read.order)
+    .bind(APPLE_ENDPOINT)
+    .fetch_all(&state.db)
+    .await?;
+    if held.is_empty() {
+        return Ok(());
+    }
+    // Like a recall, it waits for its turn: dropped, the notification
+    // stays.
+    let deliveries = if read.server.is_none() {
+        &push.dm_deliveries
+    } else {
+        &push.server_deliveries
+    };
+    let Ok(_slot) = deliveries.clone().acquire_owned().await else {
+        return Ok(());
+    };
+    let (_, path) = heading(state, read.channel, read.server).await?;
+    let link = navigate(state, &path);
+    let link = link.as_str();
+    let path = path.as_str();
+    let results = futures_util::stream::iter(held.into_iter().filter_map(|held| {
+        let locale = held.target.locale;
+        let payload = Payload {
+            title: i18n::read_elsewhere(locale),
+            body: "",
+            path,
+            user: held.target.user_id,
+            channel: read.channel,
+            message: read.message,
+            at: held.at.max(read.at),
+            recall: Some(Recall::Read),
+        };
+        match payload.encode(link, locale) {
+            Ok(raw) => Some((held, raw)),
+            Err(err) => {
+                warn!(error = %err, "push payload not encoded");
+                None
+            }
+        }
+    }))
+    .map(|(held, raw)| async move {
+        // Under the topic of the newest push it covers: a push service
+        // still holding that one hands over this instead.
+        (
+            send(push, &held.target, &raw, "normal", held.message, TTL_SECS).await,
+            held.target.endpoint,
+        )
+    })
+    .buffer_unordered(8)
+    .collect::<Vec<_>>()
+    .await;
+    let sent = settle(state, push, results).await.len();
+    debug!(channel_id = %read.channel, sent, "read withdrawn");
     Ok(())
 }
 
@@ -1203,37 +1578,53 @@ fn ordinary_may_push(state: &AppState, channel: Uuid) -> bool {
         .is_ok()
 }
 
-/// The members who may hear an ordinary message of this channel, and the
-/// level a member without a setting has for it: everyone who sees the
-/// channel and "all" in a small server, else those with an "all" of their
-/// own on the channel or the server and "mentions". The levels themselves
-/// are read with the subscriptions.
+/// The members who may hear an ordinary message of this channel: those who
+/// see it and are at "all", by their setting for the channel, else for the
+/// server, else by the server's default level (GEL-203). The levels are
+/// read again with the subscriptions, with the mutes.
 ///
-/// More than [`MAX_RECIPIENTS`] with an "all" of their own are a crowd, as
-/// for `@everyone`, and nobody is paged. A small server has no more than
-/// [`SMALL_SERVER`] members to begin with.
+/// More than [`MAX_RECIPIENTS`] at "all" by the default are a crowd, as for
+/// `@everyone`: then only those who chose "all" themselves hear it, and
+/// more than that of those, nobody.
 async fn listening(
     state: &AppState,
     message: &Message,
     server: Uuid,
-) -> Result<(Vec<Uuid>, &'static str), ApiError> {
-    if default_level(state, server).await? == "all" {
-        let everyone = sqlx::query_scalar(
+) -> Result<Vec<Uuid>, ApiError> {
+    let default: Option<DefaultLevel> = sqlx::query_scalar(
+        "SELECT default_notify_level FROM servers WHERE id=$1 AND blocked_at IS NULL",
+    )
+    .bind(server)
+    .fetch_optional(&state.db)
+    .await?;
+    let Some(default) = default else {
+        return Ok(Vec::new());
+    };
+    if default == DefaultLevel::All {
+        let everyone: Vec<Uuid> = sqlx::query_scalar(
             "SELECT m.user_id FROM server_members m
-             JOIN servers s ON s.id=m.server_id AND s.blocked_at IS NULL
-             WHERE m.server_id=$1 AND m.user_id<>$2 AND channel_visible_to($3, m.user_id)",
+             LEFT JOIN notification_settings cs ON cs.user_id=m.user_id
+               AND cs.scope_kind='channel' AND cs.scope_id=$3
+             LEFT JOIN notification_settings ss ON ss.user_id=m.user_id
+               AND ss.scope_kind='server' AND ss.scope_id=$1
+             WHERE m.server_id=$1 AND m.user_id<>$2
+               AND COALESCE(cs.level, ss.level, 'all')='all'
+               AND channel_visible_to($3, m.user_id)
+             LIMIT $4",
         )
         .bind(server)
         .bind(message.author.id)
         .bind(message.channel_id)
+        .bind(MAX_RECIPIENTS as i64 + 1)
         .fetch_all(&state.db)
         .await?;
-        return Ok((everyone, "all"));
+        if everyone.len() <= MAX_RECIPIENTS {
+            return Ok(everyone);
+        }
     }
     let mut chose: Vec<Uuid> = sqlx::query_scalar(
         "SELECT DISTINCT n.user_id FROM notification_settings n
          JOIN server_members m ON m.server_id=$1 AND m.user_id=n.user_id
-         JOIN servers s ON s.id=m.server_id AND s.blocked_at IS NULL
          WHERE n.level='all' AND n.user_id<>$2
            AND ((n.scope_kind='channel' AND n.scope_id=$3)
                 OR (n.scope_kind='server' AND n.scope_id=$1))
@@ -1249,24 +1640,7 @@ async fn listening(
     if chose.len() > MAX_RECIPIENTS {
         chose.clear();
     }
-    Ok((chose, "mentions"))
-}
-
-/// The level a member without a setting of their own has for push in this
-/// server: "all" up to [`SMALL_SERVER`] members, "mentions" above.
-async fn default_level(state: &AppState, server: Uuid) -> Result<&'static str, ApiError> {
-    let members: i64 = sqlx::query_scalar(
-        "SELECT count(*) FROM (SELECT 1 FROM server_members WHERE server_id=$1 LIMIT $2) m",
-    )
-    .bind(server)
-    .bind(SMALL_SERVER + 1)
-    .fetch_one(&state.db)
-    .await?;
-    Ok(if members <= SMALL_SERVER {
-        "all"
-    } else {
-        "mentions"
-    })
+    Ok(chose)
 }
 
 /// Whether this server's `@everyone` may still page its members by push.
@@ -1482,10 +1856,49 @@ impl Texts {
 
 /// Whether a message's notification is titled as a mention for `user`
 /// (F12): it names them, or everyone, as the pages (`mentionsMe`) and the
-/// desktop app decide. Not whether it was pushed as one: @everyone in a
-/// large server pushes only to those it names.
-fn mentions(message: &Message, user: Uuid) -> bool {
-    message.mention_everyone || message.mentioned().contains(&user)
+/// desktop app decide, unless `user` is among its `crowd` ([`crowd_only`]).
+/// Not whether it was pushed as one: @everyone in a large server pushes
+/// only to those it names.
+fn mentions(everyone: bool, mentioned: &[Uuid], crowd: &[Uuid], user: Uuid) -> bool {
+    (everyone || mentioned.contains(&user)) && !crowd.contains(&user)
+}
+
+/// What [`crowd_only`] reads of a message.
+struct Mention<'a> {
+    content: &'a str,
+    roles: &'a [Uuid],
+    /// The message it answers (GEL-228).
+    reply_to: Option<Uuid>,
+    /// Everyone it mentions, hidden or not ([`Message::mentioned`]).
+    mentioned: &'a [Uuid],
+}
+
+/// Those of `users` whose setting for `server` ignores `@everyone` and
+/// `@here` (GEL-207) and whom the message does not name personally: for
+/// them it mentions nobody.
+async fn crowd_only(
+    state: &AppState,
+    server: Uuid,
+    users: &[Uuid],
+    message: &Mention<'_>,
+) -> Result<Vec<Uuid>, ApiError> {
+    if users.is_empty() {
+        return Ok(Vec::new());
+    }
+    Ok(sqlx::query_scalar(
+        "SELECT s.user_id FROM notification_settings s
+         WHERE s.scope_kind='server' AND s.scope_id=$1 AND s.user_id=ANY($2)
+           AND s.suppress_everyone
+           AND NOT (s.user_id=ANY($3) AND names_personally($4, $5, $6, s.user_id))",
+    )
+    .bind(server)
+    .bind(users)
+    .bind(message.mentioned)
+    .bind(message.content)
+    .bind(message.roles)
+    .bind(message.reply_to)
+    .fetch_all(&state.db)
+    .await?)
 }
 
 /// A channel's place, "#allgemein · Runde"; a voice channel's chat "Chat in
@@ -1580,6 +1993,17 @@ fn preview(locale: Locale, message: &Message, named: &str) -> String {
     } else {
         String::new()
     }
+}
+
+/// The text of `message` as its push previews it to a reader in `locale`.
+pub(crate) async fn excerpt(
+    state: &AppState,
+    message: &Message,
+    server: Option<Uuid>,
+    locale: Locale,
+) -> Result<String, ApiError> {
+    let named = with_names(state, message, server).await?;
+    Ok(preview(locale, message, &named))
 }
 
 /// Tokens of people no longer around as "@Unbekannt", of roles not of the

@@ -34,9 +34,10 @@ use crate::auth::user::{self, User};
 use crate::dms;
 use crate::error::{ApiError, FieldErrors};
 use crate::gateway::PresenceStatus;
-use crate::gateway::protocol::UserFrame;
+use crate::gateway::protocol::{RequestEvent, RequestNotice, UserFrame};
 use crate::json::Body;
 use crate::path::Id;
+use crate::push::Invite;
 use crate::state::AppState;
 
 /// Outgoing pending requests one account may have at once.
@@ -58,7 +59,7 @@ pub fn router() -> Router<AppState> {
         .route("/api/me/friend-code", get(get_code).post(regenerate_code))
 }
 
-#[derive(Debug, Clone, Serialize, FromRow, PartialEq, Eq)]
+#[derive(Debug, Clone, Serialize, Deserialize, FromRow, PartialEq, Eq)]
 pub struct Person {
     pub id: Uuid,
     pub name: String,
@@ -93,6 +94,16 @@ struct Row {
     name: String,
     avatar_url: Option<String>,
     at: DateTime<Utc>,
+}
+
+impl From<&User> for Person {
+    fn from(user: &User) -> Self {
+        Self {
+            id: user.id,
+            name: user.name.clone(),
+            avatar_url: user.avatar_url.clone(),
+        }
+    }
 }
 
 impl Row {
@@ -288,12 +299,20 @@ async fn send_request(
         .bind(target)
         .fetch_one(&state.db)
         .await?;
-    announce(&state, user.id, target, dm).await;
+    // The target hears what a push would tell them (GEL-242): a new
+    // request, or that their own one was accepted by asking back.
+    let news = match outcome {
+        Outcome::Friends => Some((RequestEvent::Accepted, Invite::FriendAccepted)),
+        Outcome::Pending if push => Some((RequestEvent::Incoming, Invite::Friend)),
+        Outcome::Pending => None,
+    };
+    let notice = news.map(|(event, _)| RequestNotice::new(event, Person::from(&user), None));
+    announce(&state, user.id, target, dm, notice).await;
     if created {
         info!(user_id = %user.id, to = %target, "friend request sent");
     }
-    if push {
-        crate::push::invite(&state, target, &user.name, crate::push::Invite::Friend);
+    if let Some((_, invite)) = news {
+        crate::push::invite(&state, target, &user.name, invite);
     }
     let status = if created {
         StatusCode::CREATED
@@ -445,7 +464,9 @@ async fn accept(
     let dm = befriend(&mut tx, user.id, sender).await?;
     tx.commit().await?;
     info!(user_id = %user.id, with = %sender, "friend request accepted");
-    announce(&state, user.id, sender, dm).await;
+    let notice = RequestNotice::new(RequestEvent::Accepted, Person::from(&user), None);
+    announce(&state, user.id, sender, dm, Some(notice)).await;
+    crate::push::invite(&state, sender, &user.name, Invite::FriendAccepted);
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -473,7 +494,7 @@ async fn decline(
     }
     tx.commit().await?;
     info!(user_id = %user.id, from = %sender, "friend request declined");
-    announce(&state, user.id, sender, false).await;
+    announce(&state, user.id, sender, false, None).await;
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -501,7 +522,7 @@ async fn withdraw(
         return Err(ApiError::NotFound);
     }
     tx.commit().await?;
-    announce(&state, user.id, recipient, false).await;
+    announce(&state, user.id, recipient, false, None).await;
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -524,7 +545,7 @@ async fn remove(
         return Err(ApiError::NotFound);
     }
     info!(user_id = %user.id, with = %friend, "friend removed");
-    announce(&state, user.id, friend, false).await;
+    announce(&state, user.id, friend, false, None).await;
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -574,12 +595,13 @@ pub(crate) async fn lock_pair(db: &mut PgConnection, a: Uuid, b: Uuid) -> Result
 }
 
 /// After a commit: both lists reload (`fr`); an accepted message request
-/// also moves in the recipient's DM list.
-async fn announce(state: &AppState, a: Uuid, b: Uuid, dm: bool) {
+/// also moves in the recipient's DM list. `notice` goes to `b` alone.
+async fn announce(state: &AppState, a: Uuid, b: Uuid, dm: bool, notice: Option<RequestNotice>) {
     for user in [a, b] {
-        dms::publish(state, user, UserFrame::Friends).await;
+        let n = if user == b { notice.clone() } else { None };
+        dms::publish(state, user, UserFrame::Friends { n }).await;
         if dm {
-            dms::publish(state, user, UserFrame::MessageRequests).await;
+            dms::publish(state, user, UserFrame::MessageRequests { n: None }).await;
         }
     }
     if dm {

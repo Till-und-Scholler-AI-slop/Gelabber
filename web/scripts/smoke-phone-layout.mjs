@@ -48,6 +48,9 @@ const server = {
   permissions,
   member_permissions: permissions,
   blocked: false,
+  timeout_until: null,
+  waiting_until: null,
+  joins_pause: null,
 };
 const channel = (channelId, name, kind) => ({
   id: channelId,
@@ -125,11 +128,15 @@ function answer(path, method, body) {
   if (path === `/api/servers/${SERVER}`) return detail;
   if (
     path === "/api/dms" ||
+    path === "/api/dms/requests" ||
     path === "/api/messages/unread" ||
     path === "/api/notification-settings" ||
     path === "/api/users/me/blocks"
   )
     return [];
+  // The DM button counts the requests that wait (GEL-242).
+  if (path === "/api/friends")
+    return { friends: [], incoming: [], outgoing: [] };
   if (path === "/api/notification-privacy") return { hide_content: false };
   if (path === "/api/me/themes")
     return { version: 1, revision: 1, active: "dark", customThemes: [] };

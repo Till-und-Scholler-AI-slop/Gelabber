@@ -15,6 +15,7 @@ import {
 } from "./devices.ts";
 // Shared Voice/Video form. Used on /settings and in-call.
 
+import { Link } from "@tanstack/react-router";
 import { useState, type ReactNode } from "react";
 import { useT, type TFunction } from "../i18n/catalog.ts";
 import { voiceSettings } from "../i18n/catalogs/voiceSettings.ts";
@@ -308,6 +309,17 @@ export function MediaSettingsForm({
             >
               {t("output.testSound")}
             </Button>
+            {/* The message sound is chosen with the notifications
+                (GEL-247). */}
+            <p className="settings-hint">
+              <Link
+                to="/settings/$area"
+                params={{ area: "notifications" }}
+                className="settings-link"
+              >
+                {t("output.messageSoundLink")}
+              </Link>
+            </p>
           </SettingRow>
         </SettingsGroup>
       )}

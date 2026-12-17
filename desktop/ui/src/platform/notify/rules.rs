@@ -5,15 +5,20 @@
 use std::collections::{HashMap, HashSet, VecDeque};
 
 use chrono::{DateTime, Utc};
-use gelabber_client::{NotificationLevel, NotificationSetting, ReadState, SettingScope};
+use gelabber_client::store::RequestKind;
+use gelabber_client::{
+    Message, NotificationLevel, NotificationSetting, ReadState, RequestEvent, SettingScope, State,
+};
 use uuid::Uuid;
 
-/// Level and mute of a conversation, from its unread row or its settings.
+/// Level and mute of a conversation, from its unread row or its settings,
+/// and whether its server's setting ignores `@everyone` and `@here`.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Setting {
     pub level: NotificationLevel,
     pub muted: bool,
     pub muted_until: Option<DateTime<Utc>>,
+    pub suppress_everyone: bool,
 }
 
 impl Setting {
@@ -22,6 +27,7 @@ impl Setting {
             level: row.level,
             muted: row.muted,
             muted_until: row.muted_until,
+            suppress_everyone: row.suppress_everyone,
         }
     }
 
@@ -36,17 +42,19 @@ fn setting_muted(s: &NotificationSetting, now: DateTime<Utc>) -> bool {
 }
 
 /// `conversationSetting`: the conversation's own level, else its server's,
-/// muted while either mute holds.
+/// else the server's default (GEL-203; "all" for a DM), muted while either
+/// mute holds. `server` is the channel's server and its default.
 pub fn conversation_setting(
     settings: &[NotificationSetting],
     channel: Uuid,
-    server: Option<Uuid>,
+    server: Option<(Uuid, NotificationLevel)>,
     now: DateTime<Utc>,
 ) -> Setting {
     let find =
         |scope: SettingScope, id: Uuid| settings.iter().find(|s| s.scope == scope && s.id == id);
     let own = find(SettingScope::Channel, channel);
-    let srv = server.and_then(|s| find(SettingScope::Server, s));
+    let srv = server.and_then(|(s, _)| find(SettingScope::Server, s));
+    let default = server.map_or(NotificationLevel::All, |(_, level)| level);
     let holding: Vec<&NotificationSetting> = [own, srv]
         .into_iter()
         .flatten()
@@ -61,10 +69,51 @@ pub fn conversation_setting(
         level: own
             .and_then(|s| s.level)
             .or_else(|| srv.and_then(|s| s.level))
-            .unwrap_or_default(),
+            .unwrap_or(default),
         muted: !holding.is_empty(),
         muted_until,
+        suppress_everyone: srv.is_some_and(|s| s.suppress_everyone),
     }
+}
+
+/// Whether `message` counts as a mention of `me` (GEL-207, the server's
+/// rule). While `suppress_everyone` (my setting for its server) holds, only
+/// a personal mention counts: one that reached me and names `<@me>` or one
+/// of `my_roles`, or answers a message of mine (GEL-228); `@everyone` and
+/// `@here` alone do not. With my roles
+/// unknown, a role mention that reached me counts as personal.
+pub fn mentions_me(
+    message: &Message,
+    me: Uuid,
+    suppress_everyone: bool,
+    my_roles: Option<&[Uuid]>,
+) -> bool {
+    let reached = message.mentions.contains(&me);
+    if !suppress_everyone {
+        return message.mention_everyone || reached;
+    }
+    let named = message.content.to_lowercase().contains(&format!("<@{me}>"))
+        || message
+            .reply
+            .as_ref()
+            .and_then(|reply| reply.author.as_ref())
+            .is_some_and(|author| author.id == me);
+    let by_role = match my_roles {
+        Some(held) => message.mention_roles.iter().any(|r| held.contains(r)),
+        None => !message.mention_roles.is_empty(),
+    };
+    reached && (named || by_role)
+}
+
+/// My roles in `server`, from its cached member list; `None` while it is
+/// not cached or does not list me.
+pub fn my_roles(state: &State, server: Uuid, me: Uuid) -> Option<&[Uuid]> {
+    state
+        .raw_detail(server)?
+        .members
+        .iter()
+        .find(|m| m.user_id == me)
+        .map(|m| &m.role_ids[..])
 }
 
 /// `wantsNotification`.
@@ -84,6 +133,84 @@ pub fn wants_notification(
         NotificationLevel::None => false,
         NotificationLevel::Mentions => dm || mentioned,
         NotificationLevel::All | NotificationLevel::Unknown => true,
+    }
+}
+
+/// The kinds of system notification (GEL-235), as the push names them:
+/// a server's message, a direct message (and the operators'), a friend or
+/// message request and its acceptance, a Live or a call.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Kind {
+    Server,
+    Dm,
+    Request,
+    Voice,
+}
+
+impl Kind {
+    pub const ALL: [Kind; 4] = [Self::Server, Self::Dm, Self::Request, Self::Voice];
+
+    /// The push's word for it, which the device settings store.
+    pub fn key(self) -> &'static str {
+        match self {
+            Self::Server => "server",
+            Self::Dm => "dm",
+            Self::Request => "request",
+            Self::Voice => "voice",
+        }
+    }
+
+    pub fn parse(key: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|kind| kind.key() == key)
+    }
+
+    pub fn label(self) -> &'static str {
+        use gelabber_i18n::notifications as texts;
+        match self {
+            Self::Server => texts::kind_server(),
+            Self::Dm => texts::kind_dm(),
+            Self::Request => texts::kind_request(),
+            Self::Voice => texts::kind_voice(),
+        }
+    }
+}
+
+/// Which kinds this device shows as system notifications; all until
+/// switched off. Only the system notification hangs on it, not the popup.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Kinds([bool; 4]);
+
+impl Default for Kinds {
+    fn default() -> Self {
+        Self([true; 4])
+    }
+}
+
+impl Kinds {
+    pub fn shows(self, kind: Kind) -> bool {
+        self.0[kind as usize]
+    }
+
+    pub fn set(&mut self, kind: Kind, on: bool) {
+        self.0[kind as usize] = on;
+    }
+
+    /// The kinds switched on, by their keys.
+    pub fn keys(self) -> Vec<&'static str> {
+        Kind::ALL
+            .into_iter()
+            .filter(|kind| self.shows(*kind))
+            .map(Kind::key)
+            .collect()
+    }
+
+    /// Those named; an unknown key is left out.
+    pub fn from_keys<'a>(keys: impl IntoIterator<Item = &'a str>) -> Self {
+        let mut kinds = Self([false; 4]);
+        for kind in keys.into_iter().filter_map(Kind::parse) {
+            kinds.set(kind, true);
+        }
+        kinds
     }
 }
 
@@ -271,6 +398,70 @@ pub fn operator_tag(user: Uuid) -> String {
     format!("{}operator", tag_of(user, None))
 }
 
+/// The tag of a request's notification (GEL-242): one per DM, or per
+/// person for a friend request, under the account's prefix ([`tag_of`]).
+pub fn request_tag(user: Uuid, kind: RequestKind, from: Uuid) -> String {
+    let about = match kind {
+        RequestKind::Friend => from,
+        RequestKind::Message { channel } => channel,
+    };
+    format!("{}request:{about}", tag_of(user, None))
+}
+
+/// A reaction notice (GEL-231): (popup, system notification). The server
+/// sent it only where the account wants to hear of it; here the device
+/// decides as for a direct message: nothing under Do Not Disturb, no popup
+/// while the window shows that conversation, the system notification only
+/// out of front and not while another client of the account shows the
+/// conversation (`elsewhere`).
+pub fn reaction_decision(
+    channel: Uuid,
+    device: LiveDevice,
+    dnd: bool,
+    elsewhere: bool,
+) -> (bool, bool) {
+    if dnd {
+        return (false, false);
+    }
+    let viewing = device.in_front && device.viewing == Some(channel);
+    (
+        device.toasts && !viewing,
+        wants_desktop(device.desktop, device.in_front, false) && !elsewhere,
+    )
+}
+
+/// A reaction notice's title and text (GEL-231): who reacted with what and
+/// how many more; the message's excerpt unless the account hides what
+/// notifications say.
+pub fn reaction_text(hide: bool, notice: &gelabber_client::ReactionNotice) -> (String, String) {
+    let title = gelabber_i18n::notifications::reaction_sentence(
+        &title_part(&notice.from.name),
+        &notice.emoji,
+        notice.others,
+    );
+    let body = if hide {
+        String::new()
+    } else {
+        notice.excerpt.clone()
+    };
+    (title, body)
+}
+
+/// Where a reaction notice leads: its conversation, at the message.
+pub fn reaction_path(notice: &gelabber_client::ReactionNotice) -> String {
+    let path = match notice.server {
+        Some(server) => conversation_path(false, server, notice.channel),
+        None => conversation_path(true, Uuid::nil(), notice.channel),
+    };
+    format!("{path}?m={}", notice.message)
+}
+
+/// The tag of a reaction notice: one per message under the account's
+/// prefix ([`tag_of`]), apart from its conversation's messages.
+pub fn reaction_tag(user: Uuid, message: Uuid) -> String {
+    format!("{}reaction:{message}", tag_of(user, None))
+}
+
 /// `createNotificationDedupe`: each message once per account.
 pub struct Dedupe {
     seen: HashSet<(Uuid, Uuid)>,
@@ -340,7 +531,8 @@ impl Default for Pacing {
 /// not notify.
 pub const LIVE_WINDOW_MS: i64 = 30_000;
 
-/// What the window and the switches say about a Live notice (`LiveDevice`).
+/// What the window and the switches say about a Live notice (`LiveDevice`)
+/// or a reaction notice.
 #[derive(Clone, Copy, Debug)]
 pub struct LiveDevice {
     /// The `messageToasts` switch.
@@ -353,21 +545,88 @@ pub struct LiveDevice {
     pub viewing: Option<Uuid>,
 }
 
+/// At most one Live notice per streamer and server in this long
+/// (GEL-235), as the push's limiter `push-live`.
+pub const LIVE_NOTICE_GAP_MS: i64 = 30 * 60_000;
+
+/// One Live notice per server and streamer in [`LIVE_NOTICE_GAP_MS`], in
+/// this device's memory, by the local clock the start was heard at. Asked
+/// again about the same start (`seq`), it answers the same.
+#[derive(Debug, Default)]
+pub struct LiveRate {
+    /// (server, streamer) → the start last announced and when it came.
+    last: HashMap<(Uuid, Uuid), (u64, i64)>,
+}
+
+impl LiveRate {
+    pub fn take(&mut self, start: &gelabber_client::store::LiveStart) -> bool {
+        let key = (start.server, start.user);
+        match self.last.get(&key) {
+            Some(&(seq, _)) if seq == start.seq => return true,
+            Some(&(_, at)) if start.heard_ms - at < LIVE_NOTICE_GAP_MS => return false,
+            _ => {}
+        }
+        self.last
+            .retain(|_, (_, at)| start.heard_ms - *at < LIVE_NOTICE_GAP_MS);
+        self.last.insert(key, (start.seq, start.heard_ms));
+        true
+    }
+}
+
+/// `liveNoticeWanted` (GEL-235): whether my settings announce a Live in
+/// `channel` of `server`. The server's own choice `live` wins: on
+/// announces it even at "Only @mentions" or "Nothing", off silences it
+/// whatever the level. Without one, the account's switch `live_notices`
+/// and the level "all" of that voice channel decide, else of its server,
+/// else the server's default (a Live mentions nobody), as before the
+/// choice existed. A mute of the voice channel or the server holds either
+/// way (`liveNoticeSetting`, GEL-512).
+pub fn live_wanted(
+    state: &gelabber_client::State,
+    server: Uuid,
+    channel: Uuid,
+    default: NotificationLevel,
+    now: DateTime<Utc>,
+) -> bool {
+    let setting = conversation_setting(
+        &state.notification_settings,
+        channel,
+        Some((server, default)),
+        now,
+    );
+    if setting.is_muted(now) {
+        return false;
+    }
+    let own = state
+        .notification_settings
+        .iter()
+        .find(|s| s.scope == SettingScope::Server && s.id == server)
+        .and_then(|s| s.live);
+    own.unwrap_or_else(|| {
+        // Not loaded yet: on, as the account starts.
+        state.notification_privacy.is_none_or(|p| p.live_notices)
+            && wants_notification(Some(setting), false, false, now)
+    })
+}
+
 /// `liveNoticeDecision`: (toast, system notification) for a new Live. Not
 /// my own, not in the voice channel I sit in (`here`), only in a voice
-/// channel of a server I may join, and only at the level "all" (a Live
-/// mentions nobody) of that voice channel, else of its server, and while
-/// neither mute holds (`liveNoticeSetting`, GEL-512); then as a message in
-/// that channel would be.
+/// channel of a server I may join, only where my settings announce it
+/// ([`live_wanted`]) and only once per streamer and server in
+/// [`LIVE_NOTICE_GAP_MS`] (`rate`); then as a message in that channel
+/// would be. A Live the rate takes counts whether or not this window then
+/// shows it, so the popup and the system notification agree.
 pub fn live_decision(
     state: &gelabber_client::State,
     start: &gelabber_client::store::LiveStart,
     here: bool,
     device: LiveDevice,
     now: DateTime<Utc>,
+    rate: &mut LiveRate,
 ) -> (bool, bool) {
     let none = (false, false);
-    if state.me().map(|m| m.id) == Some(start.user) || here {
+    // Someone blocked raises nothing (#565), a Live start neither (GEL-247).
+    if state.me().map(|m| m.id) == Some(start.user) || here || state.blocks_user(start.user) {
         return none;
     }
     let Some(detail) = state.detail(start.server) else {
@@ -382,19 +641,47 @@ pub fn live_decision(
     if !voice || !may_join {
         return none;
     }
-    let setting = conversation_setting(
-        &state.notification_settings,
-        start.channel,
-        Some(start.server),
-        now,
-    );
-    if !wants_notification(Some(setting), false, false, now) {
+    let default = detail.server.default_level();
+    if !live_wanted(state, start.server, start.channel, default, now) || !rate.take(start) {
         return none;
     }
     (
         device.toasts && device.viewing != Some(start.channel),
         wants_desktop(device.desktop, device.in_front, false),
     )
+}
+
+/// A request's place above its sender in the popup (GEL-242).
+pub fn request_label(kind: RequestKind) -> &'static str {
+    match kind {
+        RequestKind::Friend => gelabber_i18n::friends::toast_label(),
+        RequestKind::Message { .. } => gelabber_i18n::dms::request_toast_label(),
+    }
+}
+
+/// What a request's popup and notification say (GEL-242), as the push
+/// does: who asked or accepted, never what they wrote.
+pub fn request_text(event: RequestEvent, kind: RequestKind, name: &str) -> String {
+    use gelabber_i18n::{dms, friends};
+    match (event, kind) {
+        (RequestEvent::Incoming, RequestKind::Friend) => friends::toast_incoming(name),
+        (RequestEvent::Accepted, RequestKind::Friend) => friends::toast_accepted(name),
+        (RequestEvent::Incoming, RequestKind::Message { .. }) => dms::request_incoming(name),
+        (RequestEvent::Accepted, RequestKind::Message { .. }) => dms::request_accepted(name),
+    }
+}
+
+/// Where "Ansehen" and a click on a request's notification lead
+/// (GEL-242), as the push's link: the friend list, the message requests,
+/// or the DM an accepted message request became.
+pub fn request_path(event: RequestEvent, kind: RequestKind) -> String {
+    match (event, kind) {
+        (_, RequestKind::Friend) => crate::route::Route::Friends.path(),
+        (RequestEvent::Incoming, RequestKind::Message { .. }) => {
+            crate::route::Route::DmRequests.path()
+        }
+        (RequestEvent::Accepted, RequestKind::Message { channel }) => format!("/d/{channel}"),
+    }
 }
 
 /// `liveText`: "Ada ist live in Lounge.".
@@ -479,6 +766,17 @@ mod tests {
             }
         }
 
+        /// The decision for a start with no Live announced before.
+        fn announce(
+            s: &State,
+            start: &LiveStart,
+            here: bool,
+            device: LiveDevice,
+            now: DateTime<Utc>,
+        ) -> (bool, bool) {
+            live_decision(s, start, here, device, now, &mut LiveRate::default())
+        }
+
         /// A hidden window with toasts and system notifications on.
         const HIDDEN: LiveDevice = LiveDevice {
             toasts: true,
@@ -497,15 +795,34 @@ mod tests {
             let s = state("member", &["join_voice", "send_messages"]);
             let now = chrono::Utc::now();
             assert_eq!(
-                live_decision(&s, &start(ADA, LOUNGE), false, HIDDEN, now),
+                announce(&s, &start(ADA, LOUNGE), false, HIDDEN, now),
                 (true, true)
             );
             assert_eq!(
-                live_decision(&s, &start(ME, LOUNGE), false, HIDDEN, now),
+                announce(&s, &start(ME, LOUNGE), false, HIDDEN, now),
                 (false, false)
             );
             assert_eq!(
-                live_decision(&s, &start(ADA, LOUNGE), true, HIDDEN, now),
+                announce(&s, &start(ADA, LOUNGE), true, HIDDEN, now),
+                (false, false)
+            );
+        }
+
+        /// Someone blocked raises nothing (#565): their Live neither pops
+        /// up nor notifies (GEL-247).
+        #[test]
+        fn a_blocked_persons_live_is_not_announced() {
+            let mut s = state("member", &["join_voice"]);
+            s.blocks = Some(vec![
+                serde_json::from_value(serde_json::json!({
+                    "id": id(ADA), "name": "Ada", "avatar_url": null,
+                    "created_at": "2026-10-01T00:00:00Z",
+                }))
+                .unwrap(),
+            ]);
+            let now = chrono::Utc::now();
+            assert_eq!(
+                announce(&s, &start(ADA, LOUNGE), false, HIDDEN, now),
                 (false, false)
             );
         }
@@ -522,8 +839,10 @@ mod tests {
                     muted,
                     muted_until: until.map(at),
                     voice: false,
+                    live: None,
+                    suppress_everyone: false,
                 }];
-                live_decision(&s, &start(ADA, LOUNGE), false, HIDDEN, now).0
+                announce(&s, &start(ADA, LOUNGE), false, HIDDEN, now).0
             };
             assert!(decide(Some(NotificationLevel::All), false, None));
             assert!(!decide(Some(NotificationLevel::Mentions), false, None));
@@ -547,12 +866,14 @@ mod tests {
                     muted,
                     muted_until: None,
                     voice: false,
+                    live: None,
+                    suppress_everyone: false,
                 }
             };
             let decide = |rows: Vec<NotificationSetting>| {
                 let mut s = state("member", &["join_voice"]);
                 s.notification_settings = rows;
-                live_decision(&s, &start(ADA, LOUNGE), false, HIDDEN, now).0
+                announce(&s, &start(ADA, LOUNGE), false, HIDDEN, now).0
             };
             use NotificationLevel::{All, Mentions, None as Nothing};
             use SettingScope::{Channel, Server};
@@ -576,6 +897,159 @@ mod tests {
             assert!(!decide(vec![row(Server, SRV, None, true)]));
             // Another channel's setting is not this one's.
             assert!(decide(vec![row(Channel, CHAT, Some(Nothing), false)]));
+            // Without a level of either, the server's default (GEL-203).
+            let mut quiet = state("member", &["join_voice"]);
+            quiet
+                .server_details
+                .get_mut(&id(SRV))
+                .unwrap()
+                .server
+                .default_notify_level = Some(Mentions);
+            assert!(!announce(&quiet, &start(ADA, LOUNGE), false, HIDDEN, now).0);
+            quiet.notification_settings = vec![row(Server, SRV, Some(All), false)];
+            assert!(announce(&quiet, &start(ADA, LOUNGE), false, HIDDEN, now).0);
+        }
+
+        /// The server's row with `level` and `live`, unmuted.
+        fn server_row(level: Option<NotificationLevel>, live: Option<bool>) -> NotificationSetting {
+            NotificationSetting {
+                scope: SettingScope::Server,
+                id: id(SRV),
+                level,
+                muted: false,
+                muted_until: None,
+                voice: false,
+                live,
+                suppress_everyone: false,
+            }
+        }
+
+        // GEL-235: the server's own choice wins over the level; without
+        // one, the account's switch and the level "all" decide.
+        #[test]
+        fn the_servers_live_choice_wins_over_the_level() {
+            use NotificationLevel::{All, Mentions, None as Nothing};
+            let now = at("2026-10-29T12:00:00Z");
+            let decide_with = |row: Option<NotificationSetting>, account: bool| {
+                let mut s = state("member", &["join_voice"]);
+                s.notification_settings = row.into_iter().collect();
+                s.notification_privacy = Some(gelabber_client::NotificationPrivacy {
+                    live_notices: account,
+                    ..gelabber_client::NotificationPrivacy::default()
+                });
+                announce(&s, &start(ADA, LOUNGE), false, HIDDEN, now)
+            };
+            // Off at "all": quiet; on at "Only @mentions" or "Nothing": both.
+            assert_eq!(
+                decide_with(Some(server_row(Some(All), Some(false))), true),
+                (false, false)
+            );
+            assert_eq!(
+                decide_with(Some(server_row(Some(Mentions), Some(true))), true),
+                (true, true)
+            );
+            assert_eq!(
+                decide_with(Some(server_row(Some(Nothing), Some(true))), true),
+                (true, true)
+            );
+            // The account's switch off: quiet where the server has no choice.
+            assert_eq!(decide_with(None, false), (false, false));
+            assert_eq!(
+                decide_with(Some(server_row(Some(All), None)), false),
+                (false, false)
+            );
+            // The server's own "on" holds against it.
+            assert_eq!(
+                decide_with(Some(server_row(None, Some(true))), false),
+                (true, true)
+            );
+            // No choice and the account on: as before, the level decides.
+            assert_eq!(decide_with(None, true), (true, true));
+            assert_eq!(
+                decide_with(Some(server_row(Some(Mentions), None)), true),
+                (false, false)
+            );
+            // A server without the field (the previous minor) is no choice.
+            let old: NotificationSetting = serde_json::from_value(serde_json::json!({
+                "scope": "server", "id": id(SRV), "level": "all",
+                "muted": false, "muted_until": null, "voice": false,
+            }))
+            .unwrap();
+            assert_eq!(decide_with(Some(old), true), (true, true));
+        }
+
+        #[test]
+        fn a_mute_holds_against_the_servers_live_choice() {
+            let now = at("2026-10-29T12:00:00Z");
+            let mut s = state("member", &["join_voice"]);
+            let muted = NotificationSetting {
+                muted: true,
+                ..server_row(None, Some(true))
+            };
+            s.notification_settings = vec![muted];
+            assert_eq!(
+                announce(&s, &start(ADA, LOUNGE), false, HIDDEN, now),
+                (false, false)
+            );
+            s.notification_settings = vec![
+                server_row(None, Some(true)),
+                NotificationSetting {
+                    scope: SettingScope::Channel,
+                    id: id(LOUNGE),
+                    muted: true,
+                    ..server_row(None, None)
+                },
+            ];
+            assert_eq!(
+                announce(&s, &start(ADA, LOUNGE), false, HIDDEN, now),
+                (false, false)
+            );
+        }
+
+        // GEL-235: one Live notice per streamer and server in 30 minutes.
+        #[test]
+        fn a_second_live_of_the_same_streamer_and_server_within_half_an_hour_is_quiet() {
+            const BOB: u128 = 5;
+            let mut s = state("member", &["join_voice"]);
+            let detail = s.server_details.get_mut(&id(SRV)).unwrap();
+            let bob = serde_json::from_value(serde_json::json!({
+                "user_id": id(BOB), "name": "Bob", "avatar_url": null,
+                "role_ids": [], "joined_at": "2026-10-01T00:00:00Z", "role": "member",
+            }))
+            .unwrap();
+            detail.members.push(bob);
+            let now = chrono::Utc::now();
+            let mut rate = LiveRate::default();
+            let heard = |seq, user, minutes: i64| LiveStart {
+                seq,
+                heard_ms: minutes * 60_000,
+                ..start(user, LOUNGE)
+            };
+            let mut decide =
+                |start: LiveStart| live_decision(&s, &start, false, HIDDEN, now, &mut rate);
+            assert_eq!(decide(heard(1, ADA, 0)), (true, true));
+            // The same start asked again (the popup, then the notification).
+            assert_eq!(decide(heard(1, ADA, 0)), (true, true));
+            assert_eq!(decide(heard(2, ADA, 29)), (false, false));
+            // Someone else is their own.
+            assert_eq!(decide(heard(3, BOB, 29)), (true, true));
+            // Half an hour after the one announced.
+            assert_eq!(decide(heard(4, ADA, 30)), (true, true));
+            assert_eq!(decide(heard(5, ADA, 59)), (false, false));
+        }
+
+        #[test]
+        fn the_rate_counts_per_server() {
+            let mut rate = LiveRate::default();
+            let first = start(ADA, LOUNGE);
+            let elsewhere = LiveStart {
+                seq: 2,
+                server: id(99),
+                ..start(ADA, LOUNGE)
+            };
+            assert!(rate.take(&first));
+            assert!(rate.take(&elsewhere));
+            assert!(!rate.take(&LiveStart { seq: 3, ..first }));
         }
 
         #[test]
@@ -583,22 +1057,16 @@ mod tests {
             let now = chrono::Utc::now();
             let none = (false, false);
             assert_eq!(
-                live_decision(&State::default(), &start(ADA, LOUNGE), false, HIDDEN, now),
+                announce(&State::default(), &start(ADA, LOUNGE), false, HIDDEN, now),
                 none
             );
             let s = state("member", &["send_messages"]);
-            assert_eq!(
-                live_decision(&s, &start(ADA, LOUNGE), false, HIDDEN, now),
-                none
-            );
+            assert_eq!(announce(&s, &start(ADA, LOUNGE), false, HIDDEN, now), none);
             let owner = state("owner", &[]);
-            assert!(live_decision(&owner, &start(ADA, LOUNGE), false, HIDDEN, now).0);
+            assert!(announce(&owner, &start(ADA, LOUNGE), false, HIDDEN, now).0);
             let s = state("member", &["join_voice"]);
-            assert_eq!(live_decision(&s, &start(ADA, 66), false, HIDDEN, now), none);
-            assert_eq!(
-                live_decision(&s, &start(ADA, CHAT), false, HIDDEN, now),
-                none
-            );
+            assert_eq!(announce(&s, &start(ADA, 66), false, HIDDEN, now), none);
+            assert_eq!(announce(&s, &start(ADA, CHAT), false, HIDDEN, now), none);
         }
 
         #[test]
@@ -608,7 +1076,7 @@ mod tests {
             let device = |patch: fn(&mut LiveDevice)| {
                 let mut d = HIDDEN;
                 patch(&mut d);
-                live_decision(&s, &start(ADA, LOUNGE), false, d, now)
+                announce(&s, &start(ADA, LOUNGE), false, d, now)
             };
             assert_eq!(device(|d| d.toasts = false), (false, true));
             assert_eq!(device(|d| d.desktop = false), (true, false));
@@ -640,6 +1108,21 @@ mod tests {
     }
     use chrono::Duration;
 
+    /// GEL-235: the device stores the kinds it shows by the push's words;
+    /// an unknown word is left out.
+    #[test]
+    fn the_kinds_are_stored_by_the_pushs_words() {
+        let all = Kinds::default();
+        assert_eq!(all.keys(), ["server", "dm", "request", "voice"]);
+        let mut some = all;
+        some.set(Kind::Dm, false);
+        some.set(Kind::Voice, false);
+        assert_eq!(some.keys(), ["server", "request"]);
+        assert_eq!(Kinds::from_keys(some.keys()), some);
+        let read = Kinds::from_keys(["voice", "push", "voice"]);
+        assert!(read.shows(Kind::Voice) && !read.shows(Kind::Server));
+    }
+
     fn setting(
         scope: SettingScope,
         id: Uuid,
@@ -654,6 +1137,8 @@ mod tests {
             muted,
             muted_until: until,
             voice: false,
+            live: None,
+            suppress_everyone: false,
         }
     }
 
@@ -664,6 +1149,7 @@ mod tests {
             level: NotificationLevel::All,
             muted: false,
             muted_until: None,
+            suppress_everyone: false,
         };
         assert!(wants_notification(None, false, false, now));
         assert!(wants_notification(Some(all), false, false, now));
@@ -705,7 +1191,7 @@ mod tests {
             ),
             setting(SettingScope::Channel, c, None, true, Some(latest)),
         ];
-        let got = conversation_setting(&list, c, Some(s), now);
+        let got = conversation_setting(&list, c, Some((s, NotificationLevel::All)), now);
         assert_eq!(got.level, NotificationLevel::Mentions);
         assert!(got.muted);
         assert_eq!(got.muted_until, Some(latest));
@@ -724,9 +1210,99 @@ mod tests {
                 Some(later),
             ),
         ];
-        let got = conversation_setting(&forever, c, Some(s), now);
+        let got = conversation_setting(&forever, c, Some((s, NotificationLevel::All)), now);
         assert!(got.muted && got.muted_until.is_none());
         assert_eq!(got.level, NotificationLevel::All);
+        // Without a level of either, the server's default (GEL-203).
+        let got = conversation_setting(&[], c, Some((s, NotificationLevel::Mentions)), now);
+        assert_eq!(got.level, NotificationLevel::Mentions);
+    }
+
+    /// GEL-207: only the server's setting ignores `@everyone` and `@here`,
+    /// for its channels and not for a DM.
+    #[test]
+    fn a_channel_takes_its_servers_switch_for_everyone() {
+        let now = Utc::now();
+        let (s, c) = (Uuid::new_v4(), Uuid::new_v4());
+        let mut server = setting(SettingScope::Server, s, None, false, None);
+        server.suppress_everyone = true;
+        let list = vec![server];
+        let got = conversation_setting(&list, c, Some((s, NotificationLevel::All)), now);
+        assert!(got.suppress_everyone);
+        assert!(!conversation_setting(&list, c, None, now).suppress_everyone);
+    }
+
+    /// A message to `me` as the server sends it.
+    fn message(content: &str, mentions: &[Uuid], everyone: bool, roles: &[Uuid]) -> Message {
+        serde_json::from_value(serde_json::json!({
+            "id": Uuid::new_v4(), "channel_id": Uuid::new_v4(),
+            "author": {"id": Uuid::new_v4(), "name": "Anna", "avatar_url": null},
+            "content": content, "created_at": Utc::now(), "edited_at": null,
+            "revision": 1, "created_order": 1, "mentions": mentions,
+            "mention_everyone": everyone, "mention_roles": roles,
+        }))
+        .unwrap()
+    }
+
+    /// GEL-207: with the switch on, `@everyone` and `@here` alone are no
+    /// mention, while `<@me>` and a role I hold still are; with it off
+    /// nothing changes.
+    #[test]
+    fn a_suppressed_crowd_mention_is_no_mention_and_a_personal_one_is() {
+        let me = Uuid::new_v4();
+        let (mine, theirs) = (Uuid::new_v4(), Uuid::new_v4());
+        let roles = Some(&[mine][..]);
+        let everyone = message("@everyone hallo", &[me], true, &[]);
+        let here = message("@here hallo", &[me], false, &[]);
+        let named = message(&format!("hallo <@{me}>"), &[me], false, &[]);
+        let shouted = message(
+            &format!("HALLO <@{}>", me.to_string().to_uppercase()),
+            &[me],
+            true,
+            &[],
+        );
+        let my_role = message("hallo <@&x>", &[me], false, &[mine]);
+        let their_role = message("@here und <@&y>", &[me], false, &[theirs]);
+        for crowd in [&everyone, &here, &their_role] {
+            assert!(!mentions_me(crowd, me, true, roles), "{}", crowd.content);
+            assert!(mentions_me(crowd, me, false, roles), "{}", crowd.content);
+        }
+        for personal in [&named, &shouted, &my_role] {
+            assert!(
+                mentions_me(personal, me, true, roles),
+                "{}",
+                personal.content
+            );
+            assert!(
+                mentions_me(personal, me, false, roles),
+                "{}",
+                personal.content
+            );
+        }
+        // `<@me>` the server did not count (in a code block, say) is none.
+        let unmeant = message(&format!("`<@{me}>`"), &[], false, &[]);
+        assert!(!mentions_me(&unmeant, me, true, roles));
+        assert!(!mentions_me(&unmeant, me, false, roles));
+        // My roles unknown: a role mention that reached me is personal.
+        assert!(mentions_me(&their_role, me, true, None));
+        assert!(!mentions_me(&everyone, me, true, None));
+        // A reply to my message (GEL-228) mentions me personally, next to
+        // `@here` too; one to someone else's, or one that left the mention
+        // off (I am not in `mentions`), does not.
+        let reply_to = |to: Uuid, mentions: &[Uuid]| {
+            let mut reply = message("@here stimmt", mentions, false, &[]);
+            reply.reply = Some(
+                serde_json::from_value(serde_json::json!({
+                    "id": Uuid::new_v4(), "deleted": false,
+                    "author": {"id": to, "name": "Ich"},
+                }))
+                .unwrap(),
+            );
+            reply
+        };
+        assert!(mentions_me(&reply_to(me, &[me]), me, true, roles));
+        assert!(!mentions_me(&reply_to(theirs, &[me]), me, true, roles));
+        assert!(!mentions_me(&reply_to(me, &[]), me, true, roles));
     }
 
     #[test]
@@ -838,5 +1414,108 @@ mod tests {
         assert!(sound_in_front(true, true, false, false, false));
         // The switch for the open conversation says nothing about others.
         assert!(!sound_in_front(false, true, true, false, false));
+    }
+
+    /// GEL-231: a reaction notice, as a direct message's would show on
+    /// this device.
+    mod reactions {
+        use super::*;
+        use gelabber_client::{Author, ReactionNotice};
+
+        const CHAT: Uuid = Uuid::from_u128(2);
+
+        fn device(in_front: bool, viewing: Option<Uuid>) -> LiveDevice {
+            LiveDevice {
+                toasts: true,
+                desktop: true,
+                in_front,
+                viewing,
+            }
+        }
+
+        #[test]
+        fn the_device_decides_as_for_a_direct_message() {
+            // In front on another conversation: the popup only.
+            assert_eq!(
+                reaction_decision(CHAT, device(true, None), false, false),
+                (true, false)
+            );
+            // In front on the conversation itself: nothing pops up.
+            assert_eq!(
+                reaction_decision(CHAT, device(true, Some(CHAT)), false, false),
+                (false, false)
+            );
+            // Out of front: the system notification, also for the
+            // conversation last shown.
+            assert_eq!(
+                reaction_decision(CHAT, device(false, Some(CHAT)), false, false),
+                (true, true)
+            );
+            // Another client of the account shows the conversation.
+            assert_eq!(
+                reaction_decision(CHAT, device(false, None), false, true),
+                (true, false)
+            );
+            // Do not disturb: nothing at all.
+            assert_eq!(
+                reaction_decision(CHAT, device(false, None), true, false),
+                (false, false)
+            );
+            assert_eq!(
+                reaction_decision(CHAT, device(true, None), true, false),
+                (false, false)
+            );
+            // The switches.
+            let off = LiveDevice {
+                toasts: false,
+                desktop: false,
+                ..device(false, None)
+            };
+            assert_eq!(reaction_decision(CHAT, off, false, false), (false, false));
+        }
+
+        fn notice(server: Option<Uuid>, others: u32) -> ReactionNotice {
+            ReactionNotice {
+                message: Uuid::from_u128(1),
+                channel: CHAT,
+                server,
+                emoji: "👍".into(),
+                from: Author {
+                    id: Uuid::from_u128(4),
+                    name: "Ada".into(),
+                    avatar_url: None,
+                },
+                others,
+                excerpt: "hallo zusammen".into(),
+                at: Utc::now(),
+            }
+        }
+
+        #[test]
+        fn the_text_says_who_and_hides_the_message_when_asked() {
+            assert_eq!(
+                reaction_text(false, &notice(None, 0)),
+                (
+                    "Ada hat mit 👍 auf deine Nachricht reagiert".into(),
+                    "hallo zusammen".into()
+                )
+            );
+            assert_eq!(
+                reaction_text(true, &notice(None, 2)),
+                (
+                    "Ada und 2 weitere haben mit 👍 auf deine Nachricht reagiert".into(),
+                    String::new()
+                )
+            );
+            let server = Uuid::from_u128(3);
+            assert_eq!(
+                reaction_path(&notice(Some(server), 0)),
+                format!("/s/{server}/c/{CHAT}?m={}", Uuid::from_u128(1))
+            );
+            assert_eq!(
+                reaction_path(&notice(None, 0)),
+                format!("/d/{CHAT}?m={}", Uuid::from_u128(1))
+            );
+        }
     }
 }

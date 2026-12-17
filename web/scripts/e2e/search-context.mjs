@@ -1,4 +1,4 @@
-/* global process, document, sessionStorage, localStorage, Event, console, setTimeout, Buffer, requestAnimationFrame, MessageChannel */
+/* global process, document, sessionStorage, localStorage, Event, console, setTimeout, Buffer, requestAnimationFrame, MessageChannel, getComputedStyle */
 // Local browser integration for scoped search navigation; no physical-device claim.
 import assert from "node:assert/strict";
 import { mkdir, writeFile } from "node:fs/promises";
@@ -257,7 +257,16 @@ try {
   // hidden list is in no accessibility tree, so `log` does not find it.
   const settleList = (offsetFromEnd, list = log) =>
     list.evaluate(async (el, offset) => {
-      const state = () => [el.scrollHeight, el.clientHeight, el.scrollTop];
+      // While the jump pills show, the list stops above them (GEL-213): a
+      // bottom margin shortens it and leaves its scroll position as it was.
+      // Its gap counts down to the bottom of that margin, which stays where
+      // it is when the pills come or go.
+      const state = () => [
+        el.scrollHeight,
+        el.clientHeight,
+        el.scrollTop,
+        parseFloat(getComputedStyle(el).marginBottom),
+      ];
       let still = 0;
       let last = state();
       // The composer may still be growing or shrinking (its animation) when
@@ -297,17 +306,21 @@ try {
           still = now.every((v, i) => v === last[i]) ? still + 1 : 0;
           last = now;
         }
-        const [height, visible, top] = last;
-        if (top !== placed || Math.abs(height - top - visible - offset) <= 2)
+        const [height, visible, top, pillSpace] = last;
+        if (
+          top !== placed ||
+          Math.abs(height - top - visible - pillSpace - offset) <= 2
+        )
           break;
       }
-      const [height, visible, top] = last;
+      const [height, visible, top, pillSpace] = last;
       return {
         held: still >= 5,
         height,
         visible,
         top,
-        gap: height - top - visible,
+        pillSpace,
+        gap: height - top - visible - pillSpace,
       };
     }, offsetFromEnd);
   await until(

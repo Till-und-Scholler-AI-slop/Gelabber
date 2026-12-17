@@ -35,7 +35,7 @@ pub use network::NetworkFault;
 pub use preview::{Preview, preview_detail};
 pub use store::{
     ChannelMessages, Notice, OpState, OutgoingFile, PendingMessage, SendError, SendStatus, Session,
-    SessionEnd, State, StoredSend, View, VoiceOccupant, VoiceSelf,
+    SessionEnd, State, StoredSend, Undo, View, VoiceOccupant, VoiceSelf,
 };
 
 /// Called whenever the state changes, so the interface repaints.
@@ -1042,6 +1042,83 @@ mod tests {
             notice.text(gelabber_i18n::Locale::En),
             "Maintenance tonight"
         );
+    }
+
+    /// `fr`/`mr` with `n` (GEL-242): someone asking or accepting is
+    /// announced once and the list read again. Without `n`, from someone
+    /// the account blocks, or a message request without its DM, nothing is
+    /// announced; the list is read again all the same.
+    #[test]
+    fn a_request_frame_announces_who_asked_or_accepted() {
+        let (url, seen) = recording_server("[]");
+        let client = Client::new(&url).unwrap();
+        let frame = |json: &str| {
+            let frame: ServerFrame = serde_json::from_str(json).unwrap();
+            client.on_gateway(GatewayEvent::Frame(frame));
+            settle(&client);
+        };
+        let arrived = || {
+            client.with_state(|s| {
+                s.request_arrived
+                    .iter()
+                    .map(|a| (a.seq, a.event, a.kind, a.user.name.clone()))
+                    .collect::<Vec<_>>()
+            })
+        };
+        let dm = uuid::Uuid::from_u128(0xd1);
+        frame(
+            r#"{"op":"fr","n":{"k":"incoming","u":{"id":"00000000-0000-0000-0000-00000000007c","name":"Jonas","avatar_url":null}}}"#,
+        );
+        frame(
+            r#"{"op":"mr","n":{"k":"accepted","u":{"id":"00000000-0000-0000-0000-00000000007d","name":"Mira","avatar_url":null},"c":"00000000-0000-0000-0000-0000000000d1"}}"#,
+        );
+        assert_eq!(
+            arrived(),
+            [
+                (
+                    1,
+                    RequestEvent::Incoming,
+                    store::RequestKind::Friend,
+                    "Jonas".to_owned()
+                ),
+                (
+                    2,
+                    RequestEvent::Accepted,
+                    store::RequestKind::Message { channel: dm },
+                    "Mira".to_owned()
+                ),
+            ]
+        );
+        let mut reads = seen.lock().clone();
+        reads.sort();
+        // Accepted, the DM is an ordinary one: the DM list follows.
+        assert_eq!(
+            reads,
+            [
+                "GET /api/dms HTTP/1.1",
+                "GET /api/dms/requests HTTP/1.1",
+                "GET /api/friends HTTP/1.1",
+            ]
+        );
+
+        client.write(|s| {
+            s.blocks = Some(vec![BlockedUser {
+                id: uuid::Uuid::from_u128(0x7e),
+                name: "Kai".into(),
+                avatar_url: None,
+                created_at: chrono::Utc::now(),
+            }])
+        });
+        frame(
+            r#"{"op":"fr","n":{"k":"incoming","u":{"id":"00000000-0000-0000-0000-00000000007e","name":"Kai","avatar_url":null}}}"#,
+        );
+        frame(
+            r#"{"op":"mr","n":{"k":"incoming","u":{"id":"00000000-0000-0000-0000-00000000007c","name":"Jonas","avatar_url":null}}}"#,
+        );
+        frame(r#"{"op":"fr"}"#);
+        frame(r#"{"op":"mr"}"#);
+        assert_eq!(arrived().len(), 2, "{:?}", arrived());
+        assert_eq!(seen.lock().len(), 3 + 4, "{:?}", seen.lock());
     }
 
     /// `om` (GEL-191): a new official message is announced once and the

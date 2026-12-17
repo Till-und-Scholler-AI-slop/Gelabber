@@ -2,12 +2,15 @@
 // to post a chat row for that (`live_started`); without the row, this gives
 // the same popup, system notification and cue, but no row and no unread dot.
 // It follows the message switches (toasts, desktop notifications, the message
-// cue), the voice channel's mute and level as its chat does (else its
-// server's), and never sounds into a deafened call.
-// useLiveNotices.ts feeds it the gateway's voice frames.
+// cue) and the voice channel's mute as its chat does (else its server's).
+// Whether Lives are announced at all is a choice of its own (GEL-235): the
+// server's switch, else the account's at the level "all" (`liveWanted`). One
+// notice per person and server in half an hour, and never into a deafened
+// call. useLiveNotices.ts feeds it the gateway's voice frames.
 
 import {
   conversationSetting,
+  settingOf,
   type NotificationSetting,
 } from "../messages/notificationSettings.ts";
 import {
@@ -15,7 +18,7 @@ import {
   createNotificationPacing,
   messageNotificationDecision,
 } from "../messages/notify.ts";
-import { wantsNotification } from "../messages/notifyLevel.ts";
+import { isMuted, type NotifyLevel } from "../messages/notifyLevel.ts";
 import type { MessageToast } from "../messages/toasts.ts";
 import type { MessageNotification } from "../pwa/notifications.ts";
 import { can } from "../servers/permissions.ts";
@@ -25,9 +28,13 @@ import { translate } from "../i18n/catalog.ts";
 import { voice as texts } from "../i18n/catalogs/voice.ts";
 import { liveSentence } from "./roomSummary.ts";
 
-/** Once per person and voice channel until they have been off Live there
- * this long, as the server held its chat notice. */
-export const LIVE_NOTICE_COOLDOWN_MS = 10 * 60_000;
+/** One notice per person and server in this long (GEL-235), a Live in
+ * another voice channel of that server too. The server holds its push
+ * (`push-live`) and the desktop app its notice as long. */
+export const LIVE_NOTICE_WINDOW_MS = 30 * 60_000;
+/** A Live back this soon after its end is the same one, as when a
+ * reconnect drops and restarts it. */
+export const LIVE_RESTART_COOLDOWN_MS = 10 * 60_000;
 /** The server sends a roster and a start event in either order: a Live the
  * roster showed only this recently is still new to the event. */
 export const LIVE_ROSTER_GRACE_MS = 5_000;
@@ -41,13 +48,13 @@ type Seen = {
 };
 
 /**
- * Which start events begin a Live worth a notice on this device: not one it
- * already knows of (from an event or a roster), and not one back within the
- * cooldown after its end, as when a reconnect drops and restarts it. A Live
- * this device only ever saw in a roster (opened while it ran) is never new.
+ * Which start events begin a new Live on this device: not one it already
+ * knows of (from an event or a roster), and not one back within the cooldown
+ * after its end, as when a reconnect drops and restarts it. A Live this
+ * device only ever saw in a roster (opened while it ran) is never new.
  */
 export function createLiveStarts(
-  cooldownMs = LIVE_NOTICE_COOLDOWN_MS,
+  cooldownMs = LIVE_RESTART_COOLDOWN_MS,
   graceMs = LIVE_ROSTER_GRACE_MS,
 ) {
   const servers = new Map<string, Map<string, Seen>>();
@@ -133,43 +140,65 @@ export type LiveDevice = {
   doNotDisturb?: boolean;
 };
 
-type LiveSetting = Pick<NotificationSetting, "level" | "muted" | "muted_until">;
+/** What a Live in a voice channel follows: whether Lives are announced
+ * there (`liveWanted`), and the mute. */
+export type LiveSetting = Pick<NotificationSetting, "muted" | "muted_until"> & {
+  live: boolean;
+};
 
-/** The level and mute a Live in `channelId` follows (GEL-512): those of
- * the voice channel, as for a message of its chat, else its server's
- * level; muted while the channel's or the server's mute holds at `now`.
- * Settings not loaded yet: none of either. */
+/**
+ * Whether a server's Lives are announced, mutes aside (GEL-235): its own
+ * choice (`live`), whatever the level; else the account's switch, and then
+ * at the level "all" only, as a message that names nobody. With no choice
+ * made anywhere, as before the switches. The server's push and the desktop
+ * app decide the same.
+ */
+export function liveWanted(
+  own: boolean | null,
+  account: boolean,
+  level: NotifyLevel,
+): boolean {
+  return own ?? (account && level === "all");
+}
+
+/** The setting a Live in `channelId` follows: the server's own Live choice,
+ * else `account` (the account's `live_notices`) at the level of the voice
+ * channel, as for a message of its chat (GEL-512), else its server's, else
+ * the server's default (GEL-203); muted while the channel's or the server's
+ * mute holds at `now`. Settings not loaded yet: no choice, level or mute. */
 export function liveNoticeSetting(
   settings: readonly NotificationSetting[] | undefined,
-  serverId: string,
+  server: { id: string; defaultLevel: NotifyLevel },
   channelId: string,
+  account: boolean,
   now: number,
 ): LiveSetting {
-  return (
-    conversationSetting(settings, channelId, serverId, now) ?? {
-      level: null,
-      muted: false,
-      muted_until: null,
-    }
-  );
+  const effective = conversationSetting(settings, channelId, server, now);
+  return {
+    live: liveWanted(
+      settingOf(settings, "server", server.id).live,
+      account,
+      effective?.level ?? "all",
+    ),
+    muted: effective?.muted ?? false,
+    muted_until: effective?.muted_until ?? null,
+  };
 }
 
 /**
  * Whether a new Live is announced here, and how. Not my own, and not in the
  * voice channel I sit in (on this device or another): the stage shows it
- * there. Only for a voice channel of the server I may join. The voice
- * channel's setting decides, else its server's (`liveNoticeSetting`); a
- * Live mentions nobody, so it is announced at the level "all" only, as a
- * message of that voice channel's chat that names nobody. The toast and the
- * system notification then follow the rules of a message in that voice
- * channel.
+ * there. Only for a voice channel of the server I may join, with Lives
+ * wanted there and neither the voice channel nor the server muted
+ * (`liveNoticeSetting`). The toast and the system notification then follow
+ * the rules of a message in that voice channel.
  */
 export function liveNoticeDecision(input: {
   start: LiveStart;
   me: string;
   here: boolean;
   server: Pick<ServerDetail, "role" | "permissions" | "channels"> | undefined;
-  /** My setting for that voice channel (`liveNoticeSetting`). */
+  /** My setting for Lives in that voice channel (`liveNoticeSetting`). */
   setting: LiveSetting;
   /** Server clock, for a mute with an end. */
   now: number;
@@ -182,9 +211,7 @@ export function liveNoticeDecision(input: {
     (channel) => channel.id === start.channelId && channel.kind === "voice",
   );
   if (!voice || !can(server, "join_voice")) return none;
-  const level = { ...setting, level: setting.level ?? undefined };
-  if (!wantsNotification(level, { dm: false, mentioned: false }, input.now))
-    return none;
+  if (!setting.live || isMuted(setting, input.now)) return none;
   return messageNotificationDecision({
     toastEnabled: device.toasts,
     desktopEnabled: device.desktop,
@@ -236,23 +263,27 @@ export function liveNotificationText(
   };
 }
 
-/** What outlives one listener: the known Lives and the cue's pacing. */
+/** What outlives one listener: the known Lives, the notices per person and
+ * server (`LIVE_NOTICE_WINDOW_MS`) and the cue's pacing. */
 export function createLiveNoticeMemory() {
-  return { starts: createLiveStarts(), sound: createNotificationPacing() };
+  return {
+    starts: createLiveStarts(),
+    notices: createNotificationPacing(LIVE_NOTICE_WINDOW_MS),
+    sound: createNotificationPacing(),
+  };
 }
 export type LiveNoticeMemory = ReturnType<typeof createLiveNoticeMemory>;
 
 export type LiveNoticeDeps = {
   me: string;
-  /** Local clock, for the cooldown, the cue's pacing and the notification's
-   * id. */
+  /** Local clock, for the cooldown, the notice's window, the cue's pacing
+   * and the notification's id. */
   now: () => number;
   /** Server clock, for mutes and the notification's time. */
   serverNow: () => number;
   /** The server's detail, from the cache or fetched. */
   server: (serverId: string) => Promise<ServerDetail | undefined>;
-  /** The level and mute for a Live in that voice channel
-   * (`liveNoticeSetting`). */
+  /** The setting for a Live in that voice channel (`liveNoticeSetting`). */
   setting: (serverId: string, channelId: string) => LiveSetting;
   /** I sit in that voice channel, here or on another device. */
   here: (serverId: string, channelId: string) => boolean;
@@ -300,6 +331,10 @@ export function createLiveNotices(
     if (!decision.toast && !decision.desktop) return;
     const voice = server.channels.find((c) => c.id === start.channelId);
     if (!voice) return;
+    // Taken only by a notice: a Live kept quiet (muted, not wanted) leaves
+    // the next one of that person free.
+    if (!memory.notices.take(`${start.serverId} ${start.userId}`, heard))
+      return;
     const member = server.members.find((m) => m.user_id === start.userId);
     const author = member?.name ?? translate(texts, "people.someone");
     const text = liveText(author, voice.name);
@@ -327,14 +362,14 @@ export function createLiveNotices(
         channelId: start.channelId,
         // Every window hears the start, and only one may announce it. A
         // voice frame carries no id or time to agree on (it is not
-        // sequenced), so the windows agree on the cooldown window it came
-        // in; two notices of one person there are a cooldown apart, never in
-        // one. Taken by the local clock as the frame comes: the windows that
-        // share notifications share that clock, while each guesses the
-        // server's to the second and may have to fetch the server's detail
-        // first. Only frames a moment apart across the edge of that window
-        // still get two ids.
-        messageId: `live:${start.userId}:${Math.floor(heard / LIVE_NOTICE_COOLDOWN_MS)}`,
+        // sequenced), so the windows agree on the person, the server and
+        // the notice window it came in; two notices of one person there are
+        // a window apart, never in one. Taken by the local clock as the
+        // frame comes: the windows that share notifications share that
+        // clock, while each guesses the server's to the second and may have
+        // to fetch the server's detail first. Only frames a moment apart
+        // across the edge of that window still get two ids.
+        messageId: `live:${start.serverId}:${start.userId}:${Math.floor(heard / LIVE_NOTICE_WINDOW_MS)}`,
         createdAt: new Date(at).toISOString(),
         path: conversationPath(false, start.serverId, start.channelId),
         user: deps.me,

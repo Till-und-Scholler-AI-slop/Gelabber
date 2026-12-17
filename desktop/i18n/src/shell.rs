@@ -53,10 +53,6 @@ crate::strings! {
     presence_mode_dnd = "Nicht stören" | "Do not disturb";
     presence_mode_invisible = "Unsichtbar" | "Invisible";
     presence_mode_for = "Wie lange?" | "For how long?";
-    presence_mode_duration_h1 = "1 Stunde" | "1 hour";
-    presence_mode_duration_h8 = "8 Stunden" | "8 hours";
-    presence_mode_duration_h24 = "24 Stunden" | "24 hours";
-    presence_mode_duration_forever = "Bis ich es ändere" | "Until I change it";
     presence_mode_hint_dnd = "Keine Töne, Hinweise und Pushes. Ungelesenes zählt weiter."
         | "No sounds, pop-ups or pushes. Unread messages still count.";
     presence_mode_hint_invisible = "Andere sehen dich offline. In einem Sprachkanal sieht dich jeder, der den Kanal sieht."
@@ -76,10 +72,16 @@ crate::strings! {
     row_menu_mark_read = "Als gelesen markieren" | "Mark as read";
     row_menu_mark_all_dms_read = "Alle Direktnachrichten als gelesen markieren"
         | "Mark all direct messages as read";
+    /// Every conversation, from the DM button's menu and the quick
+    /// switcher (GEL-225).
+    mark_everything_read = "Alles als gelesen markieren" | "Mark everything as read";
     row_menu_not_marked_read = "Nicht als gelesen markiert." | "Not marked as read.";
     row_menu_unmute = "Stummschaltung aufheben" | "Unmute";
     row_menu_mute = "Stummschalten" | "Mute";
-    row_menu_notifications = "Benachrichtigungen" | "Notifications";
+    /// A channel muted through its server (GEL-199).
+    row_menu_unmute_server = "Server-Stummschaltung aufheben" | "Unmute server";
+    /// The level submenu; its second line names the level that holds.
+    row_menu_notify_about = "Benachrichtigen bei" | "Notify me about";
     row_menu_unmute_chat = "Chat-Stummschaltung aufheben" | "Unmute chat";
     row_menu_mute_chat = "Chat stummschalten" | "Mute chat";
     row_menu_chat_notifications = "Chat-Benachrichtigungen" | "Chat notifications";
@@ -88,6 +90,18 @@ crate::strings! {
     row_menu_edit_category = "Kategorie bearbeiten" | "Edit category";
     row_menu_edit_channel = "Kanal bearbeiten" | "Edit channel";
     row_menu_join = "Beitreten" | "Join";
+
+    /// The inbox (GEL-221): the account's mentions and its unread
+    /// conversations across servers and DMs.
+    inbox_title = "Posteingang" | "Inbox";
+    inbox_tab_mentions = "Erwähnungen" | "Mentions";
+    inbox_tab_unread = "Ungelesen" | "Unread";
+    inbox_mentions_empty = "Keine Erwähnungen in den letzten 30 Tagen."
+        | "No mentions in the last 30 days.";
+    inbox_mentions_failed = "Die Erwähnungen konnten nicht geladen werden."
+        | "The mentions could not be loaded.";
+    inbox_unread_empty = "Keine ungelesenen Nachrichten." | "No unread messages.";
+    inbox_remove_filter = "Filter entfernen" | "Remove filter";
 
     switcher_dm_detail = "Direktnachricht" | "Direct message";
     switcher_server_detail = "Server" | "Server";
@@ -104,9 +118,12 @@ crate::strings! {
     keys_enter = "Eingabe" | "Enter";
     keys_home = "Pos1" | "Home";
     keys_end = "Ende" | "End";
+    keys_page_up = "Bild ↑" | "Page Up";
+    keys_page_down = "Bild ↓" | "Page Down";
 
     shortcuts_title = "Tastenkürzel" | "Keyboard shortcuts";
     shortcuts_general = "Allgemein" | "General";
+    shortcuts_inbox = "Posteingang öffnen" | "Open inbox";
     shortcuts_switcher = "Server, Kanal oder Unterhaltung öffnen"
         | "Open a server, channel or conversation";
     shortcuts_search = "In der Unterhaltung suchen" | "Search the conversation";
@@ -114,6 +131,8 @@ crate::strings! {
     shortcuts_channel = "Vorheriger oder nächster Kanal" | "Previous or next channel";
     shortcuts_unread_channel = "Vorheriger oder nächster ungelesener Kanal"
         | "Previous or next unread channel";
+    shortcuts_mention_channel = "Vorheriger oder nächster Kanal mit Erwähnung"
+        | "Previous or next channel with a mention";
     shortcuts_server = "Vorheriger oder nächster Server" | "Previous or next server";
     shortcuts_escape = "Schließen, sonst Unterhaltung als gelesen markieren"
         | "Close, otherwise mark the conversation as read";
@@ -126,6 +145,8 @@ crate::strings! {
     shortcuts_message_back = "Zurück zur Nachricht" | "Back to the message";
     shortcuts_message_ends = "Erste oder letzte geladene Nachricht" | "First or last loaded message";
     shortcuts_messages_leave = "Liste verlassen" | "Leave the list";
+    shortcuts_first_unread = "Zur ersten ungelesenen Nachricht" | "Jump to the first unread message";
+    shortcuts_latest = "Zur neuesten Nachricht" | "Jump to the newest message";
     shortcuts_voice = "Im Sprachkanal" | "In a voice channel";
     shortcuts_mute = "Stummschaltung ein oder aus" | "Mute on or off";
     shortcuts_deafen = "Taubschaltung ein oder aus" | "Deafen on or off";
@@ -144,7 +165,6 @@ crate::strings! {
 
     server_menu_muted = "Stummgeschaltet" | "Muted";
     server_menu_invite = "Leute einladen" | "Invite people";
-    server_menu_notifications = "Benachrichtigungen…" | "Notifications…";
     server_menu_create_channel = "Kanal erstellen" | "Create channel";
     server_menu_create_category = "Kategorie erstellen" | "Create category";
     server_menu_settings = "Servereinstellungen" | "Server settings";
@@ -159,6 +179,10 @@ crate::strings! {
     channels_no_view = "Keine deiner Rollen erlaubt dir, Kanäle zu sehen. Frag jemanden, der den Server verwaltet."
         | "None of your roles lets you view channels. Ask someone who manages the server.";
     channels_empty_category = "Leer" | "Empty";
+    /// The bar at an edge of the channel list: unread channels lie beyond
+    /// it, with a mention or without (GEL-213).
+    channels_new_messages = "Neue Nachrichten" | "New messages";
+    channels_new_mentions = "Neue Erwähnungen" | "New mentions";
     channels_key_hint_actions = "Pfeiltasten hoch und runter wechseln zwischen den Einträgen, links und rechts zwischen einem Eintrag und seinen Aktionen. Pos1 und Ende springen an den Anfang und das Ende der Zeile."
         | "The up and down arrow keys move between entries, left and right between an entry and its actions. Home and End jump to the start and end of the row.";
     channels_key_hint = "Pfeiltasten hoch und runter wechseln zwischen den Einträgen."
@@ -324,6 +348,15 @@ pub fn presence_mode_until(mode: &str, when: &str) -> String {
     }
 }
 
+/// "Stumm über Wohnzimmer": why a channel is silent while its server is
+/// muted (web `rowMenu.mutedThrough`, GEL-199).
+pub fn row_menu_muted_through(server: &str) -> String {
+    match get() {
+        Locale::De => format!("Stumm über {server}"),
+        Locale::En => format!("Muted through {server}"),
+    }
+}
+
 /// "Kategorie {name}": a category's row menu.
 pub fn row_menu_category_label(name: &str) -> String {
     match get() {
@@ -411,6 +444,48 @@ pub fn channel_join_label(name: &str) -> String {
         Locale::De => format!("{name} beitreten"),
         Locale::En => format!("Join {name}"),
     }
+}
+
+/// The inbox's filter chip: only the unread of one server (GEL-221).
+pub fn inbox_only(server: &str) -> String {
+    match get() {
+        Locale::De => format!("Nur {server}"),
+        Locale::En => format!("Only {server}"),
+    }
+}
+
+/// An unread conversation's "Als gelesen markieren" in the inbox, as a
+/// screen reader hears it.
+pub fn inbox_mark_read(name: &str) -> String {
+    match get() {
+        Locale::De => format!("{name} als gelesen markieren"),
+        Locale::En => format!("Mark {name} as read"),
+    }
+}
+
+/// An unread conversation's count in the inbox; the server counts up to
+/// 100.
+pub fn inbox_unread_count(count: u64) -> String {
+    let n = crate::intl::count(count);
+    match (get(), count > 99) {
+        (Locale::De, true) => "Mehr als 99 ungelesene Nachrichten".into(),
+        (Locale::En, true) => "More than 99 unread messages".into(),
+        (Locale::De, false) => plural(
+            count,
+            format!("{n} ungelesene Nachricht"),
+            format!("{n} ungelesene Nachrichten"),
+        ),
+        (Locale::En, false) => plural(
+            count,
+            format!("{n} unread message"),
+            format!("{n} unread messages"),
+        ),
+    }
+}
+
+/// The rail's inbox button with its shortcut, as its tooltip names it.
+pub fn rail_inbox_tip() -> String {
+    format!("{} ({}+I)", inbox_title(), keys_ctrl())
 }
 
 /// A server icon's mention badge.
@@ -657,5 +732,30 @@ pub fn preview_as(role: &str) -> String {
     match get() {
         Locale::De => format!("Vorschau als {role}"),
         Locale::En => format!("Preview as {role}"),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The inbox's words (GEL-221), the same as the web client's.
+    #[test]
+    fn the_inbox_says_its_counts_and_filter() {
+        let _de = crate::on_this_thread(Locale::De);
+        assert_eq!(inbox_only("Wohnzimmer"), "Nur Wohnzimmer");
+        assert_eq!(inbox_mark_read("#spiele"), "#spiele als gelesen markieren");
+        assert_eq!(inbox_unread_count(1), "1 ungelesene Nachricht");
+        assert_eq!(inbox_unread_count(12), "12 ungelesene Nachrichten");
+        assert_eq!(
+            inbox_unread_count(100),
+            "Mehr als 99 ungelesene Nachrichten"
+        );
+        assert_eq!(rail_inbox_tip(), "Posteingang (Strg+I)");
+        let _en = crate::on_this_thread(Locale::En);
+        assert_eq!(inbox_only("Home"), "Only Home");
+        assert_eq!(inbox_mark_read("#games"), "Mark #games as read");
+        assert_eq!(inbox_unread_count(1), "1 unread message");
+        assert_eq!(rail_inbox_tip(), "Inbox (Ctrl+I)");
     }
 }

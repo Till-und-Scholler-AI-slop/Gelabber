@@ -1,6 +1,7 @@
 //! The quick switcher (components/QuickSwitcher.tsx, quickSwitch.ts):
-//! every server, channel and DM by typing part of its name, unread first;
-//! and the shortcut sheet (`ShortcutSheet`, shellShortcuts.ts).
+//! every server, channel and DM by typing part of its name, unread first,
+//! and "Alles als gelesen markieren" (GEL-225); and the shortcut sheet
+//! (`ShortcutSheet`, shellShortcuts.ts).
 
 use egui::{Rect, Stroke, StrokeKind, Ui, Vec2, pos2};
 use gelabber_client::{Badge, ChannelKind};
@@ -15,7 +16,7 @@ use crate::route::Route;
 use crate::screens::shell::{channel_sidebar, common, state};
 use crate::text::{self, Block, TextStyle};
 use crate::theme::{Theme, corner};
-use crate::widgets::{Modal, hairline_h};
+use crate::widgets::{Button, Modal, hairline_h};
 
 #[derive(Default)]
 pub struct Switcher {
@@ -197,7 +198,9 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx, s: &mut Switcher) -> bool {
     let theme = Theme::of(&ctx);
     let rows: Vec<Row> = ranked.iter().map(|e| row_of(e, &theme)).collect();
     let empty = shell::switcher_empty(s.picker.query.trim());
+    let unread = app.client.with_state(super::notify::anything_unread);
     let mut picked = None;
+    let mut everything = false;
     let output = Modal::new("quick-switcher", shell::switcher_title()).show(
         &ctx,
         |ui| {
@@ -215,12 +218,28 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx, s: &mut Switcher) -> bool {
             );
             // The hint: body gap 20 + margin-top 12.
             ui.add_space(32.0);
-            text::label(ui, shell::switcher_hint(), text::META, theme.c.muted);
+            ui.horizontal(|ui| {
+                text::label(ui, shell::switcher_hint(), text::META, theme.c.muted);
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    everything = ui
+                        .add(
+                            Button::new(shell::mark_everything_read())
+                                .small()
+                                .ghost()
+                                .disabled(!unread),
+                        )
+                        .clicked();
+                });
+            });
         },
         None,
     );
     if let Some(i) = picked {
         go(ui, app, ranked[i].target);
+        return false;
+    }
+    if everything {
+        super::notify::mark_everything_read(app.client);
         return false;
     }
     !output.close_requested
@@ -277,12 +296,17 @@ pub fn shortcut_groups(push_to_talk: Option<&str>) -> Vec<(&'static str, Vec<Sho
             shell::shortcuts_general(),
             vec![
                 (keys(&[ctrl, "K"]), shell::shortcuts_switcher()),
+                (keys(&[ctrl, "I"]), shell::shortcuts_inbox()),
                 (keys(&[ctrl, "F"]), shell::shortcuts_search()),
                 (keys(&[ctrl, alt, "S"]), shell::shortcuts_channel_list()),
                 (keys(&[alt, "↑ / ↓"]), shell::shortcuts_channel()),
                 (
                     keys(&[alt, shift, "↑ / ↓"]),
                     shell::shortcuts_unread_channel(),
+                ),
+                (
+                    keys(&[ctrl, alt, shift, "↑ / ↓"]),
+                    shell::shortcuts_mention_channel(),
                 ),
                 (keys(&[ctrl, alt, "↑ / ↓"]), shell::shortcuts_server()),
                 // Whatever is open takes Esc first (chat `overlay_open`).
@@ -308,6 +332,16 @@ pub fn shortcut_groups(push_to_talk: Option<&str>) -> Vec<(&'static str, Vec<Sho
                     shell::shortcuts_message_ends(),
                 ),
                 (keys(&["Tab"]), shell::shortcuts_messages_leave()),
+                // The conversation's own (chat `conversation_key`, GEL-213).
+                (
+                    keys(&[shift, shell::keys_page_up()]),
+                    shell::shortcuts_first_unread(),
+                ),
+                (
+                    keys(&[shift, shell::keys_page_down()]),
+                    shell::shortcuts_latest(),
+                ),
+                (keys(&[ctrl, shell::keys_end()]), shell::shortcuts_latest()),
             ],
         ),
     ]
@@ -481,6 +515,29 @@ mod tests {
                 .iter()
                 .any(|(k, _)| k.join("+") == "Strg+Umschalt+S")
         );
+        // GEL-221: the inbox right after the switcher.
+        let first: Vec<String> = groups[0]
+            .1
+            .iter()
+            .take(2)
+            .map(|(k, _)| k.join("+"))
+            .collect();
+        assert_eq!(first, ["Strg+K", "Strg+I"]);
+        assert_eq!(groups[0].1[1].1, "Posteingang öffnen");
+        // GEL-213: the mention step right after the unread one.
+        let general: Vec<(String, &str)> =
+            groups[0].1.iter().map(|(k, l)| (k.join("+"), *l)).collect();
+        let unread = general
+            .iter()
+            .position(|(k, _)| k == "Alt+Umschalt+↑ / ↓")
+            .expect("the unread step");
+        assert_eq!(
+            general[unread + 1],
+            (
+                "Strg+Alt+Umschalt+↑ / ↓".to_owned(),
+                "Vorheriger oder nächster Kanal mit Erwähnung"
+            )
+        );
         let with_ptt = shortcut_groups(Some("F"));
         assert!(
             with_ptt[1]
@@ -515,6 +572,9 @@ mod tests {
                     ("← / Esc".into(), "Zurück zur Nachricht"),
                     ("Pos1 / Ende".into(), "Erste oder letzte geladene Nachricht"),
                     ("Tab".into(), "Liste verlassen"),
+                    ("Umschalt+Bild ↑".into(), "Zur ersten ungelesenen Nachricht"),
+                    ("Umschalt+Bild ↓".into(), "Zur neuesten Nachricht"),
+                    ("Strg+Ende".into(), "Zur neuesten Nachricht"),
                 ]
             )
         );
@@ -532,6 +592,9 @@ mod tests {
                     ("← / Esc".into(), "Back to the message"),
                     ("Home / End".into(), "First or last loaded message"),
                     ("Tab".into(), "Leave the list"),
+                    ("Shift+Page Up".into(), "Jump to the first unread message"),
+                    ("Shift+Page Down".into(), "Jump to the newest message"),
+                    ("Ctrl+End".into(), "Jump to the newest message"),
                 ]
             )
         );

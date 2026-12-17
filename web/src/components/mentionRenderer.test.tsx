@@ -67,6 +67,12 @@ describe("mentions in markdown", () => {
       'title="Alle, die gerade online waren"',
     );
   });
+
+  it("does not count the author a reply mentioned as reached by @here (GEL-228)", () => {
+    // @here went out as text; the reply mentioned Bob, whom it answers.
+    const reply = { everyone: false, mentions: [BOB], replied: BOB };
+    expect(render("@here", reply, BOB)).toBe("<span><span>@here</span></span>");
+  });
 });
 
 describe("role mentions in markdown (GEL-107)", () => {

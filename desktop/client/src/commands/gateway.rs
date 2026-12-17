@@ -118,11 +118,10 @@ impl Client {
                     let removed = s.apply_event(&event);
                     let me = s.me().map(|u| u.id);
                     // Server-topic `c` events are member joins and leaves,
-                    // not messages.
-                    let created = (event.t == EventKind::C && event.c.is_some())
-                        .then(|| event.message())
-                        .flatten()
-                        .filter(|m| Some(m.author.id) != me)
+                    // not messages. An edit that mentions me for the first
+                    // time pops up as a new mention (GEL-217).
+                    let created = me
+                        .and_then(|me| event.announced(me))
                         // Someone blocked raises nothing, not even a
                         // mention (#565).
                         .filter(|m| !s.blocks_user(m.author.id));
@@ -241,8 +240,8 @@ impl Client {
             ServerFrame::JoinRequests { s, n } => self.write(|st| st.set_join_requests(s, n)),
             ServerFrame::Flags { s, n } => self.write(|st| st.set_flags(s, n)),
             ServerFrame::ReportHandled { n } => self.report_handled(n),
-            ServerFrame::Friends => self.load_friends(),
-            ServerFrame::MessageRequests => self.load_dm_requests(),
+            ServerFrame::Friends { n } => self.friends_changed(n),
+            ServerFrame::MessageRequests { n } => self.dm_requests_changed(n),
             ServerFrame::Blocks => self.blocks_changed(),
             ServerFrame::Notifiers { front, native } => {
                 self.write(|s| s.notifiers = Notifiers { front, native });
@@ -251,6 +250,7 @@ impl Client {
             ServerFrame::OperatorNotice => self.load_notice(),
             ServerFrame::OperatorMessages { m } => self.operator_messages_changed(m),
             ServerFrame::OperatorCounts => self.write(|s| s.operator_changes += 1),
+            ServerFrame::Reaction(notice) => self.write(|s| s.reaction_arrive(notice)),
             ServerFrame::VoiceMoved { .. } => self.voice_moved(),
             ServerFrame::VoiceRemoved { s, c, to } => self.voice_removed(s, c, to),
             _ => {}

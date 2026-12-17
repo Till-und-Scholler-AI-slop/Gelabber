@@ -45,6 +45,22 @@ pub fn paragraph(ui: &mut Ui, s: &str, style: TextStyle, color: Color32, width: 
 /// `.settings-hint`: 12px/1.5 muted.
 pub const HINT: TextStyle = text::META.line_height(1.5);
 
+/// `.settings-link` on a line of its own, in the hint's size: a way to
+/// another place in the settings. True when it was clicked.
+pub fn link_line(ui: &mut Ui, id: &str, label: &str) -> bool {
+    let accent = Theme::of(ui.ctx()).c.accent_text;
+    let rich = text::Rich::new(HINT).push(label, HINT, accent).layout(ui);
+    let top = ui.cursor().min;
+    text::show(ui, &rich);
+    let Some(r) = rich.section_rect(top, 0) else {
+        return false;
+    };
+    // Underlined 2px under the baseline, not at the line box.
+    crate::widgets::link::underline(ui.painter(), HINT, r.top(), r.left(), r.right(), accent);
+    crate::widgets::Link::interact(ui, r, Id::unique(("gelabber-settings-link", id)), label)
+        .clicked()
+}
+
 /// The `.lr-channel-header h1`: 650 15px, letter-spacing −0.1px.
 pub const HEADER: TextStyle = TextStyle::new(15.0, 650.0, 1.5).tracking(-0.1 / 15.0);
 

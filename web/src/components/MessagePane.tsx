@@ -31,6 +31,13 @@ import {
   useMarkRead,
   useReadState,
 } from "../messages/readState.ts";
+import { useUnreadHeld } from "../messages/unreadHold.ts";
+import { useQueryClient } from "@tanstack/react-query";
+import { scopeGeneration, useUserId } from "../auth/scope.ts";
+import { serverKeys } from "../servers/queries.ts";
+import type { Server } from "../servers/types.ts";
+import { notifications } from "../i18n/catalogs/notifications.ts";
+import { confirmWithUndo } from "./confirmedActions.ts";
 import { useSession } from "../auth/session.ts";
 import { useLocalDay } from "../lib/localDay.ts";
 import { arrivals, type Arrival } from "../messages/arrivals.ts";
@@ -103,13 +110,17 @@ import { common } from "../i18n/catalogs/common.ts";
 import { useMessageScroll } from "./useMessageScroll.ts";
 import { useMessageListKeys } from "./messageListKeys.ts";
 import { useDebouncedValue } from "./useDebouncedValue.ts";
-import { isMac, keyNames, searchKey } from "./shellShortcuts.ts";
+import { isMac, keyNames, paneJump, searchKey } from "./shellShortcuts.ts";
+import { holdsText } from "./composerFocus.ts";
 
 const NO_MEMBERS: readonly MentionMember[] = [];
 const NO_ROLES: readonly MentionRole[] = [];
 const NO_PLACES: readonly Place[] = [];
 // The key names follow the language, so they are read at render time.
 const mac = isMac();
+/** Where "Neu" stands, to compare two marks. */
+const markKey = (mark: ReadMark | null) =>
+  mark === null ? null : "id" in mark ? mark.id : mark.since;
 
 export function MessagePane({
   title,
@@ -306,15 +317,33 @@ export function MessagePane({
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
   }, []);
-  // Esc marks this conversation read, Shift+Esc its whole server (#245).
-  // Only an Esc nothing else used: a dialog, a menu, the search, an edit
-  // or the mention list closing takes it first.
+  // Esc marks this conversation read, Shift+Esc its whole server (#245),
+  // which says so with "Rückgängig" (GEL-225). Only an Esc nothing else
+  // used: a dialog, a menu, the search, an edit or the mention list
+  // closing takes it first.
   const markManyRead = useMarkManyRead();
+  // The server's name for the notice, read when it is needed: a pane that
+  // watched the server list would render again whenever it arrives.
+  const queryClient = useQueryClient();
+  const userId = useUserId();
   const markReadNow = (server = false) => {
     const serverId = notify?.serverId;
-    void markManyRead(
-      server && serverId ? { server: serverId } : { channel: channelId },
-    ).catch(() => {});
+    if (!server || !serverId) {
+      void markManyRead({ channel: channelId }).catch(() => {});
+      return;
+    }
+    const name = queryClient
+      .getQueryData<Server[]>(serverKeys.list(userId, scopeGeneration()))
+      ?.find((row) => row.id === serverId)?.name;
+    void markManyRead({ server: serverId })
+      .then((undo) => {
+        if (name)
+          confirmWithUndo(
+            translate(notifications, "done.markedRead", { name }),
+            undo,
+          );
+      })
+      .catch(() => {});
   };
   const markByKey = useEffectEvent((server: boolean) => markReadNow(server));
   useEffect(() => {
@@ -353,6 +382,12 @@ export function MessagePane({
     setUnreadCount(mark ? (readRow?.unread_count ?? null) : null);
   }
   if (unreadCount !== null && readRow?.unread_count === 0) setUnreadCount(null);
+  // Marked unread here (GEL-225): "Neu" moves to where it is unread now.
+  const held = useUnreadHeld(channelId);
+  if (held && readRow && newAfter !== undefined) {
+    const mark = readMarkOf(readRow, readRow.unread_count);
+    if (markKey(mark) !== markKey(newAfter)) setNewAfter(mark);
+  }
   // Whether the list opened at the first unread row rather than the end.
   const [openedAtUnread, setOpenedAtUnread] = useState(false);
   const [unreadJump, setUnreadJump] = useState(0);
@@ -499,6 +534,36 @@ export function MessagePane({
     return id !== null;
   };
   const overlay = searching || showingContext;
+  const pills =
+    !searching &&
+    (places.length > 0 || showingContext || (!atLatest && items.length > 0));
+  // Umschalt+Bild↑ to the first unread message, as "Springen" does; with
+  // nothing unread it does nothing. Umschalt+Bild↓ and Strg/⌘+Ende to the
+  // newest, as its pill does (GEL-213).
+  const jumpByKey = useEffectEvent((jump: "firstUnread" | "latest") => {
+    if (jump === "latest") toLatest();
+    else if (unreadCount !== null && !overlay)
+      setUnreadJump((value) => value + 1);
+  });
+  useEffect(() => {
+    if (searching) return;
+    const onKey = (event: globalThis.KeyboardEvent) => {
+      if (
+        event.defaultPrevented ||
+        event.isComposing ||
+        document.querySelector("dialog:modal")
+      )
+        return;
+      const jump = paneJump(event, {
+        inText: holdsText(document.activeElement),
+      });
+      if (!jump) return;
+      event.preventDefault();
+      jumpByKey(jump);
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [searching]);
   // "Anzeigen" under the composer: to the row that was not sent, and onto
   // its first action once the list rendered it there.
   const showAttempt = useCallback(
@@ -695,6 +760,7 @@ export function MessagePane({
                       items={items}
                       onAtLatest={setAtLatest}
                       latestRequest={latestRequest}
+                      pillSpace={pills}
                       meId={user?.id}
                       newAfter={newAfter}
                       unreadJump={unreadJump}
@@ -768,7 +834,7 @@ export function MessagePane({
                     </div>
                   ) : null}
                   {showingContext && !searching ? (
-                    <div className="lr-search-overlay absolute inset-0 flex min-h-0 flex-col">
+                    <div className="lr-search-overlay lr-pill-space absolute inset-0 flex min-h-0 flex-col">
                       <MessageContextView
                         key={contextTarget.n}
                         channelId={channelId}
@@ -803,10 +869,7 @@ export function MessagePane({
                       />
                     </div>
                   ) : null}
-                  {!searching &&
-                  (places.length > 0 ||
-                    showingContext ||
-                    (!atLatest && items.length > 0)) ? (
+                  {pills ? (
                     <div className="lr-jump-pills">
                       {places.length > 0 ? (
                         <button
@@ -896,6 +959,7 @@ export function MessageList({
   onRetry,
   onAtLatest,
   latestRequest,
+  pillSpace = false,
   focusRequest,
   restoreRequest,
   placeRef,
@@ -927,6 +991,8 @@ export function MessageList({
   onRetry: () => void;
   onAtLatest: (value: boolean) => void;
   latestRequest: number;
+  /** The jump pills show: room under the last row, so they cover none. */
+  pillSpace?: boolean;
   /** Scroll to this loaded row and highlight it (a reply's original). */
   focusRequest: { id: string; n: number } | null;
   /** Show this loaded row this far from the top again. */
@@ -1051,7 +1117,10 @@ export function MessageList({
       {...handlers}
       {...keys}
       style={{ overflowAnchor: "none", overscrollBehavior: "contain" }}
-      className="relative flex min-h-0 flex-1 flex-col overflow-y-auto"
+      className={[
+        "relative flex min-h-0 flex-1 flex-col overflow-y-auto",
+        pillSpace ? "lr-pill-space" : "",
+      ].join(" ")}
     >
       {loadError ? (
         <div role="alert" className="lr-list-state">

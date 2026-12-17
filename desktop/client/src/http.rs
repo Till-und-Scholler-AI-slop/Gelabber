@@ -155,7 +155,7 @@ impl ApiError {
     }
 
     /// The reason, end and contact of an `account_disabled` that names
-    /// any of them (GEL-176); servers before v0.20 name none.
+    /// any of them (GEL-176).
     pub fn disabled(&self) -> Option<&Measure> {
         self.measure("account_disabled")
     }
@@ -1498,8 +1498,8 @@ mod tests {
     }
 
     /// An `account_disabled` hands its reason, end and contact on to the
-    /// account (GEL-176); one from a server before v0.20 names none, and
-    /// an unreadable end counts as none.
+    /// account (GEL-176); an unreadable end counts as none, and so does
+    /// an answer that names none of the three.
     #[test]
     fn a_disabled_account_names_reason_end_and_contact() {
         let disabled = |body: &[u8]| envelope(StatusCode::FORBIDDEN, body, None);
@@ -1526,10 +1526,10 @@ mod tests {
                 ..Measure::default()
             })
         );
-        let old = disabled(br#"{"error":"account_disabled","message":"x"}"#);
-        assert_eq!(old.disabled(), None);
+        let bare = disabled(br#"{"error":"account_disabled","message":"x"}"#);
+        assert_eq!(bare.disabled(), None);
         let _german = gelabber_i18n::on_this_thread(gelabber_i18n::Locale::De);
-        assert_eq!(old.text(), "Dieses Konto ist gesperrt.");
+        assert_eq!(bare.text(), "Dieses Konto ist gesperrt.");
         // Kept across a restart with the unsent messages.
         let kept: ApiError = serde_json::from_value(serde_json::to_value(&full).unwrap()).unwrap();
         assert_eq!(kept.disabled(), full.disabled());

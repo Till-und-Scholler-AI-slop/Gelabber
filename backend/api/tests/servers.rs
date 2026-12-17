@@ -1890,3 +1890,133 @@ async fn invite_and_server_routes_write_the_audit_log(pool: PgPool) {
         })
     );
 }
+
+/// The owner chooses the level of members without a setting of their own
+/// (GEL-203): "all" to begin with, shown in the list and the detail, set
+/// with `manage_server`, logged, and announced to every member's sockets,
+/// whose unread rows follow it.
+#[sqlx::test]
+async fn the_owner_chooses_the_default_notification_level(pool: PgPool) {
+    let (addr, state) = common::serve_ws(pool).await;
+    let mut owner = Client::with_state(state.clone());
+    owner.bootstrap().await;
+    let res = owner
+        .register("owner@example.com", "password123", "Ada")
+        .await;
+    assert_eq!(res.status, StatusCode::CREATED);
+    let mut member = Client::with_state(state.clone());
+    member.bootstrap().await;
+    let res = member
+        .register("member@example.com", "password123", "Bob")
+        .await;
+    assert_eq!(res.status, StatusCode::CREATED);
+    let server = server_with_member(&mut owner, &mut member).await;
+    assert_eq!(server["default_notify_level"], "all");
+    let id = id_of(&server);
+    let path = format!("/api/servers/{id}");
+
+    let res = member
+        .send(
+            Method::PATCH,
+            &path,
+            Some(json!({ "default_notify_level": "mentions" })),
+        )
+        .await;
+    assert_eq!(res.status, StatusCode::FORBIDDEN, "{}", res.body);
+    for bad in [json!("none"), json!("loud")] {
+        let res = owner
+            .send(
+                Method::PATCH,
+                &path,
+                Some(json!({ "default_notify_level": bad })),
+            )
+            .await;
+        assert_eq!(res.status, StatusCode::UNPROCESSABLE_ENTITY, "{}", res.body);
+        assert_eq!(
+            res.body["fields"]["default_notify_level"], "invalid",
+            "{}",
+            res.body
+        );
+    }
+
+    let mut ws = ws::connect(addr, &member).await;
+    ws::send(&mut ws, json!({ "op": "h" })).await;
+    until(&mut ws, |f| f["op"] == "h").await;
+    let res = owner
+        .send(
+            Method::PATCH,
+            &path,
+            Some(json!({ "default_notify_level": "mentions" })),
+        )
+        .await;
+    assert_eq!(res.status, StatusCode::OK, "{}", res.body);
+    assert_eq!(res.body["default_notify_level"], "mentions");
+    until(&mut ws, |f| f["op"] == "ns").await;
+
+    let detail = member.send(Method::GET, &path, None).await;
+    assert_eq!(detail.body["default_notify_level"], "mentions");
+    let list = member.send(Method::GET, "/api/servers", None).await;
+    assert_eq!(list.body[0]["default_notify_level"], "mentions");
+    let unread = member.send(Method::GET, "/api/messages/unread", None).await;
+    let rows = unread.body.as_array().unwrap();
+    assert!(!rows.is_empty());
+    assert!(
+        rows.iter().all(|row| row["level"] == "mentions"),
+        "{}",
+        unread.body
+    );
+
+    let log = crate::server_audit::entries(&mut owner, &id, "server").await;
+    assert_eq!(log[0]["action"], "server.update");
+    assert_eq!(
+        log[0]["changes"],
+        json!({ "default_notify_level": { "old": "all", "new": "mentions" } })
+    );
+}
+
+/// The migration that brings the default level (GEL-203) keeps what push did
+/// before: a server with more than 50 members starts at "mentions", any
+/// other at "all".
+#[sqlx::test(migrations = false)]
+async fn a_large_server_starts_at_mentions(pool: PgPool) {
+    let mut before = sqlx::migrate!("./migrations");
+    before.migrations = std::borrow::Cow::Owned(
+        before
+            .migrations
+            .iter()
+            .filter(|migration| migration.version < 80)
+            .cloned()
+            .collect(),
+    );
+    before.run(&pool).await.unwrap();
+    sqlx::raw_sql(
+        "INSERT INTO users (email, name, password_hash)
+           SELECT 'u' || n || '@test.example', 'U' || n, 'unused'
+           FROM generate_series(1, 51) AS n;
+         INSERT INTO servers (id, name, owner_id)
+           SELECT ('00000000-0000-4000-8000-00000000005' || k)::uuid, 'S' || k,
+                  (SELECT id FROM users WHERE email='u1@test.example')
+           FROM generate_series(0, 1) AS k;
+         INSERT INTO server_members (server_id, user_id)
+           SELECT '00000000-0000-4000-8000-000000000050', id FROM users
+           WHERE email <> 'u51@test.example';
+         INSERT INTO server_members (server_id, user_id)
+           SELECT '00000000-0000-4000-8000-000000000051', id FROM users;",
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+    sqlx::migrate!("./migrations").run(&pool).await.unwrap();
+    let levels: Vec<(String, String)> =
+        sqlx::query_as("SELECT name, default_notify_level FROM servers ORDER BY name")
+            .fetch_all(&pool)
+            .await
+            .unwrap();
+    assert_eq!(
+        levels,
+        [
+            ("S0".to_owned(), "all".to_owned()),
+            ("S1".to_owned(), "mentions".to_owned())
+        ]
+    );
+}

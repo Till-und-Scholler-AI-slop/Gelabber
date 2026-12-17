@@ -3,7 +3,7 @@
 //! bottom. The pointer on a toast or the focus in it holds its countdown.
 
 use egui::{Id, Order, Pos2, Rect, Stroke, StrokeKind, Ui, Vec2, pos2};
-use gelabber_client::ApiError;
+use gelabber_client::{ApiError, Undo};
 
 use crate::icons::{self, Icon};
 use crate::text::{self, Block};
@@ -40,15 +40,20 @@ enum Action {
     Copy(String),
     /// Leaves the call (GEL-290).
     LeaveCall,
+    /// Puts back what a change replaced (GEL-195, GEL-225).
+    Undo(Undo),
 }
 
 /// A toast's button pressed this frame, for the app to carry out.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq)]
 pub enum Acted {
     /// Open this address in the app.
     Open(String),
     /// Leave the call.
     LeaveCall,
+    /// Put back what a change replaced: a notification setting, read
+    /// positions.
+    Undo(Undo),
 }
 
 impl Toast {
@@ -189,6 +194,19 @@ impl Toasts {
             Some((
                 gelabber_i18n::voice::call_leave().to_owned(),
                 Action::LeaveCall,
+            )),
+        );
+    }
+
+    /// A change went through (GEL-195, GEL-225): `text` with
+    /// "Rückgängig", which puts back what `undo` holds.
+    pub fn undoable(&mut self, text: impl Into<String>, undo: Undo) {
+        self.push(
+            text.into(),
+            false,
+            Some((
+                gelabber_i18n::notifications::undo().to_owned(),
+                Action::Undo(undo),
             )),
         );
     }
@@ -474,6 +492,7 @@ impl Toasts {
                             match action {
                                 Action::Open(href) => acted = Some(Acted::Open(href.clone())),
                                 Action::LeaveCall => acted = Some(Acted::LeaveCall),
+                                Action::Undo(undo) => acted = Some(Acted::Undo(undo.clone())),
                                 Action::Copy(reference) => {
                                     copy = Some((reference.clone(), toast.text.clone()));
                                 }
@@ -642,6 +661,43 @@ mod tests {
         harness.run_steps(2);
         assert_eq!(opened.borrow().as_deref(), Some("/settings/feedback"));
         assert_eq!(toasts.borrow().texts(), ["Danke!"]);
+    }
+
+    /// GEL-195: a menu change's "Rückgängig" closes its toast and hands
+    /// the setting from before the change to the app.
+    #[test]
+    fn undo_hands_back_the_setting_before() {
+        use egui_kittest::kittest::Queryable as _;
+        let before = Undo::Notifications(gelabber_client::NotificationSetting {
+            scope: gelabber_client::SettingScope::Channel,
+            id: uuid::Uuid::from_u128(2),
+            level: Some(gelabber_client::NotificationLevel::Mentions),
+            muted: true,
+            muted_until: None,
+            voice: false,
+            live: None,
+            suppress_everyone: false,
+        });
+        let toasts = std::cell::RefCell::new(Toasts::default());
+        let acted = std::cell::RefCell::new(None);
+        toasts
+            .borrow_mut()
+            .undoable("Benachrichtigungen für #spiele: Nichts", before.clone());
+        let mut harness = egui_kittest::Harness::builder()
+            .with_size(egui::vec2(800.0, 400.0))
+            .with_step_dt(0.1)
+            .build_ui(|ui| {
+                crate::fonts::install(ui.ctx());
+                crate::theme::set(ui.ctx(), Theme::dark());
+                if let Some(a) = toasts.borrow_mut().show(ui, true) {
+                    *acted.borrow_mut() = Some(a);
+                }
+            });
+        harness.run_steps(2);
+        harness.get_by_label("Rückgängig").click();
+        harness.run_steps(2);
+        assert_eq!(*acted.borrow(), Some(Acted::Undo(before)));
+        assert!(toasts.borrow().texts().is_empty());
     }
 
     #[test]

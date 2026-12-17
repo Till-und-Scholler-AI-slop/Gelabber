@@ -3,9 +3,10 @@ use crate::Client;
 use crate::http::ApiError;
 use crate::models::{
     AccountDeletion, DeleteConfirmation, EXPORT_DOWNLOAD_PATH, ModeDuration, ModeState,
-    NotificationLevel, NotificationSettingBody, PresenceMode, ProfilePatch, ThemeDocument,
+    NotificationLevel, NotificationPrivacy, NotificationSettingBody, PresenceMode, ProfilePatch,
+    ThemeDocument,
 };
-use crate::store::{OpState, Session};
+use crate::store::{Notice, OpState, Session};
 use std::sync::atomic::Ordering;
 use uuid::Uuid;
 
@@ -55,17 +56,19 @@ impl Client {
     /// Op key `notifications`; settings and unread levels are refetched.
     /// The dialog shows a failure itself.
     pub fn set_notifications(&self, target: SettingTarget, body: NotificationSettingBody) {
-        self.save_notifications("notifications", target, body);
+        self.save_notifications("notifications", target, body, None);
     }
 
     /// Like `set_notifications`, from a row menu that is gone by the time
-    /// the answer comes: op key `notify_menu`, whose failure is a toast.
+    /// the answer comes: op key `notify_menu`, whose failure is a toast;
+    /// `done`, the menu's confirmation (GEL-195), shows once it is saved.
     pub fn set_notifications_from_menu(
         &self,
         target: SettingTarget,
         body: NotificationSettingBody,
+        done: Option<Notice>,
     ) {
-        self.save_notifications("notify_menu", target, body);
+        self.save_notifications("notify_menu", target, body, done);
     }
 
     fn save_notifications(
@@ -73,6 +76,7 @@ impl Client {
         op: &'static str,
         target: SettingTarget,
         body: NotificationSettingBody,
+        done: Option<Notice>,
     ) {
         let this = self.clone();
         self.spawn(async move {
@@ -98,6 +102,9 @@ impl Client {
                 }
             };
             if this.op(op, work).await.is_some() {
+                if let Some(done) = done {
+                    this.notify(done);
+                }
                 this.reload_notification_settings().await;
             }
         });
@@ -106,10 +113,19 @@ impl Client {
     pub(super) async fn reload_notification_settings(&self) {
         let http = self.http().clone();
         let epoch = self.epoch();
-        let (settings, unread) = tokio::join!(http.notification_settings(), http.unread());
+        // `ns` also says the account's privacy changed (GEL-235: its Live
+        // notices).
+        let (settings, unread, privacy) = tokio::join!(
+            http.notification_settings(),
+            http.unread(),
+            http.notification_privacy()
+        );
         self.write_in(epoch, |s| {
             if let Ok(list) = settings {
                 s.notification_settings = list;
+            }
+            if let Ok(privacy) = privacy {
+                s.notification_privacy = Some(privacy);
             }
             if let Ok(rows) = unread {
                 s.replace_read_states(rows);
@@ -170,11 +186,14 @@ impl Client {
         }
     }
 
-    pub fn set_notification_privacy(&self, hide_content: bool) {
+    /// Op key `privacy`: both account settings of what notifications say
+    /// (`PUT /api/notification-privacy`); the answer is what the server
+    /// keeps.
+    pub fn set_notification_privacy(&self, privacy: NotificationPrivacy) {
         let http = self.http().clone();
         self.run(
             "privacy",
-            async move { http.set_notification_privacy(hide_content).await },
+            async move { http.set_notification_privacy(privacy).await },
             |s, p| s.notification_privacy = Some(p),
         );
     }

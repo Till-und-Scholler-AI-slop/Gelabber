@@ -22,7 +22,7 @@ impl Client {
                 this.write_in(epoch, |s| {
                     if read > s.operator_read_written {
                         s.operator_read_written = read;
-                        s.operator_messages = messages;
+                        s.operator_messages = Some(messages);
                     }
                 });
             }

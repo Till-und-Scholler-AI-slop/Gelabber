@@ -4,7 +4,8 @@ import type { NotificationSetting } from "../messages/notificationSettings.ts";
 import type { ServerDetail } from "../servers/types.ts";
 import type { SigEvent } from "../ws/protocol.ts";
 import {
-  LIVE_NOTICE_COOLDOWN_MS,
+  LIVE_NOTICE_WINDOW_MS,
+  LIVE_RESTART_COOLDOWN_MS,
   LIVE_ROSTER_GRACE_MS,
   createLiveNotices,
   createLiveStarts,
@@ -15,6 +16,7 @@ import {
   liveText,
   type LiveDevice,
   type LiveNoticeDeps,
+  type LiveSetting,
   type Shown,
 } from "./liveNotices.ts";
 
@@ -29,6 +31,9 @@ const server: ServerDetail = {
   permissions: ["join_voice", "send_messages"],
   member_permissions: ["join_voice", "send_messages"],
   blocked: false,
+  timeout_until: null,
+  waiting_until: null,
+  joins_pause: null,
   categories: [],
   channels: [
     {
@@ -102,7 +107,12 @@ const unset: NotificationSetting = {
   muted: false,
   muted_until: null,
   voice: false,
+  live: null,
+  suppress_everyone: false,
 };
+
+/** Lives wanted, nothing muted. */
+const wanted: LiveSetting = { live: true, muted: false, muted_until: null };
 
 /** A handler with a hidden window, toasts and desktop notifications on, and
  * every effect recorded. */
@@ -120,7 +130,7 @@ function harness(overrides: Partial<LiveNoticeDeps> = {}) {
   };
   const state = {
     here: null as string | null,
-    setting: unset,
+    setting: wanted,
     shown: "page" as Shown,
     server: server as ServerDetail | undefined,
     /** The servers whose Lives are announced. */
@@ -240,7 +250,7 @@ describe("whether a new Live is announced", () => {
     me: "me",
     here: false,
     server,
-    setting: unset,
+    setting: wanted,
     now: 0,
     device: hiddenWindow,
   };
@@ -263,16 +273,15 @@ describe("whether a new Live is announced", () => {
     });
   });
 
-  it("follows the mute and level it is given: only 'all' announces a Live", () => {
-    const decide = (setting: Partial<NotificationSetting>) =>
+  it("follows the Live choice and the mute it is given", () => {
+    const decide = (setting: Partial<LiveSetting>) =>
       liveNoticeDecision({
         ...base,
         now: Date.parse("2026-10-29T12:00:00Z"),
-        setting: { ...unset, ...setting },
+        setting: { ...wanted, ...setting },
       });
-    expect(decide({ level: "all" }).toast).toBe(true);
-    expect(decide({ level: "mentions" }).toast).toBe(false);
-    expect(decide({ level: "none" }).toast).toBe(false);
+    expect(decide({ live: true }).toast).toBe(true);
+    expect(decide({ live: false }).toast).toBe(false);
     expect(decide({ muted: true }).toast).toBe(false);
     expect(
       decide({ muted: true, muted_until: "2026-10-29T13:00:00Z" }).toast,
@@ -290,11 +299,18 @@ describe("whether a new Live is announced", () => {
       id: string,
       setting: Partial<NotificationSetting>,
     ): NotificationSetting => ({ ...unset, scope, id, ...setting });
+    let defaultLevel: "all" | "mentions" = "all";
     const announced = (settings: NotificationSetting[] | undefined) =>
       liveNoticeDecision({
         ...base,
         now,
-        setting: liveNoticeSetting(settings, "srv", "lounge", now),
+        setting: liveNoticeSetting(
+          settings,
+          { id: "srv", defaultLevel },
+          "lounge",
+          true,
+          now,
+        ),
       }).toast;
     // Nothing set, or not loaded yet: announced.
     expect(announced([])).toBe(true);
@@ -322,6 +338,11 @@ describe("whether a new Live is announced", () => {
     expect(announced([row("server", "srv", { level: "mentions" })])).toBe(
       false,
     );
+    // Without either, the server's default does (GEL-203).
+    defaultLevel = "mentions";
+    expect(announced([])).toBe(false);
+    expect(announced([row("server", "srv", { level: "all" })])).toBe(true);
+    defaultLevel = "all";
     // A mute of the voice channel holds as one of the server's does.
     expect(
       announced([row("channel", "lounge", { level: "all", muted: true })]),
@@ -331,8 +352,73 @@ describe("whether a new Live is announced", () => {
     expect(announced([row("channel", "other", { level: "none" })])).toBe(true);
   });
 
+  // GEL-235: Live notices are a choice of their own, apart from the level.
+  it("takes the server's Live choice over its level, else the account's switch at 'all'", () => {
+    const now = Date.parse("2026-10-29T12:00:00Z");
+    const row = (
+      scope: "server" | "channel",
+      id: string,
+      setting: Partial<NotificationSetting>,
+    ): NotificationSetting => ({ ...unset, scope, id, ...setting });
+    const announced = (
+      settings: NotificationSetting[],
+      account = true,
+      defaultLevel: "all" | "mentions" = "all",
+    ) =>
+      liveNoticeDecision({
+        ...base,
+        now,
+        setting: liveNoticeSetting(
+          settings,
+          { id: "srv", defaultLevel },
+          "lounge",
+          account,
+          now,
+        ),
+      }).toast;
+    // Off on the server: quiet, at "all" too.
+    expect(
+      announced([row("server", "srv", { level: "all", live: false })]),
+    ).toBe(false);
+    // On: announced at "Only @mentions", at "Nothing", by the default, and
+    // with the account's switch off.
+    expect(
+      announced([row("server", "srv", { level: "mentions", live: true })]),
+    ).toBe(true);
+    expect(
+      announced([row("server", "srv", { level: "none", live: true })]),
+    ).toBe(true);
+    expect(
+      announced([row("server", "srv", { live: true })], true, "mentions"),
+    ).toBe(true);
+    expect(announced([row("server", "srv", { live: true })], false)).toBe(true);
+    // ... but a voice channel's level does not reach past it either way.
+    expect(
+      announced([
+        row("server", "srv", { live: true }),
+        row("channel", "lounge", { level: "none" }),
+      ]),
+    ).toBe(true);
+    // No choice on the server: the account's switch, at "all".
+    expect(announced([], false)).toBe(false);
+    expect(announced([row("server", "srv", { level: "all" })], false)).toBe(
+      false,
+    );
+    expect(announced([], true)).toBe(true);
+    // A mute still silences a server that wants Lives.
+    expect(announced([row("server", "srv", { live: true, muted: true })])).toBe(
+      false,
+    );
+    expect(
+      announced([
+        row("server", "srv", { live: true }),
+        row("channel", "lounge", { muted: true }),
+      ]),
+    ).toBe(false);
+  });
+
   it("asks for the setting of the voice channel the Live is in", async () => {
-    const setting = vi.fn<LiveNoticeDeps["setting"]>(() => unset);
+    const setting = vi.fn<LiveNoticeDeps["setting"]>(() => wanted);
     const h = harness({ setting });
     await h.send(start());
     expect(setting).toHaveBeenCalledWith("srv", "lounge");
@@ -481,11 +567,11 @@ describe("live notices from voice frames", () => {
 
   it("stays quiet for a muted server, and for a Live sitting there unseen", async () => {
     const h = harness();
-    h.state.setting = { ...unset, muted: true };
+    h.state.setting = { ...wanted, muted: true };
     await h.send(start());
     expect(h.toast).not.toHaveBeenCalled();
     // Unmuted later, the same Live is no news.
-    h.state.setting = unset;
+    h.state.setting = wanted;
     h.advance(MINUTE);
     await h.send(start());
     expect(h.toast).not.toHaveBeenCalled();
@@ -504,9 +590,44 @@ describe("live notices from voice frames", () => {
     expect(h.toast).toHaveBeenCalledTimes(1);
     expect(h.notify).toHaveBeenCalledTimes(1);
     await h.send(stop());
-    h.advance(LIVE_NOTICE_COOLDOWN_MS);
+    h.advance(LIVE_NOTICE_WINDOW_MS);
     await h.send(start());
     expect(h.toast).toHaveBeenCalledTimes(2);
+  });
+
+  // GEL-235: someone who starts and stops a Live again and again, in one
+  // voice channel or across several, is announced once in half an hour.
+  it("announces one Live per person and server in half an hour, in another voice channel too", async () => {
+    const h = harness();
+    await h.send(start("ada", "lounge"));
+    expect(h.toast).toHaveBeenCalledTimes(1);
+    expect(h.notify).toHaveBeenCalledTimes(1);
+    await h.send(stop("ada", "lounge"));
+    // Past the restart cooldown, still in the window: quiet, elsewhere too.
+    h.advance(LIVE_RESTART_COOLDOWN_MS);
+    await h.send(start("ada", "lounge"));
+    await h.send(start("ada", "bar"));
+    expect(h.toast).toHaveBeenCalledTimes(1);
+    expect(h.notify).toHaveBeenCalledTimes(1);
+    // Someone else's Live is news meanwhile.
+    await h.send(start("bob", "lounge"));
+    expect(h.toast).toHaveBeenCalledTimes(2);
+    // Half an hour after Ada's notice, hers is news again.
+    await h.send(stop("ada", "bar"));
+    h.advance(LIVE_NOTICE_WINDOW_MS - LIVE_RESTART_COOLDOWN_MS);
+    await h.send(start("ada", "bar"));
+    expect(h.toast).toHaveBeenCalledTimes(3);
+    expect(h.notify).toHaveBeenCalledTimes(3);
+  });
+
+  it("leaves the half hour free after a Live it kept quiet", async () => {
+    const h = harness();
+    h.state.setting = { ...wanted, live: false };
+    await h.send(start("ada", "lounge"));
+    expect(h.toast).not.toHaveBeenCalled();
+    h.state.setting = wanted;
+    await h.send(start("ada", "bar"));
+    expect(h.toast).toHaveBeenCalledTimes(1);
   });
 
   it("plays no cue deafened, without a notification shown, or twice in a burst", async () => {
@@ -515,12 +636,12 @@ describe("live notices from voice frames", () => {
     await h.send(start("ada", "lounge"));
     h.device.deafened = false;
     h.state.shown = "viewed";
-    await h.send(start("ada", "bar"));
+    await h.send(start("bob", "bar"));
     expect(h.notify).toHaveBeenCalledTimes(2);
     expect(h.sound).not.toHaveBeenCalled();
     h.state.shown = "page";
-    await h.send(start("bob", "lounge"));
-    await h.send(start("bob", "bar"));
+    await h.send(start("cem", "lounge"));
+    await h.send(start("dan", "bar"));
     expect(h.sound).toHaveBeenCalledTimes(1);
   });
 
@@ -532,7 +653,7 @@ describe("live notices from voice frames", () => {
     expect(h.notify).toHaveBeenCalledTimes(1);
     h.device.toasts = true;
     h.device.desktop = false;
-    await h.send(start("ada", "bar"));
+    await h.send(start("bob", "bar"));
     expect(h.toast).toHaveBeenCalledTimes(1);
     expect(h.notify).toHaveBeenCalledTimes(1);
     expect(h.sound).toHaveBeenCalledTimes(1);
@@ -555,11 +676,11 @@ describe("live notices from voice frames", () => {
     expect(h.notify).not.toHaveBeenCalled();
   });
 
-  it("gives one start the same notification id in every window, at a cooldown window's edge too", async () => {
-    // Both windows hear the start just before a cooldown window ends. The
+  it("gives one start the same notification id in every window, at a notice window's edge too", async () => {
+    // Both windows hear the start just before a notice window ends. The
     // second guesses the server's clock most of a second later, and fetches
     // the server's detail meanwhile.
-    let clock = 3 * LIVE_NOTICE_COOLDOWN_MS - 1;
+    let clock = 3 * LIVE_NOTICE_WINDOW_MS - 1;
     const first = harness({ now: () => clock, serverNow: () => clock });
     const second = harness({
       now: () => clock,
@@ -575,9 +696,9 @@ describe("live notices from voice frames", () => {
       h.notify.mock.calls[call]?.[0].messageId;
     expect(id(first)).toBeDefined();
     expect(id(second)).toBe(id(first));
-    // A Live after the cooldown is news again, with an id of its own.
+    // A Live after the window is news again, with an id of its own.
     await first.send(stop());
-    clock += LIVE_NOTICE_COOLDOWN_MS;
+    clock += LIVE_NOTICE_WINDOW_MS;
     await first.send(start());
     expect(first.notify).toHaveBeenCalledTimes(2);
     expect(id(first, 1)).not.toBe(id(first));

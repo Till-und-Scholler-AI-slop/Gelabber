@@ -1,8 +1,10 @@
-// One switch for the whole account (issue #268): notifications say only who
-// wrote, not what or where, so a locked screen shows nothing more. The server
-// sends Web Push that way (`new_message_from` in
-// backend/api/src/i18n/push.rs); this module gives the page's own
-// notifications the same text.
+// The account's switches for notifications. `hide_content` (issue #268):
+// notifications say only who wrote, not what or where, so a locked screen
+// shows nothing more. The server sends Web Push that way (`new_message_from`
+// in backend/api/src/i18n/push.rs); this module gives the page's own
+// notifications the same text. `live_notices` (GEL-235): Live notices on
+// the servers where no choice of their own is made (liveNotices.ts
+// `liveWanted`).
 import {
   useQuery,
   useQueryClient,
@@ -21,19 +23,55 @@ import {
 import { translate } from "../i18n/catalog.ts";
 import { chat } from "../i18n/catalogs/chat.ts";
 
-export type NotificationPrivacy = { hide_content: boolean };
+/** Where the account hears of reactions to its own messages (GEL-231):
+ * nowhere, in direct messages, or everywhere. */
+export type ReactionNotices = "off" | "dms" | "all";
+
+export type NotificationPrivacy = {
+  hide_content: boolean;
+  reactions: ReactionNotices;
+  /** Lives are announced on servers without a choice of their own, at the
+   * level "all" (GEL-235). */
+  live_notices: boolean;
+};
+
+/** A change: a field left out stays as the server has it. */
+export type NotificationPrivacyChange = Partial<NotificationPrivacy>;
+
+/** The answer of `GET` and `PUT`. */
+type PrivacyAnswer = {
+  hide_content: boolean;
+  reactions?: unknown;
+  live_notices?: unknown;
+};
+
+/** A server before v0.21 answers without `reactions` and `live_notices`:
+ * its notices are those of the defaults, direct messages and Lives on
+ * (remove in v0.22). */
+function privacyOf(answer: PrivacyAnswer): NotificationPrivacy {
+  const { reactions } = answer;
+  return {
+    hide_content: answer.hide_content,
+    reactions: reactions === "off" || reactions === "all" ? reactions : "dms",
+    live_notices: answer.live_notices !== false,
+  };
+}
 
 export const privacyKey = (stamp: ScopeStamp) =>
   ["user", stamp.userId, stamp.generation, "notification-privacy"] as const;
 
-export const getNotificationPrivacy = (signal?: AbortSignal) =>
-  api<NotificationPrivacy>("/notification-privacy", { signal });
+export const getNotificationPrivacy = async (signal?: AbortSignal) =>
+  privacyOf(await api<PrivacyAnswer>("/notification-privacy", { signal }));
 
-export const putNotificationPrivacy = (change: NotificationPrivacy) =>
-  api<NotificationPrivacy>("/notification-privacy", {
-    method: "PUT",
-    body: change,
-  });
+export const putNotificationPrivacy = async (
+  change: NotificationPrivacyChange,
+) =>
+  privacyOf(
+    await api<PrivacyAnswer>("/notification-privacy", {
+      method: "PUT",
+      body: change,
+    }),
+  );
 
 export function useNotificationPrivacy() {
   const userId = useUserId();
@@ -50,12 +88,13 @@ export function useChangeNotificationPrivacy() {
   const client = useQueryClient();
   const userId = useUserId();
   const generation = scopeGeneration();
-  return async (change: NotificationPrivacy) => {
+  return async (change: NotificationPrivacyChange) => {
     const stamp = { userId, generation };
     const saved = await putNotificationPrivacy(change);
     if (stampHolds(stamp)) client.setQueryData(privacyKey(stamp), saved);
     // What is on screen already still shows the message: take it down.
-    if (saved.hide_content) void closeMessageNotifications({ user: userId });
+    if (change.hide_content && saved.hide_content)
+      void closeMessageNotifications({ user: userId });
     return saved;
   };
 }

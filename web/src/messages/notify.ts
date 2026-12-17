@@ -108,6 +108,68 @@ export function messageSoundInFront(input: {
   );
 }
 
+/** What the window and the switches say when something comes that is
+ * announced like a direct message but has no conversation of its own to
+ * set: an official message (GEL-191), a friend or message request
+ * (GEL-242). */
+export type DmNoticeSituation = {
+  /** The `messageToasts` switch. */
+  toasts: boolean;
+  /** The `desktopNotify` switch. */
+  desktop: boolean;
+  /** The `openConversationSound` switch. */
+  openConversationSound: boolean;
+  hidden: boolean;
+  focused: boolean;
+  /** This window shows the page the notice leads to. */
+  viewing: boolean;
+  doNotDisturb: boolean;
+  /** Since it was created, on the server clock. */
+  ageMs: number;
+  /** Another client shows the page in front, or the desktop app announces
+   * it (pwa/notifiers.ts `announcedElsewhere`). */
+  announcedElsewhere: boolean;
+};
+
+/** The rules of a direct message, for a notice: its page stands for the
+ * conversation. A conversation's level, mute and message request rules do
+ * not apply. */
+export function dmNoticeDecision(situation: DmNoticeSituation): {
+  toast: boolean;
+  desktop: boolean;
+  sound: boolean;
+} {
+  const page = "notice";
+  const message = {
+    hidden: situation.hidden,
+    focused: situation.focused,
+    type: "c" as const,
+    own: false,
+    channelId: page,
+    viewingChannelId: situation.viewing ? page : undefined,
+    ageMs: situation.ageMs,
+    doNotDisturb: situation.doNotDisturb,
+  };
+  const decision = messageNotificationDecision({
+    ...message,
+    toastEnabled: situation.toasts,
+    desktopEnabled: situation.desktop,
+  });
+  const sound = messageSoundInFront({
+    ...message,
+    toast: decision.toast,
+    dm: true,
+    mentioned: false,
+    openConversationSound: situation.openConversationSound,
+    announcedElsewhere: situation.announcedElsewhere,
+  });
+  return {
+    toast: decision.toast,
+    desktop: decision.desktop && !situation.announcedElsewhere,
+    sound,
+  };
+}
+
 /**
  * The fragment of a voice channel's address that opens its chat (GEL-511),
  * as the desktop app (`path` in desktop/ui/src/screens/voice/chat.rs) and
@@ -238,6 +300,8 @@ export function previewText(
 
 export const TOAST_STACK_MS = 1_600;
 export const TOAST_HOLD_MS = 6_000;
+/** A popup that mentions me stays twice as long (GEL-217). */
+export const MENTION_HOLD_MS = 2 * TOAST_HOLD_MS;
 export const TOAST_MAX = 4;
 
 export type StackableToast = {

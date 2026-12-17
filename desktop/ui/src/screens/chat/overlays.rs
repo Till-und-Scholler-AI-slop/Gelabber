@@ -146,11 +146,7 @@ pub(super) fn overlays(
         let can_react = conv.can_react;
         let can_edit = mine && conv.can_send && message.gif.is_none();
         let can_delete = (mine || conv.can_moderate) && !conv.preview;
-        let can_report = !mine
-            && !conv.preview
-            && crate::screens::shell::overlays::report::reports_people(
-                client.http().server_version().as_deref(),
-            );
+        let can_report = !mine && !conv.preview;
         // To the server's moderators: server channels only (GEL-136).
         let can_flag = can_report && conv.server.is_some();
         // A former member's account (GEL-121): one whose messages stay
@@ -181,6 +177,7 @@ pub(super) fn overlays(
                 flag: can_flag,
                 ban: ban_server.is_some(),
                 delete: can_delete,
+                mark_unread: !conv.preview,
             },
         );
         let mut chosen: Option<MenuChoice> = None;
@@ -311,7 +308,8 @@ pub(super) fn overlays(
                 }
                 MenuChoice::Entry(MenuEntry::Reply) => {
                     let composer = chat.composers.entry(channel).or_default();
-                    composer.reply = Some((id, message.author.name.clone()));
+                    let notify = !ctx.input(|i| i.modifiers.shift);
+                    composer.reply = Some(super::composer::Replying::to(&message, notify));
                     composer.focus = true;
                 }
                 MenuChoice::Entry(MenuEntry::Edit) => {
@@ -320,6 +318,10 @@ pub(super) fn overlays(
                 MenuChoice::Entry(MenuEntry::CopyText) => {
                     let text = mentions::from_wire(&message.content, &conv.members);
                     clipboard::copy_message(&ctx, &text, app.toasts);
+                }
+                MenuChoice::Entry(MenuEntry::MarkUnread) => {
+                    pane.hold = Some(super::hold::UnreadHold::begin(pane.at_latest));
+                    client.mark_unread(channel, id);
                 }
                 MenuChoice::Entry(MenuEntry::Report) => {
                     chat.requests.push(super::ChatRequest::Report {
@@ -581,7 +583,7 @@ pub(super) fn overlays(
             Some(Some(pick)) => {
                 let composer = chat.composers.entry(channel).or_default();
                 composer.gif_open = false;
-                let reply = composer.reply.take().map(|(id, _)| id);
+                let reply = composer.reply.take().map(super::composer::Replying::sent);
                 composer.focus = true;
                 client.send_gif(channel, pick, reply);
                 chat.panes.entry(channel).or_default().to_latest = true;
@@ -628,6 +630,8 @@ pub(super) enum MenuEntry {
     CopyText,
     /// The message's own address (GEL-310).
     CopyMessageLink,
+    /// The conversation unread from this message on (GEL-225).
+    MarkUnread,
     /// Someone else's message to the operator (GEL-131).
     Report,
     /// Someone else's message to the server's moderators (GEL-136).
@@ -653,6 +657,7 @@ impl MenuEntry {
             Self::Edit => (Icon::Pencil, texts::row_edit()),
             Self::CopyText => (Icon::Copy, texts::menu_copy_text()),
             Self::CopyMessageLink => (Icon::Link, texts::place_link_copy()),
+            Self::MarkUnread => (Icon::EyeOff, texts::menu_mark_unread()),
             Self::Report => (Icon::Warning, texts::menu_report()),
             Self::Flag => (Icon::Warning, texts::menu_flag()),
             Self::BanAccount => (Icon::Lock, texts::menu_ban_account()),
@@ -672,6 +677,8 @@ pub(super) struct MenuRights {
     pub flag: bool,
     pub ban: bool,
     pub delete: bool,
+    /// Anything but a preview of the server as a role (GEL-110).
+    pub mark_unread: bool,
 }
 
 /// The menu's rows below the quick reactions, in order.
@@ -684,6 +691,7 @@ pub(super) fn menu_entries(target: &row::MenuTarget, rights: MenuRights) -> Vec<
         (rights.edit, MenuEntry::Edit),
         (rights.text, MenuEntry::CopyText),
         (true, MenuEntry::CopyMessageLink),
+        (rights.mark_unread, MenuEntry::MarkUnread),
         (rights.flag, MenuEntry::Flag),
         (rights.report, MenuEntry::Report),
         (rights.ban, MenuEntry::BanAccount),

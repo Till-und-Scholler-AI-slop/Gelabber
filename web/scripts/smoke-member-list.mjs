@@ -45,6 +45,9 @@ const server = {
   permissions,
   member_permissions: permissions,
   blocked: false,
+  timeout_until: null,
+  waiting_until: null,
+  joins_pause: null,
 };
 /** Member `n`, named so that the list's order is theirs. */
 const member = (n) => ({

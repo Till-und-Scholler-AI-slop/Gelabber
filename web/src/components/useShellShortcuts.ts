@@ -6,6 +6,7 @@ import { useEffect, useRef } from "react";
 
 import { useUserId } from "../auth/scope.ts";
 import { useDms } from "../dms/queries.ts";
+import { unreadKind } from "../messages/notifyLevel.ts";
 import { useBadges } from "../messages/useBadge.ts";
 import {
   lastChannelsFor,
@@ -88,6 +89,7 @@ export function useShellShortcuts({
   channelId,
   dms: onDms,
   onSwitcher,
+  onInbox,
   onHelp,
 }: {
   serverId: string | undefined;
@@ -95,6 +97,8 @@ export function useShellShortcuts({
   /** The direct messages are open. */
   dms: boolean;
   onSwitcher: () => void;
+  /** Strg/⌘+I: open or close the inbox (GEL-221). */
+  onInbox: () => void;
   onHelp: () => void;
 }) {
   const navigate = useNavigate();
@@ -107,6 +111,7 @@ export function useShellShortcuts({
 
   const run = (shortcut: ShellShortcut) => {
     if (shortcut.kind === "switcher") return onSwitcher();
+    if (shortcut.kind === "inbox") return onInbox();
     if (shortcut.kind === "help") return onHelp();
     if (shortcut.kind === "channels") return foldChannelList();
     if (shortcut.kind === "server") {
@@ -146,7 +151,10 @@ export function useShellShortcuts({
         : nextUnread(
             ids.map((id) => {
               const badge = badges.get(id);
-              return Boolean(badge && (badge.count > 0 || badge.dot));
+              const kind = badge ? unreadKind(badge) : null;
+              return shortcut.kind === "mention"
+                ? kind === "mention"
+                : kind !== null;
             }),
             index,
             shortcut.step,

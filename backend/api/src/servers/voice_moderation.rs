@@ -20,7 +20,6 @@ use crate::auth::session::CurrentUser;
 use crate::error::{ApiError, FieldErrors};
 use crate::gateway::protocol::{Moderated, UserFrame};
 use crate::json::Body;
-use crate::media;
 use crate::path::Id;
 use crate::servers::audit::{self, Action, Entry};
 use crate::servers::channel::{Channel, ChannelKind};
@@ -337,10 +336,9 @@ async fn channels(
     .await?)
 }
 
-/// Takes `user_id` out of `seats`, with `to` into that channel: marks the
-/// seats' channels so no ticket for them comes before a rejoin, rotates
-/// their media generation, so the ticket for `to` is the first that
-/// counts, then tells the API process that holds each seat.
+/// Takes `user_id` out of `seats`, with `to` into that channel: rotates their
+/// media generation, so the ticket for `to` is the first that counts, then
+/// tells the API process that holds each seat.
 async fn remove(
     state: &AppState,
     server_id: Uuid,
@@ -348,28 +346,6 @@ async fn remove(
     seats: &[Uuid],
     to: Option<Uuid>,
 ) -> Result<(), ApiError> {
-    // Before the rotation: a ticket minted after it sees the mark. Serves
-    // apps before v0.20, which ignore `vr`; remove in v0.21.
-    let marks: Vec<String> = seats
-        .iter()
-        .map(|channel| media::removed_key(user_id, *channel))
-        .collect();
-    state
-        .gateway
-        .with_redis(|mut conn| {
-            let mut pipe = redis::pipe();
-            for mark in &marks {
-                pipe.cmd("SET")
-                    .arg(mark)
-                    .arg(1)
-                    .arg("EX")
-                    .arg(media::REMOVED_FOR.as_secs())
-                    .ignore();
-            }
-            async move { pipe.query_async::<()>(&mut conn).await }
-        })
-        .await
-        .map_err(|err| ApiError::Internal(format!("redis: {err}")))?;
     state.gateway.revoke_members(server_id, &[user_id]).await?;
     for channel in seats {
         state

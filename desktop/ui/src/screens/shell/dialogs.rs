@@ -2522,7 +2522,7 @@ mod tests {
             if (method, path) == ("GET", "/auth/session") {
                 return Some(Reply::json(serde_json::json!({
                     "user": lena(), "csrf_token": "csrf", "operator": false,
-                    "server_version": "0.19.0"
+                    "server_version": env!("CARGO_PKG_VERSION")
                 })));
             }
             if method == "PATCH" || method == "POST" {
@@ -2635,7 +2635,7 @@ mod tests {
 
     type Log = std::sync::Arc<parking_lot::Mutex<Vec<(String, String)>>>;
 
-    /// [`workspace`] on a v0.19 server that logs every write and the
+    /// [`workspace`] on a server of this version that logs every write and the
     /// detail's reads, with `lists` setting the categories' lists by index
     /// (GEL-95).
     fn category_api(
@@ -2649,7 +2649,7 @@ mod tests {
             if (method, path) == ("GET", "/auth/session") {
                 return Some(Reply::json(serde_json::json!({
                     "user": lena(), "csrf_token": "csrf", "operator": false,
-                    "server_version": "0.19.0"
+                    "server_version": env!("CARGO_PKG_VERSION")
                 })));
             }
             if method != "GET" || path == format!("/servers/{HOME}") {
@@ -2937,7 +2937,7 @@ mod tests {
         );
     }
 
-    /// GEL-99, on a server of v0.19: "Zugriff" has "Nur Inhaber", which
+    /// GEL-99, on a server of this version: "Zugriff" has "Nur Inhaber", which
     /// unchecking the last role leaves; while limited, single members are
     /// found by name and added; "Sehen den Kanal" follows the unsaved
     /// choice; the save sends the flag, roles and members. The hint under
@@ -2964,7 +2964,7 @@ mod tests {
             if (method, path) == ("GET", "/auth/session") {
                 return Some(Reply::json(serde_json::json!({
                     "user": lena(), "csrf_token": "csrf", "operator": false,
-                    "server_version": "0.19.0"
+                    "server_version": env!("CARGO_PKG_VERSION")
                 })));
             }
             if method == "PATCH" || method == "POST" {

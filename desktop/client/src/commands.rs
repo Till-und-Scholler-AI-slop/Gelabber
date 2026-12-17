@@ -8,6 +8,7 @@ mod activity;
 mod conversations;
 mod directory;
 mod gateway;
+mod mentions;
 mod messages;
 mod operator;
 mod reports;
@@ -43,7 +44,20 @@ impl Client {
         F: Future<Output = Result<T, ApiError>> + Send + 'static,
         A: FnOnce(&mut State, T) + Send + 'static,
     {
-        let op = op.into();
+        self.run_then(op.into(), work, |s, value| {
+            apply(s, value);
+            None
+        });
+    }
+
+    /// [`Self::run`] whose `apply` may return a notice, shown once the
+    /// operation went through (a confirmation with "Rückgängig").
+    fn run_then<T, F, A>(&self, op: String, work: F, apply: A)
+    where
+        T: Send + 'static,
+        F: Future<Output = Result<T, ApiError>> + Send + 'static,
+        A: FnOnce(&mut State, T) -> Option<Notice> + Send + 'static,
+    {
         let epoch = self.write(|s| {
             s.ops.insert(op.clone(), OpState::Pending);
             s.epoch
@@ -52,10 +66,13 @@ impl Client {
         self.spawn(async move {
             match work.await {
                 Ok(value) => {
-                    this.write_in(epoch, |s| {
+                    let done = this.write_in(epoch, |s| {
                         s.ops.insert(op, OpState::Done);
-                        apply(s, value);
+                        apply(s, value)
                     });
+                    if let Some(Some(done)) = done {
+                        this.notify(done);
+                    }
                 }
                 Err(error) => {
                     if this.epoch() == epoch {

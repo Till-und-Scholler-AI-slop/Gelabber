@@ -29,6 +29,9 @@ const server = (
   permissions: [],
   member_permissions: [],
   blocked: true,
+  timeout_until: null,
+  waiting_until: null,
+  joins_pause: null,
   block,
 });
 

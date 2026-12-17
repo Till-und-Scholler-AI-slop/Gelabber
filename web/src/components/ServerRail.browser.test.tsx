@@ -15,6 +15,7 @@ const fixture = vi.hoisted(() => ({
   /** What `GET /servers/{id}` answers, and which servers were asked for. */
   details: {} as Record<string, unknown>,
   asked: [] as string[],
+  markMany: vi.fn(),
 }));
 
 vi.mock("@tanstack/react-router", async (importOriginal) => ({
@@ -55,6 +56,7 @@ vi.mock("../messages/readState.ts", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../messages/readState.ts")>()),
   useReadState: () => ({ data: fixture.rows }),
   useReadingChannel: () => null,
+  useMarkManyRead: () => fixture.markMany,
 }));
 vi.mock("../messages/notificationSettings.ts", async (importOriginal) => ({
   ...(await importOriginal<
@@ -66,8 +68,8 @@ vi.mock("../messages/notificationSettings.ts", async (importOriginal) => ({
 vi.mock("./navigationDrawer.ts", () => ({
   useNavigationDrawer: () => ({ open: false, keepOpen: undefined }),
 }));
-// A menu shows only whose it is, what heads it (`intro`) and the labels
-// of the server's own entries (`extra`).
+// A menu shows only whose it is, what heads it (`intro`) and the server's
+// own entries (`extra`).
 vi.mock("./RowMenu.tsx", () => ({
   NotificationRowMenu: ({
     target,
@@ -76,15 +78,21 @@ vi.mock("./RowMenu.tsx", () => ({
   }: {
     target: { id: string };
     intro?: ReactNode;
-    extra?: { label?: string }[];
+    extra?: { label?: string; disabled?: boolean; onSelect?: () => void }[];
   }) => (
     <div className="menu" data-for={target.id}>
       {intro ? <div className="menu-intro">{intro}</div> : null}
       {extra.map((entry, index) =>
         entry.label ? (
-          <span key={index} className="menu-extra">
+          <button
+            key={index}
+            type="button"
+            className="menu-extra"
+            disabled={entry.disabled}
+            onClick={entry.onSelect}
+          >
             {entry.label}
-          </span>
+          </button>
         ) : null,
       )}
     </div>
@@ -103,12 +111,16 @@ vi.mock("../servers/api.ts", async (importOriginal) => ({
 }));
 
 import { scopeGeneration } from "../auth/scope.ts";
+import { friendKeys } from "../friends/queries.ts";
 import { useLastChannel } from "../servers/lastChannel.ts";
 import { endPreview, startPreview } from "../servers/preview.ts";
 import { serverKeys } from "../servers/queries.ts";
 import { applyVoiceSnap, resetVoiceRoster } from "../voice/roster.ts";
 import { IDLE_VOICE, useVoice } from "../voice/voiceStore.ts";
+import { closeInbox, useInboxView } from "./inboxView.ts";
 import { ServerList, ServerRail, UnreadDms } from "./ServerRail.tsx";
+import { isMac } from "./shellShortcuts.ts";
+import { clearToasts, useToasts } from "./toasts.ts";
 import { WorkspaceDrawer } from "./WorkspaceNavigation.tsx";
 
 const created_at = "2026-11-23T00:00:00Z";
@@ -121,6 +133,9 @@ const server = (id: string, name: string): Server => ({
   permissions: [],
   member_permissions: [],
   blocked: false,
+  timeout_until: null,
+  waiting_until: null,
+  joins_pause: null,
 });
 const PEOPLE = ["Ada", "Bo", "Cy", "Dee", "Eve"];
 const detail = (
@@ -244,6 +259,30 @@ describe("a server tile on the rail", () => {
     // The call ends: the marker goes with it.
     applyVoiceSnap(wohnzimmer.id, []);
     await expect.poll(() => marker("Wohnzimmer")).toBeNull();
+  });
+
+  it("marks unread in the open server's other channels beside its active bar (GEL-213)", async () => {
+    const unread = (serverId: string): ReadState =>
+      ({
+        channel_id: `c-${serverId}`,
+        server_id: serverId,
+        unread_count: 2,
+        mention_count: 0,
+      }) as ReadState;
+    const news = (name: string) =>
+      tile(name)?.querySelector(".server-tile-news") ?? null;
+    fixture.rows = [unread(wohnzimmer.id), unread(spieleabend.id)];
+    await mount(
+      <ServerList
+        servers={[wohnzimmer, spieleabend, lesekreis]}
+        activeId={wohnzimmer.id}
+      />,
+    );
+    await expect.poll(() => news("Wohnzimmer")).not.toBeNull();
+    // Others show unread with the pill they always had; nothing unread,
+    // nothing to show.
+    expect(news("Spieleabend")).toBeNull();
+    expect(news("Lesekreis")).toBeNull();
   });
 
   it("marks the own call apart from others' calls, and a Live above both", async () => {
@@ -654,6 +693,25 @@ describe("a mention or a Live on a server outside the visible part of the rail",
   });
 });
 
+/** The inbox's shortcut as its tooltip names it on this platform. */
+const INBOX_KEYS = isMac() ? "⌘I" : "Strg+I";
+
+// GEL-221: the inbox's button, under the direct messages.
+describe("the rail's inbox button", () => {
+  it("opens the inbox on the mentions, as Strg/⌘+I does", async () => {
+    const screen = await mount(
+      <ServerRail activeId={undefined} dmActive={false} />,
+    );
+    const button = screen.getByRole("button", { name: "Posteingang" });
+    await expect
+      .element(button)
+      .toHaveAttribute("aria-keyshortcuts", isMac() ? "Meta+I" : "Control+I");
+    await userEvent.click(button);
+    expect(useInboxView.getState().view).toEqual({ tab: "mentions" });
+    closeInbox();
+  });
+});
+
 // GEL-508 (F21): every control on the rail names itself in the rail's
 // tooltip, none in the browser's.
 describe("the rail's own buttons", () => {
@@ -675,6 +733,12 @@ describe("the rail's own buttons", () => {
     expect(tipLines()).toEqual(["Direktnachrichten"]);
     await userEvent.keyboard("{Escape}");
     expect(tipLines()).toEqual([]);
+    // The inbox (GEL-221) names its shortcut beneath.
+    await userEvent.keyboard("{Tab}");
+    expect(document.activeElement?.getAttribute("aria-label")).toBe(
+      "Posteingang",
+    );
+    expect(tipLines()).toEqual(["Posteingang", INBOX_KEYS]);
     await userEvent.keyboard("{Tab}");
     expect(document.activeElement?.getAttribute("aria-label")).toBe(
       "Server hinzufügen",
@@ -737,6 +801,9 @@ describe("the rail's own buttons", () => {
     await userEvent.keyboard("{Tab}");
     expect(tipLines()).toEqual(["Direktnachrichten"]);
     await userEvent.keyboard("{Tab}");
+    expect(tipLines()).toEqual(["Posteingang", INBOX_KEYS]);
+    expect(tips()).toBe(1);
+    await userEvent.keyboard("{Tab}");
     expect(document.activeElement?.getAttribute("aria-label")).toBe(
       "Wohnzimmer",
     );
@@ -745,6 +812,107 @@ describe("the rail's own buttons", () => {
     await userEvent.keyboard("{Tab}");
     expect(tipLines()).toEqual(["Server hinzufügen"]);
     expect(tips()).toBe(1);
+  });
+});
+
+// GEL-242: requests that wait for an answer count on the DM button, and a
+// screen reader hears them apart from the unread messages.
+describe("the rail's DM button with requests waiting", () => {
+  const person = (id: string) => ({ id, name: id, avatar_url: null });
+  /** One incoming friend request and one message request. */
+  const twoRequests = () => {
+    const generation = scopeGeneration();
+    client.setQueryData(friendKeys.list("me", generation), {
+      friends: [],
+      incoming: [{ user: person("ada"), created_at }],
+      outgoing: [],
+    });
+    client.setQueryData(friendKeys.requests("me", generation), [
+      { id: "r1", kind: "dm", created_at, peer: person("bo") },
+    ]);
+  };
+  const pill = () =>
+    tile("Direktnachrichten")?.querySelector(".unread-count")?.textContent;
+
+  it("adds them to the unread messages, and says them on their own", async () => {
+    twoRequests();
+    fixture.rows = [
+      {
+        channel_id: "dm-cy",
+        server_id: null,
+        unread_count: 3,
+        mention_count: 0,
+      } as ReadState,
+    ];
+    const screen = await mount(
+      <ServerRail activeId={undefined} dmActive={false} />,
+    );
+    await expect.poll(pill).toBe("5");
+    await expect
+      .element(screen.getByRole("link", { name: "Direktnachrichten" }))
+      .toHaveAccessibleDescription(
+        "3 ungelesene Benachrichtigungen 2 offene Anfragen",
+      );
+  });
+
+  it("shows them with nothing unread", async () => {
+    twoRequests();
+    const screen = await mount(
+      <ServerRail activeId={undefined} dmActive={false} />,
+    );
+    await expect.poll(pill).toBe("2");
+    await expect
+      .element(screen.getByRole("link", { name: "Direktnachrichten" }))
+      .toHaveAccessibleDescription("2 offene Anfragen");
+  });
+});
+
+describe("the direct messages' menu", () => {
+  const unread = (count: number): ReadState => ({
+    channel_id: "d1",
+    server_id: null,
+    read_message_id: null,
+    read_at: null,
+    read_order: null,
+    membership_at: created_at,
+    latest_order: 3,
+    unread_count: count,
+    mention_count: 0,
+  });
+  const everything = async () => {
+    await mount(<ServerRail activeId={undefined} dmActive={false} />);
+    await userEvent.click(tile("Direktnachrichten")!, { button: "right" });
+    await expect
+      .poll(() => document.querySelector('.menu[data-for="dms"] .menu-extra'))
+      .not.toBeNull();
+    return document.querySelector<HTMLButtonElement>(
+      '.menu[data-for="dms"] .menu-extra',
+    )!;
+  };
+  afterEach(() => clearToasts());
+
+  it("marks everything read, and Rückgängig puts it back (GEL-225)", async () => {
+    fixture.rows = [unread(2)];
+    const undo = vi.fn(() => Promise.resolve());
+    fixture.markMany = vi.fn(() => Promise.resolve(undo));
+    const entry = await everything();
+    expect(entry.textContent).toBe("Alles als gelesen markieren");
+    await userEvent.click(entry);
+    await expect
+      .poll(() =>
+        useToasts
+          .getState()
+          .toasts.map((toast) => [toast.message, toast.action?.label]),
+      )
+      .toEqual([["Alles als gelesen markiert", "Rückgängig"]]);
+    expect(fixture.markMany).toHaveBeenCalledExactlyOnceWith({ all: "all" });
+    useToasts.getState().toasts[0]!.action!.onClick();
+    expect(undo).toHaveBeenCalledOnce();
+  });
+
+  it("waits for something unread", async () => {
+    fixture.rows = [unread(0)];
+    expect((await everything()).disabled).toBe(true);
   });
 });
 
@@ -819,8 +987,9 @@ describe("the rail in the phone's navigation drawer", () => {
 
   it.each([
     ["Direktnachrichten", 1],
-    ["Wohnzimmer", 2],
-    ["Server hinzufügen", 3],
+    ["Posteingang", 2],
+    ["Wohnzimmer", 3],
+    ["Server hinzufügen", 4],
   ])("closes on Esc from %s, its tooltip shown", async (name, tabs) => {
     fixture.servers = [wohnzimmer];
     const screen = await mount(<Phone />);

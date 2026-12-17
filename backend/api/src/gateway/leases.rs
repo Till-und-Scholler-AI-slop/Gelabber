@@ -401,17 +401,6 @@ impl VoiceRoster {
             return Err(err);
         }
         let result = async {
-            // Back through the gateway after a moderator took `u` out: the
-            // media ticket for `c` comes again (GEL-145; remove in v0.21).
-            self.connections
-                .with_conn(|mut conn| async move {
-                    redis::cmd("DEL")
-                        .arg(crate::media::removed_key(u, c))
-                        .query_async::<()>(&mut conn)
-                        .await
-                })
-                .await
-                .map_err(redis_err)?;
             let rows = self.records(room_key(c)).await?;
             // The rows include the seat just written; any other, this
             // user's other sockets too, was there before.

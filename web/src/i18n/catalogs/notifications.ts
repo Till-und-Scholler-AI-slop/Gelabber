@@ -1,5 +1,6 @@
-// Notifications: the settings area (Nachrichten, Sperrbildschirm), the
-// browser permission, and the per-server, channel or DM dialog with its
+// Notifications: the settings area (Nachrichten, Reaktionen,
+// Sperrbildschirm), the browser permission, the notice of reactions to the
+// account's messages, and the per-server, channel or DM dialog with its
 // mute and level choices, which the row menus show too.
 import { defineCatalog } from "../catalog.ts";
 
@@ -19,6 +20,9 @@ export const notifications = defineCatalog(
       "Bei Benachrichtigungen und beim Popup einer Direktnachricht oder Erwähnung. Nie, während du taubgeschaltet bist.",
     "alerts.soundHintPhone":
       "Auf dem Handy klingen Benachrichtigungen so, wie das Gerät eingestellt ist.",
+    "alerts.callSoundsLink": "Lautstärke und Signaltöne stehen unter Audio",
+    "alerts.systemDnd":
+      "„Nicht stören“ deines Systems schaltet Gelabbers Töne im Browser nicht stumm. Dafür wählst du im Benutzermenü „Nicht stören“.",
     "alerts.openSound": "Ton für die geöffnete Unterhaltung",
     "alerts.openSoundHint":
       "Auch Nachrichten in der Unterhaltung, die du gerade liest, spielen den Ton.",
@@ -51,6 +55,15 @@ export const notifications = defineCatalog(
     "permission.whileRunning":
       "Auf diesem Gerät kommen Benachrichtigungen nur an, solange Gelabber im Hintergrund läuft.",
     "permission.allow": "Benachrichtigungen erlauben",
+    "push.device": "Push auf diesem Gerät",
+    "push.deviceHint": "Ausschalten behält die Erlaubnis des Browsers.",
+    "push.kind.server": "Servernachrichten",
+    "push.kind.dm": "Direktnachrichten",
+    "push.kind.request": "Freundschafts- und Nachrichtenanfragen",
+    "push.kind.voice": "Anrufe und Live",
+    "push.needsPermission":
+      "Geht erst, wenn der Browser Benachrichtigungen erlaubt.",
+    "push.unavailable": "Dieser Browser bekommt hier keinen Push.",
     "permission.failed":
       "Die Berechtigung konnte nicht abgefragt werden. Versuche es erneut.",
 
@@ -60,6 +73,19 @@ export const notifications = defineCatalog(
       "Benachrichtigungen zeigen nur „Neue Nachricht von …“, ohne Text und ohne Chat. Gilt für alle Geräte deines Kontos.",
     "privacy.failed":
       "Die Einstellung konnte nicht gespeichert werden. Versuche es erneut.",
+
+    "reactions.title": "Reaktionen auf meine Nachrichten",
+    "reactions.off": "Aus",
+    "reactions.dms": "In Direktnachrichten",
+    "reactions.all": "Überall",
+    "reactions.hint":
+      "Pro Nachricht höchstens alle 10 Minuten; weitere Reaktionen werden mitgezählt.",
+    "reaction.sentence": "{name} hat mit {emoji} auf deine Nachricht reagiert",
+    "reaction.sentenceOthers": {
+      one: "{name} und {count} weitere Person haben mit {emoji} auf deine Nachricht reagiert",
+      other:
+        "{name} und {count} weitere haben mit {emoji} auf deine Nachricht reagiert",
+    },
 
     "dialog.title": "Benachrichtigungen",
     "dialog.titleFor": "Benachrichtigungen: {name}",
@@ -78,6 +104,19 @@ export const notifications = defineCatalog(
     "voice.call.hint":
       "Wenn jemand einen leeren Sprachkanal betritt. Kommt auf Geräten an, auf denen Gelabber geschlossen ist.",
     "dialog.markRead": "Als gelesen markieren",
+    "live.title": "Live",
+    "live.notices": "Live-Hinweise",
+    "live.server.hint":
+      "Wenn hier jemand live geht, unabhängig von der Benachrichtigungsstufe.",
+    "live.account.hint": "Für Server, bei denen du nichts gewählt hast.",
+    "dialog.mentionsLegend": "Erwähnungen",
+    "mentions.suppressEveryone": "@everyone und @here ignorieren",
+    "mentions.suppressEveryone.hint":
+      "Solche Nachrichten benachrichtigen dich nicht und zählen nicht als Erwähnung. Mit @Name oder über eine deiner Rollen erreicht man dich weiter.",
+    "dialog.channelsLegend": "Kanäle mit eigener Einstellung",
+    "channels.none": "Alle Kanäle folgen dem Server.",
+    "channels.reset": "Zurücksetzen",
+    "channels.resetLabel": "{name} zurücksetzen",
 
     "bell.label": "Benachrichtigungen für {name}",
     "bell.labelMuted": "Benachrichtigungen für {name} (stumm)",
@@ -88,12 +127,16 @@ export const notifications = defineCatalog(
     "mute.quarterHour.short": "15 Min.",
     "mute.hour": "1 Stunde",
     "mute.hour.short": "1 Std.",
+    "mute.threeHours": "3 Stunden",
+    "mute.threeHours.short": "3 Std.",
     "mute.eightHours": "8 Stunden",
     "mute.eightHours.short": "8 Std.",
     "mute.day": "24 Stunden",
     "mute.day.short": "24 Std.",
+    "mute.threeDays": "3 Tage",
+    "mute.threeDays.short": "3 Tage",
     "mute.forever": "Bis ich es wieder einschalte",
-    "mute.forever.short": "Unbegrenzt",
+    "mute.forever.short": "Bis zum Einschalten",
 
     "level.all": "Alle Nachrichten",
     "level.all.hint": "Jede neue Nachricht",
@@ -103,11 +146,23 @@ export const notifications = defineCatalog(
     "level.none": "Nichts",
     "level.none.hint": "Keine Benachrichtigungen, kein Zähler",
     "level.inherit": "Wie der Server ({level})",
+    "level.serverDefault": "Server-Standard: {level}",
 
     "muted.until": "Stumm bis {until}",
     "muted.untilUnmuted": "Stumm, bis du es aufhebst",
     "until.today": "{time} Uhr",
     "until.later": "{date}, {time} Uhr",
+
+    "row.levelNone": "Benachrichtigungen: Nichts",
+
+    "done.muted": "{name} für {duration} stummgeschaltet",
+    "done.mutedForever": "{name} stummgeschaltet, bis du es aufhebst",
+    "done.unmuted": "Stummschaltung für {name} aufgehoben",
+    "done.level": "Benachrichtigungen für {name}: {level}",
+    "done.markedRead": "{name} als gelesen markiert",
+    "done.allDmsRead": "Alle Direktnachrichten als gelesen markiert",
+    "done.everythingRead": "Alles als gelesen markiert",
+    undo: "Rückgängig",
   },
   {
     "alerts.title": "Messages",
@@ -122,6 +177,9 @@ export const notifications = defineCatalog(
       "With notifications and with the pop-up of a direct message or mention. Never while you are deafened.",
     "alerts.soundHintPhone":
       "On a phone, notifications sound the way the device is set up.",
+    "alerts.callSoundsLink": "Volume and call sounds are under Audio",
+    "alerts.systemDnd":
+      "Your system’s Do Not Disturb does not mute Gelabber’s sounds in the browser. To mute them, choose “Do not disturb” in the user menu.",
     "alerts.openSound": "Sound for the open conversation",
     "alerts.openSoundHint":
       "Messages in the conversation you are reading play the sound too.",
@@ -152,6 +210,14 @@ export const notifications = defineCatalog(
     "permission.whileRunning":
       "On this device, notifications only arrive while Gelabber runs in the background.",
     "permission.allow": "Allow notifications",
+    "push.device": "Push on this device",
+    "push.deviceHint": "Turning it off keeps the browser permission.",
+    "push.kind.server": "Server messages",
+    "push.kind.dm": "Direct messages",
+    "push.kind.request": "Friend and message requests",
+    "push.kind.voice": "Calls and Live",
+    "push.needsPermission": "Works once the browser allows notifications.",
+    "push.unavailable": "This browser gets no push here.",
     "permission.failed": "Could not ask for permission. Try again.",
 
     "privacy.title": "Lock screen",
@@ -159,6 +225,18 @@ export const notifications = defineCatalog(
     "privacy.hideContentHint":
       "Notifications only show “New message from …”, without text or chat. Applies to all devices on your account.",
     "privacy.failed": "The setting could not be saved. Try again.",
+
+    "reactions.title": "Reactions to my messages",
+    "reactions.off": "Off",
+    "reactions.dms": "In direct messages",
+    "reactions.all": "Everywhere",
+    "reactions.hint":
+      "At most once every 10 minutes per message; later reactions are counted in.",
+    "reaction.sentence": "{name} reacted with {emoji} to your message",
+    "reaction.sentenceOthers": {
+      one: "{name} and {count} other reacted with {emoji} to your message",
+      other: "{name} and {count} others reacted with {emoji} to your message",
+    },
 
     "dialog.title": "Notifications",
     "dialog.titleFor": "Notifications: {name}",
@@ -176,6 +254,19 @@ export const notifications = defineCatalog(
     "voice.call.hint":
       "When someone joins an empty voice channel. Arrives on devices where Gelabber is closed.",
     "dialog.markRead": "Mark as read",
+    "live.title": "Live",
+    "live.notices": "Live notices",
+    "live.server.hint":
+      "When someone goes live here, whatever the message level.",
+    "live.account.hint": "For servers where you have not chosen.",
+    "dialog.mentionsLegend": "Mentions",
+    "mentions.suppressEveryone": "Ignore @everyone and @here",
+    "mentions.suppressEveryone.hint":
+      "Those messages neither notify you nor count as a mention. @Name or one of your roles still reaches you.",
+    "dialog.channelsLegend": "Channels with their own setting",
+    "channels.none": "Every channel follows the server.",
+    "channels.reset": "Reset",
+    "channels.resetLabel": "Reset {name}",
 
     "bell.label": "Notifications for {name}",
     "bell.labelMuted": "Notifications for {name} (muted)",
@@ -186,12 +277,16 @@ export const notifications = defineCatalog(
     "mute.quarterHour.short": "15 min",
     "mute.hour": "1 hour",
     "mute.hour.short": "1 hr",
+    "mute.threeHours": "3 hours",
+    "mute.threeHours.short": "3 hrs",
     "mute.eightHours": "8 hours",
     "mute.eightHours.short": "8 hrs",
     "mute.day": "24 hours",
     "mute.day.short": "24 hrs",
+    "mute.threeDays": "3 days",
+    "mute.threeDays.short": "3 days",
     "mute.forever": "Until I turn it back on",
-    "mute.forever.short": "Forever",
+    "mute.forever.short": "Until turned on",
 
     "level.all": "All messages",
     "level.all.hint": "Every new message",
@@ -201,10 +296,22 @@ export const notifications = defineCatalog(
     "level.none": "Nothing",
     "level.none.hint": "No notifications, no count",
     "level.inherit": "Same as the server ({level})",
+    "level.serverDefault": "Server default: {level}",
 
     "muted.until": "Muted until {until}",
     "muted.untilUnmuted": "Muted until you unmute",
     "until.today": "{time}",
     "until.later": "{date}, {time}",
+
+    "row.levelNone": "Notifications: Nothing",
+
+    "done.muted": "{name} muted for {duration}",
+    "done.mutedForever": "{name} muted until you unmute",
+    "done.unmuted": "{name} unmuted",
+    "done.level": "Notifications for {name}: {level}",
+    "done.markedRead": "{name} marked as read",
+    "done.allDmsRead": "All direct messages marked as read",
+    "done.everythingRead": "Everything marked as read",
+    undo: "Undo",
   },
 );

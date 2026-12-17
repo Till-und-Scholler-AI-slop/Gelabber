@@ -54,6 +54,22 @@ pub fn friend_request_from(locale: Locale, sender: &str) -> String {
     }
 }
 
+/// The recipient accepted the account's friend request (GEL-242).
+pub fn friend_request_accepted(locale: Locale, recipient: &str) -> String {
+    match locale {
+        Locale::De => format!("{recipient} hat deine Freundschaftsanfrage angenommen"),
+        Locale::En => format!("{recipient} accepted your friend request"),
+    }
+}
+
+/// The recipient accepted the account's message request (GEL-242).
+pub fn message_request_accepted(locale: Locale, recipient: &str) -> String {
+    match locale {
+        Locale::De => format!("{recipient} hat deine Nachrichtenanfrage angenommen"),
+        Locale::En => format!("{recipient} accepted your message request"),
+    }
+}
+
 /// Title of an official operator message (GEL-191), and the name of its
 /// conversation in both clients: "{instance} (Operator)" in every language.
 pub fn operator_title(instance: &str) -> String {
@@ -69,11 +85,48 @@ pub fn new_operator_message(locale: Locale) -> &'static str {
     }
 }
 
+/// Someone reacted to one of the reader's messages (GEL-231): the title of
+/// the push, and what the pages and the desktop app say. `others` more
+/// people have a reaction on it: the notice stands for them too.
+pub fn reacted(locale: Locale, who: &str, emoji: &str, others: i64) -> String {
+    match (locale, others) {
+        (Locale::De, 0) => format!("{who} hat mit {emoji} auf deine Nachricht reagiert"),
+        (Locale::De, 1) => {
+            format!("{who} und 1 weitere Person haben mit {emoji} auf deine Nachricht reagiert")
+        }
+        (Locale::De, n) => {
+            format!("{who} und {n} weitere haben mit {emoji} auf deine Nachricht reagiert")
+        }
+        (Locale::En, 0) => format!("{who} reacted with {emoji} to your message"),
+        (Locale::En, 1) => format!("{who} and 1 other reacted with {emoji} to your message"),
+        (Locale::En, n) => format!("{who} and {n} others reacted with {emoji} to your message"),
+    }
+}
+
 /// What a recalled push says instead of the deleted message (#277).
 pub fn message_deleted(locale: Locale) -> &'static str {
     match locale {
         Locale::De => "Nachricht gelöscht",
         Locale::En => "Message deleted",
+    }
+}
+
+/// What a push that withdraws a notification says (GEL-239). A worker
+/// shows it only where it is of the release before, in place of the
+/// message that was read.
+pub fn read_elsewhere(locale: Locale) -> &'static str {
+    match locale {
+        Locale::De => "Auf einem anderen Gerät gelesen",
+        Locale::En => "Read on another device",
+    }
+}
+
+/// The action of a message's notification that marks its conversation
+/// read (GEL-239), as the pages say `pane.markRead` (web/src/i18n/catalogs/chat.ts).
+pub fn mark_as_read(locale: Locale) -> &'static str {
+    match locale {
+        Locale::De => "Als gelesen markieren",
+        Locale::En => "Mark as read",
     }
 }
 
@@ -213,5 +266,31 @@ mod tests {
         assert_eq!(unknown_role(en), "unknown role");
         assert_eq!(gif(en), "GIF");
         assert_eq!(file(en), "File");
+    }
+
+    #[test]
+    fn a_reaction_counts_the_others() {
+        let said = |locale, others| reacted(locale, "Ada", "👍", others);
+        assert_eq!(said(Locale::En, 0), "Ada reacted with 👍 to your message");
+        assert_eq!(
+            said(Locale::En, 1),
+            "Ada and 1 other reacted with 👍 to your message"
+        );
+        assert_eq!(
+            said(Locale::En, 3),
+            "Ada and 3 others reacted with 👍 to your message"
+        );
+        assert_eq!(
+            said(Locale::De, 0),
+            "Ada hat mit 👍 auf deine Nachricht reagiert"
+        );
+        assert_eq!(
+            said(Locale::De, 1),
+            "Ada und 1 weitere Person haben mit 👍 auf deine Nachricht reagiert"
+        );
+        assert_eq!(
+            said(Locale::De, 3),
+            "Ada und 3 weitere haben mit 👍 auf deine Nachricht reagiert"
+        );
     }
 }

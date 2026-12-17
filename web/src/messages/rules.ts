@@ -15,8 +15,7 @@ export const ATTACHMENTS_MAX = 10;
  *  in `GET /api/me/upload-quota`. */
 export type AttachmentLimits = { file: number; message: number };
 
-/** Without the setting, and on a server before v0.20, which does not name
- *  its limits. */
+/** The limits without the setting, and until the server has named its own. */
 export const DEFAULT_ATTACHMENT_LIMITS: AttachmentLimits = {
   file: 25 * 1024 * 1024,
   message: 100 * 1024 * 1024,

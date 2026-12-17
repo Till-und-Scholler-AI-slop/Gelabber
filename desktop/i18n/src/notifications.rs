@@ -31,6 +31,13 @@ crate::strings! {
     alerts_sound_listen = "Anhören" | "Listen";
     alerts_sound_hint = "Bei Benachrichtigungen und beim Popup einer Direktnachricht oder Erwähnung. Nie, während du taubgeschaltet bist."
         | "With notifications and with the pop-up of a direct message or mention. Never while you are deafened.";
+    /// The link to Settings › Audio under the message sound (GEL-247).
+    alerts_call_sounds_link = "Lautstärke und Signaltöne stehen unter Audio"
+        | "Volume and call sounds are under Audio";
+    /// The desktop app's line under its notification switch where it has a
+    /// tray: closed without one, the app ends (GEL-247).
+    alerts_tray_hint = "Bei geschlossenem Fenster kommen Benachrichtigungen nur an, solange Gelabber im Infobereich weiterläuft."
+        | "With the window closed, notifications only arrive while Gelabber keeps running in the notification area.";
     alerts_open_sound = "Ton für die geöffnete Unterhaltung" | "Sound for the open conversation";
     alerts_open_sound_hint = "Auch Nachrichten in der Unterhaltung, die du gerade liest, spielen den Ton."
         | "Messages in the conversation you are reading play the sound too.";
@@ -43,6 +50,23 @@ crate::strings! {
     alerts_flash_hint = "Wenn das Gelabber-Fenster nicht im Vordergrund ist."
         | "When the Gelabber window is not in the foreground.";
 
+    /// The kinds of system notification the desktop app shows (GEL-235),
+    /// switched under its notification switch; the push's kinds.
+    kind_server = "Servernachrichten" | "Server messages";
+    kind_dm = "Direktnachrichten" | "Direct messages";
+    kind_request = "Freundschafts- und Nachrichtenanfragen" | "Friend and message requests";
+    kind_voice = "Anrufe und Live" | "Calls and Live";
+
+    /// Lives announced independently of the message level (GEL-235): the
+    /// account's switch, under its own legend, and a server's in its
+    /// dialog.
+    live_title = "Live" | "Live";
+    live_notices = "Live-Hinweise" | "Live notices";
+    live_notices_hint_account = "Für Server, auf denen du nichts gewählt hast."
+        | "For servers where you have not chosen.";
+    live_notices_hint_server = "Wenn hier jemand live geht, unabhängig von der Nachrichtenstufe."
+        | "When someone goes live here, whatever the message level.";
+
     permission_push_on = "Benachrichtigungen kommen auch an, wenn Gelabber geschlossen ist."
         | "Notifications arrive even when Gelabber is closed.";
     permission_push_not_set_up = "Benachrichtigungen bei geschlossenem Gelabber sind auf dieser Instanz nicht eingerichtet."
@@ -54,6 +78,13 @@ crate::strings! {
     permission_allow = "Benachrichtigungen erlauben" | "Allow notifications";
     permission_failed = "Die Berechtigung konnte nicht abgefragt werden. Versuche es erneut."
         | "Could not ask for permission. Try again.";
+
+    /// Who hears about reactions to their own messages (GEL-231), an
+    /// account setting.
+    reactions_title = "Reaktionen auf meine Nachrichten" | "Reactions to my messages";
+    reactions_off = "Aus" | "Off";
+    reactions_dms = "In Direktnachrichten" | "In direct messages";
+    reactions_all = "Überall" | "Everywhere";
 
     privacy_title = "Sperrbildschirm" | "Lock screen";
     privacy_hide_content = "Inhalt in Benachrichtigungen verbergen" | "Hide content in notifications";
@@ -78,6 +109,15 @@ crate::strings! {
     voice_call_hint = "Wenn jemand einen leeren Sprachkanal betritt. Kommt auf Geräten an, auf denen Gelabber geschlossen ist."
         | "When someone joins an empty voice channel. Arrives on devices where Gelabber is closed.";
     dialog_mark_read = "Als gelesen markieren" | "Mark as read";
+    /// A server's switch for `@everyone` and `@here` (GEL-207).
+    dialog_mentions_legend = "Erwähnungen" | "Mentions";
+    suppress_everyone = "@everyone und @here ignorieren" | "Ignore @everyone and @here";
+    suppress_everyone_hint = "Solche Nachrichten benachrichtigen dich nicht und zählen nicht als Erwähnung. Mit @Name oder über eine deiner Rollen erreicht man dich weiter."
+        | "Those messages neither notify you nor count as a mention. @Name or one of your roles still reaches you.";
+    /// The server's channels with a setting of their own (GEL-207).
+    dialog_channels_legend = "Kanäle mit eigener Einstellung" | "Channels with their own setting";
+    dialog_channels_none = "Alle Kanäle folgen dem Server." | "Every channel follows the server.";
+    dialog_channel_reset = "Zurücksetzen" | "Reset";
 
     bell_title = "Benachrichtigungen" | "Notifications";
     bell_title_muted = "Stummgeschaltet" | "Muted";
@@ -86,12 +126,16 @@ crate::strings! {
     mute_quarter_hour_short = "15 Min." | "15 min";
     mute_hour = "1 Stunde" | "1 hour";
     mute_hour_short = "1 Std." | "1 hr";
+    mute_three_hours = "3 Stunden" | "3 hours";
+    mute_three_hours_short = "3 Std." | "3 hrs";
     mute_eight_hours = "8 Stunden" | "8 hours";
     mute_eight_hours_short = "8 Std." | "8 hrs";
     mute_day = "24 Stunden" | "24 hours";
     mute_day_short = "24 Std." | "24 hrs";
+    mute_three_days = "3 Tage" | "3 days";
+    mute_three_days_short = "3 Tage" | "3 days";
     mute_forever = "Bis ich es wieder einschalte" | "Until I turn it back on";
-    mute_forever_short = "Unbegrenzt" | "Forever";
+    mute_forever_short = "Bis zum Einschalten" | "Until turned on";
 
     level_all = "Alle Nachrichten" | "All messages";
     level_all_hint = "Jede neue Nachricht" | "Every new message";
@@ -102,6 +146,33 @@ crate::strings! {
     level_none_hint = "Keine Benachrichtigungen, kein Zähler" | "No notifications, no count";
 
     muted_until_unmuted = "Stumm, bis du es aufhebst" | "Muted until you unmute";
+    /// The tooltip of a channel row's crossed bell for its own level
+    /// "Nichts".
+    row_level_none = "Benachrichtigungen: Nichts" | "Notifications: Nothing";
+
+    done_all_dms_read = "Alle Direktnachrichten als gelesen markiert"
+        | "All direct messages marked as read";
+    done_everything_read = "Alles als gelesen markiert" | "Everything marked as read";
+    /// The button of a change's notice: puts back what was there before.
+    undo = "Rückgängig" | "Undo";
+}
+
+/// A reaction notice (GEL-231): the system notification's title and the
+/// popup's line. `others`: further people besides `name` with a reaction
+/// on the message.
+pub fn reaction_sentence(name: &str, emoji: &str, others: u32) -> String {
+    match (get(), others) {
+        (Locale::De, 0) => format!("{name} hat mit {emoji} auf deine Nachricht reagiert"),
+        (Locale::De, 1) => {
+            format!("{name} und 1 weitere Person haben mit {emoji} auf deine Nachricht reagiert")
+        }
+        (Locale::De, n) => {
+            format!("{name} und {n} weitere haben mit {emoji} auf deine Nachricht reagiert")
+        }
+        (Locale::En, 0) => format!("{name} reacted with {emoji} to your message"),
+        (Locale::En, 1) => format!("{name} and 1 other reacted with {emoji} to your message"),
+        (Locale::En, n) => format!("{name} and {n} others reacted with {emoji} to your message"),
+    }
 }
 
 /// "Benachrichtigungen: {name}".
@@ -109,6 +180,14 @@ pub fn dialog_title_for(name: &str) -> String {
     match get() {
         Locale::De => format!("Benachrichtigungen: {name}"),
         Locale::En => format!("Notifications: {name}"),
+    }
+}
+
+/// A listed channel's "Zurücksetzen", by name: "{name} zurücksetzen".
+pub fn dialog_channel_reset_label(name: &str) -> String {
+    match get() {
+        Locale::De => format!("{name} zurücksetzen"),
+        Locale::En => format!("Reset {name}"),
     }
 }
 
@@ -136,11 +215,62 @@ pub fn level_inherit(level: &str) -> String {
     }
 }
 
+/// A server's level that follows its default (GEL-203):
+/// "Server-Standard: {level}".
+pub fn level_server_default(level: &str) -> String {
+    match get() {
+        Locale::De => format!("Server-Standard: {level}"),
+        Locale::En => format!("Server default: {level}"),
+    }
+}
+
 /// "Stumm bis {until}".
 pub fn muted_until(until: &str) -> String {
     match get() {
         Locale::De => format!("Stumm bis {until}"),
         Locale::En => format!("Muted until {until}"),
+    }
+}
+
+/// A menu's timed mute went through: "{name} für {duration}
+/// stummgeschaltet", `duration` the length as the menu names it.
+pub fn done_muted(name: &str, duration: &str) -> String {
+    match get() {
+        Locale::De => format!("{name} für {duration} stummgeschaltet"),
+        Locale::En => format!("{name} muted for {duration}"),
+    }
+}
+
+/// A menu's mute until it is lifted went through.
+pub fn done_muted_forever(name: &str) -> String {
+    match get() {
+        Locale::De => format!("{name} stummgeschaltet, bis du es aufhebst"),
+        Locale::En => format!("{name} muted until you unmute"),
+    }
+}
+
+/// A menu's unmute went through.
+pub fn done_unmuted(name: &str) -> String {
+    match get() {
+        Locale::De => format!("Stummschaltung für {name} aufgehoben"),
+        Locale::En => format!("{name} unmuted"),
+    }
+}
+
+/// A menu's level went through: `level` as the level submenu's second
+/// line names it now.
+pub fn done_level(name: &str, level: &str) -> String {
+    match get() {
+        Locale::De => format!("Benachrichtigungen für {name}: {level}"),
+        Locale::En => format!("Notifications for {name}: {level}"),
+    }
+}
+
+/// A menu's "Als gelesen markieren" went through.
+pub fn done_marked_read(name: &str) -> String {
+    match get() {
+        Locale::De => format!("{name} als gelesen markiert"),
+        Locale::En => format!("{name} marked as read"),
     }
 }
 
@@ -157,5 +287,95 @@ pub fn until_later(date: &str, time: &str) -> String {
     match get() {
         Locale::De => format!("{date}, {time} Uhr"),
         Locale::En => format!("{date}, {time}"),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The notices of a menu's change (GEL-195) say the same as the web's
+    /// `done.*` in both languages.
+    #[test]
+    fn a_menu_change_is_confirmed_in_both_languages() {
+        let _de = crate::on_this_thread(Locale::De);
+        assert_eq!(
+            done_muted("#allgemein", "1 Stunde"),
+            "#allgemein für 1 Stunde stummgeschaltet"
+        );
+        assert_eq!(
+            done_muted_forever("Sofa"),
+            "Sofa stummgeschaltet, bis du es aufhebst"
+        );
+        assert_eq!(done_unmuted("Jonas"), "Stummschaltung für Jonas aufgehoben");
+        assert_eq!(
+            done_level("Wohnzimmer", "Nur @Erwähnungen"),
+            "Benachrichtigungen für Wohnzimmer: Nur @Erwähnungen"
+        );
+        assert_eq!(done_marked_read("#spiele"), "#spiele als gelesen markiert");
+        assert_eq!(
+            done_all_dms_read(),
+            "Alle Direktnachrichten als gelesen markiert"
+        );
+        assert_eq!(done_everything_read(), "Alles als gelesen markiert");
+        assert_eq!(mute_forever_short(), "Bis zum Einschalten");
+        let _en = crate::on_this_thread(Locale::En);
+        assert_eq!(
+            done_muted("#general", "1 hour"),
+            "#general muted for 1 hour"
+        );
+        assert_eq!(done_muted_forever("Sofa"), "Sofa muted until you unmute");
+        assert_eq!(done_unmuted("Jonas"), "Jonas unmuted");
+        assert_eq!(
+            done_level("Home", "Same as the server (All messages)"),
+            "Notifications for Home: Same as the server (All messages)"
+        );
+        assert_eq!(done_marked_read("#games"), "#games marked as read");
+        assert_eq!(done_everything_read(), "Everything marked as read");
+        assert_eq!(undo(), "Undo");
+        assert_eq!(row_level_none(), "Notifications: Nothing");
+        assert_eq!(mute_forever_short(), "Until turned on");
+    }
+
+    /// GEL-231: who reacted, with what, and how many more, in both
+    /// languages, as the web and the push say it.
+    #[test]
+    fn a_reaction_notice_counts_the_others() {
+        let _de = crate::on_this_thread(Locale::De);
+        assert_eq!(
+            reaction_sentence("Ada", "👍", 0),
+            "Ada hat mit 👍 auf deine Nachricht reagiert"
+        );
+        assert_eq!(
+            reaction_sentence("Ada", "👍", 1),
+            "Ada und 1 weitere Person haben mit 👍 auf deine Nachricht reagiert"
+        );
+        assert_eq!(
+            reaction_sentence("Ada", "🎉", 3),
+            "Ada und 3 weitere haben mit 🎉 auf deine Nachricht reagiert"
+        );
+        assert_eq!(reactions_title(), "Reaktionen auf meine Nachrichten");
+        assert_eq!(
+            [reactions_off(), reactions_dms(), reactions_all()],
+            ["Aus", "In Direktnachrichten", "Überall"]
+        );
+        let _en = crate::on_this_thread(Locale::En);
+        assert_eq!(
+            reaction_sentence("Ada", "👍", 0),
+            "Ada reacted with 👍 to your message"
+        );
+        assert_eq!(
+            reaction_sentence("Ada", "👍", 1),
+            "Ada and 1 other reacted with 👍 to your message"
+        );
+        assert_eq!(
+            reaction_sentence("Ada", "🎉", 3),
+            "Ada and 3 others reacted with 🎉 to your message"
+        );
+        assert_eq!(reactions_title(), "Reactions to my messages");
+        assert_eq!(
+            [reactions_off(), reactions_dms(), reactions_all()],
+            ["Off", "In direct messages", "Everywhere"]
+        );
     }
 }

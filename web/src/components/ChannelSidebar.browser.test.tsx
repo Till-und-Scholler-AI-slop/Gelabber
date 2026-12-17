@@ -4,7 +4,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { page, userEvent } from "vitest/browser";
 import { render } from "vitest-browser-react";
 
-import type { Badge } from "../messages/notifyLevel.ts";
+import type { Badge, NotifyLevel } from "../messages/notifyLevel.ts";
 import { sidebarRows } from "../servers/rows.ts";
 import type { Channel, ServerDetail } from "../servers/types.ts";
 
@@ -12,6 +12,9 @@ const fixture = vi.hoisted(() => ({
   badges: {} as Record<string, Badge>,
   drafts: [] as string[],
   speaking: [] as string[],
+  /** Muted conversations, with the end of their mute. */
+  mutes: {} as Record<string, string | null>,
+  levels: {} as Record<string, NotifyLevel>,
 }));
 
 vi.mock("@tanstack/react-router", async (importOriginal) => ({
@@ -32,12 +35,22 @@ vi.mock("@tanstack/react-router", async (importOriginal) => ({
 vi.mock("../messages/useBadge.ts", () => ({
   useBadge: ({ channelId }: { channelId?: string }) =>
     fixture.badges[channelId ?? ""] ?? { count: 0, dot: false },
-  useBadges: () => new Map(),
+  useBadges: () => new Map(Object.entries(fixture.badges)),
 }));
 vi.mock("../voice/speaking.ts", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../voice/speaking.ts")>()),
   useSpeaking: (_server: string, _channel: string, userId: string) =>
     fixture.speaking.includes(userId),
+}));
+vi.mock("../messages/notificationSettings.ts", async (importOriginal) => ({
+  ...(await importOriginal<
+    typeof import("../messages/notificationSettings.ts")
+  >()),
+  useChannelMute: (channelId: string) =>
+    channelId in fixture.mutes
+      ? { muted_until: fixture.mutes[channelId] ?? null }
+      : null,
+  useOwnLevel: (channelId: string) => fixture.levels[channelId] ?? null,
 }));
 vi.mock("../messages/drafts.ts", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../messages/drafts.ts")>()),
@@ -55,6 +68,8 @@ beforeEach(() => {
   fixture.badges = {};
   fixture.drafts = [];
   fixture.speaking = [];
+  fixture.mutes = {};
+  fixture.levels = {};
 });
 
 const created_at = "2026-09-13T00:00:00Z";
@@ -81,6 +96,9 @@ const server: ServerDetail = {
   permissions: [],
   member_permissions: [],
   blocked: false,
+  timeout_until: null,
+  waiting_until: null,
+  joins_pause: null,
   categories: [
     {
       id: "cat",
@@ -323,6 +341,47 @@ describe("channel row, as read out", () => {
     await expect
       .element(screen.getByRole("link"))
       .toHaveAccessibleName(/Entwurf/);
+  });
+});
+
+// GEL-195: why a row stays quiet, in sight beside its name.
+describe("channel row's crossed bell", () => {
+  const tooltip = () => document.querySelector(".ui-tooltip")?.textContent;
+  const bell = () => document.querySelector(".row-bell");
+
+  it("says until when a muted channel is muted, on hover and to a screen reader", async () => {
+    fixture.mutes = { termine: null };
+    const screen = await renderRow();
+    await expect
+      .element(screen.getByRole("link"))
+      .toHaveAccessibleDescription("Stumm, bis du es aufhebst");
+    await userEvent.hover(bell()!);
+    await expect.poll(tooltip).toBe("Stumm, bis du es aufhebst");
+  });
+
+  it("marks a channel's own level Nichts, shown on the row's keyboard focus", async () => {
+    fixture.levels = { termine: "none" };
+    const screen = await renderRow({}, { manage: false });
+    await expect
+      .element(screen.getByRole("link"))
+      .toHaveAccessibleDescription("Benachrichtigungen: Nichts");
+    await userEvent.keyboard("{Tab}");
+    await expect.element(screen.getByRole("link")).toHaveFocus();
+    await expect.poll(tooltip).toBe("Benachrichtigungen: Nichts");
+  });
+
+  it("lets the mute win over Nichts, and leaves other rows without a bell", async () => {
+    fixture.mutes = { termine: null };
+    fixture.levels = { termine: "none" };
+    const muted = await renderRow();
+    await expect
+      .element(muted.getByRole("link"))
+      .toHaveAccessibleDescription("Stumm, bis du es aufhebst");
+    await muted.unmount();
+    fixture.mutes = {};
+    fixture.levels = { termine: "mentions" };
+    await renderRow();
+    expect(bell()).toBeNull();
   });
 });
 

@@ -2,7 +2,7 @@
 use crate::common;
 
 use axum::http::{Method, StatusCode};
-use common::Client;
+use common::{Client, ws};
 use serde_json::{Value, json};
 use sqlx::PgPool;
 
@@ -14,7 +14,10 @@ struct World {
 }
 
 async fn user(pool: &PgPool, email: &str, name: &str) -> Client {
-    let mut client = Client::new(pool.clone());
+    register(Client::new(pool.clone()), email, name).await
+}
+
+async fn register(mut client: Client, email: &str, name: &str) -> Client {
     client.bootstrap().await;
     let r = client.register(email, "password123", name).await;
     assert_eq!(r.status, StatusCode::CREATED, "{}", r.body);
@@ -22,8 +25,13 @@ async fn user(pool: &PgPool, email: &str, name: &str) -> Client {
 }
 
 async fn setup(pool: &PgPool) -> World {
-    let mut a = user(pool, "a@test.example", "Ada").await;
-    let mut b = user(pool, "b@test.example", "Bob").await;
+    let a = user(pool, "a@test.example", "Ada").await;
+    let b = user(pool, "b@test.example", "Bob").await;
+    setup_with(a, b).await
+}
+
+/// Ada's server with its text channel, and Bob a member of it.
+async fn setup_with(mut a: Client, mut b: Client) -> World {
     let server = a
         .send(Method::POST, "/api/servers", Some(json!({"name":"Chat"})))
         .await;
@@ -475,7 +483,7 @@ async fn a_channel_setting_overrides_its_server_and_inherit_falls_back(pool: PgP
     assert_eq!(status, StatusCode::OK, "{body}");
     assert_eq!(
         body,
-        json!({"scope":"server","id":server,"level":"mentions","muted":false,"muted_until":null,"voice":false})
+        json!({"scope":"server","id":server,"level":"mentions","muted":false,"muted_until":null,"voice":false,"live":null,"suppress_everyone":false})
     );
     assert_eq!(row(&mut b, &channel).await["level"], "mentions");
     set(&mut b, &channel_path, json!({"level": "all"})).await;
@@ -490,6 +498,40 @@ async fn a_channel_setting_overrides_its_server_and_inherit_falls_back(pool: PgP
         .await;
     // The inheriting, unmuted channel row is gone.
     assert_eq!(listed.body.as_array().unwrap().len(), 1, "{}", listed.body);
+}
+
+/// Without a setting of their own a member has the server's default level
+/// (GEL-203); "all" on the server is a setting like any other and wins
+/// over a default of "mentions", and a channel's own wins over both.
+#[sqlx::test]
+async fn the_server_default_ends_the_chain_of_levels(pool: PgPool) {
+    let World {
+        mut a,
+        mut b,
+        server,
+        channel,
+    } = setup(&pool).await;
+    let r = a
+        .send(
+            Method::PATCH,
+            &format!("/api/servers/{server}"),
+            Some(json!({"default_notify_level": "mentions"})),
+        )
+        .await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.body);
+    assert_eq!(row(&mut b, &channel).await["level"], "mentions");
+
+    let server_path = format!("/api/servers/{server}/notification-settings");
+    let channel_path = format!("/api/channels/{channel}/notification-settings");
+    let (status, body) = set(&mut b, &server_path, json!({"level": "all"})).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["level"], "all");
+    assert_eq!(row(&mut b, &channel).await["level"], "all");
+    set(&mut b, &channel_path, json!({"level": "none"})).await;
+    assert_eq!(row(&mut b, &channel).await["level"], "none");
+    set(&mut b, &channel_path, json!({"level": null})).await;
+    set(&mut b, &server_path, json!({"level": null})).await;
+    assert_eq!(row(&mut b, &channel).await["level"], "mentions");
 }
 
 #[sqlx::test]
@@ -692,7 +734,7 @@ async fn a_server_setting_holds_the_voice_push(pool: PgPool) {
     assert_eq!(status, StatusCode::OK, "{body}");
     assert_eq!(
         body,
-        json!({"scope":"server","id":server,"level":null,"muted":false,"muted_until":null,"voice":true})
+        json!({"scope":"server","id":server,"level":null,"muted":false,"muted_until":null,"voice":true,"live":null,"suppress_everyone":false})
     );
     // The row stays although it inherits and is not muted.
     assert_eq!(stored(&pool, &[&server]).await, 1);
@@ -726,4 +768,217 @@ async fn a_server_setting_holds_the_voice_push(pool: PgPool) {
     .await;
     assert_eq!(status, StatusCode::OK, "{body}");
     assert_eq!(body["voice"], false);
+}
+
+/// Live notices of a server (GEL-235) are a choice of their own beside the
+/// level: kept by a change that does not name them, enough to keep the row,
+/// and never set on a channel.
+#[sqlx::test]
+async fn a_server_setting_holds_the_live_choice(pool: PgPool) {
+    let World {
+        mut b,
+        server,
+        channel,
+        ..
+    } = setup(&pool).await;
+    let server_path = format!("/api/servers/{server}/notification-settings");
+    let (status, body) = set(&mut b, &server_path, json!({"live": false})).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(
+        body,
+        json!({"scope":"server","id":server,"level":null,"muted":false,"muted_until":null,"voice":false,"live":false,"suppress_everyone":false})
+    );
+    // The row stays although it inherits, is not muted and asks for no call.
+    assert_eq!(stored(&pool, &[&server]).await, 1);
+    let list = b
+        .send(Method::GET, "/api/notification-settings", None)
+        .await;
+    assert_eq!(list.body[0]["live"], false, "{}", list.body);
+
+    // A client that does not know the switch changes the level: it stays,
+    // and a null leaves it as well.
+    let (_, body) = set(&mut b, &server_path, json!({"level": "mentions"})).await;
+    assert_eq!(body["live"], false);
+    let (_, body) = set(&mut b, &server_path, json!({"level": null, "live": null})).await;
+    assert_eq!(body["live"], false);
+    let (_, body) = set(&mut b, &server_path, json!({"live": true})).await;
+    assert_eq!(body["live"], true);
+    assert_eq!(stored(&pool, &[&server]).await, 1);
+
+    // A channel has none, and lists none.
+    let channel_path = format!("/api/channels/{channel}/notification-settings");
+    for live in [true, false] {
+        let (status, body) = set(&mut b, &channel_path, json!({"live": live})).await;
+        assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{body}");
+        assert_eq!(body["fields"]["live"], "invalid", "{body}");
+    }
+    let (status, body) = set(&mut b, &channel_path, json!({"level": "none"})).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["live"], Value::Null);
+}
+
+/// A server of Ada's own with its text channel, Bob a member of it.
+async fn second_server(a: &mut Client, b: &mut Client) -> (String, String) {
+    let server = a
+        .send(Method::POST, "/api/servers", Some(json!({"name":"Zwei"})))
+        .await;
+    assert_eq!(server.status, StatusCode::CREATED, "{}", server.body);
+    let sid = server.body["id"].as_str().unwrap().to_owned();
+    let cid = server.body["channels"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|c| c["kind"] == "text")
+        .unwrap()["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let invite = a
+        .send(
+            Method::POST,
+            &format!("/api/servers/{sid}/invites"),
+            Some(json!({})),
+        )
+        .await;
+    let code = invite.body["code"].as_str().unwrap();
+    let joined = b
+        .send(Method::POST, &format!("/api/invites/{code}/join"), None)
+        .await;
+    assert_eq!(joined.status, StatusCode::OK, "{}", joined.body);
+    (sid, cid)
+}
+
+/// GEL-207: a member who ignores `@everyone` and `@here` in a server is no
+/// longer counted as mentioned by them there; `<@id>` and a role they hold
+/// still count, other members and other servers count as before.
+#[sqlx::test]
+async fn ignoring_crowds_keeps_personal_mentions(pool: PgPool) {
+    let (addr, state) = common::serve_ws(pool.clone()).await;
+    let a = register(Client::from_state(state.clone()), "a@test.example", "Ada").await;
+    let b = register(Client::from_state(state.clone()), "b@test.example", "Bob").await;
+    let mut world = setup_with(a, b).await;
+    let mut cara = joined(&pool, &mut world, "c@test.example", "Cara").await;
+    let bob = world.b.user_id().to_owned();
+    let moderation = role(&mut world, "Moderation", true, &[&bob]).await;
+    let World {
+        mut a,
+        mut b,
+        server,
+        channel,
+    } = world;
+    let (_, elsewhere) = second_server(&mut a, &mut b).await;
+    // Bob's own message, which Ada answers below, and Cara's.
+    let mine = post(&mut b, &channel, "Wer kocht?").await;
+    let caras = post(&mut cara, &channel, "Ich nicht").await;
+    let (status, body) = set(
+        &mut b,
+        &format!("/api/servers/{server}/notification-settings"),
+        json!({"suppress_everyone": true}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(row(&mut b, &channel).await["suppress_everyone"], true);
+    assert_eq!(row(&mut b, &elsewhere).await["suppress_everyone"], false);
+
+    post(&mut a, &channel, "@everyone Essen").await;
+    assert_eq!(row(&mut b, &channel).await["mention_count"], 0);
+    // Cara did not ask for it.
+    assert_eq!(row(&mut cara, &channel).await["mention_count"], 1);
+
+    // `@here` while Bob is online reaches him, and counts no more.
+    let mut watch = ws::connect(addr, &a).await;
+    ws::send(&mut watch, json!({"op": "s", "s": server})).await;
+    ws::until(&mut watch, |f| f["op"] == "ok").await;
+    let mut online = ws::connect(addr, &b).await;
+    ws::send(&mut online, json!({"op": "s", "s": server})).await;
+    ws::until(&mut online, |f| f["op"] == "ok").await;
+    ws::until(&mut watch, |f| {
+        f["op"] == "p" && f["u"] == bob.as_str() && f["st"] == "o"
+    })
+    .await;
+    let here = post(&mut a, &channel, "@here Kuchen").await;
+    assert_eq!(here["mentions"], json!([bob]), "{here}");
+    assert_eq!(row(&mut b, &channel).await["mention_count"], 0);
+
+    post(&mut a, &channel, &format!("<@{bob}> schau")).await;
+    assert_eq!(row(&mut b, &channel).await["mention_count"], 1);
+    post(&mut a, &channel, &format!("<@&{moderation}> bitte")).await;
+    assert_eq!(row(&mut b, &channel).await["mention_count"], 2);
+
+    // A reply to Bob's message mentions him (GEL-228): personal. One to
+    // Cara's with `@here` reaches him only as the crowd (the third crowd
+    // ping of the window, the last one allowed).
+    let reply = |text: &str, to: &Value| json!({"content": text, "reply_to": to["id"]});
+    let messages = format!("/api/channels/{channel}/messages");
+    let r = a
+        .send(Method::POST, &messages, Some(reply("stimmt", &mine)))
+        .await;
+    assert_eq!(r.status, StatusCode::CREATED, "{}", r.body);
+    assert_eq!(
+        row(&mut b, &channel).await["mention_count"],
+        3,
+        "{}",
+        r.body
+    );
+    let r = a
+        .send(Method::POST, &messages, Some(reply("@here ja", &caras)))
+        .await;
+    assert_eq!(r.status, StatusCode::CREATED, "{}", r.body);
+    assert!(
+        r.body["mentions"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|m| m == bob.as_str()),
+        "{}",
+        r.body
+    );
+    assert_eq!(row(&mut b, &channel).await["mention_count"], 3);
+
+    // The switch is the server's: another server's crowd still counts.
+    post(&mut a, &elsewhere, "@everyone Essen").await;
+    assert_eq!(row(&mut b, &elsewhere).await["mention_count"], 1);
+}
+
+/// GEL-207: the switch is a server's alone, kept by a client that does not
+/// send it, and holds a row on its own, as `voice` does.
+#[sqlx::test]
+async fn the_crowd_switch_is_a_servers_and_stays(pool: PgPool) {
+    let World {
+        mut b,
+        server,
+        channel,
+        ..
+    } = setup(&pool).await;
+    let server_path = format!("/api/servers/{server}/notification-settings");
+    let (status, body) = set(&mut b, &server_path, json!({"suppress_everyone": true})).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["suppress_everyone"], true, "{body}");
+    assert_eq!(body["level"], Value::Null, "{body}");
+    // Nothing else set, the row stays.
+    assert_eq!(stored(&pool, &[&server]).await, 1);
+    let list = b
+        .send(Method::GET, "/api/notification-settings", None)
+        .await;
+    assert_eq!(list.body[0]["suppress_everyone"], true, "{}", list.body);
+
+    // A client that does not know the switch changes the level: it stays.
+    let (_, body) = set(&mut b, &server_path, json!({"level": "mentions"})).await;
+    assert_eq!(body["suppress_everyone"], true);
+    let (_, body) = set(&mut b, &server_path, json!({"level": null})).await;
+    assert_eq!(body["suppress_everyone"], true);
+    assert_eq!(stored(&pool, &[&server]).await, 1);
+
+    let (_, body) = set(&mut b, &server_path, json!({"suppress_everyone": false})).await;
+    assert_eq!(body["suppress_everyone"], false);
+    assert_eq!(stored(&pool, &[&server]).await, 0);
+
+    // A channel has none.
+    let channel_path = format!("/api/channels/{channel}/notification-settings");
+    let (status, body) = set(&mut b, &channel_path, json!({"suppress_everyone": true})).await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{body}");
+    assert_eq!(body["fields"]["suppress_everyone"], "invalid", "{body}");
+    let (status, body) = set(&mut b, &channel_path, json!({"level": "none"})).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["suppress_everyone"], false);
 }

@@ -23,6 +23,8 @@ import { useGonePlace } from "../components/gonePlace.ts";
 import { MenuIcon } from "../components/Icons.tsx";
 import { NoAccess } from "../components/NoAccess.tsx";
 import { preloadPartsWhenIdle } from "../components/lazyPart.tsx";
+import { InboxPanel } from "../components/InboxPanel.tsx";
+import { toggleInbox } from "../components/inboxView.ts";
 import { QuickSwitcher, ShortcutSheet } from "../components/QuickSwitcher.tsx";
 import { RequireUser } from "../components/RequireUser.tsx";
 import { ServerRail } from "../components/ServerRail.tsx";
@@ -193,6 +195,7 @@ function WorkspaceFrame({
     channelId,
     dms: dmActive,
     onSwitcher: openSwitcher,
+    onInbox: toggleInbox,
     onHelp: () => setShowingKeys(true),
   });
   const phone = useMediaQuery(`(max-width: ${NAVIGATION_DRAWER_MAX_WIDTH}px)`);
@@ -294,6 +297,7 @@ function WorkspaceFrame({
         onClose={closeSwitcher}
         current={channelId}
       />
+      <InboxPanel />
       <ShortcutSheet open={showingKeys} onClose={() => setShowingKeys(false)} />
     </div>
   );

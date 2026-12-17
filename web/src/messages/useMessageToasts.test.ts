@@ -12,6 +12,7 @@ import type { ServerDetail } from "../servers/types.ts";
 import type { ChatEvent } from "../ws/protocol.ts";
 import { privacyKey } from "./notificationPrivacy.ts";
 import { settingsKey } from "./notificationSettings.ts";
+import { readKey } from "./readState.ts";
 import type { MessageToast } from "./toasts.ts";
 import {
   channelLabel,
@@ -86,6 +87,7 @@ describe("a new message", () => {
       author?: string;
       content?: string;
       mentions?: string[];
+      mention_everyone?: boolean;
       created_at?: string;
     } = {},
   ): ChatEvent {
@@ -105,8 +107,31 @@ describe("a new message", () => {
         attachments: [],
         reactions: [],
         mentions: patch.mentions ?? [],
-        mention_everyone: false,
+        mention_everyone: patch.mention_everyone ?? false,
         revision: 1,
+      },
+    };
+  }
+
+  /** The edit event of `message`, which mentions `now` for the first
+   * time (GEL-217), `ms` after it was written. */
+  function edited(
+    message: ChatEvent,
+    now: string[],
+    ms = 30_000,
+    content = "@Ich hallo",
+  ): ChatEvent {
+    const d = message.d as Record<string, unknown>;
+    return {
+      ...message,
+      t: "e",
+      d: {
+        ...d,
+        content,
+        edited_at: new Date(NOW + ms).toISOString(),
+        mentions: [...new Set([...(d.mentions as string[]), ...now])],
+        ...(now.length > 0 ? { mentioned_now: now } : {}),
+        revision: 2,
       },
     };
   }
@@ -473,6 +498,132 @@ describe("a new message", () => {
       noCount: true,
     });
     expect(w.notified[0]).not.toHaveProperty("bodyMany");
+  });
+
+  // GEL-217: a mention added by an edit is announced as a new one, as of
+  // the edit, under the conversation's level; once however often the event
+  // comes, and never for an edit that names me no more than before.
+  it("announces a mention an edit adds as a new one, once", async () => {
+    const w = world({ desktop: true, hidden: true, focused: false });
+    // At "mentions" a message that names nobody raises nothing.
+    w.client.setQueryData(settingsKey({ userId: "me", generation: 0 }), [
+      {
+        scope: "server",
+        id: "srv",
+        level: "mentions",
+        muted: false,
+        muted_until: null,
+        voice: false,
+      },
+    ]);
+    const message = created("srv", "spiele");
+    await w.hear(message);
+    await w.hear(edited(message, [], 10_000, "hallo!"));
+    expect(w.toast).not.toHaveBeenCalled();
+    expect(w.notified).toEqual([]);
+
+    // Long after the message, but live as of the edit.
+    w.state.now = NOW + 120_000;
+    const mention = edited(message, ["me"], 120_000);
+    await w.hear(mention);
+    expect(w.toast).toHaveBeenCalledOnce();
+    expect(w.toast.mock.calls[0]![0]).toMatchObject({
+      mentioned: true,
+      preview: "@Ich hallo",
+    });
+    expect(w.notified).toHaveLength(1);
+    expect(w.notified[0]).toMatchObject({
+      title: "Ada hat dich erwähnt",
+      messageId: (message.d as { id: string }).id,
+      createdAt: new Date(NOW + 120_000).toISOString(),
+    });
+    expect(w.addressed).toHaveBeenCalledOnce();
+
+    w.state.now += 10_000;
+    await w.hear(mention);
+    // Someone else's new mention is no news to me.
+    await w.hear(edited(created("srv", "spiele"), ["bob"], 120_000));
+    expect(w.toast).toHaveBeenCalledOnce();
+    expect(w.notified).toHaveLength(1);
+  });
+
+  // GEL-207: where @everyone and @here are ignored, they raise what any
+  // message raises, and only a mention by name counts as one.
+  it("treats @everyone and @here as an ordinary message where the server ignores them", async () => {
+    const crowd = () => [
+      created("srv", "spiele", {
+        content: "@everyone Essen!",
+        mention_everyone: true,
+      }),
+      created("srv", "spiele", { content: "@here Essen!", mentions: ["me"] }),
+    ];
+    const byName = () =>
+      created("srv", "spiele", { content: "Hi <@me>", mentions: ["me"] });
+
+    // From the unread row: on "Nur @Erwähnungen" the crowd raises nothing.
+    const row = world();
+    row.client.setQueryData(readKey({ userId: "me", generation: 0 }), [
+      {
+        channel_id: "spiele",
+        server_id: "srv",
+        unread_count: 0,
+        mention_count: 0,
+        level: "mentions",
+        muted: false,
+        muted_until: null,
+        suppress_everyone: true,
+      },
+    ]);
+    for (const heard of crowd()) await row.hear(heard);
+    expect(row.toast).not.toHaveBeenCalled();
+    expect(row.addressed).not.toHaveBeenCalled();
+    await row.hear(byName());
+    expect(row.toast).toHaveBeenCalledOnce();
+    expect(row.toast.mock.calls[0]![0]).toMatchObject({ mentioned: true });
+
+    // A channel too new for a row follows its server's setting.
+    const fresh = world();
+    fresh.client.setQueryData(settingsKey({ userId: "me", generation: 0 }), [
+      {
+        scope: "server",
+        id: "srv",
+        level: "mentions",
+        muted: false,
+        muted_until: null,
+        voice: false,
+        suppress_everyone: true,
+      },
+    ]);
+    for (const heard of crowd()) await fresh.hear(heard);
+    expect(fresh.toast).not.toHaveBeenCalled();
+    await fresh.hear(byName());
+    expect(fresh.toast).toHaveBeenCalledOnce();
+
+    // On "Alle Nachrichten" the crowd pops up as any message, no mention.
+    const all = world();
+    all.client.setQueryData(settingsKey({ userId: "me", generation: 0 }), [
+      {
+        scope: "server",
+        id: "srv",
+        level: "all",
+        muted: false,
+        muted_until: null,
+        voice: false,
+        suppress_everyone: true,
+      },
+    ]);
+    for (const heard of crowd()) await all.hear(heard);
+    expect(all.toast).toHaveBeenCalledTimes(2);
+    expect(all.toast.mock.calls.map(([toast]) => toast.mentioned)).toEqual([
+      false,
+      false,
+    ]);
+    expect(all.sound).not.toHaveBeenCalled();
+    // An edit that adds only @here is an edit, not news.
+    const message = created("srv", "spiele");
+    await all.hear(message);
+    await all.hear(edited(message, ["me"], 10_000, "@here Essen!"));
+    expect(all.toast).toHaveBeenCalledTimes(3);
   });
 
   // GEL-201: the moment to offer notifications (pwa/notificationOffer.ts).

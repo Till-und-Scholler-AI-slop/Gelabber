@@ -5,19 +5,25 @@
 mod badges;
 mod history;
 mod live;
+mod mentions;
 mod operator;
 mod outgoing;
 mod presence;
+mod reactions;
+mod requests;
 mod voice;
 
 pub use history::{ChannelMessages, excerpt};
 pub use live::{LIVE_NOTICE_COOLDOWN_MS, LIVE_ROSTER_GRACE_MS, LiveStart, LiveStarts};
+pub use mentions::{MentionRead, Mentions};
 pub use operator::OperatorArrival;
 pub use outgoing::{
     OutgoingFile, PendingMessage, SendError, SendStage, SendStatus, StoredSend, UploadState,
     connection_lost, rejected_uploads,
 };
 pub use presence::{MemberGroup, MemberHeading};
+pub use reactions::ReactionArrival;
+pub use requests::{RequestArrival, RequestKind};
 
 use std::collections::HashMap;
 use std::time::{Duration, Instant};
@@ -75,7 +81,9 @@ pub struct View {
 pub fn failure_text(op: &str) -> Option<&'static str> {
     let kind = op.split_once(':').map_or(op, |(kind, _)| kind);
     Some(match kind {
-        "server_update" | "member_permissions" => servers::error_server_not_saved(),
+        "server_update" | "member_permissions" | "default_notify_level" => {
+            servers::error_server_not_saved()
+        }
         "delete_server" => servers::error_server_not_deleted(),
         "leave" => servers::error_server_not_left(),
         "create_category" => servers::error_category_not_created(),
@@ -109,6 +117,7 @@ pub fn failure_text(op: &str) -> Option<&'static str> {
         // A row menu's choices; the dialog shows its own failure.
         "notify_menu" => shell::row_menu_not_saved(),
         "read" | "read_all" => shell::row_menu_not_marked_read(),
+        "unread" | "read_restore" => chat::pane_read_not_saved(),
         "presence_mode" => shell::presence_mode_not_saved(),
         _ => return None,
     })
@@ -192,6 +201,16 @@ pub struct VoiceSelf {
     pub deafened: bool,
 }
 
+/// What a notice's "Rückgängig" puts back.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Undo {
+    /// A row menu's notification change (GEL-195): the target's own
+    /// setting before it.
+    Notifications(NotificationSetting),
+    /// A mark read (GEL-225): the read positions it moved away from.
+    Read(Vec<ReadPosition>),
+}
+
 /// A one-off message for a toast.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Notice {
@@ -206,6 +225,12 @@ pub enum Notice {
     Error(String),
     /// An info toast ("Anfrage an Ada gesendet.").
     Info(String),
+    /// A change went through: an info toast with "Rückgängig", which puts
+    /// back what `undo` holds.
+    Undoable {
+        text: String,
+        undo: Undo,
+    },
     /// An optimistic write the server turned down: `failed` names it
     /// ("Nachricht nicht gelöscht."), the UI adds the error's text, or
     /// `gone` when the error is `not_found`.
@@ -423,9 +448,18 @@ pub struct State {
     /// first, for the popup and the system notification; each consumer
     /// keeps the last `seq` it handled.
     pub operator_arrived: Vec<OperatorArrival>,
+    /// The friend and message requests the gateway announced (`fr`, `mr`
+    /// with `n`, GEL-242), oldest first, as `operator_arrived`.
+    pub request_arrived: Vec<RequestArrival>,
+    /// The reactions to the account's messages the gateway announced
+    /// (`rx`, GEL-231), oldest first, for the popup and the system
+    /// notification; each consumer keeps the last `seq` it handled.
+    pub reactions_arrived: Vec<ReactionArrival>,
     /// Bumped by every `oc` and every recovery after a (re)connect: the
     /// operator counts on screen read themselves again (GEL-172).
     pub operator_changes: u64,
+    /// The inbox's mentions (GEL-221), as `/me/mentions` answered.
+    pub mentions: Mentions,
     /// The server as a role would see it (GEL-110), while that preview
     /// runs; never kept, and gone with the account's data.
     pub(crate) preview: Option<Preview>,

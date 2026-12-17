@@ -83,6 +83,9 @@ const server = (id: string, name = id): Server => ({
   permissions: ["moderate_members", "manage_channels", "send_messages"],
   member_permissions: ["send_messages"],
   blocked: false,
+  timeout_until: null,
+  waiting_until: null,
+  joins_pause: null,
 });
 const listItem = server("s1", "Spieleabend");
 const detail: ServerDetail = {

@@ -2297,6 +2297,58 @@ async fn a_read_position_reaches_the_readers_other_sockets_only(pool: PgPool) {
     }
 }
 
+/// Marking unread (GEL-225) tells the other sockets that the position went
+/// back, so they take it although it is behind theirs.
+#[sqlx::test]
+async fn a_position_marked_unread_reaches_other_sockets_as_rewound(pool: PgPool) {
+    let (mut owner, mut member) = two_users(pool.clone()).await;
+    let server = create_server(&mut owner, "Ungelesen").await;
+    let (server_id, channel_id) = ids(&server);
+    join_member(&mut owner, &mut member, &server_id.to_string()).await;
+    let posted = owner
+        .send(
+            Method::POST,
+            &format!("/api/channels/{channel_id}/messages"),
+            Some(json!({"content":"hallo"})),
+        )
+        .await;
+    assert_eq!(posted.status, StatusCode::CREATED, "{}", posted.body);
+    let read = member
+        .send(
+            Method::PUT,
+            &format!("/api/channels/{channel_id}/read"),
+            Some(json!({})),
+        )
+        .await;
+    assert_eq!(read.status, StatusCode::OK, "{}", read.body);
+    let (addr, _) = common::serve_ws(pool).await;
+    let mut phone = connect(addr, &session_cookie(&member), None).await;
+    send(&mut phone, json!({"op":"h"})).await;
+    until(&mut phone, |f| f["op"] == "h").await;
+    let res = member
+        .send(
+            Method::PUT,
+            &format!("/api/channels/{channel_id}/unread"),
+            Some(json!({"message_id": posted.body["id"]})),
+        )
+        .await;
+    assert_eq!(res.status, StatusCode::OK, "{}", res.body);
+    let frame = until(&mut phone, |f| f["op"] == "rd").await;
+    assert_eq!(frame["d"][0]["channel_id"], channel_id.to_string());
+    assert_eq!(frame["d"][0]["rewound"], true);
+    assert_eq!(frame["d"][0]["unread_count"], 1);
+    // A forward read says nothing of rewinding.
+    member
+        .send(
+            Method::PUT,
+            &format!("/api/channels/{channel_id}/read"),
+            Some(json!({})),
+        )
+        .await;
+    let frame = until(&mut phone, |f| f["op"] == "rd").await;
+    assert_eq!(frame["d"][0].get("rewound"), None, "{frame}");
+}
+
 /// An edit that keeps `@here` reaches whom it reached before, not whoever
 /// is online at the edit: editing must not ping new people.
 #[sqlx::test]

@@ -36,7 +36,7 @@ fn the_call_follows_what_the_server_allows() {
             if (method, path) == ("GET", "/auth/session") {
                 return Some(Reply::json(json!({
                     "user": lena(), "csrf_token": "csrf", "operator": false,
-                    "server_version": "0.19.0"
+                    "server_version": env!("CARGO_PKG_VERSION")
                 })));
             }
             let mut reply = workspace(method, path)?;
@@ -109,7 +109,7 @@ fn the_call_follows_who_speaks_in_the_channel() {
         if (method, path) == ("GET", "/auth/session") {
             return Some(Reply::json(json!({
                 "user": lena(), "csrf_token": "csrf", "operator": false,
-                "server_version": "0.19.0"
+                "server_version": env!("CARGO_PKG_VERSION")
             })));
         }
         let mut reply = workspace(method, path)?;

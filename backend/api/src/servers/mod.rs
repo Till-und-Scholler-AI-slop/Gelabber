@@ -40,6 +40,7 @@ use crate::error::{ApiError, FieldErrors};
 use crate::gateway::{EventKind, Recheck, publish_server};
 use crate::i18n;
 use crate::json::Body;
+use crate::notifications;
 use crate::operator::measure::Measure;
 use crate::path::Id;
 use crate::state::AppState;
@@ -82,6 +83,19 @@ pub struct ServerRow {
     /// Uploaded icon (`/api/server-icons/{server}/{file}`), see `icon`.
     pub icon_url: Option<String>,
     pub created_at: DateTime<Utc>,
+    pub default_notify_level: DefaultLevel,
+}
+
+/// The notification level of a member without a setting of their own for
+/// the server (GEL-203), as its owner chose it. Push, the unread rows and so
+/// the pages' badges and notices read it as the end of one chain: the
+/// channel's setting, else the server's, else this.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, sqlx::Type)]
+#[serde(rename_all = "lowercase")]
+#[sqlx(type_name = "text", rename_all = "lowercase")]
+pub enum DefaultLevel {
+    All,
+    Mentions,
 }
 
 /// A server as one particular member sees it: the row plus *their* role and
@@ -93,6 +107,7 @@ pub struct ServerView {
     pub owner_id: Uuid,
     pub icon_url: Option<String>,
     pub created_at: DateTime<Utc>,
+    pub default_notify_level: DefaultLevel,
     pub role: Role,
     /// The caller's effective flags, as their roles grant them: a timeout
     /// leaves them as they are.
@@ -129,6 +144,7 @@ impl From<Membership> for ServerView {
             owner_id: m.server.owner_id,
             icon_url: m.server.icon_url,
             created_at: m.server.created_at,
+            default_notify_level: m.server.default_notify_level,
             role,
             permissions,
             member_permissions: m.server.member_permissions,
@@ -196,6 +212,8 @@ pub struct UpdateServerBody {
     pub name: Option<String>,
     /// Full replacement of the member flag set, as names.
     pub member_permissions: Option<Vec<String>>,
+    /// `all` or `mentions`: see [`DefaultLevel`].
+    pub default_notify_level: Option<String>,
 }
 
 /// A membership of the server list, with the block's reason and end.
@@ -260,7 +278,8 @@ async fn create_server(
     }
     let server = sqlx::query_as::<_, ServerRow>(
         "INSERT INTO servers (name, owner_id, member_permissions) VALUES ($1, $2, $3) \
-         RETURNING id, name, owner_id, member_permissions, icon_url, created_at",
+         RETURNING id, name, owner_id, member_permissions, icon_url, created_at, \
+         default_notify_level",
     )
     .bind(&name)
     .bind(user.id)
@@ -480,12 +499,19 @@ async fn update_server(
         // Only custom roles carry it (GEL-319): everyone would be one.
         errors.insert("member_permissions", "invalid");
     }
+    let default_notify_level = body.default_notify_level.and_then(|raw| {
+        let level = serde_json::from_value::<DefaultLevel>(serde_json::Value::String(raw));
+        if level.is_err() {
+            errors.insert("default_notify_level", "invalid");
+        }
+        level.ok()
+    });
     validate::finish(errors)?;
     if let Some(flags) = member_permissions {
         // Only a flag switched on is a grant (GEL-317).
         member.require_held(flags.minus(member.server.member_permissions))?;
     }
-    if name.is_none() && member_permissions.is_none() {
+    if name.is_none() && member_permissions.is_none() && default_notify_level.is_none() {
         return Ok(Json(member.into()));
     }
 
@@ -498,13 +524,16 @@ async fn update_server(
         "UPDATE servers \
          SET name = COALESCE($2, name), \
              member_permissions = COALESCE($3, member_permissions), \
+             default_notify_level = COALESCE($4, default_notify_level), \
              updated_at = now() \
          WHERE id = $1 \
-         RETURNING id, name, owner_id, member_permissions, icon_url, created_at",
+         RETURNING id, name, owner_id, member_permissions, icon_url, created_at, \
+         default_notify_level",
     )
     .bind(server_id)
     .bind(name.as_deref())
     .bind(member_permissions.map(Permissions::bits))
+    .bind(default_notify_level)
     .fetch_optional(&mut *tx)
     .await?
     .ok_or(ApiError::NotFound)?;
@@ -522,6 +551,11 @@ async fn update_server(
             "permissions",
             member.server.member_permissions,
             server.member_permissions,
+        )
+        .field(
+            "default_notify_level",
+            member.server.default_notify_level,
+            server.default_notify_level,
         );
     audit::record(
         &mut tx,
@@ -535,6 +569,9 @@ async fn update_server(
         access::announce(&state, server_id).await;
     } else {
         access::publish_changed(&state, server_id).await;
+    }
+    if server.default_notify_level != member.server.default_notify_level {
+        notifications::settings::announce_server_default(&state, server_id);
     }
     Ok(Json(Membership { server, ..member }.into()))
 }
@@ -750,7 +787,8 @@ pub(crate) async fn hand_over(
     Ok(Some(
         sqlx::query_as::<_, ServerRow>(
             "UPDATE servers SET owner_id = $2, updated_at = now() WHERE id = $1 \
-             RETURNING id, name, owner_id, member_permissions, icon_url, created_at",
+             RETURNING id, name, owner_id, member_permissions, icon_url, created_at, \
+             default_notify_level",
         )
         .bind(server_id)
         .bind(target_id)

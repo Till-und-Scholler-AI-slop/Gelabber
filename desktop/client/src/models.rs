@@ -564,20 +564,23 @@ pub struct Server {
     pub permissions: Vec<Permission>,
     /// What every non-owner holds.
     pub member_permissions: Vec<Permission>,
+    /// The level for members without their own setting for this server
+    /// (GEL-203); read it through [`Server::default_level`]. A v0.20
+    /// server sends none (`Option`: remove in v0.22).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub default_notify_level: Option<NotificationLevel>,
     /// An operator blocked the server: it stays in the list, everything
     /// else answers `403 server_blocked`.
     pub blocked: bool,
     /// The end of the caller's own timeout here (GEL-113), sent while it
-    /// lasts; read it through [`timeout_end`]. A v0.19 server sends none.
+    /// lasts; read it through [`timeout_end`].
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub timeout_until: Option<Timestamp>,
-    /// The block's reason, end and contact while `blocked` (GEL-176);
-    /// servers before v0.20 send none.
+    /// The block's reason, end and contact while `blocked` (GEL-176).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub block: Option<Measure>,
     /// The end of the caller's waiting period as a new member here
-    /// (GEL-157); read it through [`Server::hold`]. A v0.19 server sends
-    /// none.
+    /// (GEL-157); read it through [`Server::hold`].
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub waiting_until: Option<Timestamp>,
     /// The pause of every way in (GEL-157), sent only to those who hold
@@ -669,6 +672,13 @@ impl Server {
 
     pub fn can(&self, permission: Permission) -> bool {
         self.permissions.contains(&permission)
+    }
+
+    /// The level members without their own setting for this server get
+    /// (GEL-203); "all" from a v0.20 server, which sends none (remove in
+    /// v0.22).
+    pub fn default_level(&self) -> NotificationLevel {
+        self.default_notify_level.unwrap_or_default()
     }
 
     /// Whether the caller sees and answers the flags of messages here
@@ -1007,8 +1017,8 @@ pub struct Ban {
     /// stays (v0.10).
     pub banned_by: Option<Uuid>,
     pub banned_at: Timestamp,
-    /// The name of whoever banned; `None` once that account was deleted,
-    /// and from a v0.19 server, which sends none (GEL-118).
+    /// The name of whoever banned; `None` once that account was deleted
+    /// (GEL-118).
     #[serde(default)]
     pub banned_by_name: Option<String>,
     /// Why, as given with the ban (GEL-118).
@@ -1100,10 +1110,9 @@ pub enum JoinedVia {
     Created,
 }
 
-/// Who "Inaktive Mitglieder entfernen" removes (GEL-126, from v0.20 on):
-/// members inactive for `days`, and holders of a custom role only with
-/// `roles`. The server spares the owner, the caller and whoever ranks at or
-/// above them.
+/// Who "Inaktive Mitglieder entfernen" removes (GEL-126): members inactive for
+/// `days`, and holders of a custom role only with `roles`. The server spares
+/// the owner, the caller and whoever ranks at or above them.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 pub struct Prune {
     pub days: u32,
@@ -1364,6 +1373,9 @@ pub struct ServerPatch {
     pub name: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub member_permissions: Option<Vec<Permission>>,
+    /// Needs `manage_server` (GEL-203).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub default_notify_level: Option<NotificationLevel>,
 }
 
 /// `PATCH /api/channels/{id}`: `category_id: Some("")` detaches.
@@ -1819,6 +1831,27 @@ pub struct MessageContext {
     pub after: String,
 }
 
+/// One entry of `GET /api/me/mentions` (GEL-221): a message that mentions
+/// the account, with where it was written. A DM has no server and its
+/// `channel_kind` is `dm`.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct InboxMention {
+    pub message: Message,
+    pub server_id: Option<Uuid>,
+    pub server_name: Option<String>,
+    pub channel_name: Option<String>,
+    pub channel_kind: ChannelKind,
+}
+
+/// `GET /api/me/mentions`: newest first; the next page is asked for
+/// `before` the last entry's `created_order`.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct MentionPage {
+    #[serde(deserialize_with = "lenient_list")]
+    pub mentions: Vec<InboxMention>,
+    pub has_more: bool,
+}
+
 /// `POST /api/channels/{id}/messages`. A GIF goes alone: empty content and
 /// no attachments.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -1833,8 +1866,20 @@ pub struct NewMessage {
     pub gif: Option<GifPick>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub reply_to: Option<Uuid>,
+    /// The reply mentions the original's author (GEL-228); left out, it
+    /// does.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub reply_mention: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub nonce: Option<Uuid>,
+}
+
+/// The message a send answers, and whether the answer mentions its author
+/// like an @mention (GEL-228).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ReplyTo {
+    pub id: Uuid,
+    pub mention: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -1879,6 +1924,11 @@ pub struct ReadState {
     pub muted: bool,
     #[serde(default)]
     pub muted_until: Option<Timestamp>,
+    /// The flag of the channel's server setting (GEL-207): `@everyone` and
+    /// `@here` alone are no mention. Absent from an older server; left out
+    /// when off, as the recorded fixtures predate it.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub suppress_everyone: bool,
 }
 
 impl ReadState {
@@ -1939,12 +1989,13 @@ impl ReadState {
     }
 
     /// Takes a pushed read position unless it is behind ours (the web's
-    /// `applyReadSync`). `Some(true)` = taken, but our row counted messages
-    /// the push did not know yet, so the counts must be fetched again.
+    /// `applyReadSync`); a `rewound` one is taken as it is (GEL-225).
+    /// `Some(true)` = taken, but our row counted messages the push did not
+    /// know yet, so the counts must be fetched again.
     pub fn apply_sync(&mut self, sync: &ReadSync) -> Option<bool> {
         let incoming = (sync.membership_at, sync.read_order, sync.latest_order);
         let current = (self.membership_at, self.read_order, self.latest_order);
-        if incoming < current {
+        if incoming < current && !sync.rewound {
             return None;
         }
         let recount = self.latest_order > sync.latest_order;
@@ -1989,6 +2040,10 @@ pub struct ReadSync {
     pub latest_order: Option<i64>,
     pub unread_count: i64,
     pub mention_count: i64,
+    /// Set back on purpose ("Als ungelesen markieren", an undo; GEL-225):
+    /// it may be behind the position held here. Absent means false.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub rewound: bool,
 }
 
 /// Who announces the account's messages, as the gateway's `nf` last said
@@ -2006,6 +2061,14 @@ pub struct Notifiers {
 pub enum ReadScope {
     All,
     Dms,
+}
+
+/// A read position to put back (`PUT /messages/read-restore`, GEL-225):
+/// the newest message up to `read_order`, `None` for no position.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+pub struct ReadPosition {
+    pub channel_id: Uuid,
+    pub read_order: Option<i64>,
 }
 
 /// What "Als gelesen markieren" marks: one conversation, a server's
@@ -2036,6 +2099,16 @@ pub struct NotificationSetting {
     pub muted_until: Option<Timestamp>,
     /// A server's only (#616): push when someone starts a call there.
     pub voice: bool,
+    /// A server's only (GEL-235): its Lives announced, or not, whatever
+    /// the level. `None`: no choice of its own, and what a server of the
+    /// previous minor sends, which has no such field.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub live: Option<bool>,
+    /// A server's only (GEL-207): `@everyone` and `@here` alone are no
+    /// mention. Absent from an older server; left out when off, as the
+    /// recorded fixtures predate it.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub suppress_everyone: bool,
 }
 
 /// `PUT …/notification-settings`; `level: None` + not muted = inherit.
@@ -2049,11 +2122,55 @@ pub struct NotificationSettingBody {
     /// A server's only; absent leaves it as it is.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub voice: Option<bool>,
+    /// A server's only (GEL-235); absent leaves it as it is.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub live: Option<bool>,
+    /// A server's only (GEL-207); absent leaves it as it is.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub suppress_everyone: Option<bool>,
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+/// `GET /api/notification-privacy`: the account's choices for every
+/// device.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct NotificationPrivacy {
     pub hide_content: bool,
+    /// Who hears about reactions to the account's messages (GEL-231). A
+    /// server before v0.21 leaves it out: read as the default, and a PUT
+    /// there keeps nothing of it.
+    #[serde(default)]
+    pub reactions: ReactionNotices,
+    /// Lives are announced on servers without a choice of their own, at
+    /// the level "all" (GEL-235). A server before v0.21 leaves it out: on,
+    /// as there, and a PUT there keeps nothing of it.
+    #[serde(default = "live_notices_default")]
+    pub live_notices: bool,
+}
+
+fn live_notices_default() -> bool {
+    true
+}
+
+impl Default for NotificationPrivacy {
+    fn default() -> Self {
+        Self {
+            hide_content: false,
+            reactions: ReactionNotices::default(),
+            live_notices: true,
+        }
+    }
+}
+
+/// Where reactions to the account's own messages are announced (GEL-231).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum ReactionNotices {
+    Off,
+    /// In direct messages only.
+    #[default]
+    Dms,
+    /// In direct messages and server channels.
+    All,
 }
 
 // ------------------------------------------------------ attachments, media
@@ -2189,7 +2306,7 @@ pub struct ListingSettings {
     /// The first time the owner listed it.
     pub listed_at: Option<Timestamp>,
     /// Why and until when, while `delisted`, for the owner and
-    /// `manage_server` only (GEL-176); servers before v0.20 send none.
+    /// `manage_server` only (GEL-176).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub delisting: Option<Measure>,
 }
@@ -2439,26 +2556,21 @@ impl ExportStatus {
 /// `GET /api/me/upload-quota` (GEL-227): the bytes uploaded on this UTC
 /// day (reserved and stored, deleted files included), the daily limit
 /// (`None`: no limit) and the next UTC midnight, when it starts again.
-/// Since v0.20 also the largest file and message in bytes (GEL-614); a
-/// server before v0.20 names neither (`Option`: remove in v0.21).
+/// Also the largest file and message in bytes (GEL-614).
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct UploadQuota {
     pub used: u64,
     pub limit: Option<u64>,
     pub resets_at: Timestamp,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub file_max: Option<u64>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub message_max: Option<u64>,
+    pub file_max: u64,
+    pub message_max: u64,
 }
 
 impl UploadQuota {
-    /// The limits this answer names, else the defaults.
     pub fn attachment_limits(&self) -> AttachmentLimits {
-        let default = AttachmentLimits::default();
         AttachmentLimits {
-            file: self.file_max.unwrap_or(default.file),
-            message: self.message_max.unwrap_or(default.message),
+            file: self.file_max,
+            message: self.message_max,
         }
     }
 }
@@ -2478,7 +2590,7 @@ impl AttachmentLimits {
     pub const FILE_CEILING: u64 = 1024 * 1024 * 1024;
 }
 
-/// Without the setting, and on a server before v0.20.
+/// Without the setting, and until the server has named its own.
 impl Default for AttachmentLimits {
     fn default() -> Self {
         Self {
@@ -2852,12 +2964,55 @@ impl OperatorMessages {
     }
 }
 
+/// Someone reacted to one of the account's messages (`rx`, GEL-231). The
+/// server sends it once per message in ten minutes, after its own checks:
+/// the account's choice, blocks, access and mutes.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct ReactionNotice {
+    pub message: Uuid,
+    pub channel: Uuid,
+    /// None in a direct message.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub server: Option<Uuid>,
+    /// The emoji just added.
+    pub emoji: String,
+    /// Who added it.
+    pub from: Author,
+    /// Others besides `from` with a reaction on the message.
+    pub others: u32,
+    /// The message as a push previews it, in the account's language.
+    pub excerpt: String,
+    pub at: Timestamp,
+}
+
 /// A new official message as the gateway frame `om` carries it.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct OperatorMessageArrived {
     pub id: Uuid,
     pub content: String,
     pub created_at: Timestamp,
+}
+
+/// What a friend or message request frame (`fr`, `mr`) says happened
+/// (GEL-242). One this client cannot read, an unknown `k` among them,
+/// reads as no notice: the frame still reloads its list.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct RequestNotice {
+    pub k: RequestEvent,
+    /// Who asked, or who accepted.
+    pub u: FriendPerson,
+    /// The message request's DM (`mr` only).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub c: Option<Uuid>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum RequestEvent {
+    /// `u` asked the account.
+    Incoming,
+    /// `u` accepted the account's request.
+    Accepted,
 }
 
 // ------------------------------------------------------------------ gateway
@@ -2899,28 +3054,50 @@ impl PresenceMode {
 /// How long a manual mode lasts.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum ModeDuration {
+    #[serde(rename = "15m")]
+    QuarterHour,
     #[serde(rename = "1h")]
     Hour,
+    #[serde(rename = "3h")]
+    ThreeHours,
     #[serde(rename = "8h")]
     EightHours,
     #[serde(rename = "24h")]
     Day,
+    #[serde(rename = "3d")]
+    ThreeDays,
     #[serde(rename = "forever")]
     Forever,
 }
 
 impl ModeDuration {
-    pub const ALL: [Self; 4] = [Self::Hour, Self::EightHours, Self::Day, Self::Forever];
+    /// The lengths a mute offers (GEL-199), in its order.
+    pub const ALL: [Self; 7] = [
+        Self::QuarterHour,
+        Self::Hour,
+        Self::ThreeHours,
+        Self::EightHours,
+        Self::Day,
+        Self::ThreeDays,
+        Self::Forever,
+    ];
+
+    /// How many minutes it lasts; none until changed.
+    pub const fn minutes(self) -> Option<i64> {
+        Some(match self {
+            Self::QuarterHour => 15,
+            Self::Hour => 60,
+            Self::ThreeHours => 3 * 60,
+            Self::EightHours => 8 * 60,
+            Self::Day => 24 * 60,
+            Self::ThreeDays => 3 * 24 * 60,
+            Self::Forever => return None,
+        })
+    }
 
     /// Its end from `now`; none until changed.
     pub fn until(self, now: DateTime<Utc>) -> Option<DateTime<Utc>> {
-        let hours = match self {
-            Self::Hour => 1,
-            Self::EightHours => 8,
-            Self::Day => 24,
-            Self::Forever => return None,
-        };
-        Some(now + chrono::Duration::hours(hours))
+        Some(now + chrono::Duration::minutes(self.minutes()?))
     }
 }
 
@@ -3172,11 +3349,29 @@ pub enum ServerFrame {
     #[serde(rename = "rh")]
     ReportHandled { n: ReportNotice },
     /// Friends or friend requests changed (#563): fetch `/friends` again.
+    /// With `n` someone asked the account, or accepted its request
+    /// (GEL-242).
     #[serde(rename = "fr")]
-    Friends,
+    Friends {
+        #[serde(
+            default,
+            deserialize_with = "lenient_opt",
+            skip_serializing_if = "Option::is_none"
+        )]
+        n: Option<RequestNotice>,
+    },
     /// Incoming message requests changed (#563): fetch `/dms/requests`.
+    /// With `n` someone's first message asks the account, or someone
+    /// accepted the account's request; `c` is the DM (GEL-242).
     #[serde(rename = "mr")]
-    MessageRequests,
+    MessageRequests {
+        #[serde(
+            default,
+            deserialize_with = "lenient_opt",
+            skip_serializing_if = "Option::is_none"
+        )]
+        n: Option<RequestNotice>,
+    },
     /// The user blocked or unblocked someone (#565): fetch the blocks.
     #[serde(rename = "bl")]
     Blocks,
@@ -3208,6 +3403,9 @@ pub enum ServerFrame {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         m: Option<OperatorMessageArrived>,
     },
+    /// Someone reacted to one of the account's messages (GEL-231).
+    #[serde(rename = "rx")]
+    Reaction(ReactionNotice),
     /// The account took its call to another device (GEL-304): the gateway
     /// dropped this socket's seat. `s`/`c` name where the call went.
     #[serde(rename = "vm")]
@@ -3249,6 +3447,31 @@ impl EventFrame {
             s: self.s,
             c: self.c,
         }
+    }
+
+    /// The message of a create event, or of an edit that mentions `me` for
+    /// the first time (`mentioned_now`, GEL-217): either is announced as a
+    /// new message. Not one by `me`.
+    pub fn announced(&self, me: Uuid) -> Option<Message> {
+        self.c?;
+        let message = match self.t {
+            EventKind::C => self.message()?,
+            EventKind::E if self.mentions_now(me) => self.message()?,
+            _ => return None,
+        };
+        (message.author.id != me).then_some(message)
+    }
+
+    /// An edit event that mentions `me` for the first time (GEL-217).
+    pub fn mentions_now(&self, me: Uuid) -> bool {
+        let me = me.to_string();
+        self.t == EventKind::E
+            && self
+                .d
+                .as_ref()
+                .and_then(|d| d.get("mentioned_now"))
+                .and_then(serde_json::Value::as_array)
+                .is_some_and(|ids| ids.iter().any(|id| id.as_str() == Some(me.as_str())))
     }
 
     /// The message of a create/edit event; `r` overrides `d.revision`.

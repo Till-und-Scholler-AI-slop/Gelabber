@@ -1,5 +1,5 @@
 //! The server rail (components/ServerRail.tsx, index.css `.server-rail`):
-//! the DM button, the avatars of unread direct messages, one tile per server
+//! the DM button, the inbox button under it (GEL-221), the avatars of unread direct messages, one tile per server
 //! with its edge pill, unread count, call marker and tooltip, the bands at
 //! the list's edges for a mention or a Live out of view (GEL-173), and
 //! under the list a line and the "Server hinzufügen" and "Entdecken" tiles
@@ -31,6 +31,10 @@ const RAIL_DMS_MAX: usize = 5;
 /// The list's padding and half of what a row leaves around its tile: the
 /// first tile starts this far under the top of the scrolled content.
 const LIST_PAD: f32 = 16.0;
+/// The 52px line of the DM button and the inbox button's row under it
+/// (`.server-inbox-tile`: 40px and 4px below): what comes under them
+/// starts this far down.
+const HEADER: f32 = 52.0 + 44.0;
 
 /// A server tile's marker (`railMarker`, voice/railCalls.ts).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -41,6 +45,17 @@ enum Marker {
     Own,
     /// Someone there is live.
     Live,
+}
+
+/// What a screen reader hears of the DM button's count: what is unread,
+/// then the requests that wait for an answer (GEL-242), each said apart
+/// since the one number holds both.
+fn dm_description(unread: gelabber_client::Badge, requests: i64) -> Option<String> {
+    let requests = (requests > 0).then(|| gelabber_i18n::friends::pending_label(requests as u64));
+    match (common::unread_label(unread), requests) {
+        (Some(unread), Some(requests)) => Some(format!("{unread}, {requests}")),
+        (unread, requests) => unread.or(requests),
+    }
 }
 
 /// `railMarker`: a Live first, then the own call, then anyone's.
@@ -305,8 +320,8 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx, rect: Rect, active: Option<Uuid>, dm_
         Vec2::new(TILE, 40.0),
     );
     // Unread DMs show as avatars under the button (GEL-65); it counts the
-    // rest.
-    let (unread_dms, dm_badge, last_dm) = app.client.with_state(|s| {
+    // rest, and the requests that wait for an answer (GEL-242).
+    let (unread_dms, dm_unread, requests, last_dm) = app.client.with_state(|s| {
         let unread: Vec<(Uuid, String, Option<String>, i64)> = s
             .rail_dms(now, RAIL_DMS_MAX)
             .into_iter()
@@ -321,12 +336,25 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx, rect: Rect, active: Option<Uuid>, dm_
             .collect();
         let on_rail: Vec<Uuid> = unread.iter().map(|(id, ..)| *id).collect();
         let last = memory.dm.filter(|id| s.dm(*id).is_some());
-        (unread, s.dms_badge(now, &on_rail), last)
+        (
+            unread,
+            s.dms_badge(now, &on_rail),
+            s.pending_requests(),
+            last,
+        )
     });
+    let dm_badge = dm_unread
+        + gelabber_client::Badge {
+            count: requests,
+            dot: false,
+        };
     let home_id = Id::unique("rail-home");
     let response = common::click(ui, home, home_id).on_hover_text(shell::rail_dms());
     response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Link, true, shell::rail_dms()));
-    common::describe_unread(ui, &response, dm_badge);
+    if let Some(description) = dm_description(dm_unread, requests) {
+        ui.ctx()
+            .accesskit_node_builder(response.id, |node| node.set_description(description));
+    }
     // Its menu marks every conversation read.
     if response.secondary_clicked() || row_menu::menu_key(ui, &response) {
         row_menu::open(ui.ctx(), Owner::AllDms, home, Some(home_id));
@@ -369,6 +397,11 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx, rect: Rect, active: Option<Uuid>, dm_
             None => app.nav.navigate("/d"),
         }
     }
+    inbox_button(
+        ui,
+        &theme,
+        Rect::from_min_size(pos2(home.left(), rect.top() + 52.0), home.size()),
+    );
 
     // Servers: 8px padding, 60px rows; the footer follows the list.
     let own: Option<Uuid> = app
@@ -430,7 +463,7 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx, rect: Rect, active: Option<Uuid>, dm_
     // `.server-rail-dms`: 8px padding and 60px rows as the servers', then a
     // 28px line; the server list starts under it. On a short rail the DMs
     // give way first and scroll, down to one row (`rail_heights`).
-    let header = rect.top() + 52.0;
+    let header = rect.top() + HEADER;
     let dm_content = if unread_dms.is_empty() {
         0.0
     } else {
@@ -706,6 +739,11 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx, rect: Rect, active: Option<Uuid>, dm_
                     response.hovered(),
                     badge.count > 0 || badge.dot,
                 );
+                // The open server's other channels: the channel being read
+                // counts for nothing (GEL-213).
+                if is_active && (badge.count > 0 || badge.dot) {
+                    news_pill(ui.painter(), &theme, rect.left(), tile.center().y);
+                }
                 if badge.count > 0 {
                     count_badge(
                         ui.painter(),
@@ -1027,6 +1065,29 @@ fn unread_dm_tile(
         app.nav.navigate(&format!("/d/{id}"));
     }
     response.has_focus() || menu_open
+}
+
+/// The inbox (`InboxTile`, `.server-inbox-button`, GEL-221): a quiet
+/// button like the DM button's, muted at rest; its tooltip names Strg+I.
+fn inbox_button(ui: &mut Ui, theme: &Theme, rect: Rect) {
+    let c = &theme.c;
+    let id = Id::unique("rail-inbox");
+    let response = common::click(ui, rect, id).on_hover_text(shell::rail_inbox_tip());
+    response
+        .widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, shell::inbox_title()));
+    if response.hovered() {
+        common::fill(ui.painter(), rect, theme.radius.md, c.hover);
+    }
+    common::focus_visible(ui, &response, rect, theme.radius.md);
+    let color = if response.hovered() {
+        c.accent_text
+    } else {
+        c.muted
+    };
+    icons::paint_centered(ui.painter(), Icon::Inbox, rect, 22.0, color);
+    if response.clicked() {
+        super::overlays::open_inbox(ui.ctx(), super::overlays::InboxView::Mentions);
+    }
 }
 
 /// "Entdecken" (`DiscoverTile`, `.server-discover-tile`): a tile like a
@@ -1360,9 +1421,23 @@ fn pill(
     );
 }
 
+/// `.server-tile-news`: something unread on the open server, the short
+/// accent pill 4px under the tall one that says where you are.
+fn news_pill(painter: &egui::Painter, theme: &Theme, left: f32, center_y: f32) {
+    let rect = Rect::from_min_size(pos2(left, center_y + 14.0 + 4.0), Vec2::new(4.0, 8.0));
+    let radius = CornerRadius {
+        nw: 0,
+        sw: 0,
+        ne: 4,
+        se: 4,
+    };
+    painter.rect_filled(rect, radius, theme.c.accent);
+}
+
 #[cfg(test)]
 mod tests {
 
+    use super::HEADER;
     use crate::app::testkit::{ALLGEMEIN, FakeApi, HOME, Reply, launcher, wait_for, workspace};
     use crate::platform::paths::testing::TempConfig;
     use egui_kittest::kittest::{NodeT, Queryable};
@@ -1394,7 +1469,7 @@ mod tests {
     }
 
     /// An unread DM sits under the DM button as the web's `.server-rail-dms`
-    /// draws it: a 44px avatar 16px under the 52px header line, then the
+    /// draws it: a 44px avatar 16px under the DM and inbox buttons, then the
     /// line, and the servers 16px under it. Its name says who and how many
     /// (GEL-173). A click opens it, and read, it leaves the rail (GEL-65).
     #[test]
@@ -1427,7 +1502,7 @@ mod tests {
         });
         h.run_steps(4);
         let avatar = at_rail(&h).expect("avatar");
-        assert_eq!((avatar.left(), avatar.top()), (10.0, 52.0 + 16.0));
+        assert_eq!((avatar.left(), avatar.top()), (10.0, HEADER + 16.0));
         assert_eq!(avatar.size(), egui::vec2(44.0, 44.0));
         let server = h
             .query_all_by_label("Wohnzimmer")
@@ -1448,7 +1523,59 @@ mod tests {
             .find(|n| n.rect().left() < 64.0)
             .expect("server tile")
             .rect();
-        assert_eq!(server.top(), 52.0 + 16.0, "the servers move up");
+        assert_eq!(server.top(), HEADER + 16.0, "the servers move up");
+    }
+
+    /// GEL-242: the requests that wait for an answer (incoming friend and
+    /// message requests) count on the DM button, and a screen reader hears
+    /// them apart from what is unread.
+    #[test]
+    fn the_dm_button_counts_the_requests_that_wait() {
+        let _config = TempConfig::new("rail-requests");
+        let person = |n: u32| {
+            json!({"id": format!("00000000-0000-4000-8000-0000000000{n:02x}"),
+                   "name": "Jonas", "avatar_url": null})
+        };
+        let api = FakeApi::start(true, move |method, path, _| match (method, path) {
+            ("GET", "/friends") => Some(Reply::json(json!({
+                "friends": [],
+                "incoming": [{"user": person(0x7c), "created_at": "2026-12-16T10:00:00Z"}],
+                "outgoing": [{"user": person(0x7d), "created_at": "2026-12-16T10:00:00Z"}],
+            }))),
+            ("GET", "/dms/requests") => Some(Reply::json(json!([{
+                "id": JONAS_DM, "kind": "dm", "created_at": "2026-12-16T10:00:00Z",
+                "peer": person(0x7e), "request": {"incoming": true, "remaining": 0},
+            }]))),
+            _ => workspace(method, path),
+        });
+        let mut h = launcher(&api, &format!("/s/{HOME}/c/{ALLGEMEIN}"));
+        let description = |h: &egui_kittest::Harness<'_, crate::Launcher>| {
+            h.query_by_role_and_label(Role::Link, "Direktnachrichten")
+                .and_then(|n| n.accesskit_node().description())
+        };
+        wait_for(&mut h, "the requests on the DM button", |h| {
+            description(h).as_deref() == Some("2 offene Anfragen")
+        });
+    }
+
+    #[test]
+    fn the_dm_button_says_unread_and_requests_apart() {
+        use super::dm_description;
+        use gelabber_client::Badge;
+        let unread = |count| Badge { count, dot: false };
+        assert_eq!(dm_description(unread(0), 0), None);
+        assert_eq!(
+            dm_description(unread(3), 0).as_deref(),
+            Some("3 ungelesene Benachrichtigungen")
+        );
+        assert_eq!(
+            dm_description(unread(0), 1).as_deref(),
+            Some("1 offene Anfrage")
+        );
+        assert_eq!(
+            dm_description(unread(3), 2).as_deref(),
+            Some("3 ungelesene Benachrichtigungen, 2 offene Anfragen")
+        );
     }
 
     use super::{
@@ -1724,6 +1851,31 @@ mod tests {
 
     fn roster(snap: serde_json::Value) -> serde_json::Value {
         json!({"op": "sig", "t": "r", "s": EVENING, "snap": snap})
+    }
+
+    /// GEL-213: the open server's tile says that another of its channels
+    /// is unread, with the short pill under the tall one.
+    #[test]
+    fn the_open_server_shows_unread_in_its_other_channels() {
+        use crate::app::testkit::{SPIELE, wait_until_idle};
+        let _config = TempConfig::new("rail-open-unread");
+        let api = FakeApi::start(true, |method, path, _| match (method, path) {
+            ("GET", "/messages/unread") => Some(Reply::json(json!([{
+                "channel_id": SPIELE, "server_id": HOME, "read_message_id": null,
+                "read_at": null, "read_order": null,
+                "membership_at": "2026-01-01T00:00:00Z", "latest_order": 5,
+                "unread_count": 2, "mention_count": 0
+            }]))),
+            _ => workspace(method, path),
+        });
+        let mut h = launcher(&api, &format!("/s/{HOME}/c/{ALLGEMEIN}"));
+        wait_for(&mut h, "the tile", |h| tile_rect(h, "Wohnzimmer").is_some());
+        wait_until_idle(&mut h);
+        let tile = tile_rect(&h, "Wohnzimmer").expect("tile");
+        let image = h.render().expect("render");
+        let accent = crate::theme::Theme::dark().c.accent.to_array();
+        let at = image.get_pixel(1, tile.center().y as u32 + 22).0;
+        assert_eq!(at[..3], accent[..3], "the short pill under the tall one");
     }
 
     /// A call on a server that is not open shows on its tile (GEL-173): the
@@ -2133,7 +2285,7 @@ mod tests {
         };
         let foot = 800.0 - (add(&h).top() - 18.0);
         // Room for 40px of list: less than a band and a row.
-        h.set_size(egui::vec2(1280.0, 52.0 + 40.0 + foot));
+        h.set_size(egui::vec2(1280.0, HEADER + 40.0 + foot));
         h.run_steps(2);
         let shown: Vec<bool> = (0..12)
             .map(|_| {
@@ -2142,7 +2294,11 @@ mod tests {
             })
             .collect();
         assert_eq!(shown, [false; 12], "{shown:?}");
-        assert_eq!(add(&h).top() - 18.0 - 52.0, 40.0, "the list keeps its room");
+        assert_eq!(
+            add(&h).top() - 18.0 - HEADER,
+            40.0,
+            "the list keeps its room"
+        );
 
         h.set_size(egui::vec2(1280.0, 800.0));
         wait_for(&mut h, "the pill again", |h| pill(h, BELOW).is_some());
@@ -2220,7 +2376,7 @@ mod tests {
         });
         wait_until_idle(&mut h);
         assert_eq!(place(&h), start - 60.0, "where the wheel left it");
-        assert_eq!(pill(&h, ABOVE).expect("pill").top(), 52.0 + 4.0);
+        assert_eq!(pill(&h, ABOVE).expect("pill").top(), HEADER + 4.0);
     }
 
     /// A mention on a server that scrolled out of view shows as "Neue
@@ -2265,7 +2421,7 @@ mod tests {
         let last = tile_rect(&h, "Server 15").expect("the last tile");
         assert_eq!(last.bottom() + 16.0 + 18.0, add.top(), "{last:?} {add:?}");
         let above = pill(&h, ABOVE).expect("pill");
-        assert_eq!(above.top(), 52.0 + 4.0, "4px under the list's upper edge");
+        assert_eq!(above.top(), HEADER + 4.0, "4px under the list's upper edge");
         let reached = tile_rect(&h, "Server 14").expect("the mentioned tile");
         assert!(
             reached.top() > above.bottom(),

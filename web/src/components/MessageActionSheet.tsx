@@ -13,6 +13,7 @@ import {
   ReplyIcon,
   ShieldIcon,
   TrashIcon,
+  UnreadIcon,
 } from "./Icons.tsx";
 import { Popover } from "./ui/Popover.tsx";
 
@@ -24,11 +25,15 @@ export type MessageActions = {
   react?: (emoji: string) => void;
   /** The full emoji picker. */
   moreReactions?: () => void;
-  reply?: () => void;
+  /** `quiet` with Shift held: the reply starts without mentioning the
+   * author (GEL-228). */
+  reply?: (quiet: boolean) => void;
   edit?: () => void;
   copy?: () => void;
   /** The message's address, to send someone. */
   copyLink?: () => void;
+  /** The conversation unread again from this message on (GEL-225). */
+  markUnread?: () => void;
   /** To the server's moderators (GEL-136): someone else's message in a
    * server channel. */
   flag?: () => void;
@@ -65,7 +70,8 @@ function moveFocus(event: KeyboardEvent<HTMLElement>) {
 
 /**
  * The entries: a row of quick reactions, then reply, edit, copy the text
- * and the link, then flag, report, ban the author and delete last. `mine`
+ * and the link, mark unread, then flag, report, ban the author and delete
+ * last. `mine`
  * marks the reactions the viewer already gave; picking one of those takes it
  * back. Every entry closes the menu through `onDone`.
  */
@@ -84,13 +90,19 @@ export function MessageActionItems({
     onDone();
     action?.();
   };
-  const row = (label: string, icon: ReactNode, action?: () => void) =>
+  const row = (
+    label: string,
+    icon: ReactNode,
+    action?: (shift: boolean) => void,
+    title?: string,
+  ) =>
     action ? (
       <button
         type="button"
         role="menuitem"
         className="lr-message-menu-item"
-        onClick={run(action)}
+        title={title}
+        onClick={(event) => run(() => action(event.shiftKey))()}
       >
         {icon}
         {label}
@@ -137,10 +149,16 @@ export function MessageActionItems({
           ) : null}
         </div>
       ) : null}
-      {row(t("row.reply"), <ReplyIcon size={18} />, actions.reply)}
+      {row(
+        t("row.reply"),
+        <ReplyIcon size={18} />,
+        actions.reply,
+        t("row.replyHint"),
+      )}
       {row(t("row.edit"), <PencilIcon size={18} />, actions.edit)}
       {row(t("menu.copyText"), <CopyIcon size={18} />, actions.copy)}
       {row(t("link.copy"), <LinkIcon size={18} />, actions.copyLink)}
+      {row(t("menu.markUnread"), <UnreadIcon size={18} />, actions.markUnread)}
       {actions.flag || actions.report || actions.banAuthor || actions.remove ? (
         <hr className="lr-message-menu-divider" />
       ) : null}

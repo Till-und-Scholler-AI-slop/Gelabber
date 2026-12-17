@@ -258,6 +258,12 @@
 .settings-fieldset > legend {
   margin-bottom: 8px;
 }
+.settings-radio-group {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  max-width: 560px;
+}
 .settings-field-pair {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -343,6 +349,7 @@
 /* The card shows focus; the radio inside does not ring again (#561). */
 .settings-mode-option :focus-visible,
 .settings-language-options .ui-radio-card :focus-visible,
+.settings-reaction-options .ui-radio-card :focus-visible,
 .deco-option input:focus-visible {
   outline: none;
   box-shadow: none;
@@ -408,26 +415,32 @@
 }
 /* Deutsch / English: two cards in the columns of the mode cards above. The
    RadioCard height and the gap between groups stay as shipped, looser than
-   the reference drawing (#515: everything else stays as shipped). */
-.settings-language-options {
+   the reference drawing (#515: everything else stays as shipped). Off / In
+   direct messages / Everywhere for reactions (GEL-231) the same way. */
+.settings-language-options,
+.settings-reaction-options {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: 12px;
   max-width: 640px;
   margin-top: 4px;
 }
-.settings-language-options .ui-radio-card {
+.settings-language-options .ui-radio-card,
+.settings-reaction-options .ui-radio-card {
   align-items: center;
 }
-.settings-language-options .ui-radio-card:has(:checked) {
+.settings-language-options .ui-radio-card:has(:checked),
+.settings-reaction-options .ui-radio-card:has(:checked) {
   background: var(--lr-panel);
   box-shadow: inset 0 0 0 1px var(--lr-accent);
 }
-.settings-language-options .ui-radio-card:has(:focus-visible) {
+.settings-language-options .ui-radio-card:has(:focus-visible),
+.settings-reaction-options .ui-radio-card:has(:focus-visible) {
   outline: 2px solid var(--lr-focus);
   outline-offset: 2px;
 }
-.settings-language-options + .settings-hint {
+.settings-language-options + .settings-hint,
+.settings-reaction-options + .settings-hint {
   margin-top: 10px;
 }
 
@@ -769,7 +782,8 @@
     padding: 14px;
   }
   .settings-mode-options,
-  .settings-language-options {
+  .settings-language-options,
+  .settings-reaction-options {
     gap: 8px;
   }
   .settings-mode-option {

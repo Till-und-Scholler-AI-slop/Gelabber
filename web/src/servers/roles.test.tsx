@@ -146,6 +146,9 @@ const server: ServerDetail = {
     "go_live",
   ],
   blocked: false,
+  timeout_until: null,
+  waiting_until: null,
+  joins_pause: null,
   categories: [],
   channels: [],
   // Out of position order on purpose: helpers sort by position.

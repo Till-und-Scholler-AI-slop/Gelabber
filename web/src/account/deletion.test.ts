@@ -30,6 +30,9 @@ const server = (id: string, role: Server["role"]): Server => ({
   permissions: [],
   member_permissions: [],
   blocked: false,
+  timeout_until: null,
+  waiting_until: null,
+  joins_pause: null,
 });
 
 describe("the servers in the way of a deletion", () => {

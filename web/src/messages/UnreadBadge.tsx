@@ -15,6 +15,7 @@ export function UnreadBadge({
   rail = false,
   showDot = true,
   mention = false,
+  plus = 0,
   className,
   ...scope
 }: BadgeScope & {
@@ -22,8 +23,11 @@ export function UnreadBadge({
   rail?: boolean;
   showDot?: boolean;
   /** A server's text channel: its number counts mentions, so it shows
-   * "@" instead (GEL-69); the label still says how many. */
+   * "@" before it (GEL-69, GEL-213). */
   mention?: boolean;
+  /** Added to the number shown, not to its label: the DM button's pending
+   * requests (GEL-242), which the caller says itself. */
+  plus?: number;
   className?: string;
 }) {
   const { count, dot } = useBadge(scope);
@@ -31,12 +35,14 @@ export function UnreadBadge({
   useCurrentLocale();
   // A badge that appears while the list is on screen scales in once.
   const loaded = useReadState().data !== undefined;
-  const shown = count > 0 || dot;
+  const number = count + plus;
+  const shown = number > 0 || dot;
   const [seen, setSeen] = useState(() => badgeSeen(null, loaded, shown));
   if (seen.loaded !== loaded || seen.shown !== shown)
     setSeen(badgeSeen(seen, loaded, shown));
   const fresh = seen.fresh ? "is-fresh" : undefined;
-  if (count > 0)
+  if (number > 0) {
+    const label = unreadLabel({ count, dot });
     return (
       <Pill
         tone="count"
@@ -47,15 +53,17 @@ export function UnreadBadge({
         ]
           .filter(Boolean)
           .join(" ")}
-        id={id}
         // A named, non-live element: rail links reference it as their
         // description, while a live region would announce every count change.
-        role="img"
-        aria-label={unreadLabel({ count, dot }) ?? undefined}
+        // Nothing unread, only `plus`: the caller's own text says it.
+        {...(label
+          ? { id, role: "img", "aria-label": label }
+          : { "aria-hidden": true })}
       >
-        {mention ? "@" : count > 99 ? "99+" : count}
+        {`${mention ? "@ " : ""}${number > 99 ? "99+" : number}`}
       </Pill>
     );
+  }
   if (!dot) return null;
   if (!showDot)
     return (

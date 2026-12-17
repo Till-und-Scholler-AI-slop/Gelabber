@@ -1280,8 +1280,8 @@ fn a_disabled_account_without_a_contact_is_pointed_to_the_imprint() {
     assert_eq!(recording.opened(), [format!("{}/de/impressum", api.origin)]);
 }
 
-/// A disabled account's sign-in says so (`account_disabled`); a server
-/// before v0.20 names no measure, so no lines follow (GEL-176).
+/// A disabled account's sign-in says so (`account_disabled`); without a
+/// reason, end or contact no lines follow (GEL-176).
 #[test]
 fn a_disabled_account_is_told_at_sign_in() {
     let (_config, _api, harness) = sign_in_disabled("auth-account-disabled", serde_json::json!({}));

@@ -684,6 +684,110 @@ fn the_editors_emoji_button_opens_the_picker() {
     assert_eq!(reads(), before);
 }
 
+/// GEL-225: "Als ungelesen markieren" moves the read position to just
+/// before the message, shows "Neu" there and keeps the list from marking
+/// the conversation read while it stays at the end, also when a new
+/// message arrives; Esc marks it read. Opened again after another
+/// conversation, it marks itself read.
+#[test]
+fn mark_unread_holds_the_lists_own_mark_read() {
+    use crate::app::testkit::{ALLGEMEIN, HOME, wait_until_idle};
+    let _config = TempConfig::new("mark-unread");
+    // The read position, as the server holds it.
+    let read = std::sync::Arc::new(parking_lot::Mutex::new(3));
+    let held = read.clone();
+    let api = FakeApi::with_gateway(true, move |method, path, body| {
+        let row = |read: i64| {
+            Reply::json(json!({
+                "channel_id": ALLGEMEIN, "server_id": HOME,
+                "read_message_id": format!("00000000-0000-4000-8000-0000000001{read:02}"),
+                "read_at": "2026-11-05T17:00:00Z", "read_order": read,
+                "membership_at": "2026-01-01T00:00:00Z", "latest_order": 3,
+                "unread_count": 3 - read, "mention_count": 0,
+            }))
+        };
+        match (method, path) {
+            ("GET", p) if p == format!("/channels/{ALLGEMEIN}/messages") => {
+                Some(Reply::json(json!({
+                    "messages": [
+                        history_message(1, "Wer kommt heute?"),
+                        history_message(2, "Ich bringe Chips mit."),
+                        history_message(3, "Bis später!"),
+                    ],
+                    "has_more": false
+                })))
+            }
+            ("GET", "/messages/unread") => Some(Reply::json(json!([row(*held.lock()).body]))),
+            ("PUT", p) if p == format!("/channels/{ALLGEMEIN}/unread") => {
+                assert!(
+                    body.contains("00000000-0000-4000-8000-000000000102"),
+                    "{body}"
+                );
+                *held.lock() = 1;
+                Some(row(1))
+            }
+            ("PUT", p) if p == format!("/channels/{ALLGEMEIN}/read") => {
+                *held.lock() = 3;
+                Some(row(3))
+            }
+            _ => workspace(method, path),
+        }
+    });
+    let mut harness = open_live(&api);
+    wait_for_label(&mut harness, "Ich bringe Chips mit.");
+    harness.run_steps(4);
+    let mark = format!("PUT /channels/{ALLGEMEIN}/read");
+    let marks = || api.seen.lock().iter().filter(|r| **r == mark).count();
+    wait_until_idle(&mut harness);
+    let before = marks();
+
+    harness
+        .get_by_label("Ich bringe Chips mit.")
+        .click_secondary();
+    wait_for_label(&mut harness, "Als ungelesen markieren");
+    click(&mut harness, "Als ungelesen markieren");
+    wait_for(&mut harness, "the request", |_| {
+        api.saw(&format!("PUT /channels/{ALLGEMEIN}/unread"))
+    });
+    wait_for_label(&mut harness, "Neue Nachrichten");
+    let top = |h: &egui_kittest::Harness<'_, crate::setup::Launcher>, label: &str| {
+        h.get_by_label(label).rect().top()
+    };
+    assert!(top(&harness, "Neue Nachrichten") > top(&harness, "Wer kommt heute?"));
+    assert!(top(&harness, "Neue Nachrichten") < top(&harness, "Ich bringe Chips mit."));
+    // Still at the end, far past two seconds, and a new message: nothing
+    // marks it read.
+    api.gateway
+        .push(created_event(1, &history_message(4, "Noch jemand dabei?")));
+    wait_for_label(&mut harness, "Noch jemand dabei?");
+    harness.run_steps(40);
+    wait_until_idle(&mut harness);
+    assert_eq!(marks(), before);
+    assert_eq!(*read.lock(), 1);
+
+    // Esc marks it read; the hold is over.
+    harness.key_press(egui::Key::Escape);
+    wait_for(&mut harness, "Esc's mark", |_| *read.lock() == 3);
+
+    // Unread again, then away to #musik and back: it marks itself read.
+    harness
+        .get_by_label("Ich bringe Chips mit.")
+        .click_secondary();
+    wait_for_label(&mut harness, "Als ungelesen markieren");
+    click(&mut harness, "Als ungelesen markieren");
+    wait_for(&mut harness, "the second request", |_| *read.lock() == 1);
+    wait_until_idle(&mut harness);
+    let before = marks();
+    let musik = "00000000-0000-4000-8000-0000000000c4";
+    let nav = |h: &mut egui_kittest::Harness<'_, crate::setup::Launcher>, path: &str| {
+        h.state_mut().app().expect("the app").navigate(path);
+    };
+    nav(&mut harness, &format!("/s/{HOME}/c/{musik}"));
+    harness.run_steps(4);
+    nav(&mut harness, &format!("/s/{HOME}/c/{ALLGEMEIN}"));
+    wait_for(&mut harness, "the list's own mark", |_| marks() > before);
+}
+
 #[test]
 fn menu_entries_follow_what_was_clicked() {
     use super::{MenuEntry::*, MenuRights, menu_entries, row};
@@ -764,6 +868,17 @@ fn menu_entries_follow_what_was_clicked() {
     assert_eq!(
         menu_entries(&on(None, Some("Plan")), text),
         [CopySelection, CopyText, CopyMessageLink]
+    );
+    // "Als ungelesen markieren" after the message's link (GEL-225).
+    assert_eq!(
+        menu_entries(
+            &on(None, None),
+            MenuRights {
+                mark_unread: true,
+                ..theirs
+            }
+        ),
+        [Reply, CopyText, CopyMessageLink, MarkUnread, Report]
     );
 }
 
@@ -982,6 +1097,13 @@ fn older_history_fills_a_short_list() {
 fn long_history(
     page: impl Fn(usize, fn(std::ops::RangeInclusive<i64>) -> Reply) -> Reply + Send + Sync + 'static,
 ) -> FakeApi {
+    FakeApi::start(true, long_history_routes(page))
+}
+
+/// The routes of [`long_history`].
+fn long_history_routes(
+    page: impl Fn(usize, fn(std::ops::RangeInclusive<i64>) -> Reply) -> Reply + Send + Sync + 'static,
+) -> impl Fn(&str, &str, &str) -> Option<Reply> + Send + Sync + 'static {
     use crate::app::testkit::{ALLGEMEIN, HOME};
     fn id(n: i64) -> String {
         format!("00000000-0000-4000-8000-{n:012}")
@@ -1003,7 +1125,7 @@ fn long_history(
         Reply::json(json!({"messages": page, "has_more": has_more}))
     }
     let pages = std::sync::atomic::AtomicUsize::new(0);
-    FakeApi::start(true, move |method, path, _| match (method, path) {
+    move |method, path, _| match (method, path) {
         ("GET", p) if p == format!("/channels/{ALLGEMEIN}/messages") => {
             match pages.fetch_add(1, std::sync::atomic::Ordering::AcqRel) {
                 0 => Some(rows(71..=120)),
@@ -1017,7 +1139,7 @@ fn long_history(
             "unread_count": 90, "mention_count": 0,
         }]))),
         _ => workspace(method, path),
-    })
+    }
 }
 
 /// How often the API was asked for messages.
@@ -1043,6 +1165,76 @@ fn the_new_divider_waits_for_the_read_position() {
     let read = format!("PUT /channels/{ALLGEMEIN}/read");
     assert!(!api.seen.lock().contains(&read));
     assert!(message_pages(&api) >= 2);
+}
+
+/// GEL-213: Strg+Ende goes to the newest message, Umschalt+Bild↑ back to
+/// the first unread one, from the empty composer that has the focus; with
+/// text in it the keys are the field's.
+#[test]
+fn the_keys_jump_to_the_newest_and_the_first_unread_message() {
+    use crate::app::testkit::{ALLGEMEIN, HOME};
+    use egui::{Key, Modifiers};
+    let _config = TempConfig::new("unread-keys");
+    let routes = long_history_routes(|n, rows| if n == 1 { rows(21..=70) } else { rows(1..=20) });
+    // Lena may write: the composer is there.
+    let api = FakeApi::start(true, move |method, path, body| {
+        let mut reply = routes(method, path, body)?;
+        if let Some(list) = reply
+            .body
+            .get_mut("permissions")
+            .and_then(|p| p.as_array_mut())
+        {
+            list.push(json!("send_messages"));
+        }
+        Some(reply)
+    });
+    let mut harness = launcher(&api, &format!("/s/{HOME}/c/{ALLGEMEIN}"));
+    wait_for_label(&mut harness, "Neue Nachrichten");
+    click(&mut harness, "Nachricht an #allgemein");
+    harness.key_press_modifiers(Modifiers::COMMAND, Key::End);
+    harness.run_steps(4);
+    harness.get_by_label("Nachricht 120");
+    assert!(harness.query_by_label("Neue Nachrichten").is_none());
+    harness.key_press_modifiers(Modifiers::SHIFT, Key::PageUp);
+    harness.run_steps(4);
+    harness.get_by_label("Neue Nachrichten");
+    assert!(harness.query_by_label("Nachricht 120").is_none());
+    harness.event(egui::Event::Text("Hallo".into()));
+    harness.key_press_modifiers(Modifiers::SHIFT, Key::PageDown);
+    harness.run_steps(4);
+    assert!(harness.query_by_label("Nachricht 120").is_none());
+}
+
+/// GEL-213: the pills leave room under the last row. At the end with a way
+/// back, the newest message stays clear of "Zurück zur vorherigen Stelle".
+#[test]
+fn the_pills_leave_the_last_row_clear() {
+    use crate::app::testkit::{ALLGEMEIN, HOME};
+    let _config = TempConfig::new("pill-room");
+    let api = FakeApi::start(true, |method, path, _| match (method, path) {
+        ("GET", p) if p == format!("/channels/{ALLGEMEIN}/messages") => {
+            let page: Vec<_> = (1..=30)
+                .map(|n| history_message(n, &format!("Nachricht {n}")))
+                .collect();
+            Some(Reply::json(json!({"messages": page, "has_more": false})))
+        }
+        _ => workspace(method, path),
+    });
+    let mut harness = launcher(&api, &format!("/s/{HOME}/c/{ALLGEMEIN}"));
+    wait_for_label(&mut harness, "Nachricht 30");
+    super::chat_state(&harness.ctx)
+        .lock()
+        .panes
+        .get_mut(&ALLGEMEIN.parse().expect("id"))
+        .expect("the pane")
+        .back
+        .push(super::place::Place::Latest);
+    harness.run_steps(4);
+    let pill = harness
+        .get_by_label(gelabber_i18n::chat::pane_to_previous())
+        .rect();
+    let last = harness.get_by_label("Nachricht 30").rect();
+    assert!(last.bottom() <= pill.top(), "{last:?} under {pill:?}");
 }
 
 #[test]
@@ -1568,7 +1760,7 @@ fn reacting_follows_add_reactions() {
                 ("GET", "/auth/session") => {
                     return Some(Reply::json(json!({
                         "user": lena(), "csrf_token": "csrf", "operator": false,
-                        "server_version": "0.19.0"
+                        "server_version": env!("CARGO_PKG_VERSION")
                     })));
                 }
                 ("GET", p) if p == format!("/channels/{ALLGEMEIN}/messages") => {
@@ -1601,21 +1793,17 @@ fn reacting_follows_add_reactions() {
     }
 }
 
-/// GEL-149: on a v0.20 server a member with `manage_messages` right-clicks
-/// a reaction chip for its menu: all of the emoji's reactions come off, or
-/// one person's. Without the right, or on an older server, the right click
-/// opens the message's menu, which has no such entries.
+/// GEL-149: a member with `manage_messages` right-clicks a reaction chip for
+/// its menu: all of the emoji's reactions come off, or one person's. Without
+/// the right, the right click opens the message's menu, which has no such
+/// entries.
 #[test]
 fn moderators_take_reactions_off_from_the_chip() {
     use crate::app::testkit::{ALLGEMEIN, HOME, LENA, lena};
     use egui::accesskit::Role;
     const MIA: &str = "00000000-0000-4000-8000-000000000038";
     const MESSAGE: &str = "00000000-0000-4000-8000-000000000101";
-    for (flags, version, moderates) in [
-        (&["manage_messages"][..], "0.20.0", true),
-        (&[][..], "0.20.0", false),
-        (&["manage_messages"][..], "0.19.0", false),
-    ] {
+    for (flags, moderates) in [(&["manage_messages"][..], true), (&[][..], false)] {
         let _config = TempConfig::new("reaction-moderation");
         let reactions = std::sync::Arc::new(parking_lot::Mutex::new(json!([
             {"emoji": "👍", "user_ids": [MIA]},
@@ -1633,7 +1821,7 @@ fn moderators_take_reactions_off_from_the_chip() {
                 ("GET", "/auth/session") => {
                     return Some(Reply::json(json!({
                         "user": lena(), "csrf_token": "csrf", "operator": false,
-                        "server_version": version
+                        "server_version": env!("CARGO_PKG_VERSION")
                     })));
                 }
                 ("GET", p) if p == format!("/channels/{ALLGEMEIN}/messages") => {
@@ -1682,7 +1870,7 @@ fn moderators_take_reactions_off_from_the_chip() {
                     .query_by_label("Alle 👍-Reaktionen entfernen")
                     .is_none()
                     && harness.query_by_label("Entfernen").is_none(),
-                "{flags:?} on {version}"
+                "{flags:?}"
             );
             continue;
         }
@@ -1741,7 +1929,7 @@ fn only_the_roles_of_the_list_write() {
                 ("GET", "/auth/session") => {
                     return Some(Reply::json(json!({
                         "user": lena(), "csrf_token": "csrf", "operator": false,
-                        "server_version": "0.19.0"
+                        "server_version": env!("CARGO_PKG_VERSION")
                     })));
                 }
                 ("GET", p) if p == format!("/channels/{ALLGEMEIN}/messages") => {
@@ -1817,7 +2005,7 @@ fn a_timeout_holds_back_writing_and_reacting() {
                 ("GET", "/auth/session") => {
                     return Some(Reply::json(json!({
                         "user": lena(), "csrf_token": "csrf", "operator": false,
-                        "server_version": "0.20.0"
+                        "server_version": env!("CARGO_PKG_VERSION")
                     })));
                 }
                 ("GET", p) if p == format!("/channels/{ALLGEMEIN}/messages") => {
@@ -1880,7 +2068,7 @@ fn a_waiting_period_holds_back_writing_and_reacting() {
                 ("GET", "/auth/session") => {
                     return Some(Reply::json(json!({
                         "user": lena(), "csrf_token": "csrf", "operator": false,
-                        "server_version": "0.20.0"
+                        "server_version": env!("CARGO_PKG_VERSION")
                     })));
                 }
                 ("GET", p) if p == format!("/channels/{ALLGEMEIN}/messages") => {

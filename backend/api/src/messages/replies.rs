@@ -7,6 +7,11 @@
 //! after the row query like attachments, so the history SQL stays as is.
 //! An original written before a reader without `read_history` joined is
 //! quoted to them as unavailable (GEL-607).
+//!
+//! A reply mentions the original's author unless the replier switched that
+//! off (GEL-228, `reply_mention`): they are stored among the mentions like a
+//! named user, so badge, highlight and push follow the mention rules, and
+//! no text changes, so older clients only highlight and count it.
 
 use chrono::{DateTime, Utc};
 use serde::Serialize;
@@ -189,6 +194,27 @@ const REPLIES_SQL: &str = "SELECT m.id AS message_id, m.reply_to, o.id AS origin
      LEFT JOIN messages o ON o.id = m.reply_to AND o.channel_id = m.channel_id \
      LEFT JOIN users u ON u.id = o.author_id \
      WHERE m.id = ANY($1) AND m.reply_to IS NOT NULL";
+
+/// Whom a reply to `reply_to` in `channel` mentions (GEL-228): the
+/// original's author, if the original is there and its replier, whose
+/// history starts at `from`, may read it. [`super::mentions::resolve`]
+/// drops the replier themselves and anyone who no longer sees the channel.
+pub async fn mentioned_author(
+    db: impl PgExecutor<'_>,
+    channel: Uuid,
+    reply_to: Uuid,
+    from: Option<DateTime<Utc>>,
+) -> Result<Option<Uuid>, ApiError> {
+    Ok(sqlx::query_scalar(
+        "SELECT author_id FROM messages WHERE id = $1 AND channel_id = $2 \
+         AND NOT sender_only AND ($3::timestamptz IS NULL OR created_at >= $3)",
+    )
+    .bind(reply_to)
+    .bind(channel)
+    .bind(from)
+    .fetch_optional(db)
+    .await?)
+}
 
 /// Fill `reply` on every message that answers another one, as `reader`
 /// reads it (`None`: what everyone reads; [`Reply::read_by`] turns it into

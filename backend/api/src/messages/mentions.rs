@@ -142,6 +142,22 @@ pub struct Resolved {
     pub dropped: Vec<Dropped>,
 }
 
+impl Resolved {
+    /// Who of `users` the message names in `content` or through a role and
+    /// is not among `before` (GEL-217). Whom only `@here` reached is not
+    /// named: an edit never pages a crowd, nor those hidden (GEL-43).
+    pub fn named_anew(&self, content: &str, before: &[Uuid]) -> Vec<Uuid> {
+        let by_name = parse(content).users;
+        let here = self.here_users.as_deref().unwrap_or_default();
+        self.users
+            .iter()
+            .filter(|id| by_name.contains(id) || !here.contains(id))
+            .filter(|id| !before.contains(id))
+            .copied()
+            .collect()
+    }
+}
+
 /// Escaped with a backslash (`\@everyone`, `\<@id>`): plain text, as the
 /// web client's Markdown shows it.
 fn escaped(text: &str, at: usize) -> bool {
@@ -201,15 +217,23 @@ pub fn parse(content: &str) -> Parsed {
 }
 
 /// The members a message by `author` mentions, for storing with it.
-/// `granted` is what the message reached before an edit.
+/// `granted` is what the message reached before an edit. `replied` is the
+/// author of the message it answers, mentioned as if the text named them
+/// (GEL-228); outside the conversation or the author themselves, nobody.
 pub(crate) async fn resolve(
     state: &AppState,
     access: &MessagingChannel,
     author: Uuid,
     content: &str,
     granted: Granted,
+    replied: Option<Uuid>,
 ) -> Result<Resolved, ApiError> {
-    let parsed = parse(content);
+    let mut parsed = parse(content);
+    if let Some(id) = replied
+        && !parsed.users.contains(&id)
+    {
+        parsed.users.push(id);
+    }
     let mut dropped = Vec::new();
     if parsed.capped {
         dropped.push(Dropped::Named);
@@ -394,6 +418,27 @@ mod tests {
 
     fn ids(list: &[&str]) -> Vec<Uuid> {
         list.iter().map(|id| Uuid::parse_str(id).unwrap()).collect()
+    }
+
+    /// GEL-217: an edit announces whom it names, by name or role, and
+    /// nobody it mentioned before; whom only `@here` reached it leaves be.
+    #[test]
+    fn an_edit_announces_only_whom_it_names_anew() {
+        const C: &str = "0190f7a2-0000-7000-8000-00000000000c";
+        let resolved = |here: Option<&[&str]>| Resolved {
+            // C holds a role the text names.
+            users: ids(&[A, B, C]),
+            roles: Vec::new(),
+            everyone: false,
+            here_users: here.map(ids),
+            hidden: Vec::new(),
+            dropped: Vec::new(),
+        };
+        let text = format!("<@{A}> <@{B}> <@&{C}>");
+        assert_eq!(resolved(None).named_anew(&text, &ids(&[B])), ids(&[A, C]));
+        // B is named and also online for `@here`; C only online.
+        let here = format!("@here <@{A}> <@{B}>");
+        assert_eq!(resolved(Some(&[B, C])).named_anew(&here, &[]), ids(&[A, B]));
     }
 
     #[test]

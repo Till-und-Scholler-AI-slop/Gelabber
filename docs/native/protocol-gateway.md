@@ -334,7 +334,7 @@ these ops and drops anything else (`web/src/ws/protocol.ts:139-167`).
 | `err` | `{"op":"err","e":"not_found",["s":"<uuid>",]["c":"<uuid>"]}` | see §3.1 | `protocol.rs:490-497` |
 | `p` | update `{"op":"p","s":"<srv>","u":"<user>","st":"o"}`; snapshot `{"op":"p","s":"<srv>","snap":[{"u":"<user>","st":"i"},…]}` | `st` ∈ `o` online, `i` idle, `d` do not disturb (#590; servers before v0.14.1 send it only to sockets opened with `caps=dnd`, see §1.1), `x` offline. A client should count a letter it does not know as `o` | `protocol.rs:96-129,498-508,829-844` |
 | `y` | `{"op":"y","s":"<srv>","c":"<chan>","u":"<user>","on":true}` | typing; delivered only to sockets subscribed to channel topic `c` | `protocol.rs:509-511`, `hub/fanout.rs:206-221` |
-| `ns` | `{"op":"ns"}` | notification settings changed on some device → refetch them | `protocol.rs:512-515` |
+| `ns` | `{"op":"ns"}` | notification settings changed on some device, or (v0.21, GEL-203) the default level of one of the account's servers changed → refetch them and the unread rows | `protocol.rs:512-515` |
 | `rd` | `{"op":"rd","d":[ReadSync,…]}` | read positions moved on another device | `protocol.rs:516-534` |
 | `pm` | `{"op":"pm","m":"dnd","u":"2026-11-15T18:30:00Z"}` | the account's manual presence (#590) changed on some device (`PUT /api/me/presence`) or ran out → show `m` (`auto` \| `idle` \| `dnd` \| `invisible`) until `u` (absent: until changed). Servers older than v0.11 never send it; older clients ignore it | `protocol.rs` (`ServerFrame::PresenceMode`, `UserFrame::PresenceMode`), `presence.rs` |
 | `lc` | `{"op":"lc","l":"en"}` | the account's language changed (`PUT /api/me/locale`) → switch to `l` (`de` \| `en`) and keep it as the device's cached language. Servers older than v0.10 never send it; older clients ignore it | `protocol.rs` (`ServerFrame::Locale`, `UserFrame::Locale`), `profile.rs` (`put_locale`) |
@@ -357,11 +357,11 @@ these ops and drops anything else (`web/src/ws/protocol.ts:139-167`).
 | `bad_request` | none, or s+c for sig | unparseable frame, >16 KiB, sig missing fields/`t:"r"`, sig `p/u/m/d` without a seat in that room, `sa` without `s` published, non-voice channel join | if it matches a pending voice join → abort join (§7.3) | `conn.rs:115,333`, `signal.rs:45-47,121-128,188-196,217-221` |
 | `internal` | none | server error handling a frame | ignore | `conn.rs:144-147` |
 | `not_found` | s, c? | subscribe/typing/sig on unknown/foreign server/channel; also sent when a membership recheck drops access to server `s` | pending voice join → abort | `conn.rs:388-408`, `hub.rs:772` |
-| `forbidden` | s, c | sig join without `join_voice` permission; sig `p` with `k:"s"`/`"sa"` without `go_live`, `k:"a"` without `speak` or where the room's "who speaks" list (`send_role_ids`) leaves the member out, `k:"v"` without `camera` (v0.19, GEL-84, GEL-92) | join abort, or Live refused (§7.3) | `signal.rs:198-232` |
+| `forbidden` | s, c | sig join without `join_voice` permission; sig `p` with `k:"s"`/`"sa"` without `go_live`, `k:"a"` without `speak` or where the room's "who speaks" list (`send_role_ids`) leaves the member out or while a moderator muted them (§5.2.1), `k:"v"` without `camera` (v0.19, GEL-84, GEL-92) | join abort, or Live refused (§7.3) | `signal.rs:198-232` |
 | `kicked` | s | this account was kicked from server `s` | leave server (§6.3) | `hub.rs:475-515`, `moderation.rs:83` |
 | `banned` | s | banned from server `s` | leave server (§6.3) | `moderation.rs:120` |
-| `timed_out` | s, c | v0.20 (GEL-113): sig join, or sig `p`, while the caller has a timeout in `s` (REST answers `403 timed_out` with `until`). Clients before v0.20 ignore the code; their media ticket gets `403 timed_out` and ends the join | join abort with "Du hast eine Auszeit bis {Zeit}.", or the source refused | `signal.rs` (`reject`) |
-| `waiting_period` | s, c | v0.20 (GEL-157): sig join, or sig `p`, while the caller waits as a new member of `s` (REST answers `403 waiting_period` with `until`). Clients before v0.20 ignore the code; their media ticket gets `403 waiting_period` and ends the join | join abort with the waiting sentence, or the source refused | `signal.rs` (`reject`) |
+| `timed_out` | s, c | v0.20 (GEL-113): sig join, or sig `p`, while the caller has a timeout in `s` (REST answers `403 timed_out` with `until`). | join abort with "Du hast eine Auszeit bis {Zeit}.", or the source refused | `signal.rs` (`reject`) |
+| `waiting_period` | s, c | v0.20 (GEL-157): sig join, or sig `p`, while the caller waits as a new member of `s` (REST answers `403 waiting_period` with `until`). | join abort with the waiting sentence, or the source refused | `signal.rs` (`reject`) |
 | `server_blocked` | s, c? | v0.10: an operator blocked server `s`. Sent to every member's sockets when the block happens (with `s` only; voice seats in `s` are ended), and in reply to a subscribe, typing or sig on `s` while it stays blocked (with `c` when the frame named one) | leave voice on `s`, toast, leave the view like `kicked`, but keep the server in the list as blocked (§6.3) | `operator/servers.rs` (`block`), `conn.rs` (`subscribe`, typing), `signal.rs` (`reject`), `hub.rs` (`reconcile_access`) |
 
 A block that another API process made reaches this one's sockets through the access recheck, which then sends `server_blocked` instead of `not_found`. Unblocking sends nothing; the server's `blocked` flag is `false` again on the next `GET /api/servers`, and subscribing works again.
@@ -516,7 +516,7 @@ the same seat; unpublishing `s` also removes `sa`).
 | `j` | member of `s` with `JoinVoice`; `c` is a voice channel of `s` | (a) to **this socket only**, before anything else: for each other occupant `{"op":"sig","t":"j","s","c","u":<other>[,"m":true][,"d":true]}` followed by one `{"op":"sig","t":"p",…,"k":<kind>}` per published kind and one `{"op":"sig","t":"w",…,"w":[…]}` with the owners they watch (also `[]`), all with `"replay":true`; (b) to everyone in the server audience **and** this socket: `{"op":"sig","t":"j","s","c","u":<me>,"m":<bool>,"d":<bool>}` (explicit booleans; aggregated over all of the user's seats in that channel) | `signal.rs:73-92`, `leases.rs:216-294`, `leases.rs:64-98` |
 | `j` while seated elsewhere on the same socket | — | old seat is dropped first (other channel gets `l` or flag/pub deltas) | `leases.rs:224-240` |
 | `l` | still `JoinVoice` member and `c` still a voice channel of `s` (else `forbidden`/`not_found`/`bad_request` with `s`,`c`); seat exists in that room on this socket, else `bad_request` | `l` if the user has no seat left in `c`; otherwise `m`, `d` and `u` deltas for kinds no other seat still publishes, then the recomputed `w` set | `signal.rs:94-104`, `leases.rs:83-86` |
-| `p` | seat in room; `s`/`sa` need `go_live`, `a` needs `speak` and the room's "who speaks" list (v0.19, GEL-92), `v` needs `camera` (v0.19, GEL-84) (`forbidden`); `sa` needs `s` (`bad_request`) | `p` (only if now published) | `signal.rs:131-162`, `leases.rs:403-464` |
+| `p` | seat in room; `s`/`sa` need `go_live`, `a` needs `speak`, the room's "who speaks" list (v0.19, GEL-92) and no moderator's mute (§5.2.1), `v` needs `camera` (v0.19, GEL-84) (`forbidden`); `sa` needs `s` (`bad_request`) | `p` (only if now published) | `signal.rs:131-162`, `leases.rs:403-464` |
 | `u` | seat in room | `u` for each kind no longer published by any of the user's seats (`s` also removes `sa`) | same |
 | `m on` | seat in room | `m` with aggregated `on` (AND over the user's seats) | `leases.rs:338-401` |
 | `d on=true` | seat in room | `d` then `m` (deafen implies mute) | same, `leases.rs:87-88` |
@@ -567,26 +567,14 @@ processes the change travels on the account channel as
 `{"op":"vf","s","f":{"muted","deafened"}}` and a removal as
 `{"op":"vr","s","c"[,"to"]}`; sockets never see `vf`.
 
-Enforcement is in the media path: the ticket's `m` (absent = no) is true
+Enforcement is in the media path: the ticket's `a` ("may speak") is false
 while muted and its `h` ("may hear", absent = yes) false while deafened. The
-SFU takes a muted peer's microphone but creates no consumer of it for
-anyone, and creates no microphone or screen-audio consumer for a peer whose
-`h` is false. `a` stays what `speak` allows: an app before v0.20 sends its
-microphone on every seat and rebuilds the seat when it is refused. For the
-same reason the gateway ignores `sig p k:"a"` from a muted member (no `p`,
-no error) instead of answering `forbidden`. Every
-change, disconnect and move rotates the member's media generation after the
-commit, so the open media peer ends and the client's rebuilt seat gets a
-ticket with the new state. A moderator deafen does not mute.
-
-A disconnect or move also marks the channel it took the member out of
-(`gb:voice:removed:{user}:{channel}`, 10 minutes): `POST
-/api/channels/{channel}/media-ticket` answers `403 forbidden` ("A moderator
-took you out of this voice channel.") while the mark stands, and a gateway
-`j` for that channel removes it. The ticket waits up to 2 s for that `j`,
-since apps send it and then ask for the ticket at once. An app before
-v0.20 ignores `vr` and its own `l`; its media rebuild meets the refusal and
-its call ends, instead of staying audible without a seat (remove in v0.21).
+SFU refuses a muted peer's microphone at `produce` with `forbidden`, as the
+gateway refuses its `sig p k:"a"`, and creates no microphone or screen-audio
+consumer for a peer whose `h` is false. Every change, disconnect and move
+rotates the member's media generation after the commit, so the open media
+peer ends and the client's rebuilt seat gets a ticket with the new state. A
+moderator deafen does not mute.
 
 ### 5.3 Client-side roster (server-wide occupancy)
 
@@ -882,8 +870,6 @@ register and logout, which rotate it — `backend/api/src/auth/mod.rs:6-7`).
 Do not send `Sec-Fetch-Site: cross-site` (refused). Missing/mismatched → REST `csrf_invalid`.
 Requires session; server row locked; caller member with `JoinVoice`; channel
 kind voice (DM → 404; non-voice → 400 `"Media tickets are for voice channels."`).
-v0.20: `403 forbidden` for a channel a moderator took the caller out of,
-until they join it again (§5.2.1).
 
 Response 200:
 

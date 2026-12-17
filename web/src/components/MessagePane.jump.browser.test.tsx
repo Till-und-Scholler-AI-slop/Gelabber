@@ -7,7 +7,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { useState } from "react";
 import { flushSync } from "react-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { page } from "vitest/browser";
+import { page, userEvent } from "vitest/browser";
 import { render } from "vitest-browser-react";
 
 vi.mock("../blocks/queries.ts", async (importOriginal) => ({
@@ -16,6 +16,7 @@ vi.mock("../blocks/queries.ts", async (importOriginal) => ({
 }));
 
 import { useSession } from "../auth/store.ts";
+import { saveDraft } from "../messages/drafts.ts";
 import { MessageContextView } from "../messages/MessageContext.tsx";
 import type { Message } from "../messages/types.ts";
 import { MessagePane } from "./MessagePane.tsx";
@@ -91,6 +92,8 @@ const indexOf = (value: string) =>
 
 /** The history and context reads the pane made. */
 let reads: string[] = [];
+/** What `GET /messages/unread` answers: the read state. */
+let unread: unknown[] = [];
 
 function answer(url: URL): unknown {
   const context = url.pathname.match(
@@ -106,6 +109,7 @@ function answer(url: URL): unknown {
       after: cursor(rows.at(-1)!),
     };
   }
+  if (url.pathname === "/api/messages/unread") return unread;
   if (url.pathname !== "/api/channels/c1/messages") return [];
   const limit = Number(url.searchParams.get("limit") ?? 50);
   const before = url.searchParams.get("before");
@@ -129,6 +133,7 @@ function answer(url: URL): unknown {
 
 beforeEach(() => {
   reads = [];
+  unread = [];
   useSession.setState({
     status: "authenticated",
     user: {
@@ -157,9 +162,12 @@ beforeEach(() => {
 
 afterEach(() => {
   vi.unstubAllGlobals();
+  // Drafts outlive the pane: a test that stops midway leaves its text in
+  // the composer of the next one.
+  saveDraft("u1", "c1", { text: "", files: [] });
 });
 
-async function renderPane() {
+async function renderPane(shown = "Nachricht 199") {
   const screen = await render(
     <QueryClientProvider
       client={
@@ -178,7 +186,7 @@ async function renderPane() {
       </div>
     </QueryClientProvider>,
   );
-  await expect.element(screen.getByText("Nachricht 199")).toBeVisible();
+  await expect.element(screen.getByText(shown)).toBeVisible();
   return screen;
 }
 
@@ -201,8 +209,32 @@ function topRow(scroller: HTMLElement, rows: string) {
 }
 const listTop = () => topRow(list(), "[data-index]");
 
+/** Waits until the rows stand at their measured heights, each directly below
+ * the one before. Until then they stand at estimated heights, and the list
+ * can still shrink by more than a scroll moved it (GEL-640). */
+const rowsMeasured = () =>
+  expect
+    .poll(() => {
+      const boxes = [...list().querySelectorAll("[data-index]")].map((row) =>
+        row.getBoundingClientRect(),
+      );
+      return (
+        boxes.length > 0 &&
+        boxes.every(
+          (box, i) => i === 0 || Math.abs(box.top - boxes[i - 1]!.bottom) < 1,
+        )
+      );
+    })
+    .toBe(true);
+
+/** The reader's scroll: the wheel turns first, then the list moves. A
+ * script's move alone is the layout's until its scroll event, and a list
+ * that still settles at its end pins it back there before then. */
 async function scrollTo(scroller: HTMLElement, top: number) {
   const before = scroller.scrollTop;
+  scroller.dispatchEvent(
+    new WheelEvent("wheel", { deltaY: top - before, bubbles: true }),
+  );
   scroller.scrollTop = top;
   // Wait for the browser to deliver the move before sampling the virtual list.
   if (scroller.scrollTop !== before)
@@ -366,8 +398,9 @@ describe("jumping in a conversation", () => {
     const log = list();
     // Into the history, where a reply to a message far up is in view.
     for (let round = 0; round < 2; round++) {
+      await rowsMeasured();
       await scrollTo(log, log.scrollTop - 260);
-      await expect.poll(() => listTop()).not.toBeNull();
+      await rowsMeasured();
       const left = listTop()!;
       // A reply in view whose original the list does not have.
       const box = log.getBoundingClientRect();
@@ -463,5 +496,114 @@ describe("jumping in a conversation", () => {
     await expect.poll(contextShown).toBe(false);
     await expect.element(screen.getByText("Nachricht 199")).toBeVisible();
     await expect.element(backPill()).not.toBeInTheDocument();
+  });
+
+  it("keeps the last message clear of the pills", async () => {
+    const screen = await renderPane();
+    await screen
+      .getByRole("button", { name: /Antwort auf Ada: Nachricht 170\./ })
+      .click();
+    await expect
+      .poll(() => listTop()?.text ?? "")
+      .not.toMatch(/Nachricht 19\d/);
+    // Back at the end by hand: "Zurück" stays, over the end of the list.
+    const log = list();
+    await vi.waitFor(
+      async () => {
+        await scrollTo(log, log.scrollHeight);
+        expect(
+          screen.getByText("Nachricht 199").element().getBoundingClientRect()
+            .bottom,
+        ).toBeLessThanOrEqual(backPill().element().getBoundingClientRect().top);
+      },
+      { timeout: 5000 },
+    );
+  });
+});
+
+describe("the conversation's keys (GEL-213)", () => {
+  const latestPill = () =>
+    page.getByRole("button", { name: "Zu den neuesten Nachrichten" });
+  /** Whether a message's row lies in the visible part of the list. */
+  const inView = (text: string) => {
+    const frame = list().getBoundingClientRect();
+    return [...list().querySelectorAll<HTMLElement>("[data-index]")].some(
+      (row) => {
+        const box = row.getBoundingClientRect();
+        return (
+          row.textContent?.includes(text) &&
+          box.bottom > frame.top &&
+          box.top < frame.bottom
+        );
+      },
+    );
+  };
+
+  it("go to the newest message with Umschalt+Bild↓ or Strg+Ende, unless the field holds text", async () => {
+    await renderPane();
+    const log = list();
+    const composer = page.elementLocator(
+      document.querySelector<HTMLTextAreaElement>(".lr-composer textarea")!,
+    );
+    for (const keys of [
+      "{Shift>}{PageDown}{/Shift}",
+      "{Control>}{End}{/Control}",
+    ]) {
+      // Up into the history, once the last jump has settled at the end.
+      await vi.waitFor(
+        async () => {
+          await scrollTo(log, log.scrollHeight - log.clientHeight - 1500);
+          expect(latestPill().query()).not.toBeNull();
+        },
+        { timeout: 5000 },
+      );
+      // In the composer with text the keys are the field's.
+      await composer.fill("hallo");
+      await userEvent.keyboard(keys);
+      await expect.element(latestPill(), { timeout: 5000 }).toBeVisible();
+      expect(inView("Nachricht 199")).toBe(false);
+      // From the empty composer they go to the conversation.
+      await composer.fill("");
+      await userEvent.keyboard(keys);
+      await expect
+        .poll(() => inView("Nachricht 199"), { timeout: 5000 })
+        .toBe(true);
+      await expect
+        .element(latestPill(), { timeout: 5000 })
+        .not.toBeInTheDocument();
+    }
+  });
+
+  it("go to the first unread message with Umschalt+Bild↑", async () => {
+    unread = [
+      {
+        channel_id: "c1",
+        server_id: "s1",
+        read_message_id: "m160",
+        read_at: "2026-11-27T10:40:00.000Z",
+        read_order: null,
+        membership_at: "2026-01-01T00:00:00.000Z",
+        latest_order: null,
+        unread_count: 39,
+        mention_count: 0,
+      },
+    ];
+    const screen = await renderPane("Nachricht 161");
+    await expect
+      .element(screen.getByRole("button", { name: "Springen" }))
+      .toBeVisible();
+    const log = list();
+    // Up into the history, once the opening has settled there.
+    await vi.waitFor(
+      async () => {
+        await scrollTo(log, Math.max(0, log.scrollTop - 1500));
+        expect(inView("Nachricht 161")).toBe(false);
+      },
+      { timeout: 5000 },
+    );
+    await userEvent.keyboard("{Shift>}{PageUp}{/Shift}");
+    await expect
+      .poll(() => inView("Nachricht 161"), { timeout: 5000 })
+      .toBe(true);
   });
 });

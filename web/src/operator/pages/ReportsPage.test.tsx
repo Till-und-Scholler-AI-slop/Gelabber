@@ -438,14 +438,8 @@ describe("Meldungen page", () => {
     );
     fixture.overview = { ...overview, report_mail: false };
     expect(render()).not.toMatch(/role="switch"[^>]*checked/);
-    // No mail at all, or a server that knows no report mail (v0.19).
-    for (const without of [
-      { ...overview, mail: false },
-      { ...overview, report_mail: null },
-    ]) {
-      fixture.overview = without;
-      expect(render()).not.toContain('role="switch"');
-    }
+    fixture.overview = { ...overview, mail: false };
+    expect(render()).not.toContain('role="switch"');
   });
 
   it("has a load error", () => {

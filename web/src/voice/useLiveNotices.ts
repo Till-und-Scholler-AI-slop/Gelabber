@@ -23,7 +23,7 @@ import {
 import { useMessageToasts } from "../messages/toasts.ts";
 import { useInstallation } from "../pwa/install.ts";
 import { showMessageNotification } from "../pwa/notifications.ts";
-import { ensureServer } from "../servers/queries.ts";
+import { ensureServer, readDefaultLevel } from "../servers/queries.ts";
 import { getGateway } from "../ws/client.ts";
 import { playLiveSound } from "./callSounds.ts";
 import { isDoNotDisturb } from "../presence/mode.ts";
@@ -40,8 +40,8 @@ import { useVoice } from "./voiceStore.ts";
 
 export function useLiveNotices(): void {
   const client = useQueryClient();
-  // The levels and mutes of voice channels and servers, and whether
-  // notifications show content.
+  // The levels, mutes and Live choices of voice channels and servers, and
+  // the account's: Live notices, and whether notifications show content.
   useNotificationSettings();
   useNotificationPrivacy();
   const navigate = useNavigate();
@@ -83,8 +83,14 @@ export function useLiveNotices(): void {
         setting: (serverId, channelId) =>
           liveNoticeSetting(
             client.getQueryData<NotificationSetting[]>(settingsKey(stamp)),
-            serverId,
+            {
+              id: serverId,
+              defaultLevel: readDefaultLevel(client, stamp, serverId),
+            },
             channelId,
+            // Unknown yet: on, as an account starts.
+            client.getQueryData<NotificationPrivacy>(privacyKey(stamp))
+              ?.live_notices ?? true,
             serverNow(),
           ),
         here: (serverId, channelId) => {

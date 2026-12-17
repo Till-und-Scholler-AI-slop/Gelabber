@@ -4,7 +4,7 @@
 // account can write one: nothing a person sends can carry its name, its
 // badge or its page.
 
-import { ApiError, api } from "../api/client.ts";
+import { api } from "../api/client.ts";
 import { translate } from "../i18n/catalog.ts";
 import { dms } from "../i18n/catalogs/dms.ts";
 
@@ -37,25 +37,8 @@ export type OperatorInbox = {
   messages: OperatorMessage[];
 };
 
-const NONE: OperatorInbox = {
-  instance: "",
-  contact: null,
-  unread: 0,
-  messages: [],
-};
-
-/** The inbox; a server before v0.20 has none and answers 404, which reads
- * as no messages (remove in v0.21). */
-export async function getOperatorInbox(
-  signal?: AbortSignal,
-): Promise<OperatorInbox> {
-  try {
-    return await api<OperatorInbox>("/me/operator-messages", { signal });
-  } catch (error) {
-    if (error instanceof ApiError && error.status === 404) return NONE;
-    throw error;
-  }
-}
+export const getOperatorInbox = (signal?: AbortSignal) =>
+  api<OperatorInbox>("/me/operator-messages", { signal });
 
 /** Marks every official message read; the other devices hear `om`. */
 export const markOperatorMessagesRead = () =>

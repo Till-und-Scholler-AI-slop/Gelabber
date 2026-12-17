@@ -52,6 +52,7 @@ import {
   FlagsToModerators,
 } from "./messagePaneContext.ts";
 import { MessageRow } from "./MessageRow.tsx";
+import { releaseUnreadHold } from "../messages/unreadHold.ts";
 
 const message: Message = {
   id: "m1",
@@ -169,7 +170,22 @@ describe("message menu", () => {
     await userEvent.click(more);
     await userEvent.click(menu.getByRole("menuitem", { name: "Antworten" }));
     await expect.element(menu).not.toBeInTheDocument();
-    expect(useReplyTargets.getState().byChannel.c1?.id).toBe("m1");
+    expect(useReplyTargets.getState().byChannel.c1).toMatchObject({
+      message: { id: "m1" },
+      notify: true,
+    });
+  });
+
+  it("answers without notifying from „Antworten“ with Shift held (GEL-228)", async () => {
+    const { more, menu } = await renderRow();
+    await userEvent.click(more);
+    await userEvent.keyboard("{Shift>}");
+    await userEvent.click(menu.getByRole("menuitem", { name: "Antworten" }));
+    await userEvent.keyboard("{/Shift}");
+    expect(useReplyTargets.getState().byChannel.c1).toMatchObject({
+      message: { id: "m1" },
+      notify: false,
+    });
   });
 
   it("edits the message in place from „Bearbeiten“", async () => {
@@ -274,13 +290,44 @@ describe("message menu", () => {
     );
   });
 
-  it("offers no link outside a conversation's pane", async () => {
+  it("offers no link and no „Als ungelesen markieren“ outside a conversation's pane", async () => {
     const { more, menu } = await renderRow();
     await userEvent.click(more);
     await expect.element(menu).toBeVisible();
     await expect
       .element(menu.getByRole("menuitem", { name: "Link kopieren" }))
       .not.toBeInTheDocument();
+    await expect
+      .element(menu.getByRole("menuitem", { name: "Als ungelesen markieren" }))
+      .not.toBeInTheDocument();
+  });
+
+  it("marks the conversation unread from the message, also by Alt+Enter on it (GEL-225)", async () => {
+    sent.api.mockReset();
+    sent.api.mockImplementation(() => new Promise(() => {}));
+    const unread = [
+      "/channels/c1/unread",
+      { method: "PUT", body: { message_id: "m1" } },
+    ];
+    const screen = await render(
+      <ConversationPath.Provider value="/s/s1/c/c1">
+        {rowElement(message, () => {})}
+      </ConversationPath.Provider>,
+    );
+    await userEvent.click(
+      screen.getByRole("button", { name: "Weitere Aktionen" }),
+    );
+    await userEvent.click(
+      page
+        .getByRole("menu", { name: "Nachricht von Ada" })
+        .getByRole("menuitem", { name: "Als ungelesen markieren" }),
+    );
+    expect(sent.api.mock.calls).toEqual([unread]);
+
+    (screen.getByRole("article").element() as HTMLElement).focus();
+    await userEvent.keyboard("{Alt>}{Enter}{/Alt}");
+    expect(sent.api.mock.calls).toEqual([unread, unread]);
+    releaseUnreadHold("c1");
   });
 
   it("reports someone else's message from „Nachricht melden“", async () => {
@@ -800,6 +847,21 @@ describe("hover bar", () => {
   const barLabels = () =>
     barButtons().map((button) => button.getAttribute("aria-label"));
 
+  it("answers from the bar, without notifying with Shift held (GEL-228)", async () => {
+    resetReplyTargets();
+    const { screen } = await renderRow();
+    const reply = screen.getByRole("button", { name: "Antworten" });
+    await expect
+      .element(reply)
+      .toHaveAttribute("title", "Antworten (Umschalt: ohne Benachrichtigung)");
+    await userEvent.click(reply);
+    expect(useReplyTargets.getState().byChannel.c1?.notify).toBe(true);
+    await userEvent.keyboard("{Shift>}");
+    await userEvent.click(reply);
+    await userEvent.keyboard("{/Shift}");
+    expect(useReplyTargets.getState().byChannel.c1?.notify).toBe(false);
+  });
+
   it("starts with three quick reactions", async () => {
     await renderRow();
     expect(barLabels()).toEqual([
@@ -1118,6 +1180,7 @@ describe("a message that was not sent (GEL-216)", () => {
     stage: "bind",
     error: "Die Nachricht ist zu lang.",
     retry,
+    replyMention: true,
     uploadedIds: [],
     controller: new AbortController(),
   });

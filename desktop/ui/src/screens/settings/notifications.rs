@@ -2,19 +2,43 @@
 //! NotificationPrivacy.tsx, NotificationPermission.tsx).
 
 use egui::Ui;
+use gelabber_client::{NotificationPrivacy, ReactionNotices};
 use gelabber_i18n::notifications as texts;
 
 use super::controls::{self, Scope};
 use super::{op_pending, prefs, settled};
 use crate::app::AppCtx;
+use crate::platform::notify::rules::Kind;
 use crate::text;
 use crate::theme::Theme;
 
 #[derive(Default)]
 pub struct State {
-    failed: bool,
+    /// The account setting whose save failed last: its note shows under it.
+    failed: Option<Part>,
     saving: bool,
+    /// The choice for reactions on its way to the server: shown until it
+    /// answers.
+    reactions: Option<ReactionNotices>,
+    /// The account setting being saved.
+    part: Part,
 }
+
+/// The account settings `PUT /api/notification-privacy` saves.
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+enum Part {
+    Reactions,
+    Live,
+    #[default]
+    HideContent,
+}
+
+/// The choices for reactions to my messages (GEL-231), in their order.
+const REACTIONS: [ReactionNotices; 3] = [
+    ReactionNotices::Off,
+    ReactionNotices::Dms,
+    ReactionNotices::All,
+];
 
 pub fn area(ui: &mut Ui, app: &mut AppCtx, s: &mut State) {
     let ctx = ui.ctx().clone();
@@ -55,6 +79,23 @@ pub fn area(ui: &mut Ui, app: &mut AppCtx, s: &mut State) {
             false,
             texts::alerts_desktop_app_note(),
         );
+        // The kinds it shows (GEL-235), set in under the switch they hang on.
+        let off = !p.desktop_notify;
+        controls::indented(ui, 24.0, |ui| {
+            for kind in Kind::ALL {
+                let mut on = p.notify_kinds.shows(kind);
+                if controls::switch_row(
+                    ui,
+                    ("notify-kind", kind.key()),
+                    kind.label(),
+                    None,
+                    &mut on,
+                    off,
+                ) {
+                    p.notify_kinds.set(kind, on);
+                }
+            }
+        });
     } else {
         controls::switch_row_noted(
             ui,
@@ -64,6 +105,21 @@ pub fn area(ui: &mut Ui, app: &mut AppCtx, s: &mut State) {
             true,
             texts::alerts_desktop_app_none(),
         );
+    }
+    // Closed without a tray to run in, the app ends and nothing arrives
+    // (GEL-247); the switch for it is in "App".
+    if crate::platform::desktop_info(&ctx).is_some_and(|d| d.tray) {
+        ui.add_space(10.0);
+        let w = ui.available_width();
+        controls::paragraph(ui, texts::alerts_tray_hint(), controls::HINT, c.muted, w);
+        if controls::link_line(
+            ui,
+            "close-to-tray",
+            gelabber_i18n::settings::app_close_to_tray(),
+        ) {
+            app.nav.navigate("/settings/app");
+        }
+        ui.add_space(12.0);
     }
     // The cue goes with the popup too (GEL-201), so it does not hang on the
     // system notifications.
@@ -94,6 +150,11 @@ pub fn area(ui: &mut Ui, app: &mut AppCtx, s: &mut State) {
             silent,
         )
     });
+    // Volume and the call sounds are under "Audio" (GEL-247).
+    if controls::link_line(ui, "call-sounds", texts::alerts_call_sounds_link()) {
+        app.nav.navigate("/settings/audio");
+    }
+    ui.add_space(12.0);
     controls::group_end(ui);
     controls::switch_row(
         ui,
@@ -116,19 +177,73 @@ pub fn area(ui: &mut Ui, app: &mut AppCtx, s: &mut State) {
     }
     // Closing into the tray (CloseToTray.tsx) is in "App".
 
-    ui.add_space(32.0);
-    controls::group_legend(ui, texts::privacy_title(), Some(Scope::Account));
     if s.saving
         && let Some(result) = settled(app, "privacy")
     {
         s.saving = false;
-        s.failed = result.is_err();
+        s.reactions = None;
+        s.failed = result.is_err().then_some(s.part);
     }
     let known = app.client.with_state(|st| st.notification_privacy);
-    let mut hide = known.is_some_and(|p| p.hide_content);
     let busy = known.is_none() && !app.client.with_state(|st| st.bootstrapped)
         || s.saving
         || op_pending(app, "privacy");
+    // Until the server answered, the default (a server before v0.21 never
+    // says, and keeps nothing of a change).
+    let stored = known.unwrap_or_default();
+
+    ui.add_space(32.0);
+    controls::group_legend(ui, texts::reactions_title(), Some(Scope::Account));
+    let labels = [
+        texts::reactions_off(),
+        texts::reactions_dms(),
+        texts::reactions_all(),
+    ];
+    let shown = s.reactions.unwrap_or(stored.reactions);
+    let current = REACTIONS.iter().position(|r| *r == shown).unwrap_or(1);
+    // The PUT carries every setting: not before the server said what the
+    // other one is.
+    if let Some(i) = controls::chips(ui, "reaction-notices", &labels, current, 36.0, None)
+        && !busy
+        && known.is_some()
+    {
+        s.saving = true;
+        s.failed = None;
+        s.part = Part::Reactions;
+        s.reactions = Some(REACTIONS[i]);
+        app.client.set_notification_privacy(NotificationPrivacy {
+            reactions: REACTIONS[i],
+            ..stored
+        });
+    }
+    failed_note(ui, s, Part::Reactions);
+
+    // Lives announced whatever the message level (GEL-235): this switch
+    // for the servers without a choice of their own, at the level "all".
+    ui.add_space(32.0);
+    controls::group_legend(ui, texts::live_title(), Some(Scope::Account));
+    let mut live = stored.live_notices;
+    if controls::switch_row(
+        ui,
+        "live-notices",
+        texts::live_notices(),
+        Some(texts::live_notices_hint_account()),
+        &mut live,
+        busy,
+    ) {
+        s.saving = true;
+        s.failed = None;
+        s.part = Part::Live;
+        app.client.set_notification_privacy(NotificationPrivacy {
+            live_notices: live,
+            ..stored
+        });
+    }
+    failed_note(ui, s, Part::Live);
+
+    ui.add_space(32.0);
+    controls::group_legend(ui, texts::privacy_title(), Some(Scope::Account));
+    let mut hide = stored.hide_content;
     if controls::switch_row(
         ui,
         "hide-content",
@@ -138,19 +253,34 @@ pub fn area(ui: &mut Ui, app: &mut AppCtx, s: &mut State) {
         busy,
     ) {
         s.saving = true;
-        s.failed = false;
-        app.client.set_notification_privacy(hide);
+        s.failed = None;
+        s.part = Part::HideContent;
+        app.client.set_notification_privacy(NotificationPrivacy {
+            hide_content: hide,
+            ..stored
+        });
     }
-    if s.failed {
-        ui.add_space(6.0);
-        let w = ui.available_width();
-        controls::paragraph(ui, texts::privacy_failed(), text::META, c.danger, w);
+    failed_note(ui, s, Part::HideContent);
+}
+
+/// "Die Einstellung konnte nicht gespeichert werden." under `part` when
+/// its save failed.
+fn failed_note(ui: &mut Ui, s: &State, part: Part) {
+    if s.failed != Some(part) {
+        return;
     }
+    let danger = Theme::of(ui.ctx()).c.danger;
+    ui.add_space(6.0);
+    let w = ui.available_width();
+    controls::paragraph(ui, texts::privacy_failed(), text::META, danger, w);
 }
 
 #[cfg(test)]
 mod tests {
-    use crate::app::testkit::{FakeApi, click_node, id_of, launcher, wait_for, workspace};
+    use crate::app::testkit::{
+        FakeApi, Reply, click_node, click_role, id_of, launcher, wait_for, wait_until_idle,
+        workspace,
+    };
     use crate::platform::paths::testing::TempConfig;
     use crate::platform::{DesktopInfo, show_desktop_info};
     use crate::setup::Launcher;
@@ -206,6 +336,13 @@ mod tests {
         }
         wait_for(&mut harness, dot, |h| row(h, dot).is_some());
         assert_eq!(shown(&harness), [true, true]);
+        // Under the kinds of system notification (GEL-235).
+        harness
+            .get_all_by_role_and_label(Role::Switch, flash)
+            .next()
+            .expect(flash)
+            .scroll_to_me();
+        harness.run_steps(3);
         click_node(&mut harness, dot, |h| row(h, dot));
         harness.run_steps(3);
         assert_eq!(chosen(&harness), (false, true));
@@ -213,6 +350,112 @@ mod tests {
         harness.run_steps(3);
         assert_eq!(chosen(&harness), (false, false));
         assert_eq!(shown(&harness), [false, false]);
+    }
+
+    /// GEL-235: the four kinds of system notification are on until
+    /// switched off, each changes its own, and they rest while the
+    /// notifications are off.
+    #[test]
+    fn the_kinds_of_system_notification_can_be_switched_off() {
+        use crate::platform::notify::rules::{Kind, Kinds};
+        let _config = TempConfig::new("settings-notify-kinds");
+        let api = FakeApi::start(true, |method, path, _| workspace(method, path));
+        let mut harness = launcher(&api, "/settings/notifications");
+        let labels = [
+            "Servernachrichten",
+            "Direktnachrichten",
+            "Freundschafts- und Nachrichtenanfragen",
+            "Anrufe und Live",
+        ];
+        fn node(h: &egui_kittest::Harness<'_, Launcher>, label: &str) -> (Option<Toggled>, bool) {
+            let node = h
+                .get_all_by_role_and_label(Role::Switch, label)
+                .next()
+                .expect(label);
+            let node = node.accesskit_node();
+            (node.toggled(), node.is_disabled())
+        }
+        fn row(h: &egui_kittest::Harness<'_, Launcher>, label: &str) -> Option<NodeId> {
+            h.query_all_by_role_and_label(Role::Switch, label)
+                .next()
+                .map(id_of)
+        }
+        wait_for(&mut harness, labels[3], |h| row(h, labels[3]).is_some());
+        for label in labels {
+            assert_eq!(
+                node(&harness, label),
+                (Some(Toggled::True), false),
+                "{label}"
+            );
+        }
+        click_node(&mut harness, labels[1], |h| row(h, labels[1]));
+        harness.run_steps(3);
+        let mut chosen = Kinds::default();
+        chosen.set(Kind::Dm, false);
+        assert_eq!(super::prefs::get(&harness.ctx).notify_kinds, chosen);
+        assert_eq!(node(&harness, labels[1]).0, Some(Toggled::False));
+        assert_eq!(node(&harness, labels[0]).0, Some(Toggled::True));
+        click_node(&mut harness, SWITCH, |h| row(h, SWITCH));
+        harness.run_steps(3);
+        for label in labels {
+            assert!(node(&harness, label).1, "{label} rests");
+        }
+    }
+
+    /// GEL-235: the account's "Live-Hinweise" is on until switched off, and
+    /// a change is saved with the account's other settings as they were.
+    #[test]
+    fn the_accounts_live_notices_are_saved_for_the_account() {
+        use crate::app::testkit::Reply;
+        use std::sync::{Arc, Mutex};
+        let _config = TempConfig::new("settings-live-notices");
+        let sent = Arc::new(Mutex::new(Vec::<serde_json::Value>::new()));
+        let log = sent.clone();
+        let api = FakeApi::start(true, move |method, path, body| match (method, path) {
+            ("PUT", "/notification-privacy") => {
+                let patch: serde_json::Value = serde_json::from_str(body).expect("json");
+                log.lock().expect("lock").push(patch.clone());
+                Some(Reply::json(patch))
+            }
+            _ => workspace(method, path),
+        });
+        let mut harness = launcher(&api, "/settings/notifications");
+        let live = "Live-Hinweise";
+        fn state(h: &egui_kittest::Harness<'_, Launcher>, live: &str) -> Option<Toggled> {
+            h.get_all_by_role_and_label(Role::Switch, live)
+                .next()
+                .expect(live)
+                .accesskit_node()
+                .toggled()
+        }
+        wait_for(&mut harness, live, |h| {
+            h.query_all_by_role_and_label(Role::Switch, live)
+                .next()
+                .is_some_and(|n| !n.accesskit_node().is_disabled())
+        });
+        assert_eq!(state(&harness, live), Some(Toggled::True));
+        harness
+            .get_all_by_role_and_label(Role::Switch, live)
+            .next()
+            .expect(live)
+            .scroll_to_me();
+        harness.run_steps(3);
+        click_node(&mut harness, live, |h| {
+            h.query_all_by_role_and_label(Role::Switch, live)
+                .next()
+                .map(id_of)
+        });
+        wait_for(&mut harness, "the answer", |h| {
+            state(h, live) == Some(Toggled::False)
+        });
+        assert_eq!(
+            *sent.lock().expect("lock"),
+            [serde_json::json!({
+                "hide_content": false,
+                "reactions": "dms",
+                "live_notices": false,
+            })]
+        );
     }
 
     /// GEL-514: the cue can be heard from its row, and the switch that
@@ -256,6 +499,62 @@ mod tests {
         harness.run_steps(3);
         assert!(!super::prefs::get(&harness.ctx).message_sound);
         assert!(listen(&harness));
+    }
+
+    /// GEL-231: "Reaktionen auf meine Nachrichten" reads as "In
+    /// Direktnachrichten" from a server that does not say (before v0.21),
+    /// and a choice is saved with the account's other setting as it was.
+    #[test]
+    fn the_reactions_choice_is_saved_for_the_account() {
+        use parking_lot::Mutex;
+        use serde_json::{Value, json};
+        use std::sync::Arc;
+
+        let _config = TempConfig::new("settings-reaction-notices");
+        let puts: Arc<Mutex<Vec<Value>>> = Arc::default();
+        let sent = puts.clone();
+        let api = FakeApi::start(true, move |method, path, body| match (method, path) {
+            ("GET", "/notification-privacy") => Some(Reply::json(json!({"hide_content": true}))),
+            ("PUT", "/notification-privacy") => {
+                let body: Value = serde_json::from_str(body).ok()?;
+                sent.lock().push(body.clone());
+                Some(Reply::json(body))
+            }
+            _ => workspace(method, path),
+        });
+        let mut harness = launcher(&api, "/settings/notifications");
+        /// The choice the chips show.
+        fn chosen(h: &egui_kittest::Harness<'_, Launcher>) -> Vec<&'static str> {
+            ["Aus", "In Direktnachrichten", "Überall"]
+                .into_iter()
+                .filter(|label| {
+                    h.query_all_by_role_and_label(Role::RadioButton, label)
+                        .any(|n| n.accesskit_node().toggled() == Some(Toggled::True))
+                })
+                .collect()
+        }
+        wait_for(&mut harness, "the stored choice", |h| {
+            api.saw("GET /notification-privacy")
+                && h.query_all_by_role_and_label(Role::RadioButton, "Überall")
+                    .next()
+                    .is_some()
+        });
+        wait_until_idle(&mut harness);
+        assert_eq!(chosen(&harness), ["In Direktnachrichten"]);
+        // Further down the page than the window reaches.
+        harness
+            .get_by_role_and_label(Role::RadioButton, "Überall")
+            .scroll_to_me();
+        harness.run_steps(4);
+        click_role(&mut harness, Role::RadioButton, "Überall");
+        wait_for(&mut harness, "the save", |_| !puts.lock().is_empty());
+        assert_eq!(
+            *puts.lock(),
+            [json!({"hide_content": true, "reactions": "all", "live_notices": true})]
+        );
+        wait_for(&mut harness, "the saved choice", |h| {
+            chosen(h) == ["Überall"]
+        });
     }
 
     /// GEL-201 design pass: a system without a notification service shows

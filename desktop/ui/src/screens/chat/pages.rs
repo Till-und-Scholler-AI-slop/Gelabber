@@ -38,8 +38,6 @@ fn server_conversation(
     ensure_workspace(app.client, &mut chat.lock());
     app.client.open_server_channel(server, channel);
     let now = app.client.http().server_now();
-    // The chips' menu for moderators needs a v0.20 server (GEL-149).
-    let version = app.client.http().server_version();
     let kind = if voice_chat.is_some() {
         ChannelKind::Voice
     } else {
@@ -97,12 +95,6 @@ fn server_conversation(
                 can_send_files: can(Permission::SendFiles) && !preview,
                 can_moderate: can(Permission::ManageMessages),
                 can_ban: can(Permission::ModerateMembers) && !preview,
-                // A server before v0.20 has no such call. Serves v0.19
-                // servers; remove in v0.21.
-                moderate_reactions: can(Permission::ManageMessages)
-                    && version
-                        .as_deref()
-                        .is_some_and(|v| gelabber_client::version::at_least(v, 0, 20)),
                 can_everyone: can(Permission::MentionEveryone),
                 // Names in messages resolve against every member and role.
                 members: detail
@@ -199,7 +191,6 @@ pub fn dm_page(ui: &mut Ui, app: &mut AppCtx, channel: Uuid) {
             can_send_files: dm.request.is_none(),
             can_moderate: false,
             can_ban: false,
-            moderate_reactions: false,
             can_everyone: false,
             mentionable: members.clone(),
             members,

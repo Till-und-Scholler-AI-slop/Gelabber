@@ -24,6 +24,11 @@ crate::strings! {
     general_name_label = "Servername" | "Server name";
     general_saving = "Speichert…" | "Saving…";
     general_unchanged = "Keine Änderungen." | "No changes.";
+    /// The server's default notification level (GEL-203); its two choices
+    /// are the notification dialog's level names.
+    general_notify_label = "Standard-Benachrichtigungen" | "Default notifications";
+    general_notify_hint = "Für Mitglieder ohne eigene Einstellung für diesen Server: Push, Zähler und Hinweise folgen dieser Stufe."
+        | "For members without their own setting for this server: push, badges and pop-ups follow this level.";
     icon_upload = "Bild hochladen" | "Upload picture";
     icon_uploading = "Lädt hoch…" | "Uploading…";
     icon_removing = "Entfernt…" | "Removing…";
@@ -493,6 +498,7 @@ crate::strings! {
     audit_field_blocked_name_words = "Gesperrte Wörter in Namen" | "Blocked words in names";
     audit_field_wait_minutes = "Wartezeit für neue Mitglieder" | "Waiting period for new members";
     audit_field_min_account_age_days = "Mindestalter des Kontos" | "Minimum account age";
+    audit_field_default_notify_level = "Standard-Benachrichtigungen" | "Default notifications";
 }
 
 /// "Grund: {reason}": a kick's or ban's reason in the audit log.

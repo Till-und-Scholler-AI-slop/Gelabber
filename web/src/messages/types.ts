@@ -63,6 +63,10 @@ export type Message = {
   /** The send and edit answers only: the mentions an instance cap left out
    *  (GEL-154), `named` past the first 100 and `everyone` past its window. */
   dropped_mentions?: string[];
+  /** An edit's answer and event only (GEL-217): the people of a server
+   *  channel the edit mentions for the first time. They hear of it as of a
+   *  new message that mentions them. A server before v0.21 sends none. */
+  mentioned_now?: string[];
 };
 
 /** Preview of an answered message. A deleted original is only
@@ -257,6 +261,21 @@ export type MessagePage = {
    *  after optimistic deletes so `has_more` can still page. */
   older?: string;
 };
+
+/** One of the account's recent mentions (`GET /api/me/mentions`, GEL-221),
+ * with where it was: the server and channel names as the server knows
+ * them; a direct message has neither. */
+export type Mention = {
+  message: Message;
+  server_id: string | null;
+  server_name: string | null;
+  channel_name: string | null;
+  channel_kind: "text" | "voice" | "dm";
+};
+
+/** A page of mentions, newest first. `next`: the `before` of the page
+ *  after it, the oldest row's order; none at the end. */
+export type MentionPage = { mentions: Mention[]; next: number | null };
 
 export type ListMessagesParams = {
   before?: string;

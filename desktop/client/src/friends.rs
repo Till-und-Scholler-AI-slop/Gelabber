@@ -6,8 +6,8 @@ use uuid::Uuid;
 
 use crate::Client;
 use crate::api::FriendTarget;
-use crate::models::FriendAnswer;
-use crate::store::Notice;
+use crate::models::{FriendAnswer, RequestEvent, RequestNotice};
+use crate::store::{Notice, RequestKind};
 
 /// A friend action on someone, with its op key `friend_<kind>:{user}`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -41,6 +41,42 @@ impl Client {
         self.run("friends", async move { http.friends().await }, |s, list| {
             s.friends = Some(list)
         });
+    }
+
+    /// `fr`: the friend list is read again; with `n` someone asked the
+    /// account or accepted its request, to be announced (GEL-242).
+    pub(crate) fn friends_changed(&self, notice: Option<RequestNotice>) {
+        if let Some(n) = notice {
+            self.write(|s| s.request_arrive(n.k, RequestKind::Friend, n.u));
+        }
+        self.load_friends();
+    }
+
+    /// `mr`: the message requests are read again; with `n` someone's first
+    /// message asks the account, or someone accepted its request, to be
+    /// announced (GEL-242). An accepted one is an ordinary DM now: the DM
+    /// list follows, so its request bar goes.
+    pub(crate) fn dm_requests_changed(&self, notice: Option<RequestNotice>) {
+        let accepted = notice
+            .as_ref()
+            .is_some_and(|n| n.k == RequestEvent::Accepted);
+        if let Some(RequestNotice {
+            k,
+            u,
+            c: Some(channel),
+        }) = notice
+        {
+            self.write(|s| s.request_arrive(k, RequestKind::Message { channel }, u));
+        }
+        self.load_dm_requests();
+        if accepted {
+            let http = self.http().clone();
+            self.run(
+                "dms_accepted",
+                async move { http.dms().await },
+                |s, list| s.dms = list,
+            );
+        }
     }
 
     /// `GET /api/dms/requests`. Op key `dm_requests`.

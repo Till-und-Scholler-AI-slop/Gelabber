@@ -399,9 +399,16 @@ pub fn show(
     if let Some(Ok(excerpt)) = &state.result {
         let messages = excerpt.messages.clone();
         let (older, newer) = (excerpt.older, excerpt.newer);
+        // A reply's context has the pills over its bottom (GEL-213).
+        let room = if state.query.is_none() {
+            pane::PILL_SPACE
+        } else {
+            0.0
+        };
         let frame = pane::context_rows(
             ui,
             body,
+            room,
             input,
             &messages,
             state.target,

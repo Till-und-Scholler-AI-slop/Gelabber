@@ -410,6 +410,37 @@ describe("durable send attempts with controlled HTTP responses", () => {
     expect(attempts()).toEqual([]);
   });
 
+  it("asks the server to mention the answered author or not, also on a retry (GEL-228)", async () => {
+    const bodies: Record<string, unknown>[] = [];
+    routes((key, init) => {
+      if (!key.endsWith("/messages")) return json(200, null);
+      bodies.push(JSON.parse(String(init.body)) as Record<string, unknown>);
+      return bodies.length === 1
+        ? json(500, { error: "internal" })
+        : json(200, row("server-r", "leise"));
+    });
+    await login(user.email, "password");
+    const original = row("o", "frage");
+    await sendMessageAttempt("c", author, {
+      content: "leise",
+      replyTo: { message: original, notify: false },
+    }).catch(() => undefined);
+    await sendMessageAttempt("c", author, {
+      content: "",
+      attemptId: attempts()[0]!.id,
+    });
+    expect(bodies).toHaveLength(2);
+    for (const body of bodies)
+      expect(body).toMatchObject({ reply_to: "o", reply_mention: false });
+    await sendMessageAttempt("c", author, {
+      content: "laut",
+      replyTo: { message: original, notify: true },
+    });
+    expect(bodies[2]).toMatchObject({ reply_to: "o", reply_mention: true });
+    await sendMessageAttempt("c", author, { content: "ohne" });
+    expect(bodies[3]).not.toHaveProperty("reply_mention");
+  });
+
   it.each(["presign", "upload"])(
     "stops after account release during held %s",
     async (stage) => {

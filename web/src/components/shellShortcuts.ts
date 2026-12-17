@@ -6,9 +6,10 @@ import { shell } from "../i18n/catalogs/shell.ts";
 
 export type ShellShortcut =
   | { kind: "switcher" }
+  | { kind: "inbox" }
   | { kind: "help" }
   | { kind: "channels" }
-  | { kind: "channel" | "unread" | "server"; step: 1 | -1 };
+  | { kind: "channel" | "unread" | "mention" | "server"; step: 1 | -1 };
 
 type Keys = {
   key: string;
@@ -21,10 +22,12 @@ type Keys = {
 };
 
 /**
- * Strg/⌘+K: quick switcher. Strg/⌘+/: this list. Strg+Alt+S (⌘+⌥+S):
+ * Strg/⌘+K: quick switcher. Strg/⌘+I: the inbox (GEL-221). Strg/⌘+/: this
+ * list. Strg+Alt+S (⌘+⌥+S):
  * fold the channel list. Alt+↑/↓: previous or next channel, with
  * Umschalt the previous or next unread one, with Strg/⌘ the previous or
- * next server.
+ * next server, with Strg/⌘ and Umschalt the previous or next channel with
+ * a mention (GEL-213).
  *
  * Taken, so later shortcuts pick others: Strg/⌘+F (conversation
  * search, MessagePane), Strg/⌘+Umschalt+M and +D (mute and deafen,
@@ -45,6 +48,13 @@ export function shellShortcut(event: Keys): ShellShortcut | null {
     event.key.toLowerCase() === "k"
   )
     return { kind: "switcher" };
+  if (
+    mod &&
+    !event.altKey &&
+    !event.shiftKey &&
+    event.key.toLowerCase() === "i"
+  )
+    return { kind: "inbox" };
   // "/" needs Umschalt on German keyboards; it is the same key either way.
   if (mod && !event.altKey && event.key === "/") return { kind: "help" };
   if (
@@ -59,7 +69,7 @@ export function shellShortcut(event: Keys): ShellShortcut | null {
   const step =
     event.key === "ArrowDown" ? 1 : event.key === "ArrowUp" ? -1 : null;
   if (step === null) return null;
-  if (mod) return event.shiftKey ? null : { kind: "server", step };
+  if (mod) return { kind: event.shiftKey ? "mention" : "server", step };
   return { kind: event.shiftKey ? "unread" : "channel", step };
 }
 
@@ -87,6 +97,27 @@ export function typesText(event: Keys & { altGraph?: boolean }): boolean {
   if (event.metaKey) return false;
   if ((event.ctrlKey || event.altKey) && !event.altGraph) return false;
   return [...event.key].length === 1 && event.key.trim() !== "";
+}
+
+/**
+ * Umschalt+Bild↑: the first unread message of the open conversation.
+ * Umschalt+Bild↓ and Strg/⌘+Ende: the newest one (GEL-213). In a field
+ * that holds text they keep their meaning there (select, move the caret);
+ * from an empty one, such as the empty composer, they go to the
+ * conversation.
+ */
+export function paneJump(
+  event: Keys,
+  where: { inText: boolean },
+): "firstUnread" | "latest" | null {
+  if (where.inText || event.altKey) return null;
+  const mod = event.ctrlKey || event.metaKey;
+  if (event.shiftKey && !mod) {
+    if (event.key === "PageUp") return "firstUnread";
+    if (event.key === "PageDown") return "latest";
+  }
+  if (mod && !event.shiftKey && event.key === "End") return "latest";
+  return null;
 }
 
 /** The neighbour of `index` in a list of `count`, or `null` at its end.
@@ -153,6 +184,7 @@ export function shortcutGroups(
       title: translate(shell, "shortcuts.general"),
       shortcuts: [
         { keys: [mod, "K"], label: translate(shell, "shortcuts.switcher") },
+        { keys: [mod, "I"], label: translate(shell, "shortcuts.inbox") },
         { keys: [mod, "F"], label: translate(shell, "shortcuts.search") },
         {
           keys: [mod, alt, "S"],
@@ -162,6 +194,10 @@ export function shortcutGroups(
         {
           keys: [alt, shift, "↑ / ↓"],
           label: translate(shell, "shortcuts.unreadChannel"),
+        },
+        {
+          keys: [mod, alt, shift, "↑ / ↓"],
+          label: translate(shell, "shortcuts.mentionChannel"),
         },
         {
           keys: [mod, alt, "↑ / ↓"],
@@ -213,12 +249,28 @@ export function shortcutGroups(
           label: translate(shell, "shortcuts.messageBack"),
         },
         {
+          keys: [alt, translate(shell, "keys.enter")],
+          label: translate(shell, "shortcuts.markUnread"),
+        },
+        {
           keys: [
             `${translate(shell, "keys.home")} / ${translate(shell, "keys.end")}`,
           ],
           label: translate(shell, "shortcuts.messageEnds"),
         },
         { keys: ["Tab"], label: translate(shell, "shortcuts.messagesLeave") },
+        {
+          keys: [shift, translate(shell, "keys.pageUp")],
+          label: translate(shell, "shortcuts.firstUnread"),
+        },
+        {
+          keys: [shift, translate(shell, "keys.pageDown")],
+          label: translate(shell, "shortcuts.latest"),
+        },
+        {
+          keys: [mod, translate(shell, "keys.end")],
+          label: translate(shell, "shortcuts.latest"),
+        },
       ],
     },
   ];

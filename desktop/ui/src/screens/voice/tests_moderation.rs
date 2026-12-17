@@ -32,16 +32,15 @@ const DEAFEN: &str = "Taubschalten";
 const MODERATOR_MUTED: &str = "Von einem Moderator stummgeschaltet";
 const MODERATOR_DEAFENED: &str = "Von einem Moderator taub geschaltet";
 
-/// Wohnzimmer owned by Ole, with Kino beside its voice channel, on a
-/// server of `version`. Lena and Mira hold Moderation, Jonas no role; Lena
-/// may moderate members. The voice routes answer and write
-/// `METHOD path body` into `seen`.
-fn moderated(seen: Arc<Mutex<Vec<String>>>, version: &'static str) -> FakeApi {
+/// Wohnzimmer owned by Ole, with Kino beside its voice channel. Lena and Mira
+/// hold Moderation, Jonas no role; Lena may moderate members. The voice routes
+/// answer and write `METHOD path body` into `seen`.
+fn moderated(seen: Arc<Mutex<Vec<String>>>) -> FakeApi {
     FakeApi::with_gateway(true, move |method, path, body| {
         if (method, path) == ("GET", "/auth/session") {
             return Some(Reply::json(json!({
                 "user": crate::app::testkit::lena(), "csrf_token": "csrf",
-                "operator": false, "server_version": version
+                "operator": false, "server_version": env!("CARGO_PKG_VERSION")
             })));
         }
         if path.starts_with(&format!("/servers/{HOME}/voice/")) {
@@ -98,7 +97,7 @@ fn moderated(seen: Arc<Mutex<Vec<String>>>, version: &'static str) -> FakeApi {
 fn a_moderator_mutes_moves_and_disconnects_from_the_participant_menu() {
     let _config = TempConfig::new("voice-moderation-menu");
     let seen = Arc::new(Mutex::new(Vec::new()));
-    let api = moderated(seen.clone(), "0.20.0");
+    let api = moderated(seen.clone());
     let mut h = launcher(&api, &format!("/s/{HOME}/c/{LOUNGE}"));
     wait_for_label(&mut h, "Beitreten");
     api.gateway.push(json!({
@@ -166,40 +165,13 @@ fn a_moderator_mutes_moves_and_disconnects_from_the_participant_menu() {
     });
 }
 
-/// A v0.19 server has no voice moderation routes: the moderator's menu on
-/// Jonas shows none of its entries, which would each answer `404`.
-#[test]
-fn a_v0_19_server_offers_no_voice_moderation() {
-    let _config = TempConfig::new("voice-moderation-v019");
-    let seen = Arc::new(Mutex::new(Vec::new()));
-    let api = moderated(seen.clone(), "0.19.0");
-    let mut h = launcher(&api, &format!("/s/{HOME}/c/{LOUNGE}"));
-    wait_for_label(&mut h, "Beitreten");
-    api.gateway.push(json!({
-        "op": "sig", "t": "r", "s": HOME,
-        "snap": [{"u": JONAS, "c": LOUNGE}, {"u": LENA, "c": LOUNGE}]
-    }));
-    wait_for_label(&mut h, "Optionen für Jonas");
-    click_role(&mut h, Role::Button, "Optionen für Jonas");
-    wait_for_label(&mut h, "Profil ansehen");
-    for entry in [
-        "Trennen",
-        "Für alle stummschalten",
-        "Für alle taub schalten",
-        "Verschieben nach …",
-    ] {
-        assert!(h.query_by_label(entry).is_none(), "{entry} on v0.19");
-    }
-    assert!(seen.lock().is_empty(), "{:?}", seen.lock());
-}
-
 /// Lena in the Wohnzimmer's call: a moderator's mute locks the microphone
 /// and says why, lifted it opens again; a deafen locks the headset. A
 /// move joins Kino with a notice, a disconnect ends the call with one.
 #[test]
 fn the_own_call_follows_a_moderators_mute_deafen_move_and_disconnect() {
     let _config = TempConfig::new("voice-moderation-self");
-    let api = moderated(Arc::default(), "0.20.0");
+    let api = moderated(Arc::default());
     let mut h = launcher(&api, &format!("/s/{HOME}/c/{LOUNGE}"));
     wait_for_label(&mut h, "Beitreten");
     let app = h.state_mut().app().expect("the app");

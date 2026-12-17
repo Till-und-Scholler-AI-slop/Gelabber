@@ -44,7 +44,8 @@ vi.mock("../messages/notificationSettings.ts", async (importOriginal) => ({
   ...(await importOriginal<
     typeof import("../messages/notificationSettings.ts")
   >()),
-  useChannelMuted: (channelId: string) => fixture.muted.includes(channelId),
+  useChannelMute: (channelId: string) =>
+    fixture.muted.includes(channelId) ? { muted_until: null } : null,
 }));
 vi.mock("../messages/drafts.ts", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../messages/drafts.ts")>()),
@@ -102,6 +103,9 @@ const server: ServerDetail = {
   permissions: ["manage_channels"],
   member_permissions: [],
   blocked: false,
+  timeout_until: null,
+  waiting_until: null,
+  joins_pause: null,
   categories: [category("cat", "Planung")],
   channels: [
     channel("allgemein", null),
@@ -292,6 +296,14 @@ describe("channel row", () => {
     expect(row({ coarse: false, voice: true })).not.toContain("is-in-voice");
   });
 
+  // GEL-69 chose the "@"; the number of mentions follows it (GEL-213).
+  it("shows how many mentions wait, after an @", () => {
+    fixture.badges = { termine: { count: 3, dot: true } };
+    expect(row({ coarse: false })).toMatch(/aria-label="3 [^"]*">@ 3</);
+    fixture.badges = { termine: { count: 120, dot: true } };
+    expect(row({ coarse: false })).toContain(">@ 99+<");
+  });
+
   it("keeps read channels plain", () => {
     const html = row({ coarse: false });
     expect(html).not.toContain("is-unread");
@@ -448,7 +460,7 @@ describe("server menu", () => {
     });
     expect(entries.map((entry) => entry.text)).toEqual([
       "Leute einladen",
-      "Benachrichtigungen…",
+      "Benachrichtigungseinstellungen…",
       "Mitglieder",
       "Server melden",
       "Server verlassen",
@@ -465,7 +477,7 @@ describe("server menu", () => {
   it("offers no invite to a member without create_invites (GEL-327)", () => {
     const entries = items({ ...server, role: "member", permissions: [] });
     expect(entries.map((entry) => entry.text)).toEqual([
-      "Benachrichtigungen…",
+      "Benachrichtigungseinstellungen…",
       "Mitglieder",
       "Server melden",
       "Server verlassen",
@@ -502,7 +514,7 @@ describe("server menu", () => {
     });
     expect(entries.map((entry) => entry.text)).toEqual([
       "Leute einladen",
-      "Benachrichtigungen…",
+      "Benachrichtigungseinstellungen…",
       "Kanal erstellen",
       "Kategorie erstellen",
       "Servereinstellungen",

@@ -1,3 +1,4 @@
+import type { ReactNode } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
@@ -19,6 +20,21 @@ vi.mock("./devices.ts", async (original) => {
 const route = vi.hoisted(() => ({ hash: "" }));
 vi.mock("@tanstack/react-router", async (original) => ({
   ...(await original<typeof import("@tanstack/react-router")>()),
+  Link: ({
+    to,
+    params,
+    className,
+    children,
+  }: {
+    to: string;
+    params?: { area?: string };
+    className?: string;
+    children: ReactNode;
+  }) => (
+    <a href={to.replace("$area", params?.area ?? "")} className={className}>
+      {children}
+    </a>
+  ),
   useLocation: (options?: {
     select?: (location: { hash: string }) => unknown;
   }) =>
@@ -80,7 +96,8 @@ describe("stream settings form", () => {
 describe("in-call settings", () => {
   it("leave message notifications to the settings page", () => {
     const html = renderToStaticMarkup(<MediaSettingsForm />);
-    expect(html).not.toContain("Nachrichten");
+    // Its group title; the link there names the message sound (GEL-247).
+    expect(html).not.toContain(">Nachrichten<");
     expect(html).not.toContain('id="message-toasts"');
     expect(html).not.toContain('id="desktop-notify"');
   });
@@ -117,6 +134,10 @@ describe("settings → audio and video", () => {
     expect(audio).toContain('aria-label="Sprachdiagnose"');
     expect(audio.indexOf('id="audio-input"')).toBeLessThan(
       audio.indexOf('id="diagnostics"'),
+    );
+    // The message sound is chosen under Notifications (GEL-247).
+    expect(audio).toContain(
+      '<a href="/settings/notifications" class="settings-link">Der Ton für Nachrichten steht unter Benachrichtigungen</a>',
     );
     const video = renderToStaticMarkup(<SettingsAreaContent area="video" />);
     expect(video).toContain('id="video-input"');

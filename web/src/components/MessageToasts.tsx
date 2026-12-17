@@ -1,6 +1,12 @@
 import { useNavigate } from "@tanstack/react-router";
 import { useShallow } from "zustand/react/shallow";
 
+import {
+  requestPath,
+  requestText,
+  type RequestNotice,
+} from "../friends/notices.ts";
+import { useAcceptDmRequest, useAcceptFriend } from "../friends/queries.ts";
 import { useMessageToasts, type MessageToast } from "../messages/toasts.ts";
 import { askForVoiceChat } from "./voiceChatState.ts";
 import { useVoice } from "../voice/session.ts";
@@ -13,6 +19,7 @@ import { usePresenceList } from "./ui/usePresence.ts";
 import { T, useT } from "../i18n/catalog.ts";
 import { chat } from "../i18n/catalogs/chat.ts";
 import { common } from "../i18n/catalogs/common.ts";
+import { friends } from "../i18n/catalogs/friends.ts";
 import "./ui/ui.css";
 
 const toastKey = (toast: MessageToast) => toast.id;
@@ -43,6 +50,8 @@ export function MessageToasts() {
               })
             : toast.channelLabel;
         const live = toast.live;
+        // Reactions open the conversation at the message (GEL-231).
+        const search = { m: toast.reaction?.message };
         const open = () =>
           void navigate({
             to: "/s/$serverId/c/$channelId",
@@ -50,12 +59,16 @@ export function MessageToasts() {
               serverId: toast.serverId,
               channelId: toast.channelId,
             },
+            search,
           });
         return (
           <div
             key={key}
             ref={ref(key)}
             data-state={state}
+            // In the colours of a message that mentions me in the chat
+            // (GEL-217).
+            data-mentioned={toast.mentioned ? "" : undefined}
             inert={state === "closed"}
             className="ui-message-toast"
             onPointerEnter={() => hold(toast.id, "hover")}
@@ -67,63 +80,76 @@ export function MessageToasts() {
             }}
           >
             <Avatar
-              name={toast.author}
+              name={toast.reaction?.by ?? toast.author}
               url={toast.authorAvatar ?? null}
               decorative
             />
-            <button
-              type="button"
-              className="ui-message-toast__open"
-              aria-label={
-                live
-                  ? t("toast.openLiveLabel", { where, preview: toast.preview })
-                  : t(
-                      toast.mentioned
-                        ? "toast.openMentionedLabel"
-                        : "toast.openLabel",
-                      { where, author: toast.author, preview: toast.preview },
-                    )
-              }
-              onClick={() => {
-                dismiss(toast.id);
-                if (toast.operator) {
-                  void navigate({ to: "/d/operator" });
-                  return;
+            {toast.request ? (
+              <RequestToastBody
+                id={toast.id}
+                label={toast.channelLabel}
+                request={toast.request}
+                dismiss={() => dismiss(toast.id)}
+              />
+            ) : (
+              <button
+                type="button"
+                className="ui-message-toast__open"
+                aria-label={
+                  live
+                    ? t("toast.openLiveLabel", {
+                        where,
+                        preview: toast.preview,
+                      })
+                    : t(
+                        toast.mentioned
+                          ? "toast.openMentionedLabel"
+                          : "toast.openLabel",
+                        { where, author: toast.author, preview: toast.preview },
+                      )
                 }
-                if (toast.dm) {
-                  void navigate({
-                    to: "/d/$channelId",
-                    params: { channelId: toast.channelId },
-                  });
-                  return;
-                }
-                if (toast.voiceChat) askForVoiceChat(toast.channelId);
-                open();
-              }}
-            >
-              <span className="ui-message-toast__where">{where}</span>
-              <span className="ui-message-toast__who">
-                {toast.author}
-                {toast.mentioned ? (
-                  <small> {t("toast.mentionedYou")}</small>
-                ) : null}
-              </span>
-              {live ? (
-                // The name stands once, above: here only where.
-                <span className="ui-message-toast__preview ui-message-toast__live">
-                  <T
-                    catalog={chat}
-                    k="toast.live"
-                    params={{ voice: live.voice }}
-                    tags={{ b: (text) => <b>{text}</b> }}
-                  />
+                onClick={() => {
+                  dismiss(toast.id);
+                  if (toast.operator) {
+                    void navigate({ to: "/d/operator" });
+                    return;
+                  }
+                  if (toast.dm) {
+                    void navigate({
+                      to: "/d/$channelId",
+                      params: { channelId: toast.channelId },
+                      search,
+                    });
+                    return;
+                  }
+                  if (toast.voiceChat) askForVoiceChat(toast.channelId);
+                  open();
+                }}
+              >
+                <span className="ui-message-toast__where">{where}</span>
+                <span className="ui-message-toast__who">
+                  {toast.author}
+                  {toast.mentioned ? (
+                    <small> {t("toast.mentionedYou")}</small>
+                  ) : null}
                 </span>
-              ) : (
-                <span className="ui-message-toast__preview">
-                  {toast.preview}
-                </span>
-              )}
-            </button>
+                {live ? (
+                  // The name stands once, above: here only where.
+                  <span className="ui-message-toast__preview ui-message-toast__live">
+                    <T
+                      catalog={chat}
+                      k="toast.live"
+                      params={{ voice: live.voice }}
+                      tags={{ b: (text) => <b>{text}</b> }}
+                    />
+                  </span>
+                ) : (
+                  <span className="ui-message-toast__preview">
+                    {toast.preview}
+                  </span>
+                )}
+              </button>
+            )}
             {live ? (
               <Button
                 size="sm"
@@ -152,6 +178,62 @@ export function MessageToasts() {
           </div>
         );
       })}
+    </div>
+  );
+}
+
+/** A friend or message request, or the acceptance of one (GEL-242): what
+ * happened, and buttons to accept it (one that came in) and to view it. */
+function RequestToastBody({
+  id,
+  label,
+  request,
+  dismiss,
+}: {
+  id: number;
+  label: string;
+  request: RequestNotice;
+  dismiss: () => void;
+}) {
+  const t = useT(friends);
+  const navigate = useNavigate();
+  const acceptFriend = useAcceptFriend();
+  const acceptMessage = useAcceptDmRequest();
+  // The buttons' names say what they do; this says what to.
+  const textId = `request-toast-${id}`;
+  return (
+    <div className="ui-message-toast__body">
+      <span className="ui-message-toast__where">{label}</span>
+      <span id={textId} className="ui-message-toast__request">
+        {requestText(request)}
+      </span>
+      <div className="ui-message-toast__actions">
+        {request.event === "incoming" ? (
+          <Button
+            size="sm"
+            variant="primary"
+            aria-describedby={textId}
+            onClick={() => {
+              dismiss();
+              if (request.kind === "friend")
+                acceptFriend.mutate(request.user.id);
+              else acceptMessage.mutate(request.channelId);
+            }}
+          >
+            {t("action.accept")}
+          </Button>
+        ) : null}
+        <Button
+          size="sm"
+          aria-describedby={textId}
+          onClick={() => {
+            dismiss();
+            void navigate({ to: requestPath(request) });
+          }}
+        >
+          {t("requests.open")}
+        </Button>
+      </div>
     </div>
   );
 }

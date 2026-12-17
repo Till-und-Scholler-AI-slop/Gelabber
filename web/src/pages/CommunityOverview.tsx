@@ -32,6 +32,7 @@ import {
 } from "../components/mentionRenderer.tsx";
 import { formatFull, formatWhen } from "../components/messageTime.ts";
 import { isMac, keyNames } from "../components/shellShortcuts.ts";
+import { showInbox } from "../components/inboxView.ts";
 import { openSwitcher } from "../components/switcherOpen.ts";
 import { Button } from "../components/ui/Button.tsx";
 import { FieldShell } from "../components/ui/FieldShell.tsx";
@@ -639,12 +640,32 @@ function Missed({
           />
         ))}
         {missed.hidden > 0 ? (
-          <p className="overview-cards__hidden">
-            {t("overview.moreChannels", { count: missed.hidden })}
-          </p>
+          <MoreChannels serverId={server.id} count={missed.hidden} />
         ) : null}
       </div>
     </section>
+  );
+}
+
+/** The unread channels past the cards: the inbox's unread tab shows them,
+ * kept to this server (GEL-221). */
+export function MoreChannels({
+  serverId,
+  count,
+}: {
+  serverId: string;
+  count: number;
+}) {
+  const t = useT(servers);
+  return (
+    <button
+      type="button"
+      className="overview-cards__hidden"
+      onClick={() => showInbox({ tab: "unread", serverId })}
+    >
+      {t("overview.moreChannels", { count })}
+      <ArrowRightIcon size={14} />
+    </button>
   );
 }
 

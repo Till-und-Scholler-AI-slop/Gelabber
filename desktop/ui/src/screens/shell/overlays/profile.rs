@@ -493,7 +493,6 @@ pub fn member_dialog(ui: &mut Ui, app: &mut AppCtx, d: &mut MemberDialog) -> boo
     let mut go: Option<String> = None;
     let mut ask: Option<Question> = None;
     let mut lift = false;
-    let timeouts = crate::timeout::offered(app.client.http().server_version().as_deref());
     let member = detail.members.iter().find(|m| m.user_id == d.member);
     let first = crate::widgets::field::mounted(&ctx, egui::Id::unique("gelabber-member-open"));
     let output = Modal::new("member-profile", &title).show(
@@ -595,18 +594,14 @@ pub fn member_dialog(ui: &mut Ui, app: &mut AppCtx, d: &mut MemberDialog) -> boo
                 if !data.me {
                     friend_button(ui, app, d.member, primary.rect.height());
                     block_button(ui, app, d.member, &data.name, primary.rect.height());
-                    if super::report::reports_people(app.client.http().server_version().as_deref())
-                    {
-                        report_button(ui, d.member, &data.name, primary.rect.height());
-                    }
+                    report_button(ui, d.member, &data.name, primary.rect.height());
                 }
                 if close_button(ui, primary.rect.height()).clicked() {
                     done = true;
                 }
             });
             if data.moderate {
-                let timeout = timeouts.then_some(data.timed_out);
-                lift = moderation(ui, d, &data.name, data.busy, timeout, &mut ask);
+                lift = moderation(ui, d, &data.name, data.busy, data.timed_out, &mut ask);
             }
         },
         None,
@@ -625,15 +620,15 @@ pub fn member_dialog(ui: &mut Ui, app: &mut AppCtx, d: &mut MemberDialog) -> boo
 }
 
 /// `.member-moderation`: a hairline, the caps summary with its chevron,
-/// then the small buttons when open: "Auszeit …" where the server gives
-/// timeouts (`timeout`, whether one runs: also "Auszeit aufheben",
-/// GEL-113), kick and ban. Whether "Auszeit aufheben" was pressed.
+/// then the small buttons when open: "Auszeit …" (GEL-113), while one runs
+/// (`timed_out`) "Auszeit aufheben", kick and ban. Whether "Auszeit aufheben"
+/// was pressed.
 fn moderation(
     ui: &mut Ui,
     d: &mut MemberDialog,
     name: &str,
     busy: bool,
-    timeout: Option<bool>,
+    timed_out: bool,
     ask: &mut Option<Question>,
 ) -> bool {
     let theme = Theme::of(ui.ctx());
@@ -681,9 +676,8 @@ fn moderation(
     ui.add_space(8.0 - 22.0);
     super::row(ui, 32.0, 8.0, |ui| {
         let small = |label| Button::new(label).size(ButtonSize::Sm).disabled(busy);
-        let give = timeout.map(|_| ui.add(small(members::moderation_timeout())));
-        let lift =
-            (timeout == Some(true)).then(|| ui.add(small(members::moderation_timeout_lift())));
+        let give = ui.add(small(members::moderation_timeout()));
+        let lift = timed_out.then(|| ui.add(small(members::moderation_timeout_lift())));
         let kick = ui.add(
             Button::new(members::moderation_kick())
                 .variant(ButtonVariant::DangerOutline)
@@ -702,7 +696,7 @@ fn moderation(
         if ban.clicked() {
             *ask = Some(Question::ban(d.server, d.member, name));
         }
-        if give.is_some_and(|b| b.clicked()) {
+        if give.clicked() {
             *ask = Some(Question::timeout(d.server, d.member, name));
         }
         lift.is_some_and(|b| b.clicked())
@@ -770,9 +764,7 @@ pub fn user_dialog(ui: &mut Ui, app: &mut AppCtx, d: &mut UserDialog) -> bool {
             actions(ui, 36.0, |ui| {
                 friend_button(ui, app, d.user, 36.0);
                 block_button(ui, app, d.user, &person.name, 36.0);
-                if super::report::reports_people(app.client.http().server_version().as_deref()) {
-                    report_button(ui, d.user, &person.name, 36.0);
-                }
+                report_button(ui, d.user, &person.name, 36.0);
                 let close = close_button(ui, 36.0);
                 if first {
                     close.request_focus();
@@ -952,10 +944,9 @@ mod tests {
     fn the_actions_wrap_inside_the_dialog() {
         let _config = TempConfig::new("member-profile-wrap");
         let api = FakeApi::start(true, |method, path, _| match (method, path) {
-            // A v0.20 server, which takes reports of people (GEL-131).
             ("GET", "/auth/session") => Some(Reply::json(json!({
                 "user": crate::app::testkit::lena(), "csrf_token": "csrf",
-                "operator": false, "server_version": "0.20.0"
+                "operator": false, "server_version": env!("CARGO_PKG_VERSION")
             }))),
             ("GET", p) if p == format!("/servers/{HOME}") => {
                 let mut detail = workspace(method, path)?.body;

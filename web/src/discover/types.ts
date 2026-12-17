@@ -61,9 +61,8 @@ export type ListingSettings = {
   /** The operator took the server out of the directory. */
   delisted: boolean;
   /** Why, until when and whom to ask, while `delisted` (GEL-176); `null`
-   * for members without `manage_server`. Absent from a v0.19 server
-   * (remove in v0.21). */
-  delisting?: Measure | null;
+   * for members without `manage_server`. */
+  delisting: Measure | null;
   listed_at: string | null;
 };
 

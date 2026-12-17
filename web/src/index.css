@@ -277,6 +277,7 @@ summary {
   .sidebar-overview,
   .sidebar-participant,
   .server-home-link,
+  .server-inbox-button,
   .server-create-button,
   .server-sidebar-menu-button,
   .user-panel-profile,
@@ -675,6 +676,26 @@ summary {
   background: var(--lr-hover);
   color: var(--lr-accent-text);
 }
+/* The inbox (GEL-221), under the direct messages: the same quiet button. */
+.server-inbox-tile {
+  display: flex;
+  justify-content: center;
+  width: 100%;
+  flex-shrink: 0;
+  padding-bottom: 4px;
+}
+.server-inbox-button {
+  display: grid;
+  place-items: center;
+  width: 44px;
+  height: 40px;
+  border-radius: var(--lr-radius);
+  color: var(--lr-muted);
+}
+.server-inbox-button:hover {
+  background: var(--lr-hover);
+  color: var(--lr-accent-text);
+}
 /* The marker at the rail's edge: a short accent pill for something unread,
    a tall pill in the text colour for where you are (the v0.8 design). Only
    the pill and the tile's corner mark the selection: an amber ring would
@@ -705,6 +726,17 @@ summary {
 :is(.server-tile, .server-home-link, .server-discover-tile).is-active::before {
   height: 28px;
   background: var(--lr-text);
+}
+/* The open server with something unread in its other channels (GEL-213):
+   the short accent pill, under the tall one. */
+.server-tile-news {
+  position: absolute;
+  left: -10px;
+  top: calc(50% + 18px);
+  width: 4px;
+  height: 8px;
+  border-radius: 0 4px 4px 0;
+  background: var(--lr-accent);
 }
 .server-rail-scroll {
   flex: 0 1 auto;
@@ -1187,6 +1219,46 @@ html[data-reduced-motion="true"] .server-tile-placeholder {
   overflow-x: hidden;
   padding: 0 8px 12px;
   scrollbar-width: thin;
+}
+/* The channel list with the bars over its edges (GEL-213). */
+.sidebar-list-frame {
+  position: relative;
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-height: 0;
+}
+/* New messages or mentions beyond an edge of the channel list. */
+.sidebar-edge-bar {
+  position: absolute;
+  inset-inline: 8px;
+  z-index: 2;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  height: 26px;
+  border-radius: var(--lr-radius-full);
+  background: var(--lr-elevated);
+  color: var(--lr-text);
+  font: 600 12px / 1 var(--lr-font);
+  box-shadow: var(--lr-shadow-1);
+}
+.sidebar-edge-bar.is-above {
+  top: 4px;
+}
+.sidebar-edge-bar.is-below {
+  bottom: 4px;
+}
+.sidebar-edge-bar.is-mention {
+  background: var(--lr-accent);
+  color: var(--lr-accent-ink);
+}
+.sidebar-edge-bar:hover {
+  filter: brightness(1.08);
+}
+.sidebar-edge-bar .is-up {
+  rotate: 180deg;
 }
 .sidebar-virtual-row {
   position: absolute;
@@ -2504,6 +2576,11 @@ html[data-reduced-motion="true"] *::after {
     border-radius: var(--lr-radius);
     background: inherit;
   }
+  /* The mention count stays in sight beside them (GEL-213): the link
+     makes room for as many buttons as the row has. */
+  .channel-row:is(:hover, :focus-within, .is-menu-open) > .channel-row-link {
+    padding-right: calc(var(--row-actions, 0) * 26px + 10px);
+  }
   /* A conversation's link carries the fill; its "…" covers the badge in
      the same colour. */
   .dm-row-item > .sidebar-row-actions {
@@ -2555,7 +2632,8 @@ html[data-reduced-motion="true"] *::after {
   .member-profile-button {
     min-height: 44px;
   }
-  .server-home-link {
+  .server-home-link,
+  .server-inbox-button {
     height: 44px;
   }
   .server-create-button,

@@ -8,7 +8,7 @@ import { scopeGeneration, stampHolds } from "../auth/scope.ts";
 import { useSession } from "../auth/session.ts";
 import { dmKeys } from "../dms/queries.ts";
 import type { DirectMessage } from "../dms/types.ts";
-import { serverKeys } from "../servers/queries.ts";
+import { readDefaultLevel, serverKeys } from "../servers/queries.ts";
 import type { Channel, ServerDetail } from "../servers/types.ts";
 import { playMessageSound } from "../voice/callSounds.ts";
 import { isDoNotDisturb } from "../presence/mode.ts";
@@ -38,7 +38,7 @@ import {
   previewText,
 } from "./notify.ts";
 import {
-  mentionsMe,
+  countsAsMention,
   readableMentions,
   type MentionMember,
 } from "./mentions.ts";
@@ -75,16 +75,52 @@ function asCreated(delta: unknown): Message | null {
   return { ...delta, gif: asGif(delta.gif) };
 }
 
+/** What an event announces to `userId`: a new message, or one an edit
+ * mentions them in for the first time (GEL-217), which is announced as a
+ * new mention would be, as of the edit. */
+function announcedMessage(
+  event: ChatEvent,
+  userId: string,
+): { message: Message; at: string; key: string } | null {
+  if (!event.c || (event.t !== "c" && event.t !== "e")) return null;
+  const message = asCreated(event.d);
+  if (!message) return null;
+  if (event.t === "c")
+    return { message, at: message.created_at, key: message.id };
+  if (!message.mentioned_now?.includes(userId)) return null;
+  return {
+    message,
+    at: message.edited_at ?? message.created_at,
+    key: `${message.id}:mentioned`,
+  };
+}
+
+/** Where an event or a notice happened: server `s`, channel `c`. */
+type Place = Pick<ChatEvent, "s" | "c">;
+
 /** The server channel of an event, from what is cached. */
-function channelOf(
+export function channelOf(
   client: ReturnType<typeof useQueryClient>,
   userId: string,
   generation: number,
-  event: ChatEvent,
+  event: Place,
 ): Channel | undefined {
   return client
     .getQueryData<ServerDetail>(serverKeys.detail(userId, generation, event.s))
     ?.channels.find((row) => row.id === event.c);
+}
+
+/** My roles in a server, from its cached detail; undefined while that is
+ * not cached. */
+function myRoles(
+  client: QueryClient,
+  userId: string,
+  generation: number,
+  serverId: string,
+): string[] | undefined {
+  return client
+    .getQueryData<ServerDetail>(serverKeys.detail(userId, generation, serverId))
+    ?.members.find((member) => member.user_id === userId)?.role_ids;
 }
 
 /** Where a toast says the message landed. */
@@ -92,7 +128,7 @@ export function channelLabel(
   client: ReturnType<typeof useQueryClient>,
   userId: string,
   generation: number,
-  event: ChatEvent,
+  event: Place,
   dm: boolean,
 ): string {
   // A DM's author already names the conversation: the place says what it is.
@@ -143,7 +179,7 @@ export function serverName(
   client: ReturnType<typeof useQueryClient>,
   userId: string,
   generation: number,
-  event: ChatEvent,
+  event: Place,
 ): string | undefined {
   return client.getQueryData<ServerDetail>(
     serverKeys.detail(userId, generation, event.s),
@@ -241,18 +277,17 @@ export function createMessageNotices(
     if (memory.sound.take("", deps.now())) deps.turn(deps.sound);
   };
   return (event) => {
-    if (!deps.holds()) return;
-    if (event.t !== "c" || !event.c) return;
-    const message = asCreated(event.d);
-    if (!message) return;
-    if (!memory.first(event.c, message.id)) return;
+    if (!deps.holds() || !event.c) return;
+    const announced = announcedMessage(event, userId);
+    if (!announced) return;
+    const { message } = announced;
+    if (!memory.first(event.c, announced.key)) return;
     const device = deps.device();
     const own = message.author.id === userId;
     // Someone blocked raises nothing, not even a mention (#565).
     if (!own && blocksAuthor(client, userId, generation, message.author.id))
       return;
     const dm = isDmTopic(event.s, event.c);
-    const mentioned = !own && mentionsMe(message, userId);
     // Level and mute of the conversation (#242), from the unread rows.
     // A conversation too new for a row yet follows its own setting and
     // its server's, as the row would (#276).
@@ -265,21 +300,42 @@ export function createMessageNotices(
           settingsKey({ userId, generation }),
         ),
         event.c,
-        dm ? null : event.s,
+        dm
+          ? null
+          : {
+              id: event.s,
+              defaultLevel: readDefaultLevel(
+                client,
+                { userId, generation },
+                event.s,
+              ),
+            },
         deps.serverNow(),
       );
+    // Where `@everyone` and `@here` are ignored, only a personal mention
+    // counts (GEL-207); an edit that adds no other is no news.
+    const mentioned =
+      !own &&
+      countsAsMention(
+        message,
+        userId,
+        row?.suppress_everyone ?? false,
+        dm ? undefined : myRoles(client, userId, generation, event.s),
+      );
+    if (event.t === "e" && !mentioned) return;
     if (!wantsNotification(row, { dm, mentioned }, deps.serverNow())) return;
     const situation = {
       hidden: device.hidden,
       focused: device.focused,
-      type: event.t,
+      // An edit that mentions me anew is announced as a new message.
+      type: "c" as const,
       own,
       channelId: event.c,
       viewingChannelId: device.viewingChannelId,
       // Replays older than the live delivery window do not generate a
       // burst. Measured on the server clock: a fast local clock must not
       // suppress every live notification.
-      ageMs: deps.serverNow() - Date.parse(message.created_at),
+      ageMs: deps.serverNow() - Date.parse(announced.at),
       doNotDisturb: device.doNotDisturb,
     };
     // Someone wrote to this account by name: where notifications are still
@@ -379,7 +435,7 @@ export function createMessageNotices(
           ),
           channelId,
           messageId: message.id,
-          createdAt: message.created_at,
+          createdAt: announced.at,
           path: conversationPath(dm, event.s, channelId, voiceChat),
           user: userId,
           icon: message.author.avatar_url ?? null,

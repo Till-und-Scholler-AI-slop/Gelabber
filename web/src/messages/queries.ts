@@ -22,7 +22,7 @@ import { ApiError } from "../api/client.ts";
 import { altTextOf } from "./altText.ts";
 import { notifyDroppedMentions } from "./droppedMentions.ts";
 import { fieldMessage } from "../auth/rules.ts";
-import { refreshReplyTarget } from "./replyTarget.ts";
+import { refreshReplyTarget, type ReplyTarget } from "./replyTarget.ts";
 import { refreshBlocks } from "../blocks/queries.ts";
 import { countRequestSend } from "../dms/queries.ts";
 import {
@@ -86,6 +86,30 @@ export const messageKeys = {
   channel: (userId: string, generation: number, channelId: string) =>
     ["user", userId, generation, "messages", channelId] as const,
 };
+
+/** Mentions asked for per page of the inbox (GEL-221). */
+export const MENTION_PAGE_SIZE = 30;
+
+/** The account's recent mentions, newest first, for the inbox (GEL-221).
+ * Read again each time the inbox shows them: a mention that came in or
+ * was read since counts at once. */
+export function useMentions(enabled: boolean) {
+  const userId = useSession((state) => state.user)?.id ?? "";
+  const generation = scopeGeneration();
+  return useInfiniteQuery({
+    queryKey: ["user", userId, generation, "mentions"] as const,
+    queryFn: ({ pageParam, signal }) =>
+      remote.listMentions(
+        { before: pageParam, limit: MENTION_PAGE_SIZE },
+        signal,
+      ),
+    initialPageParam: undefined as number | undefined,
+    getNextPageParam: (page) => page.next ?? undefined,
+    enabled: userId.length > 0 && enabled,
+    refetchOnMount: "always",
+    retry: false,
+  });
+}
 
 type Cache = InfiniteData<MessagePage, string | undefined>;
 
@@ -399,7 +423,7 @@ export type SendInput = {
   /** Sent alone: no text, no file. */
   gif?: GifPick;
   /** Answer this message of the channel. */
-  replyTo?: Message;
+  replyTo?: ReplyTarget;
 };
 
 function localAttachment(file: File): Attachment {
@@ -451,7 +475,8 @@ export async function sendMessageAttempt(
       files: input.gif ? [] : (input.files ?? []),
       uploadedIds: [],
       gif: input.gif,
-      reply: input.replyTo ? replyTo(input.replyTo) : undefined,
+      reply: input.replyTo ? replyTo(input.replyTo.message) : undefined,
+      replyMention: input.replyTo?.notify ?? true,
       createdAt: Date.now(),
       status: "sending",
       stage: input.files?.length && !input.gif ? "presign" : "bind",
@@ -585,7 +610,9 @@ async function deliver(attempt: SendAttempt): Promise<Message> {
       attempt.content,
       attempt.uploadedIds,
       attempt.gif,
-      attempt.reply?.id,
+      attempt.reply
+        ? { id: attempt.reply.id, mention: attempt.replyMention }
+        : undefined,
       attemptNonce(attempt.id),
       descriptions,
     );

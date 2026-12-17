@@ -11,7 +11,10 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { page } from "vitest/browser";
 import { cleanup, render } from "vitest-browser-react";
 
-import { useSession } from "../auth/store.ts";
+// From the session module, as the app has it before its first request:
+// voice/diagnostics.ts imports it late, and a request on the wire when the
+// API client takes its session from it reads as stale (GEL-630).
+import { useSession } from "../auth/session.ts";
 import "../components/ui/ui.css";
 import "../index.css";
 import type { OperatorInbox } from "./inbox.ts";

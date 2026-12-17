@@ -32,6 +32,21 @@ function editable(element: Element): boolean {
   );
 }
 
+/** A field with text in it: keys that select or move the caret there are
+ * its own. */
+export function holdsText(element: Element | null): boolean {
+  if (
+    element instanceof HTMLInputElement ||
+    element instanceof HTMLTextAreaElement
+  )
+    return element.value !== "";
+  return (
+    element instanceof HTMLElement &&
+    element.isContentEditable &&
+    element.textContent !== ""
+  );
+}
+
 function dialogOpen(doc: Document): boolean {
   try {
     return doc.querySelector("dialog:modal") !== null;

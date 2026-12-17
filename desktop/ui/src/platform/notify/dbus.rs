@@ -4,6 +4,7 @@
 //! clicks; the service's id per tag lets a newer message replace the older.
 
 use std::collections::HashMap;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Condvar, Mutex, mpsc};
 use std::time::Duration;
 
@@ -21,6 +22,8 @@ const APP_NAME: &str = "Gelabber";
 const CALL_TIMEOUT: Duration = Duration::from_secs(4);
 const ANSWER_WAIT: Duration = Duration::from_secs(4);
 const END_WAIT: Duration = Duration::from_secs(1);
+/// How often the service is asked whether it holds notifications back.
+const QUIET_EVERY: Duration = Duration::from_secs(10);
 
 enum Command {
     Show(Notice),
@@ -49,6 +52,8 @@ impl Shown {
 pub struct Backend {
     commands: Mutex<mpsc::Sender<Command>>,
     ready: Arc<(Mutex<Option<bool>>, Condvar)>,
+    /// The service's `Inhibited`, as last read.
+    quiet: Arc<AtomicBool>,
 }
 
 impl Backend {
@@ -57,6 +62,8 @@ impl Backend {
         let (tx, rx) = mpsc::channel();
         let ready: Arc<(Mutex<Option<bool>>, Condvar)> = Arc::default();
         let answer = ready.clone();
+        let quiet: Arc<AtomicBool> = Arc::default();
+        let held = quiet.clone();
         let spawned = std::thread::Builder::new()
             .name("gelabber-notify".into())
             .spawn(move || {
@@ -72,6 +79,7 @@ impl Backend {
                     Ok((conn, markup, actions)) => {
                         let shown = Arc::new(Mutex::new(Shown::default()));
                         listen(&conn, shown.clone(), report);
+                        watch_inhibited(&conn, held);
                         set(true);
                         work(&conn, markup, actions, &shown, rx);
                     }
@@ -90,6 +98,7 @@ impl Backend {
         Self {
             commands: Mutex::new(tx),
             ready,
+            quiet,
         }
     }
 
@@ -136,6 +145,10 @@ impl super::Backend for Backend {
         self.send(Command::Clear(done));
         let _ = closed.recv_timeout(END_WAIT * 2);
     }
+
+    fn quiet(&self) -> bool {
+        self.quiet.load(Ordering::Relaxed)
+    }
 }
 
 /// The connection and what the service can: markup bodies, actions.
@@ -156,6 +169,49 @@ fn connect(bus: Option<String>) -> Result<(Connection, bool, bool), String> {
         .map_err(|e| format!("no notification service: {e}"))?; // i18n-ok
     let can = |what: &str| capabilities.iter().any(|c| c == what);
     Ok((conn.clone(), can("body-markup"), can("actions")))
+}
+
+/// The service's `Inhibited` property (KDE Plasma's, among others): true
+/// while its Do Not Disturb holds notifications back. `None` where the
+/// service has no such property.
+fn inhibited(conn: &Connection) -> Option<bool> {
+    let reply = conn
+        .call_method(
+            Some(SERVICE),
+            PATH,
+            Some("org.freedesktop.DBus.Properties"),
+            "Get",
+            &(SERVICE, "Inhibited"),
+        )
+        .ok()?;
+    let value: zbus::zvariant::OwnedValue = reply.body().deserialize().ok()?;
+    bool::try_from(value).ok()
+}
+
+/// Reads `Inhibited` now, before the backend counts as ready, then every
+/// [`QUIET_EVERY`] on a thread of its own. A service without it, or one
+/// that stopped answering, counts as letting notifications through.
+fn watch_inhibited(conn: &Connection, quiet: Arc<AtomicBool>) {
+    let Some(held) = inhibited(conn) else {
+        return;
+    };
+    quiet.store(held, Ordering::Relaxed);
+    let conn = conn.clone();
+    let spawned = std::thread::Builder::new()
+        .name("gelabber-notify-quiet".into())
+        .spawn(move || {
+            loop {
+                std::thread::sleep(QUIET_EVERY);
+                let held = inhibited(&conn);
+                quiet.store(held == Some(true), Ordering::Relaxed);
+                if held.is_none() {
+                    return;
+                }
+            }
+        });
+    if let Err(e) = spawned {
+        tracing::warn!("notifications: {e}");
+    }
 }
 
 /// Clicks, activation tokens and closes, for the ids this app was given.
@@ -439,6 +495,8 @@ mod tests {
 
     struct Fake {
         calls: Mutex<mpsc::Sender<Call>>,
+        /// `Inhibited`; `None`: the service has no such property.
+        inhibited: Option<bool>,
     }
 
     #[zbus::interface(name = "org.freedesktop.Notifications")]
@@ -488,6 +546,12 @@ mod tests {
         fn close_notification(&self, id: u32) {
             self.calls.lock().unwrap().send(Call::Close(id)).unwrap();
         }
+
+        #[zbus(property)]
+        fn inhibited(&self) -> zbus::fdo::Result<bool> {
+            self.inhibited
+                .ok_or_else(|| zbus::fdo::Error::UnknownProperty("Inhibited".into()))
+        }
     }
 
     /// Waits until the backend's worker has done the commands sent before.
@@ -515,6 +579,14 @@ mod tests {
     }
 
     fn serve(address: &str, calls: mpsc::Sender<Call>) -> Connection {
+        serve_inhibited(address, calls, None)
+    }
+
+    fn serve_inhibited(
+        address: &str,
+        calls: mpsc::Sender<Call>,
+        inhibited: Option<bool>,
+    ) -> Connection {
         connection::Builder::address(address)
             .unwrap()
             .name(SERVICE)
@@ -523,6 +595,7 @@ mod tests {
                 PATH,
                 Fake {
                     calls: Mutex::new(calls),
+                    inhibited,
                 },
             )
             .unwrap()
@@ -558,6 +631,8 @@ mod tests {
             }),
         );
         assert!(backend.available());
+        // A service without `Inhibited` lets the app's cues play.
+        assert!(!backend.quiet());
         backend
             .show(notice("Anna · #allgemein", "<3 & mehr"))
             .unwrap();
@@ -682,6 +757,22 @@ mod tests {
                 activation: Some("token-1".into()),
             }
         );
+    }
+
+    /// GEL-247: the service's Do Not Disturb (`Inhibited`) quiets the
+    /// app's own cues; while it lets notifications through they play.
+    #[test]
+    fn the_services_do_not_disturb_quiets_the_cues() {
+        for held in [true, false] {
+            let Some((_daemon, address)) = private_bus(&format!("notify-inhibited-{held}")) else {
+                return gelabber_testing::missing("dbus-daemon");
+            };
+            let (calls, _called) = mpsc::channel();
+            let _service = serve_inhibited(&address, calls, Some(held));
+            let backend = Backend::start(Some(address), Arc::new(|_| {}));
+            assert!(backend.available());
+            assert_eq!(backend.quiet(), held);
+        }
     }
 
     #[test]

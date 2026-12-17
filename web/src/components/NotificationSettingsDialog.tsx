@@ -1,6 +1,9 @@
 // Notification level and mute of a server, a channel or a DM (issue #242),
-// opened by the bell in its header or from its row menu (RowMenu.tsx),
-// which has the quick choices. Every choice is saved at once.
+// and a server's voice push and Live notices, opened by the bell in its
+// header or from its row menu (RowMenu.tsx), which has the quick choices.
+// A server's also ignores `@everyone` and `@here` on request and lists its
+// channels with a setting of their own (GEL-207). Every choice is saved at
+// once.
 import { useState } from "react";
 
 import { ApiError } from "../api/client.ts";
@@ -14,9 +17,19 @@ import { RadioCard } from "./ui/RadioCard.tsx";
 import { Switch } from "./ui/Switch.tsx";
 import "./notificationSettings.css";
 import {
+  useChangeNotificationSetting,
+  useMuteClock,
+  useNotificationSettings,
+} from "../messages/notificationSettings.ts";
+import { isMuted, type NotifyLevel } from "../messages/notifyLevel.ts";
+import { useRawServer } from "../servers/queries.ts";
+import { channelTag } from "../servers/overview.ts";
+import { channelOrder } from "../servers/rows.ts";
+import {
   LEVELS,
   MUTES,
-  levelName,
+  inheritLabel,
+  levelHint,
   mutedLine,
   useNotificationActions,
 } from "./notificationActions.ts";
@@ -60,6 +73,9 @@ export function NotificationSettingsForm({
   const t = useT(notifications);
   const tc = useT(common);
   const actions = useNotificationActions(target);
+  const inherit = inheritLabel(target, actions.inherited);
+  // A server of its own, not the rail's tile of all direct messages.
+  const ownServer = target.scope === "server" && !target.allDms;
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -131,13 +147,11 @@ export function NotificationSettingsForm({
           <legend className="mb-1 text-sm font-semibold">
             {t("dialog.levelLegend")}
           </legend>
-          {target.serverId ? (
+          {inherit ? (
             <LevelOption
               name={target.id}
               checked={actions.isLevel(null)}
-              label={t("level.inherit", {
-                level: levelName(actions.inherited),
-              })}
+              label={inherit}
               onChange={() => void save(actions.setLevel(null))}
             />
           ) : null}
@@ -153,7 +167,28 @@ export function NotificationSettingsForm({
           ))}
         </fieldset>
       )}
-      {target.scope === "server" && !target.allDms ? (
+      {ownServer ? (
+        <section
+          aria-labelledby="notify-mentions"
+          className="flex flex-col gap-2"
+        >
+          <h3 id="notify-mentions" className="text-sm font-semibold">
+            {t("dialog.mentionsLegend")}
+          </h3>
+          <Switch
+            label={t("mentions.suppressEveryone")}
+            description={t("mentions.suppressEveryone.hint")}
+            checked={actions.suppressEveryone}
+            disabled={saving}
+            onChange={(event) =>
+              void save(
+                actions.setSuppressEveryone(event.currentTarget.checked),
+              )
+            }
+          />
+        </section>
+      ) : null}
+      {ownServer ? (
         <section aria-labelledby="notify-voice" className="flex flex-col gap-2">
           <h3 id="notify-voice" className="text-sm font-semibold">
             {t("dialog.voiceLegend")}
@@ -167,7 +202,28 @@ export function NotificationSettingsForm({
               void save(actions.setVoice(event.currentTarget.checked))
             }
           />
+          {/* Its own choice, whatever the level above (GEL-235). Before one
+              is made it shows what the account's switch and the level make
+              of it, and a click makes that the server's choice. */}
+          <Switch
+            id="notify-live"
+            label={t("live.notices")}
+            description={t("live.server.hint")}
+            checked={actions.live}
+            disabled={saving}
+            onChange={(event) =>
+              void save(actions.setLive(event.currentTarget.checked))
+            }
+          />
         </section>
+      ) : null}
+      {ownServer ? (
+        <OwnChannelSettings
+          serverId={target.id}
+          serverLevel={actions.own.level ?? actions.inherited}
+          saving={saving}
+          save={save}
+        />
       ) : null}
       {error ? (
         <p role="alert" className="ui-field-error">
@@ -181,6 +237,90 @@ export function NotificationSettingsForm({
         </GhostButton>
       </div>
     </div>
+  );
+}
+
+/** The server's channels that have a setting of their own (GEL-207), in
+ * the sidebar's order, each with what it is set to and a way back to the
+ * server's. Channels the member does not see are not in the server's
+ * detail, and so not listed. */
+function OwnChannelSettings({
+  serverId,
+  serverLevel,
+  saving,
+  save,
+}: {
+  serverId: string;
+  /** What a channel without its own level gets. */
+  serverLevel: NotifyLevel;
+  saving: boolean;
+  save: (next: Promise<unknown>) => Promise<void>;
+}) {
+  const t = useT(notifications);
+  const { data: settings } = useNotificationSettings();
+  const { data: server } = useRawServer(serverId);
+  const change = useChangeNotificationSetting();
+  const now = useMuteClock();
+  if (!server) return null;
+  const own = new Map(
+    (settings ?? [])
+      .filter((row) => row.scope === "channel")
+      .map((row) => [row.id, row]),
+  );
+  const rows = channelOrder(server).flatMap((channel) => {
+    const setting = own.get(channel.id);
+    return setting ? [{ channel, setting }] : [];
+  });
+  return (
+    <section aria-labelledby="notify-channels" className="flex flex-col gap-2">
+      <h3 id="notify-channels" className="text-sm font-semibold">
+        {t("dialog.channelsLegend")}
+      </h3>
+      {rows.length === 0 ? (
+        <p className="ui-hint">{t("channels.none")}</p>
+      ) : (
+        <ul className="notify-channels">
+          {rows.map(({ channel, setting }) => {
+            const name = channelTag(channel);
+            return (
+              <li key={channel.id} className="notify-channel">
+                <div className="flex min-w-0 flex-col">
+                  <span className="notify-channel-name">{name}</span>
+                  <span className="ui-hint">
+                    {levelHint(
+                      { scope: "channel", id: channel.id, name, serverId },
+                      setting.level,
+                      serverLevel,
+                    )}
+                  </span>
+                  {isMuted(setting, now) ? (
+                    <span className="ui-hint inline-flex items-center gap-1">
+                      <BellOffIcon size={14} />
+                      {mutedLine(setting.muted_until)}
+                    </span>
+                  ) : null}
+                </div>
+                <Button
+                  size="sm"
+                  disabled={saving}
+                  aria-label={t("channels.resetLabel", { name })}
+                  onClick={() =>
+                    void save(
+                      change("channel", channel.id, {
+                        level: null,
+                        muted: false,
+                      }),
+                    )
+                  }
+                >
+                  {t("channels.reset")}
+                </Button>
+              </li>
+            );
+          })}
+        </ul>
+      )}
+    </section>
   );
 }
 

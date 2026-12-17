@@ -373,6 +373,9 @@ enum Shape {
     Permissions,
     /// The listing's join mode, read by its label.
     JoinMode,
+    /// A server's default notification level (GEL-203), read by the
+    /// level's name.
+    NotifyLevel,
     /// A choice of the Safety section, read by its label (GEL-157): the
     /// waiting period in minutes, the account age in days.
     Minutes,
@@ -381,7 +384,7 @@ enum Shape {
 
 /// Each changed field's label and shape, in the order the lines show; a
 /// field missing here reads by its own name, after these.
-const FIELDS: [(&str, Text, Shape); 20] = [
+const FIELDS: [(&str, Text, Shape); 21] = [
     ("name", texts::audit_field_name, Shape::Value),
     ("color", texts::audit_field_color, Shape::Value),
     ("category", texts::audit_field_category, Shape::Value),
@@ -425,6 +428,11 @@ const FIELDS: [(&str, Text, Shape); 20] = [
         "min_account_age_days",
         texts::audit_field_min_account_age_days,
         Shape::Days,
+    ),
+    (
+        "default_notify_level",
+        texts::audit_field_default_notify_level,
+        Shape::NotifyLevel,
     ),
 ];
 
@@ -559,7 +567,7 @@ fn change_line(label: &str, shape: Shape, change: &AuditChange) -> String {
     let diff = match shape {
         Shape::Set => set(str::to_owned),
         Shape::Permissions => set(permission_label),
-        Shape::Value | Shape::JoinMode | Shape::Minutes | Shape::Days => None,
+        Shape::Value | Shape::JoinMode | Shape::NotifyLevel | Shape::Minutes | Shape::Days => None,
     };
     let amount = |v: &Option<AuditValue>| match v {
         Some(AuditValue::Other(n)) => n.as_u64().and_then(|n| u16::try_from(n).ok()),
@@ -567,6 +575,7 @@ fn change_line(label: &str, shape: Shape, change: &AuditChange) -> String {
     };
     let shown = |v: &Option<AuditValue>| match (shape, v) {
         (Shape::JoinMode, Some(AuditValue::Text(mode))) => join_mode_label(mode),
+        (Shape::NotifyLevel, Some(AuditValue::Text(level))) => notify_level_label(level),
         (Shape::Minutes, v) if let Some(name) = amount(v).and_then(super::safety::wait_name) => {
             name.to_owned()
         }
@@ -608,6 +617,16 @@ fn join_mode_label(mode: &str) -> String {
     match mode {
         "open" => texts::directory_join_open().to_owned(),
         "request" => texts::directory_join_request().to_owned(),
+        other => other.to_owned(),
+    }
+}
+
+/// "Alle Nachrichten" or "Nur @Erwähnungen"; an unknown level by its value.
+fn notify_level_label(level: &str) -> String {
+    use gelabber_i18n::notifications as levels;
+    match level {
+        "all" => levels::level_all().to_owned(),
+        "mentions" => levels::level_mentions().to_owned(),
         other => other.to_owned(),
     }
 }
@@ -744,6 +763,32 @@ mod tests {
                 ],
                 None
             )
+        );
+    }
+
+    /// GEL-203: the default notification level reads by the levels' names.
+    #[test]
+    fn a_default_level_change_reads_by_the_level_names() {
+        let _de = gelabber_i18n::on_this_thread(gelabber_i18n::Locale::De);
+        let e = entry(json!({
+            "action": "server.update",
+            "changes": {"default_notify_level": {"old": "all", "new": "mentions"}}
+        }));
+        assert_eq!(
+            lines(&e),
+            (
+                "Ada hat die Servereinstellungen geändert".into(),
+                vec![
+                    "Standard-Benachrichtigungen: Alle Nachrichten \u{2192} Nur @Erwähnungen"
+                        .into()
+                ],
+                None
+            )
+        );
+        let _en = gelabber_i18n::on_this_thread(gelabber_i18n::Locale::En);
+        assert_eq!(
+            describe(&e).changes,
+            ["Default notifications: All messages \u{2192} Only @mentions"]
         );
     }
 
@@ -947,11 +992,11 @@ mod tests {
             if (method, path) == ("GET", "/auth/session") {
                 return Some(Reply::json(json!({
                     "user": crate::app::testkit::lena(), "csrf_token": "csrf",
-                    "operator": false, "server_version": "0.20.0"
+                    "operator": false, "server_version": env!("CARGO_PKG_VERSION")
                 })));
             }
-            // A v0.20 server also answers the flags above (GEL-136); an
-            // error there would grow that section after the jump.
+            // The flags stand above the log (GEL-136); an error there would
+            // grow that section after the jump.
             if (method, path) == ("GET", &*format!("/servers/{HOME}/flags")) {
                 return Some(Reply::json(json!({"total": 0, "flags": []})));
             }

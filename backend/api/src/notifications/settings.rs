@@ -2,12 +2,18 @@
 //! and `PUT /api/channels/{id}/notification-settings`.
 //!
 //! A setting is stored as given: `level` NULL inherits (a channel its
-//! server's, a server or DM `all`). A mute is `muted` with an optional end
+//! server's, a server its default level, GEL-203; a DM `all`). A mute is `muted` with an optional end
 //! the server computes from `mute_minutes`, so a client clock cannot shorten
 //! or stretch it. A server's setting also holds `voice` (#616): a push when
-//! someone starts a call there, off unless asked for. A row that inherits,
-//! is not muted and asks for no voice push is deleted. Every change goes to
-//! the account's other sockets (`ns`), which fetch again.
+//! someone starts a call there, off unless asked for; `live` (GEL-235):
+//! whether a Live there is announced whatever the level, NULL leaving it to
+//! the level and the account's switch (`privacy`); and `suppress_everyone`
+//! (GEL-207): `@everyone` and `@here` count as a mention there only where
+//! the message also names the member personally (`names_personally`,
+//! migration 0084). A row that inherits, is not muted, asks for no voice
+//! push, makes no Live choice and ignores no crowd is deleted. Every change
+//! goes to the account's other sockets (`ns`), which fetch again; a change
+//! of a server's default level to every member's.
 
 use axum::{
     Router,
@@ -60,6 +66,11 @@ pub struct Setting {
     pub muted_until: Option<DateTime<Utc>>,
     /// A server's only: push when someone starts a call there.
     pub voice: bool,
+    /// A server's only: Lives there announced or not, whatever the level;
+    /// null for no choice of its own.
+    pub live: Option<bool>,
+    /// A server's only: `@everyone` and `@here` alone are no mention there.
+    pub suppress_everyone: bool,
 }
 
 #[derive(Deserialize)]
@@ -74,6 +85,12 @@ pub struct SettingBody {
     /// A server's only. Absent leaves it as it is.
     #[serde(default)]
     voice: Option<bool>,
+    /// A server's only. Absent or null leaves it as it is.
+    #[serde(default)]
+    live: Option<bool>,
+    /// A server's only. Absent leaves it as it is.
+    #[serde(default)]
+    suppress_everyone: Option<bool>,
 }
 
 async fn list(
@@ -82,7 +99,8 @@ async fn list(
 ) -> Result<Json<Vec<Setting>>, ApiError> {
     Ok(Json(
         sqlx::query_as(
-            "SELECT scope_kind AS scope, scope_id AS id, level, muted, muted_until, voice \
+            "SELECT scope_kind AS scope, scope_id AS id, level, muted, muted_until, voice, live, \
+                    suppress_everyone \
              FROM notification_settings WHERE user_id=$1 ORDER BY scope_kind, scope_id",
         )
         .bind(user.id)
@@ -133,16 +151,32 @@ async fn store(
             "voice", "invalid",
         )])));
     }
+    if body.live.is_some() && scope != "server" {
+        return Err(ApiError::Validation(FieldErrors::from([(
+            "live", "invalid",
+        )])));
+    }
+    if body.suppress_everyone == Some(true) && scope != "server" {
+        return Err(ApiError::Validation(FieldErrors::from([(
+            "suppress_everyone",
+            "invalid",
+        )])));
+    }
     let mut tx = state.db.begin().await?;
     let setting: Setting = sqlx::query_as(
         "INSERT INTO notification_settings
-             (user_id,scope_kind,scope_id,level,muted,muted_until,voice)
+             (user_id,scope_kind,scope_id,level,muted,muted_until,voice,live,suppress_everyone)
          VALUES ($1,$2,$3,$4,$5, CASE WHEN $5 AND $6::bigint IS NOT NULL
-             THEN now() + make_interval(mins => $6::int) END, COALESCE($7, false))
+             THEN now() + make_interval(mins => $6::int) END, COALESCE($7, false), $8,
+             COALESCE($9, false))
          ON CONFLICT (user_id,scope_kind,scope_id) DO UPDATE
          SET level=EXCLUDED.level, muted=EXCLUDED.muted, muted_until=EXCLUDED.muted_until,
-             voice=COALESCE($7, notification_settings.voice), updated_at=now()
-         RETURNING scope_kind AS scope, scope_id AS id, level, muted, muted_until, voice",
+             voice=COALESCE($7, notification_settings.voice),
+             live=COALESCE($8, notification_settings.live),
+             suppress_everyone=COALESCE($9, notification_settings.suppress_everyone),
+             updated_at=now()
+         RETURNING scope_kind AS scope, scope_id AS id, level, muted, muted_until, voice, live,
+             suppress_everyone",
     )
     .bind(user)
     .bind(scope)
@@ -151,10 +185,17 @@ async fn store(
     .bind(body.muted)
     .bind(body.mute_minutes)
     .bind(body.voice)
+    .bind(body.live)
+    .bind(body.suppress_everyone)
     .fetch_one(&mut *tx)
     .await?;
     // Nothing of its own left: the row goes, and the setting inherits.
-    if setting.level.is_none() && !setting.muted && !setting.voice {
+    if setting.level.is_none()
+        && !setting.muted
+        && !setting.voice
+        && setting.live.is_none()
+        && !setting.suppress_everyone
+    {
         sqlx::query(
             "DELETE FROM notification_settings WHERE user_id=$1 AND scope_kind=$2 AND scope_id=$3",
         )
@@ -173,4 +214,35 @@ async fn store(
         tracing::debug!(error = error.code(), "notification settings not announced");
     }
     Ok(Json(setting))
+}
+
+/// After a server's default level changed (GEL-203): every member's sockets
+/// fetch their settings and unread rows again, whose levels follow it. In
+/// the background, best effort, one frame per member.
+pub fn announce_server_default(state: &AppState, server: Uuid) {
+    let state = state.clone();
+    tokio::spawn(async move {
+        let members: Vec<Uuid> =
+            match sqlx::query_scalar("SELECT user_id FROM server_members WHERE server_id=$1")
+                .bind(server)
+                .fetch_all(&state.db)
+                .await
+            {
+                Ok(members) => members,
+                Err(error) => {
+                    tracing::warn!(%error, %server, "server default level not announced");
+                    return;
+                }
+            };
+        for user in members {
+            if let Err(error) = state
+                .gateway
+                .publish_user(user, &UserFrame::NotificationSettings)
+                .await
+            {
+                tracing::debug!(error = error.code(), "server default level not announced");
+                return;
+            }
+        }
+    });
 }

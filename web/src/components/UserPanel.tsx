@@ -17,7 +17,6 @@ import type { User } from "../auth/types.ts";
 import { usePresenceStore } from "../ws/live.ts";
 import {
   modeAt,
-  modeLabel,
   ownShown,
   usePresenceMode,
   type OwnPresence,
@@ -38,7 +37,7 @@ import { InlineStatus } from "./ui/InlineStatus.tsx";
 import { Input } from "./ui/Input.tsx";
 import { Popover } from "./ui/Popover.tsx";
 import { useInlineStatus } from "./ui/useInlineStatus.ts";
-import { ownPresence, panelSubtitle } from "./userPresence.ts";
+import { ownPresence, panelSubtitle, presenceLine } from "./userPresence.ts";
 import { useT } from "../i18n/catalog.ts";
 import { shell } from "../i18n/catalogs/shell.ts";
 import { common } from "../i18n/catalogs/common.ts";
@@ -60,6 +59,8 @@ export function UserPanel({ contextId }: { contextId?: string }) {
   // The mode you chose wins (#590): invisible shows as such, not offline.
   const mode = usePresenceMode((state) => modeAt(state));
   const presence = ownShown(mode, reported);
+  // "Nicht stören bis 18:30" while a mode with an end lasts.
+  const line = usePresenceMode((state) => presenceLine(presence, state));
   const profileButton = useRef<HTMLButtonElement>(null);
   // Shared, not this panel's own: it stays open when a loaded sidebar's
   // panel takes this one's place (accountMenu.ts).
@@ -99,7 +100,7 @@ export function UserPanel({ contextId }: { contextId?: string }) {
           </span>
           <span>
             <strong>{user.name}</strong>
-            <small>{panelSubtitle(presence, user.status_text)}</small>
+            <small>{panelSubtitle(line, user.status_text)}</small>
             {unread ? (
               <span className="sr-only">
                 {", "}
@@ -123,7 +124,7 @@ export function UserPanel({ contextId }: { contextId?: string }) {
           className="user-account-popover"
         >
           <div className="user-account" onKeyDown={moveInAccount}>
-            <StatusCard user={user} presence={presence} />
+            <StatusCard user={user} presence={presence} line={line} />
             <AccountMenu
               feedback={feedback}
               unread={unread}
@@ -282,12 +283,16 @@ export function AccountMenu({
 }
 
 /** The popover's top: who you are right now, and the status text to edit. */
-function StatusCard({ user, presence }: { user: User; presence: OwnPresence }) {
+function StatusCard({
+  user,
+  presence,
+  line,
+}: {
+  user: User;
+  presence: OwnPresence;
+  line: string;
+}) {
   const t = useT(shell);
-  // "Nicht stören bis 18:30" while a mode with an end lasts.
-  const chosen = usePresenceMode((state) =>
-    state.until !== null && modeAt(state) !== "auto" ? modeLabel(state) : null,
-  );
   const tc = useT(common);
   const [text, setText] = useState(user.status_text ?? "");
   const [error, setError] = useState<string | null>(null);
@@ -340,7 +345,7 @@ function StatusCard({ user, presence }: { user: User; presence: OwnPresence }) {
         />
         <span>
           <strong>{user.name}</strong>
-          <small>{chosen ?? t(`presence.${presence}`)}</small>
+          <small>{line}</small>
         </span>
       </div>
       <form className="user-status-card__form" onSubmit={onSubmit} noValidate>

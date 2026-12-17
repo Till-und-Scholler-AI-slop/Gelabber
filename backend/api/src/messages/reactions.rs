@@ -1,8 +1,12 @@
 //! Idempotent reactions use the same channel write lock/revision/outbox as edits.
 //! A vote that changes nothing keeps the revision; reactions raise no `c`
-//! events and no notifications. In a server, members with `manage_messages`
-//! remove other people's reactions too (GEL-149), on routes of their own.
-use std::{collections::HashMap, sync::OnceLock};
+//! events. In a server, members with `manage_messages` remove other people's
+//! reactions too (GEL-149), on routes of their own.
+//!
+//! A reaction that appears openly may notify the message's author (GEL-231,
+//! [`notify`]): by the author's `reaction_notices`, at most once per message
+//! in [`NOTICE_WINDOW`].
+use std::{collections::HashMap, sync::OnceLock, time::Duration};
 
 use axum::{
     Json, Router,
@@ -18,7 +22,11 @@ use crate::{
     AppState,
     auth::session::CurrentUser,
     error::{ApiError, FieldErrors},
-    gateway::{EventKind, delivery},
+    gateway::{
+        EventKind, delivery,
+        protocol::{ReactionNotice, UserFrame},
+    },
+    i18n::Locale,
     servers::{
         audit::{self, Action, Entry},
         permissions::Permission,
@@ -193,7 +201,7 @@ async fn mutate(
     }
     // Only the open change of an open reaction goes out.
     let announce = written == Some(false);
-    settle(
+    let message = settle(
         state,
         tx,
         &access,
@@ -202,7 +210,116 @@ async fn mutate(
         written.is_some(),
         announce,
     )
-    .await
+    .await?;
+    if add
+        && announce
+        && let Err(error) = notify(state, &message, user, emoji).await
+    {
+        tracing::debug!(error = error.code(), "reaction notice not sent");
+    }
+    Ok(message)
+}
+
+/// A message's author hears of reactions to it at most once in this long;
+/// the next notice counts the reactions in between.
+const NOTICE_WINDOW: Duration = Duration::from_secs(10 * 60);
+
+/// What [`notify`] needs to know of the author and the reactor, read when
+/// the author wants to hear of the reaction at all.
+#[derive(sqlx::FromRow)]
+struct Heard {
+    locale: Locale,
+    server: Option<Uuid>,
+    name: String,
+    avatar_url: Option<String>,
+    others: i64,
+}
+
+/// Tells the author of `message` that `reactor` just added `emoji` to it,
+/// on their sockets (`rx`) and by push. Not about their own reaction, not
+/// to an account deleted or disabled, not from someone they block, not
+/// where they no longer see the channel, muted it or its server, or set it
+/// to "nothing", and only where their `reaction_notices` asks for it: in
+/// DMs by default. The first reaction in [`NOTICE_WINDOW`] tells at once,
+/// the rest of the window stays quiet.
+async fn notify(
+    state: &AppState,
+    message: &Message,
+    reactor: Uuid,
+    emoji: &str,
+) -> Result<(), ApiError> {
+    let author = message.author.id;
+    let heard: Option<Heard> = sqlx::query_as(
+        "SELECT a.locale, c.server_id AS server, r.name, r.avatar_url,
+                (SELECT count(DISTINCT o.user_id) FROM message_reactions o
+                 WHERE o.message_id=$1 AND NOT o.sender_only
+                   AND o.user_id<>a.id AND o.user_id<>r.id
+                   AND NOT EXISTS (SELECT 1 FROM user_blocks b
+                                   WHERE b.blocker_id=a.id AND b.blocked_id=o.user_id)
+                ) AS others
+         FROM messages m
+         JOIN channels c ON c.id=m.channel_id
+         JOIN users a ON a.id=m.author_id
+         JOIN users r ON r.id=$2
+         LEFT JOIN notification_settings cs ON cs.user_id=a.id
+           AND cs.scope_kind='channel' AND cs.scope_id=c.id
+         LEFT JOIN notification_settings ss ON ss.user_id=a.id
+           AND ss.scope_kind='server' AND ss.scope_id=c.server_id
+         WHERE m.id=$1 AND a.id<>r.id
+           AND a.deleted_at IS NULL AND a.disabled_at IS NULL
+           AND (a.reaction_notices='all' OR (a.reaction_notices='dms' AND c.kind='dm'))
+           AND NOT EXISTS (SELECT 1 FROM user_blocks b
+                           WHERE b.blocker_id=a.id AND b.blocked_id=r.id)
+           AND CASE WHEN c.kind='dm' THEN EXISTS (
+                    SELECT 1 FROM channel_members cm
+                    WHERE cm.channel_id=c.id AND cm.user_id=a.id)
+               ELSE EXISTS (
+                    SELECT 1 FROM server_members sm
+                    JOIN servers s ON s.id=sm.server_id AND s.blocked_at IS NULL
+                    WHERE sm.server_id=c.server_id AND sm.user_id=a.id)
+                    AND channel_visible_to(c.id, a.id)
+               END
+           AND COALESCE(cs.level, ss.level, 'all')<>'none'
+           AND NOT (cs.muted IS TRUE AND (cs.muted_until IS NULL OR cs.muted_until>now()))
+           AND NOT (ss.muted IS TRUE AND (ss.muted_until IS NULL OR ss.muted_until>now()))",
+    )
+    .bind(message.id)
+    .bind(reactor)
+    .fetch_optional(&state.db)
+    .await?;
+    let Some(heard) = heard else {
+        return Ok(());
+    };
+    if state
+        .limiter
+        .hit("push-reaction", &message.id.to_string(), 1, NOTICE_WINDOW)
+        .is_err()
+    {
+        return Ok(());
+    }
+    let notice = ReactionNotice {
+        message: message.id,
+        channel: message.channel_id,
+        server: heard.server,
+        emoji: emoji.to_owned(),
+        from: super::Author {
+            id: reactor,
+            name: heard.name,
+            avatar_url: heard.avatar_url,
+        },
+        others: heard.others,
+        excerpt: crate::push::excerpt(state, message, heard.server, heard.locale).await?,
+        at: chrono::Utc::now(),
+    };
+    if let Err(error) = state
+        .gateway
+        .publish_user(author, &UserFrame::Reaction(notice.clone()))
+        .await
+    {
+        tracing::debug!(error = error.code(), "reaction notice not announced");
+    }
+    crate::push::reaction::announce(state, author, notice);
+    Ok(())
 }
 
 /// A moderator takes `emoji` off message `id` in a server: the reaction of

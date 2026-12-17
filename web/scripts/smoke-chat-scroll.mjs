@@ -89,6 +89,9 @@ const server = {
   permissions,
   member_permissions: permissions,
   blocked: false,
+  timeout_until: null,
+  waiting_until: null,
+  joins_pause: null,
 };
 const person = (userId, name) => ({ id: userId, name, avatar_url: null });
 /** A member as `GET /api/servers/{id}` lists them. */
@@ -184,10 +187,14 @@ function answer(path, method, unread) {
   if (path === "/api/messages/unread") return unread ? [unread] : [];
   if (
     path === "/api/dms" ||
+    path === "/api/dms/requests" ||
     path === "/api/notification-settings" ||
     path === "/api/users/me/blocks"
   )
     return [];
+  // The DM button counts the requests that wait (GEL-242).
+  if (path === "/api/friends")
+    return { friends: [], incoming: [], outgoing: [] };
   if (path === "/api/me/themes")
     return { version: 1, revision: 1, active: "dark", customThemes: [] };
   if (path.endsWith("/read") || method !== "GET")

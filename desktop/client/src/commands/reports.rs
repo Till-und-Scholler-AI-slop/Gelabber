@@ -8,21 +8,13 @@ use crate::models::*;
 use crate::store::{Notice, OpState};
 
 impl Client {
-    /// Whether the server has flags and report notices (v0.20). Serves
-    /// v0.19 servers; remove in v0.21.
-    fn takes_flags(&self) -> bool {
-        self.http()
-            .server_version()
-            .is_some_and(|v| crate::version::at_least(&v, 0, 20))
-    }
-
     /// Seeds a server's open-flag count from `GET /servers/{id}/flags`
     /// once, for a flag moderator; `fl` keeps it from there. Progress in
     /// `ops["flags:{server}"]`. A count a frame set first stays.
     pub fn load_flag_count(&self, server: Uuid) {
         let key = format!("flags:{server}");
         let asked = self.with_state(|s| s.flags.contains_key(&server) || s.op(&key).is_some());
-        if asked || !self.takes_flags() {
+        if asked {
             return;
         }
         self.write(|s| s.ops.insert(key.clone(), OpState::Pending));
@@ -68,9 +60,6 @@ impl Client {
     /// `GET /api/report-notices` into `State::report_notices`: at the
     /// start and in every recovery. A failed read keeps what was there.
     pub(crate) fn load_report_notices(&self) {
-        if !self.takes_flags() {
-            return;
-        }
         let http = self.http().clone();
         let epoch = self.epoch();
         let this = self.clone();

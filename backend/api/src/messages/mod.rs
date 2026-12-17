@@ -44,6 +44,7 @@ macro_rules! message_columns {
     };
 }
 
+mod inbox;
 pub mod mentions;
 pub mod reactions;
 pub mod replies;
@@ -67,6 +68,7 @@ use crate::attachments::{self, Attachment};
 use crate::auth::session::CurrentUser;
 use crate::auth::user::User;
 use crate::error::{ApiError, FieldErrors};
+use crate::gateway::protocol::{RequestEvent, RequestNotice, UserFrame};
 use crate::gateway::{EventDraft, EventKind, delivery};
 use crate::gifs::{self, Gif, GifPick};
 use crate::json::Body;
@@ -94,9 +96,10 @@ pub fn router() -> Router<AppState> {
         )
         .route("/api/messages/{id}/previews", delete(suppress_previews))
         .merge(workflows::router())
+        .merge(inbox::router())
 }
 
-#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct Author {
     pub id: Uuid,
     pub name: String,
@@ -156,6 +159,11 @@ pub struct Message {
     /// links still in it show ([`previews::own_text_only`]).
     #[serde(skip)]
     pub own_text: bool,
+    /// On an edit's answer and event only: the people of a server channel
+    /// the edit mentions by name or role for the first time (GEL-217).
+    /// They hear of it as of a new message that mentions them.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub mentioned_now: Vec<Uuid>,
 }
 
 /// The answer to a send or an edit: the message, and the instance caps
@@ -235,6 +243,7 @@ impl From<MessageRow> for Message {
             sender_only: row.sender_only,
             own_descriptions: row.own_descriptions.map(|own| own.0),
             own_text: row.own_text,
+            mentioned_now: Vec::new(),
         }
     }
 }
@@ -322,6 +331,7 @@ impl MessageInsert {
             sender_only: false,
             own_descriptions: self.own_descriptions.map(|own| own.0),
             own_text: false,
+            mentioned_now: Vec::new(),
         }
     }
 }
@@ -341,6 +351,10 @@ pub struct CreateBody {
     /// Answer this message of the same channel.
     #[serde(default)]
     pub reply_to: Option<Uuid>,
+    /// The reply mentions the original's author (GEL-228); left out, it
+    /// does, as for clients from before.
+    #[serde(default)]
+    pub reply_mention: Option<bool>,
     /// The client's id for this send attempt, echoed back as `nonce`.
     #[serde(default)]
     pub nonce: Option<Uuid>,
@@ -511,6 +525,13 @@ async fn send_message(
             )])));
         }
     }
+    let reply_mention = body.reply_mention.unwrap_or(true);
+    let replied = match body.reply_to {
+        Some(id) if reply_mention => {
+            replies::mentioned_author(&state.db, channel_id, id, access.history_from()).await?
+        }
+        _ => None,
+    };
     // After the uploads check: a send that fails on its files does not use
     // up an `@everyone` of the limit.
     let mentioned = match mentions::resolve(
@@ -519,6 +540,7 @@ async fn send_message(
         user.id,
         &content,
         mentions::Granted::default(),
+        replied,
     )
     .await
     {
@@ -562,8 +584,8 @@ async fn send_message(
         other => other,
     };
     let row = sqlx::query_as::<_, MessageInsert>(
-        "INSERT INTO messages (channel_id, author_id, content, gif, mentions, mentions_everyone, reply_to, here_users, sender_only, hidden_mentions, client_nonce, mention_roles) \
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12) \
+        "INSERT INTO messages (channel_id, author_id, content, gif, mentions, mentions_everyone, reply_to, here_users, sender_only, hidden_mentions, client_nonce, mention_roles, reply_mention) \
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13) \
          RETURNING id, channel_id, content, created_at, edited_at, revision, created_order, gif, mentions, hidden_mentions, mentions_everyone, mention_roles",
     )
     .bind(channel_id)
@@ -578,6 +600,7 @@ async fn send_message(
     .bind(&mentioned.hidden)
     .bind(body.nonce)
     .bind(&mentioned.roles)
+    .bind(reply_to.is_some() && reply_mention)
     .fetch_one(&mut *tx)
     .await?;
     let bound =
@@ -646,12 +669,15 @@ async fn send_message(
                 );
             }
             if !silent {
-                crate::dms::publish(
-                    &state,
-                    to,
-                    crate::gateway::protocol::UserFrame::MessageRequests,
-                )
-                .await;
+                // The first message is news, as its push is (GEL-242).
+                let n = announce.then(|| {
+                    RequestNotice::new(
+                        RequestEvent::Incoming,
+                        crate::friends::Person::from(&user),
+                        Some(channel_id),
+                    )
+                });
+                crate::dms::publish(&state, to, UserFrame::MessageRequests { n }).await;
             }
         }
     }
@@ -795,16 +821,39 @@ async fn update_message(
     // An edit names its mentions anew. Only a mention still unread counts:
     // one added to a message the user has read stays read.
     // What everyone reads, also where the author reads their own (GEL-21).
-    let (here_users, hidden, shared): (Option<Vec<Uuid>>, Vec<Uuid>, String) =
-        sqlx::query_as("SELECT here_users, hidden_mentions, content FROM messages WHERE id = $1")
-            .bind(message_id)
-            .fetch_optional(&state.db)
-            .await?
-            .unwrap_or_default();
+    let (here_users, hidden, shared, reply_to, reply_mention): (
+        Option<Vec<Uuid>>,
+        Vec<Uuid>,
+        String,
+        Option<Uuid>,
+        bool,
+    ) = sqlx::query_as(
+        "SELECT here_users, hidden_mentions, content, reply_to, reply_mention \
+         FROM messages WHERE id = $1",
+    )
+    .bind(message_id)
+    .fetch_optional(&state.db)
+    .await?
+    .unwrap_or_default();
+    // The reply keeps mentioning the original's author (GEL-228).
+    let replied = match reply_to {
+        Some(id) if reply_mention => {
+            replies::mentioned_author(&state.db, current.channel_id, id, access.history_from())
+                .await?
+        }
+        _ => None,
+    };
+    // Whom the reply reached is not `@here`'s (`Granted::of`).
+    let earlier: Vec<Uuid> = current
+        .mentions
+        .iter()
+        .filter(|id| Some(**id) != replied)
+        .copied()
+        .collect();
     let granted = mentions::Granted::of(
         &shared,
         current.mention_everyone,
-        &current.mentions,
+        &earlier,
         here_users.as_deref(),
         &hidden,
     );
@@ -821,7 +870,7 @@ async fn update_message(
         )
         .await?;
     }
-    let mentioned = mentions::resolve(&state, &access, user.id, &content, granted).await?;
+    let mentioned = mentions::resolve(&state, &access, user.id, &content, granted, replied).await?;
     let mut tx = state.db.begin().await?;
     let access = lock_access(&mut tx, current.channel_id, user.id).await?;
     access.require_send()?;
@@ -852,6 +901,23 @@ async fn update_message(
         .await
         .map(|message| Json(message).into_response());
     }
+    // GEL-217: whom the edit mentions for the first time. Locked, so two
+    // edits at once cannot both announce the same mention.
+    let mentioned_now = match access {
+        MessagingChannel::Server { .. } => {
+            let before: Vec<Uuid> = sqlx::query_scalar(
+                "SELECT announced_mentions || mentions || hidden_mentions \
+                 FROM messages WHERE id = $1 FOR UPDATE",
+            )
+            .bind(message_id)
+            .fetch_optional(&mut *tx)
+            .await?
+            .ok_or(ApiError::NotFound)?;
+            mentioned.named_anew(&content, &before)
+        }
+        // Every message of a DM is meant for the other side already.
+        MessagingChannel::Dm { .. } => Vec::new(),
+    };
     // Only a new text marks the message edited; alt texts alone do not.
     // The text is everyone's now, also for an author who kept their own
     // (GEL-21), and so are the alt texts it sets. New is measured against
@@ -862,6 +928,7 @@ async fn update_message(
                  THEN now() ELSE edited_at END, \
              mentions = $3, mentions_everyone = $4, here_users = $5, hidden_mentions = $6, \
              mention_roles = $8, \
+             announced_mentions = ARRAY(SELECT DISTINCT unnest(announced_mentions || mentions || hidden_mentions)), \
              sender_only_content = NULL, sender_only_edited_at = NULL, \
              sender_only_descriptions = NULLIF(sender_only_descriptions - $7::text[], '{}'::jsonb) \
          WHERE id = $1 \
@@ -898,6 +965,7 @@ async fn update_message(
     attachments::describe(&mut tx, message_id, &descriptions).await?;
     let mut message = row.into_message(&user);
     message.sender_only = current.sender_only;
+    message.mentioned_now = mentioned_now;
     // Read under the lock: a concurrent alt edit may have changed others.
     message.attach(attachments::for_message(&mut *tx, message_id).await?);
     persist_event(
@@ -912,6 +980,9 @@ async fn update_message(
     reactions::populate_for(&mut tx, &mut message, Some(user.id)).await?;
     tx.commit().await?;
     delivery::wake(&state);
+    if let MessagingChannel::Server { member, .. } = &access {
+        crate::push::announce_mentions(&state, &message, member.server.id);
+    }
     if !suppressed && access.embeds_links() {
         previews::enqueue(
             &state,
@@ -1172,6 +1243,9 @@ struct Deleted {
     author_name: String,
     mentions_everyone: bool,
     mentioned: Vec<Uuid>,
+    content: String,
+    mention_roles: Vec<Uuid>,
+    reply_to: Option<Uuid>,
     /// Some push of it may still be shown ([`crate::push::recall`]).
     pushed: bool,
 }
@@ -1208,6 +1282,7 @@ pub(crate) async fn delete_recent_in_server(
                  WHERE channel_id = $1 AND author_id = $2 AND created_at >= $3 LIMIT $4) \
              RETURNING m.id, m.created_at, m.sender_only, u.name AS author_name, \
                  m.mentions_everyone, m.mentions || m.hidden_mentions AS mentioned, \
+                 m.content, m.mention_roles, m.reply_to, \
                  EXISTS (SELECT 1 FROM push_receipts r WHERE r.message_id = m.id) AS pushed",
         )
         .bind(channel)
@@ -1242,6 +1317,9 @@ pub(crate) async fn delete_recent_in_server(
                 author_name: message.author_name,
                 mention_everyone: message.mentions_everyone,
                 mentioned: message.mentioned,
+                content: message.content,
+                mention_roles: message.mention_roles,
+                reply_to: message.reply_to,
             };
             crate::push::recall(state, recalled, Some(server));
         }
@@ -1573,7 +1651,7 @@ pub(crate) async fn attachments_ready(state: &AppState, message_id: Uuid) -> Res
 pub(crate) enum MessagingChannel {
     /// The caller is a member who sees the channel ([`Membership::sees`]).
     Server {
-        member: Membership,
+        member: Box<Membership>,
         channel: channel::Channel,
     },
     Dm {
@@ -1681,7 +1759,10 @@ fn server_channel(
     channel: channel::Channel,
 ) -> Result<MessagingChannel, ApiError> {
     if member.sees(&channel) {
-        Ok(MessagingChannel::Server { member, channel })
+        Ok(MessagingChannel::Server {
+            member: Box::new(member),
+            channel,
+        })
     } else {
         Err(ApiError::NotFound)
     }

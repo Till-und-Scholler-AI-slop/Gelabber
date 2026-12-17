@@ -18,7 +18,8 @@ use std::sync::Arc;
 
 use egui::{Color32, Id, Rect, Sense, Ui, UiBuilder, pos2, vec2};
 use gelabber_client::{
-    ApiError, Ban, Invite, OpState, Permission, Role, Server, ServerDetail, ServerPatch,
+    ApiError, Ban, Invite, NotificationLevel, OpState, Permission, Role, Server, ServerDetail,
+    ServerPatch,
 };
 use gelabber_i18n::{Text, common, server_settings as texts};
 use parking_lot::Mutex;
@@ -200,6 +201,8 @@ struct State {
     name_errors: FormErrors,
     name_status: Status,
     saving_name: bool,
+    /// The default notification level picked, shown while its save runs.
+    notify_pick: Option<NotificationLevel>,
     icon_status: Status,
     icon: Load<gelabber_client::Server>,
     icon_removing: bool,
@@ -419,12 +422,6 @@ pub fn page(ui: &mut Ui, app: &mut AppCtx, server: Uuid) {
     if app.client.with_state(|s| s.previewing(server)) {
         shown.retain(|id| *id != "gefahrenzone");
     }
-    let safety_served = safety::served(app.client.http().server_version().as_deref());
-    // Sicherheit (GEL-154) and the audit log (GEL-140) came with v0.20.
-    if !safety_served {
-        // Flags came with v0.20 as well (remove in v0.21).
-        shown.retain(|id| !matches!(*id, "sicherheit" | "protokoll" | "gemeldet"));
-    }
     let shows = |id: &str| shown.contains(&id);
     let languages = if directory_on && shows("verzeichnis") {
         crate::screens::discover::languages(&ctx, app)
@@ -440,11 +437,7 @@ pub fn page(ui: &mut Ui, app: &mut AppCtx, server: Uuid) {
         shows("sperren"),
     );
     // How members joined: for who sees the bans, the same right (GEL-166).
-    let version = app.client.http().server_version();
-    // A v0.19 server has no such list (remove in v0.21).
-    let joins =
-        shows("sperren") && version.is_some_and(|v| gelabber_client::version::at_least(&v, 0, 20));
-    members::poll_joins(app, &mut s.members, &detail, joins);
+    members::poll_joins(app, &mut s.members, &detail, shows("sperren"));
     let mut banned = s.members.bulk.poll(ui, app, &detail);
     roles::confirm_answers(ui, app, &mut s.roles, &detail);
     roles::poll(ui, app, &mut s.roles, &detail);
@@ -478,13 +471,7 @@ pub fn page(ui: &mut Ui, app: &mut AppCtx, server: Uuid) {
             .find(|(b, ..)| *b == id)
             .and_then(|(_, n, said)| Some(((*n)?, *said)))
     };
-    safety::poll_loads(
-        ui,
-        app,
-        &mut s.safety,
-        server,
-        safety_served && (manage || moderate || owner),
-    );
+    safety::poll_loads(ui, app, &mut s.safety, server, manage || moderate || owner);
 
     // The anchor row: sticky at the top of the page's scroller, as the web's
     // `.server-settings-nav` in `.settings-scroll`, so a scroll offset, a
@@ -1201,7 +1188,7 @@ fn general(ui: &mut Ui, app: &mut AppCtx, s: &mut State, detail: &ServerDetail) 
                         id,
                         ServerPatch {
                             name: Some(name.clone()),
-                            member_permissions: None,
+                            ..Default::default()
                         },
                     );
                 }
@@ -1209,7 +1196,58 @@ fn general(ui: &mut Ui, app: &mut AppCtx, s: &mut State, detail: &ServerDetail) 
         }
         // The web form has no form ref, so focus stays where it was.
         s.name_errors.focus = None;
+        ui.add_space(crate::theme::space::S5);
+        default_notifications(ui, app, s, &detail.server);
     });
+}
+
+/// The level members without their own setting for this server get
+/// (GEL-203), saved as it is picked; a failure is the toast of a server
+/// that was not saved, and the saved level shows again.
+fn default_notifications(ui: &mut Ui, app: &mut AppCtx, s: &mut State, server: &Server) {
+    use gelabber_i18n::notifications as levels;
+    let c = Theme::of(ui.ctx()).c;
+    let op = format!("default_notify_level:{}", server.id);
+    let saving = app
+        .client
+        .with_state(|st| matches!(st.op(&op), Some(OpState::Pending)));
+    if !saving {
+        s.notify_pick = None;
+    }
+    let shown = s.notify_pick.unwrap_or_else(|| server.default_level());
+    let line = crate::widgets::field::layout_unit(text::UI.line_px());
+    controls::paint(
+        ui,
+        ui.cursor().min,
+        texts::general_notify_label(),
+        text::UI,
+        c.text,
+    );
+    ui.add_space(line + crate::theme::space::S1_5);
+    let w = ui.available_width();
+    controls::paragraph(ui, texts::general_notify_hint(), text::META, c.muted, w);
+    ui.add_space(crate::theme::space::S2);
+    let disabled = saving || !server.can(Permission::ManageServer);
+    let choices = [
+        (NotificationLevel::All, levels::level_all()),
+        (NotificationLevel::Mentions, levels::level_mentions()),
+    ];
+    for (i, (level, label)) in choices.into_iter().enumerate() {
+        if i > 0 {
+            ui.add_space(crate::theme::space::S2);
+        }
+        // The notification dialog's card, as Beitritt in Verzeichnis.
+        if crate::screens::shell::overlays::notify::radio_card(
+            ui,
+            label,
+            None,
+            shown == level,
+            disabled,
+        ) {
+            s.notify_pick = Some(level);
+            app.client.set_default_notify_level(server.id, level);
+        }
+    }
 }
 
 fn list_top(ui: &mut Ui) {
@@ -1543,15 +1581,13 @@ fn bans(ui: &mut Ui, app: &mut AppCtx, s: &mut State, manage: bool) {
 
 /// Under a banned account's name: when, by whom and why (GEL-118).
 fn ban_line(ban: &gelabber_client::Ban) -> String {
-    let by = match (&ban.banned_by_name, ban.banned_by) {
-        (Some(name), _) => Some(texts::bans_banned_by(name)),
-        (None, None) => Some(texts::bans_deleted_account().to_owned()),
-        // A v0.19 server names no one (remove in v0.21).
-        (None, Some(_)) => None,
+    let by = match &ban.banned_by_name {
+        Some(name) => texts::bans_banned_by(name),
+        None => texts::bans_deleted_account().to_owned(),
     };
     let reason = ban.reason.as_deref().map(texts::bans_reason);
-    std::iter::once(crate::rules::format_day(ban.banned_at))
-        .chain(by)
+    [crate::rules::format_day(ban.banned_at), by]
+        .into_iter()
         .chain(reason)
         .collect::<Vec<_>>()
         .join(" · ")
@@ -1954,8 +1990,7 @@ mod tests {
     }
 
     /// A ban list row says when, by whom and why (GEL-118): a deleted
-    /// issuer reads as one, a ban without a reason names none, and a v0.19
-    /// server, which names no issuer, gets no "Gesperrt von".
+    /// issuer reads as one, and a ban without a reason names none.
     #[test]
     fn a_ban_row_says_when_by_whom_and_why() {
         use crate::app::testkit::{FakeApi, HOME, LENA, Reply, launcher, wait_for_label};
@@ -1975,11 +2010,6 @@ mod tests {
                         "user_id": "00000000-0000-4000-8000-000000000043", "name": "Mia",
                         "avatar_url": null, "banned_by": null, "banned_by_name": null,
                         "banned_at": "2026-03-04T12:00:00Z", "reason": null
-                    },
-                    {
-                        "user_id": "00000000-0000-4000-8000-000000000044", "name": "Tom",
-                        "avatar_url": null, "banned_by": LENA,
-                        "banned_at": "2026-05-06T12:00:00Z"
                     }
                 ])));
             }
@@ -1994,7 +2024,6 @@ mod tests {
             "2. Januar 2026 · Gesperrt von Lena · Grund: Spam im Chat",
         );
         harness.get_by_label("4. März 2026 · Gesperrt von einem gelöschten Konto");
-        harness.get_by_label("6. Mai 2026");
     }
 
     /// The ban list is fetched after the ban, not beside it.
@@ -2172,7 +2201,7 @@ mod tests {
                 ("GET", "/auth/session") => {
                     return Some(Reply::json(json!({
                         "user": crate::app::testkit::lena(), "csrf_token": "csrf",
-                        "operator": false, "server_version": "0.20.0"
+                        "operator": false, "server_version": env!("CARGO_PKG_VERSION")
                     })));
                 }
                 ("PUT", p) if p == timeout => {
@@ -2256,23 +2285,18 @@ mod tests {
         });
     }
 
-    /// Wohnzimmer with Jonas, on a server of `version` with its gateway:
-    /// Lena created it, Jonas came with abc123, and Kai, once `kai` is
-    /// set, through a join request. `asked` counts the joins asked for.
+    /// Wohnzimmer with Jonas and its gateway: Lena created it, Jonas came with
+    /// abc123, and Kai, once `kai` is set, through a join request. `asked`
+    /// counts the joins asked for.
     fn with_joins(
-        version: &'static str,
         asked: std::sync::Arc<std::sync::atomic::AtomicUsize>,
         kai: std::sync::Arc<std::sync::atomic::AtomicBool>,
     ) -> crate::app::testkit::FakeApi {
-        use crate::app::testkit::{FakeApi, HOME, LENA, Reply, lena};
+        use crate::app::testkit::{FakeApi, HOME, LENA, Reply};
         use serde_json::json;
         use std::sync::atomic::Ordering;
         let inner = with_jonas(std::sync::Arc::default(), std::sync::Arc::default());
         FakeApi::with_gateway(true, move |method, path, body| match (method, path) {
-            ("GET", "/auth/session") => Some(Reply::json(json!({
-                "user": lena(), "csrf_token": "csrf", "operator": false,
-                "server_version": version
-            }))),
             ("GET", p) if p == format!("/servers/{HOME}/members/joins") => {
                 asked.fetch_add(1, Ordering::SeqCst);
                 let mut list = vec![
@@ -2311,8 +2335,8 @@ mod tests {
         })
     }
 
-    /// A moderator on a v0.20 server sees on each row how the member
-    /// joined, and the page asks again once someone joins (GEL-166).
+    /// A moderator sees on each row how the member joined, and the page asks
+    /// again once someone joins (GEL-166).
     #[test]
     fn moderators_see_how_members_joined_and_follow_a_join() {
         use crate::app::testkit::{EPOCH, HOME, launcher, wait_for, wait_for_label};
@@ -2321,7 +2345,7 @@ mod tests {
         let _config = crate::platform::paths::testing::TempConfig::new("member-joins");
         let asked = std::sync::Arc::<std::sync::atomic::AtomicUsize>::default();
         let kai = std::sync::Arc::<std::sync::atomic::AtomicBool>::default();
-        let api = with_joins("0.20.0", asked.clone(), kai.clone());
+        let api = with_joins(asked.clone(), kai.clone());
         let mut harness = launcher(&api, &format!("/s/{HOME}/settings"));
         wait_for_label(&mut harness, "Einladung abc123 von Lena");
         wait_for_label(&mut harness, "Hat den Server erstellt");
@@ -2338,7 +2362,7 @@ mod tests {
             "{dates:?}"
         );
         assert_eq!(asked.load(Ordering::SeqCst), 1);
-        // A v0.20 server prunes (GEL-126).
+        // A moderator may prune too (GEL-126).
         assert!(
             harness
                 .query_by_label("Inaktive Mitglieder entfernen…")
@@ -2354,34 +2378,6 @@ mod tests {
         }));
         wait_for_label(&mut harness, "Beitrittsanfrage");
         assert_eq!(asked.load(Ordering::SeqCst), 2);
-    }
-
-    /// A v0.19 server has no join list and no prune: the page does not ask
-    /// for the list, the rows show only the date, and there is no "Inaktive
-    /// Mitglieder entfernen…".
-    #[test]
-    fn an_older_server_is_not_asked_how_members_joined() {
-        use crate::app::testkit::{HOME, launcher, wait_for};
-        use egui_kittest::kittest::Queryable;
-        use std::sync::atomic::Ordering;
-        let _config = crate::platform::paths::testing::TempConfig::new("member-joins-old");
-        let asked = std::sync::Arc::<std::sync::atomic::AtomicUsize>::default();
-        let api = with_joins("0.19.0", asked.clone(), std::sync::Arc::default());
-        let mut harness = launcher(&api, &format!("/s/{HOME}/settings"));
-        wait_for(&mut harness, "the ban list and the join dates", |h| {
-            banned_users(&h.ctx).is_some()
-                && h.query_all(egui_kittest::kittest::By::new().label_contains("Beigetreten am"))
-                    .count()
-                    == 2
-        });
-        assert_eq!(asked.load(Ordering::SeqCst), 0);
-        assert!(harness.query_by_label("Hat den Server erstellt").is_none());
-        // Nor can it prune (GEL-126): no button whose count would 404.
-        assert!(
-            harness
-                .query_by_label("Inaktive Mitglieder entfernen…")
-                .is_none()
-        );
     }
 
     /// "Neuen Link erstellen" opens the shell's invite dialog: it asks for
@@ -2564,12 +2560,12 @@ mod tests {
         let _config = crate::platform::paths::testing::TempConfig::new("roles-administrator");
         let log = Log::default();
         let roles_api = with_roles(log.clone());
-        // A v0.19 server: it has "Einladen" (GEL-327).
+        // The server of this version: no notice about its age covers the page.
         let api = FakeApi::start(true, move |method, path, body| {
             if (method, path) == ("GET", "/auth/session") {
                 return Some(crate::app::testkit::Reply::json(serde_json::json!({
                     "user": crate::app::testkit::lena(), "csrf_token": "csrf",
-                    "operator": false, "server_version": "0.19.0"
+                    "operator": false, "server_version": env!("CARGO_PKG_VERSION")
                 })));
             }
             roles_api(method, path, body)
@@ -3325,7 +3321,7 @@ mod tests {
             if (method, path) == ("GET", "/auth/session") {
                 return Some(Reply::json(serde_json::json!({
                     "user": crate::app::testkit::lena(), "csrf_token": "csrf",
-                    "operator": false, "server_version": "0.20.0"
+                    "operator": false, "server_version": env!("CARGO_PKG_VERSION")
                 })));
             }
             if path == format!("/servers/{HOME}/safety") {
@@ -3368,6 +3364,49 @@ mod tests {
         );
     }
 
+    /// GEL-203: Allgemein holds the server's default notification level,
+    /// saved as it is picked and shown as the server answered.
+    #[test]
+    fn the_default_notification_level_is_saved_as_picked() {
+        use crate::app::testkit::{FakeApi, HOME, Reply, click, launcher, wait_for, workspace};
+        use egui::accesskit::Toggled;
+        use egui_kittest::kittest::{NodeT, Queryable};
+        let _config = crate::platform::paths::testing::TempConfig::new("server-settings-notify");
+        let log = Log::default();
+        let seen = log.clone();
+        let api = FakeApi::start(true, move |method, path, body| {
+            if (method, path) == ("PATCH", format!("/servers/{HOME}").as_str()) {
+                seen.lock().push((method.into(), path.into(), body.into()));
+                let mut server = workspace("GET", "/servers")?.body[0].clone();
+                server["default_notify_level"] = "mentions".into();
+                return Some(Reply::json(server));
+            }
+            workspace(method, path)
+        });
+        let mut harness = launcher(&api, &format!("/s/{HOME}/settings"));
+        let toggled = |h: &egui_kittest::Harness<'_, crate::setup::Launcher>, label: &str| {
+            h.query_by_label(label)
+                .and_then(|n| n.accesskit_node().toggled())
+        };
+        wait_for(&mut harness, "the default level", |h| {
+            toggled(h, "Alle Nachrichten") == Some(Toggled::True)
+        });
+        assert_eq!(toggled(&harness, "Nur @Erwähnungen"), Some(Toggled::False));
+        click(&mut harness, "Nur @Erwähnungen");
+        let path = format!("/servers/{HOME}");
+        wait_for(&mut harness, "the answer", |h| {
+            toggled(h, "Nur @Erwähnungen") == Some(Toggled::True)
+                && !logged(&log, "PATCH", &path).is_empty()
+        });
+        let sent: serde_json::Value =
+            serde_json::from_str(&logged(&log, "PATCH", &path)[0]).unwrap();
+        assert_eq!(
+            sent,
+            serde_json::json!({"default_notify_level": "mentions"})
+        );
+        assert_eq!(toggled(&harness, "Alle Nachrichten"), Some(Toggled::False));
+    }
+
     /// Raid protection (GEL-157): the waits the server holds are chosen,
     /// and the ones picked go with the other safety fields.
     #[test]
@@ -3383,7 +3422,7 @@ mod tests {
             if (method, path) == ("GET", "/auth/session") {
                 return Some(Reply::json(serde_json::json!({
                     "user": crate::app::testkit::lena(), "csrf_token": "csrf",
-                    "operator": false, "server_version": "0.20.0"
+                    "operator": false, "server_version": env!("CARGO_PKG_VERSION")
                 })));
             }
             if path == format!("/servers/{HOME}/safety") {
@@ -3423,52 +3462,6 @@ mod tests {
                 "wait_minutes": null, "min_account_age_days": 7
             })
         );
-    }
-
-    /// A v0.19 server has no `/safety` (GEL-154) and no `/audit` (GEL-140):
-    /// no Sicherheit, no Audit-Log, no read, the rest of the page as
-    /// before. Remove in v0.21.
-    #[test]
-    fn a_v0_19_server_shows_no_safety() {
-        use crate::app::testkit::{FakeApi, HOME, Reply, launcher, wait_for_label};
-        use egui::accesskit::Role as A11y;
-        use egui_kittest::kittest::{NodeT, Queryable};
-        let _config = crate::platform::paths::testing::TempConfig::new("server-settings-no-safety");
-        let log = Log::default();
-        let seen = log.clone();
-        let inner = with_jonas(std::sync::Arc::default(), std::sync::Arc::default());
-        let api = FakeApi::start(true, move |method, path, body| {
-            if (method, path) == ("GET", "/auth/session") {
-                return Some(Reply::json(serde_json::json!({
-                    "user": crate::app::testkit::lena(), "csrf_token": "csrf",
-                    "operator": false, "server_version": "0.19.0"
-                })));
-            }
-            if path == format!("/servers/{HOME}/safety")
-                || path.starts_with(&format!("/servers/{HOME}/audit"))
-            {
-                seen.lock().push((method.into(), path.into(), body.into()));
-                return Some(Reply::error(404, "not_found"));
-            }
-            inner(method, path, body)
-        });
-        let mut harness = launcher(&api, &format!("/s/{HOME}/settings"));
-        wait_for_label(&mut harness, "Einladungen");
-        harness.run_steps(8);
-        assert!(
-            harness
-                .query_all_by_label("Sicherheit")
-                .all(|n| n.accesskit_node().role() != A11y::Link)
-        );
-        assert!(
-            harness
-                .query_all_by_label("Audit-Log")
-                .all(|n| n.accesskit_node().role() != A11y::Link)
-        );
-        assert!(log.lock().is_empty(), "{:?}", log.lock());
-        assert!(!safety::served(None));
-        assert!(!safety::served(Some("0.19.3")));
-        assert!(safety::served(Some("0.20.0")));
     }
 
     /// `serverSettingsSections`: who sees which section, with the

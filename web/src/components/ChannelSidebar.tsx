@@ -1,8 +1,12 @@
 import { UnreadBadge } from "../messages/UnreadBadge.tsx";
-import { useBadge } from "../messages/useBadge.ts";
+import { useBadge, useBadges } from "../messages/useBadge.ts";
+import { unreadKind } from "../messages/notifyLevel.ts";
+import { useReducedMotion } from "../interface/useReducedMotion.ts";
+import { unreadEdges, type EdgeHint } from "./unreadEdges.ts";
 import { openNotificationSettings } from "./notificationTarget.ts";
 import {
-  useChannelMuted,
+  useChannelMute,
+  useOwnLevel,
   useServerMuted,
 } from "../messages/notificationSettings.ts";
 // Second column: the selected server's categories and channels as one flat,
@@ -12,12 +16,14 @@ import {
 import { Link, useNavigate, useRouterState } from "@tanstack/react-router";
 import { useVirtualizer } from "@tanstack/react-virtual";
 import {
+  useCallback,
   useEffect,
   useId,
   useMemo,
   useRef,
   useState,
   useSyncExternalStore,
+  type CSSProperties,
   type MouseEvent,
   type RefObject,
 } from "react";
@@ -44,6 +50,8 @@ import { can, mayPauseJoins, seesChannels } from "../servers/permissions.ts";
 import { useHoldMenu } from "./useHoldMenu.ts";
 import { rowMenuKeys } from "./rowMenuTrigger.ts";
 import { copyLink } from "./copyLink.ts";
+import { rowBell } from "./notificationActions.ts";
+import { useRowBell } from "./RowBell.tsx";
 import { NotificationRowMenu, RowMenu } from "./RowMenu.tsx";
 import type { MenuEntry } from "./rowMenuEntries.ts";
 import {
@@ -76,6 +84,7 @@ import type {
 } from "../servers/types.ts";
 import { Avatar } from "./Avatar.tsx";
 import {
+  ArrowDownIcon,
   ArrowRightIcon,
   BellIcon,
   BellOffIcon,
@@ -237,7 +246,7 @@ export function ServerMenuItems({
         onClick={onNotifications}
       >
         {muted ? <BellOffIcon size={16} /> : <BellIcon size={16} />}
-        {t("serverMenu.notifications")}
+        {t("rowMenu.notificationSettings")}
       </button>
       {can(server, "manage_channels") ? (
         <>
@@ -541,6 +550,27 @@ export function ChannelList({
 }) {
   const t = useT(shell);
   const scrollRef = useRef<HTMLDivElement>(null);
+  // The visible span of the list, for the bars at its edges.
+  const [view, setView] = useState({ top: 0, bottom: 0 });
+  const measureView = useCallback((element: HTMLElement) => {
+    const top = element.scrollTop;
+    const bottom = top + element.clientHeight;
+    setView((last) =>
+      last.top === top && last.bottom === bottom ? last : { top, bottom },
+    );
+  }, []);
+  const observe = useCallback(
+    (element: HTMLDivElement | null) => {
+      scrollRef.current = element;
+      if (!element) return undefined;
+      const observer = new ResizeObserver(() => measureView(element));
+      observer.observe(element);
+      return () => observer.disconnect();
+    },
+    [measureView],
+  );
+  const badges = useBadges();
+  const reducedMotion = useReducedMotion();
   const touch = useSyncExternalStore(
     subscribeTouchRows,
     () => window.matchMedia(TOUCH_ROWS).matches,
@@ -678,144 +708,222 @@ export function ChannelList({
       deleteCategory.mutate(category.id);
   };
 
+  // Unread channels out of view: a bar at that edge (GEL-213).
+  const edges = unreadEdges(
+    rows.flatMap((row, index) => {
+      if (row.kind !== "channel") return [];
+      const badge = badges.get(row.channel.id);
+      const kind = badge ? unreadKind(badge) : null;
+      const at = virtualizer.measurementsCache[index];
+      return kind && at
+        ? [
+            {
+              id: row.channel.id,
+              mention: kind === "mention",
+              top: at.start,
+              bottom: at.end,
+            },
+          ]
+        : [];
+    }),
+    view,
+  );
+  const reveal = (hint: EdgeHint) => {
+    const index = rows.findIndex(
+      (row) => row.kind === "channel" && row.channel.id === hint.id,
+    );
+    if (index >= 0)
+      virtualizer.scrollToIndex(index, {
+        align: "center",
+        behavior: reducedMotion ? "auto" : "smooth",
+      });
+  };
+
   return (
-    <div ref={scrollRef} className="sidebar-list-scroll">
-      <p id={rowHintId} className="sr-only">
-        {t(
-          manageChannels || hasChannel
-            ? "channels.keyHintActions"
-            : "channels.keyHint",
-        )}
-      </p>
+    <div className="sidebar-list-frame">
       <div
-        role="list"
-        aria-label={t("channels.label")}
-        style={{ height: virtualizer.getTotalSize() }}
-        className="relative"
-        onKeyDown={moveWithinList}
+        ref={observe}
+        className="sidebar-list-scroll"
+        onScroll={(event) => measureView(event.currentTarget)}
       >
-        {items.map((item) => {
-          const row = rows[item.index];
-          if (!row) return null;
-          const hintId = row.key === hintKey ? rowHintId : undefined;
-          return (
-            <div
-              key={item.key}
-              data-index={item.index}
-              role="listitem"
-              aria-setsize={rows.length}
-              aria-posinset={item.index + 1}
-              className="sidebar-virtual-row"
-              onFocus={() => {
-                lastFocused.current = { key: row.key, index: item.index };
-                setFocusedKey(row.key);
-              }}
-              style={{ top: item.start, height: item.size }}
-              {...(navigable(row, manageChannels) ? LIST_ROW : {})}
-            >
-              {row.kind === "section" ? (
-                <h3 className="sidebar-section-heading">{row.label}</h3>
-              ) : row.kind === "category" ? (
-                <CategoryRow
-                  category={row.category}
-                  manage={manageChannels}
-                  coarse={touch}
-                  stop={row.key === stop}
-                  hintId={hintId}
-                  menuOpen={
-                    menu?.kind === "category" &&
-                    menu.category.id === row.category.id
-                  }
-                  onAdd={() => onCreateChannel(row.category.id)}
-                  onMenu={(anchor) =>
-                    openMenu(anchor, {
-                      kind: "category",
-                      category: row.category,
-                    })
-                  }
-                />
-              ) : row.kind === "channel" ? (
-                <ChannelRow
-                  channel={row.channel}
-                  active={row.channel.id === activeChannelId}
-                  inVoice={row.channel.id === voiceChannelId}
-                  live={Object.keys(
-                    liveChannels[row.channel.id] ?? EMPTY_LIVE_PEOPLE,
-                  ).map(
-                    (id) =>
-                      server.members.find((member) => member.user_id === id)
-                        ?.name ?? t("someone"),
-                  )}
-                  manage={manageChannels}
-                  coarse={touch}
-                  stop={row.key === stop}
-                  hintId={hintId}
-                  menuOpen={
-                    menu?.kind === "channel" &&
-                    menu.channel.id === row.channel.id
-                  }
-                  onEdit={() => onEditChannel(row.channel)}
-                  onJoin={
-                    joinable(row.channel)
-                      ? (open) => join(row.channel, open)
-                      : undefined
-                  }
-                  onMenu={(anchor) =>
-                    openMenu(anchor, { kind: "channel", channel: row.channel })
-                  }
-                />
-              ) : row.kind === "participant" ? (
-                <ParticipantRowView
-                  row={row}
-                  serverId={server.id}
-                  stop={row.key === stop}
-                  hintId={hintId}
-                  onOpenProfile={onOpenProfile}
-                />
-              ) : (
-                <p className="sidebar-empty-category">
-                  {t("channels.emptyCategory")}
-                </p>
-              )}
-            </div>
-          );
-        })}
-      </div>
-      {touch && holdHint ? (
-        // Screen readers have each row's actions button instead.
-        <p className="sidebar-hold-hint" aria-hidden="true">
-          {holdHint}
+        <p id={rowHintId} className="sr-only">
+          {t(
+            manageChannels || hasChannel
+              ? "channels.keyHintActions"
+              : "channels.keyHint",
+          )}
         </p>
+        <div
+          role="list"
+          aria-label={t("channels.label")}
+          style={{ height: virtualizer.getTotalSize() }}
+          className="relative"
+          onKeyDown={moveWithinList}
+        >
+          {items.map((item) => {
+            const row = rows[item.index];
+            if (!row) return null;
+            const hintId = row.key === hintKey ? rowHintId : undefined;
+            return (
+              <div
+                key={item.key}
+                data-index={item.index}
+                role="listitem"
+                aria-setsize={rows.length}
+                aria-posinset={item.index + 1}
+                className="sidebar-virtual-row"
+                onFocus={() => {
+                  lastFocused.current = { key: row.key, index: item.index };
+                  setFocusedKey(row.key);
+                }}
+                style={{ top: item.start, height: item.size }}
+                {...(navigable(row, manageChannels) ? LIST_ROW : {})}
+              >
+                {row.kind === "section" ? (
+                  <h3 className="sidebar-section-heading">{row.label}</h3>
+                ) : row.kind === "category" ? (
+                  <CategoryRow
+                    category={row.category}
+                    manage={manageChannels}
+                    coarse={touch}
+                    stop={row.key === stop}
+                    hintId={hintId}
+                    menuOpen={
+                      menu?.kind === "category" &&
+                      menu.category.id === row.category.id
+                    }
+                    onAdd={() => onCreateChannel(row.category.id)}
+                    onMenu={(anchor) =>
+                      openMenu(anchor, {
+                        kind: "category",
+                        category: row.category,
+                      })
+                    }
+                  />
+                ) : row.kind === "channel" ? (
+                  <ChannelRow
+                    channel={row.channel}
+                    active={row.channel.id === activeChannelId}
+                    inVoice={row.channel.id === voiceChannelId}
+                    live={Object.keys(
+                      liveChannels[row.channel.id] ?? EMPTY_LIVE_PEOPLE,
+                    ).map(
+                      (id) =>
+                        server.members.find((member) => member.user_id === id)
+                          ?.name ?? t("someone"),
+                    )}
+                    manage={manageChannels}
+                    coarse={touch}
+                    stop={row.key === stop}
+                    hintId={hintId}
+                    menuOpen={
+                      menu?.kind === "channel" &&
+                      menu.channel.id === row.channel.id
+                    }
+                    onEdit={() => onEditChannel(row.channel)}
+                    onJoin={
+                      joinable(row.channel)
+                        ? (open) => join(row.channel, open)
+                        : undefined
+                    }
+                    onMenu={(anchor) =>
+                      openMenu(anchor, {
+                        kind: "channel",
+                        channel: row.channel,
+                      })
+                    }
+                  />
+                ) : row.kind === "participant" ? (
+                  <ParticipantRowView
+                    row={row}
+                    serverId={server.id}
+                    stop={row.key === stop}
+                    hintId={hintId}
+                    onOpenProfile={onOpenProfile}
+                  />
+                ) : (
+                  <p className="sidebar-empty-category">
+                    {t("channels.emptyCategory")}
+                  </p>
+                )}
+              </div>
+            );
+          })}
+        </div>
+        {touch && holdHint ? (
+          // Screen readers have each row's actions button instead.
+          <p className="sidebar-hold-hint" aria-hidden="true">
+            {holdHint}
+          </p>
+        ) : null}
+        {menu ? (
+          <SidebarRowMenu
+            key={menu.kind === "channel" ? menu.channel.id : menu.category.id}
+            menu={menu}
+            manage={manageChannels}
+            anchor={menuAnchor}
+            onClose={() => setMenu(null)}
+            onAdd={(category) => onCreateChannel(category.id)}
+            onEditCategory={onEditCategory}
+            onDeleteCategory={(category) => void removeCategory(category)}
+            onEditChannel={onEditChannel}
+            onDeleteChannel={(channel) => void removeChannel(channel)}
+            onNotifications={onChannelNotifications}
+            onJoin={
+              menu.kind === "channel" && joinable(menu.channel)
+                ? (channel) => {
+                    // The row's link takes the focus: its "…" can go with
+                    // the join.
+                    menuAnchor.current
+                      ?.closest("[data-list-row]")
+                      ?.querySelector<HTMLElement>("[data-row-item]")
+                      ?.focus();
+                    join(channel, true);
+                  }
+                : undefined
+            }
+          />
+        ) : null}
+      </div>
+      {/* After the list, so they come after its rows in the Tab order. */}
+      {edges.above ? (
+        <EdgeBar edge="above" hint={edges.above} onClick={reveal} />
       ) : null}
-      {menu ? (
-        <SidebarRowMenu
-          key={menu.kind === "channel" ? menu.channel.id : menu.category.id}
-          menu={menu}
-          manage={manageChannels}
-          anchor={menuAnchor}
-          onClose={() => setMenu(null)}
-          onAdd={(category) => onCreateChannel(category.id)}
-          onEditCategory={onEditCategory}
-          onDeleteCategory={(category) => void removeCategory(category)}
-          onEditChannel={onEditChannel}
-          onDeleteChannel={(channel) => void removeChannel(channel)}
-          onNotifications={onChannelNotifications}
-          onJoin={
-            menu.kind === "channel" && joinable(menu.channel)
-              ? (channel) => {
-                  // The row's link takes the focus: its "…" can go with
-                  // the join.
-                  menuAnchor.current
-                    ?.closest("[data-list-row]")
-                    ?.querySelector<HTMLElement>("[data-row-item]")
-                    ?.focus();
-                  join(channel, true);
-                }
-              : undefined
-          }
-        />
+      {edges.below ? (
+        <EdgeBar edge="below" hint={edges.below} onClick={reveal} />
       ) : null}
     </div>
+  );
+}
+
+/** A bar over an edge of the channel list: new messages or mentions lie
+ * beyond it, and a click scrolls the nearest one into view. */
+function EdgeBar({
+  edge,
+  hint,
+  onClick,
+}: {
+  edge: "above" | "below";
+  hint: EdgeHint;
+  onClick: (hint: EdgeHint) => void;
+}) {
+  const t = useT(shell);
+  return (
+    <button
+      type="button"
+      className={`sidebar-edge-bar is-${edge} is-${hint.kind}`}
+      onClick={() => onClick(hint)}
+    >
+      <ArrowDownIcon
+        size={14}
+        className={edge === "above" ? "is-up" : undefined}
+      />
+      {t(
+        hint.kind === "mention"
+          ? "channels.newMentions"
+          : "channels.newMessages",
+      )}
+    </button>
   );
 }
 
@@ -1146,8 +1254,12 @@ export function ChannelRow({
   const t = useT(shell);
   const tr = useT(rolesCatalog);
   const pending = isPendingId(channel.id);
-  const muted = useChannelMuted(channel.id);
+  const mute = useChannelMute(channel.id);
+  const ownLevel = useOwnLevel(channel.id);
   const text = channel.kind === "text";
+  // A voice channel's mute and level are its chat's (GEL-211): neither
+  // marks the room.
+  const bell = useRowBell(text ? rowBell(mute, ownLevel) : null);
   // A voice channel's row shows what is unread in its chat (GEL-211).
   const badge = useBadge({ channelId: channel.id });
   const unread = badge.count > 0 || badge.dot;
@@ -1186,6 +1298,7 @@ export function ChannelRow({
           <LockIcon size={14} />
         </span>
       ) : null}
+      {bell.icon}
       <UnreadBadge channelId={channel.id} showDot={false} mention />
       {live.length > 0 ? (
         <span className="channel-row-live" title={liveSentence(live, false)}>
@@ -1202,7 +1315,7 @@ export function ChannelRow({
     pending ? "opacity-50" : "",
     // A voice channel's mute is its chat's (GEL-211): the room is as
     // reachable as before, so it is not dimmed.
-    muted && text ? "is-muted" : "",
+    mute && text ? "is-muted" : "",
     inVoice ? "is-in-voice" : "",
     menuOpen ? "is-menu-open" : "",
   ]
@@ -1243,6 +1356,14 @@ export function ChannelRow({
   return (
     <div
       className={rowClass}
+      // How many hover actions lie over the row's end (index.css).
+      style={
+        actions && !coarse
+          ? ({
+              "--row-actions": 1 + (onJoin ? 1 : 0) + (manage ? 1 : 0),
+            } as CSSProperties)
+          : undefined
+      }
       {...roving.keys}
       {...(actions ? rowMenuKeys(onMenu, roving.keys.onKeyDown) : {})}
     >
@@ -1253,7 +1374,9 @@ export function ChannelRow({
           to="/s/$serverId/c/$channelId"
           params={{ serverId: channel.server_id, channelId: channel.id }}
           aria-current={active ? "page" : undefined}
-          aria-describedby={hintId}
+          aria-describedby={
+            [hintId, bell.describedBy].filter(Boolean).join(" ") || undefined
+          }
           title={
             inVoice ? t("channel.connected", { name: channel.name }) : undefined
           }
@@ -1261,6 +1384,7 @@ export function ChannelRow({
           className="channel-row-link"
           ref={link}
           {...hold}
+          {...bell.focus}
           {...doubleClick}
           onClick={onClick}
           {...ROW_ITEM}

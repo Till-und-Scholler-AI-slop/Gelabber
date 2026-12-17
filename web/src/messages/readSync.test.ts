@@ -86,6 +86,30 @@ describe("read positions from another device", () => {
     expect(rows[2]).toMatchObject({ unread_count: 2 });
   });
 
+  it("takes a rewound row as it is, also behind the cached position (GEL-225)", () => {
+    const client = new QueryClient();
+    const stamp = takeStamp()!;
+    client.setQueryData<ReadState[]>(readKey(stamp), [
+      row("a", "2026-10-17T12:00:00Z", 0),
+      row("b", "2026-10-17T12:00:00Z", 0),
+    ]);
+    applyReadSync(client, stamp, [
+      // Marked unread from 10 o'clock on, on another device.
+      { ...row("a", "2026-10-17T10:00:00Z", 3), rewound: true },
+      // The same position without the flag: a late frame, which stays out.
+      row("b", "2026-10-17T10:00:00Z", 3),
+    ]);
+    const rows = client.getQueryData<ReadState[]>(readKey(stamp))!;
+    expect(rows[0]).toMatchObject({
+      read_order: 10,
+      unread_count: 3,
+      mention_count: 1,
+      level: "mentions",
+      muted: true,
+    });
+    expect(rows[1]).toMatchObject({ read_order: 12, unread_count: 0 });
+  });
+
   it("closes notifications only for rows it takes over", () => {
     const client = new QueryClient();
     const stamp = takeStamp()!;

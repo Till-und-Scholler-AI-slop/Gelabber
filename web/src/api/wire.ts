@@ -6,7 +6,12 @@
 // an error. Otherwise one bad row reaches the renderer and takes the view
 // with it.
 
-import type { Message, MessagePage } from "../messages/types.ts";
+import type {
+  Mention,
+  MentionPage,
+  Message,
+  MessagePage,
+} from "../messages/types.ts";
 import type { ReadState } from "../messages/readState.ts";
 import type { ReadSync } from "../ws/protocol.ts";
 import type {
@@ -73,12 +78,16 @@ export const isMessage: Check<Message> = (value): value is Message =>
   // built here, never checked.
   count(value.revision) &&
   absentOr(value.created_order, count) &&
-  absentOr(value.dropped_mentions, texts);
+  absentOr(value.dropped_mentions, texts) &&
+  absentOr(value.mentioned_now, texts);
 
 /** A running pause of joins (GEL-157), or none. */
 const isJoinsPauseOrNull = (value: unknown) =>
   value === null ||
   (record(value) && textOrNull(value.until) && flag(value.dms));
+
+const isServerLevel = (value: unknown) =>
+  value === "all" || value === "mentions";
 
 export const isServer: Check<Server> = (value): value is Server =>
   record(value) &&
@@ -91,9 +100,10 @@ export const isServer: Check<Server> = (value): value is Server =>
   texts(value.permissions) &&
   texts(value.member_permissions) &&
   flag(value.blocked) &&
-  absentOr(value.timeout_until, textOrNull) &&
-  absentOr(value.waiting_until, textOrNull) &&
-  absentOr(value.joins_pause, isJoinsPauseOrNull);
+  textOrNull(value.timeout_until) &&
+  textOrNull(value.waiting_until) &&
+  isJoinsPauseOrNull(value.joins_pause) &&
+  absentOr(value.default_notify_level, isServerLevel);
 
 const isCategory: Check<Category> = (value): value is Category =>
   record(value) &&
@@ -177,11 +187,7 @@ const isAuditPerson = (value: unknown) =>
     textOrNull(value.avatar_url));
 
 const isAuditValue = (value: unknown) =>
-  value === null ||
-  text(value) ||
-  count(value) ||
-  flag(value) ||
-  texts(value);
+  value === null || text(value) || count(value) || flag(value) || texts(value);
 
 const isAuditChanges = (value: unknown) =>
   value === null ||
@@ -226,13 +232,15 @@ export const isReadSync: Check<ReadSync> = (value): value is ReadSync =>
   text(value.membership_at) &&
   countOrNull(value.latest_order) &&
   count(value.unread_count) &&
-  count(value.mention_count);
+  count(value.mention_count) &&
+  absentOr(value.rewound, flag);
 
 export const isReadState: Check<ReadState> = (value): value is ReadState =>
   isReadSync(value) &&
   absentOr((value as Fields).level, text) &&
   absentOr((value as Fields).muted, flag) &&
-  absentOr((value as Fields).muted_until, textOrNull);
+  absentOr((value as Fields).muted_until, textOrNull) &&
+  absentOr((value as Fields).suppress_everyone, flag);
 
 /** A page of messages with its whole rows; the others are reported and left
  *  out. */
@@ -251,6 +259,33 @@ export function wholePage(value: unknown): MessagePage {
       page.older = `${oldest.created_at}|${oldest.id}`;
   }
   return page;
+}
+
+const isMention: Check<Mention> = (value): value is Mention =>
+  record(value) &&
+  isMessage(value.message) &&
+  textOrNull(value.server_id) &&
+  textOrNull(value.server_name) &&
+  textOrNull(value.channel_name) &&
+  (value.channel_kind === "text" ||
+    value.channel_kind === "voice" ||
+    value.channel_kind === "dm");
+
+/** A page of mentions with its whole rows. The next page starts below the
+ *  oldest row the server sent, also when that row was left out. */
+export function wholeMentionPage(value: unknown): MentionPage {
+  if (!record(value) || !flag(value.has_more))
+    throw malformed("mention page", value);
+  const mentions = wholeRows(value.mentions, isMention, "mention");
+  const oldest: unknown = (value.mentions as unknown[]).at(-1);
+  const order =
+    record(oldest) && record(oldest.message)
+      ? oldest.message.created_order
+      : undefined;
+  return {
+    mentions,
+    next: value.has_more && count(order) ? order : null,
+  };
 }
 
 /** The rows of a list that are whole; the others are reported and left out.

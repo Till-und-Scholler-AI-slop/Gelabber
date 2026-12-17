@@ -41,6 +41,14 @@ export type Badge = {
   dot: boolean;
 };
 
+/** What a badge marks (GEL-213): a mention where it has a number (in a
+ * direct conversation every message counts), else something unread where
+ * it has a dot. */
+export function unreadKind({ count, dot }: Badge): "mention" | "unread" | null {
+  if (count > 0) return "mention";
+  return dot ? "unread" : null;
+}
+
 /** What a screen reader hears for a badge: always the word "ungelesen",
  * since the dot or the bold row alone says nothing to it. The native app
  * says the same (desktop/ui/src/screens/shell/common.rs). */

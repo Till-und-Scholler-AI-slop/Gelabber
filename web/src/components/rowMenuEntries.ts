@@ -1,10 +1,17 @@
 // What a navigation row's menu (RowMenu.tsx) offers, as data: the native
 // app lists the same entries (desktop/ui/src/screens/shell/row_menu.rs).
 import type { NotifyLevel } from "../messages/notifyLevel.ts";
-import { LEVELS, MUTES, levelName, mutedLine } from "./notificationActions.ts";
+import type { UndoRead } from "../messages/readState.ts";
+import {
+  LEVELS,
+  MUTES,
+  inheritLabel,
+  levelHint,
+  mutedLine,
+  type Snapshot,
+} from "./notificationActions.ts";
 import type { NotificationTarget } from "./notificationTarget.ts";
 import { translate } from "../i18n/catalog.ts";
-import { notifications } from "../i18n/catalogs/notifications.ts";
 import { shell } from "../i18n/catalogs/shell.ts";
 import { can } from "../servers/permissions.ts";
 import type { Server } from "../servers/types.ts";
@@ -43,28 +50,43 @@ export type LeafEntry =
 /** An entry of a menu; a submenu holds entries without submenus. */
 export type MenuEntry =
   | LeafEntry
-  | { kind: "submenu"; label: string; icon?: MenuIcon; entries: LeafEntry[] };
+  | {
+      kind: "submenu";
+      label: string;
+      icon?: MenuIcon;
+      /** A second line, e.g. the level chosen in it. */
+      hint?: string;
+      entries: LeafEntry[];
+    };
 
 /** The part of `useNotificationActions` the entries call. */
 export type NotificationMenuActions = {
   muted: boolean;
   /** Whether anything is unread to mark read. */
   unread: boolean;
-  own: { muted_until: string | null };
+  own: Snapshot;
   inherited: NotifyLevel;
   isLevel: (level: NotifyLevel | null) => boolean;
-  markRead: () => Promise<unknown>;
+  /** Resolves to its "Rückgängig". */
+  markRead: () => Promise<UndoRead>;
   mute: (minutes?: number) => Promise<unknown>;
   unmute: () => Promise<unknown>;
   setLevel: (level: NotifyLevel | null) => Promise<unknown>;
+  /** Saves a setting as it was before a change. */
+  restore: (snapshot: Snapshot) => Promise<unknown>;
+  /** A channel's server while its mute silences the channel (GEL-199):
+   * its name and its setting. */
+  mutedServer: { name: string; own: Snapshot } | null;
+  unmuteServer: () => Promise<unknown>;
+  restoreServer: (snapshot: Snapshot) => Promise<unknown>;
   openSettings: () => void;
 };
 
 /**
  * The notification entries of a server, channel or conversation: mark it
- * read, mute it (or end the mute), its level, and the dialog with all of
- * it. All direct messages together can only be marked read; marking read
- * waits for something unread. `failed`
+ * read, mute it (or end the mute, or that of the channel's server), its
+ * level, and the dialog with all of it. All direct messages together can
+ * only be marked read; marking read waits for something unread. `failed`
  * reports a save that did not go through, naming what did not happen.
  */
 export function notificationEntries(
@@ -105,24 +127,36 @@ export function notificationEntries(
           icon: "bell-off",
           onSelect: () => saving(actions.unmute()),
         }
-      : {
-          kind: "submenu",
-          label: translate(shell, "rowMenu.mute"),
-          icon: "bell-off",
-          entries: MUTES.map((mute) => ({
+      : actions.mutedServer
+        ? // Muting the channel too would change nothing you notice.
+          {
             kind: "item",
-            label: mute.label,
-            onSelect: () => saving(actions.mute(mute.minutes)),
-          })),
-        },
+            label: translate(shell, "rowMenu.unmuteServer"),
+            hint: translate(shell, "rowMenu.mutedThrough", {
+              server: actions.mutedServer.name,
+            }),
+            icon: "bell-off",
+            onSelect: () => saving(actions.unmuteServer()),
+          }
+        : {
+            kind: "submenu",
+            label: translate(shell, "rowMenu.mute"),
+            icon: "bell-off",
+            entries: MUTES.map((mute) => ({
+              kind: "item",
+              label: mute.label,
+              onSelect: () => saving(actions.mute(mute.minutes)),
+            })),
+          },
   );
   // A conversation has no level of its own: every message is for you.
   if (!target.dm)
     entries.push({
       kind: "submenu",
-      label: translate(shell, "rowMenu.notifications"),
+      label: translate(shell, "rowMenu.notifyAbout"),
       icon: "bell",
-      entries: levelEntries(Boolean(target.serverId), actions, saving),
+      hint: levelHint(target, actions.own.level, actions.inherited),
+      entries: levelEntries(target, actions, saving),
     });
   entries.push({
     kind: "item",
@@ -133,21 +167,20 @@ export function notificationEntries(
   return entries;
 }
 
-/** The level choices: the server's ("Wie der Server (…)") where there is
- * one, then each level. */
+/** The level choices: what is inherited ("Wie der Server (…)", a server's
+ * default) where there is something, then each level. */
 function levelEntries(
-  inherits: boolean,
+  target: NotificationTarget,
   actions: NotificationMenuActions,
   saving: (promise: Promise<unknown>) => void,
 ): LeafEntry[] {
+  const inherit = inheritLabel(target, actions.inherited);
   return [
-    ...(inherits
+    ...(inherit
       ? [
           {
             kind: "radio" as const,
-            label: translate(notifications, "level.inherit", {
-              level: levelName(actions.inherited),
-            }),
+            label: inherit,
             checked: actions.isLevel(null),
             onSelect: () => saving(actions.setLevel(null)),
           },
@@ -180,7 +213,7 @@ function voiceChatNotifications(
     label: translate(shell, "rowMenu.chatNotifications"),
     icon: "bell",
     entries: [
-      ...levelEntries(Boolean(target.serverId), actions, saving),
+      ...levelEntries(target, actions, saving),
       { kind: "separator" },
       actions.muted
         ? {

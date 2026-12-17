@@ -6,11 +6,13 @@ use egui::text::TextWrapping;
 use egui::{Color32, CornerRadius, Id, Painter, Pos2, Rect, Response, Sense, Ui, Vec2, pos2};
 use gelabber_i18n::{chat, shell};
 
+use crate::icons::{self, Icon};
 use crate::images::{ImageState, Images};
 use crate::initials::{initials, person_tone};
 use crate::text::{self, Block, TextStyle};
 use crate::theme::{Theme, mix};
-use crate::widgets::Presence;
+use crate::widgets::tooltip::Side;
+use crate::widgets::{Presence, Tooltip, keyboard_focus};
 
 /// What a screen reader hears for an unread badge (`unreadLabel` in
 /// messages/notifyLevel.ts): always the word "ungelesen", since the dot or
@@ -21,6 +23,28 @@ pub fn unread_label(badge: gelabber_client::Badge) -> Option<String> {
         n if n > 0 => Some(chat::unread_notifications(n as u64)),
         _ => badge.dot.then(|| chat::unread_messages().to_owned()),
     }
+}
+
+/// The crossed bell of a muted row, or of a channel whose own level is
+/// "Nichts" (GEL-195), ending at `right`: `tip` shows on hover and while
+/// the row has keyboard focus, and is the row's description. It is no Tab
+/// stop of its own. Returns its left edge.
+pub fn row_bell(ui: &Ui, painter: &Painter, row: &Response, tip: &str, right: f32) -> f32 {
+    let theme = Theme::of(ui.ctx());
+    let rect = Rect::from_min_size(
+        pos2(right - 14.0, row.rect.center().y - 7.0),
+        Vec2::splat(14.0),
+    );
+    icons::paint(painter, Icon::BellOff, rect.min, 14.0, theme.c.muted);
+    let mark = ui.interact(rect, row.id.with("bell"), Sense::hover());
+    if row.has_focus() && keyboard_focus(ui.ctx()) {
+        Tooltip::new(tip).show(ui.ctx(), rect, Side::Above);
+    } else {
+        Tooltip::new(tip).on_hover(&mark, Side::Above);
+    }
+    ui.ctx()
+        .accesskit_node_builder(row.id, |node| node.set_description(tip));
+    rect.left()
 }
 
 /// A row's accessible name followed by its unread state, as the web's row
@@ -355,7 +379,7 @@ mod tests {
         let mut harness = launcher(&api, &format!("/s/{HOME}/c/{ALLGEMEIN}"));
         wait_for_label(&mut harness, "allgemein");
         let mut order = Vec::new();
-        for _ in 0..9 {
+        for _ in 0..10 {
             harness.key_press(egui::Key::Tab);
             harness.run_steps(2);
             order.push(focused_label(&harness).unwrap_or_default());
@@ -365,6 +389,7 @@ mod tests {
             [
                 "Zum Inhalt springen",
                 "Direktnachrichten",
+                "Posteingang",
                 "Wohnzimmer",
                 "Server hinzufügen",
                 "Wohnzimmer",
@@ -433,7 +458,8 @@ mod tests {
         let api = FakeApi::start(true, |method, path, _| workspace(method, path));
         let mut harness = launcher(&api, &format!("/s/{HOME}/c/{ALLGEMEIN}"));
         wait_for_label(&mut harness, "allgemein");
-        for _ in 0..8 {
+        // Through the skip link, the rail's three stops and the sidebar's.
+        for _ in 0..9 {
             harness.key_press(egui::Key::Tab);
             harness.run_steps(2);
         }

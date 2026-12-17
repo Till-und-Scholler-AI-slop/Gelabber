@@ -117,6 +117,8 @@ fn an_unknown_level_is_not_saved_back() {
             muted: true,
             mute_minutes: None,
             voice: None,
+            live: None,
+            suppress_everyone: None,
         },
     );
     let start = std::time::Instant::now();
@@ -128,6 +130,206 @@ fn an_unknown_level_is_not_saved_back() {
         seen.lock().iter().all(|l| !l.starts_with("PUT")),
         "{:?}",
         seen.lock()
+    );
+}
+
+/// A row menu's confirmation (GEL-195) shows once its change is saved,
+/// and a refused change keeps its error toast without it.
+#[test]
+fn a_menu_change_confirms_only_once_saved() {
+    let (url, _) = routes(|line| {
+        if line.starts_with("PUT /api/channels/00000000-0000-0000-0000-000000000005/") {
+            (
+                "200 OK",
+                serde_json::json!({
+                    "scope": "channel", "id": Uuid::from_u128(5), "level": null,
+                    "muted": true, "muted_until": null, "voice": false,
+                })
+                .to_string(),
+            )
+        } else if line.starts_with("GET ") {
+            ("200 OK", "[]".to_owned())
+        } else {
+            (
+                "403 Forbidden",
+                r#"{"error":"forbidden","message":"nein"}"#.to_owned(),
+            )
+        }
+    });
+    let client = Client::new(&url).unwrap();
+    let before = |id| NotificationSetting {
+        scope: SettingScope::Channel,
+        id,
+        level: None,
+        muted: false,
+        muted_until: None,
+        voice: false,
+        live: None,
+        suppress_everyone: false,
+    };
+    let mute = NotificationSettingBody {
+        level: None,
+        muted: true,
+        mute_minutes: None,
+        voice: None,
+        live: None,
+        suppress_everyone: None,
+    };
+    let done = |id| Notice::Undoable {
+        text: "#spiele stummgeschaltet, bis du es aufhebst".into(),
+        undo: crate::Undo::Notifications(before(id)),
+    };
+    let notices = parking_lot::Mutex::new(Vec::new());
+    for (count, id) in [(1, Uuid::from_u128(6)), (2, Uuid::from_u128(5))] {
+        client.set_notifications_from_menu(
+            SettingTarget::Channel(id),
+            mute.clone(),
+            Some(done(id)),
+        );
+        wait("the answer's notice", || {
+            notices.lock().extend(client.take_notices());
+            notices.lock().len() == count
+        });
+    }
+    let notices = notices.into_inner();
+    assert!(
+        matches!(
+            notices.as_slice(),
+            [Notice::Failed { failed: "Nicht gespeichert.", .. }, saved]
+                if *saved == done(Uuid::from_u128(5))
+        ),
+        "{notices:?}"
+    );
+}
+
+/// A read row as `GET /messages/unread` and the marks answer it.
+fn read_row(channel: u128, read: Option<i64>, joined: &str) -> serde_json::Value {
+    serde_json::json!({
+        "channel_id": Uuid::from_u128(channel), "server_id": Uuid::from_u128(6),
+        "read_message_id": read.map(|r| Uuid::from_u128(1000 + r as u128)),
+        "read_at": "2026-12-17T10:00:00Z", "read_order": read,
+        "membership_at": joined, "latest_order": 10,
+        "unread_count": read.map_or(10, |r| 10 - r), "mention_count": 0,
+    })
+}
+
+const JOINED: &str = "2026-10-01T00:00:00Z";
+const REJOINED: &str = "2026-12-01T00:00:00Z";
+
+/// "Als gelesen markieren" with "Rückgängig" (GEL-225): the notice holds
+/// the positions the answer moved, as they were before; undone, they come
+/// back as the server answers, even though they are behind.
+#[test]
+fn a_mark_read_is_undone_to_the_positions_before() {
+    let (url, seen) = routes(|line| {
+        if line.starts_with("PUT /api/servers/00000000-0000-0000-0000-000000000006/read ") {
+            let rows = [
+                read_row(2, Some(10), JOINED),
+                // Joined again since: no position to go back to.
+                read_row(3, Some(10), REJOINED),
+                // Not known here: left as it is.
+                read_row(4, Some(10), JOINED),
+                // Did not move.
+                read_row(5, Some(9), JOINED),
+            ];
+            ("200 OK", serde_json::json!(rows).to_string())
+        } else if line.starts_with("PUT /api/messages/read-restore ") {
+            (
+                "200 OK",
+                serde_json::json!([read_row(2, Some(3), JOINED)]).to_string(),
+            )
+        } else {
+            ("200 OK", "[]".to_owned())
+        }
+    });
+    let client = Client::new(&url).unwrap();
+    let cached = [
+        read_row(2, Some(3), JOINED),
+        read_row(3, Some(8), JOINED),
+        read_row(5, Some(9), JOINED),
+    ];
+    client.write(|s| {
+        s.replace_read_states(cached.map(|r| serde_json::from_value(r).unwrap()).to_vec())
+    });
+    client.mark_read_with_undo(
+        ReadTarget::Server(Uuid::from_u128(6)),
+        "Wohnzimmer als gelesen markiert".into(),
+    );
+    let notices = parking_lot::Mutex::new(Vec::new());
+    wait("the notice", || {
+        notices.lock().extend(client.take_notices());
+        !notices.lock().is_empty()
+    });
+    let position = |channel, read_order| ReadPosition {
+        channel_id: Uuid::from_u128(channel),
+        read_order,
+    };
+    let before = vec![position(2, Some(3)), position(3, None)];
+    assert_eq!(
+        notices.into_inner(),
+        [Notice::Undoable {
+            text: "Wohnzimmer als gelesen markiert".into(),
+            undo: crate::Undo::Read(before.clone()),
+        }]
+    );
+    let read = |channel| client.with_state(|s| s.read[&Uuid::from_u128(channel)].read_order);
+    assert_eq!(read(2), Some(10));
+
+    client.restore_read(&before);
+    wait("the position back", || read(2) == Some(3));
+    assert!(
+        seen.lock()
+            .iter()
+            .any(|l| l.starts_with("PUT /api/messages/read-restore ")),
+        "{:?}",
+        seen.lock()
+    );
+    // Nothing to put back: no request.
+    let asked = seen.lock().len();
+    client.restore_read(&[]);
+    assert_eq!(seen.lock().len(), asked);
+}
+
+/// "Als ungelesen markieren" (GEL-225) takes the answer as it is, behind
+/// the position held; a refusal says the read status was not saved.
+#[test]
+fn mark_unread_moves_the_position_back() {
+    let (url, _) = routes(|line| {
+        if line.starts_with("PUT /api/channels/00000000-0000-0000-0000-000000000002/unread ") {
+            ("200 OK", read_row(2, Some(3), JOINED).to_string())
+        } else {
+            (
+                "404 Not Found",
+                r#"{"error":"not_found","message":"weg"}"#.to_owned(),
+            )
+        }
+    });
+    let client = Client::new(&url).unwrap();
+    client.write(|s| {
+        s.replace_read_states(vec![
+            serde_json::from_value(read_row(2, Some(10), JOINED)).unwrap(),
+        ])
+    });
+    client.mark_unread(Uuid::from_u128(2), Uuid::from_u128(1004));
+    let read = || client.with_state(|s| s.read[&Uuid::from_u128(2)].read_order);
+    wait("the position back", || read() == Some(3));
+
+    client.mark_unread(Uuid::from_u128(9), Uuid::from_u128(1004));
+    let notices = parking_lot::Mutex::new(Vec::new());
+    wait("the error", || {
+        notices.lock().extend(client.take_notices());
+        !notices.lock().is_empty()
+    });
+    assert!(
+        matches!(
+            notices.lock().as_slice(),
+            [Notice::Failed {
+                failed: "Lesestatus nicht gespeichert.",
+                ..
+            }]
+        ),
+        "{:?}",
+        notices.lock()
     );
 }
 
@@ -590,6 +792,42 @@ fn a_blocked_author_raises_no_notice() {
     let notices = client.take_notices();
     assert!(
         matches!(notices.as_slice(), [Notice::Message { .. }]),
+        "{notices:?}"
+    );
+}
+
+/// GEL-217: an edit that mentions me for the first time raises a notice as
+/// a new mention does; any other edit raises none.
+#[test]
+fn an_edit_that_mentions_me_anew_raises_a_notice() {
+    let (url, _) = broken_server();
+    let client = Client::new(&url).unwrap();
+    signed_in(&client, Uuid::from_u128(5));
+    let me = Uuid::from_u128(1);
+    let (home, channel, message) = (Uuid::from_u128(7), Uuid::from_u128(8), Uuid::from_u128(9));
+    let edited = |n: u64, now: &[Uuid]| EventFrame {
+        t: EventKind::E,
+        s: home,
+        c: Some(channel),
+        n,
+        ep: None,
+        i: Some(message),
+        d: Some(serde_json::json!({
+            "id": message, "channel_id": channel,
+            "author": {"id": Uuid::from_u128(3), "name": "Ada"},
+            "content": format!("<@{me}> hallo"), "created_at": "2026-11-01T00:00:00Z",
+            "edited_at": "2026-11-01T00:05:00Z", "mentions": [me],
+            "mention_everyone": false, "revision": n, "created_order": 1,
+            "mentioned_now": now,
+        })),
+        r: None,
+    };
+    client.on_gateway(GatewayEvent::Event(edited(1, &[Uuid::from_u128(4)])));
+    assert!(client.take_notices().is_empty());
+    client.on_gateway(GatewayEvent::Event(edited(2, &[me])));
+    let notices = client.take_notices();
+    assert!(
+        matches!(notices.as_slice(), [Notice::Message { message: m, .. }] if m.id == message),
         "{notices:?}"
     );
 }
@@ -1961,4 +2199,107 @@ fn dropped_mentions_are_said_after_a_send_and_an_edit() {
             gelabber_i18n::chat::send_dropped_everyone()
         ))]
     );
+}
+
+/// A mention as `GET /me/mentions` lists it (GEL-221).
+fn mention(order: i64, kind: &str) -> serde_json::Value {
+    let dm = kind == "dm";
+    serde_json::json!({
+        "message": {
+            "id": Uuid::from_u128(500 + order as u128), "channel_id": Uuid::from_u128(7),
+            "author": {"id": Uuid::from_u128(2), "name": "Jonas"},
+            "content": format!("<@{}> Nummer {order}", Uuid::from_u128(1)),
+            "created_at": "2026-12-17T10:00:00Z", "revision": 1, "created_order": order,
+            "mentions": [Uuid::from_u128(1)],
+        },
+        "server_id": (!dm).then(|| Uuid::from_u128(6)),
+        "server_name": (!dm).then_some("Wohnzimmer"),
+        "channel_name": (!dm).then_some("allgemein"),
+        "channel_kind": kind,
+    })
+}
+
+/// The inbox's mentions (GEL-221): the newest page, then the next one
+/// before the last entry's `created_order` until the server has no more;
+/// opening again reads the newest page anew.
+#[test]
+fn mentions_page_on_before_the_last_entry() {
+    let (url, seen) = routes(|line| {
+        if line.starts_with("GET /api/me/mentions?limit=30 ") {
+            let page = serde_json::json!({
+                "mentions": [mention(9, "text"), mention(8, "voice")],
+                "has_more": true,
+            });
+            ("200 OK", page.to_string())
+        } else if line.starts_with("GET /api/me/mentions?before=8&limit=30 ") {
+            let page = serde_json::json!({"mentions": [mention(3, "dm")], "has_more": false});
+            ("200 OK", page.to_string())
+        } else {
+            ("404 Not Found", "{}".to_owned())
+        }
+    });
+    let client = Client::new(&url).unwrap();
+    client.load_mentions();
+    wait("the first page", || {
+        client.with_state(|s| s.mentions.loaded && s.mentions.loading.is_none())
+    });
+    let first = client.with_state(|s| {
+        let m = &s.mentions.entries;
+        (
+            m.len(),
+            m[0].server_name.clone(),
+            m[1].channel_kind,
+            m[0].message.created_order,
+        )
+    });
+    assert_eq!(first, (2, Some("Wohnzimmer".into()), ChannelKind::Voice, 9));
+    assert_eq!(client.with_state(|s| s.mentions.next_before()), Some(8));
+
+    client.load_older_mentions();
+    wait("the older page", || {
+        client.with_state(|s| s.mentions.entries.len() == 3 && s.mentions.loading.is_none())
+    });
+    let dm = client.with_state(|s| s.mentions.entries[2].clone());
+    assert_eq!((dm.channel_kind, dm.server_id), (ChannelKind::Dm, None));
+    assert_eq!(client.with_state(|s| s.mentions.next_before()), None);
+    // No more: nothing is asked.
+    let asked = seen.lock().len();
+    client.load_older_mentions();
+    assert_eq!(seen.lock().len(), asked);
+    assert!(client.with_state(|s| s.mentions.loading.is_none()));
+
+    client.load_mentions();
+    wait("the newest page again", || {
+        client.with_state(|s| s.mentions.entries.len() == 2 && s.mentions.loading.is_none())
+    });
+    assert_eq!(
+        seen.lock()
+            .iter()
+            .filter(|l| l.starts_with("GET /api/me/mentions?limit=30 "))
+            .count(),
+        2
+    );
+}
+
+/// A failed read says which page to try again; what was read stays.
+#[test]
+fn a_failed_mentions_read_keeps_the_entries() {
+    let (url, _) = routes(|line| {
+        if line.starts_with("GET /api/me/mentions?limit=30 ") {
+            let page = serde_json::json!({"mentions": [mention(9, "text")], "has_more": true});
+            ("200 OK", page.to_string())
+        } else {
+            ("500 Internal Server Error", "{}".to_owned())
+        }
+    });
+    let client = Client::new(&url).unwrap();
+    client.load_mentions();
+    wait("the first page", || {
+        client.with_state(|s| s.mentions.loaded)
+    });
+    client.load_older_mentions();
+    wait("the failure", || {
+        client.with_state(|s| s.mentions.failed == Some(crate::store::MentionRead::Older))
+    });
+    assert_eq!(client.with_state(|s| s.mentions.entries.len()), 1);
 }

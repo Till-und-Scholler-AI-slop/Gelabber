@@ -1,14 +1,41 @@
 import { afterEach, expect, it, vi } from "vitest";
 import { page, userEvent } from "vitest/browser";
 import { render } from "vitest-browser-react";
+import type { ReactNode } from "react";
 
 import { useMediaSettings } from "../voice/settings.ts";
 import { MessageAlertSettings } from "./MessageAlertSettings.tsx";
 // The settings page's styles, which draw the rows.
 import "../pages/settings.css";
 
-// No push service in a test browser.
-vi.mock("../pwa/push.ts", () => ({ syncPush: async () => "off" }));
+// Outside a router: a link is its address (GEL-247).
+vi.mock("@tanstack/react-router", () => ({
+  Link: ({
+    to,
+    params,
+    className,
+    children,
+  }: {
+    to: string;
+    params?: { area?: string };
+    className?: string;
+    children: ReactNode;
+  }) => (
+    <a href={to.replace("$area", params?.area ?? "")} className={className}>
+      {children}
+    </a>
+  ),
+}));
+// No push service in a test browser: what a sync answers, and the re-syncs
+// a change of the device's push asks for.
+const push = vi.hoisted(() => ({
+  result: "off" as string,
+  resync: vi.fn(async () => undefined),
+}));
+vi.mock("../pwa/push.ts", () => ({
+  syncPush: async () => push.result,
+  resyncPush: push.resync,
+}));
 // What the browser answers about notifications.
 const browser = vi.hoisted(() => ({ permission: "default" as string }));
 vi.mock("../pwa/permission.ts", async (original) => ({
@@ -29,6 +56,60 @@ afterEach(() => {
     .patch({ messageSound: true, openConversationSound: false });
   browser.permission = "default";
   useMediaSettings.getState().patch({ unreadDot: true, desktopNotify: false });
+  useMediaSettings
+    .getState()
+    .patch({
+      pushEnabled: true,
+      pushKinds: ["server", "dm", "request", "voice"],
+    });
+  push.result = "off";
+  push.resync.mockClear();
+});
+
+// GEL-235: push per device, and what it brings, sent to the server at once;
+// off keeps the browser's permission.
+it("turns a kind of push off, then push on this device, and tells the server each time", async () => {
+  await render(<MessageAlertSettings />);
+  const requests = page.getByRole("checkbox", {
+    name: "Freundschafts- und Nachrichtenanfragen",
+  });
+  await userEvent.click(requests);
+  await expect.element(requests).not.toBeChecked();
+  expect(useMediaSettings.getState().pushKinds).toEqual([
+    "server",
+    "dm",
+    "voice",
+  ]);
+  expect(push.resync).toHaveBeenCalledTimes(1);
+
+  const device = page.getByRole("switch", { name: /^Push auf diesem Gerät/ });
+  await userEvent.click(device);
+  await expect.element(device).not.toBeChecked();
+  expect(useMediaSettings.getState().pushEnabled).toBe(false);
+  expect(push.resync).toHaveBeenCalledTimes(2);
+  // The kinds wait for push, as they were.
+  await expect.element(requests).toBeDisabled();
+  await expect
+    .element(page.getByRole("checkbox", { name: "Direktnachrichten" }))
+    .toBeChecked();
+  expect(browser.permission).toBe("default");
+});
+
+it("keeps push off and says why where the server has no push", async () => {
+  browser.permission = "granted";
+  push.result = "no_key";
+  await render(<MessageAlertSettings />);
+  const device = page.getByRole("switch", { name: /^Push auf diesem Gerät/ });
+  await expect.element(device).toHaveAttribute("aria-disabled", "true");
+  await expect.element(device).not.toBeChecked();
+  await expect
+    .element(device)
+    .toHaveAccessibleDescription(
+      "Benachrichtigungen bei geschlossenem Gelabber sind auf dieser Instanz nicht eingerichtet.",
+    );
+  (device.element() as HTMLElement).click();
+  expect(useMediaSettings.getState().pushEnabled).toBe(true);
+  expect(push.resync).not.toHaveBeenCalled();
 });
 
 // GEL-514: a disabled switch left the tab order, and with it the note that

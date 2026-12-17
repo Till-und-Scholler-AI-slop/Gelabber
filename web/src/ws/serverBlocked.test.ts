@@ -31,6 +31,9 @@ const server = (id: string, extra: Partial<Server> = {}): Server => ({
   permissions: [],
   member_permissions: [],
   blocked: false,
+  timeout_until: null,
+  waiting_until: null,
+  joins_pause: null,
   ...extra,
 });
 

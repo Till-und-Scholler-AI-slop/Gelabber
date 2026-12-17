@@ -1,14 +1,15 @@
 //! `NotificationSettingsDialog` (components/NotificationSettingsDialog.tsx,
 //! notificationSettings.css): the row of mute chips or the running mute,
-//! the level of a server or channel, a server's voice push, and "Als gelesen markieren" beside
-//! "Fertig". Every choice is saved at once. The row menus (row_menu.rs)
+//! the level of a server or channel, a server's switch for `@everyone`, its
+//! voice push and its channels with a setting of their own (GEL-207), and
+//! "Als gelesen markieren" beside "Fertig". Every choice is saved at once. The row menus (row_menu.rs)
 //! offer the same choices and share what is here.
 
 use chrono::{DateTime, Datelike, Local, Utc};
 use egui::{Rect, Sense, Stroke, StrokeKind, Ui, UiBuilder, Vec2, pos2};
 use gelabber_client::{
-    NotificationLevel, NotificationSettingBody, OpState, ReadScope, ReadTarget, SettingScope,
-    SettingTarget,
+    ChannelKind, ModeDuration, NotificationLevel, NotificationSetting, NotificationSettingBody,
+    OpState, ReadScope, ReadTarget, SettingScope, SettingTarget,
 };
 use gelabber_i18n::{Locale, Text, intl, notifications as texts, shell};
 use uuid::Uuid;
@@ -144,21 +145,35 @@ fn failure_text(e: &gelabber_client::ApiError) -> &'static str {
 
 /// `MUTES` of notificationActions.ts: the length, its short form for the
 /// dialog's row of chips, and the minutes (none: until turned back on).
-pub(crate) const MUTES: [(Text, Text, Option<i64>); 5] = [
-    (
-        texts::mute_quarter_hour,
-        texts::mute_quarter_hour_short,
-        Some(15),
-    ),
-    (texts::mute_hour, texts::mute_hour_short, Some(60)),
-    (
-        texts::mute_eight_hours,
-        texts::mute_eight_hours_short,
-        Some(8 * 60),
-    ),
-    (texts::mute_day, texts::mute_day_short, Some(24 * 60)),
-    (texts::mute_forever, texts::mute_forever_short, None),
+/// The presence modes offer the same lengths (GEL-199).
+pub(crate) const MUTES: [(Text, Text, Option<i64>); 7] = [
+    mute(ModeDuration::QuarterHour),
+    mute(ModeDuration::Hour),
+    mute(ModeDuration::ThreeHours),
+    mute(ModeDuration::EightHours),
+    mute(ModeDuration::Day),
+    mute(ModeDuration::ThreeDays),
+    mute(ModeDuration::Forever),
 ];
+
+/// A length's name, its short form and its minutes.
+const fn mute(duration: ModeDuration) -> (Text, Text, Option<i64>) {
+    let (name, short): (Text, Text) = match duration {
+        ModeDuration::QuarterHour => (texts::mute_quarter_hour, texts::mute_quarter_hour_short),
+        ModeDuration::Hour => (texts::mute_hour, texts::mute_hour_short),
+        ModeDuration::ThreeHours => (texts::mute_three_hours, texts::mute_three_hours_short),
+        ModeDuration::EightHours => (texts::mute_eight_hours, texts::mute_eight_hours_short),
+        ModeDuration::Day => (texts::mute_day, texts::mute_day_short),
+        ModeDuration::ThreeDays => (texts::mute_three_days, texts::mute_three_days_short),
+        ModeDuration::Forever => (texts::mute_forever, texts::mute_forever_short),
+    };
+    (name, short, duration.minutes())
+}
+
+/// A presence mode's length, in the words of a mute.
+pub(crate) fn duration_name(duration: ModeDuration) -> &'static str {
+    (mute(duration).0)()
+}
 
 pub(crate) const LEVELS: [(NotificationLevel, Text, Text); 3] = [
     (
@@ -196,6 +211,11 @@ pub(crate) struct Setting {
     pub until: Option<DateTime<Utc>>,
     /// A server's: push when someone starts a call there (#616).
     pub voice: bool,
+    /// A server's: its Lives announced or not, whatever the level
+    /// (GEL-235); `None` follows the account and the level.
+    pub live: Option<bool>,
+    /// A server's: `@everyone` and `@here` alone are no mention (GEL-207).
+    pub suppress_everyone: bool,
 }
 
 impl Setting {
@@ -210,6 +230,8 @@ impl Setting {
             muted: true,
             mute_minutes: minutes,
             voice: None,
+            live: None,
+            suppress_everyone: None,
         }
     }
 
@@ -219,26 +241,25 @@ impl Setting {
             muted: false,
             mute_minutes: None,
             voice: None,
+            live: None,
+            suppress_everyone: None,
         }
     }
 
-    /// A new level (`None`: as the server) keeps a running mute and its
-    /// end. A server at "all" needs no row of its own.
+    /// A new level (`None`: what [`Follows`] names) keeps a running mute
+    /// and its end.
     pub fn with_level(
         &self,
         level: Option<NotificationLevel>,
-        server: bool,
         now: DateTime<Utc>,
     ) -> NotificationSettingBody {
         NotificationSettingBody {
-            level: if server && level == Some(NotificationLevel::All) {
-                None
-            } else {
-                level
-            },
+            level,
             muted: self.muted,
             mute_minutes: self.minutes_left(now),
             voice: None,
+            live: None,
+            suppress_everyone: None,
         }
     }
 
@@ -249,6 +270,62 @@ impl Setting {
             muted: self.muted,
             mute_minutes: self.minutes_left(now),
             voice: Some(voice),
+            live: None,
+            suppress_everyone: None,
+        }
+    }
+
+    /// The switch for `@everyone` and `@here` on or off (GEL-207); level, a
+    /// running mute and the voice push stay.
+    pub fn with_suppress(&self, on: bool, now: DateTime<Utc>) -> NotificationSettingBody {
+        NotificationSettingBody {
+            level: self.level,
+            muted: self.muted,
+            mute_minutes: self.minutes_left(now),
+            voice: None,
+            live: None,
+            suppress_everyone: Some(on),
+        }
+    }
+
+    /// The server's Live notices on or off (GEL-235), saved as its own
+    /// choice whatever the level; level and a running mute stay.
+    pub fn with_live(&self, live: bool, now: DateTime<Utc>) -> NotificationSettingBody {
+        NotificationSettingBody {
+            level: self.level,
+            muted: self.muted,
+            mute_minutes: self.minutes_left(now),
+            voice: None,
+            live: Some(live),
+            suppress_everyone: None,
+        }
+    }
+
+    /// Whether a server's Lives are announced (GEL-235): its own choice,
+    /// else the account's switch and the level "all", its own or the
+    /// server's default. A mute is shown apart.
+    pub fn live_shown(&self, account: bool, default: NotificationLevel) -> bool {
+        self.live.unwrap_or_else(|| {
+            account
+                && matches!(
+                    self.level.unwrap_or(default),
+                    NotificationLevel::All | NotificationLevel::Unknown
+                )
+        })
+    }
+
+    /// Saves this setting back at `now` (a menu change's "Rückgängig",
+    /// GEL-195): its level and mute, a timed mute with what is left of its
+    /// end, one whose end has passed as no mute. The voice push stays.
+    pub fn restore(&self, now: DateTime<Utc>) -> NotificationSettingBody {
+        let muted = self.is_muted(now);
+        NotificationSettingBody {
+            level: self.level,
+            muted,
+            mute_minutes: self.minutes_left(now).filter(|_| muted),
+            voice: None,
+            live: None,
+            suppress_everyone: None,
         }
     }
 
@@ -261,6 +338,44 @@ impl Setting {
     }
 }
 
+/// What a target without a level of its own follows (GEL-203), as the
+/// server works it out: a channel its server's own level, else the
+/// server's default; a server its default.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) enum Follows {
+    Server(NotificationLevel),
+    Default(NotificationLevel),
+}
+
+impl Follows {
+    /// The choice's label: "Wie der Server (…)", "Server-Standard: …".
+    pub fn label(self) -> String {
+        match self {
+            Self::Server(level) => texts::level_inherit(level_name(level)),
+            Self::Default(level) => texts::level_server_default(level_name(level)),
+        }
+    }
+}
+
+/// What `target` follows without a level of its own; a conversation and
+/// every DM have no such choice. A server not (yet) in the list counts as
+/// "all", like one that names no default.
+pub(crate) fn follows(s: &gelabber_client::State, target: &Target) -> Option<Follows> {
+    let default = |id| {
+        s.server(id)
+            .map_or(NotificationLevel::All, |v| v.default_level())
+    };
+    if target.dm || target.all_dms {
+        None
+    } else if target.scope == SettingScope::Server {
+        Some(Follows::Default(default(target.id)))
+    } else {
+        let server = target.server?;
+        let own = setting_of(s, SettingScope::Server, server).level;
+        Some(Follows::Server(own.unwrap_or_else(|| default(server))))
+    }
+}
+
 /// "Stumm bis 14:30 Uhr" or "Stumm, bis du es aufhebst".
 pub(crate) fn muted_line(until: Option<DateTime<Utc>>) -> String {
     match until {
@@ -269,16 +384,30 @@ pub(crate) fn muted_line(until: Option<DateTime<Utc>>) -> String {
     }
 }
 
-/// Marks the target read: a conversation, a server or every DM. A failure
-/// is a toast (op keys `read:<id>`, `read_all`).
-pub(crate) fn mark_read(app: &AppCtx, target: &Target) {
-    if target.all_dms {
-        app.client.mark_all_read(ReadScope::Dms);
-    } else if target.scope == SettingScope::Server {
-        app.client.mark_server_read(target.id);
+/// The crossed bell at the end of a channel's or conversation's row
+/// (GEL-195) and its tooltip: a mute that holds, or else a channel's own
+/// level "Nichts".
+pub(crate) fn row_bell(
+    muted: bool,
+    until: Option<DateTime<Utc>>,
+    own_level: Option<NotificationLevel>,
+) -> Option<String> {
+    if muted {
+        Some(muted_line(until))
     } else {
-        app.client.mark_conversation_read(target.id);
+        (own_level == Some(NotificationLevel::None)).then(|| texts::row_level_none().to_owned())
     }
+}
+
+/// A toast's "Rückgängig" (GEL-195): saves `before` back, with no notice
+/// of its own.
+pub(crate) fn undo(client: &gelabber_client::Client, before: &NotificationSetting) {
+    let target = match before.scope {
+        SettingScope::Server => SettingTarget::Server(before.id),
+        SettingScope::Channel => SettingTarget::Channel(before.id),
+    };
+    let body = Setting::from(before).restore(client.http().server_now());
+    client.set_notifications_from_menu(target, body, None);
 }
 
 /// What the target means to "Als gelesen markieren".
@@ -306,6 +435,20 @@ pub(crate) fn has_unread(s: &gelabber_client::State, target: &Target) -> bool {
     })
 }
 
+/// Whether any conversation has anything unread, muted or not.
+pub(crate) fn anything_unread(s: &gelabber_client::State) -> bool {
+    s.read.values().any(|r| r.unread_count > 0)
+}
+
+/// "Alles als gelesen markieren" (GEL-225): every conversation, then the
+/// notice with "Rückgängig".
+pub(crate) fn mark_everything_read(client: &gelabber_client::Client) {
+    client.mark_read_with_undo(
+        ReadTarget::All(ReadScope::All),
+        texts::done_everything_read().into(),
+    );
+}
+
 pub(crate) fn setting_target(target: &Target) -> SettingTarget {
     match target.scope {
         SettingScope::Server => SettingTarget::Server(target.id),
@@ -317,13 +460,70 @@ pub(crate) fn setting_of(s: &gelabber_client::State, scope: SettingScope, id: Uu
     s.notification_settings
         .iter()
         .find(|r| r.scope == scope && r.id == id)
-        .map(|r| Setting {
+        .map(Setting::from)
+        .unwrap_or_default()
+}
+
+impl From<&NotificationSetting> for Setting {
+    fn from(r: &NotificationSetting) -> Self {
+        Self {
             level: r.level,
             muted: r.muted,
             until: r.muted_until,
             voice: r.voice,
+            live: r.live,
+            suppress_everyone: r.suppress_everyone,
+        }
+    }
+}
+
+/// A channel of a server with a setting of its own (GEL-207).
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct OwnChannel {
+    pub id: Uuid,
+    /// "#allgemein", a voice channel's name alone.
+    pub name: String,
+    pub setting: Setting,
+}
+
+/// The channels of `server` with a setting of their own, in the sidebar's
+/// order. One the member does not see or that is gone is not in the
+/// server's detail, and so not listed.
+pub(crate) fn own_channels(s: &gelabber_client::State, server: Uuid) -> Vec<OwnChannel> {
+    let Some(detail) = s.raw_detail(server) else {
+        return Vec::new();
+    };
+    crate::screens::shell::channel_sidebar::channel_order(detail)
+        .into_iter()
+        .filter_map(|id| {
+            let row = s
+                .notification_settings
+                .iter()
+                .find(|r| r.scope == SettingScope::Channel && r.id == id)?;
+            let channel = detail.channels.iter().find(|c| c.id == id)?;
+            let name = match channel.kind {
+                ChannelKind::Voice => channel.name.clone(),
+                _ => format!("#{}", channel.name),
+            };
+            Some(OwnChannel {
+                id,
+                name,
+                setting: Setting::from(row),
+            })
         })
-        .unwrap_or_default()
+        .collect()
+}
+
+/// A channel's reset from its server's dialog: it follows the server again.
+fn reset_body() -> NotificationSettingBody {
+    NotificationSettingBody {
+        level: None,
+        muted: false,
+        mute_minutes: None,
+        voice: None,
+        live: None,
+        suppress_everyone: None,
+    }
 }
 
 pub fn show(ui: &mut Ui, app: &mut AppCtx, d: &mut NotifyDialog) -> bool {
@@ -332,18 +532,27 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx, d: &mut NotifyDialog) -> bool {
     let c = theme.c;
     let now = app.client.http().server_now();
     let target = d.target.clone();
-    let (own, server, op, failures, unread, marked) = app.client.with_state(|s| {
-        (
-            setting_of(s, target.scope, target.id),
-            target
-                .server
-                .map(|id| setting_of(s, SettingScope::Server, id)),
-            s.op("notifications").cloned(),
-            s.failures("notifications"),
-            has_unread(s, &target),
-            s.op(MARK_OP).cloned(),
-        )
-    });
+    let server_scope = target.scope == SettingScope::Server && !target.all_dms;
+    let (own, server, follows, op, failures, unread, marked, account_live, channels) =
+        app.client.with_state(|s| {
+            (
+                setting_of(s, target.scope, target.id),
+                target
+                    .server
+                    .map(|id| setting_of(s, SettingScope::Server, id)),
+                follows(s, &target),
+                s.op("notifications").cloned(),
+                s.failures("notifications"),
+                has_unread(s, &target),
+                s.op(MARK_OP).cloned(),
+                s.notification_privacy.is_none_or(|p| p.live_notices),
+                if server_scope {
+                    own_channels(s, target.id)
+                } else {
+                    Vec::new()
+                },
+            )
+        });
     // Marking read: closes once done, stays open with the error otherwise.
     if d.marking {
         match marked {
@@ -373,8 +582,8 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx, d: &mut NotifyDialog) -> bool {
     let saving = d.saving.is_some();
     let muted = own.is_muted(now);
     let server_muted = server.is_some_and(|s| s.is_muted(now));
-    let inherited = server.and_then(|s| s.level).unwrap_or_default();
     let mut save: Option<NotificationSettingBody> = None;
+    let mut reset: Option<Uuid> = None;
     let mut done = false;
     let mut mark = false;
     let first = crate::widgets::field::mounted(&ctx, egui::Id::unique("gelabber-notify-open"));
@@ -430,32 +639,88 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx, d: &mut NotifyDialog) -> bool {
                         Sense::hover(),
                     );
                     legend.paint(ui.painter(), r.min);
-                    let server_scope = target.server.is_none();
-                    if target.server.is_some() {
-                        let label = texts::level_inherit(level_name(inherited));
-                        if radio_card(ui, &label, None, own.level.is_none(), saving) {
-                            save = Some(own.with_level(None, false, now));
-                        }
+                    if let Some(follows) = follows
+                        && radio_card(ui, &follows.label(), None, own.level.is_none(), saving)
+                    {
+                        save = Some(own.with_level(None, now));
                     }
                     for (level, label, hint) in LEVELS {
-                        let checked = if target.server.is_some() {
+                        let checked = if follows.is_some() {
                             own.level == Some(level)
                         } else {
                             own.level.unwrap_or_default() == level
                         };
                         if radio_card(ui, label(), Some(hint()), checked, saving) {
-                            save = Some(own.with_level(Some(level), server_scope, now));
+                            save = Some(own.with_level(Some(level), now));
                         }
                     }
                 });
             }
-            // The voice push of a server (#616).
-            if target.scope == SettingScope::Server && !target.all_dms {
+            if server_scope {
+                // `@everyone` and `@here` (GEL-207).
+                ui.scope(|ui| {
+                    ui.spacing_mut().item_spacing.y = 8.0;
+                    text::label(ui, texts::dialog_mentions_legend(), HEAD, c.text);
+                    let (label, hint) =
+                        (texts::suppress_everyone(), texts::suppress_everyone_hint());
+                    let on = own.suppress_everyone;
+                    if let Some(on) = labeled_switch(ui, "notify-suppress", label, hint, on, saving)
+                    {
+                        save = Some(own.with_suppress(on, now));
+                    }
+                });
+                // The voice push (#616).
                 ui.scope(|ui| {
                     ui.spacing_mut().item_spacing.y = 8.0;
                     text::label(ui, texts::dialog_voice_legend(), HEAD, c.text);
-                    if let Some(on) = voice_switch(ui, own.voice, saving) {
+                    let (label, hint) = (texts::voice_call(), texts::voice_call_hint());
+                    if let Some(on) =
+                        labeled_switch(ui, "notify-voice", label, hint, own.voice, saving)
+                    {
                         save = Some(own.with_voice(on, now));
+                    }
+                    // GEL-235: what holds now, the account's and the
+                    // level's included; a change is the server's own.
+                    let default = match follows {
+                        Some(Follows::Default(level) | Follows::Server(level)) => level,
+                        None => NotificationLevel::All,
+                    };
+                    let live = own.live_shown(account_live, default);
+                    let (label, hint) = (texts::live_notices(), texts::live_notices_hint_server());
+                    if let Some(on) = labeled_switch(ui, "notify-live", label, hint, live, saving) {
+                        save = Some(own.with_live(on, now));
+                    }
+                });
+                // The channels with a setting of their own (GEL-207).
+                ui.scope(|ui| {
+                    ui.spacing_mut().item_spacing.y = 8.0;
+                    text::label(ui, texts::dialog_channels_legend(), HEAD, c.text);
+                    if channels.is_empty() {
+                        let w = ui.available_width();
+                        let none = texts::dialog_channels_none();
+                        let block = Block::wrapped(ui, none, text::META, c.muted, w);
+                        let shown = text::show(ui, &block);
+                        crate::widgets::announce(&shown, egui::Role::Label, none);
+                    }
+                    // A channel without a level follows this server's.
+                    let inherit = match follows {
+                        Some(Follows::Default(default)) => {
+                            Follows::Server(own.level.unwrap_or(default)).label()
+                        }
+                        _ => String::new(),
+                    };
+                    for channel in &channels {
+                        let level = channel
+                            .setting
+                            .level
+                            .map_or_else(|| inherit.clone(), |l| level_name(l).to_owned());
+                        let mute = channel
+                            .setting
+                            .is_muted(now)
+                            .then(|| muted_line(channel.setting.until));
+                        if own_channel_row(ui, channel, &level, mute.as_deref(), saving) {
+                            reset = Some(channel.id);
+                        }
                     }
                 });
             }
@@ -497,8 +762,11 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx, d: &mut NotifyDialog) -> bool {
         d.error = None;
         ctx.request_repaint();
     }
-    if let Some(body) = save {
-        app.client.set_notifications(setting_target(&target), body);
+    let sent = save
+        .map(|body| (setting_target(&target), body))
+        .or_else(|| reset.map(|id| (SettingTarget::Channel(id), reset_body())));
+    if let Some((to, body)) = sent {
+        app.client.set_notifications(to, body);
         d.saving = Some((time, false));
         d.before = own;
         d.error = None;
@@ -511,14 +779,20 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx, d: &mut NotifyDialog) -> bool {
 /// least 36px with 4px above and below, the text left (the description
 /// 2px under the label, meta and muted), the switch right; the whole row
 /// toggles it. The new value when it was toggled.
-fn voice_switch(ui: &mut Ui, on: bool, disabled: bool) -> Option<bool> {
+fn labeled_switch(
+    ui: &mut Ui,
+    id: &str,
+    label: &str,
+    hint: &str,
+    on: bool,
+    disabled: bool,
+) -> Option<bool> {
     let theme = Theme::of(ui.ctx());
     let c = &theme.c;
-    let label = texts::voice_call();
     let width = ui.available_width();
     let text_w = width - 38.0 - 12.0;
     let label_block = Block::wrapped(ui, label, text::UI, c.text, text_w);
-    let hint = Block::wrapped(ui, texts::voice_call_hint(), text::META, c.muted, text_w);
+    let hint = Block::wrapped(ui, hint, text::META, c.muted, text_w);
     let content = label_block.height() + 2.0 + hint.height();
     let (rect, response) = ui.allocate_exact_size(
         Vec2::new(width, (content + 8.0).max(36.0)),
@@ -540,11 +814,9 @@ fn voice_switch(ui: &mut Ui, on: bool, disabled: bool) -> Option<bool> {
         Vec2::new(38.0, 22.0),
     );
     let mut value = on;
-    let mut changed = place(
-        ui,
-        UiBuilder::new().max_rect(at).id_salt("notify-voice"),
-        |ui| ui.add(Switch::new(&mut value).disabled(disabled)).changed(),
-    );
+    let mut changed = place(ui, UiBuilder::new().max_rect(at).id_salt(id), |ui| {
+        ui.add(Switch::new(&mut value).disabled(disabled)).changed()
+    });
     if response.clicked() && !changed {
         value = !value;
         changed = true;
@@ -555,18 +827,103 @@ fn voice_switch(ui: &mut Ui, on: bool, disabled: bool) -> Option<bool> {
     changed.then_some(value)
 }
 
-/// Items of `natural` width that share one 32 tall line (`flex: 1 0 auto`):
+/// A channel with a setting of its own (GEL-207): its name, its level and
+/// a running mute in muted meta lines under it, and "Zurücksetzen" on the
+/// right, named after the channel. Whether that was pressed.
+fn own_channel_row(
+    ui: &mut Ui,
+    channel: &OwnChannel,
+    level: &str,
+    mute: Option<&str>,
+    disabled: bool,
+) -> bool {
+    let theme = Theme::of(ui.ctx());
+    let c = &theme.c;
+    let width = ui.available_width();
+    let label = texts::dialog_channel_reset();
+    let button_w = Block::single(ui, label, text::UI, c.text).width() + 26.0;
+    let text_w = (width - button_w - 12.0).max(0.0);
+    let lines: Vec<(&str, Block)> = [(channel.name.as_str(), text::UI, c.text)]
+        .into_iter()
+        .chain(
+            [Some(level), mute]
+                .into_iter()
+                .flatten()
+                .map(|t| (t, text::META, c.muted)),
+        )
+        .map(|(t, style, color)| (t, Block::wrapped(ui, t, style, color, text_w)))
+        .collect();
+    let content = lines.iter().map(|(_, b)| b.height() + 2.0).sum::<f32>() - 2.0;
+    let (rect, _) =
+        ui.allocate_exact_size(Vec2::new(width, (content + 8.0).max(36.0)), Sense::hover());
+    let mut top = rect.center().y - content / 2.0;
+    for (i, (line, block)) in lines.iter().enumerate() {
+        let at = Rect::from_min_size(
+            pos2(rect.left(), top),
+            Vec2::new(block.width(), block.height()),
+        );
+        block.paint(ui.painter(), at.min);
+        let id = ui.scope_id().with(("notify-own-channel", channel.id, i));
+        crate::widgets::announce(
+            &ui.interact(at, id, Sense::hover()),
+            egui::Role::Label,
+            line,
+        );
+        top += block.height() + 2.0;
+    }
+    let at = Rect::from_min_size(
+        pos2(rect.right() - button_w, rect.center().y - 16.0),
+        Vec2::new(button_w, 32.0),
+    );
+    let name = texts::dialog_channel_reset_label(&channel.name);
+    place(
+        ui,
+        UiBuilder::new()
+            .max_rect(at)
+            .id_salt(("notify-reset", channel.id)),
+        |ui| {
+            ui.add(
+                Button::new(label)
+                    .name(&name)
+                    .size(ButtonSize::Sm)
+                    .disabled(disabled),
+            )
+            .clicked()
+        },
+    )
+}
+
+/// Items of `natural` width in 32 tall lines (`flex: 1 0 auto` in a
+/// `flex-wrap` row): as many as fit share a line and what is left of it.
 /// `add` gets each item's index and width.
 fn shared_line(ui: &mut Ui, natural: &[f32], gap: f32, mut add: impl FnMut(&mut Ui, usize, f32)) {
-    let total = natural.iter().sum::<f32>() + gap * (natural.len() - 1) as f32;
-    let extra = ((ui.available_width() - total) / natural.len() as f32).max(0.0);
+    let width = ui.available_width();
+    let mut lines = Vec::new();
+    let mut start = 0;
+    let mut used = 0.0;
+    for (i, w) in natural.iter().enumerate() {
+        if i > start && used + gap + w > width {
+            lines.push(start..i);
+            start = i;
+        }
+        used = if i == start { *w } else { used + gap + w };
+    }
+    lines.push(start..natural.len());
     super::row(ui, 32.0, gap, |ui| {
-        for (i, w) in natural.iter().enumerate() {
-            // At most what is left of the line: egui rounds each rect's
-            // edges to 1/32, and a last item a hair wider than the rest
-            // would wrap onto a line of its own.
-            let left = ui.available_size_before_wrap().x;
-            add(ui, i, (w + extra).min(left.max(*w)));
+        for line in lines {
+            let total = natural[line.clone()].iter().sum::<f32>() + gap * (line.len() - 1) as f32;
+            let extra = ((width - total) / line.len() as f32).max(0.0);
+            for i in line.clone() {
+                // At most what is left of the line: egui rounds each rect's
+                // edges to 1/32, and a last item a hair wider than the rest
+                // would wrap onto a line of its own.
+                let left = if i == line.start {
+                    width
+                } else {
+                    ui.available_size_before_wrap().x
+                };
+                add(ui, i, (natural[i] + extra).min(left.max(natural[i])));
+            }
         }
     });
 }
@@ -751,6 +1108,38 @@ mod tests {
     use crate::platform::paths::testing::TempConfig;
     use egui_kittest::kittest::{NodeT, Queryable};
 
+    /// GEL-195: a muted row shows the crossed bell with its mute's end, a
+    /// channel whose own level is "Nichts" with that level; a mute wins,
+    /// and a row with neither has no bell.
+    #[test]
+    fn a_row_bell_says_its_mute_or_its_level_none() {
+        use chrono::TimeZone;
+        use gelabber_client::NotificationLevel;
+        let none = Some(NotificationLevel::None);
+        let until = chrono::Local
+            .with_ymd_and_hms(2026, 12, 17, 23, 59, 0)
+            .unwrap()
+            .with_timezone(&chrono::Utc);
+        assert_eq!(
+            super::row_bell(true, None, None).as_deref(),
+            Some("Stumm, bis du es aufhebst")
+        );
+        assert_eq!(
+            super::row_bell(true, Some(until), none),
+            Some(super::muted_line(Some(until)))
+        );
+        assert!(super::muted_line(Some(until)).starts_with("Stumm bis "));
+        assert_eq!(
+            super::row_bell(false, None, none).as_deref(),
+            Some("Benachrichtigungen: Nichts")
+        );
+        assert_eq!(super::row_bell(false, None, None), None);
+        assert_eq!(
+            super::row_bell(false, None, Some(NotificationLevel::Mentions)),
+            None
+        );
+    }
+
     /// A level a newer server stored is never saved back: the client
     /// refuses at once, and the dialog says why instead of going quiet.
     #[test]
@@ -773,6 +1162,344 @@ mod tests {
             "Diese Stufe kennt diese Version von Gelabber nicht.",
         );
         assert!(api.seen.lock().iter().all(|r| !r.starts_with("PUT")));
+    }
+
+    /// GEL-203: a server's own "all" is stored as "all", apart from its
+    /// default; the choice of the default stores no level.
+    #[test]
+    fn a_servers_all_is_its_own_choice() {
+        use gelabber_client::NotificationLevel;
+        let now = chrono::Utc::now();
+        let own = super::Setting::default();
+        let all = own.with_level(Some(NotificationLevel::All), now);
+        assert_eq!(all.level, Some(NotificationLevel::All));
+        assert_eq!(own.with_level(None, now).level, None);
+    }
+
+    /// GEL-203: a server's dialog names the default its owner chose first
+    /// and checks it while the member has no level of their own; picking
+    /// "Alle Nachrichten" saves "all" and checks that instead.
+    #[test]
+    fn a_servers_dialog_names_its_default() {
+        use crate::screens::shell::overlays::{notify::Target, open_notifications};
+        use egui::accesskit::Toggled;
+        use std::sync::{Arc, Mutex};
+
+        let _config = TempConfig::new("notify-server-default");
+        let stored = Arc::new(Mutex::new(serde_json::Value::Null));
+        let store = stored.clone();
+        let api = FakeApi::start(true, move |method, path, body| {
+            let settings = format!("/servers/{HOME}/notification-settings");
+            let row = |level: &serde_json::Value| {
+                serde_json::json!({
+                    "scope": "server", "id": HOME, "level": level,
+                    "muted": false, "muted_until": null, "voice": false
+                })
+            };
+            match (method, path) {
+                ("PUT", p) if p == settings => {
+                    let sent: serde_json::Value = serde_json::from_str(body).expect("json");
+                    *store.lock().expect("lock") = sent["level"].clone();
+                    return Some(Reply::json(row(&sent["level"])));
+                }
+                ("GET", "/notification-settings") => {
+                    let level = store.lock().expect("lock").clone();
+                    return Some(Reply::json(serde_json::json!([row(&level)])));
+                }
+                _ => {}
+            }
+            let mut reply = workspace(method, path)?;
+            match (method, path) {
+                ("GET", "/servers") => reply.body[0]["default_notify_level"] = "mentions".into(),
+                ("GET", p) if p == format!("/servers/{HOME}") => {
+                    reply.body["default_notify_level"] = "mentions".into();
+                }
+                _ => {}
+            }
+            Some(reply)
+        });
+        let mut harness = launcher(&api, &format!("/s/{HOME}/c/{ALLGEMEIN}"));
+        wait_for_label(&mut harness, "Benachrichtigungen für #allgemein");
+        let home = HOME.parse().expect("id");
+        open_notifications(&harness.ctx, Target::server(home, "Wohnzimmer"));
+        wait_for_label(&mut harness, "Server-Standard: Nur @Erwähnungen");
+        let toggled = |h: &egui_kittest::Harness<'_, _>, label: &str| {
+            h.get_by_label(label).accesskit_node().toggled()
+        };
+        assert_eq!(
+            toggled(&harness, "Server-Standard: Nur @Erwähnungen"),
+            Some(Toggled::True)
+        );
+        assert_eq!(toggled(&harness, "Alle Nachrichten"), Some(Toggled::False));
+        click(&mut harness, "Alle Nachrichten");
+        crate::app::testkit::wait_for(&mut harness, "the level to be saved", |h| {
+            h.query_by_label("Alle Nachrichten")
+                .is_some_and(|n| n.accesskit_node().toggled() == Some(Toggled::True))
+        });
+        assert_eq!(*stored.lock().expect("lock"), serde_json::json!("all"));
+        assert_eq!(
+            toggled(&harness, "Server-Standard: Nur @Erwähnungen"),
+            Some(Toggled::False)
+        );
+    }
+
+    /// GEL-235: a server's "Live-Hinweise" shows what holds, here off by
+    /// the default "Nur @Erwähnungen", and turning it on saves the
+    /// server's own choice, level and mute as they were.
+    #[test]
+    fn a_servers_live_notices_save_its_own_choice() {
+        use crate::screens::shell::overlays::{notify::Target, open_notifications};
+        use egui::accesskit::Toggled;
+        use std::sync::{Arc, Mutex};
+
+        let _config = TempConfig::new("notify-server-live");
+        let sent = Arc::new(Mutex::new(serde_json::Value::Null));
+        let store = sent.clone();
+        let api = FakeApi::start(true, move |method, path, body| {
+            let settings = format!("/servers/{HOME}/notification-settings");
+            let row = |live: &serde_json::Value| {
+                serde_json::json!({
+                    "scope": "server", "id": HOME, "level": null,
+                    "muted": false, "muted_until": null, "voice": false, "live": live
+                })
+            };
+            match (method, path) {
+                ("PUT", p) if p == settings => {
+                    let body: serde_json::Value = serde_json::from_str(body).expect("json");
+                    *store.lock().expect("lock") = body.clone();
+                    return Some(Reply::json(row(&body["live"])));
+                }
+                ("GET", "/notification-settings") => {
+                    let live = store.lock().expect("lock")["live"].clone();
+                    return Some(Reply::json(serde_json::json!([row(&live)])));
+                }
+                _ => {}
+            }
+            let mut reply = workspace(method, path)?;
+            match (method, path) {
+                ("GET", "/servers") => reply.body[0]["default_notify_level"] = "mentions".into(),
+                ("GET", p) if p == format!("/servers/{HOME}") => {
+                    reply.body["default_notify_level"] = "mentions".into();
+                }
+                _ => {}
+            }
+            Some(reply)
+        });
+        let mut harness = launcher(&api, &format!("/s/{HOME}/c/{ALLGEMEIN}"));
+        // Tall enough for the whole server dialog (GEL-207 made it longer).
+        harness.set_size(egui::vec2(1280.0, 1400.0));
+        wait_for_label(&mut harness, "Benachrichtigungen für #allgemein");
+        open_notifications(
+            &harness.ctx,
+            Target::server(HOME.parse().expect("id"), "Wohnzimmer"),
+        );
+        wait_for_label(&mut harness, "Live-Hinweise");
+        let toggled = |h: &egui_kittest::Harness<'_, _>| {
+            h.get_by_label("Live-Hinweise").accesskit_node().toggled()
+        };
+        crate::app::testkit::wait_for(&mut harness, "the default to count", |h| {
+            toggled(h) == Some(Toggled::False)
+        });
+        click(&mut harness, "Live-Hinweise");
+        crate::app::testkit::wait_for(&mut harness, "the choice to be saved", |h| {
+            toggled(h) == Some(Toggled::True)
+        });
+        assert_eq!(
+            *sent.lock().expect("lock"),
+            serde_json::json!({"level": null, "muted": false, "live": true})
+        );
+    }
+
+    /// The settings API of the stand-in: `rows` as `GET` answers them, and
+    /// each `PUT` (path and body) kept in `sent`. A `PUT` replaces its
+    /// target's row with what it sent, or drops it once it inherits.
+    fn settings_api(
+        rows: serde_json::Value,
+        sent: std::sync::Arc<std::sync::Mutex<Vec<(String, serde_json::Value)>>>,
+    ) -> FakeApi {
+        use std::sync::{Arc, Mutex};
+        let rows = Arc::new(Mutex::new(rows));
+        FakeApi::start(true, move |method, path, body| match (method, path) {
+            ("GET", "/notification-settings") => {
+                Some(Reply::json(rows.lock().expect("lock").clone()))
+            }
+            ("PUT", p) if p.ends_with("/notification-settings") => {
+                let body: serde_json::Value = serde_json::from_str(body).expect("json");
+                sent.lock()
+                    .expect("lock")
+                    .push((p.to_owned(), body.clone()));
+                let id = p.split('/').nth(2).expect("id").to_owned();
+                let mut rows = rows.lock().expect("lock");
+                let list = rows.as_array_mut().expect("list");
+                let at = list.iter().position(|r| r["id"] == id).expect("row");
+                let row = &mut list[at];
+                for key in ["level", "muted", "voice", "suppress_everyone"] {
+                    if let Some(value) = body.get(key) {
+                        row[key] = value.clone();
+                    }
+                }
+                let answer = row.clone();
+                if answer["level"].is_null() && answer["muted"] == false {
+                    list.remove(at);
+                }
+                Some(Reply::json(answer))
+            }
+            _ => workspace(method, path),
+        })
+    }
+
+    fn row(scope: &str, id: &str, level: &str, muted: bool) -> serde_json::Value {
+        serde_json::json!({
+            "scope": scope, "id": id,
+            "level": if level.is_empty() { serde_json::Value::Null } else { level.into() },
+            "muted": muted, "muted_until": null, "voice": scope == "server",
+            "suppress_everyone": false
+        })
+    }
+
+    /// Opens Wohnzimmer's dialog, in a window tall enough to show all of
+    /// it.
+    fn open_server(harness: &mut egui_kittest::Harness<'static, crate::setup::Launcher>) {
+        use crate::screens::shell::overlays::{notify::Target, open_notifications};
+        harness.set_size(egui::vec2(1280.0, 1400.0));
+        wait_for_label(harness, "Benachrichtigungen für #allgemein");
+        open_notifications(
+            &harness.ctx,
+            Target::server(HOME.parse().expect("id"), "Wohnzimmer"),
+        );
+        wait_for_label(harness, "@everyone und @here ignorieren");
+    }
+
+    /// GEL-207: the server's switch for `@everyone` and `@here` saves only
+    /// itself and keeps the level, the mute and the voice push.
+    #[test]
+    fn the_everyone_switch_keeps_the_rest_of_the_setting() {
+        use egui::accesskit::Toggled;
+        use std::sync::{Arc, Mutex};
+        let _config = TempConfig::new("notify-suppress");
+        let sent = Arc::new(Mutex::new(Vec::new()));
+        let api = settings_api(
+            serde_json::json!([row("server", HOME, "mentions", false)]),
+            sent.clone(),
+        );
+        let mut harness = launcher(&api, &format!("/s/{HOME}/c/{ALLGEMEIN}"));
+        open_server(&mut harness);
+        let switch = "@everyone und @here ignorieren";
+        let toggled =
+            |h: &egui_kittest::Harness<'_, _>| h.get_by_label(switch).accesskit_node().toggled();
+        assert_eq!(toggled(&harness), Some(Toggled::False));
+        click(&mut harness, switch);
+        crate::app::testkit::wait_for(&mut harness, "the save", |_| {
+            !sent.lock().expect("lock").is_empty()
+        });
+        assert_eq!(
+            *sent.lock().expect("lock"),
+            vec![(
+                format!("/servers/{HOME}/notification-settings"),
+                serde_json::json!({"level": "mentions", "muted": false, "suppress_everyone": true})
+            )]
+        );
+        crate::app::testkit::wait_for(&mut harness, "the switch to show it", |h| {
+            h.query_by_label(switch)
+                .is_some_and(|n| n.accesskit_node().toggled() == Some(Toggled::True))
+        });
+    }
+
+    /// GEL-207: the server's dialog lists its channels with a setting of
+    /// their own in the sidebar's order, each with its level (or what it
+    /// follows) and a running mute; a channel of another server is not
+    /// listed.
+    #[test]
+    fn a_servers_dialog_lists_its_channels_with_their_own_setting() {
+        use std::sync::{Arc, Mutex};
+        let _config = TempConfig::new("notify-own-channels");
+        // The workspace's #musik, and a channel of another server.
+        const MUSIK: &str = "00000000-0000-4000-8000-0000000000c4";
+        let elsewhere = "00000000-0000-4000-8000-0000000000f7";
+        let api = settings_api(
+            serde_json::json!([
+                row("channel", elsewhere, "all", false),
+                row("channel", MUSIK, "none", false),
+                row("channel", ALLGEMEIN, "", true),
+            ]),
+            Arc::new(Mutex::new(Vec::new())),
+        );
+        let mut harness = launcher(&api, &format!("/s/{HOME}/c/{ALLGEMEIN}"));
+        open_server(&mut harness);
+        wait_for_label(&mut harness, "#allgemein zurücksetzen");
+        let resets: Vec<String> = harness
+            .query_all_by_label_contains(" zurücksetzen")
+            .map(|n| n.accesskit_node().label().unwrap_or_default())
+            .collect();
+        assert_eq!(resets, ["#allgemein zurücksetzen", "#musik zurücksetzen"]);
+        let top = |label: &str| harness.get_by_label(label).rect().min.y;
+        let allgemein = top("#allgemein zurücksetzen");
+        let musik = top("#musik zurücksetzen");
+        assert!(allgemein < musik);
+        let rows = |label: &str| {
+            harness
+                .query_all_by_label(label)
+                .map(|n| n.rect().min.y)
+                .filter(|y| (allgemein - 40.0..musik + 40.0).contains(y))
+                .count()
+        };
+        assert_eq!(rows("Wie der Server (Alle Nachrichten)"), 1);
+        assert_eq!(rows("Stumm, bis du es aufhebst"), 1);
+        assert_eq!(rows("Nichts"), 1);
+        assert!(
+            harness
+                .query_by_label("Alle Kanäle folgen dem Server.")
+                .is_none()
+        );
+    }
+
+    /// GEL-207: "Zurücksetzen" lets the channel follow its server again,
+    /// unmuted; with none left the dialog says every channel follows it.
+    #[test]
+    fn a_reset_channel_follows_the_server_again() {
+        use std::sync::{Arc, Mutex};
+        let _config = TempConfig::new("notify-reset-channel");
+        let sent = Arc::new(Mutex::new(Vec::new()));
+        let api = settings_api(
+            serde_json::json!([row("channel", ALLGEMEIN, "mentions", true)]),
+            sent.clone(),
+        );
+        let mut harness = launcher(&api, &format!("/s/{HOME}/c/{ALLGEMEIN}"));
+        open_server(&mut harness);
+        click(&mut harness, "#allgemein zurücksetzen");
+        crate::app::testkit::wait_for(&mut harness, "the reset", |_| {
+            !sent.lock().expect("lock").is_empty()
+        });
+        assert_eq!(
+            *sent.lock().expect("lock"),
+            vec![(
+                format!("/channels/{ALLGEMEIN}/notification-settings"),
+                serde_json::json!({"level": null, "muted": false})
+            )]
+        );
+        wait_for_label(&mut harness, "Alle Kanäle folgen dem Server.");
+    }
+
+    /// A channel follows its server's default while the server has no
+    /// level of its own (GEL-203).
+    #[test]
+    fn a_channel_follows_the_servers_default() {
+        let _config = TempConfig::new("notify-channel-default");
+        let api = FakeApi::start(true, |method, path, _| {
+            let mut reply = workspace(method, path)?;
+            match (method, path) {
+                ("GET", "/servers") => reply.body[0]["default_notify_level"] = "mentions".into(),
+                ("GET", p) if p == format!("/servers/{HOME}") => {
+                    reply.body["default_notify_level"] = "mentions".into();
+                }
+                _ => {}
+            }
+            Some(reply)
+        });
+        let mut harness = launcher(&api, &format!("/s/{HOME}/c/{ALLGEMEIN}"));
+        wait_for_label(&mut harness, "Benachrichtigungen für #allgemein");
+        click(&mut harness, "Benachrichtigungen für #allgemein");
+        wait_for_label(&mut harness, "Wie der Server (Nur @Erwähnungen)");
     }
 
     /// The read row of #allgemein: `unread` unread messages.
@@ -881,12 +1608,13 @@ mod tests {
         );
     }
 
-    /// The real dialog keeps its five mute chips on one line now that the
-    /// row wraps (GEL-39). At this width it passes without the cap in
-    /// `shared_line` too; `a_shared_line_never_wraps_its_last_item` is
-    /// the test that proves the cap.
+    /// The real dialog's mute chips as the web's wrapping row lays them
+    /// out (GEL-39): the lengths up to 24 hours share the first line;
+    /// "3 Tage" and "Bis zum Einschalten" (GEL-195, GEL-199) fill the next.
+    /// `a_shared_line_never_wraps_its_last_item` proves the cap in
+    /// `shared_line`.
     #[test]
-    fn the_mute_chips_fill_one_line() {
+    fn the_mute_chips_share_their_lines() {
         let _config = TempConfig::new("notify-mute-line");
         let api = FakeApi::start(true, |method, path, _| workspace(method, path));
         let mut harness = launcher(&api, &format!("/s/{HOME}/c/{ALLGEMEIN}"));
@@ -894,18 +1622,23 @@ mod tests {
         click(&mut harness, "Benachrichtigungen für #allgemein");
         wait_for_label(&mut harness, "15 Minuten");
         harness.run_steps(4);
-        let chips: Vec<egui::Rect> = [
-            "15 Minuten",
-            "1 Stunde",
-            "8 Stunden",
-            "24 Stunden",
-            "Bis ich es wieder einschalte",
-        ]
-        .iter()
-        .map(|l| harness.get_by_label(l).rect())
-        .collect();
-        for chip in &chips {
-            assert!((chip.min.y - chips[0].min.y).abs() < 0.5, "{chips:?}");
+        let chips: Vec<egui::Rect> = super::MUTES
+            .iter()
+            .map(|(label, ..)| harness.get_by_label(label()).rect())
+            .collect();
+        // 15 Min. to 24 Std. on the first line, 3 Tage and "Bis zum
+        // Einschalten" on the second (GEL-199); each line fills the width.
+        let (top, bottom) = chips.split_at(5);
+        for chip in top {
+            assert!((chip.min.y - top[0].min.y).abs() < 0.5, "{chips:?}");
+        }
+        for chip in bottom {
+            assert!((chip.min.y - top[0].max.y - 8.0).abs() < 0.5, "{chips:?}");
+        }
+        for line in [top, bottom] {
+            let (first, last) = (line[0], line[line.len() - 1]);
+            assert!((first.left() - top[0].left()).abs() < 0.5, "{chips:?}");
+            assert!((last.right() - top[4].right()).abs() < 0.5, "{chips:?}");
         }
     }
 }

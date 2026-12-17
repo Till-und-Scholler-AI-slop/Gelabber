@@ -546,7 +546,10 @@ fn a_kept_send_comes_back_queued_or_as_it_was_and_without_its_files() {
     let row = |n: u128, status: SendStatus| PendingMessage {
         nonce: id(n),
         status,
-        reply_to: Some(id(50)),
+        reply: Some(ReplyTo {
+            id: id(50),
+            mention: n != 2,
+        }),
         ..PendingMessage::new(id(100), format!("Nachricht {n}"), at)
     };
     let forbidden = api(403, "forbidden", serde_json::Value::Null);
@@ -589,9 +592,23 @@ fn a_kept_send_comes_back_queued_or_as_it_was_and_without_its_files() {
     assert_eq!(again[2].content, "Nachricht 3");
     assert!(again[2].files.is_empty());
     assert_eq!(
-        (again[0].nonce, again[0].reply_to, again[0].channel_id),
-        (id(1), Some(id(50)), id(100))
+        (again[0].nonce, again[0].reply, again[0].channel_id),
+        (
+            id(1),
+            Some(ReplyTo {
+                id: id(50),
+                mention: true
+            }),
+            id(100)
+        )
     );
+    // GEL-228: the reply bar's switch comes back as it was, and a reply
+    // kept before it existed mentions, as the server takes it.
+    assert_eq!(again[1].reply.map(|r| r.mention), Some(false));
+    let mut before = serde_json::to_value(&kept[0]).unwrap();
+    before.as_object_mut().unwrap().remove("reply_mention");
+    let before: StoredSend = serde_json::from_value(before).unwrap();
+    assert!(PendingMessage::restored(before).reply.unwrap().mention);
 }
 
 /// The live echo of my own message settles the queued send it names.
@@ -1302,6 +1319,7 @@ fn badges_follow_the_web_rules() {
         level: NotificationLevel::All,
         muted: false,
         muted_until: None,
+        suppress_everyone: false,
     };
     let mut s = State::default();
     s.apply_read_states(vec![
@@ -1351,6 +1369,7 @@ fn only_mentions_stays_out_of_the_tray_without_a_mention() {
         level: NotificationLevel::Mentions,
         muted: false,
         muted_until: None,
+        suppress_everyone: false,
     };
     let mut s = State::default();
     s.apply_read_states(vec![row(1, Some(id(50)), 0)]);
@@ -1398,6 +1417,7 @@ fn a_muted_dm_counts_its_mentions() {
         level,
         muted: true,
         muted_until: None,
+        suppress_everyone: false,
     };
     let mut s = State::default();
     s.apply_read_states(vec![row(1, NotificationLevel::All)]);
@@ -1432,6 +1452,7 @@ fn the_rail_shows_unread_dms_newest_first() {
         level: NotificationLevel::All,
         muted: false,
         muted_until: None,
+        suppress_everyone: false,
     };
     let dm = |channel: u128| DirectMessage {
         id: id(channel),
@@ -1496,6 +1517,7 @@ fn read_rows_apply_by_position_not_arrival() {
         level: NotificationLevel::All,
         muted: false,
         muted_until: None,
+        suppress_everyone: false,
     };
     let mut s = State::default();
     s.replace_read_states(vec![row(1, 3, 10, 7), row(2, 1, 1, 0)]);
@@ -1507,6 +1529,49 @@ fn read_rows_apply_by_position_not_arrival() {
     s.replace_read_states(vec![row(1, 10, 11, 1)]);
     assert_eq!(s.read[&id(1)].unread_count, 1);
     assert!(!s.read.contains_key(&id(2)));
+}
+
+/// `rd` keeps a read position from moving back, unless the row says it
+/// was set back on purpose ("Als ungelesen markieren", an undo; GEL-225).
+#[test]
+fn a_rewound_read_sync_moves_the_position_back() {
+    let now = chrono::Utc::now();
+    let mut s = State::default();
+    s.replace_read_states(vec![ReadState {
+        channel_id: id(1),
+        server_id: None,
+        read_message_id: Some(id(10)),
+        read_at: Some(now),
+        read_order: Some(10),
+        membership_at: now,
+        latest_order: Some(10),
+        unread_count: 0,
+        mention_count: 0,
+        level: NotificationLevel::All,
+        muted: false,
+        muted_until: None,
+        suppress_everyone: false,
+    }]);
+    let back = |rewound| ReadSync {
+        channel_id: id(1),
+        server_id: None,
+        read_message_id: Some(id(4)),
+        read_at: Some(now),
+        read_order: Some(4),
+        membership_at: now,
+        latest_order: Some(10),
+        unread_count: 6,
+        mention_count: 1,
+        rewound,
+    };
+    s.apply_read_sync(&[back(false)]);
+    assert_eq!(s.read[&id(1)].read_order, Some(10));
+    s.apply_read_sync(&[back(true)]);
+    let row = &s.read[&id(1)];
+    assert_eq!(
+        (row.read_order, row.unread_count, row.mention_count),
+        (Some(4), 6, 1)
+    );
 }
 
 #[test]
@@ -1925,5 +1990,41 @@ fn member_groups_list_online_members_under_their_role_shown_apart() {
                 vec![("Dee".to_owned(), PresenceStatus::Offline)]
             ),
         ]
+    );
+}
+
+/// GEL-242: the requests that wait for an answer count outside the window
+/// (tray, title, launcher), one each: incoming friend requests and message
+/// requests. Sent friend requests wait for someone else and do not.
+#[test]
+fn pending_requests_count_outside_the_window() {
+    let now = chrono::Utc::now();
+    let person = |n: u128| serde_json::json!({"id": id(n), "name": "Jonas", "avatar_url": null});
+    let mut s = State::default();
+    assert_eq!(s.pending_requests(), 0);
+    s.friends = Some(
+        serde_json::from_value(serde_json::json!({
+            "friends": [],
+            "incoming": [{"user": person(1), "created_at": now}],
+            "outgoing": [{"user": person(2), "created_at": now}],
+        }))
+        .unwrap(),
+    );
+    s.dm_requests = Some(
+        serde_json::from_value(serde_json::json!([
+            {"id": id(10), "kind": "dm", "created_at": now, "peer": person(3),
+             "request": {"incoming": true, "remaining": 0}},
+            {"id": id(11), "kind": "dm", "created_at": now, "peer": person(4),
+             "request": {"incoming": true, "remaining": 0}},
+        ]))
+        .unwrap(),
+    );
+    assert_eq!(s.pending_requests(), 3);
+    assert_eq!(
+        s.outside_badge(None, now),
+        Badge {
+            count: 3,
+            dot: false
+        }
     );
 }

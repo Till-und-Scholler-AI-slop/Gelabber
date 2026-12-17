@@ -111,12 +111,12 @@ mod tests {
         h.state_mut().app().expect("the app").nav().route().path()
     }
 
-    /// [`workspace`] on a v0.19 server, which knows `create_invites`.
+    /// [`workspace`] on a server of this version, which knows `create_invites`.
     fn current(method: &str, path: &str, _: &str) -> Option<Reply> {
         if (method, path) == ("GET", "/auth/session") {
             return Some(Reply::json(json!({
                 "user": lena(), "csrf_token": "csrf", "operator": false,
-                "server_version": "0.19.0"
+                "server_version": env!("CARGO_PKG_VERSION")
             })));
         }
         workspace(method, path)

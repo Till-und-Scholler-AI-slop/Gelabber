@@ -13,6 +13,7 @@ use gelabber_client::{ChannelMessages, Message, ReadState, SendStatus, State};
 use gelabber_i18n::chat as texts;
 use uuid::Uuid;
 
+use super::hold::{self, UnreadHold};
 use super::list_keys::{self, Drawn, Keys, Scroll};
 use super::mentions::{Member, Suggestion};
 use super::place::Place;
@@ -39,6 +40,9 @@ const DAY_DIVIDER: f32 = 38.0;
 const NEW_DIVIDER: f32 = 24.5;
 /// `.lr-blocked-fold`: 4px padding and 2px margin around a 13px line.
 const FOLD: f32 = 32.0;
+/// The pills' 32px and the 10px under them: room under the last row while
+/// they show, so they cover none of it (GEL-213).
+pub const PILL_SPACE: f32 = 10.0 + 32.0;
 
 /// Where the conversation's history begins.
 #[derive(Clone, Debug)]
@@ -164,6 +168,11 @@ pub struct PaneState {
     older_asked: Option<Uuid>,
     /// A scroll to the end was asked for (sent, jump pill).
     pub to_latest: bool,
+    /// A scroll to the first unread row was asked for ("Springen",
+    /// Umschalt+Bild↑).
+    pub to_unread: bool,
+    /// The pills showed last frame: the list keeps room for them.
+    pills_shown: bool,
     /// A loaded row to scroll to and highlight.
     pub focus: Option<Uuid>,
     /// A loaded row to put this far below the list's top (going back, a
@@ -191,6 +200,9 @@ pub struct PaneState {
     /// (a new `PaneState`): a click raises its own count, and a bar that
     /// reordered under the pointer would send the next click elsewhere.
     pub quick: Option<Vec<String>>,
+    /// "Als ungelesen markieren" keeps the list from marking the
+    /// conversation read (GEL-225).
+    pub hold: Option<UnreadHold>,
 }
 
 impl PaneState {
@@ -229,8 +241,6 @@ pub struct ListInput<'a> {
     pub can_send: bool,
     pub can_react: bool,
     pub can_moderate: bool,
-    /// Others' reactions come off from a chip's menu (GEL-149).
-    pub moderate_reactions: bool,
     /// The rows' bars, menus and reactions; off during a preview of the
     /// server as a role (GEL-110), which changes nothing.
     pub actions: bool,
@@ -510,7 +520,7 @@ fn make_cx<'a>(item: &'a Item<'a>, input: &'a ListInput<'a>, snap: &'a Snap) -> 
         can_send: input.can_send,
         can_react: input.can_react,
         can_delete: mine || input.can_moderate,
-        moderate_reactions: input.moderate_reactions,
+        moderate_reactions: input.can_moderate,
         me: input.me,
         names: input.names,
         roles: input.roles,
@@ -750,8 +760,9 @@ pub fn show(ui: &mut Ui, rect: Rect, input: &ListInput, pane: &mut PaneState) ->
         0.0
     };
     let viewport = rect.height();
-    let scroll_h = (top_row + content_h).max(viewport);
-    let content_top = scroll_h - content_h;
+    let pill_space = if pane.pills_shown { PILL_SPACE } else { 0.0 };
+    let scroll_h = (top_row + content_h + pill_space).max(viewport);
+    let content_top = scroll_h - content_h - pill_space;
     let max_offset = scroll_h - viewport;
     let starts: Vec<f32> = heights
         .iter()
@@ -795,6 +806,24 @@ pub fn show(ui: &mut Ui, rect: Rect, input: &ListInput, pane: &mut PaneState) ->
                     pane.opened_at_unread = true;
                 }
             }
+        }
+    }
+    if pane.to_unread {
+        pane.to_unread = false;
+        match opens_at {
+            Anchor::Row(i) => {
+                pane.opened = true;
+                pane.offset = (starts[i] - (viewport / 3.0).round()).clamp(0.0, max_offset);
+                pane.stick = pane.offset >= max_offset - 0.5;
+                pane.anchor = None;
+            }
+            // Its place is in older history: the opening seeks it again.
+            Anchor::Older => {
+                pane.opened = false;
+                pane.seek_left = UNREAD_SEEK_PAGES;
+                pane.stick = false;
+            }
+            Anchor::End => {}
         }
     }
     // Whoever goes elsewhere meanwhile stays there.
@@ -886,7 +915,9 @@ pub fn show(ui: &mut Ui, rect: Rect, input: &ListInput, pane: &mut PaneState) ->
         pane.stick = pane.offset >= max_offset - 0.5;
         pane.scrolled_at = Some(now_t);
     }
-    let at_latest = pane.offset >= max_offset - LATEST_SLACK;
+    // Measured from the last row, not the room under it: the pill goes
+    // before the last row could come under it.
+    let at_latest = pane.offset >= max_offset - pill_space - LATEST_SLACK;
     pane.at_latest = at_latest;
 
     // Visible rows.
@@ -916,8 +947,33 @@ pub fn show(ui: &mut Ui, rect: Rect, input: &ListInput, pane: &mut PaneState) ->
         pane.older_asked = Some(oldest);
         actions.push(ListAction::LoadOlder);
     }
-    // Not before it is settled where the conversation opens.
-    if pane.opened && at_latest && !items.is_empty() {
+    if let Some(held) = pane.hold {
+        pane.hold = match held.step(hold::Frame {
+            at_end: at_latest,
+            now: now_t,
+            asked: input.state.op(&format!("unread:{}", input.channel)),
+            unread: read.is_some_and(|r| r.unread_count > 0),
+        }) {
+            hold::Step::Held(held) => Some(held),
+            hold::Step::Answered(held) => {
+                // "Neu" goes to the marked message.
+                pane.new_after = None;
+                Some(held)
+            }
+            hold::Step::Over => {
+                // Marks what it shows from here on.
+                pane.last_marked = None;
+                None
+            }
+        };
+        if let Some(at) = pane.hold.and_then(|h| h.ends_at()) {
+            ui.ctx()
+                .request_repaint_after(std::time::Duration::from_secs_f64((at - now_t).max(0.0)));
+        }
+    }
+    // Not before it is settled where the conversation opens; not while
+    // marked unread.
+    if pane.opened && at_latest && !items.is_empty() && pane.hold.is_none() {
         let newest = refs
             .iter()
             .rev()
@@ -1194,6 +1250,7 @@ pub fn show(ui: &mut Ui, rect: Rect, input: &ListInput, pane: &mut PaneState) ->
     }
     // The pills: to the latest messages, back to where the reader was.
     let latest = (!at_latest && !items.is_empty()).then_some(arrived);
+    pane.pills_shown = latest.is_some() || !pane.back.is_empty();
     match pills(ui, rect, latest, !pane.back.is_empty()) {
         Some(Pill::Latest) => {
             pane.opened = true;
@@ -1262,6 +1319,59 @@ fn key_scroll(
         return None;
     };
     Some(target.clamp(0.0, max_offset))
+}
+
+/// What has the keyboard, for [`conversation_key`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Focus {
+    /// No text field: the list, a button, nothing.
+    Elsewhere,
+    EmptyField,
+    /// A text field that holds text, or one whose text is unknown here.
+    TextField,
+}
+
+/// Where a conversation key goes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Jump {
+    FirstUnread,
+    Latest,
+}
+
+/// GEL-213: Umschalt+Bild↑ goes to the first unread message, Umschalt+Bild↓
+/// and Strg+Ende (⌘+Ende) to the newest. In a text field that holds text
+/// they select or move the caret there; an empty one (the empty composer)
+/// leaves them to the conversation.
+pub fn conversation_key(key: egui::Key, modifiers: egui::Modifiers, focus: Focus) -> Option<Jump> {
+    if focus == Focus::TextField {
+        return None;
+    }
+    let shift = modifiers.matches_exact(egui::Modifiers::SHIFT);
+    match key {
+        egui::Key::PageUp if shift => Some(Jump::FirstUnread),
+        egui::Key::PageDown if shift => Some(Jump::Latest),
+        egui::Key::End if modifiers.matches_exact(egui::Modifiers::COMMAND) => Some(Jump::Latest),
+        _ => None,
+    }
+}
+
+/// Takes the first conversation key pressed this frame, so the list's
+/// own Bild↑/↓ and Ende do not scroll as well.
+pub fn take_conversation_key(input: &mut egui::InputState, focus: Focus) -> Option<Jump> {
+    let mut jump = None;
+    input.events.retain(|event| match event {
+        egui::Event::Key {
+            key,
+            modifiers,
+            pressed: true,
+            ..
+        } if jump.is_none() => {
+            jump = conversation_key(*key, *modifiers, focus);
+            jump.is_none()
+        }
+        _ => true,
+    });
+    jump
 }
 
 fn paint_state(ui: &mut Ui, rect: Rect, message: &str, actions: &mut Vec<ListAction>) {
@@ -1519,9 +1629,7 @@ fn paint_unread_bar(
         out = Some(ListAction::MarkReadNow);
     }
     if child.add(Button::new(texts::pane_jump()).small()).clicked() {
-        pane.opened = false;
-        pane.seek_left = UNREAD_SEEK_PAGES;
-        pane.stick = false;
+        pane.to_unread = true;
     }
     out
 }
@@ -1674,9 +1782,12 @@ pub struct ContextFrame {
 /// The rows of a message's context, each a whole row (`continued: false`)
 /// below 12px of padding; the found one, if any, framed in the accent
 /// (`mx-1 rounded border-2`, 12% accent fill) and scrolled to the middle.
+/// `room` is left free under the last row, for the pills over it.
+#[allow(clippy::too_many_arguments)]
 pub fn context_rows(
     ui: &mut Ui,
     rect: Rect,
+    room: f32,
     input: &ListInput,
     messages: &[Message],
     target: Option<Uuid>,
@@ -1734,7 +1845,7 @@ pub fn context_rows(
         y += h;
         layouts.push(layout);
     }
-    let content_h = y + 12.0;
+    let content_h = y + 12.0 + room;
     let max_offset = (content_h - rect.height()).max(0.0);
     let row_of = |id: Uuid| items.iter().position(|it| it.msg.id == id);
     // The row on top stays where it was; the first time, the found
@@ -1930,6 +2041,49 @@ mod tests {
         );
     }
 
+    /// GEL-213: the conversation's keys, and a text field with text keeps
+    /// them; an empty one does not.
+    #[test]
+    fn conversation_keys() {
+        use egui::{Key, Modifiers};
+        let shift = Modifiers::SHIFT;
+        let key = |k, m| conversation_key(k, m, Focus::Elsewhere);
+        assert_eq!(key(Key::PageUp, shift), Some(Jump::FirstUnread));
+        assert_eq!(key(Key::PageDown, shift), Some(Jump::Latest));
+        // Strg as egui-winit reports it, and ⌘ on a Mac.
+        let ctrl = Modifiers::CTRL | Modifiers::COMMAND;
+        let cmd = Modifiers::MAC_CMD | Modifiers::COMMAND;
+        assert_eq!(key(Key::End, ctrl), Some(Jump::Latest));
+        assert_eq!(key(Key::End, cmd), Some(Jump::Latest));
+        // The list's own keys stay the list's.
+        assert_eq!(key(Key::PageUp, Modifiers::NONE), None);
+        assert_eq!(key(Key::End, Modifiers::NONE), None);
+        assert_eq!(key(Key::End, ctrl | shift), None);
+        assert_eq!(key(Key::PageUp, ctrl | shift), None);
+        assert_eq!(key(Key::PageUp, shift | Modifiers::ALT), None);
+        assert_eq!(
+            conversation_key(Key::PageUp, shift, Focus::EmptyField),
+            Some(Jump::FirstUnread)
+        );
+        for (k, m) in [
+            (Key::PageUp, shift),
+            (Key::PageDown, shift),
+            (Key::End, ctrl),
+        ] {
+            assert_eq!(conversation_key(k, m, Focus::TextField), None, "{k:?}");
+        }
+        // Taken, the key does not reach the list's Bild↑ as well.
+        let mut input = pressed(Key::PageUp);
+        if let egui::Event::Key { modifiers, .. } = &mut input.events[0] {
+            *modifiers = shift;
+        }
+        assert_eq!(
+            take_conversation_key(&mut input, Focus::Elsewhere),
+            Some(Jump::FirstUnread)
+        );
+        assert!(input.events.is_empty());
+    }
+
     #[test]
     fn unread() {
         let rows = [message(1, 0), message(1, 1), message(2, 2)];
@@ -1990,6 +2144,7 @@ mod tests {
             level: Default::default(),
             muted: false,
             muted_until: None,
+            suppress_everyone: false,
         };
         let later = joined + chrono::Duration::minutes(5);
         let earlier = joined - chrono::Duration::minutes(5);

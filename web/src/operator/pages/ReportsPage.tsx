@@ -207,13 +207,13 @@ function ServerFilter({
 
 /**
  * "Mich per Mail über neue Meldungen informieren": only where the instance
- * sends mail and the server knows the setting (not v0.19).
+ * sends mail.
  */
 function ReportMailSwitch() {
   const t = useT(operator);
   const overview = useOperatorOverview().data;
   const update = useOperatorAction(remote.updatePreferences);
-  if (!overview?.mail || overview.report_mail === null) return null;
+  if (!overview?.mail) return null;
   const checked = update.isPending
     ? update.variables.report_mail
     : overview.report_mail;

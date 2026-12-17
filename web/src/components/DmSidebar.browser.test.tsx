@@ -9,16 +9,23 @@ import {
   RouterProvider,
 } from "@tanstack/react-router";
 import { describe, expect, it, vi } from "vitest";
-import { page } from "vitest/browser";
+import { page, userEvent } from "vitest/browser";
 import { render } from "vitest-browser-react";
 
 vi.mock("../friends/queries.ts", () => ({
-  useFriends: () => ({ data: { friends: [], incoming: [], outgoing: [] } }),
-  useDmRequests: () => ({ data: [] }),
+  usePendingRequests: () => ({ friends: 0, messages: 0 }),
 }));
 vi.mock("./UserPanel.tsx", () => ({ UserPanel: () => null }));
+const mutes = vi.hoisted(() => ({}) as Record<string, string | null>);
+vi.mock("../messages/notificationSettings.ts", async (importOriginal) => ({
+  ...(await importOriginal<
+    typeof import("../messages/notificationSettings.ts")
+  >()),
+  useChannelMute: (channelId: string) =>
+    channelId in mutes ? { muted_until: mutes[channelId] ?? null } : null,
+}));
 
-import { DmSidebar } from "./DmSidebar.tsx";
+import { DmRow, DmSidebar } from "./DmSidebar.tsx";
 
 describe("the DM sidebar's heading", () => {
   it("leads from a conversation to the overview", async () => {
@@ -55,5 +62,45 @@ describe("the DM sidebar's heading", () => {
     await expect
       .element(page.getByRole("link", { name: "Direktnachrichten" }))
       .toHaveAttribute("aria-current", "page");
+  });
+});
+
+// GEL-195: a muted conversation says so beside the name.
+describe("a muted conversation's row", () => {
+  it("shows a crossed bell that says until when, on hover and to a screen reader", async () => {
+    mutes["dm-1"] = null;
+    const root = createRootRoute({
+      component: () => (
+        <DmRow
+          dm={{
+            id: "dm-1",
+            kind: "dm",
+            created_at: "2026-09-13T00:00:00Z",
+            peer: { id: "u-jonas", name: "Jonas", avatar_url: null },
+          }}
+          active={false}
+        />
+      ),
+    });
+    const conversation = createRoute({
+      getParentRoute: () => root,
+      path: "/d/$channelId",
+    });
+    const router = createRouter({
+      routeTree: root.addChildren([conversation]),
+      history: createMemoryHistory({ initialEntries: ["/"] }),
+    });
+    await render(
+      <QueryClientProvider client={new QueryClient()}>
+        <RouterProvider router={router as never} />
+      </QueryClientProvider>,
+    );
+    await expect
+      .element(page.getByRole("link", { name: /Jonas/ }))
+      .toHaveAccessibleDescription("Stumm, bis du es aufhebst");
+    await userEvent.hover(document.querySelector(".row-bell")!);
+    await expect
+      .poll(() => document.querySelector(".ui-tooltip")?.textContent)
+      .toBe("Stumm, bis du es aufhebst");
   });
 });
