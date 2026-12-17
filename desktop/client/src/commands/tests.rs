@@ -2004,11 +2004,12 @@ fn a_refusal_for_a_deleted_role_reads_the_server_again() {
     }
 }
 
-/// Holds the first read of `server` until `release` sends, after saying
+/// Holds the first read of `path` until `release` sends, after saying
 /// on `held` that it arrived, and answers it with `stale`; every later
-/// read gets `fresh`. Deletes answer `204`, the session its CSRF token.
+/// read gets `fresh`. Deletes answer `204`, the session its CSRF token, a
+/// join by invite the server of `join.json`.
 fn holding_first_read(
-    server: Uuid,
+    path: &str,
     stale: String,
     fresh: String,
 ) -> (
@@ -2022,7 +2023,7 @@ fn holding_first_read(
     let (held_tx, held) = std::sync::mpsc::channel();
     let (release, release_rx) = std::sync::mpsc::channel::<()>();
     let first = Arc::new(parking_lot::Mutex::new(Some((held_tx, release_rx))));
-    let read = format!("GET /api/servers/{server} ");
+    let read = format!("GET {path} ");
     std::thread::spawn(move || {
         for stream in listener.incoming() {
             let Ok(mut stream) = stream else { return };
@@ -2050,6 +2051,8 @@ fn holding_first_read(
                     } else {
                         ok(&fresh)
                     }
+                } else if line.starts_with("POST /api/invites/") {
+                    ok(include_str!("../../tests/fixtures/join.json"))
                 } else if line.starts_with("DELETE ") {
                     "HTTP/1.1 204 No Content\r\nConnection: close\r\n\r\n".to_owned()
                 } else {
@@ -2077,7 +2080,8 @@ fn a_read_that_left_before_a_delete_does_not_bring_the_channel_back() {
         .as_array_mut()
         .unwrap()
         .retain(|ch| ch["id"] != channel.to_string());
-    let (url, held, release) = holding_first_read(server, raw.to_owned(), without.to_string());
+    let path = format!("/api/servers/{server}");
+    let (url, held, release) = holding_first_read(&path, raw.to_owned(), without.to_string());
     let client = Client::new(&url).unwrap();
     client.write(|s| {
         s.server_details.insert(server, with);
@@ -2119,7 +2123,8 @@ fn a_read_that_left_before_the_server_was_forgotten_does_not_bring_it_back() {
     let raw = include_str!("../../tests/fixtures/server_detail.json");
     let detail: ServerDetail = serde_json::from_str(raw).unwrap();
     let server = detail.server.id;
-    let (url, held, release) = holding_first_read(server, raw.to_owned(), raw.to_owned());
+    let path = format!("/api/servers/{server}");
+    let (url, held, release) = holding_first_read(&path, raw.to_owned(), raw.to_owned());
     let client = Client::new(&url).unwrap();
     client.write(|s| {
         s.servers.push(detail.server.clone());
@@ -2145,6 +2150,94 @@ fn a_read_that_left_before_the_server_was_forgotten_does_not_bring_it_back() {
             "it is listed again"
         );
     });
+}
+
+/// What reads a list, for the failure message, and how it is started.
+type ListRead = (&'static str, fn(&Client));
+
+/// The read of every list after the gateway (re)connects.
+fn recover(client: &Client) {
+    signed_in(client, Uuid::from_u128(5));
+    let this = client.clone();
+    client.spawn(async move {
+        this.recover().await;
+    });
+}
+
+/// A read of the server list that left before a join and answers after
+/// the join's own read does not take the joined server off the list,
+/// whichever read it was (GEL-642).
+#[test]
+fn a_list_read_that_left_before_a_join_does_not_drop_the_joined_server() {
+    let joined: Server =
+        serde_json::from_str(include_str!("../../tests/fixtures/join.json")).unwrap();
+    let before = listed(Uuid::from_u128(6), "Wohnzimmer");
+    let after = serde_json::json!([before, listed(joined.id, &joined.name)]);
+    let reads: [ListRead; 3] = [
+        ("the start", Client::bootstrap),
+        ("a refresh", Client::refresh_servers),
+        ("a connect", recover),
+    ];
+    let mut dropped = Vec::new();
+    for (which, read) in reads {
+        let stale = serde_json::json!([before]).to_string();
+        let (url, held, release) = holding_first_read("/api/servers", stale, after.to_string());
+        let client = Client::new(&url).unwrap();
+        let shown = || client.with_state(|s| s.server(joined.id).is_some());
+        read(&client);
+        held.recv_timeout(Duration::from_secs(5)).unwrap();
+
+        client.join_invite("abc");
+        wait("the join's own read never answered", shown);
+
+        release.send(()).unwrap();
+        wait("the held read never ended", || !client.busy());
+        if !shown() {
+            dropped.push(which);
+        }
+    }
+    assert!(dropped.is_empty(), "dropped by the read of {dropped:?}");
+}
+
+/// The same for the DM list: the older answer does not take a DM off it
+/// that a later read brought (GEL-642).
+#[test]
+fn a_dm_list_read_answered_late_does_not_drop_a_newer_dm() {
+    let after = include_str!("../../tests/fixtures/dms.json");
+    let reads: [ListRead; 4] = [
+        ("the start", Client::bootstrap),
+        ("a connect", recover),
+        ("a block", Client::blocks_changed),
+        ("an accepted request", |client| {
+            client.dm_requests_changed(Some(RequestNotice {
+                k: RequestEvent::Accepted,
+                u: FriendPerson {
+                    id: Uuid::from_u128(5),
+                    name: "Jonas".into(),
+                    avatar_url: None,
+                },
+                c: None,
+            }));
+        }),
+    ];
+    let mut dropped = Vec::new();
+    for (which, read) in reads {
+        let (url, held, release) = holding_first_read("/api/dms", "[]".into(), after.into());
+        let client = Client::new(&url).unwrap();
+        let shown = || client.with_state(|s| !s.dms.is_empty());
+        read(&client);
+        held.recv_timeout(Duration::from_secs(5)).unwrap();
+
+        client.blocks_changed();
+        wait("the later read never answered", shown);
+
+        release.send(()).unwrap();
+        wait("the held read never ended", || !client.busy());
+        if !shown() {
+            dropped.push(which);
+        }
+    }
+    assert!(dropped.is_empty(), "dropped by the read of {dropped:?}");
 }
 
 /// The instance caps a send or an edit met are said in one notice
