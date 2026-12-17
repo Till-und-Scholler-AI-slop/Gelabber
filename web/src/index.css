@@ -2504,6 +2504,11 @@ html[data-reduced-motion="true"] *::after {
     border-radius: var(--lr-radius);
     background: inherit;
   }
+  /* The mention count stays in sight beside them (GEL-213): the link
+     makes room for as many buttons as the row has. */
+  .channel-row:is(:hover, :focus-within, .is-menu-open) > .channel-row-link {
+    padding-right: calc(var(--row-actions, 0) * 26px + 10px);
+  }
   /* A conversation's link carries the fill; its "…" covers the badge in
      the same colour. */
   .dm-row-item > .sidebar-row-actions {

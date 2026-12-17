@@ -19,6 +19,7 @@ import {
   useRef,
   useState,
   useSyncExternalStore,
+  type CSSProperties,
   type MouseEvent,
   type RefObject,
 } from "react";
@@ -1251,6 +1252,14 @@ export function ChannelRow({
   return (
     <div
       className={rowClass}
+      // How many hover actions lie over the row's end (index.css).
+      style={
+        actions && !coarse
+          ? ({
+              "--row-actions": 1 + (onJoin ? 1 : 0) + (manage ? 1 : 0),
+            } as CSSProperties)
+          : undefined
+      }
       {...roving.keys}
       {...(actions ? rowMenuKeys(onMenu, roving.keys.onKeyDown) : {})}
     >
