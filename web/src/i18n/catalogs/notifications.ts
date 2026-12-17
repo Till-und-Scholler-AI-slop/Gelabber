@@ -117,7 +117,7 @@ export const notifications = defineCatalog(
     "done.level": "Benachrichtigungen für {name}: {level}",
     "done.markedRead": "{name} als gelesen markiert",
     "done.allDmsRead": "Alle Direktnachrichten als gelesen markiert",
-    "undo": "Rückgängig",
+    undo: "Rückgängig",
   },
   {
     "alerts.title": "Messages",
@@ -225,6 +225,6 @@ export const notifications = defineCatalog(
     "done.level": "Notifications for {name}: {level}",
     "done.markedRead": "{name} marked as read",
     "done.allDmsRead": "All direct messages marked as read",
-    "undo": "Undo",
+    undo: "Undo",
   },
 );

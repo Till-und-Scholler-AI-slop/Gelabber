@@ -186,7 +186,9 @@ export function useChannelMute(
   const now = useMuteClock();
   const { data } = useReadState();
   const row = data?.find((row) => row.channel_id === channelId);
-  return row && isMuted(row, now) ? { muted_until: row.muted_until ?? null } : null;
+  return row && isMuted(row, now)
+    ? { muted_until: row.muted_until ?? null }
+    : null;
 }
 
 /** The conversation's own level; null while it follows its server. */

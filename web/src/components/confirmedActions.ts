@@ -4,7 +4,6 @@
 import { translate } from "../i18n/catalog.ts";
 import { notifications } from "../i18n/catalogs/notifications.ts";
 import { shell } from "../i18n/catalogs/shell.ts";
-import type { NotifyLevel } from "../messages/notifyLevel.ts";
 import { MUTES, levelHint } from "./notificationActions.ts";
 import type { NotificationTarget } from "./notificationTarget.ts";
 import type { NotificationMenuActions } from "./rowMenuEntries.ts";
@@ -26,14 +25,14 @@ export function confirmedActions(
         onClick: () =>
           void actions
             .restore(before)
-            .catch((error: unknown) =>
+            .catch((error) =>
               notifyError(error, translate(shell, "rowMenu.notSaved")),
             ),
       },
     });
   return {
     ...actions,
-    mute: async (minutes?: number) => {
+    mute: async (minutes) => {
       await actions.mute(minutes);
       const duration = minutes
         ? MUTES.find((mute) => mute.minutes === minutes)?.label
@@ -48,7 +47,7 @@ export function confirmedActions(
       await actions.unmute();
       done(translate(notifications, "done.unmuted", { name }));
     },
-    setLevel: async (level: NotifyLevel | null) => {
+    setLevel: async (level) => {
       await actions.setLevel(level);
       done(
         translate(notifications, "done.level", {

@@ -394,8 +394,6 @@ export function NotificationRowMenu({
   /** Opens the dialog another way, e.g. after the phone drawer closed. */
   onSettings?: () => void;
 }) {
-  // What a menu changes it confirms, with "Rückgängig"; the dialog does
-  // not.
   const actions = confirmedActions(target, useNotificationActions(target));
   const entries = notificationEntries(
     target,
