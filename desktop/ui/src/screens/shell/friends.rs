@@ -16,6 +16,7 @@ use crate::app::AppCtx;
 use crate::screens::settings::controls;
 use crate::text::{self, Block};
 use crate::theme::Theme;
+use crate::username;
 use crate::widgets::{Avatar, AvatarSize, Button, TextField, hairline_h, load_error};
 use uuid::Uuid;
 
@@ -143,8 +144,9 @@ fn empty(ui: &mut Ui, message: &str, width: f32) {
     controls::paragraph(ui, message, text::BODY.line_height(1.6), c.muted, width);
 }
 
-/// One person's row: avatar, name with an optional detail, then the
-/// buttons from the right. Returns the index of the button clicked.
+/// One person's row: avatar, name, under it their username and an optional
+/// detail ("@lena · Online"), then the buttons from the right. Returns the
+/// index of the button clicked.
 pub(crate) fn person_row(
     ui: &mut Ui,
     app: &AppCtx,
@@ -182,7 +184,12 @@ pub(crate) fn person_row(
         c.text,
         right - left,
     );
-    match detail {
+    let username = person.username.as_ref().map(|name| format!("@{name}"));
+    let under = match (username, detail) {
+        (Some(username), Some(detail)) => Some(format!("{username} · {detail}")),
+        (username, detail) => username.or(detail.map(str::to_owned)),
+    };
+    match &under {
         Some(detail) => {
             let detail = line(ui, detail, text::META, c.muted, right - left);
             paint_mid(ui.painter(), &name, left, rect.center().y - 9.0);
@@ -309,7 +316,7 @@ fn pending_rows(ui: &mut Ui, app: &mut AppCtx, list: &FriendList, width: f32) {
 
 #[derive(Clone, Default)]
 struct AddForm {
-    code: String,
+    typed: String,
     /// The field's error, from the last answer.
     error: Option<String>,
     /// `friend_send` failures seen when the form last sent.
@@ -321,25 +328,39 @@ fn add_id() -> Id {
     Id::unique("friends-add-form")
 }
 
-/// "Freund hinzufügen" by code (`AddFriend`).
+/// Whom `typed` names: a username holds no dash and no space, so either
+/// makes it a friend code. A code typed without its dash goes as a username,
+/// which the server reads too. A v0.21 server takes only codes (`usernames`:
+/// remove in v0.23).
+fn target(typed: &str, usernames: bool) -> FriendTarget {
+    let typed = typed.trim();
+    if !usernames || typed.contains(|c: char| c == '-' || c.is_whitespace()) {
+        FriendTarget::Code(typed.to_owned())
+    } else {
+        FriendTarget::Username(username::normalise(typed))
+    }
+}
+
+/// "Freund hinzufügen" by username or code (`AddFriend`).
 fn add_friend(ui: &mut Ui, app: &mut AppCtx, width: f32) {
     let theme = Theme::of(ui.ctx());
     let mut form = ui
         .data(|d| d.get_temp::<AddForm>(add_id()))
         .unwrap_or_default();
-    let (op, failures) = app.client.with_state(|s| {
+    let (op, failures, usernames) = app.client.with_state(|s| {
         (
             s.op("friend_send").cloned(),
             s.failures.get("friend_send").copied().unwrap_or(0),
+            s.me().is_some_and(|me| me.username.is_some()),
         )
     });
     let pending = matches!(op, Some(OpState::Pending));
     if form.sending && !pending {
         form.sending = false;
         match &op {
-            Some(OpState::Done) => form.code.clear(),
+            Some(OpState::Done) => form.typed.clear(),
             Some(OpState::Failed(error)) if failures != form.failures => {
-                form.error = code_error(error);
+                form.error = typed_error(error);
             }
             _ => {}
         }
@@ -347,19 +368,20 @@ fn add_friend(ui: &mut Ui, app: &mut AppCtx, width: f32) {
     let block = Block::single(ui, t::add_title(), text::TITLE_SM, theme.c.text);
     let (rect, _) = ui.allocate_exact_size(vec2(width, block.height() + 12.0), Sense::hover());
     block.paint(ui.painter(), rect.min);
-    let before = form.code.clone();
-    let out = TextField::new("friend-code", &mut form.code)
+    let before = form.typed.clone();
+    let out = TextField::new("friend-code", &mut form.typed)
         .label(t::add_label())
         .hint(Some(t::add_hint()))
         .error(form.error.as_deref())
-        .placeholder("K7QX-M2PD") // i18n-ok: the shape of a code
-        .char_limit(16)
+        // i18n-ok: the shape of a username, or of a code for a v0.21 server.
+        .placeholder(if usernames { "@lena" } else { "K7QX-M2PD" })
+        .char_limit(64)
         .show(ui);
-    if form.code != before {
+    if form.typed != before {
         form.error = None;
     }
     ui.add_space(12.0);
-    let blank = form.code.trim().is_empty();
+    let blank = form.typed.trim().is_empty();
     let send = ui
         .add(
             Button::new(t::add_submit())
@@ -368,22 +390,30 @@ fn add_friend(ui: &mut Ui, app: &mut AppCtx, width: f32) {
         )
         .clicked();
     if (send || out.submitted) && !pending && !blank {
-        form.error = None;
-        form.sending = true;
-        form.failures = failures;
-        app.client
-            .send_friend_request(FriendTarget::Code(form.code.trim().to_owned()));
+        let target = target(&form.typed, usernames);
+        // Each lookup counts against a limit: none for what cannot be one.
+        let invalid = match &target {
+            FriendTarget::Username(username) => username::validate(username),
+            _ => None,
+        };
+        form.error = invalid.map(|code| crate::rules::field_message("username", code));
+        if invalid.is_none() {
+            form.sending = true;
+            form.failures = failures;
+            app.client.send_friend_request(target);
+        }
     }
     ui.data_mut(|d| d.insert_temp(add_id(), form));
 }
 
-/// The field's line for a refused code (`fieldMessages(err.fields).code`).
-fn code_error(error: &gelabber_client::ApiError) -> Option<String> {
+fn typed_error(error: &gelabber_client::ApiError) -> Option<String> {
     let gelabber_client::ApiError::Api { fields, .. } = error else {
         return None;
     };
-    let code = fields.get("code")?.as_str()?;
-    Some(crate::rules::field_message("code", code))
+    ["username", "code"].iter().find_map(|field| {
+        let code = fields.get(field)?.as_str()?;
+        Some(crate::rules::field_message(field, code))
+    })
 }
 
 /// "Dein Freundescode" with copy and a new code (`FriendCodeCard`).
@@ -503,6 +533,7 @@ fn request_row(ui: &mut Ui, app: &mut AppCtx, dm: &DirectMessage, width: f32) {
     let person = FriendPerson {
         id: dm.peer.id,
         name: dm.peer.name.clone(),
+        username: None,
         avatar_url: dm.peer.avatar_url.clone(),
     };
     let buttons = vec![
@@ -599,13 +630,18 @@ pub const BAR_HEIGHT: f32 = 76.0;
 
 #[cfg(test)]
 mod tests {
+    use std::sync::Arc;
+
     use egui::accesskit::Role;
-    use egui_kittest::kittest::Queryable;
+    use egui_kittest::kittest::{NodeT, Queryable};
+    use parking_lot::Mutex;
 
     use crate::app::testkit::{
-        FakeApi, Reply, click_role, launcher, wait_for_label, wait_until_idle,
+        FakeApi, Reply, account, click_role, launcher, lena, lena_without_username, wait_for,
+        wait_for_label, wait_until_idle,
     };
     use crate::platform::paths::testing::TempConfig;
+    use crate::screens::auth::tests::{input, type_into};
 
     /// GEL-261: under "Noch keine Freunde." the button opens "Hinzufügen".
     #[test]
@@ -624,41 +660,118 @@ mod tests {
         wait_for_label(&mut h, "Anfrage senden");
     }
 
-    /// "Freund hinzufügen" with `code` typed and sent; the API refuses
-    /// `POST /friends/requests` with `status` and `body`.
-    fn send_code(
+    type Page = egui_kittest::Harness<'static, crate::Launcher>;
+
+    const FIELD: &str = "Benutzername oder Freundescode";
+
+    /// "Freund hinzufügen" of `user` with `typed` in its field and sent; the
+    /// API answers `POST /friends/requests` with `status` and `body`, and
+    /// what was sent to it lands in the list.
+    fn send(
         config: &str,
-        code: &str,
+        user: serde_json::Value,
+        typed: &str,
         status: u16,
         body: serde_json::Value,
-    ) -> (TempConfig, egui_kittest::Harness<'static, crate::Launcher>) {
+    ) -> (TempConfig, Page, Arc<Mutex<Vec<serde_json::Value>>>) {
         let config = TempConfig::new(config);
-        let api = FakeApi::start(true, move |method, path, _| match (method, path) {
-            ("POST", "/friends/requests") => Some(Reply::status(status, body.clone())),
+        let sent: Arc<Mutex<Vec<serde_json::Value>>> = Arc::default();
+        let log = sent.clone();
+        let api = FakeApi::start(true, move |method, path, request| match (method, path) {
+            ("POST", "/friends/requests") => {
+                log.lock()
+                    .push(serde_json::from_str(request).expect("json"));
+                Some(Reply::status(status, body.clone()))
+            }
             ("GET", "/friends") => Some(Reply::json(serde_json::json!({
                 "friends": [], "incoming": [], "outgoing": []
             }))),
-            _ => None,
+            _ => account(&user, method, path),
         });
         let mut h = launcher(&api, "/d/friends");
         wait_until_idle(&mut h);
         click_role(&mut h, Role::Button, "Freund hinzufügen");
         wait_for_label(&mut h, "Anfrage senden");
-        let field = |h: &egui_kittest::Harness<'static, crate::Launcher>| {
-            use egui_kittest::kittest::NodeT;
-            h.query_all_by_label("Freundescode")
-                .find(|n| n.accesskit_node().role() == Role::TextInput)
-                .expect("the field")
-                .accesskit_node()
-                .id()
-        };
-        let id = field(&h);
-        h.get_by(|n| n.id() == id).focus();
-        h.step();
-        h.get_by(|n| n.id() == id).type_text(code);
+        type_into(&mut h, FIELD, typed);
         h.run_steps(2);
         click_role(&mut h, Role::Button, "Anfrage senden");
-        (config, h)
+        (config, h, sent)
+    }
+
+    /// The field's description, as aria-describedby on the web.
+    fn wait_for_error(h: &mut Page, text: &str) {
+        wait_for(h, "the field's error", |h| {
+            input(h, FIELD).accesskit_node().description().as_deref() == Some(text)
+        });
+    }
+
+    /// GEL-269: a username and a friend code go in the one field; a v0.21
+    /// server, which knows no usernames, gets a code whatever is typed
+    /// (remove in v0.23).
+    #[test]
+    fn the_field_sends_a_username_or_a_code() {
+        let old = lena_without_username();
+        for (n, (user, typed, request)) in [
+            (
+                lena(),
+                " @Jonas.B ",
+                serde_json::json!({"username": "jonas.b"}),
+            ),
+            (
+                lena(),
+                "K7QX-M2PD",
+                serde_json::json!({"code": "K7QX-M2PD"}),
+            ),
+            (
+                lena(),
+                "k7qx m2pd",
+                serde_json::json!({"code": "k7qx m2pd"}),
+            ),
+            (old, "K7QXM2PD", serde_json::json!({"code": "K7QXM2PD"})),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let answer = serde_json::json!({"status": "outgoing"});
+            let (_config, mut h, sent) =
+                send(&format!("friends-sends-{n}"), user, typed, 200, answer);
+            wait_for(&mut h, "the request", |_| !sent.lock().is_empty());
+            assert_eq!(*sent.lock(), [request], "{typed:?}");
+        }
+    }
+
+    /// GEL-269: what can be no username is said without asking the server,
+    /// whose lookups are limited.
+    #[test]
+    fn an_invalid_username_is_said_without_a_request() {
+        let answer = serde_json::json!({"status": "outgoing"});
+        let (_config, mut h, sent) = send("friends-bad-name", lena(), "jo..nas", 200, answer);
+        wait_for_error(
+            &mut h,
+            "Erlaubt sind a–z, 0–9, _ und . (keine zwei Punkte hintereinander).",
+        );
+        assert!(sent.lock().is_empty());
+    }
+
+    /// GEL-269: so is a username nobody has.
+    #[test]
+    fn an_unknown_username_is_said_at_the_field_alone() {
+        let refusal = serde_json::json!({
+            "error": "validation_failed",
+            "message": "Some fields are invalid.",
+            "fields": {"username": "unknown"}
+        });
+        let (_config, mut h, _) = send("friends-unknown-name", lena(), "jonas", 422, refusal);
+        wait_for_error(
+            &mut h,
+            "Niemand hat diesen Benutzernamen oder Freundescode.",
+        );
+        wait_until_idle(&mut h);
+        assert!(
+            h.query_by_label_contains("Die Anfrage wurde nicht gesendet")
+                .is_none(),
+            "no toast"
+        );
     }
 
     /// GEL-265: an unknown code is said once, at the field: no toast.
@@ -669,17 +782,11 @@ mod tests {
             "message": "Some fields are invalid.",
             "fields": {"code": "unknown"}
         });
-        let (_config, mut h) = send_code("friends-unknown-code", "ZZZZ-ZZZZ", 422, refusal);
-        // The field's description, as aria-describedby on the web.
-        crate::app::testkit::wait_for(&mut h, "the field's error", |h| {
-            use egui_kittest::kittest::NodeT;
-            h.query_all_by_label("Freundescode")
-                .filter(|n| n.accesskit_node().role() == Role::TextInput)
-                .any(|n| {
-                    n.accesskit_node().description().as_deref()
-                        == Some("Zu diesem Code gibt es kein Konto. Prüf, ob er stimmt.")
-                })
-        });
+        let (_config, mut h, _) = send("friends-unknown-code", lena(), "ZZZZ-ZZZZ", 422, refusal);
+        wait_for_error(
+            &mut h,
+            "Zu diesem Code gibt es kein Konto. Prüf, ob er stimmt.",
+        );
         wait_until_idle(&mut h);
         assert!(
             h.query_by_label_contains("Die Anfrage wurde nicht gesendet")
@@ -696,7 +803,7 @@ mod tests {
             "message": "You can send a new friend request later.",
             "retry_after": 2400
         });
-        let (_config, mut h) = send_code("friends-declined", "K7QX-M2PD", 409, refusal);
+        let (_config, mut h, _) = send("friends-declined", lena(), "K7QX-M2PD", 409, refusal);
         wait_for_label(
             &mut h,
             "Die Anfrage wurde nicht gesendet. Eine neue Freundschaftsanfrage geht in 40 Minuten wieder.",

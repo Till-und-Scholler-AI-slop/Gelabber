@@ -183,6 +183,7 @@ describe("ws protocol", () => {
         p: {
           user_id: "u2",
           name: "Bea",
+          username: "bea",
           avatar_url: null,
           status_text: null,
           accent_color: "#ff8800",

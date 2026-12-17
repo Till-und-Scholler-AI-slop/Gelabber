@@ -7,6 +7,8 @@ use crate::error::{ApiError, FieldErrors};
 pub const PASSWORD_MIN: usize = 8;
 pub const PASSWORD_MAX: usize = 128;
 pub const NAME_MAX: usize = 64;
+pub const USERNAME_MIN: usize = 2;
+pub const USERNAME_MAX: usize = 32;
 pub const EMAIL_MAX: usize = 254;
 pub const AVATAR_URL_MAX: usize = 2048;
 pub const BIO_MAX: usize = 190;
@@ -150,6 +152,31 @@ fn reserved_name(name: &str) -> bool {
         .flat_map(char::to_lowercase)
         .collect();
     folded.ends_with("(operator)")
+}
+
+/// A username (GEL-269): [`USERNAME_MIN`] to [`USERNAME_MAX`] of a–z, 0–9, `_`
+/// and `.`, no two dots in a row (`users_username_format`, migration 0090).
+/// Capitals are taken as lower case, so no two usernames differ in case alone.
+pub fn username(raw: &str, errors: &mut FieldErrors) -> Option<String> {
+    let value = raw.trim().to_ascii_lowercase();
+    let count = value.chars().count();
+    let code = if count == 0 {
+        "required"
+    } else if count > USERNAME_MAX {
+        "too_long"
+    } else if value.contains("..")
+        || !value
+            .bytes()
+            .all(|b| matches!(b, b'a'..=b'z' | b'0'..=b'9' | b'_' | b'.'))
+    {
+        "invalid"
+    } else if count < USERNAME_MIN {
+        "too_short"
+    } else {
+        return Some(value);
+    };
+    errors.insert("username", code);
+    None
 }
 
 /// `None` (empty string) clears the avatar; otherwise an absolute `https://`
@@ -322,6 +349,35 @@ mod tests {
         let long = format!("{}@example.com", "a".repeat(EMAIL_MAX));
         let (_, errors) = run(|e| email(&long, e));
         assert_eq!(errors.get("email"), Some(&"too_long"));
+    }
+
+    #[test]
+    fn usernames_are_lower_case_and_plain() {
+        for (raw, stored) in [
+            ("lena", "lena"),
+            (" Lena.M_87 ", "lena.m_87"),
+            ("ab", "ab"),
+            ("a.b.c", "a.b.c"),
+        ] {
+            let (value, errors) = run(|e| username(raw, e));
+            assert_eq!(value.as_deref(), Some(stored));
+            assert!(errors.is_empty());
+        }
+        let long = "a".repeat(USERNAME_MAX + 1);
+        for (raw, code) in [
+            ("  ", "required"),
+            ("a", "too_short"),
+            (long.as_str(), "too_long"),
+            ("le..na", "invalid"),
+            ("le na", "invalid"),
+            ("@lena", "invalid"),
+            ("lenä", "invalid"),
+            ("le-na", "invalid"),
+        ] {
+            let (value, errors) = run(|e| username(raw, e));
+            assert!(value.is_none(), "{raw:?}");
+            assert_eq!(errors.get("username"), Some(&code), "{raw:?}");
+        }
     }
 
     #[test]

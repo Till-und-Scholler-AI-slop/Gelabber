@@ -1,5 +1,5 @@
-//! `/api/me`: read and edit the signed-in user's own profile (name, avatar,
-//! profile card). `/api/users/{id}`: someone else's profile card.
+//! `/api/me`: read and edit the signed-in user's own profile (names,
+//! avatar, profile card). `/api/users/{id}`: someone else's profile card.
 
 use axum::Router;
 use axum::extract::State;
@@ -31,6 +31,9 @@ pub fn router() -> Router<AppState> {
 #[derive(Debug, Default, Deserialize)]
 pub struct UpdateMeBody {
     pub name: Option<String>,
+    pub username: Option<String>,
+    /// `true` keeps a generated username, whichever the account has by now.
+    pub username_chosen: Option<bool>,
     pub avatar_url: Option<String>,
     pub bio: Option<String>,
     pub pronouns: Option<String>,
@@ -57,6 +60,10 @@ async fn update_me(
         name: body
             .name
             .and_then(|raw| validate::display_name(&raw, Some(&current.name), &mut errors)),
+        username: body
+            .username
+            .and_then(|raw| validate::username(&raw, &mut errors)),
+        keep_username: body.username_chosen == Some(true),
         avatar_url: body
             .avatar_url
             .and_then(|raw| validate::avatar_url(&raw, &mut errors)),

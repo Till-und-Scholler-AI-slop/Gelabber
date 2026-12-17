@@ -129,8 +129,8 @@ pub fn failure_text(op: &str) -> Option<&'static str> {
 pub fn form_fields(op: &str) -> &'static [&'static str] {
     let kind = op.split_once(':').map_or(op, |(kind, _)| kind);
     match kind {
-        // Only "Freund hinzufügen" sends a code.
-        "friend_send" => &["code"],
+        // Only "Freund hinzufügen" sends a code or a username.
+        "friend_send" => &["code", "username"],
         _ => &[],
     }
 }
@@ -857,6 +857,7 @@ impl State {
         for detail in self.server_details.values_mut() {
             for member in detail.members.iter_mut().filter(|m| m.user_id == user) {
                 member.name.clone_from(&profile.name);
+                member.username.clone_from(&profile.username);
                 member.avatar_url.clone_from(&profile.avatar_url);
                 member.status_text.clone_from(&profile.status_text);
                 member.accent_color.clone_from(&profile.accent_color);

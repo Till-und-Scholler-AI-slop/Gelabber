@@ -109,7 +109,7 @@ impl Client {
         );
     }
 
-    /// Sends a friend request by profile or code. Op key `friend_send`;
+    /// Sends a friend request by profile, code or username. Op key `friend_send`;
     /// the toast names the person, or says they are friends now when they
     /// had asked already.
     pub fn send_friend_request(&self, target: FriendTarget) {

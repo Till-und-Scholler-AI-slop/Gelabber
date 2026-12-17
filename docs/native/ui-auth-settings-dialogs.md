@@ -336,7 +336,7 @@ The button checks the typed email with `validateEmail` (an error marks the email
 
 ### 3.3 Register `/register` (`pages/RegisterPage.tsx:32-162`)
 
-[invite banner] **h1 "Konto anlegen"**, lead **"Schon registriert? "** + link **"Anmelden"**. Fields: **Name** (text, nickname, autofocus, maxLength 64, hint **"Für andere sichtbar."**), **E-Mail-Adresse**, **Passwort** (new-password, hint **"Mindestens 8 Zeichen."**), FormError, submit **"Registrieren"** (pending **"Konto wird angelegt…"**).
+[invite banner] **h1 "Konto anlegen"**, lead **"Schon registriert? "** + link **"Anmelden"**. Fields: **Name** (text, nickname, autofocus, maxLength 64, hint **"Für andere sichtbar."**), **Benutzername** (v0.22, GEL-269: suggested from the name until edited, hint **"Andere finden dich damit, zum Beispiel als @lena."**; also in the provider name step), **E-Mail-Adresse**, **Passwort** (new-password, hint **"Mindestens 8 Zeichen."**), FormError, submit **"Registrieren"** (pending **"Konto wird angelegt…"**).
 
 "Postfach prüfen" state (`RegisterPage.tsx:168-258`) when the server mailed a link: h1 **"Postfach prüfen"**; result block: "Bestätigungslink an **{email}** gesendet. Er gilt 24 Stunden." · [invite] "Danach geht es weiter zur Einladung." · quiet "Keine Mail erhalten? Prüfe den Spam-Ordner oder sende den Link erneut."; actions: secondary lg **"Link erneut senden"** (disabled with **"Erneut senden ({s} s)"** for a 60s cooldown that starts immediately; pending "Wird gesendet…"), InlineStatus (success **"Neuer Link gesendet."**), ghost lg **"Andere Adresse verwenden"**; footer link **"Zur Anmeldung"**.
 
@@ -379,7 +379,7 @@ Dead invite (not_found/invite_invalid/banned): h1 **"Einladung nicht nutzbar"** 
 
 ### 3.9 Validation and error copy (`auth/rules.ts:314-422`, `auth/useFormErrors.ts`)
 
-Field limits (`auth/rules.ts:8-15`): password 8–128 chars; name ≤64 (trimmed, no control chars); email ≤254, one `@`, domain with an inner dot; avatar URL ≤2048 `https://…`; bio ≤190; pronouns ≤40; status ≤80; server/category/channel name ≤100 (`servers/rules.ts`).
+Field limits (`auth/rules.ts:8-15`): password 8–128 chars; name ≤64 (trimmed, no control chars); username 2–32 (protocol-rest-auth §3.1a); email ≤254, one `@`, domain with an inner dot; avatar URL ≤2048 `https://…`; bio ≤190; pronouns ≤40; status ≤80; server/category/channel name ≤100 (`servers/rules.ts`).
 
 `fieldMessage(field, code)` — label table: email "E-Mail-Adresse", password "Passwort", current_password "Aktuelles Passwort", name "Name", avatar_url "Avatar-URL", bio "Über mich", pronouns "Pronomen", status_text "Statustext", accent_color "Akzentfarbe", banner_color "Bannerfarbe", banner_url "Banner", avatar_decoration "Avatar-Rahmen", kind "Kanaltyp", category_id "Kategorie", member_permissions "Rechte", max_uses "Wie oft nutzbar", expires_in_hours "Läuft ab nach", expires_in_days "Gültig", content/message/text "Nachricht", details "Details", reason "Grund", description "Beschreibung", language "Sprache", note "Notiz", filename "Dateiname", content_type "Dateityp", size "Datei", attachment_ids "Anhang", gif "GIF", q "Suche", token "Link". Fields no form shows get a sentence without a label: before/after/limit/offset/filter → "Diese Liste konnte nicht geladen werden."; user_id → "Diese Person wurde nicht gefunden."; any other field → "Die Anfrage war ungültig." (`auth/rules.ts:280-311`).
 
@@ -577,6 +577,7 @@ Area heading (margin-bottom 24): title row flex wrap gap 8/12: h2 label 600 **20
 | Video | Nur dieses Gerät | Kamera, Live gehen und Bildqualität. |
 | Benachrichtigungen | — (per group) | Hinweise auf neue Nachrichten. |
 | Feedback | Für dein Konto | Was du geschickt hast und die Antworten darauf. |
+| Erweitert (`advanced`, v0.22) | Für dein Konto | Konto-ID für Support-Anfragen. (The account ID with **"Konto-ID kopieren"**.) |
 | App | — | Gelabber als App installieren. (Native app: listed when it has content; subtitle "Updates und was beim Schließen des Fensters passiert.", without a tray "Updates dieser App."; the update switch, state and install, and close-to-tray with a tray.) |
 
 Shared building blocks (`settings.css:129-270`): `.settings-form` column gap 20, max-width 560. Group (`components/SettingsGroup.tsx`): fieldset, legend flex wrap gap 6/10, margin-bottom 8, 600 16px/1.3 + scope badge; consecutive groups 32px apart. `.settings-row` (a Switch row): min-height 64, padding-y 12, border-bottom 1 border, gap 18; description small line-height 1.5, margin-top 2. `.settings-hint` 12px/1.5 muted. `.settings-actions` flex wrap centre gap 8/12. `.settings-row-noted`: a switch row with a note boxed under it (padding-bottom 12, border-bottom 1 border; the switch row inside has no rule); `.settings-row-note`: padding 10/12, radius md, bg surface, muted meta 12px/1.5, and the switch is `aria-describedby` its status line. `.settings-danger`: max 560, margin-top 40, padding-top 24, border-top. Loading area body: 4 skeleton rows; load failure "Dieser Bereich konnte nicht geladen werden.".
@@ -588,7 +589,7 @@ Container ≥760px (true at 1280 and 1600): grid `minmax(0,1fr) 320px`, gap 40; 
 Preview = ProfileCardView (§8.1) of the form state.
 
 Form (`.settings-form`, gap 20). One rule for images: uploading or removing the picture (upload or link alike) or the banner saves at once with an InlineStatus; every text field, the avatar link included, waits for the save bar.
-1. Field **"Name"** (max 64); the preview shows the typed name.
+1. Field **"Name"** (max 64); the preview shows the typed name. Then (v0.22) field **"Benutzername"**, hint "Andere finden dich damit. Du kannst ihn zweimal in 7 Tagen ändern. Der alte bleibt 30 Tage für dich reserviert."; the limit's error names when it goes again.
 2. **"Profilbild"** label, then a row (flex centre gap 16): Avatar **lg 64** (the typed link after 400ms, else initials) + sm secondary **"Bild hochladen"** (pending "Lädt hoch…"; png/jpeg/webp/gif), when a picture is saved sm ghost **"Entfernen"** (pending "Entfernt…"), InlineStatus **"Profilbild gespeichert."**. Image errors: "Das Bild ist zu groß (höchstens 20 MB)." / "Dieses Bild kann der Browser nicht lesen. PNG, JPEG, WebP oder GIF gehen." (`auth/avatarImage.ts`). Native: a file dropped on the banner block is the banner, anywhere else on the page the picture.
 3. Field **"Avatar-URL"** (type url, placeholder "https://…" or "Hochgeladenes Bild"); hint "Eine URL hier ersetzt das hochgeladene Bild." (uploaded) / "Wird bei jedem Aufruf von der fremden Seite geladen."
 4. **"Banner"** label, then actions: sm secondary **"Bannerbild hochladen"** (pending "Lädt hoch…"), sm ghost **"Bannerbild entfernen"** (if set), InlineStatus "Banner gespeichert."; hint **"Wird auf 3 : 1 zugeschnitten und sofort gespeichert."**
@@ -734,6 +735,7 @@ Load failure: LoadError "Die Servereinstellungen konnten nicht geladen werden.".
 | avatar | absolute top 60, left 18, padding 4, circle bg panel (→ 72px disc) holding Avatar **lg 64** (+ decoration, + presence dot when known) |
 | body | column gap 12, padding `46px 18px 18px` |
 | name | h3 650 **22px** (line-height 1.5), wraps |
+| username | v0.22: "@lena" muted under the name, then a copy icon button **"Benutzernamen kopieren"** (copies without the `@`); no button in the settings preview |
 | pronouns / presence | 13px muted, margin-top 2 ("Online", "Abwesend", "Offline") |
 | status | padding 8/10, border-left 3px profile accent, radius 8, bg surface, 14px |
 | Über mich | h4 650 11px uppercase ls .6px muted mb 4 **"ÜBER MICH"**; p 14px/1.45, keeps line breaks |

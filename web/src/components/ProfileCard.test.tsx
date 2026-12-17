@@ -15,6 +15,7 @@ describe("profile card", () => {
       <ProfileCardView
         person={{
           name: "Ada",
+          username: "ada",
           avatar_url: null,
           pronouns: "sie/ihr",
           status_text: "Rechnet gerade",
@@ -26,7 +27,7 @@ describe("profile card", () => {
         presence="o"
       />,
     );
-    expect(html).toContain("<h3>Ada</h3>");
+    expect(html).toMatch(/<h3>Ada<\/h3><div[^>]*><span>@ada<\/span>/);
     expect(html).toContain("sie/ihr");
     expect(html).toContain("Rechnet gerade");
     expect(html).toContain("Über mich");
@@ -44,6 +45,7 @@ describe("profile card", () => {
       />,
     );
     expect(html).not.toContain("Über mich");
+    expect(html).not.toContain("profile-card__username");
     expect(html).not.toContain("profile-card__status");
     expect(html).not.toContain("profile-card__pronouns");
     expect(html).not.toContain("gel-deco");

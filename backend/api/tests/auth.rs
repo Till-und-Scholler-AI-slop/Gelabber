@@ -232,11 +232,13 @@ async fn schema_enforces_email_uniqueness_case_insensitively(pool: PgPool) {
 
     // A write path that skips the API's normalisation still cannot create a
     // second account for the same address.
-    let err = sqlx::query("INSERT INTO users (email, name, password_hash) VALUES ($1, 'x', 'y')")
-        .bind("ADA@Example.com")
-        .execute(&pool)
-        .await
-        .unwrap_err();
+    let err = sqlx::query(
+        "INSERT INTO users (email, name, username, password_hash) VALUES ($1, 'x', 'xx', 'y')",
+    )
+    .bind("ADA@Example.com")
+    .execute(&pool)
+    .await
+    .unwrap_err();
     match err {
         sqlx::Error::Database(db) => assert_eq!(db.code().as_deref(), Some("23505"), "{db}"),
         other => panic!("expected unique violation, got {other}"),
@@ -666,7 +668,7 @@ async fn invitation_only_registration_needs_a_code(pool: PgPool) {
     // An address that has an account answers alike: the code is checked
     // before any account lookup.
     sqlx::query(
-        "INSERT INTO users (email, name, password_hash) VALUES ('ada@example.com', 'Ada', 'x')",
+        "INSERT INTO users (email, name, username, password_hash) VALUES ('ada@example.com', 'Ada', 'ada', 'x')",
     )
     .execute(&pool)
     .await
@@ -904,6 +906,7 @@ fn register_bodies_print_their_codes_redacted() {
         email: "ada@example.com".into(),
         password: "geheim".into(),
         name: "Ada".into(),
+        username: None,
         locale: None,
         invitation: Some("k7m2p9qrs4tx".into()),
         server_invite: Some("kkkkkkkkkkkk".into()),

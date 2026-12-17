@@ -26,6 +26,7 @@ crate::strings! {
     profile_message = "Nachricht senden" | "Send message";
     profile_opening = "Unterhaltung wird geöffnet…" | "Opening conversation…";
     profile_report = "Melden" | "Report";
+    profile_copy_username = "Benutzernamen kopieren" | "Copy username";
 
     moderation_title = "Moderation" | "Moderation";
     moderation_kick = "Vom Server entfernen" | "Remove from server";

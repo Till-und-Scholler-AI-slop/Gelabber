@@ -71,6 +71,8 @@ beforeEach(() => {
       id: "lena",
       email: "lena@example.com",
       name: "Lena",
+      username: "lena",
+      username_chosen: true,
       avatar_url: null,
       created_at,
       locale: "de",

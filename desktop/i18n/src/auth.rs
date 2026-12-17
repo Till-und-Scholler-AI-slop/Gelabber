@@ -48,6 +48,7 @@ crate::strings! {
     field_label_password = "Passwort" | "Password";
     field_label_current_password = "Aktuelles Passwort" | "Current password";
     field_label_name = "Name" | "Name";
+    field_label_username = "Benutzername" | "Username";
     field_label_avatar_url = "Avatar-URL" | "Avatar URL";
     field_label_bio = "Über mich" | "About me";
     field_label_pronouns = "Pronomen" | "Pronouns";
@@ -189,6 +190,8 @@ crate::strings! {
     register_have_account = "Schon registriert?" | "Already registered?";
     register_sign_in = "Anmelden" | "Sign in";
     register_name_hint = "Für andere sichtbar." | "Visible to others.";
+    register_username_hint = "Andere finden dich damit, zum Beispiel als @lena."
+        | "Others find you by it, for example as @lena.";
     register_submit = "Registrieren" | "Register";
     register_submitting = "Konto wird angelegt…" | "Creating account…";
     register_mail_sent = "Bestätigungslink an <b>{email}</b> gesendet. Er gilt 24 Stunden."
@@ -374,6 +377,24 @@ crate::strings! {
         | "A friend code has eight characters, like K7QX-M2PD.";
     field_error_friend_code_unknown = "Zu diesem Code gibt es kein Konto. Prüf, ob er stimmt."
         | "No account has this code. Check that it is right.";
+
+    // Usernames (GEL-269), wherever one is typed: registration, the profile
+    // form, the one-time dialog and "Freund hinzufügen".
+    field_error_username_required = "Gib einen Benutzernamen ein." | "Enter a username.";
+    field_error_username_too_short = "Mindestens 2 Zeichen." | "At least 2 characters.";
+    field_error_username_too_long = "Höchstens 32 Zeichen." | "At most 32 characters.";
+    field_error_username_invalid = "Erlaubt sind a–z, 0–9, _ und . (keine zwei Punkte hintereinander)."
+        | "Use a–z, 0–9, _ and . (no two dots in a row).";
+    field_error_username_taken = "Dieser Benutzername ist vergeben." | "This username is taken.";
+    field_error_username_unknown = "Niemand hat diesen Benutzernamen oder Freundescode."
+        | "Nobody has this username or friend code.";
+    /// `username_change_limit` without the answer's `retry_after`.
+    error_username_change_limit = "Du hast deinen Benutzernamen schon zweimal in 7 Tagen geändert."
+        | "You changed your username twice in 7 days.";
+    // The one-time dialog for an account whose username the server made up.
+    username_prompt_title = "Wähle deinen Benutzernamen" | "Pick your username";
+    username_prompt_text = "Jedes Konto hat jetzt einen eindeutigen Benutzernamen. Andere sehen ihn in deinem Profil und können dich damit als Freund hinzufügen."
+        | "Every account now has a unique username. Others see it on your profile and can add you as a friend with it.";
 
     // Sign-in through a provider on /login and /register (#518): Google's
     // own wording for its button, the divider above the form, and, native
@@ -575,6 +596,24 @@ pub fn error_friend_request_declined_from(time: &str) -> String {
     match get() {
         Locale::De => format!("Eine neue Freundschaftsanfrage geht ab {time} wieder."),
         Locale::En => format!("You can send a new friend request from {time}."),
+    }
+}
+
+/// `error.usernameChangeLimit`: `when` the username may change again, "in
+/// 3 Tagen" / "in 3 days" (GEL-269).
+pub fn error_username_change_limit_in(when: &str) -> String {
+    let limit = error_username_change_limit();
+    match get() {
+        Locale::De => format!("{limit} Wieder möglich {when}."),
+        Locale::En => format!("{limit} Possible again {when}."),
+    }
+}
+
+/// The one-time dialog's way out: "@lena.4821 behalten".
+pub fn username_prompt_keep(username: &str) -> String {
+    match get() {
+        Locale::De => format!("@{username} behalten"),
+        Locale::En => format!("Keep @{username}"),
     }
 }
 

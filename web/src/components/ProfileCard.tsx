@@ -5,29 +5,37 @@ import type { ProfileCard as CardFields } from "../auth/types.ts";
 import { useT } from "../i18n/catalog.ts";
 import { common } from "../i18n/catalogs/common.ts";
 import { members } from "../i18n/catalogs/members.ts";
+import { copyText } from "../servers/clipboard.ts";
 import type { PresenceStatus } from "../ws/protocol.ts";
 import { Avatar } from "./Avatar.tsx";
 import { AvatarFrame } from "./AvatarFrame.tsx";
 import { PresenceAvatar } from "./PresenceAvatar.tsx";
 import { accentStyle, bannerOf } from "./profileStyle.ts";
+import { notify } from "./toasts.ts";
+import { CopyIconButton } from "./ui/CopyButton.tsx";
 import "./profileCard.css";
 
 export type CardPerson = CardFields & {
   name: string;
+  /** Absent until the card of a DM peer has loaded. */
+  username?: string;
   avatar_url: string | null;
 };
 
 /**
- * The profile card: banner, decorated avatar, name, pronouns, status text
+ * The profile card: banner, decorated avatar, name, username, pronouns, status text
  * and "Über mich". Used for members, DM peers and the profile page preview,
  * so all of them look the same in the browser, the PWA and the desktop app.
  */
 export function ProfileCardView({
   person,
   presence,
+  preview = false,
   children,
 }: {
   person: CardPerson;
+  /** Of a form not saved yet: nothing to copy. */
+  preview?: boolean;
   presence?: PresenceStatus | undefined;
   children?: ReactNode;
 }) {
@@ -81,6 +89,12 @@ export function ProfileCardView({
       <div className="profile-card__body">
         <div className="profile-card__identity">
           <h3>{person.name}</h3>
+          {person.username ? (
+            <div className="profile-card__username">
+              <span>@{person.username}</span>
+              {preview ? null : <CopyUsername username={person.username} />}
+            </div>
+          ) : null}
           {person.pronouns ? (
             <p className="profile-card__pronouns">{person.pronouns}</p>
           ) : null}
@@ -100,5 +114,21 @@ export function ProfileCardView({
         {children}
       </div>
     </div>
+  );
+}
+
+/** Copies "lena", without the "@" (GEL-269). */
+function CopyUsername({ username }: { username: string }) {
+  const t = useT(members);
+  return (
+    <CopyIconButton
+      label={t("card.copyUsername")}
+      size="xs"
+      onCopy={async () => {
+        const done = await copyText(username);
+        if (!done) notify(t("card.copyFailed"));
+        return done;
+      }}
+    />
   );
 }

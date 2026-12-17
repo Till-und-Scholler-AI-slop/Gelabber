@@ -18,6 +18,7 @@ function member(n: number): Member {
   return {
     user_id: `user-${String(n).padStart(5, "0")}`,
     name: `Member ${String(n).padStart(5, "0")}`,
+    username: `member.${n}`,
     avatar_url: null,
     joined_at: at,
     role: "member",

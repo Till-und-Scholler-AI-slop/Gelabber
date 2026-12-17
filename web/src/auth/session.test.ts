@@ -54,6 +54,8 @@ const ada: User = {
   id: "u1",
   email: "ada@example.com",
   name: "Ada",
+  username: "ada",
+  username_chosen: true,
   avatar_url: null,
   created_at: "2026-09-13T00:00:00Z",
   locale: "de",
@@ -331,7 +333,7 @@ describe("session store", () => {
       "POST /api/auth/register": () =>
         json(201, { user: ada, csrf_token: "c3" }),
     });
-    await register("ada@example.com", "password123", "Ada");
+    await register("ada@example.com", "password123", "Ada", "ada");
     expect(useSession.getState().status).toBe("authenticated");
   });
 
@@ -348,11 +350,15 @@ describe("session store", () => {
     );
     setLocale("en", { persist: false });
     try {
-      await register("ada@example.com", "password123", "Ada");
+      await register("ada@example.com", "password123", "Ada", "ada");
     } finally {
       setLocale("de", { persist: false });
     }
-    expect(body).toMatchObject({ name: "Ada", locale: "en" });
+    expect(body).toMatchObject({
+      name: "Ada",
+      username: "ada",
+      locale: "en",
+    });
   });
 
   it("register sends the admission codes it is given, and none otherwise", async () => {
@@ -364,11 +370,11 @@ describe("session store", () => {
         return Promise.resolve(json(201, { user: ada, csrf_token: "c3" }));
       }),
     );
-    await register("ada@example.com", "password123", "Ada", {
+    await register("ada@example.com", "password123", "Ada", "ada", {
       invitation: "k7m2p9qrs4tx",
       server_invite: "abcdefghjkmn",
     });
-    await register("ada@example.com", "password123", "Ada");
+    await register("ada@example.com", "password123", "Ada", "ada");
     expect(bodies[0]).toMatchObject({
       invitation: "k7m2p9qrs4tx",
       server_invite: "abcdefghjkmn",
@@ -388,7 +394,7 @@ describe("session store", () => {
     });
     await ensureSession();
 
-    const user = await register("ada@example.com", "password123", "Ada");
+    const user = await register("ada@example.com", "password123", "Ada", "ada");
     expect(user).toBeNull();
     expect(useSession.getState()).toEqual({
       status: "anonymous",
@@ -590,7 +596,7 @@ describe("session store", () => {
       await expect(
         operation === "login"
           ? login(ada.email, "wrong")
-          : register(ada.email, "wrong", "Ada"),
+          : register(ada.email, "wrong", "Ada", "ada"),
       ).rejects.toBeInstanceOf(ApiError);
       expect(useSessionProblems.getState().logout).toBe(warning);
       fakeApi({
@@ -1216,10 +1222,15 @@ describe("sign-in through a provider", () => {
       }),
     );
 
-    const answer = await completeOidc("ab".repeat(32), "Ada");
+    const answer = await completeOidc("ab".repeat(32), "Ada", "ada");
 
     expect(answer.redirect).toBe("/invite/abc123");
-    expect(body).toEqual({ token: "ab".repeat(32), name: "Ada", locale: "de" });
+    expect(body).toEqual({
+      token: "ab".repeat(32),
+      name: "Ada",
+      username: "ada",
+      locale: "de",
+    });
     expect(useSession.getState()).toEqual({
       status: "authenticated",
       user: ada,

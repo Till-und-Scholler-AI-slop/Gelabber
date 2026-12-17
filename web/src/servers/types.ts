@@ -122,6 +122,7 @@ export type Member = Pick<
 > & {
   user_id: string;
   name: string;
+  username: string;
   avatar_url: string | null;
   joined_at: string;
   role: Role;

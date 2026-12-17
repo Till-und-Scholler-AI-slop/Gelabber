@@ -72,6 +72,7 @@ const SERVER: ServerDetail = {
     {
       user_id: "lena",
       name: "Lena",
+      username: "lena",
       avatar_url: null,
       joined_at: created_at,
       role: "owner",
@@ -88,6 +89,8 @@ beforeEach(() => {
       id: "lena",
       email: "lena@example.com",
       name: "Lena",
+      username: "lena",
+      username_chosen: true,
       avatar_url: null,
       created_at,
       locale: "de",

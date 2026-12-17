@@ -28,6 +28,7 @@ const OTHER = "33333333-3333-4333-8333-333333333333";
 const card = (id: string, extra: Partial<PublicProfile>): PublicProfile => ({
   id,
   name: "Bob",
+  username: "bob",
   avatar_url: null,
   created_at: "2026-10-01T00:00:00Z",
   ...extra,
@@ -104,6 +105,8 @@ describe("DM peer profile dialog", () => {
       id: PEER,
       email: "bob@example.com",
       name: "Bob",
+      username: "bob",
+      username_chosen: true,
       avatar_url: null,
       created_at: "2026-01-01T00:00:00.000Z",
       locale: "de",

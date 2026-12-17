@@ -55,11 +55,12 @@ fn given(reason: Option<&str>) -> Option<&str> {
 }
 
 /// Whom a friend request goes to (#563): someone the user can see, or the
-/// owner of a friend code.
+/// owner of a friend code or a username (GEL-269).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum FriendTarget {
     User(Uuid),
     Code(String),
+    Username(String),
 }
 
 /// Paging of `GET /api/channels/{id}/messages`; `before` and `after` take
@@ -126,8 +127,9 @@ impl Http {
         email: &str,
         password: &str,
         name: &str,
+        username: &str,
     ) -> Result<RegisterResponse> {
-        self.register_with(&RegisterBody::new(email, password, name))
+        self.register_with(&RegisterBody::new(email, password, name, username))
             .await
     }
 
@@ -247,11 +249,12 @@ impl Http {
     }
 
     /// `POST /api/auth/oidc/complete` with the desktop flow's verifier:
-    /// creates the account with its chosen name and signs it in.
+    /// creates the account with its chosen names and signs it in.
     pub async fn oidc_complete(
         &self,
         token: &str,
         name: &str,
+        username: &str,
         verifier: &str,
     ) -> Result<OidcCompleteResponse> {
         self.send(
@@ -261,6 +264,7 @@ impl Http {
             &json!({
                 "token": token,
                 "name": name,
+                "username": username,
                 "verifier": verifier,
                 "locale": gelabber_i18n::get().as_str(),
             }),
@@ -959,11 +963,12 @@ impl Http {
         self.get("/friends").await
     }
 
-    /// By user id (someone the user can see) or by friend code.
+    /// By user id (someone the user can see), friend code or username.
     pub async fn send_friend_request(&self, target: FriendTarget) -> Result<FriendAnswer> {
         let body = match target {
             FriendTarget::User(id) => json!({ "user_id": id }),
             FriendTarget::Code(code) => json!({ "code": code }),
+            FriendTarget::Username(username) => json!({ "username": username }),
         };
         self.send(Method::POST, "/friends/requests", &body).await
     }

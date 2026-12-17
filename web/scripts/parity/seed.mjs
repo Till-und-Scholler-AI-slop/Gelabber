@@ -66,9 +66,10 @@ class Client {
     await this.refreshCsrf();
     const email = `${handle}@example.test`;
     try {
-      await this.call("POST", "/auth/register", { email, password: PASSWORD, name });
+      await this.call("POST", "/auth/register", { email, password: PASSWORD, name, username: handle });
     } catch (error) {
-      if (!String(error).includes(" 409 ")) throw error;
+      // Seeded before: the address or the username is taken.
+      if (!/ (409|422) /.test(String(error))) throw error;
       await this.call("POST", "/auth/login", { email, password: PASSWORD });
     }
     const session = await this.refreshCsrf();

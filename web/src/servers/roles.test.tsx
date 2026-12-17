@@ -101,6 +101,7 @@ function member(
   return {
     user_id,
     name: user_id,
+    username: user_id.toLowerCase(),
     avatar_url: null,
     joined_at: created_at,
     role: memberRole,

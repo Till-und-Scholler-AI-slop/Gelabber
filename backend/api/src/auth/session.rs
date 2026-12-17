@@ -56,8 +56,8 @@ pub(crate) async fn used(db: &PgPool, user_id: Uuid) {
     }
 }
 
-const SESSION_ROW: &str = "SELECT u.id, u.email, u.name, u.avatar_url, u.created_at, u.bio, \
-         u.pronouns, u.status_text, u.accent_color, u.banner_color, u.banner_url, \
+const SESSION_ROW: &str = "SELECT u.id, u.email, u.name, u.username, u.username_chosen, \
+         u.avatar_url, u.created_at, u.bio, u.pronouns, u.status_text, u.accent_color, u.banner_color, u.banner_url, \
          u.avatar_decoration, u.locale, s.created_at AS session_created_at, s.expires_at, \
          s.id AS session_id, \
          (u.last_seen_on < current_date OR u.retention_delete_on IS NOT NULL) AS use_unrecorded \

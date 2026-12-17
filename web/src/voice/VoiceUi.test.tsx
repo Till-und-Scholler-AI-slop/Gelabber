@@ -265,6 +265,7 @@ describe("active media UI", () => {
             {
               user_id: "alice",
               name: "Alice",
+              username: "alice",
               avatar_url: null,
               joined_at: "",
               role: "member",
@@ -367,6 +368,7 @@ describe("active media UI", () => {
             {
               user_id: "alice",
               name: "Alice",
+              username: "alice",
               avatar_url: "/real-alice.png",
               joined_at: "",
               role: "member",
@@ -375,6 +377,7 @@ describe("active media UI", () => {
             {
               user_id: "bob",
               name: "Bob",
+              username: "bob",
               avatar_url: null,
               joined_at: "",
               role: "member",
@@ -1161,6 +1164,7 @@ describe("active media UI", () => {
     const members = ["alice", "bob", "carol"].map((id) => ({
       user_id: id,
       name: id[0]!.toUpperCase() + id.slice(1),
+      username: id,
       avatar_url: null,
       joined_at: "",
       role: "member",
@@ -1215,6 +1219,7 @@ describe("active media UI", () => {
     const members = ["alice", "bob"].map((id) => ({
       user_id: id,
       name: id[0]!.toUpperCase() + id.slice(1),
+      username: id,
       avatar_url: null,
       joined_at: "",
       role: "member",
@@ -1269,6 +1274,7 @@ describe("active media UI", () => {
     const members = ["alice", "bob", "cara"].map((id) => ({
       user_id: id,
       name: id[0]!.toUpperCase() + id.slice(1),
+      username: id,
       avatar_url: null,
       joined_at: "",
       role: "member",
@@ -1363,6 +1369,7 @@ describe("active media UI", () => {
     const members = ["alice", "bob"].map((id) => ({
       user_id: id,
       name: id[0]!.toUpperCase() + id.slice(1),
+      username: id,
       avatar_url: null,
       joined_at: "",
       role: "member",
@@ -1445,6 +1452,7 @@ describe("active media UI", () => {
     ].map(([user_id, name]) => ({
       user_id,
       name,
+      username: name.toLowerCase(),
       avatar_url: null,
       joined_at: "",
       role: "member",

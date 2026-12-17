@@ -50,6 +50,7 @@ const role = (id: string, name: string, position: number): ServerRole => ({
 const person = (user_id: string, role_ids: string[] = []): Member => ({
   user_id,
   name: user_id,
+  username: user_id.toLowerCase(),
   avatar_url: null,
   joined_at: created_at,
   role: user_id === "lena" ? "owner" : "member",

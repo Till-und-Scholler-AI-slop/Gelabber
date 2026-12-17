@@ -134,6 +134,7 @@ export const isMember: Check<Member> = (value): value is Member =>
   record(value) &&
   text(value.user_id) &&
   text(value.name) &&
+  text(value.username) &&
   textOrNull(value.avatar_url) &&
   text(value.joined_at) &&
   text(value.role) &&

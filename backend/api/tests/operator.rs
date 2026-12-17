@@ -674,8 +674,8 @@ async fn the_account_list_searches_filters_and_pages(pool: PgPool) {
     assert_eq!(res.status, StatusCode::CREATED, "{}", res.body);
     // A pending registration from a time with mail on.
     sqlx::query(
-        "INSERT INTO users (email, name, password_hash, registration_pending) \
-         VALUES ('pia@example.test', 'Pia', 'x', true)",
+        "INSERT INTO users (email, name, username, password_hash, registration_pending) \
+         VALUES ('pia@example.test', 'Pia', 'pia', 'x', true)",
     )
     .execute(&pool)
     .await
@@ -815,8 +815,8 @@ async fn account_action(op: &mut Client, id: &str, action: &str) -> common::Resp
 async fn unconfirmed_accounts_show_as_such_and_can_be_filtered(pool: PgPool) {
     let (mut lena, state, _mailer, tom_id) = unconfirmed_tom(&pool).await;
     sqlx::query(
-        "INSERT INTO users (email, name, password_hash, registration_pending) \
-         VALUES ('pia@example.test', 'Pia', 'x', true)",
+        "INSERT INTO users (email, name, username, password_hash, registration_pending) \
+         VALUES ('pia@example.test', 'Pia', 'pia', 'x', true)",
     )
     .execute(&pool)
     .await
@@ -1039,8 +1039,8 @@ async fn an_operator_marks_an_address_confirmed(pool: PgPool) {
     // registers the address replaces its password, so nobody can say whose
     // password it holds. Its owner gets a new link instead.
     sqlx::query(
-        "INSERT INTO users (email, name, password_hash, registration_pending) \
-         VALUES ('pia@example.test', 'Pia', 'x', true)",
+        "INSERT INTO users (email, name, username, password_hash, registration_pending) \
+         VALUES ('pia@example.test', 'Pia', 'pia', 'x', true)",
     )
     .execute(&pool)
     .await
@@ -1104,8 +1104,8 @@ async fn a_disabled_account_cannot_confirm_or_reset_by_mail(pool: PgPool) {
     state.mail = Some(mailer.clone());
     // An operator's address must be confirmed while mail is on.
     sqlx::query(
-        "INSERT INTO users (email, name, password_hash, email_verified_at) \
-         VALUES ($1, 'Lena', 'x', now())",
+        "INSERT INTO users (email, name, username, password_hash, email_verified_at) \
+         VALUES ($1, 'Lena', 'lena', 'x', now())",
     )
     .bind(LENA)
     .execute(&pool)
@@ -1462,9 +1462,9 @@ async fn invitation_requests_are_validated(pool: PgPool) {
     // A pending registration may still be invited; it is taken over. A
     // disabled one is not, so its address counts as taken.
     sqlx::query(
-        "INSERT INTO users (email, name, password_hash, registration_pending, disabled_at) \
-         VALUES ('pending@example.test', 'P', 'x', true, NULL), \
-                ('blocked@example.test', 'B', 'x', true, now())",
+        "INSERT INTO users (email, name, username, password_hash, registration_pending, disabled_at) \
+         VALUES ('pending@example.test', 'P', 'pending', 'x', true, NULL), \
+                ('blocked@example.test', 'B', 'blocked', 'x', true, now())",
     )
     .execute(&pool)
     .await

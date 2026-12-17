@@ -48,6 +48,7 @@ import { isChromeLongPress } from "./longPress.ts";
 import { MessageToasts } from "./MessageToasts.tsx";
 import { NotificationSettingsHost } from "./NotificationSettingsDialog.tsx";
 import { Toasts } from "./Toasts.tsx";
+import { UsernamePrompt } from "./UsernamePrompt.tsx";
 import { usePageFocusReport } from "./usePageFocusReport.ts";
 import { VoiceSessionControls } from "./VoiceSessionControls.tsx";
 import { SessionRecoveryNotice } from "./SessionRecoveryNotice.tsx";
@@ -168,6 +169,9 @@ export function AppShell() {
       {user ? <InvitePromptHost /> : null}
       {user ? <ReportHost key={`report-${user.id}`} /> : null}
       {user ? <FeedbackDialog key={`feedback-${user.id}`} /> : null}
+      {user && workspace ? (
+        <UsernamePrompt key={`username-${user.id}`} user={user} />
+      ) : null}
       {user ? <FloatingLiveHost shownChannel={shownChannel} /> : null}
       {user ? <VoiceSessionControls /> : null}
     </div>

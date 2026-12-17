@@ -655,6 +655,8 @@ pub struct CompleteBody {
     pub token: String,
     #[serde(default)]
     pub name: String,
+    #[serde(default)]
+    pub username: Option<String>,
     /// The desktop app's PKCE verifier; the browser leaves it out.
     #[serde(default)]
     pub verifier: Option<String>,
@@ -668,6 +670,7 @@ impl std::fmt::Debug for CompleteBody {
         f.debug_struct("CompleteBody")
             .field("token", &Redacted)
             .field("name", &self.name)
+            .field("username", &self.username)
             .field("verifier", &self.verifier.as_ref().map(|_| Redacted))
             .field("locale", &self.locale)
             .finish()
@@ -705,6 +708,10 @@ async fn complete(
     }
     let mut errors = FieldErrors::new();
     let name = validate::display_name(&body.name, None, &mut errors);
+    let username = body
+        .username
+        .as_deref()
+        .and_then(|raw| validate::username(raw, &mut errors));
     let locale = locale_of(body.locale.as_deref(), &headers, &mut errors);
     validate::finish(errors)?;
     let (name, locale) = (name.expect("validated"), locale.expect("validated"));
@@ -732,8 +739,15 @@ async fn complete(
                 invite_of(stored.redirect.as_deref()),
             )
             .await?;
-            let (account, revoked) =
-                link::create(&mut tx, &identity, takeover, &name, locale).await?;
+            let (account, revoked) = link::create(
+                &mut tx,
+                &identity,
+                takeover,
+                &name,
+                username.as_deref(),
+                locale,
+            )
+            .await?;
             admission::redeem(&mut tx, &admitted, account.id).await?;
             (account.id, revoked)
         }

@@ -23,23 +23,23 @@ beforeEach(() => {
 });
 
 describe("Konto anlegen on the name step", () => {
-  it("creates the account with the trimmed name and goes on to its target", async () => {
+  it("creates the account with the trimmed names and goes on to its target", async () => {
     completeOidc.mockResolvedValue(signedIn("/invite/abc123"));
-    expect(await completeNameStep(TOKEN, "  Lena  ")).toEqual({
+    expect(await completeNameStep(TOKEN, "  Lena  ", " @Lena ")).toEqual({
       kind: "signed_in",
       href: "/invite/abc123",
     });
-    expect(completeOidc).toHaveBeenCalledWith(TOKEN, "Lena");
+    expect(completeOidc).toHaveBeenCalledWith(TOKEN, "Lena", "lena");
   });
 
   it("goes to the start without a target, or with an unsafe one", async () => {
     completeOidc.mockResolvedValue(signedIn(null));
-    expect(await completeNameStep(TOKEN, "Lena")).toEqual({
+    expect(await completeNameStep(TOKEN, "Lena", "lena")).toEqual({
       kind: "signed_in",
       href: "/",
     });
     completeOidc.mockResolvedValue(signedIn("//evil.example"));
-    expect(await completeNameStep(TOKEN, "Lena")).toEqual({
+    expect(await completeNameStep(TOKEN, "Lena", "lena")).toEqual({
       kind: "signed_in",
       href: "/",
     });
@@ -47,7 +47,9 @@ describe("Konto anlegen on the name step", () => {
 
   it("turns into the dead link when the step is gone", async () => {
     refuse(new ApiError("token_invalid", 410, "gone"));
-    expect(await completeNameStep(TOKEN, "Lena")).toEqual({ kind: "dead" });
+    expect(await completeNameStep(TOKEN, "Lena", "lena")).toEqual({
+      kind: "dead",
+    });
   });
 
   it("shows an admission refusal as the form's error, without a field", async () => {
@@ -56,7 +58,7 @@ describe("Konto anlegen on the name step", () => {
         invitation: "required",
       }),
     );
-    const outcome = await completeNameStep(TOKEN, "Lena");
+    const outcome = await completeNameStep(TOKEN, "Lena", "lena");
     expect(outcome.kind).toBe("refused");
     const error = (outcome as { error: ApiError }).error;
     expect(error.code).toBe("invitation_required");
@@ -69,7 +71,7 @@ describe("Konto anlegen on the name step", () => {
       new ApiError("validation_failed", 422, "bad", { name: "too_long" }),
     ]) {
       refuse(refusal);
-      expect(await completeNameStep(TOKEN, "Lena")).toEqual({
+      expect(await completeNameStep(TOKEN, "Lena", "lena")).toEqual({
         kind: "refused",
         error: refusal,
       });

@@ -49,13 +49,14 @@ export type RequestNotice =
 
 function person(value: unknown): FriendPerson | null {
   if (value === null || typeof value !== "object") return null;
-  const { id, name, avatar_url } = value as Record<string, unknown>;
+  const { id, name, username, avatar_url } = value as Record<string, unknown>;
   if (typeof id !== "string" || !id || typeof name !== "string") return null;
+  if (typeof username !== "string") return null;
   if (avatar_url !== null && avatar_url !== undefined) {
     if (typeof avatar_url !== "string") return null;
-    return { id, name, avatar_url };
+    return { id, name, username, avatar_url };
   }
-  return { id, name, avatar_url: null };
+  return { id, name, username, avatar_url: null };
 }
 
 /** The notice an `fr` or `mr` frame carries; `null` without one, for

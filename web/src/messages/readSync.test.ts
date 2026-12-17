@@ -24,6 +24,8 @@ beforeEach(async () => {
               email: "sync@example.test",
               locale: "de",
               name: "Sync",
+              username: "sync",
+              username_chosen: true,
               avatar_url: null,
               created_at: "2026-10-05T00:00:00Z",
             },

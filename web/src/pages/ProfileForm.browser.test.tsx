@@ -42,6 +42,8 @@ const ADA: User = {
   id: "0b8d6a8e-3f1c-4f7e-9a51-2a1c3e4d5f60",
   email: "ada@example.com",
   name: "Ada",
+  username: "ada",
+  username_chosen: true,
   avatar_url: null,
   created_at: "2026-01-01T00:00:00Z",
   locale: "de",
@@ -116,6 +118,36 @@ describe("profile settings", () => {
     await expect
       .element(form.getByText("Ungespeicherte Änderungen"))
       .not.toBeInTheDocument();
+  });
+
+  // GEL-269
+  it("saves a changed username, and says at the field when it was one too many", async () => {
+    const { preview, form } = await renderForm(ADA);
+    const username = form.getByRole("textbox", { name: "Benutzername" });
+    await userEvent.fill(username, "@Ada.L");
+    await expect.element(preview.getByText("@ada.l")).toBeVisible();
+    await userEvent.click(form.getByRole("button", { name: "Speichern" }));
+    await expect.element(form.getByText("Gespeichert.")).toBeVisible();
+    await expect.element(username).toHaveValue("ada.l");
+
+    session.refusal = new ApiError(
+      "username_change_limit",
+      409,
+      "",
+      {},
+      3 * 86_400,
+    );
+    await userEvent.fill(username, "ada.m");
+    await userEvent.click(form.getByRole("button", { name: "Speichern" }));
+    await expect
+      .element(username)
+      .toHaveAccessibleDescription(
+        "Du hast deinen Benutzernamen schon zweimal in 7 Tagen geändert. Wieder möglich in 3 Tagen.",
+      );
+    expect(session.patches).toEqual([
+      { username: "ada.l" },
+      { username: "ada.m" },
+    ]);
   });
 
   // GEL-191: only the operators' conversation is called "… (Operator)".

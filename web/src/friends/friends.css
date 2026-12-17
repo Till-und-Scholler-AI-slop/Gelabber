@@ -104,9 +104,6 @@ div.friends-empty {
 .friend-add__row > input {
   flex: 1;
   min-width: 160px;
-  font-family: var(--lr-font-mono, ui-monospace, monospace);
-  letter-spacing: 0.08em;
-  text-transform: uppercase;
 }
 .friend-code {
   padding: 16px;

@@ -21,6 +21,8 @@ import type { Message, MessagePage } from "./types.ts";
 const user = {
   id: "retention-user",
   name: "R",
+  username: "r",
+  username_chosen: true,
   email: "r@example.test",
   locale: "de",
   avatar_url: null,

@@ -159,7 +159,7 @@ fn token(mail: &Sent) -> String {
 
 async fn oidc_account(pool: &PgPool) -> Uuid {
     let mut conn = pool.acquire().await.unwrap();
-    user::insert_oidc(&mut conn, ADA, "Ada", Locale::En)
+    user::insert_oidc(&mut conn, ADA, "Ada", None, Locale::En)
         .await
         .unwrap()
         .id
@@ -183,7 +183,7 @@ async fn insert_oidc_creates_a_confirmed_account_without_a_password(pool: PgPool
     assert_eq!(user::password_hash_by_id(&pool, id).await.unwrap(), None);
 
     let mut conn = pool.acquire().await.unwrap();
-    let again = user::insert_oidc(&mut conn, "ADA@example.com", "Ada", Locale::De).await;
+    let again = user::insert_oidc(&mut conn, "ADA@example.com", "Ada", None, Locale::De).await;
     assert!(matches!(again, Err(ApiError::EmailTaken)), "{again:?}");
 }
 
@@ -224,8 +224,8 @@ async fn a_confirmation_link_without_a_password_is_refused(pool: PgPool) {
     // pending flag), but must not confirm or fail with an internal error.
     let (state, _mailer) = mail_state(pool.clone());
     let id: Uuid = sqlx::query_scalar(
-        "INSERT INTO users (email, name, password_hash, registration_pending) \
-         VALUES ($1, 'Ada', NULL, true) RETURNING id",
+        "INSERT INTO users (email, name, username, password_hash, registration_pending) \
+         VALUES ($1, 'Ada', 'ada', NULL, true) RETURNING id",
     )
     .bind(ADA)
     .fetch_one(&pool)
@@ -927,6 +927,13 @@ mod flows {
     #[sqlx::test]
     async fn a_new_account_picks_its_name_and_has_no_password(pool: PgPool) {
         let (issuer, state) = setup(pool.clone()).await;
+        sqlx::query(
+            "INSERT INTO users (email, name, username, password_hash) \
+             VALUES ('other@example.com', 'Ada', 'ada', 'x')",
+        )
+        .execute(&pool)
+        .await
+        .unwrap();
         let mut client = browser(&state).await;
         let lena = MockUser::verified("sub-lena", "Lena@Example.com", "  Lena Example ");
         let res = web_sign_in(
@@ -983,12 +990,26 @@ mod flows {
             .send(
                 Method::POST,
                 "/api/auth/oidc/complete",
-                Some(json!({ "token": token, "name": "Lena", "locale": "en" })),
+                Some(json!({ "token": token, "name": "Lena", "username": "ada" })),
+            )
+            .await;
+        assert_eq!(res.status, StatusCode::UNPROCESSABLE_ENTITY, "{}", res.body);
+        assert_eq!(res.body["fields"]["username"], "taken");
+
+        let res = client
+            .send(
+                Method::POST,
+                "/api/auth/oidc/complete",
+                Some(json!({
+                    "token": token, "name": "Lena", "username": "lena", "locale": "en",
+                })),
             )
             .await;
         assert_eq!(res.status, StatusCode::CREATED, "{}", res.body);
         assert_eq!(res.body["user"]["email"], "lena@example.com");
         assert_eq!(res.body["user"]["name"], "Lena");
+        assert_eq!(res.body["user"]["username"], "lena");
+        assert_eq!(res.body["user"]["username_chosen"], true);
         assert_eq!(res.body["user"]["locale"], "en");
         assert_eq!(res.body["redirect"], "/invite/abc123");
         assert!(res.body["csrf_token"].is_string());
@@ -1086,11 +1107,12 @@ mod flows {
             .send(
                 Method::POST,
                 "/api/auth/oidc/complete",
-                Some(json!({ "token": token, "name": "Ada" })),
+                Some(json!({ "token": token, "name": "Ada", "username": "ada" })),
             )
             .await;
         assert_eq!(res.status, StatusCode::CREATED, "{}", res.body);
         assert_eq!(res.body["user"]["name"], "Ada");
+        assert_eq!(res.body["user"]["username"], "ada");
 
         let (hash, verified, pending): (Option<String>, bool, bool) = sqlx::query_as(
             "SELECT password_hash, email_verified_at IS NOT NULL, registration_pending \

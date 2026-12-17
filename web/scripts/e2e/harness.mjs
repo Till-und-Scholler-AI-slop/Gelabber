@@ -482,6 +482,9 @@ export async function startHarness() {
     await step(`${label}-register-page`, async () => {
       await page.goto(`${base}/register`);
       await page.getByLabel("Name", { exact: true }).fill(`E2E ${label}`);
+      await page
+        .getByLabel("Benutzername")
+        .fill(`e2e.${randomBytes(6).toString("hex")}`);
     });
     await step(`${label}-register-submit`, async () => {
       await page.getByLabel("E-Mail-Adresse").fill(email);

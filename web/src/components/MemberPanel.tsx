@@ -417,6 +417,7 @@ function MemberRow({
       ? {
           ...listed,
           name: meUser.name,
+          username: meUser.username,
           avatar_url: meUser.avatar_url,
           status_text: meUser.status_text,
           accent_color: meUser.accent_color,
@@ -432,7 +433,7 @@ function MemberRow({
   return (
     <button
       type="button"
-      title={label}
+      title={`${label} · @${member.username}`}
       aria-label={label}
       aria-describedby={hintId}
       aria-haspopup="dialog"

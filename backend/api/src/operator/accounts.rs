@@ -158,7 +158,8 @@ macro_rules! account_filter {
     () => {
         "WHERE u.deleted_at IS NULL \
            AND ($1::text IS NULL \
-             OR u.name ILIKE $1 ESCAPE '\\' OR u.email ILIKE $1 ESCAPE '\\') \
+             OR u.name ILIKE $1 ESCAPE '\\' OR u.email ILIKE $1 ESCAPE '\\' \
+             OR u.username ILIKE $1 ESCAPE '\\' OR u.id::text ILIKE $1 ESCAPE '\\') \
            AND CASE $2 \
              WHEN 'disabled' THEN u.disabled_at IS NOT NULL \
              WHEN 'pending' THEN u.disabled_at IS NULL \
@@ -259,7 +260,8 @@ pub fn offset(raw: Option<&str>, errors: &mut FieldErrors) -> i64 {
 }
 
 /// `GET /api/operator/accounts?q=&filter=all|disabled|pending|unconfirmed|due&offset=`:
-/// newest first, [`PAGE`] at a time. `q` matches name or address.
+/// newest first, [`PAGE`] at a time. `q` matches name, username, address or
+/// account ID (which people copy for a support request).
 async fn list(
     State(state): State<AppState>,
     op: Operator,

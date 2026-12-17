@@ -84,6 +84,7 @@ pub struct GelabberApp {
     account_locale: Option<(String, String)>,
     /// This run asked for the notice after an update ([`Self::show_whats_new`]).
     whats_new_asked: bool,
+    username_prompt: screens::shell::username_prompt::State,
     /// For [`Self::busy`]: the sign-in pages' artwork decodes per context.
     ctx: egui::Context,
 }
@@ -131,6 +132,7 @@ impl GelabberApp {
             background: std::cell::Cell::new(Theme::dark().c.bg),
             account_locale: None,
             whats_new_asked: false,
+            username_prompt: Default::default(),
             ctx: ctx.clone(),
         }
     }
@@ -410,6 +412,8 @@ impl GelabberApp {
         }
         hand_over_jump(&ctx, app.nav);
         screens::show(ui, &mut app, &mut self.screen);
+        let ready = signed_in && !in_call && is_workspace(app.nav.route());
+        screens::shell::username_prompt::show(ui, &mut app, &mut self.username_prompt, ready);
         hand_over_jump(&ctx, &mut self.nav);
         skip.paint(ui);
         if signed_in {

@@ -15,6 +15,7 @@ import { ThemesPanel } from "../theme/ThemesPanel.tsx";
 import { DiagnosticsSection } from "../voice/DiagnosticsSection.tsx";
 import { MediaSettingsForm } from "../voice/VoiceSettings.tsx";
 import { AboutArea } from "./AboutArea.tsx";
+import { AdvancedArea } from "./AdvancedArea.tsx";
 import { AppearanceSettings } from "./AppearanceSettings.tsx";
 import { PrivacyArea } from "./PrivacyArea.tsx";
 import { ProfileArea } from "./ProfilePage.tsx";
@@ -56,6 +57,8 @@ export function SettingsAreaContent({ area }: { area: SettingsArea }) {
       );
     case "privacy":
       return <PrivacyArea />;
+    case "advanced":
+      return <AdvancedArea />;
     case "app":
       return <InstallApp />;
     case "about":

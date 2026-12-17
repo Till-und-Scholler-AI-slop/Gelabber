@@ -22,6 +22,7 @@ const at = "2026-12-01T00:00:00Z";
 const member = (user_id: string, role_ids: string[] = []): Member => ({
   user_id,
   name: user_id,
+  username: user_id.toLowerCase(),
   avatar_url: null,
   joined_at: at,
   role: "member",
@@ -85,6 +86,13 @@ const nameOf = (name: string) =>
     .querySelector<HTMLElement>(`[aria-label^="Profil von ${name}"] strong`)!;
 
 afterEach(() => resetLiveStores());
+
+it("says a member's username on hover (GEL-269)", async () => {
+  await show([member("Ada")], []);
+  await expect
+    .element(page.getByRole("button", { name: "Profil von Ada, Inhaber" }))
+    .toHaveAttribute("title", "Profil von Ada, Inhaber · @ada");
+});
 
 describe("member list roles", () => {
   it("lists online members under their highest role shown apart, by rank", async () => {

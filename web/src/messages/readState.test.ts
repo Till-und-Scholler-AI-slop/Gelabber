@@ -20,6 +20,8 @@ const user = {
   email: "read@example.test",
   locale: "de",
   name: "Read",
+  username: "read",
+  username_chosen: true,
   avatar_url: null,
   created_at: "2026-10-05T00:00:00Z",
 };

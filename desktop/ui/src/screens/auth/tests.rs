@@ -33,6 +33,11 @@ pub(crate) fn input<'t>(
         .unwrap_or_else(|| panic!("no input {label:?}"))
 }
 
+pub(crate) fn value(harness: &egui_kittest::Harness<'_, crate::Launcher>, label: &str) -> String {
+    let node = input(harness, label);
+    node.accesskit_node().value().unwrap_or_default()
+}
+
 pub(crate) fn type_into(
     harness: &mut egui_kittest::Harness<'_, crate::Launcher>,
     label: &str,
@@ -953,6 +958,7 @@ fn a_first_provider_sign_in_picks_its_name() {
             let complete: serde_json::Value = serde_json::from_str(body).expect("body");
             assert_eq!(complete["token"], token);
             assert_eq!(complete["name"], "Neu Ling");
+            assert_eq!(complete["username"], "neu.ling");
             let verifier = complete["verifier"].as_str().unwrap_or_default();
             assert_eq!(
                 gelabber_client::oidc::challenge(verifier),
@@ -987,6 +993,7 @@ fn a_first_provider_sign_in_picks_its_name() {
         Some("Neu Ling")
     );
     assert!(painted(&harness, "Für andere sichtbar."));
+    assert_eq!(value(&harness, "Benutzername"), "neu.ling");
     let path = harness
         .state_mut()
         .app()
@@ -999,6 +1006,73 @@ fn a_first_provider_sign_in_picks_its_name() {
     wait_for(&mut harness, "account created", |h| {
         created.load(Ordering::SeqCst) && !painted(h, "Name wählen")
     });
+}
+
+/// The username follows the name until it is edited, and again once it is
+/// emptied; what stands in the field is sent (GEL-269).
+#[test]
+fn register_suggests_a_username_until_it_is_edited() {
+    let _config = TempConfig::new("auth-register-username");
+    let (api, bodies) = registration("open", mailed);
+    let mut harness = launcher(&api, "/register");
+    fill_account(&mut harness);
+    assert_eq!(value(&harness, "Benutzername"), "mira");
+    type_into(&mut harness, "Name", " Groß");
+    assert_eq!(value(&harness, "Benutzername"), "mira.gross");
+    click_role(&mut harness, Role::Button, "Registrieren");
+    wait_for_label(&mut harness, "Andere Adresse verwenden");
+    assert_eq!(bodies.lock()[0]["name"], "Mira Groß");
+    assert_eq!(bodies.lock()[0]["username"], "mira.gross");
+
+    let mut harness = launcher(&api, "/register");
+    fill_account(&mut harness);
+    type_into(&mut harness, "Benutzername", "_87");
+    type_into(&mut harness, "Name", " Groß");
+    assert_eq!(value(&harness, "Benutzername"), "mira_87");
+    click_role(&mut harness, Role::Button, "Registrieren");
+    wait_for_label(&mut harness, "Andere Adresse verwenden");
+    assert_eq!(bodies.lock()[1]["username"], "mira_87");
+
+    let mut harness = launcher(&api, "/register");
+    wait_for_label(&mut harness, "Name");
+    type_into(&mut harness, "Benutzername", "x");
+    harness.key_press(egui::Key::Backspace);
+    harness.run_steps(2);
+    type_into(&mut harness, "Name", "Mira");
+    assert_eq!(value(&harness, "Benutzername"), "mira");
+}
+
+/// A username someone has is said at its field (GEL-269), and one that
+/// cannot be one is not sent at all.
+#[test]
+fn register_says_what_is_wrong_with_a_username() {
+    let _config = TempConfig::new("auth-register-username-taken");
+    let (api, bodies) = registration("open", || {
+        Reply::status(
+            422,
+            serde_json::json!({"error": "validation_failed", "message": "validation_failed",
+                               "fields": {"username": "taken"}}),
+        )
+    });
+    let error = |h: &egui_kittest::Harness<'_, crate::Launcher>, text: &str| {
+        let shown = input(h, "Benutzername").accesskit_node().description();
+        shown.as_deref() == Some(text)
+    };
+    let mut harness = launcher(&api, "/register");
+    fill_account(&mut harness);
+    click_role(&mut harness, Role::Button, "Registrieren");
+    wait_for(&mut harness, "the taken username", |h| {
+        error(h, "Dieser Benutzername ist vergeben.")
+    });
+    type_into(&mut harness, "Benutzername", "..b");
+    click_role(&mut harness, Role::Button, "Registrieren");
+    wait_for(&mut harness, "the two dots", |h| {
+        error(
+            h,
+            "Erlaubt sind a–z, 0–9, _ und . (keine zwei Punkte hintereinander).",
+        )
+    });
+    assert_eq!(bodies.lock().len(), 1, "nothing more was sent");
 }
 
 /// The name step's token is gone: the page says the sign-in expired.

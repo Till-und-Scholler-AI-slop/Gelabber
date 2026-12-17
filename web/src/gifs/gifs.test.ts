@@ -29,6 +29,8 @@ const json = (status: number, body: unknown) =>
 const user = {
   id: "a",
   name: "Ada",
+  username: "ada",
+  username_chosen: true,
   email: "a@example.test",
   locale: "de",
   avatar_url: null,

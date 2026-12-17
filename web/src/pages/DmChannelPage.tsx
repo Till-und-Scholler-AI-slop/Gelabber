@@ -18,7 +18,6 @@ import { useLastDm } from "../dms/lastDm.ts";
 import { isGoneError } from "../dms/open.ts";
 import { forgetDm, useDm, useDms } from "../dms/queries.ts";
 import type { DirectMessage } from "../dms/types.ts";
-import type { Member } from "../servers/types.ts";
 import { presenceOf, usePresenceStore } from "../ws/live.ts";
 import { useTypingInput } from "../ws/useLive.ts";
 import { notify } from "../components/toasts.ts";
@@ -91,7 +90,7 @@ export function DmChannelPage() {
 function DmChat({ dm }: { dm: DirectMessage }) {
   const t = useT(dmsCatalog);
   const typing = useTypingInput(dm.id, dm.id, true);
-  const members = [peerMember(dm)];
+  const members = [{ user_id: dm.peer.id, name: dm.peer.name }];
   const status = usePresenceStore((s) =>
     presenceOf(s.byServer, dm.id, dm.peer.id),
   );
@@ -189,15 +188,4 @@ function DmChat({ dm }: { dm: DirectMessage }) {
       />
     </div>
   );
-}
-
-function peerMember(dm: DirectMessage): Member {
-  return {
-    user_id: dm.peer.id,
-    name: dm.peer.name,
-    avatar_url: dm.peer.avatar_url,
-    joined_at: dm.created_at,
-    role: "member",
-    role_ids: [],
-  };
 }

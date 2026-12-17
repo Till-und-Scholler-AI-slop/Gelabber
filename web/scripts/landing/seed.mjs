@@ -150,10 +150,13 @@ class Client {
         email: email(handle),
         password: PASSWORD,
         name,
+        // Both languages can share a database.
+        username: `${handle}.${LANG}`,
         locale,
       });
     } catch (error) {
-      if (!String(error).includes(" 409 ")) throw error;
+      // Seeded before: the address or the username is taken.
+      if (!/ (409|422) /.test(String(error))) throw error;
       await this.call("POST", "/auth/login", {
         email: email(handle),
         password: PASSWORD,
