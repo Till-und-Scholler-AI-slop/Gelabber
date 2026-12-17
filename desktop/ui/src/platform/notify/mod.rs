@@ -1322,6 +1322,7 @@ mod tests {
         let jonas = gelabber_client::FriendPerson {
             id: Uuid::new_v4(),
             name: "Jonas".into(),
+            username: None,
             avatar_url: None,
         };
         let dm = Uuid::new_v4();
@@ -1765,6 +1766,7 @@ mod tests {
         let jonas = gelabber_client::FriendPerson {
             id: Uuid::new_v4(),
             name: "Jonas".into(),
+            username: None,
             avatar_url: None,
         };
         st.request_arrive(Incoming, RequestKind::Friend, jonas);

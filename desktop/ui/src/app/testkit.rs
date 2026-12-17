@@ -80,8 +80,30 @@ pub fn lena() -> Value {
         "id": LENA, "email": "lena@example.test", "name": "Lena", "avatar_url": null,
         "created_at": "2026-01-01T00:00:00Z", "bio": null, "pronouns": null,
         "status_text": null, "accent_color": null, "banner_color": null,
-        "banner_url": null, "avatar_decoration": null, "locale": "de"
+        "banner_url": null, "avatar_decoration": null, "locale": "de",
+        "username": "lena", "username_chosen": true
     })
+}
+
+/// [`lena`] as a v0.21 server sends her, without a username (remove in
+/// v0.23).
+pub fn lena_without_username() -> Value {
+    let mut user = lena();
+    for key in ["username", "username_chosen"] {
+        user.as_object_mut().expect("a user").remove(key);
+    }
+    user
+}
+
+/// `/auth/session` and `/me` of `user`.
+pub fn account(user: &Value, method: &str, path: &str) -> Option<Reply> {
+    match (method, path) {
+        ("GET", "/auth/session") => Some(Reply::json(
+            json!({"user": user, "csrf_token": "csrf", "operator": false}),
+        )),
+        ("GET", "/me") => Some(Reply::json(user.clone())),
+        _ => None,
+    }
 }
 
 /// The stand-in API. Signed in as Lena (no servers, no DMs) or signed out.
@@ -568,13 +590,7 @@ fn default(method: &str, path: &str, signed_in: &Mutex<bool>) -> Reply {
 pub fn english_account(method: &str, path: &str) -> Option<Reply> {
     let mut user = lena();
     user["locale"] = "en".into();
-    match (method, path) {
-        ("GET", "/auth/session") => Some(Reply::json(
-            json!({"user": user, "csrf_token": "csrf", "operator": false}),
-        )),
-        ("GET", "/me") => Some(Reply::json(user)),
-        _ => None,
-    }
+    account(&user, method, path)
 }
 
 pub const HOME: &str = "00000000-0000-4000-8000-0000000000a0";

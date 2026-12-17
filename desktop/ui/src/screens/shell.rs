@@ -30,6 +30,7 @@ mod state;
 pub mod top_notices;
 mod unread_edges;
 pub(crate) mod user_panel;
+pub mod username_prompt;
 pub mod version_notice;
 
 use egui::{Key, Modifiers, Rect, Ui, UiBuilder, pos2};

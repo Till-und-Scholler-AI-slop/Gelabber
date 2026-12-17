@@ -13,6 +13,7 @@ pub mod registration;
 pub mod reset_password;
 pub mod sign_in_name;
 pub mod update_required;
+pub mod username;
 pub mod verify_email;
 
 use egui::{Color32, Rect, Sense, Ui, Vec2, pos2};

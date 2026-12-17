@@ -12,8 +12,8 @@ crate::strings! {
     tab_all = "Alle" | "All";
     tab_pending = "Ausstehend" | "Pending";
     tab_add = "Hinzufügen" | "Add";
-    list_empty = "Noch keine Freunde. Schick eine Anfrage per Freundescode oder über das Profil von jemandem."
-        | "No friends yet. Send a request with a friend code or from someone’s profile.";
+    list_empty = "Noch keine Freunde. Schick eine Anfrage per Benutzername, Freundescode oder über das Profil von jemandem."
+        | "No friends yet. Send a request by username, friend code or from someone’s profile.";
     list_load_failed = "Die Freundesliste konnte nicht geladen werden."
         | "Couldn’t load your friends.";
     status_online = "Online" | "Online";
@@ -31,9 +31,9 @@ crate::strings! {
     action_failed = "Das hat nicht geklappt." | "That didn’t work.";
     add_open = "Freund hinzufügen" | "Add a friend";
     add_title = "Freund hinzufügen" | "Add a friend";
-    add_hint = "Gib den Freundescode einer Person ein, etwa K7QX-M2PD. Sie sieht deine Anfrage unter „Freunde“."
-        | "Enter someone’s friend code, like K7QX-M2PD. They see your request under “Friends”.";
-    add_label = "Freundescode" | "Friend code";
+    add_hint = "Gib den Benutzernamen oder Freundescode einer Person ein, etwa @lena oder K7QX-M2PD. Sie sieht deine Anfrage unter „Freunde“."
+        | "Enter someone’s username or friend code, like @lena or K7QX-M2PD. They see your request under “Friends”.";
+    add_label = "Benutzername oder Freundescode" | "Username or friend code";
     add_submit = "Anfrage senden" | "Send request";
     send_failed = "Die Anfrage wurde nicht gesendet." | "The request wasn’t sent.";
     code_title = "Dein Freundescode" | "Your friend code";

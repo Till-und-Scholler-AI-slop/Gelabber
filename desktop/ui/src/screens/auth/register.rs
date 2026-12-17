@@ -9,6 +9,7 @@ use super::registration::{
     InvitationState, invitation_param, invite_code_of, is_admission_error, shows_invitation_field,
     shows_invitation_only, validate_invitation,
 };
+use super::username::Username;
 use super::{
     RESEND_COOLDOWN_S, Request, banner, focus_invalid, form_error, invite_banner, layout, oidc,
     oidc_error_line, result_lines, result_with_strong, seconds_left, submit_after, wide_button,
@@ -26,6 +27,7 @@ use crate::widgets::{InlineStatus, StatusTone, TextField};
 #[derive(Default)]
 pub struct State {
     pub name: String,
+    pub username: Username,
     pub email: String,
     pub password: String,
     pub errors: FormErrors,
@@ -53,7 +55,7 @@ pub struct State {
     asked: bool,
 }
 
-const ORDER: [&str; 4] = ["name", "email", "password", "invitation"];
+const ORDER: [&str; 5] = ["name", "username", "email", "password", "invitation"];
 
 /// The window coming back to the front asks at most this often.
 pub const CHECK_EVERY_S: f64 = 10.0;
@@ -173,7 +175,10 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx, s: &mut State) {
             .show(ui);
         if name.response.changed() {
             s.errors.clear_field("name");
+            s.username.follow(&s.name, &mut s.errors);
         }
+        ui.add_space(space::S5);
+        let username = s.username.show(ui, &mut s.errors);
         ui.add_space(space::S5);
         let email = TextField::new("email", &mut s.email)
             .label(auth::field_label_email())
@@ -220,6 +225,7 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx, s: &mut State) {
         );
         if (clicked
             || name.submitted
+            || username.submitted
             || email.submitted
             || password.submitted
             || invitation_submitted)
@@ -228,6 +234,7 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx, s: &mut State) {
         {
             let checks = [
                 ("name", validate_name(&s.name)),
+                ("username", crate::username::validate(&s.username.text)),
                 ("email", validate_email(&s.email)),
                 ("password", validate_password(&s.password)),
                 (
@@ -251,7 +258,12 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx, s: &mut State) {
                     invitation: Some(s.invitation.trim().to_owned())
                         .filter(|c| ask_code && !c.is_empty()),
                     server_invite: invite_code_of(redirect.as_deref()).map(str::to_owned),
-                    ..RegisterBody::new(&s.email, &s.password, &s.name)
+                    ..RegisterBody::new(
+                        &s.email,
+                        &s.password,
+                        &s.name,
+                        &crate::username::normalise(&s.username.text),
+                    )
                 };
                 s.request = Some(Pending::spawn(app.client, async move {
                     let response = http.register_with(&body).await?;

@@ -81,6 +81,24 @@ fn auth_and_account() {
     assert_eq!(saved.locale, "en");
     let profile: PublicProfile = round_trip("user_profile");
     assert_eq!(profile.name, "Jonas");
+    // Recorded from a v0.21 server, without usernames (GEL-269): there is
+    // none to pick. A generated one waits for its owner until they chose.
+    assert_eq!((&me.username, me.username_to_pick()), (&None, None));
+    let mut named = fixture("me");
+    named["username"] = "lena".into();
+    for (chosen, to_pick) in [
+        (None, None),
+        (Some(true), None),
+        (Some(false), Some("lena")),
+    ] {
+        if let Some(chosen) = chosen {
+            named["username_chosen"] = chosen.into();
+        }
+        let user: User = serde_json::from_value(named.clone()).unwrap();
+        assert_eq!(user.username.as_deref(), Some("lena"));
+        assert_eq!(user.username_to_pick(), to_pick);
+        assert_eq!(serde_json::to_value(&user).unwrap(), named);
+    }
     let mail: MailStatus = round_trip("mail");
     assert!(!mail.enabled);
     let themes: ThemeDocument = round_trip("themes");
@@ -1632,10 +1650,10 @@ fn operator_flags_registration_and_admission_codes() {
     }
 
     // Only the codes that are there go out, and the log shows none.
-    let mut body = RegisterBody::new("neu@example.test", "geheim123", "Neu");
+    let mut body = RegisterBody::new("neu@example.test", "geheim123", "Neu", "neu");
     assert_eq!(
         serde_json::to_value(&body).unwrap(),
-        json!({"email": "neu@example.test", "password": "geheim123", "name": "Neu", "locale": "de"})
+        json!({"email": "neu@example.test", "password": "geheim123", "name": "Neu", "username": "neu", "locale": "de"})
     );
     body.invitation = Some("k7m2p9qrs4tx".into());
     body.server_invite = Some("abcdefghjkmn".into());

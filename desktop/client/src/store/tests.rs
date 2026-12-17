@@ -1826,7 +1826,8 @@ fn a_changed_profile_reaches_every_copy_of_the_person() {
         EventKind::E,
         Some(jonas),
         serde_json::json!({"k": "m", "profile": {
-            "user_id": jonas, "name": "Jonas B.", "avatar_url": "/a/jonas.png",
+            "user_id": jonas, "name": "Jonas B.", "username": "jonas.b",
+            "avatar_url": "/a/jonas.png",
             "status_text": "unterwegs", "accent_color": "#336699",
             "avatar_decoration": "sterne"}}),
     );
@@ -1835,6 +1836,7 @@ fn a_changed_profile_reaches_every_copy_of_the_person() {
     let members = &s.server_details[&id(1)].members;
     let row = &members[0];
     assert_eq!(row.name, "Jonas B.");
+    assert_eq!(row.username.as_deref(), Some("jonas.b"));
     assert_eq!(row.avatar_url.as_deref(), Some("/a/jonas.png"));
     assert_eq!(row.status_text.as_deref(), Some("unterwegs"));
     assert_eq!(row.accent_color.as_deref(), Some("#336699"));

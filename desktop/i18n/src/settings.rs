@@ -37,6 +37,8 @@ crate::strings! {
     area_notifications_description = "Hinweise auf neue Nachrichten." | "Alerts for new messages.";
     area_privacy_label = "Datenschutz" | "Privacy";
     area_privacy_description = "Vertrauenswürdige Domains" | "Trusted domains";
+    area_advanced_label = "Erweitert" | "Advanced";
+    area_advanced_description = "Konto-ID für Support-Anfragen." | "Account ID for support requests.";
     area_app_label = "App" | "App";
     /// The desktop app's "App" area: its updates and its window.
     area_app_description_desktop = "Updates und was beim Schließen des Fensters passiert."
@@ -55,6 +57,11 @@ crate::strings! {
         | "What you sent and the replies to it.";
     /// The nav row's accessible suffix while a reply is unread.
     area_feedback_unread = "neue Antwort" | "new reply";
+
+    advanced_account_id = "Konto-ID" | "Account ID";
+    advanced_account_id_hint = "Gib sie an, wenn du dich an den Support wendest."
+        | "Include it when you contact support.";
+    advanced_account_id_copy = "Konto-ID kopieren" | "Copy account ID";
 
     /// The domains whose links open without the question (GEL-161).
     privacy_trusted_title = "Vertrauenswürdige Domains" | "Trusted domains";
@@ -88,6 +95,8 @@ crate::strings! {
     profile_removing = "Entfernt…" | "Removing…";
     profile_pick_label = "Avatar-Bild auswählen" | "Choose avatar picture";
     profile_name = "Name" | "Name";
+    profile_username_hint = "Andere finden dich damit. Du kannst ihn zweimal in 7 Tagen ändern. Der alte bleibt 30 Tage für dich reserviert."
+        | "Others find you by it. You can change it twice in 7 days. The old one stays reserved for you for 30 days.";
     profile_avatar_url = "Avatar-URL" | "Avatar URL";
     profile_avatar_url_uploaded = "Hochgeladenes Bild" | "Uploaded picture";
     profile_avatar_url_replaces_upload = "Eine URL hier ersetzt das hochgeladene Bild."

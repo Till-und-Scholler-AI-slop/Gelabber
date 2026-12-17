@@ -27,6 +27,8 @@ struct Entry {
     role: Option<RoleColor>,
     owner: bool,
     name: String,
+    /// None from a v0.21 server (remove in v0.23).
+    username: Option<String>,
     avatar: Option<String>,
     status: Option<String>,
     voice: Option<(String, bool, bool)>,
@@ -175,6 +177,8 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx, rect: Rect, server: Uuid, channel: Op
                             owner: m.user_id == detail.server.owner_id
                                 || m.role == gelabber_client::Role::Owner,
                             name: own.map_or_else(|| m.name.clone(), |u| u.name.clone()),
+                            username: own
+                                .map_or_else(|| m.username.clone(), |u| u.username.clone()),
                             avatar: own
                                 .map_or_else(|| m.avatar_url.clone(), |u| u.avatar_url.clone()),
                             status: own
@@ -326,7 +330,10 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx, rect: Rect, server: Uuid, channel: Op
                     if !ui.is_rect_visible(row) {
                         continue;
                     }
-                    let response = response.on_hover_text(&label);
+                    let response = response.on_hover_text(match &e.username {
+                        Some(username) => format!("{label} · @{username}"),
+                        None => label,
+                    });
                     let under = if response.hovered() {
                         common::fill(ui.painter(), row, theme.radius.md, c.hover);
                         c.hover
@@ -528,6 +535,21 @@ mod tests {
         wait_for_label(&mut harness, "Profil von Lena, Inhaber");
     }
 
+    /// GEL-269: pointing at a row shows the member's username.
+    #[test]
+    fn a_rows_tooltip_says_the_username() {
+        use crate::app::testkit::{FakeApi, HOME, launcher, wait_for, wait_for_label, workspace};
+        use egui_kittest::kittest::Queryable;
+        let _config = crate::platform::paths::testing::TempConfig::new("members-username");
+        let api = FakeApi::start(true, |method, path, _| workspace(method, path));
+        let mut harness = launcher(&api, &format!("/s/{HOME}"));
+        wait_for_label(&mut harness, "Profil von Lena, Inhaber");
+        harness.get_by_label("Profil von Lena, Inhaber").hover();
+        wait_for(&mut harness, "the tooltip", |h| {
+            h.query_by_label_contains("@lena").is_some()
+        });
+    }
+
     /// GEL-113: a member whose timeout runs carries the clock, named by
     /// its end; one whose timeout ended does not.
     #[test]
@@ -632,6 +654,7 @@ mod tests {
             role: None,
             owner: false,
             name: "Rafi".into(),
+            username: None,
             avatar: None,
             status: Some("Viben".into()),
             voice: Some(("Lernen 1 a bubensahne".into(), false, false)),

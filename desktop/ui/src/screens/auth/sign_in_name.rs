@@ -1,5 +1,5 @@
 //! `/sign-in/name#token=…` (pages/SignInNamePage.tsx): the last step of a
-//! first sign-in through a provider, the new account's display name. The
+//! first sign-in through a provider, the new account's names. The
 //! desktop flow keeps its PKCE verifier for the token ([`super::oidc`]);
 //! `complete` sends it, and the account exists only after "Konto anlegen".
 
@@ -8,6 +8,7 @@ use gelabber_client::{ApiError, OidcCompleteResponse, OidcPending};
 use gelabber_i18n::auth;
 use serde_json::Value;
 
+use super::username::Username;
 use super::{fail, focus_invalid, form_error, layout, oidc, result_lines, submit_after};
 use crate::app::AppCtx;
 use crate::rules::{Failure, FormErrors, NAME_MAX, failure_message, field_message, validate_name};
@@ -23,6 +24,7 @@ pub struct State {
     load: Option<Pending<Result<OidcPending, ApiError>>>,
     pending: Option<Result<OidcPending, Failure>>,
     pub name: String,
+    pub username: Username,
     pub errors: FormErrors,
     dead_link: bool,
     request: Completion,
@@ -37,13 +39,14 @@ impl State {
             load: None,
             pending: None,
             name: String::new(),
+            username: Username::default(),
             errors: FormErrors::default(),
             request: None,
         }
     }
 }
 
-const ORDER: [&str; 1] = ["name"];
+const ORDER: [&str; 2] = ["name", "username"];
 
 /// `isDeadToken`: `410 token_invalid`.
 fn is_dead(error: &ApiError) -> bool {
@@ -69,6 +72,7 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx, s: &mut State) {
         match result {
             Ok(pending) => {
                 s.name = pending.name.clone().unwrap_or_default();
+                s.username.follow(&s.name, &mut s.errors);
                 s.pending = Some(Ok(pending));
             }
             Err(error) if is_dead(&error) => s.dead_link = true,
@@ -149,7 +153,10 @@ fn form(ui: &mut Ui, app: &mut AppCtx, s: &mut State, token: &str, pending: &Oid
             .show(ui);
         if name.response.changed() {
             s.errors.clear_field("name");
+            s.username.follow(&s.name, &mut s.errors);
         }
+        ui.add_space(space::S5);
+        let username = s.username.show(ui, &mut s.errors);
         ui.add_space(space::S5);
         form_error(ui, &s.errors);
         let cooldown = s.errors.cooldown();
@@ -160,20 +167,30 @@ fn form(ui: &mut Ui, app: &mut AppCtx, s: &mut State, token: &str, pending: &Oid
             busy,
             cooldown,
         );
-        if (clicked || name.submitted) && !busy && cooldown == 0 {
-            if let Some(code) = validate_name(&s.name) {
-                s.errors
-                    .set_fields(vec![("name", field_message("name", code))]);
+        if (clicked || name.submitted || username.submitted) && !busy && cooldown == 0 {
+            let checks = [
+                ("name", validate_name(&s.name)),
+                ("username", crate::username::validate(&s.username.text)),
+            ];
+            let fields: Vec<(&str, String)> = checks
+                .iter()
+                .filter_map(|(f, code)| code.map(|c| (*f, field_message(f, c))))
+                .collect();
+            if !fields.is_empty() {
+                s.errors.set_fields(fields);
             } else {
                 s.errors = FormErrors::default();
                 let http = app.client.http().clone();
                 let token = token.to_owned();
                 let name = s.name.trim().to_owned();
+                let username = crate::username::normalise(&s.username.text);
                 // Without the flow's verifier (another browser's step) the
                 // API answers 410 and the page says the sign-in expired.
                 let verifier = oidc::verifier_for(ui.ctx(), &token).unwrap_or_default();
                 s.request = Some(Pending::spawn(app.client, async move {
-                    let done = http.oidc_complete(&token, &name, &verifier).await?;
+                    let done = http
+                        .oidc_complete(&token, &name, &username, &verifier)
+                        .await?;
                     // A new session has a new CSRF token.
                     let session = http.session().await?;
                     Ok((done, session))

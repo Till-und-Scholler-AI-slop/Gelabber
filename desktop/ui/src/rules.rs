@@ -111,6 +111,7 @@ fn field_label(field: &str) -> Option<&'static str> {
         "password" => auth::field_label_password(),
         "current_password" => auth::field_label_current_password(),
         "name" => auth::field_label_name(),
+        "username" => auth::field_label_username(),
         "avatar_url" => auth::field_label_avatar_url(),
         "bio" => auth::field_label_bio(),
         "pronouns" => auth::field_label_pronouns(),
@@ -179,7 +180,7 @@ pub fn attachment_message(field: &str, code: &str, limits: AttachmentLimits) -> 
 
 /// `fieldMessage(field, code)`.
 pub fn field_message(field: &str, code: &str) -> String {
-    // Server settings › Sicherheit (GEL-154).
+    // Server settings › Sicherheit (GEL-154) and usernames (GEL-269).
     match (field, code) {
         ("mention_limit", _) => return server_settings::safety_mention_invalid().into(),
         ("blocked_name_words", "too_many") => {
@@ -189,6 +190,12 @@ pub fn field_message(field: &str, code: &str) -> String {
             return server_settings::safety_words_too_long().into();
         }
         ("blocked_name_words", _) => return server_settings::safety_words_invalid().into(),
+        ("username", "required") => return auth::field_error_username_required().into(),
+        ("username", "too_short") => return auth::field_error_username_too_short().into(),
+        ("username", "too_long") => return auth::field_error_username_too_long().into(),
+        ("username", "invalid") => return auth::field_error_username_invalid().into(),
+        ("username", "taken") => return auth::field_error_username_taken().into(),
+        ("username", "unknown") => return auth::field_error_username_unknown().into(),
         _ => {}
     }
     match code {
@@ -289,6 +296,7 @@ pub fn error_message(code: &str) -> &'static str {
         "message_request_limit" => auth::error_message_request_limit(),
         "already_friends" => auth::error_already_friends(),
         "friend_request_declined" => auth::error_friend_request_declined(),
+        "username_change_limit" => auth::error_username_change_limit(),
         "friend_requests_full" => auth::error_friend_requests_full(),
         "blocked" => auth::error_blocked(),
         "dm_closed" => auth::error_dm_closed(),
@@ -317,7 +325,8 @@ pub fn shown_reference(failure: &Failure) -> Option<&str> {
 /// `apiErrorMessage`: the copy of a failure with what its body adds. A
 /// declined request to join names the day from which the person may ask
 /// again (`retry_after` seconds from `now`), a declined friend request
-/// when (GEL-265); a server fault names its reference.
+/// and a username changed too often when (GEL-265, GEL-269); a server
+/// fault names its reference.
 pub fn failure_message(failure: &Failure, now: chrono::DateTime<chrono::Utc>) -> String {
     if failure.code == "join_request_declined"
         && let Some(wait) = failure.retry_after.filter(|w| *w > 0.0)
@@ -329,6 +338,11 @@ pub fn failure_message(failure: &Failure, now: chrono::DateTime<chrono::Utc>) ->
         && let Some(wait) = failure.retry_after.filter(|w| *w > 0.0)
     {
         return friend_request_again(wait, now);
+    }
+    if failure.code == "username_change_limit"
+        && let Some(wait) = failure.retry_after.filter(|w| *w > 0.0)
+    {
+        return auth::error_username_change_limit_in(&relative_wait(wait));
     }
     if failure.code == "too_many_mentions"
         && let Some(limit) = failure.limit
@@ -572,6 +586,21 @@ fn friend_request_again(wait: f64, now: chrono::DateTime<chrono::Utc>) -> String
     auth::error_friend_request_declined_from(&format_clock(up))
 }
 
+/// A wait of up to some days, rounded up so it is never too short: "in
+/// 40 Minuten", "in 5 Stunden", "in 3 Tagen".
+fn relative_wait(seconds: f64) -> String {
+    use gelabber_i18n::intl::{Unit, format_relative};
+    let up = |unit: f64| (seconds / unit).ceil() as i64;
+    let (minutes, hours) = (up(60.0), up(3600.0));
+    if minutes < 60 {
+        format_relative(minutes, Unit::Minute)
+    } else if hours < 24 {
+        format_relative(hours, Unit::Hour)
+    } else {
+        format_relative(up(86_400.0), Unit::Day)
+    }
+}
+
 /// `formatDate(at)`: the local day, "18. November 2026".
 pub fn format_day(at: chrono::DateTime<chrono::Utc>) -> String {
     use chrono::{Datelike, Timelike};
@@ -742,11 +771,16 @@ impl FormErrors {
             self.focus = None;
             return;
         }
-        let fields: BTreeMap<String, String> = failure
+        let mut fields: BTreeMap<String, String> = failure
             .fields
             .iter()
             .map(|(f, code)| (f.clone(), field_message(f, code)))
             .collect();
+        // Said at the field it is about, as a taken username is (GEL-269).
+        if failure.code == "username_change_limit" {
+            let message = failure_message(failure, chrono::Utc::now());
+            fields.insert("username".into(), message);
+        }
         self.reference = fields
             .is_empty()
             .then(|| shown_reference(failure).map(str::to_owned))
@@ -887,6 +921,31 @@ mod tests {
             plain.form.as_deref(),
             Some("Zu viele Anfragen. Bitte kurz warten und noch einmal versuchen.")
         );
+    }
+
+    /// GEL-269: too many changes are said at the field, with the wait in
+    /// the largest unit that fits, never too short.
+    #[test]
+    fn a_username_changed_too_often_says_when_it_goes_again() {
+        for (wait, when) in [
+            (Some(90.0), " Wieder möglich in 2 Minuten."),
+            (Some(3600.0), " Wieder möglich in 1 Stunde."),
+            (Some(2.0 * 86_400.0 + 1.0), " Wieder möglich in 3 Tagen."),
+            (None, ""),
+        ] {
+            let mut errors = FormErrors::default();
+            let failure = Failure {
+                code: "username_change_limit".into(),
+                retry_after: wait,
+                ..Failure::default()
+            };
+            errors.from_failure(&failure, &["name", "username"]);
+            let expected =
+                format!("Du hast deinen Benutzernamen schon zweimal in 7 Tagen geändert.{when}");
+            assert_eq!(errors.field("username"), Some(expected.as_str()));
+            assert_eq!(errors.form, None);
+            assert_eq!(errors.focus.as_deref(), Some("username"));
+        }
     }
 
     #[test]

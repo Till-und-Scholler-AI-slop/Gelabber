@@ -113,6 +113,7 @@ pub fn area(ui: &mut Ui, app: &mut AppCtx) {
         let row = FriendPerson {
             id: user,
             name: person.name.clone(),
+            username: None,
             avatar_url: person.avatar_url.clone(),
         };
         let buttons = vec![

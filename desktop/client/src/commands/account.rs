@@ -21,6 +21,33 @@ impl Client {
         );
     }
 
+    /// The username picked in the one-time dialog (GEL-269). Op key
+    /// `username`.
+    pub fn pick_username(&self, username: String) {
+        self.answer_username(ProfilePatch {
+            username: Some(username),
+            ..ProfilePatch::default()
+        });
+    }
+
+    /// Keeps the generated username. Names none, so a stale dialog takes
+    /// back none picked elsewhere. Op key `username`.
+    pub fn keep_username(&self) {
+        self.answer_username(ProfilePatch {
+            username_chosen: Some(true),
+            ..ProfilePatch::default()
+        });
+    }
+
+    fn answer_username(&self, patch: ProfilePatch) {
+        let http = self.http().clone();
+        self.run(
+            "username",
+            async move { http.update_me(&patch).await },
+            |s, user| s.session = Session::Authenticated(Box::new(user)),
+        );
+    }
+
     /// Op key `avatar`.
     pub fn upload_avatar(&self, content_type: &str, data: Vec<u8>) {
         let http = self.http().clone();

@@ -84,6 +84,14 @@ pub struct User {
     pub id: Uuid,
     pub email: String,
     pub name: String,
+    /// Unique on the instance, shown as `@lena` (GEL-269). `None` from a
+    /// v0.21 server (`Option`: remove in v0.23).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub username: Option<String>,
+    /// The person picked their username; `Some(false)`: the server made it
+    /// up, see [`User::username_to_pick`] (`Option`: remove in v0.23).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub username_chosen: Option<bool>,
     pub avatar_url: Option<String>,
     pub created_at: Timestamp,
     pub bio: Option<String>,
@@ -97,11 +105,24 @@ pub struct User {
     pub locale: String,
 }
 
+impl User {
+    /// The generated username of an account whose owner has not picked one
+    /// yet (GEL-269).
+    pub fn username_to_pick(&self) -> Option<&str> {
+        self.username
+            .as_deref()
+            .filter(|_| self.username_chosen == Some(false))
+    }
+}
+
 /// `GET /api/users/{id}`: a user card without the e-mail address.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct PublicProfile {
     pub id: Uuid,
     pub name: String,
+    /// As [`User::username`] (`Option`: remove in v0.23).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub username: Option<String>,
     pub avatar_url: Option<String>,
     pub created_at: Timestamp,
     pub bio: Option<String>,
@@ -156,6 +177,11 @@ pub struct LocaleBody {
 pub struct ProfilePatch {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub name: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub username: Option<String>,
+    /// `true` keeps a generated username.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub username_chosen: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub avatar_url: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -342,6 +368,7 @@ pub struct RegisterBody {
     pub email: String,
     pub password: String,
     pub name: String,
+    pub username: String,
     /// `de` or `en`: the language the app shows becomes the account's.
     pub locale: String,
     /// A beta invitation's code.
@@ -354,11 +381,12 @@ pub struct RegisterBody {
 
 impl RegisterBody {
     /// Without codes, in the language the app shows.
-    pub fn new(email: &str, password: &str, name: &str) -> Self {
+    pub fn new(email: &str, password: &str, name: &str, username: &str) -> Self {
         Self {
             email: email.to_owned(),
             password: password.to_owned(),
             name: name.to_owned(),
+            username: username.to_owned(),
             locale: gelabber_i18n::get().as_str().to_owned(),
             invitation: None,
             server_invite: None,
@@ -372,6 +400,7 @@ impl std::fmt::Debug for RegisterBody {
             .field("email", &self.email)
             .field("password", &"<redacted>")
             .field("name", &self.name)
+            .field("username", &self.username)
             .field("locale", &self.locale)
             .field(
                 "invitation",
@@ -993,6 +1022,9 @@ pub struct Channel {
 pub struct Member {
     pub user_id: Uuid,
     pub name: String,
+    /// As [`User::username`] (`Option`: remove in v0.23).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub username: Option<String>,
     pub avatar_url: Option<String>,
     pub joined_at: Timestamp,
     pub status_text: Option<String>,
@@ -1520,6 +1552,9 @@ pub struct BlockedUser {
 pub struct FriendPerson {
     pub id: Uuid,
     pub name: String,
+    /// As [`User::username`] (`Option`: remove in v0.23).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub username: Option<String>,
     #[serde(default)]
     pub avatar_url: Option<String>,
 }
@@ -1599,6 +1634,9 @@ pub struct Peer {
 pub struct ProfileUpdate {
     pub user_id: Uuid,
     pub name: String,
+    /// As [`User::username`] (`Option`: remove in v0.23).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub username: Option<String>,
     pub avatar_url: Option<String>,
     pub status_text: Option<String>,
     pub accent_color: Option<String>,

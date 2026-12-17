@@ -1158,7 +1158,7 @@ mod tests {
     /// not know stays unknown whatever it carries.
     #[test]
     fn a_profile_frame_decodes_like_the_server_sends_it() {
-        let pf = r##"{"op":"pf","p":{"user_id":"00000000-0000-0000-0000-000000000001","name":"Ada","avatar_url":null,"status_text":"da","accent_color":"#aabbcc","avatar_decoration":null}}"##;
+        let pf = r##"{"op":"pf","p":{"user_id":"00000000-0000-0000-0000-000000000001","name":"Ada","username":"ada","avatar_url":null,"status_text":"da","accent_color":"#aabbcc","avatar_decoration":null}}"##;
         let f: ServerFrame = serde_json::from_str(pf).unwrap();
         assert_eq!(
             f,
@@ -1166,6 +1166,7 @@ mod tests {
                 p: ProfileUpdate {
                     user_id: id(1),
                     name: "Ada".into(),
+                    username: Some("ada".into()),
                     avatar_url: None,
                     status_text: Some("da".into()),
                     accent_color: Some("#aabbcc".into()),

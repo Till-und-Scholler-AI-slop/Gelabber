@@ -94,17 +94,21 @@ impl Client {
 
     /// Op key `register`. Signed in at once, or `State::verification_sent`
     /// when the instance sends a confirmation mail first.
-    pub fn register(&self, email: &str, password: &str, name: &str) {
-        let (this, email, password, name) = (
+    pub fn register(&self, email: &str, password: &str, name: &str, username: &str) {
+        let (this, email, password, name, username) = (
             self.clone(),
             email.to_owned(),
             password.to_owned(),
             name.to_owned(),
+            username.to_owned(),
         );
         self.spawn(async move {
             let http = this.http().clone();
             if let Some(answer) = this
-                .op("register", http.register(&email, &password, &name))
+                .op(
+                    "register",
+                    http.register(&email, &password, &name, &username),
+                )
                 .await
             {
                 if answer.user.is_some() {

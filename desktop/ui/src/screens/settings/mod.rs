@@ -3,6 +3,7 @@
 //! sidebar column and one area per page.
 
 pub mod about;
+pub mod advanced;
 pub mod appearance;
 pub mod card;
 pub(crate) mod close;
@@ -44,7 +45,7 @@ pub struct Area {
     pub scope: Option<Scope>,
 }
 
-pub const AREAS: [Area; 12] = [
+pub const AREAS: [Area; 13] = [
     Area {
         id: "profile",
         group: "account",
@@ -115,6 +116,13 @@ pub const AREAS: [Area; 12] = [
         label: texts::area_privacy_label,
         description: texts::area_privacy_description,
         scope: Some(Scope::Device),
+    },
+    Area {
+        id: "advanced",
+        group: "app",
+        label: texts::area_advanced_label,
+        description: texts::area_advanced_description,
+        scope: Some(Scope::Account),
     },
     Area {
         id: "app",
@@ -241,6 +249,7 @@ pub(crate) struct PageState {
     pub themes: themes::PanelState,
     pub media: media::State,
     pub notifications: notifications::State,
+    pub advanced: advanced::State,
     pub desktop_app: desktop_app::State,
     pub about: about::State,
     pub feedback: feedback::State,
@@ -597,6 +606,7 @@ pub fn page(ui: &mut Ui, app: &mut AppCtx, area: Option<&str>) {
             "video" => media::video(&mut child, app, &mut st.media),
             "notifications" => notifications::area(&mut child, app, &mut st.notifications),
             "privacy" => privacy::area(&mut child),
+            "advanced" => advanced::area(&mut child, &user, &mut st.advanced),
             "app" => desktop_app::area(&mut child, &mut st.desktop_app),
             "about" => about::area(&mut child, app, &mut st.about),
             "feedback" => feedback::area(&mut child, app, &mut st.feedback),
