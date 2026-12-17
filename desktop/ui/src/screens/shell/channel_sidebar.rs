@@ -723,11 +723,17 @@ fn channel_row(
         (
             s.channel_badge(ch.id, now),
             muted,
-            notify::row_bell(
-                muted,
-                read.and_then(|r| r.muted_until),
-                notify::setting_of(s, SettingScope::Channel, ch.id).level,
-            ),
+            // A voice channel's mute is its chat's, like its undimmed name:
+            // a bell there would read as the microphone (web `ChannelRow`).
+            (!voice)
+                .then(|| {
+                    notify::row_bell(
+                        muted,
+                        read.and_then(|r| r.muted_until),
+                        notify::setting_of(s, SettingScope::Channel, ch.id).level,
+                    )
+                })
+                .flatten(),
             own == Some(ch.id),
             s.live
                 .get(&server)
@@ -1915,7 +1921,8 @@ mod tests {
 
     /// GEL-195: a muted channel's row and that of a channel whose own
     /// level is "Nichts" carry their crossed bell's tooltip as their
-    /// description; a row with neither has none.
+    /// description; a row with neither has none, and neither has a muted
+    /// voice channel's row.
     #[test]
     fn a_muted_or_silent_row_describes_its_bell() {
         use crate::app::testkit::{
@@ -1929,6 +1936,12 @@ mod tests {
         let api = FakeApi::start(true, |method, path, _| match (method, path) {
             ("GET", "/messages/unread") => Some(Reply::json(json!([{
                 "channel_id": "00000000-0000-4000-8000-0000000000c4", "server_id": HOME,
+                "read_message_id": null, "read_at": null, "read_order": null,
+                "membership_at": "2026-01-01T00:00:00Z", "latest_order": null,
+                "unread_count": 0, "mention_count": 0, "level": "all",
+                "muted": true, "muted_until": null
+            }, {
+                "channel_id": "00000000-0000-4000-8000-0000000000c2", "server_id": HOME,
                 "read_message_id": null, "read_at": null, "read_order": null,
                 "membership_at": "2026-01-01T00:00:00Z", "latest_order": null,
                 "unread_count": 0, "mention_count": 0, "level": "all",
@@ -1953,6 +1966,15 @@ mod tests {
             Some("Benachrichtigungen: Nichts")
         );
         assert_eq!(described("allgemein"), None);
+        // The muted voice channel Wohnzimmer: its mute is its chat's, so
+        // only musik says it.
+        let muted_rows = harness
+            .query_all(
+                egui_kittest::kittest::By::new()
+                    .predicate(|n| n.description().as_deref() == Some("Stumm, bis du es aufhebst")),
+            )
+            .count();
+        assert_eq!(muted_rows, 1);
     }
 
     /// A channel limited to roles shows a lock in its row and in the
