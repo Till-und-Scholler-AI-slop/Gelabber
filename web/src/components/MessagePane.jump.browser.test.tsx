@@ -209,6 +209,24 @@ function topRow(scroller: HTMLElement, rows: string) {
 }
 const listTop = () => topRow(list(), "[data-index]");
 
+/** Waits until the rows stand at their measured heights, each directly below
+ * the one before. Until then they stand at estimated heights, and the list
+ * can still shrink by more than a scroll moved it (GEL-640). */
+const rowsMeasured = () =>
+  expect
+    .poll(() => {
+      const boxes = [...list().querySelectorAll("[data-index]")].map((row) =>
+        row.getBoundingClientRect(),
+      );
+      return (
+        boxes.length > 0 &&
+        boxes.every(
+          (box, i) => i === 0 || Math.abs(box.top - boxes[i - 1]!.bottom) < 1,
+        )
+      );
+    })
+    .toBe(true);
+
 /** The reader's scroll: the wheel turns first, then the list moves. A
  * script's move alone is the layout's until its scroll event, and a list
  * that still settles at its end pins it back there before then. */
@@ -380,8 +398,9 @@ describe("jumping in a conversation", () => {
     const log = list();
     // Into the history, where a reply to a message far up is in view.
     for (let round = 0; round < 2; round++) {
+      await rowsMeasured();
       await scrollTo(log, log.scrollTop - 260);
-      await expect.poll(() => listTop()).not.toBeNull();
+      await rowsMeasured();
       const left = listTop()!;
       // A reply in view whose original the list does not have.
       const box = log.getBoundingClientRect();
