@@ -848,9 +848,16 @@ impl Notifier {
     fn reactions(&mut self, state: &State, me: Uuid, cx: Context, out: &mut Outcome) {
         for notice in state.reactions_since(&mut self.reaction_seen) {
             let viewing = viewed(state, cx);
+            // A reaction in a server is that server's message's kind, in a
+            // DM a direct message's (GEL-235), as its push.
+            let kind = if notice.server.is_some() {
+                Kind::Server
+            } else {
+                Kind::Dm
+            };
             let device = rules::LiveDevice {
                 toasts: cx.toasts,
-                desktop: cx.desktop_enabled,
+                desktop: cx.desktop(kind),
                 in_front: cx.in_front,
                 viewing,
             };
@@ -1624,6 +1631,40 @@ mod tests {
             heard_ms: 0,
             at: Utc::now(),
         }
+    }
+
+    /// GEL-235: a reaction in a DM is a direct message's kind, one in a
+    /// server a server message's: with that kind off, no system
+    /// notification.
+    #[test]
+    fn a_reaction_follows_the_kind_of_its_conversation() {
+        let (mut notifier, fake) = notifier();
+        let mut st = state(Uuid::new_v4());
+        let react = |st: &mut State, server: Option<Uuid>| {
+            st.reaction_arrive(gelabber_client::ReactionNotice {
+                message: Uuid::new_v4(),
+                channel: Uuid::new_v4(),
+                server,
+                emoji: "👍".into(),
+                from: gelabber_client::Author {
+                    id: Uuid::new_v4(),
+                    name: "Ada".into(),
+                    avatar_url: None,
+                },
+                others: 0,
+                excerpt: "hallo".into(),
+                at: Utc::now(),
+            });
+        };
+        react(&mut st, None);
+        notifier.pass(&st, without(Kind::Dm, false, 0));
+        assert_eq!(fake.shown.lock().len(), 0);
+        react(&mut st, Some(Uuid::new_v4()));
+        notifier.pass(&st, without(Kind::Dm, false, 1));
+        assert_eq!(fake.shown.lock().len(), 1);
+        react(&mut st, Some(Uuid::new_v4()));
+        notifier.pass(&st, without(Kind::Server, false, 2));
+        assert_eq!(fake.shown.lock().len(), 1);
     }
 
     /// A pass's context with system notifications of `kind` switched off.

@@ -103,8 +103,7 @@ fn auth_and_account() {
     answer["live_notices"] = false.into();
     let privacy: NotificationPrivacy = serde_json::from_value(answer.clone()).unwrap();
     assert!(!privacy.live_notices);
-    assert_eq!(serde_json::to_value(privacy).unwrap(), answer
-    );
+    assert_eq!(serde_json::to_value(privacy).unwrap(), answer);
     let gifs: GifStatus = round_trip("gifs");
     assert!(!gifs.enabled && gifs.provider.is_none());
 }

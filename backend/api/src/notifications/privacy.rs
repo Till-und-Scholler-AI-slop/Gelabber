@@ -20,7 +20,6 @@ pub(super) fn router() -> Router<AppState> {
     Router::new().route("/api/notification-privacy", get(read).put(write))
 }
 
-
 /// Where reactions to the account's own messages are announced
 /// (`users.reaction_notices`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, sqlx::Type)]

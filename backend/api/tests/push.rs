@@ -760,7 +760,10 @@ async fn hidden_content_pushes_only_who_wrote(pool: PgPool) {
 
     let r = b.send(Method::GET, "/api/notification-privacy", None).await;
     assert_eq!(r.status, StatusCode::OK, "{}", r.body);
-    assert_eq!(r.body, json!({"hide_content": false, "reactions": "dms", "live_notices": true}));
+    assert_eq!(
+        r.body,
+        json!({"hide_content": false, "reactions": "dms", "live_notices": true})
+    );
     // Live notices off, then hidden content alone: each switch the body
     // does not name stays as it is (GEL-235).
     let r = b
@@ -783,12 +786,21 @@ async fn hidden_content_pushes_only_who_wrote(pool: PgPool) {
         )
         .await;
     assert_eq!(r.status, StatusCode::OK, "{}", r.body);
-    assert_eq!(r.body, json!({"hide_content": true, "reactions": "dms", "live_notices": false}));
+    assert_eq!(
+        r.body,
+        json!({"hide_content": true, "reactions": "dms", "live_notices": false})
+    );
     let r = b.send(Method::GET, "/api/notification-privacy", None).await;
-    assert_eq!(r.body, json!({"hide_content": true, "reactions": "dms", "live_notices": false}));
+    assert_eq!(
+        r.body,
+        json!({"hide_content": true, "reactions": "dms", "live_notices": false})
+    );
     // Someone else's switches stay as they were.
     let r = a.send(Method::GET, "/api/notification-privacy", None).await;
-    assert_eq!(r.body, json!({"hide_content": false, "reactions": "dms", "live_notices": true}));
+    assert_eq!(
+        r.body,
+        json!({"hide_content": false, "reactions": "dms", "live_notices": true})
+    );
 
     let message = post(&mut a, &dm, "geheim").await;
     let payload = browser.open(&next(&mut hits).await);
@@ -3327,6 +3339,7 @@ async fn an_accepted_request_pushes_its_sender(pool: PgPool) {
 #[sqlx::test]
 async fn a_reaction_pushes_to_the_author(pool: PgPool) {
     let World {
+        state,
         mut a,
         mut b,
         dm,
@@ -3391,4 +3404,13 @@ async fn a_reaction_pushes_to_the_author(pool: PgPool) {
     );
     assert_eq!(payload["body"], "");
     assert_eq!(payload["user"], ada.as_str());
+
+    // A device that takes no direct messages takes no reaction in one
+    // (GEL-235).
+    let (status, body) = subscribe_with(&mut a, &browser, json!({"kinds": ["server"]})).await;
+    assert_eq!(status, StatusCode::NO_CONTENT, "{body}");
+    let message = post(&mut a, &dm, "leise").await;
+    let r = b.send(Method::PUT, &react(&message), None).await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.body);
+    assert!(pushed_to(&state, &mut hits).await.is_empty());
 }
