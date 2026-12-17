@@ -1,5 +1,5 @@
 use crate::http::ApiError;
-use crate::models::{GifPick, Timestamp};
+use crate::models::{GifPick, ReplyTo, Timestamp};
 use gelabber_i18n::chat;
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
@@ -10,7 +10,7 @@ pub struct PendingMessage {
     pub nonce: Uuid,
     pub channel_id: Uuid,
     pub content: String,
-    pub reply_to: Option<Uuid>,
+    pub reply: Option<ReplyTo>,
     pub gif: Option<GifPick>,
     pub files: Vec<OutgoingFile>,
     pub created_at: Timestamp,
@@ -30,7 +30,7 @@ impl PendingMessage {
             nonce: Uuid::new_v4(),
             channel_id,
             content,
-            reply_to: None,
+            reply: None,
             gif: None,
             files: Vec::new(),
             created_at,
@@ -66,7 +66,8 @@ impl PendingMessage {
             nonce: self.nonce,
             channel_id: self.channel_id,
             content: self.content.clone(),
-            reply_to: self.reply_to,
+            reply_to: self.reply.map(|r| r.id),
+            reply_mention: self.reply.is_none_or(|r| r.mention),
             gif: self.gif.clone(),
             created_at: self.created_at,
             stage: self.stage,
@@ -94,7 +95,10 @@ impl PendingMessage {
             nonce: stored.nonce,
             channel_id: stored.channel_id,
             content: stored.content,
-            reply_to: stored.reply_to,
+            reply: stored.reply_to.map(|id| ReplyTo {
+                id,
+                mention: stored.reply_mention,
+            }),
             gif: stored.gif,
             files: Vec::new(),
             created_at: stored.created_at,
@@ -156,6 +160,10 @@ pub struct StoredSend {
     pub content: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reply_to: Option<Uuid>,
+    /// The reply mentions the original's author (GEL-228); a send stored
+    /// before reads as one that does, as the server takes a missing one.
+    #[serde(default = "mentions")]
+    pub reply_mention: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub gif: Option<GifPick>,
     pub created_at: Timestamp,
@@ -164,6 +172,10 @@ pub struct StoredSend {
     pub status: SendStatus,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub files: Vec<String>,
+}
+
+fn mentions() -> bool {
+    true
 }
 
 /// The send got no answer because the connection is missing: no answer at

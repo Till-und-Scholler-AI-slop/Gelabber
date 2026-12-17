@@ -372,6 +372,7 @@ fn row(
         everyone: false,
         mentions: &[],
         mention_roles: &[],
+        replied: None,
     };
     let laid = content::layout(ui, &message.content, column, &mentions, revealed, false);
     let name = line(ui, title, NAME, c.text, column);

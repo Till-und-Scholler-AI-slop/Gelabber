@@ -31,8 +31,7 @@ const DRAFT_MIN_CAP: f32 = 160.0;
 #[derive(Default)]
 pub struct ComposerState {
     pub draft: String,
-    /// Replying to (message, author name).
-    pub reply: Option<(Uuid, String)>,
+    pub reply: Option<Replying>,
     pub files: Vec<OutgoingFile>,
     /// The files left out last, and why (`fileError`).
     pub file_error: Option<String>,
@@ -168,11 +167,40 @@ pub struct ComposerInput<'a> {
     pub limits: gelabber_client::AttachmentLimits,
 }
 
+/// The message the composer answers (issue #251).
+#[derive(Clone, Debug, PartialEq)]
+pub struct Replying {
+    pub id: Uuid,
+    pub author_id: Uuid,
+    pub author_name: String,
+    /// The reply bar's switch (GEL-228): the reply mentions the author
+    /// like an @mention. Shift+click on "Antworten" starts with it off.
+    pub notify: bool,
+}
+
+impl Replying {
+    pub fn to(message: &gelabber_client::Message, notify: bool) -> Self {
+        Self {
+            id: message.id,
+            author_id: message.author.id,
+            author_name: message.author.name.clone(),
+            notify,
+        }
+    }
+
+    pub fn sent(self) -> gelabber_client::ReplyTo {
+        gelabber_client::ReplyTo {
+            id: self.id,
+            mention: self.notify,
+        }
+    }
+}
+
 /// What the composer asks for.
 pub enum ComposerAction {
     Send {
         text: String,
-        reply: Option<Uuid>,
+        reply: Option<gelabber_client::ReplyTo>,
         files: Vec<OutgoingFile>,
     },
     Typing(String),
@@ -617,7 +645,7 @@ pub fn show(
     }
 
     // The reply bar.
-    if let Some((_, name)) = state.reply.clone() {
+    if let Some(reply) = state.reply.clone() {
         let r = Rect::from_min_max(
             pos2(field.left() + 11.0, fy + 8.0),
             pos2(field.right() - 11.0, fy + 48.0),
@@ -631,13 +659,69 @@ pub fn show(
             c.muted,
         );
         let style = TextStyle::new(13.0, 400.0, 1.5);
+        let close = Rect::from_min_size(
+            pos2(r.right() - 8.0 - 28.0, r.center().y - 14.0),
+            Vec2::splat(28.0),
+        );
+        // "@ {name} benachrichtigen" (GEL-228), left of the ×; answering
+        // oneself notifies nobody, so there is none.
+        let mut text_right = close.left() - 8.0;
+        if input.me != Some(reply.author_id) {
+            let label = texts::composer_reply_notify(&reply.author_name);
+            let sw = Rect::from_min_size(
+                pos2(close.left() - 8.0 - 38.0, r.center().y - 11.0),
+                vec2(38.0, 22.0),
+            );
+            let block = Block::single(
+                ui,
+                &label,
+                style,
+                if reply.notify { c.text } else { c.muted },
+            );
+            // Narrow, the switch stays and its name goes.
+            let named = sw.left() - 6.0 - block.width() > r.left() + 32.0 + 120.0;
+            let left = if named {
+                sw.left() - 6.0 - block.width()
+            } else {
+                sw.left()
+            };
+            let row = Rect::from_min_max(pos2(left, r.top()), pos2(sw.right(), r.bottom()));
+            let response = ui.interact(row, edit_id.with("reply-notify-row"), Sense::click());
+            let mut notify = reply.notify;
+            let switch = crate::screens::settings::controls::place(
+                ui,
+                egui::UiBuilder::new()
+                    .max_rect(sw)
+                    .id_salt(edit_id.with("reply-notify")),
+                |ui| ui.add(crate::widgets::Switch::new(&mut notify)),
+            );
+            switch.widget_info(|| {
+                egui::WidgetInfo::selected(egui::Role::Switch, true, reply.notify, &label)
+            });
+            if response.clicked() && !switch.changed() {
+                notify = !notify;
+            }
+            if response.hovered() {
+                ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+            }
+            if let Some(replying) = &mut state.reply {
+                replying.notify = notify;
+            }
+            if named {
+                block.paint(
+                    ui.painter(),
+                    pos2(left, r.center().y - block.height() / 2.0),
+                );
+            }
+            text_right = left - 8.0;
+        }
         // "Antwort an <b>{name}</b>": the name goes into the bold piece,
         // so a name cannot add tags.
         let mut rich = crate::text::Rich::new(style);
         for piece in gelabber_i18n::pieces(texts::composer_reply_to()) {
             rich = match piece.tag {
                 Some(_) => rich.push(
-                    &piece.text.replace("{name}", &name),
+                    &piece.text.replace("{name}", &reply.author_name),
                     style.weight(600.0),
                     c.text,
                 ),
@@ -652,12 +736,9 @@ pub fn show(
             )
             .layout(ui);
         text.paint(
-            ui.painter(),
+            &ui.painter()
+                .with_clip_rect(Rect::from_min_max(r.min, pos2(text_right, r.bottom()))),
             pos2(r.left() + 32.0, r.center().y - style.line_px() / 2.0),
-        );
-        let close = Rect::from_min_size(
-            pos2(r.right() - 8.0 - 28.0, r.center().y - 14.0),
-            Vec2::splat(28.0),
         );
         let resp = ui.interact(close, edit_id.with("reply-close"), Sense::click());
         if resp.hovered() {
@@ -1114,7 +1195,7 @@ pub fn show(
     if submit && !disabled(state) {
         actions.push(ComposerAction::Send {
             text: mentions::to_wire(&state.draft, input.members, &state.picked),
-            reply: state.reply.take().map(|(id, _)| id),
+            reply: state.reply.take().map(Replying::sent),
             files: std::mem::take(&mut state.files),
         });
         state.draft.clear();
@@ -1678,6 +1759,79 @@ mod tests {
         assert_eq!(state.borrow().draft, "");
     }
 
+    /// GEL-228: the reply bar's switch says whom it notifies, starts as
+    /// "Antworten" left it and goes with the send; answering oneself has
+    /// none.
+    #[test]
+    fn the_reply_bar_switch_decides_whether_the_author_is_notified() {
+        let members: Vec<Member> = Vec::new();
+        let me = Uuid::from_u128(1);
+        let jonas = Uuid::from_u128(2);
+        let state = std::cell::RefCell::new(ComposerState {
+            draft: "Hallo".into(),
+            reply: Some(Replying {
+                id: Uuid::from_u128(9),
+                author_id: jonas,
+                author_name: "Jonas".into(),
+                notify: true,
+            }),
+            ..ComposerState::default()
+        });
+        let sent = std::cell::RefCell::new(Vec::new());
+        let mut harness = egui_kittest::Harness::builder()
+            .with_size(egui::vec2(800.0, 300.0))
+            .build_ui(|ui| {
+                crate::fonts::install(ui.ctx());
+                crate::theme::set(ui.ctx(), crate::theme::Theme::dark());
+                let input = ComposerInput {
+                    me: Some(me),
+                    ..input_for(&members, 300.0)
+                };
+                let pane = ui.max_rect();
+                for action in show(ui, pane, &mut state.borrow_mut(), &input) {
+                    if let ComposerAction::Send { reply, .. } = action {
+                        sent.borrow_mut().push(reply);
+                    }
+                }
+            });
+        harness.run_steps(2);
+        let toggled = |harness: &egui_kittest::Harness<'_>| {
+            harness
+                .get_by_role_and_label(egui::accesskit::Role::Switch, "@ Jonas benachrichtigen")
+                .accesskit_node()
+                .toggled()
+        };
+        assert_eq!(toggled(&harness), Some(egui::accesskit::Toggled::True));
+        harness
+            .get_by_role_and_label(egui::accesskit::Role::Switch, "@ Jonas benachrichtigen")
+            .click();
+        harness.run_steps(2);
+        assert_eq!(toggled(&harness), Some(egui::accesskit::Toggled::False));
+        state.borrow_mut().focus = true;
+        harness.run_steps(2);
+        key(&mut harness, egui::Key::Enter);
+        assert_eq!(
+            *sent.borrow(),
+            [Some(gelabber_client::ReplyTo {
+                id: Uuid::from_u128(9),
+                mention: false,
+            })]
+        );
+
+        state.borrow_mut().reply = Some(Replying {
+            id: Uuid::from_u128(10),
+            author_id: me,
+            author_name: "Ich".into(),
+            notify: true,
+        });
+        harness.run_steps(2);
+        assert!(
+            harness
+                .query_by_role(egui::accesskit::Role::Switch)
+                .is_none()
+        );
+    }
+
     /// A file over the limit is named by its size on disk; ten chips wrap
     /// inside the field, each with its remove button.
     #[test]
@@ -1776,7 +1930,12 @@ mod tests {
     fn escape_closes_the_file_note_before_the_reply() {
         let members: Vec<Member> = Vec::new();
         let state = std::cell::RefCell::new(ComposerState {
-            reply: Some((Uuid::nil(), "Jonas".into())),
+            reply: Some(Replying {
+                id: Uuid::nil(),
+                author_id: Uuid::from_u128(2),
+                author_name: "Jonas".into(),
+                notify: true,
+            }),
             focus: true,
             ..ComposerState::default()
         });

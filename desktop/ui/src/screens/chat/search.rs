@@ -302,6 +302,11 @@ pub fn show(
             everyone: m.mention_everyone,
             mentions: &m.mentions,
             mention_roles: &m.mention_roles,
+            replied: m
+                .reply
+                .as_ref()
+                .and_then(|r| r.author.as_ref())
+                .map(|a| a.id),
         };
         let laid = content::layout_hit(ui, &m.content, width, &mentions, &terms);
         let open = Block::single(
