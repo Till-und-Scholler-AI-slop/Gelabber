@@ -162,6 +162,7 @@ impl From<Membership> for ServerView {
 pub struct MemberRow {
     pub user_id: Uuid,
     pub name: String,
+    pub username: String,
     pub avatar_url: Option<String>,
     pub joined_at: DateTime<Utc>,
     /// The parts of the profile card the member list shows; the rest comes
@@ -392,7 +393,8 @@ fn visible_to(
 /// The member list's columns, for every member of server `$1`.
 macro_rules! member_rows {
     () => {
-        "SELECT m.user_id, u.name, u.avatar_url, m.joined_at, u.status_text, u.accent_color, \
+        "SELECT m.user_id, u.name, u.username, u.avatar_url, m.joined_at, u.status_text, \
+             u.accent_color, \
              u.avatar_decoration, \
              ARRAY(SELECT mr.role_id FROM server_member_roles mr \
                      JOIN server_roles r ON r.id = mr.role_id \

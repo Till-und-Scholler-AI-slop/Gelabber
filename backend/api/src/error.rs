@@ -152,6 +152,9 @@ pub enum ApiError {
     FriendRequestDeclined { retry_after: u64 },
     /// 409: the caller has as many outgoing friend requests as allowed.
     FriendRequestsFull,
+    /// 409: the caller changed their username as often as allowed
+    /// (`auth::username`); the next change works in `retry_after` seconds.
+    UsernameChangeLimit { retry_after: u64 },
     /// 403: the caller blocks the person they try to reach (#565).
     Blocked,
     /// 409: the caller blocks as many people as allowed.
@@ -278,6 +281,7 @@ impl ApiError {
             Self::AlreadyFriends => "already_friends",
             Self::FriendRequestDeclined { .. } => "friend_request_declined",
             Self::FriendRequestsFull => "friend_requests_full",
+            Self::UsernameChangeLimit { .. } => "username_change_limit",
             Self::Blocked => "blocked",
             Self::BlocksFull => "blocks_full",
             Self::UpdateRequired(_) => "update_required",
@@ -335,7 +339,8 @@ impl ApiError {
             Self::MessageRequestLimit
             | Self::AlreadyFriends
             | Self::FriendRequestDeclined { .. }
-            | Self::FriendRequestsFull => StatusCode::CONFLICT,
+            | Self::FriendRequestsFull
+            | Self::UsernameChangeLimit { .. } => StatusCode::CONFLICT,
             Self::Blocked => StatusCode::FORBIDDEN,
             Self::BlocksFull => StatusCode::CONFLICT,
             Self::UpdateRequired(_) => StatusCode::UPGRADE_REQUIRED,
@@ -416,6 +421,7 @@ impl ApiError {
             Self::FriendRequestsFull => {
                 "Too many open friend requests. Wait for some answers first."
             }
+            Self::UsernameChangeLimit { .. } => "You can change your username again later.",
             Self::Blocked => "You blocked this person. Unblock them to write.",
             Self::BlocksFull => "You block as many people as allowed.",
             Self::UpdateRequired(Locale::De) => {
@@ -457,7 +463,8 @@ impl ApiError {
             | Self::UploadRateLimited { retry_after }
             | Self::UpstreamQuota { retry_after }
             | Self::JoinRequestDeclined { retry_after }
-            | Self::FriendRequestDeclined { retry_after } => Some(*retry_after),
+            | Self::FriendRequestDeclined { retry_after }
+            | Self::UsernameChangeLimit { retry_after } => Some(*retry_after),
             _ => None,
         };
         let scope = match self {

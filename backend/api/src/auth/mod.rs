@@ -28,6 +28,7 @@ pub mod seen_devices;
 pub mod session;
 pub mod tokens;
 pub mod user;
+pub mod username;
 pub mod validate;
 
 use axum::Router;
@@ -150,6 +151,10 @@ pub struct RegisterBody {
     pub password: String,
     #[serde(default)]
     pub name: String,
+    /// `validate::username`; a v0.21 client sends none and gets a generated
+    /// one. Required: remove in v0.23.
+    #[serde(default)]
+    pub username: Option<String>,
     /// `de` or `en`; without it the `Accept-Language` header decides, and
     /// without that German: the API's default, as for the OIDC sign-up. The
     /// web client and the app always send it; scripts and the tests' own
@@ -172,6 +177,7 @@ impl std::fmt::Debug for RegisterBody {
             .field("email", &self.email)
             .field("password", &Redacted)
             .field("name", &self.name)
+            .field("username", &self.username)
             .field("locale", &self.locale)
             .field("invitation", &Redacted)
             .field("server_invite", &Redacted)
@@ -313,6 +319,10 @@ async fn register(
     let mut errors = FieldErrors::new();
     let email = validate::new_email(&body.email, &mut errors);
     let name = validate::display_name(&body.name, None, &mut errors);
+    let username = body
+        .username
+        .as_deref()
+        .and_then(|raw| validate::username(raw, &mut errors));
     let pw = validate::password(&body.password, &mut errors);
     let locale = match body.locale.as_deref() {
         Some(raw) => Locale::parse(raw).or_else(|| {
@@ -336,20 +346,27 @@ async fn register(
     // Before any account lookup, so a refusal tells nothing about one.
     let admitted = {
         let mut conn = state.db.acquire().await?;
-        operator::admission::admit(
+        let admitted = operator::admission::admit(
             &state,
             &mut conn,
             &email,
             body.invitation.as_deref(),
             body.server_invite.as_deref(),
         )
-        .await?
+        .await?;
+        if let Some(username) = username.as_deref()
+            && !username::available(&mut conn, username, None).await?
+        {
+            return Err(username::taken());
+        }
+        admitted
     };
+    let username = username.as_deref();
 
     let hash = password::hash(pw).await?;
     let Some(mailer) = state.mail.as_ref() else {
         let mut tx = state.db.begin().await?;
-        let user = user::insert_in(&mut tx, &email, &name, &hash, locale).await?;
+        let user = user::insert_in(&mut tx, &email, &name, username, &hash, locale).await?;
         operator::admission::redeem(&mut tx, &admitted, user.id).await?;
         tx.commit().await?;
         info!(user_id = %user.id, "user registered");
@@ -363,22 +380,25 @@ async fn register(
     // link would leave the owner without a working one. Only a new or
     // taken-over pending row uses up an invitation.
     if limits::mail_allowed(&state, MailBudget::Registration, &email) {
-        let outgoing = match register_unverified(&state, &email, &name, &hash, locale, &admitted)
-            .await
-        {
-            Ok(Some(user_id)) => {
-                info!(%user_id, "user registered, awaiting confirmation");
-                Ok(Some((user_id, Outgoing::Confirm)))
-            }
-            Ok(None) => user::verified_by_email(&state.db, &email)
+        let outgoing =
+            match register_unverified(&state, &email, &name, username, &hash, locale, &admitted)
                 .await
-                .map(|found| match found {
-                    Some((user_id, true)) => Some((user_id, Outgoing::AlreadyRegistered)),
-                    Some((user_id, false)) => Some((user_id, Outgoing::Confirm)),
-                    None => None,
-                }),
-            Err(err) => Err(err),
-        };
+            {
+                Ok(Some(user_id)) => {
+                    info!(%user_id, "user registered, awaiting confirmation");
+                    Ok(Some((user_id, Outgoing::Confirm)))
+                }
+                Ok(None) => {
+                    user::verified_by_email(&state.db, &email)
+                        .await
+                        .map(|found| match found {
+                            Some((user_id, true)) => Some((user_id, Outgoing::AlreadyRegistered)),
+                            Some((user_id, false)) => Some((user_id, Outgoing::Confirm)),
+                            None => None,
+                        })
+                }
+                Err(err) => Err(err),
+            };
         match outgoing {
             Ok(Some((user_id, outgoing))) => {
                 send_mail(
@@ -416,16 +436,17 @@ async fn register_unverified(
     state: &AppState,
     email: &str,
     name: &str,
+    username: Option<&str>,
     hash: &str,
     locale: Locale,
     admitted: &operator::admission::Admitted,
 ) -> Result<Option<uuid::Uuid>, ApiError> {
     let mut tx = state.db.begin().await?;
-    let id = user::insert_unverified_in(&mut tx, email, name, hash, locale).await?;
+    let id = user::insert_unverified_in(&mut tx, email, name, username, hash, locale).await?;
     if let Some(id) = id {
         operator::admission::redeem(&mut tx, admitted, id).await?;
+        tx.commit().await?;
     }
-    tx.commit().await?;
     Ok(id)
 }
 

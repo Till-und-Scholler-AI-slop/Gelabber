@@ -23,6 +23,7 @@ use uuid::Uuid;
 
 use crate::auth::session::{CurrentUser, PassiveUser};
 use crate::auth::user::{self, ProfilePatch, User};
+use crate::auth::username;
 use crate::error::ApiError;
 use crate::limits;
 use crate::state::AppState;
@@ -250,6 +251,9 @@ pub async fn save_profile(
             if kept == 0 {
                 return Err(ApiError::Internal("avatar upload expired".into()));
             }
+        }
+        if let Some(username) = &patch.username {
+            username::change(&mut tx, user_id, username).await?;
         }
         let Some(row) = user::update_profile(&mut *tx, user_id, patch).await? else {
             return Ok(None);

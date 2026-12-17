@@ -27,6 +27,7 @@ use sqlx::PgConnection;
 use uuid::Uuid;
 
 use crate::auth::user::{self, User};
+use crate::auth::username;
 use crate::config::OperatorContact;
 use crate::error::ApiError;
 use crate::i18n::Locale;
@@ -169,7 +170,7 @@ pub async fn link(
     Ok(true)
 }
 
-/// Creates the account of a first sign-in (cases 4 and 6) with its name
+/// Creates the account of a first sign-in (cases 4 and 6) with its names
 /// and language and attaches the identity. A pending registration is taken
 /// over in place: the provider's account owns the address now, so the
 /// registrant's password, confirmation links and any session go. Returns
@@ -179,28 +180,40 @@ pub async fn create(
     identity: &Identity<'_>,
     takeover: Option<Uuid>,
     name: &str,
+    username: Option<&str>,
     locale: Locale,
 ) -> Result<(User, Vec<Vec<u8>>), ApiError> {
     let email = identity.email.ok_or(ApiError::OidcEmailUnverified)?;
     let (account, revoked) = match takeover {
         None => (
-            user::insert_oidc(conn, email, name, locale).await?,
+            user::insert_oidc(conn, email, name, username, locale).await?,
             Vec::new(),
         ),
         Some(id) => {
+            let (username, chosen) = username::for_account(conn, username, name, Some(id)).await?;
             let account = sqlx::query_as::<_, User>(
                 "UPDATE users SET name = $2, password_hash = NULL, registration_pending = false, \
-                     email_verified_at = now(), locale = $3, updated_at = now() \
+                     email_verified_at = now(), locale = $3, username = $4, \
+                     username_chosen = $5, updated_at = now() \
                  WHERE id = $1 AND registration_pending AND email_verified_at IS NULL \
                      AND disabled_at IS NULL \
-                 RETURNING id, email, name, avatar_url, created_at, bio, pronouns, status_text, \
-                     accent_color, banner_color, banner_url, avatar_decoration, locale",
+                 RETURNING id, email, name, username, username_chosen, avatar_url, created_at, \
+                     bio, pronouns, status_text, accent_color, banner_color, banner_url, avatar_decoration, locale",
             )
             .bind(id)
             .bind(name)
             .bind(locale)
+            .bind(username)
+            .bind(chosen)
             .fetch_optional(&mut *conn)
-            .await?
+            .await
+            .map_err(|err| {
+                if username::lost(&err) {
+                    username::taken()
+                } else {
+                    err.into()
+                }
+            })?
             .ok_or_else(|| ApiError::Internal(format!("pending account {id} changed")))?;
             sqlx::query("DELETE FROM account_tokens WHERE user_id = $1")
                 .bind(id)

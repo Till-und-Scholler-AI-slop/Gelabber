@@ -1,6 +1,6 @@
 //! `/api/friends` and `/api/me/friend-code` (issue #563).
 //!
-//! A friend request goes by friend code (anyone) or by user id (someone
+//! A friend request goes by username or friend code (anyone) or by user id (someone
 //! whose profile card the sender can see: a shared server or a DM). The
 //! recipient accepts or declines; a decline keeps the row for
 //! [`COOLDOWN_SECS`], during which the same sender cannot ask again. A
@@ -31,6 +31,7 @@ use uuid::Uuid;
 
 use crate::auth::session::CurrentUser;
 use crate::auth::user::{self, User};
+use crate::auth::validate;
 use crate::dms;
 use crate::error::{ApiError, FieldErrors};
 use crate::gateway::PresenceStatus;
@@ -43,8 +44,8 @@ use crate::state::AppState;
 /// Outgoing pending requests one account may have at once.
 pub const MAX_OUTGOING: i64 = 50;
 pub const COOLDOWN_SECS: i64 = 3600;
-/// Friend-code lookups per account and hour (limiter bucket `friend_code`),
-/// so codes cannot be guessed by trying.
+/// Friend-code and username lookups per account and hour (limiter bucket
+/// `friend_code`), so neither can be found by trying.
 pub const CODE_LOOKUPS_PER_HOUR: u32 = 20;
 const HOUR: Duration = Duration::from_secs(3600);
 
@@ -63,6 +64,7 @@ pub fn router() -> Router<AppState> {
 pub struct Person {
     pub id: Uuid,
     pub name: String,
+    pub username: String,
     pub avatar_url: Option<String>,
 }
 
@@ -90,9 +92,8 @@ pub struct FriendList {
 
 #[derive(FromRow)]
 struct Row {
-    id: Uuid,
-    name: String,
-    avatar_url: Option<String>,
+    #[sqlx(flatten)]
+    user: Person,
     at: DateTime<Utc>,
 }
 
@@ -101,17 +102,8 @@ impl From<&User> for Person {
         Self {
             id: user.id,
             name: user.name.clone(),
+            username: user.username.clone(),
             avatar_url: user.avatar_url.clone(),
-        }
-    }
-}
-
-impl Row {
-    fn person(&self) -> Person {
-        Person {
-            id: self.id,
-            name: self.name.clone(),
-            avatar_url: self.avatar_url.clone(),
         }
     }
 }
@@ -122,7 +114,7 @@ async fn list(
     CurrentUser(user): CurrentUser,
 ) -> Result<Json<FriendList>, ApiError> {
     let friends = sqlx::query_as::<_, Row>(
-        "SELECT u.id, u.name, u.avatar_url, f.created_at AS at FROM friendships f \
+        "SELECT u.id, u.name, u.username, u.avatar_url, f.created_at AS at FROM friendships f \
          JOIN users u ON u.id = CASE WHEN f.user_low = $1 THEN f.user_high ELSE f.user_low END \
          WHERE (f.user_low = $1 OR f.user_high = $1) AND u.deleted_at IS NULL \
          ORDER BY lower(u.name), u.id",
@@ -136,26 +128,26 @@ async fn list(
             .fetch_all(&state.db)
     };
     let incoming = pending(
-        "SELECT u.id, u.name, u.avatar_url, r.created_at AS at FROM friend_requests r \
+        "SELECT u.id, u.name, u.username, u.avatar_url, r.created_at AS at FROM friend_requests r \
          JOIN users u ON u.id = r.sender_id \
          WHERE r.recipient_id = $1 AND r.status = 'pending' AND u.deleted_at IS NULL \
          ORDER BY r.created_at DESC, u.id",
     )
     .await?;
     let outgoing = pending(
-        "SELECT u.id, u.name, u.avatar_url, r.created_at AS at FROM friend_requests r \
+        "SELECT u.id, u.name, u.username, u.avatar_url, r.created_at AS at FROM friend_requests r \
          JOIN users u ON u.id = r.recipient_id \
          WHERE r.sender_id = $1 AND r.status = 'pending' AND u.deleted_at IS NULL \
          ORDER BY r.created_at DESC, u.id",
     )
     .await?;
-    let ids: Vec<Uuid> = friends.iter().map(|row| row.id).collect();
+    let ids: Vec<Uuid> = friends.iter().map(|row| row.user.id).collect();
     // Without Redis nobody shows a status.
     let statuses = state.gateway.statuses_of(&ids).await.unwrap_or_default();
     let requests = |rows: Vec<Row>| {
         rows.into_iter()
             .map(|row| FriendRequest {
-                user: row.person(),
+                user: row.user,
                 created_at: row.at,
             })
             .collect()
@@ -165,10 +157,10 @@ async fn list(
             .into_iter()
             .map(|row| Friend {
                 status: statuses
-                    .get(&row.id)
+                    .get(&row.user.id)
                     .copied()
                     .filter(|st| *st != PresenceStatus::Offline),
-                user: row.person(),
+                user: row.user,
                 since: row.at,
             })
             .collect(),
@@ -183,6 +175,10 @@ pub struct SendBody {
     pub user_id: Option<String>,
     #[serde(default)]
     pub code: Option<String>,
+    /// With or without its `@`. A friend code typed without its dash
+    /// reads like a username, so it works here too.
+    #[serde(default)]
+    pub username: Option<String>,
 }
 
 #[derive(Debug, Clone, Copy, Serialize, PartialEq, Eq)]
@@ -202,86 +198,109 @@ pub struct SendAnswer {
     pub peer: Person,
 }
 
-/// A code that leads to no one the caller can ask: no account has it, or
-/// its account is gone or blocks the caller, who cannot tell these apart.
-/// A field error, so the form says it at the code (GEL-265).
-fn unknown_code() -> ApiError {
-    ApiError::Validation(FieldErrors::from([("code", "unknown")]))
+fn refused(field: &'static str, code: &'static str) -> ApiError {
+    ApiError::Validation(FieldErrors::from([(field, code)]))
 }
 
-/// `POST /api/friends/requests` with `user_id` or `code`. `201` for a new
-/// request, `200` when it was pending already or made the two friends.
+/// A field of the body, unless it is missing or blank.
+fn given(field: Option<&str>) -> Option<&str> {
+    field.map(str::trim).filter(|value| !value.is_empty())
+}
+
+/// Counts one lookup of a code or username against
+/// [`CODE_LOOKUPS_PER_HOUR`].
+fn count_lookup(state: &AppState, user: Uuid) -> Result<(), ApiError> {
+    state
+        .limiter
+        .hit(
+            "friend_code",
+            &user.to_string(),
+            CODE_LOOKUPS_PER_HOUR,
+            HOUR,
+        )
+        .map_err(|retry_after| {
+            state.metrics.rate_limited("friend_code");
+            ApiError::RateLimited { retry_after }
+        })
+}
+
+/// `POST /api/friends/requests` with `user_id`, `code` or `username`. `201`
+/// for a new request, `200` when it was pending already or made the two
+/// friends.
 async fn send_request(
     State(state): State<AppState>,
     CurrentUser(user): CurrentUser,
     Body(body): Body<SendBody>,
 ) -> Result<Response, ApiError> {
-    let by_id = body
-        .user_id
-        .as_deref()
-        .map(str::trim)
-        .filter(|v| !v.is_empty());
-    let by_code = body
-        .code
-        .as_deref()
-        .map(str::trim)
-        .filter(|v| !v.is_empty());
-    let target = match (by_id, by_code) {
-        (Some(_), Some(_)) => {
-            return Err(ApiError::Validation(FieldErrors::from([(
-                "code",
-                "exclusive",
-            )])));
-        }
-        (None, None) => {
-            return Err(ApiError::Validation(FieldErrors::from([(
-                "user_id", "required",
-            )])));
-        }
-        (Some(raw), None) => {
-            let id: Uuid = raw
-                .parse()
-                .map_err(|_| ApiError::Validation(FieldErrors::from([("user_id", "invalid")])))?;
+    // `looked_up`: the field that named the person, when it was a code or a
+    // username. One that leads to no one the caller can ask is `unknown`
+    // there: no account has it, or its account is gone or blocks the caller,
+    // who cannot tell these apart. A field error, so the form says it at the
+    // field (GEL-265).
+    let (target, looked_up) = match (
+        given(body.user_id.as_deref()),
+        given(body.code.as_deref()),
+        given(body.username.as_deref()),
+    ) {
+        (None, None, None) => return Err(refused("user_id", "required")),
+        (Some(raw), None, None) => {
+            let id: Uuid = raw.parse().map_err(|_| refused("user_id", "invalid"))?;
             if id == user.id {
-                return Err(ApiError::Validation(FieldErrors::from([(
-                    "user_id", "self",
-                )])));
+                return Err(refused("user_id", "self"));
             }
             // Someone the sender can see; a stranger is as unknown as a
             // missing id.
             if !user::card_visible(&state.db, user.id, id).await? {
                 return Err(ApiError::NotFound);
             }
-            id
+            (id, None)
         }
-        (None, Some(raw)) => {
-            state
-                .limiter
-                .hit(
-                    "friend_code",
-                    &user.id.to_string(),
-                    CODE_LOOKUPS_PER_HOUR,
-                    HOUR,
-                )
-                .map_err(|retry_after| {
-                    state.metrics.rate_limited("friend_code");
-                    ApiError::RateLimited { retry_after }
-                })?;
-            let code = code::normalize(raw)
-                .ok_or_else(|| ApiError::Validation(FieldErrors::from([("code", "invalid")])))?;
-            let id: Uuid = sqlx::query_scalar(
+        (None, Some(raw), None) => {
+            count_lookup(&state, user.id)?;
+            let code = code::normalize(raw).ok_or_else(|| refused("code", "invalid"))?;
+            let id: Option<Uuid> = sqlx::query_scalar(
                 "SELECT id FROM users WHERE friend_code = $1 AND deleted_at IS NULL",
             )
             .bind(&code)
             .fetch_optional(&state.db)
-            .await?
-            .ok_or_else(unknown_code)?;
-            if id == user.id {
-                return Err(ApiError::Validation(FieldErrors::from([("code", "self")])));
-            }
-            id
+            .await?;
+            (id.ok_or_else(|| refused("code", "unknown"))?, Some("code"))
         }
+        (None, None, Some(raw)) => {
+            count_lookup(&state, user.id)?;
+            let mut errors = FieldErrors::new();
+            let bare = raw.strip_prefix('@').unwrap_or(raw);
+            let username = validate::username(bare, &mut errors);
+            validate::finish(errors)?;
+            let username = username.expect("validated");
+            // A code wins: nobody can pick theirs, so nobody can choose one
+            // that reads like someone's username. A registration nobody
+            // confirmed is no one yet.
+            let id: Option<Uuid> = sqlx::query_scalar(
+                "SELECT id FROM users \
+                 WHERE (username = $1 OR friend_code = $2) AND deleted_at IS NULL \
+                     AND NOT (registration_pending AND email_verified_at IS NULL) \
+                 ORDER BY friend_code IS NOT DISTINCT FROM $2 DESC LIMIT 1",
+            )
+            .bind(&username)
+            .bind(code::normalize(raw))
+            .fetch_optional(&state.db)
+            .await?;
+            (
+                id.ok_or_else(|| refused("username", "unknown"))?,
+                Some("username"),
+            )
+        }
+        (_, None, Some(_)) | (None, Some(_), Some(_)) => {
+            return Err(refused("username", "exclusive"));
+        }
+        (_, Some(_), _) => return Err(refused("code", "exclusive")),
     };
+    if let Some(field) = looked_up
+        && target == user.id
+    {
+        return Err(refused(field, "self"));
+    }
 
     let Requested {
         outcome,
@@ -290,15 +309,15 @@ async fn send_request(
         dm,
     } = request(&state.db, user.id, target)
         .await
-        .map_err(|error| match error {
-            // Gone or blocking: by code, as a code no one has.
-            ApiError::NotFound if by_code.is_some() => unknown_code(),
-            error => error,
+        .map_err(|error| match (error, looked_up) {
+            (ApiError::NotFound, Some(field)) => refused(field, "unknown"),
+            (error, _) => error,
         })?;
-    let person: Person = sqlx::query_as("SELECT id, name, avatar_url FROM users WHERE id = $1")
-        .bind(target)
-        .fetch_one(&state.db)
-        .await?;
+    let person: Person =
+        sqlx::query_as("SELECT id, name, username, avatar_url FROM users WHERE id = $1")
+            .bind(target)
+            .fetch_one(&state.db)
+            .await?;
     // The target hears what a push would tell them (GEL-242): a new
     // request, or that their own one was accepted by asking back.
     let news = match outcome {
