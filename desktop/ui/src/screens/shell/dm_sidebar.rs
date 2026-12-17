@@ -7,6 +7,7 @@ use gelabber_i18n::{dms as dm_texts, friends, shell};
 use uuid::Uuid;
 
 use super::common::{self, line, paint_mid};
+use super::overlays::notify;
 use super::row_menu::{self, Owner};
 use crate::app::AppCtx;
 use crate::icons::Icon;
@@ -182,10 +183,13 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx, rect: Rect, active: Option<Uuid>) {
                 }
                 let menu_open = row_menu::is_open_for(ui.ctx(), dm.id);
                 let is_active = active == Some(dm.id);
-                let (badge, muted, presence) = app.client.with_state(|s| {
+                let (badge, muted, bell, presence) = app.client.with_state(|s| {
+                    let read = s.read.get(&dm.id);
+                    let muted = read.is_some_and(|r| r.is_muted(now));
                     (
                         s.channel_badge(dm.id, now),
-                        s.read.get(&dm.id).is_some_and(|r| r.is_muted(now)),
+                        muted,
+                        notify::row_bell(muted, read.and_then(|r| r.muted_until), None),
                         s.presence_of(dm.id, dm.peer.id),
                     )
                 });
@@ -241,6 +245,9 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx, rect: Rect, active: Option<Uuid>) {
                         None,
                     );
                     right = r.left() - 10.0;
+                }
+                if let Some(tip) = &bell {
+                    right = common::row_bell(ui, ui.painter(), &response, tip, right) - 10.0;
                 }
                 if drafts.contains(&dm.id) && !is_active {
                     // `.channel-row-draft` as in the channel list.

@@ -282,6 +282,21 @@ pub(crate) fn muted_line(until: Option<DateTime<Utc>>) -> String {
     }
 }
 
+/// The crossed bell at the end of a channel's or conversation's row
+/// (GEL-195) and its tooltip: a mute that holds, or else a channel's own
+/// level "Nichts".
+pub(crate) fn row_bell(
+    muted: bool,
+    until: Option<DateTime<Utc>>,
+    own_level: Option<NotificationLevel>,
+) -> Option<String> {
+    if muted {
+        Some(muted_line(until))
+    } else {
+        (own_level == Some(NotificationLevel::None)).then(|| texts::row_level_none().to_owned())
+    }
+}
+
 /// A toast's "Rückgängig" (GEL-195): saves `before` back, with no notice
 /// of its own.
 pub(crate) fn undo(client: &gelabber_client::Client, before: &NotificationSetting) {
@@ -787,6 +802,38 @@ mod tests {
     };
     use crate::platform::paths::testing::TempConfig;
     use egui_kittest::kittest::{NodeT, Queryable};
+
+    /// GEL-195: a muted row shows the crossed bell with its mute's end, a
+    /// channel whose own level is "Nichts" with that level; a mute wins,
+    /// and a row with neither has no bell.
+    #[test]
+    fn a_row_bell_says_its_mute_or_its_level_none() {
+        use chrono::TimeZone;
+        use gelabber_client::NotificationLevel;
+        let none = Some(NotificationLevel::None);
+        let until = chrono::Local
+            .with_ymd_and_hms(2026, 12, 17, 23, 59, 0)
+            .unwrap()
+            .with_timezone(&chrono::Utc);
+        assert_eq!(
+            super::row_bell(true, None, None).as_deref(),
+            Some("Stumm, bis du es aufhebst")
+        );
+        assert_eq!(
+            super::row_bell(true, Some(until), none),
+            Some(super::muted_line(Some(until)))
+        );
+        assert!(super::muted_line(Some(until)).starts_with("Stumm bis "));
+        assert_eq!(
+            super::row_bell(false, None, none).as_deref(),
+            Some("Benachrichtigungen: Nichts")
+        );
+        assert_eq!(super::row_bell(false, None, None), None);
+        assert_eq!(
+            super::row_bell(false, None, Some(NotificationLevel::Mentions)),
+            None
+        );
+    }
 
     /// A level a newer server stored is never saved back: the client
     /// refuses at once, and the dialog says why instead of going quiet.

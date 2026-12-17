@@ -102,6 +102,9 @@ crate::strings! {
     level_none_hint = "Keine Benachrichtigungen, kein Zähler" | "No notifications, no count";
 
     muted_until_unmuted = "Stumm, bis du es aufhebst" | "Muted until you unmute";
+    /// The tooltip of a channel row's crossed bell for its own level
+    /// "Nichts".
+    row_level_none = "Benachrichtigungen: Nichts" | "Notifications: Nothing";
 
     done_all_dms_read = "Alle Direktnachrichten als gelesen markiert"
         | "All direct messages marked as read";
@@ -249,6 +252,7 @@ mod tests {
         );
         assert_eq!(done_marked_read("#games"), "#games marked as read");
         assert_eq!(undo(), "Undo");
+        assert_eq!(row_level_none(), "Notifications: Nothing");
         assert_eq!(mute_forever_short(), "Until turned on");
     }
 }

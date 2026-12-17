@@ -4,11 +4,12 @@
 //! each voice room.
 
 use egui::{Color32, Id, Rect, Stroke, StrokeKind, Ui, Vec2, pos2};
-use gelabber_client::{Category, Channel, ChannelKind, Permission, VoiceOccupant};
+use gelabber_client::{Category, Channel, ChannelKind, Permission, SettingScope, VoiceOccupant};
 use gelabber_i18n::{servers, shell};
 use uuid::Uuid;
 
 use super::common::{self, line, paint_mid};
+use super::overlays::notify;
 use super::row_menu::{self, Owner};
 use super::state;
 use crate::app::AppCtx;
@@ -716,11 +717,17 @@ fn channel_row(
     }
     let menu_open = row_menu::is_open_for(ui.ctx(), ch.id);
     let own = session::own_seat(app, server).map(|(c, _, _)| c);
-    let (badge, muted, in_voice, live) = app.client.with_state(|s| {
+    let (badge, muted, bell, in_voice, live) = app.client.with_state(|s| {
         let read = s.read.get(&ch.id);
+        let muted = read.is_some_and(|r| r.is_muted(now));
         (
             s.channel_badge(ch.id, now),
-            read.is_some_and(|r| r.is_muted(now)),
+            muted,
+            notify::row_bell(
+                muted,
+                read.and_then(|r| r.muted_until),
+                notify::setting_of(s, SettingScope::Channel, ch.id).level,
+            ),
             own == Some(ch.id),
             s.live
                 .get(&server)
@@ -792,6 +799,9 @@ fn channel_row(
     if marks.mention {
         let r = mention_badge(&painter, ui, pos2(name_right, row.center().y + 9.0), None);
         name_right = r.left() - 10.0;
+    }
+    if let Some(tip) = &bell {
+        name_right = common::row_bell(ui, &painter, &response, tip, name_right) - 10.0;
     }
     let style = if unread {
         text::BODY.weight(600.0)
@@ -1901,6 +1911,48 @@ mod tests {
             assert!(h.query_by_label(note).is_some(), "{flags:?}");
             assert!(h.query_by_label("Kanal erstellen").is_none(), "{flags:?}");
         }
+    }
+
+    /// GEL-195: a muted channel's row and that of a channel whose own
+    /// level is "Nichts" carry their crossed bell's tooltip as their
+    /// description; a row with neither has none.
+    #[test]
+    fn a_muted_or_silent_row_describes_its_bell() {
+        use crate::app::testkit::{
+            ALLGEMEIN, FakeApi, HOME, Reply, SPIELE, launcher, wait_for_label, workspace,
+        };
+        use crate::platform::paths::testing::TempConfig;
+        use egui_kittest::kittest::{NodeT, Queryable};
+        use serde_json::json;
+
+        let _config = TempConfig::new("sidebar-bell");
+        let api = FakeApi::start(true, |method, path, _| match (method, path) {
+            ("GET", "/messages/unread") => Some(Reply::json(json!([{
+                "channel_id": "00000000-0000-4000-8000-0000000000c4", "server_id": HOME,
+                "read_message_id": null, "read_at": null, "read_order": null,
+                "membership_at": "2026-01-01T00:00:00Z", "latest_order": null,
+                "unread_count": 0, "mention_count": 0, "level": "all",
+                "muted": true, "muted_until": null
+            }]))),
+            ("GET", "/notification-settings") => Some(Reply::json(json!([{
+                "scope": "channel", "id": SPIELE, "level": "none",
+                "muted": false, "muted_until": null, "voice": false
+            }]))),
+            _ => workspace(method, path),
+        });
+        let mut harness = launcher(&api, &format!("/s/{HOME}/c/{ALLGEMEIN}"));
+        wait_for_label(&mut harness, "musik");
+        harness.run_steps(4);
+        let described = |label: &str| harness.get_by_label(label).accesskit_node().description();
+        assert_eq!(
+            described("musik").as_deref(),
+            Some("Stumm, bis du es aufhebst")
+        );
+        assert_eq!(
+            described("spiele").as_deref(),
+            Some("Benachrichtigungen: Nichts")
+        );
+        assert_eq!(described("allgemein"), None);
     }
 
     /// A channel limited to roles shows a lock in its row and in the
