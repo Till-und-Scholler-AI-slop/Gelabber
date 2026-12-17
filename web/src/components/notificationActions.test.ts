@@ -1,14 +1,52 @@
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { createElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { formatUntil } from "../i18n/format.ts";
 import { setLocale } from "../i18n/locale.ts";
+import type { NotificationSetting } from "../messages/notificationSettings.ts";
+import type { Server } from "../servers/types.ts";
 import {
   LEVELS,
   MUTES,
   mutedLine,
+  levelHint,
   restoring,
   rowBell,
+  useNotificationActions,
 } from "./notificationActions.ts";
+import type { NotificationTarget } from "./notificationTarget.ts";
+
+const cache = vi.hoisted(() => ({
+  settings: [] as NotificationSetting[],
+  servers: [] as Partial<Server>[],
+  change: vi.fn(),
+}));
+vi.mock("../messages/notificationSettings.ts", async (original) => ({
+  ...(await original<typeof import("../messages/notificationSettings.ts")>()),
+  useNotificationSettings: () => ({ data: cache.settings }),
+  useChangeNotificationSetting: () => cache.change,
+  useMuteClock: () => 0,
+}));
+vi.mock("../messages/readState.ts", () => ({
+  useReadState: () => ({ data: [] }),
+  useMarkManyRead: () => vi.fn(),
+}));
+vi.mock("../servers/queries.ts", () => ({
+  useServers: () => ({ data: cache.servers }),
+}));
+
+/** The actions of `target` with what the caches hold. */
+function actionsFor(target: NotificationTarget) {
+  let actions: ReturnType<typeof useNotificationActions> | undefined;
+  renderToStaticMarkup(
+    createElement(() => {
+      actions = useNotificationActions(target);
+      return null;
+    }),
+  );
+  return actions!;
+}
 
 describe("notification choices", () => {
   afterEach(() => {
@@ -96,5 +134,68 @@ describe("a row's crossed bell", () => {
     expect(rowBell(null, "none")).toBe("Benachrichtigungen: Nichts");
     expect(rowBell(null, null)).toBeNull();
     expect(rowBell(null, "mentions")).toBeNull();
+  });
+});
+
+describe("a server's default level (GEL-203)", () => {
+  const server: NotificationTarget = {
+    scope: "server",
+    id: "s1",
+    name: "Wohnzimmer",
+  };
+  const channel: NotificationTarget = {
+    scope: "channel",
+    id: "c1",
+    name: "#allgemein",
+    serverId: "s1",
+  };
+  const serverSetting = (level: NotificationSetting["level"]) => ({
+    scope: "server" as const,
+    id: "s1",
+    level,
+    muted: false,
+    muted_until: null,
+    voice: false,
+  });
+
+  beforeEach(() => {
+    cache.settings = [];
+    cache.servers = [{ id: "s1", default_notify_level: "mentions" }];
+    cache.change.mockReset();
+  });
+
+  it("stores a server's All messages as all, and its default as null", () => {
+    const actions = actionsFor(server);
+    void actions.setLevel("all");
+    void actions.setLevel(null);
+    expect(cache.change.mock.calls.map(([, , change]) => change.level)).toEqual(
+      ["all", null],
+    );
+  });
+
+  it("checks the server default while nothing is chosen, and All once it is", () => {
+    expect(actionsFor(server).inherited).toBe("mentions");
+    expect(actionsFor(server).isLevel(null)).toBe(true);
+    expect(actionsFor(server).isLevel("mentions")).toBe(false);
+
+    cache.settings = [serverSetting("all")];
+    expect(actionsFor(server).isLevel("all")).toBe(true);
+    expect(actionsFor(server).isLevel(null)).toBe(false);
+  });
+
+  it("names what a level that follows stands for, as menus and notices show it", () => {
+    expect(levelHint(server, null, "mentions")).toBe(
+      "Server-Standard: Nur @Erwähnungen",
+    );
+    expect(levelHint(channel, null, "all")).toBe(
+      "Wie der Server (Alle Nachrichten)",
+    );
+    expect(levelHint(server, "all", "mentions")).toBe("Alle Nachrichten");
+  });
+
+  it("gives a channel the server's own level, else its default", () => {
+    expect(actionsFor(channel).inherited).toBe("mentions");
+    cache.settings = [serverSetting("all")];
+    expect(actionsFor(channel).inherited).toBe("all");
   });
 });

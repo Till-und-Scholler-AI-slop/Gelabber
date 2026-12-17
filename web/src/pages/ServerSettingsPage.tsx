@@ -51,11 +51,13 @@ import {
 import { SubmitButton } from "../components/SubmitButton.tsx";
 import { SearchIcon } from "../components/Icons.tsx";
 import { formatFull } from "../components/messageTime.ts";
+import { levelName } from "../components/notificationActions.ts";
 import { Badge } from "../components/ui/Badge.tsx";
 import { Button } from "../components/ui/Button.tsx";
 import { fieldDescription } from "../components/ui/fieldDescription.ts";
 import { FormField } from "../components/ui/FormField.tsx";
 import { Input } from "../components/ui/Input.tsx";
+import { RadioCard } from "../components/ui/RadioCard.tsx";
 import { Select } from "../components/ui/Select.tsx";
 import { useTooltip } from "../components/ui/Tooltip.tsx";
 import { Textarea } from "../components/ui/Textarea.tsx";
@@ -106,6 +108,7 @@ import type {
   Member,
   MemberJoin,
   ServerDetail,
+  ServerNotifyLevel,
   ServerSafetyInput,
   WaitMinutes,
 } from "../servers/types.ts";
@@ -490,7 +493,43 @@ function NameSection({ server }: { server: ServerDetail }) {
           <InlineStatus status={status.status} />
         </div>
       </form>
+      <NotifyDefault server={server} />
     </Section>
+  );
+}
+
+const NOTIFY_DEFAULTS = [
+  "all",
+  "mentions",
+] as const satisfies readonly ServerNotifyLevel[];
+
+/** What members without their own setting get (GEL-203); applies at once,
+ * like the picture. */
+function NotifyDefault({ server }: { server: ServerDetail }) {
+  const t = useT(serverSettings);
+  const update = useUpdateServer(server.id);
+  const hintId = useId();
+  const current = server.default_notify_level ?? "all";
+  return (
+    <fieldset
+      className="settings-fieldset settings-radio-group"
+      aria-describedby={hintId}
+    >
+      <legend className="ui-label">{t("general.notifyLabel")}</legend>
+      {NOTIFY_DEFAULTS.map((level) => (
+        <RadioCard
+          key={level}
+          name={`server-notify-default-${server.id}`}
+          value={level}
+          checked={current === level}
+          onChange={() => update.mutate({ default_notify_level: level })}
+          label={levelName(level)}
+        />
+      ))}
+      <p id={hintId} className="ui-hint">
+        {t("general.notifyHint")}
+      </p>
+    </fieldset>
   );
 }
 

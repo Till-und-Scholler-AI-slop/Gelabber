@@ -8,7 +8,7 @@ import { scopeGeneration, stampHolds } from "../auth/scope.ts";
 import { useSession } from "../auth/session.ts";
 import { dmKeys } from "../dms/queries.ts";
 import type { DirectMessage } from "../dms/types.ts";
-import { serverKeys } from "../servers/queries.ts";
+import { readDefaultLevel, serverKeys } from "../servers/queries.ts";
 import type { Channel, ServerDetail } from "../servers/types.ts";
 import { playMessageSound } from "../voice/callSounds.ts";
 import { isDoNotDisturb } from "../presence/mode.ts";
@@ -285,7 +285,16 @@ export function createMessageNotices(
           settingsKey({ userId, generation }),
         ),
         event.c,
-        dm ? null : event.s,
+        dm
+          ? null
+          : {
+              id: event.s,
+              defaultLevel: readDefaultLevel(
+                client,
+                { userId, generation },
+                event.s,
+              ),
+            },
         deps.serverNow(),
       );
     if (!wantsNotification(row, { dm, mentioned }, deps.serverNow())) return;

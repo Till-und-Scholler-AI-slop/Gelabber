@@ -4,6 +4,7 @@ import type { NotifyLevel } from "../messages/notifyLevel.ts";
 import {
   LEVELS,
   MUTES,
+  inheritLabel,
   levelHint,
   mutedLine,
   type Snapshot,
@@ -136,12 +137,8 @@ export function notificationEntries(
       kind: "submenu",
       label: translate(shell, "rowMenu.notifyAbout"),
       icon: "bell",
-      hint: levelHint(
-        Boolean(target.serverId),
-        actions.own.level,
-        actions.inherited,
-      ),
-      entries: levelEntries(Boolean(target.serverId), actions, saving),
+      hint: levelHint(target, actions.own.level, actions.inherited),
+      entries: levelEntries(target, actions, saving),
     });
   entries.push({
     kind: "item",
@@ -152,19 +149,20 @@ export function notificationEntries(
   return entries;
 }
 
-/** The level choices: the server's ("Wie der Server (…)") where there is
- * one, then each level. */
+/** The level choices: what is inherited ("Wie der Server (…)", a server's
+ * default) where there is something, then each level. */
 function levelEntries(
-  inherits: boolean,
+  target: NotificationTarget,
   actions: NotificationMenuActions,
   saving: (promise: Promise<unknown>) => void,
 ): LeafEntry[] {
+  const inherit = inheritLabel(target, actions.inherited);
   return [
-    ...(inherits
+    ...(inherit
       ? [
           {
             kind: "radio" as const,
-            label: levelHint(true, null, actions.inherited),
+            label: inherit,
             checked: actions.isLevel(null),
             onSelect: () => saving(actions.setLevel(null)),
           },
@@ -197,7 +195,7 @@ function voiceChatNotifications(
     label: translate(shell, "rowMenu.chatNotifications"),
     icon: "bell",
     entries: [
-      ...levelEntries(Boolean(target.serverId), actions, saving),
+      ...levelEntries(target, actions, saving),
       { kind: "separator" },
       actions.muted
         ? {

@@ -15,6 +15,7 @@ import {
 } from "../messages/notificationSettings.ts";
 import { isMuted, type NotifyLevel } from "../messages/notifyLevel.ts";
 import { useMarkManyRead, useReadState } from "../messages/readState.ts";
+import { useServers } from "../servers/queries.ts";
 import {
   minutesUntil,
   openNotificationSettings,
@@ -68,18 +69,34 @@ export const LEVELS: { level: NotifyLevel; label: string; hint: string }[] = [
 export const levelName = (level: NotifyLevel) =>
   LEVELS.find((row) => row.level === level)!.label;
 
-/** The level in force: a channel that follows its server says so
- * ("Wie der Server (…)"), anything else names its level. */
+/** The level choice `null` stands for, named with what it means: a
+ * channel's "Wie der Server (…)", a server's default (GEL-203). Direct
+ * messages inherit nothing. */
+export function inheritLabel(
+  target: NotificationTarget,
+  inherited: NotifyLevel,
+): string | null {
+  const key = target.serverId
+    ? "level.inherit"
+    : target.scope === "server" && !target.allDms
+      ? "level.serverDefault"
+      : null;
+  return key
+    ? translate(notifications, key, { level: levelName(inherited) })
+    : null;
+}
+
+/** The level in force: a level that follows ("Wie der Server (…)", a
+ * server's default) says so, anything else names its level. */
 export function levelHint(
-  inherits: boolean,
+  target: NotificationTarget,
   level: NotifyLevel | null,
   inherited: NotifyLevel,
 ): string {
-  return inherits && level === null
-    ? translate(notifications, "level.inherit", {
-        level: levelName(inherited),
-      })
-    : levelName(level ?? "all");
+  return (
+    (level === null ? inheritLabel(target, inherited) : null) ??
+    levelName(level ?? "all")
+  );
 }
 
 /** The running mute in words. */
@@ -131,6 +148,12 @@ export function useNotificationActions(target: NotificationTarget) {
   const server = target.serverId
     ? settingOf(settings, "server", target.serverId)
     : null;
+  // The server's own default (GEL-203), from the list the rail keeps.
+  const serverId =
+    target.serverId ?? (target.scope === "server" ? target.id : undefined);
+  const { data: servers } = useServers();
+  const serverDefault: NotifyLevel =
+    servers?.find((row) => row.id === serverId)?.default_notify_level ?? "all";
   return {
     own,
     muted: isMuted(own, now),
@@ -145,11 +168,15 @@ export function useNotificationActions(target: NotificationTarget) {
             : row.channel_id === target.id),
     ),
     serverMuted: server ? isMuted(server, now) : false,
-    /** What "Wie der Server" means for a channel. */
-    inherited: (server?.level ?? "all") as NotifyLevel,
-    /** Whether a level choice is the one set; `null` is "Wie der Server". */
+    /** What `null` means: for a channel "Wie der Server", the server's own
+     * level or its default; for a server its default. */
+    inherited: server?.level ?? serverDefault,
+    /** Whether a level choice is the one set; `null` inherits. A direct
+     * message has nothing to inherit, so `null` is "all" there. */
     isLevel: (level: NotifyLevel | null) =>
-      target.serverId ? own.level === level : (own.level ?? "all") === level,
+      target.scope === "server" || target.serverId
+        ? own.level === level
+        : (own.level ?? "all") === level,
     mute: (minutes?: number) =>
       change(target.scope, target.id, {
         level: own.level,
@@ -161,8 +188,7 @@ export function useNotificationActions(target: NotificationTarget) {
     /** A new level keeps a running mute and its end. */
     setLevel: (level: NotifyLevel | null) =>
       change(target.scope, target.id, {
-        // A server at "all" needs no row of its own.
-        level: !target.serverId && level === "all" ? null : level,
+        level,
         muted: own.muted,
         ...(own.muted && own.muted_until
           ? { mute_minutes: minutesUntil(own.muted_until, now) }

@@ -92,3 +92,25 @@ describe("mark as read in the notification dialog", () => {
     expect(button(render(channel))).not.toMatch(/disabled=""/);
   });
 });
+
+describe("the level choices in the notification dialog (GEL-203)", () => {
+  it("open a server's with its default, a channel's with the server's level", () => {
+    const server = render({ scope: "server", id: "s1", name: "Wohnzimmer" });
+    expect(server).toContain("Server-Standard: Alle Nachrichten");
+    expect(server).not.toContain("Wie der Server");
+
+    const channel = render({
+      scope: "channel",
+      id: "c1",
+      name: "#allgemein",
+      serverId: "s1",
+    });
+    expect(channel).toContain("Wie der Server (Alle Nachrichten)");
+    expect(channel).not.toContain("Server-Standard");
+
+    setLocale("en", { persist: false });
+    expect(render({ scope: "server", id: "s1", name: "Wohnzimmer" })).toContain(
+      "Server default: All messages",
+    );
+  });
+});

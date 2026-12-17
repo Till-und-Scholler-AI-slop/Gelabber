@@ -63,7 +63,14 @@ export type Server = {
    * when none runs. A pause whose `until` has passed means nothing
    * (`activeJoinsPause`). Absent before v0.20 (remove in v0.21). */
   joins_pause?: JoinsPause | null;
+  /** What members without their own setting for this server get (GEL-203):
+   * push, badges and pop-ups follow it. Absent from a server before v0.21,
+   * which read as "all" (remove in v0.22). */
+  default_notify_level?: ServerNotifyLevel;
 };
+
+/** The levels a server's default can take (GEL-203). */
+export type ServerNotifyLevel = "all" | "mentions";
 
 /** A pause of every way into a server (GEL-157): invites, the directory
  * and join requests, and with `dms` new direct messages between its
@@ -252,6 +259,7 @@ export type UpdateChannelInput = {
 export type UpdateServerInput = {
   name?: string;
   member_permissions?: Permission[];
+  default_notify_level?: ServerNotifyLevel;
 };
 
 export type CreateInviteInput = {

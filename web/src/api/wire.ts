@@ -81,6 +81,9 @@ const isJoinsPauseOrNull = (value: unknown) =>
   value === null ||
   (record(value) && textOrNull(value.until) && flag(value.dms));
 
+const isServerLevel = (value: unknown) =>
+  value === "all" || value === "mentions";
+
 export const isServer: Check<Server> = (value): value is Server =>
   record(value) &&
   text(value.id) &&
@@ -94,7 +97,8 @@ export const isServer: Check<Server> = (value): value is Server =>
   flag(value.blocked) &&
   absentOr(value.timeout_until, textOrNull) &&
   absentOr(value.waiting_until, textOrNull) &&
-  absentOr(value.joins_pause, isJoinsPauseOrNull);
+  absentOr(value.joins_pause, isJoinsPauseOrNull) &&
+  absentOr(value.default_notify_level, isServerLevel);
 
 const isCategory: Check<Category> = (value): value is Category =>
   record(value) &&

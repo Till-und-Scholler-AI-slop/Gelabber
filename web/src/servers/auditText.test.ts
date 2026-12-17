@@ -198,6 +198,20 @@ describe("an audit entry's text", () => {
     ]);
   });
 
+  it("names the server's default notifications by their level (GEL-203)", () => {
+    const changed = entry({
+      action: "server.update",
+      changes: { default_notify_level: { old: "all", new: "mentions" } },
+    });
+    expect(auditText(changed).changes).toEqual([
+      "Standard-Benachrichtigungen: Alle Nachrichten → Nur @Erwähnungen",
+    ]);
+    setLocale("en", { persist: false });
+    expect(auditText(changed).changes).toEqual([
+      "Default notifications: All messages → Only @mentions",
+    ]);
+  });
+
   it("says what a moderator did in voice, and where (GEL-145)", () => {
     const lounge = { id: "v1", name: "Lounge" };
     const said = (action: string) =>

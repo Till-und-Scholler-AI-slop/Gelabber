@@ -182,19 +182,34 @@ describe("a conversation without an unread row", () => {
     voice: false,
     ...change,
   });
+  const s1 = { id: "s1", defaultLevel: "all" as const };
 
   it("follows its server's own setting", () => {
     const settings = [setting("server", "s1", { muted: true })];
-    const muted = conversationSetting(settings, "c1", "s1", 0);
+    const muted = conversationSetting(settings, "c1", s1, 0);
     expect(wantsNotification(muted, { dm: false, mentioned: false }, 0)).toBe(
       false,
     );
-    expect(conversationSetting(settings, "c1", "s2", 0)).toEqual({
+    expect(
+      conversationSetting(settings, "c1", { id: "s2", defaultLevel: "all" }, 0),
+    ).toEqual({
       level: "all",
       muted: false,
       muted_until: null,
     });
-    expect(conversationSetting(undefined, "c1", "s1", 0)).toBeUndefined();
+    expect(conversationSetting(undefined, "c1", s1, 0)).toBeUndefined();
+  });
+
+  it("falls back to the server's default, not to all (GEL-203)", () => {
+    const quiet = { id: "s1", defaultLevel: "mentions" as const };
+    const plain = { dm: false, mentioned: false };
+    expect(conversationSetting([], "c1", quiet, 0)?.level).toBe("mentions");
+    expect(
+      wantsNotification(conversationSetting([], "c1", quiet, 0), plain, 0),
+    ).toBe(false);
+    // The member's own choice for the server wins over the default.
+    const own = [setting("server", "s1", { level: "all" })];
+    expect(conversationSetting(own, "c1", quiet, 0)?.level).toBe("all");
   });
 
   it("takes its own setting before its server's", () => {
@@ -205,12 +220,12 @@ describe("a conversation without an unread row", () => {
       setting("channel", "dm", { level: "mentions" }),
     ];
     const plain = { dm: false, mentioned: false };
-    expect(conversationSetting(settings, "c1", "s1", 0)?.level).toBe("all");
+    expect(conversationSetting(settings, "c1", s1, 0)?.level).toBe("all");
     expect(
-      wantsNotification(conversationSetting(settings, "c1", "s1", 0), plain, 0),
+      wantsNotification(conversationSetting(settings, "c1", s1, 0), plain, 0),
     ).toBe(true);
     // Inheriting the level, muted by itself.
-    expect(conversationSetting(settings, "c2", "s1", 0)).toEqual({
+    expect(conversationSetting(settings, "c2", s1, 0)).toEqual({
       level: "none",
       muted: true,
       muted_until: null,
@@ -229,7 +244,7 @@ describe("a conversation without an unread row", () => {
       setting("server", "s1", { muted: true, muted_until: soon }),
       setting("channel", "c1", { muted: true, muted_until: later }),
     ];
-    expect(conversationSetting(both, "c1", "s1", NOW)).toMatchObject({
+    expect(conversationSetting(both, "c1", s1, NOW)).toMatchObject({
       muted: true,
       muted_until: later,
     });
@@ -237,7 +252,7 @@ describe("a conversation without an unread row", () => {
       setting("server", "s1", { muted: true, muted_until: soon }),
       setting("channel", "c1", { muted: true, muted_until: gone }),
     ];
-    expect(conversationSetting(expired, "c1", "s1", NOW)).toMatchObject({
+    expect(conversationSetting(expired, "c1", s1, NOW)).toMatchObject({
       muted: true,
       muted_until: soon,
     });

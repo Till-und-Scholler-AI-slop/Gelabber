@@ -52,6 +52,7 @@ import type {
   Permission,
   RoleMembersChange,
   Server,
+  ServerNotifyLevel,
   ServerDetail,
   ServerRole,
   ServerSafetyInput,
@@ -405,6 +406,7 @@ function toListItem(detail: ServerDetail): Server {
     timeout_until,
     waiting_until,
     joins_pause,
+    default_notify_level,
   } = detail;
   return {
     id,
@@ -419,6 +421,7 @@ function toListItem(detail: ServerDetail): Server {
     timeout_until,
     waiting_until,
     joins_pause,
+    default_notify_level,
   };
 }
 
@@ -685,6 +688,20 @@ export function useCreateServer() {
   return useMutation(createServerOptions(client));
 }
 
+/** What a member without their own setting for a server gets (GEL-203),
+ * as the cached list says; the list is read again when it changes. */
+export function readDefaultLevel(
+  client: QueryClient,
+  stamp: { userId: string; generation: number },
+  serverId: string,
+): ServerNotifyLevel {
+  return (
+    client
+      .getQueryData<Server[]>(serverKeys.list(stamp.userId, stamp.generation))
+      ?.find((server) => server.id === serverId)?.default_notify_level ?? "all"
+  );
+}
+
 /** The cached detail, if any — the freshest state including optimistic writes. */
 export function readServer(
   client: QueryClient,
@@ -729,6 +746,8 @@ export function useUpdateServer(serverId: string) {
       const apply = <T extends Server>(server: T): T => {
         const next = { ...server };
         if (patch.name !== undefined) next.name = patch.name.trim();
+        if (patch.default_notify_level !== undefined)
+          next.default_notify_level = patch.default_notify_level;
         if (patch.member_permissions !== undefined) {
           next.member_permissions = patch.member_permissions;
           if (server.role === "member")

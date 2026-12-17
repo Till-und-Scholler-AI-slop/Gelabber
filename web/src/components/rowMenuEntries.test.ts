@@ -112,15 +112,21 @@ describe("row menu entries", () => {
     expect(outline(muted)[1]).toContain("— | Chat-Stummschaltung aufheben | —");
   });
 
-  it("gives a server its own levels, all messages by default", () => {
+  it("gives a server its default first, then its own levels (GEL-203)", () => {
     const server = { scope: "server" as const, id: "s1", name: "Wohnzimmer" };
-    const entries = notificationEntries(
+    expect(outline(notificationEntries(server, actions(), noReport))[2]).toBe(
+      "Benachrichtigen bei [Server-Standard: Nur @Erwähnungen] ▸ (•) Server-Standard: Nur @Erwähnungen | ( ) Alle Nachrichten | ( ) Nur @Erwähnungen | ( ) Nichts",
+    );
+    const all = notificationEntries(
       server,
-      actions({ isLevel: (level) => level === "all" }),
+      actions({
+        own: { level: "all", muted: false, muted_until: null },
+        isLevel: (level) => level === "all",
+      }),
       noReport,
     );
-    expect(outline(entries)[2]).toBe(
-      "Benachrichtigen bei [Alle Nachrichten] ▸ (•) Alle Nachrichten | ( ) Nur @Erwähnungen | ( ) Nichts",
+    expect(outline(all)[2]).toBe(
+      "Benachrichtigen bei [Alle Nachrichten] ▸ ( ) Server-Standard: Nur @Erwähnungen | (•) Alle Nachrichten | ( ) Nur @Erwähnungen | ( ) Nichts",
     );
   });
 
