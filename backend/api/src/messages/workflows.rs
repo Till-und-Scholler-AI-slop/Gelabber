@@ -58,7 +58,8 @@ pub(crate) struct ReadState {
     /// Unread messages that mention the user (`<@id>`, `@here` when they were
     /// online, `@everyone`), among the newest 1000 unread ones that mention
     /// anybody: the scan walks `messages_channel_mentioning_idx`, which
-    /// holds only those, from the end and stops there.
+    /// holds only those, from the end and stops there. Under
+    /// [`Self::suppress_everyone`] only those that name the user personally.
     pub(crate) mention_count: i64,
     /// Effective notification level: the channel's, else its server's, else
     /// the server's default level (GEL-203), else (a DM) `all`
@@ -68,6 +69,10 @@ pub(crate) struct ReadState {
     pub(crate) muted: bool,
     /// When the mute ends; none while muted means until turned back on.
     pub(crate) muted_until: Option<DateTime<Utc>>,
+    /// The server's setting ignores `@everyone` and `@here` (GEL-207): a
+    /// message counts as a mention only by `<@id>`, a role the user holds or
+    /// a reply to them (`names_personally`). False for a DM.
+    pub(crate) suppress_everyone: bool,
 }
 
 // One statement takes a consistent snapshot of membership, cursors and rows.
@@ -89,7 +94,8 @@ pub(crate) const UNREAD: &str = "WITH visible AS (
       (cs.muted AND (cs.muted_until IS NULL OR cs.muted_until>now())) IS TRUE AS channel_muted,
       (ss.muted AND (ss.muted_until IS NULL OR ss.muted_until>now())) IS TRUE AS server_muted,
       cs.muted_until AS channel_until, ss.muted_until AS server_until,
-      sd.default_notify_level AS server_default
+      sd.default_notify_level AS server_default,
+      ss.suppress_everyone IS TRUE AS suppress_everyone
     FROM visible v
     LEFT JOIN servers sd ON sd.id=v.server_id
     LEFT JOIN notification_settings cs ON cs.user_id=$1 AND cs.scope_kind='channel' AND cs.scope_id=v.channel_id
@@ -112,22 +118,26 @@ pub(crate) const UNREAD: &str = "WITH visible AS (
         AND NOT m.sender_only AND m.created_at>=v.joined_at AND m.created_order>r.created_order
         ORDER BY m.created_order DESC LIMIT 100) bounded)
     END AS unread_count,
+    -- Under a server setting that ignores crowds (GEL-207) the same bounded
+    -- scan finds the rows; only those that name the user personally count.
     CASE WHEN r.created_order IS NULL OR r.message_at<v.joined_at THEN
-      (SELECT count(*) FROM (SELECT m.mentions, m.mentions_everyone FROM messages m
+      (SELECT count(*) FROM (SELECT m.mentions, m.mentions_everyone, m.content, m.mention_roles, m.reply_to FROM messages m
         WHERE m.channel_id=v.channel_id AND (m.mentions_everyone OR m.mentions<>'{}') AND m.author_id<>$1
         AND NOT m.sender_only
         AND NOT EXISTS (SELECT 1 FROM user_blocks b WHERE b.blocker_id=$1 AND b.blocked_id=m.author_id)
         AND m.created_at>=v.joined_at AND (r.created_order IS NULL OR m.created_order>r.created_order)
         ORDER BY m.created_at DESC LIMIT 1000) recent
-        WHERE $1=ANY(recent.mentions) OR recent.mentions_everyone)
+        WHERE ($1=ANY(recent.mentions) OR recent.mentions_everyone) AND (NOT n.suppress_everyone
+          OR ($1=ANY(recent.mentions) AND names_personally(recent.content, recent.mention_roles, recent.reply_to, $1))))
     ELSE
-      (SELECT count(*) FROM (SELECT m.mentions, m.mentions_everyone FROM messages m
+      (SELECT count(*) FROM (SELECT m.mentions, m.mentions_everyone, m.content, m.mention_roles, m.reply_to FROM messages m
         WHERE m.channel_id=v.channel_id AND (m.mentions_everyone OR m.mentions<>'{}') AND m.author_id<>$1
         AND NOT m.sender_only
         AND NOT EXISTS (SELECT 1 FROM user_blocks b WHERE b.blocker_id=$1 AND b.blocked_id=m.author_id)
         AND m.created_at>=v.joined_at AND m.created_order>r.created_order
         ORDER BY m.created_order DESC LIMIT 1000) recent
-        WHERE $1=ANY(recent.mentions) OR recent.mentions_everyone)
+        WHERE ($1=ANY(recent.mentions) OR recent.mentions_everyone) AND (NOT n.suppress_everyone
+          OR ($1=ANY(recent.mentions) AND names_personally(recent.content, recent.mention_roles, recent.reply_to, $1))))
     END AS mention_count,
     COALESCE(n.channel_level, n.server_level, n.server_default, 'all') AS level,
     (n.channel_muted OR n.server_muted) AS muted,
@@ -135,7 +145,8 @@ pub(crate) const UNREAD: &str = "WITH visible AS (
       THEN NULL
       ELSE GREATEST(CASE WHEN n.channel_muted THEN n.channel_until END,
                     CASE WHEN n.server_muted THEN n.server_until END)
-    END AS muted_until
+    END AS muted_until,
+    n.suppress_everyone
   FROM visible v JOIN mutes n ON n.channel_id=v.channel_id
   LEFT JOIN channel_read_state r ON r.user_id=$1 AND r.channel_id=v.channel_id
     AND r.membership_at=v.joined_at

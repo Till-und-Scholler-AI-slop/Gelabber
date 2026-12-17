@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import { parseMessage, plainText, type Inline } from "./markdown.ts";
 import {
+  countsAsMention,
   fromWire,
   insertMention,
   mentionAt,
@@ -35,6 +36,75 @@ describe("mentions", () => {
     // Signed out: nobody is mentioned.
     expect(
       mentionsMe({ mentions: [], mention_everyone: true }, undefined),
+    ).toBe(false);
+  });
+
+  // GEL-207: a member who ignores @everyone and @here in a server is
+  // still reached by name and through their roles.
+  it("counts only a personal mention where @everyone and @here are ignored", () => {
+    const ROLE = "0190f7a2-0000-7000-8000-0000000000aa";
+    const OTHER_ROLE = "0190f7a2-0000-7000-8000-0000000000bb";
+    const message = (
+      content: string,
+      patch: {
+        everyone?: boolean;
+        roles?: string[];
+        replyTo?: string;
+        mentions?: string[];
+      } = {},
+    ) => ({
+      content,
+      mentions: patch.mentions ?? [BOB],
+      mention_everyone: patch.everyone ?? false,
+      mention_roles: patch.roles ?? [],
+      reply: patch.replyTo
+        ? {
+            id: "0190f7a2-0000-7000-8000-0000000000cc",
+            deleted: false,
+            author: { id: patch.replyTo, name: "x" },
+          }
+        : null,
+    });
+    const everyone = message("@everyone Essen!", { everyone: true });
+    // @here reached Bob: he is in `mentions`, without his token.
+    const here = message("@here Essen!");
+    for (const crowd of [everyone, here]) {
+      expect(countsAsMention(crowd, BOB, true, [])).toBe(false);
+      expect(countsAsMention(crowd, BOB, false, [])).toBe(true);
+    }
+    // By name, in any case, also next to @everyone.
+    expect(countsAsMention(message(`Hi <@${BOB}>`), BOB, true, [])).toBe(true);
+    expect(
+      countsAsMention(
+        message(`@everyone und <@${BOB.toUpperCase()}>`, { everyone: true }),
+        BOB,
+        true,
+        [],
+      ),
+    ).toBe(true);
+    // Through a role he holds, not through one he does not.
+    const role = message(`<@&${ROLE}>`, { roles: [ROLE] });
+    expect(countsAsMention(role, BOB, true, [ROLE])).toBe(true);
+    expect(countsAsMention(role, BOB, true, [OTHER_ROLE])).toBe(false);
+    // His roles unknown: a role mention that reached him counts.
+    expect(countsAsMention(role, BOB, true, undefined)).toBe(true);
+    expect(countsAsMention(here, BOB, true, undefined)).toBe(false);
+    // Somebody else's mention is none of his.
+    expect(countsAsMention(message(`<@${BOB}>`), ADA, true, [])).toBe(false);
+    // A reply to his message (GEL-228) mentions him personally, next to
+    // @here too; one whose author switched that mention off does not.
+    const reply = message("@here stimmt", { replyTo: BOB });
+    expect(countsAsMention(reply, BOB, true, [])).toBe(true);
+    expect(
+      countsAsMention(message("@here ja", { replyTo: ADA }), BOB, true, []),
+    ).toBe(false);
+    expect(
+      countsAsMention(
+        message("stimmt", { replyTo: BOB, mentions: [] }),
+        BOB,
+        true,
+        [],
+      ),
     ).toBe(false);
   });
 

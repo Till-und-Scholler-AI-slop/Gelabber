@@ -43,6 +43,10 @@ export type ReadState = {
   muted?: boolean;
   /** When that mute ends; null while muted: until turned back on. */
   muted_until?: string | null;
+  /** The server's setting ignores `@everyone` and `@here` (GEL-207):
+   * only a personal mention counts (mentions.ts `countsAsMention`).
+   * Absent from a server before v0.21. */
+  suppress_everyone?: boolean;
 };
 export const readKey = (stamp: ScopeStamp) =>
   ["user", stamp.userId, stamp.generation, "unread"] as const;

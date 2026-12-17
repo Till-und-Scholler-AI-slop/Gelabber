@@ -237,7 +237,8 @@ export const isReadState: Check<ReadState> = (value): value is ReadState =>
   isReadSync(value) &&
   absentOr((value as Fields).level, text) &&
   absentOr((value as Fields).muted, flag) &&
-  absentOr((value as Fields).muted_until, textOrNull);
+  absentOr((value as Fields).muted_until, textOrNull) &&
+  absentOr((value as Fields).suppress_everyone, flag);
 
 /** A page of messages with its whole rows; the others are reported and left
  *  out. */

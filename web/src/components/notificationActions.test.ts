@@ -163,6 +163,7 @@ describe("a server's default level (GEL-203)", () => {
     muted_until: null,
     voice: false,
     live: null,
+    suppress_everyone: false,
   });
 
   beforeEach(() => {
@@ -222,6 +223,7 @@ describe("a server's Live notices", () => {
     muted_until: null,
     voice: false,
     live: null,
+    suppress_everyone: false,
     ...change,
   });
 

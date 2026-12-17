@@ -16,6 +16,11 @@
 //! their own has the server's default level, which its owner chooses
 //! (GEL-203).
 //!
+//! A member whose server setting ignores `@everyone` and `@here` (GEL-207)
+//! and whom the message does not name personally (`names_personally`,
+//! migration 0084) is not mentioned by it: they hear it as a message that
+//! names nobody, titled as one.
+//!
 //! Someone going live in a voice channel pushes by the member's Live choice
 //! for the server, else like a message that names nobody ([`voice`]): the
 //! voice channel's own setting is its chat's (GEL-211), whose messages push
@@ -635,7 +640,7 @@ async fn deliver(
     let author = message.author.id;
     // Whom the message is for by name: the other side of a direct message,
     // the people a server message mentions.
-    let addressed: Vec<Uuid> = match server {
+    let mut addressed: Vec<Uuid> = match server {
         // An edit: only whom it mentions for the first time.
         Some(server) if !message.mentioned_now.is_empty() => {
             let mut named = named(state, message, server).await?;
@@ -677,6 +682,27 @@ async fn deliver(
         Some(server) if ordinary => listening(state, message, server).await?,
         _ => Vec::new(),
     };
+    let mentioned = message.mentioned();
+    let crowd = match server {
+        Some(server) if message.mention_everyone || !mentioned.is_empty() => {
+            let mut heard = addressed.clone();
+            heard.extend(&listening);
+            crowd_only(
+                state,
+                server,
+                &heard,
+                &Mention {
+                    content: &message.content,
+                    roles: &message.mention_roles,
+                    reply_to: message.reply.as_ref().map(|reply| reply.id),
+                    mentioned: &mentioned,
+                },
+            )
+            .await?
+        }
+        _ => Vec::new(),
+    };
+    addressed.retain(|id| !crowd.contains(id));
     let recipients: Vec<Uuid> = {
         let mut all = addressed.clone();
         all.extend(&listening);
@@ -790,7 +816,7 @@ async fn deliver(
                     locale,
                     &message.author.name,
                     &place,
-                    mentions(message, target.user_id),
+                    mentions(message.mention_everyone, &mentioned, &crowd, target.user_id),
                     (!target.hide_content).then(|| preview(locale, message, &named)),
                 );
                 let payload = Payload {
@@ -1181,6 +1207,11 @@ pub struct Recalled {
     pub mention_everyone: bool,
     /// Everyone it mentions, hidden or not ([`Message::mentioned`]).
     pub mentioned: Vec<Uuid>,
+    /// Its text, the roles it mentions and the message it answers: whom
+    /// it names personally (GEL-207).
+    pub content: String,
+    pub mention_roles: Vec<Uuid>,
+    pub reply_to: Option<Uuid>,
 }
 
 impl From<&Message> for Recalled {
@@ -1192,6 +1223,9 @@ impl From<&Message> for Recalled {
             author_name: message.author.name.clone(),
             mention_everyone: message.mention_everyone,
             mentioned: message.mentioned(),
+            content: message.content.clone(),
+            mention_roles: message.mention_roles.clone(),
+            reply_to: message.reply.as_ref().map(|reply| reply.id),
         }
     }
 }
@@ -1265,6 +1299,24 @@ async fn send_recall(
     let (place, path) = heading(state, message.channel_id, server).await?;
     let link = navigate(state, &path);
     let link = link.as_str();
+    let crowd = match server {
+        Some(server) if message.mention_everyone || !message.mentioned.is_empty() => {
+            let users: Vec<Uuid> = targets.iter().map(|t| t.user_id).collect();
+            crowd_only(
+                state,
+                server,
+                &users,
+                &Mention {
+                    content: &message.content,
+                    roles: &message.mention_roles,
+                    reply_to: message.reply_to,
+                    mentioned: &message.mentioned,
+                },
+            )
+            .await?
+        }
+        _ => Vec::new(),
+    };
     let results = futures_util::stream::iter(targets.into_iter().filter_map(|target| {
         let locale = target.locale;
         // Titled as the message's own push was.
@@ -1272,7 +1324,12 @@ async fn send_recall(
             locale,
             &message.author_name,
             &place,
-            message.mention_everyone || message.mentioned.contains(&target.user_id),
+            mentions(
+                message.mention_everyone,
+                &message.mentioned,
+                &crowd,
+                target.user_id,
+            ),
             (!target.hide_content).then(String::new),
         )
         .title;
@@ -1619,10 +1676,49 @@ impl Texts {
 
 /// Whether a message's notification is titled as a mention for `user`
 /// (F12): it names them, or everyone, as the pages (`mentionsMe`) and the
-/// desktop app decide. Not whether it was pushed as one: @everyone in a
-/// large server pushes only to those it names.
-fn mentions(message: &Message, user: Uuid) -> bool {
-    message.mention_everyone || message.mentioned().contains(&user)
+/// desktop app decide, unless `user` is among its `crowd` ([`crowd_only`]).
+/// Not whether it was pushed as one: @everyone in a large server pushes
+/// only to those it names.
+fn mentions(everyone: bool, mentioned: &[Uuid], crowd: &[Uuid], user: Uuid) -> bool {
+    (everyone || mentioned.contains(&user)) && !crowd.contains(&user)
+}
+
+/// What [`crowd_only`] reads of a message.
+struct Mention<'a> {
+    content: &'a str,
+    roles: &'a [Uuid],
+    /// The message it answers (GEL-228).
+    reply_to: Option<Uuid>,
+    /// Everyone it mentions, hidden or not ([`Message::mentioned`]).
+    mentioned: &'a [Uuid],
+}
+
+/// Those of `users` whose setting for `server` ignores `@everyone` and
+/// `@here` (GEL-207) and whom the message does not name personally: for
+/// them it mentions nobody.
+async fn crowd_only(
+    state: &AppState,
+    server: Uuid,
+    users: &[Uuid],
+    message: &Mention<'_>,
+) -> Result<Vec<Uuid>, ApiError> {
+    if users.is_empty() {
+        return Ok(Vec::new());
+    }
+    Ok(sqlx::query_scalar(
+        "SELECT s.user_id FROM notification_settings s
+         WHERE s.scope_kind='server' AND s.scope_id=$1 AND s.user_id=ANY($2)
+           AND s.suppress_everyone
+           AND NOT (s.user_id=ANY($3) AND names_personally($4, $5, $6, s.user_id))",
+    )
+    .bind(server)
+    .bind(users)
+    .bind(message.mentioned)
+    .bind(message.content)
+    .bind(message.roles)
+    .bind(message.reply_to)
+    .fetch_all(&state.db)
+    .await?)
 }
 
 /// A channel's place, "#allgemein · Runde"; a voice channel's chat "Chat in

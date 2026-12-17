@@ -105,6 +105,7 @@ const unset: NotificationSetting = {
   muted_until: null,
   voice: false,
   live: null,
+  suppress_everyone: false,
 };
 
 /** Lives wanted, nothing muted. */

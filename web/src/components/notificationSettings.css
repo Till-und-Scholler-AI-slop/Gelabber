@@ -29,3 +29,25 @@
   justify-content: space-between;
   gap: 8px;
 }
+/* A server's channels with a setting of their own (GEL-207): name and
+   setting on the left, "Zurücksetzen" on the right. */
+.notify-channels {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.notify-channel {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 8px 12px;
+  border-radius: var(--lr-radius-md);
+  background: var(--lr-surface);
+}
+.notify-channel-name {
+  overflow: hidden;
+  font: var(--lr-type-ui);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}

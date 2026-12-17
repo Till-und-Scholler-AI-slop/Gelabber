@@ -677,9 +677,8 @@ fn incoming(app: &AppCtx, server: Uuid, message: &Message) -> Option<Incoming> {
             return None;
         }
         let dm = s.dm(channel);
-        let mentioned = message.mention_everyone || message.mentions.contains(&me);
-        let (level, muted) = match s.read.get(&channel) {
-            Some(row) => (row.level, row.is_muted(at)),
+        let (level, muted, suppress_everyone) = match s.read.get(&channel) {
+            Some(row) => (row.level, row.is_muted(at), row.suppress_everyone),
             None => {
                 // A conversation too new for a row: its setting and its server's.
                 let find = |scope, id| {
@@ -700,9 +699,13 @@ fn incoming(app: &AppCtx, server: Uuid, message: &Message) -> Option<Incoming> {
                         .or(srv.and_then(|r| r.level))
                         .unwrap_or_default(),
                     holds(own) || holds(srv),
+                    srv.is_some_and(|r| r.suppress_everyone),
                 )
             }
         };
+        let roles = crate::platform::notify::rules::my_roles(s, server, me);
+        let mentioned =
+            crate::platform::notify::rules::mentions_me(message, me, suppress_everyone, roles);
         let wanted = !muted
             && match level {
                 NotificationLevel::None => false,

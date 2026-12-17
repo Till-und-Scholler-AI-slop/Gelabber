@@ -109,6 +109,14 @@ export const notifications = defineCatalog(
     "live.server.hint":
       "Wenn hier jemand live geht, unabhängig von der Benachrichtigungsstufe.",
     "live.account.hint": "Für Server, bei denen du nichts gewählt hast.",
+    "dialog.mentionsLegend": "Erwähnungen",
+    "mentions.suppressEveryone": "@everyone und @here ignorieren",
+    "mentions.suppressEveryone.hint":
+      "Solche Nachrichten benachrichtigen dich nicht und zählen nicht als Erwähnung. Mit @Name oder über eine deiner Rollen erreicht man dich weiter.",
+    "dialog.channelsLegend": "Kanäle mit eigener Einstellung",
+    "channels.none": "Alle Kanäle folgen dem Server.",
+    "channels.reset": "Zurücksetzen",
+    "channels.resetLabel": "{name} zurücksetzen",
 
     "bell.label": "Benachrichtigungen für {name}",
     "bell.labelMuted": "Benachrichtigungen für {name} (stumm)",
@@ -246,6 +254,14 @@ export const notifications = defineCatalog(
     "live.server.hint":
       "When someone goes live here, whatever the message level.",
     "live.account.hint": "For servers where you have not chosen.",
+    "dialog.mentionsLegend": "Mentions",
+    "mentions.suppressEveryone": "Ignore @everyone and @here",
+    "mentions.suppressEveryone.hint":
+      "Those messages neither notify you nor count as a mention. @Name or one of your roles still reaches you.",
+    "dialog.channelsLegend": "Channels with their own setting",
+    "channels.none": "Every channel follows the server.",
+    "channels.reset": "Reset",
+    "channels.resetLabel": "Reset {name}",
 
     "bell.label": "Notifications for {name}",
     "bell.labelMuted": "Notifications for {name} (muted)",

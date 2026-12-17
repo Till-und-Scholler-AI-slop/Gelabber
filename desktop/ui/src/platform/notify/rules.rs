@@ -7,16 +7,18 @@ use std::collections::{HashMap, HashSet, VecDeque};
 use chrono::{DateTime, Utc};
 use gelabber_client::store::RequestKind;
 use gelabber_client::{
-    NotificationLevel, NotificationSetting, ReadState, RequestEvent, SettingScope,
+    Message, NotificationLevel, NotificationSetting, ReadState, RequestEvent, SettingScope, State,
 };
 use uuid::Uuid;
 
-/// Level and mute of a conversation, from its unread row or its settings.
+/// Level and mute of a conversation, from its unread row or its settings,
+/// and whether its server's setting ignores `@everyone` and `@here`.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Setting {
     pub level: NotificationLevel,
     pub muted: bool,
     pub muted_until: Option<DateTime<Utc>>,
+    pub suppress_everyone: bool,
 }
 
 impl Setting {
@@ -25,6 +27,7 @@ impl Setting {
             level: row.level,
             muted: row.muted,
             muted_until: row.muted_until,
+            suppress_everyone: row.suppress_everyone,
         }
     }
 
@@ -69,7 +72,48 @@ pub fn conversation_setting(
             .unwrap_or(default),
         muted: !holding.is_empty(),
         muted_until,
+        suppress_everyone: srv.is_some_and(|s| s.suppress_everyone),
     }
+}
+
+/// Whether `message` counts as a mention of `me` (GEL-207, the server's
+/// rule). While `suppress_everyone` (my setting for its server) holds, only
+/// a personal mention counts: one that reached me and names `<@me>` or one
+/// of `my_roles`, or answers a message of mine (GEL-228); `@everyone` and
+/// `@here` alone do not. With my roles
+/// unknown, a role mention that reached me counts as personal.
+pub fn mentions_me(
+    message: &Message,
+    me: Uuid,
+    suppress_everyone: bool,
+    my_roles: Option<&[Uuid]>,
+) -> bool {
+    let reached = message.mentions.contains(&me);
+    if !suppress_everyone {
+        return message.mention_everyone || reached;
+    }
+    let named = message.content.to_lowercase().contains(&format!("<@{me}>"))
+        || message
+            .reply
+            .as_ref()
+            .and_then(|reply| reply.author.as_ref())
+            .is_some_and(|author| author.id == me);
+    let by_role = match my_roles {
+        Some(held) => message.mention_roles.iter().any(|r| held.contains(r)),
+        None => !message.mention_roles.is_empty(),
+    };
+    reached && (named || by_role)
+}
+
+/// My roles in `server`, from its cached member list; `None` while it is
+/// not cached or does not list me.
+pub fn my_roles(state: &State, server: Uuid, me: Uuid) -> Option<&[Uuid]> {
+    state
+        .raw_detail(server)?
+        .members
+        .iter()
+        .find(|m| m.user_id == me)
+        .map(|m| &m.role_ids[..])
 }
 
 /// `wantsNotification`.
@@ -796,6 +840,7 @@ mod tests {
                     muted_until: until.map(at),
                     voice: false,
                     live: None,
+                    suppress_everyone: false,
                 }];
                 announce(&s, &start(ADA, LOUNGE), false, HIDDEN, now).0
             };
@@ -822,6 +867,7 @@ mod tests {
                     muted_until: None,
                     voice: false,
                     live: None,
+                    suppress_everyone: false,
                 }
             };
             let decide = |rows: Vec<NotificationSetting>| {
@@ -874,6 +920,7 @@ mod tests {
                 muted_until: None,
                 voice: false,
                 live,
+                suppress_everyone: false,
             }
         }
 
@@ -1091,6 +1138,7 @@ mod tests {
             muted_until: until,
             voice: false,
             live: None,
+            suppress_everyone: false,
         }
     }
 
@@ -1101,6 +1149,7 @@ mod tests {
             level: NotificationLevel::All,
             muted: false,
             muted_until: None,
+            suppress_everyone: false,
         };
         assert!(wants_notification(None, false, false, now));
         assert!(wants_notification(Some(all), false, false, now));
@@ -1167,6 +1216,93 @@ mod tests {
         // Without a level of either, the server's default (GEL-203).
         let got = conversation_setting(&[], c, Some((s, NotificationLevel::Mentions)), now);
         assert_eq!(got.level, NotificationLevel::Mentions);
+    }
+
+    /// GEL-207: only the server's setting ignores `@everyone` and `@here`,
+    /// for its channels and not for a DM.
+    #[test]
+    fn a_channel_takes_its_servers_switch_for_everyone() {
+        let now = Utc::now();
+        let (s, c) = (Uuid::new_v4(), Uuid::new_v4());
+        let mut server = setting(SettingScope::Server, s, None, false, None);
+        server.suppress_everyone = true;
+        let list = vec![server];
+        let got = conversation_setting(&list, c, Some((s, NotificationLevel::All)), now);
+        assert!(got.suppress_everyone);
+        assert!(!conversation_setting(&list, c, None, now).suppress_everyone);
+    }
+
+    /// A message to `me` as the server sends it.
+    fn message(content: &str, mentions: &[Uuid], everyone: bool, roles: &[Uuid]) -> Message {
+        serde_json::from_value(serde_json::json!({
+            "id": Uuid::new_v4(), "channel_id": Uuid::new_v4(),
+            "author": {"id": Uuid::new_v4(), "name": "Anna", "avatar_url": null},
+            "content": content, "created_at": Utc::now(), "edited_at": null,
+            "revision": 1, "created_order": 1, "mentions": mentions,
+            "mention_everyone": everyone, "mention_roles": roles,
+        }))
+        .unwrap()
+    }
+
+    /// GEL-207: with the switch on, `@everyone` and `@here` alone are no
+    /// mention, while `<@me>` and a role I hold still are; with it off
+    /// nothing changes.
+    #[test]
+    fn a_suppressed_crowd_mention_is_no_mention_and_a_personal_one_is() {
+        let me = Uuid::new_v4();
+        let (mine, theirs) = (Uuid::new_v4(), Uuid::new_v4());
+        let roles = Some(&[mine][..]);
+        let everyone = message("@everyone hallo", &[me], true, &[]);
+        let here = message("@here hallo", &[me], false, &[]);
+        let named = message(&format!("hallo <@{me}>"), &[me], false, &[]);
+        let shouted = message(
+            &format!("HALLO <@{}>", me.to_string().to_uppercase()),
+            &[me],
+            true,
+            &[],
+        );
+        let my_role = message("hallo <@&x>", &[me], false, &[mine]);
+        let their_role = message("@here und <@&y>", &[me], false, &[theirs]);
+        for crowd in [&everyone, &here, &their_role] {
+            assert!(!mentions_me(crowd, me, true, roles), "{}", crowd.content);
+            assert!(mentions_me(crowd, me, false, roles), "{}", crowd.content);
+        }
+        for personal in [&named, &shouted, &my_role] {
+            assert!(
+                mentions_me(personal, me, true, roles),
+                "{}",
+                personal.content
+            );
+            assert!(
+                mentions_me(personal, me, false, roles),
+                "{}",
+                personal.content
+            );
+        }
+        // `<@me>` the server did not count (in a code block, say) is none.
+        let unmeant = message(&format!("`<@{me}>`"), &[], false, &[]);
+        assert!(!mentions_me(&unmeant, me, true, roles));
+        assert!(!mentions_me(&unmeant, me, false, roles));
+        // My roles unknown: a role mention that reached me is personal.
+        assert!(mentions_me(&their_role, me, true, None));
+        assert!(!mentions_me(&everyone, me, true, None));
+        // A reply to my message (GEL-228) mentions me personally, next to
+        // `@here` too; one to someone else's, or one that left the mention
+        // off (I am not in `mentions`), does not.
+        let reply_to = |to: Uuid, mentions: &[Uuid]| {
+            let mut reply = message("@here stimmt", mentions, false, &[]);
+            reply.reply = Some(
+                serde_json::from_value(serde_json::json!({
+                    "id": Uuid::new_v4(), "deleted": false,
+                    "author": {"id": to, "name": "Ich"},
+                }))
+                .unwrap(),
+            );
+            reply
+        };
+        assert!(mentions_me(&reply_to(me, &[me]), me, true, roles));
+        assert!(!mentions_me(&reply_to(theirs, &[me]), me, true, roles));
+        assert!(!mentions_me(&reply_to(me, &[]), me, true, roles));
     }
 
     #[test]
