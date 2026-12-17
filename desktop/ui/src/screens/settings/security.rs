@@ -21,7 +21,7 @@ use super::controls::{self, RowButton, Status, action_row, action_row_badged};
 use super::sign_in::{self, SECURITY_PATH, SignInState, dialog_error, reauth_note};
 use super::{op_pending, settled};
 use crate::app::AppCtx;
-use crate::rules::{Failure, FormErrors, failure_message, field_message};
+use crate::rules::{Failure, FormErrors, failure_message, field_message, format_day};
 use crate::screens::auth::oidc::{self, Done, Flow, poll_flow};
 use crate::text;
 use crate::theme::Theme;
@@ -158,28 +158,42 @@ pub(crate) fn os_name(os: DeviceOs) -> Option<&'static str> {
     }
 }
 
-/// `deviceLabel`: "Gelabber für Linux", "Firefox unter Windows", "Browser
-/// unter Android"; without a known system only the app or browser, and
-/// "Unbekanntes Gerät" for a client the server could not tell.
-pub fn device_label(client: DeviceClient, os: DeviceOs) -> String {
-    let browser = match client {
+/// `deviceLabel`: "Gelabber 0.22 für Linux", "Firefox 133 unter Windows",
+/// "Browser unter Android"; without a known version or system it leaves
+/// that out, and "Unbekanntes Gerät" for a client the server could not tell.
+pub fn device_label(client: DeviceClient, os: DeviceOs, version: Option<&str>) -> String {
+    let name = match client {
         DeviceClient::Unknown => return texts::devices_unknown().to_owned(),
-        DeviceClient::Desktop => {
-            return match os_name(os) {
-                Some(os) => texts::devices_desktop(os),
-                None => texts::devices_desktop_only().to_owned(),
-            };
-        }
+        DeviceClient::Desktop => "Gelabber",
         DeviceClient::Firefox => "Firefox",
         DeviceClient::Chrome => "Chrome",
         DeviceClient::Edge => "Edge",
         DeviceClient::Safari => "Safari",
         DeviceClient::Browser => texts::devices_browser(),
     };
+    let app = match version {
+        Some(version) => format!("{name} {version}"),
+        None => name.to_owned(),
+    };
     match os_name(os) {
-        Some(os) => texts::devices_browser_on(browser, os),
-        None => browser.to_owned(),
+        Some(os) if client == DeviceClient::Desktop => texts::devices_desktop(&app, os),
+        Some(os) => texts::devices_browser_on(&app, os),
+        None => app,
     }
+}
+
+fn session_label(session: &DeviceSession) -> String {
+    device_label(session.client, session.os, session.version.as_deref())
+}
+
+/// `sessionLine`: "Angemeldet am 3. Mai 2026 · Zuletzt aktiv: gestern". Two
+/// sessions of one browser differ in the first date.
+pub fn session_line(session: &DeviceSession, now: DateTime<Utc>) -> String {
+    format!(
+        "{} · {}",
+        texts::devices_signed_in(&format_day(session.created_at)),
+        last_active(session, now)
+    )
 }
 
 /// `lastActiveLabel`: the API's time is right to an hour at most, so only
@@ -301,7 +315,7 @@ fn dialog_title(target: SignOutTarget, list: &Option<Vec<DeviceSession>>) -> Str
                 .iter()
                 .flatten()
                 .find(|session| session.id == id)
-                .map(|session| device_label(session.client, session.os))
+                .map(session_label)
                 .unwrap_or_else(|| texts::devices_unknown().to_owned());
             texts::devices_one_title(&label)
         }
@@ -315,8 +329,8 @@ fn device_row(
     session: &DeviceSession,
     now: DateTime<Utc>,
 ) {
-    let label = device_label(session.client, session.os);
-    let hint = last_active(session, now);
+    let label = session_label(session);
+    let hint = session_line(session, now);
     if !session.current {
         ui.push_id(("device", session.id), |ui| {
             sign_out_row(
@@ -346,7 +360,7 @@ fn device_row(
         .inner;
     if clicked {
         s.here_status.clear();
-        // As the user panel does (after asking when that ends a call).
+        // As the user panel does, question included.
         crate::screens::shell::user_panel::log_out(ui.ctx(), app);
     }
 }
@@ -1114,6 +1128,7 @@ fn confirm_dialog(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use chrono::TimeZone;
     use gelabber_client::ExportView;
     use gelabber_i18n::{Locale, on_this_thread};
 
@@ -1123,6 +1138,7 @@ mod tests {
             id: uuid::Uuid::from_u128(1),
             client,
             os,
+            version: None,
             created_at: now,
             last_used_at: now - chrono::Duration::days(days),
             current,
@@ -1133,34 +1149,65 @@ mod tests {
     fn device_labels_in_both_languages() {
         let _de = on_this_thread(Locale::De);
         let label = device_label;
+        use {DeviceClient as Client, DeviceOs as Os};
+        for (client, os, version, text) in [
+            (
+                Client::Desktop,
+                Os::Linux,
+                Some("0.22"),
+                "Gelabber 0.22 für Linux",
+            ),
+            (
+                Client::Firefox,
+                Os::Windows,
+                Some("133"),
+                "Firefox 133 unter Windows",
+            ),
+            (Client::Firefox, Os::Windows, None, "Firefox unter Windows"),
+            (Client::Browser, Os::Android, None, "Browser unter Android"),
+            (Client::Safari, Os::Other, Some("18"), "Safari 18"),
+            (Client::Desktop, Os::Other, None, "Gelabber"),
+            (Client::Unknown, Os::Linux, None, "Unbekanntes Gerät"),
+        ] {
+            assert_eq!(label(client, os, version), text);
+        }
+        drop(_de);
+        let _en = on_this_thread(Locale::En);
+        for (client, os, version, text) in [
+            (Client::Edge, Os::Macos, Some("131"), "Edge 131 on macOS"),
+            (
+                Client::Desktop,
+                Os::Windows,
+                Some("0.22"),
+                "Gelabber 0.22 for Windows",
+            ),
+            (Client::Unknown, Os::Ios, None, "Unknown device"),
+        ] {
+            assert_eq!(label(client, os, version), text);
+        }
+    }
+
+    /// The date of the sign-in, the local day, before the last use.
+    #[test]
+    fn a_devices_line_says_when_it_signed_in() {
+        let noon = |day| {
+            Local
+                .with_ymd_and_hms(2026, 5, day, 12, 0, 0)
+                .unwrap()
+                .with_timezone(&Utc)
+        };
+        let mut s = session(DeviceClient::Firefox, DeviceOs::Linux, false, 0);
+        (s.created_at, s.last_used_at) = (noon(3), noon(10));
+        let _de = on_this_thread(Locale::De);
         assert_eq!(
-            label(DeviceClient::Desktop, DeviceOs::Linux),
-            "Gelabber für Linux"
-        );
-        assert_eq!(
-            label(DeviceClient::Firefox, DeviceOs::Windows),
-            "Firefox unter Windows"
-        );
-        assert_eq!(
-            label(DeviceClient::Browser, DeviceOs::Android),
-            "Browser unter Android"
-        );
-        assert_eq!(label(DeviceClient::Safari, DeviceOs::Other), "Safari");
-        assert_eq!(label(DeviceClient::Desktop, DeviceOs::Other), "Gelabber");
-        assert_eq!(
-            label(DeviceClient::Unknown, DeviceOs::Linux),
-            "Unbekanntes Gerät"
+            session_line(&s, noon(11)),
+            "Angemeldet am 3. Mai 2026 · Zuletzt aktiv: gestern"
         );
         drop(_de);
         let _en = on_this_thread(Locale::En);
-        assert_eq!(label(DeviceClient::Edge, DeviceOs::Macos), "Edge on macOS");
         assert_eq!(
-            label(DeviceClient::Desktop, DeviceOs::Windows),
-            "Gelabber for Windows"
-        );
-        assert_eq!(
-            label(DeviceClient::Unknown, DeviceOs::Ios),
-            "Unknown device"
+            session_line(&s, noon(11)),
+            "Signed in 3 May 2026 · Last active: yesterday"
         );
     }
 
@@ -1307,12 +1354,12 @@ mod drawn {
     fn sessions(revoked: bool) -> Value {
         let mut list = vec![json!({
             "id": "00000000-0000-4000-8000-0000000000d1", "client": "desktop", "os": "linux",
-            "created_at": ago(0), "last_used_at": ago(0), "current": true
+            "version": "0.22", "created_at": ago(0), "last_used_at": ago(0), "current": true
         })];
         if !revoked {
             list.push(json!({
                 "id": OTHER, "client": "firefox", "os": "windows",
-                "created_at": ago(3), "last_used_at": ago(1), "current": false
+                "version": "133", "created_at": ago(3), "last_used_at": ago(1), "current": false
             }));
         }
         list.push(json!({
@@ -1320,6 +1367,12 @@ mod drawn {
             "created_at": ago(20), "last_used_at": ago(12), "current": false
         }));
         json!({ "sessions": list })
+    }
+
+    /// The hint of a device signed in `days` ago.
+    fn line(days: i64, active: &str) -> String {
+        let day = crate::rules::format_day(chrono::Utc::now() - chrono::Duration::days(days));
+        format!("Angemeldet am {day} · Zuletzt aktiv: {active}")
     }
 
     fn methods() -> Value {
@@ -1443,16 +1496,16 @@ mod drawn {
             _ => page(method, path),
         });
         let mut h = launcher(&api, "/settings/security");
-        wait_for_label(&mut h, "Gelabber für Linux");
+        wait_for_label(&mut h, "Gelabber 0.22 für Linux");
         for label in [
             "Angemeldete Geräte",
             "Du erkennst ein Gerät nicht? Melde es ab und ändere dein Passwort.",
             "Dieses Gerät",
-            "Zuletzt aktiv: gerade eben",
-            "Firefox unter Windows",
-            "Zuletzt aktiv: gestern",
+            &line(0, "gerade eben"),
+            "Firefox 133 unter Windows",
+            &line(3, "gestern"),
             "Gelabber für Windows",
-            "Zuletzt aktiv: vor 12 Tagen",
+            &line(20, "vor 12 Tagen"),
             "Dieses Gerät bleibt angemeldet.",
             "Kontodaten",
             "Daten exportieren",
@@ -1468,12 +1521,12 @@ mod drawn {
         assert_eq!(button(&h, "Konto löschen").len(), 1);
         assert_eq!(button(&h, "Alle anderen Geräte abmelden").len(), 1);
         press(&mut h, "Abmelden", 1);
-        wait_for_label(&mut h, "Firefox unter Windows abmelden?");
+        wait_for_label(&mut h, "Firefox 133 unter Windows abmelden?");
         assert!(!api.saw(&format!("DELETE /auth/sessions/{OTHER}")));
         type_into(&mut h, "Aktuelles Passwort", "geheim");
         press_last(&mut h, "Abmelden");
         wait_for(&mut h, "the device gone", |h| {
-            h.query_by_label("Firefox unter Windows").is_none()
+            h.query_by_label("Firefox 133 unter Windows").is_none()
         });
         assert!(api.saw(&format!("DELETE /auth/sessions/{OTHER}")));
         assert!(h.query_by_label("Gelabber für Windows").is_some());
@@ -1502,7 +1555,7 @@ mod drawn {
             _ => page(method, path),
         });
         let mut h = launcher(&api, "/settings/security");
-        wait_for_label(&mut h, "Gelabber für Linux");
+        wait_for_label(&mut h, "Gelabber 0.22 für Linux");
         press(&mut h, "Alle anderen Geräte abmelden", 0);
         // The dialog's title, the row's title and its button, and the
         // dialog's own button.
@@ -1520,11 +1573,11 @@ mod drawn {
         type_into(&mut h, "Aktuelles Passwort", "geheim");
         press_last(&mut h, "Alle anderen Geräte abmelden");
         wait_for(&mut h, "the others gone", |h| {
-            h.query_by_label("Firefox unter Windows").is_none()
+            h.query_by_label("Firefox 133 unter Windows").is_none()
                 && h.query_by_label("Gelabber für Windows").is_none()
         });
         assert!(api.saw("POST /auth/sessions/revoke-others"));
-        assert!(h.query_by_label("Gelabber für Linux").is_some());
+        assert!(h.query_by_label("Gelabber 0.22 für Linux").is_some());
         // Alone now: the row is gone too.
         assert!(h.query_by_label("Alle anderen Geräte abmelden").is_none());
         assert_eq!(href(&mut h), "/settings/security");
@@ -1595,7 +1648,7 @@ mod drawn {
             _ => page(method, path),
         });
         let mut h = launcher(&api, "/settings/security");
-        wait_for_label(&mut h, "Gelabber für Linux");
+        wait_for_label(&mut h, "Gelabber 0.22 für Linux");
         press(&mut h, "Alle anderen Geräte abmelden", 0);
         type_into(&mut h, "Aktuelles Passwort", "falsch");
         press_last(&mut h, "Alle anderen Geräte abmelden");
@@ -1643,8 +1696,11 @@ mod drawn {
         let _config = crate::platform::paths::testing::TempConfig::new("security-this-device");
         let api = FakeApi::start(true, |method, path, _| page(method, path));
         let mut h = launcher(&api, "/settings/security");
-        wait_for_label(&mut h, "Gelabber für Linux");
+        wait_for_label(&mut h, "Gelabber 0.22 für Linux");
         press(&mut h, "Abmelden", 0);
+        wait_for_label(&mut h, "Von Gelabber abmelden?");
+        assert!(!api.saw("POST /auth/logout"));
+        press_last(&mut h, "Abmelden");
         wait_for(&mut h, "the sign-in page", |h| {
             h.query_by_label("Anmelden").is_some() && h.query_by_label("Dieses Gerät").is_none()
         });

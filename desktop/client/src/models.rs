@@ -2494,6 +2494,9 @@ pub struct DeviceSession {
     pub id: Uuid,
     pub client: DeviceClient,
     pub os: DeviceOs,
+    /// "133" of a browser, "0.22" of this app; `None` when the server does
+    /// not know it or is older than v0.22.
+    pub version: Option<String>,
     pub created_at: Timestamp,
     /// Moves with the session's renewal: right to the day, not the minute.
     pub last_used_at: Timestamp,

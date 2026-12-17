@@ -18,10 +18,15 @@ crate::strings! {
     edge_hint = "Ziehen zum Ändern der Breite, Doppelklick für die Standardbreite"
         | "Drag to change the width, double-click for the default width";
 
-    logout_end_call_title = "Abmelden und Anruf beenden?" | "Sign out and end the call?";
-    logout_end_call_message = "Du verlässt dabei den Sprachkanal."
+    logout_title = "Von Gelabber abmelden?" | "Sign out of Gelabber?";
+    logout_ends_call = "Du verlässt dabei den Sprachkanal."
         | "This makes you leave the voice channel.";
-    logout_end_call_confirm = "Abmelden" | "Sign out";
+    logout_loses_unsent = "Noch nicht gesendete Nachrichten gehen verloren."
+        | "Messages you haven’t sent yet will be lost.";
+    logout_loses_edit = "Deine offene Bearbeitung geht verloren."
+        | "Your open edit will be lost.";
+    logout_dont_ask = "Auf diesem Gerät nicht mehr fragen" | "Don’t ask again on this device";
+    logout_confirm = "Abmelden" | "Sign out";
 
     connection_offline = "Keine Verbindung – dein Gerät ist offline"
         | "No connection – your device is offline";
