@@ -1083,7 +1083,10 @@ export function MessageList({
       {...handlers}
       {...keys}
       style={{ overflowAnchor: "none", overscrollBehavior: "contain" }}
-      className={`relative flex min-h-0 flex-1 flex-col overflow-y-auto${pillSpace ? " lr-pill-space" : ""}`}
+      className={[
+        "relative flex min-h-0 flex-1 flex-col overflow-y-auto",
+        pillSpace ? "lr-pill-space" : "",
+      ].join(" ")}
     >
       {loadError ? (
         <div role="alert" className="lr-list-state">

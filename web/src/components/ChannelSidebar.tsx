@@ -708,8 +708,7 @@ export function ChannelList({
       deleteCategory.mutate(category.id);
   };
 
-  // Unread channels out of view: a bar at that edge (GEL-213). Rows of a
-  // collapsed category are not in `rows`, so they do not count.
+  // Unread channels out of view: a bar at that edge (GEL-213).
   const edges = unreadEdges(
     rows.flatMap((row, index) => {
       if (row.kind !== "channel") return [];

@@ -716,7 +716,6 @@ summary {
   height: 8px;
   border-radius: 0 4px 4px 0;
   background: var(--lr-accent);
-  pointer-events: none;
 }
 .server-rail-scroll {
   flex: 0 1 auto;
