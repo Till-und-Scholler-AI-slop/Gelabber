@@ -71,7 +71,8 @@ when (new.user_id = '${linked.id}') execute function parity_drop_password();
 }
 
 // A finished data export, written straight into the database: no worker
-// builds it, so the archive key names no object.
+// builds it, so the archive key names no object. It is older than a day, so
+// the row offers a new one and names no time of day.
 if (command === "export") {
   const owner = fixture.users[who];
   if (!owner || target !== "ready" || words.length) throw new Error("usage: say.mjs export <user> ready");
@@ -83,7 +84,7 @@ if (command === "export") {
 delete from account_exports where user_id = '${owner.id}';
 insert into account_exports (user_id, state, requested_at, attempts, finished_at, expires_at,
                              object_key, size_bytes)
-values ('${owner.id}', 'ready', now() - interval '1 hour', 1, now() - interval '1 hour',
+values ('${owner.id}', 'ready', now() - interval '2 days', 1, now() - interval '2 days',
         '2036-11-18 12:00:00+00', 'exports/${owner.id}/parity.zip', 48234496);
 `,
     stdio: ["pipe", "inherit", "inherit"],

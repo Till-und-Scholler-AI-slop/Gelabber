@@ -2518,6 +2518,43 @@ pub enum ExportState {
     Failed,
 }
 
+/// What an archive contains (GEL-331), the body of `POST /api/me/export`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ExportOptions {
+    pub account: bool,
+    pub messages: bool,
+    pub files: bool,
+    pub servers: bool,
+}
+
+/// Everything, as the dialog starts and as servers before v0.22 build it.
+impl Default for ExportOptions {
+    fn default() -> Self {
+        Self {
+            account: true,
+            messages: true,
+            files: true,
+            servers: true,
+        }
+    }
+}
+
+impl ExportOptions {
+    pub fn is_empty(self) -> bool {
+        !(self.account || self.messages || self.files || self.servers)
+    }
+}
+
+/// Why an export is `failed`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ExportFailure {
+    TooLarge,
+    /// Anything else, a reason a later server adds included.
+    #[serde(other)]
+    Internal,
+}
+
 /// The account's one data export (`ExportView`).
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct ExportView {
@@ -2526,6 +2563,13 @@ pub struct ExportView {
     pub finished_at: Option<Timestamp>,
     pub expires_at: Option<Timestamp>,
     pub size_bytes: Option<u64>,
+    /// Servers before v0.22 send none of the fields below (the `default`:
+    /// remove in v0.23).
+    #[serde(default)]
+    pub options: ExportOptions,
+    pub failure: Option<ExportFailure>,
+    /// From when on a new one can be requested, while this one is ready.
+    pub can_request_at: Option<Timestamp>,
 }
 
 impl ExportView {
@@ -2537,15 +2581,23 @@ impl ExportView {
     }
 }
 
-/// `GET`/`POST /api/me/export`: the export, if any, and whether a mail
-/// announces it when ready.
+/// `GET`/`POST /api/me/export`: the export, if any, whether a mail
+/// announces it when ready, and the largest archive the server builds.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct ExportStatus {
     pub export: Option<ExportView>,
     pub mail: bool,
+    /// Servers before v0.22 send none (`Option`: remove in v0.23).
+    pub max_bytes: Option<u64>,
 }
 
 impl ExportStatus {
+    /// Whether the server builds only what a request chooses. One before
+    /// v0.22 ignores the choice and builds everything (remove in v0.23).
+    pub fn takes_options(&self) -> bool {
+        self.max_bytes.is_some()
+    }
+
     /// Pending or running: the page asks again every 10 s
     /// ([`EXPORT_POLL`]).
     pub fn building(&self) -> bool {

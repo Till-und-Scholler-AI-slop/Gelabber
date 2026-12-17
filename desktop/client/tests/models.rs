@@ -1832,18 +1832,31 @@ fn devices_export_and_deletion() {
 
     let ready = json!({"export": {"state": "ready", "requested_at": "2026-11-10T22:00:00Z",
         "finished_at": "2026-11-11T00:10:00Z", "expires_at": "2026-11-18T00:10:00Z",
-        "size_bytes": 123456}, "mail": true});
+        "size_bytes": 123456,
+        "options": {"account": true, "messages": true, "files": false, "servers": true},
+        "failure": null, "can_request_at": "2026-11-11T22:00:00Z"},
+        "mail": true, "max_bytes": 10_737_418_240_u64});
     let status: ExportStatus = serde_json::from_value(ready.clone()).unwrap();
     assert_eq!(serde_json::to_value(&status).unwrap(), ready);
     assert!(!status.building());
     let view = status.export.unwrap();
     assert_eq!(view.size_bytes, Some(123_456));
     assert_eq!(view.file_name(), "gelabber-export-2026-11-11.zip");
+    // What a server before v0.22 sends: everything is in the archive.
     let pending: ExportStatus = serde_json::from_value(json!({"export": {"state": "pending",
         "requested_at": "2026-11-10T22:00:00Z", "finished_at": null, "expires_at": null,
         "size_bytes": null}, "mail": false}))
     .unwrap();
-    assert!(pending.building());
+    assert!(pending.building() && !pending.takes_options());
+    assert_eq!(pending.export.unwrap().options, ExportOptions::default());
+    for (code, failure) in [
+        ("too_large", ExportFailure::TooLarge),
+        ("internal", ExportFailure::Internal),
+        ("of_a_later_server", ExportFailure::Internal),
+    ] {
+        let read: ExportFailure = serde_json::from_value(json!(code)).unwrap();
+        assert_eq!(read, failure, "{code}");
+    }
     let none: ExportStatus =
         serde_json::from_value(json!({"export": null, "mail": false})).unwrap();
     assert!(none.export.is_none() && !none.building());

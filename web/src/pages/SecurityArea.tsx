@@ -19,14 +19,7 @@ import {
   type DeleteConfirmation,
   type OwnedServer,
 } from "../account/deletion.ts";
-import {
-  EXPORT_DOWNLOAD_URL,
-  exportKey,
-  exportRequestFailed,
-  exportRow,
-  requestExport,
-  useExport,
-} from "../account/export.ts";
+import { ExportRow } from "../account/ExportRow.tsx";
 import { UploadQuotaSection } from "../account/uploadQuota.tsx";
 import { ApiError } from "../api/client.ts";
 import {
@@ -1225,77 +1218,6 @@ export function AccountDataSection({ userId }: { userId: string }) {
         <DeleteAccountRow userId={userId} />
       </ul>
     </section>
-  );
-}
-
-/** "Daten exportieren": its hint and button follow the export's state. */
-function ExportRow({ userId }: { userId: string }) {
-  const t = useT(account);
-  const queryClient = useQueryClient();
-  const query = useExport(userId);
-  const { status, show } = useInlineStatus();
-
-  const request = useMutation({
-    mutationFn: requestExport,
-    onSuccess: (next) => queryClient.setQueryData(exportKey(userId), next),
-    onError: (error) => {
-      const message = exportRequestFailed(error, queryClient, userId);
-      if (message) show({ tone: "error", message });
-    },
-  });
-
-  if (!query.data) {
-    return (
-      <li className="settings-action-list__state">
-        {query.isError ? (
-          <LoadError
-            message={t("export.loadFailed")}
-            pending={query.isFetching}
-            onRetry={() => void query.refetch()}
-          />
-        ) : (
-          <SkeletonRows count={1} />
-        )}
-      </li>
-    );
-  }
-
-  const row = exportRow(query.data);
-  return (
-    <ActionRow
-      title={t("export.title")}
-      hint={row.hint}
-      status={status}
-      action={(describedBy) =>
-        row.action === "download" ? (
-          <a
-            href={EXPORT_DOWNLOAD_URL}
-            className={buttonClass({ variant: "primary", size: "sm" })}
-            aria-describedby={describedBy}
-          >
-            {t("export.download")}
-          </a>
-        ) : row.action === "building" ? (
-          // Not `disabled`: the button that asked keeps focus once it is this.
-          <Button size="sm" aria-disabled="true" aria-describedby={describedBy}>
-            {t("export.building")}
-          </Button>
-        ) : (
-          <Button
-            size="sm"
-            aria-describedby={describedBy}
-            pending={request.isPending}
-            pendingLabel={t("export.building")}
-            onClick={() => {
-              show(null);
-              request.mutate();
-            }}
-          >
-            {row.action === "retry" ? t("export.retry") : t("export.request")}
-          </Button>
-        )
-      }
-    />
   );
 }
 

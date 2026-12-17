@@ -7,6 +7,7 @@
 use chrono::{DateTime, NaiveDate, Utc};
 
 use super::Locale;
+use crate::account::export::ExportOptions;
 
 /// Subject and body of the mail sent once a deleted account's data is gone.
 /// Sent to the address the account had, in the language it had.
@@ -121,50 +122,133 @@ pub fn retention_warning(
     }
 }
 
-/// `README.txt` at the top of a data export archive.
-pub fn export_readme(locale: Locale) -> &'static str {
-    match locale {
-        Locale::De => {
+/// One choice of a data export in its README, with the entries it stands
+/// for.
+struct ReadmePart {
+    chosen: bool,
+    name: &'static str,
+    entries: &'static str,
+}
+
+/// `README.txt` at the top of a data export archive: what the request chose
+/// with the entries it stands for, and what it left out.
+pub fn export_readme(locale: Locale, options: ExportOptions) -> String {
+    let (intro, left_out, names_only, outro) = match locale {
+        Locale::De => (
             "Gelabber-Datenexport\n\
              \n\
-             Dieses Archiv enthält, was du auf Gelabber geschrieben und hochgeladen hast.\n\
-             \n\
-             account.json            dein Konto und Profil, deine Einstellungen, angemeldeten\n\
-             \x20                       Geräte und Server und die Einladungen, die du erstellt hast\n\
-             profile/                dein Profilbild und Banner, wenn du welche hochgeladen hast\n\
-             messages/servers/       deine Nachrichten in Serverkanälen, je Server und Kanal,\n\
-             \x20                       auch in Servern, die du verlassen hast\n\
-             messages/dms/           deine Direktnachrichten, je Unterhaltung\n\
-             reactions.json          deine Reaktionen\n\
-             files/                  die Dateien, die du gesendet hast\n\
-             feedback.json / feedback/\n\
-             \x20                       dein Feedback und die Antworten darauf, mit Bildern\n\
-             operator_messages.json  die offiziellen Nachrichten der Betreiber an dich\n\
-             \n\
-             Nachrichten anderer Personen sind nicht enthalten. Die JSON-Dateien sind\n\
-             UTF-8, alle Zeiten sind UTC (RFC 3339).\n"
-        }
-        Locale::En => {
+             Dieses Archiv enthält, was du beim Anfordern ausgewählt hast:\n",
+            "Nicht ausgewählt und deshalb nicht enthalten:\n",
+            "Von den Dateien in deinen Nachrichten und deinem Feedback stehen hier nur die\n\
+             Angaben, nicht die Dateien selbst. Ihr Pfad ist deshalb leer (null).\n",
+            "Nachrichten anderer Personen sind nicht enthalten. Die JSON-Dateien sind\n\
+             UTF-8, alle Zeiten sind UTC (RFC 3339).\n",
+        ),
+        Locale::En => (
             "Gelabber data export\n\
              \n\
-             This archive holds what you wrote and uploaded on Gelabber.\n\
-             \n\
-             account.json            your account and profile, your settings, signed-in\n\
-             \x20                       devices and servers, and the invites you created\n\
-             profile/                your profile picture and banner, if you uploaded them\n\
-             messages/servers/       your messages in server channels, per server and\n\
-             \x20                       channel, also in servers you have left\n\
-             messages/dms/           your direct messages, per conversation\n\
-             reactions.json          your reactions\n\
-             files/                  the files you sent\n\
-             feedback.json / feedback/\n\
-             \x20                       your feedback and the replies to it, with images\n\
-             operator_messages.json  the official messages the operators sent you\n\
-             \n\
-             Other people's messages are not included. The JSON files are UTF-8, and\n\
-             all times are UTC (RFC 3339).\n"
-        }
+             This archive holds what you chose when you requested it:\n",
+            "Not chosen, so not included:\n",
+            "The files in your messages and your feedback are only described here; the\n\
+             files themselves are not included, so their path is empty (null).\n",
+            "Other people's messages are not included. The JSON files are UTF-8, and\n\
+             all times are UTC (RFC 3339).\n",
+        ),
+    };
+    let parts = readme_parts(locale, options);
+    let mut readme = intro.to_owned();
+    for part in parts.iter().filter(|part| part.chosen) {
+        readme.push_str(&format!("\n{}\n{}", part.name, part.entries));
     }
+    readme.push('\n');
+    if parts.iter().any(|part| !part.chosen) {
+        readme.push_str(left_out);
+        for part in parts.iter().filter(|part| !part.chosen) {
+            readme.push_str(&format!("- {}\n", part.name));
+        }
+        readme.push('\n');
+    }
+    if !options.files && (options.account || options.messages) {
+        readme.push_str(names_only);
+        readme.push('\n');
+    }
+    readme.push_str(outro);
+    readme
+}
+
+fn readme_parts(locale: Locale, options: ExportOptions) -> [ReadmePart; 4] {
+    let [account, messages, files, servers] = match locale {
+        Locale::De => [
+            (
+                "Konto und Profil",
+                "\x20 account.json            dein Konto und Profil, deine Einstellungen,\n\
+                 \x20                         angemeldeten Geräte und Server und die\n\
+                 \x20                         Einladungen, die du erstellt hast\n\
+                 \x20 profile/                dein Profilbild und Banner, wenn du welche\n\
+                 \x20                         hochgeladen hast\n\
+                 \x20 feedback.json           dein Feedback und die Antworten darauf\n\
+                 \x20 operator_messages.json  die offiziellen Nachrichten der Betreiber an dich\n",
+            ),
+            (
+                "Nachrichten",
+                "\x20 messages/servers/       deine Nachrichten in Serverkanälen, je Server und\n\
+                 \x20                         Kanal, auch in Servern, die du verlassen hast\n\
+                 \x20 messages/dms/           deine Direktnachrichten, je Unterhaltung\n\
+                 \x20 reactions.json          deine Reaktionen\n",
+            ),
+            (
+                "Gesendete Dateien",
+                "\x20 files/                  die Dateien, die du gesendet hast\n\
+                 \x20 feedback/               die Bilder zu deinem Feedback\n",
+            ),
+            (
+                "Eigene Server",
+                "\x20 servers/                je Server, der dir gehört: Kategorien, Kanäle und\n\
+                 \x20                         ihr Zugang, Rollen mit Rechten und die\n\
+                 \x20                         Servereinstellungen\n",
+            ),
+        ],
+        Locale::En => [
+            (
+                "Account and profile",
+                "\x20 account.json            your account and profile, your settings, signed-in\n\
+                 \x20                         devices and servers, and the invites you created\n\
+                 \x20 profile/                your profile picture and banner, if you uploaded\n\
+                 \x20                         them\n\
+                 \x20 feedback.json           your feedback and the replies to it\n\
+                 \x20 operator_messages.json  the official messages the operators sent you\n",
+            ),
+            (
+                "Messages",
+                "\x20 messages/servers/       your messages in server channels, per server and\n\
+                 \x20                         channel, also in servers you have left\n\
+                 \x20 messages/dms/           your direct messages, per conversation\n\
+                 \x20 reactions.json          your reactions\n",
+            ),
+            (
+                "Files you sent",
+                "\x20 files/                  the files you sent\n\
+                 \x20 feedback/               the images of your feedback\n",
+            ),
+            (
+                "Servers you own",
+                "\x20 servers/                per server you own: categories, channels and who\n\
+                 \x20                         has access, roles with permissions and the\n\
+                 \x20                         server settings\n",
+            ),
+        ],
+    };
+    [
+        (options.account, account),
+        (options.messages, messages),
+        (options.files, files),
+        (options.servers, servers),
+    ]
+    .map(|(chosen, (name, entries))| ReadmePart {
+        chosen,
+        name,
+        entries,
+    })
 }
 
 #[cfg(test)]
@@ -251,7 +335,7 @@ mod tests {
     #[test]
     fn the_readme_names_every_part_of_the_archive_in_both_languages() {
         for locale in [Locale::De, Locale::En] {
-            let readme = export_readme(locale);
+            let readme = export_readme(locale, ExportOptions::default());
             for part in [
                 "account.json",
                 "profile/",
@@ -262,6 +346,7 @@ mod tests {
                 "feedback.json",
                 "feedback/",
                 "operator_messages.json",
+                "servers/ ",
                 "RFC 3339",
             ] {
                 assert!(readme.contains(part), "{locale:?} {part}");
@@ -271,8 +356,35 @@ mod tests {
                     .lines()
                     .all(|line| !line.starts_with(' ') || line.starts_with("  "))
             );
+            assert!(readme.lines().all(|line| line.chars().count() <= 80));
         }
-        assert!(export_readme(Locale::De).starts_with("Gelabber-Datenexport\n\n"));
-        assert!(export_readme(Locale::En).starts_with("Gelabber data export\n\n"));
+        let readme = |locale| export_readme(locale, ExportOptions::default());
+        assert!(readme(Locale::De).starts_with("Gelabber-Datenexport\n\n"));
+        assert!(readme(Locale::En).starts_with("Gelabber data export\n\n"));
+        assert!(!readme(Locale::De).contains("Nicht ausgewählt"));
+        assert!(!readme(Locale::En).contains("Not chosen"));
+    }
+
+    #[test]
+    fn the_readme_says_what_was_left_out() {
+        let options = ExportOptions {
+            files: false,
+            servers: false,
+            ..ExportOptions::default()
+        };
+        assert!(export_readme(Locale::De, options).contains(
+            "\n\nNicht ausgewählt und deshalb nicht enthalten:\n\
+                 - Gesendete Dateien\n- Eigene Server\n\n\
+                 Von den Dateien in deinen Nachrichten"
+        ));
+        let english = export_readme(Locale::En, options);
+        assert!(
+            english.contains(
+                "\n\nNot chosen, so not included:\n- Files you sent\n- Servers you own\n\n"
+            ),
+            "{english}"
+        );
+        assert!(english.contains("account.json") && english.contains("messages/dms/"));
+        assert!(!english.contains(" files/ ") && !english.contains(" servers/ "));
     }
 }

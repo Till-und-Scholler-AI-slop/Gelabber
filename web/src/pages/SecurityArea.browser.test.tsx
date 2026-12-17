@@ -64,7 +64,11 @@ async function security(sessions: DeviceSession[]) {
   });
   client.setQueryData(signInMethodsKey(USER), WITHOUT_PASSWORD);
   client.setQueryData(sessionsKey(USER), sessions);
-  client.setQueryData(exportKey(USER), { export: null, mail: true });
+  client.setQueryData(exportKey(USER), {
+    export: null,
+    mail: true,
+    max_bytes: 10 * 1024 ** 3,
+  });
   return render(
     <QueryClientProvider client={client}>
       <SignInSection userId={USER} />

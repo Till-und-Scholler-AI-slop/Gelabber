@@ -39,7 +39,7 @@ use crate::password;
 use crate::state::AppState;
 use crate::storage::{ObjectBody, StoreError};
 
-use self::export::ExportView;
+use self::export::{ExportOptions, ExportView, can_request_at, export_columns};
 
 pub fn router() -> Router<AppState> {
     Router::new()
@@ -124,16 +124,15 @@ fn field(name: &'static str, code: &'static str) -> ApiError {
     ApiError::Validation(FieldErrors::from([(name, code)]))
 }
 
-/// `GET` and `POST /api/me/export`: the account's export, if any, and
-/// whether account mail is on (then a mail says when it is ready).
+/// `GET` and `POST /api/me/export`: the account's export, if any, whether
+/// account mail is on (then a mail says when it is ready), and the largest
+/// archive the server builds (`API_EXPORT_MAX_BYTES`).
 #[derive(Debug, Serialize)]
 pub struct ExportResponse {
     pub export: Option<ExportView>,
     pub mail: bool,
+    pub max_bytes: u64,
 }
-
-/// How long a ready export keeps a new request away.
-const EXPORT_INTERVAL_SECS: f64 = 24.0 * 3600.0;
 
 /// The account's data export. A ready one past its retention is no longer
 /// shown; the worker deletes it on its next pass.
@@ -141,60 +140,73 @@ async fn export_status(
     State(state): State<AppState>,
     CurrentUser(user): CurrentUser,
 ) -> Result<Json<ExportResponse>, ApiError> {
-    let export = sqlx::query_as::<_, ExportView>(
-        "SELECT state, requested_at, finished_at, expires_at, size_bytes FROM account_exports \
+    let export = sqlx::query_as::<_, ExportView>(concat!(
+        "SELECT ",
+        export_columns!(),
+        " FROM account_exports \
          WHERE user_id = $1 AND NOT (state = 'ready' AND expires_at <= now())",
-    )
+    ))
     .bind(user.id)
     .fetch_optional(&state.db)
     .await?;
     Ok(Json(ExportResponse {
         export,
         mail: state.mail.is_some(),
+        max_bytes: state.export_max_bytes,
     }))
 }
 
-/// Requests a data export: `202` with it queued. One that is queued or
-/// being built answers `409 export_pending`; a ready one younger than 24 h
-/// answers `429` until then. A failed one, an older one or one past its
-/// retention is replaced, and its archive deleted.
+/// Requests a data export of the parts the body names: `202` with it queued.
+/// Without a body it holds everything, as clients before v0.22 ask for it
+/// (remove in v0.23). One that is queued or being built answers
+/// `409 export_pending`; a ready one younger than 24 h answers `429` until
+/// then. A failed one, an older one or one past its retention is replaced,
+/// and its archive deleted.
 async fn request_export(
     State(state): State<AppState>,
     CurrentUser(user): CurrentUser,
+    body: Option<Body<ExportOptions>>,
 ) -> Result<(StatusCode, Json<ExportResponse>), ApiError> {
+    let options = body.map(|Body(options)| options).unwrap_or_default();
+    if options.is_empty() {
+        return Err(field("options", "required"));
+    }
     let mut tx = state.db.begin().await?;
     // A row that is not replaced is still locked by the conflict, so the
     // read below sees what kept it.
-    let queued = sqlx::query_as::<_, ExportView>(
-        "INSERT INTO account_exports (user_id, state) VALUES ($1, 'pending') \
-         ON CONFLICT (user_id) DO UPDATE SET state = 'pending', requested_at = now(), \
-             attempts = 0, claim = NULL, claimed_until = NULL, finished_at = NULL, \
-             expires_at = NULL, object_key = NULL, size_bytes = NULL \
+    let queued = sqlx::query_as::<_, ExportView>(concat!(
+        "INSERT INTO account_exports (user_id, state, options) VALUES ($1, 'pending', $2) \
+         ON CONFLICT (user_id) DO UPDATE SET state = 'pending', options = excluded.options, \
+             requested_at = now(), attempts = 0, claim = NULL, claimed_until = NULL, \
+             finished_at = NULL, expires_at = NULL, object_key = NULL, size_bytes = NULL, \
+             failure = NULL \
          WHERE account_exports.state = 'failed' \
-            OR (account_exports.state = 'ready' \
-                AND (account_exports.requested_at <= now() - interval '24 hours' \
-                     OR account_exports.expires_at <= now())) \
-         RETURNING state, requested_at, finished_at, expires_at, size_bytes",
-    )
+            OR (account_exports.state = 'ready' AND ",
+        can_request_at!(),
+        " <= now()) RETURNING ",
+        export_columns!(),
+    ))
     .bind(user.id)
+    .bind(sqlx::types::Json(options))
     .fetch_optional(&mut *tx)
     .await?;
     let Some(queued) = queued else {
-        let (current, wait): (String, f64) = sqlx::query_as(
-            "SELECT state, EXTRACT(EPOCH FROM requested_at - now())::float8 + $2 \
-             FROM account_exports WHERE user_id = $1",
-        )
+        // Seconds until a ready one may be replaced; `NULL` while one is built.
+        let wait: Option<f64> = sqlx::query_scalar(concat!(
+            "SELECT CASE WHEN state = 'ready' \
+                    THEN EXTRACT(EPOCH FROM ",
+            can_request_at!(),
+            " - now())::float8 END FROM account_exports WHERE user_id = $1",
+        ))
         .bind(user.id)
-        .bind(EXPORT_INTERVAL_SECS)
         .fetch_one(&mut *tx)
         .await?;
         tx.rollback().await?;
-        return Err(if current == "ready" {
-            ApiError::RateLimited {
+        return Err(match wait {
+            Some(wait) => ApiError::RateLimited {
                 retry_after: wait.ceil().max(1.0) as u64,
-            }
-        } else {
-            ApiError::ExportPending
+            },
+            None => ApiError::ExportPending,
         });
     };
     tx.commit().await?;
@@ -205,6 +217,7 @@ async fn request_export(
         Json(ExportResponse {
             export: Some(queued),
             mail: state.mail.is_some(),
+            max_bytes: state.export_max_bytes,
         }),
     ))
 }

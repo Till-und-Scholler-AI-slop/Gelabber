@@ -25,16 +25,24 @@
 //! its third attempt. An archive that would be larger than
 //! `API_EXPORT_MAX_BYTES` is `failed` at once: the person's files are
 //! summed before the build, and the file refuses to grow past the limit.
+//! The row says which of the two it was ([`Failure`]).
 //!
 //! The archive holds only what the person wrote or owns (layout in
-//! `docs/native/protocol-rest-auth.md`): `README.txt`, `account.json`,
-//! `profile/` images, their own messages per channel under `messages/`,
-//! `reactions.json`, the files they sent under `files/`, and their feedback
-//! with the replies to it in `feedback.json`, its images under `feedback/`
-//! (#542), and the official messages the operators sent them in
-//! `operator_messages.json` (GEL-191). Push endpoints, the password hash,
-//! session tokens, other people's messages and the names of operators are
-//! never part of it.
+//! `docs/native/protocol-rest-auth.md`), and of that what the request chose
+//! ([`ExportOptions`], GEL-331). `README.txt` says which parts those are:
+//!
+//! - **account:** `account.json`, `profile/` images, their feedback with the
+//!   replies to it in `feedback.json`, and the official messages the
+//!   operators sent them in `operator_messages.json` (GEL-191);
+//! - **messages:** their own messages per channel under `messages/` and
+//!   `reactions.json`;
+//! - **files:** the files they sent under `files/` and the images of their
+//!   feedback under `feedback/` (#542);
+//! - **servers:** the servers they own under `servers/`
+//!   ([`crate::servers::export`]).
+//!
+//! Push endpoints, the password hash, session tokens, other people's
+//! messages and the names of operators are never part of it.
 
 use std::collections::HashSet;
 use std::fs::File;
@@ -48,7 +56,7 @@ use axum::body::{Body, Bytes};
 use chrono::{DateTime, Utc};
 use futures_util::StreamExt;
 use serde::ser::{Error as _, SerializeSeq};
-use serde::{Serialize, Serializer};
+use serde::{Deserialize, Serialize, Serializer};
 use serde_json::{Value, json};
 use sqlx::{FromRow, PgPool};
 use tokio::io::AsyncReadExt;
@@ -62,6 +70,7 @@ use crate::avatars::ImageKind;
 use crate::error::ApiError;
 use crate::i18n::{self, Locale};
 use crate::mail::Mail;
+use crate::servers;
 use crate::state::{AppState, Worker};
 use crate::storage::{ObjectStore, StoreError};
 
@@ -76,6 +85,67 @@ const UPLOAD_DEADLINE: Duration = Duration::from_secs(20 * 60);
 /// Bytes read from the archive file per chunk of the upload.
 const CHUNK: usize = 64 * 1024;
 
+/// The parts of the archive a request chose. One it does not name is in.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ExportOptions {
+    pub account: bool,
+    pub messages: bool,
+    pub files: bool,
+    pub servers: bool,
+}
+
+impl Default for ExportOptions {
+    fn default() -> Self {
+        Self {
+            account: true,
+            messages: true,
+            files: true,
+            servers: true,
+        }
+    }
+}
+
+impl ExportOptions {
+    pub fn is_empty(self) -> bool {
+        !(self.account || self.messages || self.files || self.servers)
+    }
+}
+
+/// Why an export is `failed`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, sqlx::Type)]
+#[serde(rename_all = "snake_case")]
+#[sqlx(type_name = "text", rename_all = "snake_case")]
+pub enum Failure {
+    /// The archive would be larger than `API_EXPORT_MAX_BYTES`.
+    TooLarge,
+    /// Every attempt failed.
+    Internal,
+}
+
+/// When a ready export stops keeping a new request away: a day after it was
+/// requested, or when it expires if that is sooner. In queries on
+/// `account_exports`.
+macro_rules! can_request_at {
+    () => {
+        "LEAST(account_exports.requested_at + interval '24 hours', account_exports.expires_at)"
+    };
+}
+pub(super) use can_request_at;
+
+/// The select list that builds an [`ExportView`] from `account_exports`.
+macro_rules! export_columns {
+    () => {
+        concat!(
+            "state, requested_at, finished_at, expires_at, size_bytes, options, failure, \
+             CASE WHEN state = 'ready' THEN ",
+            $crate::account::export::can_request_at!(),
+            " END AS can_request_at"
+        )
+    };
+}
+pub(super) use export_columns;
+
 /// One account's export as its owner sees it (`GET /api/me/export`).
 #[derive(Debug, Clone, Serialize, FromRow)]
 pub struct ExportView {
@@ -84,6 +154,13 @@ pub struct ExportView {
     pub finished_at: Option<DateTime<Utc>>,
     pub expires_at: Option<DateTime<Utc>>,
     pub size_bytes: Option<i64>,
+    #[sqlx(json)]
+    pub options: ExportOptions,
+    /// Why it is `failed`; `null` otherwise, and for a failure from before
+    /// v0.22.
+    pub failure: Option<Failure>,
+    /// While it is `ready`: from when on a new one can be requested.
+    pub can_request_at: Option<DateTime<Utc>>,
 }
 
 /// Starts the export worker once per process (see the module comment).
@@ -146,7 +223,7 @@ pub async fn sweep(state: &AppState) -> Result<u64, ApiError> {
 /// Claims and builds one queued export. `false` when there was none.
 pub async fn run_once(state: &AppState) -> Result<bool, ApiError> {
     let claim = Uuid::new_v4();
-    let claimed: Option<(Uuid, i32)> = sqlx::query_as(
+    let claimed: Option<(Uuid, i32, sqlx::types::Json<ExportOptions>)> = sqlx::query_as(
         "UPDATE account_exports SET state = 'running', claim = $1, \
                 claimed_until = now() + interval '30 minutes', attempts = attempts + 1 \
          WHERE user_id = (SELECT e.user_id FROM account_exports e JOIN users u ON u.id = e.user_id \
@@ -154,25 +231,30 @@ pub async fn run_once(state: &AppState) -> Result<bool, ApiError> {
                             AND (e.state = 'pending' \
                                  OR (e.state = 'running' AND e.claimed_until < now())) \
                           ORDER BY e.requested_at FOR UPDATE OF e SKIP LOCKED LIMIT 1) \
-         RETURNING user_id, attempts",
+         RETURNING user_id, attempts, options",
     )
     .bind(claim)
     .fetch_optional(&state.db)
     .await?;
-    let Some((user_id, attempts)) = claimed else {
+    let Some((user_id, attempts, sqlx::types::Json(options))) = claimed else {
         return Ok(false);
     };
     if attempts > ATTEMPTS {
-        give_up(&state.db, user_id, claim).await?;
+        give_up(&state.db, user_id, claim, Failure::Internal).await?;
         warn!(%user_id, attempts, "data export failed");
         return Ok(true);
     }
 
     let max = state.export_max_bytes;
     let archive = TempFile::new();
-    let built = match sent_bytes(&state.db, user_id).await {
+    let files = if options.files {
+        sent_bytes(&state.db, user_id).await
+    } else {
+        Ok(0)
+    };
+    let built = match files {
         Ok(files) if files > max => Ok(None),
-        Ok(_) => build(state, user_id, archive.path().to_owned(), max).await,
+        Ok(_) => build(state, user_id, options, archive.path().to_owned(), max).await,
         Err(err) => Err(err),
     };
     let result = match built {
@@ -180,7 +262,7 @@ pub async fn run_once(state: &AppState) -> Result<bool, ApiError> {
         Ok(None) => {
             drop(archive);
             // Another attempt would end the same way.
-            give_up(&state.db, user_id, claim).await?;
+            give_up(&state.db, user_id, claim, Failure::TooLarge).await?;
             warn!(%user_id, max, "data export larger than API_EXPORT_MAX_BYTES, failed");
             return Ok(true);
         }
@@ -190,7 +272,7 @@ pub async fn run_once(state: &AppState) -> Result<bool, ApiError> {
     if let Err(err) = result {
         warn!(error = ?err, %user_id, attempts, "data export attempt failed");
         if attempts >= ATTEMPTS {
-            give_up(&state.db, user_id, claim).await?;
+            give_up(&state.db, user_id, claim, Failure::Internal).await?;
         } else {
             // Tried again once the short claim below runs out.
             sqlx::query(
@@ -208,7 +290,7 @@ pub async fn run_once(state: &AppState) -> Result<bool, ApiError> {
 }
 
 /// The bytes of the files the person sent and of their feedback images,
-/// all of which go into the archive.
+/// all of which go into an archive with files.
 async fn sent_bytes(db: &PgPool, user_id: Uuid) -> Result<u64, ApiError> {
     let sum: i64 = sqlx::query_scalar(
         "SELECT (SELECT COALESCE(SUM(a.size_bytes), 0) \
@@ -223,14 +305,20 @@ async fn sent_bytes(db: &PgPool, user_id: Uuid) -> Result<u64, ApiError> {
     Ok(u64::try_from(sum).unwrap_or(0))
 }
 
-async fn give_up(db: &PgPool, user_id: Uuid, claim: Uuid) -> Result<(), ApiError> {
+async fn give_up(
+    db: &PgPool,
+    user_id: Uuid,
+    claim: Uuid,
+    failure: Failure,
+) -> Result<(), ApiError> {
     sqlx::query(
         "UPDATE account_exports SET state = 'failed', claim = NULL, claimed_until = NULL, \
-                finished_at = now() \
+                finished_at = now(), failure = $3 \
          WHERE user_id = $1 AND claim = $2",
     )
     .bind(user_id)
     .bind(claim)
+    .bind(failure)
     .execute(db)
     .await?;
     Ok(())
@@ -333,11 +421,12 @@ impl Drop for TempFile {
     }
 }
 
-/// Writes the archive of `user_id` to `path` and returns its size, or
-/// `None` when it would be larger than `max` bytes.
+/// Writes the archive of `user_id` with the parts in `options` to `path` and
+/// returns its size, or `None` when it would be larger than `max` bytes.
 async fn build(
     state: &AppState,
     user_id: Uuid,
+    options: ExportOptions,
     path: PathBuf,
     max: u64,
 ) -> Result<Option<u64>, ApiError> {
@@ -358,6 +447,7 @@ async fn build(
             store,
             handle,
             user_id,
+            options,
         };
         let written = archive.write_all().and_then(|()| {
             archive
@@ -428,6 +518,7 @@ struct Archive {
     store: ObjectStore,
     handle: Handle,
     user_id: Uuid,
+    options: ExportOptions,
 }
 
 #[derive(FromRow)]
@@ -607,20 +698,61 @@ impl Archive {
     }
 
     fn write_all(&mut self) -> Result<(), ApiError> {
-        let account = self.account()?;
-        self.bytes(
-            "README.txt",
-            i18n::account::export_readme(account).as_bytes(),
-        )?;
-        self.messages()?;
-        self.reactions()?;
-        self.feedback()?;
-        self.operator_messages()?;
+        self.readme()?;
+        // The images first: `feedback.json` names those that were copied.
+        let images = if self.options.files {
+            self.feedback_images()?
+        } else {
+            HashSet::new()
+        };
+        if self.options.account {
+            self.account()?;
+            self.feedback(&images)?;
+            self.operator_messages()?;
+        }
+        if self.options.messages || self.options.files {
+            self.channels()?;
+        }
+        if self.options.messages {
+            self.reactions()?;
+        }
+        if self.options.servers {
+            self.owned_servers()?;
+        }
         Ok(())
     }
 
-    /// `account.json` and `profile/`; returns the account's language.
-    fn account(&mut self) -> Result<Locale, ApiError> {
+    /// `README.txt`, in the account's language.
+    fn readme(&mut self) -> Result<(), ApiError> {
+        let locale: Locale = self.wait(
+            sqlx::query_scalar("SELECT locale FROM users WHERE id = $1")
+                .bind(self.user_id)
+                .fetch_one(&self.db),
+        )?;
+        let readme = i18n::account::export_readme(locale, self.options);
+        self.bytes("README.txt", readme.as_bytes())
+    }
+
+    /// `servers/{id}.json`: the layout, roles and settings of every server
+    /// the person owns.
+    fn owned_servers(&mut self) -> Result<(), ApiError> {
+        let db = self.db.clone();
+        let ids = self
+            .handle
+            .block_on(servers::export::owned_by(&db, self.user_id))?;
+        for id in ids {
+            let server = self
+                .handle
+                .block_on(servers::export::load(&db, self.user_id, id))?;
+            if let Some(server) = server {
+                self.json(&format!("servers/{id}.json"), &server)?;
+            }
+        }
+        Ok(())
+    }
+
+    /// `account.json` and `profile/`.
+    fn account(&mut self) -> Result<(), ApiError> {
         let user_id = self.user_id;
         let db = self.db.clone();
         let row: AccountRow = self.wait(
@@ -763,12 +895,12 @@ impl Archive {
             let extension = image_extension(&content_type);
             self.bytes(&format!("profile/{name}.{extension}"), &bytes)?;
         }
-        Ok(row.locale)
+        Ok(())
     }
 
-    /// One file per channel the person wrote in, with their messages and
-    /// the files they sent with them.
-    fn messages(&mut self) -> Result<(), ApiError> {
+    /// Every channel the person wrote in: the files they sent there and one
+    /// entry with their messages, each if the request chose it.
+    fn channels(&mut self) -> Result<(), ApiError> {
         let user_id = self.user_id;
         let db = self.db.clone();
         let channels: Vec<Uuid> = self.wait(
@@ -779,6 +911,15 @@ impl Archive {
             .fetch_all(&db),
         )?;
         for channel_id in channels {
+            // The files first: the ZIP writes one entry at a time.
+            let copied = if self.options.files {
+                self.channel_files(channel_id)?
+            } else {
+                HashSet::new()
+            };
+            if !self.options.messages {
+                continue;
+            }
             let channel: Option<ChannelRow> = self.wait(
                 sqlx::query_as(
                     "SELECT c.id, c.name, c.kind, s.id AS server_id, s.name AS server_name, \
@@ -799,8 +940,6 @@ impl Archive {
             let Some(channel) = channel else {
                 continue;
             };
-            // The files first: the ZIP writes one entry at a time.
-            let copied = self.channel_files(channel_id)?;
             let server = channel
                 .server_id
                 .zip(channel.server_name)
@@ -886,9 +1025,20 @@ impl Archive {
         self.json_stream("reactions.json", &reactions)
     }
 
-    /// `feedback/` with the images of the person's feedback, then
-    /// `feedback.json` with the entries and the replies to them.
-    fn feedback(&mut self) -> Result<(), ApiError> {
+    /// `feedback.json`: the person's feedback and the replies to it.
+    fn feedback(&mut self, copied: &HashSet<Uuid>) -> Result<(), ApiError> {
+        let entries = FeedbackPages {
+            db: self.db.clone(),
+            handle: self.handle.clone(),
+            user_id: self.user_id,
+            copied,
+        };
+        self.json_stream("feedback.json", &entries)
+    }
+
+    /// Copies the images of the person's feedback into `feedback/`; returns
+    /// the ids of the entries whose image was still stored.
+    fn feedback_images(&mut self) -> Result<HashSet<Uuid>, ApiError> {
         let user_id = self.user_id;
         let db = self.db.clone();
         let mut copied = HashSet::new();
@@ -923,13 +1073,7 @@ impl Archive {
                 break;
             }
         }
-        let entries = FeedbackPages {
-            db: self.db.clone(),
-            handle: self.handle.clone(),
-            user_id,
-            copied: &copied,
-        };
-        self.json_stream("feedback.json", &entries)
+        Ok(copied)
     }
 
     /// `operator_messages.json`: the official messages the operators sent
