@@ -68,8 +68,8 @@ impl Client {
         self.mark_target_read_then(op.into(), target, |_| None);
     }
 
-    /// `done` gets the rows the answer moved and returns the notice to
-    /// show.
+    /// `done` gets the answered rows before they are applied and returns
+    /// the notice to show.
     fn mark_target_read_then(
         &self,
         op: String,
@@ -348,7 +348,8 @@ impl Client {
 
 /// The read positions a mark read moved away from (GEL-225): each answered
 /// row's position as `before` held it, or none when the account joined
-/// the conversation since. One `before` lacks is left as it is.
+/// the conversation since. A conversation `before` has no row for is left
+/// out.
 fn moved_from(before: &HashMap<Uuid, ReadState>, after: &[ReadState]) -> Vec<ReadPosition> {
     after
         .iter()

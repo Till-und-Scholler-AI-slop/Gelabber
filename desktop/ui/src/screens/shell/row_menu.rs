@@ -436,7 +436,7 @@ fn confirmation(
 
 /// What marking `target` read says once it went through, with
 /// "Rückgängig" (GEL-225).
-pub(crate) fn marked_read(target: &Target) -> String {
+fn marked_read(target: &Target) -> String {
     if target.all_dms {
         notifications::done_all_dms_read().into()
     } else {
