@@ -8,7 +8,6 @@ import { IconButton, type IconButtonProps } from "./IconButton.tsx";
 import { useCopied } from "./useCopied.ts";
 import "./ui.css";
 
-/** The copy icon, for a moment after copying a check. */
 function CopyMark({ copied, size }: { copied: boolean; size: number }) {
   return (
     <span className="ui-copy-icon" data-copied={copied} aria-hidden="true">
@@ -88,7 +87,6 @@ export function CopyButton({
   );
 }
 
-/** A {@link CopyButton} with only its icon. */
 export function CopyIconButton({
   onCopy,
   ...button

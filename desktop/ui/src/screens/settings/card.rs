@@ -78,7 +78,6 @@ const STATUS: TextStyle = text::BODY;
 const ABOUT_HEAD: TextStyle = TextStyle::new(11.0, 650.0, 1.5).tracking(0.6 / 11.0);
 const ABOUT: TextStyle = TextStyle::new(14.0, 400.0, 1.45);
 
-/// What [`paint_card`] laid out.
 pub struct PaintedCard {
     pub height: f32,
     /// The line "@lena" under the name.

@@ -33,7 +33,6 @@ pub(crate) fn input<'t>(
         .unwrap_or_else(|| panic!("no input {label:?}"))
 }
 
-/// What stands in the input labelled `label`.
 pub(crate) fn value(harness: &egui_kittest::Harness<'_, crate::Launcher>, label: &str) -> String {
     let node = input(harness, label);
     node.accesskit_node().value().unwrap_or_default()

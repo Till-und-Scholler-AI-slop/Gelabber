@@ -129,7 +129,6 @@ async fn without_one_the_account_gets_one_from_its_name_to_replace(pool: PgPool)
     let digits = username.strip_prefix("lena.mueller").expect(&username);
     assert!(digits.parse::<u32>().is_ok(), "{username}");
 
-    // Keeping it answers the question for good.
     let user = keep(&mut client).await;
     assert_eq!(user["username"], username.as_str());
     assert_eq!(user["username_chosen"], true);

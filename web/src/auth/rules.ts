@@ -438,7 +438,6 @@ function labelled(field: string, sentence: LabelSentence): string {
   return translate(auth, sentence, { label: translate(auth, key) });
 }
 
-/** What a username's codes say in words of their own. */
 const USERNAME_ERROR = {
   required: "fieldError.usernameRequired",
   too_short: "fieldError.usernameTooShort",

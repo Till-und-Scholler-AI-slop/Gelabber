@@ -142,7 +142,6 @@ fn card(ui: &mut Ui, app: &mut AppCtx, person: &CardPerson, presence: Presence) 
     }
 }
 
-/// The copy button's side.
 const COPY: f32 = 24.0;
 
 const PRIMARY: TextStyle = TextStyle::new(14.0, 650.0, 1.5);

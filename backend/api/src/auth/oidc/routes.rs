@@ -655,7 +655,6 @@ pub struct CompleteBody {
     pub token: String,
     #[serde(default)]
     pub name: String,
-    /// As at registration.
     #[serde(default)]
     pub username: Option<String>,
     /// The desktop app's PKCE verifier; the browser leaves it out.

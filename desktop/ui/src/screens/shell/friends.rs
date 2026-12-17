@@ -316,7 +316,6 @@ fn pending_rows(ui: &mut Ui, app: &mut AppCtx, list: &FriendList, width: f32) {
 
 #[derive(Clone, Default)]
 struct AddForm {
-    /// A username or a friend code.
     typed: String,
     /// The field's error, from the last answer.
     error: Option<String>,
@@ -407,7 +406,6 @@ fn add_friend(ui: &mut Ui, app: &mut AppCtx, width: f32) {
     ui.data_mut(|d| d.insert_temp(add_id(), form));
 }
 
-/// The field's line for a refused code or username.
 fn typed_error(error: &gelabber_client::ApiError) -> Option<String> {
     let gelabber_client::ApiError::Api { fields, .. } = error else {
         return None;

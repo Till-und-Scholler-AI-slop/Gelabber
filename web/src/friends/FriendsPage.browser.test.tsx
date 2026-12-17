@@ -122,7 +122,6 @@ describe("sending a friend request", () => {
     await page.getByRole("button", { name: "Anfrage senden" }).click();
   }
 
-  // GEL-269: one field for both.
   it("asks by username, or by code when a dash or space is in it", async () => {
     vi.mocked(sendRequest).mockResolvedValue({
       status: "pending",

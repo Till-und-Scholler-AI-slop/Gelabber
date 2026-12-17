@@ -66,7 +66,6 @@ export type LogoutResponse = {
 export type ProfilePatch = {
   name?: string;
   username?: string;
-  /** Keeps the generated username. */
   username_chosen?: true;
   /** Empty string clears the avatar. */
   avatar_url?: string;

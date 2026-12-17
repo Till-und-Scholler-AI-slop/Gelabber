@@ -179,7 +179,6 @@ pub struct ProfilePatch {
     pub name: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub username: Option<String>,
-    /// `true` keeps a generated username.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub username_chosen: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]

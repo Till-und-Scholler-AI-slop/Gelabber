@@ -23,7 +23,6 @@ pub const HOLD_DAYS: i32 = 30;
 pub const CHANGES: usize = 2;
 pub const CHANGE_DAYS: i64 = 7;
 
-/// The unique index of `users.username`, as a violation names it.
 const UNIQUE: &str = "users_username_key";
 
 /// `422` with `username: taken`: another account has it, or gave it up less

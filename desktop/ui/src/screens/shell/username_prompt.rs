@@ -20,7 +20,6 @@ use crate::widgets::{Button, Modal, TextField, modal};
 
 #[derive(Default)]
 pub struct State {
-    /// Whose username it asks for.
     account: Option<Uuid>,
     open: bool,
     typed: String,

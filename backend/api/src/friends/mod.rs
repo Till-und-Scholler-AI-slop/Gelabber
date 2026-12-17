@@ -202,7 +202,6 @@ fn refused(field: &'static str, code: &'static str) -> ApiError {
     ApiError::Validation(FieldErrors::from([(field, code)]))
 }
 
-/// A field of the body, unless it is missing or blank.
 fn given(field: Option<&str>) -> Option<&str> {
     field.map(str::trim).filter(|value| !value.is_empty())
 }

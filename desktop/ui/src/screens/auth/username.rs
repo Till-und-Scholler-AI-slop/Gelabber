@@ -18,7 +18,6 @@ pub struct Username {
 }
 
 impl Username {
-    /// The name changed: the suggestion follows it.
     pub fn follow(&mut self, name: &str, errors: &mut FormErrors) {
         if !self.edited {
             self.text = suggest(name);
