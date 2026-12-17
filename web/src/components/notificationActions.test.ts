@@ -80,20 +80,34 @@ describe("notification choices", () => {
     expect(MUTES.map((mute) => mute.short)).toEqual([
       "15 Min.",
       "1 Std.",
+      "3 Std.",
       "8 Std.",
       "24 Std.",
+      "3 Tage",
       "Bis zum Einschalten",
     ]);
     expect(MUTES.map((mute) => mute.minutes)).toEqual([
       15,
       60,
+      180,
       480,
       1440,
+      4320,
       undefined,
     ]);
     setLocale("en", { persist: false });
     expect(MUTES[0].label).toBe("15 minutes");
-    expect(MUTES[4].short).toBe("Until turned on");
+    expect(MUTES[6].short).toBe("Until turned on");
+    // The presence API's names for the same lengths (GEL-199).
+    expect(MUTES.map((mute) => mute.duration)).toEqual([
+      "15m",
+      "1h",
+      "3h",
+      "8h",
+      "24h",
+      "3d",
+      "forever",
+    ]);
     expect(LEVELS.map((row) => row.label)).toEqual([
       "All messages",
       "Only @mentions",

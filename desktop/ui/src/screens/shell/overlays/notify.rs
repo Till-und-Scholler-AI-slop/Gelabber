@@ -8,8 +8,8 @@
 use chrono::{DateTime, Datelike, Local, Utc};
 use egui::{Rect, Sense, Stroke, StrokeKind, Ui, UiBuilder, Vec2, pos2};
 use gelabber_client::{
-    ChannelKind, NotificationLevel, NotificationSetting, NotificationSettingBody, OpState,
-    ReadScope, ReadTarget, SettingScope, SettingTarget,
+    ChannelKind, ModeDuration, NotificationLevel, NotificationSetting, NotificationSettingBody,
+    OpState, ReadScope, ReadTarget, SettingScope, SettingTarget,
 };
 use gelabber_i18n::{Locale, Text, intl, notifications as texts, shell};
 use uuid::Uuid;
@@ -145,21 +145,35 @@ fn failure_text(e: &gelabber_client::ApiError) -> &'static str {
 
 /// `MUTES` of notificationActions.ts: the length, its short form for the
 /// dialog's row of chips, and the minutes (none: until turned back on).
-pub(crate) const MUTES: [(Text, Text, Option<i64>); 5] = [
-    (
-        texts::mute_quarter_hour,
-        texts::mute_quarter_hour_short,
-        Some(15),
-    ),
-    (texts::mute_hour, texts::mute_hour_short, Some(60)),
-    (
-        texts::mute_eight_hours,
-        texts::mute_eight_hours_short,
-        Some(8 * 60),
-    ),
-    (texts::mute_day, texts::mute_day_short, Some(24 * 60)),
-    (texts::mute_forever, texts::mute_forever_short, None),
+/// The presence modes offer the same lengths (GEL-199).
+pub(crate) const MUTES: [(Text, Text, Option<i64>); 7] = [
+    mute(ModeDuration::QuarterHour),
+    mute(ModeDuration::Hour),
+    mute(ModeDuration::ThreeHours),
+    mute(ModeDuration::EightHours),
+    mute(ModeDuration::Day),
+    mute(ModeDuration::ThreeDays),
+    mute(ModeDuration::Forever),
 ];
+
+/// A length's name, its short form and its minutes.
+const fn mute(duration: ModeDuration) -> (Text, Text, Option<i64>) {
+    let (name, short): (Text, Text) = match duration {
+        ModeDuration::QuarterHour => (texts::mute_quarter_hour, texts::mute_quarter_hour_short),
+        ModeDuration::Hour => (texts::mute_hour, texts::mute_hour_short),
+        ModeDuration::ThreeHours => (texts::mute_three_hours, texts::mute_three_hours_short),
+        ModeDuration::EightHours => (texts::mute_eight_hours, texts::mute_eight_hours_short),
+        ModeDuration::Day => (texts::mute_day, texts::mute_day_short),
+        ModeDuration::ThreeDays => (texts::mute_three_days, texts::mute_three_days_short),
+        ModeDuration::Forever => (texts::mute_forever, texts::mute_forever_short),
+    };
+    (name, short, duration.minutes())
+}
+
+/// A presence mode's length, in the words of a mute.
+pub(crate) fn duration_name(duration: ModeDuration) -> &'static str {
+    (mute(duration).0)()
+}
 
 pub(crate) const LEVELS: [(NotificationLevel, Text, Text); 3] = [
     (
@@ -1595,8 +1609,8 @@ mod tests {
     }
 
     /// The real dialog's mute chips as the web's wrapping row lays them
-    /// out (GEL-39): the four lengths share the first line, and "Bis zum
-    /// Einschalten" (GEL-195), too long to join them, fills the next.
+    /// out (GEL-39): the lengths up to 24 hours share the first line;
+    /// "3 Tage" and "Bis zum Einschalten" (GEL-195, GEL-199) fill the next.
     /// `a_shared_line_never_wraps_its_last_item` proves the cap in
     /// `shared_line`.
     #[test]
@@ -1608,22 +1622,23 @@ mod tests {
         click(&mut harness, "Benachrichtigungen für #allgemein");
         wait_for_label(&mut harness, "15 Minuten");
         harness.run_steps(4);
-        let chips: Vec<egui::Rect> = [
-            "15 Minuten",
-            "1 Stunde",
-            "8 Stunden",
-            "24 Stunden",
-            "Bis ich es wieder einschalte",
-        ]
-        .iter()
-        .map(|l| harness.get_by_label(l).rect())
-        .collect();
-        for chip in &chips[..4] {
-            assert!((chip.min.y - chips[0].min.y).abs() < 0.5, "{chips:?}");
+        let chips: Vec<egui::Rect> = super::MUTES
+            .iter()
+            .map(|(label, ..)| harness.get_by_label(label()).rect())
+            .collect();
+        // 15 Min. to 24 Std. on the first line, 3 Tage and "Bis zum
+        // Einschalten" on the second (GEL-199); each line fills the width.
+        let (top, bottom) = chips.split_at(5);
+        for chip in top {
+            assert!((chip.min.y - top[0].min.y).abs() < 0.5, "{chips:?}");
         }
-        let (first, last, forever) = (chips[0], chips[3], chips[4]);
-        assert!((forever.min.y - first.max.y - 8.0).abs() < 0.5, "{chips:?}");
-        assert!((forever.left() - first.left()).abs() < 0.5, "{chips:?}");
-        assert!((forever.right() - last.right()).abs() < 0.5, "{chips:?}");
+        for chip in bottom {
+            assert!((chip.min.y - top[0].max.y - 8.0).abs() < 0.5, "{chips:?}");
+        }
+        for line in [top, bottom] {
+            let (first, last) = (line[0], line[line.len() - 1]);
+            assert!((first.left() - top[0].left()).abs() < 0.5, "{chips:?}");
+            assert!((last.right() - top[4].right()).abs() < 0.5, "{chips:?}");
+        }
     }
 }

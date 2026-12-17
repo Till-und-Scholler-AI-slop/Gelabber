@@ -126,10 +126,14 @@ crate::strings! {
     mute_quarter_hour_short = "15 Min." | "15 min";
     mute_hour = "1 Stunde" | "1 hour";
     mute_hour_short = "1 Std." | "1 hr";
+    mute_three_hours = "3 Stunden" | "3 hours";
+    mute_three_hours_short = "3 Std." | "3 hrs";
     mute_eight_hours = "8 Stunden" | "8 hours";
     mute_eight_hours_short = "8 Std." | "8 hrs";
     mute_day = "24 Stunden" | "24 hours";
     mute_day_short = "24 Std." | "24 hrs";
+    mute_three_days = "3 Tage" | "3 days";
+    mute_three_days_short = "3 Tage" | "3 days";
     mute_forever = "Bis ich es wieder einschalte" | "Until I turn it back on";
     mute_forever_short = "Bis zum Einschalten" | "Until turned on";
 

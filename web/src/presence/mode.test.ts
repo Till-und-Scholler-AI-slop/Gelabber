@@ -97,6 +97,31 @@ describe("manual presence", () => {
     expect(usePresenceMode.getState().until).toBe("2099-01-01T08:00:00Z");
   });
 
+  // GEL-199: the lengths a mute offers, the end shown at once.
+  it("ends a new length where the server will", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(NOW);
+    try {
+      for (const [duration, minutes] of [
+        ["15m", 15],
+        ["3h", 180],
+        ["3d", 4320],
+      ] as const) {
+        request.mockReturnValueOnce(new Promise(() => {}));
+        void setPresenceMode("dnd", duration);
+        expect(usePresenceMode.getState().until).toBe(
+          new Date(NOW + minutes * 60_000).toISOString(),
+        );
+        expect(request).toHaveBeenLastCalledWith("/me/presence", {
+          method: "PUT",
+          body: { mode: "dnd", duration },
+        });
+      }
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("goes back to what was there when saving fails", async () => {
     request.mockResolvedValueOnce({ mode: "invisible", until: null });
     await setPresenceMode("invisible");
