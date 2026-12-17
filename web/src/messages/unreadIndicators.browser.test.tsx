@@ -6,6 +6,7 @@ import { afterEach, beforeEach, expect, it } from "vitest";
 import { render } from "vitest-browser-react";
 
 import { scopeGeneration } from "../auth/scope.ts";
+import { friendKeys } from "../friends/queries.ts";
 import { useSession } from "../auth/store.ts";
 import { useMediaSettings } from "../voice/settings.ts";
 import { readKey, type ReadState } from "./readState.ts";
@@ -114,5 +115,36 @@ it("names the shown channel and its server behind the unread mark", async () => 
     .toBe("(2) #hausaufgaben · Lerngruppe – Gelabber");
   // A page that names no place leaves the app's name with its mark.
   await show();
+  await expect.poll(() => document.title).toBe("(2) Gelabber");
+});
+
+// GEL-242: requests that wait for an answer count as direct messages do.
+it("counts the requests that wait in the title", async () => {
+  const generation = scopeGeneration();
+  const person = (id: string) => ({ id, name: id, avatar_url: null });
+  const client = new QueryClient();
+  client.setQueryData(readKey({ userId: "lena", generation }), []);
+  client.setQueryData(friendKeys.list("lena", generation), {
+    friends: [],
+    incoming: [{ user: person("ada"), created_at: "2026-01-01T00:00:00Z" }],
+    outgoing: [],
+  });
+  client.setQueryData(friendKeys.requests("lena", generation), [
+    {
+      id: "r1",
+      kind: "dm",
+      created_at: "2026-01-01T00:00:00Z",
+      peer: person("bo"),
+    },
+  ]);
+  function Shell() {
+    useUnreadIndicators();
+    return null;
+  }
+  await render(
+    <QueryClientProvider client={client}>
+      <Shell />
+    </QueryClientProvider>,
+  );
   await expect.poll(() => document.title).toBe("(2) Gelabber");
 });

@@ -2,6 +2,7 @@
 
 import { create } from "zustand";
 
+import type { RequestNotice } from "../friends/notices.ts";
 import {
   MENTION_HOLD_MS,
   TOAST_HOLD_MS,
@@ -34,6 +35,9 @@ export type MessageToast = {
   /** Someone went live (liveNotices.ts): who, in which voice channel. Only
    * Lives in channels I may join get a notice. */
   live?: { userId: string; voice: string };
+  /** A friend or message request, or the acceptance of one (GEL-242):
+   * `preview` says it, and the popup offers to accept or view it. */
+  request?: RequestNotice;
   count: number;
   at: number;
 };

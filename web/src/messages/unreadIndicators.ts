@@ -4,6 +4,7 @@
 import { useEffect } from "react";
 import { create } from "zustand";
 
+import { usePendingRequestCount } from "../friends/queries.ts";
 import { useOperatorUnread } from "../operatorMessages/queries.ts";
 import { useMediaSettings } from "../voice/settings.ts";
 import { outsideBadgeOf, sumBadges } from "./notifyLevel.ts";
@@ -156,10 +157,11 @@ export function useUnreadIndicators(): void {
   const dot = useMediaSettings((settings) => settings.unreadDot);
   const place = usePlace((state) => state.place);
   const mark = unreadMark(data ?? [], reading, now, dot);
-  // Unread official messages count as direct messages (GEL-191).
-  const official = useOperatorUnread();
-  const count = mark.count + official;
-  const any = mark.any || official > 0;
+  // Unread official messages count as direct messages (GEL-191), and so
+  // do the requests that wait for an answer (GEL-242).
+  const waiting = useOperatorUnread() + usePendingRequestCount();
+  const count = mark.count + waiting;
+  const any = mark.any || waiting > 0;
   useEffect(() => {
     document.title = titleWith(place, { count, any });
   }, [place, count, any]);

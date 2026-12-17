@@ -27,6 +27,7 @@ import { useUserId } from "../auth/scope.ts";
 import { useDirectoryStatus } from "../discover/queries.ts";
 import { lastDmStillListed } from "../dms/open.ts";
 import { prefetchDms, useDms } from "../dms/queries.ts";
+import { usePendingRequestCount } from "../friends/queries.ts";
 import { focusAfterLeave, railDms, type RailDm } from "../dms/railDms.ts";
 import type { DirectMessage } from "../dms/types.ts";
 import { badgeSeen } from "../messages/badgeEntrance.ts";
@@ -502,6 +503,7 @@ function HomeTile({
 }) {
   const t = useT(shell);
   const unreadId = useId();
+  const requestsId = useId();
   const client = useQueryClient();
   const userId = useUserId();
   const byUser = useLastDm((state) => state.byUser);
@@ -509,6 +511,8 @@ function HomeTile({
   const { data: dms } = useDms();
   const openId = lastDmStillListed(remembered, dms) ? remembered : null;
   const badge = useBadge({ dms: true, except });
+  // Requests that wait count on the button too (GEL-242).
+  const requests = usePendingRequestCount();
   const drawer = useNavigationDrawer();
   // Its name in the rail's tooltip, as the tiles' (GEL-508).
   const tip = useNameTip();
@@ -529,7 +533,7 @@ function HomeTile({
         state={drawer.keepOpen}
         replace={drawer.open}
         aria-label={t("rail.dms")}
-        aria-describedby={unreadId}
+        aria-describedby={`${unreadId} ${requestsId}`}
         aria-current={active ? "page" : undefined}
         onMouseEnter={() => {
           if (userId) prefetchDms(client, userId);
@@ -551,12 +555,24 @@ function HomeTile({
         className={[
           "relative server-home-link",
           active ? "is-active" : "",
-          badge.count > 0 || badge.dot ? "is-unread" : "",
+          badge.count > 0 || badge.dot || requests > 0 ? "is-unread" : "",
         ].join(" ")}
         {...trigger}
       >
         <ChatIcon size={27} />
-        <UnreadBadge id={unreadId} dms except={except} rail showDot={false} />
+        <UnreadBadge
+          id={unreadId}
+          dms
+          except={except}
+          rail
+          showDot={false}
+          plus={requests}
+        />
+        {requests > 0 ? (
+          <span id={requestsId} className="sr-only">
+            {t("rail.requests", { count: requests })}
+          </span>
+        ) : null}
       </Link>
       {tip.node}
       {menu.open ? (

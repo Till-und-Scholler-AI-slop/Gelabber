@@ -1216,6 +1216,25 @@
     /* Under the close button, as far from the edge as the avatar. */
     margin-right: calc(var(--lr-space-3) - var(--lr-space-10));
   }
+  /* A friend or message request (GEL-242): no link over the card, its
+     own buttons under the text. */
+  .ui-message-toast__body {
+    display: flex;
+    flex: 1;
+    flex-direction: column;
+    gap: 2px;
+    min-width: 0;
+  }
+  .ui-message-toast__request {
+    font: var(--lr-type-body);
+    color: var(--lr-text);
+  }
+  .ui-message-toast__actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--lr-space-2);
+    margin-top: var(--lr-space-2);
+  }
   .ui-message-toast__close {
     position: absolute;
     top: 6px;
