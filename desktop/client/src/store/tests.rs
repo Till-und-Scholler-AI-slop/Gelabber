@@ -1927,3 +1927,39 @@ fn member_groups_list_online_members_under_their_role_shown_apart() {
         ]
     );
 }
+
+/// GEL-242: the requests that wait for an answer count outside the window
+/// (tray, title, launcher), one each: incoming friend requests and message
+/// requests. Sent friend requests wait for someone else and do not.
+#[test]
+fn pending_requests_count_outside_the_window() {
+    let now = chrono::Utc::now();
+    let person = |n: u128| serde_json::json!({"id": id(n), "name": "Jonas", "avatar_url": null});
+    let mut s = State::default();
+    assert_eq!(s.pending_requests(), 0);
+    s.friends = Some(
+        serde_json::from_value(serde_json::json!({
+            "friends": [],
+            "incoming": [{"user": person(1), "created_at": now}],
+            "outgoing": [{"user": person(2), "created_at": now}],
+        }))
+        .unwrap(),
+    );
+    s.dm_requests = Some(
+        serde_json::from_value(serde_json::json!([
+            {"id": id(10), "kind": "dm", "created_at": now, "peer": person(3),
+             "request": {"incoming": true, "remaining": 0}},
+            {"id": id(11), "kind": "dm", "created_at": now, "peer": person(4),
+             "request": {"incoming": true, "remaining": 0}},
+        ]))
+        .unwrap(),
+    );
+    assert_eq!(s.pending_requests(), 3);
+    assert_eq!(
+        s.outside_badge(None, now),
+        Badge {
+            count: 3,
+            dot: false
+        }
+    );
+}

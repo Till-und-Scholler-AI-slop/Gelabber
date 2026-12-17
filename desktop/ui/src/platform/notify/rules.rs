@@ -5,7 +5,10 @@
 use std::collections::{HashMap, HashSet, VecDeque};
 
 use chrono::{DateTime, Utc};
-use gelabber_client::{NotificationLevel, NotificationSetting, ReadState, SettingScope};
+use gelabber_client::store::RequestKind;
+use gelabber_client::{
+    NotificationLevel, NotificationSetting, ReadState, RequestEvent, SettingScope,
+};
 use uuid::Uuid;
 
 /// Level and mute of a conversation, from its unread row or its settings.
@@ -271,6 +274,16 @@ pub fn operator_tag(user: Uuid) -> String {
     format!("{}operator", tag_of(user, None))
 }
 
+/// The tag of a request's notification (GEL-242): one per DM, or per
+/// person for a friend request, under the account's prefix ([`tag_of`]).
+pub fn request_tag(user: Uuid, kind: RequestKind, from: Uuid) -> String {
+    let about = match kind {
+        RequestKind::Friend => from,
+        RequestKind::Message { channel } => channel,
+    };
+    format!("{}request:{about}", tag_of(user, None))
+}
+
 /// `createNotificationDedupe`: each message once per account.
 pub struct Dedupe {
     seen: HashSet<(Uuid, Uuid)>,
@@ -396,6 +409,39 @@ pub fn live_decision(
         device.toasts && device.viewing != Some(start.channel),
         wants_desktop(device.desktop, device.in_front, false),
     )
+}
+
+/// A request's place above its sender in the popup (GEL-242).
+pub fn request_label(kind: RequestKind) -> &'static str {
+    match kind {
+        RequestKind::Friend => gelabber_i18n::friends::toast_label(),
+        RequestKind::Message { .. } => gelabber_i18n::dms::request_toast_label(),
+    }
+}
+
+/// What a request's popup and notification say (GEL-242), as the push
+/// does: who asked or accepted, never what they wrote.
+pub fn request_text(event: RequestEvent, kind: RequestKind, name: &str) -> String {
+    use gelabber_i18n::{dms, friends};
+    match (event, kind) {
+        (RequestEvent::Incoming, RequestKind::Friend) => friends::toast_incoming(name),
+        (RequestEvent::Accepted, RequestKind::Friend) => friends::toast_accepted(name),
+        (RequestEvent::Incoming, RequestKind::Message { .. }) => dms::request_incoming(name),
+        (RequestEvent::Accepted, RequestKind::Message { .. }) => dms::request_accepted(name),
+    }
+}
+
+/// Where "Ansehen" and a click on a request's notification lead
+/// (GEL-242), as the push's link: the friend list, the message requests,
+/// or the DM an accepted message request became.
+pub fn request_path(event: RequestEvent, kind: RequestKind) -> String {
+    match (event, kind) {
+        (_, RequestKind::Friend) => crate::route::Route::Friends.path(),
+        (RequestEvent::Incoming, RequestKind::Message { .. }) => {
+            crate::route::Route::DmRequests.path()
+        }
+        (RequestEvent::Accepted, RequestKind::Message { channel }) => format!("/d/{channel}"),
+    }
 }
 
 /// `liveText`: "Ada ist live in Lounge.".

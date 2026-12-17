@@ -1364,6 +1364,53 @@ fn official_messages_and_their_frame() {
     assert_eq!(serde_json::to_value(&read).unwrap(), json!({"op": "om"}));
 }
 
+/// `fr` and `mr` with the notice of GEL-242 (backend `RequestNotice`):
+/// who asked or accepted, and for `mr` the DM. Without `n` they only
+/// reload, as from servers before it; an `n` this client cannot read
+/// (an unknown `k`) reads as none, and the frame still reloads.
+#[test]
+fn request_frames_carry_who_asked_or_accepted() {
+    use serde_json::json;
+    let jonas = json!({"id": "00000000-0000-0000-0000-00000000007c", "name": "Jonas",
+                       "avatar_url": "/api/files/jonas.webp"});
+    let incoming = json!({"op": "fr", "n": {"k": "incoming", "u": jonas}});
+    let frame: ServerFrame = serde_json::from_value(incoming.clone()).unwrap();
+    let ServerFrame::Friends { n: Some(notice) } = &frame else {
+        panic!("{frame:?}");
+    };
+    assert_eq!(notice.k, RequestEvent::Incoming);
+    assert_eq!(notice.u.id, uuid::Uuid::from_u128(0x7c));
+    assert_eq!(notice.u.name, "Jonas");
+    assert_eq!(
+        notice.u.avatar_url.as_deref(),
+        Some("/api/files/jonas.webp")
+    );
+    assert_eq!(notice.c, None);
+    assert_eq!(serde_json::to_value(&frame).unwrap(), incoming);
+
+    let accepted = json!({"op": "mr", "n": {"k": "accepted", "u": jonas,
+                          "c": "00000000-0000-0000-0000-0000000000d1"}});
+    let frame: ServerFrame = serde_json::from_value(accepted.clone()).unwrap();
+    let ServerFrame::MessageRequests { n: Some(notice) } = &frame else {
+        panic!("{frame:?}");
+    };
+    assert_eq!(notice.k, RequestEvent::Accepted);
+    assert_eq!(notice.c, Some(uuid::Uuid::from_u128(0xd1)));
+    assert_eq!(serde_json::to_value(&frame).unwrap(), accepted);
+
+    for (op, bare) in [
+        ("fr", ServerFrame::Friends { n: None }),
+        ("mr", ServerFrame::MessageRequests { n: None }),
+    ] {
+        let plain: ServerFrame = serde_json::from_value(json!({"op": op})).unwrap();
+        assert_eq!(plain, bare);
+        assert_eq!(serde_json::to_value(&plain).unwrap(), json!({"op": op}));
+        let unknown: ServerFrame =
+            serde_json::from_value(json!({"op": op, "n": {"k": "withdrawn", "u": jonas}})).unwrap();
+        assert_eq!(unknown, bare, "{op} with an unknown k");
+    }
+}
+
 /// The sign-in-through-a-provider shapes (#518), as
 /// backend/api/src/auth/oidc/routes.rs writes them and
 /// backend/api/tests/oidc.rs checks them.

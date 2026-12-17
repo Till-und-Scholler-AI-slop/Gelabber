@@ -2860,6 +2860,28 @@ pub struct OperatorMessageArrived {
     pub created_at: Timestamp,
 }
 
+/// What a friend or message request frame (`fr`, `mr`) says happened
+/// (GEL-242). One this client cannot read, an unknown `k` among them,
+/// reads as no notice: the frame still reloads its list.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct RequestNotice {
+    pub k: RequestEvent,
+    /// Who asked, or who accepted.
+    pub u: FriendPerson,
+    /// The message request's DM (`mr` only).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub c: Option<Uuid>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum RequestEvent {
+    /// `u` asked the account.
+    Incoming,
+    /// `u` accepted the account's request.
+    Accepted,
+}
+
 // ------------------------------------------------------------------ gateway
 
 /// Presence as the gateway spells it.
@@ -3172,11 +3194,29 @@ pub enum ServerFrame {
     #[serde(rename = "rh")]
     ReportHandled { n: ReportNotice },
     /// Friends or friend requests changed (#563): fetch `/friends` again.
+    /// With `n` someone asked the account, or accepted its request
+    /// (GEL-242).
     #[serde(rename = "fr")]
-    Friends,
+    Friends {
+        #[serde(
+            default,
+            deserialize_with = "lenient_opt",
+            skip_serializing_if = "Option::is_none"
+        )]
+        n: Option<RequestNotice>,
+    },
     /// Incoming message requests changed (#563): fetch `/dms/requests`.
+    /// With `n` someone's first message asks the account, or someone
+    /// accepted the account's request; `c` is the DM (GEL-242).
     #[serde(rename = "mr")]
-    MessageRequests,
+    MessageRequests {
+        #[serde(
+            default,
+            deserialize_with = "lenient_opt",
+            skip_serializing_if = "Option::is_none"
+        )]
+        n: Option<RequestNotice>,
+    },
     /// The user blocked or unblocked someone (#565): fetch the blocks.
     #[serde(rename = "bl")]
     Blocks,

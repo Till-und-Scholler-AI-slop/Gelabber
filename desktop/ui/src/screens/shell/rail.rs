@@ -43,6 +43,17 @@ enum Marker {
     Live,
 }
 
+/// What a screen reader hears of the DM button's count: what is unread,
+/// then the requests that wait for an answer (GEL-242), each said apart
+/// since the one number holds both.
+fn dm_description(unread: gelabber_client::Badge, requests: i64) -> Option<String> {
+    let requests = (requests > 0).then(|| gelabber_i18n::friends::pending_label(requests as u64));
+    match (common::unread_label(unread), requests) {
+        (Some(unread), Some(requests)) => Some(format!("{unread}, {requests}")),
+        (unread, requests) => unread.or(requests),
+    }
+}
+
 /// `railMarker`: a Live first, then the own call, then anyone's.
 fn rail_marker(calls: &[gelabber_client::store::RailCall], own: bool) -> Option<Marker> {
     if calls.iter().any(|call| call.live) {
@@ -305,8 +316,8 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx, rect: Rect, active: Option<Uuid>, dm_
         Vec2::new(TILE, 40.0),
     );
     // Unread DMs show as avatars under the button (GEL-65); it counts the
-    // rest.
-    let (unread_dms, dm_badge, last_dm) = app.client.with_state(|s| {
+    // rest, and the requests that wait for an answer (GEL-242).
+    let (unread_dms, dm_unread, requests, last_dm) = app.client.with_state(|s| {
         let unread: Vec<(Uuid, String, Option<String>, i64)> = s
             .rail_dms(now, RAIL_DMS_MAX)
             .into_iter()
@@ -321,12 +332,25 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx, rect: Rect, active: Option<Uuid>, dm_
             .collect();
         let on_rail: Vec<Uuid> = unread.iter().map(|(id, ..)| *id).collect();
         let last = memory.dm.filter(|id| s.dm(*id).is_some());
-        (unread, s.dms_badge(now, &on_rail), last)
+        (
+            unread,
+            s.dms_badge(now, &on_rail),
+            s.pending_requests(),
+            last,
+        )
     });
+    let dm_badge = dm_unread
+        + gelabber_client::Badge {
+            count: requests,
+            dot: false,
+        };
     let home_id = Id::unique("rail-home");
     let response = common::click(ui, home, home_id).on_hover_text(shell::rail_dms());
     response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Link, true, shell::rail_dms()));
-    common::describe_unread(ui, &response, dm_badge);
+    if let Some(description) = dm_description(dm_unread, requests) {
+        ui.ctx()
+            .accesskit_node_builder(response.id, |node| node.set_description(description));
+    }
     // Its menu marks every conversation read.
     if response.secondary_clicked() || row_menu::menu_key(ui, &response) {
         row_menu::open(ui.ctx(), Owner::AllDms, home, Some(home_id));
@@ -1449,6 +1473,58 @@ mod tests {
             .expect("server tile")
             .rect();
         assert_eq!(server.top(), 52.0 + 16.0, "the servers move up");
+    }
+
+    /// GEL-242: the requests that wait for an answer (incoming friend and
+    /// message requests) count on the DM button, and a screen reader hears
+    /// them apart from what is unread.
+    #[test]
+    fn the_dm_button_counts_the_requests_that_wait() {
+        let _config = TempConfig::new("rail-requests");
+        let person = |n: u32| {
+            json!({"id": format!("00000000-0000-4000-8000-0000000000{n:02x}"),
+                   "name": "Jonas", "avatar_url": null})
+        };
+        let api = FakeApi::start(true, move |method, path, _| match (method, path) {
+            ("GET", "/friends") => Some(Reply::json(json!({
+                "friends": [],
+                "incoming": [{"user": person(0x7c), "created_at": "2026-12-16T10:00:00Z"}],
+                "outgoing": [{"user": person(0x7d), "created_at": "2026-12-16T10:00:00Z"}],
+            }))),
+            ("GET", "/dms/requests") => Some(Reply::json(json!([{
+                "id": JONAS_DM, "kind": "dm", "created_at": "2026-12-16T10:00:00Z",
+                "peer": person(0x7e), "request": {"incoming": true, "remaining": 0},
+            }]))),
+            _ => workspace(method, path),
+        });
+        let mut h = launcher(&api, &format!("/s/{HOME}/c/{ALLGEMEIN}"));
+        let description = |h: &egui_kittest::Harness<'_, crate::Launcher>| {
+            h.query_by_role_and_label(Role::Link, "Direktnachrichten")
+                .and_then(|n| n.accesskit_node().description())
+        };
+        wait_for(&mut h, "the requests on the DM button", |h| {
+            description(h).as_deref() == Some("2 offene Anfragen")
+        });
+    }
+
+    #[test]
+    fn the_dm_button_says_unread_and_requests_apart() {
+        use super::dm_description;
+        use gelabber_client::Badge;
+        let unread = |count| Badge { count, dot: false };
+        assert_eq!(dm_description(unread(0), 0), None);
+        assert_eq!(
+            dm_description(unread(3), 0).as_deref(),
+            Some("3 ungelesene Benachrichtigungen")
+        );
+        assert_eq!(
+            dm_description(unread(0), 1).as_deref(),
+            Some("1 offene Anfrage")
+        );
+        assert_eq!(
+            dm_description(unread(3), 2).as_deref(),
+            Some("3 ungelesene Benachrichtigungen, 2 offene Anfragen")
+        );
     }
 
     use super::{

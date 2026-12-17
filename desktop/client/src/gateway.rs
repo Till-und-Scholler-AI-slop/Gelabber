@@ -1133,8 +1133,8 @@ mod tests {
     #[test]
     fn friend_and_block_frames_decode_like_the_server_sends_them() {
         for (op, frame) in [
-            ("fr", ServerFrame::Friends),
-            ("mr", ServerFrame::MessageRequests),
+            ("fr", ServerFrame::Friends { n: None }),
+            ("mr", ServerFrame::MessageRequests { n: None }),
             ("bl", ServerFrame::Blocks),
         ] {
             let text = format!(r#"{{"op":"{op}"}}"#);
