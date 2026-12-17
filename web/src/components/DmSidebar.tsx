@@ -1,7 +1,7 @@
 import { UnreadBadge } from "../messages/UnreadBadge.tsx";
 import { Badge as Pill } from "./ui/Badge.tsx";
 import { useBadge } from "../messages/useBadge.ts";
-import { useChannelMuted } from "../messages/notificationSettings.ts";
+import { useChannelMute } from "../messages/notificationSettings.ts";
 import { Link } from "@tanstack/react-router";
 import { useVirtualizer } from "@tanstack/react-virtual";
 import { useRef, useState } from "react";
@@ -21,6 +21,8 @@ import {
   RowActionButton,
   TOUCH_ACTIONS,
 } from "./RowActionButton.tsx";
+import { rowBell } from "./notificationActions.ts";
+import { useRowBell } from "./RowBell.tsx";
 import { NotificationRowMenu } from "./RowMenu.tsx";
 import { rowMenuKeys, useRowMenu } from "./rowMenuTrigger.ts";
 import {
@@ -222,7 +224,9 @@ export function DmRow({
   const status = usePresenceStore((state) =>
     presenceOf(state.byServer, dm.id, dm.peer.id),
   );
-  const muted = useChannelMuted(dm.id);
+  const mute = useChannelMute(dm.id);
+  // A conversation has no level of its own.
+  const bell = useRowBell(rowBell(mute, null));
   const badge = useBadge({ channelId: dm.id });
   // The open conversation shows its draft in the composer already.
   const draft = useHasDraft(useUserId(), dm.id) && !active;
@@ -241,14 +245,16 @@ export function DmRow({
         to="/d/$channelId"
         params={{ channelId: dm.id }}
         aria-current={active ? "page" : undefined}
+        aria-describedby={bell.describedBy}
         tabIndex={roving.tabIndex(0)}
         className={[
           "dm-row",
           active ? "is-active" : "",
-          muted ? "is-muted" : "",
+          mute ? "is-muted" : "",
           badge.count > 0 || badge.dot ? "is-unread" : "",
         ].join(" ")}
         {...menu.hold}
+        {...bell.focus}
         {...ROW_ITEM}
       >
         <PresenceAvatar
@@ -263,6 +269,7 @@ export function DmRow({
             <span className="sr-only">{ts("channel.draft")}</span>
           </span>
         ) : null}
+        {bell.icon}
         <UnreadBadge channelId={dm.id} showDot={false} />
       </Link>
       <span className={coarse ? TOUCH_ACTIONS : HOVER_ACTIONS}>

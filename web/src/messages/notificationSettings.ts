@@ -178,14 +178,21 @@ export function useMuteClock(): number {
   return serverNow();
 }
 
-/** The conversation is muted (its own mute or its server's) right now. */
-export function useChannelMuted(channelId: string): boolean {
+/** The conversation's mute (its own or its server's) that holds right
+ * now, with its end; null when none does. */
+export function useChannelMute(
+  channelId: string,
+): { muted_until: string | null } | null {
   const now = useMuteClock();
   const { data } = useReadState();
-  return isMuted(
-    data?.find((row) => row.channel_id === channelId),
-    now,
-  );
+  const row = data?.find((row) => row.channel_id === channelId);
+  return row && isMuted(row, now) ? { muted_until: row.muted_until ?? null } : null;
+}
+
+/** The conversation's own level; null while it follows its server. */
+export function useOwnLevel(channelId: string): NotifyLevel | null {
+  const { data } = useNotificationSettings();
+  return settingOf(data, "channel", channelId).level;
 }
 
 /** The server itself is muted right now. */

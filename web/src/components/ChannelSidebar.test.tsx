@@ -44,7 +44,8 @@ vi.mock("../messages/notificationSettings.ts", async (importOriginal) => ({
   ...(await importOriginal<
     typeof import("../messages/notificationSettings.ts")
   >()),
-  useChannelMuted: (channelId: string) => fixture.muted.includes(channelId),
+  useChannelMute: (channelId: string) =>
+    fixture.muted.includes(channelId) ? { muted_until: null } : null,
 }));
 vi.mock("../messages/drafts.ts", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../messages/drafts.ts")>()),
