@@ -1531,6 +1531,49 @@ fn read_rows_apply_by_position_not_arrival() {
     assert!(!s.read.contains_key(&id(2)));
 }
 
+/// `rd` keeps a read position from moving back, unless the row says it
+/// was set back on purpose ("Als ungelesen markieren", an undo; GEL-225).
+#[test]
+fn a_rewound_read_sync_moves_the_position_back() {
+    let now = chrono::Utc::now();
+    let mut s = State::default();
+    s.replace_read_states(vec![ReadState {
+        channel_id: id(1),
+        server_id: None,
+        read_message_id: Some(id(10)),
+        read_at: Some(now),
+        read_order: Some(10),
+        membership_at: now,
+        latest_order: Some(10),
+        unread_count: 0,
+        mention_count: 0,
+        level: NotificationLevel::All,
+        muted: false,
+        muted_until: None,
+        suppress_everyone: false,
+    }]);
+    let back = |rewound| ReadSync {
+        channel_id: id(1),
+        server_id: None,
+        read_message_id: Some(id(4)),
+        read_at: Some(now),
+        read_order: Some(4),
+        membership_at: now,
+        latest_order: Some(10),
+        unread_count: 6,
+        mention_count: 1,
+        rewound,
+    };
+    s.apply_read_sync(&[back(false)]);
+    assert_eq!(s.read[&id(1)].read_order, Some(10));
+    s.apply_read_sync(&[back(true)]);
+    let row = &s.read[&id(1)];
+    assert_eq!(
+        (row.read_order, row.unread_count, row.mention_count),
+        (Some(4), 6, 1)
+    );
+}
+
 #[test]
 fn collation_ignores_case_and_umlauts() {
     let mut names = vec!["Zoe", "ärger", "Anna", "bob"];
