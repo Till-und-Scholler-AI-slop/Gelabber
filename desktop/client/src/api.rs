@@ -13,6 +13,9 @@ use crate::models::*;
 /// The positions one `PUT /messages/read-restore` takes.
 pub const READ_RESTORE_MAX: usize = 500;
 
+/// The mentions one `GET /me/mentions` page holds (the route's default).
+pub const MENTIONS_PAGE: u32 = 30;
+
 type Result<T> = std::result::Result<T, ApiError>;
 
 /// The body of a kick or a ban.
@@ -1468,6 +1471,17 @@ impl Http {
             Err(error) if error.status() == Some(404) => Ok(None),
             Err(error) => Err(error),
         }
+    }
+
+    /// `GET /api/me/mentions` (GEL-221): the messages that mention the
+    /// account, newest first, across servers and DMs; the next page
+    /// `before` the last entry's `created_order`.
+    pub async fn mentions(&self, before: Option<i64>) -> Result<MentionPage> {
+        let qs = query(&[
+            ("before", before.map(|b| b.to_string())),
+            ("limit", Some(MENTIONS_PAGE.to_string())),
+        ]);
+        self.get(&format!("/me/mentions{qs}")).await
     }
 
     /// `PUT /api/me/operator-messages/read` (GEL-191): all of them read.

@@ -8,6 +8,7 @@ mod activity;
 mod conversations;
 mod directory;
 mod gateway;
+mod mentions;
 mod messages;
 mod operator;
 mod reports;

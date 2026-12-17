@@ -2200,3 +2200,106 @@ fn dropped_mentions_are_said_after_a_send_and_an_edit() {
         ))]
     );
 }
+
+/// A mention as `GET /me/mentions` lists it (GEL-221).
+fn mention(order: i64, kind: &str) -> serde_json::Value {
+    let dm = kind == "dm";
+    serde_json::json!({
+        "message": {
+            "id": Uuid::from_u128(500 + order as u128), "channel_id": Uuid::from_u128(7),
+            "author": {"id": Uuid::from_u128(2), "name": "Jonas"},
+            "content": format!("<@{}> Nummer {order}", Uuid::from_u128(1)),
+            "created_at": "2026-12-17T10:00:00Z", "revision": 1, "created_order": order,
+            "mentions": [Uuid::from_u128(1)],
+        },
+        "server_id": (!dm).then(|| Uuid::from_u128(6)),
+        "server_name": (!dm).then_some("Wohnzimmer"),
+        "channel_name": (!dm).then_some("allgemein"),
+        "channel_kind": kind,
+    })
+}
+
+/// The inbox's mentions (GEL-221): the newest page, then the next one
+/// before the last entry's `created_order` until the server has no more;
+/// opening again reads the newest page anew.
+#[test]
+fn mentions_page_on_before_the_last_entry() {
+    let (url, seen) = routes(|line| {
+        if line.starts_with("GET /api/me/mentions?limit=30 ") {
+            let page = serde_json::json!({
+                "mentions": [mention(9, "text"), mention(8, "voice")],
+                "has_more": true,
+            });
+            ("200 OK", page.to_string())
+        } else if line.starts_with("GET /api/me/mentions?before=8&limit=30 ") {
+            let page = serde_json::json!({"mentions": [mention(3, "dm")], "has_more": false});
+            ("200 OK", page.to_string())
+        } else {
+            ("404 Not Found", "{}".to_owned())
+        }
+    });
+    let client = Client::new(&url).unwrap();
+    client.load_mentions();
+    wait("the first page", || {
+        client.with_state(|s| s.mentions.loaded && s.mentions.loading.is_none())
+    });
+    let first = client.with_state(|s| {
+        let m = &s.mentions.entries;
+        (
+            m.len(),
+            m[0].server_name.clone(),
+            m[1].channel_kind,
+            m[0].message.created_order,
+        )
+    });
+    assert_eq!(first, (2, Some("Wohnzimmer".into()), ChannelKind::Voice, 9));
+    assert_eq!(client.with_state(|s| s.mentions.next_before()), Some(8));
+
+    client.load_older_mentions();
+    wait("the older page", || {
+        client.with_state(|s| s.mentions.entries.len() == 3 && s.mentions.loading.is_none())
+    });
+    let dm = client.with_state(|s| s.mentions.entries[2].clone());
+    assert_eq!((dm.channel_kind, dm.server_id), (ChannelKind::Dm, None));
+    assert_eq!(client.with_state(|s| s.mentions.next_before()), None);
+    // No more: nothing is asked.
+    let asked = seen.lock().len();
+    client.load_older_mentions();
+    assert_eq!(seen.lock().len(), asked);
+    assert!(client.with_state(|s| s.mentions.loading.is_none()));
+
+    client.load_mentions();
+    wait("the newest page again", || {
+        client.with_state(|s| s.mentions.entries.len() == 2 && s.mentions.loading.is_none())
+    });
+    assert_eq!(
+        seen.lock()
+            .iter()
+            .filter(|l| l.starts_with("GET /api/me/mentions?limit=30 "))
+            .count(),
+        2
+    );
+}
+
+/// A failed read says which page to try again; what was read stays.
+#[test]
+fn a_failed_mentions_read_keeps_the_entries() {
+    let (url, _) = routes(|line| {
+        if line.starts_with("GET /api/me/mentions?limit=30 ") {
+            let page = serde_json::json!({"mentions": [mention(9, "text")], "has_more": true});
+            ("200 OK", page.to_string())
+        } else {
+            ("500 Internal Server Error", "{}".to_owned())
+        }
+    });
+    let client = Client::new(&url).unwrap();
+    client.load_mentions();
+    wait("the first page", || {
+        client.with_state(|s| s.mentions.loaded)
+    });
+    client.load_older_mentions();
+    wait("the failure", || {
+        client.with_state(|s| s.mentions.failed == Some(crate::store::MentionRead::Older))
+    });
+    assert_eq!(client.with_state(|s| s.mentions.entries.len()), 1);
+}

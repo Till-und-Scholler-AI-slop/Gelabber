@@ -1834,6 +1834,27 @@ pub struct MessageContext {
     pub after: String,
 }
 
+/// One entry of `GET /api/me/mentions` (GEL-221): a message that mentions
+/// the account, with where it was written. A DM has no server and its
+/// `channel_kind` is `dm`.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct InboxMention {
+    pub message: Message,
+    pub server_id: Option<Uuid>,
+    pub server_name: Option<String>,
+    pub channel_name: Option<String>,
+    pub channel_kind: ChannelKind,
+}
+
+/// `GET /api/me/mentions`: newest first; the next page is asked for
+/// `before` the last entry's `created_order`.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct MentionPage {
+    #[serde(deserialize_with = "lenient_list")]
+    pub mentions: Vec<InboxMention>,
+    pub has_more: bool,
+}
+
 /// `POST /api/channels/{id}/messages`. A GIF goes alone: empty content and
 /// no attachments.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]

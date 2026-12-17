@@ -296,6 +296,7 @@ pub fn shortcut_groups(push_to_talk: Option<&str>) -> Vec<(&'static str, Vec<Sho
             shell::shortcuts_general(),
             vec![
                 (keys(&[ctrl, "K"]), shell::shortcuts_switcher()),
+                (keys(&[ctrl, "I"]), shell::shortcuts_inbox()),
                 (keys(&[ctrl, "F"]), shell::shortcuts_search()),
                 (keys(&[ctrl, alt, "S"]), shell::shortcuts_channel_list()),
                 (keys(&[alt, "↑ / ↓"]), shell::shortcuts_channel()),
@@ -514,6 +515,15 @@ mod tests {
                 .iter()
                 .any(|(k, _)| k.join("+") == "Strg+Umschalt+S")
         );
+        // GEL-221: the inbox right after the switcher.
+        let first: Vec<String> = groups[0]
+            .1
+            .iter()
+            .take(2)
+            .map(|(k, _)| k.join("+"))
+            .collect();
+        assert_eq!(first, ["Strg+K", "Strg+I"]);
+        assert_eq!(groups[0].1[1].1, "Posteingang öffnen");
         // GEL-213: the mention step right after the unread one.
         let general: Vec<(String, &str)> =
             groups[0].1.iter().map(|(k, l)| (k.join("+"), *l)).collect();
