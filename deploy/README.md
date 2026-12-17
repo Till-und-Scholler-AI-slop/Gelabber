@@ -623,7 +623,7 @@ A server ban applies to one account. `server_bans` stores the server, the accoun
 
 A second account of the same person is a new account and can join through any link that still works. A ban therefore deletes the invite links the banned account made, and the ban section in the server settings offers "Alle aktiven Einladungslinks widerrufen" to members who may manage the server. To keep a person off the whole instance, an operator disables the account under Betrieb → "Konten"; that, too, stops only that account.
 
-Moderators ban from a member's menu, from several selected members at once (up to 50, `POST /api/servers/{id}/bans`), from a join request and from the menu of a message by a former member. The single route `POST /api/servers/{id}/ban` stays for v0.19 clients.
+Moderators ban from a member's menu, from several selected members at once (up to 50, `POST /api/servers/{id}/bans`), from a join request and from the menu of a message by a former member. `POST /api/servers/{id}/ban` bans a single account.
 
 ## Account data
 
