@@ -77,6 +77,20 @@ describe("message toasts", () => {
     expect(html).toContain("Hallo");
   });
 
+  // GEL-217: in the colours of a message that mentions me in the chat.
+  it("marks only a popup that mentions me for the mention colours", () => {
+    shown.toasts = [
+      { ...base, id: 1, preview: "Hallo" },
+      { ...base, id: 2, channelId: "sofa", mentioned: true, preview: "Du?" },
+    ];
+    const cards = renderToStaticMarkup(<MessageToasts />).match(
+      /<div[^>]*class="ui-message-toast"[^>]*>/g,
+    );
+    expect(cards).toHaveLength(2);
+    expect(cards![0]).not.toContain("data-mentioned");
+    expect(cards![1]).toContain('data-mentioned=""');
+  });
+
   it("leaves a preview over a stage to that stage (GEL-211)", () => {
     shown.toasts = [
       { ...base, id: 1, preview: "Hallo" },

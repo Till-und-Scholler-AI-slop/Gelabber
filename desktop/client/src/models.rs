@@ -3251,6 +3251,31 @@ impl EventFrame {
         }
     }
 
+    /// The message of a create event, or of an edit that mentions `me` for
+    /// the first time (`mentioned_now`, GEL-217): either is announced as a
+    /// new message. Not one by `me`.
+    pub fn announced(&self, me: Uuid) -> Option<Message> {
+        self.c?;
+        let message = match self.t {
+            EventKind::C => self.message()?,
+            EventKind::E if self.mentions_now(me) => self.message()?,
+            _ => return None,
+        };
+        (message.author.id != me).then_some(message)
+    }
+
+    /// An edit event that mentions `me` for the first time (GEL-217).
+    pub fn mentions_now(&self, me: Uuid) -> bool {
+        let me = me.to_string();
+        self.t == EventKind::E
+            && self
+                .d
+                .as_ref()
+                .and_then(|d| d.get("mentioned_now"))
+                .and_then(serde_json::Value::as_array)
+                .is_some_and(|ids| ids.iter().any(|id| id.as_str() == Some(me.as_str())))
+    }
+
     /// The message of a create/edit event; `r` overrides `d.revision`.
     pub fn message(&self) -> Option<Message> {
         let mut message: Message = match serde_json::from_value(self.d.clone()?) {

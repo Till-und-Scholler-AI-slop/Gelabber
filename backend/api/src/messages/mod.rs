@@ -156,6 +156,11 @@ pub struct Message {
     /// links still in it show ([`previews::own_text_only`]).
     #[serde(skip)]
     pub own_text: bool,
+    /// On an edit's answer and event only: the people of a server channel
+    /// the edit mentions by name or role for the first time (GEL-217).
+    /// They hear of it as of a new message that mentions them.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub mentioned_now: Vec<Uuid>,
 }
 
 /// The answer to a send or an edit: the message, and the instance caps
@@ -235,6 +240,7 @@ impl From<MessageRow> for Message {
             sender_only: row.sender_only,
             own_descriptions: row.own_descriptions.map(|own| own.0),
             own_text: row.own_text,
+            mentioned_now: Vec::new(),
         }
     }
 }
@@ -322,6 +328,7 @@ impl MessageInsert {
             sender_only: false,
             own_descriptions: self.own_descriptions.map(|own| own.0),
             own_text: false,
+            mentioned_now: Vec::new(),
         }
     }
 }
@@ -852,6 +859,23 @@ async fn update_message(
         .await
         .map(|message| Json(message).into_response());
     }
+    // GEL-217: whom the edit mentions for the first time. Locked, so two
+    // edits at once cannot both announce the same mention.
+    let mentioned_now = match access {
+        MessagingChannel::Server { .. } => {
+            let before: Vec<Uuid> = sqlx::query_scalar(
+                "SELECT announced_mentions || mentions || hidden_mentions \
+                 FROM messages WHERE id = $1 FOR UPDATE",
+            )
+            .bind(message_id)
+            .fetch_optional(&mut *tx)
+            .await?
+            .ok_or(ApiError::NotFound)?;
+            mentioned.named_anew(&content, &before)
+        }
+        // Every message of a DM is meant for the other side already.
+        MessagingChannel::Dm { .. } => Vec::new(),
+    };
     // Only a new text marks the message edited; alt texts alone do not.
     // The text is everyone's now, also for an author who kept their own
     // (GEL-21), and so are the alt texts it sets. New is measured against
@@ -862,6 +886,7 @@ async fn update_message(
                  THEN now() ELSE edited_at END, \
              mentions = $3, mentions_everyone = $4, here_users = $5, hidden_mentions = $6, \
              mention_roles = $8, \
+             announced_mentions = ARRAY(SELECT DISTINCT unnest(announced_mentions || mentions || hidden_mentions)), \
              sender_only_content = NULL, sender_only_edited_at = NULL, \
              sender_only_descriptions = NULLIF(sender_only_descriptions - $7::text[], '{}'::jsonb) \
          WHERE id = $1 \
@@ -898,6 +923,7 @@ async fn update_message(
     attachments::describe(&mut tx, message_id, &descriptions).await?;
     let mut message = row.into_message(&user);
     message.sender_only = current.sender_only;
+    message.mentioned_now = mentioned_now;
     // Read under the lock: a concurrent alt edit may have changed others.
     message.attach(attachments::for_message(&mut *tx, message_id).await?);
     persist_event(
@@ -912,6 +938,9 @@ async fn update_message(
     reactions::populate_for(&mut tx, &mut message, Some(user.id)).await?;
     tx.commit().await?;
     delivery::wake(&state);
+    if let MessagingChannel::Server { member, .. } = &access {
+        crate::push::announce_mentions(&state, &message, member.server.id);
+    }
     if !suppressed && access.embeds_links() {
         previews::enqueue(
             &state,

@@ -2734,3 +2734,59 @@ async fn a_role_mention_pushes_to_its_holders_by_name(pool: PgPool) {
         "#allgemein · Chat\n@Moderation schau @unbekannte Rolle"
     );
 }
+
+async fn edit(client: &mut Client, message: &Value, text: &str) -> Value {
+    let id = message["id"].as_str().unwrap();
+    let r = client
+        .send(
+            Method::PATCH,
+            &format!("/api/messages/{id}"),
+            Some(json!({"content": text})),
+        )
+        .await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.body);
+    r.body
+}
+
+/// GEL-217: an edit that mentions someone for the first time pushes to
+/// them as a new mention does, and as new as the edit; taking the mention
+/// out and putting it back pushes nothing more.
+#[sqlx::test]
+async fn an_edit_that_adds_a_mention_pushes_it_once(pool: PgPool) {
+    let World {
+        state,
+        mut a,
+        mut b,
+        server,
+        channel,
+        dm,
+        mut hits,
+        service,
+        ..
+    } = setup(pool).await;
+    let browser = Browser::new(&service, "sub/bob");
+    subscribe(&mut b, &browser).await;
+    let bob = b.user_id().to_owned();
+    // Only what names Bob pushes.
+    level(&mut b, "servers", &server, json!("mentions")).await;
+    let message = post(&mut a, &channel, "Essen ist fertig").await;
+    settled(&state).await;
+
+    let edited = edit(&mut a, &message, &format!("<@{bob}> Essen ist fertig")).await;
+    assert_eq!(edited["mentioned_now"], json!([bob]), "{edited}");
+    let hit = next(&mut hits).await;
+    assert_eq!(hit.headers["urgency"], "high");
+    let payload = browser.open(&hit);
+    assert_eq!(payload["title"], "Ada hat dich erwähnt");
+    assert_eq!(payload["body"], "#allgemein · Chat\n@Bob Essen ist fertig");
+    assert_eq!(payload["message"], message["id"]);
+    assert_eq!(payload["at"], edited["edited_at"]);
+
+    let removed = edit(&mut a, &message, "Essen ist fertig!").await;
+    assert_eq!(removed.get("mentioned_now"), None, "{removed}");
+    let again = edit(&mut a, &message, &format!("<@{bob}> Essen!")).await;
+    assert_eq!(again.get("mentioned_now"), None, "{again}");
+    settled(&state).await;
+    post(&mut a, &dm, "marker").await;
+    assert_eq!(browser.open(&next(&mut hits).await)["body"], "marker");
+}

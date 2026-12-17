@@ -238,6 +238,8 @@ export function previewText(
 
 export const TOAST_STACK_MS = 1_600;
 export const TOAST_HOLD_MS = 6_000;
+/** A popup that mentions me stays twice as long (GEL-217). */
+export const MENTION_HOLD_MS = 2 * TOAST_HOLD_MS;
 export const TOAST_MAX = 4;
 
 export type StackableToast = {

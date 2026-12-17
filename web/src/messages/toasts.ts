@@ -3,6 +3,7 @@
 import { create } from "zustand";
 
 import {
+  MENTION_HOLD_MS,
   TOAST_HOLD_MS,
   TOAST_MAX,
   stackOnto,
@@ -86,6 +87,11 @@ function schedule(id: number, ms = TOAST_HOLD_MS): void {
   );
 }
 
+/** How long a toast stays: one that mentions me twice as long (GEL-217). */
+function holdFor(toast: Pick<MessageToast, "mentioned">): number {
+  return toast.mentioned ? MENTION_HOLD_MS : TOAST_HOLD_MS;
+}
+
 export const useMessageToasts = create<MessageToastState>((set, get) => ({
   toasts: [],
   push: (input) => {
@@ -114,7 +120,7 @@ export const useMessageToasts = create<MessageToastState>((set, get) => ({
             : row,
         ),
       }));
-      schedule(stacked.id);
+      schedule(stacked.id, holdFor(input));
       return;
     }
     const id = nextId++;
@@ -124,7 +130,7 @@ export const useMessageToasts = create<MessageToastState>((set, get) => ({
         { ...input, id, count: 1, at: now },
       ].slice(-TOAST_MAX),
     }));
-    schedule(id);
+    schedule(id, holdFor(input));
   },
   dismiss: (id) => {
     clearTimer(id);

@@ -292,6 +292,9 @@ pub struct Notifier {
     waiting: Vec<Waiting>,
     account: Option<Uuid>,
     dedupe: Dedupe,
+    /// The messages an edit mentioned me in for the first time (GEL-217),
+    /// apart from `dedupe`, which their creates went through.
+    mention_edits: Dedupe,
     pacing: Pacing,
     sound: Pacing,
     attention: Pacing,
@@ -334,6 +337,7 @@ impl Notifier {
             waiting: Vec::new(),
             account: None,
             dedupe: Dedupe::default(),
+            mention_edits: Dedupe::default(),
             pacing: Pacing::default(),
             sound: Pacing::default(),
             attention: Pacing::default(),
@@ -359,11 +363,17 @@ impl Notifier {
             .is_some_and(|backend| backend.known() != Some(false))
     }
 
-    /// For [`Client::set_event_tap`]: chat creates go to the inbox.
+    /// For [`Client::set_event_tap`]: chat creates go to the inbox, and
+    /// edits that mention someone for the first time (GEL-217).
     pub fn tap(&self, repaint: Arc<dyn Fn() + Send + Sync>) -> EventTap {
         let inbox = self.inbox.clone();
         Arc::new(move |event: &EventFrame| {
-            if event.t != EventKind::C || event.c.is_none() {
+            let mentions_now = event.t == EventKind::E
+                && event
+                    .d
+                    .as_ref()
+                    .is_some_and(|d| d.get("mentioned_now").is_some());
+            if (event.t != EventKind::C && !mentions_now) || event.c.is_none() {
                 return;
             }
             let mut inbox = inbox.lock();
@@ -416,6 +426,7 @@ impl Notifier {
             self.waiting.clear();
             self.account = me;
             self.dedupe = Dedupe::default();
+            self.mention_edits = Dedupe::default();
             self.pacing = Pacing::default();
             self.silenced = None;
             self.hid_content = false;
@@ -757,10 +768,23 @@ impl Notifier {
         out: &mut Outcome,
     ) -> Option<Decided> {
         let channel = event.c?;
-        let message = event.message()?;
-        if !self.dedupe.first(channel, message.id) {
-            return None;
-        }
+        // An edit that mentions me for the first time is announced as a new
+        // mention, as of the edit (GEL-217).
+        let (message, at) = if event.t == EventKind::E {
+            let message = event.announced(me)?;
+            if !self.mention_edits.first(channel, message.id) {
+                return None;
+            }
+            let at = message.edited_at.unwrap_or(message.created_at);
+            (message, at)
+        } else {
+            let message = event.message()?;
+            if !self.dedupe.first(channel, message.id) {
+                return None;
+            }
+            let at = message.created_at;
+            (message, at)
+        };
         let own = message.author.id == me;
         // Someone blocked raises nothing, not even a mention (#565): no
         // notification, no cue, no flash. The popup is held back where it
@@ -785,7 +809,7 @@ impl Notifier {
         if !rules::wants_notification(Some(setting), dm, mentioned, cx.server_now) {
             return None;
         }
-        let live = (cx.server_now - message.created_at).num_milliseconds() < rules::LIVE_WINDOW_MS;
+        let live = (cx.server_now - at).num_milliseconds() < rules::LIVE_WINDOW_MS;
         // Switched off, it leaves the pacing alone (GEL-204).
         if dm
             && !own
@@ -1453,6 +1477,59 @@ mod tests {
         st.view.channel = Some(channel);
         notifier.pass(&st, cx(true));
         assert!(fake.closed.lock().contains(&(shown[0].tag.clone(), false)));
+    }
+
+    /// GEL-217: an edit that mentions me for the first time notifies as a
+    /// new mention, live as of the edit however old the message, and once
+    /// however often its event comes; an edit that does not stays quiet.
+    #[test]
+    fn an_edit_that_mentions_me_anew_notifies_once() {
+        let (mut notifier, fake) = notifier();
+        let (me, anna, server, channel) = (
+            Uuid::new_v4(),
+            Uuid::new_v4(),
+            Uuid::new_v4(),
+            Uuid::new_v4(),
+        );
+        let mut st = state(me);
+        st.server_details.insert(server, detail(server, channel));
+        let tap = notifier.tap(Arc::new(|| {}));
+        let edited = |now: &[Uuid]| {
+            let mut event = created(server, channel, anna, "hallo <@x>", &[me]);
+            event.t = EventKind::E;
+            let d = event.d.as_mut().unwrap();
+            d["created_at"] = json!(Utc::now() - chrono::Duration::hours(1));
+            d["edited_at"] = json!(Utc::now());
+            d["mentioned_now"] = json!(now);
+            event
+        };
+        // Someone else's new mention, and an edit that names nobody anew.
+        tap(&edited(&[Uuid::new_v4()]));
+        let mut plain = edited(&[]);
+        plain
+            .d
+            .as_mut()
+            .unwrap()
+            .as_object_mut()
+            .unwrap()
+            .remove("mentioned_now");
+        tap(&plain);
+        notifier.pass(&st, cx(false));
+        assert!(fake.shown.lock().is_empty());
+
+        let mention = edited(&[me]);
+        tap(&mention);
+        tap(&mention);
+        let out = notifier.pass(&st, cx(false));
+        let shown = fake.shown.lock().clone();
+        assert_eq!(shown.len(), 1);
+        assert_eq!(shown[0].title, "Anna hat dich erwähnt");
+        assert!(out.sound);
+        let mut later = cx(false);
+        later.now_ms += 60_000;
+        tap(&mention);
+        notifier.pass(&st, later);
+        assert_eq!(fake.shown.lock().len(), 1);
     }
 
     /// One message, one notification per account (GEL-125): a conversation

@@ -63,6 +63,10 @@ export type Message = {
   /** The send and edit answers only: the mentions an instance cap left out
    *  (GEL-154), `named` past the first 100 and `everyone` past its window. */
   dropped_mentions?: string[];
+  /** An edit's answer and event only (GEL-217): the people of a server
+   *  channel the edit mentions for the first time. They hear of it as of a
+   *  new message that mentions them. A server before v0.21 sends none. */
+  mentioned_now?: string[];
 };
 
 /** Preview of an answered message. A deleted original is only

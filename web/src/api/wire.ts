@@ -73,7 +73,8 @@ export const isMessage: Check<Message> = (value): value is Message =>
   // built here, never checked.
   count(value.revision) &&
   absentOr(value.created_order, count) &&
-  absentOr(value.dropped_mentions, texts);
+  absentOr(value.dropped_mentions, texts) &&
+  absentOr(value.mentioned_now, texts);
 
 /** A running pause of joins (GEL-157), or none. */
 const isJoinsPauseOrNull = (value: unknown) =>

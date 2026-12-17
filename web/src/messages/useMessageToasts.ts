@@ -75,6 +75,26 @@ function asCreated(delta: unknown): Message | null {
   return { ...delta, gif: asGif(delta.gif) };
 }
 
+/** What an event announces to `userId`: a new message, or one an edit
+ * mentions them in for the first time (GEL-217), which is announced as a
+ * new mention would be, as of the edit. */
+function announcedMessage(
+  event: ChatEvent,
+  userId: string,
+): { message: Message; at: string; key: string } | null {
+  if (!event.c || (event.t !== "c" && event.t !== "e")) return null;
+  const message = asCreated(event.d);
+  if (!message) return null;
+  if (event.t === "c")
+    return { message, at: message.created_at, key: message.id };
+  if (!message.mentioned_now?.includes(userId)) return null;
+  return {
+    message,
+    at: message.edited_at ?? message.created_at,
+    key: `${message.id}:mentioned`,
+  };
+}
+
 /** The server channel of an event, from what is cached. */
 function channelOf(
   client: ReturnType<typeof useQueryClient>,
@@ -241,11 +261,11 @@ export function createMessageNotices(
     if (memory.sound.take("", deps.now())) deps.turn(deps.sound);
   };
   return (event) => {
-    if (!deps.holds()) return;
-    if (event.t !== "c" || !event.c) return;
-    const message = asCreated(event.d);
-    if (!message) return;
-    if (!memory.first(event.c, message.id)) return;
+    if (!deps.holds() || !event.c) return;
+    const announced = announcedMessage(event, userId);
+    if (!announced) return;
+    const { message } = announced;
+    if (!memory.first(event.c, announced.key)) return;
     const device = deps.device();
     const own = message.author.id === userId;
     // Someone blocked raises nothing, not even a mention (#565).
@@ -272,14 +292,15 @@ export function createMessageNotices(
     const situation = {
       hidden: device.hidden,
       focused: device.focused,
-      type: event.t,
+      // An edit that mentions me anew is announced as a new message.
+      type: "c" as const,
       own,
       channelId: event.c,
       viewingChannelId: device.viewingChannelId,
       // Replays older than the live delivery window do not generate a
       // burst. Measured on the server clock: a fast local clock must not
       // suppress every live notification.
-      ageMs: deps.serverNow() - Date.parse(message.created_at),
+      ageMs: deps.serverNow() - Date.parse(announced.at),
       doNotDisturb: device.doNotDisturb,
     };
     // Someone wrote to this account by name: where notifications are still
@@ -379,7 +400,7 @@ export function createMessageNotices(
           ),
           channelId,
           messageId: message.id,
-          createdAt: message.created_at,
+          createdAt: announced.at,
           path: conversationPath(dm, event.s, channelId, voiceChat),
           user: userId,
           icon: message.author.avatar_url ?? null,
