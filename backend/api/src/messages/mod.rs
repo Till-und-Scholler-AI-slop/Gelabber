@@ -44,6 +44,7 @@ macro_rules! message_columns {
     };
 }
 
+mod inbox;
 pub mod mentions;
 pub mod reactions;
 pub mod replies;
@@ -95,6 +96,7 @@ pub fn router() -> Router<AppState> {
         )
         .route("/api/messages/{id}/previews", delete(suppress_previews))
         .merge(workflows::router())
+        .merge(inbox::router())
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
