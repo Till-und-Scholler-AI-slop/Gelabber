@@ -785,7 +785,7 @@ describe("the rail's DM button with requests waiting", () => {
     await expect
       .element(screen.getByRole("link", { name: "Direktnachrichten" }))
       .toHaveAccessibleDescription(
-        "3 ungelesene Benachrichtigungen 2 Anfragen",
+        "3 ungelesene Benachrichtigungen 2 offene Anfragen",
       );
   });
 
@@ -797,7 +797,7 @@ describe("the rail's DM button with requests waiting", () => {
     await expect.poll(pill).toBe("2");
     await expect
       .element(screen.getByRole("link", { name: "Direktnachrichten" }))
-      .toHaveAccessibleDescription("2 Anfragen");
+      .toHaveAccessibleDescription("2 offene Anfragen");
   });
 });
 

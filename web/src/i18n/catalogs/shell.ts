@@ -211,7 +211,10 @@ export const shell = defineCatalog(
     "rail.addServer": "Server hinzufügen",
     "rail.dms": "Direktnachrichten",
     "rail.unreadDms": "Ungelesene Direktnachrichten",
-    "rail.requests": { one: "{count} Anfrage", other: "{count} Anfragen" },
+    "rail.requests": {
+      one: "{count} offene Anfrage",
+      other: "{count} offene Anfragen",
+    },
     "rail.mentions": { one: "{count} Erwähnung", other: "{count} Erwähnungen" },
     "rail.mentionsOver99": "Mehr als 99 Erwähnungen",
     "rail.unread": "Ungelesene Nachrichten",
@@ -510,7 +513,10 @@ export const shell = defineCatalog(
     "rail.addServer": "Add server",
     "rail.dms": "Direct messages",
     "rail.unreadDms": "Unread direct messages",
-    "rail.requests": { one: "{count} request", other: "{count} requests" },
+    "rail.requests": {
+      one: "{count} open request",
+      other: "{count} open requests",
+    },
     "rail.mentions": { one: "{count} mention", other: "{count} mentions" },
     "rail.mentionsOver99": "More than 99 mentions",
     "rail.unread": "Unread messages",
