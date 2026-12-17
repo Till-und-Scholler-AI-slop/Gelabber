@@ -315,7 +315,13 @@ fn outside(ui: &mut Ui, link: &Outside, trust: &mut bool) {
 
 /// A checkbox before its `label`, which wraps (anywhere with
 /// `break_anywhere`) and toggles it too.
-fn check_row(ui: &mut Ui, id: &str, label: &str, value: &mut bool, break_anywhere: bool) {
+pub(crate) fn check_row(
+    ui: &mut Ui,
+    id: &str,
+    label: &str,
+    value: &mut bool,
+    break_anywhere: bool,
+) {
     let c = Theme::of(ui.ctx()).c;
     let width = ui.available_width();
     let mut job = text::job(label, text::UI, c.text, Some(width - 28.0));

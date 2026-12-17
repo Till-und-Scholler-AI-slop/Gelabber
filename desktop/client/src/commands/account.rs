@@ -2,9 +2,9 @@ use super::{SettingTarget, record_locale};
 use crate::Client;
 use crate::http::ApiError;
 use crate::models::{
-    AccountDeletion, DeleteConfirmation, EXPORT_DOWNLOAD_PATH, ModeDuration, ModeState,
-    NotificationLevel, NotificationPrivacy, NotificationSettingBody, PresenceMode, ProfilePatch,
-    ThemeDocument,
+    AccountDeletion, DeleteConfirmation, EXPORT_DOWNLOAD_PATH, ExportOptions, ModeDuration,
+    ModeState, NotificationLevel, NotificationPrivacy, NotificationSettingBody, PresenceMode,
+    ProfilePatch, ThemeDocument,
 };
 use crate::store::{Notice, OpState, Session};
 use std::sync::atomic::Ordering;
@@ -317,11 +317,11 @@ impl Client {
     /// "Export anfordern" / "Erneut anfordern". `export_pending` (409) and
     /// `rate_limited` (429, with `retry_after`) fail the op. Op key
     /// `request_export`.
-    pub fn request_export(&self) {
+    pub fn request_export(&self, options: ExportOptions) {
         let http = self.http().clone();
         self.run(
             "request_export",
-            async move { http.request_export().await },
+            async move { http.request_export(&options).await },
             |s, e| s.export = Some(e),
         );
     }

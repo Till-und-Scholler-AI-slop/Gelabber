@@ -1421,7 +1421,7 @@ fn devices_and_the_export_land_in_the_state() {
         client.with_state(|s| matches!(s.op(&key), Some(OpState::Done)))
     });
     client.with_state(|s| assert_eq!(s.devices.as_ref().unwrap().len(), 1));
-    client.request_export();
+    client.request_export(ExportOptions::default());
     wait("no export", || client.with_state(|s| s.export.is_some()));
     assert!(client.with_state(|s| s.export.as_ref().unwrap().building()));
     assert_eq!(
