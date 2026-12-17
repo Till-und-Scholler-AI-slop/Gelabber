@@ -262,6 +262,21 @@ export type MessagePage = {
   older?: string;
 };
 
+/** One of the account's recent mentions (`GET /api/me/mentions`, GEL-221),
+ * with where it was: the server and channel names as the server knows
+ * them; a direct message has neither. */
+export type Mention = {
+  message: Message;
+  server_id: string | null;
+  server_name: string | null;
+  channel_name: string | null;
+  channel_kind: "text" | "voice" | "dm";
+};
+
+/** A page of mentions, newest first. `next`: the `before` of the page
+ *  after it, the oldest row's order; none at the end. */
+export type MentionPage = { mentions: Mention[]; next: number | null };
+
 export type ListMessagesParams = {
   before?: string;
   after?: string;

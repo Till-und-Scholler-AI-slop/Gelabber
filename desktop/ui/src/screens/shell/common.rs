@@ -379,7 +379,7 @@ mod tests {
         let mut harness = launcher(&api, &format!("/s/{HOME}/c/{ALLGEMEIN}"));
         wait_for_label(&mut harness, "allgemein");
         let mut order = Vec::new();
-        for _ in 0..9 {
+        for _ in 0..10 {
             harness.key_press(egui::Key::Tab);
             harness.run_steps(2);
             order.push(focused_label(&harness).unwrap_or_default());
@@ -389,6 +389,7 @@ mod tests {
             [
                 "Zum Inhalt springen",
                 "Direktnachrichten",
+                "Posteingang",
                 "Wohnzimmer",
                 "Server hinzufügen",
                 "Wohnzimmer",
@@ -457,7 +458,8 @@ mod tests {
         let api = FakeApi::start(true, |method, path, _| workspace(method, path));
         let mut harness = launcher(&api, &format!("/s/{HOME}/c/{ALLGEMEIN}"));
         wait_for_label(&mut harness, "allgemein");
-        for _ in 0..8 {
+        // Through the skip link, the rail's three stops and the sidebar's.
+        for _ in 0..9 {
             harness.key_press(egui::Key::Tab);
             harness.run_steps(2);
         }

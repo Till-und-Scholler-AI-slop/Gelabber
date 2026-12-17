@@ -32,6 +32,7 @@ mod friends;
 mod gateway;
 mod gifs;
 mod http;
+mod inbox;
 mod limits;
 mod locale;
 mod media_ticket;

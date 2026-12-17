@@ -5,6 +5,7 @@
 mod badges;
 mod history;
 mod live;
+mod mentions;
 mod operator;
 mod outgoing;
 mod presence;
@@ -14,6 +15,7 @@ mod voice;
 
 pub use history::{ChannelMessages, excerpt};
 pub use live::{LIVE_NOTICE_COOLDOWN_MS, LIVE_ROSTER_GRACE_MS, LiveStart, LiveStarts};
+pub use mentions::{MentionRead, Mentions};
 pub use operator::OperatorArrival;
 pub use outgoing::{
     OutgoingFile, PendingMessage, SendError, SendStage, SendStatus, StoredSend, UploadState,
@@ -456,6 +458,8 @@ pub struct State {
     /// Bumped by every `oc` and every recovery after a (re)connect: the
     /// operator counts on screen read themselves again (GEL-172).
     pub operator_changes: u64,
+    /// The inbox's mentions (GEL-221), as `/me/mentions` answered.
+    pub mentions: Mentions,
     /// The server as a role would see it (GEL-110), while that preview
     /// runs; never kept, and gone with the account's data.
     pub(crate) preview: Option<Preview>,

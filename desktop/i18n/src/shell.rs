@@ -91,6 +91,18 @@ crate::strings! {
     row_menu_edit_channel = "Kanal bearbeiten" | "Edit channel";
     row_menu_join = "Beitreten" | "Join";
 
+    /// The inbox (GEL-221): the account's mentions and its unread
+    /// conversations across servers and DMs.
+    inbox_title = "Posteingang" | "Inbox";
+    inbox_tab_mentions = "Erwähnungen" | "Mentions";
+    inbox_tab_unread = "Ungelesen" | "Unread";
+    inbox_mentions_empty = "Keine Erwähnungen in den letzten 30 Tagen."
+        | "No mentions in the last 30 days.";
+    inbox_mentions_failed = "Die Erwähnungen konnten nicht geladen werden."
+        | "The mentions could not be loaded.";
+    inbox_unread_empty = "Keine ungelesenen Nachrichten." | "No unread messages.";
+    inbox_remove_filter = "Filter entfernen" | "Remove filter";
+
     switcher_dm_detail = "Direktnachricht" | "Direct message";
     switcher_server_detail = "Server" | "Server";
     switcher_title = "Wechseln zu" | "Switch to";
@@ -111,6 +123,7 @@ crate::strings! {
 
     shortcuts_title = "Tastenkürzel" | "Keyboard shortcuts";
     shortcuts_general = "Allgemein" | "General";
+    shortcuts_inbox = "Posteingang öffnen" | "Open inbox";
     shortcuts_switcher = "Server, Kanal oder Unterhaltung öffnen"
         | "Open a server, channel or conversation";
     shortcuts_search = "In der Unterhaltung suchen" | "Search the conversation";
@@ -433,6 +446,48 @@ pub fn channel_join_label(name: &str) -> String {
     }
 }
 
+/// The inbox's filter chip: only the unread of one server (GEL-221).
+pub fn inbox_only(server: &str) -> String {
+    match get() {
+        Locale::De => format!("Nur {server}"),
+        Locale::En => format!("Only {server}"),
+    }
+}
+
+/// An unread conversation's "Als gelesen markieren" in the inbox, as a
+/// screen reader hears it.
+pub fn inbox_mark_read(name: &str) -> String {
+    match get() {
+        Locale::De => format!("{name} als gelesen markieren"),
+        Locale::En => format!("Mark {name} as read"),
+    }
+}
+
+/// An unread conversation's count in the inbox; the server counts up to
+/// 100.
+pub fn inbox_unread_count(count: u64) -> String {
+    let n = crate::intl::count(count);
+    match (get(), count > 99) {
+        (Locale::De, true) => "Mehr als 99 ungelesene Nachrichten".into(),
+        (Locale::En, true) => "More than 99 unread messages".into(),
+        (Locale::De, false) => plural(
+            count,
+            format!("{n} ungelesene Nachricht"),
+            format!("{n} ungelesene Nachrichten"),
+        ),
+        (Locale::En, false) => plural(
+            count,
+            format!("{n} unread message"),
+            format!("{n} unread messages"),
+        ),
+    }
+}
+
+/// The rail's inbox button with its shortcut, as its tooltip names it.
+pub fn rail_inbox_tip() -> String {
+    format!("{} ({}+I)", inbox_title(), keys_ctrl())
+}
+
 /// A server icon's mention badge.
 pub fn rail_mentions(count: u64) -> String {
     match get() {
@@ -677,5 +732,30 @@ pub fn preview_as(role: &str) -> String {
     match get() {
         Locale::De => format!("Vorschau als {role}"),
         Locale::En => format!("Preview as {role}"),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The inbox's words (GEL-221), the same as the web client's.
+    #[test]
+    fn the_inbox_says_its_counts_and_filter() {
+        let _de = crate::on_this_thread(Locale::De);
+        assert_eq!(inbox_only("Wohnzimmer"), "Nur Wohnzimmer");
+        assert_eq!(inbox_mark_read("#spiele"), "#spiele als gelesen markieren");
+        assert_eq!(inbox_unread_count(1), "1 ungelesene Nachricht");
+        assert_eq!(inbox_unread_count(12), "12 ungelesene Nachrichten");
+        assert_eq!(
+            inbox_unread_count(100),
+            "Mehr als 99 ungelesene Nachrichten"
+        );
+        assert_eq!(rail_inbox_tip(), "Posteingang (Strg+I)");
+        let _en = crate::on_this_thread(Locale::En);
+        assert_eq!(inbox_only("Home"), "Only Home");
+        assert_eq!(inbox_mark_read("#games"), "Mark #games as read");
+        assert_eq!(inbox_unread_count(1), "1 unread message");
+        assert_eq!(rail_inbox_tip(), "Inbox (Ctrl+I)");
     }
 }

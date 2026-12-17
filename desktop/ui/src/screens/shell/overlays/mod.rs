@@ -3,11 +3,12 @@
 //! moderation, the notification settings, the report dialog (GEL-131),
 //! the confirm host and the new-message toasts (web QuickSwitcher.tsx,
 //! MemberProfileDialog.tsx, UserProfileDialog.tsx, MemberActions.tsx,
-//! NotificationSettingsDialog.tsx, ConfirmHost.tsx, MessageToasts.tsx).
-//! One overlay is open at a time; a
+//! NotificationSettingsDialog.tsx, ConfirmHost.tsx, MessageToasts.tsx)
+//! and the inbox (Strg+I, GEL-221). One overlay is open at a time; a
 //! question of the confirm host stacks on top of it.
 
 pub mod confirm;
+pub mod inbox;
 pub mod message_toasts;
 pub mod notify;
 pub mod picker;
@@ -26,6 +27,7 @@ use crate::route::Route;
 use crate::screens::chat::{self, ChatRequest};
 
 pub use confirm::{ConfirmAction, Question, open_link};
+pub use inbox::InboxView;
 pub use notify::Target;
 
 pub enum Overlay {
@@ -35,6 +37,7 @@ pub enum Overlay {
     User(profile::UserDialog),
     Notify(notify::NotifyDialog),
     Report(report::ReportDialog),
+    Inbox(inbox::Inbox),
 }
 
 #[derive(Default)]
@@ -157,6 +160,12 @@ pub fn open_switcher(ctx: &egui::Context) {
     open(ctx, Overlay::Switcher(switcher::Switcher::default()));
 }
 
+/// The inbox on `view` (GEL-221): the rail's button, Strg+I and the
+/// overview's "x weitere Kanäle".
+pub fn open_inbox(ctx: &egui::Context, view: InboxView) {
+    open(ctx, Overlay::Inbox(inbox::Inbox::new(view)));
+}
+
 /// `MemberProfileDialog` for `member` of `server`.
 pub fn open_member(ctx: &egui::Context, server: Uuid, member: Uuid) {
     open(
@@ -198,11 +207,12 @@ pub fn is_open(ctx: &egui::Context) -> bool {
     s.overlay.is_some() || s.question.is_some()
 }
 
-/// Strg/⌘+K and Strg/⌘+/ (`shellShortcut`): taken before the pages see
-/// them, so a focused composer does not swallow them.
+/// Strg/⌘+K, Strg/⌘+/ (`shellShortcut`) and Strg/⌘+I, which opens and
+/// closes the inbox (GEL-221): taken before the pages see them, so a
+/// focused composer does not swallow them.
 pub fn keys(ui: &Ui, other_dialog: bool) {
     let ctx = ui.ctx();
-    let (mut switch, mut help) = (false, false);
+    let (mut switch, mut help, mut inbox) = (false, false, false);
     ctx.input_mut(|i| {
         i.events.retain(|event| {
             let egui::Event::Key {
@@ -219,6 +229,7 @@ pub fn keys(ui: &Ui, other_dialog: bool) {
             }
             match key {
                 Key::K if !modifiers.shift => switch = true,
+                Key::I if !modifiers.shift => inbox = true,
                 // "/" needs Umschalt on German keyboards.
                 Key::Slash => help = true,
                 _ => return true,
@@ -226,7 +237,7 @@ pub fn keys(ui: &Ui, other_dialog: bool) {
             false
         });
     });
-    if other_dialog || (!switch && !help) {
+    if other_dialog || (!switch && !help && !inbox) {
         return;
     }
     let state = shared(ctx);
@@ -237,11 +248,16 @@ pub fn keys(ui: &Ui, other_dialog: bool) {
     // A keyboard opening shows the focus ring, as :focus-visible does.
     crate::widgets::set_keyboard_focus(ctx, true);
     s.opened = ctx.cumulative_frame_nr();
-    s.overlay = Some(if switch {
-        Overlay::Switcher(switcher::Switcher::default())
+    s.overlay = if inbox {
+        match s.overlay {
+            Some(Overlay::Inbox(_)) => None,
+            _ => Some(Overlay::Inbox(inbox::Inbox::new(InboxView::Mentions))),
+        }
+    } else if switch {
+        Some(Overlay::Switcher(switcher::Switcher::default()))
     } else {
-        Overlay::Shortcuts
-    });
+        Some(Overlay::Shortcuts)
+    };
 }
 
 /// Draws the open overlay, the question over it and the new-message
@@ -306,6 +322,7 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx) {
         Some(Overlay::User(u)) => profile::user_dialog(ui, app, u),
         Some(Overlay::Notify(n)) => notify::show(ui, app, n),
         Some(Overlay::Report(r)) => report::show(ui, app, r),
+        Some(Overlay::Inbox(b)) => inbox::show(ui, app, b),
         None => false,
     };
     let answered = match &mut question {

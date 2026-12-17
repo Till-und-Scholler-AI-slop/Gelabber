@@ -15,7 +15,12 @@ import "../theme/startup.ts";
 import "../index.css";
 import type { MissedCard } from "../servers/overview.ts";
 import type { Channel, ServerDetail } from "../servers/types.ts";
-import { MissedChannel, StreamVideo } from "./CommunityOverview.tsx";
+import { closeInbox, useInboxView } from "../components/inboxView.ts";
+import {
+  MissedChannel,
+  MoreChannels,
+  StreamVideo,
+} from "./CommunityOverview.tsx";
 
 class Sentinel extends EventTarget {
   release = vi.fn(async () => {
@@ -207,5 +212,18 @@ describe("a missed channel's card", () => {
     await expect
       .element(page.getByText("Als gelesen markieren", { exact: true }))
       .toBeVisible();
+  });
+});
+
+// GEL-221: the channels past the cards are a way into the inbox.
+describe("the overview's further unread channels", () => {
+  it("open the inbox's unread tab, kept to this server", async () => {
+    await render(<MoreChannels serverId="s1" count={4} />);
+    await page.getByRole("button", { name: "4 weitere Kanäle" }).click();
+    expect(useInboxView.getState().view).toEqual({
+      tab: "unread",
+      serverId: "s1",
+    });
+    closeInbox();
   });
 });

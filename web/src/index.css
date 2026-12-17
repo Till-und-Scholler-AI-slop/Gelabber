@@ -277,6 +277,7 @@ summary {
   .sidebar-overview,
   .sidebar-participant,
   .server-home-link,
+  .server-inbox-button,
   .server-create-button,
   .server-sidebar-menu-button,
   .user-panel-profile,
@@ -672,6 +673,26 @@ summary {
 }
 .server-home-link:hover,
 .server-home-link.is-active {
+  background: var(--lr-hover);
+  color: var(--lr-accent-text);
+}
+/* The inbox (GEL-221), under the direct messages: the same quiet button. */
+.server-inbox-tile {
+  display: flex;
+  justify-content: center;
+  width: 100%;
+  flex-shrink: 0;
+  padding-bottom: 4px;
+}
+.server-inbox-button {
+  display: grid;
+  place-items: center;
+  width: 44px;
+  height: 40px;
+  border-radius: var(--lr-radius);
+  color: var(--lr-muted);
+}
+.server-inbox-button:hover {
   background: var(--lr-hover);
   color: var(--lr-accent-text);
 }
@@ -2611,7 +2632,8 @@ html[data-reduced-motion="true"] *::after {
   .member-profile-button {
     min-height: 44px;
   }
-  .server-home-link {
+  .server-home-link,
+  .server-inbox-button {
     height: 44px;
   }
   .server-create-button,

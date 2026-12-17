@@ -6,6 +6,7 @@ import { shell } from "../i18n/catalogs/shell.ts";
 
 export type ShellShortcut =
   | { kind: "switcher" }
+  | { kind: "inbox" }
   | { kind: "help" }
   | { kind: "channels" }
   | { kind: "channel" | "unread" | "mention" | "server"; step: 1 | -1 };
@@ -21,7 +22,8 @@ type Keys = {
 };
 
 /**
- * Strg/⌘+K: quick switcher. Strg/⌘+/: this list. Strg+Alt+S (⌘+⌥+S):
+ * Strg/⌘+K: quick switcher. Strg/⌘+I: the inbox (GEL-221). Strg/⌘+/: this
+ * list. Strg+Alt+S (⌘+⌥+S):
  * fold the channel list. Alt+↑/↓: previous or next channel, with
  * Umschalt the previous or next unread one, with Strg/⌘ the previous or
  * next server, with Strg/⌘ and Umschalt the previous or next channel with
@@ -46,6 +48,13 @@ export function shellShortcut(event: Keys): ShellShortcut | null {
     event.key.toLowerCase() === "k"
   )
     return { kind: "switcher" };
+  if (
+    mod &&
+    !event.altKey &&
+    !event.shiftKey &&
+    event.key.toLowerCase() === "i"
+  )
+    return { kind: "inbox" };
   // "/" needs Umschalt on German keyboards; it is the same key either way.
   if (mod && !event.altKey && event.key === "/") return { kind: "help" };
   if (
@@ -175,6 +184,7 @@ export function shortcutGroups(
       title: translate(shell, "shortcuts.general"),
       shortcuts: [
         { keys: [mod, "K"], label: translate(shell, "shortcuts.switcher") },
+        { keys: [mod, "I"], label: translate(shell, "shortcuts.inbox") },
         { keys: [mod, "F"], label: translate(shell, "shortcuts.search") },
         {
           keys: [mod, alt, "S"],
