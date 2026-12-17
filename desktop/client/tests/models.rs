@@ -198,7 +198,7 @@ fn a_send_answer_names_the_mentions_it_dropped() {
 }
 
 /// GEL-113: the server and its members carry the end of a running
-/// timeout; a v0.19 server sends none, and `null` is none too.
+/// timeout; a field left out and `null` both read as none.
 #[test]
 fn a_timeout_reads_from_the_server_and_its_members() {
     let end = "2026-12-16T15:00:00Z".parse::<Timestamp>().unwrap();
@@ -317,8 +317,8 @@ fn a_servers_raid_protection() {
 }
 
 /// GEL-157: the server names the caller's waiting period, and to its
-/// moderators the running pause; a v0.19 server sends neither, and `null`
-/// is none too.
+/// moderators the running pause; a field left out and `null` both read as
+/// none.
 #[test]
 fn a_wait_and_a_pause_read_from_the_server() {
     let end = "2026-12-16T15:00:00Z".parse::<Timestamp>().unwrap();
@@ -1125,9 +1125,9 @@ fn who_talks_in_a_channel() {
     );
 }
 
-/// GEL-95: a category carries a channel's two role lists. A server before
-/// v0.19 sends neither, and the category is open; the dialog's body sends
-/// only what it sets, with the flag of a list it sets (GEL-99).
+/// GEL-95: a category carries a channel's two role lists, and without them it
+/// is open; the dialog's body sends only what it sets, with the flag of a
+/// list it sets (GEL-99).
 #[test]
 fn a_category_carries_role_lists() {
     use serde_json::json;
@@ -1602,10 +1602,10 @@ fn operator_flags_registration_and_admission_codes() {
     blocked["blocked"] = true.into();
     let read: Server = serde_json::from_value(blocked.clone()).unwrap();
     assert!(read.blocked);
-    // A server before v0.20 sends no `block`.
+    // Without a `block` there is no measure to name.
     assert_eq!(read.block, None);
     assert_eq!(serde_json::to_value(&read).unwrap(), blocked);
-    // From v0.20 on the block names its reason, end and contact (GEL-176).
+    // The block names its reason, end and contact (GEL-176).
     blocked["block"] = json!({"reason": "Spam im Verzeichnis",
         "until": "2027-01-31T23:00:00Z", "contact": "mailto:abuse@example.org"});
     let read: Server = serde_json::from_value(blocked.clone()).unwrap();
@@ -1729,11 +1729,10 @@ fn directory_listings_settings_requests_and_reports() {
         "listed_at": "2026-11-10T10:00:00Z"});
     let read: ListingSettings = serde_json::from_value(saved.clone()).unwrap();
     assert!(read.listed && read.delisted);
-    // A server before v0.20 names no delisting.
+    // Without a `delisting` there is none to name.
     assert_eq!(read.delisting, None);
     assert_eq!(serde_json::to_value(&read).unwrap(), saved);
-    // From v0.20 on the owner reads why and until when (GEL-176); a
-    // member reads `null`.
+    // The owner reads why and until when (GEL-176); a member reads `null`.
     let mut owned = saved.clone();
     owned["delisting"] = json!({"reason": "Werbung", "until": null,
         "contact": "https://example.org/kontakt"});
@@ -2061,29 +2060,23 @@ fn blocked_dms_and_the_block_list() {
     assert_eq!(list[0].name, "Jonas");
 }
 
-/// GEL-614: the upload quota names the server's attachment limits; one of
-/// a server before v0.20 names none and the defaults hold, 25 and 100 MiB.
+/// GEL-614: the upload quota names the server's attachment limits.
 #[test]
 fn the_upload_quota_names_the_attachment_limits() {
     const MIB: u64 = 1024 * 1024;
-    let old: UploadQuota = serde_json::from_value(serde_json::json!({
-        "used": 0, "limit": null, "resets_at": "2026-12-17T00:00:00Z"
-    }))
-    .unwrap();
+    let json = serde_json::json!({
+        "used": 0, "limit": null, "resets_at": "2026-12-17T00:00:00Z",
+        "file_max": 50 * MIB, "message_max": 100 * MIB
+    });
+    let quota: UploadQuota = serde_json::from_value(json.clone()).unwrap();
     assert_eq!(
-        old.attachment_limits(),
+        quota.attachment_limits(),
         AttachmentLimits {
-            file: 25 * MIB,
+            file: 50 * MIB,
             message: 100 * MIB
         }
     );
-    let json = serde_json::json!({
-        "used": 0, "limit": null, "resets_at": "2026-12-17T00:00:00Z",
-        "file_max": 100 * MIB, "message_max": 100 * MIB
-    });
-    let new: UploadQuota = serde_json::from_value(json.clone()).unwrap();
-    assert_eq!(new.attachment_limits().file, 100 * MIB);
-    assert_eq!(serde_json::to_value(&new).unwrap(), json);
+    assert_eq!(serde_json::to_value(&quota).unwrap(), json);
 }
 
 /// GEL-231: the account's choice for reactions as the API spells it, both

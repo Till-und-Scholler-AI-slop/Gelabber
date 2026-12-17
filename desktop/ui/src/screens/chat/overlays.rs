@@ -146,11 +146,7 @@ pub(super) fn overlays(
         let can_react = conv.can_react;
         let can_edit = mine && conv.can_send && message.gif.is_none();
         let can_delete = (mine || conv.can_moderate) && !conv.preview;
-        let can_report = !mine
-            && !conv.preview
-            && crate::screens::shell::overlays::report::reports_people(
-                client.http().server_version().as_deref(),
-            );
+        let can_report = !mine && !conv.preview;
         // To the server's moderators: server channels only (GEL-136).
         let can_flag = can_report && conv.server.is_some();
         // A former member's account (GEL-121): one whose messages stay

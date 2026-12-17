@@ -1756,8 +1756,8 @@ mod tests {
             used: 320 * MIB,
             limit: Some(1024 * MIB),
             resets_at,
-            file_max: None,
-            message_max: None,
+            file_max: 25 * MIB,
+            message_max: 100 * MIB,
         };
         assert_eq!(
             upload_quota_line(&quota),

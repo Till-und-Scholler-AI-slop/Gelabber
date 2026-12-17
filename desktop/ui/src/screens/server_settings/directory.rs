@@ -1031,8 +1031,8 @@ mod tests {
         let mut harness = launcher(&api, &route());
         harness.set_size(egui::vec2(1280.0, 1400.0));
         open_section(&mut harness);
-        // The operator took it out: the note says so; a server before
-        // v0.20 names no measure, so no lines follow.
+        // The operator took it out: the note says so, and without a
+        // measure no lines follow.
         harness.get_by_label("Der Betreiber hat diesen Server aus dem Verzeichnis genommen.");
         assert!(
             harness
@@ -1058,7 +1058,7 @@ mod tests {
         assert!(described("Sprache", "Bitte eine Sprache wählen."));
     }
 
-    /// Delisted, `delisting` as a v0.20 server sends it to whoever may
+    /// Delisted, `delisting` as the server sends it to whoever may
     /// manage the server.
     fn delisted(delisting: Value) -> Value {
         let mut settings = settings(true, "Gemütlich.", json!("de"), true);

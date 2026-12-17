@@ -90,13 +90,12 @@ mod tests {
     use crate::app::testkit::{FakeApi, HOME, LENA, Reply, launcher, wait_for, wait_for_label};
     use crate::platform::paths::testing::TempConfig;
 
-    /// Wohnzimmer, blocked, with Lena as `role`; a server before v0.20
-    /// sends no `block`.
+    /// Wohnzimmer, blocked, with Lena as `role` and no `block`.
     fn blocked_api(role: &'static str) -> FakeApi {
         blocked_by(role, None)
     }
 
-    /// [`blocked_api`] from a server that names the block's measure.
+    /// [`blocked_api`] with the block's measure.
     fn blocked_by(role: &'static str, block: Option<serde_json::Value>) -> FakeApi {
         FakeApi::start(true, move |method, path, _| match (method, path) {
             ("GET", "/servers") => {
@@ -136,8 +135,8 @@ mod tests {
         wait_for(&mut harness, "the delete", |_| api.saw(&delete));
     }
 
-    /// A member is offered to leave. A server before v0.20 names no
-    /// measure: no lines under the notice.
+    /// A member is offered to leave. Without a measure there are no lines
+    /// under the notice.
     #[test]
     fn a_member_of_a_blocked_server_may_leave() {
         let _config = TempConfig::new("blocked-member");

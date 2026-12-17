@@ -12,14 +12,6 @@ use gelabber_i18n::{members, servers};
 
 use crate::screens::chat::time::format_when;
 
-/// Whether a server of `version` gives timeouts (v0.20): a v0.19 server,
-/// or one that has not named its version yet, answers their routes with
-/// `404`, so the menus leave them out. Serves v0.19 servers;
-/// remove in v0.21.
-pub fn offered(version: Option<&str>) -> bool {
-    version.is_some_and(|v| gelabber_client::version::at_least(v, 0, 20))
-}
-
 /// The end of `until` while it lasts at `now` (the server's clock), with a
 /// frame asked for at that end.
 pub fn active(

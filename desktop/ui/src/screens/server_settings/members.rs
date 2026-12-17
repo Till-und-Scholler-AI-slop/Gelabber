@@ -180,8 +180,8 @@ fn reload(app: &AppCtx, m: &mut Members, server: Uuid) {
     }));
 }
 
-/// Loads how the members joined while `enabled` (moderators, from v0.20
-/// on), and again once someone joined.
+/// Loads how the members joined while `enabled` (moderators), and again
+/// once someone joined.
 pub(super) fn poll_joins(app: &AppCtx, m: &mut Members, detail: &ServerDetail, enabled: bool) {
     if enabled && let Some(r) = poll(&mut m.joins_load) {
         m.joins = Some(r);
@@ -337,7 +337,7 @@ fn ranked_below(actor: Option<Uuid>, member: &Member, detail: &ServerDetail) -> 
 }
 
 pub(super) fn section(ui: &mut Ui, app: &mut AppCtx, s: &mut State, detail: &ServerDetail) {
-    let rights = Rights::of(detail, app.client.http().server_version().as_deref());
+    let rights = Rights::of(detail);
     let actor = me(app).map(|u| u.id);
     s.members
         .bulk
@@ -349,13 +349,7 @@ pub(super) fn section(ui: &mut Ui, app: &mut AppCtx, s: &mut State, detail: &Ser
         .unwrap_or_default();
     s.members.query.settle(&detail.roles, &codes);
     controls_bar(ui, &mut s.members.query, detail, &codes);
-    // A v0.19 server cannot prune (remove in v0.21).
-    let prunes = app
-        .client
-        .http()
-        .server_version()
-        .is_some_and(|v| gelabber_client::version::at_least(&v, 0, 20));
-    if prunes && detail.server.can(Permission::ModerateMembers) {
+    if detail.server.can(Permission::ModerateMembers) {
         let open = ui
             .add(
                 crate::widgets::Button::new(texts::prune_open())
@@ -539,12 +533,9 @@ fn row(
     );
     join_line(ui, m, joined, pos2(name_left, y + nb.height() + 2.0), width);
     if allowed {
-        let timeout =
-            crate::timeout::offered(app.client.http().server_version().as_deref()).then(|| {
-                let now = app.client.http().server_now();
-                crate::timeout::active(ui.ctx(), m.timeout_until, now).is_some()
-            });
-        if menu(ui, s, detail.server.id, m, rect, timeout) {
+        let now = app.client.http().server_now();
+        let timed_out = crate::timeout::active(ui.ctx(), m.timeout_until, now).is_some();
+        if menu(ui, s, detail.server.id, m, rect, timed_out) {
             app.client.lift_timeout(detail.server.id, m.user_id);
         }
     }
@@ -559,17 +550,10 @@ enum Pick {
     Ban,
 }
 
-/// The "…" at the row's end and its menu: "Auszeit …" where the server
-/// gives timeouts (`timeout`, whether one runs: also "Auszeit aufheben",
-/// GEL-113), Entfernen, Sperren. Whether "Auszeit aufheben" was chosen.
-fn menu(
-    ui: &mut Ui,
-    s: &mut State,
-    server: Uuid,
-    m: &Member,
-    rect: Rect,
-    timeout: Option<bool>,
-) -> bool {
+/// The "…" at the row's end and its menu: "Auszeit …" (GEL-113), while one
+/// runs (`timed_out`) "Auszeit aufheben", Entfernen, Sperren. Whether
+/// "Auszeit aufheben" was chosen.
+fn menu(ui: &mut Ui, s: &mut State, server: Uuid, m: &Member, rect: Rect, timed_out: bool) -> bool {
     let br = Rect::from_min_size(
         pos2(rect.right() - 32.0, rect.top() + 11.5),
         vec2(32.0, 32.0),
@@ -598,11 +582,8 @@ fn menu(
         .show(ui.ctx(), |ui| {
             use crate::screens::shell::overlays::profile::member_menu_item;
             ui.spacing_mut().item_spacing.y = 0.0;
-            let mut items = Vec::new();
-            if timeout.is_some() {
-                items.push((Pick::Timeout, members::moderation_timeout(), false));
-            }
-            if timeout == Some(true) {
+            let mut items = vec![(Pick::Timeout, members::moderation_timeout(), false)];
+            if timed_out {
                 items.push((Pick::Lift, members::moderation_timeout_lift(), false));
             }
             items.push((Pick::Kick, texts::moderation_kick(), false));

@@ -59,14 +59,6 @@ pub fn validate_details(raw: &str, reason: ReportReason) -> Option<&'static str>
     }
 }
 
-/// Whether a server of `version` takes reports of messages and people
-/// (v0.20). A v0.19 server, or one that has not named its version yet,
-/// answers those routes with `404`, so their entries stay hidden. Serves
-/// v0.19 servers; remove in v0.21.
-pub fn reports_people(version: Option<&str>) -> bool {
-    version.is_some_and(|v| gelabber_client::version::at_least(v, 0, 20))
-}
-
 /// What is reported, with the name the dialog shows.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Target {
@@ -471,11 +463,6 @@ mod tests {
     /// Lena's in #allgemein, nobody blocked until Lena blocks him; reports
     /// and blocks are logged in `sent`.
     fn api(sent: &Sent) -> FakeApi {
-        api_of(sent, "0.20.0")
-    }
-
-    /// [`api`] for a server of `version`.
-    fn api_of(sent: &Sent, version: &'static str) -> FakeApi {
         let sent = sent.clone();
         let blocked = Arc::new(AtomicBool::new(false));
         FakeApi::start(true, move |method, path, body| {
@@ -486,7 +473,7 @@ mod tests {
             match (method, path) {
                 ("GET", "/auth/session") => Some(Reply::json(json!({
                     "user": crate::app::testkit::lena(), "csrf_token": "csrf",
-                    "operator": false, "server_version": version
+                    "operator": false, "server_version": "0.20.0"
                 }))),
                 ("GET", p) if p == format!("/servers/{HOME}") => {
                     let mut detail = workspace(method, path)?.body;
@@ -595,40 +582,6 @@ mod tests {
         harness.get_by_label("Danke, der Betreiber sieht es sich an.");
     }
 
-    /// A v0.19 server has no routes for these reports: neither Jonas's
-    /// message nor his profile offers one.
-    #[test]
-    fn a_v0_19_server_offers_no_report_of_messages_or_people() {
-        let _config = TempConfig::new("report-old-server");
-        let sent: Sent = Arc::default();
-        let api = api_of(&sent, "0.19.0");
-        let mut harness = launcher(&api, &format!("/s/{HOME}/c/{ALLGEMEIN}"));
-        wait_for_label(&mut harness, "Kauft billige Uhren!");
-        wait_until_idle(&mut harness);
-        harness
-            .get_by_label("Kauft billige Uhren!")
-            .click_secondary();
-        wait_for_label(&mut harness, "Text kopieren");
-        assert!(harness.query_by_label("Nachricht melden").is_none());
-        harness.key_press(egui::Key::Escape);
-        wait_for(&mut harness, "the menu to close", |h| {
-            h.query_by_label("Text kopieren").is_none()
-        });
-
-        let ctx = harness.ctx.clone();
-        super::super::open_member(&ctx, HOME.parse().unwrap(), JONAS.parse().unwrap());
-        wait_for(&mut harness, "the profile", |h| {
-            h.query_by_role_and_label(Role::Button, "Blockieren")
-                .is_some()
-        });
-        wait_until_idle(&mut harness);
-        assert!(
-            harness
-                .query_by_role_and_label(Role::Button, "Melden")
-                .is_none()
-        );
-    }
-
     /// Jonas's profile has "Melden" beside "Blockieren": the report takes
     /// the profile's place and goes to the person's route.
     #[test]
@@ -728,8 +681,7 @@ mod tests {
         assert!(sent_to(&sent, &format!("POST /messages/{HIS}/reports")).is_none());
     }
 
-    /// The owner's server menu on a v0.20 server has no "Server melden"
-    /// (GEL-136).
+    /// The owner's server menu has no "Server melden" (GEL-136).
     #[test]
     fn the_owner_cannot_report_their_server() {
         let _config = TempConfig::new("report-server-owner");

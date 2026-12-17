@@ -1,7 +1,7 @@
-//! Several members at once and what a ban does not stop (GEL-121),
-//! against the stand-in API: the selection on the member rows, the bulk
-//! ban, kick and role assignment, the v0.19 gate, the ban section's hint
-//! and "Alle aktiven Einladungslinks widerrufen".
+//! Several members at once and what a ban does not stop (GEL-121), against the
+//! stand-in API: the selection on the member rows, the bulk ban, kick and role
+//! assignment, the ban section's hint and "Alle aktiven Einladungslinks
+//! widerrufen".
 
 use std::sync::Arc;
 
@@ -44,10 +44,10 @@ fn member(id: &str, name: &str, role: &str, roles: Value) -> Value {
     })
 }
 
-/// Wohnzimmer on a server of `version` with Jonas (Moderation), Kai and
+/// Wohnzimmer with Jonas (Moderation), Kai and
 /// Mia. The bulk routes refuse Kai; the ban list holds Tom once `banned`
 /// has someone; two links are active.
-fn api(version: &'static str, lena_is: Lena, sent: Sent) -> FakeApi {
+fn api(lena_is: Lena, sent: Sent) -> FakeApi {
     FakeApi::start(true, move |method, path, body| {
         let base = format!("/servers/{HOME}");
         let write = || {
@@ -65,7 +65,7 @@ fn api(version: &'static str, lena_is: Lena, sent: Sent) -> FakeApi {
         match (method, path) {
             ("GET", "/auth/session") => Some(Reply::json(json!({
                 "user": lena(), "csrf_token": "csrf", "operator": false,
-                "server_version": version
+                "server_version": "0.20.0"
             }))),
             ("GET", "/servers") => {
                 let mut reply = workspace(method, path)?;
@@ -165,7 +165,7 @@ fn sent_to(sent: &Sent, line: &str) -> Option<Value> {
 fn a_moderator_bans_the_members_selected_in_one_call() {
     let _config = TempConfig::new("bulk-ban");
     let sent = Sent::default();
-    let api = api("0.20.0", Lena::Moderator, sent.clone());
+    let api = api(Lena::Moderator, sent.clone());
     let mut harness = members_page(&api);
     // The owner, oneself and Jonas, who holds the same role: no box.
     for name in ["Ben", "Lena", "Jonas"] {
@@ -201,7 +201,7 @@ fn a_moderator_bans_the_members_selected_in_one_call() {
 fn the_selection_is_removed_in_one_call_or_cleared() {
     let _config = TempConfig::new("bulk-kick");
     let sent = Sent::default();
-    let api = api("0.20.0", Lena::Moderator, sent.clone());
+    let api = api(Lena::Moderator, sent.clone());
     let mut harness = members_page(&api);
     click_role(&mut harness, Role::CheckBox, "Kai auswählen");
     wait_for_label(&mut harness, "1 ausgewählt");
@@ -238,28 +238,17 @@ fn the_selection_is_removed_in_one_call_or_cleared() {
     assert!(harness.query_by_label("Nicht möglich bei: Mia").is_none());
 }
 
-/// A v0.19 server takes no bulk ban or kick: the bar offers only the role
-/// assignment, which gives one role to everyone selected in one call.
+/// "Rollen zuweisen" gives one role to everyone selected in one call.
 #[test]
-fn a_v0_19_server_offers_only_the_role_assignment() {
+fn the_owner_gives_the_members_selected_a_role_in_one_call() {
     let _config = TempConfig::new("bulk-assign");
     let sent = Sent::default();
-    let api = api("0.19.0", Lena::Owner, sent.clone());
+    let api = api(Lena::Owner, sent.clone());
     let mut harness = members_page(&api);
     assert!(!has_box(&harness, "Lena"), "the owner herself");
     click_role(&mut harness, Role::CheckBox, "Kai auswählen");
     click_role(&mut harness, Role::CheckBox, "Mia auswählen");
     wait_for_label(&mut harness, "2 ausgewählt");
-    assert!(
-        harness
-            .query_by_role_and_label(Role::Button, "Sperren")
-            .is_none()
-    );
-    assert!(
-        harness
-            .query_by_role_and_label(Role::Button, "Entfernen")
-            .is_none()
-    );
     click_role(&mut harness, Role::Button, "Rollen zuweisen");
     wait_for_label(&mut harness, "Zuweisen");
     // The first role the owner may give: Moderation.
@@ -273,7 +262,6 @@ fn a_v0_19_server_offers_only_the_role_assignment() {
     wait_for(&mut harness, "the selection to clear", |h| {
         h.query_by_label("2 ausgewählt").is_none()
     });
-    assert!(!api.saw(&format!("POST /servers/{HOME}/bans")));
 }
 
 /// The ban section says what a ban does not stop; while someone is banned
@@ -282,7 +270,7 @@ fn a_v0_19_server_offers_only_the_role_assignment() {
 fn the_ban_section_explains_and_revokes_every_link() {
     let _config = TempConfig::new("bans-revoke-all");
     let sent = Sent::default();
-    let api = api("0.20.0", Lena::Owner, sent.clone());
+    let api = api(Lena::Owner, sent.clone());
     let mut harness = launcher(&api, &format!("/s/{HOME}/settings"));
     harness.set_size(egui::vec2(1280.0, 1400.0));
     wait_for_label(&mut harness, "Entsperren");
@@ -312,7 +300,7 @@ fn the_ban_section_explains_and_revokes_every_link() {
 #[test]
 fn only_managers_revoke_the_links() {
     let _config = TempConfig::new("bans-revoke-moderator");
-    let api = api("0.20.0", Lena::Moderator, Sent::default());
+    let api = api(Lena::Moderator, Sent::default());
     let mut harness = launcher(&api, &format!("/s/{HOME}/settings"));
     wait_for_label(&mut harness, "Entsperren");
     harness.get_by_label_contains("Eine Sperre gilt für das Konto.");

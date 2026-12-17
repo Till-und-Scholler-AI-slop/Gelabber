@@ -546,10 +546,9 @@ impl Http {
         .await
     }
 
-    /// Bans `users` at once (GEL-121, from v0.20 on; at most
-    /// [`BULK_MAX`]): members ranked below the caller and accounts that are
-    /// no member. A refused one does not fail the call; `reason` and
-    /// `delete` as in [`Http::ban`].
+    /// Bans `users` at once (GEL-121; at most [`BULK_MAX`]): members ranked
+    /// below the caller and accounts that are no member. A refused one does
+    /// not fail the call; `reason` and `delete` as in [`Http::ban`].
     pub async fn ban_many(
         &self,
         server: Uuid,
@@ -692,8 +691,7 @@ impl Http {
             .map(|Lenient(v)| v)
     }
 
-    /// How each current member joined (GEL-166, `moderate_members`, from
-    /// v0.20 on).
+    /// How each current member joined (GEL-166, `moderate_members`).
     pub async fn member_joins(&self, server: Uuid) -> Result<Vec<MemberJoin>> {
         self.get(&format!("/servers/{server}/members/joins"))
             .await
@@ -1463,14 +1461,9 @@ impl Http {
     // ---------------------------------------------------- operator messages
 
     /// `GET /api/me/operator-messages` (GEL-191): the account's official
-    /// messages from the operators. A server before v0.20 has no such
-    /// route and answers 404, which means none (remove in v0.21).
-    pub async fn operator_messages(&self) -> Result<Option<OperatorMessages>> {
-        match self.get::<OperatorMessages>("/me/operator-messages").await {
-            Ok(answer) => Ok(Some(answer)),
-            Err(error) if error.status() == Some(404) => Ok(None),
-            Err(error) => Err(error),
-        }
+    /// messages from the operators.
+    pub async fn operator_messages(&self) -> Result<OperatorMessages> {
+        self.get("/me/operator-messages").await
     }
 
     /// `GET /api/me/mentions` (GEL-221): the messages that mention the
@@ -1770,11 +1763,10 @@ mod tests {
         assert_eq!(failed.unwrap_err().status(), Some(500));
     }
 
-    /// `GET /api/me/operator-messages` (GEL-191): the conversation, and
-    /// none from a v0.19 server, which has no such route. Any other
+    /// `GET /api/me/operator-messages` (GEL-191): the conversation; a
     /// failure stays one.
     #[test]
-    fn official_messages_of_an_older_server_are_none() {
+    fn the_official_messages_are_read() {
         let runtime = tokio::runtime::Runtime::new().unwrap();
         let read = |reply: &'static str| {
             let (base, seen) = serve(reply);
@@ -1791,12 +1783,9 @@ mod tests {
             )
             .into_boxed_str(),
         );
-        let messages = read(ok).unwrap().unwrap();
+        let messages = read(ok).unwrap();
         assert_eq!(messages.unread, 1);
         assert_eq!(messages.messages[0].id, Uuid::from_u128(7));
-        let older =
-            read("HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
-        assert_eq!(older.unwrap(), None);
         let failed = read(
             "HTTP/1.1 500 Internal Server Error\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
         );

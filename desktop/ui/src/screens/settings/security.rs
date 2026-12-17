@@ -1355,7 +1355,8 @@ mod drawn {
     /// 320 MB of 1 GB, reset at the next UTC midnight.
     fn quota() -> Value {
         json!({"used": 320 * 1024 * 1024, "limit": 1024 * 1024 * 1024,
-               "resets_at": "2036-11-12T00:00:00Z"})
+               "resets_at": "2036-11-12T00:00:00Z",
+               "file_max": 100 * 1024 * 1024, "message_max": 100 * 1024 * 1024})
     }
 
     /// Scrolls the area to its end, where "Konto löschen" is.
