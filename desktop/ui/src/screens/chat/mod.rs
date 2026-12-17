@@ -13,6 +13,7 @@ mod emoji_usage;
 mod files;
 mod gif;
 mod header;
+mod hold;
 mod invite_card;
 pub(crate) use header::members_toggle;
 mod list_keys;
@@ -883,7 +884,12 @@ fn show_conversation(ui: &mut Ui, app: &mut AppCtx, conv: Conversation) -> bool 
                     client.mark_read(channel);
                 }
             }
-            ListAction::MarkReadNow => client.mark_read(channel),
+            ListAction::MarkReadNow => {
+                client.mark_read(channel);
+                if let Some(pane) = chat.panes.get_mut(&channel) {
+                    pane.hold = None;
+                }
+            }
             ListAction::Reload => client.reload_channel(channel),
             ListAction::Row(RowAction::JumpTo(id)) => {
                 let from = chat.panes.get(&channel).map(PaneState::place);
@@ -1015,6 +1021,7 @@ fn show_conversation(ui: &mut Ui, app: &mut AppCtx, conv: Conversation) -> bool 
             }
             if let Some(pane) = chat.panes.get_mut(&channel) {
                 pane.unread_count = None;
+                pane.hold = None;
             }
         }
     }

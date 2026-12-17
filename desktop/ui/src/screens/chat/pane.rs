@@ -13,6 +13,7 @@ use gelabber_client::{ChannelMessages, Message, ReadState, SendStatus, State};
 use gelabber_i18n::chat as texts;
 use uuid::Uuid;
 
+use super::hold::{self, UnreadHold};
 use super::list_keys::{self, Drawn, Keys, Scroll};
 use super::mentions::{Member, Suggestion};
 use super::place::Place;
@@ -199,6 +200,9 @@ pub struct PaneState {
     /// (a new `PaneState`): a click raises its own count, and a bar that
     /// reordered under the pointer would send the next click elsewhere.
     pub quick: Option<Vec<String>>,
+    /// "Als ungelesen markieren" keeps the list from marking the
+    /// conversation read (GEL-225).
+    pub hold: Option<UnreadHold>,
 }
 
 impl PaneState {
@@ -945,8 +949,33 @@ pub fn show(ui: &mut Ui, rect: Rect, input: &ListInput, pane: &mut PaneState) ->
         pane.older_asked = Some(oldest);
         actions.push(ListAction::LoadOlder);
     }
-    // Not before it is settled where the conversation opens.
-    if pane.opened && at_latest && !items.is_empty() {
+    if let Some(held) = pane.hold {
+        pane.hold = match held.step(hold::Frame {
+            at_end: at_latest,
+            now: now_t,
+            asked: input.state.op(&format!("unread:{}", input.channel)),
+            unread: read.is_some_and(|r| r.unread_count > 0),
+        }) {
+            hold::Step::Held(held) => Some(held),
+            hold::Step::Answered(held) => {
+                // "Neu" goes to the marked message.
+                pane.new_after = None;
+                Some(held)
+            }
+            hold::Step::Over => {
+                // Marks what it shows from here on.
+                pane.last_marked = None;
+                None
+            }
+        };
+        if let Some(at) = pane.hold.and_then(|h| h.ends_at()) {
+            ui.ctx()
+                .request_repaint_after(std::time::Duration::from_secs_f64((at - now_t).max(0.0)));
+        }
+    }
+    // Not before it is settled where the conversation opens; not while
+    // marked unread.
+    if pane.opened && at_latest && !items.is_empty() && pane.hold.is_none() {
         let newest = refs
             .iter()
             .rev()
