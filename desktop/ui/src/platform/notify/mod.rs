@@ -19,7 +19,7 @@ use parking_lot::Mutex;
 use uuid::Uuid;
 
 use picture::{Lookup, Picture, Pictures};
-use rules::{Dedupe, Pacing, Setting};
+use rules::{Dedupe, LiveRate, Pacing, Setting};
 
 /// Longest tag and text, as the Tauri app's notify.rs capped them.
 const TAG_MAX: usize = 200;
@@ -305,6 +305,8 @@ pub struct Notifier {
     /// The last Live start (`State::live_started`) handled.
     live_seen: u64,
     live_sound: Pacing,
+    /// One Live notice per streamer and server in half an hour (GEL-235).
+    live_rate: LiveRate,
     /// The last official message (`State::operator_arrived`) handled.
     operator_seen: u64,
     /// The last request (`State::request_arrived`) handled.
@@ -349,6 +351,7 @@ impl Notifier {
             hid_content: false,
             live_seen: 0,
             live_sound: Pacing::default(),
+            live_rate: LiveRate::default(),
             operator_seen: 0,
             request_seen: 0,
             reaction_seen: 0,
@@ -434,6 +437,7 @@ impl Notifier {
             self.dedupe = Dedupe::default();
             self.mention_edits = Dedupe::default();
             self.pacing = Pacing::default();
+            self.live_rate = LiveRate::default();
             self.silenced = None;
             self.hid_content = false;
         }
@@ -658,7 +662,14 @@ impl Notifier {
                 in_front: cx.in_front,
                 viewing: state.view.channel,
             };
-            let (_, desktop) = rules::live_decision(state, &start, here, device, cx.server_now);
+            let (_, desktop) = rules::live_decision(
+                state,
+                &start,
+                here,
+                device,
+                cx.server_now,
+                &mut self.live_rate,
+            );
             let Some(detail) = state.server_details.get(&start.server) else {
                 continue;
             };
@@ -1566,6 +1577,99 @@ mod tests {
         assert_eq!(fake.shown.lock().len(), 2);
     }
 
+    /// The server "Runde" with the voice channel "Lounge" I may join, and
+    /// Ada.
+    fn voice_detail(server: Uuid, lounge: Uuid, ada: Uuid) -> gelabber_client::ServerDetail {
+        serde_json::from_value(json!({
+            "id": server, "name": "Runde", "owner_id": Uuid::new_v4(), "icon_url": null,
+            "created_at": "2026-10-01T00:00:00Z", "role": "member",
+            "permissions": ["join_voice"], "blocked": false, "member_permissions": ["join_voice"],
+            "roles": [], "categories": [],
+            "channels": [{
+                "id": lounge, "server_id": server, "limited": false, "role_ids": [], "category_id": null, "name": "Lounge",
+                "kind": "voice", "created_at": "2026-10-01T00:00:00Z",
+            }],
+            "members": [{
+                "user_id": ada, "name": "Ada", "avatar_url": null,
+                "role_ids": [], "joined_at": "2026-10-01T00:00:00Z", "role": "member",
+            }],
+        }))
+        .unwrap()
+    }
+
+    fn live_start(
+        seq: u64,
+        server: Uuid,
+        lounge: Uuid,
+        user: Uuid,
+    ) -> gelabber_client::store::LiveStart {
+        gelabber_client::store::LiveStart {
+            seq,
+            server,
+            channel: lounge,
+            user,
+            heard_ms: 0,
+            at: Utc::now(),
+        }
+    }
+
+    /// GEL-235: one Live notice per streamer and server in half an hour;
+    /// the server's "Live notices" on announce it at "Only @mentions", off
+    /// silence it at "all", and the account's switch off silences it where
+    /// the server has no choice.
+    #[test]
+    fn live_notices_follow_the_live_choice_and_come_once_per_half_hour() {
+        let (mut notifier, fake) = notifier();
+        let (me, ada, server, lounge) = (
+            Uuid::new_v4(),
+            Uuid::new_v4(),
+            Uuid::new_v4(),
+            Uuid::new_v4(),
+        );
+        let mut st = state(me);
+        st.server_details
+            .insert(server, voice_detail(server, lounge, ada));
+        let mut seq = 0;
+        let mut live = |st: &mut State, minute: i64| {
+            seq += 1;
+            st.live_started.push(gelabber_client::store::LiveStart {
+                heard_ms: minute * 60_000,
+                ..live_start(seq, server, lounge, ada)
+            });
+            let at = Context {
+                now_ms: minute * 60_000,
+                ..cx(false)
+            };
+            notifier.pass(st, at);
+            fake.shown.lock().len()
+        };
+        let row = |level, live| NotificationSetting {
+            scope: SettingScope::Server,
+            id: server,
+            level: Some(level),
+            muted: false,
+            muted_until: None,
+            voice: false,
+            live,
+        };
+        use gelabber_client::NotificationLevel::{All, Mentions};
+        assert_eq!(live(&mut st, 0), 1);
+        // The same streamer on the same server within half an hour.
+        assert_eq!(live(&mut st, 29), 1);
+        st.notification_settings = vec![row(Mentions, Some(true))];
+        assert_eq!(live(&mut st, 30), 2);
+        st.notification_settings = vec![row(All, Some(false))];
+        assert_eq!(live(&mut st, 61), 2);
+        st.notification_settings = vec![row(All, None)];
+        st.notification_privacy = Some(NotificationPrivacy {
+            live_notices: false,
+            ..NotificationPrivacy::default()
+        });
+        assert_eq!(live(&mut st, 92), 2);
+        st.notification_privacy = Some(NotificationPrivacy::default());
+        assert_eq!(live(&mut st, 123), 3);
+    }
+
     /// liveNotices.test.ts "announces a start event with a toast, a
     /// notification and the cue", and no cue deafened.
     #[test]
@@ -1580,29 +1684,12 @@ mod tests {
             Uuid::new_v4(),
         );
         let mut st = state(me);
-        let detail = serde_json::from_value(json!({
-            "id": server, "name": "Runde", "owner_id": Uuid::new_v4(), "icon_url": null,
-            "created_at": "2026-10-01T00:00:00Z", "role": "member",
-            "permissions": ["join_voice"], "blocked": false, "member_permissions": ["join_voice"],
-            "roles": [], "categories": [],
-            "channels": [{
-                "id": lounge, "server_id": server, "limited": false, "role_ids": [], "category_id": null, "name": "Lounge",
-                "kind": "voice", "created_at": "2026-10-01T00:00:00Z",
-            }],
-            "members": [{
-                "user_id": ada, "name": "Ada", "avatar_url": null,
-                "role_ids": [], "joined_at": "2026-10-01T00:00:00Z", "role": "member",
-            }],
-        }))
-        .unwrap();
-        st.server_details.insert(server, detail);
+        st.server_details
+            .insert(server, voice_detail(server, lounge, ada));
+        // Half an hour apart, past the rate of Live notices (GEL-235).
         let start = |seq| gelabber_client::store::LiveStart {
-            seq,
-            server,
-            channel: lounge,
-            user: ada,
-            heard_ms: 0,
-            at: Utc::now(),
+            heard_ms: seq as i64 * rules::LIVE_NOTICE_GAP_MS,
+            ..live_start(seq, server, lounge, ada)
         };
         st.live_started = vec![start(1)];
         let out = notifier.pass(&st, cx(false));

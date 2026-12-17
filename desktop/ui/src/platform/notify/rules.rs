@@ -423,18 +423,84 @@ pub struct LiveDevice {
     pub viewing: Option<Uuid>,
 }
 
+/// At most one Live notice per streamer and server in this long
+/// (GEL-235), as the push's limiter `push-live`.
+pub const LIVE_NOTICE_GAP_MS: i64 = 30 * 60_000;
+
+/// One Live notice per server and streamer in [`LIVE_NOTICE_GAP_MS`], in
+/// this device's memory, by the local clock the start was heard at. Asked
+/// again about the same start (`seq`), it answers the same.
+#[derive(Debug, Default)]
+pub struct LiveRate {
+    /// (server, streamer) → the start last announced and when it came.
+    last: HashMap<(Uuid, Uuid), (u64, i64)>,
+}
+
+impl LiveRate {
+    pub fn take(&mut self, start: &gelabber_client::store::LiveStart) -> bool {
+        let key = (start.server, start.user);
+        match self.last.get(&key) {
+            Some(&(seq, _)) if seq == start.seq => return true,
+            Some(&(_, at)) if start.heard_ms - at < LIVE_NOTICE_GAP_MS => return false,
+            _ => {}
+        }
+        self.last
+            .retain(|_, (_, at)| start.heard_ms - *at < LIVE_NOTICE_GAP_MS);
+        self.last.insert(key, (start.seq, start.heard_ms));
+        true
+    }
+}
+
+/// `liveNoticeWanted` (GEL-235): whether my settings announce a Live in
+/// `channel` of `server`. The server's own choice `live` wins: on
+/// announces it even at "Only @mentions" or "Nothing", off silences it
+/// whatever the level. Without one, the account's switch `live_notices`
+/// and the level "all" of that voice channel decide, else of its server,
+/// else the server's default (a Live mentions nobody), as before the
+/// choice existed. A mute of the voice channel or the server holds either
+/// way (`liveNoticeSetting`, GEL-512).
+pub fn live_wanted(
+    state: &gelabber_client::State,
+    server: Uuid,
+    channel: Uuid,
+    default: NotificationLevel,
+    now: DateTime<Utc>,
+) -> bool {
+    let setting = conversation_setting(
+        &state.notification_settings,
+        channel,
+        Some((server, default)),
+        now,
+    );
+    if setting.is_muted(now) {
+        return false;
+    }
+    let own = state
+        .notification_settings
+        .iter()
+        .find(|s| s.scope == SettingScope::Server && s.id == server)
+        .and_then(|s| s.live);
+    own.unwrap_or_else(|| {
+        // Not loaded yet: on, as the account starts.
+        state.notification_privacy.is_none_or(|p| p.live_notices)
+            && wants_notification(Some(setting), false, false, now)
+    })
+}
+
 /// `liveNoticeDecision`: (toast, system notification) for a new Live. Not
 /// my own, not in the voice channel I sit in (`here`), only in a voice
-/// channel of a server I may join, and only at the level "all" (a Live
-/// mentions nobody) of that voice channel, else of its server, and while
-/// neither mute holds (`liveNoticeSetting`, GEL-512); then as a message in
-/// that channel would be.
+/// channel of a server I may join, only where my settings announce it
+/// ([`live_wanted`]) and only once per streamer and server in
+/// [`LIVE_NOTICE_GAP_MS`] (`rate`); then as a message in that channel
+/// would be. A Live the rate takes counts whether or not this window then
+/// shows it, so the popup and the system notification agree.
 pub fn live_decision(
     state: &gelabber_client::State,
     start: &gelabber_client::store::LiveStart,
     here: bool,
     device: LiveDevice,
     now: DateTime<Utc>,
+    rate: &mut LiveRate,
 ) -> (bool, bool) {
     let none = (false, false);
     // Someone blocked raises nothing (#565), a Live start neither (GEL-247).
@@ -453,13 +519,8 @@ pub fn live_decision(
     if !voice || !may_join {
         return none;
     }
-    let setting = conversation_setting(
-        &state.notification_settings,
-        start.channel,
-        Some((start.server, detail.server.default_level())),
-        now,
-    );
-    if !wants_notification(Some(setting), false, false, now) {
+    let default = detail.server.default_level();
+    if !live_wanted(state, start.server, start.channel, default, now) || !rate.take(start) {
         return none;
     }
     (
@@ -583,6 +644,17 @@ mod tests {
             }
         }
 
+        /// The decision for a start with no Live announced before.
+        fn announce(
+            s: &State,
+            start: &LiveStart,
+            here: bool,
+            device: LiveDevice,
+            now: DateTime<Utc>,
+        ) -> (bool, bool) {
+            live_decision(s, start, here, device, now, &mut LiveRate::default())
+        }
+
         /// A hidden window with toasts and system notifications on.
         const HIDDEN: LiveDevice = LiveDevice {
             toasts: true,
@@ -601,15 +673,15 @@ mod tests {
             let s = state("member", &["join_voice", "send_messages"]);
             let now = chrono::Utc::now();
             assert_eq!(
-                live_decision(&s, &start(ADA, LOUNGE), false, HIDDEN, now),
+                announce(&s, &start(ADA, LOUNGE), false, HIDDEN, now),
                 (true, true)
             );
             assert_eq!(
-                live_decision(&s, &start(ME, LOUNGE), false, HIDDEN, now),
+                announce(&s, &start(ME, LOUNGE), false, HIDDEN, now),
                 (false, false)
             );
             assert_eq!(
-                live_decision(&s, &start(ADA, LOUNGE), true, HIDDEN, now),
+                announce(&s, &start(ADA, LOUNGE), true, HIDDEN, now),
                 (false, false)
             );
         }
@@ -628,7 +700,7 @@ mod tests {
             ]);
             let now = chrono::Utc::now();
             assert_eq!(
-                live_decision(&s, &start(ADA, LOUNGE), false, HIDDEN, now),
+                announce(&s, &start(ADA, LOUNGE), false, HIDDEN, now),
                 (false, false)
             );
         }
@@ -647,7 +719,7 @@ mod tests {
                     voice: false,
                     live: None,
                 }];
-                live_decision(&s, &start(ADA, LOUNGE), false, HIDDEN, now).0
+                announce(&s, &start(ADA, LOUNGE), false, HIDDEN, now).0
             };
             assert!(decide(Some(NotificationLevel::All), false, None));
             assert!(!decide(Some(NotificationLevel::Mentions), false, None));
@@ -677,7 +749,7 @@ mod tests {
             let decide = |rows: Vec<NotificationSetting>| {
                 let mut s = state("member", &["join_voice"]);
                 s.notification_settings = rows;
-                live_decision(&s, &start(ADA, LOUNGE), false, HIDDEN, now).0
+                announce(&s, &start(ADA, LOUNGE), false, HIDDEN, now).0
             };
             use NotificationLevel::{All, Mentions, None as Nothing};
             use SettingScope::{Channel, Server};
@@ -709,9 +781,150 @@ mod tests {
                 .unwrap()
                 .server
                 .default_notify_level = Some(Mentions);
-            assert!(!live_decision(&quiet, &start(ADA, LOUNGE), false, HIDDEN, now).0);
+            assert!(!announce(&quiet, &start(ADA, LOUNGE), false, HIDDEN, now).0);
             quiet.notification_settings = vec![row(Server, SRV, Some(All), false)];
-            assert!(live_decision(&quiet, &start(ADA, LOUNGE), false, HIDDEN, now).0);
+            assert!(announce(&quiet, &start(ADA, LOUNGE), false, HIDDEN, now).0);
+        }
+
+        /// The server's row with `level` and `live`, unmuted.
+        fn server_row(level: Option<NotificationLevel>, live: Option<bool>) -> NotificationSetting {
+            NotificationSetting {
+                scope: SettingScope::Server,
+                id: id(SRV),
+                level,
+                muted: false,
+                muted_until: None,
+                voice: false,
+                live,
+            }
+        }
+
+        // GEL-235: the server's own choice wins over the level; without
+        // one, the account's switch and the level "all" decide.
+        #[test]
+        fn the_servers_live_choice_wins_over_the_level() {
+            use NotificationLevel::{All, Mentions, None as Nothing};
+            let now = at("2026-10-29T12:00:00Z");
+            let decide_with = |row: Option<NotificationSetting>, account: bool| {
+                let mut s = state("member", &["join_voice"]);
+                s.notification_settings = row.into_iter().collect();
+                s.notification_privacy = Some(gelabber_client::NotificationPrivacy {
+                    hide_content: false,
+                    live_notices: account,
+                });
+                announce(&s, &start(ADA, LOUNGE), false, HIDDEN, now)
+            };
+            // Off at "all": quiet; on at "Only @mentions" or "Nothing": both.
+            assert_eq!(
+                decide_with(Some(server_row(Some(All), Some(false))), true),
+                (false, false)
+            );
+            assert_eq!(
+                decide_with(Some(server_row(Some(Mentions), Some(true))), true),
+                (true, true)
+            );
+            assert_eq!(
+                decide_with(Some(server_row(Some(Nothing), Some(true))), true),
+                (true, true)
+            );
+            // The account's switch off: quiet where the server has no choice.
+            assert_eq!(decide_with(None, false), (false, false));
+            assert_eq!(
+                decide_with(Some(server_row(Some(All), None)), false),
+                (false, false)
+            );
+            // The server's own "on" holds against it.
+            assert_eq!(
+                decide_with(Some(server_row(None, Some(true))), false),
+                (true, true)
+            );
+            // No choice and the account on: as before, the level decides.
+            assert_eq!(decide_with(None, true), (true, true));
+            assert_eq!(
+                decide_with(Some(server_row(Some(Mentions), None)), true),
+                (false, false)
+            );
+            // A server without the field (the previous minor) is no choice.
+            let old: NotificationSetting = serde_json::from_value(serde_json::json!({
+                "scope": "server", "id": id(SRV), "level": "all",
+                "muted": false, "muted_until": null, "voice": false,
+            }))
+            .unwrap();
+            assert_eq!(decide_with(Some(old), true), (true, true));
+        }
+
+        #[test]
+        fn a_mute_holds_against_the_servers_live_choice() {
+            let now = at("2026-10-29T12:00:00Z");
+            let mut s = state("member", &["join_voice"]);
+            let muted = NotificationSetting {
+                muted: true,
+                ..server_row(None, Some(true))
+            };
+            s.notification_settings = vec![muted];
+            assert_eq!(
+                announce(&s, &start(ADA, LOUNGE), false, HIDDEN, now),
+                (false, false)
+            );
+            s.notification_settings = vec![
+                server_row(None, Some(true)),
+                NotificationSetting {
+                    scope: SettingScope::Channel,
+                    id: id(LOUNGE),
+                    muted: true,
+                    ..server_row(None, None)
+                },
+            ];
+            assert_eq!(
+                announce(&s, &start(ADA, LOUNGE), false, HIDDEN, now),
+                (false, false)
+            );
+        }
+
+        // GEL-235: one Live notice per streamer and server in 30 minutes.
+        #[test]
+        fn a_second_live_of_the_same_streamer_and_server_within_half_an_hour_is_quiet() {
+            const BOB: u128 = 5;
+            let mut s = state("member", &["join_voice"]);
+            let detail = s.server_details.get_mut(&id(SRV)).unwrap();
+            let bob = serde_json::from_value(serde_json::json!({
+                "user_id": id(BOB), "name": "Bob", "avatar_url": null,
+                "role_ids": [], "joined_at": "2026-10-01T00:00:00Z", "role": "member",
+            }))
+            .unwrap();
+            detail.members.push(bob);
+            let now = chrono::Utc::now();
+            let mut rate = LiveRate::default();
+            let heard = |seq, user, minutes: i64| LiveStart {
+                seq,
+                heard_ms: minutes * 60_000,
+                ..start(user, LOUNGE)
+            };
+            let mut decide =
+                |start: LiveStart| live_decision(&s, &start, false, HIDDEN, now, &mut rate);
+            assert_eq!(decide(heard(1, ADA, 0)), (true, true));
+            // The same start asked again (the popup, then the notification).
+            assert_eq!(decide(heard(1, ADA, 0)), (true, true));
+            assert_eq!(decide(heard(2, ADA, 29)), (false, false));
+            // Someone else is their own.
+            assert_eq!(decide(heard(3, BOB, 29)), (true, true));
+            // Half an hour after the one announced.
+            assert_eq!(decide(heard(4, ADA, 30)), (true, true));
+            assert_eq!(decide(heard(5, ADA, 59)), (false, false));
+        }
+
+        #[test]
+        fn the_rate_counts_per_server() {
+            let mut rate = LiveRate::default();
+            let first = start(ADA, LOUNGE);
+            let elsewhere = LiveStart {
+                seq: 2,
+                server: id(99),
+                ..start(ADA, LOUNGE)
+            };
+            assert!(rate.take(&first));
+            assert!(rate.take(&elsewhere));
+            assert!(!rate.take(&LiveStart { seq: 3, ..first }));
         }
 
         #[test]
@@ -719,22 +932,16 @@ mod tests {
             let now = chrono::Utc::now();
             let none = (false, false);
             assert_eq!(
-                live_decision(&State::default(), &start(ADA, LOUNGE), false, HIDDEN, now),
+                announce(&State::default(), &start(ADA, LOUNGE), false, HIDDEN, now),
                 none
             );
             let s = state("member", &["send_messages"]);
-            assert_eq!(
-                live_decision(&s, &start(ADA, LOUNGE), false, HIDDEN, now),
-                none
-            );
+            assert_eq!(announce(&s, &start(ADA, LOUNGE), false, HIDDEN, now), none);
             let owner = state("owner", &[]);
-            assert!(live_decision(&owner, &start(ADA, LOUNGE), false, HIDDEN, now).0);
+            assert!(announce(&owner, &start(ADA, LOUNGE), false, HIDDEN, now).0);
             let s = state("member", &["join_voice"]);
-            assert_eq!(live_decision(&s, &start(ADA, 66), false, HIDDEN, now), none);
-            assert_eq!(
-                live_decision(&s, &start(ADA, CHAT), false, HIDDEN, now),
-                none
-            );
+            assert_eq!(announce(&s, &start(ADA, 66), false, HIDDEN, now), none);
+            assert_eq!(announce(&s, &start(ADA, CHAT), false, HIDDEN, now), none);
         }
 
         #[test]
@@ -744,7 +951,7 @@ mod tests {
             let device = |patch: fn(&mut LiveDevice)| {
                 let mut d = HIDDEN;
                 patch(&mut d);
-                live_decision(&s, &start(ADA, LOUNGE), false, d, now)
+                announce(&s, &start(ADA, LOUNGE), false, d, now)
             };
             assert_eq!(device(|d| d.toasts = false), (false, true));
             assert_eq!(device(|d| d.desktop = false), (true, false));

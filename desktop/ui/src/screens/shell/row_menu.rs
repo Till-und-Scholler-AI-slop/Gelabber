@@ -429,7 +429,7 @@ fn confirmation(
             muted: own.muted,
             muted_until: own.until,
             voice: own.voice,
-            live: None,
+            live: own.live,
         },
     })
 }
@@ -1452,6 +1452,7 @@ mod tests {
             muted: true,
             until: Some(now + chrono::Duration::minutes(30)),
             voice: false,
+            live: None,
         };
         let home = notify::Follows::Server(NotificationLevel::None);
         let confirm = |act| confirmation(act, &spiele, before, Some(home));
@@ -1670,6 +1671,7 @@ mod tests {
             muted: true,
             until: Some(now + chrono::Duration::minutes(30)),
             voice: true,
+            live: None,
         };
         let body = muted.with_level(None, now);
         assert!(body.muted);
