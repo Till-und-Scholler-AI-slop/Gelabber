@@ -2201,7 +2201,7 @@ mod tests {
                 ("GET", "/auth/session") => {
                     return Some(Reply::json(json!({
                         "user": crate::app::testkit::lena(), "csrf_token": "csrf",
-                        "operator": false, "server_version": "0.20.0"
+                        "operator": false, "server_version": env!("CARGO_PKG_VERSION")
                     })));
                 }
                 ("PUT", p) if p == timeout => {
@@ -2560,12 +2560,12 @@ mod tests {
         let _config = crate::platform::paths::testing::TempConfig::new("roles-administrator");
         let log = Log::default();
         let roles_api = with_roles(log.clone());
-        // A v0.19 server: it has "Einladen" (GEL-327).
+        // The server of this version: no notice about its age covers the page.
         let api = FakeApi::start(true, move |method, path, body| {
             if (method, path) == ("GET", "/auth/session") {
                 return Some(crate::app::testkit::Reply::json(serde_json::json!({
                     "user": crate::app::testkit::lena(), "csrf_token": "csrf",
-                    "operator": false, "server_version": "0.19.0"
+                    "operator": false, "server_version": env!("CARGO_PKG_VERSION")
                 })));
             }
             roles_api(method, path, body)
@@ -3321,7 +3321,7 @@ mod tests {
             if (method, path) == ("GET", "/auth/session") {
                 return Some(Reply::json(serde_json::json!({
                     "user": crate::app::testkit::lena(), "csrf_token": "csrf",
-                    "operator": false, "server_version": "0.20.0"
+                    "operator": false, "server_version": env!("CARGO_PKG_VERSION")
                 })));
             }
             if path == format!("/servers/{HOME}/safety") {
@@ -3422,7 +3422,7 @@ mod tests {
             if (method, path) == ("GET", "/auth/session") {
                 return Some(Reply::json(serde_json::json!({
                     "user": crate::app::testkit::lena(), "csrf_token": "csrf",
-                    "operator": false, "server_version": "0.20.0"
+                    "operator": false, "server_version": env!("CARGO_PKG_VERSION")
                 })));
             }
             if path == format!("/servers/{HOME}/safety") {

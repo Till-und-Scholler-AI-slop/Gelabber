@@ -93,7 +93,7 @@ mod tests {
             if (method, path) == ("GET", "/auth/session") {
                 return Some(Reply::json(json!({
                     "user": lena(), "csrf_token": "csrf", "operator": false,
-                    "server_version": "0.20.0"
+                    "server_version": env!("CARGO_PKG_VERSION")
                 })));
             }
             let mut reply = workspace(method, path)?;

@@ -1760,7 +1760,7 @@ fn reacting_follows_add_reactions() {
                 ("GET", "/auth/session") => {
                     return Some(Reply::json(json!({
                         "user": lena(), "csrf_token": "csrf", "operator": false,
-                        "server_version": "0.19.0"
+                        "server_version": env!("CARGO_PKG_VERSION")
                     })));
                 }
                 ("GET", p) if p == format!("/channels/{ALLGEMEIN}/messages") => {
@@ -1821,7 +1821,7 @@ fn moderators_take_reactions_off_from_the_chip() {
                 ("GET", "/auth/session") => {
                     return Some(Reply::json(json!({
                         "user": lena(), "csrf_token": "csrf", "operator": false,
-                        "server_version": "0.20.0"
+                        "server_version": env!("CARGO_PKG_VERSION")
                     })));
                 }
                 ("GET", p) if p == format!("/channels/{ALLGEMEIN}/messages") => {
@@ -1929,7 +1929,7 @@ fn only_the_roles_of_the_list_write() {
                 ("GET", "/auth/session") => {
                     return Some(Reply::json(json!({
                         "user": lena(), "csrf_token": "csrf", "operator": false,
-                        "server_version": "0.19.0"
+                        "server_version": env!("CARGO_PKG_VERSION")
                     })));
                 }
                 ("GET", p) if p == format!("/channels/{ALLGEMEIN}/messages") => {
@@ -2005,7 +2005,7 @@ fn a_timeout_holds_back_writing_and_reacting() {
                 ("GET", "/auth/session") => {
                     return Some(Reply::json(json!({
                         "user": lena(), "csrf_token": "csrf", "operator": false,
-                        "server_version": "0.20.0"
+                        "server_version": env!("CARGO_PKG_VERSION")
                     })));
                 }
                 ("GET", p) if p == format!("/channels/{ALLGEMEIN}/messages") => {
@@ -2068,7 +2068,7 @@ fn a_waiting_period_holds_back_writing_and_reacting() {
                 ("GET", "/auth/session") => {
                     return Some(Reply::json(json!({
                         "user": lena(), "csrf_token": "csrf", "operator": false,
-                        "server_version": "0.20.0"
+                        "server_version": env!("CARGO_PKG_VERSION")
                     })));
                 }
                 ("GET", p) if p == format!("/channels/{ALLGEMEIN}/messages") => {

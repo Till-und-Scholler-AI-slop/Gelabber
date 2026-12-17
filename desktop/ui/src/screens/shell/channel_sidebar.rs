@@ -1815,7 +1815,7 @@ mod tests {
             if (method, path) == ("GET", "/auth/session") {
                 return Some(Reply::json(json!({
                     "user": lena(), "csrf_token": "csrf", "operator": false,
-                    "server_version": "0.19.0"
+                    "server_version": env!("CARGO_PKG_VERSION")
                 })));
             }
             let mut reply = member_workspace(method, path)?;
@@ -1947,7 +1947,7 @@ mod tests {
                 if (method, path) == ("GET", "/auth/session") {
                     return Some(Reply::json(json!({
                         "user": lena(), "csrf_token": "csrf", "operator": false,
-                        "server_version": "0.19.0"
+                        "server_version": env!("CARGO_PKG_VERSION")
                     })));
                 }
                 let mut reply = empty(method, path, body)?;

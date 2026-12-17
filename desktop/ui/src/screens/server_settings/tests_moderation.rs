@@ -65,7 +65,7 @@ fn api(lena_is: Lena, sent: Sent) -> FakeApi {
         match (method, path) {
             ("GET", "/auth/session") => Some(Reply::json(json!({
                 "user": lena(), "csrf_token": "csrf", "operator": false,
-                "server_version": "0.20.0"
+                "server_version": env!("CARGO_PKG_VERSION")
             }))),
             ("GET", "/servers") => {
                 let mut reply = workspace(method, path)?;

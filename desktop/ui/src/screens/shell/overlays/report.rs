@@ -473,7 +473,7 @@ mod tests {
             match (method, path) {
                 ("GET", "/auth/session") => Some(Reply::json(json!({
                     "user": crate::app::testkit::lena(), "csrf_token": "csrf",
-                    "operator": false, "server_version": "0.20.0"
+                    "operator": false, "server_version": env!("CARGO_PKG_VERSION")
                 }))),
                 ("GET", p) if p == format!("/servers/{HOME}") => {
                     let mut detail = workspace(method, path)?.body;
@@ -708,7 +708,7 @@ mod tests {
         let api = FakeApi::start(true, move |method, path, body| match (method, path) {
             ("GET", "/auth/session") => Some(Reply::json(json!({
                 "user": crate::app::testkit::lena(), "csrf_token": "csrf",
-                "operator": false, "server_version": "0.20.0"
+                "operator": false, "server_version": env!("CARGO_PKG_VERSION")
             }))),
             ("POST", p) if p.ends_with("/reports") => {
                 log.lock()

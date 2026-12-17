@@ -992,7 +992,7 @@ mod tests {
             if (method, path) == ("GET", "/auth/session") {
                 return Some(Reply::json(json!({
                     "user": crate::app::testkit::lena(), "csrf_token": "csrf",
-                    "operator": false, "server_version": "0.20.0"
+                    "operator": false, "server_version": env!("CARGO_PKG_VERSION")
                 })));
             }
             // The flags stand above the log (GEL-136); an error there would

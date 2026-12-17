@@ -40,7 +40,7 @@ fn moderated(seen: Arc<Mutex<Vec<String>>>) -> FakeApi {
         if (method, path) == ("GET", "/auth/session") {
             return Some(Reply::json(json!({
                 "user": crate::app::testkit::lena(), "csrf_token": "csrf",
-                "operator": false, "server_version": "0.20.0"
+                "operator": false, "server_version": env!("CARGO_PKG_VERSION")
             })));
         }
         if path.starts_with(&format!("/servers/{HOME}/voice/")) {
