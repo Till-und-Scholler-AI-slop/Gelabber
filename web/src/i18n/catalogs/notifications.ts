@@ -1,5 +1,6 @@
-// Notifications: the settings area (Nachrichten, Sperrbildschirm), the
-// browser permission, and the per-server, channel or DM dialog with its
+// Notifications: the settings area (Nachrichten, Reaktionen,
+// Sperrbildschirm), the browser permission, the notice of reactions to the
+// account's messages, and the per-server, channel or DM dialog with its
 // mute and level choices, which the row menus show too.
 import { defineCatalog } from "../catalog.ts";
 
@@ -63,6 +64,19 @@ export const notifications = defineCatalog(
       "Benachrichtigungen zeigen nur „Neue Nachricht von …“, ohne Text und ohne Chat. Gilt für alle Geräte deines Kontos.",
     "privacy.failed":
       "Die Einstellung konnte nicht gespeichert werden. Versuche es erneut.",
+
+    "reactions.title": "Reaktionen auf meine Nachrichten",
+    "reactions.off": "Aus",
+    "reactions.dms": "In Direktnachrichten",
+    "reactions.all": "Überall",
+    "reactions.hint":
+      "Pro Nachricht höchstens alle 10 Minuten; weitere Reaktionen werden mitgezählt.",
+    "reaction.sentence": "{name} hat mit {emoji} auf deine Nachricht reagiert",
+    "reaction.sentenceOthers": {
+      one: "{name} und {count} weitere Person haben mit {emoji} auf deine Nachricht reagiert",
+      other:
+        "{name} und {count} weitere haben mit {emoji} auf deine Nachricht reagiert",
+    },
 
     "dialog.title": "Benachrichtigungen",
     "dialog.titleFor": "Benachrichtigungen: {name}",
@@ -176,6 +190,18 @@ export const notifications = defineCatalog(
     "privacy.hideContentHint":
       "Notifications only show “New message from …”, without text or chat. Applies to all devices on your account.",
     "privacy.failed": "The setting could not be saved. Try again.",
+
+    "reactions.title": "Reactions to my messages",
+    "reactions.off": "Off",
+    "reactions.dms": "In direct messages",
+    "reactions.all": "Everywhere",
+    "reactions.hint":
+      "At most once every 10 minutes per message; later reactions are counted in.",
+    "reaction.sentence": "{name} reacted with {emoji} to your message",
+    "reaction.sentenceOthers": {
+      one: "{name} and {count} other reacted with {emoji} to your message",
+      other: "{name} and {count} others reacted with {emoji} to your message",
+    },
 
     "dialog.title": "Notifications",
     "dialog.titleFor": "Notifications: {name}",

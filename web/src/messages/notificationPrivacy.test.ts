@@ -1,13 +1,15 @@
 import { QueryClient, QueryObserver } from "@tanstack/react-query";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { ApiError } from "../api/client.ts";
+import { ApiError, api } from "../api/client.ts";
 import { useSession } from "../auth/session.ts";
 import { scopeGeneration } from "../auth/scope.ts";
 import { closeMessageNotifications } from "../pwa/notifications.ts";
 import {
+  getNotificationPrivacy,
   hidesContent,
   messageNotificationText,
+  putNotificationPrivacy,
   notificationText,
   privacyKey,
   titlePart,
@@ -18,6 +20,49 @@ import {
 vi.mock("../pwa/notifications.ts", () => ({
   closeMessageNotifications: vi.fn(() => Promise.resolve()),
 }));
+vi.mock("../api/client.ts", async (original) => ({
+  ...(await original<typeof import("../api/client.ts")>()),
+  api: vi.fn(),
+}));
+
+// GEL-231: the account's choice for reactions to its messages travels
+// with the switch.
+describe("the account's notification settings", () => {
+  afterEach(() => vi.mocked(api).mockReset());
+
+  it("reads where reactions are announced", async () => {
+    vi.mocked(api).mockResolvedValueOnce({
+      hide_content: true,
+      reactions: "all",
+    });
+    expect(await getNotificationPrivacy()).toEqual({
+      hide_content: true,
+      reactions: "all",
+    });
+  });
+
+  it("takes a server that does not know the choice as its default", async () => {
+    vi.mocked(api).mockResolvedValueOnce({ hide_content: false });
+    expect(await getNotificationPrivacy()).toEqual({
+      hide_content: false,
+      reactions: "dms",
+    });
+  });
+
+  it("sends the choice with the switch", async () => {
+    vi.mocked(api).mockResolvedValueOnce({
+      hide_content: false,
+      reactions: "off",
+    });
+    expect(
+      await putNotificationPrivacy({ hide_content: false, reactions: "off" }),
+    ).toEqual({ hide_content: false, reactions: "off" });
+    expect(api).toHaveBeenCalledWith("/notification-privacy", {
+      method: "PUT",
+      body: { hide_content: false, reactions: "off" },
+    });
+  });
+});
 
 const shown = {
   author: "Ada",
@@ -95,14 +140,14 @@ describe("hidesContent", () => {
   it("follows the account's switch once it is known", () => {
     expect(
       hidesContent({
-        data: { hide_content: true },
+        data: { hide_content: true, reactions: "dms" },
         error: null,
         isInvalidated: false,
       }),
     ).toBe(true);
     expect(
       hidesContent({
-        data: { hide_content: false },
+        data: { hide_content: false, reactions: "dms" },
         error: null,
         isInvalidated: false,
       }),
@@ -119,7 +164,7 @@ describe("hidesContent", () => {
   it("hides while another device's change is being fetched", () => {
     expect(
       hidesContent({
-        data: { hide_content: false },
+        data: { hide_content: false, reactions: "dms" },
         error: null,
         isInvalidated: true,
       }),
@@ -133,7 +178,7 @@ describe("hidesContent", () => {
     ).toBe(true);
     expect(
       hidesContent({
-        data: { hide_content: false },
+        data: { hide_content: false, reactions: "dms" },
         error: offline,
         isInvalidated: true,
       }),
@@ -174,11 +219,12 @@ describe("refreshNotificationPrivacy", () => {
     const client = new QueryClient();
     client.setQueryData<NotificationPrivacy>(privacyKey(stamp), {
       hide_content: before,
+      reactions: "dms",
     });
     // An active query, as on a page that shows notifications.
     const stop = new QueryObserver(client, {
       queryKey: privacyKey(stamp),
-      queryFn: () => ({ hide_content: after }),
+      queryFn: () => ({ hide_content: after, reactions: "dms" }),
       staleTime: Infinity,
     }).subscribe(() => {});
     await refreshNotificationPrivacy(client, stamp);
@@ -187,7 +233,10 @@ describe("refreshNotificationPrivacy", () => {
   }
 
   it("takes down what this device shows once another one turns it on", async () => {
-    expect(await refreshed(false, true)).toEqual({ hide_content: true });
+    expect(await refreshed(false, true)).toEqual({
+      hide_content: true,
+      reactions: "dms",
+    });
     expect(closeMessageNotifications).toHaveBeenCalledWith({ user: "u1" });
   });
 
@@ -227,6 +276,7 @@ describe("messageNotificationText", () => {
     const client = new QueryClient();
     client.setQueryData<NotificationPrivacy>(privacyKey(stamp), {
       hide_content: false,
+      reactions: "dms",
     });
     expect(messageNotificationText(client, stamp, message)).toEqual({
       title: "Ada hat dich erwähnt",
@@ -240,6 +290,7 @@ describe("messageNotificationText", () => {
     const client = new QueryClient();
     client.setQueryData<NotificationPrivacy>(privacyKey(stamp), {
       hide_content: true,
+      reactions: "dms",
     });
     expect(messageNotificationText(client, stamp, message)).toEqual(hidden);
   });
@@ -248,6 +299,7 @@ describe("messageNotificationText", () => {
     const client = new QueryClient();
     client.setQueryData<NotificationPrivacy>(privacyKey(stamp), {
       hide_content: false,
+      reactions: "dms",
     });
     const long = { ...message, author: "Maximilian Alexander Müller" };
     const text = messageNotificationText(client, stamp, long);
@@ -261,7 +313,7 @@ describe("messageNotificationText", () => {
     const client = new QueryClient();
     client.setQueryData<NotificationPrivacy>(
       privacyKey({ userId: "someone-else", generation: 0 }),
-      { hide_content: false },
+      { hide_content: false, reactions: "dms" },
     );
     expect(messageNotificationText(client, stamp, message)).toEqual(hidden);
   });

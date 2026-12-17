@@ -21,19 +21,49 @@ import {
 import { translate } from "../i18n/catalog.ts";
 import { chat } from "../i18n/catalogs/chat.ts";
 
-export type NotificationPrivacy = { hide_content: boolean };
+/** Where the account hears of reactions to its own messages (GEL-231):
+ * nowhere, in direct messages, or everywhere. */
+export type ReactionNotices = "off" | "dms" | "all";
+
+export type NotificationPrivacy = {
+  hide_content: boolean;
+  reactions: ReactionNotices;
+};
+
+/** A change; without `reactions` the server keeps the stored choice. */
+export type NotificationPrivacyChange = {
+  hide_content: boolean;
+  reactions?: ReactionNotices;
+};
+
+/** The answer of `GET` and `PUT`. */
+type PrivacyAnswer = { hide_content: boolean; reactions?: unknown };
+
+/** A server before v0.21 answers without `reactions`: its notices are
+ * those of the default, direct messages (remove in v0.22). */
+function privacyOf(answer: PrivacyAnswer): NotificationPrivacy {
+  const { reactions } = answer;
+  return {
+    hide_content: answer.hide_content,
+    reactions: reactions === "off" || reactions === "all" ? reactions : "dms",
+  };
+}
 
 export const privacyKey = (stamp: ScopeStamp) =>
   ["user", stamp.userId, stamp.generation, "notification-privacy"] as const;
 
-export const getNotificationPrivacy = (signal?: AbortSignal) =>
-  api<NotificationPrivacy>("/notification-privacy", { signal });
+export const getNotificationPrivacy = async (signal?: AbortSignal) =>
+  privacyOf(await api<PrivacyAnswer>("/notification-privacy", { signal }));
 
-export const putNotificationPrivacy = (change: NotificationPrivacy) =>
-  api<NotificationPrivacy>("/notification-privacy", {
-    method: "PUT",
-    body: change,
-  });
+export const putNotificationPrivacy = async (
+  change: NotificationPrivacyChange,
+) =>
+  privacyOf(
+    await api<PrivacyAnswer>("/notification-privacy", {
+      method: "PUT",
+      body: change,
+    }),
+  );
 
 export function useNotificationPrivacy() {
   const userId = useUserId();
@@ -50,7 +80,7 @@ export function useChangeNotificationPrivacy() {
   const client = useQueryClient();
   const userId = useUserId();
   const generation = scopeGeneration();
-  return async (change: NotificationPrivacy) => {
+  return async (change: NotificationPrivacyChange) => {
     const stamp = { userId, generation };
     const saved = await putNotificationPrivacy(change);
     if (stampHolds(stamp)) client.setQueryData(privacyKey(stamp), saved);
