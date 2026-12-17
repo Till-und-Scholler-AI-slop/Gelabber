@@ -16,9 +16,8 @@ export type OperatorOverview = {
   open_reports: number;
   /** Feedback entries with status `open`. */
   open_feedback: number;
-  /** This operator gets a mail per new report; `null` from a server that
-   * sends no report mail (v0.19). */
-  report_mail: boolean | null;
+  /** This operator gets a mail per new report. */
+  report_mail: boolean;
   /** What the API warned about its configuration at start (GEL-172). */
   warnings: StartupWarning[];
 };
@@ -67,9 +66,8 @@ export type Account = {
   email_verified: boolean;
   disabled_at: string | null;
   disabled_reason: string | null;
-  /** When the disabling ends on its own (GEL-176). Absent from a v0.19
-   * server (remove in v0.21). */
-  disabled_until?: string | null;
+  /** When the disabling ends on its own (GEL-176). */
+  disabled_until: string | null;
   /** Named in `API_OPERATOR_EMAILS`; cannot be disabled here. */
   operator: boolean;
   owned_servers: number;
@@ -78,13 +76,11 @@ export type Account = {
   live_sessions: number;
   /**
    * The day (`YYYY-MM-DD`) the retention rule deletes the unused account;
-   * `null` while none is set or the rule is off. Servers before v0.20 leave
-   * it out (remove in v0.21).
+   * `null` while none is set or the rule is off.
    */
-  deletion_due_on?: string | null;
-  /** How many official messages the operators sent it (GEL-191). Absent
-   * from a v0.19 server (remove in v0.21). */
-  messages_sent?: number;
+  deletion_due_on: string | null;
+  /** How many official messages the operators sent it (GEL-191). */
+  messages_sent: number;
 };
 
 /** An official message as the operators see it (GEL-191). */
@@ -127,10 +123,10 @@ export type ServerAdmin = {
   blocked_at: string | null;
   blocked_reason: string | null;
   /** When a block or a delisting ends on its own, and why the server was
-   * delisted (GEL-176). Absent from a v0.19 server (remove in v0.21). */
-  blocked_until?: string | null;
-  delisted_reason?: string | null;
-  delisted_until?: string | null;
+   * delisted (GEL-176). */
+  blocked_until: string | null;
+  delisted_reason: string | null;
+  delisted_until: string | null;
 };
 
 export type ServerAdminPage = Page & { servers: ServerAdmin[] };

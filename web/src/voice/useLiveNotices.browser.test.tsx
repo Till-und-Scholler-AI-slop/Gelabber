@@ -109,6 +109,9 @@ const server = (id: string, name: string): Server => ({
   permissions: ["join_voice"],
   member_permissions: ["join_voice"],
   blocked: false,
+  timeout_until: null,
+  waiting_until: null,
+  joins_pause: null,
 });
 const detail = (
   of: Server,

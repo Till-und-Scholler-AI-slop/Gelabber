@@ -217,6 +217,9 @@ function detail(
     permissions,
     member_permissions: [],
     blocked: false,
+    timeout_until: null,
+    waiting_until: null,
+    joins_pause: null,
     categories: [],
     channels: [],
     members: [],
@@ -1211,6 +1214,7 @@ describe("server settings Verzeichnis", () => {
     language: "de",
     join_mode: "request" as const,
     delisted: false,
+    delisting: null,
     listed_at: created_at,
     ...overrides,
   });

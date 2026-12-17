@@ -89,6 +89,9 @@ const server = {
   permissions,
   member_permissions: permissions,
   blocked: false,
+  timeout_until: null,
+  waiting_until: null,
+  joins_pause: null,
 };
 const person = (userId, name) => ({ id: userId, name, avatar_url: null });
 /** A member as `GET /api/servers/{id}` lists them. */

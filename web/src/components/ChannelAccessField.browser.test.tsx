@@ -64,6 +64,9 @@ const SERVER: ServerDetail = {
   permissions: ["manage_channels", "manage_server"],
   member_permissions: ["view_channels"],
   blocked: false,
+  timeout_until: null,
+  waiting_until: null,
+  joins_pause: null,
   categories: [],
   channels: [],
   members: [

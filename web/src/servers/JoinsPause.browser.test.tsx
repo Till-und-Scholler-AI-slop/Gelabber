@@ -37,6 +37,8 @@ const SERVER: ServerDetail = {
   permissions: ["moderate_members", "send_messages"],
   member_permissions: ["send_messages"],
   blocked: false,
+  timeout_until: null,
+  waiting_until: null,
   categories: [],
   channels: [
     {

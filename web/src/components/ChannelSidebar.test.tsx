@@ -103,6 +103,9 @@ const server: ServerDetail = {
   permissions: ["manage_channels"],
   member_permissions: [],
   blocked: false,
+  timeout_until: null,
+  waiting_until: null,
+  joins_pause: null,
   categories: [category("cat", "Planung")],
   channels: [
     channel("allgemein", null),

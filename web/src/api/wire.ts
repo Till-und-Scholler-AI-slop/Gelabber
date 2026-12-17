@@ -100,9 +100,9 @@ export const isServer: Check<Server> = (value): value is Server =>
   texts(value.permissions) &&
   texts(value.member_permissions) &&
   flag(value.blocked) &&
-  absentOr(value.timeout_until, textOrNull) &&
-  absentOr(value.waiting_until, textOrNull) &&
-  absentOr(value.joins_pause, isJoinsPauseOrNull) &&
+  textOrNull(value.timeout_until) &&
+  textOrNull(value.waiting_until) &&
+  isJoinsPauseOrNull(value.joins_pause) &&
   absentOr(value.default_notify_level, isServerLevel);
 
 const isCategory: Check<Category> = (value): value is Category =>

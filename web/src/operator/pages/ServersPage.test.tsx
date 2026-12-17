@@ -64,6 +64,9 @@ const server = (overrides: Partial<ServerAdmin> = {}): ServerAdmin => ({
   open_reports: 2,
   blocked_at: null,
   blocked_reason: null,
+  blocked_until: null,
+  delisted_reason: null,
+  delisted_until: null,
   ...overrides,
 });
 const page = (servers: ServerAdmin[], total = servers.length) =>

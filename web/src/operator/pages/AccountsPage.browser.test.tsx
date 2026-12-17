@@ -24,11 +24,13 @@ const account: Account = {
   email_verified: false,
   disabled_at: null,
   disabled_reason: null,
+  disabled_until: null,
   operator: false,
   owned_servers: 2,
   member_servers: 5,
   live_sessions: 1,
   deletion_due_on: "2027-01-15",
+  messages_sent: 0,
 };
 
 afterEach(() => cleanup());

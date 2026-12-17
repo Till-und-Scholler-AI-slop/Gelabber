@@ -133,6 +133,9 @@ const server = (id: string, name: string): Server => ({
   permissions: [],
   member_permissions: [],
   blocked: false,
+  timeout_until: null,
+  waiting_until: null,
+  joins_pause: null,
 });
 const PEOPLE = ["Ada", "Bo", "Cy", "Dee", "Eve"];
 const detail = (

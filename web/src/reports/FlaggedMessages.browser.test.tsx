@@ -50,6 +50,9 @@ const server = (permissions: Permission[]): ServerDetail => ({
   permissions,
   member_permissions: [],
   blocked: false,
+  timeout_until: null,
+  waiting_until: null,
+  joins_pause: null,
   categories: [],
   channels: [],
   members: [],
@@ -106,9 +109,7 @@ describe("Gemeldete Nachrichten (GEL-136)", () => {
       .element(first.getByRole("button", { name: "Nachricht löschen" }))
       .not.toBeInTheDocument();
     const second = page.getByRole("listitem").last();
-    await expect
-      .element(second)
-      .toMatchTextContent("Gemeldet, ohne Namen");
+    await expect.element(second).toMatchTextContent("Gemeldet, ohne Namen");
     await expect.element(second).toMatchTextContent("Gelöscht");
     await expect
       .element(second.getByRole("link", { name: "Zur Nachricht" }))

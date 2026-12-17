@@ -4,15 +4,14 @@
 import { api } from "../api/client.ts";
 
 /** `GET /api/me/upload-quota`: bytes used today (signed uploads count at
- *  once), the day's limit (`null`: none) and the next UTC midnight. Since
- *  v0.20 also the largest file and message in bytes (GEL-614); a server
- *  before v0.20 names neither (`?`: remove in v0.21). */
+ *  once), the day's limit (`null`: none) and the next UTC midnight, and the
+ *  largest file and message in bytes (GEL-614). */
 export type UploadQuota = {
   used: number;
   limit: number | null;
   resets_at: string;
-  file_max?: number;
-  message_max?: number;
+  file_max: number;
+  message_max: number;
 };
 
 /** The quota and limits of `userId`: the settings section and the

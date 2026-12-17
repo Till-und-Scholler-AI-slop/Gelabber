@@ -47,22 +47,20 @@ export type Server = {
   /** The end of the caller's own timeout here (GEL-113): until then they
    * do not write, react or join voice, while `permissions` still lists
    * what their roles grant. An end that has passed means nothing
-   * (`activeHold`). Absent from a server before v0.20 (remove in
-   * v0.21). */
-  timeout_until?: string | null;
+   * (`activeHold`). */
+  timeout_until: string | null;
   /** The block's reason, end and contact while `blocked` (GEL-176).
    * Optional: lists cached before the field existed lack it. */
   block?: Measure | null;
   /** The end of the caller's waiting period as a new member (GEL-157):
    * until then, as with a timeout, they do not write, react or join voice.
-   * `null` when they do not wait (`activeHold`). Absent from a server
-   * before v0.20 (remove in v0.21). */
-  waiting_until?: string | null;
+   * `null` when they do not wait (`activeHold`). */
+  waiting_until: string | null;
   /** The running pause of joins (GEL-157), sent only to holders of
    * `manage_server` or `moderate_members`; `null` for everyone else and
    * when none runs. A pause whose `until` has passed means nothing
-   * (`activeJoinsPause`). Absent before v0.20 (remove in v0.21). */
-  joins_pause?: JoinsPause | null;
+   * (`activeJoinsPause`). */
+  joins_pause: JoinsPause | null;
   /** What members without their own setting for this server get (GEL-203):
    * push, badges and pop-ups follow it. Absent from a server before v0.21,
    * which read as "all" (remove in v0.22). */
