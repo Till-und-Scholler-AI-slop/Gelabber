@@ -523,6 +523,16 @@ export function CheckCheckIcon(props: IconProps) {
   );
 }
 
+/** A dot in a ring: unread again, as "Als ungelesen markieren". */
+export function UnreadIcon(props: IconProps) {
+  return (
+    <svg {...base(props)}>
+      <circle cx="12" cy="12" r="9" />
+      <circle cx="12" cy="12" r="3" fill="currentColor" />
+    </svg>
+  );
+}
+
 export function WarningIcon(props: IconProps) {
   return (
     <svg {...base(props)}>

@@ -12,12 +12,14 @@ import {
   useMemo,
   useRef,
   useState,
+  type KeyboardEvent,
   type MouseEvent,
   type PointerEvent,
   type ReactNode,
   type Ref,
 } from "react";
 import { MessageContent } from "../messages/MessageContent.tsx";
+import { useMarkUnread } from "../messages/readState.ts";
 import { quickReactionsFor } from "../messages/quickReactions.ts";
 import { setReplyTarget } from "../messages/replyTarget.ts";
 import {
@@ -369,6 +371,7 @@ function MessageRowContent({
   );
 
   const conversation = useContext(ConversationPath);
+  const markUnread = useMarkUnread();
   const copy = async () => {
     if (await copyText(fromWire(message.content, members, roles)))
       notify(translate(chat, "row.copied"));
@@ -389,6 +392,13 @@ function MessageRowContent({
           copy: message.content ? () => void copy() : undefined,
           copyLink: conversation
             ? () => void copyLink(conversation, message.id)
+            : undefined,
+          // Only in a pane: leaving it ends the hold (unreadHold.ts).
+          markUnread: conversation
+            ? () =>
+                void markUnread(message.channel_id, message.id).catch((error) =>
+                  notifyError(error, translate(chat, "menu.notMarkedUnread")),
+                )
             : undefined,
           flag: canFlag
             ? () =>
@@ -451,6 +461,21 @@ function MessageRowContent({
             x: event.clientX,
             y: event.clientY,
           });
+        },
+        // Alt+Enter on the message itself (GEL-225).
+        onKeyDown: (event: KeyboardEvent<HTMLDivElement>) => {
+          if (
+            event.key !== "Enter" ||
+            !event.altKey ||
+            event.ctrlKey ||
+            event.metaKey ||
+            event.shiftKey ||
+            event.target !== event.currentTarget ||
+            !menuActions.markUnread
+          )
+            return;
+          event.preventDefault();
+          menuActions.markUnread();
         },
         onPointerMove: (event: PointerEvent<HTMLDivElement>) =>
           gesture.move({ x: event.clientX, y: event.clientY }),
