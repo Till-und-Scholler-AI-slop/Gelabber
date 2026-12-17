@@ -222,7 +222,7 @@ export function ShortcutSheet({
           </h3>
           <dl className="shortcut-list">
             {group.shortcuts.map((shortcut) => (
-              <div key={shortcut.label}>
+              <div key={`${shortcut.keys.join("+")} ${shortcut.label}`}>
                 <dt>
                   {shortcut.keys.map((key) => (
                     <kbd key={key}>{key}</kbd>
