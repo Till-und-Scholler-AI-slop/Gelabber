@@ -35,6 +35,8 @@ pub(super) fn router() -> Router<AppState> {
         .route("/api/channels/{id}/read", put(mark_read))
         .route("/api/servers/{id}/read", put(mark_server_read))
         .route("/api/messages/read-all", put(mark_all_read))
+        .route("/api/channels/{id}/unread", put(mark_unread))
+        .route("/api/messages/read-restore", put(restore_read))
         .route("/api/channels/{id}/messages/search", get(search))
         .route(
             "/api/channels/{id}/messages/{message_id}/context",
@@ -263,14 +265,15 @@ async fn mark_read(
         .await?;
     tx.commit().await?;
     if moved {
-        announce_read(&state, user.id, std::slice::from_ref(&row)).await;
+        announce_read(&state, user.id, std::slice::from_ref(&row), false).await;
     }
     Ok(Json(row))
 }
 
 /// Tells the account's other sockets (other tabs, other devices). Best
 /// effort: one that misses it catches up with its next unread snapshot.
-async fn announce_read(state: &AppState, user: Uuid, rows: &[ReadState]) {
+/// `rewound`: the positions may lie behind the ones the sockets hold.
+async fn announce_read(state: &AppState, user: Uuid, rows: &[ReadState], rewound: bool) {
     if rows.is_empty() {
         return;
     }
@@ -287,6 +290,7 @@ async fn announce_read(state: &AppState, user: Uuid, rows: &[ReadState]) {
                 latest_order: row.latest_order,
                 unread_count: row.unread_count,
                 mention_count: row.mention_count,
+                rewound,
             })
             .collect(),
     };
@@ -306,27 +310,7 @@ async fn read_up_to_latest(
     dms: bool,
     servers: bool,
 ) -> sqlx::Result<Vec<Uuid>> {
-    // As for a single read: holding the memberships keeps a leave or kick
-    // from landing between them and the write, so no position is written
-    // for a conversation just left. Membership first, then read state, the
-    // same order a leave takes.
-    sqlx::query(
-        "SELECT 1 FROM server_members WHERE user_id=$1 AND $3 AND ($2::uuid IS NULL OR server_id=$2) \
-         ORDER BY server_id FOR SHARE",
-    )
-    .bind(user)
-    .bind(server)
-    .bind(servers)
-    .execute(&mut *tx)
-    .await?;
-    sqlx::query(
-        "SELECT 1 FROM channel_members cm JOIN channels c ON c.id=cm.channel_id \
-         WHERE cm.user_id=$1 AND c.kind='dm' AND $2 ORDER BY cm.channel_id FOR SHARE OF cm",
-    )
-    .bind(user)
-    .bind(dms && server.is_none())
-    .execute(&mut *tx)
-    .await?;
+    lock_memberships(tx, user, server, dms, servers).await?;
     sqlx::query_scalar(
         "WITH visible AS (
             SELECT c.id AS channel_id, sm.joined_at
@@ -366,11 +350,105 @@ async fn read_up_to_latest(
     .await
 }
 
+/// As for a single read: holding the memberships keeps a leave or kick
+/// from landing between them and the write, so no position is written for a
+/// conversation just left. Membership first, then read state, the same order
+/// a leave takes. `server` narrows the servers to one and leaves out the DMs.
+async fn lock_memberships(
+    tx: &mut sqlx::PgConnection,
+    user: Uuid,
+    server: Option<Uuid>,
+    dms: bool,
+    servers: bool,
+) -> sqlx::Result<()> {
+    sqlx::query(
+        "SELECT 1 FROM server_members WHERE user_id=$1 AND $3 AND ($2::uuid IS NULL OR server_id=$2) \
+         ORDER BY server_id FOR SHARE",
+    )
+    .bind(user)
+    .bind(server)
+    .bind(servers)
+    .execute(&mut *tx)
+    .await?;
+    sqlx::query(
+        "SELECT 1 FROM channel_members cm JOIN channels c ON c.id=cm.channel_id \
+         WHERE cm.user_id=$1 AND c.kind='dm' AND $2 ORDER BY cm.channel_id FOR SHARE OF cm",
+    )
+    .bind(user)
+    .bind(dms && server.is_none())
+    .execute(&mut *tx)
+    .await?;
+    Ok(())
+}
+
+/// Sets each conversation's position to the newest message the user can see
+/// at or before the given order, backwards too (GEL-225): none there, or no
+/// order, leaves it without a position, so everything since joining is
+/// unread. A conversation the user does not see is skipped. Returns the
+/// conversations whose position changed. The memberships must be locked.
+async fn set_positions(
+    tx: &mut sqlx::PgConnection,
+    user: Uuid,
+    channels: &[Uuid],
+    orders: &[Option<i64>],
+) -> sqlx::Result<Vec<Uuid>> {
+    sqlx::query_scalar(
+        "WITH wanted AS (
+            -- The last entry for a conversation wins.
+            SELECT DISTINCT ON (w.channel_id) w.channel_id, w.read_order
+            FROM unnest($2::uuid[], $3::bigint[]) WITH ORDINALITY AS w(channel_id, read_order, n)
+            ORDER BY w.channel_id, w.n DESC
+        ), visible AS (
+            SELECT c.id AS channel_id, sm.joined_at
+            FROM channels c JOIN server_members sm ON sm.server_id=c.server_id AND sm.user_id=$1
+            JOIN servers sb ON sb.id=c.server_id AND sb.blocked_at IS NULL
+            WHERE c.kind IN ('text','voice') AND c.id=ANY($2) AND channel_visible_to(c.id, $1)
+            UNION ALL
+            SELECT c.id, cm.joined_at
+            FROM channels c JOIN channel_members cm ON cm.channel_id=c.id AND cm.user_id=$1
+            WHERE c.kind='dm' AND c.id=ANY($2)
+        ), target AS (
+            SELECT v.channel_id, v.joined_at, l.id, l.created_at, l.created_order
+            FROM visible v JOIN wanted w ON w.channel_id=v.channel_id
+            LEFT JOIN LATERAL (
+                SELECT m.id, m.created_at, m.created_order FROM messages m
+                WHERE m.channel_id=v.channel_id AND m.created_order<=w.read_order
+                  AND (NOT m.sender_only OR m.author_id=$1)
+                ORDER BY m.created_order DESC LIMIT 1
+            ) l ON true
+        ), cleared AS (
+            -- A position of an earlier membership already counts as none.
+            DELETE FROM channel_read_state r USING target t
+            WHERE r.user_id=$1 AND r.channel_id=t.channel_id AND t.id IS NULL
+              AND r.membership_at=t.joined_at
+            RETURNING r.channel_id
+        ), placed AS (
+            INSERT INTO channel_read_state (user_id,channel_id,membership_at,message_at,message_id,created_order)
+            SELECT $1, t.channel_id, t.joined_at, t.created_at, t.id, t.created_order
+            FROM target t WHERE t.id IS NOT NULL
+            -- The lock order of every bulk read.
+            ORDER BY t.channel_id
+            ON CONFLICT (user_id,channel_id) DO UPDATE
+            SET membership_at=EXCLUDED.membership_at,message_at=EXCLUDED.message_at,message_id=EXCLUDED.message_id,created_order=EXCLUDED.created_order
+            WHERE channel_read_state.membership_at<>EXCLUDED.membership_at
+               OR channel_read_state.created_order<>EXCLUDED.created_order
+            RETURNING channel_id
+        )
+        SELECT channel_id FROM cleared UNION ALL SELECT channel_id FROM placed",
+    )
+    .bind(user)
+    .bind(channels)
+    .bind(orders)
+    .fetch_all(&mut *tx)
+    .await
+}
+
 async fn finish_bulk_read(
     state: &AppState,
     mut tx: sqlx::Transaction<'_, sqlx::Postgres>,
     user: Uuid,
     moved: Vec<Uuid>,
+    rewound: bool,
 ) -> Result<Json<Vec<ReadState>>, ApiError> {
     // Only the conversations that moved: the counts of the others did not.
     let changed: Vec<ReadState> = if moved.is_empty() {
@@ -384,7 +462,7 @@ async fn finish_bulk_read(
             .await?
     };
     tx.commit().await?;
-    announce_read(state, user, &changed).await;
+    announce_read(state, user, &changed, rewound).await;
     Ok(Json(changed))
 }
 
@@ -418,7 +496,7 @@ async fn mark_server_read(
     let mut tx = state.db.begin().await?;
     membership::lock_server_conn(&mut tx, server_id, false).await?;
     let moved = read_up_to_latest(&mut tx, user.id, Some(server_id), false, true).await?;
-    finish_bulk_read(&state, tx, user.id, moved).await
+    finish_bulk_read(&state, tx, user.id, moved, false).await
 }
 
 #[derive(Deserialize, Default, PartialEq)]
@@ -446,9 +524,113 @@ async fn mark_all_read(
     loop {
         let mut tx = state.db.begin().await?;
         match read_up_to_latest(&mut tx, user.id, None, true, body.scope == ReadScope::All).await {
-            Ok(moved) => return finish_bulk_read(&state, tx, user.id, moved).await,
+            Ok(moved) => return finish_bulk_read(&state, tx, user.id, moved, false).await,
             Err(err) if attempt < READ_ALL_ATTEMPTS && raced(&err) => {
                 tracing::debug!(attempt, error = %err, "read-all raced a delete, again");
+                attempt += 1;
+            }
+            Err(err) => return Err(err.into()),
+        }
+    }
+}
+
+#[derive(Deserialize)]
+struct UnreadBody {
+    message_id: Uuid,
+}
+
+/// "Als ungelesen markieren" (GEL-225): the position goes back to just
+/// before `message_id`, so it and everything after count as unread again.
+async fn mark_unread(
+    State(state): State<AppState>,
+    CurrentUser(user): CurrentUser,
+    Id(channel_id): Id,
+    Body(body): Body<UnreadBody>,
+) -> Result<Json<ReadState>, ApiError> {
+    let access = messaging_channel(&state.db, channel_id, user.id).await?;
+    let server = match &access {
+        super::MessagingChannel::Server { member, .. } => Some(member.server.id),
+        super::MessagingChannel::Dm { .. } => None,
+    };
+    let mut tx = state.db.begin().await?;
+    if let Some(server) = server {
+        membership::lock_server_conn(&mut tx, server, false).await?;
+    }
+    lock_memberships(&mut tx, user.id, server, server.is_none(), server.is_some()).await?;
+    let order: i64 = sqlx::query_scalar(
+        "SELECT created_order FROM messages WHERE id=$1 AND channel_id=$2 \
+           AND (NOT sender_only OR author_id=$3)",
+    )
+    .bind(body.message_id)
+    .bind(channel_id)
+    .bind(user.id)
+    .fetch_optional(&mut *tx)
+    .await?
+    .ok_or(ApiError::NotFound)?;
+    let moved = set_positions(&mut tx, user.id, &[channel_id], &[Some(order - 1)]).await?;
+    let row: ReadState = sqlx::query_as(UNREAD)
+        .bind(user.id)
+        .bind(channel_id)
+        .bind(None::<Vec<Uuid>>)
+        .fetch_optional(&mut *tx)
+        .await?
+        .ok_or(ApiError::NotFound)?;
+    tx.commit().await?;
+    if !moved.is_empty() {
+        announce_read(&state, user.id, std::slice::from_ref(&row), true).await;
+    }
+    Ok(Json(row))
+}
+
+/// Most positions one restore sets: an undo of everything read covers every
+/// conversation that had something unread.
+const RESTORE_MAX: usize = 500;
+
+#[derive(Deserialize)]
+struct RestoreBody {
+    positions: Vec<RestorePosition>,
+}
+
+#[derive(Deserialize)]
+struct RestorePosition {
+    channel_id: Uuid,
+    /// The position to go back to; none: no position.
+    read_order: Option<i64>,
+}
+
+/// "Rückgängig" after marking read (GEL-225): the positions as they were,
+/// backwards. Returns the rows that changed.
+async fn restore_read(
+    State(state): State<AppState>,
+    CurrentUser(user): CurrentUser,
+    Body(body): Body<RestoreBody>,
+) -> Result<Json<Vec<ReadState>>, ApiError> {
+    if body.positions.len() > RESTORE_MAX {
+        let mut fields = FieldErrors::new();
+        fields.insert("positions", "too_many");
+        return Err(ApiError::Validation(fields));
+    }
+    if body.positions.is_empty() {
+        return Ok(Json(Vec::new()));
+    }
+    bulk_read_limit(&state, user.id)?;
+    let (channels, orders): (Vec<Uuid>, Vec<Option<i64>>) = body
+        .positions
+        .iter()
+        .map(|p| (p.channel_id, p.read_order))
+        .unzip();
+    let mut attempt = 1;
+    loop {
+        let mut tx = state.db.begin().await?;
+        let set = async {
+            lock_memberships(&mut tx, user.id, None, true, true).await?;
+            set_positions(&mut tx, user.id, &channels, &orders).await
+        }
+        .await;
+        match set {
+            Ok(moved) => return finish_bulk_read(&state, tx, user.id, moved, true).await,
+            Err(err) if attempt < READ_ALL_ATTEMPTS && raced(&err) => {
+                tracing::debug!(attempt, error = %err, "read restore raced a delete, again");
                 attempt += 1;
             }
             Err(err) => return Err(err.into()),
