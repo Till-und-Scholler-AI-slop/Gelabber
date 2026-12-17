@@ -1,7 +1,7 @@
 //! `/register` (pages/RegisterPage.tsx) and its "Postfach prüfen" step.
 
 use egui::Ui;
-use gelabber_client::{ApiError, OidcPurpose, OidcStart, RegisterBody, RegistrationMode};
+use gelabber_client::{ApiError, OidcPurpose, OidcStart, RegisterBody, RegistrationMode, SignIn};
 use gelabber_i18n::auth;
 use serde_json::{Value, json};
 
@@ -12,7 +12,8 @@ use super::registration::{
 use super::username::Username;
 use super::{
     RESEND_COOLDOWN_S, Request, banner, focus_invalid, form_error, invite_banner, layout, oidc,
-    oidc_error_line, result_lines, result_with_strong, seconds_left, submit_after, wide_button,
+    oidc_error_line, result_lines, result_with_strong, seconds_left, sign_in_code::after_sign_in,
+    submit_after, wide_button,
 };
 use crate::app::{AppCtx, is_invite_redirect, with_query};
 use crate::rules::{
@@ -35,7 +36,7 @@ pub struct State {
     /// Set once the server mailed a confirmation link.
     mailed_to: Option<String>,
     /// The "Postfach prüfen" card's sign-in in flight, and what asked for it.
-    inbox: Option<(Ask, Pending<Result<Value, ApiError>>)>,
+    inbox: Option<(Ask, Pending<Result<SignIn, ApiError>>)>,
     resend_until: Option<f64>,
     /// When the card last asked whether the address is confirmed.
     checked_at: Option<f64>,
@@ -293,10 +294,9 @@ fn mail_sent(ui: &mut Ui, app: &mut AppCtx, s: &mut State, redirect: Option<&str
     if let Some((ask, result)) = answer {
         s.inbox = None;
         match result {
-            Ok(response) => {
-                // Confirmed meanwhile, here or on another device: signed in.
-                app.session.adopt(&response);
-                app.nav.replace(redirect.unwrap_or("/"));
+            Ok(sign_in) => {
+                // Confirmed meanwhile, here or on another device.
+                after_sign_in(app, sign_in, redirect);
                 return;
             }
             Err(error) => {
@@ -417,7 +417,7 @@ fn sign_in(
     ask: Ask,
     email: &str,
     password: &str,
-) -> Pending<Result<Value, ApiError>> {
+) -> Pending<Result<SignIn, ApiError>> {
     let http = app.client.http().clone();
     let (email, password) = (email.to_owned(), password.to_owned());
     Pending::spawn(app.client, async move {

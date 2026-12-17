@@ -331,13 +331,9 @@ impl Client {
 
     pub fn login_blocking(&self, email: &str, password: &str) -> Result<(), ApiError> {
         let http = self.inner.http.clone();
-        let session = self.block_on(async move { http.login(email, password).await })?;
+        let session = self.block_on(async move { http.sign_in(email, password).await })?;
         self.inner.http.forget_sign_out();
-        if let Some(user) = session
-            .get("user")
-            .cloned()
-            .and_then(|u| serde_json::from_value::<User>(u).ok())
-        {
+        if let Some(user) = session.user {
             self.write(|s| {
                 if s.me().map(|m| m.id) != Some(user.id) {
                     s.reset_account();

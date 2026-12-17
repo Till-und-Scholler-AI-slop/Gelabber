@@ -428,6 +428,7 @@ mod tests {
             exchange: OidcExchange::Linked(crate::models::SignInMethods {
                 password: true,
                 providers: Vec::new(),
+                two_factor: None,
             }),
             code: "one-time-code".into(),
             verifier: pair.verifier().to_owned(),

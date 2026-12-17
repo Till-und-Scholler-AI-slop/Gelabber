@@ -165,13 +165,17 @@ impl Client {
         });
     }
 
-    /// Op key `password`.
-    pub fn change_password(&self, current: &str, password: &str) {
+    /// Op key `password`. `code`: with two-factor sign-in.
+    pub fn change_password(&self, current: &str, password: &str, code: Option<&str>) {
         let (this, current, password) = (self.clone(), current.to_owned(), password.to_owned());
+        let code = code.map(str::to_owned);
         self.spawn(async move {
             let http = this.http().clone();
             if let Some(session) = this
-                .op("password", http.change_password(&current, &password))
+                .op(
+                    "password",
+                    http.change_password(&current, &password, code.as_deref()),
+                )
                 .await
                 && let Some(user) = session.user
             {

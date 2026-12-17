@@ -14,7 +14,7 @@ use serde::de::DeserializeOwned;
 
 use gelabber_i18n::{auth, shell as texts};
 
-use crate::models::{CsrfResponse, Measure};
+use crate::models::{CsrfResponse, Measure, SignIn};
 use crate::network::{self, NetworkFault};
 
 /// Per REST request, as the web (`REQUEST_TIMEOUT_MS`).
@@ -245,7 +245,7 @@ impl ApiError {
     }
 }
 
-const KNOWN_CODES: [&str; 55] = [
+const KNOWN_CODES: [&str; 56] = [
     "validation_failed",
     "bad_request",
     "unauthenticated",
@@ -273,6 +273,7 @@ const KNOWN_CODES: [&str; 55] = [
     "identity_taken",
     "password_required",
     "reauth_required",
+    "two_factor_on",
     "oidc_wrong_origin",
     "session_changed",
     "invitation_required",
@@ -332,6 +333,7 @@ pub fn error_message(code: &str) -> &'static str {
         "identity_taken" => auth::error_identity_taken(),
         "password_required" => auth::error_password_required(),
         "reauth_required" => auth::error_reauth_required(),
+        "two_factor_on" => auth::error_two_factor_on(),
         "oidc_wrong_origin" => auth::error_oidc_wrong_origin(),
         "session_changed" => auth::error_session_changed(),
         "invitation_required" => auth::error_invitation_required(),
@@ -984,7 +986,7 @@ impl Http {
         self.session().await.map(|_| ())
     }
 
-    pub async fn login(&self, email: &str, password: &str) -> Result<serde_json::Value, ApiError> {
+    pub async fn login(&self, email: &str, password: &str) -> Result<SignIn, ApiError> {
         self.sign_in_with_password(email, password, true).await
     }
 
@@ -995,7 +997,7 @@ impl Http {
         &self,
         email: &str,
         password: &str,
-    ) -> Result<serde_json::Value, ApiError> {
+    ) -> Result<SignIn, ApiError> {
         self.sign_in_with_password(email, password, false).await
     }
 
@@ -1004,22 +1006,36 @@ impl Http {
         email: &str,
         password: &str,
         resend_confirmation: bool,
-    ) -> Result<serde_json::Value, ApiError> {
-        #[derive(Serialize)]
-        struct Body<'a> {
-            email: &'a str,
-            password: &'a str,
-            resend_confirmation: bool,
-        }
-        let body = Body {
-            email,
-            password,
-            resend_confirmation,
-        };
+    ) -> Result<SignIn, ApiError> {
         self.refresh_csrf().await?;
-        let _: serde_json::Value = self.send(Method::POST, "/auth/login", &body).await?;
+        let body = serde_json::json!({
+            "email": email,
+            "password": password,
+            "resend_confirmation": resend_confirmation,
+        });
+        self.post_sign_in("/auth/login", body)
+            .await
+            .map(|(signed_in, _)| signed_in)
+    }
+
+    /// Posts `body` to a route that signs in, and how far that got, with
+    /// the route's whole answer.
+    pub async fn post_sign_in(
+        &self,
+        path: &str,
+        mut body: serde_json::Value,
+    ) -> Result<(SignIn, serde_json::Value), ApiError> {
+        // This app can ask for the account's code; without the field a
+        // v0.22 server refuses an account that needs one. Remove in v0.24.
+        body["mfa"] = true.into();
+        let answer: serde_json::Value = self.send(Method::POST, path, &body).await?;
+        if answer["mfa_required"] == true {
+            let ticket = serde_json::from_value(answer["ticket"].clone())
+                .map_err(|e| ApiError::Decode(format!("{path}: {e}")))?;
+            return Ok((SignIn::CodeRequired(ticket), answer));
+        }
         // A new session has a new CSRF token.
-        self.session().await
+        Ok((SignIn::Session(self.session().await?), answer))
     }
 
     /// Raw bytes of a resource (avatars, attachments, images), at most

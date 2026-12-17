@@ -13,16 +13,19 @@ use egui::{Sense, Ui, Vec2, vec2};
 use gelabber_client::{
     ApiError, AuthProvider, DeleteConfirmation, DeviceClient, DeviceOs, DeviceSession,
     DownloadError, EXPORT_POLL, ExportFailure, ExportOptions, ExportState, ExportStatus,
-    ExportView, OidcPurpose, OidcStart, OpState, OwnedServer, Role, User,
+    ExportView, OpState, OwnedServer, Role, User,
 };
 use gelabber_i18n::{account as texts, common, intl, settings as settings_texts};
 
 use super::controls::{self, RowButton, Status, action_row, action_row_badged, action_row_buttons};
-use super::sign_in::{self, SECURITY_PATH, SignInState, dialog_error, reauth_note};
+use super::sign_in::{
+    self, SignInState, confirm_flow, dialog_error, reauth_note, signed_in_afresh,
+};
+use super::two_factor::StepUpCode;
 use super::{op_pending, settled};
 use crate::app::AppCtx;
 use crate::rules::{Failure, FormErrors, failure_message, field_message, format_day};
-use crate::screens::auth::oidc::{self, Done, Flow, poll_flow};
+use crate::screens::auth::oidc::{self, Flow, poll_flow};
 use crate::screens::shell::overlays::confirm::check_row;
 use crate::text;
 use crate::theme::Theme;
@@ -484,13 +487,12 @@ fn sign_out_dialog(ui: &mut Ui, app: &mut AppCtx, s: &mut SecurityState) {
     }
     if let Some(result) = poll_flow(&mut dialog.confirm) {
         match result {
-            // Signed in afresh: the sign-out goes through now.
-            Ok(Done::SignedIn(session)) => {
-                app.session.adopt(&session);
-                dialog.reauth = false;
-                dialog.errors = FormErrors::default();
+            Ok(done) => {
+                if signed_in_afresh(app, done) {
+                    dialog.reauth = false;
+                    dialog.errors = FormErrors::default();
+                }
             }
-            Ok(_) => {}
             Err(error) => oidc::fail(&mut dialog.errors, &error, &["current_password"]),
         }
     }
@@ -557,16 +559,9 @@ fn sign_out_dialog(ui: &mut Ui, app: &mut AppCtx, s: &mut SecurityState) {
         s.sign_out = None;
         return;
     }
-    if confirm
-        && dialog.confirm.is_none()
-        && let Some(provider) = &provider
-    {
+    if confirm && dialog.confirm.is_none() && provider.is_some() {
         dialog.errors = FormErrors::default();
-        let start = OidcStart {
-            redirect: Some(SECURITY_PATH.to_owned()),
-            ..OidcStart::new(OidcPurpose::SignIn)
-        };
-        dialog.confirm = Some(Flow::start(&ctx, app.client, provider, start));
+        dialog.confirm = confirm_flow(&ctx, app, provider.as_ref());
     }
     if submit && !pending {
         if has_password && dialog.value.is_empty() {
@@ -985,6 +980,7 @@ fn export_dialog(ctx: &egui::Context, app: &AppCtx, row: &mut ExportRow, replace
 #[derive(Default)]
 struct DeleteDialog {
     value: String,
+    code: StepUpCode,
     errors: FormErrors,
     /// The servers of a `409 owns_servers`, which outranks the list.
     refused: Option<Vec<OwnedServer>>,
@@ -1003,7 +999,10 @@ fn delete_row(ui: &mut Ui, app: &mut AppCtx, s: &mut SecurityState) {
         None,
         Some(RowButton::new(texts::delete_title()).variant(ButtonVariant::DangerOutline)),
     ) {
-        s.delete = Some(DeleteDialog::default());
+        s.delete = Some(DeleteDialog {
+            code: StepUpCode::new(s.sign_in.methods.as_ref()),
+            ..DeleteDialog::default()
+        });
     }
     let Some(dialog) = &mut s.delete else {
         return;
@@ -1128,6 +1127,7 @@ fn confirm_dialog(
     // Answers.
     if let Some(Err(e)) = settled(app, "delete_account") {
         let failure = Failure::from_api(&e);
+        dialog.code.note(&failure);
         if failure.code == "owns_servers" {
             dialog.errors = FormErrors::default();
             let servers = app.client.with_state(|st| st.owned_servers.clone());
@@ -1146,25 +1146,24 @@ fn confirm_dialog(
                 .errors
                 .set_fields(vec![("email", texts::delete_email_wrong().to_owned())]);
         } else {
-            dialog.errors.from_failure(&failure, &[field]);
+            dialog.errors.from_failure(&failure, &[field, "code"]);
         }
     }
     if let Some(result) = poll_flow(&mut dialog.confirm) {
         match result {
-            // Signed in afresh: the deletion goes through now.
-            Ok(Done::SignedIn(session)) => {
-                app.session.adopt(&session);
-                dialog.reauth = false;
-                dialog.errors = FormErrors::default();
+            Ok(done) => {
+                if signed_in_afresh(app, done) {
+                    dialog.reauth = false;
+                    dialog.errors = FormErrors::default();
+                }
             }
-            Ok(_) => {}
             Err(error) => oidc::fail(&mut dialog.errors, &error, &[field]),
         }
     }
     let confirm_label = dialog.confirm.as_ref().map(Flow::label);
     let mut confirm = false;
     let output = Modal::new("delete-account", texts::delete_confirm_title())
-        .dirty(!dialog.value.is_empty())
+        .dirty(!dialog.value.is_empty() || dialog.code.is_dirty())
         .show(
             &ctx,
             |ui| {
@@ -1202,6 +1201,7 @@ fn confirm_dialog(
                     dialog.errors.clear_field(field);
                 }
                 ui.add_space(20.0);
+                let code = dialog.code.show(ui, &mut dialog.errors);
                 if dialog.reauth {
                     confirm = reauth_note(ui, provider, confirm_label.as_deref());
                     ui.add_space(20.0);
@@ -1223,7 +1223,7 @@ fn confirm_dialog(
                         out.0 = ui.add(Button::new(common::cancel()).ghost()).clicked();
                     },
                 );
-                (out.0, out.1 || input.submitted)
+                (out.0, out.1 || input.submitted || code)
             },
             None,
         );
@@ -1231,16 +1231,9 @@ fn confirm_dialog(
     if cancel || output.close_requested {
         return false;
     }
-    if confirm
-        && dialog.confirm.is_none()
-        && let Some(provider) = provider
-    {
+    if confirm && dialog.confirm.is_none() && provider.is_some() {
         dialog.errors = FormErrors::default();
-        let start = OidcStart {
-            redirect: Some(SECURITY_PATH.to_owned()),
-            ..OidcStart::new(OidcPurpose::SignIn)
-        };
-        dialog.confirm = Some(Flow::start(&ctx, app.client, provider, start));
+        dialog.confirm = confirm_flow(&ctx, app, provider);
     }
     // `submitDeletion`: an empty field sends nothing, a deletion on its
     // way is not sent twice; a password as typed, an address trimmed.
@@ -1251,10 +1244,13 @@ fn confirm_dialog(
         } else {
             email.is_empty()
         };
+        let mut fields = Vec::new();
         if empty {
-            dialog
-                .errors
-                .set_fields(vec![(field, field_message(field, "required"))]);
+            fields.push((field, field_message(field, "required")));
+        }
+        fields.extend(dialog.code.missing());
+        if !fields.is_empty() {
+            dialog.errors.set_fields(fields);
         } else {
             dialog.errors = FormErrors::default();
             let confirmation = if has_password {
@@ -1262,7 +1258,7 @@ fn confirm_dialog(
             } else {
                 DeleteConfirmation::Email(email.to_owned())
             };
-            app.client.delete_account(confirmation);
+            app.client.delete_account(confirmation, dialog.code.sent());
         }
     }
     dialog.errors.focus = None;

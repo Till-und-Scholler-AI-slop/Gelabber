@@ -98,6 +98,14 @@ impl HistoryQuery {
     }
 }
 
+/// `body` with the two-factor `code` of a change that asks for one.
+fn with_code(mut body: serde_json::Value, code: Option<&str>) -> serde_json::Value {
+    if let Some(code) = code {
+        body["code"] = code.into();
+    }
+    body
+}
+
 impl Http {
     // ------------------------------------------------------------- auth
 
@@ -107,7 +115,8 @@ impl Http {
         serde_json::from_value(value).map_err(|e| ApiError::Decode(format!("/auth/session: {e}")))
     }
 
-    /// `POST /api/auth/login`, typed; adopts the rotated CSRF token.
+    /// `POST /api/auth/login`, typed; adopts the rotated CSRF token. For
+    /// accounts without two-factor sign-in: with it, [`Http::login`].
     pub async fn sign_in(&self, email: &str, password: &str) -> Result<SessionResponse> {
         if self.csrf_token().is_none() {
             self.session().await?;
@@ -138,16 +147,20 @@ impl Http {
     }
 
     /// Changes the password; this client gets a fresh session, all others
-    /// are revoked.
+    /// are revoked. `code`: with two-factor sign-in.
     pub async fn change_password(
         &self,
         current_password: &str,
         password: &str,
+        code: Option<&str>,
     ) -> Result<SessionResponse> {
         self.send(
             Method::POST,
             "/auth/password",
-            &json!({"current_password": current_password, "password": password}),
+            &with_code(
+                json!({"current_password": current_password, "password": password}),
+                code,
+            ),
         )
         .await
     }
@@ -157,13 +170,13 @@ impl Http {
         self.get("/auth/mail").await
     }
 
-    pub async fn verify_email(&self, token: &str, password: &str) -> Result<SessionResponse> {
-        self.send(
-            Method::POST,
+    pub async fn verify_email(&self, token: &str, password: &str) -> Result<SignIn> {
+        self.post_sign_in(
             "/auth/verify-email",
-            &json!({"token": token, "password": password}),
+            json!({"token": token, "password": password}),
         )
         .await
+        .map(|(signed_in, _)| signed_in)
     }
 
     /// Always `202 {}` (also for unknown addresses); 404 without mail.
@@ -178,17 +191,65 @@ impl Http {
         Ok(())
     }
 
+    /// Sets the new password and signs in; with how many provider sign-ins
+    /// that removed.
     pub async fn confirm_password_reset(
         &self,
         token: &str,
         password: &str,
-    ) -> Result<SessionResponse> {
-        self.send(
-            Method::POST,
-            "/auth/password-reset/confirm",
-            &json!({"token": token, "password": password}),
-        )
-        .await
+    ) -> Result<(SignIn, u64)> {
+        let (signed_in, answer) = self
+            .post_sign_in(
+                "/auth/password-reset/confirm",
+                json!({"token": token, "password": password}),
+            )
+            .await?;
+        Ok((signed_in, answer["providers_removed"].as_u64().unwrap_or(0)))
+    }
+
+    /// `POST /api/auth/login/mfa`: ends a sign-in that came back with
+    /// [`SignIn::CodeRequired`], by a code of the authenticator app or a
+    /// recovery code. The session as `GET /api/auth/session` answers it.
+    /// `410 token_invalid` once the ticket is used or too old.
+    pub async fn sign_in_code(&self, ticket: &str, code: &str) -> Result<serde_json::Value> {
+        let _: serde_json::Value = self
+            .send(
+                Method::POST,
+                "/auth/login/mfa",
+                &json!({"ticket": ticket, "code": code}),
+            )
+            .await?;
+        // A new session has a new CSRF token.
+        self.session().await
+    }
+
+    /// `POST /api/auth/totp/setup`: a new secret, which counts only once
+    /// [`Self::totp_confirm`] proved it. `403 reauth_required` for an
+    /// account without a password that signed in too long ago.
+    pub async fn totp_setup(&self, current_password: Option<&str>) -> Result<TotpSetup> {
+        let body = match current_password {
+            Some(password) => json!({"current_password": password}),
+            None => json!({}),
+        };
+        self.send(Method::POST, "/auth/totp/setup", &body).await
+    }
+
+    /// `POST /api/auth/totp/confirm`: turns two-factor sign-in on.
+    pub async fn totp_confirm(&self, code: &str) -> Result<RecoveryCodes> {
+        self.send(Method::POST, "/auth/totp/confirm", &json!({"code": code}))
+            .await
+    }
+
+    /// `DELETE /api/auth/totp`: turns two-factor sign-in off.
+    pub async fn totp_disable(&self, code: &str) -> Result<SignInMethods> {
+        self.send(Method::DELETE, "/auth/totp", &json!({"code": code}))
+            .await
+    }
+
+    /// `POST /api/auth/recovery-codes`: ten new ones; the old stop working.
+    pub async fn new_recovery_codes(&self, code: &str) -> Result<RecoveryCodes> {
+        self.send(Method::POST, "/auth/recovery-codes", &json!({"code": code}))
+            .await
     }
 
     /// `GET /api/auth/providers`: the sign-in providers the instance offers.
@@ -236,7 +297,8 @@ impl Http {
         self.send_keeping_refusal(
             Method::POST,
             "/auth/oidc/desktop/exchange",
-            &json!({"code": code, "verifier": verifier}),
+            // `mfa` as in `post_sign_in`; remove in v0.24.
+            &json!({"code": code, "verifier": verifier, "mfa": true}),
         )
         .await
     }
@@ -249,27 +311,29 @@ impl Http {
     }
 
     /// `POST /api/auth/oidc/complete` with the desktop flow's verifier:
-    /// creates the account with its chosen names and signs it in.
+    /// creates the account with its chosen names and signs it in. With
+    /// where the sign-in was headed, e.g. an invite.
     pub async fn oidc_complete(
         &self,
         token: &str,
         name: &str,
         username: &str,
         verifier: &str,
-    ) -> Result<OidcCompleteResponse> {
-        self.send(
-            Method::POST,
-            "/auth/oidc/complete",
-            // The language the app shows becomes the account's.
-            &json!({
-                "token": token,
-                "name": name,
-                "username": username,
-                "verifier": verifier,
-                "locale": gelabber_i18n::get().as_str(),
-            }),
-        )
-        .await
+    ) -> Result<(SignIn, Option<String>)> {
+        let (signed_in, answer) = self
+            .post_sign_in(
+                "/auth/oidc/complete",
+                // The language the app shows becomes the account's.
+                json!({
+                    "token": token,
+                    "name": name,
+                    "username": username,
+                    "verifier": verifier,
+                    "locale": gelabber_i18n::get().as_str(),
+                }),
+            )
+            .await?;
+        Ok((signed_in, answer["redirect"].as_str().map(str::to_owned)))
     }
 
     /// `GET /api/auth/methods`: password and providers of the account.
@@ -289,12 +353,17 @@ impl Http {
     /// The first password of an account that signs in only through a
     /// provider (no `current_password`). Needs a recent sign-in
     /// (`403 reauth_required`); like [`Self::change_password`], this client
-    /// gets a fresh session and all others are revoked.
-    pub async fn set_password(&self, password: &str) -> Result<SessionResponse> {
+    /// gets a fresh session and all others are revoked. `code`: with
+    /// two-factor sign-in.
+    pub async fn set_password(
+        &self,
+        password: &str,
+        code: Option<&str>,
+    ) -> Result<SessionResponse> {
         self.send(
             Method::POST,
             "/auth/password",
-            &json!({"password": password}),
+            &with_code(json!({"password": password}), code),
         )
         .await
     }
@@ -418,12 +487,22 @@ impl Http {
     /// `DELETE /api/me`. `202` ends the account and this session (the
     /// server clears the cookie); `409 owns_servers` names the servers in
     /// the way. Field codes as `password`/`email`: `required`, `wrong`.
+    /// `code`: with two-factor sign-in.
     pub async fn delete_account(
         &self,
         confirmation: &DeleteConfirmation,
+        code: Option<&str>,
     ) -> Result<AccountDeletion> {
+        #[derive(Serialize)]
+        struct Body<'a> {
+            #[serde(flatten)]
+            confirmation: &'a DeleteConfirmation,
+            #[serde(skip_serializing_if = "Option::is_none")]
+            code: Option<&'a str>,
+        }
+        let body = Body { confirmation, code };
         let refusal = match self
-            .send_keeping_refusal::<_, serde_json::Value>(Method::DELETE, "/me", confirmation)
+            .send_keeping_refusal::<_, serde_json::Value>(Method::DELETE, "/me", &body)
             .await
         {
             Ok(_) => return Ok(AccountDeletion::Deleted),
@@ -2659,7 +2738,7 @@ mod tests {
                 .building()
             );
             let deleted = http
-                .delete_account(&DeleteConfirmation::Password("pw".into()))
+                .delete_account(&DeleteConfirmation::Password("pw".into()), None)
                 .await
                 .unwrap();
             assert_eq!(deleted, AccountDeletion::Deleted);
@@ -2714,7 +2793,9 @@ mod tests {
         });
         let http = Http::new(&base).unwrap();
         let answer = runtime
-            .block_on(http.delete_account(&DeleteConfirmation::Email("lena@example.test".into())))
+            .block_on(
+                http.delete_account(&DeleteConfirmation::Email("lena@example.test".into()), None),
+            )
             .unwrap();
         assert_eq!(
             answer,
@@ -2733,7 +2814,7 @@ mod tests {
         });
         let http = Http::new(&base).unwrap();
         let error = runtime
-            .block_on(http.delete_account(&DeleteConfirmation::Password("nope".into())))
+            .block_on(http.delete_account(&DeleteConfirmation::Password("nope".into()), None))
             .unwrap_err();
         assert_eq!(error.field("password"), Some("wrong"));
         let (base, _) = fake_api(|_| {

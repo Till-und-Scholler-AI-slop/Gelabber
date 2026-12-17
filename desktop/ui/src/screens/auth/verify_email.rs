@@ -3,15 +3,15 @@
 
 use egui::Ui;
 use gelabber_i18n::auth;
-use reqwest::Method;
-use serde_json::{Value, json};
 
-use super::{Request, fail, focus_invalid, layout, result_lines, sign_in_error, submit_after};
+use super::{
+    SignInRequest, fail, focus_invalid, layout, result_lines, sign_in_code::after_sign_in,
+    sign_in_error, submit_after,
+};
 use crate::app::AppCtx;
 use crate::rules::{Failure, FormErrors, field_message, link_token};
 use crate::task::{Pending, poll};
-use crate::text;
-use crate::theme::{Theme, space};
+use crate::theme::space;
 use crate::widgets::TextField;
 
 pub struct State {
@@ -19,7 +19,7 @@ pub struct State {
     pub password: String,
     pub errors: FormErrors,
     dead_link: bool,
-    request: Request,
+    request: SignInRequest,
 }
 
 impl State {
@@ -38,10 +38,9 @@ impl State {
 pub fn show(ui: &mut Ui, app: &mut AppCtx, s: &mut State) {
     if let Some(result) = poll(&mut s.request) {
         match result {
-            Ok(session) => {
-                app.session.adopt(&session);
+            Ok(sign_in) => {
                 app.toasts.notify(auth::verify_done());
-                app.nav.replace("/");
+                after_sign_in(app, sign_in, None);
                 return;
             }
             Err(error) if Failure::from_api(&error).code == "token_invalid" => s.dead_link = true,
@@ -98,34 +97,15 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx, s: &mut State) {
             } else {
                 s.errors = FormErrors::default();
                 let http = app.client.http().clone();
-                let body = json!({ "token": s.token, "password": s.password });
+                let (token, password) = (s.token.clone().unwrap_or_default(), s.password.clone());
                 s.request = Some(Pending::spawn(app.client, async move {
-                    let _: Value = http.send(Method::POST, "/auth/verify-email", &body).await?;
-                    http.session().await
+                    http.verify_email(&token, &password).await
                 }));
             }
         }
         focus_invalid(ui, &mut s.errors);
         ui.add_space(space::S5);
-        let theme = Theme::of(ui.ctx());
-        let style = text::META.size(13.0);
-        let block = text::Rich::new(style)
-            .push(
-                auth::page_forgot_password(),
-                style.weight(500.0),
-                theme.c.accent_text,
-            )
-            .layout(ui);
-        let top_left = ui.cursor().min;
-        layout::show_block(ui, &block);
-        if layout::paragraph_link(
-            ui,
-            &block,
-            top_left,
-            0,
-            style.weight(500.0),
-            auth::page_forgot_password(),
-        ) {
+        if layout::recovery_link(ui, auth::page_forgot_password()) {
             app.nav.navigate("/forgot-password");
         }
     });

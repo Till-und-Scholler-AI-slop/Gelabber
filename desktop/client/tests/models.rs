@@ -1547,7 +1547,16 @@ fn sign_in_through_a_provider() {
     let google = read.providers[0].connected.as_ref().unwrap();
     assert_eq!(google.email, "lena@example.test");
     assert!(!read.providers[1].configured && read.providers[1].connected.is_none());
+    // A server before v0.22 says nothing about two-factor sign-in.
+    assert!(read.two_factor.is_none() && !read.two_factor_on());
     assert_eq!(serde_json::to_value(&read).unwrap(), methods);
+    let mut with_code = methods.clone();
+    with_code["two_factor"] = json!({
+        "available": true, "since": "2026-12-17T10:00:00Z", "recovery_codes_left": 9,
+    });
+    let read: SignInMethods = serde_json::from_value(with_code.clone()).unwrap();
+    assert!(read.two_factor_on());
+    assert_eq!(serde_json::to_value(&read).unwrap(), with_code);
 
     let pending = json!({
         "provider": {"id": "google", "name": "Google"},
@@ -1557,13 +1566,6 @@ fn sign_in_through_a_provider() {
     let read: OidcPending = serde_json::from_value(pending.clone()).unwrap();
     assert_eq!(read.name, None);
     assert_eq!(serde_json::to_value(&read).unwrap(), pending);
-
-    let mut session = fixture("session");
-    session["redirect"] = "/invite/abc123".into();
-    let complete: OidcCompleteResponse = serde_json::from_value(session.clone()).unwrap();
-    assert_eq!(complete.user.name, "Lena");
-    assert_eq!(complete.redirect.as_deref(), Some("/invite/abc123"));
-    assert_eq!(serde_json::to_value(&complete).unwrap(), session);
 
     // The exchange, by `result`.
     let mut signed_in = fixture("session");
@@ -1577,6 +1579,10 @@ fn sign_in_through_a_provider() {
     let read: OidcExchange = serde_json::from_value(needs_name.clone()).unwrap();
     assert!(matches!(&read, OidcExchange::NeedsName(p) if p.name.as_deref() == Some("Lena")));
     assert_eq!(serde_json::to_value(&read).unwrap(), needs_name);
+    let code = json!({"result": "mfa_required", "ticket": "t"});
+    let read: OidcExchange = serde_json::from_value(code.clone()).unwrap();
+    assert!(matches!(&read, OidcExchange::MfaRequired { ticket } if ticket == "t"));
+    assert_eq!(serde_json::to_value(&read).unwrap(), code);
     let mut linked = methods;
     linked["result"] = "linked".into();
     let read: OidcExchange = serde_json::from_value(linked.clone()).unwrap();

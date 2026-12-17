@@ -7,8 +7,8 @@ use reqwest::Method;
 use serde_json::{Value, json};
 
 use super::{
-    RESEND_COOLDOWN_S, Request, banner, fail, focus_invalid, invite_banner, layout, oidc,
-    oidc_error_line, seconds_left, sign_in_error, submit_after,
+    RESEND_COOLDOWN_S, Request, SignInRequest, banner, fail, focus_invalid, invite_banner, layout,
+    oidc, oidc_error_line, seconds_left, sign_in_code::after_sign_in, sign_in_error, submit_after,
 };
 use crate::app::{AppCtx, is_invite_redirect, with_query};
 use crate::rules::{Failure, FormErrors, failure_message, field_message, validate_email};
@@ -22,7 +22,7 @@ pub struct State {
     pub email: String,
     pub password: String,
     pub errors: FormErrors,
-    request: Request,
+    request: SignInRequest,
     /// "Über Google anmelden" and its flow through the system browser.
     pub provider: oidc::ProviderSignIn,
     /// Why the last sign-in on this page was refused, for the help.
@@ -84,9 +84,8 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx, s: &mut State) {
     let redirect = app.nav.location().redirect();
     if let Some(result) = poll(&mut s.request) {
         match result {
-            Ok(session) => {
-                app.session.adopt(&session);
-                app.nav.replace(redirect.as_deref().unwrap_or("/"));
+            Ok(sign_in) => {
+                after_sign_in(app, sign_in, redirect.as_deref());
                 return;
             }
             Err(error) => {
@@ -319,23 +318,7 @@ fn recovery(ui: &mut Ui, app: &mut AppCtx, email: &str) {
     let style = text::META.size(13.0);
     match app.account_mail {
         Some(true) => {
-            let block = text::Rich::new(style)
-                .push(
-                    auth::page_forgot_password(),
-                    style.weight(500.0),
-                    theme.c.accent_text,
-                )
-                .layout(ui);
-            let top_left = ui.cursor().min;
-            layout::show_block(ui, &block);
-            if layout::paragraph_link(
-                ui,
-                &block,
-                top_left,
-                0,
-                style.weight(500.0),
-                auth::page_forgot_password(),
-            ) {
+            if layout::recovery_link(ui, auth::page_forgot_password()) {
                 let typed = email.trim();
                 app.nav
                     .navigate(&with_query("/forgot-password", &[("email", typed)]));

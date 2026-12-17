@@ -1,12 +1,13 @@
 //! `/reset-password#token=…` (pages/ResetPasswordPage.tsx).
 
 use egui::Ui;
-use gelabber_client::ApiError;
+use gelabber_client::{ApiError, SignIn};
 use gelabber_i18n::auth;
-use reqwest::Method;
-use serde_json::{Value, json};
 
-use super::{fail, focus_invalid, layout, result_lines, sign_in_error, submit_after};
+use super::{
+    fail, focus_invalid, layout, result_lines, sign_in_code::after_sign_in, sign_in_error,
+    submit_after,
+};
 use crate::app::AppCtx;
 use crate::rules::{
     Failure, FormErrors, PASSWORD_MIN, field_message, link_token, validate_password,
@@ -20,8 +21,8 @@ pub struct State {
     pub password: String,
     pub errors: FormErrors,
     dead_link: bool,
-    /// The new session and how many provider sign-ins the reset removed.
-    request: Option<Pending<Result<(Value, u64), ApiError>>>,
+    /// The sign-in and how many provider sign-ins the reset removed.
+    request: Option<Pending<Result<(SignIn, u64), ApiError>>>,
 }
 
 impl State {
@@ -41,18 +42,23 @@ impl State {
 pub fn show(ui: &mut Ui, app: &mut AppCtx, s: &mut State) {
     if let Some(result) = poll(&mut s.request) {
         match result {
-            Ok((session, providers_removed)) => {
-                app.session.adopt(&session);
-                if providers_removed > 0 {
-                    app.toasts.notify_action(
-                        format!("{} {}", auth::reset_done(), auth::reset_providers_removed()),
-                        gelabber_i18n::settings::area_security_label(),
-                        "/settings/security",
-                    );
-                } else {
+            Ok((sign_in, providers_removed)) => {
+                let signed_in = after_sign_in(app, sign_in, None);
+                if providers_removed == 0 {
                     app.toasts.notify(auth::reset_done());
+                } else {
+                    let done =
+                        format!("{} {}", auth::reset_done(), auth::reset_providers_removed());
+                    if signed_in {
+                        app.toasts.notify_action(
+                            done,
+                            gelabber_i18n::settings::area_security_label(),
+                            "/settings/security",
+                        );
+                    } else {
+                        app.toasts.notify(&done);
+                    }
                 }
-                app.nav.replace("/");
                 return;
             }
             Err(error) if Failure::from_api(&error).code == "token_invalid" => s.dead_link = true,
@@ -106,17 +112,10 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx, s: &mut State) {
                 None => {
                     s.errors = FormErrors::default();
                     let http = app.client.http().clone();
-                    let body = json!({ "token": s.token, "password": s.password });
+                    let (token, password) =
+                        (s.token.clone().unwrap_or_default(), s.password.clone());
                     s.request = Some(Pending::spawn(app.client, async move {
-                        #[derive(serde::Deserialize)]
-                        struct Done {
-                            providers_removed: u64,
-                        }
-                        let done: Done = http
-                            .send(Method::POST, "/auth/password-reset/confirm", &body)
-                            .await?;
-                        // A new session: take its user and CSRF token.
-                        Ok((http.session().await?, done.providers_removed))
+                        http.confirm_password_reset(&token, &password).await
                     }));
                 }
             }

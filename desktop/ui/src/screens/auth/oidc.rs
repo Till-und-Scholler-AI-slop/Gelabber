@@ -11,10 +11,11 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 use egui::Ui;
 use gelabber_client::oidc::{LOOPBACK_TIMEOUT, OidcError};
-use gelabber_client::{ApiError, AuthProvider, Client, OidcExchange, OidcStart, SignInMethods};
+use gelabber_client::{
+    ApiError, AuthProvider, Client, OidcExchange, OidcStart, SignIn, SignInMethods,
+};
 use gelabber_i18n::auth;
 use parking_lot::Mutex;
-use serde_json::Value;
 
 use super::layout;
 use crate::rules::{Failure, FormErrors, oidc_error_message};
@@ -121,8 +122,8 @@ pub fn forget_verifier(ctx: &egui::Context, token: &str) {
 
 /// What a finished flow comes to.
 pub enum Done {
-    /// Signed in: the session as GET /api/auth/session answers it.
-    SignedIn(Value),
+    /// The provider knows the account.
+    SignedIn(SignIn),
     /// A new account: `/sign-in/name#token={code}` with the kept verifier.
     NeedsName { code: String, verifier: String },
     /// Connected to the signed-in account.
@@ -168,7 +169,10 @@ impl Flow {
             Ok(match outcome.exchange {
                 // A new session has a new CSRF token, and the app wants
                 // the session as the login gets it.
-                OidcExchange::SignedIn(_) => Done::SignedIn(http.session().await?),
+                OidcExchange::SignedIn(_) => Done::SignedIn(SignIn::Session(http.session().await?)),
+                OidcExchange::MfaRequired { ticket } => {
+                    Done::SignedIn(SignIn::CodeRequired(ticket))
+                }
                 OidcExchange::NeedsName(_) => Done::NeedsName {
                     code: outcome.code,
                     verifier: outcome.verifier,
@@ -264,10 +268,9 @@ impl ProviderSignIn {
             return false;
         };
         match result {
-            Ok(Done::SignedIn(session)) => {
-                app.session.adopt(&session);
+            Ok(Done::SignedIn(sign_in)) => {
                 let redirect = app.nav.location().redirect();
-                app.nav.replace(redirect.as_deref().unwrap_or("/"));
+                super::sign_in_code::after_sign_in(app, sign_in, redirect.as_deref());
                 return true;
             }
             Ok(Done::NeedsName { code, verifier }) => {

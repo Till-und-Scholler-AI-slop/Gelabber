@@ -35,6 +35,9 @@ serde = { version = "1.0.229", features = ["derive"] }
 minisign-verify = "0.3.0"
 base64 = "0.23.1"
 semver = "1.0.28"
+# The authenticator app's QR code (settings/two_factor.rs), drawn here: its
+# key goes to no other service.
+qrcodegen = "1.8.0"
 # Role filters and searches that ignore accents (GEL-323): the decomposition
 # url's idna already brings.
 icu_normalizer = { version = "2.4.0", default-features = false, features = ["compiled_data"] }
