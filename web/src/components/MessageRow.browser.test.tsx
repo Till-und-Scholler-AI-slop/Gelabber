@@ -169,7 +169,22 @@ describe("message menu", () => {
     await userEvent.click(more);
     await userEvent.click(menu.getByRole("menuitem", { name: "Antworten" }));
     await expect.element(menu).not.toBeInTheDocument();
-    expect(useReplyTargets.getState().byChannel.c1?.id).toBe("m1");
+    expect(useReplyTargets.getState().byChannel.c1).toMatchObject({
+      message: { id: "m1" },
+      notify: true,
+    });
+  });
+
+  it("answers without notifying from „Antworten“ with Shift held (GEL-228)", async () => {
+    const { more, menu } = await renderRow();
+    await userEvent.click(more);
+    await userEvent.keyboard("{Shift>}");
+    await userEvent.click(menu.getByRole("menuitem", { name: "Antworten" }));
+    await userEvent.keyboard("{/Shift}");
+    expect(useReplyTargets.getState().byChannel.c1).toMatchObject({
+      message: { id: "m1" },
+      notify: false,
+    });
   });
 
   it("edits the message in place from „Bearbeiten“", async () => {
@@ -800,6 +815,21 @@ describe("hover bar", () => {
   const barLabels = () =>
     barButtons().map((button) => button.getAttribute("aria-label"));
 
+  it("answers from the bar, without notifying with Shift held (GEL-228)", async () => {
+    resetReplyTargets();
+    const { screen } = await renderRow();
+    const reply = screen.getByRole("button", { name: "Antworten" });
+    await expect
+      .element(reply)
+      .toHaveAttribute("title", "Antworten (Umschalt: ohne Benachrichtigung)");
+    await userEvent.click(reply);
+    expect(useReplyTargets.getState().byChannel.c1?.notify).toBe(true);
+    await userEvent.keyboard("{Shift>}");
+    await userEvent.click(reply);
+    await userEvent.keyboard("{/Shift}");
+    expect(useReplyTargets.getState().byChannel.c1?.notify).toBe(false);
+  });
+
   it("starts with three quick reactions", async () => {
     await renderRow();
     expect(barLabels()).toEqual([
@@ -1118,6 +1148,7 @@ describe("a message that was not sent (GEL-216)", () => {
     stage: "bind",
     error: "Die Nachricht ist zu lang.",
     retry,
+    replyMention: true,
     uploadedIds: [],
     controller: new AbortController(),
   });

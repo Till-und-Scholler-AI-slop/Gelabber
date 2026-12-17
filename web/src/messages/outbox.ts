@@ -12,6 +12,9 @@ export type StoredSend = {
   content: string;
   gif?: GifPick;
   reply?: Reply;
+  /** The reply mentions the original's author (GEL-228); a send stored
+   *  before reads as true, as the server takes a missing one. */
+  replyMention: boolean;
   /** Epoch ms: queued sends go in this order. */
   createdAt: number;
   status: SendStatus;
@@ -83,6 +86,7 @@ function parse(value: string | null): StoredSend | null {
           ? { slug: pick.slug, query: pick.query, gif }
           : undefined,
       reply: asReply(send.reply) ?? undefined,
+      replyMention: send.replyMention !== false,
       createdAt: send.createdAt,
       status: send.status,
       stage: send.stage,

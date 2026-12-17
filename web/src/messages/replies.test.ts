@@ -6,6 +6,7 @@ import { applyMessageDeleted, applyMessageEdited } from "./queries.ts";
 import {
   refreshReplyTarget,
   resetReplyTargets,
+  setReplyNotify,
   setReplyTarget,
   useReplyTargets,
 } from "./replyTarget.ts";
@@ -56,11 +57,28 @@ describe("replies", () => {
     resetReplyTargets();
     setReplyTarget("c1", msg("o", { content: "alt" }));
     refreshReplyTarget("c1", "other", null);
-    expect(useReplyTargets.getState().byChannel.c1?.id).toBe("o");
+    expect(useReplyTargets.getState().byChannel.c1?.message.id).toBe("o");
     refreshReplyTarget("c1", "o", msg("o", { content: "neu" }));
-    expect(useReplyTargets.getState().byChannel.c1?.content).toBe("neu");
+    expect(useReplyTargets.getState().byChannel.c1?.message.content).toBe(
+      "neu",
+    );
     refreshReplyTarget("c1", "o", null);
     expect(useReplyTargets.getState().byChannel.c1).toBeUndefined();
+  });
+
+  it("keeps the reply bar's notify switch while the original changes (GEL-228)", () => {
+    resetReplyTargets();
+    setReplyTarget("c1", msg("o", { content: "alt" }), false);
+    expect(useReplyTargets.getState().byChannel.c1?.notify).toBe(false);
+    refreshReplyTarget("c1", "o", msg("o", { content: "neu" }));
+    expect(useReplyTargets.getState().byChannel.c1).toMatchObject({
+      notify: false,
+      message: { content: "neu" },
+    });
+    setReplyNotify("c1", true);
+    expect(useReplyTargets.getState().byChannel.c1?.notify).toBe(true);
+    setReplyNotify("c2", true);
+    expect(useReplyTargets.getState().byChannel.c2).toBeUndefined();
   });
 
   it("builds the optimistic preview from the original", () => {

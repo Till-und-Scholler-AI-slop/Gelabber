@@ -24,7 +24,9 @@ export type MessageActions = {
   react?: (emoji: string) => void;
   /** The full emoji picker. */
   moreReactions?: () => void;
-  reply?: () => void;
+  /** `quiet` with Shift held: the reply starts without mentioning the
+   * author (GEL-228). */
+  reply?: (quiet: boolean) => void;
   edit?: () => void;
   copy?: () => void;
   /** The message's address, to send someone. */
@@ -84,13 +86,19 @@ export function MessageActionItems({
     onDone();
     action?.();
   };
-  const row = (label: string, icon: ReactNode, action?: () => void) =>
+  const row = (
+    label: string,
+    icon: ReactNode,
+    action?: (shift: boolean) => void,
+    title?: string,
+  ) =>
     action ? (
       <button
         type="button"
         role="menuitem"
         className="lr-message-menu-item"
-        onClick={run(action)}
+        title={title}
+        onClick={(event) => run(() => action(event.shiftKey))()}
       >
         {icon}
         {label}
@@ -137,7 +145,12 @@ export function MessageActionItems({
           ) : null}
         </div>
       ) : null}
-      {row(t("row.reply"), <ReplyIcon size={18} />, actions.reply)}
+      {row(
+        t("row.reply"),
+        <ReplyIcon size={18} />,
+        actions.reply,
+        t("row.replyHint"),
+      )}
       {row(t("row.edit"), <PencilIcon size={18} />, actions.edit)}
       {row(t("menu.copyText"), <CopyIcon size={18} />, actions.copy)}
       {row(t("link.copy"), <LinkIcon size={18} />, actions.copyLink)}
