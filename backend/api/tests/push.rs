@@ -1183,8 +1183,9 @@ async fn crowd(pool: &PgPool, server: &str, total: i64) {
     let server = Uuid::parse_str(server).unwrap();
     sqlx::query(
         "WITH people AS (
-            INSERT INTO users (email, name, password_hash)
-            SELECT 'crowd-' || gen_random_uuid() || '@test.example', 'Crowd ' || n, 'unused'
+            INSERT INTO users (email, name, username, password_hash)
+            SELECT 'crowd-' || gen_random_uuid() || '@test.example', 'Crowd ' || n,
+                   'c' || substr(md5(random()::text), 1, 24), 'unused'
             FROM generate_series(1, $2 - (SELECT count(*) FROM server_members WHERE server_id=$1)) AS n
             RETURNING id
          )

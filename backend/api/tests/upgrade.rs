@@ -431,6 +431,9 @@ async fn a_server_upgrades_from_the_previous_release_with_its_rows(pool: PgPool)
     ada.jar.insert(SESSION.to_owned(), token);
     let me = get(&mut ada, "/api/me").await;
     assert_eq!(me["id"], ADA, "{me}");
+    // Ada gets a username from her name and is asked for her own (GEL-269).
+    assert_eq!(me["username"], "ada1", "{me}");
+    assert_eq!(me["username_chosen"], false, "{me}");
     assert_eq!(me["locale"], "en", "{me}");
     assert_eq!(me["pronouns"], "sie/ihr", "{me}");
     assert_eq!(me["accent_color"], "#336699", "{me}");

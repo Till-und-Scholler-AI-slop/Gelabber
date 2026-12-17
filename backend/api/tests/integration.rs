@@ -68,6 +68,7 @@ mod signal;
 mod storage_lifecycle;
 mod themes;
 mod upgrade;
+mod usernames;
 mod voice_aggregate;
 mod voice_chat;
 mod voice_moderation;

@@ -1031,8 +1031,8 @@ async fn pending_requests_are_capped_per_person_and_per_server(pool: PgPool) {
 
     // The server holds 100 pending requests, Lena's included.
     sqlx::query(
-        "WITH u AS (INSERT INTO users (email, name, password_hash) \
-                    SELECT 'bulk' || g || '@example.test', 'Bulk ' || g, 'x' \
+        "WITH u AS (INSERT INTO users (email, name, username, password_hash) \
+                    SELECT 'bulk' || g || '@example.test', 'Bulk ' || g, 'bulk_' || g, 'x' \
                     FROM generate_series(1, 99) g RETURNING id) \
          INSERT INTO server_join_requests (server_id, user_id) SELECT $1, id FROM u",
     )

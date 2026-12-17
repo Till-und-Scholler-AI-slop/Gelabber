@@ -194,8 +194,8 @@ async fn a_thousand_blocks_are_the_most(pool: PgPool) {
     let mut w = world(common::state(pool.clone())).await;
     let ada = w.ada.user_id().to_owned();
     sqlx::query(
-        "WITH made AS (INSERT INTO users (email, name, password_hash) \
-                       SELECT 'b' || n || '@example.com', 'B' || n, 'x' \
+        "WITH made AS (INSERT INTO users (email, name, username, password_hash) \
+                       SELECT 'b' || n || '@example.com', 'B' || n, 'b_' || n, 'x' \
                        FROM generate_series(1, 1000) n RETURNING id) \
          INSERT INTO user_blocks (blocker_id, blocked_id) SELECT $1::uuid, id FROM made",
     )
