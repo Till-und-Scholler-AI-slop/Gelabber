@@ -85,6 +85,18 @@ export const SOURCE_AUDIO_CONSTRAINTS: MediaTrackConstraints = {
   channelCount: 2,
 };
 
+/** What the server may push to this device (GEL-235), as
+ * `POST /push/subscriptions` names it: server messages, direct messages,
+ * friend and message requests, calls and Lives. */
+export const PUSH_KINDS = ["server", "dm", "request", "voice"] as const;
+export type PushKind = (typeof PUSH_KINDS)[number];
+/** Known kinds only, each once, in their order; anything but a list: every
+ * kind. */
+export function asPushKinds(value: unknown): PushKind[] {
+  if (!Array.isArray(value)) return [...PUSH_KINDS];
+  return PUSH_KINDS.filter((kind) => value.includes(kind));
+}
+
 /** Explicit capture targets. Legacy presets remain valid for saved preferences. */
 export const VIDEO_RESOLUTIONS = [480, 720, 1080, 1440, 2160] as const;
 export const VIDEO_FRAME_RATES = [15, 24, 30, 45, 60] as const;
@@ -199,6 +211,11 @@ export type MediaSettings = {
   /** The tab's title and icon also mark unread messages that nothing
    * counts (GEL-204). */
   unreadDot: boolean;
+  /** Web Push to this device (GEL-235). Off keeps the browser's permission
+   * and the subscription; the server sends nothing there. */
+  pushEnabled: boolean;
+  /** What is pushed here while `pushEnabled`. */
+  pushKinds: PushKind[];
   /** Voice activity, or push-to-talk (pushToTalk.ts). */
   voiceInput: VoiceInputMode;
   /** The push-to-talk key: a `KeyboardEvent.code`, or `Mouse4`/`Mouse5`. */
@@ -260,6 +277,8 @@ export const DEFAULT_MEDIA_SETTINGS: MediaSettings = {
   messageSound: true,
   openConversationSound: false,
   unreadDot: true,
+  pushEnabled: true,
+  pushKinds: [...PUSH_KINDS],
   voiceInput: "activity",
   pttKey: "",
   pttKeyLabel: "",
@@ -439,6 +458,8 @@ function snapshot(state: MediaSettingsState): MediaSettings {
     messageSound: state.messageSound,
     openConversationSound: state.openConversationSound,
     unreadDot: state.unreadDot,
+    pushEnabled: state.pushEnabled,
+    pushKinds: state.pushKinds,
     voiceInput: state.voiceInput,
     pttKey: state.pttKey,
     pttKeyLabel: state.pttKeyLabel,
@@ -546,6 +567,11 @@ export const useMediaSettings = create<MediaSettingsState>()(
           openConversationSound:
             partial.openConversationSound ?? prev.openConversationSound,
           unreadDot: partial.unreadDot ?? prev.unreadDot,
+          pushEnabled: partial.pushEnabled ?? prev.pushEnabled,
+          pushKinds:
+            partial.pushKinds !== undefined
+              ? asPushKinds(partial.pushKinds)
+              : prev.pushKinds,
           voiceInput:
             partial.voiceInput !== undefined
               ? asVoiceInputMode(partial.voiceInput)
@@ -635,6 +661,8 @@ export const useMediaSettings = create<MediaSettingsState>()(
             current.openConversationSound,
           ),
           unreadDot: flag(stored.unreadDot, current.unreadDot),
+          pushEnabled: flag(stored.pushEnabled, current.pushEnabled),
+          pushKinds: asPushKinds(stored.pushKinds),
           cameraProfile: asStreamProfile(
             "cameraProfile" in stored
               ? stored.cameraProfile

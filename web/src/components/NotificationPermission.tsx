@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useState } from "react";
 
 import {
   notificationPermissionText,
@@ -12,7 +12,7 @@ import {
   requestNotificationPermission,
   useNotificationPermission,
 } from "../pwa/permission.ts";
-import { syncPush, type PushResult } from "../pwa/push.ts";
+import type { PushResult } from "../pwa/push.ts";
 import { Button } from "./ui/Button.tsx";
 
 /** What arrives while Gelabber is closed, once that is known. */
@@ -37,8 +37,15 @@ function pushNote(
     : null;
 }
 
-/** `id` names the status line, for the switch it describes. */
-export function NotificationPermissionStatus({ id }: { id?: string }) {
+/** `id` names the status line, for the switch it describes; `push` is
+ * `usePushResult`'s answer (pwa/usePushResult.ts). */
+export function NotificationPermissionStatus({
+  id,
+  push,
+}: {
+  id?: string;
+  push: PushResult | null;
+}) {
   const t = useT(notifications);
   const tc = useT(chat);
   // Shared with the switch above it, which follows the same answer.
@@ -46,19 +53,6 @@ export function NotificationPermissionStatus({ id }: { id?: string }) {
   const [pending, setPending] = useState(false);
   const [failed, setFailed] = useState(false);
   const device = useInstallation();
-  const [push, setPush] = useState<PushResult | null>(null);
-  useEffect(() => {
-    if (state !== "granted") return;
-    let live = true;
-    syncPush()
-      .catch((): PushResult => "unavailable")
-      .then((result) => {
-        if (live) setPush(result);
-      });
-    return () => {
-      live = false;
-    };
-  }, [state]);
   const note = pushNote(state, push, device.mobile);
   const request = async () => {
     if (state === "unsupported") return;

@@ -2063,6 +2063,11 @@ pub struct NotificationSetting {
     pub muted_until: Option<Timestamp>,
     /// A server's only (#616): push when someone starts a call there.
     pub voice: bool,
+    /// A server's only (GEL-235): its Lives announced, or not, whatever
+    /// the level. `None`: no choice of its own, and what a server of the
+    /// previous minor sends, which has no such field.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub live: Option<bool>,
 }
 
 /// `PUT …/notification-settings`; `level: None` + not muted = inherit.
@@ -2076,9 +2081,14 @@ pub struct NotificationSettingBody {
     /// A server's only; absent leaves it as it is.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub voice: Option<bool>,
+    /// A server's only (GEL-235); absent leaves it as it is.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub live: Option<bool>,
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+/// `GET /api/notification-privacy`: the account's choices for every
+/// device.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct NotificationPrivacy {
     pub hide_content: bool,
     /// Who hears about reactions to the account's messages (GEL-231). A
@@ -2086,6 +2096,25 @@ pub struct NotificationPrivacy {
     /// there keeps nothing of it.
     #[serde(default)]
     pub reactions: ReactionNotices,
+    /// Lives are announced on servers without a choice of their own, at
+    /// the level "all" (GEL-235). A server before v0.21 leaves it out: on,
+    /// as there, and a PUT there keeps nothing of it.
+    #[serde(default = "live_notices_default")]
+    pub live_notices: bool,
+}
+
+fn live_notices_default() -> bool {
+    true
+}
+
+impl Default for NotificationPrivacy {
+    fn default() -> Self {
+        Self {
+            hide_content: false,
+            reactions: ReactionNotices::default(),
+            live_notices: true,
+        }
+    }
 }
 
 /// Where reactions to the account's own messages are announced (GEL-231).

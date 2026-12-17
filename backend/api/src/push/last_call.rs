@@ -6,6 +6,8 @@
 //! notifications coming: opening the app, or, at the end of the session's
 //! life, signing in again.
 //!
+//! A device that turned its push off (GEL-235) is not told.
+//!
 //! The notice carries no content and no conversation. Do not disturb holds it
 //! back until it ends; a page in front does not, since a session someone uses
 //! is only ever due at the end of its life, and that they should read.
@@ -68,7 +70,7 @@ pub async fn sweep(state: &AppState) -> Result<usize, ApiError> {
             FROM push_subscriptions p
             JOIN sessions s ON s.token_hash=p.session_hash
             JOIN users u ON u.id=p.user_id
-            WHERE s.expires_at > now()
+            WHERE p.enabled AND s.expires_at > now()
               AND s.expires_at <= now() + make_interval(secs => $1)
               AND (p.warned_at IS NULL OR p.warned_at < s.last_used_at)
               AND NOT ",

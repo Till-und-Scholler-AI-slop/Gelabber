@@ -85,8 +85,9 @@ fn auth_and_account() {
     assert!(!mail.enabled);
     let themes: ThemeDocument = round_trip("themes");
     assert_eq!(themes.active, "dark");
-    // Recorded from a server before v0.21, without `reactions` (GEL-231):
-    // read as "only in direct messages", the default.
+    // Recorded from a server before v0.21, without `reactions` (GEL-231)
+    // and `live_notices` (GEL-235): read as the defaults, "only in direct
+    // messages" and Lives on.
     let privacy: NotificationPrivacy =
         serde_json::from_value(fixture("notification_privacy")).unwrap();
     assert_eq!(
@@ -94,8 +95,15 @@ fn auth_and_account() {
         NotificationPrivacy {
             hide_content: false,
             reactions: ReactionNotices::Dms,
+            live_notices: true,
         }
     );
+    let mut answer = fixture("notification_privacy");
+    answer["reactions"] = "all".into();
+    answer["live_notices"] = false.into();
+    let privacy: NotificationPrivacy = serde_json::from_value(answer.clone()).unwrap();
+    assert!(!privacy.live_notices);
+    assert_eq!(serde_json::to_value(privacy).unwrap(), answer);
     let gifs: GifStatus = round_trip("gifs");
     assert!(!gifs.enabled && gifs.provider.is_none());
 }
@@ -462,10 +470,34 @@ fn read_state_and_notifications() {
         muted: false,
         mute_minutes: None,
         voice: None,
+        live: None,
     };
     assert_eq!(
         serde_json::to_value(&body).unwrap(),
         serde_json::json!({"level": null, "muted": false})
+    );
+    // GEL-235: recorded without `live`, a server's row has no choice of
+    // its own; a server's own choice and a change of it are named.
+    assert_eq!(setting.live, None);
+    assert!(
+        round_trip::<Vec<NotificationSetting>>("ns_list")
+            .iter()
+            .all(|s| s.live.is_none())
+    );
+    asked["live"] = false.into();
+    let setting: NotificationSetting = serde_json::from_value(asked.clone()).unwrap();
+    assert_eq!(setting.live, Some(false));
+    assert_eq!(serde_json::to_value(&setting).unwrap(), asked);
+    asked["live"] = serde_json::Value::Null;
+    let setting: NotificationSetting = serde_json::from_value(asked).unwrap();
+    assert_eq!(setting.live, None);
+    let body = NotificationSettingBody {
+        live: Some(true),
+        ..body
+    };
+    assert_eq!(
+        serde_json::to_value(&body).unwrap(),
+        serde_json::json!({"level": null, "muted": false, "live": true})
     );
 }
 
@@ -2042,7 +2074,7 @@ fn reaction_notices_and_their_frame() {
         (ReactionNotices::Dms, "dms"),
         (ReactionNotices::All, "all"),
     ] {
-        let answer = json!({"hide_content": true, "reactions": word});
+        let answer = json!({"hide_content": true, "reactions": word, "live_notices": true});
         let privacy: NotificationPrivacy = serde_json::from_value(answer.clone()).unwrap();
         assert_eq!(privacy.reactions, choice);
         assert_eq!(serde_json::to_value(privacy).unwrap(), answer);

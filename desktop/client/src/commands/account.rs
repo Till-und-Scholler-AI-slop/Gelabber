@@ -113,10 +113,19 @@ impl Client {
     pub(super) async fn reload_notification_settings(&self) {
         let http = self.http().clone();
         let epoch = self.epoch();
-        let (settings, unread) = tokio::join!(http.notification_settings(), http.unread());
+        // `ns` also says the account's privacy changed (GEL-235: its Live
+        // notices).
+        let (settings, unread, privacy) = tokio::join!(
+            http.notification_settings(),
+            http.unread(),
+            http.notification_privacy()
+        );
         self.write_in(epoch, |s| {
             if let Ok(list) = settings {
                 s.notification_settings = list;
+            }
+            if let Ok(privacy) = privacy {
+                s.notification_privacy = Some(privacy);
             }
             if let Ok(rows) = unread {
                 s.replace_read_states(rows);

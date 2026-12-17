@@ -276,6 +276,51 @@ describe("capture and explicit bandwidth preferences", () => {
     expect(useMediaSettings.getState().unreadDot).toBe(false);
   });
 
+  it("pushes every kind until someone narrows it, and keeps only known kinds (GEL-235)", async () => {
+    const storage = useMediaSettings.persist.getOptions().storage!;
+    // What a browser stored before the switches existed.
+    await storage.setItem("gelabber.media", {
+      state: { messageSound: true } as never,
+    });
+    await useMediaSettings.persist.rehydrate();
+    expect(useMediaSettings.getState()).toMatchObject({
+      pushEnabled: true,
+      pushKinds: ["server", "dm", "request", "voice"],
+    });
+    useMediaSettings
+      .getState()
+      .patch({ pushEnabled: false, pushKinds: ["voice", "dm", "dm"] });
+    await useMediaSettings.persist.rehydrate();
+    expect(useMediaSettings.getState()).toMatchObject({
+      pushEnabled: false,
+      pushKinds: ["dm", "voice"],
+    });
+    // A hand-edited entry: no switch, and only the kinds this version knows.
+    resetMediaSettingsForTests();
+    await storage.setItem("gelabber.media", {
+      state: { pushEnabled: "no", pushKinds: ["dm", "mail", 3] } as never,
+    });
+    await useMediaSettings.persist.rehydrate();
+    expect(useMediaSettings.getState()).toMatchObject({
+      pushEnabled: true,
+      pushKinds: ["dm"],
+    });
+    await storage.setItem("gelabber.media", {
+      state: { pushKinds: "dm" } as never,
+    });
+    await useMediaSettings.persist.rehydrate();
+    expect(useMediaSettings.getState().pushKinds).toEqual([
+      "server",
+      "dm",
+      "request",
+      "voice",
+    ]);
+    // Nothing checked is a choice of its own.
+    useMediaSettings.getState().patch({ pushKinds: [] });
+    await useMediaSettings.persist.rehydrate();
+    expect(useMediaSettings.getState().pushKinds).toEqual([]);
+  });
+
   it("persists the new modes and independent playback/call-sound choices", async () => {
     useMediaSettings.getState().patch({
       processingMode: "original",
@@ -560,6 +605,8 @@ describe("every setting on its own", () => {
     messageSound: false,
     openConversationSound: true,
     unreadDot: false,
+    pushEnabled: false,
+    pushKinds: ["dm", "request"],
     voiceInput: "ptt",
     pttKey: "KeyV",
     pttKeyLabel: "V",

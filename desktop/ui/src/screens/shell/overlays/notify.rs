@@ -196,6 +196,9 @@ pub(crate) struct Setting {
     pub until: Option<DateTime<Utc>>,
     /// A server's: push when someone starts a call there (#616).
     pub voice: bool,
+    /// A server's: its Lives announced or not, whatever the level
+    /// (GEL-235); `None` follows the account and the level.
+    pub live: Option<bool>,
 }
 
 impl Setting {
@@ -210,6 +213,7 @@ impl Setting {
             muted: true,
             mute_minutes: minutes,
             voice: None,
+            live: None,
         }
     }
 
@@ -219,6 +223,7 @@ impl Setting {
             muted: false,
             mute_minutes: None,
             voice: None,
+            live: None,
         }
     }
 
@@ -234,6 +239,7 @@ impl Setting {
             muted: self.muted,
             mute_minutes: self.minutes_left(now),
             voice: None,
+            live: None,
         }
     }
 
@@ -244,7 +250,33 @@ impl Setting {
             muted: self.muted,
             mute_minutes: self.minutes_left(now),
             voice: Some(voice),
+            live: None,
         }
+    }
+
+    /// The server's Live notices on or off (GEL-235), saved as its own
+    /// choice whatever the level; level and a running mute stay.
+    pub fn with_live(&self, live: bool, now: DateTime<Utc>) -> NotificationSettingBody {
+        NotificationSettingBody {
+            level: self.level,
+            muted: self.muted,
+            mute_minutes: self.minutes_left(now),
+            voice: None,
+            live: Some(live),
+        }
+    }
+
+    /// Whether a server's Lives are announced (GEL-235): its own choice,
+    /// else the account's switch and the level "all", its own or the
+    /// server's default. A mute is shown apart.
+    pub fn live_shown(&self, account: bool, default: NotificationLevel) -> bool {
+        self.live.unwrap_or_else(|| {
+            account
+                && matches!(
+                    self.level.unwrap_or(default),
+                    NotificationLevel::All | NotificationLevel::Unknown
+                )
+        })
     }
 
     /// Saves this setting back at `now` (a menu change's "Rückgängig",
@@ -257,6 +289,7 @@ impl Setting {
             muted,
             mute_minutes: self.minutes_left(now).filter(|_| muted),
             voice: None,
+            live: None,
         }
     }
 
@@ -388,6 +421,7 @@ impl From<&NotificationSetting> for Setting {
             muted: r.muted,
             until: r.muted_until,
             voice: r.voice,
+            live: r.live,
         }
     }
 }
@@ -398,19 +432,21 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx, d: &mut NotifyDialog) -> bool {
     let c = theme.c;
     let now = app.client.http().server_now();
     let target = d.target.clone();
-    let (own, server, follows, op, failures, unread, marked) = app.client.with_state(|s| {
-        (
-            setting_of(s, target.scope, target.id),
-            target
-                .server
-                .map(|id| setting_of(s, SettingScope::Server, id)),
-            follows(s, &target),
-            s.op("notifications").cloned(),
-            s.failures("notifications"),
-            has_unread(s, &target),
-            s.op(MARK_OP).cloned(),
-        )
-    });
+    let (own, server, follows, op, failures, unread, marked, account_live) =
+        app.client.with_state(|s| {
+            (
+                setting_of(s, target.scope, target.id),
+                target
+                    .server
+                    .map(|id| setting_of(s, SettingScope::Server, id)),
+                follows(s, &target),
+                s.op("notifications").cloned(),
+                s.failures("notifications"),
+                has_unread(s, &target),
+                s.op(MARK_OP).cloned(),
+                s.notification_privacy.is_none_or(|p| p.live_notices),
+            )
+        });
     // Marking read: closes once done, stays open with the error otherwise.
     if d.marking {
         match marked {
@@ -518,8 +554,22 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx, d: &mut NotifyDialog) -> bool {
                 ui.scope(|ui| {
                     ui.spacing_mut().item_spacing.y = 8.0;
                     text::label(ui, texts::dialog_voice_legend(), HEAD, c.text);
-                    if let Some(on) = voice_switch(ui, own.voice, saving) {
+                    let (label, hint) = (texts::voice_call(), texts::voice_call_hint());
+                    if let Some(on) =
+                        labeled_switch(ui, "notify-voice", label, hint, own.voice, saving)
+                    {
                         save = Some(own.with_voice(on, now));
+                    }
+                    // GEL-235: what holds now, the account's and the
+                    // level's included; a change is the server's own.
+                    let default = match follows {
+                        Some(Follows::Default(level) | Follows::Server(level)) => level,
+                        None => NotificationLevel::All,
+                    };
+                    let live = own.live_shown(account_live, default);
+                    let (label, hint) = (texts::live_notices(), texts::live_notices_hint_server());
+                    if let Some(on) = labeled_switch(ui, "notify-live", label, hint, live, saving) {
+                        save = Some(own.with_live(on, now));
                     }
                 });
             }
@@ -575,14 +625,20 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx, d: &mut NotifyDialog) -> bool {
 /// least 36px with 4px above and below, the text left (the description
 /// 2px under the label, meta and muted), the switch right; the whole row
 /// toggles it. The new value when it was toggled.
-fn voice_switch(ui: &mut Ui, on: bool, disabled: bool) -> Option<bool> {
+fn labeled_switch(
+    ui: &mut Ui,
+    id: &str,
+    label: &str,
+    hint: &str,
+    on: bool,
+    disabled: bool,
+) -> Option<bool> {
     let theme = Theme::of(ui.ctx());
     let c = &theme.c;
-    let label = texts::voice_call();
     let width = ui.available_width();
     let text_w = width - 38.0 - 12.0;
     let label_block = Block::wrapped(ui, label, text::UI, c.text, text_w);
-    let hint = Block::wrapped(ui, texts::voice_call_hint(), text::META, c.muted, text_w);
+    let hint = Block::wrapped(ui, hint, text::META, c.muted, text_w);
     let content = label_block.height() + 2.0 + hint.height();
     let (rect, response) = ui.allocate_exact_size(
         Vec2::new(width, (content + 8.0).max(36.0)),
@@ -604,11 +660,9 @@ fn voice_switch(ui: &mut Ui, on: bool, disabled: bool) -> Option<bool> {
         Vec2::new(38.0, 22.0),
     );
     let mut value = on;
-    let mut changed = place(
-        ui,
-        UiBuilder::new().max_rect(at).id_salt("notify-voice"),
-        |ui| ui.add(Switch::new(&mut value).disabled(disabled)).changed(),
-    );
+    let mut changed = place(ui, UiBuilder::new().max_rect(at).id_salt(id), |ui| {
+        ui.add(Switch::new(&mut value).disabled(disabled)).changed()
+    });
     if response.clicked() && !changed {
         value = !value;
         changed = true;
@@ -966,6 +1020,71 @@ mod tests {
         assert_eq!(
             toggled(&harness, "Server-Standard: Nur @Erwähnungen"),
             Some(Toggled::False)
+        );
+    }
+
+    /// GEL-235: a server's "Live-Hinweise" shows what holds, here off by
+    /// the default "Nur @Erwähnungen", and turning it on saves the
+    /// server's own choice, level and mute as they were.
+    #[test]
+    fn a_servers_live_notices_save_its_own_choice() {
+        use crate::screens::shell::overlays::{notify::Target, open_notifications};
+        use egui::accesskit::Toggled;
+        use std::sync::{Arc, Mutex};
+
+        let _config = TempConfig::new("notify-server-live");
+        let sent = Arc::new(Mutex::new(serde_json::Value::Null));
+        let store = sent.clone();
+        let api = FakeApi::start(true, move |method, path, body| {
+            let settings = format!("/servers/{HOME}/notification-settings");
+            let row = |live: &serde_json::Value| {
+                serde_json::json!({
+                    "scope": "server", "id": HOME, "level": null,
+                    "muted": false, "muted_until": null, "voice": false, "live": live
+                })
+            };
+            match (method, path) {
+                ("PUT", p) if p == settings => {
+                    let body: serde_json::Value = serde_json::from_str(body).expect("json");
+                    *store.lock().expect("lock") = body.clone();
+                    return Some(Reply::json(row(&body["live"])));
+                }
+                ("GET", "/notification-settings") => {
+                    let live = store.lock().expect("lock")["live"].clone();
+                    return Some(Reply::json(serde_json::json!([row(&live)])));
+                }
+                _ => {}
+            }
+            let mut reply = workspace(method, path)?;
+            match (method, path) {
+                ("GET", "/servers") => reply.body[0]["default_notify_level"] = "mentions".into(),
+                ("GET", p) if p == format!("/servers/{HOME}") => {
+                    reply.body["default_notify_level"] = "mentions".into();
+                }
+                _ => {}
+            }
+            Some(reply)
+        });
+        let mut harness = launcher(&api, &format!("/s/{HOME}/c/{ALLGEMEIN}"));
+        wait_for_label(&mut harness, "Benachrichtigungen für #allgemein");
+        open_notifications(
+            &harness.ctx,
+            Target::server(HOME.parse().expect("id"), "Wohnzimmer"),
+        );
+        wait_for_label(&mut harness, "Live-Hinweise");
+        let toggled = |h: &egui_kittest::Harness<'_, _>| {
+            h.get_by_label("Live-Hinweise").accesskit_node().toggled()
+        };
+        crate::app::testkit::wait_for(&mut harness, "the default to count", |h| {
+            toggled(h) == Some(Toggled::False)
+        });
+        click(&mut harness, "Live-Hinweise");
+        crate::app::testkit::wait_for(&mut harness, "the choice to be saved", |h| {
+            toggled(h) == Some(Toggled::True)
+        });
+        assert_eq!(
+            *sent.lock().expect("lock"),
+            serde_json::json!({"level": null, "muted": false, "live": true})
         );
     }
 

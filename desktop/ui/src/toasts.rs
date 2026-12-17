@@ -675,6 +675,7 @@ mod tests {
             muted: true,
             muted_until: None,
             voice: false,
+            live: None,
         };
         let toasts = std::cell::RefCell::new(Toasts::default());
         let acted = std::cell::RefCell::new(None);

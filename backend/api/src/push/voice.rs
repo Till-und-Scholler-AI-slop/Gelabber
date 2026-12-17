@@ -2,15 +2,16 @@
 //!
 //! **Live.** The pages announce someone going live with a notice
 //! (`web/src/voice/liveNotices.ts`); with the app closed nobody heard of it.
-//! A Live pushes by the same rule: the voice channel's level and mute
-//! decide, as for a message of its chat (GEL-512), else its server's; a
-//! Live names nobody, so it reaches the members at "all", as an ordinary
-//! message does (a member without a setting has the server's default level,
-//! GEL-203). Not the people in a voice channel of
-//! that server, whose app shows it, and nobody who uses the app right now.
-//! Once per person and voice channel in [`LIVE_COOLDOWN`], and the push
-//! service keeps it no longer than that: a Live heard of an hour late is
-//! over.
+//! A Live pushes by the same rule (GEL-235): the member's own choice for
+//! the server (`live` on its setting) decides when there is one, whatever
+//! the level. Without one, a Live reaches who has the account's Live
+//! notices on and is at "all" for the voice channel: its level as for a
+//! message of its chat (GEL-512), else the server's, else the server's
+//! default level (GEL-203). Never where the voice channel or the server is
+//! muted, not the people in a voice channel of that server, whose app shows
+//! it, and nobody who uses the app right now. Once per streamer and server
+//! in [`LIVE_COOLDOWN`], and the push service keeps it only [`LIVE_TTL`]: a
+//! Live heard of an hour late is over.
 //!
 //! **A call begins.** Someone sits down in a voice channel nobody was in.
 //! The pages have no notice for that (the channel list shows it), so this
@@ -27,15 +28,17 @@ use futures_util::StreamExt;
 use tracing::{debug, warn};
 use uuid::Uuid;
 
-use super::{MAX_RECIPIENTS, Payload, Push, Target, navigate, send, settle};
+use super::{Kind, MAX_RECIPIENTS, Payload, Push, Target, navigate, send, settle};
 use crate::{
     auth::user::User, error::ApiError, i18n, servers::permissions::Permission, state::AppState,
 };
 
-/// One Live push per person and voice channel in this long, as the pages
-/// hold their notice (`LIVE_NOTICE_COOLDOWN_MS`). Also how long a push
-/// service keeps it for a phone it cannot reach.
-const LIVE_COOLDOWN: Duration = Duration::from_secs(10 * 60);
+/// One Live push per streamer and server in this long, as the pages hold
+/// their notice.
+const LIVE_COOLDOWN: Duration = Duration::from_secs(30 * 60);
+
+/// How long a push service keeps a Live push for a phone it cannot reach.
+const LIVE_TTL: Duration = Duration::from_secs(10 * 60);
 
 /// One "a call began" push per voice channel in this long.
 const STARTED_COOLDOWN: Duration = Duration::from_secs(10 * 60);
@@ -71,7 +74,7 @@ pub fn live(state: &AppState, who: &User, server: Uuid, channel: Uuid) {
         .limiter
         .hit(
             "push-live",
-            &format!("{channel}:{}", who.id),
+            &format!("{server}:{}", who.id),
             1,
             LIVE_COOLDOWN,
         )
@@ -122,17 +125,19 @@ async fn deliver(
         return Ok(());
     };
     // Members who see the voice channel and may join it: for a Live those
-    // at "all" who mute neither the channel nor the server, the channel's
-    // level winning over the server's (GEL-512) and the server's default
-    // level over both missing (GEL-203); for a call those who asked on the
-    // server's setting and do not mute the server. Live sessions only, not
-    // from someone the recipient blocks (#565), not in Do not disturb
-    // (#590). More than `MAX_RECIPIENTS` of them are a crowd, as for
-    // `@everyone`: only those who chose themselves stay, and if they are
-    // still more, nobody is paged.
+    // who mute neither the channel nor the server and chose Lives for the
+    // server, or made no choice there, keep the account's Live notices on
+    // and are at "all" (the channel's level winning over the server's,
+    // GEL-512, and the server's default level over both missing, GEL-203);
+    // for a call those who asked on the server's setting and do not mute
+    // the server. Live sessions only, not from someone the recipient blocks
+    // (#565), not in Do not disturb (#590). More than `MAX_RECIPIENTS` of
+    // them are a crowd, as for `@everyone`: only those who chose themselves
+    // stay, and if they are still more, nobody is paged.
     let targets: Vec<Target> = sqlx::query_as(concat!(
         "WITH hearing AS MATERIALIZED (
-            SELECT m.user_id, ($5 OR COALESCE(cs.level, ss.level) IS NOT NULL) AS chose
+            SELECT m.user_id,
+                   ($5 OR ss.live IS TRUE OR COALESCE(cs.level, ss.level) IS NOT NULL) AS chose
             FROM server_members m
             JOIN servers sv ON sv.id=m.server_id
             JOIN users u ON u.id=m.user_id
@@ -145,7 +150,8 @@ async fn deliver(
               AND (m.user_id=sv.owner_id
                    OR server_member_bits(m.server_id, m.user_id) & $4 <> 0)
               AND CASE WHEN $5 THEN ss.voice IS TRUE
-                  ELSE COALESCE(cs.level, ss.level, sv.default_notify_level)='all'
+                  ELSE COALESCE(ss.live, u.live_notices
+                           AND COALESCE(cs.level, ss.level, sv.default_notify_level)='all')
                        AND NOT (cs.muted IS TRUE
                                 AND (cs.muted_until IS NULL OR cs.muted_until>now()))
                   END
@@ -164,7 +170,7 @@ async fn deliver(
          JOIN push_subscriptions p ON p.user_id=h.user_id
          JOIN sessions s ON s.token_hash=p.session_hash AND s.expires_at>now()
          JOIN users u ON u.id=h.user_id
-         WHERE (SELECT count(*) FROM picked) <= $6"
+         WHERE (SELECT count(*) FROM picked) <= $6 AND p.enabled AND $7=ANY(p.kinds)"
     ))
     .bind(server)
     .bind(who)
@@ -172,6 +178,7 @@ async fn deliver(
     .bind(Permission::JoinVoice as i32)
     .bind(occasion == Occasion::Started)
     .bind(MAX_RECIPIENTS as i64)
+    .bind(Kind::Voice)
     .fetch_all(&state.db)
     .await?;
     if targets.is_empty() {
@@ -201,7 +208,7 @@ async fn deliver(
     let message = Uuid::new_v4();
     let at = chrono::Utc::now();
     let (urgency, ttl) = match occasion {
-        Occasion::Live => ("normal", LIVE_COOLDOWN.as_secs()),
+        Occasion::Live => ("normal", LIVE_TTL.as_secs()),
         Occasion::Started => ("high", STARTED_COOLDOWN.as_secs()),
     };
     let results = futures_util::stream::iter(

@@ -415,6 +415,7 @@ impl Platform {
             notify::Context {
                 in_front,
                 desktop_enabled: p.desktop_notify,
+                kinds: p.notify_kinds,
                 toasts: p.message_toasts,
                 open_sound: p.open_conversation_sound,
                 flash: p.taskbar_flash,

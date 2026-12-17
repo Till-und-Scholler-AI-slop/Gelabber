@@ -4,7 +4,10 @@
 import { BlockedArea } from "../blocks/BlockedArea.tsx";
 import { FeedbackArea } from "../feedback/FeedbackArea.tsx";
 import { MessageAlertSettings } from "../components/MessageAlertSettings.tsx";
-import { NotificationPrivacySetting } from "../components/NotificationPrivacy.tsx";
+import {
+  LiveNoticeSetting,
+  NotificationPrivacySetting,
+} from "../components/NotificationPrivacy.tsx";
 import { PresenceSetting } from "../components/PresenceSetting.tsx";
 import { ReactionNoticeSetting } from "../components/ReactionNoticeSetting.tsx";
 import { InstallApp } from "../pwa/InstallApp.tsx";
@@ -46,6 +49,7 @@ export function SettingsAreaContent({ area }: { area: SettingsArea }) {
         <>
           <MessageAlertSettings />
           <ReactionNoticeSetting />
+          <LiveNoticeSetting />
           <NotificationPrivacySetting />
           <PresenceSetting />
         </>

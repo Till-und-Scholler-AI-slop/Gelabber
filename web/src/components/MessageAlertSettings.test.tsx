@@ -14,10 +14,13 @@ const page = vi.hoisted(() => ({
     messageSound: true,
     openConversationSound: false,
     unreadDot: true,
+    pushEnabled: true,
+    pushKinds: ["server", "dm", "request", "voice"] as string[],
     patch: () => {},
   },
 }));
-vi.mock("../voice/settings.ts", () => ({
+vi.mock("../voice/settings.ts", async (original) => ({
+  ...(await original<typeof import("../voice/settings.ts")>()),
   useMediaSettings: () => page.settings,
 }));
 vi.mock("../pwa/permission.ts", async (original) => ({
@@ -36,7 +39,10 @@ vi.mock("../auth/scope.ts", () => ({ useUserId: () => "me" }));
 vi.mock("../pwa/notificationOffer.ts", () => ({
   endNotificationOffer: () => {},
 }));
-vi.mock("../pwa/push.ts", () => ({ syncPush: async () => "off" }));
+vi.mock("../pwa/push.ts", () => ({
+  syncPush: async () => "off",
+  resyncPush: async () => undefined,
+}));
 vi.mock("../voice/callSounds.ts", () => ({ playMessageSound: () => {} }));
 // Outside a router: a link is its address (GEL-247).
 vi.mock("@tanstack/react-router", () => ({
@@ -67,6 +73,8 @@ beforeEach(() => {
     messageSound: true,
     openConversationSound: false,
     unreadDot: true,
+    pushEnabled: true,
+    pushKinds: ["server", "dm", "request", "voice"],
   });
 });
 
@@ -190,5 +198,47 @@ describe("message alert settings", () => {
     const phone = render("default");
     expect(phone).not.toContain(dnd);
     expect(phone).toContain(audio);
+  });
+
+  // GEL-235: push per device, with what it brings hanging on it.
+  it("shows this device's push and its kinds, the kinds only with push on", () => {
+    page.settings.pushKinds = ["dm", "voice"];
+    const html = render("granted");
+    expect(html).toContain("Push auf diesem Gerät");
+    expect(html).toContain("Ausschalten behält die Erlaubnis des Browsers.");
+    expect(control(html, "device-push")).toContain("checked");
+    for (const [kind, label, on] of [
+      ["server", "Servernachrichten", false],
+      ["dm", "Direktnachrichten", true],
+      ["request", "Freundschafts- und Nachrichtenanfragen", false],
+      ["voice", "Anrufe und Live", true],
+    ] as const) {
+      expect(html).toContain(label);
+      const box = control(html, `push-kind-${kind}`);
+      expect(box, kind).toContain('type="checkbox"');
+      expect(box.includes("checked"), kind).toBe(on);
+      expect(box, kind).not.toContain("disabled");
+    }
+    page.settings.pushEnabled = false;
+    const off = render("granted");
+    expect(control(off, "device-push")).not.toContain("checked");
+    expect(control(off, "push-kind-dm")).toContain("checked");
+    expect(control(off, "push-kind-dm")).toContain(' disabled=""');
+  });
+
+  it("never reads push on while the browser blocks notifications, and says why", () => {
+    const html = render("denied");
+    const push = control(html, "device-push");
+    expect(push).not.toContain("checked");
+    expect(push).toContain('aria-disabled="true"');
+    expect(push).toContain('aria-describedby="device-push-note"');
+    expect(html).toContain(
+      "Geht erst, wenn der Browser Benachrichtigungen erlaubt.",
+    );
+    expect(control(html, "push-kind-dm")).toContain(' disabled=""');
+    // Not asked yet: push comes once the browser allows it.
+    expect(control(render("default"), "device-push")).not.toContain(
+      "aria-disabled",
+    );
   });
 });

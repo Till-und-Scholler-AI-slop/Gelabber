@@ -19,7 +19,7 @@ use parking_lot::Mutex;
 use uuid::Uuid;
 
 use picture::{Lookup, Picture, Pictures};
-use rules::{Dedupe, Pacing, Setting};
+use rules::{Dedupe, Kind, Kinds, LiveRate, Pacing, Setting};
 
 /// Longest tag and text, as the Tauri app's notify.rs capped them.
 const TAG_MAX: usize = 200;
@@ -218,6 +218,8 @@ pub struct Context {
     /// Focused, not minimized and not hidden in the tray.
     pub in_front: bool,
     pub desktop_enabled: bool,
+    /// The kinds of system notification this device shows (GEL-235).
+    pub kinds: Kinds,
     /// The `messageToasts` switch: the popup the cue goes with in front.
     pub toasts: bool,
     /// The `openConversationSound` switch.
@@ -236,6 +238,15 @@ pub struct Context {
     pub deafened: bool,
     /// The page shows the official messages (`/d/operator`, GEL-191).
     pub operator_open: bool,
+}
+
+impl Context {
+    /// System notifications of `kind` are on: the switch and the kind's.
+    /// Only the notification hangs on the kind; the popup, the cue in front
+    /// and the taskbar's flash do not.
+    fn desktop(&self, kind: Kind) -> bool {
+        self.desktop_enabled && self.kinds.shows(kind)
+    }
 }
 
 /// How a decided notice shows ([`Notifier::show`]).
@@ -305,6 +316,8 @@ pub struct Notifier {
     /// The last Live start (`State::live_started`) handled.
     live_seen: u64,
     live_sound: Pacing,
+    /// One Live notice per streamer and server in half an hour (GEL-235).
+    live_rate: LiveRate,
     /// The last official message (`State::operator_arrived`) handled.
     operator_seen: u64,
     /// The last request (`State::request_arrived`) handled.
@@ -349,6 +362,7 @@ impl Notifier {
             hid_content: false,
             live_seen: 0,
             live_sound: Pacing::default(),
+            live_rate: LiveRate::default(),
             operator_seen: 0,
             request_seen: 0,
             reaction_seen: 0,
@@ -434,6 +448,7 @@ impl Notifier {
             self.dedupe = Dedupe::default();
             self.mention_edits = Dedupe::default();
             self.pacing = Pacing::default();
+            self.live_rate = LiveRate::default();
             self.silenced = None;
             self.hid_content = false;
         }
@@ -654,11 +669,18 @@ impl Notifier {
                     .is_some_and(|seat| seat.channel_id == start.channel);
             let device = rules::LiveDevice {
                 toasts: false,
-                desktop: cx.desktop_enabled,
+                desktop: cx.desktop(Kind::Voice),
                 in_front: cx.in_front,
                 viewing: state.view.channel,
             };
-            let (_, desktop) = rules::live_decision(state, &start, here, device, cx.server_now);
+            let (_, desktop) = rules::live_decision(
+                state,
+                &start,
+                here,
+                device,
+                cx.server_now,
+                &mut self.live_rate,
+            );
             let Some(detail) = state.server_details.get(&start.server) else {
                 continue;
             };
@@ -747,7 +769,7 @@ impl Notifier {
         if cx.flash && self.attention.take(Uuid::nil(), cx.now_ms) {
             out.attention = true;
         }
-        if !rules::wants_desktop(cx.desktop_enabled, cx.in_front, false) {
+        if !rules::wants_desktop(cx.desktop(Kind::Dm), cx.in_front, false) {
             return;
         }
         let instance = state.operator_instance(&self.host).to_owned();
@@ -801,7 +823,7 @@ impl Notifier {
         if cx.flash && self.attention.take(Uuid::nil(), cx.now_ms) {
             out.attention = true;
         }
-        if !rules::wants_desktop(cx.desktop_enabled, cx.in_front, false) {
+        if !rules::wants_desktop(cx.desktop(Kind::Request), cx.in_front, false) {
             return;
         }
         for arrival in arrived {
@@ -826,9 +848,16 @@ impl Notifier {
     fn reactions(&mut self, state: &State, me: Uuid, cx: Context, out: &mut Outcome) {
         for notice in state.reactions_since(&mut self.reaction_seen) {
             let viewing = viewed(state, cx);
+            // A reaction in a server is that server's message's kind, in a
+            // DM a direct message's (GEL-235), as its push.
+            let kind = if notice.server.is_some() {
+                Kind::Server
+            } else {
+                Kind::Dm
+            };
             let device = rules::LiveDevice {
                 toasts: cx.toasts,
-                desktop: cx.desktop_enabled,
+                desktop: cx.desktop(kind),
                 in_front: cx.in_front,
                 viewing,
             };
@@ -954,7 +983,8 @@ impl Notifier {
             }
             return None;
         }
-        if !rules::wants_desktop(cx.desktop_enabled, cx.in_front, own) || !live {
+        let kind = if dm { Kind::Dm } else { Kind::Server };
+        if !rules::wants_desktop(cx.desktop(kind), cx.in_front, own) || !live {
             return None;
         }
         // Another client of the account shows it in front (GEL-125).
@@ -1251,6 +1281,7 @@ mod tests {
         Context {
             in_front,
             desktop_enabled: true,
+            kinds: Kinds::default(),
             toasts: true,
             open_sound: false,
             flash: true,
@@ -1566,6 +1597,257 @@ mod tests {
         assert_eq!(fake.shown.lock().len(), 2);
     }
 
+    /// The server "Runde" with the voice channel "Lounge" I may join, and
+    /// Ada.
+    fn voice_detail(server: Uuid, lounge: Uuid, ada: Uuid) -> gelabber_client::ServerDetail {
+        serde_json::from_value(json!({
+            "id": server, "name": "Runde", "owner_id": Uuid::new_v4(), "icon_url": null,
+            "created_at": "2026-10-01T00:00:00Z", "role": "member",
+            "permissions": ["join_voice"], "blocked": false, "member_permissions": ["join_voice"],
+            "roles": [], "categories": [],
+            "channels": [{
+                "id": lounge, "server_id": server, "limited": false, "role_ids": [], "category_id": null, "name": "Lounge",
+                "kind": "voice", "created_at": "2026-10-01T00:00:00Z",
+            }],
+            "members": [{
+                "user_id": ada, "name": "Ada", "avatar_url": null,
+                "role_ids": [], "joined_at": "2026-10-01T00:00:00Z", "role": "member",
+            }],
+        }))
+        .unwrap()
+    }
+
+    fn live_start(
+        seq: u64,
+        server: Uuid,
+        lounge: Uuid,
+        user: Uuid,
+    ) -> gelabber_client::store::LiveStart {
+        gelabber_client::store::LiveStart {
+            seq,
+            server,
+            channel: lounge,
+            user,
+            heard_ms: 0,
+            at: Utc::now(),
+        }
+    }
+
+    /// GEL-235: a reaction in a DM is a direct message's kind, one in a
+    /// server a server message's: with that kind off, no system
+    /// notification.
+    #[test]
+    fn a_reaction_follows_the_kind_of_its_conversation() {
+        let (mut notifier, fake) = notifier();
+        let mut st = state(Uuid::new_v4());
+        let react = |st: &mut State, server: Option<Uuid>| {
+            st.reaction_arrive(gelabber_client::ReactionNotice {
+                message: Uuid::new_v4(),
+                channel: Uuid::new_v4(),
+                server,
+                emoji: "👍".into(),
+                from: gelabber_client::Author {
+                    id: Uuid::new_v4(),
+                    name: "Ada".into(),
+                    avatar_url: None,
+                },
+                others: 0,
+                excerpt: "hallo".into(),
+                at: Utc::now(),
+            });
+        };
+        react(&mut st, None);
+        notifier.pass(&st, without(Kind::Dm, false, 0));
+        assert_eq!(fake.shown.lock().len(), 0);
+        react(&mut st, Some(Uuid::new_v4()));
+        notifier.pass(&st, without(Kind::Dm, false, 1));
+        assert_eq!(fake.shown.lock().len(), 1);
+        react(&mut st, Some(Uuid::new_v4()));
+        notifier.pass(&st, without(Kind::Server, false, 2));
+        assert_eq!(fake.shown.lock().len(), 1);
+    }
+
+    /// A pass's context with system notifications of `kind` switched off.
+    fn without(kind: Kind, in_front: bool, minute: i64) -> Context {
+        let mut kinds = Kinds::default();
+        kinds.set(kind, false);
+        Context {
+            kinds,
+            now_ms: minute * 60_000,
+            ..cx(in_front)
+        }
+    }
+
+    /// The titles shown so far.
+    fn titles(fake: &Fake) -> Vec<String> {
+        fake.shown.lock().iter().map(|n| n.title.clone()).collect()
+    }
+
+    /// GEL-235: "Servernachrichten" off, a server's message shows no system
+    /// notification, a mention neither, and with none its cue stays
+    /// quiet; a direct message still shows. In front the popup's cue holds.
+    #[test]
+    fn server_messages_switched_off_show_no_system_notification() {
+        let (mut notifier, fake) = notifier();
+        let (me, anna, server, channel) = (
+            Uuid::new_v4(),
+            Uuid::new_v4(),
+            Uuid::new_v4(),
+            Uuid::new_v4(),
+        );
+        let st = state(me);
+        let tap = notifier.tap(Arc::new(|| {}));
+        tap(&created(server, channel, anna, "hallo", &[]));
+        tap(&created(server, Uuid::new_v4(), anna, "du", &[me]));
+        let out = notifier.pass(&st, without(Kind::Server, false, 1));
+        assert!(titles(&fake).is_empty() && !out.sound);
+        let dm = Uuid::new_v4();
+        tap(&created(dm, dm, anna, "privat", &[]));
+        notifier.pass(&st, without(Kind::Server, false, 2));
+        assert_eq!(titles(&fake), ["Anna"]);
+        tap(&created(server, channel, anna, "vorne", &[me]));
+        assert!(notifier.pass(&st, without(Kind::Server, true, 3)).sound);
+    }
+
+    /// GEL-235: "Direktnachrichten" off, a direct message and an official
+    /// message show no system notification; the taskbar still flashes,
+    /// and a server's message still shows.
+    #[test]
+    fn direct_messages_switched_off_show_no_system_notification() {
+        let (mut notifier, fake) = notifier();
+        let (me, anna, server, channel) = (
+            Uuid::new_v4(),
+            Uuid::new_v4(),
+            Uuid::new_v4(),
+            Uuid::new_v4(),
+        );
+        let mut st = state(me);
+        let tap = notifier.tap(Arc::new(|| {}));
+        let dm = Uuid::new_v4();
+        tap(&created(dm, dm, anna, "privat", &[]));
+        let out = notifier.pass(&st, without(Kind::Dm, false, 1));
+        assert!(titles(&fake).is_empty() && !out.sound);
+        assert!(out.attention, "the flash is not the notification");
+        st.operator_arrive(gelabber_client::OperatorMessageArrived {
+            id: Uuid::new_v4(),
+            content: "Wartung".into(),
+            created_at: Utc::now(),
+        });
+        notifier.pass(&st, without(Kind::Dm, false, 2));
+        assert!(titles(&fake).is_empty());
+        tap(&created(server, channel, anna, "hallo", &[]));
+        notifier.pass(&st, without(Kind::Dm, false, 3));
+        assert_eq!(fake.shown.lock().len(), 1);
+        assert_eq!(fake.shown.lock()[0].body, "hallo");
+    }
+
+    /// GEL-235: "Freundschafts- und Nachrichtenanfragen" off, a request
+    /// shows no system notification; the taskbar still flashes, a direct
+    /// message still shows.
+    #[test]
+    fn requests_switched_off_show_no_system_notification() {
+        use gelabber_client::RequestEvent::Incoming;
+        use gelabber_client::store::RequestKind;
+        let (mut notifier, fake) = notifier();
+        let (me, anna) = (Uuid::new_v4(), Uuid::new_v4());
+        let mut st = state(me);
+        let jonas = gelabber_client::FriendPerson {
+            id: Uuid::new_v4(),
+            name: "Jonas".into(),
+            avatar_url: None,
+        };
+        st.request_arrive(Incoming, RequestKind::Friend, jonas);
+        let out = notifier.pass(&st, without(Kind::Request, false, 1));
+        assert!(titles(&fake).is_empty() && !out.sound);
+        assert!(out.attention);
+        let tap = notifier.tap(Arc::new(|| {}));
+        let dm = Uuid::new_v4();
+        tap(&created(dm, dm, anna, "privat", &[]));
+        notifier.pass(&st, without(Kind::Request, false, 2));
+        assert_eq!(titles(&fake), ["Anna"]);
+    }
+
+    /// GEL-235: "Anrufe und Live" off, a new Live shows no system
+    /// notification and plays no cue; messages still show.
+    #[test]
+    fn calls_and_live_switched_off_show_no_system_notification() {
+        let (mut notifier, fake) = notifier();
+        let (me, ada, server, lounge) = (
+            Uuid::new_v4(),
+            Uuid::new_v4(),
+            Uuid::new_v4(),
+            Uuid::new_v4(),
+        );
+        let mut st = state(me);
+        st.server_details
+            .insert(server, voice_detail(server, lounge, ada));
+        st.live_started = vec![live_start(1, server, lounge, ada)];
+        let out = notifier.pass(&st, without(Kind::Voice, false, 1));
+        assert!(titles(&fake).is_empty() && !out.live_sound);
+        let tap = notifier.tap(Arc::new(|| {}));
+        let dm = Uuid::new_v4();
+        tap(&created(dm, dm, ada, "privat", &[]));
+        notifier.pass(&st, without(Kind::Voice, false, 2));
+        assert_eq!(titles(&fake), ["Anna"]);
+    }
+
+    /// GEL-235: one Live notice per streamer and server in half an hour;
+    /// the server's "Live notices" on announce it at "Only @mentions", off
+    /// silence it at "all", and the account's switch off silences it where
+    /// the server has no choice.
+    #[test]
+    fn live_notices_follow_the_live_choice_and_come_once_per_half_hour() {
+        let (mut notifier, fake) = notifier();
+        let (me, ada, server, lounge) = (
+            Uuid::new_v4(),
+            Uuid::new_v4(),
+            Uuid::new_v4(),
+            Uuid::new_v4(),
+        );
+        let mut st = state(me);
+        st.server_details
+            .insert(server, voice_detail(server, lounge, ada));
+        let mut seq = 0;
+        let mut live = |st: &mut State, minute: i64| {
+            seq += 1;
+            st.live_started.push(gelabber_client::store::LiveStart {
+                heard_ms: minute * 60_000,
+                ..live_start(seq, server, lounge, ada)
+            });
+            let at = Context {
+                now_ms: minute * 60_000,
+                ..cx(false)
+            };
+            notifier.pass(st, at);
+            fake.shown.lock().len()
+        };
+        let row = |level, live| NotificationSetting {
+            scope: SettingScope::Server,
+            id: server,
+            level: Some(level),
+            muted: false,
+            muted_until: None,
+            voice: false,
+            live,
+        };
+        use gelabber_client::NotificationLevel::{All, Mentions};
+        assert_eq!(live(&mut st, 0), 1);
+        // The same streamer on the same server within half an hour.
+        assert_eq!(live(&mut st, 29), 1);
+        st.notification_settings = vec![row(Mentions, Some(true))];
+        assert_eq!(live(&mut st, 30), 2);
+        st.notification_settings = vec![row(All, Some(false))];
+        assert_eq!(live(&mut st, 61), 2);
+        st.notification_settings = vec![row(All, None)];
+        st.notification_privacy = Some(NotificationPrivacy {
+            live_notices: false,
+            ..NotificationPrivacy::default()
+        });
+        assert_eq!(live(&mut st, 92), 2);
+        st.notification_privacy = Some(NotificationPrivacy::default());
+        assert_eq!(live(&mut st, 123), 3);
+    }
+
     /// liveNotices.test.ts "announces a start event with a toast, a
     /// notification and the cue", and no cue deafened.
     #[test]
@@ -1580,29 +1862,12 @@ mod tests {
             Uuid::new_v4(),
         );
         let mut st = state(me);
-        let detail = serde_json::from_value(json!({
-            "id": server, "name": "Runde", "owner_id": Uuid::new_v4(), "icon_url": null,
-            "created_at": "2026-10-01T00:00:00Z", "role": "member",
-            "permissions": ["join_voice"], "blocked": false, "member_permissions": ["join_voice"],
-            "roles": [], "categories": [],
-            "channels": [{
-                "id": lounge, "server_id": server, "limited": false, "role_ids": [], "category_id": null, "name": "Lounge",
-                "kind": "voice", "created_at": "2026-10-01T00:00:00Z",
-            }],
-            "members": [{
-                "user_id": ada, "name": "Ada", "avatar_url": null,
-                "role_ids": [], "joined_at": "2026-10-01T00:00:00Z", "role": "member",
-            }],
-        }))
-        .unwrap();
-        st.server_details.insert(server, detail);
+        st.server_details
+            .insert(server, voice_detail(server, lounge, ada));
+        // Half an hour apart, past the rate of Live notices (GEL-235).
         let start = |seq| gelabber_client::store::LiveStart {
-            seq,
-            server,
-            channel: lounge,
-            user: ada,
-            heard_ms: 0,
-            at: Utc::now(),
+            heard_ms: seq as i64 * rules::LIVE_NOTICE_GAP_MS,
+            ..live_start(seq, server, lounge, ada)
         };
         st.live_started = vec![start(1)];
         let out = notifier.pass(&st, cx(false));
@@ -1889,6 +2154,7 @@ mod tests {
             muted: true,
             muted_until: None,
             voice: false,
+            live: None,
         }];
         let tap = notifier.tap(Arc::new(|| {}));
         tap(&created(server, channel, anna, "leise", &[]));
@@ -2105,6 +2371,7 @@ mod tests {
             muted: true,
             muted_until: None,
             voice: false,
+            live: None,
         }];
         assert!(!sounds(&mut notifier, &st, direct(), front));
         st.notification_settings.clear();

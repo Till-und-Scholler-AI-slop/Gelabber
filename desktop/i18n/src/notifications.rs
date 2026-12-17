@@ -50,6 +50,23 @@ crate::strings! {
     alerts_flash_hint = "Wenn das Gelabber-Fenster nicht im Vordergrund ist."
         | "When the Gelabber window is not in the foreground.";
 
+    /// The kinds of system notification the desktop app shows (GEL-235),
+    /// switched under its notification switch; the push's kinds.
+    kind_server = "Servernachrichten" | "Server messages";
+    kind_dm = "Direktnachrichten" | "Direct messages";
+    kind_request = "Freundschafts- und Nachrichtenanfragen" | "Friend and message requests";
+    kind_voice = "Anrufe und Live" | "Calls and Live";
+
+    /// Lives announced independently of the message level (GEL-235): the
+    /// account's switch, under its own legend, and a server's in its
+    /// dialog.
+    live_title = "Live" | "Live";
+    live_notices = "Live-Hinweise" | "Live notices";
+    live_notices_hint_account = "Für Server, auf denen du nichts gewählt hast."
+        | "For servers where you have not chosen.";
+    live_notices_hint_server = "Wenn hier jemand live geht, unabhängig von der Nachrichtenstufe."
+        | "When someone goes live here, whatever the message level.";
+
     permission_push_on = "Benachrichtigungen kommen auch an, wenn Gelabber geschlossen ist."
         | "Notifications arrive even when Gelabber is closed.";
     permission_push_not_set_up = "Benachrichtigungen bei geschlossenem Gelabber sind auf dieser Instanz nicht eingerichtet."

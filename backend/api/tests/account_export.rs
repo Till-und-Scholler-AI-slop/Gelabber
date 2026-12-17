@@ -333,6 +333,7 @@ async fn the_archive_holds_what_the_person_wrote_and_nothing_of_others(pool: PgP
     assert_eq!(account["email"], "ada@example.com");
     assert_eq!(account["name"], "Ada");
     assert_eq!(account["locale"], "de");
+    assert_eq!(account["live_notices"], true);
     assert_eq!(account["servers"].as_array().unwrap().len(), 1);
     assert_eq!(account["servers"][0]["id"], server_id.as_str());
     assert_eq!(account["servers"][0]["owner"], false);

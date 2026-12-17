@@ -180,6 +180,7 @@ describe("a conversation without an unread row", () => {
     muted: false,
     muted_until: null,
     voice: false,
+    live: null,
     ...change,
   });
   const s1 = { id: "s1", defaultLevel: "all" as const };

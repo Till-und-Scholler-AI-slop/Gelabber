@@ -55,6 +55,15 @@ export const notifications = defineCatalog(
     "permission.whileRunning":
       "Auf diesem Gerät kommen Benachrichtigungen nur an, solange Gelabber im Hintergrund läuft.",
     "permission.allow": "Benachrichtigungen erlauben",
+    "push.device": "Push auf diesem Gerät",
+    "push.deviceHint": "Ausschalten behält die Erlaubnis des Browsers.",
+    "push.kind.server": "Servernachrichten",
+    "push.kind.dm": "Direktnachrichten",
+    "push.kind.request": "Freundschafts- und Nachrichtenanfragen",
+    "push.kind.voice": "Anrufe und Live",
+    "push.needsPermission":
+      "Geht erst, wenn der Browser Benachrichtigungen erlaubt.",
+    "push.unavailable": "Dieser Browser bekommt hier keinen Push.",
     "permission.failed":
       "Die Berechtigung konnte nicht abgefragt werden. Versuche es erneut.",
 
@@ -95,6 +104,11 @@ export const notifications = defineCatalog(
     "voice.call.hint":
       "Wenn jemand einen leeren Sprachkanal betritt. Kommt auf Geräten an, auf denen Gelabber geschlossen ist.",
     "dialog.markRead": "Als gelesen markieren",
+    "live.title": "Live",
+    "live.notices": "Live-Hinweise",
+    "live.server.hint":
+      "Wenn hier jemand live geht, unabhängig von der Benachrichtigungsstufe.",
+    "live.account.hint": "Für Server, bei denen du nichts gewählt hast.",
 
     "bell.label": "Benachrichtigungen für {name}",
     "bell.labelMuted": "Benachrichtigungen für {name} (stumm)",
@@ -183,6 +197,14 @@ export const notifications = defineCatalog(
     "permission.whileRunning":
       "On this device, notifications only arrive while Gelabber runs in the background.",
     "permission.allow": "Allow notifications",
+    "push.device": "Push on this device",
+    "push.deviceHint": "Turning it off keeps the browser permission.",
+    "push.kind.server": "Server messages",
+    "push.kind.dm": "Direct messages",
+    "push.kind.request": "Friend and message requests",
+    "push.kind.voice": "Calls and Live",
+    "push.needsPermission": "Works once the browser allows notifications.",
+    "push.unavailable": "This browser gets no push here.",
     "permission.failed": "Could not ask for permission. Try again.",
 
     "privacy.title": "Lock screen",
@@ -219,6 +241,11 @@ export const notifications = defineCatalog(
     "voice.call.hint":
       "When someone joins an empty voice channel. Arrives on devices where Gelabber is closed.",
     "dialog.markRead": "Mark as read",
+    "live.title": "Live",
+    "live.notices": "Live notices",
+    "live.server.hint":
+      "When someone goes live here, whatever the message level.",
+    "live.account.hint": "For servers where you have not chosen.",
 
     "bell.label": "Notifications for {name}",
     "bell.labelMuted": "Notifications for {name} (muted)",

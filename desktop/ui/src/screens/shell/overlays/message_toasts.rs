@@ -144,6 +144,8 @@ pub struct MessageToasts {
     next: u64,
     /// The last Live start (`State::live_started`) handled.
     live_seen: u64,
+    /// One Live notice per streamer and server in half an hour (GEL-235).
+    live_rate: crate::platform::notify::rules::LiveRate,
     /// The last official message (`State::operator_arrived`) handled.
     operator_seen: u64,
     /// The last request (`State::request_arrived`) handled.
@@ -386,10 +388,16 @@ pub fn collect(ctx: &egui::Context, app: &mut AppCtx, toasts: &mut MessageToasts
         }
     }
     // Counted while quiet too, so they do not all come once it ends.
-    for incoming in live_toasts(ctx, app, &mut toasts.live_seen, on_page) {
-        if !quiet {
-            toasts.push(incoming, now);
-        }
+    let lives = live_toasts(
+        ctx,
+        app,
+        &mut toasts.live_seen,
+        &mut toasts.live_rate,
+        quiet,
+        on_page,
+    );
+    for incoming in lives {
+        toasts.push(incoming, now);
     }
     let reading = *app.nav.route() == Route::OperatorMessages;
     for incoming in operator_toasts(app, &mut toasts.operator_seen) {
@@ -589,17 +597,21 @@ pub fn sits_in(app: &AppCtx, server: Uuid, channel: Uuid) -> bool {
 }
 
 /// The new Lives since `seen` that show as a toast (useLiveNotices.ts):
-/// "Ada ist live in Lounge." under the server's name.
+/// "Ada ist live in Lounge." under the server's name. While `quiet` (do
+/// not disturb) none, and none counts as announced in `rate`.
 fn live_toasts(
     ctx: &egui::Context,
     app: &AppCtx,
     seen: &mut u64,
+    rate: &mut crate::platform::notify::rules::LiveRate,
+    quiet: bool,
     viewing: Option<Uuid>,
 ) -> Vec<Incoming> {
     let starts: Vec<gelabber_client::store::LiveStart> = app.client.with_state(|s| {
         // A new account starts its count anew.
         if s.live_started.last().is_none_or(|l| l.seq < *seen) {
             *seen = 0;
+            *rate = Default::default();
         }
         s.live_started
             .iter()
@@ -611,6 +623,9 @@ fn live_toasts(
         return Vec::new();
     };
     *seen = last.seq;
+    if quiet {
+        return Vec::new();
+    }
     let device = crate::platform::notify::rules::LiveDevice {
         toasts: prefs::get(ctx).message_toasts,
         desktop: false,
@@ -623,7 +638,7 @@ fn live_toasts(
         let here = sits_in(app, start.server, start.channel);
         let incoming = app.client.with_state(|s| {
             let (toast, _) =
-                crate::platform::notify::rules::live_decision(s, &start, here, device, now);
+                crate::platform::notify::rules::live_decision(s, &start, here, device, now, rate);
             if !toast {
                 return None;
             }

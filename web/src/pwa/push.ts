@@ -3,10 +3,13 @@
 // notification levels ask for (direct messages, mentions, and every message
 // of a channel at "all") while no page of the app is in front. public/sw.js
 // shows them. Where no service worker runs (vite dev, plain HTTP) or the
-// server has no key, nothing changes.
+// server has no key, nothing changes. Each sync also says whether this
+// device wants push at all and of which kinds (GEL-235, voice/settings.ts);
+// turning it off keeps the permission and the subscription.
 import { useEffect } from "react";
 
 import { api } from "../api/client.ts";
+import { useMediaSettings } from "../voice/settings.ts";
 import { activeServiceWorker } from "./register.ts";
 
 type PushRegistration = Pick<ServiceWorkerRegistration, "pushManager">;
@@ -61,11 +64,23 @@ export async function syncPush(
     applicationServerKey: serverKey,
   });
   const { endpoint, keys } = subscription.toJSON();
+  // Read as it is sent: a change made meanwhile goes with it.
+  const { pushEnabled, pushKinds } = useMediaSettings.getState();
   await api("/push/subscriptions", {
     method: "POST",
-    body: { endpoint, keys },
+    body: { endpoint, keys, enabled: pushEnabled, kinds: pushKinds },
   });
   return "on";
+}
+
+let resyncing: Promise<unknown> = Promise.resolve();
+
+/** This device's push choice changed: tell the server, one sync after the
+ * other, so the last choice is the one that stays. Push is extra: a
+ * failure waits for the next sync. */
+export function resyncPush(): Promise<unknown> {
+  resyncing = resyncing.then(() => syncPush()).catch(() => undefined);
+  return resyncing;
 }
 
 /** Subscribe once per account, and as soon as notifications get allowed. */
