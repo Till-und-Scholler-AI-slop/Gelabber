@@ -1,5 +1,6 @@
 use crate::gateway::FocusClaim;
-use crate::models::{ClientFrame, PresenceMode, ReadScope, ReadTarget};
+use crate::models::{ClientFrame, PresenceMode, ReadTarget};
+use crate::store::Notice;
 use crate::{Client, presence};
 use std::time::{Duration, Instant};
 use uuid::Uuid;
@@ -45,16 +46,27 @@ impl Client {
         self.mark_target_read(format!("read:{server}"), ReadTarget::Server(server));
     }
 
-    pub fn mark_all_read(&self, scope: ReadScope) {
-        self.mark_target_read("read_all", ReadTarget::All(scope));
+    /// A row menu's "Als gelesen markieren" (GEL-195): op key `read:<id>`,
+    /// or `read_all` for every conversation, whose failure is a toast;
+    /// `done` shows once it went through.
+    pub fn mark_read_from_menu(&self, target: ReadTarget, done: Option<Notice>) {
+        let op = match target {
+            ReadTarget::Conversation(id) | ReadTarget::Server(id) => format!("read:{id}"),
+            ReadTarget::All(_) => "read_all".to_owned(),
+        };
+        self.mark_target_read_then(op, target, done);
     }
 
     /// Marks `target` read under the op key `op`: the notification dialog
     /// uses one without a toast and shows the failure itself.
     pub fn mark_target_read(&self, op: impl Into<String>, target: ReadTarget) {
+        self.mark_target_read_then(op.into(), target, None);
+    }
+
+    fn mark_target_read_then(&self, op: String, target: ReadTarget, done: Option<Notice>) {
         let http = self.http().clone();
         match target {
-            ReadTarget::Conversation(channel) => self.run(
+            ReadTarget::Conversation(channel) => self.run_then(
                 op,
                 async move { http.mark_read(channel, None).await },
                 move |s, row| {
@@ -63,16 +75,19 @@ impl Client {
                         s.channel_mut(channel).read_failed = false;
                     }
                 },
+                done,
             ),
-            ReadTarget::Server(server) => self.run(
+            ReadTarget::Server(server) => self.run_then(
                 op,
                 async move { http.mark_server_read(server).await },
                 |s, rows| s.apply_read_states(rows),
+                done,
             ),
-            ReadTarget::All(scope) => self.run(
+            ReadTarget::All(scope) => self.run_then(
                 op,
                 async move { http.mark_all_read(scope).await },
                 |s, rows| s.apply_read_states(rows),
+                done,
             ),
         }
     }

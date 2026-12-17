@@ -5,7 +5,7 @@ use crate::models::{
     AccountDeletion, DeleteConfirmation, EXPORT_DOWNLOAD_PATH, ModeDuration, ModeState,
     NotificationLevel, NotificationSettingBody, PresenceMode, ProfilePatch, ThemeDocument,
 };
-use crate::store::{OpState, Session};
+use crate::store::{Notice, OpState, Session};
 use std::sync::atomic::Ordering;
 use uuid::Uuid;
 
@@ -55,17 +55,19 @@ impl Client {
     /// Op key `notifications`; settings and unread levels are refetched.
     /// The dialog shows a failure itself.
     pub fn set_notifications(&self, target: SettingTarget, body: NotificationSettingBody) {
-        self.save_notifications("notifications", target, body);
+        self.save_notifications("notifications", target, body, None);
     }
 
     /// Like `set_notifications`, from a row menu that is gone by the time
-    /// the answer comes: op key `notify_menu`, whose failure is a toast.
+    /// the answer comes: op key `notify_menu`, whose failure is a toast;
+    /// `done`, the menu's confirmation (GEL-195), shows once it is saved.
     pub fn set_notifications_from_menu(
         &self,
         target: SettingTarget,
         body: NotificationSettingBody,
+        done: Option<Notice>,
     ) {
-        self.save_notifications("notify_menu", target, body);
+        self.save_notifications("notify_menu", target, body, done);
     }
 
     fn save_notifications(
@@ -73,6 +75,7 @@ impl Client {
         op: &'static str,
         target: SettingTarget,
         body: NotificationSettingBody,
+        done: Option<Notice>,
     ) {
         let this = self.clone();
         self.spawn(async move {
@@ -98,6 +101,9 @@ impl Client {
                 }
             };
             if this.op(op, work).await.is_some() {
+                if let Some(done) = done {
+                    this.notify(done);
+                }
                 this.reload_notification_settings().await;
             }
         });

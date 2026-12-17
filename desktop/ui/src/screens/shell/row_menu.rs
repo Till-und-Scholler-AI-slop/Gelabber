@@ -3,15 +3,18 @@
 //! context-menu key on the row, or its "…" button. "Als gelesen
 //! markieren", "Stummschalten" (a submenu of lengths, or "Stummschaltung
 //! aufheben"), "Benachrichtigen bei" (the levels as radio entries, the one
-//! that holds named under it) and "Benachrichtigungseinstellungen…". A
-//! channel adds edit and delete for those who manage channels, a category
-//! its own entries, a server "Leute einladen" and "Server verlassen". A voice
+//! that holds named under it) and "Benachrichtigungseinstellungen…"; once
+//! saved, a change there says so in a toast with "Rückgängig". A channel
+//! adds edit and delete for those who manage channels, a category its own
+//! entries, a server "Leute einladen" and "Server verlassen". A voice
 //! channel's menu starts with "Beitreten" for who may join it.
 //! ↑/↓/Pos1/Ende walk a menu, → and ← open and close a submenu, Esc closes
 //! the submenu first, then the menu, and focus goes back to the row.
 
 use egui::{Id, Key, Modifiers, Rect, Sense, Ui, Vec2, pos2};
-use gelabber_client::{Category, Channel, ChannelKind, NotificationLevel, SettingScope};
+use gelabber_client::{
+    Category, Channel, ChannelKind, Notice, NotificationLevel, NotificationSetting, SettingScope,
+};
 use gelabber_i18n::{notifications, shell};
 use uuid::Uuid;
 
@@ -392,6 +395,45 @@ fn level_hint(level: Option<NotificationLevel>, server: Option<notify::Setting>)
         }
         (level, _) => notify::level_name(level.unwrap_or_default()).to_owned(),
     }
+}
+
+/// What a menu's notification change says once it went through (GEL-195):
+/// a notice with "Rückgängig", which saves `own`, the target's setting
+/// before it, back. Marking read says so without one; nothing else
+/// confirms.
+fn confirmation(
+    act: Act,
+    target: &Target,
+    own: notify::Setting,
+    server: Option<notify::Setting>,
+) -> Option<Notice> {
+    let name = &target.name;
+    let text = match act {
+        Act::MarkRead if target.all_dms => {
+            return Some(Notice::Info(notifications::done_all_dms_read().into()));
+        }
+        Act::MarkRead => return Some(Notice::Info(notifications::done_marked_read(name))),
+        Act::Mute(minutes) => {
+            match minutes.and_then(|m| notify::MUTES.iter().find(|(.., at)| *at == Some(m))) {
+                Some((length, ..)) => notifications::done_muted(name, length()),
+                None => notifications::done_muted_forever(name),
+            }
+        }
+        Act::Unmute => notifications::done_unmuted(name),
+        Act::Level(level) => notifications::done_level(name, &level_hint(level, server)),
+        _ => return None,
+    };
+    Some(Notice::Undoable {
+        text,
+        before: NotificationSetting {
+            scope: target.scope,
+            id: target.id,
+            level: own.level,
+            muted: own.muted,
+            muted_until: own.until,
+            voice: own.voice,
+        },
+    })
 }
 
 /// How long until `owner`'s timed mute ends or the next minute starts,
@@ -865,23 +907,29 @@ fn leaf_act(leaf: &Leaf) -> Option<Act> {
 fn run(ctx: &egui::Context, app: &mut AppCtx, owner: &Owner, act: Act) {
     let now = app.client.http().server_now();
     if let Some(target) = owner.target() {
-        let own = app
-            .client
-            .with_state(|s| notify::setting_of(s, target.scope, target.id));
+        let (own, server) = app.client.with_state(|s| {
+            (
+                notify::setting_of(s, target.scope, target.id),
+                target
+                    .server
+                    .map(|id| notify::setting_of(s, SettingScope::Server, id)),
+            )
+        });
+        let done = confirmation(act, &target, own, server);
         let to = notify::setting_target(&target);
         let server_scope = target.scope == SettingScope::Server;
+        let client = app.client;
         match act {
-            Act::MarkRead => return notify::mark_read(app, &target),
-            Act::Mute(minutes) => {
-                return app
-                    .client
-                    .set_notifications_from_menu(to, own.mute(minutes));
+            Act::MarkRead => {
+                return client.mark_read_from_menu(notify::read_target(&target), done);
             }
-            Act::Unmute => return app.client.set_notifications_from_menu(to, own.unmute()),
+            Act::Mute(minutes) => {
+                return client.set_notifications_from_menu(to, own.mute(minutes), done);
+            }
+            Act::Unmute => return client.set_notifications_from_menu(to, own.unmute(), done),
             Act::Level(level) => {
-                return app
-                    .client
-                    .set_notifications_from_menu(to, own.with_level(level, server_scope, now));
+                let body = own.with_level(level, server_scope, now);
+                return client.set_notifications_from_menu(to, body, done);
             }
             Act::Settings => return overlays::open_notifications(ctx, target),
             _ => {}
@@ -1384,6 +1432,87 @@ mod tests {
             )),
             ["Alle Direktnachrichten als gelesen markieren"]
         );
+    }
+
+    /// GEL-195: a menu's change says what it did once saved, and its
+    /// "Rückgängig" saves the setting before it back: the level, and a
+    /// timed mute with the end it had, not a new length.
+    #[test]
+    fn a_menu_change_is_confirmed_and_undone_to_what_was_before() {
+        use chrono::TimeZone;
+        let now = chrono::Utc
+            .with_ymd_and_hms(2026, 12, 17, 18, 0, 0)
+            .unwrap();
+        let server = Uuid::from_u128(1);
+        let spiele = Target::channel(Uuid::from_u128(2), server, "#spiele".into());
+        let before = notify::Setting {
+            level: Some(NotificationLevel::Mentions),
+            muted: true,
+            until: Some(now + chrono::Duration::minutes(30)),
+            voice: false,
+        };
+        let home = notify::Setting {
+            level: Some(NotificationLevel::None),
+            ..Default::default()
+        };
+        let confirm = |act| confirmation(act, &spiele, before, Some(home));
+        let text = |act| match confirm(act) {
+            Some(Notice::Undoable { text, .. }) => text,
+            other => panic!("a notice with undo expected: {other:?}"),
+        };
+        assert_eq!(
+            text(Act::Level(Some(NotificationLevel::All))),
+            "Benachrichtigungen für #spiele: Alle Nachrichten"
+        );
+        assert_eq!(
+            text(Act::Level(None)),
+            "Benachrichtigungen für #spiele: Wie der Server (Nichts)"
+        );
+        assert_eq!(
+            text(Act::Mute(Some(60))),
+            "#spiele für 1 Stunde stummgeschaltet"
+        );
+        assert_eq!(
+            text(Act::Mute(None)),
+            "#spiele stummgeschaltet, bis du es aufhebst"
+        );
+        assert_eq!(text(Act::Unmute), "Stummschaltung für #spiele aufgehoben");
+
+        let Some(Notice::Undoable { before: saved, .. }) = confirm(Act::Level(None)) else {
+            panic!("a notice with undo expected");
+        };
+        assert_eq!((saved.scope, saved.id), (SettingScope::Channel, spiele.id));
+        // Undone ten minutes later: the 20 minutes left of the old mute.
+        let undo = notify::Setting::from(&saved).restore(now + chrono::Duration::minutes(10));
+        assert_eq!(undo.level, Some(NotificationLevel::Mentions));
+        assert!(undo.muted);
+        assert_eq!(undo.mute_minutes, Some(20));
+        assert_eq!(undo.voice, None, "the voice push stays as it is");
+        // Its end has passed by then: back to no mute.
+        let late = notify::Setting::from(&saved).restore(now + chrono::Duration::minutes(31));
+        assert_eq!(
+            (late.level, late.muted, late.mute_minutes),
+            (Some(NotificationLevel::Mentions), false, None)
+        );
+
+        // Marking read says so, without undo (GEL-225 adds it).
+        assert_eq!(
+            confirm(Act::MarkRead),
+            Some(Notice::Info("#spiele als gelesen markiert".into()))
+        );
+        assert_eq!(
+            confirmation(
+                Act::MarkRead,
+                &Target::all_dms(),
+                notify::Setting::default(),
+                None
+            ),
+            Some(Notice::Info(
+                "Alle Direktnachrichten als gelesen markiert".into()
+            ))
+        );
+        // Opening the dialog changes nothing.
+        assert_eq!(confirm(Act::Settings), None);
     }
 
     /// Marking read waits for something unread, and then does nothing.

@@ -7,8 +7,8 @@
 use chrono::{DateTime, Datelike, Local, Utc};
 use egui::{Rect, Sense, Stroke, StrokeKind, Ui, UiBuilder, Vec2, pos2};
 use gelabber_client::{
-    NotificationLevel, NotificationSettingBody, OpState, ReadScope, ReadTarget, SettingScope,
-    SettingTarget,
+    NotificationLevel, NotificationSetting, NotificationSettingBody, OpState, ReadScope,
+    ReadTarget, SettingScope, SettingTarget,
 };
 use gelabber_i18n::{Locale, Text, intl, notifications as texts, shell};
 use uuid::Uuid;
@@ -252,6 +252,19 @@ impl Setting {
         }
     }
 
+    /// Saves this setting back at `now` (a menu change's "Rückgängig",
+    /// GEL-195): its level and mute, a timed mute with what is left of its
+    /// end, one whose end has passed as no mute. The voice push stays.
+    pub fn restore(&self, now: DateTime<Utc>) -> NotificationSettingBody {
+        let muted = self.is_muted(now);
+        NotificationSettingBody {
+            level: self.level,
+            muted,
+            mute_minutes: self.minutes_left(now).filter(|_| muted),
+            voice: None,
+        }
+    }
+
     /// Minutes left of a running mute with an end, so a save keeps it.
     fn minutes_left(&self, now: DateTime<Utc>) -> Option<i64> {
         self.muted
@@ -269,16 +282,15 @@ pub(crate) fn muted_line(until: Option<DateTime<Utc>>) -> String {
     }
 }
 
-/// Marks the target read: a conversation, a server or every DM. A failure
-/// is a toast (op keys `read:<id>`, `read_all`).
-pub(crate) fn mark_read(app: &AppCtx, target: &Target) {
-    if target.all_dms {
-        app.client.mark_all_read(ReadScope::Dms);
-    } else if target.scope == SettingScope::Server {
-        app.client.mark_server_read(target.id);
-    } else {
-        app.client.mark_conversation_read(target.id);
-    }
+/// A toast's "Rückgängig" (GEL-195): saves `before` back, with no notice
+/// of its own.
+pub(crate) fn undo(client: &gelabber_client::Client, before: &NotificationSetting) {
+    let target = match before.scope {
+        SettingScope::Server => SettingTarget::Server(before.id),
+        SettingScope::Channel => SettingTarget::Channel(before.id),
+    };
+    let body = Setting::from(before).restore(client.http().server_now());
+    client.set_notifications_from_menu(target, body, None);
 }
 
 /// What the target means to "Als gelesen markieren".
@@ -317,13 +329,19 @@ pub(crate) fn setting_of(s: &gelabber_client::State, scope: SettingScope, id: Uu
     s.notification_settings
         .iter()
         .find(|r| r.scope == scope && r.id == id)
-        .map(|r| Setting {
+        .map(Setting::from)
+        .unwrap_or_default()
+}
+
+impl From<&NotificationSetting> for Setting {
+    fn from(r: &NotificationSetting) -> Self {
+        Self {
             level: r.level,
             muted: r.muted,
             until: r.muted_until,
             voice: r.voice,
-        })
-        .unwrap_or_default()
+        }
+    }
 }
 
 pub fn show(ui: &mut Ui, app: &mut AppCtx, d: &mut NotifyDialog) -> bool {

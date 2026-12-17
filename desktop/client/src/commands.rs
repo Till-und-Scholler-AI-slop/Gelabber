@@ -43,7 +43,17 @@ impl Client {
         F: Future<Output = Result<T, ApiError>> + Send + 'static,
         A: FnOnce(&mut State, T) + Send + 'static,
     {
-        let op = op.into();
+        self.run_then(op.into(), work, apply, None);
+    }
+
+    /// [`Self::run`] that shows `done` once the operation went through (a
+    /// row menu's confirmation, GEL-195).
+    fn run_then<T, F, A>(&self, op: String, work: F, apply: A, done: Option<Notice>)
+    where
+        T: Send + 'static,
+        F: Future<Output = Result<T, ApiError>> + Send + 'static,
+        A: FnOnce(&mut State, T) + Send + 'static,
+    {
         let epoch = self.write(|s| {
             s.ops.insert(op.clone(), OpState::Pending);
             s.epoch
@@ -52,10 +62,13 @@ impl Client {
         self.spawn(async move {
             match work.await {
                 Ok(value) => {
-                    this.write_in(epoch, |s| {
+                    let applied = this.write_in(epoch, |s| {
                         s.ops.insert(op, OpState::Done);
                         apply(s, value);
                     });
+                    if let (Some(()), Some(done)) = (applied, done) {
+                        this.notify(done);
+                    }
                 }
                 Err(error) => {
                     if this.epoch() == epoch {

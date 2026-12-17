@@ -102,6 +102,12 @@ crate::strings! {
     level_none_hint = "Keine Benachrichtigungen, kein Zähler" | "No notifications, no count";
 
     muted_until_unmuted = "Stumm, bis du es aufhebst" | "Muted until you unmute";
+
+    done_all_dms_read = "Alle Direktnachrichten als gelesen markiert"
+        | "All direct messages marked as read";
+    /// The button of a menu change's notice: saves the setting before it
+    /// back.
+    undo = "Rückgängig" | "Undo";
 }
 
 /// "Benachrichtigungen: {name}".
@@ -144,6 +150,48 @@ pub fn muted_until(until: &str) -> String {
     }
 }
 
+/// A menu's timed mute went through: "{name} für {duration}
+/// stummgeschaltet", `duration` the length as the menu names it.
+pub fn done_muted(name: &str, duration: &str) -> String {
+    match get() {
+        Locale::De => format!("{name} für {duration} stummgeschaltet"),
+        Locale::En => format!("{name} muted for {duration}"),
+    }
+}
+
+/// A menu's mute until it is lifted went through.
+pub fn done_muted_forever(name: &str) -> String {
+    match get() {
+        Locale::De => format!("{name} stummgeschaltet, bis du es aufhebst"),
+        Locale::En => format!("{name} muted until you unmute"),
+    }
+}
+
+/// A menu's unmute went through.
+pub fn done_unmuted(name: &str) -> String {
+    match get() {
+        Locale::De => format!("Stummschaltung für {name} aufgehoben"),
+        Locale::En => format!("{name} unmuted"),
+    }
+}
+
+/// A menu's level went through: `level` as the level submenu's second
+/// line names it now.
+pub fn done_level(name: &str, level: &str) -> String {
+    match get() {
+        Locale::De => format!("Benachrichtigungen für {name}: {level}"),
+        Locale::En => format!("Notifications for {name}: {level}"),
+    }
+}
+
+/// A menu's "Als gelesen markieren" went through.
+pub fn done_marked_read(name: &str) -> String {
+    match get() {
+        Locale::De => format!("{name} als gelesen markiert"),
+        Locale::En => format!("{name} marked as read"),
+    }
+}
+
 /// A mute's end today: "{time} Uhr" / "{time}".
 pub fn until_today(time: &str) -> String {
     match get() {
@@ -157,5 +205,50 @@ pub fn until_later(date: &str, time: &str) -> String {
     match get() {
         Locale::De => format!("{date}, {time} Uhr"),
         Locale::En => format!("{date}, {time}"),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The notices of a menu's change (GEL-195) say the same as the web's
+    /// `done.*` in both languages.
+    #[test]
+    fn a_menu_change_is_confirmed_in_both_languages() {
+        let _de = crate::on_this_thread(Locale::De);
+        assert_eq!(
+            done_muted("#allgemein", "1 Stunde"),
+            "#allgemein für 1 Stunde stummgeschaltet"
+        );
+        assert_eq!(
+            done_muted_forever("Sofa"),
+            "Sofa stummgeschaltet, bis du es aufhebst"
+        );
+        assert_eq!(done_unmuted("Jonas"), "Stummschaltung für Jonas aufgehoben");
+        assert_eq!(
+            done_level("Wohnzimmer", "Nur @Erwähnungen"),
+            "Benachrichtigungen für Wohnzimmer: Nur @Erwähnungen"
+        );
+        assert_eq!(done_marked_read("#spiele"), "#spiele als gelesen markiert");
+        assert_eq!(
+            done_all_dms_read(),
+            "Alle Direktnachrichten als gelesen markiert"
+        );
+        assert_eq!(mute_forever_short(), "Bis zum Einschalten");
+        let _en = crate::on_this_thread(Locale::En);
+        assert_eq!(
+            done_muted("#general", "1 hour"),
+            "#general muted for 1 hour"
+        );
+        assert_eq!(done_muted_forever("Sofa"), "Sofa muted until you unmute");
+        assert_eq!(done_unmuted("Jonas"), "Jonas unmuted");
+        assert_eq!(
+            done_level("Home", "Same as the server (All messages)"),
+            "Notifications for Home: Same as the server (All messages)"
+        );
+        assert_eq!(done_marked_read("#games"), "#games marked as read");
+        assert_eq!(undo(), "Undo");
+        assert_eq!(mute_forever_short(), "Until turned on");
     }
 }

@@ -131,6 +131,71 @@ fn an_unknown_level_is_not_saved_back() {
     );
 }
 
+/// A row menu's confirmation (GEL-195) shows once its change is saved,
+/// and a refused change keeps its error toast without it.
+#[test]
+fn a_menu_change_confirms_only_once_saved() {
+    let (url, _) = routes(|line| {
+        if line.starts_with("PUT /api/channels/00000000-0000-0000-0000-000000000005/") {
+            (
+                "200 OK",
+                serde_json::json!({
+                    "scope": "channel", "id": Uuid::from_u128(5), "level": null,
+                    "muted": true, "muted_until": null, "voice": false,
+                })
+                .to_string(),
+            )
+        } else if line.starts_with("GET ") {
+            ("200 OK", "[]".to_owned())
+        } else {
+            (
+                "403 Forbidden",
+                r#"{"error":"forbidden","message":"nein"}"#.to_owned(),
+            )
+        }
+    });
+    let client = Client::new(&url).unwrap();
+    let before = |id| NotificationSetting {
+        scope: SettingScope::Channel,
+        id,
+        level: None,
+        muted: false,
+        muted_until: None,
+        voice: false,
+    };
+    let mute = NotificationSettingBody {
+        level: None,
+        muted: true,
+        mute_minutes: None,
+        voice: None,
+    };
+    let done = |id| Notice::Undoable {
+        text: "#spiele stummgeschaltet, bis du es aufhebst".into(),
+        before: before(id),
+    };
+    let notices = parking_lot::Mutex::new(Vec::new());
+    for (count, id) in [(1, Uuid::from_u128(6)), (2, Uuid::from_u128(5))] {
+        client.set_notifications_from_menu(
+            SettingTarget::Channel(id),
+            mute.clone(),
+            Some(done(id)),
+        );
+        wait("the answer's notice", || {
+            notices.lock().extend(client.take_notices());
+            notices.lock().len() == count
+        });
+    }
+    let notices = notices.into_inner();
+    assert!(
+        matches!(
+            notices.as_slice(),
+            [Notice::Failed { failed: "Nicht gespeichert.", .. }, saved]
+                if *saved == done(Uuid::from_u128(5))
+        ),
+        "{notices:?}"
+    );
+}
+
 /// Waiting to retry a failed round is not `busy` (the sidebar's retry
 /// button would read "Wird geladen…") and does not keep the client alive.
 #[test]
