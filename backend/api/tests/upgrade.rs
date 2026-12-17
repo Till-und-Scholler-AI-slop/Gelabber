@@ -29,8 +29,9 @@ use common::{Client, SESSION};
 const PASSWORD: &str = "correct horse";
 
 // Ada owns the server; Bob is a member with a role; Cara signed up through
-// a provider and has no password; Dora asked to join through the directory;
-// Eve is banned and blocked; Finn's account is being deleted.
+// a provider, has no password, came in through the directory and is timed
+// out; Dora asked to join through the directory and is disabled; Eve is
+// banned and blocked; Finn's account is being deleted.
 const ADA: &str = "00000000-0000-4000-8000-00000000000a";
 const BOB: &str = "00000000-0000-4000-8000-00000000000b";
 const CARA: &str = "00000000-0000-4000-8000-00000000000c";
@@ -52,6 +53,9 @@ const FILE: &str = "00000000-0000-4000-8000-000000000301";
 // The client's id for the send attempt that wrote Bob's plan.
 const PLAN_NONCE: &str = "00000000-0000-4000-8000-000000000601";
 const NOTICE: &str = "00000000-0000-4000-8000-000000000701";
+const REPORT_NOTICE: &str = "00000000-0000-4000-8000-000000000702";
+const FLAG: &str = "00000000-0000-4000-8000-000000000801";
+const OPERATOR_MESSAGE: &str = "00000000-0000-4000-8000-000000000901";
 
 /// The rows, in the previous release's schema. `{hash}` is the accounts'
 /// password hash, `{session}` the hash of Ada's session token. Every table
@@ -60,8 +64,9 @@ const NOTICE: &str = "00000000-0000-4000-8000-000000000701";
 /// The rows of these tables are only written, not read back: a migration
 /// that cannot run on them fails the test (a `NOT NULL` column without a
 /// default, say), one that rewrites them lossily does not. A sign-in through
-/// `user_identities`, the operator's view of `reports`, `operator_audit` and
-/// `feedback`, and the workers behind the rest are more than this test runs.
+/// `user_identities`, the operator's view of `reports`, `operator_audit`,
+/// `operator_preferences` and `feedback`, joining a call under a moderator's
+/// mute, and the workers behind the rest are more than this test runs.
 /// They are listed in [`ONLY_WRITTEN`].
 const ROWS: &str = r#"
 INSERT INTO users (id, email, name, password_hash, email_verified_at, locale, bio, pronouns,
@@ -72,10 +77,13 @@ VALUES ('00000000-0000-4000-8000-00000000000a', 'ada@example.test', 'Ada', '{has
         'dnd', now() + interval '1 hour', true);
 INSERT INTO users (id, email, name, password_hash, email_verified_at, locale)
 VALUES ('00000000-0000-4000-8000-00000000000b', 'bob@example.test', 'Bob', '{hash}', now(), 'de');
-INSERT INTO users (id, email, name, email_verified_at, locale)
-VALUES ('00000000-0000-4000-8000-00000000000c', 'cara@example.test', 'Cara', now(), 'de');
-INSERT INTO users (id, email, name, password_hash)
-VALUES ('00000000-0000-4000-8000-00000000000d', 'dora@example.test', 'Dora', '{hash}');
+INSERT INTO users (id, email, name, email_verified_at, locale, last_seen_on, retention_delete_on,
+                   retention_mails)
+VALUES ('00000000-0000-4000-8000-00000000000c', 'cara@example.test', 'Cara', now(), 'de',
+        current_date - 400, current_date + 30, 1);
+INSERT INTO users (id, email, name, password_hash, disabled_at, disabled_reason, disabled_until)
+VALUES ('00000000-0000-4000-8000-00000000000d', 'dora@example.test', 'Dora', '{hash}', now(), 'Spam',
+        now() + interval '30 days');
 INSERT INTO users (id, email, name, password_hash, deleted_at)
 VALUES ('00000000-0000-4000-8000-00000000000f', 'finn@example.test', 'Finn', '{hash}', now());
 INSERT INTO users (id, email, name, password_hash)
@@ -96,12 +104,36 @@ VALUES ('00000000-0000-4000-8000-00000000000c', '00000000-0000-4000-8000-0000000
 INSERT INTO user_blocks (blocker_id, blocked_id)
 VALUES ('00000000-0000-4000-8000-00000000000a', '00000000-0000-4000-8000-00000000000e');
 
-INSERT INTO servers (id, name, owner_id, member_permissions, created_at)
+INSERT INTO servers (id, name, owner_id, member_permissions, created_at, delisted_at,
+                     delisted_reason, delisted_until)
 VALUES ('00000000-0000-4000-8000-000000000101', 'Werkstatt', '00000000-0000-4000-8000-00000000000a', 261180,
-        now() - interval '1 day');
-INSERT INTO server_members (server_id, user_id, joined_at) VALUES
-  ('00000000-0000-4000-8000-000000000101', '00000000-0000-4000-8000-00000000000a', now() - interval '1 day'),
-  ('00000000-0000-4000-8000-000000000101', '00000000-0000-4000-8000-00000000000b', now() - interval '12 hours');
+        now() - interval '60 days', now(), 'Werbung', now() + interval '7 days');
+INSERT INTO server_members (server_id, user_id, joined_at, joined_via, invite_code, invited_by,
+                            last_active_at) VALUES
+  ('00000000-0000-4000-8000-000000000101', '00000000-0000-4000-8000-00000000000a',
+   now() - interval '60 days', 'created', NULL, NULL, now()),
+  ('00000000-0000-4000-8000-000000000101', '00000000-0000-4000-8000-00000000000b',
+   now() - interval '50 days', 'invite', 'werkstatt', '00000000-0000-4000-8000-00000000000a',
+   now() - interval '40 days'),
+  ('00000000-0000-4000-8000-000000000101', '00000000-0000-4000-8000-00000000000c',
+   now() - interval '1 hour', 'directory', NULL, NULL, now());
+INSERT INTO server_safety (server_id, mention_limit, blocked_name_words, wait_minutes,
+                           min_account_age_days, joins_paused_at, joins_paused_until, dms_paused)
+VALUES ('00000000-0000-4000-8000-000000000101', 10, '{gratis}', 10, 1, now(),
+        now() + interval '1 hour', true);
+INSERT INTO server_timeouts (server_id, user_id, until)
+VALUES ('00000000-0000-4000-8000-000000000101', '00000000-0000-4000-8000-00000000000c',
+        now() + interval '1 hour');
+INSERT INTO server_voice_mutes (server_id, user_id, muted, deafened, set_by)
+VALUES ('00000000-0000-4000-8000-000000000101', '00000000-0000-4000-8000-00000000000c', true, false,
+        '00000000-0000-4000-8000-00000000000a');
+INSERT INTO server_audit (server_id, actor_id, action, target_user, target_id, target_name, changes,
+                          reason, created_at) VALUES
+  ('00000000-0000-4000-8000-000000000101', '00000000-0000-4000-8000-00000000000a', 'role.update',
+   NULL, '00000000-0000-4000-8000-000000000106', 'Stammgäste',
+   '{"color":{"old":"green","new":"teal"}}', NULL, now() - interval '2 hours'),
+  ('00000000-0000-4000-8000-000000000101', '00000000-0000-4000-8000-00000000000a', 'member.ban',
+   '00000000-0000-4000-8000-00000000000e', NULL, NULL, NULL, 'Werbung', now() - interval '1 hour');
 INSERT INTO categories (id, server_id, name, limited, send_limited)
 VALUES ('00000000-0000-4000-8000-000000000102', '00000000-0000-4000-8000-000000000101', 'Drinnen',
         true, true);
@@ -136,15 +168,22 @@ VALUES ('00000000-0000-4000-8000-000000000101', '00000000-0000-4000-8000-0000000
         '00000000-0000-4000-8000-000000000106');
 INSERT INTO invites (code, server_id, created_by, max_uses, uses)
 VALUES ('werkstatt', '00000000-0000-4000-8000-000000000101', '00000000-0000-4000-8000-00000000000a', 5, 1);
-INSERT INTO server_bans (server_id, user_id, banned_by)
+INSERT INTO server_bans (server_id, user_id, banned_by, reason)
 VALUES ('00000000-0000-4000-8000-000000000101', '00000000-0000-4000-8000-00000000000e',
-        '00000000-0000-4000-8000-00000000000a');
+        '00000000-0000-4000-8000-00000000000a', 'Werbung');
 INSERT INTO server_listings (server_id, listed, description, language, join_mode)
 VALUES ('00000000-0000-4000-8000-000000000101', true, 'Holz und Metall', 'de', 'request');
 INSERT INTO server_join_requests (server_id, user_id, message)
 VALUES ('00000000-0000-4000-8000-000000000101', '00000000-0000-4000-8000-00000000000d', 'Darf ich?');
-INSERT INTO reports (server_id, reporter_id, reason, details)
-VALUES ('00000000-0000-4000-8000-000000000101', '00000000-0000-4000-8000-00000000000e', 'spam', 'Werbung');
+INSERT INTO reports (target_kind, target_id, server_id, reporter_id, reason, details)
+VALUES ('server', '00000000-0000-4000-8000-000000000101', '00000000-0000-4000-8000-000000000101',
+        '00000000-0000-4000-8000-00000000000e', 'spam', 'Werbung');
+INSERT INTO reports (target_kind, target_id, reporter_id, reason, snapshot, status, resolved_at)
+VALUES ('account', '00000000-0000-4000-8000-00000000000e', '00000000-0000-4000-8000-00000000000a',
+        'harassment', '{"id":"00000000-0000-4000-8000-00000000000e","name":"Eve","avatar_url":null,"bio":null,"pronouns":null,"status_text":null}',
+        'actioned', now());
+INSERT INTO report_notices (id, user_id, target_kind, target_name)
+VALUES ('00000000-0000-4000-8000-000000000702', '00000000-0000-4000-8000-00000000000a', 'account', 'Eve');
 INSERT INTO notification_settings (user_id, scope_kind, scope_id, level)
 VALUES ('00000000-0000-4000-8000-00000000000a', 'server', '00000000-0000-4000-8000-000000000101', 'mentions');
 
@@ -179,13 +218,25 @@ VALUES ('00000000-0000-4000-8000-000000000301', '00000000-0000-4000-8000-0000000
 INSERT INTO message_reactions (message_id, user_id, emoji) VALUES
   ('00000000-0000-4000-8000-000000000202', '00000000-0000-4000-8000-00000000000a', '👍'),
   ('00000000-0000-4000-8000-000000000202', '00000000-0000-4000-8000-00000000000b', '👍');
+INSERT INTO message_flags (id, server_id, channel_id, message_id, reporter_id, reason, details, snapshot)
+VALUES ('00000000-0000-4000-8000-000000000801', '00000000-0000-4000-8000-000000000101',
+        '00000000-0000-4000-8000-000000000103', '00000000-0000-4000-8000-000000000202',
+        '00000000-0000-4000-8000-00000000000c', 'spam', 'Schon wieder',
+        jsonb_build_object(
+          'message_id', '00000000-0000-4000-8000-000000000202',
+          'author', jsonb_build_object('id', '00000000-0000-4000-8000-00000000000b', 'name', 'Bob',
+                                       'avatar_url', NULL),
+          'content', 'Der Plan', 'attachments', jsonb_build_array('plan.png'),
+          'created_at', now() - interval '4 minutes', 'edited_at', NULL,
+          'server', jsonb_build_object('id', '00000000-0000-4000-8000-000000000101', 'name', 'Werkstatt'),
+          'channel', jsonb_build_object('id', '00000000-0000-4000-8000-000000000103', 'name', 'allgemein')));
 INSERT INTO link_previews (id, url_hash, url, status, title)
 VALUES ('00000000-0000-4000-8000-000000000401', sha256('https://example.org/'),
         'https://example.org/', 'ok', 'Beispiel');
 INSERT INTO message_previews (message_id, preview_id, position)
 VALUES ('00000000-0000-4000-8000-000000000202', '00000000-0000-4000-8000-000000000401', 0);
 INSERT INTO channel_read_state (user_id, channel_id, membership_at, message_at, created_order, message_id)
-SELECT '00000000-0000-4000-8000-00000000000a', channel_id, now() - interval '1 day', created_at,
+SELECT '00000000-0000-4000-8000-00000000000a', channel_id, now() - interval '60 days', created_at,
        created_order, id
 FROM messages WHERE id = '00000000-0000-4000-8000-000000000202';
 
@@ -238,6 +289,11 @@ VALUES ('BETA-0001', 'frank@example.test');
 INSERT INTO operator_notices (id, kind, text_de, text_en, ends_at, created_by)
 VALUES ('00000000-0000-4000-8000-000000000701', 'maintenance', 'Wartung heute Abend',
         'Maintenance tonight', now() + interval '1 day', '00000000-0000-4000-8000-00000000000a');
+INSERT INTO operator_preferences (user_id, report_mail, report_mail_at)
+VALUES ('00000000-0000-4000-8000-00000000000a', false, now() - interval '1 day');
+INSERT INTO operator_messages (id, user_id, content, sent_by_email)
+VALUES ('00000000-0000-4000-8000-000000000901', '00000000-0000-4000-8000-00000000000a',
+        'Willkommen bei Gelabber', 'system');
 "#;
 
 /// Tables whose rows [`ROWS`] writes but the test does not read back.
@@ -251,9 +307,11 @@ const ONLY_WRITTEN: &[&str] = &[
     "oidc_flows",
     "oidc_results",
     "operator_audit",
+    "operator_preferences",
     "push_receipts",
     "push_subscriptions",
     "reports",
+    "server_voice_mutes",
     "storage_cleanup",
     "upload_daily_usage",
     "user_identities",
@@ -390,6 +448,14 @@ async fn a_server_upgrades_from_the_previous_release_with_its_rows(pool: PgPool)
     bob.bootstrap().await;
     let res = bob.login("bob@example.test", PASSWORD).await;
     assert_eq!(res.status, StatusCode::OK, "{}", res.body);
+    // Dora's account is disabled for a month, and she hears why.
+    let mut dora = Client::new(pool.clone());
+    dora.bootstrap().await;
+    let res = dora.login("dora@example.test", PASSWORD).await;
+    assert_eq!(res.status, StatusCode::FORBIDDEN, "{}", res.body);
+    assert_eq!(res.body["error"], "account_disabled", "{}", res.body);
+    assert_eq!(res.body["reason"], "Spam", "{}", res.body);
+    assert!(res.body["until"].is_string(), "{}", res.body);
 
     let server = get(&mut ada, &format!("/api/servers/{SERVER}")).await;
     let channels = &server["channels"];
@@ -425,6 +491,8 @@ async fn a_server_upgrades_from_the_previous_release_with_its_rows(pool: PgPool)
         json!([ROLE]),
         "{server}"
     );
+    let cara = find(&server["members"], "user_id", CARA);
+    assert!(cara["timeout_until"].is_string(), "{cara}");
     assert_eq!(find(channels, "id", LIMITED)["role_ids"], json!([ROLE]));
     assert_eq!(find(channels, "id", LIMITED)["limited"], true);
     assert_eq!(find(channels, "id", LIMITED)["member_ids"], json!([BOB]));
@@ -459,6 +527,24 @@ async fn a_server_upgrades_from_the_previous_release_with_its_rows(pool: PgPool)
     let listing = get(&mut ada, &format!("/api/servers/{SERVER}/listing")).await;
     assert_eq!(listing["listed"], true, "{listing}");
     assert_eq!(listing["description"], "Holz und Metall", "{listing}");
+    // The operator took it out of the directory for a week.
+    assert_eq!(listing["delisted"], true, "{listing}");
+    assert_eq!(listing["delisting"]["reason"], "Werbung", "{listing}");
+    assert!(listing["delisting"]["until"].is_string(), "{listing}");
+    let safety = get(&mut ada, &format!("/api/servers/{SERVER}/safety")).await;
+    assert_eq!(safety["mention_limit"], 10, "{safety}");
+    assert_eq!(safety["blocked_name_words"], json!(["gratis"]), "{safety}");
+    assert_eq!(safety["wait_minutes"], 10, "{safety}");
+    assert_eq!(safety["min_account_age_days"], 1, "{safety}");
+    assert_eq!(safety["joins_pause"]["dms"], true, "{safety}");
+    assert!(safety["joins_pause"]["until"].is_string(), "{safety}");
+    // Bob was last active 40 days ago, Cara just now.
+    let prunable = get(
+        &mut ada,
+        &format!("/api/servers/{SERVER}/prune?days=30&roles=true"),
+    )
+    .await;
+    assert_eq!(prunable["count"], 1, "{prunable}");
     // The limited channel is the role's: Bob, holding it, sees it.
     let bobs_view = get(&mut bob, &format!("/api/servers/{SERVER}")).await;
     find(&bobs_view["channels"], "id", LIMITED);
@@ -542,17 +628,48 @@ async fn a_server_upgrades_from_the_previous_release_with_its_rows(pool: PgPool)
         "{invite}"
     );
     let bans = get(&mut ada, &format!("/api/servers/{SERVER}/bans")).await;
-    assert!(bans.to_string().contains(EVE), "{bans}");
+    assert_eq!(find(&bans, "user_id", EVE)["reason"], "Werbung", "{bans}");
     let joining = get(&mut ada, &format!("/api/servers/{SERVER}/join-requests")).await;
     assert!(joining.to_string().contains("Darf ich?"), "{joining}");
-    // Ada joined with the server's creation and is marked so (GEL-166); how
-    // Bob came in was never recorded.
     let joins = get(&mut ada, &format!("/api/servers/{SERVER}/members/joins")).await;
     assert_eq!(
         joins,
-        json!([{"user_id": ADA, "via": "created", "invite_code": null, "invited_by": null}]),
+        json!([
+            {"user_id": ADA, "via": "created", "invite_code": null, "invited_by": null},
+            {"user_id": BOB, "via": "invite", "invite_code": "werkstatt",
+             "invited_by": {"id": ADA, "name": "Ada"}},
+            {"user_id": CARA, "via": "directory", "invite_code": null, "invited_by": null}
+        ]),
         "{joins}"
     );
+    let audit = get(&mut ada, &format!("/api/servers/{SERVER}/audit")).await;
+    let entries = &audit["entries"];
+    assert_eq!(entries.as_array().map(Vec::len), Some(2), "{audit}");
+    assert_eq!(entries[0]["action"], "member.ban", "{audit}");
+    assert_eq!(entries[0]["actor"]["id"], ADA, "{audit}");
+    assert_eq!(entries[0]["user"]["id"], EVE, "{audit}");
+    assert_eq!(entries[0]["reason"], "Werbung", "{audit}");
+    assert_eq!(entries[1]["action"], "role.update", "{audit}");
+    assert_eq!(
+        entries[1]["target"],
+        json!({"id": ROLE, "name": "Stammgäste"}),
+        "{audit}"
+    );
+    assert_eq!(
+        entries[1]["changes"],
+        json!({"color": {"old": "green", "new": "teal"}}),
+        "{audit}"
+    );
+    // Cara flagged Bob's plan for the moderators.
+    let flags = get(&mut ada, &format!("/api/servers/{SERVER}/flags")).await;
+    assert_eq!(flags["total"], 1, "{flags}");
+    let flag = find(&flags["flags"], "id", FLAG);
+    assert_eq!(flag["message_id"], PLAN, "{flag}");
+    assert_eq!(flag["reporter"]["id"], CARA, "{flag}");
+    assert_eq!(flag["reason"], "spam", "{flag}");
+    assert_eq!(flag["details"], "Schon wieder", "{flag}");
+    assert_eq!(flag["message_exists"], true, "{flag}");
+    assert_eq!(flag["snapshot"]["author"]["name"], "Bob", "{flag}");
 
     let settings = get(&mut ada, "/api/notification-settings").await;
     assert_eq!(
@@ -567,6 +684,16 @@ async fn a_server_upgrades_from_the_previous_release_with_its_rows(pool: PgPool)
         notice["notice"]["text_en"], "Maintenance tonight",
         "{notice}"
     );
+    // Ada's report about Eve was handled.
+    let notices = get(&mut ada, "/api/report-notices").await;
+    let handled = find(&notices, "id", REPORT_NOTICE);
+    assert_eq!(handled["target_kind"], "account", "{handled}");
+    assert_eq!(handled["target_name"], "Eve", "{handled}");
+    let inbox = get(&mut ada, "/api/me/operator-messages").await;
+    assert_eq!(inbox["unread"], 1, "{inbox}");
+    let official = find(&inbox["messages"], "id", OPERATOR_MESSAGE);
+    assert_eq!(official["content"], "Willkommen bei Gelabber", "{official}");
+    assert_eq!(official["read"], false, "{official}");
     let theme = get(&mut ada, "/api/me/themes").await;
     assert_eq!(
         (theme["active"].clone(), theme["revision"].clone()),
