@@ -32,7 +32,10 @@ import {
   useReadState,
 } from "../messages/readState.ts";
 import { useUnreadHeld } from "../messages/unreadHold.ts";
-import { useServers } from "../servers/queries.ts";
+import { useQueryClient } from "@tanstack/react-query";
+import { scopeGeneration, useUserId } from "../auth/scope.ts";
+import { serverKeys } from "../servers/queries.ts";
+import type { Server } from "../servers/types.ts";
 import { notifications } from "../i18n/catalogs/notifications.ts";
 import { confirmWithUndo } from "./confirmedActions.ts";
 import { useSession } from "../auth/session.ts";
@@ -319,14 +322,19 @@ export function MessagePane({
   // used: a dialog, a menu, the search, an edit or the mention list
   // closing takes it first.
   const markManyRead = useMarkManyRead();
-  const { data: servers } = useServers();
+  // The server's name for the notice, read when it is needed: a pane that
+  // watched the server list would render again whenever it arrives.
+  const queryClient = useQueryClient();
+  const userId = useUserId();
   const markReadNow = (server = false) => {
     const serverId = notify?.serverId;
     if (!server || !serverId) {
       void markManyRead({ channel: channelId }).catch(() => {});
       return;
     }
-    const name = servers?.find((row) => row.id === serverId)?.name;
+    const name = queryClient
+      .getQueryData<Server[]>(serverKeys.list(userId, scopeGeneration()))
+      ?.find((row) => row.id === serverId)?.name;
     void markManyRead({ server: serverId })
       .then((undo) => {
         if (name)
