@@ -111,6 +111,29 @@ describe("a new message", () => {
     };
   }
 
+  /** The edit event of `message`, which mentions `now` for the first
+   * time (GEL-217), `ms` after it was written. */
+  function edited(
+    message: ChatEvent,
+    now: string[],
+    ms = 30_000,
+    content = "@Ich hallo",
+  ): ChatEvent {
+    const d = message.d as Record<string, unknown>;
+    return {
+      ...message,
+      t: "e",
+      d: {
+        ...d,
+        content,
+        edited_at: new Date(NOW + ms).toISOString(),
+        mentions: [...new Set([...(d.mentions as string[]), ...now])],
+        ...(now.length > 0 ? { mentioned_now: now } : {}),
+        revision: 2,
+      },
+    };
+  }
+
   /** In front, reading #lesen of the server, with the default switches. */
   const IN_FRONT: MessageDevice = {
     toasts: true,
@@ -473,6 +496,53 @@ describe("a new message", () => {
       noCount: true,
     });
     expect(w.notified[0]).not.toHaveProperty("bodyMany");
+  });
+
+  // GEL-217: a mention added by an edit is announced as a new one, as of
+  // the edit, under the conversation's level; once however often the event
+  // comes, and never for an edit that names me no more than before.
+  it("announces a mention an edit adds as a new one, once", async () => {
+    const w = world({ desktop: true, hidden: true, focused: false });
+    // At "mentions" a message that names nobody raises nothing.
+    w.client.setQueryData(settingsKey({ userId: "me", generation: 0 }), [
+      {
+        scope: "server",
+        id: "srv",
+        level: "mentions",
+        muted: false,
+        muted_until: null,
+        voice: false,
+      },
+    ]);
+    const message = created("srv", "spiele");
+    await w.hear(message);
+    await w.hear(edited(message, [], 10_000, "hallo!"));
+    expect(w.toast).not.toHaveBeenCalled();
+    expect(w.notified).toEqual([]);
+
+    // Long after the message, but live as of the edit.
+    w.state.now = NOW + 120_000;
+    const mention = edited(message, ["me"], 120_000);
+    await w.hear(mention);
+    expect(w.toast).toHaveBeenCalledOnce();
+    expect(w.toast.mock.calls[0]![0]).toMatchObject({
+      mentioned: true,
+      preview: "@Ich hallo",
+    });
+    expect(w.notified).toHaveLength(1);
+    expect(w.notified[0]).toMatchObject({
+      title: "Ada hat dich erwähnt",
+      messageId: (message.d as { id: string }).id,
+      createdAt: new Date(NOW + 120_000).toISOString(),
+    });
+    expect(w.addressed).toHaveBeenCalledOnce();
+
+    w.state.now += 10_000;
+    await w.hear(mention);
+    // Someone else's new mention is no news to me.
+    await w.hear(edited(created("srv", "spiele"), ["bob"], 120_000));
+    expect(w.toast).toHaveBeenCalledOnce();
+    expect(w.notified).toHaveLength(1);
   });
 
   // GEL-201: the moment to offer notifications (pwa/notificationOffer.ts).

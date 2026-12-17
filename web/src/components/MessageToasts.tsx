@@ -56,6 +56,9 @@ export function MessageToasts() {
             key={key}
             ref={ref(key)}
             data-state={state}
+            // In the colours of a message that mentions me in the chat
+            // (GEL-217).
+            data-mentioned={toast.mentioned ? "" : undefined}
             inert={state === "closed"}
             className="ui-message-toast"
             onPointerEnter={() => hold(toast.id, "hover")}

@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { TOAST_HOLD_MS } from "./notify.ts";
+import { MENTION_HOLD_MS, TOAST_HOLD_MS } from "./notify.ts";
 import {
   RELEASE_MIN_MS,
   resetMessageToastsForTests,
@@ -55,6 +55,24 @@ describe("message toast store", () => {
     expect(useMessageToasts.getState().toasts).toHaveLength(1);
     useMessageToasts.getState().release(id, "focus");
     vi.advanceTimersByTime(RELEASE_MIN_MS - 1);
+    expect(useMessageToasts.getState().toasts).toHaveLength(1);
+    vi.advanceTimersByTime(1);
+    expect(useMessageToasts.getState().toasts).toHaveLength(0);
+  });
+
+  // GEL-217: a mention is not missed as fast as any other message.
+  it("keeps a popup that mentions me twice as long", () => {
+    vi.useFakeTimers();
+    useMessageToasts.getState().push(sample);
+    useMessageToasts
+      .getState()
+      .push({ ...sample, channelId: "c2", mentioned: true });
+    expect(MENTION_HOLD_MS).toBe(2 * TOAST_HOLD_MS);
+    vi.advanceTimersByTime(TOAST_HOLD_MS);
+    expect(useMessageToasts.getState().toasts.map((t) => t.channelId)).toEqual([
+      "c2",
+    ]);
+    vi.advanceTimersByTime(MENTION_HOLD_MS - TOAST_HOLD_MS - 1);
     expect(useMessageToasts.getState().toasts).toHaveLength(1);
     vi.advanceTimersByTime(1);
     expect(useMessageToasts.getState().toasts).toHaveLength(0);

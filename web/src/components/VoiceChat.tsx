@@ -452,6 +452,7 @@ function StageChatPreview({
             key={key}
             ref={ref(key)}
             data-state={state}
+            data-mentioned={preview.mentioned ? "" : undefined}
             inert={state === "closed"}
             className="ui-message-toast"
             onPointerEnter={() => hold(preview.id, "hover")}
