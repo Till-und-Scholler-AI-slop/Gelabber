@@ -1,5 +1,10 @@
 [
   {
+    "version": "0.20.0",
+    "de": "Wer einen Server moderiert, kann Mitgliedern jetzt eine Auszeit geben, beim Sperren einen Grund angeben und mehrere Mitglieder auf einmal sperren. Im Sprachkanal können Moderatoren andere trennen, für alle stummschalten oder verschieben. Du kannst Nachrichten, Personen und Server melden, und du erfährst, wenn sich jemand darum gekümmert hat. Server können Erwähnungen begrenzen und neue Mitglieder kurz warten lassen, und Links zu anderen Seiten fragen vor dem Öffnen nach.",
+    "en": "If you moderate a server, you can now give members a timeout, add a reason to a ban and ban several members at once. In voice channels, moderators can disconnect others, mute them for everyone or move them. You can report messages, people and servers, and you hear back when someone handled it. Servers can limit mentions and let new members wait a moment, and links to other sites ask before they open."
+  },
+  {
     "version": "0.19.0",
     "de": "Rollen haben jetzt eine Rangfolge, und Administratoren sehen alle Kanäle. In der Mitgliederliste und im Chat siehst du, welche Rollen andere haben, und mit @Rolle erwähnst du eine ganze Rolle. Kanäle und Kategorien lassen sich auf bestimmte Rollen oder einzelne Mitglieder beschränken, auch dafür, wer dort schreibt oder spricht. Reagieren, Linkvorschauen, ältere Nachrichten, Sprechen, Kamera und Einladen sind eigene Rechte. Wer Rollen verwaltet, kann den Server so ansehen, wie eine Rolle ihn sieht.",
     "en": "Roles now have a ranking, and administrators see every channel. The member list and chat show which roles people have, and @role mentions a whole role. Channels and categories can be limited to certain roles or single members, including who writes or speaks there. Reacting, link previews, older messages, speaking, the camera and inviting are permissions of their own. If you manage roles, you can view the server the way a role sees it."
