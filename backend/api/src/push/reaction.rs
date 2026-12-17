@@ -80,7 +80,7 @@ async fn deliver(
             channel: notice.message,
             message: id,
             at: notice.at,
-            recall: false,
+            recall: None,
         };
         let extras = Extras {
             icon,

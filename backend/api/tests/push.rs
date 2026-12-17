@@ -604,6 +604,8 @@ async fn a_push_declares_its_notification(pool: PgPool) {
                 // What the worker ends the text with when this replaces
                 // an older notification of the conversation.
                 "more": "{count} neue Nachrichten",
+                // The action that marks the conversation read (GEL-239).
+                "read_action": "Als gelesen markieren",
             },
         })
     );
@@ -1463,6 +1465,143 @@ async fn a_recall_shows_who_wrote_only_where_content_is_hidden(pool: PgPool) {
     assert_eq!(payload["path"], format!("/s/{server}/c/{channel}"));
 }
 
+/// Another device of the same account, signed in on its own.
+async fn second_device(state: &AppState, email: &str) -> Client {
+    let mut client = Client::from_state(state.clone());
+    client.bootstrap().await;
+    let r = client.login(email, "password123").await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.body);
+    client
+}
+
+async fn read(client: &mut Client, channel: &str, message: Option<&str>) {
+    let body = match message {
+        Some(id) => json!({"message_id": id}),
+        None => json!({}),
+    };
+    let r = client
+        .send(
+            Method::PUT,
+            &format!("/api/channels/{channel}/read"),
+            Some(body),
+        )
+        .await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.body);
+}
+
+/// GEL-239: what is read on one device leaves the screens of the others,
+/// also where the app is closed. Not the screen of the device that read:
+/// its own pages and worker see to that.
+#[sqlx::test]
+async fn a_read_elsewhere_withdraws_the_notification(pool: PgPool) {
+    let World {
+        state,
+        mut a,
+        mut b,
+        dm,
+        mut hits,
+        service,
+        ..
+    } = setup(pool.clone()).await;
+    let phone = Browser::new(&service, "sub/phone");
+    subscribe(&mut b, &phone).await;
+    let mut laptop = second_device(&state, "b@test.example").await;
+    let first = post(&mut a, &dm, "eins").await;
+    let first = first["id"].as_str().unwrap();
+    next(&mut hits).await;
+    let second = post(&mut a, &dm, "zwei").await;
+    let second = second["id"].as_str().unwrap();
+    next(&mut hits).await;
+    receipts_are(&pool, second, 1).await;
+
+    // Up to the first: the notification stands for the second, unread.
+    read(&mut laptop, &dm, Some(first)).await;
+    let hit = next(&mut hits).await;
+    assert_eq!(hit.path, "sub/phone");
+    let topic = Uuid::parse_str(first).unwrap().simple().to_string();
+    assert_eq!(hit.headers["topic"], topic.as_str());
+    let withdrawn = phone.open(&hit);
+    assert_eq!(withdrawn["recall"], true);
+    assert_eq!(withdrawn["read"], true);
+    assert_eq!(withdrawn["message"], first);
+    assert_eq!(withdrawn["channel"], dm.as_str());
+    assert_eq!(withdrawn["user"], b.user_id());
+    assert_eq!(withdrawn["title"], "Auf einem anderen Gerät gelesen");
+    assert_eq!(withdrawn["path"], format!("/d/{dm}"));
+    assert_eq!(receipts(&pool, first).await, 0);
+    assert_eq!(receipts(&pool, second).await, 1);
+
+    // Then all of it, under the topic of the newest push.
+    read(&mut laptop, &dm, None).await;
+    let hit = next(&mut hits).await;
+    let topic = Uuid::parse_str(second).unwrap().simple().to_string();
+    assert_eq!(hit.headers["topic"], topic.as_str());
+    let withdrawn = phone.open(&hit);
+    assert_eq!(withdrawn["read"], true);
+    assert_eq!(withdrawn["message"], second);
+    assert_eq!(receipts(&pool, second).await, 0);
+
+    // Withdrawn once: reading again sends nothing.
+    read(&mut laptop, &dm, None).await;
+    // Nor does a read on the phone itself.
+    let third = post(&mut a, &dm, "drei").await;
+    let third = third["id"].as_str().unwrap();
+    next(&mut hits).await;
+    receipts_are(&pool, third, 1).await;
+    read(&mut b, &dm, None).await;
+    settled(&state).await;
+    assert!(
+        hits.try_recv().is_err(),
+        "nothing withdrawn twice or at home"
+    );
+    assert_eq!(receipts(&pool, third).await, 1);
+}
+
+/// GEL-239: everything read at once, or a server, withdraws each of its
+/// conversations.
+#[sqlx::test]
+async fn a_bulk_read_withdraws_each_conversation(pool: PgPool) {
+    let World {
+        state,
+        mut a,
+        mut b,
+        server,
+        channel,
+        dm,
+        mut hits,
+        service,
+        ..
+    } = setup(pool.clone()).await;
+    let phone = Browser::new(&service, "sub/phone");
+    subscribe(&mut b, &phone).await;
+    let mut laptop = second_device(&state, "b@test.example").await;
+    let bob = b.user_id().to_owned();
+    post(&mut a, &channel, &format!("<@{bob}> hier")).await;
+    next(&mut hits).await;
+    post(&mut a, &dm, "und hier").await;
+    next(&mut hits).await;
+    settled(&state).await;
+
+    let r = laptop
+        .send(Method::PUT, &format!("/api/servers/{server}/read"), None)
+        .await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.body);
+    let withdrawn = phone.open(&next(&mut hits).await);
+    assert_eq!(withdrawn["read"], true);
+    assert_eq!(withdrawn["channel"], channel.as_str());
+    assert_eq!(withdrawn["path"], format!("/s/{server}/c/{channel}"));
+
+    let r = laptop
+        .send(Method::PUT, "/api/messages/read-all", Some(json!({})))
+        .await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.body);
+    let withdrawn = phone.open(&next(&mut hits).await);
+    assert_eq!(withdrawn["read"], true);
+    assert_eq!(withdrawn["channel"], dm.as_str());
+    settled(&state).await;
+    assert!(hits.try_recv().is_err(), "each conversation once");
+}
+
 /// Issue #515: a push is in its recipient's language, also a recall.
 #[sqlx::test]
 async fn a_push_speaks_the_recipient_language(pool: PgPool) {
@@ -1501,6 +1640,7 @@ async fn a_push_speaks_the_recipient_language(pool: PgPool) {
     // GEL-514 (F14): no count is said with the content hidden.
     assert_eq!(payload["more"], "");
     assert_eq!(payload["many"], "New messages from Ada");
+    assert_eq!(payload["read_action"], "Mark as read");
     receipts_are(&pool, id, 1).await;
     let r = a
         .send(Method::DELETE, &format!("/api/messages/{id}"), None)
