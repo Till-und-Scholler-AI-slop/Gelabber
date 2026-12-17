@@ -78,7 +78,7 @@ function asCreated(delta: unknown): Message | null {
 /** What an event announces to `userId`: a new message, or one an edit
  * mentions them in for the first time (GEL-217), which is announced as a
  * new mention would be, as of the edit. */
-export function announcedMessage(
+function announcedMessage(
   event: ChatEvent,
   userId: string,
 ): { message: Message; at: string; key: string } | null {
@@ -292,6 +292,7 @@ export function createMessageNotices(
     const situation = {
       hidden: device.hidden,
       focused: device.focused,
+      // An edit that mentions me anew is announced as a new message.
       type: "c" as const,
       own,
       channelId: event.c,
