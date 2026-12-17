@@ -428,7 +428,12 @@ fn account_menu(
             common::fill(ui.painter(), item, theme.radius.sm, c.hover);
         }
         common::focus_visible(ui, &response, item, theme.radius.sm);
-        let block = Block::single(ui, label, text::UI, c.text);
+        let color = if *action == MenuItem::SignOut {
+            c.danger
+        } else {
+            c.text
+        };
+        let block = Block::single(ui, label, text::UI, color);
         paint_mid(ui.painter(), &block, item.left() + 10.0, item.center().y);
         if action.opens_browser() {
             let right = item.right() - 10.0;
@@ -799,26 +804,40 @@ fn pick(ui: &Ui, app: &mut AppCtx, item: MenuItem, update: Option<&Notice>) {
     }
 }
 
-/// `logOut` (components/logout.ts): asks first when it would end a call.
+/// `logOut` (components/logout.tsx): asks first, with what would be lost.
+/// "Auf diesem Gerät nicht mehr fragen" skips only a question about nothing.
 pub fn log_out(ctx: &egui::Context, app: &mut AppCtx) {
+    let lost = losses(ctx, app);
+    if lost.is_empty() && crate::screens::settings::prefs::get(ctx).sign_out_unasked {
+        sign_out(app);
+    } else {
+        super::overlays::ask(ctx, super::overlays::Question::sign_out(&lost));
+    }
+}
+
+/// What signing out now would end or lose. A text still in a composer is
+/// not among it, unlike on the web: this app keeps it for the account's
+/// next sign-in here (platform/state.rs).
+fn losses(ctx: &egui::Context, app: &AppCtx) -> Vec<&'static str> {
     use gelabber_call::CallStatus;
-    if matches!(
+    let in_call = matches!(
         app.call.state().status,
         CallStatus::Connected | CallStatus::Reconnecting
-    ) {
-        super::overlays::ask(
-            ctx,
-            super::overlays::Question {
-                title: shell::logout_end_call_title().into(),
-                message: Some(shell::logout_end_call_message().into()),
-                label: shell::logout_end_call_confirm().into(),
-                neutral: false,
-                action: super::overlays::ConfirmAction::Logout,
-            },
-        );
-    } else {
-        sign_out(app);
-    }
+    );
+    [
+        (in_call, shell::logout_ends_call()),
+        (
+            app.client.with_state(|s| s.has_unsent()),
+            shell::logout_loses_unsent(),
+        ),
+        (
+            crate::screens::chat::editing(ctx),
+            shell::logout_loses_edit(),
+        ),
+    ]
+    .into_iter()
+    .filter_map(|(lost, text)| lost.then_some(text))
+    .collect()
 }
 
 /// Signed out at once like the web, then the server is told.
@@ -1043,7 +1062,25 @@ mod tests {
             .collect()
     }
 
-    /// logOut: in a call it asks first; "Abbrechen" stays signed in.
+    const ASKS: &str = "Von Gelabber abmelden?";
+    const DONT_ASK: &str = "Auf diesem Gerät nicht mehr fragen";
+
+    /// "Abmelden" in the account menu, up to the question.
+    fn choose_sign_out(harness: &mut App<'_>) {
+        open_menu(harness);
+        click_role(harness, Role::MenuItem, "Abmelden");
+        wait_for_label(harness, ASKS);
+    }
+
+    fn call_off(harness: &mut App<'_>) {
+        // An open edit under the question has an "Abbrechen" of its own.
+        click_last(harness, Role::Button, "Abbrechen");
+        wait_for(harness, "the question to go", |h| {
+            h.query_by_label(ASKS).is_none()
+        });
+    }
+
+    /// logOut: in a call it says so first; "Abbrechen" stays signed in.
     #[test]
     fn signing_out_in_a_call_asks_first() {
         let _config = TempConfig::new("logout-call");
@@ -1058,27 +1095,117 @@ mod tests {
             ..Default::default()
         });
         click_role(&mut harness, Role::MenuItem, "Abmelden");
-        wait_for_label(&mut harness, "Abmelden und Anruf beenden?");
+        wait_for_label(&mut harness, ASKS);
         assert!(
             harness
                 .query_by_label("Du verlässt dabei den Sprachkanal.")
                 .is_some()
         );
-        click_role(&mut harness, Role::Button, "Abbrechen");
-        harness.run_steps(10);
+        assert!(harness.query_by_label(DONT_ASK).is_none());
+        call_off(&mut harness);
         assert!(!api.saw("POST /auth/logout"));
-        assert!(
-            harness
-                .query_by_label("Abmelden und Anruf beenden?")
-                .is_none()
-        );
         // Confirmed: signed out, on the login page.
-        open_menu(&mut harness);
-        click_role(&mut harness, Role::MenuItem, "Abmelden");
-        wait_for_label(&mut harness, "Abmelden und Anruf beenden?");
+        choose_sign_out(&mut harness);
         click_last(&mut harness, Role::Button, "Abmelden");
         wait_for(&mut harness, "the logout", |_| api.saw("POST /auth/logout"));
         wait_for_label(&mut harness, "Anmelden");
+    }
+
+    /// With nothing to lose it asks too (GEL-277), until told not to on
+    /// this device; the checkbox counts only with "Abmelden".
+    #[test]
+    fn signing_out_asks_until_told_not_to_on_this_device() {
+        use crate::screens::settings::prefs;
+        let _config = TempConfig::new("logout-unasked");
+        let api = FakeApi::start(true, |_, _, _| None);
+        let mut harness = launcher(&api, "/");
+        choose_sign_out(&mut harness);
+        click_role(&mut harness, Role::CheckBox, DONT_ASK);
+        call_off(&mut harness);
+        assert!(!prefs::get(&harness.ctx).sign_out_unasked);
+
+        choose_sign_out(&mut harness);
+        click_role(&mut harness, Role::CheckBox, DONT_ASK);
+        assert!(!api.saw("POST /auth/logout"));
+        click_last(&mut harness, Role::Button, "Abmelden");
+        wait_for(&mut harness, "the logout", |_| api.saw("POST /auth/logout"));
+        assert!(prefs::get(&harness.ctx).sign_out_unasked);
+
+        // The next time it signs out at once.
+        let api = FakeApi::start(true, |_, _, _| None);
+        let mut harness = launcher(&api, "/");
+        open_menu(&mut harness);
+        click_role(&mut harness, Role::MenuItem, "Abmelden");
+        wait_for(&mut harness, "the logout", |_| api.saw("POST /auth/logout"));
+        assert!(harness.query_by_label(ASKS).is_none());
+    }
+
+    /// A message the server refused and an open edit would be lost: the
+    /// question names them, also where it was told not to ask. An edit left
+    /// open in a conversation that is no longer shown is gone already.
+    #[test]
+    fn signing_out_names_the_unsent_message_and_the_open_edit() {
+        use crate::app::testkit::{ALLGEMEIN, HOME, LENA, click, workspace};
+        use crate::screens::settings::prefs;
+        use serde_json::json;
+        let _config = TempConfig::new("logout-unsent");
+        let api = FakeApi::start(true, |method, path, _| {
+            if path == format!("/channels/{ALLGEMEIN}/messages") {
+                return Some(match method {
+                    "GET" => Reply::json(json!({"has_more": false, "messages": [{
+                        "id": "00000000-0000-4000-8000-0000000000e1",
+                        "channel_id": ALLGEMEIN, "content": "Moin",
+                        "author": {"id": LENA, "name": "Lena", "avatar_url": null},
+                        "created_at": "2026-11-10T10:00:00Z", "edited_at": null,
+                        "revision": 0, "created_order": 1
+                    }]})),
+                    _ => Reply::error(500, "internal"),
+                });
+            }
+            let mut reply = workspace(method, path)?;
+            if let Some(list) = reply
+                .body
+                .get_mut("permissions")
+                .and_then(|p| p.as_array_mut())
+            {
+                list.push(json!("send_messages"));
+            }
+            Some(reply)
+        });
+        let mut harness = launcher(&api, &format!("/s/{HOME}/c/{ALLGEMEIN}"));
+        wait_for_label(&mut harness, "Moin");
+        wait_for_label(&mut harness, "Nachricht an #allgemein");
+        prefs::update(&harness.ctx, |p| p.sign_out_unasked = true);
+        let client = harness.state_mut().app().unwrap().client().clone();
+        client.send_message(ALLGEMEIN.parse().unwrap(), "Hallo", None);
+        wait_for(&mut harness, "the refused message", |_| {
+            client.with_state(|s| s.has_unsent())
+        });
+        choose_sign_out(&mut harness);
+        let unsent = "Noch nicht gesendete Nachrichten gehen verloren.";
+        assert!(harness.query_by_label(unsent).is_some());
+        assert!(harness.query_by_label(DONT_ASK).is_none());
+        call_off(&mut harness);
+
+        // ↑ in the empty composer edits my last message.
+        click(&mut harness, "Nachricht an #allgemein");
+        harness.run_steps(2);
+        harness.key_press(egui::Key::ArrowUp);
+        wait_for_label(&mut harness, "Speichern");
+        choose_sign_out(&mut harness);
+        let both = format!("{unsent} Deine offene Bearbeitung geht verloren.");
+        assert!(harness.query_by_label(&both).is_some());
+        call_off(&mut harness);
+
+        harness
+            .state_mut()
+            .app()
+            .unwrap()
+            .navigate("/settings/security");
+        wait_for_path(&mut harness, "/settings/security");
+        harness.run_steps(3);
+        assert!(!crate::screens::chat::editing(&harness.ctx));
+        assert!(!api.saw("POST /auth/logout"));
     }
 
     /// `focusInside`: the status field is the card's first control, so it
@@ -1102,8 +1229,7 @@ mod tests {
         assert!(seen.iter().all(|f| *f == Some(field)), "{field:?} {seen:?}");
     }
 
-    /// Without a call it signs out at once; a failed server logout shows
-    /// the strip with "Erneut abmelden" (SessionRecoveryNotice LogoutFailed).
+    /// A failed server logout shows the strip with "Erneut abmelden" (SessionRecoveryNotice LogoutFailed).
     #[test]
     fn a_failed_logout_offers_to_try_again() {
         let _config = TempConfig::new("logout-failed");
@@ -1116,16 +1242,11 @@ mod tests {
             .then(|| Reply::error(500, "internal"))
         });
         let mut harness = launcher(&api, "/");
-        open_menu(&mut harness);
-        click_role(&mut harness, Role::MenuItem, "Abmelden");
+        choose_sign_out(&mut harness);
+        click_last(&mut harness, Role::Button, "Abmelden");
         let text =
             "Die Abmeldung auf dem Server konnte nicht bestätigt werden. Bitte versuche es erneut.";
         wait_for_label(&mut harness, text);
-        assert!(
-            harness
-                .query_by_label("Abmelden und Anruf beenden?")
-                .is_none()
-        );
         fail.store(false, std::sync::atomic::Ordering::SeqCst);
         click_role(&mut harness, Role::Button, "Erneut abmelden");
         wait_for(&mut harness, "the strip to go", |h| {

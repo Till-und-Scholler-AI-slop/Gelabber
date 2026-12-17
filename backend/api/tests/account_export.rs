@@ -346,6 +346,7 @@ async fn the_archive_holds_what_the_person_wrote_and_nothing_of_others(pool: PgP
             .is_empty()
     );
     assert!(account["sessions"][0]["client"].is_string());
+    assert!(account["sessions"][0].get("version").is_some());
     assert!(account["sessions"][0].get("token_hash").is_none());
     assert!(account.get("password_hash").is_none());
     assert_eq!(account["invites"], json!([]));

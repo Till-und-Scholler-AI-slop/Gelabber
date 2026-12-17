@@ -470,6 +470,7 @@ struct NotificationSetting {
 struct SessionRow {
     client: String,
     os: String,
+    version: Option<String>,
     created_at: DateTime<Utc>,
     last_used_at: DateTime<Utc>,
 }
@@ -649,7 +650,8 @@ impl Archive {
         )?;
         let sessions: Vec<SessionRow> = self.wait(
             sqlx::query_as(
-                "SELECT device_client AS client, device_os AS os, created_at, last_used_at \
+                "SELECT device_client AS client, device_os AS os, device_version AS version, \
+                     created_at, last_used_at \
                  FROM sessions WHERE user_id = $1 AND expires_at > now() \
                  ORDER BY last_used_at DESC, id",
             )

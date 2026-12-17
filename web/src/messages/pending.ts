@@ -319,6 +319,15 @@ export function saveAttempt(attempt: SendAttempt): void {
     });
 }
 
+/** Whether the account has a message that is not sent yet, also one another
+ *  tab of this browser keeps: signing out drops them all. */
+export function hasUnsent(userId: string): boolean {
+  return (
+    Object.keys(usePendingMessages.getState().attempts).length > 0 ||
+    storedSends(userId).length > 0
+  );
+}
+
 /** "Verwerfen", and "Abbrechen" of a queued send: nothing more is sent. */
 export function discardAttempt(id: string): void {
   const attempt = usePendingMessages.getState().attempts[id];

@@ -1059,6 +1059,10 @@ async function messageNotifications() {
   await second.locator(".user-panel-profile").first().click();
   await second.getByRole("menuitem", { name: "Abmelden", exact: true }).click();
   await second
+    .getByRole("alertdialog", { name: "Von Gelabber abmelden?" })
+    .getByRole("button", { name: "Abmelden", exact: true })
+    .click();
+  await second
     .getByRole("heading", { name: "Anmelden", exact: true })
     .waitFor();
   await left(0);

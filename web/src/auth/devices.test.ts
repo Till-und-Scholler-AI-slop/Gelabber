@@ -9,7 +9,7 @@ vi.mock("../api/client.ts", async (original) => ({
   ...(await original<typeof import("../api/client.ts")>()),
   api: fixture.api,
 }));
-vi.mock("../components/logout.ts", () => ({ logOut: fixture.logOut }));
+vi.mock("../components/logout.tsx", () => ({ logOut: fixture.logOut }));
 
 import { ApiError } from "../api/client.ts";
 import { setLocale } from "../i18n/locale.ts";
@@ -17,63 +17,81 @@ import {
   deviceLabel,
   failsInDialog,
   lastActiveLabel,
+  sessionLine,
   sessionsKey,
   signOutDevices,
   signOutHere,
+  type DeviceClient,
+  type DeviceOs,
 } from "./devices.ts";
 
 afterEach(() => setLocale("de", { persist: false }));
 
+const device = (
+  client: DeviceClient,
+  os: DeviceOs,
+  version: string | null = null,
+) => ({ client, os, version });
+
 describe("deviceLabel", () => {
-  it("names the app and browsers with their system", () => {
-    expect(deviceLabel({ client: "desktop", os: "linux" })).toBe(
-      "Gelabber für Linux",
-    );
-    expect(deviceLabel({ client: "firefox", os: "windows" })).toBe(
-      "Firefox unter Windows",
-    );
-    expect(deviceLabel({ client: "chrome", os: "android" })).toBe(
-      "Chrome unter Android",
-    );
-    expect(deviceLabel({ client: "edge", os: "windows" })).toBe(
-      "Edge unter Windows",
-    );
-    expect(deviceLabel({ client: "safari", os: "ios" })).toBe(
-      "Safari unter iOS",
-    );
-    expect(deviceLabel({ client: "browser", os: "macos" })).toBe(
-      "Browser unter macOS",
-    );
+  it("names the app and browsers with their version and system", () => {
+    for (const [session, label] of [
+      [device("desktop", "linux", "0.22"), "Gelabber 0.22 für Linux"],
+      [device("firefox", "windows", "133"), "Firefox 133 unter Windows"],
+      [device("chrome", "android", "131"), "Chrome 131 unter Android"],
+      [device("edge", "windows", "131"), "Edge 131 unter Windows"],
+      [device("safari", "ios", "18"), "Safari 18 unter iOS"],
+    ] as const)
+      expect(deviceLabel(session)).toBe(label);
   });
 
-  it("leaves out a system it does not know", () => {
-    expect(deviceLabel({ client: "desktop", os: "other" })).toBe("Gelabber");
-    expect(deviceLabel({ client: "firefox", os: "other" })).toBe("Firefox");
-    expect(deviceLabel({ client: "browser", os: "other" })).toBe("Browser");
+  it("leaves out a version or system it does not know", () => {
+    for (const [session, label] of [
+      [device("desktop", "linux"), "Gelabber für Linux"],
+      [device("firefox", "windows"), "Firefox unter Windows"],
+      [device("browser", "macos"), "Browser unter macOS"],
+      [device("desktop", "other", "0.22"), "Gelabber 0.22"],
+      [device("firefox", "other"), "Firefox"],
+      [device("browser", "other"), "Browser"],
+    ] as const)
+      expect(deviceLabel(session)).toBe(label);
   });
 
   it("calls a client it cannot tell an unknown device", () => {
-    expect(deviceLabel({ client: "unknown", os: "linux" })).toBe(
-      "Unbekanntes Gerät",
-    );
-    expect(deviceLabel({ client: "unknown", os: "other" })).toBe(
-      "Unbekanntes Gerät",
-    );
+    expect(deviceLabel(device("unknown", "linux"))).toBe("Unbekanntes Gerät");
+    expect(deviceLabel(device("unknown", "other"))).toBe("Unbekanntes Gerät");
   });
 
   it("speaks English with the interface", () => {
     setLocale("en", { persist: false });
-    expect(deviceLabel({ client: "desktop", os: "windows" })).toBe(
-      "Gelabber for Windows",
+    for (const [session, label] of [
+      [device("desktop", "windows", "0.22"), "Gelabber 0.22 for Windows"],
+      [device("firefox", "linux", "133"), "Firefox 133 on Linux"],
+      [device("browser", "android"), "Browser on Android"],
+      [device("unknown", "other"), "Unknown device"],
+    ] as const)
+      expect(deviceLabel(session)).toBe(label);
+  });
+});
+
+describe("sessionLine", () => {
+  const now = new Date(2026, 4, 11, 9, 30);
+  const session = {
+    created_at: new Date(2026, 4, 3, 12).toISOString(),
+    last_used_at: new Date(2026, 4, 10, 12).toISOString(),
+    current: false,
+  };
+
+  it("says when the device signed in and when it was last active", () => {
+    expect(sessionLine(session, now)).toBe(
+      "Angemeldet am 3. Mai 2026 · Zuletzt aktiv: gestern",
     );
-    expect(deviceLabel({ client: "firefox", os: "linux" })).toBe(
-      "Firefox on Linux",
+    expect(sessionLine({ ...session, current: true }, now)).toBe(
+      "Angemeldet am 3. Mai 2026 · Zuletzt aktiv: gerade eben",
     );
-    expect(deviceLabel({ client: "browser", os: "android" })).toBe(
-      "Browser on Android",
-    );
-    expect(deviceLabel({ client: "unknown", os: "other" })).toBe(
-      "Unknown device",
+    setLocale("en", { persist: false });
+    expect(sessionLine(session, now)).toBe(
+      "Signed in 3 May 2026 · Last active: yesterday",
     );
   });
 });

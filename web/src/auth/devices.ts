@@ -5,9 +5,10 @@
 import { useQuery, type QueryClient } from "@tanstack/react-query";
 
 import { ApiError, api } from "../api/client.ts";
-import { logOut } from "../components/logout.ts";
+import { logOut } from "../components/logout.tsx";
 import { translate } from "../i18n/catalog.ts";
 import { account } from "../i18n/catalogs/account.ts";
+import { formatDate } from "../i18n/format.ts";
 
 export type DeviceClient =
   "desktop" | "firefox" | "chrome" | "edge" | "safari" | "browser" | "unknown";
@@ -20,6 +21,8 @@ export type DeviceSession = {
   id: string;
   client: DeviceClient;
   os: DeviceOs;
+  /** "133" of a browser, "0.22" of the desktop app; null when unknown. */
+  version: string | null;
   created_at: string;
   last_used_at: string;
   current: boolean;
@@ -74,8 +77,8 @@ export function useSessions(userId: string) {
   });
 }
 
-/** "Abmelden" on this device's row: as the user panel does (after asking
- * when that ends a call). */
+/** "Abmelden" on this device's row: as the user panel does, question
+ * included. */
 export async function signOutHere(): Promise<"signedOutHere" | "stayed"> {
   return (await logOut()) ? "signedOutHere" : "stayed";
 }
@@ -125,10 +128,11 @@ export const OS_NAMES: Record<Exclude<DeviceOs, "other">, string> = {
   ios: "iOS",
 };
 
-const BROWSER_NAMES: Record<
-  Exclude<DeviceClient, "desktop" | "browser" | "unknown">,
+const CLIENT_NAMES: Record<
+  Exclude<DeviceClient, "browser" | "unknown">,
   string
 > = {
+  desktop: "Gelabber",
   firefox: "Firefox",
   chrome: "Chrome",
   edge: "Edge",
@@ -136,26 +140,27 @@ const BROWSER_NAMES: Record<
 };
 
 /**
- * "Gelabber für Linux", "Firefox unter Windows", "Browser unter Android";
- * without a known system only the app or browser, and "Unbekanntes Gerät"
- * for a client the server could not tell.
+ * "Gelabber 0.22 für Linux", "Firefox 133 unter Windows", "Browser unter
+ * Android"; without a known version or system it leaves that out, and
+ * "Unbekanntes Gerät" for a client the server could not tell.
  */
-export function deviceLabel(device: Pick<DeviceSession, "client" | "os">) {
-  const { client, os } = device;
+export function deviceLabel(
+  device: Pick<DeviceSession, "client" | "os" | "version">,
+) {
+  const { client, os, version } = device;
   if (client === "unknown") return translate(account, "devices.unknown");
-  const osName = os === "other" ? null : OS_NAMES[os];
-  if (client === "desktop") {
-    return osName
-      ? translate(account, "devices.desktop", { os: osName })
-      : translate(account, "devices.desktopOnly");
-  }
-  const browser =
+  const name =
     client === "browser"
       ? translate(account, "devices.browser")
-      : BROWSER_NAMES[client];
-  return osName
-    ? translate(account, "devices.browserOn", { browser, os: osName })
-    : browser;
+      : CLIENT_NAMES[client];
+  const app = version ? `${name} ${version}` : name;
+  if (os === "other") return app;
+  return client === "desktop"
+    ? translate(account, "devices.desktop", { app, os: OS_NAMES[os] })
+    : translate(account, "devices.browserOn", {
+        browser: app,
+        os: OS_NAMES[os],
+      });
 }
 
 const DAY_MS = 24 * 60 * 60 * 1000;
@@ -179,6 +184,18 @@ export function lastActiveLabel(
     ? translate(account, "devices.lastActive.now")
     : dayWords(new Date(session.last_used_at), now);
   return translate(account, "devices.lastActive", { when });
+}
+
+/** The line under a device: "Angemeldet am 3. Mai 2026 · Zuletzt aktiv:
+ * gestern". Two sessions of one browser differ in the first date. */
+export function sessionLine(
+  session: Pick<DeviceSession, "created_at" | "last_used_at" | "current">,
+  now: Date = new Date(),
+): string {
+  const signedIn = translate(account, "devices.signedIn", {
+    date: formatDate(session.created_at),
+  });
+  return `${signedIn} · ${lastActiveLabel(session, now)}`;
 }
 
 function dayWords(time: Date, now: Date): string {

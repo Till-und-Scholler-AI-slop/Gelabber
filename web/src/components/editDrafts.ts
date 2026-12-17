@@ -24,6 +24,11 @@ export function useEditDraft(messageId: string): string | undefined {
   return useEditDrafts((state) => state.byMessage[messageId]?.text);
 }
 
+/** Whether a message is being edited. */
+export function hasOpenEdits(): boolean {
+  return Object.keys(useEditDrafts.getState().byMessage).length > 0;
+}
+
 /** Opens or updates the message's edit; null closes it. */
 export function setEditDraft(
   channelId: string,

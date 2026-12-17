@@ -481,6 +481,11 @@ impl State {
         })
     }
 
+    /// Whether any message is not sent yet: signing out drops them all.
+    pub fn has_unsent(&self) -> bool {
+        self.channels.values().any(|h| !h.pending.is_empty())
+    }
+
     pub(crate) fn has_queued(&self) -> bool {
         self.channels
             .values()

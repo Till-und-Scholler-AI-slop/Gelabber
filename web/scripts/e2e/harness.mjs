@@ -1044,9 +1044,14 @@ export async function click(actor, name) {
       .first()
       .isVisible())
   ) {
-    // The account popover under the avatar holds it, as a menu entry.
+    // The account popover under the avatar holds it, as a menu entry, and
+    // it asks first (GEL-277).
     await actor.page.locator(".user-panel-profile").first().click();
     await actor.page.getByRole("menuitem", { name, exact: true }).click();
+    await actor.page
+      .getByRole("alertdialog", { name: "Von Gelabber abmelden?" })
+      .getByRole("button", { name, exact: true })
+      .click();
     return;
   }
   const target = actor.page.getByRole("button", { name, exact: true }).first();
