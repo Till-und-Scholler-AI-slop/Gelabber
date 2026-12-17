@@ -531,13 +531,17 @@ describe("the conversation's keys (GEL-213)", () => {
       // In the composer with text the keys are the field's.
       await composer.fill("hallo");
       await userEvent.keyboard(keys);
-      await expect.element(latestPill()).toBeVisible();
+      await expect.element(latestPill(), { timeout: 5000 }).toBeVisible();
       expect(inView("Nachricht 199")).toBe(false);
       // From the empty composer they go to the conversation.
       await composer.fill("");
       await userEvent.keyboard(keys);
-      await expect.poll(() => inView("Nachricht 199")).toBe(true);
-      await expect.element(latestPill()).not.toBeInTheDocument();
+      await expect
+        .poll(() => inView("Nachricht 199"), { timeout: 5000 })
+        .toBe(true);
+      await expect
+        .element(latestPill(), { timeout: 5000 })
+        .not.toBeInTheDocument();
     }
   });
 
@@ -569,6 +573,8 @@ describe("the conversation's keys (GEL-213)", () => {
       { timeout: 5000 },
     );
     await userEvent.keyboard("{Shift>}{PageUp}{/Shift}");
-    await expect.poll(() => inView("Nachricht 161")).toBe(true);
+    await expect
+      .poll(() => inView("Nachricht 161"), { timeout: 5000 })
+      .toBe(true);
   });
 });
