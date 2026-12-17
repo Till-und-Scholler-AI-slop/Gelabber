@@ -3,7 +3,11 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { setLocale } from "../i18n/locale.ts";
 
-const actions = vi.hoisted(() => ({ voice: false, unread: false }));
+const actions = vi.hoisted(() => ({
+  voice: false,
+  unread: false,
+  live: false,
+}));
 vi.mock("./notificationActions.ts", async (original) => ({
   ...(await original<typeof import("./notificationActions.ts")>()),
   useNotificationActions: () => ({
@@ -15,6 +19,8 @@ vi.mock("./notificationActions.ts", async (original) => ({
     isLevel: (level: string | null) => level === "all",
     voice: actions.voice,
     setVoice: vi.fn(),
+    live: actions.live,
+    setLive: vi.fn(),
     mute: vi.fn(),
     unmute: vi.fn(),
     setLevel: vi.fn(),
@@ -35,6 +41,7 @@ function render(target: NotificationTarget) {
 afterEach(() => {
   actions.voice = false;
   actions.unread = false;
+  actions.live = false;
   setLocale("de", { persist: false });
 });
 
@@ -72,6 +79,47 @@ describe("the voice push in the notification dialog (#616)", () => {
     const html = render(server);
     expect(html).toContain("Voice channels");
     expect(html).toContain("Push when a call begins");
+  });
+});
+
+// GEL-235: Live notices are a server's switch of their own, apart from the
+// level, showing what holds.
+describe("Live notices in the notification dialog", () => {
+  const server: NotificationTarget = {
+    scope: "server",
+    id: "s1",
+    name: "Wohnzimmer",
+  };
+  const live = (html: string) =>
+    html.match(/<input[^>]*id="notify-live"[^>]*>/)?.[0];
+
+  it("is a switch of the server that shows what holds", () => {
+    const html = render(server);
+    expect(html).toContain("Live-Hinweise");
+    expect(html).toContain(
+      "Wenn hier jemand live geht, unabhängig von der Benachrichtigungsstufe.",
+    );
+    expect(live(html)).toMatch(/role="switch"/);
+    expect(live(html)).not.toContain('checked=""');
+    actions.live = true;
+    expect(live(render(server))).toContain('checked=""');
+  });
+
+  it("is not offered for a channel or a direct message", () => {
+    for (const target of [
+      { scope: "channel", id: "c1", name: "#allgemein", serverId: "s1" },
+      { scope: "channel", id: "d1", name: "Jonas", dm: true },
+    ] satisfies NotificationTarget[])
+      expect(live(render(target))).toBeUndefined();
+  });
+
+  it("speaks English", () => {
+    setLocale("en", { persist: false });
+    const html = render(server);
+    expect(html).toContain("Live notices");
+    expect(html).toContain(
+      "When someone goes live here, whatever the message level.",
+    );
   });
 });
 

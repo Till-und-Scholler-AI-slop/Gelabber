@@ -1,10 +1,12 @@
 // What can be done with the notifications of a server or conversation,
 // shared by its row menu (RowMenu.tsx) and the notification dialog: mark it
-// read, mute it for a while, pick its level. Each call saves at once.
+// read, mute it for a while, pick its level, a server's Live notices. Each
+// call saves at once.
 import { serverNow } from "../api/client.ts";
 import { translate } from "../i18n/catalog.ts";
 import { notifications } from "../i18n/catalogs/notifications.ts";
 import { formatUntil } from "../i18n/format.ts";
+import { useNotificationPrivacy } from "../messages/notificationPrivacy.ts";
 import {
   settingOf,
   useChangeNotificationSetting,
@@ -16,6 +18,7 @@ import {
 import { isMuted, type NotifyLevel } from "../messages/notifyLevel.ts";
 import { useMarkManyRead, useReadState } from "../messages/readState.ts";
 import { useServers } from "../servers/queries.ts";
+import { liveWanted } from "../voice/liveNotices.ts";
 import {
   minutesUntil,
   openNotificationSettings,
@@ -154,6 +157,17 @@ export function useNotificationActions(target: NotificationTarget) {
   const { data: servers } = useServers();
   const serverDefault: NotifyLevel =
     servers?.find((row) => row.id === serverId)?.default_notify_level ?? "all";
+  const { data: privacy } = useNotificationPrivacy();
+  /** Level and mute as they are, with one more change of a server's. */
+  const keeping = (extra: Pick<SettingChange, "voice" | "live">) =>
+    change(target.scope, target.id, {
+      level: own.level,
+      muted: own.muted,
+      ...(own.muted && own.muted_until
+        ? { mute_minutes: minutesUntil(own.muted_until, now) }
+        : {}),
+      ...extra,
+    });
   return {
     own,
     muted: isMuted(own, now),
@@ -196,15 +210,16 @@ export function useNotificationActions(target: NotificationTarget) {
       }),
     /** The server's voice push (#616); level and mute stay as they are. */
     voice: own.voice,
-    setVoice: (voice: boolean) =>
-      change(target.scope, target.id, {
-        level: own.level,
-        muted: own.muted,
-        ...(own.muted && own.muted_until
-          ? { mute_minutes: minutesUntil(own.muted_until, now) }
-          : {}),
-        voice,
-      }),
+    setVoice: (voice: boolean) => keeping({ voice }),
+    /** A server's Live notices in force (GEL-235): its own choice, else as
+     * the account's switch and the server's level make it. */
+    live: liveWanted(
+      own.live,
+      privacy?.live_notices ?? true,
+      own.level ?? serverDefault,
+    ),
+    /** Saved as the server's own choice; level and mute stay as they are. */
+    setLive: (live: boolean) => keeping({ live }),
     restore: (snapshot: Snapshot) =>
       change(target.scope, target.id, restoring(snapshot, serverNow())),
     markRead: () =>

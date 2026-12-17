@@ -21,6 +21,7 @@ const cache = vi.hoisted(() => ({
   settings: [] as NotificationSetting[],
   servers: [] as Partial<Server>[],
   change: vi.fn(),
+  liveNotices: true,
 }));
 vi.mock("../messages/notificationSettings.ts", async (original) => ({
   ...(await original<typeof import("../messages/notificationSettings.ts")>()),
@@ -31,6 +32,11 @@ vi.mock("../messages/notificationSettings.ts", async (original) => ({
 vi.mock("../messages/readState.ts", () => ({
   useReadState: () => ({ data: [] }),
   useMarkManyRead: () => vi.fn(),
+}));
+vi.mock("../messages/notificationPrivacy.ts", () => ({
+  useNotificationPrivacy: () => ({
+    data: { hide_content: false, live_notices: cache.liveNotices },
+  }),
 }));
 vi.mock("../servers/queries.ts", () => ({
   useServers: () => ({ data: cache.servers }),
@@ -198,5 +204,57 @@ describe("a server's default level (GEL-203)", () => {
     expect(actionsFor(channel).inherited).toBe("mentions");
     cache.settings = [serverSetting("all")];
     expect(actionsFor(channel).inherited).toBe("all");
+  });
+});
+
+// GEL-235: the dialog's switch shows what holds and saves a choice.
+describe("a server's Live notices", () => {
+  const server: NotificationTarget = {
+    scope: "server",
+    id: "s1",
+    name: "Wohnzimmer",
+  };
+  const own = (change: Partial<NotificationSetting>): NotificationSetting => ({
+    scope: "server",
+    id: "s1",
+    level: null,
+    muted: false,
+    muted_until: null,
+    voice: false,
+    live: null,
+    ...change,
+  });
+
+  beforeEach(() => {
+    cache.settings = [];
+    cache.servers = [{ id: "s1", default_notify_level: "all" }];
+    cache.liveNotices = true;
+    cache.change.mockReset();
+  });
+
+  it("shows the server's own choice, else what the account's switch and the level make of it", () => {
+    expect(actionsFor(server).live).toBe(true);
+    cache.liveNotices = false;
+    expect(actionsFor(server).live).toBe(false);
+    cache.liveNotices = true;
+    cache.servers = [{ id: "s1", default_notify_level: "mentions" }];
+    expect(actionsFor(server).live).toBe(false);
+    cache.settings = [own({ level: "all" })];
+    expect(actionsFor(server).live).toBe(true);
+    cache.settings = [own({ level: "all", live: false })];
+    expect(actionsFor(server).live).toBe(false);
+    cache.settings = [own({ level: "none", live: true })];
+    cache.liveNotices = false;
+    expect(actionsFor(server).live).toBe(true);
+  });
+
+  it("saves the choice explicitly, with level and mute as they are", () => {
+    cache.settings = [own({ level: "mentions", muted: true })];
+    void actionsFor(server).setLive(true);
+    expect(cache.change).toHaveBeenCalledWith("server", "s1", {
+      level: "mentions",
+      muted: true,
+      live: true,
+    });
   });
 });

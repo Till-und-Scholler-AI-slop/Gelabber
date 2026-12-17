@@ -95,6 +95,11 @@ export const notifications = defineCatalog(
     "voice.call.hint":
       "Wenn jemand einen leeren Sprachkanal betritt. Kommt auf Geräten an, auf denen Gelabber geschlossen ist.",
     "dialog.markRead": "Als gelesen markieren",
+    "live.title": "Live",
+    "live.notices": "Live-Hinweise",
+    "live.server.hint":
+      "Wenn hier jemand live geht, unabhängig von der Benachrichtigungsstufe.",
+    "live.account.hint": "Für Server, bei denen du nichts gewählt hast.",
 
     "bell.label": "Benachrichtigungen für {name}",
     "bell.labelMuted": "Benachrichtigungen für {name} (stumm)",
@@ -219,6 +224,11 @@ export const notifications = defineCatalog(
     "voice.call.hint":
       "When someone joins an empty voice channel. Arrives on devices where Gelabber is closed.",
     "dialog.markRead": "Mark as read",
+    "live.title": "Live",
+    "live.notices": "Live notices",
+    "live.server.hint":
+      "When someone goes live here, whatever the message level.",
+    "live.account.hint": "For servers where you have not chosen.",
 
     "bell.label": "Notifications for {name}",
     "bell.labelMuted": "Notifications for {name} (muted)",

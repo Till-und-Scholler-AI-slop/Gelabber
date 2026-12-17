@@ -1,6 +1,7 @@
 // Notification level and mute of a server, a channel or a DM (issue #242),
-// opened by the bell in its header or from its row menu (RowMenu.tsx),
-// which has the quick choices. Every choice is saved at once.
+// and a server's voice push and Live notices, opened by the bell in its
+// header or from its row menu (RowMenu.tsx), which has the quick choices.
+// Every choice is saved at once.
 import { useState } from "react";
 
 import { ApiError } from "../api/client.ts";
@@ -164,6 +165,19 @@ export function NotificationSettingsForm({
             disabled={saving}
             onChange={(event) =>
               void save(actions.setVoice(event.currentTarget.checked))
+            }
+          />
+          {/* Its own choice, whatever the level above (GEL-235). Before one
+              is made it shows what the account's switch and the level make
+              of it, and a click makes that the server's choice. */}
+          <Switch
+            id="notify-live"
+            label={t("live.notices")}
+            description={t("live.server.hint")}
+            checked={actions.live}
+            disabled={saving}
+            onChange={(event) =>
+              void save(actions.setLive(event.currentTarget.checked))
             }
           />
         </section>
