@@ -1232,7 +1232,7 @@ fn server_menu(
     }
     items.push((
         if muted { Icon::BellOff } else { Icon::Bell },
-        shell::server_menu_notifications(),
+        shell::row_menu_notification_settings(),
         1,
     ));
     if can_manage {

@@ -2,13 +2,13 @@
 //! RowMenu.tsx, rowMenuEntries.ts): a right click, Umschalt+F10 or the
 //! context-menu key on the row, or its "…" button. "Als gelesen
 //! markieren", "Stummschalten" (a submenu of lengths, or "Stummschaltung
-//! aufheben"), "Benachrichtigungen" (the levels as radio entries) and
-//! "Benachrichtigungseinstellungen…"; a channel adds edit and delete for
-//! those who manage channels, a category its own entries, a server "Leute
-//! einladen" and "Server verlassen". A voice channel's menu starts with
-//! "Beitreten" for who may join it. ↑/↓/Pos1/Ende walk a menu, → and ←
-//! open and close a submenu, Esc closes the submenu first, then the menu,
-//! and focus goes back to the row.
+//! aufheben"), "Benachrichtigen bei" (the levels as radio entries, the one
+//! that holds named under it) and "Benachrichtigungseinstellungen…". A
+//! channel adds edit and delete for those who manage channels, a category
+//! its own entries, a server "Leute einladen" and "Server verlassen". A voice
+//! channel's menu starts with "Beitreten" for who may join it.
+//! ↑/↓/Pos1/Ende walk a menu, → and ← open and close a submenu, Esc closes
+//! the submenu first, then the menu, and focus goes back to the row.
 
 use egui::{Id, Key, Modifiers, Rect, Sense, Ui, Vec2, pos2};
 use gelabber_client::{Category, Channel, ChannelKind, NotificationLevel, SettingScope};
@@ -195,6 +195,8 @@ enum Entry {
     Sub {
         label: &'static str,
         icon: Icon,
+        /// A second line: the level that holds.
+        hint: Option<String>,
         entries: Vec<Leaf>,
     },
 }
@@ -303,6 +305,7 @@ fn notification_entries(
         entries.push(Entry::Sub {
             label: shell::row_menu_chat_notifications(),
             icon: Icon::Bell,
+            hint: None,
             entries: sub,
         });
         return entries;
@@ -322,6 +325,7 @@ fn notification_entries(
         Entry::Sub {
             label: shell::row_menu_mute(),
             icon: Icon::BellOff,
+            hint: None,
             entries: notify::MUTES
                 .iter()
                 .map(|(label, _, minutes)| Leaf::Item {
@@ -338,8 +342,9 @@ fn notification_entries(
     // A conversation has no level of its own: every message is for you.
     if !target.dm {
         entries.push(Entry::Sub {
-            label: shell::row_menu_notifications(),
+            label: shell::row_menu_notify_about(),
             icon: Icon::Bell,
+            hint: Some(level_hint(own.level, server)),
             entries: levels(own, server),
         });
     }
@@ -376,6 +381,17 @@ fn levels(own: notify::Setting, server: Option<notify::Setting>) -> Vec<Leaf> {
         });
     }
     levels
+}
+
+/// The level `level` comes to (`levelHint`): its name, or for a channel
+/// that follows its `server` "Wie der Server (…)".
+fn level_hint(level: Option<NotificationLevel>, server: Option<notify::Setting>) -> String {
+    match (level, server) {
+        (None, Some(server)) => {
+            notifications::level_inherit(notify::level_name(server.level.unwrap_or_default()))
+        }
+        (level, _) => notify::level_name(level.unwrap_or_default()).to_owned(),
+    }
 }
 
 /// How long until `owner`'s timed mute ends or the next minute starts,
@@ -645,10 +661,10 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx) {
         .iter()
         .map(|e| match e {
             Entry::Leaf(leaf) => leaf.clone(),
-            Entry::Sub { label, .. } => Leaf::Item {
+            Entry::Sub { label, hint, .. } => Leaf::Item {
                 label: (*label).to_owned(),
                 icon: None,
-                hint: None,
+                hint: hint.clone(),
                 danger: false,
                 disabled: false,
                 act: Act::Settings,
@@ -712,7 +728,9 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx) {
                             }
                         }
                     }
-                    Entry::Sub { label, icon, .. } => {
+                    Entry::Sub {
+                        label, icon, hint, ..
+                    } => {
                         let expanded = open.sub.is_some_and(|(s, _)| s == i);
                         let response = row(
                             ui,
@@ -720,7 +738,7 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx) {
                             RowLook {
                                 label,
                                 icon: Some(*icon),
-                                hint: None,
+                                hint: hint.as_deref(),
                                 danger: false,
                                 disabled: false,
                                 checked: None,
@@ -1078,12 +1096,12 @@ fn menu_width(ui: &Ui, entries: &[Entry]) -> f32 {
         .iter()
         .map(|e| match e {
             Entry::Leaf(leaf) => leaf_text_width(ui, leaf),
-            Entry::Sub { label, .. } => {
-                label_inset(true)
-                    + Block::single(ui, label, text::UI, egui::Color32::WHITE).width()
-                    + 10.0
-                    + 16.0
-                    - 4.0
+            Entry::Sub { label, hint, .. } => {
+                let w = |s: &str, style| Block::single(ui, s, style, egui::Color32::WHITE).width();
+                let text = hint.as_deref().map_or(w(label, text::UI), |h| {
+                    w(label, text::UI).max(w(h, text::META))
+                });
+                label_inset(true) + text + 10.0 + 16.0 - 4.0
             }
         })
         .fold(0.0, f32::max);
@@ -1138,8 +1156,14 @@ mod tests {
             .iter()
             .map(|e| match e {
                 Entry::Leaf(l) => leaf(l),
-                Entry::Sub { label, entries, .. } => format!(
-                    "{label} ▸ {}",
+                Entry::Sub {
+                    label,
+                    hint,
+                    entries,
+                    ..
+                } => format!(
+                    "{label}{} ▸ {}",
+                    hint.as_ref().map(|h| format!(" · {h}")).unwrap_or_default(),
                     entries.iter().map(leaf).collect::<Vec<_>>().join(" | ")
                 ),
             })
@@ -1305,7 +1329,7 @@ mod tests {
             [
                 "Als gelesen markieren",
                 "Stummschalten ▸ 15 Minuten | 1 Stunde | 8 Stunden | 24 Stunden | Bis ich es wieder einschalte",
-                "Benachrichtigungen ▸ (•) Wie der Server (Nur @Erwähnungen) | ( ) Alle Nachrichten | ( ) Nur @Erwähnungen | ( ) Nichts",
+                "Benachrichtigen bei · Wie der Server (Nur @Erwähnungen) ▸ (•) Wie der Server (Nur @Erwähnungen) | ( ) Alle Nachrichten | ( ) Nur @Erwähnungen | ( ) Nichts",
                 "Benachrichtigungseinstellungen…",
             ]
         );
@@ -1318,7 +1342,22 @@ mod tests {
                 true,
                 now
             ))[2],
-            "Benachrichtigungen ▸ (•) Alle Nachrichten | ( ) Nur @Erwähnungen | ( ) Nichts"
+            "Benachrichtigen bei · Alle Nachrichten ▸ (•) Alle Nachrichten | ( ) Nur @Erwähnungen | ( ) Nichts"
+        );
+        // A channel's own level is the hint, not the server's.
+        let own = notify::Setting {
+            level: Some(NotificationLevel::None),
+            ..Default::default()
+        };
+        assert_eq!(
+            outline(&notification_entries(
+                &channel,
+                own,
+                Some(inherited),
+                true,
+                now
+            ))[2],
+            "Benachrichtigen bei · Nichts ▸ ( ) Wie der Server (Nur @Erwähnungen) | ( ) Alle Nachrichten | ( ) Nur @Erwähnungen | (•) Nichts"
         );
         let dm = Target::dm(Uuid::from_u128(3), "Jonas".into());
         assert_eq!(

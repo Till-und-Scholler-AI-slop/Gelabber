@@ -91,7 +91,7 @@ crate::strings! {
     mute_day = "24 Stunden" | "24 hours";
     mute_day_short = "24 Std." | "24 hrs";
     mute_forever = "Bis ich es wieder einschalte" | "Until I turn it back on";
-    mute_forever_short = "Unbegrenzt" | "Forever";
+    mute_forever_short = "Bis zum Einschalten" | "Until turned on";
 
     level_all = "Alle Nachrichten" | "All messages";
     level_all_hint = "Jede neue Nachricht" | "Every new message";

@@ -555,18 +555,37 @@ fn voice_switch(ui: &mut Ui, on: bool, disabled: bool) -> Option<bool> {
     changed.then_some(value)
 }
 
-/// Items of `natural` width that share one 32 tall line (`flex: 1 0 auto`):
+/// Items of `natural` width in 32 tall lines (`flex: 1 0 auto` in a
+/// `flex-wrap` row): as many as fit share a line and what is left of it.
 /// `add` gets each item's index and width.
 fn shared_line(ui: &mut Ui, natural: &[f32], gap: f32, mut add: impl FnMut(&mut Ui, usize, f32)) {
-    let total = natural.iter().sum::<f32>() + gap * (natural.len() - 1) as f32;
-    let extra = ((ui.available_width() - total) / natural.len() as f32).max(0.0);
+    let width = ui.available_width();
+    let mut lines = Vec::new();
+    let mut start = 0;
+    let mut used = 0.0;
+    for (i, w) in natural.iter().enumerate() {
+        if i > start && used + gap + w > width {
+            lines.push(start..i);
+            start = i;
+        }
+        used = if i == start { *w } else { used + gap + w };
+    }
+    lines.push(start..natural.len());
     super::row(ui, 32.0, gap, |ui| {
-        for (i, w) in natural.iter().enumerate() {
-            // At most what is left of the line: egui rounds each rect's
-            // edges to 1/32, and a last item a hair wider than the rest
-            // would wrap onto a line of its own.
-            let left = ui.available_size_before_wrap().x;
-            add(ui, i, (w + extra).min(left.max(*w)));
+        for line in lines {
+            let total = natural[line.clone()].iter().sum::<f32>() + gap * (line.len() - 1) as f32;
+            let extra = ((width - total) / line.len() as f32).max(0.0);
+            for i in line.clone() {
+                // At most what is left of the line: egui rounds each rect's
+                // edges to 1/32, and a last item a hair wider than the rest
+                // would wrap onto a line of its own.
+                let left = if i == line.start {
+                    width
+                } else {
+                    ui.available_size_before_wrap().x
+                };
+                add(ui, i, (natural[i] + extra).min(left.max(natural[i])));
+            }
         }
     });
 }
@@ -881,12 +900,13 @@ mod tests {
         );
     }
 
-    /// The real dialog keeps its five mute chips on one line now that the
-    /// row wraps (GEL-39). At this width it passes without the cap in
-    /// `shared_line` too; `a_shared_line_never_wraps_its_last_item` is
-    /// the test that proves the cap.
+    /// The real dialog's mute chips as the web's wrapping row lays them
+    /// out (GEL-39): the four lengths share the first line, and "Bis zum
+    /// Einschalten" (GEL-195), too long to join them, fills the next.
+    /// `a_shared_line_never_wraps_its_last_item` proves the cap in
+    /// `shared_line`.
     #[test]
-    fn the_mute_chips_fill_one_line() {
+    fn the_mute_chips_share_their_lines() {
         let _config = TempConfig::new("notify-mute-line");
         let api = FakeApi::start(true, |method, path, _| workspace(method, path));
         let mut harness = launcher(&api, &format!("/s/{HOME}/c/{ALLGEMEIN}"));
@@ -904,8 +924,12 @@ mod tests {
         .iter()
         .map(|l| harness.get_by_label(l).rect())
         .collect();
-        for chip in &chips {
+        for chip in &chips[..4] {
             assert!((chip.min.y - chips[0].min.y).abs() < 0.5, "{chips:?}");
         }
+        let (first, last, forever) = (chips[0], chips[3], chips[4]);
+        assert!((forever.min.y - first.max.y - 8.0).abs() < 0.5, "{chips:?}");
+        assert!((forever.left() - first.left()).abs() < 0.5, "{chips:?}");
+        assert!((forever.right() - last.right()).abs() < 0.5, "{chips:?}");
     }
 }

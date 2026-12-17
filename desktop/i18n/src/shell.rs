@@ -79,7 +79,8 @@ crate::strings! {
     row_menu_not_marked_read = "Nicht als gelesen markiert." | "Not marked as read.";
     row_menu_unmute = "Stummschaltung aufheben" | "Unmute";
     row_menu_mute = "Stummschalten" | "Mute";
-    row_menu_notifications = "Benachrichtigungen" | "Notifications";
+    /// The level submenu; its second line names the level that holds.
+    row_menu_notify_about = "Benachrichtigen bei" | "Notify me about";
     row_menu_unmute_chat = "Chat-Stummschaltung aufheben" | "Unmute chat";
     row_menu_mute_chat = "Chat stummschalten" | "Mute chat";
     row_menu_chat_notifications = "Chat-Benachrichtigungen" | "Chat notifications";
@@ -144,7 +145,6 @@ crate::strings! {
 
     server_menu_muted = "Stummgeschaltet" | "Muted";
     server_menu_invite = "Leute einladen" | "Invite people";
-    server_menu_notifications = "Benachrichtigungen…" | "Notifications…";
     server_menu_create_channel = "Kanal erstellen" | "Create channel";
     server_menu_create_category = "Kategorie erstellen" | "Create category";
     server_menu_settings = "Servereinstellungen" | "Server settings";
