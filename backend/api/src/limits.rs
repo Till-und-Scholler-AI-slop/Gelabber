@@ -91,6 +91,9 @@ pub const FEEDBACK_REPLIES_PER_HOUR: u32 = 30;
 /// is an answer". Above [`MAIL_PER_ADDRESS_PER_HOUR`], since an operator
 /// hears about every entry of the instance.
 pub const FEEDBACK_NOTICES_PER_HOUR: u32 = 30;
+/// Mails about a sign-in from a new device per address and hour (mail
+/// budget `mail_new_sign_in`).
+pub const NEW_SIGN_IN_MAILS_PER_HOUR: u32 = 1;
 /// Posts of the public feedback form per client address and hour (handler
 /// bucket `feedback_public`).
 pub const FEEDBACK_PUBLIC_PER_HOUR: u32 = 5;
@@ -767,6 +770,8 @@ pub enum MailBudget {
     Feedback,
     /// Feedback notices to operators and senders (#542).
     Notice,
+    /// The notice of a sign-in from a new device (GEL-254).
+    NewSignIn,
 }
 
 impl MailBudget {
@@ -777,6 +782,7 @@ impl MailBudget {
             Self::Invitation => "mail_invite",
             Self::Feedback => "mail_feedback",
             Self::Notice => "mail_notice",
+            Self::NewSignIn => "mail_new_sign_in",
         }
     }
 
@@ -787,6 +793,7 @@ impl MailBudget {
                 MAIL_PER_ADDRESS_PER_HOUR
             }
             Self::Notice => FEEDBACK_NOTICES_PER_HOUR,
+            Self::NewSignIn => NEW_SIGN_IN_MAILS_PER_HOUR,
         }
     }
 }
@@ -833,6 +840,7 @@ fn is_per_account(key: &str) -> bool {
         || key.starts_with("mail_invite:")
         || key.starts_with("mail_feedback:")
         || key.starts_with("mail_notice:")
+        || key.starts_with("mail_new_sign_in:")
 }
 
 /// The client address the rate limits are keyed by, with IPv6 grouped per
@@ -1111,7 +1119,11 @@ mod tests {
 
     #[test]
     fn feedback_mail_budgets_are_spared_by_eviction() {
-        for bucket in [MailBudget::Feedback.bucket(), MailBudget::Notice.bucket()] {
+        for bucket in [
+            MailBudget::Feedback.bucket(),
+            MailBudget::Notice.bucket(),
+            MailBudget::NewSignIn.bucket(),
+        ] {
             assert!(is_per_account(&format!("{bucket}:victim")), "{bucket}");
         }
         let limiter = Limiter::with_caps(8, 64);

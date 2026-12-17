@@ -10,7 +10,8 @@ use sqlx::PgPool;
 use tracing::warn;
 use uuid::Uuid;
 
-use super::device::Device;
+use super::device::{Device, DeviceClient, DeviceOs};
+use super::seen_devices;
 use super::user::{self, User};
 use crate::cookies::{self, SESSION_COOKIE};
 use crate::error::ApiError;
@@ -184,7 +185,8 @@ pub async fn hold_for_seat(db: &PgPool, hash: &[u8]) -> Result<Option<DateTime<U
 /// The same write moves `last_used_at`, so "last active" is accurate to one
 /// renewal step. A row still on the `unknown` device (issued before devices
 /// were recorded) takes `device`, the one of the request that renews it. A
-/// known app or browser stays; only its version follows its updates.
+/// known app or browser stays; only its version follows its updates. The
+/// account's devices record the use as well (`seen_devices`).
 pub async fn touch(
     state: &AppState,
     hash: &[u8],
@@ -207,7 +209,7 @@ pub async fn touch(
         state.session_ttl,
     );
     // Every CASE reads the row as it was, so the client guards the rest too.
-    Ok(sqlx::query_scalar(
+    let row: Option<(DateTime<Utc>, Uuid, DeviceClient, DeviceOs)> = sqlx::query_as(
         "UPDATE sessions SET expires_at = GREATEST(expires_at, $2), last_used_at = now(), \
              device_client = CASE WHEN device_client = 'unknown' AND $3::text IS NOT NULL \
                  THEN $3 ELSE device_client END, \
@@ -215,7 +217,8 @@ pub async fn touch(
                  THEN $4 ELSE device_os END, \
              device_version = CASE WHEN device_client IN ('unknown', $3) \
                  THEN COALESCE($5, device_version) ELSE device_version END \
-         WHERE token_hash = $1 AND expires_at > now() RETURNING expires_at",
+         WHERE token_hash = $1 AND expires_at > now() \
+         RETURNING expires_at, user_id, device_client, device_os",
     )
     .bind(hash)
     .bind(target)
@@ -223,7 +226,14 @@ pub async fn touch(
     .bind(device.as_ref().map(|device| device.os))
     .bind(device.and_then(|device| device.version))
     .fetch_optional(&state.db)
-    .await?)
+    .await?;
+    let Some((expires_at, user_id, client, os)) = row else {
+        return Ok(None);
+    };
+    if let Err(err) = seen_devices::used(&state.db, user_id, client, os).await {
+        warn!(error = err.code(), %user_id, "device use not recorded");
+    }
+    Ok(Some(expires_at))
 }
 
 /// [`touch`] for the request extractors: a failed renewal must not fail a

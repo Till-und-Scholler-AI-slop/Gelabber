@@ -24,6 +24,7 @@
 pub mod device;
 pub mod devices;
 pub mod oidc;
+pub mod seen_devices;
 pub mod session;
 pub mod tokens;
 pub mod user;
@@ -436,6 +437,12 @@ enum Outgoing {
     AlreadyRegistered,
     /// A provider (its display name) was connected to the account (#518).
     ProviderConnected(&'static str),
+    /// A device the account did not use before signed in (GEL-254).
+    NewSignIn {
+        client: device::DeviceClient,
+        os: device::DeviceOs,
+        at: chrono::DateTime<chrono::Utc>,
+    },
 }
 
 /// Sends a mail the caller reserved from `budget` ([`limits::mail_allowed`])
@@ -463,6 +470,7 @@ fn send_mail(
             Outgoing::ProviderConnected(name) => Ok(Mail::ProviderConnected {
                 provider_name: name.to_owned(),
             }),
+            Outgoing::NewSignIn { client, os, at } => Ok(Mail::NewSignIn { client, os, at }),
         }
         .map_err(|err| ("token", format!("{err:?}")));
         // The account's language, read here too so the answer's timing
@@ -651,7 +659,9 @@ async fn signed_in_parts(
     // The device is the client this answer reaches: the browser of a
     // provider's callback, the app of a desktop exchange.
     let device = device::Device::from_headers(headers);
+    let (client, os) = (device.client, device.os);
     let session_token = session::create(&state.db, user.id, state.session_idle, device).await?;
+    note_device(state, &user, client, os).await;
     let csrf_token = token::generate();
 
     let cookies = [
@@ -665,6 +675,39 @@ async fn signed_in_parts(
         server_version: crate::SERVER_VERSION,
     };
     Ok((cookies, body))
+}
+
+/// Records the device of a sign-in and, when the account did not use it
+/// before, mails its owner after the response (GEL-254): at most one such
+/// mail an hour. A failure here never fails the sign-in.
+async fn note_device(
+    state: &AppState,
+    user: &User,
+    client: device::DeviceClient,
+    os: device::DeviceOs,
+) {
+    match seen_devices::signed_in(&state.db, user.id, client, os).await {
+        Ok(true) => {}
+        Ok(false) => return,
+        Err(err) => {
+            warn!(error = err.code(), user_id = %user.id, "device of a sign-in not recorded");
+            return;
+        }
+    }
+    info!(user_id = %user.id, "sign-in from a new device");
+    if let Some(mailer) = state.mail.as_ref()
+        && limits::mail_allowed(state, MailBudget::NewSignIn, &user.email)
+    {
+        let at = chrono::Utc::now();
+        send_mail(
+            state,
+            mailer,
+            MailBudget::NewSignIn,
+            user.id,
+            &user.email,
+            Outgoing::NewSignIn { client, os, at },
+        );
+    }
 }
 
 async fn logout(State(state): State<AppState>, headers: HeaderMap) -> Result<Response, ApiError> {

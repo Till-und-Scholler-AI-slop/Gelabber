@@ -449,12 +449,17 @@ async fn a_server_upgrades_from_the_previous_release_with_its_rows(pool: PgPool)
         Some(1),
         "{sessions}"
     );
+    // Her device from before the upgrade is known.
+    assert_eq!(sessions["sessions"][0]["new"], false, "{sessions}");
 
     // Bob signs in with his password.
     let mut bob = Client::new(pool.clone());
     bob.bootstrap().await;
     let res = bob.login("bob@example.test", PASSWORD).await;
     assert_eq!(res.status, StatusCode::OK, "{}", res.body);
+    // He had signed in before, but no session says from where (GEL-254).
+    let sessions = get(&mut bob, "/api/auth/sessions").await;
+    assert_eq!(sessions["sessions"][0]["new"], true, "{sessions}");
     // Dora's account is disabled for a month, and she hears why.
     let mut dora = Client::new(pool.clone());
     dora.bootstrap().await;

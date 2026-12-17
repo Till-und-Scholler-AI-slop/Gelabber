@@ -230,6 +230,7 @@ All on non-safe methods unless noted; windows are in-process per API node. Value
 | `feedback_reply` | user | 30 / hour → `429 rate_limited` | `POST /api/feedback/{id}/messages` (v0.10, §3.5) |
 | `feedback_public` | client IP (IPv6 /64) | 5 / hour → error page | `POST /api/public/feedback`, the static form (v0.10, web only) |
 | `feedback_form_hour`, `feedback_form_day` | instance, Postgres | 20 / hour and 100 / 24 hours of accepted posts → error page | `POST /api/public/feedback` (v0.10, web only) |
+| `mail_new_sign_in` | address | 1 / hour (silently not sent) | the mail about a sign-in from a new device, whichever route signed in (v0.22) |
 | `mail_feedback`, `mail_notice` | address | 5 / hour, 30 / hour (silently not sent) | confirmation mails of the public form; feedback notices and "there is an answer" mails (v0.10) |
 
 A native client must not send `X-Forwarded-For` (the API trusts the last entry).
@@ -336,7 +337,7 @@ Every session records the device it was issued to, parsed from the `User-Agent` 
 - **Version** (v0.22): a browser's major number after the token that named it (`Version/` for Safari, none for another browser) → `"133"`; the native app's `major.minor` → `"0.22"`; `null` when it cannot be read.
 - **OS of a browser**, first match wins: `Android` → `android`; `iPhone`/`iPad`/`iPod` → `ios`; `Windows` → `windows`; `Mac OS X`/`Macintosh` → `macos`; `Linux`/`X11` → `linux`; else `other`.
 
-`DeviceSession`: `{id: uuid, client: "desktop"|"firefox"|"chrome"|"edge"|"safari"|"browser"|"unknown", os: "linux"|"windows"|"macos"|"android"|"ios"|"other", version: string|null, created_at: ts, last_used_at: ts, current: bool}` (`version` from v0.22, missing before). `created_at` is the sign-in; clients show its day ("Angemeldet am 3. Mai 2026"). `last_used_at` moves with the sliding expiry, so it is accurate to one renewal step (idle/12, at most an hour); clients show day-level words only, and "just now" for `current`.
+`DeviceSession`: `{id: uuid, client: "desktop"|"firefox"|"chrome"|"edge"|"safari"|"browser"|"unknown", os: "linux"|"windows"|"macos"|"android"|"ios"|"other", version: string|null, created_at: ts, last_used_at: ts, current: bool, new: bool}` (`version` and `new` from v0.22, missing before). `created_at` is the sign-in; clients show its day ("Angemeldet am 3. Mai 2026"). `last_used_at` moves with the sliding expiry, so it is accurate to one renewal step (idle/12, at most an hour); clients show day-level words only, and "just now" for `current`. `new` marks a device (`client` and `os` together) the account had not used in the 90 days before it signed in, for 24 hours after that sign-in ("Neu"); the account's first sign-in is never new. With account mail on, such a sign-in also mails the owner (at most once an hour).
 
 | Method & path | Request | Success | Errors |
 |---|---|---|---|

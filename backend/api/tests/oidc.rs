@@ -760,6 +760,31 @@ mod flows {
         assert_eq!(location(&res), "/");
         assert_eq!(other.bootstrap().await.body["user"]["email"], ADA);
         assert_eq!(crate::common::settled_mails(&mailer).await.len(), 1);
+
+        // From another device the owner hears of it (GEL-254).
+        let mut firefox = browser(&state).await;
+        let res = start(&mut firefox, sign_in()).await;
+        let callback = Url::parse(&issuer.authorize(res.body["url"].as_str().unwrap(), ada()));
+        let callback = callback.unwrap();
+        let path = format!("{}?{}", callback.path(), callback.query().unwrap());
+        let res = firefox
+            .send_with(Method::GET, &path, None, |req| {
+                at_public_url(req);
+                let agent =
+                    "Mozilla/5.0 (X11; Linux x86_64; rv:132.0) Gecko/20100101 Firefox/132.0";
+                req.headers_mut()
+                    .unwrap()
+                    .insert("user-agent", agent.parse().unwrap());
+            })
+            .await;
+        assert_eq!(res.status, StatusCode::SEE_OTHER, "{}", res.body);
+        let sent = crate::common::settled_mails(&mailer).await;
+        assert_eq!(sent.len(), 2, "{sent:?}");
+        assert!(
+            sent[1].body.contains("Firefox unter Linux"),
+            "{}",
+            sent[1].body
+        );
     }
 
     #[sqlx::test]
