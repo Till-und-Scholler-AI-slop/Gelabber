@@ -1,7 +1,9 @@
 import { describe, expect, it } from "vitest";
 
+import { unreadKind, type Badge } from "../messages/notifyLevel.ts";
 import {
   nextUnread,
+  paneJump,
   searchKey,
   shellShortcut,
   shortcutGroups,
@@ -144,6 +146,71 @@ describe("shell shortcuts", () => {
     expect(shellShortcut(keys("ArrowLeft", { altKey: true }))).toBeNull();
   });
 
+  it("steps through channels with a mention with Strg+Alt+Umschalt or ⌘+⌥+⇧", () => {
+    expect(
+      shellShortcut(
+        keys("ArrowUp", { ctrlKey: true, altKey: true, shiftKey: true }),
+      ),
+    ).toEqual({ kind: "mention", step: -1 });
+    expect(
+      shellShortcut(
+        keys("ArrowDown", { metaKey: true, altKey: true, shiftKey: true }),
+      ),
+    ).toEqual({ kind: "mention", step: 1 });
+  });
+
+  it("finds the next channel with a mention round the end, past those only unread", () => {
+    const badges: Badge[] = [
+      { count: 2, dot: true },
+      { count: 0, dot: true },
+      { count: 0, dot: false },
+      { count: 1, dot: false },
+    ];
+    const mentions = badges.map((badge) => unreadKind(badge) === "mention");
+    expect(nextUnread(mentions, 0, 1)).toBe(3);
+    expect(nextUnread(mentions, 3, 1)).toBe(0);
+    expect(nextUnread(mentions, 3, -1)).toBe(0);
+    expect(nextUnread(mentions, 1, -1)).toBe(0);
+    // Only a dot: unread, no mention.
+    expect(badges.map(unreadKind)).toEqual([
+      "mention",
+      "unread",
+      null,
+      "mention",
+    ]);
+  });
+
+  it("jumps to the first unread or the newest message, unless a field holds text", () => {
+    const outside = { inText: false };
+    expect(paneJump(keys("PageUp", { shiftKey: true }), outside)).toBe(
+      "firstUnread",
+    );
+    expect(paneJump(keys("PageDown", { shiftKey: true }), outside)).toBe(
+      "latest",
+    );
+    expect(paneJump(keys("End", { ctrlKey: true }), outside)).toBe("latest");
+    expect(paneJump(keys("End", { metaKey: true }), outside)).toBe("latest");
+    // In a field with text they select or move the caret there.
+    for (const event of [
+      keys("PageUp", { shiftKey: true }),
+      keys("PageDown", { shiftKey: true }),
+      keys("End", { ctrlKey: true }),
+    ])
+      expect(paneJump(event, { inText: true })).toBeNull();
+    // Other keys and other modifiers are not these.
+    expect(paneJump(keys("PageUp"), outside)).toBeNull();
+    expect(paneJump(keys("End"), outside)).toBeNull();
+    expect(
+      paneJump(keys("End", { ctrlKey: true, shiftKey: true }), outside),
+    ).toBeNull();
+    expect(
+      paneJump(keys("PageUp", { shiftKey: true, altKey: true }), outside),
+    ).toBeNull();
+    expect(
+      paneJump(keys("PageDown", { shiftKey: true, ctrlKey: true }), outside),
+    ).toBeNull();
+  });
+
   it("stops at the ends of a list", () => {
     expect(stepIndex(3, 1, 1)).toBe(2);
     expect(stepIndex(3, 2, 1)).toBeNull();
@@ -216,6 +283,33 @@ describe("shell shortcuts", () => {
     ).toBe(false);
   });
 
+  it("lists the keys for mentions, the first unread and the newest message", () => {
+    const general = shortcutGroups(false)[0]?.shortcuts ?? [];
+    const labels = general.map((entry) => entry.label);
+    expect(labels.indexOf("Vorheriger oder nächster Kanal mit Erwähnung")).toBe(
+      labels.indexOf("Vorheriger oder nächster ungelesener Kanal") + 1,
+    );
+    const keysOf = (mac: boolean, label: string) =>
+      all(mac)
+        .filter((entry) => entry.label === label)
+        .map((entry) => entry.keys);
+    expect(
+      keysOf(false, "Vorheriger oder nächster Kanal mit Erwähnung"),
+    ).toEqual([["Strg", "Alt", "Umschalt", "↑ / ↓"]]);
+    expect(
+      keysOf(true, "Vorheriger oder nächster Kanal mit Erwähnung"),
+    ).toEqual([["⌘", "⌥", "⇧", "↑ / ↓"]]);
+    const messages = shortcutGroups(false).at(-1)?.shortcuts ?? [];
+    expect(messages.slice(-3)).toEqual([
+      {
+        keys: ["Umschalt", "Bild ↑"],
+        label: "Zur ersten ungelesenen Nachricht",
+      },
+      { keys: ["Umschalt", "Bild ↓"], label: "Zur neuesten Nachricht" },
+      { keys: ["Strg", "Ende"], label: "Zur neuesten Nachricht" },
+    ]);
+  });
+
   it("says what Esc does when nothing is open", () => {
     expect(all(false).find((entry) => entry.keys.join() === "Esc")?.label).toBe(
       "Schließen, sonst Unterhaltung als gelesen markieren",
@@ -243,6 +337,14 @@ describe("shell shortcuts", () => {
         keys: ["Ctrl", "F"],
         label: "Search the conversation, twice: the browser's search",
       });
+      expect(shortcutGroups(false).at(-1)?.shortcuts.slice(-3)).toEqual([
+        {
+          keys: ["Shift", "Page Up"],
+          label: "Jump to the first unread message",
+        },
+        { keys: ["Shift", "Page Down"], label: "Jump to the newest message" },
+        { keys: ["Ctrl", "End"], label: "Jump to the newest message" },
+      ]);
     } finally {
       setLocale("de", { persist: false });
     }

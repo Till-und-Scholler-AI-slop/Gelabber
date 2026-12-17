@@ -12,6 +12,7 @@ use super::common::{self, line, paint_mid};
 use super::overlays::notify;
 use super::row_menu::{self, Owner};
 use super::state;
+use super::unread_edges::{self, UnreadRow};
 use crate::app::AppCtx;
 use crate::icons::{self, Icon};
 use crate::screens::voice::session;
@@ -343,9 +344,31 @@ pub fn show(
     common::list_hint(ui, list, Id::unique(("channel-list", server)), hint);
     // The open conversation shows its draft in the composer already.
     let drafts = crate::screens::chat::with_drafts(ui.ctx());
+    // The unread channels' rows, for the bars at the list's edges; the
+    // channels of a folded category have none (GEL-213).
+    let unread: Vec<UnreadRow> = app.client.with_state(|s| {
+        let mut y = 0.0;
+        rows.iter()
+            .filter_map(|row| {
+                let top = y;
+                y += row.slot();
+                let Row::Channel(ch) = row else { return None };
+                let badge = s.channel_badge(ch.id, now);
+                (badge.count > 0 || badge.dot).then_some(UnreadRow {
+                    id: ch.id,
+                    mention: badge.count > 0,
+                    top,
+                    bottom: top + 34.0,
+                })
+            })
+            .collect()
+    });
+    // The row a bar was clicked for, scrolled to in this frame.
+    let reveal_id = Id::unique(("channel-edge-reveal", server));
+    let reveal = ui.data_mut(|d| d.remove_temp::<Uuid>(reveal_id));
     let mut child = ui.new_child(egui::UiBuilder::new().max_rect(list));
     child.set_clip_rect(list.intersect(ui.clip_rect()));
-    egui::ScrollArea::vertical()
+    let scrolled = egui::ScrollArea::vertical()
         .id_salt(("sidebar-scroll", server))
         .max_height(list.height())
         .auto_shrink([false, false])
@@ -367,6 +390,17 @@ pub fn show(
                     Row::Channel(_) if !within => stop.map(|_| 0),
                     _ => stop,
                 };
+                // Smooth unless reduced motion, as the rail's pills.
+                if let Row::Channel(ch) = row
+                    && reveal == Some(ch.id)
+                {
+                    let glide = if crate::screens::settings::prefs::get(ui.ctx()).reduced_motion {
+                        egui::style::ScrollAnimation::none()
+                    } else {
+                        ui.style().scroll_animation
+                    };
+                    ui.scroll_to_rect_animation(slot, Some(egui::Align::Center), glide);
+                }
                 // The stop and the focused row stay in the frame off screen
                 // too: egui drops focus from a widget it does not see.
                 if !ui.is_rect_visible(slot) && stop.is_none() && !within {
@@ -420,6 +454,22 @@ pub fn show(
                 }
             }
         });
+    // Over the list, after its rows in Tab order.
+    let top = scrolled.state.clamped_offset().y;
+    let view = egui::Rangef::new(top, top + scrolled.inner_rect.height());
+    let (above, below) = unread_edges::edge_hints(&unread, view);
+    for (hint, up) in [(above, true), (below, false)] {
+        if let Some(hint) = hint
+            && unread_edges::bar(ui, list, hint, up)
+        {
+            ui.data_mut(|d| d.insert_temp(reveal_id, hint.id));
+            // The bar may go once the row is in view: the focus goes to it.
+            if ui.memory(|m| m.has_focus(Id::unique(("channel-edge-bar", up)))) {
+                ui.memory_mut(|m| m.request_focus(row_link_id(hint.id)));
+            }
+            ui.ctx().request_repaint();
+        }
+    }
 }
 
 fn app_refresh(app: &AppCtx, server: Uuid) {
@@ -781,6 +831,19 @@ fn channel_row(
     );
     let name_left = row.left() + 10.0 + 17.0 + 10.0;
     let mut name_right = row.right() - 3.0 - 10.0;
+    // Hover (or focus) actions cover the name's end with the row's own fill:
+    // joining a voice channel, edit for those who manage channels, then "…"
+    // for the menu, which holds deleting. Out of sight they are not drawn at
+    // all, so neither screen readers nor Tab meet them; the link is the
+    // row's way in.
+    let shown = hovered || ui.rect_contains_pointer(row) || keys.within || menu_open;
+    let actions = shown.then(|| {
+        let count = (1 + usize::from(can_manage) + usize::from(join)) as f32;
+        Rect::from_min_max(
+            pos2(row.right() - 3.0 - 6.0 - 26.0 * count, row.top() + 4.0),
+            pos2(row.right() - 3.0, row.top() + 30.0),
+        )
+    });
     // Two marks at most after the name (design review F25): the others are
     // only read out.
     let marks = trailing_marks(Marks {
@@ -803,7 +866,10 @@ fn channel_row(
         name_right = chip.left() - 10.0;
     }
     if marks.mention {
-        let r = mention_badge(&painter, ui, pos2(name_right, row.center().y + 9.0), None);
+        // Beside the hover actions, not under them (GEL-213).
+        let right = actions.map_or(name_right, |a| name_right.min(a.left() - 6.0));
+        let count = badge.count.min(i64::from(u32::MAX)) as u32;
+        let r = mention_badge(&painter, ui, pos2(right, row.center().y + 9.0), count, None);
         name_right = r.left() - 10.0;
     }
     if let Some(tip) = &bell {
@@ -871,23 +937,12 @@ fn channel_row(
             .on_hover_text(shell::channel_connected(&ch.name));
     }
 
-    // Hover (or focus) actions cover the name's end with the row's own fill:
-    // joining a voice channel, edit for those who manage channels, then "…"
-    // for the menu, which holds deleting. Out of sight they are not drawn at
-    // all, so neither screen readers nor Tab meet them; the link is the
-    // row's way in.
-    let shown = hovered || ui.rect_contains_pointer(row) || keys.within || menu_open;
-    if shown {
+    if let Some(actions) = actions {
         let label = if voice {
             ch.name.clone()
         } else {
             format!("#{}", ch.name)
         };
-        let count = (1 + usize::from(can_manage) + usize::from(join)) as f32;
-        let actions = Rect::from_min_max(
-            pos2(row.right() - 3.0 - 6.0 - 26.0 * count, row.top() + 4.0),
-            pos2(row.right() - 3.0, row.top() + 30.0),
-        );
         painter.rect(
             actions,
             corner(theme.radius.md),
@@ -2039,6 +2094,112 @@ mod tests {
         // The lock is read out, at no size.
         let lock = h.get_by_label("Nur für bestimmte Rollen").rect();
         assert_eq!(lock.width(), 0.0, "{lock:?}");
+    }
+
+    /// GEL-213: the mention badge stays in sight while the pointer shows
+    /// the row's actions: it moves to their left instead of under them.
+    #[test]
+    fn the_mention_badge_stays_beside_the_hover_actions() {
+        use crate::app::testkit::{
+            ALLGEMEIN, FakeApi, HOME, Reply, launcher, wait_for_label, workspace,
+        };
+        use crate::platform::paths::testing::TempConfig;
+        use egui_kittest::kittest::Queryable;
+
+        const MUSIK: &str = "00000000-0000-4000-8000-0000000000c4";
+        let _config = TempConfig::new("sidebar-badge-hover");
+        let api = FakeApi::start(true, |method, path, _| match (method, path) {
+            ("GET", "/messages/unread") => Some(Reply::json(serde_json::json!([{
+                "channel_id": MUSIK, "server_id": HOME, "read_message_id": null,
+                "read_at": null, "read_order": null,
+                "membership_at": "2026-01-01T00:00:00Z", "latest_order": 5,
+                "unread_count": 3, "mention_count": 3
+            }]))),
+            _ => workspace(method, path),
+        });
+        let mut h = launcher(&api, &format!("/s/{HOME}/c/{ALLGEMEIN}"));
+        wait_for_label(&mut h, "spiele");
+        let row = h
+            .query_all_by(|n| n.label().is_some_and(|l| l.starts_with("musik,")))
+            .next()
+            .expect("the musik row")
+            .rect();
+        h.hover_at(row.center());
+        h.run_steps(3);
+        // The owner's actions: edit, then the menu; their box starts 6 before.
+        let actions = h.get_by_label("#musik bearbeiten").rect().left() - 6.0;
+        let image = h.render().expect("render");
+        let accent = crate::theme::Theme::dark().c.accent.to_array();
+        let badge = (row.left() as u32 + 40..actions as u32).any(|x| {
+            (row.top() as u32..row.bottom() as u32)
+                .any(|y| image.get_pixel(x, y).0[..3] == accent[..3])
+        });
+        assert!(badge, "the badge left of the actions at {actions}");
+    }
+
+    /// GEL-213: thirty more text channels than fit, a mention in the 28th
+    /// and a dot in the 25th. The bar at the list's bottom edge says
+    /// "Neue Erwähnungen"; a click scrolls the mention's row into view and
+    /// opens nothing.
+    #[test]
+    fn the_bar_at_the_edge_scrolls_to_the_mention_below() {
+        use crate::app::testkit::{
+            ALLGEMEIN, FakeApi, HOME, Reply, click, launcher, wait_for_label, wait_until_idle,
+            workspace,
+        };
+        use crate::platform::paths::testing::TempConfig;
+        use egui_kittest::kittest::Queryable;
+
+        fn id(n: u8) -> String {
+            format!("00000000-0000-4000-8000-0000000003{n:02}")
+        }
+        let _config = TempConfig::new("sidebar-edge-bar");
+        let api = FakeApi::start(true, |method, path, _| match (method, path) {
+            ("GET", "/messages/unread") => {
+                let unread = |n: u8, mentions: u8| {
+                    serde_json::json!({
+                        "channel_id": id(n), "server_id": HOME, "read_message_id": null,
+                        "read_at": null, "read_order": null,
+                        "membership_at": "2026-01-01T00:00:00Z", "latest_order": 5,
+                        "unread_count": 1, "mention_count": mentions
+                    })
+                };
+                Some(Reply::json(serde_json::json!([
+                    unread(25, 0),
+                    unread(28, 1)
+                ])))
+            }
+            ("GET", p) if p == format!("/servers/{HOME}") => {
+                let mut reply = workspace(method, path)?;
+                let channels = reply.body["channels"].as_array_mut()?;
+                for n in 1..=30 {
+                    channels.push(serde_json::json!({
+                        "id": id(n), "server_id": HOME,
+                        "category_id": "00000000-0000-4000-8000-0000000000b1",
+                        "name": format!("kanal {n:02}"), "kind": "text",
+                        "created_at": "2026-01-01T00:00:00Z", "limited": false,
+                        "role_ids": []
+                    }));
+                }
+                Some(reply)
+            }
+            _ => workspace(method, path),
+        });
+        let mut h = launcher(&api, &format!("/s/{HOME}/c/{ALLGEMEIN}"));
+        wait_for_label(&mut h, "Neue Erwähnungen");
+        assert!(h.query_by_label("Neue Nachrichten").is_none());
+        let shown = |h: &egui_kittest::Harness<'_, crate::Launcher>, name: &str| {
+            h.query_all_by(|n| n.label().is_some_and(|l| l.starts_with(name)))
+                .next()
+                .is_some()
+        };
+        assert!(!shown(&h, "kanal 28"));
+        click(&mut h, "Neue Erwähnungen");
+        wait_until_idle(&mut h);
+        assert!(shown(&h, "kanal 28"));
+        assert!(h.query_by_label("Neue Erwähnungen").is_none());
+        let path = h.state_mut().app().expect("app").nav().route().path();
+        assert_eq!(path, format!("/s/{HOME}/c/{ALLGEMEIN}"));
     }
 
     /// GEL-167: the ways into a voice channel from its row. The stand-in

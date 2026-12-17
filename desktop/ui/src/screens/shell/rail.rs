@@ -730,6 +730,11 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx, rect: Rect, active: Option<Uuid>, dm_
                     response.hovered(),
                     badge.count > 0 || badge.dot,
                 );
+                // The open server's other channels: the channel being read
+                // counts for nothing (GEL-213).
+                if is_active && (badge.count > 0 || badge.dot) {
+                    news_pill(ui.painter(), &theme, rect.left(), tile.center().y);
+                }
                 if badge.count > 0 {
                     count_badge(
                         ui.painter(),
@@ -1384,6 +1389,19 @@ fn pill(
     );
 }
 
+/// `.server-tile-news`: something unread on the open server, the short
+/// accent pill 4px under the tall one that says where you are.
+fn news_pill(painter: &egui::Painter, theme: &Theme, left: f32, center_y: f32) {
+    let rect = Rect::from_min_size(pos2(left, center_y + 14.0 + 4.0), Vec2::new(4.0, 8.0));
+    let radius = CornerRadius {
+        nw: 0,
+        sw: 0,
+        ne: 4,
+        se: 4,
+    };
+    painter.rect_filled(rect, radius, theme.c.accent);
+}
+
 #[cfg(test)]
 mod tests {
 
@@ -1800,6 +1818,31 @@ mod tests {
 
     fn roster(snap: serde_json::Value) -> serde_json::Value {
         json!({"op": "sig", "t": "r", "s": EVENING, "snap": snap})
+    }
+
+    /// GEL-213: the open server's tile says that another of its channels
+    /// is unread, with the short pill under the tall one.
+    #[test]
+    fn the_open_server_shows_unread_in_its_other_channels() {
+        use crate::app::testkit::{SPIELE, wait_until_idle};
+        let _config = TempConfig::new("rail-open-unread");
+        let api = FakeApi::start(true, |method, path, _| match (method, path) {
+            ("GET", "/messages/unread") => Some(Reply::json(json!([{
+                "channel_id": SPIELE, "server_id": HOME, "read_message_id": null,
+                "read_at": null, "read_order": null,
+                "membership_at": "2026-01-01T00:00:00Z", "latest_order": 5,
+                "unread_count": 2, "mention_count": 0
+            }]))),
+            _ => workspace(method, path),
+        });
+        let mut h = launcher(&api, &format!("/s/{HOME}/c/{ALLGEMEIN}"));
+        wait_for(&mut h, "the tile", |h| tile_rect(h, "Wohnzimmer").is_some());
+        wait_until_idle(&mut h);
+        let tile = tile_rect(&h, "Wohnzimmer").expect("tile");
+        let image = h.render().expect("render");
+        let accent = crate::theme::Theme::dark().c.accent.to_array();
+        let at = image.get_pixel(1, tile.center().y as u32 + 22).0;
+        assert_eq!(at[..3], accent[..3], "the short pill under the tall one");
     }
 
     /// A call on a server that is not open shows on its tile (GEL-173): the

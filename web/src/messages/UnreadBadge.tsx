@@ -23,7 +23,7 @@ export function UnreadBadge({
   rail?: boolean;
   showDot?: boolean;
   /** A server's text channel: its number counts mentions, so it shows
-   * "@" instead (GEL-69); the label still says how many. */
+   * "@" before it (GEL-69, GEL-213). */
   mention?: boolean;
   /** Added to the number shown, not to its label: the DM button's pending
    * requests (GEL-242), which the caller says itself. */
@@ -60,7 +60,7 @@ export function UnreadBadge({
           ? { id, role: "img", "aria-label": label }
           : { "aria-hidden": true })}
       >
-        {mention ? "@" : number > 99 ? "99+" : number}
+        {`${mention ? "@ " : ""}${number > 99 ? "99+" : number}`}
       </Pill>
     );
   }

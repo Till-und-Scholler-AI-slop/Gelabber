@@ -6,6 +6,7 @@ import { useEffect, useRef } from "react";
 
 import { useUserId } from "../auth/scope.ts";
 import { useDms } from "../dms/queries.ts";
+import { unreadKind } from "../messages/notifyLevel.ts";
 import { useBadges } from "../messages/useBadge.ts";
 import {
   lastChannelsFor,
@@ -146,7 +147,10 @@ export function useShellShortcuts({
         : nextUnread(
             ids.map((id) => {
               const badge = badges.get(id);
-              return Boolean(badge && (badge.count > 0 || badge.dot));
+              const kind = badge ? unreadKind(badge) : null;
+              return shortcut.kind === "mention"
+                ? kind === "mention"
+                : kind !== null;
             }),
             index,
             shortcut.step,

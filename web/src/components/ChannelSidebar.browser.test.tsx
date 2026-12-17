@@ -35,7 +35,7 @@ vi.mock("@tanstack/react-router", async (importOriginal) => ({
 vi.mock("../messages/useBadge.ts", () => ({
   useBadge: ({ channelId }: { channelId?: string }) =>
     fixture.badges[channelId ?? ""] ?? { count: 0, dot: false },
-  useBadges: () => new Map(),
+  useBadges: () => new Map(Object.entries(fixture.badges)),
 }));
 vi.mock("../voice/speaking.ts", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../voice/speaking.ts")>()),

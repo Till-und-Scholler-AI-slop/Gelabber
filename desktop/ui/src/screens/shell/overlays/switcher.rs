@@ -284,6 +284,10 @@ pub fn shortcut_groups(push_to_talk: Option<&str>) -> Vec<(&'static str, Vec<Sho
                     keys(&[alt, shift, "↑ / ↓"]),
                     shell::shortcuts_unread_channel(),
                 ),
+                (
+                    keys(&[ctrl, alt, shift, "↑ / ↓"]),
+                    shell::shortcuts_mention_channel(),
+                ),
                 (keys(&[ctrl, alt, "↑ / ↓"]), shell::shortcuts_server()),
                 // Whatever is open takes Esc first (chat `overlay_open`).
                 (keys(&["Esc"]), shell::shortcuts_escape()),
@@ -308,6 +312,16 @@ pub fn shortcut_groups(push_to_talk: Option<&str>) -> Vec<(&'static str, Vec<Sho
                     shell::shortcuts_message_ends(),
                 ),
                 (keys(&["Tab"]), shell::shortcuts_messages_leave()),
+                // The conversation's own (chat `conversation_key`, GEL-213).
+                (
+                    keys(&[shift, shell::keys_page_up()]),
+                    shell::shortcuts_first_unread(),
+                ),
+                (
+                    keys(&[shift, shell::keys_page_down()]),
+                    shell::shortcuts_latest(),
+                ),
+                (keys(&[ctrl, shell::keys_end()]), shell::shortcuts_latest()),
             ],
         ),
     ]
@@ -481,6 +495,20 @@ mod tests {
                 .iter()
                 .any(|(k, _)| k.join("+") == "Strg+Umschalt+S")
         );
+        // GEL-213: the mention step right after the unread one.
+        let general: Vec<(String, &str)> =
+            groups[0].1.iter().map(|(k, l)| (k.join("+"), *l)).collect();
+        let unread = general
+            .iter()
+            .position(|(k, _)| k == "Alt+Umschalt+↑ / ↓")
+            .expect("the unread step");
+        assert_eq!(
+            general[unread + 1],
+            (
+                "Strg+Alt+Umschalt+↑ / ↓".to_owned(),
+                "Vorheriger oder nächster Kanal mit Erwähnung"
+            )
+        );
         let with_ptt = shortcut_groups(Some("F"));
         assert!(
             with_ptt[1]
@@ -515,6 +543,9 @@ mod tests {
                     ("← / Esc".into(), "Zurück zur Nachricht"),
                     ("Pos1 / Ende".into(), "Erste oder letzte geladene Nachricht"),
                     ("Tab".into(), "Liste verlassen"),
+                    ("Umschalt+Bild ↑".into(), "Zur ersten ungelesenen Nachricht"),
+                    ("Umschalt+Bild ↓".into(), "Zur neuesten Nachricht"),
+                    ("Strg+Ende".into(), "Zur neuesten Nachricht"),
                 ]
             )
         );
@@ -532,6 +563,9 @@ mod tests {
                     ("← / Esc".into(), "Back to the message"),
                     ("Home / End".into(), "First or last loaded message"),
                     ("Tab".into(), "Leave the list"),
+                    ("Shift+Page Up".into(), "Jump to the first unread message"),
+                    ("Shift+Page Down".into(), "Jump to the newest message"),
+                    ("Ctrl+End".into(), "Jump to the newest message"),
                 ]
             )
         );

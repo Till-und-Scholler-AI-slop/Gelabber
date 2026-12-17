@@ -103,7 +103,8 @@ import { common } from "../i18n/catalogs/common.ts";
 import { useMessageScroll } from "./useMessageScroll.ts";
 import { useMessageListKeys } from "./messageListKeys.ts";
 import { useDebouncedValue } from "./useDebouncedValue.ts";
-import { isMac, keyNames, searchKey } from "./shellShortcuts.ts";
+import { isMac, keyNames, paneJump, searchKey } from "./shellShortcuts.ts";
+import { holdsText } from "./composerFocus.ts";
 
 const NO_MEMBERS: readonly MentionMember[] = [];
 const NO_ROLES: readonly MentionRole[] = [];
@@ -499,6 +500,36 @@ export function MessagePane({
     return id !== null;
   };
   const overlay = searching || showingContext;
+  const pills =
+    !searching &&
+    (places.length > 0 || showingContext || (!atLatest && items.length > 0));
+  // Umschalt+Bild↑ to the first unread message, as "Springen" does; with
+  // nothing unread it does nothing. Umschalt+Bild↓ and Strg/⌘+Ende to the
+  // newest, as its pill does (GEL-213).
+  const jumpByKey = useEffectEvent((jump: "firstUnread" | "latest") => {
+    if (jump === "latest") toLatest();
+    else if (unreadCount !== null && !overlay)
+      setUnreadJump((value) => value + 1);
+  });
+  useEffect(() => {
+    if (searching) return;
+    const onKey = (event: globalThis.KeyboardEvent) => {
+      if (
+        event.defaultPrevented ||
+        event.isComposing ||
+        document.querySelector("dialog:modal")
+      )
+        return;
+      const jump = paneJump(event, {
+        inText: holdsText(document.activeElement),
+      });
+      if (!jump) return;
+      event.preventDefault();
+      jumpByKey(jump);
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [searching]);
   // "Anzeigen" under the composer: to the row that was not sent, and onto
   // its first action once the list rendered it there.
   const showAttempt = useCallback(
@@ -695,6 +726,7 @@ export function MessagePane({
                       items={items}
                       onAtLatest={setAtLatest}
                       latestRequest={latestRequest}
+                      pillSpace={pills}
                       meId={user?.id}
                       newAfter={newAfter}
                       unreadJump={unreadJump}
@@ -768,7 +800,7 @@ export function MessagePane({
                     </div>
                   ) : null}
                   {showingContext && !searching ? (
-                    <div className="lr-search-overlay absolute inset-0 flex min-h-0 flex-col">
+                    <div className="lr-search-overlay lr-pill-space absolute inset-0 flex min-h-0 flex-col">
                       <MessageContextView
                         key={contextTarget.n}
                         channelId={channelId}
@@ -803,10 +835,7 @@ export function MessagePane({
                       />
                     </div>
                   ) : null}
-                  {!searching &&
-                  (places.length > 0 ||
-                    showingContext ||
-                    (!atLatest && items.length > 0)) ? (
+                  {pills ? (
                     <div className="lr-jump-pills">
                       {places.length > 0 ? (
                         <button
@@ -896,6 +925,7 @@ export function MessageList({
   onRetry,
   onAtLatest,
   latestRequest,
+  pillSpace = false,
   focusRequest,
   restoreRequest,
   placeRef,
@@ -927,6 +957,8 @@ export function MessageList({
   onRetry: () => void;
   onAtLatest: (value: boolean) => void;
   latestRequest: number;
+  /** The jump pills show: room under the last row, so they cover none. */
+  pillSpace?: boolean;
   /** Scroll to this loaded row and highlight it (a reply's original). */
   focusRequest: { id: string; n: number } | null;
   /** Show this loaded row this far from the top again. */
@@ -1051,7 +1083,10 @@ export function MessageList({
       {...handlers}
       {...keys}
       style={{ overflowAnchor: "none", overscrollBehavior: "contain" }}
-      className="relative flex min-h-0 flex-1 flex-col overflow-y-auto"
+      className={[
+        "relative flex min-h-0 flex-1 flex-col overflow-y-auto",
+        pillSpace ? "lr-pill-space" : "",
+      ].join(" ")}
     >
       {loadError ? (
         <div role="alert" className="lr-list-state">

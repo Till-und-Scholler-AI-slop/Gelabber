@@ -194,6 +194,13 @@
   max-width: calc(100% - 24px);
   transform: translateX(-50%);
 }
+/* While they show, the list stops above them, so they cover none of it
+   (GEL-213): their height, their distance from the bottom and a gap. A
+   smaller viewport, not padding inside the list: where its end is stays
+   where its last row is. */
+.lr-pill-space {
+  margin-bottom: calc(32px + 10px + 10px);
+}
 .lr-jump-pill {
   display: inline-flex;
   align-items: center;

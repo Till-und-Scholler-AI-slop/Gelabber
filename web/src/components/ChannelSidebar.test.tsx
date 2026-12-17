@@ -293,6 +293,14 @@ describe("channel row", () => {
     expect(row({ coarse: false, voice: true })).not.toContain("is-in-voice");
   });
 
+  // GEL-69 chose the "@"; the number of mentions follows it (GEL-213).
+  it("shows how many mentions wait, after an @", () => {
+    fixture.badges = { termine: { count: 3, dot: true } };
+    expect(row({ coarse: false })).toMatch(/aria-label="3 [^"]*">@ 3</);
+    fixture.badges = { termine: { count: 120, dot: true } };
+    expect(row({ coarse: false })).toContain(">@ 99+<");
+  });
+
   it("keeps read channels plain", () => {
     const html = row({ coarse: false });
     expect(html).not.toContain("is-unread");

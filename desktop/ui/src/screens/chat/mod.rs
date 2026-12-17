@@ -641,6 +641,7 @@ fn show_conversation(ui: &mut Ui, app: &mut AppCtx, conv: Conversation) -> bool 
     };
     // The list, or the search hits over it.
     let now = client.http().server_now();
+    conversation_keys(ui, chat, channel);
     let pane_state = chat.panes.entry(channel).or_default();
     settle_edit(pane_state, client, &conv);
     let searching = chat
@@ -958,20 +959,7 @@ fn show_conversation(ui: &mut Ui, app: &mut AppCtx, conv: Conversation) -> bool 
     }
     let _ = composer_state;
 
-    let overlay_open = pane_state.menu.is_some()
-        || pane_state.lightbox.is_some()
-        || pane_state.alt.is_some()
-        || chat.composers.get(&channel).is_some_and(|c| c.alt.is_some())
-        || chat.composers.get(&channel).is_some_and(|c| c.gif_open)
-        || pane_state.picker.is_some()
-        || pane_state.edit_ui.emoji_open
-        || pane_state.confirm_delete.is_some()
-        || chat.composers.get(&channel).is_some_and(|c| c.emoji_open)
-        // A dialog over the page (quick switcher, profile…) owns Esc.
-        || ui.ctx().memory(|m| m.top_modal_layer().is_some())
-        // So does a menu or popover, also one drawn after the page (the
-        // call bar's), as Popover.tsx stops the key on the web.
-        || crate::widgets::popover::any_open(ui.ctx());
+    let overlay_open = overlay_open(ui.ctx(), chat, channel);
     overlays(ui, app, &conv, chat, me);
     // Esc in a voice channel's empty composer goes back to the stage
     // (design review F8): covering it, the chat closes; beside it, the
@@ -1022,6 +1010,73 @@ fn show_conversation(ui: &mut Ui, app: &mut AppCtx, conv: Conversation) -> bool 
         }
     }
     head.close_clicked || leave
+}
+
+/// Whether a menu, picker, dialog or popover of the page or over it is open:
+/// it owns the keys.
+fn overlay_open(ctx: &egui::Context, chat: &ChatState, channel: Uuid) -> bool {
+    let pane = chat.panes.get(&channel);
+    let composer = chat.composers.get(&channel);
+    pane.is_some_and(|p| {
+        p.menu.is_some()
+            || p.lightbox.is_some()
+            || p.alt.is_some()
+            || p.picker.is_some()
+            || p.edit_ui.emoji_open
+            || p.confirm_delete.is_some()
+    }) || composer.is_some_and(|c| c.alt.is_some() || c.gif_open || c.emoji_open)
+        // A dialog over the page (quick switcher, profile…) owns Esc.
+        || ctx.memory(|m| m.top_modal_layer().is_some())
+        // So does a menu or popover, also one drawn after the page (the
+        // call bar's), as Popover.tsx stops the key on the web.
+        || crate::widgets::popover::any_open(ctx)
+}
+
+/// GEL-213: Umschalt+Bild↑ to the first unread message, Umschalt+Bild↓ and
+/// Strg+Ende to the newest (`pane::conversation_key`), from a reply's
+/// context too; not under an overlay, nor over the search hits.
+fn conversation_keys(ui: &Ui, chat: &mut ChatState, channel: Uuid) {
+    let now = ui.input(|i| i.time);
+    let searching = chat
+        .searches
+        .get_mut(&channel)
+        .is_some_and(|s| s.active(now));
+    if searching || overlay_open(ui.ctx(), chat, channel) {
+        return;
+    }
+    let focus = match ui.memory(|m| m.focused()) {
+        Some(id) if egui::TextEdit::load_state(ui.ctx(), id).is_some() => {
+            let empty = if id == composer::edit_id(channel) {
+                chat.composers
+                    .get(&channel)
+                    .is_none_or(|c| c.draft.is_empty())
+            } else if id == header::search_id(channel) {
+                chat.searches
+                    .get(&channel)
+                    .is_none_or(|s| s.text.is_empty())
+            } else {
+                false
+            };
+            if empty {
+                pane::Focus::EmptyField
+            } else {
+                pane::Focus::TextField
+            }
+        }
+        _ => pane::Focus::Elsewhere,
+    };
+    let Some(jump) = ui
+        .ctx()
+        .input_mut(|i| pane::take_conversation_key(i, focus))
+    else {
+        return;
+    };
+    chat.contexts.remove(&channel);
+    let pane = chat.panes.entry(channel).or_default();
+    match jump {
+        pane::Jump::FirstUnread => pane.to_unread = true,
+        pane::Jump::Latest => pane.go_latest(),
+    }
 }
 
 /// Consumes `key` pressed without any modifier. egui's `consume_key`
