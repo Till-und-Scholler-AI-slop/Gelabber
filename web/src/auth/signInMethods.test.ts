@@ -87,6 +87,7 @@ describe("whether a step wants a fresh sign-in before anything is typed", () => 
     id: `00000000-0000-0000-0000-00000000000${current ? 1 : 2}`,
     client: "firefox",
     os: "linux",
+    version: null,
     created_at: new Date(NOW - minutesAgo * 60_000).toISOString(),
     last_used_at: new Date(NOW).toISOString(),
     current,

@@ -29,7 +29,7 @@ import {
   useAccountPanel,
 } from "./accountMenu.ts";
 import { GearIcon } from "./Icons.tsx";
-import { logOut } from "./logout.ts";
+import { logOut } from "./logout.tsx";
 import { PresenceAvatar } from "./PresenceAvatar.tsx";
 import { PresenceModeMenu } from "./PresenceModeMenu.tsx";
 import { Button } from "./ui/Button.tsx";
@@ -270,7 +270,7 @@ export function AccountMenu({
       <button
         type="button"
         role="menuitem"
-        className="shell-menu-item"
+        className="shell-menu-item is-danger"
         onClick={async () => {
           onDone();
           if (await logOut()) void navigate({ to: "/login" });

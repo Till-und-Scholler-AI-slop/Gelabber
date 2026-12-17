@@ -51,6 +51,7 @@ const signedIn = (minutes: number): DeviceSession[] => [
     id: "00000000-0000-0000-0000-0000000000a1",
     client: "chrome",
     os: "linux",
+    version: null,
     created_at: new Date(Date.now() - minutes * 60_000).toISOString(),
     last_used_at: new Date().toISOString(),
     current: true,

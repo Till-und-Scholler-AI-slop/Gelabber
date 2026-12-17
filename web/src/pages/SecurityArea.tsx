@@ -38,8 +38,8 @@ import {
 } from "../auth/rules.ts";
 import {
   deviceLabel,
-  lastActiveLabel,
   failsInDialog,
+  sessionLine,
   sessionsKey,
   signOutDevices,
   signOutHere,
@@ -871,7 +871,7 @@ function ThisDeviceRow({ session }: { session: DeviceSession }) {
     <ActionRow
       title={deviceLabel(session)}
       badge={<Badge tone="accent">{t("devices.current")}</Badge>}
-      hint={lastActiveLabel(session)}
+      hint={sessionLine(session)}
       status={status}
       action={(describedBy) => (
         <Button
@@ -912,7 +912,7 @@ export function OtherDeviceRow({
       userId={userId}
       target={session}
       title={label}
-      hint={lastActiveLabel(session)}
+      hint={sessionLine(session)}
       buttonLabel={t("devices.signOut")}
       dialogTitle={t("devices.one.title", { device: label })}
       failedMessage={t("devices.one.failed")}

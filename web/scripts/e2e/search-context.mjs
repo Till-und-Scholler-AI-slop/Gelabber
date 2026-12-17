@@ -730,6 +730,10 @@ try {
           await member.page
             .getByRole("menuitem", { name: "Abmelden", exact: true })
             .click();
+          await member.page
+            .getByRole("alertdialog", { name: "Von Gelabber abmelden?" })
+            .getByRole("button", { name: "Abmelden", exact: true })
+            .click();
           await member.page.waitForURL((url) => url.pathname === "/login");
         })(),
       ]);
