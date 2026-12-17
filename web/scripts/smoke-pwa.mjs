@@ -135,9 +135,17 @@ async function contextFor(
                 ? { hide_content: false }
                 : path === "/api/me/themes"
                   ? themes
-                  : /^\/api\/channels\/[^/]+\/messages$/.test(path)
-                    ? { messages: [], has_more: false }
-                    : (dms.find((row) => path === `/api/dms/${row.id}`) ?? {});
+                  : path === "/api/me/operator-messages"
+                    ? {
+                        instance: origin.host,
+                        contact: null,
+                        unread: 0,
+                        messages: [],
+                      }
+                    : /^\/api\/channels\/[^/]+\/messages$/.test(path)
+                      ? { messages: [], has_more: false }
+                      : (dms.find((row) => path === `/api/dms/${row.id}`) ??
+                        {});
     await route.fulfill({
       status: 200,
       contentType: "application/json",
