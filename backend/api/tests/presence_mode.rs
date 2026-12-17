@@ -567,6 +567,34 @@ async fn a_socket_does_not_skip_a_check_still_under_way(pool: PgPool) {
     let _ = &mut owner;
 }
 
+/// The lengths a mute offers (GEL-199), and the ones older apps send.
+#[sqlx::test]
+async fn every_offered_duration_sets_its_end(pool: PgPool) {
+    let World { mut member, .. } = setup(pool).await;
+    for (duration, minutes) in [
+        ("15m", 15),
+        ("1h", 60),
+        ("3h", 180),
+        ("8h", 480),
+        ("24h", 1440),
+        ("3d", 4320),
+    ] {
+        let before = chrono::Utc::now();
+        let saved = set_mode(&mut member, json!({ "mode": "dnd", "duration": duration })).await;
+        let until = chrono::DateTime::parse_from_rfc3339(saved["until"].as_str().expect("an end"))
+            .expect("a time")
+            .with_timezone(&chrono::Utc);
+        let expected = before + chrono::Duration::minutes(minutes);
+        let off = (until - expected).num_seconds();
+        assert!(
+            (0..60).contains(&off),
+            "{duration}: ends {until}, expected {expected}"
+        );
+    }
+    let saved = set_mode(&mut member, json!({ "mode": "dnd", "duration": "forever" })).await;
+    assert_eq!(saved, json!({ "mode": "dnd", "until": null }));
+}
+
 #[sqlx::test]
 async fn a_bad_mode_or_duration_is_refused(pool: PgPool) {
     let World { mut member, .. } = setup(pool).await;

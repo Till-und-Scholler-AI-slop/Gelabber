@@ -878,6 +878,11 @@ pub struct ReadSync {
     pub latest_order: Option<i64>,
     pub unread_count: i64,
     pub mention_count: i64,
+    /// The position went back (GEL-225: marked unread, or a read undone):
+    /// clients take it as is instead of only moving forward. Absent when
+    /// false; older clients ignore it until their next unread snapshot.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub rewound: bool,
 }
 
 impl ServerFrame {

@@ -98,6 +98,27 @@ describe("shell shortcuts", () => {
     ).toBeNull();
   });
 
+  // GEL-221.
+  it("opens the inbox with Strg+I or ⌘+I, as the sheet lists it", () => {
+    expect(shellShortcut(keys("i", { ctrlKey: true }))).toEqual({
+      kind: "inbox",
+    });
+    expect(shellShortcut(keys("I", { metaKey: true }))).toEqual({
+      kind: "inbox",
+    });
+    expect(shellShortcut(keys("i"))).toBeNull();
+    expect(shellShortcut(keys("i", { ctrlKey: true, shiftKey: true }))).toBe(
+      null,
+    );
+    expect(shellShortcut(keys("i", { ctrlKey: true, altKey: true }))).toBe(
+      null,
+    );
+    const row = shortcutGroups(true)[0]?.shortcuts.find(
+      (entry) => entry.label === "Posteingang öffnen",
+    );
+    expect(row?.keys).toEqual(["⌘", "I"]);
+  });
+
   it("leaves a second Strg+F to the browser's page search", () => {
     const outside = { modal: false, inSearch: false };
     expect(searchKey(keys("f", { ctrlKey: true }), outside)).toBe(true);

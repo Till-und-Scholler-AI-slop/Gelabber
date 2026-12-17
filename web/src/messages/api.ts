@@ -1,5 +1,5 @@
 import { ApiError, api, timeoutSignal } from "../api/client.ts";
-import { isMessage, whole, wholePage } from "../api/wire.ts";
+import { isMessage, whole, wholeMentionPage, wholePage } from "../api/wire.ts";
 import type { GifPick } from "../gifs/api.ts";
 import { translate } from "../i18n/catalog.ts";
 import { chat } from "../i18n/catalogs/chat.ts";
@@ -31,6 +31,21 @@ export const listMessages = (
   api<unknown>(`/channels/${channelId}/messages${query(params)}`, {
     signal,
   }).then(wholePage);
+
+/** The account's mentions across servers and direct messages, newest
+ *  first; `before` pages below a message's `created_order` (GEL-221). */
+export const listMentions = (
+  params: { before?: number; limit?: number },
+  signal?: AbortSignal,
+) => {
+  const search = new URLSearchParams();
+  if (params.before !== undefined) search.set("before", String(params.before));
+  if (params.limit !== undefined) search.set("limit", String(params.limit));
+  const encoded = search.toString();
+  return api<unknown>(`/me/mentions${encoded ? `?${encoded}` : ""}`, {
+    signal,
+  }).then(wholeMentionPage);
+};
 
 export const createMessage = (
   channelId: string,

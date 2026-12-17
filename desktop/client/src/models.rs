@@ -1834,6 +1834,27 @@ pub struct MessageContext {
     pub after: String,
 }
 
+/// One entry of `GET /api/me/mentions` (GEL-221): a message that mentions
+/// the account, with where it was written. A DM has no server and its
+/// `channel_kind` is `dm`.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct InboxMention {
+    pub message: Message,
+    pub server_id: Option<Uuid>,
+    pub server_name: Option<String>,
+    pub channel_name: Option<String>,
+    pub channel_kind: ChannelKind,
+}
+
+/// `GET /api/me/mentions`: newest first; the next page is asked for
+/// `before` the last entry's `created_order`.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct MentionPage {
+    #[serde(deserialize_with = "lenient_list")]
+    pub mentions: Vec<InboxMention>,
+    pub has_more: bool,
+}
+
 /// `POST /api/channels/{id}/messages`. A GIF goes alone: empty content and
 /// no attachments.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -1971,12 +1992,13 @@ impl ReadState {
     }
 
     /// Takes a pushed read position unless it is behind ours (the web's
-    /// `applyReadSync`). `Some(true)` = taken, but our row counted messages
-    /// the push did not know yet, so the counts must be fetched again.
+    /// `applyReadSync`); a `rewound` one is taken as it is (GEL-225).
+    /// `Some(true)` = taken, but our row counted messages the push did not
+    /// know yet, so the counts must be fetched again.
     pub fn apply_sync(&mut self, sync: &ReadSync) -> Option<bool> {
         let incoming = (sync.membership_at, sync.read_order, sync.latest_order);
         let current = (self.membership_at, self.read_order, self.latest_order);
-        if incoming < current {
+        if incoming < current && !sync.rewound {
             return None;
         }
         let recount = self.latest_order > sync.latest_order;
@@ -2021,6 +2043,10 @@ pub struct ReadSync {
     pub latest_order: Option<i64>,
     pub unread_count: i64,
     pub mention_count: i64,
+    /// Set back on purpose ("Als ungelesen markieren", an undo; GEL-225):
+    /// it may be behind the position held here. Absent means false.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub rewound: bool,
 }
 
 /// Who announces the account's messages, as the gateway's `nf` last said
@@ -2038,6 +2064,14 @@ pub struct Notifiers {
 pub enum ReadScope {
     All,
     Dms,
+}
+
+/// A read position to put back (`PUT /messages/read-restore`, GEL-225):
+/// the newest message up to `read_order`, `None` for no position.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+pub struct ReadPosition {
+    pub channel_id: Uuid,
+    pub read_order: Option<i64>,
 }
 
 /// What "Als gelesen markieren" marks: one conversation, a server's
@@ -3028,28 +3062,50 @@ impl PresenceMode {
 /// How long a manual mode lasts.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum ModeDuration {
+    #[serde(rename = "15m")]
+    QuarterHour,
     #[serde(rename = "1h")]
     Hour,
+    #[serde(rename = "3h")]
+    ThreeHours,
     #[serde(rename = "8h")]
     EightHours,
     #[serde(rename = "24h")]
     Day,
+    #[serde(rename = "3d")]
+    ThreeDays,
     #[serde(rename = "forever")]
     Forever,
 }
 
 impl ModeDuration {
-    pub const ALL: [Self; 4] = [Self::Hour, Self::EightHours, Self::Day, Self::Forever];
+    /// The lengths a mute offers (GEL-199), in its order.
+    pub const ALL: [Self; 7] = [
+        Self::QuarterHour,
+        Self::Hour,
+        Self::ThreeHours,
+        Self::EightHours,
+        Self::Day,
+        Self::ThreeDays,
+        Self::Forever,
+    ];
+
+    /// How many minutes it lasts; none until changed.
+    pub const fn minutes(self) -> Option<i64> {
+        Some(match self {
+            Self::QuarterHour => 15,
+            Self::Hour => 60,
+            Self::ThreeHours => 3 * 60,
+            Self::EightHours => 8 * 60,
+            Self::Day => 24 * 60,
+            Self::ThreeDays => 3 * 24 * 60,
+            Self::Forever => return None,
+        })
+    }
 
     /// Its end from `now`; none until changed.
     pub fn until(self, now: DateTime<Utc>) -> Option<DateTime<Utc>> {
-        let hours = match self {
-            Self::Hour => 1,
-            Self::EightHours => 8,
-            Self::Day => 24,
-            Self::Forever => return None,
-        };
-        Some(now + chrono::Duration::hours(hours))
+        Some(now + chrono::Duration::minutes(self.minutes()?))
     }
 }
 

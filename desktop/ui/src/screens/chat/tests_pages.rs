@@ -684,6 +684,110 @@ fn the_editors_emoji_button_opens_the_picker() {
     assert_eq!(reads(), before);
 }
 
+/// GEL-225: "Als ungelesen markieren" moves the read position to just
+/// before the message, shows "Neu" there and keeps the list from marking
+/// the conversation read while it stays at the end, also when a new
+/// message arrives; Esc marks it read. Opened again after another
+/// conversation, it marks itself read.
+#[test]
+fn mark_unread_holds_the_lists_own_mark_read() {
+    use crate::app::testkit::{ALLGEMEIN, HOME, wait_until_idle};
+    let _config = TempConfig::new("mark-unread");
+    // The read position, as the server holds it.
+    let read = std::sync::Arc::new(parking_lot::Mutex::new(3));
+    let held = read.clone();
+    let api = FakeApi::with_gateway(true, move |method, path, body| {
+        let row = |read: i64| {
+            Reply::json(json!({
+                "channel_id": ALLGEMEIN, "server_id": HOME,
+                "read_message_id": format!("00000000-0000-4000-8000-0000000001{read:02}"),
+                "read_at": "2026-11-05T17:00:00Z", "read_order": read,
+                "membership_at": "2026-01-01T00:00:00Z", "latest_order": 3,
+                "unread_count": 3 - read, "mention_count": 0,
+            }))
+        };
+        match (method, path) {
+            ("GET", p) if p == format!("/channels/{ALLGEMEIN}/messages") => {
+                Some(Reply::json(json!({
+                    "messages": [
+                        history_message(1, "Wer kommt heute?"),
+                        history_message(2, "Ich bringe Chips mit."),
+                        history_message(3, "Bis später!"),
+                    ],
+                    "has_more": false
+                })))
+            }
+            ("GET", "/messages/unread") => Some(Reply::json(json!([row(*held.lock()).body]))),
+            ("PUT", p) if p == format!("/channels/{ALLGEMEIN}/unread") => {
+                assert!(
+                    body.contains("00000000-0000-4000-8000-000000000102"),
+                    "{body}"
+                );
+                *held.lock() = 1;
+                Some(row(1))
+            }
+            ("PUT", p) if p == format!("/channels/{ALLGEMEIN}/read") => {
+                *held.lock() = 3;
+                Some(row(3))
+            }
+            _ => workspace(method, path),
+        }
+    });
+    let mut harness = open_live(&api);
+    wait_for_label(&mut harness, "Ich bringe Chips mit.");
+    harness.run_steps(4);
+    let mark = format!("PUT /channels/{ALLGEMEIN}/read");
+    let marks = || api.seen.lock().iter().filter(|r| **r == mark).count();
+    wait_until_idle(&mut harness);
+    let before = marks();
+
+    harness
+        .get_by_label("Ich bringe Chips mit.")
+        .click_secondary();
+    wait_for_label(&mut harness, "Als ungelesen markieren");
+    click(&mut harness, "Als ungelesen markieren");
+    wait_for(&mut harness, "the request", |_| {
+        api.saw(&format!("PUT /channels/{ALLGEMEIN}/unread"))
+    });
+    wait_for_label(&mut harness, "Neue Nachrichten");
+    let top = |h: &egui_kittest::Harness<'_, crate::setup::Launcher>, label: &str| {
+        h.get_by_label(label).rect().top()
+    };
+    assert!(top(&harness, "Neue Nachrichten") > top(&harness, "Wer kommt heute?"));
+    assert!(top(&harness, "Neue Nachrichten") < top(&harness, "Ich bringe Chips mit."));
+    // Still at the end, far past two seconds, and a new message: nothing
+    // marks it read.
+    api.gateway
+        .push(created_event(1, &history_message(4, "Noch jemand dabei?")));
+    wait_for_label(&mut harness, "Noch jemand dabei?");
+    harness.run_steps(40);
+    wait_until_idle(&mut harness);
+    assert_eq!(marks(), before);
+    assert_eq!(*read.lock(), 1);
+
+    // Esc marks it read; the hold is over.
+    harness.key_press(egui::Key::Escape);
+    wait_for(&mut harness, "Esc's mark", |_| *read.lock() == 3);
+
+    // Unread again, then away to #musik and back: it marks itself read.
+    harness
+        .get_by_label("Ich bringe Chips mit.")
+        .click_secondary();
+    wait_for_label(&mut harness, "Als ungelesen markieren");
+    click(&mut harness, "Als ungelesen markieren");
+    wait_for(&mut harness, "the second request", |_| *read.lock() == 1);
+    wait_until_idle(&mut harness);
+    let before = marks();
+    let musik = "00000000-0000-4000-8000-0000000000c4";
+    let nav = |h: &mut egui_kittest::Harness<'_, crate::setup::Launcher>, path: &str| {
+        h.state_mut().app().expect("the app").navigate(path);
+    };
+    nav(&mut harness, &format!("/s/{HOME}/c/{musik}"));
+    harness.run_steps(4);
+    nav(&mut harness, &format!("/s/{HOME}/c/{ALLGEMEIN}"));
+    wait_for(&mut harness, "the list's own mark", |_| marks() > before);
+}
+
 #[test]
 fn menu_entries_follow_what_was_clicked() {
     use super::{MenuEntry::*, MenuRights, menu_entries, row};
@@ -764,6 +868,17 @@ fn menu_entries_follow_what_was_clicked() {
     assert_eq!(
         menu_entries(&on(None, Some("Plan")), text),
         [CopySelection, CopyText, CopyMessageLink]
+    );
+    // "Als ungelesen markieren" after the message's link (GEL-225).
+    assert_eq!(
+        menu_entries(
+            &on(None, None),
+            MenuRights {
+                mark_unread: true,
+                ..theirs
+            }
+        ),
+        [Reply, CopyText, CopyMessageLink, MarkUnread, Report]
     );
 }
 

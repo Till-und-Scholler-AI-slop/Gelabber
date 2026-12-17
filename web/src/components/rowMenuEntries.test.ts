@@ -19,11 +19,14 @@ function actions(
     own: { level: null, muted: false, muted_until: null },
     inherited: "mentions",
     isLevel: (level: NotifyLevel | null) => level === null,
-    markRead: vi.fn(() => Promise.resolve()),
+    markRead: vi.fn(() => Promise.resolve(() => Promise.resolve())),
     mute: vi.fn(() => Promise.resolve()),
     unmute: vi.fn(() => Promise.resolve()),
     setLevel: vi.fn(() => Promise.resolve()),
     restore: vi.fn(() => Promise.resolve()),
+    mutedServer: null,
+    unmuteServer: vi.fn(() => Promise.resolve()),
+    restoreServer: vi.fn(() => Promise.resolve()),
     openSettings: vi.fn(),
     ...over,
   };
@@ -58,7 +61,7 @@ describe("row menu entries", () => {
   it("offers a channel: read, mute, its level as the server's or its own, the dialog", () => {
     expect(outline(notificationEntries(channel, actions(), noReport))).toEqual([
       "Als gelesen markieren",
-      "Stummschalten ▸ 15 Minuten | 1 Stunde | 8 Stunden | 24 Stunden | Bis ich es wieder einschalte",
+      "Stummschalten ▸ 15 Minuten | 1 Stunde | 3 Stunden | 8 Stunden | 24 Stunden | 3 Tage | Bis ich es wieder einschalte",
       "Benachrichtigen bei [Wie der Server (Nur @Erwähnungen)] ▸ (•) Wie der Server (Nur @Erwähnungen) | ( ) Alle Nachrichten | ( ) Nur @Erwähnungen | ( ) Nichts",
       "Benachrichtigungseinstellungen…",
     ]);
@@ -134,7 +137,7 @@ describe("row menu entries", () => {
     const dm = { scope: "channel" as const, id: "d1", name: "Jonas", dm: true };
     expect(outline(notificationEntries(dm, actions(), noReport))).toEqual([
       "Als gelesen markieren",
-      "Stummschalten ▸ 15 Minuten | 1 Stunde | 8 Stunden | 24 Stunden | Bis ich es wieder einschalte",
+      "Stummschalten ▸ 15 Minuten | 1 Stunde | 3 Stunden | 8 Stunden | 24 Stunden | 3 Tage | Bis ich es wieder einschalte",
       "Benachrichtigungseinstellungen…",
     ]);
     const all = { ...dm, id: "dms", name: "Direktnachrichten", allDms: true };
@@ -170,6 +173,49 @@ describe("row menu entries", () => {
     expect(muted.unmute).toHaveBeenCalled();
   });
 
+  // GEL-199: muting the channel too would change nothing you notice.
+  it("offers a channel muted through its server to unmute the server", () => {
+    const given = actions({
+      mutedServer: {
+        name: "Wohnzimmer",
+        own: { level: "mentions", muted: true, muted_until: null },
+      },
+    });
+    const entries = notificationEntries(channel, given, noReport);
+    expect(outline(entries)).toEqual([
+      "Als gelesen markieren",
+      "Server-Stummschaltung aufheben",
+      "Benachrichtigen bei [Wie der Server (Nur @Erwähnungen)] ▸ (•) Wie der Server (Nur @Erwähnungen) | ( ) Alle Nachrichten | ( ) Nur @Erwähnungen | ( ) Nichts",
+      "Benachrichtigungseinstellungen…",
+    ]);
+    const unmute = entries[1];
+    if (unmute?.kind !== "item") throw new Error("an item expected");
+    expect(unmute.hint).toBe("Stumm über Wohnzimmer");
+    expect(unmute.icon).toBe("bell-off");
+    unmute.onSelect();
+    expect(given.unmuteServer).toHaveBeenCalledOnce();
+    expect(given.mute).not.toHaveBeenCalled();
+    // A channel muted itself keeps its own entry.
+    const own = actions({
+      muted: true,
+      own: { level: null, muted: true, muted_until: null },
+      mutedServer: given.mutedServer,
+    });
+    expect(outline(notificationEntries(channel, own, noReport))[1]).toBe(
+      "Stummschaltung aufheben",
+    );
+    setLocale("en", { persist: false });
+    try {
+      const [, english] = notificationEntries(channel, given, noReport);
+      expect(english?.kind === "item" && english.label).toBe("Unmute server");
+      expect(english?.kind === "item" && english.hint).toBe(
+        "Muted through Wohnzimmer",
+      );
+    } finally {
+      setLocale("de", { persist: false });
+    }
+  });
+
   it("saves the picked length and level, and reports a failed save", async () => {
     const report = vi.fn();
     const failing = actions({
@@ -187,7 +233,7 @@ describe("row menu entries", () => {
     const hour = mute.entries[1];
     if (hour?.kind === "item") hour.onSelect();
     expect(failing.mute).toHaveBeenCalledWith(60);
-    const forever = mute.entries[4];
+    const forever = mute.entries[6];
     if (forever?.kind === "item") forever.onSelect();
     expect(failing.mute).toHaveBeenLastCalledWith(undefined);
     const nothing = level.entries[3];

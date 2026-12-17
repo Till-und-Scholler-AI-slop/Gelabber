@@ -89,6 +89,7 @@ export function useShellShortcuts({
   channelId,
   dms: onDms,
   onSwitcher,
+  onInbox,
   onHelp,
 }: {
   serverId: string | undefined;
@@ -96,6 +97,8 @@ export function useShellShortcuts({
   /** The direct messages are open. */
   dms: boolean;
   onSwitcher: () => void;
+  /** Strg/⌘+I: open or close the inbox (GEL-221). */
+  onInbox: () => void;
   onHelp: () => void;
 }) {
   const navigate = useNavigate();
@@ -108,6 +111,7 @@ export function useShellShortcuts({
 
   const run = (shortcut: ShellShortcut) => {
     if (shortcut.kind === "switcher") return onSwitcher();
+    if (shortcut.kind === "inbox") return onInbox();
     if (shortcut.kind === "help") return onHelp();
     if (shortcut.kind === "channels") return foldChannelList();
     if (shortcut.kind === "server") {

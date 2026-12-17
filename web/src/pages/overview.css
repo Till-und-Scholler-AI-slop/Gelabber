@@ -521,8 +521,15 @@
   color: var(--lr-text);
 }
 .overview-cards__hidden {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  align-self: flex-start;
   color: var(--lr-muted);
   font: 500 13px / 1.4 var(--lr-font);
+}
+.overview-cards__hidden:hover {
+  color: var(--lr-accent-text);
 }
 /* A message as in the chat; one that mentions me in the chat's colours. */
 .overview-message {

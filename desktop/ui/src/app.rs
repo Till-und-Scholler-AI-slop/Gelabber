@@ -453,15 +453,18 @@ impl GelabberApp {
     /// The toasts, with the notices queued on the context since the last
     /// pass: where a save went or why not, a link the system could not
     /// open. A toast's action opens its page ("Ansehen"), leaves the call
-    /// ("Verlassen") or undoes a menu's notification change
+    /// ("Verlassen") or undoes a notification change or a mark read
     /// ("Rückgängig").
     fn show_toasts(&mut self, ui: &mut Ui) {
         self.toasts.take_queued(ui.ctx());
         match self.toasts.show(ui, !is_workspace(self.nav.route())) {
             Some(crate::toasts::Acted::Open(href)) => self.nav.navigate(&href),
             Some(crate::toasts::Acted::LeaveCall) => self.call.leave(),
-            Some(crate::toasts::Acted::Undo(before)) => {
+            Some(crate::toasts::Acted::Undo(gelabber_client::Undo::Notifications(before))) => {
                 screens::shell::overlays::notify::undo(&self.client, &before)
+            }
+            Some(crate::toasts::Acted::Undo(gelabber_client::Undo::Read(positions))) => {
+                self.client.restore_read(&positions)
             }
             None => {}
         }

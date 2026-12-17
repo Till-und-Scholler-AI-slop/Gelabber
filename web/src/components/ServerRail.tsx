@@ -56,6 +56,7 @@ import {
   ArrowDownIcon,
   ChatIcon,
   CompassIcon,
+  InboxIcon,
   LiveIcon,
   PlusIcon,
   SpeakerIcon,
@@ -65,9 +66,13 @@ import { Avatar } from "./Avatar.tsx";
 import { ServerIconFace } from "./ServerIcon.tsx";
 import { tileInitials, tileTint } from "./initials.ts";
 import { useNavigationDrawer } from "./navigationDrawer.ts";
+import { toggleInbox } from "./inboxView.ts";
+import { isMac, keyNames } from "./shellShortcuts.ts";
 import { InviteDialog } from "./InviteDialog.tsx";
 import { outOfView } from "./railEdges.ts";
 import { NotificationRowMenu } from "./RowMenu.tsx";
+import { useMarkEverythingRead } from "./confirmedActions.ts";
+import { notifyError } from "./toasts.ts";
 import { serverEntries } from "./rowMenuEntries.ts";
 import { LIST_ROW, ROW_ITEM, listStop, moveWithinList } from "./rowKeys.ts";
 import { useRowMenu } from "./rowMenuTrigger.ts";
@@ -194,9 +199,10 @@ function useRailTip<T>(of?: RailTips) {
  * The rail's tooltip for a control that has only a name, the DM button,
  * "Server hinzufügen" and "Entdecken" (GEL-508): as on the tiles, not the
  * browser's `title`. `bind(name)` goes on the control, `node` beside it;
- * `of` for the rail itself, which holds what its tooltips share.
+ * `of` for the rail itself, which holds what its tooltips share. `keys`:
+ * the control's shortcut, muted under its name.
  */
-function useNameTip(of?: RailTips) {
+function useNameTip(of?: RailTips, keys?: string) {
   const { tip, show, hide } = useRailTip<string>(of);
   const bind = (name: string) => ({
     onPointerEnter: (event: PointerEvent<HTMLElement>) => {
@@ -219,6 +225,7 @@ function useNameTip(of?: RailTips) {
       style={{ top: tip.top, left: tip.left }}
     >
       <strong>{tip.about}</strong>
+      {keys ? <span>{keys}</span> : null}
     </div>
   ) : null;
   return { bind, node, hide };
@@ -249,6 +256,7 @@ export function ServerRail({
     <RailTipsContext value={tips}>
       <nav aria-label={t("rail.label")} className="server-rail">
         <HomeTile active={dmActive} except={onRail} linkRef={home} />
+        <InboxTile />
         <UnreadDms dms={unreadDms} home={home} />
         {isPending ? (
           <RailPlaceholder />
@@ -275,6 +283,33 @@ export function ServerRail({
         <AddServerDialog open={adding} onClose={() => setAdding(false)} />
       </nav>
     </RailTipsContext>
+  );
+}
+
+/** The inbox (GEL-221), under the direct messages: Strg/⌘+I opens it too,
+ * and its tooltip says so. */
+function InboxTile() {
+  const t = useT(shell);
+  const mac = isMac();
+  const tip = useNameTip(undefined, mac ? "⌘I" : `${keyNames(false).mod}+I`);
+  return (
+    <div className="server-inbox-tile">
+      <button
+        type="button"
+        className="server-inbox-button"
+        aria-label={t("inbox.title")}
+        aria-haspopup="dialog"
+        aria-keyshortcuts={mac ? "Meta+I" : "Control+I"}
+        onClick={() => {
+          tip.hide("once");
+          toggleInbox();
+        }}
+        {...tip.bind(t("inbox.title"))}
+      >
+        <InboxIcon size={22} />
+      </button>
+      {tip.node}
+    </div>
   );
 }
 
@@ -517,8 +552,10 @@ function HomeTile({
   // Its name in the rail's tooltip, as the tiles' (GEL-508).
   const tip = useNameTip();
   const tipEvents = tip.bind(t("rail.dms"));
-  // Its menu marks every conversation read; it takes the tooltip's place.
+  // Its menu marks every direct message read, or everything (GEL-225); it
+  // takes the tooltip's place.
   const menu = useRowMenu(() => tip.hide("once"));
+  const everything = useMarkEverythingRead();
   const {
     onPointerLeave: endHold,
     onKeyDown: menuKey,
@@ -585,6 +622,20 @@ function HomeTile({
           }}
           anchor={menu.anchor}
           onClose={menu.close}
+          extra={[
+            {
+              kind: "item",
+              label: t("rowMenu.markEverythingRead"),
+              icon: "check-check",
+              disabled: !everything.unread,
+              onSelect: () =>
+                void everything
+                  .markRead()
+                  .catch((error) =>
+                    notifyError(error, t("rowMenu.notMarkedRead")),
+                  ),
+            },
+          ]}
         />
       ) : null}
     </div>

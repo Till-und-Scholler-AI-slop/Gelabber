@@ -10,6 +10,12 @@ use uuid::Uuid;
 use crate::http::{ApiError, Http, encode_component, query};
 use crate::models::*;
 
+/// The positions one `PUT /messages/read-restore` takes.
+pub const READ_RESTORE_MAX: usize = 500;
+
+/// The mentions one `GET /me/mentions` page holds (the route's default).
+pub const MENTIONS_PAGE: u32 = 30;
+
 type Result<T> = std::result::Result<T, ApiError>;
 
 /// The body of a kick or a ban.
@@ -1131,6 +1137,28 @@ impl Http {
             .map(|Lenient(v)| v)
     }
 
+    /// Sets the read position to just before `message` (GEL-225).
+    pub async fn mark_unread(&self, channel: Uuid, message: Uuid) -> Result<ReadState> {
+        self.send(
+            Method::PUT,
+            &format!("/channels/{channel}/unread"),
+            &json!({"message_id": message}),
+        )
+        .await
+    }
+
+    /// Puts read positions back, at most [`READ_RESTORE_MAX`]: the rows
+    /// that changed (GEL-225).
+    pub async fn restore_read(&self, positions: &[ReadPosition]) -> Result<Vec<ReadState>> {
+        self.send(
+            Method::PUT,
+            "/messages/read-restore",
+            &json!({"positions": positions}),
+        )
+        .await
+        .map(|Lenient(v)| v)
+    }
+
     // --------------------------------------------- notification settings
 
     pub async fn notification_settings(&self) -> Result<Vec<NotificationSetting>> {
@@ -1443,6 +1471,17 @@ impl Http {
             Err(error) if error.status() == Some(404) => Ok(None),
             Err(error) => Err(error),
         }
+    }
+
+    /// `GET /api/me/mentions` (GEL-221): the messages that mention the
+    /// account, newest first, across servers and DMs; the next page
+    /// `before` the last entry's `created_order`.
+    pub async fn mentions(&self, before: Option<i64>) -> Result<MentionPage> {
+        let qs = query(&[
+            ("before", before.map(|b| b.to_string())),
+            ("limit", Some(MENTIONS_PAGE.to_string())),
+        ]);
+        self.get(&format!("/me/mentions{qs}")).await
     }
 
     /// `PUT /api/me/operator-messages/read` (GEL-191): all of them read.

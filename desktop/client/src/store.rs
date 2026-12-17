@@ -5,6 +5,7 @@
 mod badges;
 mod history;
 mod live;
+mod mentions;
 mod operator;
 mod outgoing;
 mod presence;
@@ -14,6 +15,7 @@ mod voice;
 
 pub use history::{ChannelMessages, excerpt};
 pub use live::{LIVE_NOTICE_COOLDOWN_MS, LIVE_ROSTER_GRACE_MS, LiveStart, LiveStarts};
+pub use mentions::{MentionRead, Mentions};
 pub use operator::OperatorArrival;
 pub use outgoing::{
     OutgoingFile, PendingMessage, SendError, SendStage, SendStatus, StoredSend, UploadState,
@@ -115,6 +117,7 @@ pub fn failure_text(op: &str) -> Option<&'static str> {
         // A row menu's choices; the dialog shows its own failure.
         "notify_menu" => shell::row_menu_not_saved(),
         "read" | "read_all" => shell::row_menu_not_marked_read(),
+        "unread" | "read_restore" => chat::pane_read_not_saved(),
         "presence_mode" => shell::presence_mode_not_saved(),
         _ => return None,
     })
@@ -198,6 +201,16 @@ pub struct VoiceSelf {
     pub deafened: bool,
 }
 
+/// What a notice's "Rückgängig" puts back.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Undo {
+    /// A row menu's notification change (GEL-195): the target's own
+    /// setting before it.
+    Notifications(NotificationSetting),
+    /// A mark read (GEL-225): the read positions it moved away from.
+    Read(Vec<ReadPosition>),
+}
+
 /// A one-off message for a toast.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Notice {
@@ -212,12 +225,11 @@ pub enum Notice {
     Error(String),
     /// An info toast ("Anfrage an Ada gesendet.").
     Info(String),
-    /// A row menu's notification change went through (GEL-195): an info
-    /// toast with "Rückgängig", which saves `before`, the target's own
-    /// setting until then, back.
+    /// A change went through: an info toast with "Rückgängig", which puts
+    /// back what `undo` holds.
     Undoable {
         text: String,
-        before: NotificationSetting,
+        undo: Undo,
     },
     /// An optimistic write the server turned down: `failed` names it
     /// ("Nachricht nicht gelöscht."), the UI adds the error's text, or
@@ -446,6 +458,8 @@ pub struct State {
     /// Bumped by every `oc` and every recovery after a (re)connect: the
     /// operator counts on screen read themselves again (GEL-172).
     pub operator_changes: u64,
+    /// The inbox's mentions (GEL-221), as `/me/mentions` answered.
+    pub mentions: Mentions,
     /// The server as a role would see it (GEL-110), while that preview
     /// runs; never kept, and gone with the account's data.
     pub(crate) preview: Option<Preview>,

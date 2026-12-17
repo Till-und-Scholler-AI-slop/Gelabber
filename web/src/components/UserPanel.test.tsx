@@ -85,7 +85,7 @@ import { logOut } from "./logout.ts";
 import { accountStep } from "./accountKeys.ts";
 import { mayReload } from "./reload.ts";
 import { AccountMenu, UserPanel } from "./UserPanel.tsx";
-import { ownPresence, panelSubtitle } from "./userPresence.ts";
+import { ownPresence, panelSubtitle, presenceLine } from "./userPresence.ts";
 
 const lena = {
   id: "u1",
@@ -132,9 +132,32 @@ describe("logging out", () => {
 
 describe("user panel subtitle", () => {
   it("always says the presence, never 'Dein Profil'", () => {
-    expect(panelSubtitle("o", null)).toBe("Online");
-    expect(panelSubtitle("i", "")).toBe("Abwesend");
-    expect(panelSubtitle("o", "Zocke gerade")).toBe("Online · Zocke gerade");
+    const auto = { mode: "auto" as const, until: null };
+    expect(panelSubtitle(presenceLine("o", auto), null)).toBe("Online");
+    expect(panelSubtitle(presenceLine("i", auto), "")).toBe("Abwesend");
+    expect(panelSubtitle(presenceLine("o", auto), "Zocke gerade")).toBe(
+      "Online · Zocke gerade",
+    );
+  });
+
+  // GEL-199: the bar says until when, not only "Nicht stören".
+  it("names the end of a mode that has one", () => {
+    const now = Date.parse("2026-11-15T15:00:00Z");
+    const dnd = { mode: "dnd" as const, until: "2026-11-15T17:30:00Z" };
+    expect(presenceLine("d", dnd, now)).toMatch(/^Nicht stören bis \d\d:\d\d$/);
+    expect(panelSubtitle(presenceLine("d", dnd, now), "Zocke")).toMatch(
+      /^Nicht stören bis \d\d:\d\d · Zocke$/,
+    );
+    const later = { mode: "dnd" as const, until: "2026-11-18T17:30:00Z" };
+    expect(presenceLine("d", later, now)).toMatch(
+      /^Nicht stören bis \S+, \d\d:\d\d$/,
+    );
+    // Until changed, or an end that passed: the presence alone.
+    expect(presenceLine("d", { mode: "dnd", until: null }, now)).toBe(
+      "Nicht stören",
+    );
+    const over = { mode: "dnd" as const, until: "2026-11-15T14:00:00Z" };
+    expect(presenceLine("o", over, now)).toBe("Online");
   });
 
   it("takes the presence of the server in view, else of any server", () => {

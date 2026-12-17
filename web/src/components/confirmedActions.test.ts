@@ -14,11 +14,14 @@ function actions(
     own: { level: "mentions", muted: false, muted_until: null },
     inherited: "all",
     isLevel: () => false,
-    markRead: vi.fn(() => Promise.resolve()),
+    markRead: vi.fn(() => Promise.resolve(() => Promise.resolve())),
     mute: vi.fn(() => Promise.resolve()),
     unmute: vi.fn(() => Promise.resolve()),
     setLevel: vi.fn(() => Promise.resolve()),
     restore: vi.fn(() => Promise.resolve()),
+    mutedServer: null,
+    unmuteServer: vi.fn(() => Promise.resolve()),
+    restoreServer: vi.fn(() => Promise.resolve()),
     openSettings: vi.fn(),
     ...over,
   };
@@ -81,9 +84,36 @@ describe("a menu's notification change (GEL-195)", () => {
     expect(shown().every((toast) => toast.action === "Rückgängig")).toBe(true);
   });
 
-  it("confirms marking read without Rückgängig", async () => {
+  // GEL-199: a channel muted through its server unmutes the server.
+  it("names the server it unmuted, and Rückgängig mutes it again", async () => {
+    const server = {
+      level: "mentions" as const,
+      muted: true,
+      muted_until: "2026-11-03T14:30:00Z",
+    };
+    const given = actions({
+      mutedServer: { name: "Wohnzimmer", own: server },
+    });
+    await confirmedActions(channel, given).unmuteServer();
+    expect(given.unmuteServer).toHaveBeenCalledOnce();
+    expect(shown()).toEqual([
+      {
+        message: "Stummschaltung für Wohnzimmer aufgehoben",
+        action: "Rückgängig",
+      },
+    ]);
+    useToasts.getState().toasts[0]!.action!.onClick();
+    expect(given.restoreServer).toHaveBeenCalledWith(server);
+    expect(given.restore).not.toHaveBeenCalled();
+  });
+
+  it("confirms marking read, and Rückgängig puts the read positions back (GEL-225)", async () => {
     setLocale("en", { persist: false });
-    await confirmedActions(channel, actions()).markRead();
+    const undo = vi.fn(() => Promise.resolve());
+    await confirmedActions(
+      channel,
+      actions({ markRead: vi.fn(() => Promise.resolve(undo)) }),
+    ).markRead();
     const dms = {
       scope: "channel" as const,
       id: "dms",
@@ -92,9 +122,26 @@ describe("a menu's notification change (GEL-195)", () => {
     };
     await confirmedActions(dms, actions()).markRead();
     expect(shown()).toEqual([
-      { message: "#spiele marked as read", action: undefined },
-      { message: "All direct messages marked as read", action: undefined },
+      { message: "#spiele marked as read", action: "Undo" },
+      { message: "All direct messages marked as read", action: "Undo" },
     ]);
+    useToasts.getState().toasts[0]!.action!.onClick();
+    expect(undo).toHaveBeenCalledOnce();
+  });
+
+  it("says so when putting the read positions back fails", async () => {
+    const undo = vi.fn(() => Promise.reject(new Error("offline")));
+    await confirmedActions(
+      channel,
+      actions({ markRead: vi.fn(() => Promise.resolve(undo)) }),
+    ).markRead();
+    useToasts.getState().toasts[0]!.action!.onClick();
+    await vi.waitFor(() =>
+      expect(useToasts.getState().toasts.map((toast) => toast.tone)).toEqual([
+        "info",
+        "error",
+      ]),
+    );
   });
 
   it("confirms nothing when the save fails", async () => {

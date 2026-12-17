@@ -1,5 +1,5 @@
 //! The server rail (components/ServerRail.tsx, index.css `.server-rail`):
-//! the DM button, the avatars of unread direct messages, one tile per server
+//! the DM button, the inbox button under it (GEL-221), the avatars of unread direct messages, one tile per server
 //! with its edge pill, unread count, call marker and tooltip, the bands at
 //! the list's edges for a mention or a Live out of view (GEL-173), and
 //! under the list a line and the "Server hinzufügen" and "Entdecken" tiles
@@ -31,6 +31,10 @@ const RAIL_DMS_MAX: usize = 5;
 /// The list's padding and half of what a row leaves around its tile: the
 /// first tile starts this far under the top of the scrolled content.
 const LIST_PAD: f32 = 16.0;
+/// The 52px line of the DM button and the inbox button's row under it
+/// (`.server-inbox-tile`: 40px and 4px below): what comes under them
+/// starts this far down.
+const HEADER: f32 = 52.0 + 44.0;
 
 /// A server tile's marker (`railMarker`, voice/railCalls.ts).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -393,6 +397,11 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx, rect: Rect, active: Option<Uuid>, dm_
             None => app.nav.navigate("/d"),
         }
     }
+    inbox_button(
+        ui,
+        &theme,
+        Rect::from_min_size(pos2(home.left(), rect.top() + 52.0), home.size()),
+    );
 
     // Servers: 8px padding, 60px rows; the footer follows the list.
     let own: Option<Uuid> = app
@@ -454,7 +463,7 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx, rect: Rect, active: Option<Uuid>, dm_
     // `.server-rail-dms`: 8px padding and 60px rows as the servers', then a
     // 28px line; the server list starts under it. On a short rail the DMs
     // give way first and scroll, down to one row (`rail_heights`).
-    let header = rect.top() + 52.0;
+    let header = rect.top() + HEADER;
     let dm_content = if unread_dms.is_empty() {
         0.0
     } else {
@@ -1058,6 +1067,29 @@ fn unread_dm_tile(
     response.has_focus() || menu_open
 }
 
+/// The inbox (`InboxTile`, `.server-inbox-button`, GEL-221): a quiet
+/// button like the DM button's, muted at rest; its tooltip names Strg+I.
+fn inbox_button(ui: &mut Ui, theme: &Theme, rect: Rect) {
+    let c = &theme.c;
+    let id = Id::unique("rail-inbox");
+    let response = common::click(ui, rect, id).on_hover_text(shell::rail_inbox_tip());
+    response
+        .widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, shell::inbox_title()));
+    if response.hovered() {
+        common::fill(ui.painter(), rect, theme.radius.md, c.hover);
+    }
+    common::focus_visible(ui, &response, rect, theme.radius.md);
+    let color = if response.hovered() {
+        c.accent_text
+    } else {
+        c.muted
+    };
+    icons::paint_centered(ui.painter(), Icon::Inbox, rect, 22.0, color);
+    if response.clicked() {
+        super::overlays::open_inbox(ui.ctx(), super::overlays::InboxView::Mentions);
+    }
+}
+
 /// "Entdecken" (`DiscoverTile`, `.server-discover-tile`): a tile like a
 /// server's with the compass; while the directory is open selected, in the
 /// accent, with the edge pill.
@@ -1405,6 +1437,7 @@ fn news_pill(painter: &egui::Painter, theme: &Theme, left: f32, center_y: f32) {
 #[cfg(test)]
 mod tests {
 
+    use super::HEADER;
     use crate::app::testkit::{ALLGEMEIN, FakeApi, HOME, Reply, launcher, wait_for, workspace};
     use crate::platform::paths::testing::TempConfig;
     use egui_kittest::kittest::{NodeT, Queryable};
@@ -1436,7 +1469,7 @@ mod tests {
     }
 
     /// An unread DM sits under the DM button as the web's `.server-rail-dms`
-    /// draws it: a 44px avatar 16px under the 52px header line, then the
+    /// draws it: a 44px avatar 16px under the DM and inbox buttons, then the
     /// line, and the servers 16px under it. Its name says who and how many
     /// (GEL-173). A click opens it, and read, it leaves the rail (GEL-65).
     #[test]
@@ -1469,7 +1502,7 @@ mod tests {
         });
         h.run_steps(4);
         let avatar = at_rail(&h).expect("avatar");
-        assert_eq!((avatar.left(), avatar.top()), (10.0, 52.0 + 16.0));
+        assert_eq!((avatar.left(), avatar.top()), (10.0, HEADER + 16.0));
         assert_eq!(avatar.size(), egui::vec2(44.0, 44.0));
         let server = h
             .query_all_by_label("Wohnzimmer")
@@ -1490,7 +1523,7 @@ mod tests {
             .find(|n| n.rect().left() < 64.0)
             .expect("server tile")
             .rect();
-        assert_eq!(server.top(), 52.0 + 16.0, "the servers move up");
+        assert_eq!(server.top(), HEADER + 16.0, "the servers move up");
     }
 
     /// GEL-242: the requests that wait for an answer (incoming friend and
@@ -2252,7 +2285,7 @@ mod tests {
         };
         let foot = 800.0 - (add(&h).top() - 18.0);
         // Room for 40px of list: less than a band and a row.
-        h.set_size(egui::vec2(1280.0, 52.0 + 40.0 + foot));
+        h.set_size(egui::vec2(1280.0, HEADER + 40.0 + foot));
         h.run_steps(2);
         let shown: Vec<bool> = (0..12)
             .map(|_| {
@@ -2261,7 +2294,11 @@ mod tests {
             })
             .collect();
         assert_eq!(shown, [false; 12], "{shown:?}");
-        assert_eq!(add(&h).top() - 18.0 - 52.0, 40.0, "the list keeps its room");
+        assert_eq!(
+            add(&h).top() - 18.0 - HEADER,
+            40.0,
+            "the list keeps its room"
+        );
 
         h.set_size(egui::vec2(1280.0, 800.0));
         wait_for(&mut h, "the pill again", |h| pill(h, BELOW).is_some());
@@ -2339,7 +2376,7 @@ mod tests {
         });
         wait_until_idle(&mut h);
         assert_eq!(place(&h), start - 60.0, "where the wheel left it");
-        assert_eq!(pill(&h, ABOVE).expect("pill").top(), 52.0 + 4.0);
+        assert_eq!(pill(&h, ABOVE).expect("pill").top(), HEADER + 4.0);
     }
 
     /// A mention on a server that scrolled out of view shows as "Neue
@@ -2384,7 +2421,7 @@ mod tests {
         let last = tile_rect(&h, "Server 15").expect("the last tile");
         assert_eq!(last.bottom() + 16.0 + 18.0, add.top(), "{last:?} {add:?}");
         let above = pill(&h, ABOVE).expect("pill");
-        assert_eq!(above.top(), 52.0 + 4.0, "4px under the list's upper edge");
+        assert_eq!(above.top(), HEADER + 4.0, "4px under the list's upper edge");
         let reached = tile_rect(&h, "Server 14").expect("the mentioned tile");
         assert!(
             reached.top() > above.bottom(),

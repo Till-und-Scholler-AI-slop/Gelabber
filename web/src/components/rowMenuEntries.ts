@@ -1,6 +1,7 @@
 // What a navigation row's menu (RowMenu.tsx) offers, as data: the native
 // app lists the same entries (desktop/ui/src/screens/shell/row_menu.rs).
 import type { NotifyLevel } from "../messages/notifyLevel.ts";
+import type { UndoRead } from "../messages/readState.ts";
 import {
   LEVELS,
   MUTES,
@@ -66,20 +67,26 @@ export type NotificationMenuActions = {
   own: Snapshot;
   inherited: NotifyLevel;
   isLevel: (level: NotifyLevel | null) => boolean;
-  markRead: () => Promise<unknown>;
+  /** Resolves to its "Rückgängig". */
+  markRead: () => Promise<UndoRead>;
   mute: (minutes?: number) => Promise<unknown>;
   unmute: () => Promise<unknown>;
   setLevel: (level: NotifyLevel | null) => Promise<unknown>;
   /** Saves a setting as it was before a change. */
   restore: (snapshot: Snapshot) => Promise<unknown>;
+  /** A channel's server while its mute silences the channel (GEL-199):
+   * its name and its setting. */
+  mutedServer: { name: string; own: Snapshot } | null;
+  unmuteServer: () => Promise<unknown>;
+  restoreServer: (snapshot: Snapshot) => Promise<unknown>;
   openSettings: () => void;
 };
 
 /**
  * The notification entries of a server, channel or conversation: mark it
- * read, mute it (or end the mute), its level, and the dialog with all of
- * it. All direct messages together can only be marked read; marking read
- * waits for something unread. `failed`
+ * read, mute it (or end the mute, or that of the channel's server), its
+ * level, and the dialog with all of it. All direct messages together can
+ * only be marked read; marking read waits for something unread. `failed`
  * reports a save that did not go through, naming what did not happen.
  */
 export function notificationEntries(
@@ -120,16 +127,27 @@ export function notificationEntries(
           icon: "bell-off",
           onSelect: () => saving(actions.unmute()),
         }
-      : {
-          kind: "submenu",
-          label: translate(shell, "rowMenu.mute"),
-          icon: "bell-off",
-          entries: MUTES.map((mute) => ({
+      : actions.mutedServer
+        ? // Muting the channel too would change nothing you notice.
+          {
             kind: "item",
-            label: mute.label,
-            onSelect: () => saving(actions.mute(mute.minutes)),
-          })),
-        },
+            label: translate(shell, "rowMenu.unmuteServer"),
+            hint: translate(shell, "rowMenu.mutedThrough", {
+              server: actions.mutedServer.name,
+            }),
+            icon: "bell-off",
+            onSelect: () => saving(actions.unmuteServer()),
+          }
+        : {
+            kind: "submenu",
+            label: translate(shell, "rowMenu.mute"),
+            icon: "bell-off",
+            entries: MUTES.map((mute) => ({
+              kind: "item",
+              label: mute.label,
+              onSelect: () => saving(actions.mute(mute.minutes)),
+            })),
+          },
   );
   // A conversation has no level of its own: every message is for you.
   if (!target.dm)

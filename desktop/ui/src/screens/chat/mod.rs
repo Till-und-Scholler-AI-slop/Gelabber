@@ -13,6 +13,7 @@ mod emoji_usage;
 mod files;
 mod gif;
 mod header;
+mod hold;
 mod invite_card;
 pub(crate) use header::members_toggle;
 mod list_keys;
@@ -883,7 +884,12 @@ fn show_conversation(ui: &mut Ui, app: &mut AppCtx, conv: Conversation) -> bool 
                     client.mark_read(channel);
                 }
             }
-            ListAction::MarkReadNow => client.mark_read(channel),
+            ListAction::MarkReadNow => {
+                client.mark_read(channel);
+                if let Some(pane) = chat.panes.get_mut(&channel) {
+                    pane.hold = None;
+                }
+            }
             ListAction::Reload => client.reload_channel(channel),
             ListAction::Row(RowAction::JumpTo(id)) => {
                 let from = chat.panes.get(&channel).map(PaneState::place);
@@ -986,8 +992,9 @@ fn show_conversation(ui: &mut Ui, app: &mut AppCtx, conv: Conversation) -> bool 
             }
         }
     }
-    // Esc nobody else used marks the conversation read; Shift+Esc the server.
-    // Not while the search hits are shown, as on the web.
+    // Esc nobody else used marks the conversation read; Shift+Esc the
+    // server, with the menu's notice and its "Rückgängig" (GEL-225). Not
+    // while the search hits are shown, as on the web.
     if !overlay_open && !searching {
         let (esc, shift) = ui.input_mut(|i| {
             if i.consume_key(egui::Modifiers::SHIFT, egui::Key::Escape) {
@@ -1001,11 +1008,20 @@ fn show_conversation(ui: &mut Ui, app: &mut AppCtx, conv: Conversation) -> bool 
         });
         if esc {
             match (shift, conv.server) {
-                (true, Some(server)) => client.mark_server_read(server),
+                (true, Some(server)) => {
+                    let name = client
+                        .with_state(|s| s.server(server).map(|x| x.name.clone()))
+                        .unwrap_or_default();
+                    client.mark_read_with_undo(
+                        gelabber_client::ReadTarget::Server(server),
+                        gelabber_i18n::notifications::done_marked_read(&name),
+                    );
+                }
                 _ => client.mark_read(channel),
             }
             if let Some(pane) = chat.panes.get_mut(&channel) {
                 pane.unread_count = None;
+                pane.hold = None;
             }
         }
     }

@@ -1,0 +1,296 @@
+/* The inbox (InboxPanel, GEL-221): two tabs over a list of mentions or of
+   unread conversations. Imported by the component itself. */
+
+.inbox {
+  display: flex;
+  flex-direction: column;
+  gap: var(--lr-space-3);
+  /* The same height on both tabs, so switching does not jump. */
+  min-height: min(32rem, calc(var(--lr-100dvh) * 0.6));
+}
+.inbox-tabs {
+  display: flex;
+  gap: 4px;
+  border-bottom: 1px solid var(--lr-border);
+}
+.inbox-tab {
+  min-height: 36px;
+  margin-bottom: -1px;
+  padding: 0 12px;
+  border-bottom: 2px solid transparent;
+  color: var(--lr-muted);
+  font: var(--lr-type-ui);
+  cursor: pointer;
+}
+.inbox-tab:hover {
+  color: var(--lr-text);
+}
+.inbox-tab[aria-selected="true"] {
+  border-bottom-color: var(--lr-accent);
+  color: var(--lr-text);
+  font-weight: 600;
+}
+.inbox-tab:focus-visible {
+  outline: 2px solid var(--lr-accent);
+  outline-offset: -2px;
+  border-radius: var(--lr-radius-sm);
+}
+.inbox-panel {
+  display: flex;
+  flex-direction: column;
+  gap: var(--lr-space-3);
+  min-width: 0;
+}
+.inbox-note {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--lr-space-2);
+  padding: var(--lr-space-4) 0;
+  color: var(--lr-muted);
+  font: var(--lr-type-ui);
+  text-align: center;
+}
+.inbox-retry,
+.inbox-mark-all {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 32px;
+  padding: 0 10px;
+  border-radius: var(--lr-radius-sm);
+  color: var(--lr-accent-text);
+  font: var(--lr-type-ui);
+}
+.inbox-retry:hover,
+.inbox-mark-all:hover:not(:disabled) {
+  background: var(--lr-hover);
+}
+.inbox-mark-all:disabled {
+  color: var(--lr-subtle);
+}
+.inbox-list {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin: 0 calc(-1 * var(--lr-space-2));
+  padding: 0;
+  list-style: none;
+}
+
+/* A mention: where, then the message as the chat shows it, a few lines. */
+.inbox-mention {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 10px var(--lr-space-2);
+  border-radius: var(--lr-radius-md);
+  color: var(--lr-text);
+}
+.inbox-mention:hover {
+  background: var(--lr-hover);
+}
+.inbox-where {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  min-width: 0;
+  font: var(--lr-type-meta);
+}
+.inbox-where__place {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  min-width: 0;
+  overflow: hidden;
+  color: var(--lr-text);
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.inbox-where__place > svg {
+  flex-shrink: 0;
+  color: var(--lr-muted);
+}
+.inbox-where__detail {
+  min-width: 0;
+  overflow: hidden;
+  color: var(--lr-muted);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.inbox-mention__message {
+  display: grid;
+  grid-template-columns: 32px minmax(0, 1fr);
+  gap: 10px;
+}
+.inbox-mention__message .gel-avatar {
+  --avatar-size: 32px;
+}
+.inbox-mention__body {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+.inbox-mention__top {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  min-width: 0;
+}
+.inbox-mention__author {
+  min-width: 0;
+  overflow: hidden;
+  font: 600 14px / 1.3 var(--lr-font);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.inbox-mention__top time {
+  flex-shrink: 0;
+  color: var(--lr-muted);
+  font: var(--lr-type-meta);
+}
+.inbox-mention__text {
+  display: -webkit-box;
+  margin-top: 2px;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+  line-clamp: 3;
+  font: var(--lr-type-body);
+  overflow-wrap: anywhere;
+}
+
+/* The unread tab: the filter and "Alles als gelesen markieren" on top,
+   then one section per server. */
+.inbox-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--lr-space-2);
+}
+.inbox-mark-all {
+  margin-left: auto;
+}
+.inbox-filter {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  min-width: 0;
+  max-width: 100%;
+  height: 28px;
+  padding: 0 2px 0 10px;
+  border-radius: var(--lr-radius-full);
+  background: var(--lr-selected);
+  color: var(--lr-text);
+  font: var(--lr-type-ui);
+}
+.inbox-filter__label {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.inbox-filter__remove {
+  display: grid;
+  place-items: center;
+  flex-shrink: 0;
+  width: 24px;
+  height: 24px;
+  border-radius: var(--lr-radius-full);
+  color: var(--lr-muted);
+}
+.inbox-filter__remove:hover {
+  background: var(--lr-hover);
+  color: var(--lr-text);
+}
+.inbox-group {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.inbox-group__name {
+  color: var(--lr-muted);
+  font: 600 12px / 1.4 var(--lr-font);
+  letter-spacing: 0.02em;
+  text-transform: uppercase;
+}
+.inbox-unread {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  border-radius: var(--lr-radius-sm);
+}
+.inbox-unread:hover {
+  background: var(--lr-hover);
+}
+.inbox-unread__open {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+  min-height: 40px;
+  padding: 4px var(--lr-space-2);
+  color: var(--lr-text);
+}
+.inbox-unread__icon {
+  display: grid;
+  place-items: center;
+  flex-shrink: 0;
+  width: 24px;
+  height: 24px;
+  color: var(--lr-muted);
+}
+.inbox-unread__icon .gel-avatar {
+  --avatar-size: 24px;
+  font-size: 10px;
+}
+.inbox-unread__name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  font: var(--lr-type-ui);
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.inbox-unread__count {
+  flex-shrink: 0;
+  color: var(--lr-muted);
+  font: var(--lr-type-meta);
+  white-space: nowrap;
+}
+.inbox-unread__mentions {
+  flex-shrink: 0;
+  height: 20px;
+  padding: 0 7px;
+  border-radius: var(--lr-radius-full);
+  background: var(--lr-accent);
+  color: var(--lr-accent-ink);
+  font: 700 11px / 20px var(--lr-font);
+}
+.inbox-unread__read {
+  display: grid;
+  place-items: center;
+  flex-shrink: 0;
+  width: 36px;
+  height: 36px;
+  margin-right: 2px;
+  border-radius: var(--lr-radius-sm);
+  color: var(--lr-muted);
+}
+.inbox-unread__read:hover {
+  background: var(--lr-surface);
+  color: var(--lr-accent-text);
+}
+@media (pointer: coarse) {
+  .inbox-tab,
+  .inbox-unread__open,
+  .inbox-unread__read {
+    min-height: 44px;
+  }
+  .inbox-unread__read {
+    width: 44px;
+  }
+}

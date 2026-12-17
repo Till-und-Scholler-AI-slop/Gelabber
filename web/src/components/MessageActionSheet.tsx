@@ -13,6 +13,7 @@ import {
   ReplyIcon,
   ShieldIcon,
   TrashIcon,
+  UnreadIcon,
 } from "./Icons.tsx";
 import { Popover } from "./ui/Popover.tsx";
 
@@ -31,6 +32,8 @@ export type MessageActions = {
   copy?: () => void;
   /** The message's address, to send someone. */
   copyLink?: () => void;
+  /** The conversation unread again from this message on (GEL-225). */
+  markUnread?: () => void;
   /** To the server's moderators (GEL-136): someone else's message in a
    * server channel. */
   flag?: () => void;
@@ -67,7 +70,8 @@ function moveFocus(event: KeyboardEvent<HTMLElement>) {
 
 /**
  * The entries: a row of quick reactions, then reply, edit, copy the text
- * and the link, then flag, report, ban the author and delete last. `mine`
+ * and the link, mark unread, then flag, report, ban the author and delete
+ * last. `mine`
  * marks the reactions the viewer already gave; picking one of those takes it
  * back. Every entry closes the menu through `onDone`.
  */
@@ -154,6 +158,7 @@ export function MessageActionItems({
       {row(t("row.edit"), <PencilIcon size={18} />, actions.edit)}
       {row(t("menu.copyText"), <CopyIcon size={18} />, actions.copy)}
       {row(t("link.copy"), <LinkIcon size={18} />, actions.copyLink)}
+      {row(t("menu.markUnread"), <UnreadIcon size={18} />, actions.markUnread)}
       {actions.flag || actions.report || actions.banAuthor || actions.remove ? (
         <hr className="lr-message-menu-divider" />
       ) : null}

@@ -80,19 +80,22 @@ impl ModeState {
     }
 }
 
-/// How long a manual mode lasts.
+/// How long a manual mode lasts: the lengths a mute offers.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ModeDuration {
-    Hours(i64),
+    Minutes(i64),
     Forever,
 }
 
 impl ModeDuration {
     pub fn parse(raw: &str) -> Option<Self> {
         match raw {
-            "1h" => Some(Self::Hours(1)),
-            "8h" => Some(Self::Hours(8)),
-            "24h" => Some(Self::Hours(24)),
+            "15m" => Some(Self::Minutes(15)),
+            "1h" => Some(Self::Minutes(60)),
+            "3h" => Some(Self::Minutes(3 * 60)),
+            "8h" => Some(Self::Minutes(8 * 60)),
+            "24h" => Some(Self::Minutes(24 * 60)),
+            "3d" => Some(Self::Minutes(3 * 24 * 60)),
             "forever" => Some(Self::Forever),
             _ => None,
         }
@@ -100,7 +103,7 @@ impl ModeDuration {
 
     fn until(self, now: DateTime<Utc>) -> Option<DateTime<Utc>> {
         match self {
-            Self::Hours(hours) => Some(now + chrono::Duration::hours(hours)),
+            Self::Minutes(minutes) => Some(now + chrono::Duration::minutes(minutes)),
             Self::Forever => None,
         }
     }
@@ -124,7 +127,8 @@ async fn get_mode(
 }
 
 /// `PUT /api/me/presence` with `{"mode":"dnd","duration":"8h"}`. `duration`
-/// is one of `1h`, `8h`, `24h`, `forever` (the default); `auto` takes none.
+/// is one of `15m`, `1h`, `3h`, `8h`, `24h`, `3d`, `forever` (the default);
+/// `auto` takes none.
 #[derive(Debug, Default, Deserialize)]
 pub struct ModeBody {
     #[serde(default)]
@@ -346,6 +350,13 @@ mod tests {
             ModeDuration::parse("24h").unwrap().until(now),
             Some(now + chrono::Duration::hours(24))
         );
+        for (raw, minutes) in [("15m", 15), ("3h", 180), ("8h", 480), ("3d", 4320)] {
+            assert_eq!(
+                ModeDuration::parse(raw).unwrap().until(now),
+                Some(now + chrono::Duration::minutes(minutes)),
+                "{raw}"
+            );
+        }
         assert_eq!(ModeDuration::parse("forever").unwrap().until(now), None);
         assert_eq!(ModeDuration::parse("2h"), None);
     }

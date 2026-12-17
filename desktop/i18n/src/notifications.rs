@@ -126,10 +126,14 @@ crate::strings! {
     mute_quarter_hour_short = "15 Min." | "15 min";
     mute_hour = "1 Stunde" | "1 hour";
     mute_hour_short = "1 Std." | "1 hr";
+    mute_three_hours = "3 Stunden" | "3 hours";
+    mute_three_hours_short = "3 Std." | "3 hrs";
     mute_eight_hours = "8 Stunden" | "8 hours";
     mute_eight_hours_short = "8 Std." | "8 hrs";
     mute_day = "24 Stunden" | "24 hours";
     mute_day_short = "24 Std." | "24 hrs";
+    mute_three_days = "3 Tage" | "3 days";
+    mute_three_days_short = "3 Tage" | "3 days";
     mute_forever = "Bis ich es wieder einschalte" | "Until I turn it back on";
     mute_forever_short = "Bis zum Einschalten" | "Until turned on";
 
@@ -148,8 +152,8 @@ crate::strings! {
 
     done_all_dms_read = "Alle Direktnachrichten als gelesen markiert"
         | "All direct messages marked as read";
-    /// The button of a menu change's notice: saves the setting before it
-    /// back.
+    done_everything_read = "Alles als gelesen markiert" | "Everything marked as read";
+    /// The button of a change's notice: puts back what was there before.
     undo = "Rückgängig" | "Undo";
 }
 
@@ -313,6 +317,7 @@ mod tests {
             done_all_dms_read(),
             "Alle Direktnachrichten als gelesen markiert"
         );
+        assert_eq!(done_everything_read(), "Alles als gelesen markiert");
         assert_eq!(mute_forever_short(), "Bis zum Einschalten");
         let _en = crate::on_this_thread(Locale::En);
         assert_eq!(
@@ -326,6 +331,7 @@ mod tests {
             "Notifications for Home: Same as the server (All messages)"
         );
         assert_eq!(done_marked_read("#games"), "#games marked as read");
+        assert_eq!(done_everything_read(), "Everything marked as read");
         assert_eq!(undo(), "Undo");
         assert_eq!(row_level_none(), "Notifications: Nothing");
         assert_eq!(mute_forever_short(), "Until turned on");

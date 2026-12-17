@@ -1,6 +1,7 @@
 //! The quick switcher (components/QuickSwitcher.tsx, quickSwitch.ts):
-//! every server, channel and DM by typing part of its name, unread first;
-//! and the shortcut sheet (`ShortcutSheet`, shellShortcuts.ts).
+//! every server, channel and DM by typing part of its name, unread first,
+//! and "Alles als gelesen markieren" (GEL-225); and the shortcut sheet
+//! (`ShortcutSheet`, shellShortcuts.ts).
 
 use egui::{Rect, Stroke, StrokeKind, Ui, Vec2, pos2};
 use gelabber_client::{Badge, ChannelKind};
@@ -15,7 +16,7 @@ use crate::route::Route;
 use crate::screens::shell::{channel_sidebar, common, state};
 use crate::text::{self, Block, TextStyle};
 use crate::theme::{Theme, corner};
-use crate::widgets::{Modal, hairline_h};
+use crate::widgets::{Button, Modal, hairline_h};
 
 #[derive(Default)]
 pub struct Switcher {
@@ -197,7 +198,9 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx, s: &mut Switcher) -> bool {
     let theme = Theme::of(&ctx);
     let rows: Vec<Row> = ranked.iter().map(|e| row_of(e, &theme)).collect();
     let empty = shell::switcher_empty(s.picker.query.trim());
+    let unread = app.client.with_state(super::notify::anything_unread);
     let mut picked = None;
+    let mut everything = false;
     let output = Modal::new("quick-switcher", shell::switcher_title()).show(
         &ctx,
         |ui| {
@@ -215,12 +218,28 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx, s: &mut Switcher) -> bool {
             );
             // The hint: body gap 20 + margin-top 12.
             ui.add_space(32.0);
-            text::label(ui, shell::switcher_hint(), text::META, theme.c.muted);
+            ui.horizontal(|ui| {
+                text::label(ui, shell::switcher_hint(), text::META, theme.c.muted);
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    everything = ui
+                        .add(
+                            Button::new(shell::mark_everything_read())
+                                .small()
+                                .ghost()
+                                .disabled(!unread),
+                        )
+                        .clicked();
+                });
+            });
         },
         None,
     );
     if let Some(i) = picked {
         go(ui, app, ranked[i].target);
+        return false;
+    }
+    if everything {
+        super::notify::mark_everything_read(app.client);
         return false;
     }
     !output.close_requested
@@ -277,6 +296,7 @@ pub fn shortcut_groups(push_to_talk: Option<&str>) -> Vec<(&'static str, Vec<Sho
             shell::shortcuts_general(),
             vec![
                 (keys(&[ctrl, "K"]), shell::shortcuts_switcher()),
+                (keys(&[ctrl, "I"]), shell::shortcuts_inbox()),
                 (keys(&[ctrl, "F"]), shell::shortcuts_search()),
                 (keys(&[ctrl, alt, "S"]), shell::shortcuts_channel_list()),
                 (keys(&[alt, "↑ / ↓"]), shell::shortcuts_channel()),
@@ -495,6 +515,15 @@ mod tests {
                 .iter()
                 .any(|(k, _)| k.join("+") == "Strg+Umschalt+S")
         );
+        // GEL-221: the inbox right after the switcher.
+        let first: Vec<String> = groups[0]
+            .1
+            .iter()
+            .take(2)
+            .map(|(k, _)| k.join("+"))
+            .collect();
+        assert_eq!(first, ["Strg+K", "Strg+I"]);
+        assert_eq!(groups[0].1[1].1, "Posteingang öffnen");
         // GEL-213: the mention step right after the unread one.
         let general: Vec<(String, &str)> =
             groups[0].1.iter().map(|(k, l)| (k.join("+"), *l)).collect();

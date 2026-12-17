@@ -1433,16 +1433,48 @@ fn missed(
     y -= 8.0;
     if more_channels > 0 {
         y += 8.0;
-        let words = Block::single(
-            ui,
-            &servers::overview_more_channels(more_channels as u64),
-            SMALL.line_height(1.4),
-            c.muted,
-        );
-        words.paint(ui.painter(), pos2(left, y));
-        y += words.height();
+        y = more_channels_button(ui, theme, detail.server.id, (left, y), more_channels);
     }
     y
+}
+
+/// "x weitere Kanäle": opens the inbox on "Ungelesen" with only this
+/// server (GEL-221). Returns its bottom.
+fn more_channels_button(
+    ui: &mut Ui,
+    theme: &Theme,
+    server: Uuid,
+    (left, top): (f32, f32),
+    count: usize,
+) -> f32 {
+    let c = theme.c;
+    let label = servers::overview_more_channels(count as u64);
+    let words = Block::single(ui, &label, SMALL.line_height(1.4), c.muted);
+    let rect = Rect::from_min_size(pos2(left, top), words.size());
+    let response = ui.interact(
+        rect.expand(2.0),
+        Id::unique(("gelabber-overview-more-channels", server)),
+        egui::Sense::click(),
+    );
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, &label));
+    if response.hovered() {
+        ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+    }
+    crate::screens::shell::common::focus_visible(ui, &response, rect.expand(2.0), 4.0);
+    words.paint_tinted(
+        ui.painter(),
+        rect.min,
+        response.hovered().then_some(c.accent_text),
+    );
+    if response.clicked() {
+        super::overlays::open_inbox(
+            ui.ctx(),
+            super::overlays::InboxView::Unread {
+                server: Some(server),
+            },
+        );
+    }
+    rect.bottom()
 }
 
 /// Who the missed messages name: by token key, the server's roles, and me.

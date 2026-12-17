@@ -103,11 +103,7 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx, rect: Rect, context: Option<Uuid>) {
         ..mode
     };
     let presence = common::own_presence(mode.mode, presence);
-    let label = presence.label();
-    let subtitle = match status_text.as_deref().filter(|t| !t.is_empty()) {
-        Some(text) => format!("{label} · {text}"),
-        None => label.to_owned(),
-    };
+    let subtitle = subtitle(presence, mode, status_text.as_deref());
 
     let inner_top = rect.top() + 1.0;
     // Taller beside a call bar with a notice (GEL-515), its row stays in
@@ -470,15 +466,33 @@ fn duration_id(duration: ModeDuration) -> Id {
 }
 
 /// The modes' rows in order, the durations under the one that asks.
-fn mode_ids(asking: Option<PresenceMode>) -> Vec<Id> {
+fn mode_ids(asking: Option<PresenceMode>, durations: &[ModeDuration]) -> Vec<Id> {
     let mut ids = Vec::new();
     for mode in PresenceMode::ALL {
         ids.push(mode_id(mode));
         if asking == Some(mode) {
-            ids.extend(ModeDuration::ALL.into_iter().map(duration_id));
+            ids.extend(durations.iter().copied().map(duration_id));
         }
     }
     ids
+}
+
+/// How long a mode can last on a server of `version`: the lengths a mute
+/// offers (GEL-199). A v0.20 server, or one that has not named its version
+/// yet, refuses all but 1 h, 8 h, 24 h and until changed.
+fn mode_durations(version: Option<&str>) -> &'static [ModeDuration] {
+    const BEFORE_V0_21: [ModeDuration; 4] = [
+        ModeDuration::Hour,
+        ModeDuration::EightHours,
+        ModeDuration::Day,
+        ModeDuration::Forever,
+    ];
+    // Serves v0.20 servers; remove in v0.22.
+    if version.is_some_and(|v| gelabber_client::version::at_least(v, 0, 21)) {
+        &ModeDuration::ALL
+    } else {
+        &BEFORE_V0_21
+    }
 }
 
 fn mode_name(mode: PresenceMode) -> &'static str {
@@ -507,15 +521,6 @@ fn mode_hint(mode: PresenceMode) -> Option<&'static str> {
         PresenceMode::Dnd => Some(shell::presence_mode_hint_dnd()),
         PresenceMode::Invisible => Some(shell::presence_mode_hint_invisible()),
         _ => None,
-    }
-}
-
-fn duration_name(duration: ModeDuration) -> &'static str {
-    match duration {
-        ModeDuration::Hour => shell::presence_mode_duration_h1(),
-        ModeDuration::EightHours => shell::presence_mode_duration_h8(),
-        ModeDuration::Day => shell::presence_mode_duration_h24(),
-        ModeDuration::Forever => shell::presence_mode_duration_forever(),
     }
 }
 
@@ -552,14 +557,19 @@ fn mode_heading_height() -> f32 {
 }
 
 /// The height of [`mode_menu`].
-fn modes_height(ui: &Ui, width: f32, asking: Option<PresenceMode>) -> f32 {
+fn modes_height(
+    ui: &Ui,
+    width: f32,
+    asking: Option<PresenceMode>,
+    durations: &[ModeDuration],
+) -> f32 {
     mode_heading_height()
         + PresenceMode::ALL
             .into_iter()
             .map(|mode| {
                 let open = asking == Some(mode);
                 let durations = if open {
-                    ModeDuration::ALL.len() as f32 * (ITEM_H + MENU_GAP)
+                    durations.len() as f32 * (ITEM_H + MENU_GAP)
                 } else {
                     0.0
                 };
@@ -585,6 +595,7 @@ fn mode_menu(
     width: f32,
     current: PresenceMode,
     asking: Option<PresenceMode>,
+    durations: &[ModeDuration],
 ) -> Option<ModeChoice> {
     let theme = Theme::of(ui.ctx());
     let c = theme.c;
@@ -650,10 +661,10 @@ fn mode_menu(
         if !open {
             continue;
         }
-        for duration in ModeDuration::ALL {
+        for &duration in durations {
             let item = Rect::from_min_size(pos2(left, y), Vec2::new(width, ITEM_H));
             let response = common::click(ui, item, duration_id(duration));
-            let label = duration_name(duration);
+            let label = super::overlays::notify::duration_name(duration);
             response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::MenuItem, true, label));
             if response.hovered() {
                 common::fill(ui.painter(), item, theme.radius.sm, c.hover);
@@ -674,6 +685,32 @@ fn mode_menu(
         }
     }
     chosen
+}
+
+/// Your presence, or "Nicht stören bis 18:30" while the mode in effect has
+/// an end (`timedModeLabel`).
+fn presence_line(presence: crate::widgets::Presence, mode: ModeState) -> String {
+    match mode.until {
+        Some(until) if mode.mode != PresenceMode::Auto => {
+            shell::presence_mode_until(presence.label(), &mode_end(until))
+        }
+        _ => presence.label().to_owned(),
+    }
+}
+
+/// The line under your name (`panelSubtitle`): [`presence_line`], so it
+/// says when Do not disturb ends (GEL-199), then the status text if there
+/// is one.
+fn subtitle(
+    presence: crate::widgets::Presence,
+    mode: ModeState,
+    status_text: Option<&str>,
+) -> String {
+    let line = presence_line(presence, mode);
+    match status_text.filter(|t| !t.is_empty()) {
+        Some(text) => format!("{line} · {text}"),
+        None => line,
+    }
 }
 
 /// When a mode ends (`modeLabel`): "18:30" today, else "Mo., 09:00".
@@ -839,7 +876,8 @@ fn account_popover(
         entries.feedback,
         entries.update.as_ref(),
     );
-    let mut ids = mode_ids(draft.asking);
+    let durations = mode_durations(app.client.http().server_version().as_deref());
+    let mut ids = mode_ids(draft.asking, durations);
     ids.extend(items.iter().map(|(item, _)| item_id(*item)));
     account_keys(ui, &ids, field_id);
     let out = Popover::new("user-status", anchor)
@@ -855,7 +893,7 @@ fn account_popover(
             };
             let card_h = 4.0 + 44.8 + 12.0 + 17.55 + 6.0 + 37.0 + status_h + 4.0;
             // `.user-account`: 4px between the card and the menu.
-            let modes_h = modes_height(ui, width, draft.asking);
+            let modes_h = modes_height(ui, width, draft.asking, durations);
             let height = card_h + 4.0 + modes_h + menu_height(items.len());
             let (card, _) = ui.allocate_exact_size(Vec2::new(width, height), egui::Sense::hover());
             let left = card.left() + 4.0;
@@ -870,13 +908,7 @@ fn account_popover(
             let x = avatar.right() + 10.0;
             let strong = line(ui, name, text::TITLE_SM, c.text, left + inner_w - x);
             strong.paint(ui.painter(), pos2(x, top));
-            // "Nicht stören bis 18:30" while the mode has an end.
-            let presence_label = match mode.until {
-                Some(until) if mode.mode != PresenceMode::Auto => {
-                    shell::presence_mode_until(presence.label(), &mode_end(until))
-                }
-                _ => presence.label().to_owned(),
-            };
+            let presence_label = presence_line(presence, mode);
             let small = Block::single(ui, &presence_label, text::META, c.muted);
             // The label sits on the 16px/1.5 line of its inline parent.
             let strut = text::TextStyle::new(16.0, 400.0, 1.5);
@@ -935,7 +967,15 @@ fn account_popover(
                 status_ui.add(InlineStatus::new(Some(msg), tone));
             }
             let menu_top = card.top() + card_h + 4.0;
-            let chosen = mode_menu(ui, card.left(), menu_top, width, mode.mode, draft.asking);
+            let chosen = mode_menu(
+                ui,
+                card.left(),
+                menu_top,
+                width,
+                mode.mode,
+                draft.asking,
+                durations,
+            );
             let picked = account_menu(ui, card.left(), menu_top + modes_h, width, &items, &entries);
             (save, chosen, picked)
         });
@@ -1390,7 +1430,8 @@ mod tests {
         let until = (chrono::Utc::now() + chrono::Duration::hours(8)).to_rfc3339();
         let api = FakeApi::start(true, move |method, path, _| match (method, path) {
             ("GET", "/auth/session") => Some(Reply::json(serde_json::json!({
-                "user": crate::app::testkit::lena(), "csrf_token": "csrf", "operator": false
+                "user": crate::app::testkit::lena(), "csrf_token": "csrf", "operator": false,
+                "server_version": "0.21.0"
             }))),
             ("PUT", "/me/presence") => Some(Reply::json(
                 serde_json::json!({"mode": "dnd", "until": until}),
@@ -1422,9 +1463,18 @@ mod tests {
         assert!(!entries(&harness).iter().any(|e| e == "8 Stunden"));
         click_role(&mut harness, Role::MenuItemRadio, "Nicht stören");
         harness.run_steps(3);
+        // The lengths and words of a mute (GEL-199).
         assert_eq!(
-            entries(&harness)[..4],
-            ["1 Stunde", "8 Stunden", "24 Stunden", "Bis ich es ändere"]
+            entries(&harness)[..7],
+            [
+                "15 Minuten",
+                "1 Stunde",
+                "3 Stunden",
+                "8 Stunden",
+                "24 Stunden",
+                "3 Tage",
+                "Bis ich es wieder einschalte"
+            ]
         );
         click_role(&mut harness, Role::MenuItem, "8 Stunden");
         wait_for(&mut harness, "the mode saved", |_| {
@@ -1447,6 +1497,64 @@ mod tests {
             .accesskit_node()
             .toggled();
         assert_eq!(checked, Some(egui::accesskit::Toggled::True));
+    }
+
+    /// GEL-199: a mode offers what a mute does, in its words; a v0.20
+    /// server, or one that has not named its version, only its own four.
+    #[test]
+    fn a_mode_lasts_as_long_as_a_mute() {
+        let names: Vec<&str> = super::mode_durations(Some("0.21.0"))
+            .iter()
+            .map(|d| super::super::overlays::notify::duration_name(*d))
+            .collect();
+        let mutes: Vec<&str> = super::super::overlays::notify::MUTES
+            .iter()
+            .map(|(name, ..)| name())
+            .collect();
+        assert_eq!(names, mutes);
+        let minutes: Vec<Option<i64>> = gelabber_client::ModeDuration::ALL
+            .iter()
+            .map(|d| d.minutes())
+            .collect();
+        let mute_minutes: Vec<Option<i64>> = super::super::overlays::notify::MUTES
+            .iter()
+            .map(|(.., m)| *m)
+            .collect();
+        assert_eq!(minutes, mute_minutes);
+        for old in [Some("0.20.3"), None] {
+            assert_eq!(
+                super::mode_durations(old),
+                [
+                    gelabber_client::ModeDuration::Hour,
+                    gelabber_client::ModeDuration::EightHours,
+                    gelabber_client::ModeDuration::Day,
+                    gelabber_client::ModeDuration::Forever
+                ]
+            );
+        }
+    }
+
+    /// GEL-199: the bar says until when a mode lasts.
+    #[test]
+    fn the_bar_names_the_end_of_a_mode() {
+        use crate::widgets::Presence;
+        let until = chrono::Utc::now() + chrono::Duration::minutes(30);
+        let dnd = gelabber_client::ModeState {
+            mode: gelabber_client::PresenceMode::Dnd,
+            until: Some(until),
+        };
+        assert_eq!(
+            super::subtitle(Presence::Dnd, dnd, Some("Zocke")),
+            format!("Nicht stören bis {} · Zocke", super::mode_end(until))
+        );
+        let forever = gelabber_client::ModeState {
+            mode: gelabber_client::PresenceMode::Dnd,
+            until: None,
+        };
+        assert_eq!(
+            super::subtitle(Presence::Dnd, forever, None),
+            "Nicht stören"
+        );
     }
 
     /// `modeLabel`'s end: the time today, the weekday before it otherwise.
@@ -1479,7 +1587,7 @@ mod tests {
         harness.run_steps(3);
         click_role(&mut harness, Role::MenuItemRadio, "Abwesend");
         harness.run_steps(3);
-        click_role(&mut harness, Role::MenuItem, "Bis ich es ändere");
+        click_role(&mut harness, Role::MenuItem, "Bis ich es wieder einschalte");
         let client = harness.state_mut().app().unwrap().client().clone();
         wait_for(&mut harness, "the refusal", |_| {
             client.with_state(|s| {
