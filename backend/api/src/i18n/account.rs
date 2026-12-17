@@ -1,13 +1,15 @@
 //! Mail about the account's lifecycle (#519), in the recipient's [`Locale`]:
 //! the notice after an account was deleted, the one when a data export is
-//! ready and the warning before an unused account is deleted (GEL-183), plus
-//! the export's `README.txt`. Like every account mail, the
-//! texts never repeat what someone typed.
+//! ready, the warning before an unused account is deleted (GEL-183) and the
+//! notice of a sign-in from a new device (GEL-254), plus the export's
+//! `README.txt`. Like every account mail, the texts never repeat what someone
+//! typed.
 
 use chrono::{DateTime, NaiveDate, Utc};
 
 use super::Locale;
 use crate::account::export::ExportOptions;
+use crate::auth::device::{DeviceClient, DeviceOs};
 
 /// Subject and body of the mail sent once a deleted account's data is gone.
 /// Sent to the address the account had, in the language it had.
@@ -77,6 +79,90 @@ pub fn export_ready(
             )
         }
     }
+}
+
+/// Subject and body of the mail about a sign-in from a device the account
+/// did not use before. It links to the settings page, where the device can
+/// be signed out and the password changed.
+pub fn new_sign_in(
+    locale: Locale,
+    base: &str,
+    instance: &str,
+    client: DeviceClient,
+    os: DeviceOs,
+    at: DateTime<Utc>,
+) -> (String, String) {
+    let device = device_name(locale, client, os);
+    match locale {
+        Locale::De => {
+            let at = at.format("%d.%m.%Y, %H:%M UTC");
+            (
+                "Neue Anmeldung bei deinem Gelabber-Konto".to_owned(),
+                format!(
+                    "Hallo,\n\n\
+                     bei deinem Gelabber-Konto auf {instance} hat sich ein neues Gerät \
+                     angemeldet:\n\n\
+                     {device}\n\
+                     {at}\n\n\
+                     Warst du das nicht? Dann melde das Gerät unter Einstellungen → \
+                     Sicherheit → Angemeldete Geräte ab und ändere dort dein Passwort:\n\n\
+                     {base}/settings/security\n\n\
+                     Warst du es selbst, musst du nichts tun.\n"
+                ),
+            )
+        }
+        Locale::En => {
+            let at = at.format("%d/%m/%Y, %H:%M UTC");
+            (
+                "New sign-in to your Gelabber account".to_owned(),
+                format!(
+                    "Hi,\n\n\
+                     A new device signed in to your Gelabber account on {instance}:\n\n\
+                     {device}\n\
+                     {at}\n\n\
+                     Wasn't you? Then sign out the device under Settings → Security → \
+                     Signed-in devices and change your password there:\n\n\
+                     {base}/settings/security\n\n\
+                     If it was you, there is nothing to do.\n"
+                ),
+            )
+        }
+    }
+}
+
+/// "Firefox on Windows", "Gelabber for Linux": a device as the clients name
+/// it in "Angemeldete Geräte", without its version.
+fn device_name(locale: Locale, client: DeviceClient, os: DeviceOs) -> String {
+    let name = match client {
+        DeviceClient::Desktop => "Gelabber",
+        DeviceClient::Firefox => "Firefox",
+        DeviceClient::Chrome => "Chrome",
+        DeviceClient::Edge => "Edge",
+        DeviceClient::Safari => "Safari",
+        DeviceClient::Browser => "Browser",
+        DeviceClient::Unknown => {
+            return match locale {
+                Locale::De => "Unbekanntes Gerät",
+                Locale::En => "Unknown device",
+            }
+            .to_owned();
+        }
+    };
+    let os = match os {
+        DeviceOs::Linux => "Linux",
+        DeviceOs::Windows => "Windows",
+        DeviceOs::Macos => "macOS",
+        DeviceOs::Android => "Android",
+        DeviceOs::Ios => "iOS",
+        DeviceOs::Other => return name.to_owned(),
+    };
+    let on = match (locale, client) {
+        (Locale::De, DeviceClient::Desktop) => "für",
+        (Locale::De, _) => "unter",
+        (Locale::En, DeviceClient::Desktop) => "for",
+        (Locale::En, _) => "on",
+    };
+    format!("{name} {on} {os}")
 }
 
 /// Subject and body of the warning that an account nobody used for the
@@ -297,6 +383,46 @@ mod tests {
             en_body.contains("until 18/11/2026, 14:05 UTC and"),
             "{en_body}"
         );
+    }
+
+    #[test]
+    fn new_sign_in_names_the_device_and_what_to_do() {
+        let at = DateTime::parse_from_rfc3339("2026-11-18T14:05:00Z")
+            .unwrap()
+            .with_timezone(&Utc);
+        let mail = |locale, client, os| {
+            new_sign_in(
+                locale,
+                "https://chat.example.org",
+                "chat.example.org",
+                client,
+                os,
+                at,
+            )
+        };
+        let (subject, body) = mail(Locale::En, DeviceClient::Firefox, DeviceOs::Windows);
+        assert_eq!(subject, "New sign-in to your Gelabber account");
+        for part in [
+            "on chat.example.org:\n\nFirefox on Windows\n18/11/2026, 14:05 UTC\n\n",
+            "sign out the device under Settings → Security → Signed-in devices",
+            "change your password",
+            "\n\nhttps://chat.example.org/settings/security\n\n",
+        ] {
+            assert!(body.contains(part), "{part:?} in {body}");
+        }
+        let (subject, body) = mail(Locale::De, DeviceClient::Desktop, DeviceOs::Linux);
+        assert_eq!(subject, "Neue Anmeldung bei deinem Gelabber-Konto");
+        assert!(
+            body.contains("\n\nGelabber für Linux\n18.11.2026, 14:05 UTC\n\n"),
+            "{body}"
+        );
+        for (client, os, name) in [
+            (DeviceClient::Unknown, DeviceOs::Other, "Unknown device"),
+            (DeviceClient::Safari, DeviceOs::Other, "Safari"),
+        ] {
+            let (_, body) = mail(Locale::En, client, os);
+            assert!(body.contains(&format!("\n\n{name}\n18/11")), "{body}");
+        }
     }
 
     #[test]

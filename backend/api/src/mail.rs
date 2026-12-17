@@ -1,5 +1,6 @@
 //! Outgoing account mail (#195): address confirmation, password reset, the
-//! notice for a registration with a known address, beta invitations
+//! notice for a registration with a known address, the one for a sign-in
+//! from a new device (GEL-254), beta invitations
 //! (#517), the notice after an account was deleted and the one when a data
 //! export is ready (#519), the warning before an unused account is deleted
 //! (GEL-183), the mails around feedback (#542), the one that tells a
@@ -27,6 +28,7 @@ use lettre::transport::smtp::authentication::Credentials;
 use lettre::transport::smtp::extension::ClientId;
 use lettre::{AsyncSmtpTransport, AsyncTransport, Message, Tokio1Executor};
 
+use crate::auth::device::{DeviceClient, DeviceOs};
 use crate::config::{MailConfig, OperatorContact, SmtpSecurity};
 use crate::feedback::Kind;
 use crate::i18n::{self, Locale};
@@ -124,6 +126,13 @@ pub enum Mail {
     /// owner or by a sign-in that joined it; `provider_name` is "Google".
     ProviderConnected {
         provider_name: String,
+    },
+    /// A device the account did not use before signed in (GEL-254). It links
+    /// to the settings page and carries no token.
+    NewSignIn {
+        client: DeviceClient,
+        os: DeviceOs,
+        at: chrono::DateTime<chrono::Utc>,
     },
     /// The account was deleted and its data is gone (#519); sent to the
     /// address it had, in the language it had.
@@ -404,6 +413,7 @@ impl Mail {
             Self::AlreadyRegistered => "already_registered",
             Self::BetaInvitation { .. } => "beta_invitation",
             Self::ProviderConnected { .. } => "provider_connected",
+            Self::NewSignIn { .. } => "new_sign_in",
             Self::AccountDeleted => "account_deleted",
             Self::ExportReady { .. } => "export_ready",
             Self::RetentionWarning { .. } => "retention_warning",

@@ -1806,7 +1806,7 @@ fn devices_export_and_deletion() {
         {"id": "00000000-0000-0000-0000-000000000001", "client": "desktop", "os": "linux",
          "version": "0.22",
          "created_at": "2026-11-01T18:00:00Z", "last_used_at": "2026-11-10T19:02:00Z",
-         "current": true},
+         "current": true, "new": true},
         {"id": "00000000-0000-0000-0000-000000000002", "client": "firefox", "os": "windows",
          "created_at": "2026-11-01T18:00:00Z", "last_used_at": "2026-11-09T19:02:00Z",
          "current": false}]});
@@ -1816,9 +1816,10 @@ fn devices_export_and_deletion() {
         (DeviceClient::Desktop, DeviceOs::Linux, true)
     );
     assert_eq!(serde_json::to_value(&row).unwrap(), devices["sessions"][0]);
-    // A v0.21 server names no version.
+    // A v0.21 server names no version and marks no device as new.
     let before: DeviceSession = serde_json::from_value(devices["sessions"][1].clone()).unwrap();
     assert_eq!(before.version, None);
+    assert!(row.new && !before.new);
     // A device a newer server knows reads as unknown, not as an error.
     let newer: DeviceSession = serde_json::from_value(json!({
         "id": "00000000-0000-0000-0000-000000000003", "client": "opera", "os": "haiku",

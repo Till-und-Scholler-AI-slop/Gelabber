@@ -76,6 +76,9 @@ fn german(mail: &Mail, base: &str, instance: &str) -> (String, String) {
                  Einstellungen → Sicherheit und ändere dein Passwort.\n"
             ),
         ),
+        Mail::NewSignIn { client, os, at } => {
+            super::account::new_sign_in(Locale::De, base, instance, *client, *os, *at)
+        }
         Mail::AccountDeleted => super::account::account_deleted(Locale::De, instance),
         Mail::ExportReady { expires_at } => {
             super::account::export_ready(Locale::De, base, instance, *expires_at)
@@ -228,6 +231,9 @@ fn english(mail: &Mail, base: &str, instance: &str) -> (String, String) {
                  Settings → Security and change your password.\n"
             ),
         ),
+        Mail::NewSignIn { client, os, at } => {
+            super::account::new_sign_in(Locale::En, base, instance, *client, *os, *at)
+        }
         Mail::AccountDeleted => super::account::account_deleted(Locale::En, instance),
         Mail::ExportReady { expires_at } => {
             super::account::export_ready(Locale::En, base, instance, *expires_at)
@@ -327,7 +333,7 @@ mod tests {
     /// the instance, not by way of a link.
     const INSTANCE: &str = "gelabber.example.net";
 
-    fn mails() -> [Mail; 19] {
+    fn mails() -> [Mail; 20] {
         let notice = crate::mail::MeasureNotice {
             reason: "Spam".into(),
             until: None,
@@ -349,6 +355,11 @@ mod tests {
             },
             Mail::ProviderConnected {
                 provider_name: "Google".into(),
+            },
+            Mail::NewSignIn {
+                client: crate::auth::device::DeviceClient::Firefox,
+                os: crate::auth::device::DeviceOs::Windows,
+                at: chrono::Utc::now(),
             },
             Mail::FeedbackConfirm {
                 link: format!("{BASE}/api/public/feedback/confirm?token=abc"),

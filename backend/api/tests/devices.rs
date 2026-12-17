@@ -2,7 +2,9 @@
 //! live sessions with their device, `DELETE /api/auth/sessions/{id}` signs
 //! one out and `POST /api/auth/sessions/revoke-others` all but this one
 //! (GEL-139), both with the password. The device comes from `User-Agent` at
-//! sign-in; `last_used_at` moves with the sliding expiry.
+//! sign-in; `last_used_at` moves with the sliding expiry. A sign-in from a
+//! device the account did not use before is marked new and mailed to its
+//! owner (GEL-254).
 
 use crate::common;
 
@@ -11,6 +13,7 @@ use axum::http::{Method, StatusCode};
 use chrono::{DateTime, Utc};
 use common::ws::{self, Ws};
 use common::{Client, SESSION};
+use gelabber_api::mail::Mailer;
 use gelabber_api::{AppState, Config};
 use serde_json::{Value, json};
 use sqlx::PgPool;
@@ -158,6 +161,7 @@ async fn the_list_names_each_device_this_one_first(pool: PgPool) {
                 "current",
                 "id",
                 "last_used_at",
+                "new",
                 "os",
                 "version"
             ],
@@ -667,4 +671,156 @@ async fn the_version_follows_the_same_browser_at_renewal(pool: PgPool) {
         assert_eq!(res.status, StatusCode::OK);
         assert_eq!(version(&pool).await.as_deref(), Some(stored), "{ua}");
     }
+}
+
+const NEW_SIGN_IN: &str = "Neue Anmeldung bei deinem Gelabber-Konto";
+
+/// A state with account mail, and Ada registered and confirmed from `ua`:
+/// the confirmation is her first sign-in.
+async fn confirmed(pool: &PgPool, ua: &'static str) -> (AppState, Mailer, Device) {
+    let mut state = common::state(pool.clone());
+    let mailer = Mailer::memory(&url::Url::parse("https://chat.example.org/").unwrap());
+    state.mail = Some(mailer.clone());
+    let mut device = Device {
+        client: Client::with_state(state.clone()),
+        ua,
+    };
+    device.send(Method::GET, "/api/auth/session", None).await;
+    let res = device
+        .send(
+            Method::POST,
+            "/api/auth/register",
+            Some(json!({ "email": "ada@example.com", "password": "password123", "name": "Ada" })),
+        )
+        .await;
+    assert_eq!(res.status, StatusCode::ACCEPTED, "{}", res.body);
+    let sent = common::settled_mails(&mailer).await;
+    let (_, rest) = sent[0].body.split_once("#token=").expect("link in mail");
+    let token: String = rest.chars().take(64).collect();
+    let res = device
+        .send(
+            Method::POST,
+            "/api/auth/verify-email",
+            Some(json!({ "token": token, "password": "password123" })),
+        )
+        .await;
+    assert_eq!(res.status, StatusCode::OK, "{}", res.body);
+    (state, mailer, device)
+}
+
+/// The bodies of the new-device mails Ada got so far.
+async fn new_sign_in_mails(mailer: &Mailer) -> Vec<String> {
+    common::settled_mails(mailer)
+        .await
+        .into_iter()
+        .filter(|mail| mail.subject == NEW_SIGN_IN)
+        .map(|mail| {
+            assert_eq!(mail.to, "ada@example.com");
+            mail.body
+        })
+        .collect()
+}
+
+/// The clients the list marks as new.
+async fn marked_new(device: &mut Device) -> Vec<String> {
+    device
+        .sessions()
+        .await
+        .iter()
+        .filter(|session| session["new"].as_bool().expect("new"))
+        .map(|session| session["client"].as_str().unwrap().to_owned())
+        .collect()
+}
+
+/// Moves everything the account's devices recorded `days` into the past.
+async fn age_devices(pool: &PgPool, days: i32) {
+    sqlx::query(
+        "UPDATE account_devices_seen SET last_seen_at = last_seen_at - make_interval(days => $1), \
+             new_at = new_at - make_interval(days => $1)",
+    )
+    .bind(days)
+    .execute(pool)
+    .await
+    .unwrap();
+}
+
+#[sqlx::test]
+async fn a_sign_in_from_a_new_device_is_mailed_and_marked_for_a_day(pool: PgPool) {
+    let (state, mailer, mut firefox) = confirmed(&pool, FIREFOX_WINDOWS).await;
+    // Neither the first sign-in nor another one from the same device.
+    login(&state, "ada@example.com", FIREFOX_WINDOWS).await;
+    assert_eq!(new_sign_in_mails(&mailer).await, [""; 0]);
+    assert_eq!(marked_new(&mut firefox).await, [""; 0]);
+
+    let mut desktop = login(&state, "ada@example.com", DESKTOP_LINUX).await;
+    let mails = new_sign_in_mails(&mailer).await;
+    assert_eq!(mails.len(), 1, "{mails:?}");
+    for part in [
+        "chat.example.org",
+        "Gelabber für Linux",
+        "https://chat.example.org/settings/security",
+    ] {
+        assert!(mails[0].contains(part), "{part} in {}", mails[0]);
+    }
+    assert_eq!(marked_new(&mut firefox).await, ["desktop"]);
+
+    // Signing out and in again does not take the mark away.
+    desktop.send(Method::POST, "/api/auth/logout", None).await;
+    login(&state, "ada@example.com", DESKTOP_LINUX).await;
+    assert_eq!(marked_new(&mut firefox).await, ["desktop"]);
+    age_devices(&pool, 1).await;
+    assert_eq!(marked_new(&mut firefox).await, [""; 0]);
+    // It was the known device all along: no second mail.
+    assert_eq!(new_sign_in_mails(&mailer).await.len(), 1);
+}
+
+#[sqlx::test]
+async fn one_new_device_an_hour_is_mailed_and_each_is_marked(pool: PgPool) {
+    let (state, mailer, mut firefox) = confirmed(&pool, FIREFOX_WINDOWS).await;
+    login(&state, "ada@example.com", DESKTOP_LINUX).await;
+    login(&state, "ada@example.com", SAFARI_IOS).await;
+    let mails = new_sign_in_mails(&mailer).await;
+    assert_eq!(mails.len(), 1, "{mails:?}");
+    assert!(mails[0].contains("Gelabber für Linux"), "{}", mails[0]);
+    let mut marked = marked_new(&mut firefox).await;
+    marked.sort_unstable();
+    assert_eq!(marked, ["desktop", "safari"]);
+}
+
+/// 90 days count from the last use, not from the last sign-in.
+#[sqlx::test]
+async fn a_device_unused_for_90_days_is_new_again(pool: PgPool) {
+    let (state, mailer, mut firefox) = confirmed(&pool, FIREFOX_WINDOWS).await;
+    age_devices(&pool, 89).await;
+    login(&state, "ada@example.com", FIREFOX_WINDOWS).await;
+    assert_eq!(new_sign_in_mails(&mailer).await, [""; 0]);
+
+    // Signed in long ago and used today: a renewal of the session.
+    age_devices(&pool, 91).await;
+    sqlx::query("UPDATE sessions SET expires_at = now() + interval '1 hour' WHERE token_hash = $1")
+        .bind(session_hash(&firefox))
+        .execute(&pool)
+        .await
+        .unwrap();
+    firefox.sessions().await;
+    login(&state, "ada@example.com", FIREFOX_WINDOWS).await;
+    assert_eq!(new_sign_in_mails(&mailer).await, [""; 0]);
+
+    age_devices(&pool, 91).await;
+    login(&state, "ada@example.com", FIREFOX_WINDOWS).await;
+    assert_eq!(new_sign_in_mails(&mailer).await.len(), 1);
+}
+
+#[sqlx::test]
+async fn a_sign_in_never_fails_over_its_notice(pool: PgPool) {
+    let (mut state, _, _) = confirmed(&pool, FIREFOX_WINDOWS).await;
+    state.mail = Some(Mailer::refusing(
+        &url::Url::parse("https://chat.example.org/").unwrap(),
+    ));
+    login(&state, "ada@example.com", DESKTOP_LINUX).await;
+    sqlx::query("DROP TABLE account_devices_seen")
+        .execute(&pool)
+        .await
+        .unwrap();
+    login(&state, "ada@example.com", SAFARI_IOS).await;
 }

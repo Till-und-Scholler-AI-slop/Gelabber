@@ -9,7 +9,14 @@ import {
   type QueryClient,
 } from "@tanstack/react-query";
 import { Link, useNavigate, useSearch } from "@tanstack/react-router";
-import { useEffect, useId, useRef, useState, type FormEvent } from "react";
+import {
+  useEffect,
+  useId,
+  useRef,
+  useState,
+  type FormEvent,
+  type ReactNode,
+} from "react";
 
 import {
   deleteAndLeave,
@@ -863,7 +870,12 @@ function ThisDeviceRow({ session }: { session: DeviceSession }) {
   return (
     <ActionRow
       title={deviceLabel(session)}
-      badge={<Badge tone="accent">{t("devices.current")}</Badge>}
+      badge={
+        <>
+          <Badge tone="accent">{t("devices.current")}</Badge>
+          <NewDeviceBadge session={session} />
+        </>
+      }
       hint={sessionLine(session)}
       status={status}
       action={(describedBy) => (
@@ -880,6 +892,12 @@ function ThisDeviceRow({ session }: { session: DeviceSession }) {
       )}
     />
   );
+}
+
+/** "Neu": the sign-in the owner was mailed about (GEL-254). */
+function NewDeviceBadge({ session }: { session: DeviceSession }) {
+  const t = useT(account);
+  return session.new ? <Badge tone="accent">{t("devices.new")}</Badge> : null;
 }
 
 /** Another device: "Abmelden" asks for the password first. */
@@ -905,6 +923,7 @@ export function OtherDeviceRow({
       userId={userId}
       target={session}
       title={label}
+      badge={<NewDeviceBadge session={session} />}
       hint={sessionLine(session)}
       buttonLabel={t("devices.signOut")}
       dialogTitle={t("devices.one.title", { device: label })}
@@ -958,6 +977,7 @@ function SignOutRow({
   userId,
   target,
   title,
+  badge,
   hint,
   buttonLabel,
   buttonVariant,
@@ -970,6 +990,7 @@ function SignOutRow({
   userId: string;
   target: SignOutTarget;
   title: string;
+  badge?: ReactNode;
   hint: string;
   buttonLabel: string;
   buttonVariant?: "danger-outline";
@@ -1006,6 +1027,7 @@ function SignOutRow({
   return (
     <ActionRow
       title={title}
+      badge={badge}
       hint={hint}
       status={failed ? { tone: "error", message: failedMessage } : null}
       action={(describedBy) => (

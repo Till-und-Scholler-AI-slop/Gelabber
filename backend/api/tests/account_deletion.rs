@@ -452,6 +452,10 @@ async fn the_purge_removes_messages_files_reactions_and_the_row(pool: PgPool) {
             "sessions",
         ),
         (
+            "SELECT COUNT(*) FROM account_devices_seen WHERE user_id = $1",
+            "devices",
+        ),
+        (
             "SELECT COUNT(*) FROM report_notices WHERE user_id = $1",
             "report notices",
         ),

@@ -294,8 +294,8 @@ fn devices(ui: &mut Ui, app: &mut AppCtx, s: &mut SecurityState) {
                     s,
                     SignOutTarget::Others,
                     texts::devices_others(),
+                    &[],
                     texts::devices_others_hint(),
-                    None,
                 );
             }
         }
@@ -334,6 +334,14 @@ fn device_row(
 ) {
     let label = session_label(session);
     let hint = session_line(session, now);
+    // "Neu": the sign-in the owner was mailed about (GEL-254).
+    let mut badges = Vec::new();
+    if session.current {
+        badges.push(texts::devices_current());
+    }
+    if session.new {
+        badges.push(texts::devices_new());
+    }
     if !session.current {
         ui.push_id(("device", session.id), |ui| {
             sign_out_row(
@@ -342,8 +350,8 @@ fn device_row(
                 s,
                 SignOutTarget::Device(session.id),
                 &label,
+                &badges,
                 &hint,
-                Some(&label),
             );
         });
         return;
@@ -354,7 +362,7 @@ fn device_row(
             action_row_badged(
                 ui,
                 &label,
-                Some(texts::devices_current()),
+                &badges,
                 &hint,
                 status.as_ref().map(|(m, t)| (m.as_str(), *t)),
                 Some(RowButton::new(texts::devices_sign_out())),
@@ -377,8 +385,8 @@ fn sign_out_row(
     s: &mut SecurityState,
     target: SignOutTarget,
     title: &str,
+    badges: &[&str],
     hint: &str,
-    device: Option<&str>,
 ) {
     let failed = s.failed.contains_key(&target);
     let pending = s.retrying.contains(&target) && op_pending(app, &target.op_key());
@@ -392,16 +400,16 @@ fn sign_out_row(
         button = button.variant(ButtonVariant::DangerOutline);
     }
     let status = failed.then_some((failure, crate::widgets::StatusTone::Error));
-    if !action_row(ui, title, hint, status, Some(button)) || pending {
+    if !action_row_badged(ui, title, badges, hint, status, Some(button)) || pending {
         return;
     }
     if let Some(confirmation) = s.failed.get(&target).cloned() {
         s.retrying.insert(target);
         target.send(app, confirmation);
     } else {
-        let title = match device {
-            Some(device) => texts::devices_one_title(device),
-            None => texts::devices_others().to_owned(),
+        let title = match target {
+            SignOutTarget::Device(_) => texts::devices_one_title(title),
+            SignOutTarget::Others => title.to_owned(),
         };
         s.sign_out = Some(SignOutDialog::new(target, title));
     }
@@ -849,7 +857,7 @@ fn export_row(ui: &mut Ui, app: &mut AppCtx, row: &mut ExportRow) {
     let clicked = action_row_buttons(
         ui,
         texts::export_title(),
-        None,
+        &[],
         &view.hint,
         status.as_ref().map(|(m, t)| (m.as_str(), *t)),
         &buttons,
@@ -1281,6 +1289,7 @@ mod tests {
             created_at: now,
             last_used_at: now - chrono::Duration::days(days),
             current,
+            new: false,
         }
     }
 
@@ -1556,12 +1565,14 @@ mod drawn {
     fn sessions(revoked: bool) -> Value {
         let mut list = vec![json!({
             "id": "00000000-0000-4000-8000-0000000000d1", "client": "desktop", "os": "linux",
-            "version": "0.22", "created_at": ago(0), "last_used_at": ago(0), "current": true
+            "version": "0.22", "created_at": ago(0), "last_used_at": ago(0), "current": true,
+            "new": true
         })];
         if !revoked {
             list.push(json!({
                 "id": OTHER, "client": "firefox", "os": "windows",
-                "version": "133", "created_at": ago(3), "last_used_at": ago(1), "current": false
+                "version": "133", "created_at": ago(3), "last_used_at": ago(1), "current": false,
+                "new": true
             }));
         }
         list.push(json!({
@@ -1719,6 +1730,8 @@ mod drawn {
         ] {
             assert!(h.query_by_label(label).is_some(), "{label}");
         }
+        // This device and Firefox are new; the third one is not.
+        assert_eq!(h.query_all_by_label("Neu").count(), 2);
         assert!(h.query_by_label("Überall abmelden").is_none());
         assert!(h.query_by_label("Auf allen Geräten abmelden").is_none());
         assert_eq!(button(&h, "Abmelden").len(), 3);
