@@ -40,8 +40,8 @@ import { useVoice } from "./voiceStore.ts";
 
 export function useLiveNotices(): void {
   const client = useQueryClient();
-  // The levels and mutes of voice channels and servers, and whether
-  // notifications show content.
+  // The levels, mutes and Live choices of voice channels and servers, and
+  // the account's: Live notices, and whether notifications show content.
   useNotificationSettings();
   useNotificationPrivacy();
   const navigate = useNavigate();
@@ -88,6 +88,9 @@ export function useLiveNotices(): void {
               defaultLevel: readDefaultLevel(client, stamp, serverId),
             },
             channelId,
+            // Unknown yet: on, as an account starts.
+            client.getQueryData<NotificationPrivacy>(privacyKey(stamp))
+              ?.live_notices ?? true,
             serverNow(),
           ),
         here: (serverId, channelId) => {

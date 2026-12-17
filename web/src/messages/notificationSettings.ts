@@ -1,5 +1,6 @@
 // Notification settings per server and per channel or DM (issue #242):
-// a level and a mute. The unread rows carry the effective result, so badges
+// a level and a mute, and a server's choice of Live notices (GEL-235). The
+// unread rows carry the effective result, so badges
 // and notifications read those; this module only lists and changes the own
 // settings, for the menu that shows them.
 import {
@@ -33,6 +34,9 @@ export type NotificationSetting = {
   muted_until: string | null;
   /** A server's only (#616): push when someone starts a call there. */
   voice: boolean;
+  /** A server's only (GEL-235): Live notices on or off, whatever the
+   * level; null while no choice is made (liveNotices.ts `liveWanted`). */
+  live: boolean | null;
 };
 
 export type SettingChange = {
@@ -42,6 +46,8 @@ export type SettingChange = {
   mute_minutes?: number;
   /** A server's only; absent leaves it as it is. */
   voice?: boolean;
+  /** A server's only; absent leaves it as it is. */
+  live?: boolean;
 };
 
 export const settingsKey = (stamp: ScopeStamp) =>
@@ -85,6 +91,7 @@ export function settingOf(
       muted: false,
       muted_until: null,
       voice: false,
+      live: null,
     }
   );
 }
@@ -145,7 +152,9 @@ export function useChangeNotificationSetting() {
     if (!stampHolds(stamp)) return saved;
     client.setQueryData<NotificationSetting[]>(settingsKey(stamp), (rows) => [
       ...(rows ?? []).filter((row) => row.scope !== scope || row.id !== id),
-      ...(saved.level || saved.muted || saved.voice ? [saved] : []),
+      ...(saved.level || saved.muted || saved.voice || saved.live !== null
+        ? [saved]
+        : []),
     ]);
     await refreshReadState(client, stamp);
     return saved;

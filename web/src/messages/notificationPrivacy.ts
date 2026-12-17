@@ -1,8 +1,10 @@
-// One switch for the whole account (issue #268): notifications say only who
-// wrote, not what or where, so a locked screen shows nothing more. The server
-// sends Web Push that way (`new_message_from` in
-// backend/api/src/i18n/push.rs); this module gives the page's own
-// notifications the same text.
+// The account's switches for notifications. `hide_content` (issue #268):
+// notifications say only who wrote, not what or where, so a locked screen
+// shows nothing more. The server sends Web Push that way (`new_message_from`
+// in backend/api/src/i18n/push.rs); this module gives the page's own
+// notifications the same text. `live_notices` (GEL-235): Live notices on
+// the servers where no choice of their own is made (liveNotices.ts
+// `liveWanted`).
 import {
   useQuery,
   useQueryClient,
@@ -28,24 +30,30 @@ export type ReactionNotices = "off" | "dms" | "all";
 export type NotificationPrivacy = {
   hide_content: boolean;
   reactions: ReactionNotices;
+  /** Lives are announced on servers without a choice of their own, at the
+   * level "all" (GEL-235). */
+  live_notices: boolean;
 };
 
-/** A change; without `reactions` the server keeps the stored choice. */
-export type NotificationPrivacyChange = {
-  hide_content: boolean;
-  reactions?: ReactionNotices;
-};
+/** A change: a field left out stays as the server has it. */
+export type NotificationPrivacyChange = Partial<NotificationPrivacy>;
 
 /** The answer of `GET` and `PUT`. */
-type PrivacyAnswer = { hide_content: boolean; reactions?: unknown };
+type PrivacyAnswer = {
+  hide_content: boolean;
+  reactions?: unknown;
+  live_notices?: unknown;
+};
 
-/** A server before v0.21 answers without `reactions`: its notices are
- * those of the default, direct messages (remove in v0.22). */
+/** A server before v0.21 answers without `reactions` and `live_notices`:
+ * its notices are those of the defaults, direct messages and Lives on
+ * (remove in v0.22). */
 function privacyOf(answer: PrivacyAnswer): NotificationPrivacy {
   const { reactions } = answer;
   return {
     hide_content: answer.hide_content,
     reactions: reactions === "off" || reactions === "all" ? reactions : "dms",
+    live_notices: answer.live_notices !== false,
   };
 }
 
@@ -85,7 +93,8 @@ export function useChangeNotificationPrivacy() {
     const saved = await putNotificationPrivacy(change);
     if (stampHolds(stamp)) client.setQueryData(privacyKey(stamp), saved);
     // What is on screen already still shows the message: take it down.
-    if (saved.hide_content) void closeMessageNotifications({ user: userId });
+    if (change.hide_content && saved.hide_content)
+      void closeMessageNotifications({ user: userId });
     return saved;
   };
 }

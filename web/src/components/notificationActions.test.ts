@@ -156,6 +156,7 @@ describe("a server's default level (GEL-203)", () => {
     muted: false,
     muted_until: null,
     voice: false,
+    live: null,
   });
 
   beforeEach(() => {

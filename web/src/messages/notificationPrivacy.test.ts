@@ -140,14 +140,14 @@ describe("hidesContent", () => {
   it("follows the account's switch once it is known", () => {
     expect(
       hidesContent({
-        data: { hide_content: true, reactions: "dms" },
+        data: { hide_content: true, reactions: "dms", live_notices: true },
         error: null,
         isInvalidated: false,
       }),
     ).toBe(true);
     expect(
       hidesContent({
-        data: { hide_content: false, reactions: "dms" },
+        data: { hide_content: false, reactions: "dms", live_notices: true },
         error: null,
         isInvalidated: false,
       }),
@@ -164,7 +164,7 @@ describe("hidesContent", () => {
   it("hides while another device's change is being fetched", () => {
     expect(
       hidesContent({
-        data: { hide_content: false, reactions: "dms" },
+        data: { hide_content: false, reactions: "dms", live_notices: true },
         error: null,
         isInvalidated: true,
       }),
@@ -178,7 +178,7 @@ describe("hidesContent", () => {
     ).toBe(true);
     expect(
       hidesContent({
-        data: { hide_content: false, reactions: "dms" },
+        data: { hide_content: false, reactions: "dms", live_notices: true },
         error: offline,
         isInvalidated: true,
       }),
@@ -219,12 +219,12 @@ describe("refreshNotificationPrivacy", () => {
     const client = new QueryClient();
     client.setQueryData<NotificationPrivacy>(privacyKey(stamp), {
       hide_content: before,
-      reactions: "dms",
+      reactions: "dms", live_notices: true,
     });
     // An active query, as on a page that shows notifications.
     const stop = new QueryObserver(client, {
       queryKey: privacyKey(stamp),
-      queryFn: () => ({ hide_content: after, reactions: "dms" }),
+      queryFn: () => ({ hide_content: after, reactions: "dms", live_notices: true }),
       staleTime: Infinity,
     }).subscribe(() => {});
     await refreshNotificationPrivacy(client, stamp);
@@ -235,7 +235,7 @@ describe("refreshNotificationPrivacy", () => {
   it("takes down what this device shows once another one turns it on", async () => {
     expect(await refreshed(false, true)).toEqual({
       hide_content: true,
-      reactions: "dms",
+      reactions: "dms", live_notices: true,
     });
     expect(closeMessageNotifications).toHaveBeenCalledWith({ user: "u1" });
   });
@@ -276,7 +276,7 @@ describe("messageNotificationText", () => {
     const client = new QueryClient();
     client.setQueryData<NotificationPrivacy>(privacyKey(stamp), {
       hide_content: false,
-      reactions: "dms",
+      reactions: "dms", live_notices: true,
     });
     expect(messageNotificationText(client, stamp, message)).toEqual({
       title: "Ada hat dich erwähnt",
@@ -290,7 +290,7 @@ describe("messageNotificationText", () => {
     const client = new QueryClient();
     client.setQueryData<NotificationPrivacy>(privacyKey(stamp), {
       hide_content: true,
-      reactions: "dms",
+      reactions: "dms", live_notices: true,
     });
     expect(messageNotificationText(client, stamp, message)).toEqual(hidden);
   });
@@ -299,7 +299,7 @@ describe("messageNotificationText", () => {
     const client = new QueryClient();
     client.setQueryData<NotificationPrivacy>(privacyKey(stamp), {
       hide_content: false,
-      reactions: "dms",
+      reactions: "dms", live_notices: true,
     });
     const long = { ...message, author: "Maximilian Alexander Müller" };
     const text = messageNotificationText(client, stamp, long);
@@ -313,7 +313,7 @@ describe("messageNotificationText", () => {
     const client = new QueryClient();
     client.setQueryData<NotificationPrivacy>(
       privacyKey({ userId: "someone-else", generation: 0 }),
-      { hide_content: false, reactions: "dms" },
+      { hide_content: false, reactions: "dms", live_notices: true },
     );
     expect(messageNotificationText(client, stamp, message)).toEqual(hidden);
   });
