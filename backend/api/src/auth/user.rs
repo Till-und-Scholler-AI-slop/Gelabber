@@ -404,6 +404,8 @@ pub struct ProfilePatch {
     pub name: Option<String>,
     /// Written by [`username::change`], not [`update_profile`].
     pub username: Option<String>,
+    /// Written by [`username::keep`], not [`update_profile`].
+    pub keep_username: bool,
     pub avatar_url: Option<Option<String>>,
     pub bio: Option<Option<String>>,
     pub pronouns: Option<Option<String>>,

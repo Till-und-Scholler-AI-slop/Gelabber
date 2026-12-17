@@ -254,6 +254,8 @@ pub async fn save_profile(
         }
         if let Some(username) = &patch.username {
             username::change(&mut tx, user_id, username).await?;
+        } else if patch.keep_username {
+            username::keep(&mut tx, user_id).await?;
         }
         let Some(row) = user::update_profile(&mut *tx, user_id, patch).await? else {
             return Ok(None);

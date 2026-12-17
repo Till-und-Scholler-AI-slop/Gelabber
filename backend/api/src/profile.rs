@@ -31,9 +31,9 @@ pub fn router() -> Router<AppState> {
 #[derive(Debug, Default, Deserialize)]
 pub struct UpdateMeBody {
     pub name: Option<String>,
-    /// The current one again keeps a generated username
-    /// (`username_chosen`); see `auth::username::change`.
     pub username: Option<String>,
+    /// `true` keeps a generated username, whichever the account has by now.
+    pub username_chosen: Option<bool>,
     pub avatar_url: Option<String>,
     pub bio: Option<String>,
     pub pronouns: Option<String>,
@@ -63,6 +63,7 @@ async fn update_me(
         username: body
             .username
             .and_then(|raw| validate::username(&raw, &mut errors)),
+        keep_username: body.username_chosen == Some(true),
         avatar_url: body
             .avatar_url
             .and_then(|raw| validate::avatar_url(&raw, &mut errors)),

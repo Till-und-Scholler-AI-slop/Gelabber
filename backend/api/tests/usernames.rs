@@ -40,6 +40,14 @@ async fn person(state: &AppState, username: &str) -> Client {
     client
 }
 
+/// The answer "keep it" to the question about a generated username.
+async fn keep(client: &mut Client) -> Value {
+    let body = json!({ "username_chosen": true });
+    let res = client.send(Method::PATCH, "/api/me", Some(body)).await;
+    assert_eq!(res.status, StatusCode::OK, "{}", res.body);
+    res.body
+}
+
 async fn change(client: &mut Client, username: &str) -> Response {
     client
         .send(
@@ -122,11 +130,20 @@ async fn without_one_the_account_gets_one_from_its_name_to_replace(pool: PgPool)
     assert!(digits.parse::<u32>().is_ok(), "{username}");
 
     // Keeping it answers the question for good.
-    let res = change(&mut client, &username).await;
-    assert_eq!(res.status, StatusCode::OK, "{}", res.body);
-    let user = me(&mut client).await;
+    let user = keep(&mut client).await;
     assert_eq!(user["username"], username.as_str());
     assert_eq!(user["username_chosen"], true);
+    assert_eq!(me(&mut client).await["username_chosen"], true);
+}
+
+/// The question was still open on a second device.
+#[sqlx::test]
+async fn keeping_takes_back_no_username_picked_elsewhere(pool: PgPool) {
+    let state = common::state(pool);
+    let mut client = visitor(&state).await;
+    client.register("lena@example.com", PASSWORD, "Lena").await;
+    assert_eq!(change(&mut client, "lena").await.status, StatusCode::OK);
+    assert_eq!(keep(&mut client).await["username"], "lena");
 }
 
 #[sqlx::test]

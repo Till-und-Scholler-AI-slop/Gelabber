@@ -138,8 +138,7 @@ async fn generate(conn: &mut PgConnection, name: &str) -> Result<String, ApiErro
 }
 
 /// Gives `account` the username its owner picked, in the caller's
-/// transaction. The current one again only confirms a generated one
-/// (`username_chosen`). Past the limit: `409 username_change_limit`.
+/// transaction. Past the limit: `409 username_change_limit`.
 pub async fn change(
     conn: &mut PgConnection,
     account: Uuid,
@@ -180,6 +179,16 @@ pub async fn change(
             .execute(&mut *conn)
             .await?;
     }
+    Ok(())
+}
+
+/// The owner of `account` is content with the username they have. It names
+/// none, so an answer from a stale dialog takes back no later choice.
+pub async fn keep(conn: &mut PgConnection, account: Uuid) -> Result<(), ApiError> {
+    sqlx::query("UPDATE users SET username_chosen = true WHERE id = $1")
+        .bind(account)
+        .execute(conn)
+        .await?;
     Ok(())
 }
 
