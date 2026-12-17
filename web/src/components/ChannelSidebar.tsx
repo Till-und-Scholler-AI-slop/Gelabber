@@ -2,7 +2,8 @@ import { UnreadBadge } from "../messages/UnreadBadge.tsx";
 import { useBadge } from "../messages/useBadge.ts";
 import { openNotificationSettings } from "./notificationTarget.ts";
 import {
-  useChannelMuted,
+  useChannelMute,
+  useOwnLevel,
   useServerMuted,
 } from "../messages/notificationSettings.ts";
 // Second column: the selected server's categories and channels as one flat,
@@ -44,6 +45,8 @@ import { can, mayPauseJoins, seesChannels } from "../servers/permissions.ts";
 import { useHoldMenu } from "./useHoldMenu.ts";
 import { rowMenuKeys } from "./rowMenuTrigger.ts";
 import { copyLink } from "./copyLink.ts";
+import { rowBell } from "./notificationActions.ts";
+import { useRowBell } from "./RowBell.tsx";
 import { NotificationRowMenu, RowMenu } from "./RowMenu.tsx";
 import type { MenuEntry } from "./rowMenuEntries.ts";
 import {
@@ -237,7 +240,7 @@ export function ServerMenuItems({
         onClick={onNotifications}
       >
         {muted ? <BellOffIcon size={16} /> : <BellIcon size={16} />}
-        {t("serverMenu.notifications")}
+        {t("rowMenu.notificationSettings")}
       </button>
       {can(server, "manage_channels") ? (
         <>
@@ -1146,8 +1149,12 @@ export function ChannelRow({
   const t = useT(shell);
   const tr = useT(rolesCatalog);
   const pending = isPendingId(channel.id);
-  const muted = useChannelMuted(channel.id);
+  const mute = useChannelMute(channel.id);
+  const ownLevel = useOwnLevel(channel.id);
   const text = channel.kind === "text";
+  // A voice channel's mute and level are its chat's (GEL-211): neither
+  // marks the room.
+  const bell = useRowBell(text ? rowBell(mute, ownLevel) : null);
   // A voice channel's row shows what is unread in its chat (GEL-211).
   const badge = useBadge({ channelId: channel.id });
   const unread = badge.count > 0 || badge.dot;
@@ -1186,6 +1193,7 @@ export function ChannelRow({
           <LockIcon size={14} />
         </span>
       ) : null}
+      {bell.icon}
       <UnreadBadge channelId={channel.id} showDot={false} mention />
       {live.length > 0 ? (
         <span className="channel-row-live" title={liveSentence(live, false)}>
@@ -1202,7 +1210,7 @@ export function ChannelRow({
     pending ? "opacity-50" : "",
     // A voice channel's mute is its chat's (GEL-211): the room is as
     // reachable as before, so it is not dimmed.
-    muted && text ? "is-muted" : "",
+    mute && text ? "is-muted" : "",
     inVoice ? "is-in-voice" : "",
     menuOpen ? "is-menu-open" : "",
   ]
@@ -1253,7 +1261,9 @@ export function ChannelRow({
           to="/s/$serverId/c/$channelId"
           params={{ serverId: channel.server_id, channelId: channel.id }}
           aria-current={active ? "page" : undefined}
-          aria-describedby={hintId}
+          aria-describedby={
+            [hintId, bell.describedBy].filter(Boolean).join(" ") || undefined
+          }
           title={
             inVoice ? t("channel.connected", { name: channel.name }) : undefined
           }
@@ -1261,6 +1271,7 @@ export function ChannelRow({
           className="channel-row-link"
           ref={link}
           {...hold}
+          {...bell.focus}
           {...doubleClick}
           onClick={onClick}
           {...ROW_ITEM}

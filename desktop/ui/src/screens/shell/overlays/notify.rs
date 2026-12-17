@@ -7,8 +7,8 @@
 use chrono::{DateTime, Datelike, Local, Utc};
 use egui::{Rect, Sense, Stroke, StrokeKind, Ui, UiBuilder, Vec2, pos2};
 use gelabber_client::{
-    NotificationLevel, NotificationSettingBody, OpState, ReadScope, ReadTarget, SettingScope,
-    SettingTarget,
+    NotificationLevel, NotificationSetting, NotificationSettingBody, OpState, ReadScope,
+    ReadTarget, SettingScope, SettingTarget,
 };
 use gelabber_i18n::{Locale, Text, intl, notifications as texts, shell};
 use uuid::Uuid;
@@ -252,6 +252,19 @@ impl Setting {
         }
     }
 
+    /// Saves this setting back at `now` (a menu change's "Rückgängig",
+    /// GEL-195): its level and mute, a timed mute with what is left of its
+    /// end, one whose end has passed as no mute. The voice push stays.
+    pub fn restore(&self, now: DateTime<Utc>) -> NotificationSettingBody {
+        let muted = self.is_muted(now);
+        NotificationSettingBody {
+            level: self.level,
+            muted,
+            mute_minutes: self.minutes_left(now).filter(|_| muted),
+            voice: None,
+        }
+    }
+
     /// Minutes left of a running mute with an end, so a save keeps it.
     fn minutes_left(&self, now: DateTime<Utc>) -> Option<i64> {
         self.muted
@@ -269,16 +282,30 @@ pub(crate) fn muted_line(until: Option<DateTime<Utc>>) -> String {
     }
 }
 
-/// Marks the target read: a conversation, a server or every DM. A failure
-/// is a toast (op keys `read:<id>`, `read_all`).
-pub(crate) fn mark_read(app: &AppCtx, target: &Target) {
-    if target.all_dms {
-        app.client.mark_all_read(ReadScope::Dms);
-    } else if target.scope == SettingScope::Server {
-        app.client.mark_server_read(target.id);
+/// The crossed bell at the end of a channel's or conversation's row
+/// (GEL-195) and its tooltip: a mute that holds, or else a channel's own
+/// level "Nichts".
+pub(crate) fn row_bell(
+    muted: bool,
+    until: Option<DateTime<Utc>>,
+    own_level: Option<NotificationLevel>,
+) -> Option<String> {
+    if muted {
+        Some(muted_line(until))
     } else {
-        app.client.mark_conversation_read(target.id);
+        (own_level == Some(NotificationLevel::None)).then(|| texts::row_level_none().to_owned())
     }
+}
+
+/// A toast's "Rückgängig" (GEL-195): saves `before` back, with no notice
+/// of its own.
+pub(crate) fn undo(client: &gelabber_client::Client, before: &NotificationSetting) {
+    let target = match before.scope {
+        SettingScope::Server => SettingTarget::Server(before.id),
+        SettingScope::Channel => SettingTarget::Channel(before.id),
+    };
+    let body = Setting::from(before).restore(client.http().server_now());
+    client.set_notifications_from_menu(target, body, None);
 }
 
 /// What the target means to "Als gelesen markieren".
@@ -317,13 +344,19 @@ pub(crate) fn setting_of(s: &gelabber_client::State, scope: SettingScope, id: Uu
     s.notification_settings
         .iter()
         .find(|r| r.scope == scope && r.id == id)
-        .map(|r| Setting {
+        .map(Setting::from)
+        .unwrap_or_default()
+}
+
+impl From<&NotificationSetting> for Setting {
+    fn from(r: &NotificationSetting) -> Self {
+        Self {
             level: r.level,
             muted: r.muted,
             until: r.muted_until,
             voice: r.voice,
-        })
-        .unwrap_or_default()
+        }
+    }
 }
 
 pub fn show(ui: &mut Ui, app: &mut AppCtx, d: &mut NotifyDialog) -> bool {
@@ -555,18 +588,37 @@ fn voice_switch(ui: &mut Ui, on: bool, disabled: bool) -> Option<bool> {
     changed.then_some(value)
 }
 
-/// Items of `natural` width that share one 32 tall line (`flex: 1 0 auto`):
+/// Items of `natural` width in 32 tall lines (`flex: 1 0 auto` in a
+/// `flex-wrap` row): as many as fit share a line and what is left of it.
 /// `add` gets each item's index and width.
 fn shared_line(ui: &mut Ui, natural: &[f32], gap: f32, mut add: impl FnMut(&mut Ui, usize, f32)) {
-    let total = natural.iter().sum::<f32>() + gap * (natural.len() - 1) as f32;
-    let extra = ((ui.available_width() - total) / natural.len() as f32).max(0.0);
+    let width = ui.available_width();
+    let mut lines = Vec::new();
+    let mut start = 0;
+    let mut used = 0.0;
+    for (i, w) in natural.iter().enumerate() {
+        if i > start && used + gap + w > width {
+            lines.push(start..i);
+            start = i;
+        }
+        used = if i == start { *w } else { used + gap + w };
+    }
+    lines.push(start..natural.len());
     super::row(ui, 32.0, gap, |ui| {
-        for (i, w) in natural.iter().enumerate() {
-            // At most what is left of the line: egui rounds each rect's
-            // edges to 1/32, and a last item a hair wider than the rest
-            // would wrap onto a line of its own.
-            let left = ui.available_size_before_wrap().x;
-            add(ui, i, (w + extra).min(left.max(*w)));
+        for line in lines {
+            let total = natural[line.clone()].iter().sum::<f32>() + gap * (line.len() - 1) as f32;
+            let extra = ((width - total) / line.len() as f32).max(0.0);
+            for i in line.clone() {
+                // At most what is left of the line: egui rounds each rect's
+                // edges to 1/32, and a last item a hair wider than the rest
+                // would wrap onto a line of its own.
+                let left = if i == line.start {
+                    width
+                } else {
+                    ui.available_size_before_wrap().x
+                };
+                add(ui, i, (natural[i] + extra).min(left.max(natural[i])));
+            }
         }
     });
 }
@@ -751,6 +803,38 @@ mod tests {
     use crate::platform::paths::testing::TempConfig;
     use egui_kittest::kittest::{NodeT, Queryable};
 
+    /// GEL-195: a muted row shows the crossed bell with its mute's end, a
+    /// channel whose own level is "Nichts" with that level; a mute wins,
+    /// and a row with neither has no bell.
+    #[test]
+    fn a_row_bell_says_its_mute_or_its_level_none() {
+        use chrono::TimeZone;
+        use gelabber_client::NotificationLevel;
+        let none = Some(NotificationLevel::None);
+        let until = chrono::Local
+            .with_ymd_and_hms(2026, 12, 17, 23, 59, 0)
+            .unwrap()
+            .with_timezone(&chrono::Utc);
+        assert_eq!(
+            super::row_bell(true, None, None).as_deref(),
+            Some("Stumm, bis du es aufhebst")
+        );
+        assert_eq!(
+            super::row_bell(true, Some(until), none),
+            Some(super::muted_line(Some(until)))
+        );
+        assert!(super::muted_line(Some(until)).starts_with("Stumm bis "));
+        assert_eq!(
+            super::row_bell(false, None, none).as_deref(),
+            Some("Benachrichtigungen: Nichts")
+        );
+        assert_eq!(super::row_bell(false, None, None), None);
+        assert_eq!(
+            super::row_bell(false, None, Some(NotificationLevel::Mentions)),
+            None
+        );
+    }
+
     /// A level a newer server stored is never saved back: the client
     /// refuses at once, and the dialog says why instead of going quiet.
     #[test]
@@ -881,12 +965,13 @@ mod tests {
         );
     }
 
-    /// The real dialog keeps its five mute chips on one line now that the
-    /// row wraps (GEL-39). At this width it passes without the cap in
-    /// `shared_line` too; `a_shared_line_never_wraps_its_last_item` is
-    /// the test that proves the cap.
+    /// The real dialog's mute chips as the web's wrapping row lays them
+    /// out (GEL-39): the four lengths share the first line, and "Bis zum
+    /// Einschalten" (GEL-195), too long to join them, fills the next.
+    /// `a_shared_line_never_wraps_its_last_item` proves the cap in
+    /// `shared_line`.
     #[test]
-    fn the_mute_chips_fill_one_line() {
+    fn the_mute_chips_share_their_lines() {
         let _config = TempConfig::new("notify-mute-line");
         let api = FakeApi::start(true, |method, path, _| workspace(method, path));
         let mut harness = launcher(&api, &format!("/s/{HOME}/c/{ALLGEMEIN}"));
@@ -904,8 +989,12 @@ mod tests {
         .iter()
         .map(|l| harness.get_by_label(l).rect())
         .collect();
-        for chip in &chips {
+        for chip in &chips[..4] {
             assert!((chip.min.y - chips[0].min.y).abs() < 0.5, "{chips:?}");
         }
+        let (first, last, forever) = (chips[0], chips[3], chips[4]);
+        assert!((forever.min.y - first.max.y - 8.0).abs() < 0.5, "{chips:?}");
+        assert!((forever.left() - first.left()).abs() < 0.5, "{chips:?}");
+        assert!((forever.right() - last.right()).abs() < 0.5, "{chips:?}");
     }
 }

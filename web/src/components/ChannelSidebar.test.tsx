@@ -44,7 +44,8 @@ vi.mock("../messages/notificationSettings.ts", async (importOriginal) => ({
   ...(await importOriginal<
     typeof import("../messages/notificationSettings.ts")
   >()),
-  useChannelMuted: (channelId: string) => fixture.muted.includes(channelId),
+  useChannelMute: (channelId: string) =>
+    fixture.muted.includes(channelId) ? { muted_until: null } : null,
 }));
 vi.mock("../messages/drafts.ts", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../messages/drafts.ts")>()),
@@ -448,7 +449,7 @@ describe("server menu", () => {
     });
     expect(entries.map((entry) => entry.text)).toEqual([
       "Leute einladen",
-      "Benachrichtigungen…",
+      "Benachrichtigungseinstellungen…",
       "Mitglieder",
       "Server melden",
       "Server verlassen",
@@ -465,7 +466,7 @@ describe("server menu", () => {
   it("offers no invite to a member without create_invites (GEL-327)", () => {
     const entries = items({ ...server, role: "member", permissions: [] });
     expect(entries.map((entry) => entry.text)).toEqual([
-      "Benachrichtigungen…",
+      "Benachrichtigungseinstellungen…",
       "Mitglieder",
       "Server melden",
       "Server verlassen",
@@ -502,7 +503,7 @@ describe("server menu", () => {
     });
     expect(entries.map((entry) => entry.text)).toEqual([
       "Leute einladen",
-      "Benachrichtigungen…",
+      "Benachrichtigungseinstellungen…",
       "Kanal erstellen",
       "Kategorie erstellen",
       "Servereinstellungen",

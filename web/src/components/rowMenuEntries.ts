@@ -1,10 +1,15 @@
 // What a navigation row's menu (RowMenu.tsx) offers, as data: the native
 // app lists the same entries (desktop/ui/src/screens/shell/row_menu.rs).
 import type { NotifyLevel } from "../messages/notifyLevel.ts";
-import { LEVELS, MUTES, levelName, mutedLine } from "./notificationActions.ts";
+import {
+  LEVELS,
+  MUTES,
+  levelHint,
+  mutedLine,
+  type Snapshot,
+} from "./notificationActions.ts";
 import type { NotificationTarget } from "./notificationTarget.ts";
 import { translate } from "../i18n/catalog.ts";
-import { notifications } from "../i18n/catalogs/notifications.ts";
 import { shell } from "../i18n/catalogs/shell.ts";
 import { can } from "../servers/permissions.ts";
 import type { Server } from "../servers/types.ts";
@@ -43,20 +48,29 @@ export type LeafEntry =
 /** An entry of a menu; a submenu holds entries without submenus. */
 export type MenuEntry =
   | LeafEntry
-  | { kind: "submenu"; label: string; icon?: MenuIcon; entries: LeafEntry[] };
+  | {
+      kind: "submenu";
+      label: string;
+      icon?: MenuIcon;
+      /** A second line, e.g. the level chosen in it. */
+      hint?: string;
+      entries: LeafEntry[];
+    };
 
 /** The part of `useNotificationActions` the entries call. */
 export type NotificationMenuActions = {
   muted: boolean;
   /** Whether anything is unread to mark read. */
   unread: boolean;
-  own: { muted_until: string | null };
+  own: Snapshot;
   inherited: NotifyLevel;
   isLevel: (level: NotifyLevel | null) => boolean;
   markRead: () => Promise<unknown>;
   mute: (minutes?: number) => Promise<unknown>;
   unmute: () => Promise<unknown>;
   setLevel: (level: NotifyLevel | null) => Promise<unknown>;
+  /** Saves a setting as it was before a change. */
+  restore: (snapshot: Snapshot) => Promise<unknown>;
   openSettings: () => void;
 };
 
@@ -120,8 +134,13 @@ export function notificationEntries(
   if (!target.dm)
     entries.push({
       kind: "submenu",
-      label: translate(shell, "rowMenu.notifications"),
+      label: translate(shell, "rowMenu.notifyAbout"),
       icon: "bell",
+      hint: levelHint(
+        Boolean(target.serverId),
+        actions.own.level,
+        actions.inherited,
+      ),
       entries: levelEntries(Boolean(target.serverId), actions, saving),
     });
   entries.push({
@@ -145,9 +164,7 @@ function levelEntries(
       ? [
           {
             kind: "radio" as const,
-            label: translate(notifications, "level.inherit", {
-              level: levelName(actions.inherited),
-            }),
+            label: levelHint(true, null, actions.inherited),
             checked: actions.isLevel(null),
             onSelect: () => saving(actions.setLevel(null)),
           },

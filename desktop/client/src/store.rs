@@ -206,6 +206,13 @@ pub enum Notice {
     Error(String),
     /// An info toast ("Anfrage an Ada gesendet.").
     Info(String),
+    /// A row menu's notification change went through (GEL-195): an info
+    /// toast with "Rückgängig", which saves `before`, the target's own
+    /// setting until then, back.
+    Undoable {
+        text: String,
+        before: NotificationSetting,
+    },
     /// An optimistic write the server turned down: `failed` names it
     /// ("Nachricht nicht gelöscht."), the UI adds the error's text, or
     /// `gone` when the error is `not_found`.
