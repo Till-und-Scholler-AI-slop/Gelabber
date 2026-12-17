@@ -564,6 +564,7 @@ German labels (`web/src/servers/permissions.ts:6-51`):
 | `role` | `"owner"` \| `"member"` |
 | `permissions` | Permission[] — caller's effective set (all eight for owner), as the roles grant it: a timeout leaves it unchanged |
 | `member_permissions` | Permission[] — mask every non-owner holds |
+| `default_notify_level` | `"all"` \| `"mentions"` (v0.21, GEL-203) — the notification level of a member without a setting of their own for the server (§8.1), chosen with `manage_server`. Missing from older servers: read as `"all"` |
 | `blocked` | bool (v0.10) — an operator blocked the server (§4.5). Missing from servers older than v0.10: read as `false` |
 | `timeout_until` | nullable ts (v0.20, GEL-113) — when the caller's timeout in the server ends (§4.3); `null` without one. Missing from older servers: read as `null` |
 | `waiting_until` | nullable ts (v0.20, GEL-157) — when the caller's waiting period as a new member ends (§4.3); `null` while they do not wait, always for the owner and holders of a custom role. Missing from older servers: read as `null` |
@@ -585,7 +586,7 @@ New server content (`servers/mod.rs:194-213`): category `Textkanäle` with text 
 | `GET /api/servers` | `listServers` (18) | — | `200 ServerView[]` | 401 |
 | `POST /api/servers` | `createServer` (24) | `{name}` | `201 ServerDetail` | `422 name required/too_long/invalid` |
 | `GET /api/servers/{id}` | `getServer` (21) | — | `200 ServerDetail` | `404` non-member |
-| `PATCH /api/servers/{id}` | `updateServer` (27) | `{name?, member_permissions?: Permission[]}` (null/absent = unchanged; `[]` = no permissions) | `200 ServerView` | `manage_server`; `422 name …`, `member_permissions: invalid` (unknown name); v0.19 (§4.2a): `403 permission_not_held` (switches on a flag the caller lacks), `403 own_manage_server` |
+| `PATCH /api/servers/{id}` | `updateServer` (27) | `{name?, member_permissions?: Permission[], default_notify_level?: "all"\|"mentions"}` (null/absent = unchanged; `[]` = no permissions) | `200 ServerView` | `manage_server`; `422 name …`, `member_permissions: invalid` (unknown name), v0.21: `default_notify_level: invalid`; a change of `default_notify_level` sends `ns` to every member; v0.19 (§4.2a): `403 permission_not_held` (switches on a flag the caller lacks), `403 own_manage_server` |
 | `DELETE /api/servers/{id}` | `deleteServer` (37) | — | `204` | owner only (`403 Only the server owner can do this.`) |
 | `POST /api/servers/{id}/leave` | `leaveServer` (40) | none | `204` | owner → `403 The owner cannot leave; delete the server instead.` (from v0.10 the owner can also transfer it first, see `/transfer` below) |
 | `PUT /api/servers/{id}/icon` | `uploadServerIcon` (31) | raw image ≤ 512 KiB, ≤ 256×256, PNG/JPEG/WebP (web: 256×256 WebP via the avatar preparer) | `200 ServerView` | `manage_server`; `400`; `429` up bucket |
@@ -965,7 +966,7 @@ Moves are pushed to the account's other sockets as a `read` user frame (gateway 
 
 ### 8.1 Settings (`notifications/settings.rs`; web `messages/notificationSettings.ts:25-56`)
 
-`Setting`: `{scope: "server" | "channel", id: uuid, level: "all"|"mentions"|"none"|null, muted: bool, muted_until: nullable ts, voice: bool}`. Only explicit settings are listed (ordered by scope, id); an absent row means inherit (`level: null`, not muted, `voice: false`). `voice` (v0.12, #616, migration 0044) is a server's only: a Web Push when someone joins a voice channel nobody was in. It is missing from servers older than v0.12; read it as `false`.
+`Setting`: `{scope: "server" | "channel", id: uuid, level: "all"|"mentions"|"none"|null, muted: bool, muted_until: nullable ts, voice: bool}`. Only explicit settings are listed (ordered by scope, id); an absent row means inherit (`level: null`, not muted, `voice: false`). The effective level is the channel's, else the server's, else the server's `default_notify_level` (v0.21, GEL-203; before, push used "mentions" in a server of more than 50 members), else (a DM) `"all"`; push, the unread rows' `level` and so badges and notices all follow it. A server's `"all"` is stored like any level: before v0.21 both clients sent it as `null`. `voice` (v0.12, #616, migration 0044) is a server's only: a Web Push when someone joins a voice channel nobody was in. It is missing from servers older than v0.12; read it as `false`.
 
 | Method & path | Request | Success | Errors |
 |---|---|---|---|

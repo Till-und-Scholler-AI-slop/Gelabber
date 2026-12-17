@@ -26,6 +26,7 @@ use super::safety::JoinsPause;
 macro_rules! membership_columns {
     () => {
         "s.id, s.name, s.owner_id, s.member_permissions, s.icon_url, s.created_at, \
+         s.default_notify_level, \
          m.user_id, m.joined_at, s.blocked_at IS NOT NULL AS blocked, \
          ARRAY(SELECT mr.role_id FROM server_member_roles mr \
                  JOIN server_roles r ON r.id = mr.role_id \
@@ -533,6 +534,7 @@ mod tests {
                 member_permissions,
                 icon_url: None,
                 created_at: Utc::now(),
+                default_notify_level: crate::servers::DefaultLevel::All,
             },
             user,
         )

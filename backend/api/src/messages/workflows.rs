@@ -61,7 +61,8 @@ pub(crate) struct ReadState {
     /// holds only those, from the end and stops there.
     pub(crate) mention_count: i64,
     /// Effective notification level: the channel's, else its server's, else
-    /// `all` (`notifications/settings.rs`).
+    /// the server's default level (GEL-203), else (a DM) `all`
+    /// (`notifications/settings.rs`).
     pub(crate) level: String,
     /// A mute of the channel or its server holds now.
     pub(crate) muted: bool,
@@ -87,8 +88,10 @@ pub(crate) const UNREAD: &str = "WITH visible AS (
       cs.level AS channel_level, ss.level AS server_level,
       (cs.muted AND (cs.muted_until IS NULL OR cs.muted_until>now())) IS TRUE AS channel_muted,
       (ss.muted AND (ss.muted_until IS NULL OR ss.muted_until>now())) IS TRUE AS server_muted,
-      cs.muted_until AS channel_until, ss.muted_until AS server_until
+      cs.muted_until AS channel_until, ss.muted_until AS server_until,
+      sd.default_notify_level AS server_default
     FROM visible v
+    LEFT JOIN servers sd ON sd.id=v.server_id
     LEFT JOIN notification_settings cs ON cs.user_id=$1 AND cs.scope_kind='channel' AND cs.scope_id=v.channel_id
     LEFT JOIN notification_settings ss ON ss.user_id=$1 AND ss.scope_kind='server' AND ss.scope_id=v.server_id
 ) SELECT v.channel_id, v.server_id, r.message_id AS read_message_id, r.message_at AS read_at,
@@ -126,7 +129,7 @@ pub(crate) const UNREAD: &str = "WITH visible AS (
         ORDER BY m.created_order DESC LIMIT 1000) recent
         WHERE $1=ANY(recent.mentions) OR recent.mentions_everyone)
     END AS mention_count,
-    COALESCE(n.channel_level, n.server_level, 'all') AS level,
+    COALESCE(n.channel_level, n.server_level, n.server_default, 'all') AS level,
     (n.channel_muted OR n.server_muted) AS muted,
     CASE WHEN (n.channel_muted AND n.channel_until IS NULL) OR (n.server_muted AND n.server_until IS NULL)
       THEN NULL

@@ -11,9 +11,10 @@
 //! the pages announce it (`wantsNotification` in
 //! web/src/messages/notifyLevel.ts). A mention reaches everyone it names
 //! but those at "nothing", at once. A message that names nobody reaches the
-//! members at "all": not while they use the app on any device, at most once
-//! per channel in [`ORDINARY_WINDOW`], and in a server with more than
-//! [`SMALL_SERVER`] members only those who chose "all" themselves.
+//! members at "all": not while they use the app on any device, and at most
+//! once per channel in [`ORDINARY_WINDOW`]. A member without a setting of
+//! their own has the server's default level, which its owner chooses
+//! (GEL-203).
 //!
 //! Someone going live in a voice channel pushes like a message that names
 //! nobody (`voice`), by its server's level: the voice channel's own setting
@@ -58,6 +59,7 @@ use crate::{
     json::Body,
     messages::Message,
     operator::{self, messages::Arrived},
+    servers::DefaultLevel,
     state::AppState,
 };
 use webpush::{Receiver, Vapid};
@@ -70,8 +72,9 @@ const MAX_ENDPOINT: usize = 1024;
 const TTL_SECS: u64 = 3600;
 /// `@everyone` in a server with more members than this pushes only to the
 /// ones named in the message: a crowd that large is not paged by phone.
-/// More who chose "all" ([`listening`]), or who would hear of a voice
-/// channel ([`voice`]), than this are paged by none.
+/// More at "all" by the server's default level than this are not paged by
+/// that default: only those who chose "all" themselves are ([`listening`],
+/// [`voice`]), and more of them than this by none.
 const MAX_RECIPIENTS: usize = 500;
 /// `@everyone` pushes per server within [`EVERYONE_WINDOW`], whoever wrote
 /// them; beyond that only the members named in the message are pushed to.
@@ -84,12 +87,6 @@ const EVERYONE_WINDOW: Duration = Duration::from_secs(10 * 60);
 /// `push_dropped`): pushes are best effort, and the pages show everything on
 /// their own.
 const MAX_DELIVERIES: usize = 16;
-/// A server with at most this many members counts as a group that wants to
-/// hear every message: "all" is what a member without a setting has there.
-/// In a larger one an ordinary message (one that names nobody) pushes only
-/// to the members who set the channel or the server to "all" themselves;
-/// the default would page a crowd by phone for every line.
-const SMALL_SERVER: i64 = 50;
 /// The ordinary messages of one channel push at most once in this time: a
 /// lively conversation is one buzz on a phone, not one per line. Mentions
 /// are not held back by it.
@@ -601,10 +598,10 @@ async fn deliver(
         }
         Some(server) => named(state, message, server).await?,
     };
-    // Who else may hear it, and the level of a member without a setting.
-    let (listening, default_level) = match server {
+    // Who else may hear it.
+    let listening = match server {
         Some(server) if ordinary => listening(state, message, server).await?,
-        _ => (Vec::new(), "all"),
+        _ => Vec::new(),
     };
     let recipients: Vec<Uuid> = {
         let mut all = addressed.clone();
@@ -618,8 +615,9 @@ async fn deliver(
     }
     // Live sessions only, not from someone the recipient blocks (#565), and
     // not where the conversation is muted; the channel's own level wins
-    // over its server's. Someone addressed is left out only at "nothing",
-    // someone listening is in only at "all".
+    // over its server's, and the server's default level over both missing
+    // (GEL-203); a DM has no server and "all". Someone addressed is left
+    // out only at "nothing", someone listening is in only at "all".
     // Do not disturb (#590): no push of any kind while it lasts.
     let targets: Vec<Target> = sqlx::query_as(concat!(
         "SELECT p.endpoint, p.user_id, p.p256dh, p.auth,
@@ -632,9 +630,10 @@ async fn deliver(
            AND cs.scope_kind='channel' AND cs.scope_id=$2
          LEFT JOIN notification_settings ss ON ss.user_id=p.user_id
            AND ss.scope_kind='server' AND ss.scope_id=$3
+         LEFT JOIN servers sv ON sv.id=$3
          WHERE p.user_id=ANY($1)
            AND ((p.user_id=ANY($5) AND COALESCE(cs.level, ss.level, 'all')<>'none')
-                OR COALESCE(cs.level, ss.level, $6)='all')
+                OR COALESCE(cs.level, ss.level, sv.default_notify_level, 'all')='all')
            AND NOT (cs.muted IS TRUE AND (cs.muted_until IS NULL OR cs.muted_until>now()))
            AND NOT (ss.muted IS TRUE AND (ss.muted_until IS NULL OR ss.muted_until>now()))
            AND NOT EXISTS (SELECT 1 FROM user_blocks b
@@ -647,7 +646,6 @@ async fn deliver(
     .bind(server)
     .bind(message.author.id)
     .bind(&addressed)
-    .bind(default_level)
     .fetch_all(&state.db)
     .await?;
     if targets.is_empty() {
@@ -1243,37 +1241,53 @@ fn ordinary_may_push(state: &AppState, channel: Uuid) -> bool {
         .is_ok()
 }
 
-/// The members who may hear an ordinary message of this channel, and the
-/// level a member without a setting has for it: everyone who sees the
-/// channel and "all" in a small server, else those with an "all" of their
-/// own on the channel or the server and "mentions". The levels themselves
-/// are read with the subscriptions.
+/// The members who may hear an ordinary message of this channel: those who
+/// see it and are at "all", by their setting for the channel, else for the
+/// server, else by the server's default level (GEL-203). The levels are
+/// read again with the subscriptions, with the mutes.
 ///
-/// More than [`MAX_RECIPIENTS`] with an "all" of their own are a crowd, as
-/// for `@everyone`, and nobody is paged. A small server has no more than
-/// [`SMALL_SERVER`] members to begin with.
+/// More than [`MAX_RECIPIENTS`] at "all" by the default are a crowd, as for
+/// `@everyone`: then only those who chose "all" themselves hear it, and
+/// more than that of those, nobody.
 async fn listening(
     state: &AppState,
     message: &Message,
     server: Uuid,
-) -> Result<(Vec<Uuid>, &'static str), ApiError> {
-    if default_level(state, server).await? == "all" {
-        let everyone = sqlx::query_scalar(
+) -> Result<Vec<Uuid>, ApiError> {
+    let default: Option<DefaultLevel> = sqlx::query_scalar(
+        "SELECT default_notify_level FROM servers WHERE id=$1 AND blocked_at IS NULL",
+    )
+    .bind(server)
+    .fetch_optional(&state.db)
+    .await?;
+    let Some(default) = default else {
+        return Ok(Vec::new());
+    };
+    if default == DefaultLevel::All {
+        let everyone: Vec<Uuid> = sqlx::query_scalar(
             "SELECT m.user_id FROM server_members m
-             JOIN servers s ON s.id=m.server_id AND s.blocked_at IS NULL
-             WHERE m.server_id=$1 AND m.user_id<>$2 AND channel_visible_to($3, m.user_id)",
+             LEFT JOIN notification_settings cs ON cs.user_id=m.user_id
+               AND cs.scope_kind='channel' AND cs.scope_id=$3
+             LEFT JOIN notification_settings ss ON ss.user_id=m.user_id
+               AND ss.scope_kind='server' AND ss.scope_id=$1
+             WHERE m.server_id=$1 AND m.user_id<>$2
+               AND COALESCE(cs.level, ss.level, 'all')='all'
+               AND channel_visible_to($3, m.user_id)
+             LIMIT $4",
         )
         .bind(server)
         .bind(message.author.id)
         .bind(message.channel_id)
+        .bind(MAX_RECIPIENTS as i64 + 1)
         .fetch_all(&state.db)
         .await?;
-        return Ok((everyone, "all"));
+        if everyone.len() <= MAX_RECIPIENTS {
+            return Ok(everyone);
+        }
     }
     let mut chose: Vec<Uuid> = sqlx::query_scalar(
         "SELECT DISTINCT n.user_id FROM notification_settings n
          JOIN server_members m ON m.server_id=$1 AND m.user_id=n.user_id
-         JOIN servers s ON s.id=m.server_id AND s.blocked_at IS NULL
          WHERE n.level='all' AND n.user_id<>$2
            AND ((n.scope_kind='channel' AND n.scope_id=$3)
                 OR (n.scope_kind='server' AND n.scope_id=$1))
@@ -1289,24 +1303,7 @@ async fn listening(
     if chose.len() > MAX_RECIPIENTS {
         chose.clear();
     }
-    Ok((chose, "mentions"))
-}
-
-/// The level a member without a setting of their own has for push in this
-/// server: "all" up to [`SMALL_SERVER`] members, "mentions" above.
-async fn default_level(state: &AppState, server: Uuid) -> Result<&'static str, ApiError> {
-    let members: i64 = sqlx::query_scalar(
-        "SELECT count(*) FROM (SELECT 1 FROM server_members WHERE server_id=$1 LIMIT $2) m",
-    )
-    .bind(server)
-    .bind(SMALL_SERVER + 1)
-    .fetch_one(&state.db)
-    .await?;
-    Ok(if members <= SMALL_SERVER {
-        "all"
-    } else {
-        "mentions"
-    })
+    Ok(chose)
 }
 
 /// Whether this server's `@everyone` may still page its members by push.
