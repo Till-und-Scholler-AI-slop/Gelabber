@@ -81,10 +81,47 @@ function notificationTarget(data) {
   return "/";
 }
 
+// The session's token for a change the worker makes on its own, as the app
+// would (`X-CSRF-Token`); none when the session has ended.
+async function csrfToken() {
+  const session = await fetch("/api/auth/session", {
+    credentials: "same-origin",
+    cache: "no-store",
+  });
+  if (!session.ok) return null;
+  const { csrf_token: token } = await session.json();
+  return typeof token === "string" ? token : null;
+}
+
+// The action of a message's notification that marks its conversation read.
+const READ_ACTION = "read";
+
+// "Als gelesen markieren" on a message's notification (GEL-239): the
+// conversation is read up to the message it stands for, with the device's
+// session and no window. The server then withdraws the notification on the
+// account's other devices. Signed out, offline or with the message gone,
+// nothing changes but the notification closing.
+async function markRead(data) {
+  if (typeof data.channel !== "string" || typeof data.message !== "string")
+    return;
+  const token = await csrfToken();
+  if (!token) return;
+  await fetch(`/api/channels/${encodeURIComponent(data.channel)}/read`, {
+    method: "PUT",
+    credentials: "same-origin",
+    headers: { "Content-Type": "application/json", "X-CSRF-Token": token },
+    body: JSON.stringify({ message_id: data.message }),
+  });
+}
+
 self.addEventListener("notificationclick", (event) => {
   const data = event.notification.data ?? {};
-  const path = notificationTarget(data);
   event.notification.close();
+  if (event.action === READ_ACTION) {
+    event.waitUntil(markRead(data).catch(() => {}));
+    return;
+  }
+  const path = notificationTarget(data);
   event.waitUntil(
     self.clients
       .matchAll({ type: "window", includeUncontrolled: true })
@@ -243,6 +280,7 @@ async function showPushed(data) {
         silent: true,
         icon: current.icon || APP_ICON,
         badge: BADGE,
+        actions: current.actions,
         data: current.data,
       });
       return;
@@ -253,10 +291,17 @@ async function showPushed(data) {
     const told = {
       path: data.path,
       user: data.user,
+      channel: data.channel,
       message: data.message,
       at: data.at,
     };
     if (count) told.count = count;
+    // A message's push names its action (GEL-239); a browser that shows
+    // none ignores it.
+    const actions =
+      typeof data.read_action === "string"
+        ? [{ action: READ_ACTION, title: data.read_action }]
+        : undefined;
     // From the second on the push's title for several: a channel's place
     // (`data.many_title`), or with the content hidden the plural one
     // (`data.many`).
@@ -269,6 +314,7 @@ async function showPushed(data) {
       renotify: true,
       icon,
       badge: BADGE,
+      actions,
       data: told,
     });
   });
@@ -320,8 +366,27 @@ async function showRecalled(data) {
       silent: true,
       icon: current.icon || APP_ICON,
       badge: BADGE,
+      actions: current.actions,
       data: current.data ?? told,
     });
+  });
+}
+
+// The conversation was read on another device (`recall` with `read` from
+// backend/api/src/push, GEL-239): what is on screen for it up to the read
+// message closes. A newer message shown in its place stays. The server
+// sends none of these to Safari, which would end the subscription over a
+// push that shows nothing.
+async function closeRead(data) {
+  const tag = `gelabber:${data.user}:${data.channel}`;
+  await alone(data.user, async () => {
+    for (const shown of await self.registration.getNotifications({ tag })) {
+      const newer =
+        shown.data &&
+        shown.data.message !== data.message &&
+        notOlder(shown.data, data.message, data.at);
+      if (!newer) shown.close();
+    }
   });
 }
 
@@ -365,7 +430,13 @@ self.addEventListener("push", (event) => {
     typeof data.at !== "string"
   )
     return;
-  event.waitUntil(data.recall === true ? showRecalled(data) : showPushed(data));
+  event.waitUntil(
+    data.recall !== true
+      ? showPushed(data)
+      : data.read === true
+        ? closeRead(data)
+        : showRecalled(data),
+  );
 });
 
 // The browser replaced this device's push subscription, or let it run out
@@ -383,13 +454,8 @@ async function renewSubscription(event) {
       applicationServerKey: key,
     });
   }
-  const session = await fetch("/api/auth/session", {
-    credentials: "same-origin",
-    cache: "no-store",
-  });
-  if (!session.ok) return;
-  const { csrf_token: token } = await session.json();
-  if (typeof token !== "string") return;
+  const token = await csrfToken();
+  if (!token) return;
   const { endpoint, keys } = fresh.toJSON();
   await fetch("/api/push/subscriptions", {
     method: "POST",

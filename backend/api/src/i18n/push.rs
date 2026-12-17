@@ -111,6 +111,25 @@ pub fn message_deleted(locale: Locale) -> &'static str {
     }
 }
 
+/// What a push that withdraws a notification says (GEL-239). A worker
+/// shows it only where it is of the release before, in place of the
+/// message that was read.
+pub fn read_elsewhere(locale: Locale) -> &'static str {
+    match locale {
+        Locale::De => "Auf einem anderen Gerät gelesen",
+        Locale::En => "Read on another device",
+    }
+}
+
+/// The action of a message's notification that marks its conversation
+/// read (GEL-239), as the pages say `pane.markRead` (web/src/i18n/catalogs/chat.ts).
+pub fn mark_as_read(locale: Locale) -> &'static str {
+    match locale {
+        Locale::De => "Als gelesen markieren",
+        Locale::En => "Mark as read",
+    }
+}
+
 /// Title of the notice that this device's pushes are about to end with its
 /// session (#616).
 pub fn last_call_title(locale: Locale) -> &'static str {

@@ -239,7 +239,7 @@ async fn deliver(
                     channel,
                     message,
                     at,
-                    recall: false,
+                    recall: None,
                 };
                 match payload.encode(link, locale) {
                     Ok(raw) => Some((target, raw)),

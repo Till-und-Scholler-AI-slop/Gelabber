@@ -41,6 +41,13 @@
 //! holding the first (a phone offline) replaces it; one already shown is
 //! replaced on screen by "Nachricht gelöscht" (`web/public/sw.js`).
 //!
+//! A read withdraws (GEL-239): once the account reads a conversation on one
+//! device, each of its other subscriptions that took a push of it up to the
+//! read message gets a quiet push that closes those notifications
+//! ([`withdraw`]). A message's push offers "Als gelesen markieren" where the
+//! browser shows actions; the worker then marks the conversation read with
+//! the device's session, as the app would.
+//!
 //! The words of a push come from `crate::i18n`, in each recipient's locale
 //! (#314).
 
@@ -101,8 +108,12 @@ impl Kind {
 const MAX_PER_USER: i64 = 20;
 const MAX_ENDPOINT: usize = 1024;
 /// A push older than this is not worth showing any more. As long, a push
-/// service may still hold it, and `push_receipts` keep who took it.
+/// service may still hold it, and a deleted message recalls it.
 const TTL_SECS: u64 = 3600;
+/// How long `push_receipts` keep who took a push: as long, a read on
+/// another device withdraws its notification, which may stay on a screen
+/// long after the push service let go of it.
+const RECEIPTS_KEPT: Duration = Duration::from_secs(7 * 24 * 3600);
 /// `@everyone` in a server with more members than this pushes only to the
 /// ones named in the message: a crowd that large is not paged by phone.
 /// More at "all" by the server's default level than this are not paged by
@@ -199,8 +210,8 @@ impl Push {
         })
     }
 
-    /// Drops receipts past the TTL, at most once per [`PRUNE_EVERY`] and
-    /// process: a recall ignores them anyway, so they only take room.
+    /// Drops receipts past [`RECEIPTS_KEPT`], at most once per
+    /// [`PRUNE_EVERY`] and process: nothing reads them any more.
     async fn prune_receipts(&self, state: &AppState) {
         use std::sync::atomic::Ordering;
         let now = chrono::Utc::now().timestamp();
@@ -216,7 +227,7 @@ impl Push {
         let _ = sqlx::query(
             "DELETE FROM push_receipts WHERE sent_at < now() - make_interval(secs => $1)",
         )
-        .bind(TTL_SECS as f64)
+        .bind(RECEIPTS_KEPT.as_secs_f64())
         .execute(&state.db)
         .await;
     }
@@ -405,8 +416,18 @@ struct Payload<'a> {
     channel: Uuid,
     message: Uuid,
     at: chrono::DateTime<chrono::Utc>,
-    /// The message was deleted: its notification goes, whatever it said.
-    recall: bool,
+    /// The push takes back what an earlier one showed.
+    recall: Option<Recall>,
+}
+
+/// Why a push takes back what an earlier one of its conversation showed.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Recall {
+    /// The message was deleted: its notification says so instead.
+    Deleted,
+    /// The account read the conversation up to the message on another
+    /// device (GEL-239): its notifications up to then close.
+    Read,
 }
 
 impl Payload<'_> {
@@ -459,6 +480,11 @@ impl Payload<'_> {
             at: chrono::DateTime<chrono::Utc>,
             #[serde(skip_serializing_if = "std::ops::Not::not")]
             recall: bool,
+            /// With `recall`: the conversation was read, nothing deleted. A
+            /// worker of the release before reads only `recall` and shows
+            /// the title and body in place of the message.
+            #[serde(skip_serializing_if = "std::ops::Not::not")]
+            read: bool,
             #[serde(skip_serializing_if = "Option::is_none")]
             icon: Option<&'a str>,
             #[serde(skip_serializing_if = "Option::is_none")]
@@ -469,6 +495,8 @@ impl Payload<'_> {
             many_title: Option<&'a str>,
             #[serde(skip_serializing_if = "Option::is_none")]
             many_body: Option<&'a str>,
+            #[serde(skip_serializing_if = "Option::is_none")]
+            read_action: Option<&'a str>,
         }
         serde_json::to_vec(&Message {
             web_push: 8030,
@@ -479,20 +507,22 @@ impl Payload<'_> {
                 tag: format!("gelabber:{}:{}", self.user, self.channel),
                 lang: locale.as_str(),
                 // A recall replaces what is on screen without a sound.
-                renotify: !self.recall,
-                silent: self.recall,
+                renotify: self.recall.is_none(),
+                silent: self.recall.is_some(),
                 data: Data {
                     path: self.path,
                     user: self.user,
                     channel: self.channel,
                     message: self.message,
                     at: self.at,
-                    recall: self.recall,
+                    recall: self.recall.is_some(),
+                    read: self.recall == Some(Recall::Read),
                     icon: extras.icon,
                     more: extras.more,
                     many: extras.many,
                     many_title: extras.many_title,
                     many_body: extras.many_body,
+                    read_action: extras.read_action,
                 },
             },
             mutable: true,
@@ -525,6 +555,10 @@ struct Extras<'a> {
     /// The body from the second message on, before the count: "Ada: hallo"
     /// under a channel's place. None: the body holds.
     many_body: Option<&'a str>,
+    /// "Als gelesen markieren" in the recipient's language (GEL-239): the
+    /// title of the notification's action that marks the conversation read
+    /// up to the message, where the browser shows actions.
+    read_action: Option<&'a str>,
 }
 
 /// Where a tap on a declared notification leads: the page of `path` under
@@ -834,7 +868,7 @@ async fn deliver(
                     } else {
                         message.edited_at.unwrap_or(message.created_at)
                     },
-                    recall: false,
+                    recall: None,
                 };
                 // Who wrote is said either way, so the picture stays with
                 // the content hidden.
@@ -848,6 +882,7 @@ async fn deliver(
                     many: shown.many.as_deref().filter(|_| target.hide_content),
                     many_title: shown.many.as_deref().filter(|_| !target.hide_content),
                     many_body: shown.many_body.as_deref(),
+                    read_action: Some(i18n::mark_as_read(locale)),
                 };
                 match payload.encode_with(link, locale, &extras) {
                     Ok(raw) => Some((target, raw)),
@@ -873,12 +908,13 @@ async fn deliver(
     let sent = settle(state, push, results).await;
     if !sent.is_empty() {
         let _ = sqlx::query(
-            "INSERT INTO push_receipts (message_id, endpoint)
-             SELECT $1, endpoint FROM push_subscriptions WHERE endpoint=ANY($2)
+            "INSERT INTO push_receipts (message_id, endpoint, channel_id)
+             SELECT $1, endpoint, $3 FROM push_subscriptions WHERE endpoint=ANY($2)
              ON CONFLICT DO NOTHING",
         )
         .bind(message.id)
         .bind(&sent)
+        .bind(message.channel_id)
         .execute(&state.db)
         .await;
         push.prune_receipts(state).await;
@@ -1075,7 +1111,7 @@ async fn deliver_invite(
             channel: tag,
             message,
             at,
-            recall: false,
+            recall: None,
         };
         payload
             .encode(link, target.locale)
@@ -1147,7 +1183,7 @@ async fn deliver_operator_message(
             channel: operator::messages::CONVERSATION,
             message: message.id,
             at: message.created_at,
-            recall: false,
+            recall: None,
         };
         let extras = Extras {
             more: Some(if target.hide_content {
@@ -1341,7 +1377,7 @@ async fn send_recall(
             channel: message.channel_id,
             message: message.id,
             at: message.created_at,
-            recall: true,
+            recall: Some(Recall::Deleted),
         };
         match payload.encode(link, locale) {
             Ok(raw) => Some((target, raw)),
@@ -1362,6 +1398,150 @@ async fn send_recall(
     .await;
     let sent = settle(state, push, results).await.len();
     debug!(message_id = %message.id, sent, "push recalled");
+    Ok(())
+}
+
+/// A conversation the account read up to a message, for [`withdraw`].
+#[derive(Debug, Clone)]
+pub struct Read {
+    pub channel: Uuid,
+    /// Its server; none for a DM.
+    pub server: Option<Uuid>,
+    pub message: Uuid,
+    pub at: chrono::DateTime<chrono::Utc>,
+    pub order: i64,
+}
+
+/// A push service endpoint of Apple's (`strictAboutSilentPushes` in
+/// web/public/sw.js).
+const APPLE_ENDPOINT: &str = r"^https://([^/?#]*\.)?push\.apple\.com(:[0-9]+)?/";
+
+/// After reads moved the account's positions forward: close, in the
+/// background, the notifications they cover on the account's other devices
+/// (GEL-239). The session that read keeps its own: its pages close them
+/// (`silenceWhileViewing` in web/src/pwa/notifications.ts), and its worker
+/// closed the one whose action marked the conversation read.
+///
+/// A subscription is sent something only where it took a push of the
+/// conversation up to the read message, and once: the withdrawal takes the
+/// receipts. Apple's are left as they are: Safari ends a subscription whose
+/// pushes show nothing, and a notification that only says "read" would be
+/// one more on the screen.
+pub fn withdraw(state: &AppState, user: Uuid, session: &[u8], reads: Vec<Read>) {
+    let Some(push) = state.push.clone() else {
+        return;
+    };
+    if reads.is_empty() {
+        return;
+    }
+    let state = state.clone();
+    let session = session.to_vec();
+    let recalling = Recalling::start(&push.recalls);
+    tokio::spawn(async move {
+        let _recalling = recalling;
+        for read in reads {
+            if let Err(err) = withdraw_read(&state, &push, user, &session, &read).await {
+                debug!(error = err.code(), "read not withdrawn");
+            }
+        }
+    });
+}
+
+/// A subscription that took pushes [`Read`] covers.
+#[derive(sqlx::FromRow)]
+struct Held {
+    #[sqlx(flatten)]
+    target: Target,
+    /// The newest of them: its message, the push's topic.
+    message: Uuid,
+    /// The latest time those pushes stand for, an edit's included
+    /// (`notOlder` in web/public/sw.js).
+    at: chrono::DateTime<chrono::Utc>,
+}
+
+async fn withdraw_read(
+    state: &AppState,
+    push: &Push,
+    user: Uuid,
+    session: &[u8],
+    read: &Read,
+) -> Result<(), ApiError> {
+    let held: Vec<Held> = sqlx::query_as(
+        "WITH taken AS (
+            DELETE FROM push_receipts r USING push_subscriptions p, messages m
+            WHERE p.endpoint=r.endpoint AND m.id=r.message_id
+              AND p.user_id=$1 AND p.session_hash IS DISTINCT FROM $2
+              AND r.channel_id=$3 AND m.channel_id=$3 AND m.created_order<=$4
+              AND p.endpoint !~ $5
+            RETURNING r.endpoint, m.id, m.created_order,
+                      COALESCE(m.edited_at, m.created_at) AS at
+         )
+         SELECT p.endpoint, p.user_id, p.p256dh, p.auth,
+                u.notifications_hide_content AS hide_content, u.locale,
+                (array_agg(t.id ORDER BY t.created_order DESC))[1] AS message,
+                max(t.at) AS at
+         FROM taken t
+         JOIN push_subscriptions p ON p.endpoint=t.endpoint
+         JOIN users u ON u.id=p.user_id
+         GROUP BY p.endpoint, u.id",
+    )
+    .bind(user)
+    .bind(session)
+    .bind(read.channel)
+    .bind(read.order)
+    .bind(APPLE_ENDPOINT)
+    .fetch_all(&state.db)
+    .await?;
+    if held.is_empty() {
+        return Ok(());
+    }
+    // Like a recall, it waits for its turn: dropped, the notification
+    // stays.
+    let deliveries = if read.server.is_none() {
+        &push.dm_deliveries
+    } else {
+        &push.server_deliveries
+    };
+    let Ok(_slot) = deliveries.clone().acquire_owned().await else {
+        return Ok(());
+    };
+    let (_, path) = heading(state, read.channel, read.server).await?;
+    let link = navigate(state, &path);
+    let link = link.as_str();
+    let path = path.as_str();
+    let results = futures_util::stream::iter(held.into_iter().filter_map(|held| {
+        let locale = held.target.locale;
+        let payload = Payload {
+            title: i18n::read_elsewhere(locale),
+            body: "",
+            path,
+            user: held.target.user_id,
+            channel: read.channel,
+            message: read.message,
+            at: held.at.max(read.at),
+            recall: Some(Recall::Read),
+        };
+        match payload.encode(link, locale) {
+            Ok(raw) => Some((held, raw)),
+            Err(err) => {
+                warn!(error = %err, "push payload not encoded");
+                None
+            }
+        }
+    }))
+    .map(|(held, raw)| async move {
+        // Under the topic of the newest push it covers: a push service
+        // still holding that one hands over this instead.
+        (
+            send(push, &held.target, &raw, "normal", held.message, TTL_SECS).await,
+            held.target.endpoint,
+        )
+    })
+    .buffer_unordered(8)
+    .collect::<Vec<_>>()
+    .await;
+    let sent = settle(state, push, results).await.len();
+    debug!(channel_id = %read.channel, sent, "read withdrawn");
     Ok(())
 }
 

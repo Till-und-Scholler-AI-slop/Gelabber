@@ -40,9 +40,21 @@ function appWindow(path, state = {}) {
 
 function worker({ windows = [], notifications = [], endpoint } = {}) {
   const handlers = new Map();
-  const shown = [...notifications];
+  const shown = [];
+  // On screen until closed, as `getNotifications` lists them.
+  const put = (notification) => {
+    const entry = {
+      ...notification,
+      close: vi.fn(() => {
+        const at = shown.indexOf(entry);
+        if (at >= 0) shown.splice(at, 1);
+      }),
+    };
+    shown.push(entry);
+  };
+  notifications.forEach(put);
   const showNotification = vi.fn(async (title, options) => {
-    shown.push({ title, ...options });
+    put({ title, ...options });
   });
   const getNotifications = vi.fn(async ({ tag } = {}) =>
     shown.filter((n) => tag === undefined || n.tag === tag),
@@ -117,10 +129,12 @@ function worker({ windows = [], notifications = [], endpoint } = {}) {
     });
     return response;
   }
-  async function tap(data) {
+  // `action`: the notification's action that was used, if any.
+  async function tap(data, action = "") {
     let pending;
     const close = vi.fn();
     handlers.get("notificationclick")({
+      action,
       notification: { data, close },
       waitUntil: (value) => {
         pending = value;
@@ -164,6 +178,7 @@ function worker({ windows = [], notifications = [], endpoint } = {}) {
     subscriptionChange,
     subscribe,
     showNotification,
+    shown,
     fetch,
     add,
     claim,
@@ -418,6 +433,7 @@ describe("PWA push", () => {
       data: {
         path: "/s/s1/c/c1",
         user: "u1",
+        channel: "c1",
         message: "m2",
         at: "2026-10-17T10:00:00.000002Z",
       },
@@ -595,6 +611,7 @@ describe("PWA push", () => {
       data: {
         path: "/s/s1/c/c1",
         user: "u1",
+        channel: "c1",
         message: "m2",
         at: "2026-10-17T10:00:00.000002Z",
       },
@@ -641,6 +658,157 @@ describe("PWA push", () => {
       "Ada · #allgemein",
       expect.objectContaining({ body: "Nachricht gelöscht", silent: true }),
     );
+  });
+});
+
+// GEL-239: a conversation read on another device leaves this screen, and a
+// notification marks its conversation read without opening the app.
+describe("PWA push: read elsewhere and mark as read", () => {
+  const at = (n) => `2026-10-17T10:00:00.00000${n}Z`;
+  const onScreen = (message, n, tag = "gelabber:u1:c1") => ({
+    title: "Ada · #allgemein",
+    body: message,
+    tag,
+    data: { path: "/s/s1/c/c1", user: "u1", message, at: at(n) },
+  });
+  // As the server sends it (`Recall::Read` in backend/api/src/push).
+  const readUpTo = (message, n) => ({
+    web_push: 8030,
+    notification: {
+      title: "Auf einem anderen Gerät gelesen",
+      body: "",
+      data: {
+        path: "/s/s1/c/c1",
+        user: "u1",
+        channel: "c1",
+        message,
+        at: at(n),
+        recall: true,
+        read: true,
+      },
+    },
+  });
+
+  it("closes what was read up to the message, and shows nothing", async () => {
+    for (const [message, n] of [
+      ["m2", 2],
+      ["m1", 1],
+    ]) {
+      const w = worker({ notifications: [onScreen(message, n)] });
+      await w.push(readUpTo("m2", 2));
+      expect(w.shown).toEqual([]);
+      expect(w.showNotification).not.toHaveBeenCalled();
+    }
+  });
+
+  it("leaves a newer message and other conversations on screen", async () => {
+    const w = worker({
+      notifications: [
+        onScreen("m3", 3),
+        onScreen("m1", 1, "gelabber:u1:c2"),
+        onScreen("m1", 1, "gelabber:u2:c1"),
+      ],
+    });
+    await w.push(readUpTo("m2", 2));
+    expect(w.shown.map((n) => [n.tag, n.body])).toEqual([
+      ["gelabber:u1:c1", "m3"],
+      ["gelabber:u1:c2", "m1"],
+      ["gelabber:u2:c1", "m1"],
+    ]);
+    expect(w.showNotification).not.toHaveBeenCalled();
+  });
+
+  const pushed = (data = {}) => ({
+    web_push: 8030,
+    notification: {
+      title: "Ada",
+      body: "hallo",
+      data: {
+        path: "/d/c1",
+        user: "u1",
+        channel: "c1",
+        message: "m2",
+        at: at(2),
+        ...data,
+      },
+    },
+  });
+
+  it("offers to mark the conversation read in the words the push brought", async () => {
+    const w = worker();
+    await w.push(pushed({ read_action: "Als gelesen markieren" }));
+    const [, options] = w.showNotification.mock.calls[0];
+    expect(options.actions).toEqual([
+      { action: "read", title: "Als gelesen markieren" },
+    ]);
+    expect(options.data).toMatchObject({ channel: "c1", message: "m2" });
+    // Shown again in place of a newer push, it keeps its action.
+    await w.push(pushed({ message: "m1", at: at(1) }));
+    expect(w.showNotification.mock.calls[1][1].actions).toEqual(
+      options.actions,
+    );
+  });
+
+  it("offers no action where the push brought no words for it", async () => {
+    const w = worker();
+    await w.push(pushed());
+    expect(w.showNotification.mock.calls[0][1].actions).toBeUndefined();
+  });
+
+  function api(w, session = { csrf_token: "token-1" }) {
+    w.fetch.mockImplementation(async (path) =>
+      path === "/api/auth/session"
+        ? new Response(JSON.stringify(session), {
+            status: session ? 200 : 401,
+          })
+        : new Response("{}", { status: 200 }),
+    );
+  }
+  const data = {
+    path: "/d/c1",
+    user: "u1",
+    channel: "c1",
+    message: "m2",
+    at: at(2),
+  };
+
+  it("marks the conversation read with the session, without opening the app", async () => {
+    const running = appWindow("/d/other", { visibilityState: "visible" });
+    const w = worker({ windows: [running] });
+    api(w);
+    const close = await w.tap(data, "read");
+    expect(close).toHaveBeenCalledOnce();
+    expect(w.fetch).toHaveBeenLastCalledWith("/api/channels/c1/read", {
+      method: "PUT",
+      credentials: "same-origin",
+      headers: {
+        "Content-Type": "application/json",
+        "X-CSRF-Token": "token-1",
+      },
+      body: JSON.stringify({ message_id: "m2" }),
+    });
+    expect(w.openWindow).not.toHaveBeenCalled();
+    expect(running.postMessage).not.toHaveBeenCalled();
+    expect(running.focus).not.toHaveBeenCalled();
+  });
+
+  it("only closes the notification once the session has ended", async () => {
+    const w = worker();
+    api(w, null);
+    const close = await w.tap(data, "read");
+    expect(close).toHaveBeenCalledOnce();
+    expect(w.fetch).toHaveBeenCalledExactlyOnceWith(
+      "/api/auth/session",
+      expect.anything(),
+    );
+    expect(w.openWindow).not.toHaveBeenCalled();
+  });
+
+  it("opens the conversation on a tap beside the action, as before", async () => {
+    const w = worker();
+    await w.tap(data);
+    expect(w.openWindow).toHaveBeenCalledWith("/d/c1");
+    expect(w.fetch).not.toHaveBeenCalled();
   });
 });
 

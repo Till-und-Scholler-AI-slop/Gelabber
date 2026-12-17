@@ -116,7 +116,7 @@ pub async fn sweep(state: &AppState) -> Result<usize, ApiError> {
             channel: Uuid::nil(),
             message,
             at: now,
-            recall: false,
+            recall: None,
         };
         // Worth delivering for as long as the session lasts, not after.
         let ttl = (expires_at - now).num_seconds().max(60) as u64;

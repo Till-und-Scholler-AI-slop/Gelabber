@@ -17,7 +17,7 @@ use super::{
 };
 use crate::{
     attachments,
-    auth::session::CurrentUser,
+    auth::session::{CurrentSession, CurrentUser},
     error::{ApiError, FieldErrors},
     gateway::{
         delivery,
@@ -25,6 +25,7 @@ use crate::{
     },
     json::Body,
     path::{Id, Ids},
+    push,
     servers::{channel::ChannelKind, membership},
     state::AppState,
 };
@@ -186,10 +187,11 @@ const NEWEST_SINCE: &str = "SELECT id,created_at,created_order FROM messages \
 
 async fn mark_read(
     State(state): State<AppState>,
-    CurrentUser(user): CurrentUser,
+    session: CurrentSession,
     Id(channel_id): Id,
     Body(body): Body<ReadBody>,
 ) -> Result<Json<ReadState>, ApiError> {
+    let user = &session.user;
     let access = messaging_channel(&state.db, channel_id, user.id).await?;
     let mut tx = state.db.begin().await?;
     if let super::MessagingChannel::Server { member, .. } = &access {
@@ -265,7 +267,7 @@ async fn mark_read(
         .await?;
     tx.commit().await?;
     if moved {
-        announce_read(&state, user.id, std::slice::from_ref(&row), false).await;
+        announce_read(&state, &session, std::slice::from_ref(&row), false).await;
     }
     Ok(Json(row))
 }
@@ -273,9 +275,32 @@ async fn mark_read(
 /// Tells the account's other sockets (other tabs, other devices). Best
 /// effort: one that misses it catches up with its next unread snapshot.
 /// `rewound`: the positions may lie behind the ones the sockets hold.
-async fn announce_read(state: &AppState, user: Uuid, rows: &[ReadState], rewound: bool) {
+/// Otherwise they moved forward, and the account's other devices close
+/// the notifications of what was read, also with the app closed (GEL-239).
+async fn announce_read(
+    state: &AppState,
+    session: &CurrentSession,
+    rows: &[ReadState],
+    rewound: bool,
+) {
     if rows.is_empty() {
         return;
+    }
+    let user = session.user.id;
+    if !rewound {
+        let reads = rows
+            .iter()
+            .filter_map(|row| {
+                Some(push::Read {
+                    channel: row.channel_id,
+                    server: row.server_id,
+                    message: row.read_message_id?,
+                    at: row.read_at?,
+                    order: row.read_order?,
+                })
+            })
+            .collect();
+        push::withdraw(state, user, &session.hash, reads);
     }
     let frame = UserFrame::Read {
         d: rows
@@ -446,10 +471,11 @@ async fn set_positions(
 async fn finish_bulk_read(
     state: &AppState,
     mut tx: sqlx::Transaction<'_, sqlx::Postgres>,
-    user: Uuid,
+    session: &CurrentSession,
     moved: Vec<Uuid>,
     rewound: bool,
 ) -> Result<Json<Vec<ReadState>>, ApiError> {
+    let user = session.user.id;
     // Only the conversations that moved: the counts of the others did not.
     let changed: Vec<ReadState> = if moved.is_empty() {
         Vec::new()
@@ -462,7 +488,7 @@ async fn finish_bulk_read(
             .await?
     };
     tx.commit().await?;
-    announce_read(state, user, &changed, rewound).await;
+    announce_read(state, session, &changed, rewound).await;
     Ok(Json(changed))
 }
 
@@ -488,15 +514,16 @@ fn bulk_read_limit(state: &AppState, user: Uuid) -> Result<(), ApiError> {
 /// the chats of its voice channels.
 async fn mark_server_read(
     State(state): State<AppState>,
-    CurrentUser(user): CurrentUser,
+    session: CurrentSession,
     Id(server_id): Id,
 ) -> Result<Json<Vec<ReadState>>, ApiError> {
+    let user = &session.user;
     membership::load(&state.db, server_id, user.id).await?;
     bulk_read_limit(&state, user.id)?;
     let mut tx = state.db.begin().await?;
     membership::lock_server_conn(&mut tx, server_id, false).await?;
     let moved = read_up_to_latest(&mut tx, user.id, Some(server_id), false, true).await?;
-    finish_bulk_read(&state, tx, user.id, moved, false).await
+    finish_bulk_read(&state, tx, &session, moved, false).await
 }
 
 #[derive(Deserialize, Default, PartialEq)]
@@ -516,15 +543,16 @@ struct ReadAllBody {
 /// Everything read, or only the direct messages.
 async fn mark_all_read(
     State(state): State<AppState>,
-    CurrentUser(user): CurrentUser,
+    session: CurrentSession,
     Body(body): Body<ReadAllBody>,
 ) -> Result<Json<Vec<ReadState>>, ApiError> {
+    let user = &session.user;
     bulk_read_limit(&state, user.id)?;
     let mut attempt = 1;
     loop {
         let mut tx = state.db.begin().await?;
         match read_up_to_latest(&mut tx, user.id, None, true, body.scope == ReadScope::All).await {
-            Ok(moved) => return finish_bulk_read(&state, tx, user.id, moved, false).await,
+            Ok(moved) => return finish_bulk_read(&state, tx, &session, moved, false).await,
             Err(err) if attempt < READ_ALL_ATTEMPTS && raced(&err) => {
                 tracing::debug!(attempt, error = %err, "read-all raced a delete, again");
                 attempt += 1;
@@ -543,10 +571,11 @@ struct UnreadBody {
 /// before `message_id`, so it and everything after count as unread again.
 async fn mark_unread(
     State(state): State<AppState>,
-    CurrentUser(user): CurrentUser,
+    session: CurrentSession,
     Id(channel_id): Id,
     Body(body): Body<UnreadBody>,
 ) -> Result<Json<ReadState>, ApiError> {
+    let user = &session.user;
     let access = messaging_channel(&state.db, channel_id, user.id).await?;
     let server = match &access {
         super::MessagingChannel::Server { member, .. } => Some(member.server.id),
@@ -577,7 +606,7 @@ async fn mark_unread(
         .ok_or(ApiError::NotFound)?;
     tx.commit().await?;
     if !moved.is_empty() {
-        announce_read(&state, user.id, std::slice::from_ref(&row), true).await;
+        announce_read(&state, &session, std::slice::from_ref(&row), true).await;
     }
     Ok(Json(row))
 }
@@ -602,9 +631,10 @@ struct RestorePosition {
 /// backwards. Returns the rows that changed.
 async fn restore_read(
     State(state): State<AppState>,
-    CurrentUser(user): CurrentUser,
+    session: CurrentSession,
     Body(body): Body<RestoreBody>,
 ) -> Result<Json<Vec<ReadState>>, ApiError> {
+    let user = &session.user;
     if body.positions.len() > RESTORE_MAX {
         let mut fields = FieldErrors::new();
         fields.insert("positions", "too_many");
@@ -628,7 +658,7 @@ async fn restore_read(
         }
         .await;
         match set {
-            Ok(moved) => return finish_bulk_read(&state, tx, user.id, moved, true).await,
+            Ok(moved) => return finish_bulk_read(&state, tx, &session, moved, true).await,
             Err(err) if attempt < READ_ALL_ATTEMPTS && raced(&err) => {
                 tracing::debug!(attempt, error = %err, "read restore raced a delete, again");
                 attempt += 1;
