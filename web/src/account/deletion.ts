@@ -37,8 +37,11 @@ export function ownedServersOf(error: unknown): OwnedServer[] | null {
 }
 
 /** How the person confirms: the password, or the account's address when
- * the account has none (it signs in only through a provider). */
-export type DeleteConfirmation = { password: string } | { email: string };
+ * the account has none (it signs in only through a provider), and a code
+ * while two-factor sign-in is on (GEL-258). */
+export type DeleteConfirmation = ({ password: string } | { email: string }) & {
+  code?: string;
+};
 
 /**
  * Deletes the account, then leaves as a logout does: the call ends (its

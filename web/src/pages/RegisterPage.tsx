@@ -9,6 +9,7 @@ import {
 } from "react";
 
 import { ApiError } from "../api/client.ts";
+import { afterSignIn } from "../auth/codeStep.ts";
 import {
   isInviteRedirect,
   savePendingRedirect,
@@ -34,7 +35,7 @@ import {
   withoutInvitationField,
 } from "../auth/registration.ts";
 import { login, register } from "../auth/session.ts";
-import type { User } from "../auth/types.ts";
+import type { SignInResult } from "../auth/types.ts";
 import { RESEND_COOLDOWN_S, useCooldown } from "../auth/useCooldown.ts";
 import { useFocusOnMount } from "../auth/useFocusOnMount.ts";
 import { useFormErrors } from "../auth/useFormErrors.ts";
@@ -299,11 +300,11 @@ export function MailSent({
   const { status, show } = useInlineStatus();
   const lastCheck = useRef(-Infinity);
 
-  const signedIn = () => {
+  const signedIn = (result: SignInResult) => {
     // Confirmed meanwhile: signed in now, and the parked target is not
     // needed any more.
     takePendingRedirect();
-    void navigate({ href: redirect ?? "/", replace: true });
+    void navigate({ href: afterSignIn(result, redirect), replace: true });
   };
   const showError = (error: unknown) =>
     show({
@@ -316,7 +317,7 @@ export function MailSent({
 
   // The variable says whether "Ich habe bestätigt" was pressed, so a
   // refusal says why.
-  const check = useMutation<User, Error, boolean>({
+  const check = useMutation<SignInResult, Error, boolean>({
     mutationFn: () => login(email, password, { resendConfirmation: false }),
     onSuccess: signedIn,
     onError: (error, asked) => {

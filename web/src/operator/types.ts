@@ -70,6 +70,8 @@ export type Account = {
   disabled_until: string | null;
   /** Named in `API_OPERATOR_EMAILS`; cannot be disabled here. */
   operator: boolean;
+  /** Two-factor sign-in is on (GEL-258). */
+  two_factor: boolean;
   owned_servers: number;
   /** Every server the account is a member of, its own included. */
   member_servers: number;

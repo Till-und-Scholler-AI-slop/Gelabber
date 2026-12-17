@@ -35,6 +35,7 @@ const CHECK = {
   email: "lena@example.com",
   password: "password123",
   resend_confirmation: false,
+  mfa: true,
 };
 const unverified = () =>
   new ApiError("email_unverified", 403, "Confirm your address first.");

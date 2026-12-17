@@ -36,6 +36,7 @@ import {
   sessionRetryDelay,
   setPassword,
   signInMethods,
+  signInWithCode,
   startOidc,
   updateProfile,
   uploadAvatar,
@@ -256,6 +257,32 @@ describe("session store", () => {
     expect(getCsrfToken()).toBe("c2");
   });
 
+  it("signs an account with two-factor sign-in in only with its code (GEL-258)", async () => {
+    const ticket = "ab".repeat(32);
+    fakeApi({
+      "GET /api/auth/session": () =>
+        json(200, { user: null, csrf_token: "c0" }),
+      "POST /api/auth/login": () => json(200, { mfa_required: true, ticket }),
+      "POST /api/auth/login/mfa": () =>
+        json(200, { user: ada, csrf_token: "c2" }),
+    });
+    const fetch = vi.mocked(globalThis.fetch);
+    await ensureSession();
+
+    expect(await login("ada@example.com", "password123")).toEqual({
+      mfa_required: true,
+      ticket,
+    });
+    await ensureSession();
+    expect(useSession.getState().status).toBe("anonymous");
+
+    expect(await signInWithCode(ticket, "123456")).toEqual(ada);
+    expect(
+      JSON.parse(String(fetch.mock.calls.at(-1)?.[1]?.body)) as unknown,
+    ).toEqual({ ticket, code: "123456" });
+    expect(useSession.getState().status).toBe("authenticated");
+  });
+
   it("asks for a confirmation mail unless the sign-in is only a check (GEL-243)", async () => {
     fakeApi({
       "POST /api/auth/login": () => json(200, { user: ada, csrf_token: "c2" }),
@@ -269,6 +296,7 @@ describe("session store", () => {
       email: "ada@example.com",
       password: "password123",
       resend_confirmation: true,
+      mfa: true,
     });
     await login("ada@example.com", "password123", {
       resendConfirmation: false,
@@ -277,6 +305,7 @@ describe("session store", () => {
       email: "ada@example.com",
       password: "password123",
       resend_confirmation: false,
+      mfa: true,
     });
   });
 
@@ -426,7 +455,7 @@ describe("session store", () => {
     expect(useSession.getState().status).toBe("anonymous");
 
     expect(await resetPassword("f".repeat(64), "password123")).toEqual({
-      user: ada,
+      signedIn: ada,
       providersRemoved: 1,
     });
     expect(useSession.getState().status).toBe("authenticated");
@@ -1230,6 +1259,7 @@ describe("sign-in through a provider", () => {
       name: "Ada",
       username: "ada",
       locale: "de",
+      mfa: true,
     });
     expect(useSession.getState()).toEqual({
       status: "authenticated",

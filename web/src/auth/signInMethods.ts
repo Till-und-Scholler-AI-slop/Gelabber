@@ -28,13 +28,16 @@ export function useSignInMethods(userId: string) {
 /**
  * What a provider flow reported when it came back to `/settings/security`:
  * `?connected={provider}` or `?oidc_error={code}` from a link, and
- * `?set_password=1` from the fresh sign-in "Passwort festlegen" asked for.
+ * `?set_password=1` or `?set_up_authenticator=1` from the fresh sign-in
+ * "Passwort festlegen" or "Authenticator-App einrichten" asked for.
  */
 export type SignInFeedback = {
   connected?: string;
   oidcError?: OidcError;
   /** Open "Passwort festlegen" again (GEL-80). */
   setPassword?: true;
+  /** Open "Authenticator-App einrichten" again (GEL-258). */
+  setUpAuthenticator?: true;
 };
 
 export function signInFeedback(search: unknown): SignInFeedback {
@@ -45,6 +48,7 @@ export function signInFeedback(search: unknown): SignInFeedback {
     out.connected = connected;
   if (isOidcError(oidc_error)) out.oidcError = oidc_error;
   if (backTo(search, "set_password")) out.setPassword = true;
+  if (backTo(search, "set_up_authenticator")) out.setUpAuthenticator = true;
   return out;
 }
 
@@ -54,6 +58,9 @@ export function signInFeedback(search: unknown): SignInFeedback {
  * the marker travels; the password is typed after the return.
  */
 export const SET_PASSWORD_RETURN = `${SECURITY_PATH}?set_password=1`;
+
+/** The same for Authenticator-App einrichten (GEL-258). */
+export const SET_UP_AUTHENTICATOR_RETURN = `${SECURITY_PATH}?set_up_authenticator=1`;
 
 /**
  * Where "Mit … bestätigen" in the Konto löschen dialog comes back to, so
@@ -67,7 +74,10 @@ export function reopensDeletion(search: unknown): boolean {
 }
 
 /** Back from a fresh sign-in that worked, with the marker `key=1`. */
-function backTo(search: unknown, key: "delete" | "set_password"): boolean {
+function backTo(
+  search: unknown,
+  key: "delete" | "set_password" | "set_up_authenticator",
+): boolean {
   if (typeof search !== "object" || search === null) return false;
   const { [key]: reopen, oidc_error } = search as Record<string, unknown>;
   return (reopen === 1 || reopen === "1") && oidc_error === undefined;
@@ -84,6 +94,7 @@ export function withoutFeedback<T extends object>(search: T): T {
   delete rest.oidc_error;
   delete rest.delete;
   delete rest.set_password;
+  delete rest.set_up_authenticator;
   return rest as T;
 }
 
@@ -141,6 +152,11 @@ export function oidcErrorRows(methods: SignInMethods): string[] {
  */
 export function needsReauth(error: unknown): boolean {
   return error instanceof ApiError && error.code === "reauth_required";
+}
+
+/** Whether signing in and the steps that matter ask for a code (GEL-258). */
+export function twoFactorOn(methods: SignInMethods): boolean {
+  return typeof methods.two_factor?.since === "string";
 }
 
 /** The methods with a password set, after "Festlegen" succeeded. */

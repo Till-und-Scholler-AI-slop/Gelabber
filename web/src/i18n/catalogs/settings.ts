@@ -120,6 +120,53 @@ export const settings = defineCatalog(
     "security.signIn.provider.disconnecting": "Trennen…",
     "security.signIn.provider.justConnected": "{provider} ist jetzt verbunden.",
     "security.signIn.provider.disconnected": "Getrennt.",
+    "security.twoFactor": "Authenticator-App",
+    "security.twoFactor.off":
+      "Beim Anmelden wird dann zusätzlich ein Code aus einer App abgefragt.",
+    "security.twoFactor.on": {
+      one: "Eingerichtet am {date}. Noch {count} Wiederherstellungscode.",
+      other: "Eingerichtet am {date}. Noch {count} Wiederherstellungscodes.",
+    },
+    "security.twoFactor.setUp": "Einrichten",
+    "security.twoFactor.newCodes": "Neue Codes",
+    "security.twoFactor.turnOff": "Abschalten",
+    "security.twoFactor.turnedOff": "Abgeschaltet.",
+    "security.twoFactor.setUp.title": "Authenticator-App einrichten",
+    "security.twoFactor.setUp.lead":
+      "Du brauchst eine Authenticator-App auf deinem Handy, zum Beispiel Aegis oder Google Authenticator.",
+    "security.twoFactor.setUp.reauthLead":
+      "Bestätige zuerst mit {provider}, dass du es bist. Danach geht dieser Dialog wieder auf.",
+    "security.twoFactor.setUp.next": "Weiter",
+    "security.twoFactor.setUp.loading": "Lädt…",
+    "security.twoFactor.setUp.scan":
+      "Scanne den QR-Code mit der App oder gib dort den Schlüssel ein.",
+    "security.twoFactor.setUp.qr": "QR-Code für die Authenticator-App",
+    "security.twoFactor.setUp.secret": "Schlüssel",
+    "security.twoFactor.setUp.copySecret": "Schlüssel kopieren",
+    "security.twoFactor.setUp.code": "Code aus der App",
+    "security.twoFactor.setUp.submit": "Einrichten",
+    "security.twoFactor.setUp.submitting": "Einrichten…",
+    "security.twoFactor.code": "Code aus der Authenticator-App",
+    "security.twoFactor.codeHint":
+      "Ohne die App geht auch ein Wiederherstellungscode.",
+    "security.twoFactor.codes.title": "Wiederherstellungscodes",
+    "security.twoFactor.codes.lead":
+      "Wenn du nicht an die App kommst, meldest du dich mit einem dieser Codes an. Jeder geht einmal. Speichere sie jetzt, du siehst sie nur hier.",
+    "security.twoFactor.codes.download": "Herunterladen",
+    "security.twoFactor.codes.copy": "Kopieren",
+    "security.twoFactor.codes.done": "Fertig",
+    "security.twoFactor.codes.fileName": "gelabber-wiederherstellungscodes",
+    "security.twoFactor.codes.fileTitle":
+      "Gelabber: Wiederherstellungscodes für {email}",
+    "security.twoFactor.newCodes.title": "Neue Wiederherstellungscodes",
+    "security.twoFactor.newCodes.lead":
+      "Du bekommst zehn neue Codes. Die alten gehen danach nicht mehr.",
+    "security.twoFactor.newCodes.submit": "Codes erstellen",
+    "security.twoFactor.newCodes.submitting": "Codes werden erstellt…",
+    "security.twoFactor.turnOff.title": "Authenticator-App abschalten",
+    "security.twoFactor.turnOff.lead":
+      "Beim Anmelden wird dann kein Code mehr abgefragt. Deine Wiederherstellungscodes gehen danach nicht mehr.",
+    "security.twoFactor.turnOff.submitting": "Abschalten…",
     "security.signIn.connect.title": "{provider} verbinden",
     "security.signIn.connect.lead":
       "Bestätige mit deinem Passwort. Danach geht es weiter zu {provider}.",
@@ -317,6 +364,53 @@ export const settings = defineCatalog(
     "security.signIn.provider.disconnecting": "Disconnecting…",
     "security.signIn.provider.justConnected": "{provider} is now connected.",
     "security.signIn.provider.disconnected": "Disconnected.",
+    "security.twoFactor": "Authenticator app",
+    "security.twoFactor.off":
+      "Signing in then also asks for a code from an app.",
+    "security.twoFactor.on": {
+      one: "Set up on {date}. {count} recovery code left.",
+      other: "Set up on {date}. {count} recovery codes left.",
+    },
+    "security.twoFactor.setUp": "Set up",
+    "security.twoFactor.newCodes": "New codes",
+    "security.twoFactor.turnOff": "Turn off",
+    "security.twoFactor.turnedOff": "Turned off.",
+    "security.twoFactor.setUp.title": "Set up authenticator app",
+    "security.twoFactor.setUp.lead":
+      "You need an authenticator app on your phone, such as Aegis or Google Authenticator.",
+    "security.twoFactor.setUp.reauthLead":
+      "First confirm with {provider} that it is you. This dialog opens again afterwards.",
+    "security.twoFactor.setUp.next": "Continue",
+    "security.twoFactor.setUp.loading": "Loading…",
+    "security.twoFactor.setUp.scan":
+      "Scan the QR code with the app or enter the key there.",
+    "security.twoFactor.setUp.qr": "QR code for the authenticator app",
+    "security.twoFactor.setUp.secret": "Key",
+    "security.twoFactor.setUp.copySecret": "Copy key",
+    "security.twoFactor.setUp.code": "Code from the app",
+    "security.twoFactor.setUp.submit": "Set up",
+    "security.twoFactor.setUp.submitting": "Setting up…",
+    "security.twoFactor.code": "Code from the authenticator app",
+    "security.twoFactor.codeHint":
+      "Without the app, a recovery code works too.",
+    "security.twoFactor.codes.title": "Recovery codes",
+    "security.twoFactor.codes.lead":
+      "If you cannot get to the app, sign in with one of these codes. Each works once. Save them now, you only see them here.",
+    "security.twoFactor.codes.download": "Download",
+    "security.twoFactor.codes.copy": "Copy",
+    "security.twoFactor.codes.done": "Done",
+    "security.twoFactor.codes.fileName": "gelabber-recovery-codes",
+    "security.twoFactor.codes.fileTitle":
+      "Gelabber: recovery codes for {email}",
+    "security.twoFactor.newCodes.title": "New recovery codes",
+    "security.twoFactor.newCodes.lead":
+      "You get ten new codes. The old ones stop working.",
+    "security.twoFactor.newCodes.submit": "Create codes",
+    "security.twoFactor.newCodes.submitting": "Creating codes…",
+    "security.twoFactor.turnOff.title": "Turn off authenticator app",
+    "security.twoFactor.turnOff.lead":
+      "Signing in then no longer asks for a code. Your recovery codes stop working.",
+    "security.twoFactor.turnOff.submitting": "Turning off…",
     "security.signIn.connect.title": "Connect {provider}",
     "security.signIn.connect.lead":
       "Confirm with your password. Then you continue to {provider}.",
