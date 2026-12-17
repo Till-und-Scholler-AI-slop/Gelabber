@@ -148,8 +148,8 @@ crate::strings! {
 
     done_all_dms_read = "Alle Direktnachrichten als gelesen markiert"
         | "All direct messages marked as read";
-    /// The button of a menu change's notice: saves the setting before it
-    /// back.
+    done_everything_read = "Alles als gelesen markiert" | "Everything marked as read";
+    /// The button of a change's notice: puts back what was there before.
     undo = "Rückgängig" | "Undo";
 }
 
@@ -313,6 +313,7 @@ mod tests {
             done_all_dms_read(),
             "Alle Direktnachrichten als gelesen markiert"
         );
+        assert_eq!(done_everything_read(), "Alles als gelesen markiert");
         assert_eq!(mute_forever_short(), "Bis zum Einschalten");
         let _en = crate::on_this_thread(Locale::En);
         assert_eq!(
@@ -326,6 +327,7 @@ mod tests {
             "Notifications for Home: Same as the server (All messages)"
         );
         assert_eq!(done_marked_read("#games"), "#games marked as read");
+        assert_eq!(done_everything_read(), "Everything marked as read");
         assert_eq!(undo(), "Undo");
         assert_eq!(row_level_none(), "Notifications: Nothing");
         assert_eq!(mute_forever_short(), "Until turned on");

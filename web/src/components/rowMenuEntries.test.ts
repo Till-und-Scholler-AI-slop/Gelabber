@@ -19,7 +19,7 @@ function actions(
     own: { level: null, muted: false, muted_until: null },
     inherited: "mentions",
     isLevel: (level: NotifyLevel | null) => level === null,
-    markRead: vi.fn(() => Promise.resolve()),
+    markRead: vi.fn(() => Promise.resolve(() => Promise.resolve())),
     mute: vi.fn(() => Promise.resolve()),
     unmute: vi.fn(() => Promise.resolve()),
     setLevel: vi.fn(() => Promise.resolve()),

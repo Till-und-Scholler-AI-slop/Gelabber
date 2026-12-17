@@ -68,6 +68,8 @@ import { useNavigationDrawer } from "./navigationDrawer.ts";
 import { InviteDialog } from "./InviteDialog.tsx";
 import { outOfView } from "./railEdges.ts";
 import { NotificationRowMenu } from "./RowMenu.tsx";
+import { useMarkEverythingRead } from "./confirmedActions.ts";
+import { notifyError } from "./toasts.ts";
 import { serverEntries } from "./rowMenuEntries.ts";
 import { LIST_ROW, ROW_ITEM, listStop, moveWithinList } from "./rowKeys.ts";
 import { useRowMenu } from "./rowMenuTrigger.ts";
@@ -517,8 +519,10 @@ function HomeTile({
   // Its name in the rail's tooltip, as the tiles' (GEL-508).
   const tip = useNameTip();
   const tipEvents = tip.bind(t("rail.dms"));
-  // Its menu marks every conversation read; it takes the tooltip's place.
+  // Its menu marks every direct message read, or everything (GEL-225); it
+  // takes the tooltip's place.
   const menu = useRowMenu(() => tip.hide("once"));
+  const everything = useMarkEverythingRead();
   const {
     onPointerLeave: endHold,
     onKeyDown: menuKey,
@@ -585,6 +589,20 @@ function HomeTile({
           }}
           anchor={menu.anchor}
           onClose={menu.close}
+          extra={[
+            {
+              kind: "item",
+              label: t("rowMenu.markEverythingRead"),
+              icon: "check-check",
+              disabled: !everything.unread,
+              onSelect: () =>
+                void everything
+                  .markRead()
+                  .catch((error) =>
+                    notifyError(error, t("rowMenu.notMarkedRead")),
+                  ),
+            },
+          ]}
         />
       ) : null}
     </div>

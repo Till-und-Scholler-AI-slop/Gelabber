@@ -52,6 +52,7 @@ import {
   FlagsToModerators,
 } from "./messagePaneContext.ts";
 import { MessageRow } from "./MessageRow.tsx";
+import { releaseUnreadHold } from "../messages/unreadHold.ts";
 
 const message: Message = {
   id: "m1",
@@ -289,13 +290,44 @@ describe("message menu", () => {
     );
   });
 
-  it("offers no link outside a conversation's pane", async () => {
+  it("offers no link and no „Als ungelesen markieren“ outside a conversation's pane", async () => {
     const { more, menu } = await renderRow();
     await userEvent.click(more);
     await expect.element(menu).toBeVisible();
     await expect
       .element(menu.getByRole("menuitem", { name: "Link kopieren" }))
       .not.toBeInTheDocument();
+    await expect
+      .element(menu.getByRole("menuitem", { name: "Als ungelesen markieren" }))
+      .not.toBeInTheDocument();
+  });
+
+  it("marks the conversation unread from the message, also by Alt+Enter on it (GEL-225)", async () => {
+    sent.api.mockReset();
+    sent.api.mockImplementation(() => new Promise(() => {}));
+    const unread = [
+      "/channels/c1/unread",
+      { method: "PUT", body: { message_id: "m1" } },
+    ];
+    const screen = await render(
+      <ConversationPath.Provider value="/s/s1/c/c1">
+        {rowElement(message, () => {})}
+      </ConversationPath.Provider>,
+    );
+    await userEvent.click(
+      screen.getByRole("button", { name: "Weitere Aktionen" }),
+    );
+    await userEvent.click(
+      page
+        .getByRole("menu", { name: "Nachricht von Ada" })
+        .getByRole("menuitem", { name: "Als ungelesen markieren" }),
+    );
+    expect(sent.api.mock.calls).toEqual([unread]);
+
+    (screen.getByRole("article").element() as HTMLElement).focus();
+    await userEvent.keyboard("{Alt>}{Enter}{/Alt}");
+    expect(sent.api.mock.calls).toEqual([unread, unread]);
+    releaseUnreadHold("c1");
   });
 
   it("reports someone else's message from „Nachricht melden“", async () => {

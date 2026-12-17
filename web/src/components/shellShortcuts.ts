@@ -239,6 +239,10 @@ export function shortcutGroups(
           label: translate(shell, "shortcuts.messageBack"),
         },
         {
+          keys: [alt, translate(shell, "keys.enter")],
+          label: translate(shell, "shortcuts.markUnread"),
+        },
+        {
           keys: [
             `${translate(shell, "keys.home")} / ${translate(shell, "keys.end")}`,
           ],

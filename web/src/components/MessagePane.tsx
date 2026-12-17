@@ -31,6 +31,13 @@ import {
   useMarkRead,
   useReadState,
 } from "../messages/readState.ts";
+import { useUnreadHeld } from "../messages/unreadHold.ts";
+import { useQueryClient } from "@tanstack/react-query";
+import { scopeGeneration, useUserId } from "../auth/scope.ts";
+import { serverKeys } from "../servers/queries.ts";
+import type { Server } from "../servers/types.ts";
+import { notifications } from "../i18n/catalogs/notifications.ts";
+import { confirmWithUndo } from "./confirmedActions.ts";
 import { useSession } from "../auth/session.ts";
 import { useLocalDay } from "../lib/localDay.ts";
 import { arrivals, type Arrival } from "../messages/arrivals.ts";
@@ -111,6 +118,9 @@ const NO_ROLES: readonly MentionRole[] = [];
 const NO_PLACES: readonly Place[] = [];
 // The key names follow the language, so they are read at render time.
 const mac = isMac();
+/** Where "Neu" stands, to compare two marks. */
+const markKey = (mark: ReadMark | null) =>
+  mark === null ? null : "id" in mark ? mark.id : mark.since;
 
 export function MessagePane({
   title,
@@ -307,15 +317,33 @@ export function MessagePane({
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
   }, []);
-  // Esc marks this conversation read, Shift+Esc its whole server (#245).
-  // Only an Esc nothing else used: a dialog, a menu, the search, an edit
-  // or the mention list closing takes it first.
+  // Esc marks this conversation read, Shift+Esc its whole server (#245),
+  // which says so with "Rückgängig" (GEL-225). Only an Esc nothing else
+  // used: a dialog, a menu, the search, an edit or the mention list
+  // closing takes it first.
   const markManyRead = useMarkManyRead();
+  // The server's name for the notice, read when it is needed: a pane that
+  // watched the server list would render again whenever it arrives.
+  const queryClient = useQueryClient();
+  const userId = useUserId();
   const markReadNow = (server = false) => {
     const serverId = notify?.serverId;
-    void markManyRead(
-      server && serverId ? { server: serverId } : { channel: channelId },
-    ).catch(() => {});
+    if (!server || !serverId) {
+      void markManyRead({ channel: channelId }).catch(() => {});
+      return;
+    }
+    const name = queryClient
+      .getQueryData<Server[]>(serverKeys.list(userId, scopeGeneration()))
+      ?.find((row) => row.id === serverId)?.name;
+    void markManyRead({ server: serverId })
+      .then((undo) => {
+        if (name)
+          confirmWithUndo(
+            translate(notifications, "done.markedRead", { name }),
+            undo,
+          );
+      })
+      .catch(() => {});
   };
   const markByKey = useEffectEvent((server: boolean) => markReadNow(server));
   useEffect(() => {
@@ -354,6 +382,12 @@ export function MessagePane({
     setUnreadCount(mark ? (readRow?.unread_count ?? null) : null);
   }
   if (unreadCount !== null && readRow?.unread_count === 0) setUnreadCount(null);
+  // Marked unread here (GEL-225): "Neu" moves to where it is unread now.
+  const held = useUnreadHeld(channelId);
+  if (held && readRow && newAfter !== undefined) {
+    const mark = readMarkOf(readRow, readRow.unread_count);
+    if (markKey(mark) !== markKey(newAfter)) setNewAfter(mark);
+  }
   // Whether the list opened at the first unread row rather than the end.
   const [openedAtUnread, setOpenedAtUnread] = useState(false);
   const [unreadJump, setUnreadJump] = useState(0);

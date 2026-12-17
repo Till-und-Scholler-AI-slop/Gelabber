@@ -98,6 +98,8 @@ export const chat = defineCatalog(
     "menu.copyText": "Text kopieren",
     "menu.report": "Nachricht melden",
     "menu.flag": "An Moderation melden",
+    "menu.markUnread": "Als ungelesen markieren",
+    "menu.notMarkedUnread": "Nicht als ungelesen markiert.",
     // A former member's message, for a moderator (GEL-121).
     "menu.banAccount": "Konto sperren",
     "menu.deleteHint": "Löschen (Umschalt: ohne Nachfrage)",
@@ -441,6 +443,8 @@ export const chat = defineCatalog(
     "menu.copyText": "Copy text",
     "menu.report": "Report message",
     "menu.flag": "Flag to moderators",
+    "menu.markUnread": "Mark unread",
+    "menu.notMarkedUnread": "Not marked as unread.",
     "menu.banAccount": "Ban account",
     "menu.deleteHint": "Delete (Shift: without asking)",
 

@@ -342,3 +342,185 @@ async fn history_before_joining_stays_read(pool: PgPool) {
     assert_eq!(r.status, StatusCode::OK, "{}", r.body);
     assert_eq!(r.body["read_message_id"], Value::Null);
 }
+
+fn row<'a>(rows: &'a [Value], channel: &str) -> &'a Value {
+    rows.iter().find(|r| r["channel_id"] == channel).unwrap()
+}
+
+/// "Als ungelesen markieren" (GEL-225): the position goes back to just
+/// before the message, which and everything after count again, mentions too.
+#[sqlx::test]
+async fn marking_unread_moves_the_position_back(pool: PgPool) {
+    let mut a = user(&pool, "a@test.example", "Ada").await;
+    let mut b = user(&pool, "b@test.example", "Bob").await;
+    let (sid, general) = server(&mut a, &mut b, "Eins").await;
+    let first = post(&mut a, &general, "eins").await;
+    let second = post(&mut a, &general, "zwei @everyone").await;
+    post(&mut a, &general, "drei").await;
+    let r = b
+        .send(Method::PUT, &format!("/api/servers/{sid}/read"), None)
+        .await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.body);
+    assert_eq!(count(&unread(&mut b).await, &general), 0);
+
+    let path = format!("/api/channels/{general}/unread");
+    let r = b
+        .send(
+            Method::PUT,
+            &path,
+            Some(json!({ "message_id": second["id"] })),
+        )
+        .await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.body);
+    assert_eq!(r.body["read_message_id"], first["id"]);
+    assert_eq!(r.body["unread_count"], 2);
+    assert_eq!(r.body["mention_count"], 1);
+    let rows = unread(&mut b).await;
+    assert_eq!(row(&rows, &general)["unread_count"], 2);
+    assert_eq!(row(&rows, &general)["mention_count"], 1);
+
+    // From the first message: no position, everything since joining.
+    let r = b
+        .send(
+            Method::PUT,
+            &path,
+            Some(json!({ "message_id": first["id"] })),
+        )
+        .await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.body);
+    assert_eq!(r.body["read_message_id"], Value::Null);
+    assert_eq!(r.body["unread_count"], 3);
+
+    // A normal read still only moves forward.
+    let r = b
+        .send(
+            Method::PUT,
+            &format!("/api/channels/{general}/read"),
+            Some(json!({ "message_id": second["id"] })),
+        )
+        .await;
+    assert_eq!(r.body["read_message_id"], second["id"]);
+    let r = b
+        .send(
+            Method::PUT,
+            &format!("/api/channels/{general}/read"),
+            Some(json!({ "message_id": first["id"] })),
+        )
+        .await;
+    assert_eq!(r.body["read_message_id"], second["id"]);
+    assert_eq!(r.body["unread_count"], 1);
+
+    // A message of another conversation, or a conversation not seen.
+    let other = channel(&mut a, &sid, "zwei").await;
+    let elsewhere = post(&mut a, &other, "dort").await;
+    let r = b
+        .send(
+            Method::PUT,
+            &path,
+            Some(json!({ "message_id": elsewhere["id"] })),
+        )
+        .await;
+    assert_eq!(r.status, StatusCode::NOT_FOUND, "{}", r.body);
+    let mut c = user(&pool, "c@test.example", "Cem").await;
+    let r = c
+        .send(
+            Method::PUT,
+            &path,
+            Some(json!({ "message_id": first["id"] })),
+        )
+        .await;
+    assert_eq!(r.status, StatusCode::NOT_FOUND, "{}", r.body);
+}
+
+/// "Rückgängig" after marking read (GEL-225) puts the positions back as
+/// they were, backwards.
+#[sqlx::test]
+async fn a_restore_puts_positions_back(pool: PgPool) {
+    let mut a = user(&pool, "a@test.example", "Ada").await;
+    let mut b = user(&pool, "b@test.example", "Bob").await;
+    let (sid, general) = server(&mut a, &mut b, "Eins").await;
+    let other = channel(&mut a, &sid, "zwei").await;
+    let seen = post(&mut a, &general, "gelesen").await;
+    post(&mut a, &general, "neu @everyone").await;
+    post(&mut a, &other, "auch neu").await;
+    let r = b
+        .send(
+            Method::PUT,
+            &format!("/api/channels/{general}/read"),
+            Some(json!({ "message_id": seen["id"] })),
+        )
+        .await;
+    let before = r.body["read_order"].clone();
+    assert!(before.is_i64(), "{}", r.body);
+
+    let r = b
+        .send(Method::PUT, "/api/messages/read-all", Some(json!({})))
+        .await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.body);
+    assert_eq!(r.body.as_array().unwrap().len(), 2, "{}", r.body);
+
+    let r = b
+        .send(
+            Method::PUT,
+            "/api/messages/read-restore",
+            Some(json!({ "positions": [
+                { "channel_id": general, "read_order": before },
+                { "channel_id": other, "read_order": null },
+            ] })),
+        )
+        .await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.body);
+    let changed = r.body.as_array().unwrap();
+    assert_eq!(changed.len(), 2, "{}", r.body);
+    assert_eq!(row(changed, &general)["read_message_id"], seen["id"]);
+    let rows = unread(&mut b).await;
+    assert_eq!(row(&rows, &general)["unread_count"], 1);
+    assert_eq!(row(&rows, &general)["mention_count"], 1);
+    assert_eq!(row(&rows, &other)["unread_count"], 1);
+    assert_eq!(row(&rows, &other)["read_message_id"], Value::Null);
+
+    // The same again changes nothing; nothing asked, nothing done.
+    let again = b
+        .send(
+            Method::PUT,
+            "/api/messages/read-restore",
+            Some(json!({ "positions": [{ "channel_id": general, "read_order": before }] })),
+        )
+        .await;
+    assert_eq!(again.body, json!([]));
+    let none = b
+        .send(
+            Method::PUT,
+            "/api/messages/read-restore",
+            Some(json!({ "positions": [] })),
+        )
+        .await;
+    assert_eq!(none.body, json!([]));
+
+    // Someone else's conversation is skipped.
+    let mut c = user(&pool, "c@test.example", "Cem").await;
+    let r = c
+        .send(
+            Method::PUT,
+            "/api/messages/read-restore",
+            Some(json!({ "positions": [{ "channel_id": general, "read_order": null }] })),
+        )
+        .await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.body);
+    assert_eq!(r.body, json!([]));
+    assert_eq!(count(&unread(&mut b).await, &general), 1);
+
+    // At most 500 at once.
+    let many: Vec<Value> = (0..501)
+        .map(|_| json!({ "channel_id": general, "read_order": null }))
+        .collect();
+    let r = b
+        .send(
+            Method::PUT,
+            "/api/messages/read-restore",
+            Some(json!({ "positions": many })),
+        )
+        .await;
+    assert_eq!(r.status, StatusCode::UNPROCESSABLE_ENTITY, "{}", r.body);
+    assert_eq!(r.body["fields"]["positions"], "too_many", "{}", r.body);
+}

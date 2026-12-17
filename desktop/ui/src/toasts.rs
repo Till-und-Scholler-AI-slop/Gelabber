@@ -3,7 +3,7 @@
 //! bottom. The pointer on a toast or the focus in it holds its countdown.
 
 use egui::{Id, Order, Pos2, Rect, Stroke, StrokeKind, Ui, Vec2, pos2};
-use gelabber_client::{ApiError, NotificationSetting};
+use gelabber_client::{ApiError, Undo};
 
 use crate::icons::{self, Icon};
 use crate::text::{self, Block};
@@ -40,8 +40,8 @@ enum Action {
     Copy(String),
     /// Leaves the call (GEL-290).
     LeaveCall,
-    /// Saves a notification setting back (GEL-195).
-    Undo(NotificationSetting),
+    /// Puts back what a change replaced (GEL-195, GEL-225).
+    Undo(Undo),
 }
 
 /// A toast's button pressed this frame, for the app to carry out.
@@ -51,9 +51,9 @@ pub enum Acted {
     Open(String),
     /// Leave the call.
     LeaveCall,
-    /// Save this notification setting, the one before a menu's change,
-    /// back.
-    Undo(NotificationSetting),
+    /// Put back what a change replaced: a notification setting, read
+    /// positions.
+    Undo(Undo),
 }
 
 impl Toast {
@@ -198,15 +198,15 @@ impl Toasts {
         );
     }
 
-    /// A menu's notification change went through (GEL-195): `text` with
-    /// "Rückgängig", which saves `before` back.
-    pub fn undoable(&mut self, text: impl Into<String>, before: NotificationSetting) {
+    /// A change went through (GEL-195, GEL-225): `text` with
+    /// "Rückgängig", which puts back what `undo` holds.
+    pub fn undoable(&mut self, text: impl Into<String>, undo: Undo) {
         self.push(
             text.into(),
             false,
             Some((
                 gelabber_i18n::notifications::undo().to_owned(),
-                Action::Undo(before),
+                Action::Undo(undo),
             )),
         );
     }
@@ -492,7 +492,7 @@ impl Toasts {
                             match action {
                                 Action::Open(href) => acted = Some(Acted::Open(href.clone())),
                                 Action::LeaveCall => acted = Some(Acted::LeaveCall),
-                                Action::Undo(before) => acted = Some(Acted::Undo(before.clone())),
+                                Action::Undo(undo) => acted = Some(Acted::Undo(undo.clone())),
                                 Action::Copy(reference) => {
                                     copy = Some((reference.clone(), toast.text.clone()));
                                 }
@@ -668,7 +668,7 @@ mod tests {
     #[test]
     fn undo_hands_back_the_setting_before() {
         use egui_kittest::kittest::Queryable as _;
-        let before = NotificationSetting {
+        let before = Undo::Notifications(gelabber_client::NotificationSetting {
             scope: gelabber_client::SettingScope::Channel,
             id: uuid::Uuid::from_u128(2),
             level: Some(gelabber_client::NotificationLevel::Mentions),
@@ -677,7 +677,7 @@ mod tests {
             voice: false,
             live: None,
             suppress_everyone: false,
-        };
+        });
         let toasts = std::cell::RefCell::new(Toasts::default());
         let acted = std::cell::RefCell::new(None);
         toasts

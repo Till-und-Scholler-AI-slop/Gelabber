@@ -43,16 +43,19 @@ impl Client {
         F: Future<Output = Result<T, ApiError>> + Send + 'static,
         A: FnOnce(&mut State, T) + Send + 'static,
     {
-        self.run_then(op.into(), work, apply, None);
+        self.run_then(op.into(), work, |s, value| {
+            apply(s, value);
+            None
+        });
     }
 
-    /// [`Self::run`] that shows `done` once the operation went through (a
-    /// row menu's confirmation, GEL-195).
-    fn run_then<T, F, A>(&self, op: String, work: F, apply: A, done: Option<Notice>)
+    /// [`Self::run`] whose `apply` may return a notice, shown once the
+    /// operation went through (a confirmation with "Rückgängig").
+    fn run_then<T, F, A>(&self, op: String, work: F, apply: A)
     where
         T: Send + 'static,
         F: Future<Output = Result<T, ApiError>> + Send + 'static,
-        A: FnOnce(&mut State, T) + Send + 'static,
+        A: FnOnce(&mut State, T) -> Option<Notice> + Send + 'static,
     {
         let epoch = self.write(|s| {
             s.ops.insert(op.clone(), OpState::Pending);
@@ -62,11 +65,11 @@ impl Client {
         self.spawn(async move {
             match work.await {
                 Ok(value) => {
-                    let applied = this.write_in(epoch, |s| {
+                    let done = this.write_in(epoch, |s| {
                         s.ops.insert(op, OpState::Done);
-                        apply(s, value);
+                        apply(s, value)
                     });
-                    if let (Some(()), Some(done)) = (applied, done) {
+                    if let Some(Some(done)) = done {
                         this.notify(done);
                     }
                 }

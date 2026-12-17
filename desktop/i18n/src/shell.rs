@@ -76,6 +76,9 @@ crate::strings! {
     row_menu_mark_read = "Als gelesen markieren" | "Mark as read";
     row_menu_mark_all_dms_read = "Alle Direktnachrichten als gelesen markieren"
         | "Mark all direct messages as read";
+    /// Every conversation, from the DM button's menu and the quick
+    /// switcher (GEL-225).
+    mark_everything_read = "Alles als gelesen markieren" | "Mark everything as read";
     row_menu_not_marked_read = "Nicht als gelesen markiert." | "Not marked as read.";
     row_menu_unmute = "Stummschaltung aufheben" | "Unmute";
     row_menu_mute = "Stummschalten" | "Mute";

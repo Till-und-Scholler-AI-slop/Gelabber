@@ -257,6 +257,9 @@ export type ReadSync = {
   latest_order: number | null;
   unread_count: number;
   mention_count: number;
+  /** Moved back ("Als ungelesen markieren", "Rückgängig"; GEL-225): taken
+   * as it is, also behind the position this window holds. */
+  rewound?: boolean;
 };
 
 export type ServerFrame =

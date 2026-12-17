@@ -65,6 +65,8 @@ crate::strings! {
     menu_react = "Reagieren" | "React";
     menu_other_reaction = "Andere Reaktion auswählen" | "Choose another reaction";
     menu_copy_text = "Text kopieren" | "Copy text";
+    /// The read position goes to just before the message (GEL-225).
+    menu_mark_unread = "Als ungelesen markieren" | "Mark unread";
     menu_report = "Nachricht melden" | "Report message";
     /// To the server's moderators, not the operator (GEL-136).
     menu_flag = "An Moderation melden" | "Flag to moderators";

@@ -18,7 +18,7 @@ import { useVoiceRoster } from "../voice/roster.ts";
 import { usePushToTalkKeyName } from "../voice/settings.ts";
 import { usePresenceStore } from "../ws/live.ts";
 import type { PresenceStatus } from "../ws/protocol.ts";
-import { HashIcon, SpeakerIcon } from "./Icons.tsx";
+import { CheckCheckIcon, HashIcon, SpeakerIcon } from "./Icons.tsx";
 import { Modal } from "./Modal.tsx";
 import { Picker, type PickerOption } from "./Picker.tsx";
 import { PresenceAvatar } from "./PresenceAvatar.tsx";
@@ -32,6 +32,8 @@ import {
 import { isMac, shortcutGroups } from "./shellShortcuts.ts";
 import { tileInitials, tileTint } from "./initials.ts";
 import { ServerIconFace } from "./ServerIcon.tsx";
+import { useMarkEverythingRead } from "./confirmedActions.ts";
+import { notifyError } from "./toasts.ts";
 import "./shell.css";
 import { useT } from "../i18n/catalog.ts";
 import { shell } from "../i18n/catalogs/shell.ts";
@@ -69,6 +71,7 @@ function SwitcherBody({
   const details = useServerDetails((servers ?? []).map((server) => server.id));
   const { data: dms } = useDms();
   const badges = useBadges();
+  const everything = useMarkEverythingRead();
   const byUser = useLastChannel((s) => s.byUser);
   const entries = useMemo(
     () =>
@@ -78,8 +81,9 @@ function SwitcherBody({
         dms: dms ?? [],
         badges,
         current,
+        unread: everything.unread,
       }),
-    [servers, details, dms, badges, current],
+    [servers, details, dms, badges, current, everything.unread],
   );
   const options = rankEntries(entries, query).map(
     (entry): PickerOption<SwitchTarget> => ({
@@ -94,6 +98,12 @@ function SwitcherBody({
 
   const go = (target: SwitchTarget) => {
     onClose();
+    if (target.kind === "markEverythingRead") {
+      void everything
+        .markRead()
+        .catch((error) => notifyError(error, t("rowMenu.notMarkedRead")));
+      return;
+    }
     if (target.kind === "dm") {
       void navigate({
         to: "/d/$channelId",
@@ -154,6 +164,7 @@ export function SwitchIcon({
   entry: SwitchEntry;
   status: PresenceStatus | null;
 }) {
+  if (entry.kind === "action") return <CheckCheckIcon size={18} />;
   if (entry.kind === "dm")
     return (
       <PresenceAvatar
@@ -188,6 +199,7 @@ export function SwitchIcon({
  * (GEL-211), as its row in the channel list shows it. */
 export function EntryBadge({ entry }: { entry: SwitchEntry }) {
   const target = entry.target;
+  if (target.kind === "markEverythingRead") return null;
   if (target.kind === "server")
     return (
       <UnreadBadge serverId={target.serverId} className="shell-picker-badge" />

@@ -87,6 +87,14 @@ impl State {
         }
     }
 
+    /// Read rows set back on purpose (`PUT /channels/{id}/unread`,
+    /// `PUT /messages/read-restore`, GEL-225): taken as they are.
+    pub fn take_read_states(&mut self, rows: Vec<ReadState>) {
+        for row in rows {
+            self.read.insert(row.channel_id, row);
+        }
+    }
+
     /// The whole `GET /messages/unread` list: conversations it lacks are
     /// gone, the others are taken as [`Self::apply_read_states`] does.
     pub fn replace_read_states(&mut self, rows: Vec<ReadState>) {

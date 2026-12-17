@@ -1971,12 +1971,13 @@ impl ReadState {
     }
 
     /// Takes a pushed read position unless it is behind ours (the web's
-    /// `applyReadSync`). `Some(true)` = taken, but our row counted messages
-    /// the push did not know yet, so the counts must be fetched again.
+    /// `applyReadSync`); a `rewound` one is taken as it is (GEL-225).
+    /// `Some(true)` = taken, but our row counted messages the push did not
+    /// know yet, so the counts must be fetched again.
     pub fn apply_sync(&mut self, sync: &ReadSync) -> Option<bool> {
         let incoming = (sync.membership_at, sync.read_order, sync.latest_order);
         let current = (self.membership_at, self.read_order, self.latest_order);
-        if incoming < current {
+        if incoming < current && !sync.rewound {
             return None;
         }
         let recount = self.latest_order > sync.latest_order;
@@ -2021,6 +2022,10 @@ pub struct ReadSync {
     pub latest_order: Option<i64>,
     pub unread_count: i64,
     pub mention_count: i64,
+    /// Set back on purpose ("Als ungelesen markieren", an undo; GEL-225):
+    /// it may be behind the position held here. Absent means false.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub rewound: bool,
 }
 
 /// Who announces the account's messages, as the gateway's `nf` last said
@@ -2038,6 +2043,14 @@ pub struct Notifiers {
 pub enum ReadScope {
     All,
     Dms,
+}
+
+/// A read position to put back (`PUT /messages/read-restore`, GEL-225):
+/// the newest message up to `read_order`, `None` for no position.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+pub struct ReadPosition {
+    pub channel_id: Uuid,
+    pub read_order: Option<i64>,
 }
 
 /// What "Als gelesen markieren" marks: one conversation, a server's
