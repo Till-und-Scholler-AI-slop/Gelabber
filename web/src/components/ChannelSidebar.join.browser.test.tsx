@@ -66,6 +66,9 @@ const serverWith = (permissions: Permission[]): ServerDetail => ({
   permissions,
   member_permissions: [],
   blocked: false,
+  timeout_until: null,
+  waiting_until: null,
+  joins_pause: null,
   categories: [],
   channels: [
     channel("allgemein", "text"),

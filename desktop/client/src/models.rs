@@ -573,16 +573,14 @@ pub struct Server {
     /// else answers `403 server_blocked`.
     pub blocked: bool,
     /// The end of the caller's own timeout here (GEL-113), sent while it
-    /// lasts; read it through [`timeout_end`]. A v0.19 server sends none.
+    /// lasts; read it through [`timeout_end`].
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub timeout_until: Option<Timestamp>,
-    /// The block's reason, end and contact while `blocked` (GEL-176);
-    /// servers before v0.20 send none.
+    /// The block's reason, end and contact while `blocked` (GEL-176).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub block: Option<Measure>,
     /// The end of the caller's waiting period as a new member here
-    /// (GEL-157); read it through [`Server::hold`]. A v0.19 server sends
-    /// none.
+    /// (GEL-157); read it through [`Server::hold`].
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub waiting_until: Option<Timestamp>,
     /// The pause of every way in (GEL-157), sent only to those who hold
@@ -1019,8 +1017,8 @@ pub struct Ban {
     /// stays (v0.10).
     pub banned_by: Option<Uuid>,
     pub banned_at: Timestamp,
-    /// The name of whoever banned; `None` once that account was deleted,
-    /// and from a v0.19 server, which sends none (GEL-118).
+    /// The name of whoever banned; `None` once that account was deleted
+    /// (GEL-118).
     #[serde(default)]
     pub banned_by_name: Option<String>,
     /// Why, as given with the ban (GEL-118).
@@ -1112,10 +1110,9 @@ pub enum JoinedVia {
     Created,
 }
 
-/// Who "Inaktive Mitglieder entfernen" removes (GEL-126, from v0.20 on):
-/// members inactive for `days`, and holders of a custom role only with
-/// `roles`. The server spares the owner, the caller and whoever ranks at or
-/// above them.
+/// Who "Inaktive Mitglieder entfernen" removes (GEL-126): members inactive for
+/// `days`, and holders of a custom role only with `roles`. The server spares
+/// the owner, the caller and whoever ranks at or above them.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 pub struct Prune {
     pub days: u32,
@@ -2309,7 +2306,7 @@ pub struct ListingSettings {
     /// The first time the owner listed it.
     pub listed_at: Option<Timestamp>,
     /// Why and until when, while `delisted`, for the owner and
-    /// `manage_server` only (GEL-176); servers before v0.20 send none.
+    /// `manage_server` only (GEL-176).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub delisting: Option<Measure>,
 }
@@ -2559,26 +2556,21 @@ impl ExportStatus {
 /// `GET /api/me/upload-quota` (GEL-227): the bytes uploaded on this UTC
 /// day (reserved and stored, deleted files included), the daily limit
 /// (`None`: no limit) and the next UTC midnight, when it starts again.
-/// Since v0.20 also the largest file and message in bytes (GEL-614); a
-/// server before v0.20 names neither (`Option`: remove in v0.21).
+/// Also the largest file and message in bytes (GEL-614).
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct UploadQuota {
     pub used: u64,
     pub limit: Option<u64>,
     pub resets_at: Timestamp,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub file_max: Option<u64>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub message_max: Option<u64>,
+    pub file_max: u64,
+    pub message_max: u64,
 }
 
 impl UploadQuota {
-    /// The limits this answer names, else the defaults.
     pub fn attachment_limits(&self) -> AttachmentLimits {
-        let default = AttachmentLimits::default();
         AttachmentLimits {
-            file: self.file_max.unwrap_or(default.file),
-            message: self.message_max.unwrap_or(default.message),
+            file: self.file_max,
+            message: self.message_max,
         }
     }
 }
@@ -2598,7 +2590,7 @@ impl AttachmentLimits {
     pub const FILE_CEILING: u64 = 1024 * 1024 * 1024;
 }
 
-/// Without the setting, and on a server before v0.20.
+/// Without the setting, and until the server has named its own.
 impl Default for AttachmentLimits {
     fn default() -> Self {
         Self {

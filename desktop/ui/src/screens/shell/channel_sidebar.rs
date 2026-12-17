@@ -52,7 +52,6 @@ pub fn show(
 ) {
     let theme = Theme::of(ui.ctx());
     let c = theme.c;
-    let version = app.client.http().server_version();
     let Some((detail, can_manage, can_settings, can_invite, views)) = app.client.with_state(|s| {
         s.detail(server).map(|d| {
             let me = s.server(server).unwrap_or(&d.server);
@@ -197,17 +196,13 @@ pub fn show(
                 can_manage,
                 can_settings,
                 stays: owner || previewing,
-                // Everyone but the owner (GEL-136), from v0.20.
-                reports: !owner
-                    && !previewing
-                    && super::overlays::report::reports_people(version.as_deref()),
-                // `manage_server` or `moderate_members` (GEL-157), from
-                // v0.20.
+                // Everyone but the owner (GEL-136).
+                reports: !owner && !previewing,
+                // `manage_server` or `moderate_members` (GEL-157).
                 pauses: (owner
                     || detail.server.can(Permission::ManageServer)
                     || detail.server.can(Permission::ModerateMembers))
-                    && !previewing
-                    && crate::timeout::offered(version.as_deref()),
+                    && !previewing,
                 flags,
             },
         );

@@ -31,6 +31,9 @@ const server: ServerDetail = {
   permissions: ["join_voice", "send_messages"],
   member_permissions: ["join_voice", "send_messages"],
   blocked: false,
+  timeout_until: null,
+  waiting_until: null,
+  joins_pause: null,
   categories: [],
   channels: [
     {

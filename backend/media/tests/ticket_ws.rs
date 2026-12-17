@@ -81,7 +81,6 @@ async fn accepts_short_ticket_and_binds_room() {
             a: true,
             v: true,
             h: true,
-            m: false,
         },
     )
     .await;
@@ -126,7 +125,6 @@ async fn old_media_protocol_is_rejected_without_consuming_ticket() {
             a: true,
             v: true,
             h: true,
-            m: false,
         },
     )
     .await;

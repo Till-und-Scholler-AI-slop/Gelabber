@@ -61,6 +61,9 @@ const spieleabend: Server = {
   permissions: [],
   member_permissions: [],
   blocked: false,
+  timeout_until: null,
+  waiting_until: null,
+  joins_pause: null,
 };
 
 let unread: ReadState;

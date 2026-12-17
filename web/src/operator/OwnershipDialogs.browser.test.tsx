@@ -55,6 +55,9 @@ const server = (id: string, name: string, members: number): ServerAdmin => ({
   open_reports: 0,
   blocked_at: null,
   blocked_reason: null,
+  blocked_until: null,
+  delisted_reason: null,
+  delisted_until: null,
 });
 const ben: TransferCandidate = {
   id: "ben",

@@ -363,23 +363,7 @@ impl Room {
 /// The room of `channel` on `server`, or `None` while the server loads.
 pub fn room(app: &AppCtx, server: Uuid, channel: Uuid) -> Option<Room> {
     let call = app.call.state();
-    let mut room = app
-        .client
-        .with_state(|s| build(s, &call, server, channel))?;
-    if !moderation_offered(app.client.http().server_version().as_deref()) {
-        for person in &mut room.occupants {
-            person.moderate = false;
-        }
-    }
-    Some(room)
-}
-
-/// Whether a server of `version` moderates voice (GEL-145, v0.20): a v0.19
-/// server, or one that has not named its version yet, answers its routes
-/// with `404`, so the participant menu leaves them out. Serves v0.19
-/// servers; remove in v0.21.
-pub fn moderation_offered(version: Option<&str>) -> bool {
-    version.is_some_and(|v| gelabber_client::version::at_least(v, 0, 20))
+    app.client.with_state(|s| build(s, &call, server, channel))
 }
 
 /// [`room`] from the two states (tests build them by hand).

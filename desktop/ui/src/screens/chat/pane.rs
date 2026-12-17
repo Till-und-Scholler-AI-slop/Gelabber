@@ -241,8 +241,6 @@ pub struct ListInput<'a> {
     pub can_send: bool,
     pub can_react: bool,
     pub can_moderate: bool,
-    /// Others' reactions come off from a chip's menu (GEL-149).
-    pub moderate_reactions: bool,
     /// The rows' bars, menus and reactions; off during a preview of the
     /// server as a role (GEL-110), which changes nothing.
     pub actions: bool,
@@ -522,7 +520,7 @@ fn make_cx<'a>(item: &'a Item<'a>, input: &'a ListInput<'a>, snap: &'a Snap) -> 
         can_send: input.can_send,
         can_react: input.can_react,
         can_delete: mine || input.can_moderate,
-        moderate_reactions: input.moderate_reactions,
+        moderate_reactions: input.can_moderate,
         me: input.me,
         names: input.names,
         roles: input.roles,

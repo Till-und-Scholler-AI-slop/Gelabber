@@ -7,25 +7,29 @@ import { quotaLine, UploadQuotaRows } from "./uploadQuota.tsx";
 
 const MIB = 1024 * 1024;
 const GIB = 1024 * MIB;
-const resets_at = "2026-12-11T00:00:00Z";
+const base = {
+  resets_at: "2026-12-11T00:00:00Z",
+  file_max: 25 * MIB,
+  message_max: 100 * MIB,
+};
 
 describe("upload quota (GEL-227)", () => {
   afterEach(() => setLocale("de", { persist: false }));
 
   it("shows today's uploads against the limit and when it resets", () => {
     setLocale("en", { persist: false });
-    expect(quotaLine({ used: 320 * MIB, limit: GIB, resets_at })).toBe(
-      `Uploaded today: 320 MB of 1 GB, resets at ${formatTime(resets_at)}`,
+    expect(quotaLine({ used: 320 * MIB, limit: GIB, ...base })).toBe(
+      `Uploaded today: 320 MB of 1 GB, resets at ${formatTime(base.resets_at)}`,
     );
     setLocale("de", { persist: false });
-    expect(quotaLine({ used: 320 * MIB, limit: GIB, resets_at })).toBe(
-      `Heute hochgeladen: 320 MB von 1 GB, wird um ${formatTime(resets_at)} zurückgesetzt`,
+    expect(quotaLine({ used: 320 * MIB, limit: GIB, ...base })).toBe(
+      `Heute hochgeladen: 320 MB von 1 GB, wird um ${formatTime(base.resets_at)} zurückgesetzt`,
     );
   });
 
   it("says there is no daily limit where the operator turned it off", () => {
     setLocale("en", { persist: false });
-    expect(quotaLine({ used: 0, limit: null, resets_at })).toBe(
+    expect(quotaLine({ used: 0, limit: null, ...base })).toBe(
       "Uploaded today: 0 MB. No daily limit.",
     );
   });
@@ -33,7 +37,7 @@ describe("upload quota (GEL-227)", () => {
   it("says deleting files does not give the quota back", () => {
     setLocale("en", { persist: false });
     const html = renderToStaticMarkup(
-      <UploadQuotaRows quota={{ used: 0, limit: GIB, resets_at }} />,
+      <UploadQuotaRows quota={{ used: 0, limit: GIB, ...base }} />,
     );
     expect(html).toContain("Deleting files does not free up the quota.");
   });

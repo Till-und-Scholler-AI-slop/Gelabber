@@ -8,14 +8,10 @@ import {
 } from "../account/uploadQuotaQuery.ts";
 import { type AttachmentLimits, DEFAULT_ATTACHMENT_LIMITS } from "./rules.ts";
 
-/** The limits an upload quota answer names; the defaults for a server
- *  before v0.20, which names none (remove in v0.21). */
-export function limitsOf(quota: UploadQuota): AttachmentLimits {
-  return {
-    file: quota.file_max ?? DEFAULT_ATTACHMENT_LIMITS.file,
-    message: quota.message_max ?? DEFAULT_ATTACHMENT_LIMITS.message,
-  };
-}
+const limitsOf = (quota: UploadQuota): AttachmentLimits => ({
+  file: quota.file_max,
+  message: quota.message_max,
+});
 
 /** The limits of the server `userId` is signed in to. Until its answer
  *  arrives, or when it fails, the defaults; the server still refuses what

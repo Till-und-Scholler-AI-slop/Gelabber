@@ -518,10 +518,10 @@ mod tests {
     }
 
     /// A stand-in API that answers the official messages with `answer`
-    /// (none: 404, as a v0.19 server) and takes their read mark.
-    fn api(answer: Option<Value>) -> FakeApi {
+    /// and takes their read mark.
+    fn api(answer: Value) -> FakeApi {
         FakeApi::start(true, move |method, path, _| match (method, path) {
-            ("GET", "/me/operator-messages") => answer.clone().map(Reply::json),
+            ("GET", "/me/operator-messages") => Some(Reply::json(answer.clone())),
             ("PUT", "/me/operator-messages/read") => Some(Reply::status(204, Value::Null)),
             _ => workspace(method, path),
         })
@@ -543,17 +543,15 @@ mod tests {
     }
 
     /// Pinned above the conversations with the badge and its unread count
-    /// while the account has official messages; none without, nor from a
-    /// server that has none to give (404).
+    /// while the account has official messages; none without.
     #[test]
     fn the_entry_is_pinned_only_with_messages() {
         for (config, answer) in [
-            ("operator-entry", Some(answer(Value::Null, two()))),
-            ("operator-entry-empty", Some(answer(Value::Null, json!([])))),
-            ("operator-entry-older", None),
+            ("operator-entry", answer(Value::Null, two())),
+            ("operator-entry-empty", answer(Value::Null, json!([]))),
         ] {
             let _config = TempConfig::new(config);
-            let listed = answer.as_ref().is_some_and(|a| a["messages"] != json!([]));
+            let listed = answer["messages"] != json!([]);
             let api = api(answer);
             let mut h = launcher(&api, "/d");
             wait_for(&mut h, "the read", |_| api.saw("GET /me/operator-messages"));
@@ -584,7 +582,7 @@ mod tests {
     #[test]
     fn the_page_is_read_only_and_replies_by_mail() {
         let _config = TempConfig::new("operator-page-mail");
-        let api = api(Some(answer(json!("mailto:betrieb@example.org"), two())));
+        let api = api(answer(json!("mailto:betrieb@example.org"), two()));
         let mut h = launcher(&api, "/d/operator");
         wait_for_heading(&mut h);
         wait_for(&mut h, "the read mark", |_| {
@@ -630,7 +628,7 @@ mod tests {
             ("operator-page-none", Value::Null, None),
         ] {
             let _config = TempConfig::new(config);
-            let api = api(Some(answer(contact, two())));
+            let api = api(answer(contact, two()));
             let mut h = launcher(&api, "/d/operator");
             wait_for_heading(&mut h);
             wait_until_idle(&mut h);

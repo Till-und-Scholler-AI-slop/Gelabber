@@ -81,6 +81,9 @@ describe("what the server hands over", () => {
       permissions: [],
       member_permissions: [],
       blocked: false,
+      timeout_until: null,
+      waiting_until: null,
+      joins_pause: null,
       categories: [],
       channels: [],
       members: [],
@@ -240,6 +243,9 @@ describe("everything a server sends, filled in", () => {
       permissions: ["send_messages", "join_voice"],
       member_permissions: ["send_messages"],
       blocked: true,
+      timeout_until: null,
+      waiting_until: null,
+      joins_pause: null,
       categories: [
         {
           id: "k1",

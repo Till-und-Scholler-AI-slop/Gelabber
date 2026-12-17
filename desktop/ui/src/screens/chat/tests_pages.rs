@@ -1793,21 +1793,17 @@ fn reacting_follows_add_reactions() {
     }
 }
 
-/// GEL-149: on a v0.20 server a member with `manage_messages` right-clicks
-/// a reaction chip for its menu: all of the emoji's reactions come off, or
-/// one person's. Without the right, or on an older server, the right click
-/// opens the message's menu, which has no such entries.
+/// GEL-149: a member with `manage_messages` right-clicks a reaction chip for
+/// its menu: all of the emoji's reactions come off, or one person's. Without
+/// the right, the right click opens the message's menu, which has no such
+/// entries.
 #[test]
 fn moderators_take_reactions_off_from_the_chip() {
     use crate::app::testkit::{ALLGEMEIN, HOME, LENA, lena};
     use egui::accesskit::Role;
     const MIA: &str = "00000000-0000-4000-8000-000000000038";
     const MESSAGE: &str = "00000000-0000-4000-8000-000000000101";
-    for (flags, version, moderates) in [
-        (&["manage_messages"][..], "0.20.0", true),
-        (&[][..], "0.20.0", false),
-        (&["manage_messages"][..], "0.19.0", false),
-    ] {
+    for (flags, moderates) in [(&["manage_messages"][..], true), (&[][..], false)] {
         let _config = TempConfig::new("reaction-moderation");
         let reactions = std::sync::Arc::new(parking_lot::Mutex::new(json!([
             {"emoji": "👍", "user_ids": [MIA]},
@@ -1825,7 +1821,7 @@ fn moderators_take_reactions_off_from_the_chip() {
                 ("GET", "/auth/session") => {
                     return Some(Reply::json(json!({
                         "user": lena(), "csrf_token": "csrf", "operator": false,
-                        "server_version": version
+                        "server_version": "0.20.0"
                     })));
                 }
                 ("GET", p) if p == format!("/channels/{ALLGEMEIN}/messages") => {
@@ -1874,7 +1870,7 @@ fn moderators_take_reactions_off_from_the_chip() {
                     .query_by_label("Alle 👍-Reaktionen entfernen")
                     .is_none()
                     && harness.query_by_label("Entfernen").is_none(),
-                "{flags:?} on {version}"
+                "{flags:?}"
             );
             continue;
         }

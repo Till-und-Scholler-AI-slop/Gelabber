@@ -56,6 +56,9 @@ const server = {
   permissions,
   member_permissions: permissions,
   blocked: false,
+  timeout_until: null,
+  waiting_until: null,
+  joins_pause: null,
 };
 const channel = (cid, name, kind) => ({
   id: cid,

@@ -14,6 +14,9 @@ const server: ServerDetail = {
   permissions: ["manage_server"],
   member_permissions: [],
   blocked: false,
+  timeout_until: null,
+  waiting_until: null,
+  joins_pause: null,
   categories: [
     category("cat-text", "Textkanäle"),
     category("cat-empty", "Leer"),

@@ -84,8 +84,8 @@ mod tests {
     };
     use crate::platform::paths::testing::TempConfig;
 
-    /// [`workspace`] on a v0.20 server whose list entry and detail carry
-    /// `pause` as `joins_pause`.
+    /// [`workspace`] whose server carries `pause` as `joins_pause`, in the
+    /// list entry and the detail.
     fn paused(
         pause: Arc<Mutex<Value>>,
     ) -> impl Fn(&str, &str, &str) -> Option<Reply> + Send + Sync + 'static {
