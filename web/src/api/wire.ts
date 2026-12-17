@@ -6,7 +6,12 @@
 // an error. Otherwise one bad row reaches the renderer and takes the view
 // with it.
 
-import type { Message, MessagePage } from "../messages/types.ts";
+import type {
+  Mention,
+  MentionPage,
+  Message,
+  MessagePage,
+} from "../messages/types.ts";
 import type { ReadState } from "../messages/readState.ts";
 import type { ReadSync } from "../ws/protocol.ts";
 import type {
@@ -182,11 +187,7 @@ const isAuditPerson = (value: unknown) =>
     textOrNull(value.avatar_url));
 
 const isAuditValue = (value: unknown) =>
-  value === null ||
-  text(value) ||
-  count(value) ||
-  flag(value) ||
-  texts(value);
+  value === null || text(value) || count(value) || flag(value) || texts(value);
 
 const isAuditChanges = (value: unknown) =>
   value === null ||
@@ -258,6 +259,33 @@ export function wholePage(value: unknown): MessagePage {
       page.older = `${oldest.created_at}|${oldest.id}`;
   }
   return page;
+}
+
+const isMention: Check<Mention> = (value): value is Mention =>
+  record(value) &&
+  isMessage(value.message) &&
+  textOrNull(value.server_id) &&
+  textOrNull(value.server_name) &&
+  textOrNull(value.channel_name) &&
+  (value.channel_kind === "text" ||
+    value.channel_kind === "voice" ||
+    value.channel_kind === "dm");
+
+/** A page of mentions with its whole rows. The next page starts below the
+ *  oldest row the server sent, also when that row was left out. */
+export function wholeMentionPage(value: unknown): MentionPage {
+  if (!record(value) || !flag(value.has_more))
+    throw malformed("mention page", value);
+  const mentions = wholeRows(value.mentions, isMention, "mention");
+  const oldest: unknown = (value.mentions as unknown[]).at(-1);
+  const order =
+    record(oldest) && record(oldest.message)
+      ? oldest.message.created_order
+      : undefined;
+  return {
+    mentions,
+    next: value.has_more && count(order) ? order : null,
+  };
 }
 
 /** The rows of a list that are whole; the others are reported and left out.

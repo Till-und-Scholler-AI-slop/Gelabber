@@ -117,7 +117,9 @@ import { endPreview, startPreview } from "../servers/preview.ts";
 import { serverKeys } from "../servers/queries.ts";
 import { applyVoiceSnap, resetVoiceRoster } from "../voice/roster.ts";
 import { IDLE_VOICE, useVoice } from "../voice/voiceStore.ts";
+import { closeInbox, useInboxView } from "./inboxView.ts";
 import { ServerList, ServerRail, UnreadDms } from "./ServerRail.tsx";
+import { isMac } from "./shellShortcuts.ts";
 import { clearToasts, useToasts } from "./toasts.ts";
 import { WorkspaceDrawer } from "./WorkspaceNavigation.tsx";
 
@@ -688,6 +690,25 @@ describe("a mention or a Live on a server outside the visible part of the rail",
   });
 });
 
+/** The inbox's shortcut as its tooltip names it on this platform. */
+const INBOX_KEYS = isMac() ? "⌘I" : "Strg+I";
+
+// GEL-221: the inbox's button, under the direct messages.
+describe("the rail's inbox button", () => {
+  it("opens the inbox on the mentions, as Strg/⌘+I does", async () => {
+    const screen = await mount(
+      <ServerRail activeId={undefined} dmActive={false} />,
+    );
+    const button = screen.getByRole("button", { name: "Posteingang" });
+    await expect
+      .element(button)
+      .toHaveAttribute("aria-keyshortcuts", isMac() ? "Meta+I" : "Control+I");
+    await userEvent.click(button);
+    expect(useInboxView.getState().view).toEqual({ tab: "mentions" });
+    closeInbox();
+  });
+});
+
 // GEL-508 (F21): every control on the rail names itself in the rail's
 // tooltip, none in the browser's.
 describe("the rail's own buttons", () => {
@@ -709,6 +730,12 @@ describe("the rail's own buttons", () => {
     expect(tipLines()).toEqual(["Direktnachrichten"]);
     await userEvent.keyboard("{Escape}");
     expect(tipLines()).toEqual([]);
+    // The inbox (GEL-221) names its shortcut beneath.
+    await userEvent.keyboard("{Tab}");
+    expect(document.activeElement?.getAttribute("aria-label")).toBe(
+      "Posteingang",
+    );
+    expect(tipLines()).toEqual(["Posteingang", INBOX_KEYS]);
     await userEvent.keyboard("{Tab}");
     expect(document.activeElement?.getAttribute("aria-label")).toBe(
       "Server hinzufügen",
@@ -770,6 +797,9 @@ describe("the rail's own buttons", () => {
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
     await userEvent.keyboard("{Tab}");
     expect(tipLines()).toEqual(["Direktnachrichten"]);
+    await userEvent.keyboard("{Tab}");
+    expect(tipLines()).toEqual(["Posteingang", INBOX_KEYS]);
+    expect(tips()).toBe(1);
     await userEvent.keyboard("{Tab}");
     expect(document.activeElement?.getAttribute("aria-label")).toBe(
       "Wohnzimmer",
@@ -954,8 +984,9 @@ describe("the rail in the phone's navigation drawer", () => {
 
   it.each([
     ["Direktnachrichten", 1],
-    ["Wohnzimmer", 2],
-    ["Server hinzufügen", 3],
+    ["Posteingang", 2],
+    ["Wohnzimmer", 3],
+    ["Server hinzufügen", 4],
   ])("closes on Esc from %s, its tooltip shown", async (name, tabs) => {
     fixture.servers = [wohnzimmer];
     const screen = await mount(<Phone />);

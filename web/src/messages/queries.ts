@@ -87,6 +87,30 @@ export const messageKeys = {
     ["user", userId, generation, "messages", channelId] as const,
 };
 
+/** Mentions asked for per page of the inbox (GEL-221). */
+export const MENTION_PAGE_SIZE = 30;
+
+/** The account's recent mentions, newest first, for the inbox (GEL-221).
+ * Read again each time the inbox shows them: a mention that came in or
+ * was read since counts at once. */
+export function useMentions(enabled: boolean) {
+  const userId = useSession((state) => state.user)?.id ?? "";
+  const generation = scopeGeneration();
+  return useInfiniteQuery({
+    queryKey: ["user", userId, generation, "mentions"] as const,
+    queryFn: ({ pageParam, signal }) =>
+      remote.listMentions(
+        { before: pageParam, limit: MENTION_PAGE_SIZE },
+        signal,
+      ),
+    initialPageParam: undefined as number | undefined,
+    getNextPageParam: (page) => page.next ?? undefined,
+    enabled: userId.length > 0 && enabled,
+    refetchOnMount: "always",
+    retry: false,
+  });
+}
+
 type Cache = InfiniteData<MessagePage, string | undefined>;
 
 const STALE_MS = 30_000;
