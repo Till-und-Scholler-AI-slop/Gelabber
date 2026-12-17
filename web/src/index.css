@@ -1205,6 +1205,7 @@ html[data-reduced-motion="true"] .server-tile-placeholder {
   display: flex;
   flex: 1;
   flex-direction: column;
+  min-height: 0;
 }
 /* New messages or mentions beyond an edge of the channel list. */
 .sidebar-edge-bar {
