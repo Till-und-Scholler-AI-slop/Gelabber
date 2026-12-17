@@ -286,6 +286,60 @@ pub fn request_tag(user: Uuid, kind: RequestKind, from: Uuid) -> String {
     format!("{}request:{about}", tag_of(user, None))
 }
 
+/// A reaction notice (GEL-231): (popup, system notification). The server
+/// sent it only where the account wants to hear of it; here the device
+/// decides as for a direct message: nothing under Do Not Disturb, no popup
+/// while the window shows that conversation, the system notification only
+/// out of front and not while another client of the account shows the
+/// conversation (`elsewhere`).
+pub fn reaction_decision(
+    channel: Uuid,
+    device: LiveDevice,
+    dnd: bool,
+    elsewhere: bool,
+) -> (bool, bool) {
+    if dnd {
+        return (false, false);
+    }
+    let viewing = device.in_front && device.viewing == Some(channel);
+    (
+        device.toasts && !viewing,
+        wants_desktop(device.desktop, device.in_front, false) && !elsewhere,
+    )
+}
+
+/// A reaction notice's title and text (GEL-231): who reacted with what and
+/// how many more; the message's excerpt unless the account hides what
+/// notifications say.
+pub fn reaction_text(hide: bool, notice: &gelabber_client::ReactionNotice) -> (String, String) {
+    let title = gelabber_i18n::notifications::reaction_sentence(
+        &title_part(&notice.from.name),
+        &notice.emoji,
+        notice.others,
+    );
+    let body = if hide {
+        String::new()
+    } else {
+        notice.excerpt.clone()
+    };
+    (title, body)
+}
+
+/// Where a reaction notice leads: its conversation, at the message.
+pub fn reaction_path(notice: &gelabber_client::ReactionNotice) -> String {
+    let path = match notice.server {
+        Some(server) => conversation_path(false, server, notice.channel),
+        None => conversation_path(true, Uuid::nil(), notice.channel),
+    };
+    format!("{path}?m={}", notice.message)
+}
+
+/// The tag of a reaction notice: one per message under the account's
+/// prefix ([`tag_of`]), apart from its conversation's messages.
+pub fn reaction_tag(user: Uuid, message: Uuid) -> String {
+    format!("{}reaction:{message}", tag_of(user, None))
+}
+
 /// `createNotificationDedupe`: each message once per account.
 pub struct Dedupe {
     seen: HashSet<(Uuid, Uuid)>,
@@ -355,7 +409,8 @@ impl Default for Pacing {
 /// not notify.
 pub const LIVE_WINDOW_MS: i64 = 30_000;
 
-/// What the window and the switches say about a Live notice (`LiveDevice`).
+/// What the window and the switches say about a Live notice (`LiveDevice`)
+/// or a reaction notice.
 #[derive(Clone, Copy, Debug)]
 pub struct LiveDevice {
     /// The `messageToasts` switch.
@@ -920,5 +975,108 @@ mod tests {
         assert!(sound_in_front(true, true, false, false, false));
         // The switch for the open conversation says nothing about others.
         assert!(!sound_in_front(false, true, true, false, false));
+    }
+
+    /// GEL-231: a reaction notice, as a direct message's would show on
+    /// this device.
+    mod reactions {
+        use super::*;
+        use gelabber_client::{Author, ReactionNotice};
+
+        const CHAT: Uuid = Uuid::from_u128(2);
+
+        fn device(in_front: bool, viewing: Option<Uuid>) -> LiveDevice {
+            LiveDevice {
+                toasts: true,
+                desktop: true,
+                in_front,
+                viewing,
+            }
+        }
+
+        #[test]
+        fn the_device_decides_as_for_a_direct_message() {
+            // In front on another conversation: the popup only.
+            assert_eq!(
+                reaction_decision(CHAT, device(true, None), false, false),
+                (true, false)
+            );
+            // In front on the conversation itself: nothing pops up.
+            assert_eq!(
+                reaction_decision(CHAT, device(true, Some(CHAT)), false, false),
+                (false, false)
+            );
+            // Out of front: the system notification, also for the
+            // conversation last shown.
+            assert_eq!(
+                reaction_decision(CHAT, device(false, Some(CHAT)), false, false),
+                (true, true)
+            );
+            // Another client of the account shows the conversation.
+            assert_eq!(
+                reaction_decision(CHAT, device(false, None), false, true),
+                (true, false)
+            );
+            // Do not disturb: nothing at all.
+            assert_eq!(
+                reaction_decision(CHAT, device(false, None), true, false),
+                (false, false)
+            );
+            assert_eq!(
+                reaction_decision(CHAT, device(true, None), true, false),
+                (false, false)
+            );
+            // The switches.
+            let off = LiveDevice {
+                toasts: false,
+                desktop: false,
+                ..device(false, None)
+            };
+            assert_eq!(reaction_decision(CHAT, off, false, false), (false, false));
+        }
+
+        fn notice(server: Option<Uuid>, others: u32) -> ReactionNotice {
+            ReactionNotice {
+                message: Uuid::from_u128(1),
+                channel: CHAT,
+                server,
+                emoji: "👍".into(),
+                from: Author {
+                    id: Uuid::from_u128(4),
+                    name: "Ada".into(),
+                    avatar_url: None,
+                },
+                others,
+                excerpt: "hallo zusammen".into(),
+                at: Utc::now(),
+            }
+        }
+
+        #[test]
+        fn the_text_says_who_and_hides_the_message_when_asked() {
+            assert_eq!(
+                reaction_text(false, &notice(None, 0)),
+                (
+                    "Ada hat mit 👍 auf deine Nachricht reagiert".into(),
+                    "hallo zusammen".into()
+                )
+            );
+            assert_eq!(
+                reaction_text(true, &notice(None, 2)),
+                (
+                    "Ada und 2 weitere haben mit 👍 auf deine Nachricht reagiert".into(),
+                    String::new()
+                )
+            );
+            let server = Uuid::from_u128(3);
+            assert_eq!(
+                reaction_path(&notice(Some(server), 0)),
+                format!("/s/{server}/c/{CHAT}?m={}", Uuid::from_u128(1))
+            );
+            assert_eq!(
+                reaction_path(&notice(None, 0)),
+                format!("/d/{CHAT}?m={}", Uuid::from_u128(1))
+            );
+        }
     }
 }

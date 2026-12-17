@@ -19,6 +19,7 @@ import { NoticeBanner } from "../notice/NoticeBanner.tsx";
 import { useNoticeBridge } from "../notice/queries.ts";
 import { useOperatorBridge } from "../operator/queries.ts";
 import { useOperatorInboxBridge } from "../operatorMessages/queries.ts";
+import { useReactionNoticeBridge } from "../messages/reactionNotices.ts";
 import { FeedbackDialog } from "../feedback/FeedbackDialog.tsx";
 import { FloatingLiveHost } from "../voice/FloatingLiveHost.tsx";
 import { useVoice } from "../voice/session.ts";
@@ -69,6 +70,7 @@ function AuthenticatedRealtime() {
   useNoticeBridge();
   useOperatorBridge();
   useOperatorInboxBridge();
+  useReactionNoticeBridge();
   useReportBridge();
   return null;
 }

@@ -38,6 +38,11 @@ export type MessageToast = {
   /** A friend or message request, or the acceptance of one (GEL-242):
    * `preview` says it, and the popup offers to accept or view it. */
   request?: RequestNotice;
+  /** Reactions to one of the account's messages (GEL-231): `message`
+   * is it, `by` who reacted, for the picture. Opening it opens the
+   * conversation at the message. It neither stacks with nor replaces the
+   * popup of the conversation's messages. */
+  reaction?: { message: string; by: string };
   count: number;
   at: number;
 };
@@ -57,6 +62,11 @@ type MessageToastState = {
 
 /** Back from a hold, there is always a moment left to finish reading. */
 export const RELEASE_MIN_MS = 1500;
+
+/** What a toast stacks onto and replaces: one of its conversation, or of
+ * the same message's reactions. */
+const stackKey = (toast: Pick<MessageToast, "channelId" | "reaction">) =>
+  toast.reaction ? `reaction:${toast.reaction.message}` : toast.channelId;
 
 let nextId = 1;
 const timers = new Map<number, ReturnType<typeof setTimeout>>();
@@ -103,11 +113,11 @@ export const useMessageToasts = create<MessageToastState>((set, get) => ({
     const stacked = stackOnto(
       get().toasts.map((row): StackableToast => ({
         id: row.id,
-        channelId: row.channelId,
+        channelId: stackKey(row),
         at: row.at,
         count: row.count,
       })),
-      input.channelId,
+      stackKey(input),
       now,
     );
     if (stacked) {
@@ -130,7 +140,7 @@ export const useMessageToasts = create<MessageToastState>((set, get) => ({
     const id = nextId++;
     set((state) => ({
       toasts: [
-        ...state.toasts.filter((row) => row.channelId !== input.channelId),
+        ...state.toasts.filter((row) => stackKey(row) !== stackKey(input)),
         { ...input, id, count: 1, at: now },
       ].slice(-TOAST_MAX),
     }));

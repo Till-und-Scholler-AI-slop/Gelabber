@@ -1191,14 +1191,10 @@ impl Http {
 
     pub async fn set_notification_privacy(
         &self,
-        hide_content: bool,
+        privacy: NotificationPrivacy,
     ) -> Result<NotificationPrivacy> {
-        self.send(
-            Method::PUT,
-            "/notification-privacy",
-            &NotificationPrivacy { hide_content },
-        )
-        .await
+        self.send(Method::PUT, "/notification-privacy", &privacy)
+            .await
     }
 
     // ------------------------------------------------------- attachments

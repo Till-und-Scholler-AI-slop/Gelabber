@@ -97,7 +97,7 @@ pub fn router() -> Router<AppState> {
         .merge(workflows::router())
 }
 
-#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct Author {
     pub id: Uuid,
     pub name: String,

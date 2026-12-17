@@ -659,3 +659,272 @@ async fn nobody_removes_someone_elses_reaction_in_a_dm(pool: PgPool) {
         .unwrap();
     assert_eq!(count, 1);
 }
+
+/// GEL-231: Ada wrote the messages; Bob and Cara react to them. Ada's
+/// socket hears the notices.
+struct Notices {
+    state: AppState,
+    ada: Client,
+    bob: Client,
+    cara: Client,
+    server: String,
+    channel: String,
+    dm: String,
+    ws: common::ws::Ws,
+}
+
+async fn notices(pool: PgPool) -> Notices {
+    let state = common::ws_state(pool);
+    let addr = common::serve_ws_state(state.clone()).await;
+    let mut clients = Vec::new();
+    for (email, name) in [
+        ("a@test.invalid", "Ada"),
+        ("b@test.invalid", "Bob"),
+        ("c@test.invalid", "Cara"),
+    ] {
+        let mut client = Client::from_state(state.clone());
+        client.bootstrap().await;
+        let res = client.register(email, "password123", name).await;
+        assert_eq!(res.status, StatusCode::CREATED, "{}", res.body);
+        clients.push(client);
+    }
+    let [mut ada, mut bob, mut cara] = clients.try_into().ok().unwrap();
+    let (server, channel) = channel(&mut ada, &mut bob).await;
+    crate::server_audit::join(&mut ada, &mut cara, &server).await;
+    ada.befriend(bob.user_id()).await;
+    let dm = ada
+        .send(
+            Method::POST,
+            "/api/dms",
+            Some(json!({"user_id": bob.user_id()})),
+        )
+        .await;
+    assert_eq!(dm.status, StatusCode::CREATED, "{}", dm.body);
+    let mut ws = common::ws::connect(addr, &ada).await;
+    common::ws::registered(&mut ws).await;
+    Notices {
+        state,
+        ada,
+        bob,
+        cara,
+        server,
+        channel,
+        dm: dm.body["id"].as_str().unwrap().to_owned(),
+        ws,
+    }
+}
+
+async fn said(client: &mut Client, channel: &str, text: &str) -> Value {
+    let res = client
+        .send(
+            Method::POST,
+            &format!("/api/channels/{channel}/messages"),
+            Some(json!({"content": text})),
+        )
+        .await;
+    assert_eq!(res.status, StatusCode::CREATED, "{}", res.body);
+    res.body
+}
+
+async fn react(client: &mut Client, m: &Value, emoji: &str) {
+    let res = client.send(Method::PUT, &path(m, emoji), None).await;
+    assert_eq!(res.status, StatusCode::OK, "{}", res.body);
+}
+
+async fn reactions_setting(client: &mut Client, reactions: &str) {
+    let res = client
+        .send(
+            Method::PUT,
+            "/api/notification-privacy",
+            Some(json!({"hide_content": false, "reactions": reactions})),
+        )
+        .await;
+    assert_eq!(res.status, StatusCode::OK, "{}", res.body);
+    assert_eq!(res.body["reactions"], reactions);
+}
+
+/// The reaction notices Ada's socket got before now: the `ns` her own
+/// request publishes comes after anything published to her earlier.
+async fn notices_before_now(n: &mut Notices) -> Vec<Value> {
+    let res = n
+        .ada
+        .send(
+            Method::PUT,
+            "/api/notification-privacy",
+            Some(json!({"hide_content": false})),
+        )
+        .await;
+    assert_eq!(res.status, StatusCode::OK, "{}", res.body);
+    common::ws::until_skipping(&mut n.ws, |f| f["op"] == "ns")
+        .await
+        .1
+        .into_iter()
+        .filter(|f| f["op"] == "rx")
+        .collect()
+}
+
+/// The notice's fields but its time, which must be the server's RFC 3339.
+fn timeless(mut notice: Value) -> Value {
+    let at = notice["at"].as_str().expect("at");
+    assert!(chrono::DateTime::parse_from_rfc3339(at).is_ok(), "{at}");
+    notice.as_object_mut().unwrap().remove("at");
+    notice
+}
+
+/// By default a reaction in a DM reaches its author, once it is added by
+/// someone else; taking it back or reacting to one's own message says
+/// nothing.
+#[sqlx::test]
+async fn a_reaction_in_a_dm_reaches_its_author(pool: PgPool) {
+    let mut n = notices(pool).await;
+    let dm = n.dm.clone();
+    let m = said(&mut n.ada, &dm, "hallo   zusammen").await;
+    react(&mut n.bob, &m, "👍").await;
+    let notice = common::ws::until(&mut n.ws, |f| f["op"] == "rx").await;
+    assert_eq!(
+        timeless(notice),
+        json!({
+            "op": "rx",
+            "message": m["id"],
+            "channel": dm,
+            "emoji": "👍",
+            "from": {"id": n.bob.user_id(), "name": "Bob", "avatar_url": null},
+            "others": 0,
+            "excerpt": "hallo zusammen",
+        })
+    );
+
+    // The window over, Bob takes it back: nothing.
+    n.state
+        .limiter
+        .refund("push-reaction", m["id"].as_str().unwrap());
+    let res = n.bob.send(Method::DELETE, &path(&m, "👍"), None).await;
+    assert_eq!(res.status, StatusCode::OK, "{}", res.body);
+    // Ada on a message of her own: nothing.
+    let own = said(&mut n.ada, &dm, "meins").await;
+    react(&mut n.ada, &own, "👍").await;
+    assert_eq!(notices_before_now(&mut n).await, Vec::<Value>::new());
+}
+
+/// In a server channel only "all" reaches the author, and "off" silences a
+/// DM too.
+#[sqlx::test]
+async fn the_authors_setting_decides_where_reactions_reach_them(pool: PgPool) {
+    let mut n = notices(pool).await;
+    let (server, channel, dm) = (n.server.clone(), n.channel.clone(), n.dm.clone());
+    let m = said(&mut n.ada, &channel, "im Kanal").await;
+    react(&mut n.bob, &m, "👍").await;
+    assert_eq!(notices_before_now(&mut n).await, Vec::<Value>::new());
+
+    reactions_setting(&mut n.ada, "all").await;
+    react(&mut n.cara, &m, "🎉").await;
+    let notice = common::ws::until(&mut n.ws, |f| f["op"] == "rx").await;
+    assert_eq!(notice["server"], server.as_str());
+    assert_eq!(notice["channel"], channel.as_str());
+    assert_eq!(notice["emoji"], "🎉");
+    assert_eq!(notice["from"]["name"], "Cara");
+    assert_eq!(notice["others"], 1);
+    assert_eq!(notice["excerpt"], "im Kanal");
+
+    reactions_setting(&mut n.ada, "off").await;
+    let m = said(&mut n.ada, &dm, "privat").await;
+    react(&mut n.bob, &m, "👍").await;
+    assert_eq!(notices_before_now(&mut n).await, Vec::<Value>::new());
+}
+
+/// Nothing from someone Ada blocks, and they do not count among the
+/// others; nothing where she muted the channel.
+#[sqlx::test]
+async fn a_blocked_reactor_or_a_muted_channel_tells_nothing(pool: PgPool) {
+    let mut n = notices(pool).await;
+    let channel = n.channel.clone();
+    reactions_setting(&mut n.ada, "all").await;
+    let res = n
+        .ada
+        .send(
+            Method::PUT,
+            &format!("/api/users/me/blocks/{}", n.bob.user_id()),
+            None,
+        )
+        .await;
+    assert_eq!(res.status, StatusCode::NO_CONTENT, "{}", res.body);
+    let m = said(&mut n.ada, &channel, "hallo").await;
+    react(&mut n.bob, &m, "👍").await;
+    assert_eq!(notices_before_now(&mut n).await, Vec::<Value>::new());
+    react(&mut n.cara, &m, "👍").await;
+    let notice = common::ws::until(&mut n.ws, |f| f["op"] == "rx").await;
+    assert_eq!(notice["from"]["name"], "Cara");
+    assert_eq!(notice["others"], 0);
+
+    let res = n
+        .ada
+        .send(
+            Method::PUT,
+            &format!("/api/channels/{channel}/notification-settings"),
+            Some(json!({"muted": true})),
+        )
+        .await;
+    assert_eq!(res.status, StatusCode::OK, "{}", res.body);
+    let m = said(&mut n.ada, &channel, "stumm").await;
+    react(&mut n.cara, &m, "👍").await;
+    assert_eq!(notices_before_now(&mut n).await, Vec::<Value>::new());
+}
+
+/// A message's author hears of its reactions at most once per window; the
+/// next notice counts everyone who reacted in between, but not the author.
+#[sqlx::test]
+async fn reactions_within_the_window_are_told_together(pool: PgPool) {
+    let mut n = notices(pool).await;
+    let channel = n.channel.clone();
+    reactions_setting(&mut n.ada, "all").await;
+    let m = said(&mut n.ada, &channel, "beliebt").await;
+    react(&mut n.bob, &m, "👍").await;
+    let notice = common::ws::until(&mut n.ws, |f| f["op"] == "rx").await;
+    assert_eq!(notice["from"]["name"], "Bob");
+    assert_eq!(notice["others"], 0);
+    react(&mut n.cara, &m, "👍").await;
+    react(&mut n.ada, &m, "👍").await;
+    assert_eq!(notices_before_now(&mut n).await, Vec::<Value>::new());
+
+    n.state
+        .limiter
+        .refund("push-reaction", m["id"].as_str().unwrap());
+    react(&mut n.bob, &m, "❤️").await;
+    let notice = common::ws::until(&mut n.ws, |f| f["op"] == "rx").await;
+    assert_eq!(notice["from"]["name"], "Bob");
+    assert_eq!(notice["emoji"], "❤️");
+    assert_eq!(notice["others"], 1);
+}
+
+/// `reactions` is "dms" until changed; a `PUT` without it, as a client of
+/// v0.20 sends, keeps it.
+#[sqlx::test]
+async fn the_reaction_setting_outlives_a_put_without_it(pool: PgPool) {
+    let (mut a, _) = users(&pool, true).await;
+    let read = a.send(Method::GET, "/api/notification-privacy", None).await;
+    assert_eq!(read.status, StatusCode::OK, "{}", read.body);
+    assert_eq!(
+        read.body,
+        json!({"hide_content": false, "reactions": "dms"})
+    );
+    reactions_setting(&mut a, "all").await;
+    let res = a
+        .send(
+            Method::PUT,
+            "/api/notification-privacy",
+            Some(json!({"hide_content": true})),
+        )
+        .await;
+    assert_eq!(res.status, StatusCode::OK, "{}", res.body);
+    assert_eq!(res.body, json!({"hide_content": true, "reactions": "all"}));
+    let read = a.send(Method::GET, "/api/notification-privacy", None).await;
+    assert_eq!(read.body, json!({"hide_content": true, "reactions": "all"}));
+    let res = a
+        .send(
+            Method::PUT,
+            "/api/notification-privacy",
+            Some(json!({"hide_content": true, "reactions": "always"})),
+        )
+        .await;
+    assert!(res.status.is_client_error(), "{} {}", res.status, res.body);
+}

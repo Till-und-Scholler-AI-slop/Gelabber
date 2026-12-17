@@ -131,6 +131,11 @@ impl Toast {
             _ => HEIGHT,
         }
     }
+
+    /// What a burst stacks on: [`Source::key`].
+    fn key(&self) -> Uuid {
+        self.source.key(self.channel)
+    }
 }
 
 #[derive(Default)]
@@ -143,6 +148,8 @@ pub struct MessageToasts {
     operator_seen: u64,
     /// The last request (`State::request_arrived`) handled.
     request_seen: u64,
+    /// The last reaction notice (`State::reactions_arrived`) handled.
+    reaction_seen: u64,
 }
 
 /// What a toast announces.
@@ -155,6 +162,29 @@ enum Source {
     Operator,
     Live(LiveToast),
     Request(RequestToast),
+    Reaction(ReactionToast),
+}
+
+impl Source {
+    /// What a burst stacks on: the reacted message for a reaction notice
+    /// (GEL-231), so it never counts as one of its conversation's
+    /// messages; else the conversation, `channel`.
+    fn key(&self, channel: Uuid) -> Uuid {
+        match self {
+            Source::Reaction(r) => r.message,
+            _ => channel,
+        }
+    }
+}
+
+/// Someone reacted to the account's message (GEL-231): the toast's
+/// author line is the sentence, the picture is theirs, and a click opens
+/// the conversation at the message.
+#[derive(Clone, Debug)]
+struct ReactionToast {
+    message: Uuid,
+    /// Who reacted, for the picture's initials.
+    name: String,
 }
 
 /// Someone went live (`MessageToast.live`): who, in which voice channel.
@@ -212,10 +242,11 @@ impl MessageToasts {
 
     fn push(&mut self, input: Incoming, now: f64) {
         // Same channel within the stack window: bump the count.
+        let key = input.source.key(input.channel);
         if let Some(t) = self
             .items
             .iter_mut()
-            .find(|t| t.channel == input.channel && t.countdown.stacks(now))
+            .find(|t| t.key() == key && t.countdown.stacks(now))
         {
             t.countdown.bump(now, input.mentioned);
             t.voice_chat = input.voice_chat;
@@ -228,7 +259,7 @@ impl MessageToasts {
             return;
         }
         // A new burst replaces the channel's old card.
-        self.items.retain(|t| t.channel != input.channel);
+        self.items.retain(|t| t.key() != key);
         self.next += 1;
         self.items.push(Toast {
             id: self.next,
@@ -371,6 +402,70 @@ pub fn collect(ctx: &egui::Context, app: &mut AppCtx, toasts: &mut MessageToasts
             toasts.push(incoming, now);
         }
     }
+    // Taken while quiet too, so they do not all come once it ends.
+    let reactions = app
+        .client
+        .with_state(|s| s.reactions_since(&mut toasts.reaction_seen));
+    let device = crate::platform::notify::rules::LiveDevice {
+        toasts: prefs::get(ctx).message_toasts,
+        desktop: false,
+        in_front: ctx.input(|i| i.focused),
+        viewing,
+    };
+    for notice in reactions {
+        if let Some(incoming) = reaction_toast(app, &notice, device, quiet) {
+            toasts.push(incoming, now);
+        }
+    }
+}
+
+/// A reaction to the account's message (GEL-231) as a popup: under where
+/// the message is, who reacted with what, and the message's excerpt, as
+/// the official messages' popup shows their text whatever the account
+/// hides in system notifications.
+fn reaction_toast(
+    app: &AppCtx,
+    notice: &gelabber_client::ReactionNotice,
+    device: crate::platform::notify::rules::LiveDevice,
+    quiet: bool,
+) -> Option<Incoming> {
+    use crate::platform::notify::rules;
+    let (toast, _) = rules::reaction_decision(notice.channel, device, quiet, false);
+    if !toast {
+        return None;
+    }
+    let (author, _) = rules::reaction_text(false, notice);
+    let (label, voice_chat) = match notice.server {
+        None => (chat::toast_direct_message().to_owned(), false),
+        Some(server) => app.client.with_state(|s| {
+            let detail = s.detail(server);
+            let found = detail.and_then(|d| d.channels.iter().find(|c| c.id == notice.channel));
+            let voice_chat = found.is_some_and(|c| c.kind == ChannelKind::Voice);
+            let place = found.map_or_else(
+                || chat::toast_channel().to_owned(),
+                |c| channel_label(&c.name, voice_chat),
+            );
+            (
+                with_server(&place, detail.map(|d| d.server.name.as_str())),
+                voice_chat,
+            )
+        }),
+    };
+    Some(Incoming {
+        channel: notice.channel,
+        server: notice.server.unwrap_or_default(),
+        dm: notice.server.is_none(),
+        voice_chat,
+        label,
+        author,
+        avatar: notice.from.avatar_url.clone(),
+        mentioned: false,
+        preview: notice.excerpt.clone(),
+        source: Source::Reaction(ReactionToast {
+            message: notice.message,
+            name: notice.from.name.clone(),
+        }),
+    })
 }
 
 /// The friend and message requests since `seen` (GEL-242): "{name} hat
@@ -851,11 +946,15 @@ pub fn show(ui: &Ui, app: &mut AppCtx, toasts: &mut MessageToasts) {
                 if matches!(toast.source, Source::Operator) {
                     crate::screens::shell::operator_messages::paint_mark(ui, avatar);
                 } else {
+                    let name = match &toast.source {
+                        Source::Reaction(r) => &r.name,
+                        _ => &toast.author,
+                    };
                     common::avatar(
                         ui,
                         app.images,
                         avatar,
-                        &toast.author,
+                        name,
                         toast.avatar.as_deref(),
                         12.0,
                         1.0,
@@ -975,6 +1074,11 @@ pub fn show(ui: &Ui, app: &mut AppCtx, toasts: &mut MessageToasts) {
     }
     if let Some(t) = opened {
         toasts.items.retain(|x| x.id != t.id);
+        // A reaction's opens at the message.
+        let at = match &t.source {
+            Source::Reaction(r) => format!("?m={}", r.message),
+            _ => String::new(),
+        };
         if let Source::Request(request) = t.source {
             app.nav
                 .navigate(&crate::platform::notify::rules::request_path(
@@ -984,7 +1088,7 @@ pub fn show(ui: &Ui, app: &mut AppCtx, toasts: &mut MessageToasts) {
         } else if matches!(t.source, Source::Operator) {
             app.nav.navigate(&Route::OperatorMessages.path());
         } else if t.dm {
-            app.nav.navigate(&format!("/d/{}", t.channel));
+            app.nav.navigate(&format!("/d/{}{at}", t.channel));
         } else {
             // A message of a voice channel's chat opens that chat, not
             // only the stage.
@@ -992,7 +1096,7 @@ pub fn show(ui: &Ui, app: &mut AppCtx, toasts: &mut MessageToasts) {
                 chat_panel::ask(&ctx, t.channel);
             }
             app.nav
-                .navigate(&format!("/s/{}/c/{}", t.server, t.channel));
+                .navigate(&format!("/s/{}/c/{}{at}", t.server, t.channel));
         }
     }
     if let Some(next) = toasts
@@ -1138,6 +1242,74 @@ mod tests {
                 mix(c.elevated, c.warning, 0.13)
             );
         }
+    }
+
+    /// GEL-231: a reaction's card stands beside its conversation's
+    /// message card, neither counted with nor replacing it.
+    #[test]
+    fn a_reaction_is_not_one_of_its_conversations_messages() {
+        let mut t = MessageToasts::default();
+        let a = Uuid::from_u128(1);
+        t.push(incoming(a), 0.0);
+        let reaction = || Incoming {
+            source: Source::Reaction(ReactionToast {
+                message: Uuid::from_u128(9),
+                name: "Ada".into(),
+            }),
+            ..incoming(a)
+        };
+        t.push(reaction(), 0.5);
+        assert_eq!(t.items.len(), 2);
+        assert_eq!(t.items[0].countdown.count, 1);
+        t.push(incoming(a), 5.0);
+        assert_eq!(t.items.len(), 2, "a new burst replaces its own card only");
+        assert_eq!(t.items[0].key(), Uuid::from_u128(9));
+    }
+
+    /// GEL-231: a reaction to my message pops up with who reacted and the
+    /// message, apart from the conversation's own popups, and a click
+    /// opens the conversation.
+    #[test]
+    fn a_reaction_pops_up_and_opens_its_conversation() {
+        use egui::accesskit::Role;
+        use egui_kittest::kittest::{By, NodeT, Queryable};
+        use serde_json::json;
+
+        use crate::app::testkit::{
+            FakeApi, click_role, launcher, wait_for, wait_for_path, workspace,
+        };
+        use crate::platform::paths::testing::TempConfig;
+
+        let _config = TempConfig::new("reaction-popup");
+        let api = FakeApi::with_gateway(true, |method, path, _| workspace(method, path));
+        let mut h = launcher(&api, "/d");
+        // `push` reaches open sockets only.
+        wait_for(&mut h, "the socket", |_| {
+            !api.gateway.sent_by_app().is_empty()
+        });
+        let chat = "00000000-0000-4000-8000-0000000000c1";
+        api.gateway.push(json!({"op": "rx",
+            "message": "00000000-0000-4000-8000-0000000000c2",
+            "channel": chat,
+            "emoji": "👍",
+            "from": {"id": "00000000-0000-4000-8000-0000000000c3", "name": "Ada",
+                     "avatar_url": null},
+            "others": 2,
+            "excerpt": "hallo zusammen",
+            "at": "2026-12-17T10:00:00Z"}));
+        let popup = |h: &egui_kittest::Harness<'_, crate::Launcher>| {
+            h.query_all(By::new().role(Role::Button))
+                .filter_map(|n| n.accesskit_node().label())
+                .find(|l| {
+                    l.contains("Direktnachricht")
+                        && l.contains("Ada und 2 weitere haben mit 👍 auf deine Nachricht reagiert")
+                        && l.contains("hallo zusammen")
+                })
+        };
+        wait_for(&mut h, "the popup", |h| popup(h).is_some());
+        let label = popup(&h).unwrap();
+        click_role(&mut h, Role::Button, &label);
+        wait_for_path(&mut h, &format!("/d/{chat}"));
     }
 
     #[test]

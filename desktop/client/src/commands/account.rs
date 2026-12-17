@@ -3,7 +3,8 @@ use crate::Client;
 use crate::http::ApiError;
 use crate::models::{
     AccountDeletion, DeleteConfirmation, EXPORT_DOWNLOAD_PATH, ModeDuration, ModeState,
-    NotificationLevel, NotificationSettingBody, PresenceMode, ProfilePatch, ThemeDocument,
+    NotificationLevel, NotificationPrivacy, NotificationSettingBody, PresenceMode, ProfilePatch,
+    ThemeDocument,
 };
 use crate::store::{Notice, OpState, Session};
 use std::sync::atomic::Ordering;
@@ -176,11 +177,14 @@ impl Client {
         }
     }
 
-    pub fn set_notification_privacy(&self, hide_content: bool) {
+    /// Op key `privacy`: both account settings of what notifications say
+    /// (`PUT /api/notification-privacy`); the answer is what the server
+    /// keeps.
+    pub fn set_notification_privacy(&self, privacy: NotificationPrivacy) {
         let http = self.http().clone();
         self.run(
             "privacy",
-            async move { http.set_notification_privacy(hide_content).await },
+            async move { http.set_notification_privacy(privacy).await },
             |s, p| s.notification_privacy = Some(p),
         );
     }

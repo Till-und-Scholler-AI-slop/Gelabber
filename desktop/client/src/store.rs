@@ -8,6 +8,7 @@ mod live;
 mod operator;
 mod outgoing;
 mod presence;
+mod reactions;
 mod requests;
 mod voice;
 
@@ -19,6 +20,7 @@ pub use outgoing::{
     connection_lost, rejected_uploads,
 };
 pub use presence::{MemberGroup, MemberHeading};
+pub use reactions::ReactionArrival;
 pub use requests::{RequestArrival, RequestKind};
 
 use std::collections::HashMap;
@@ -437,6 +439,10 @@ pub struct State {
     /// The friend and message requests the gateway announced (`fr`, `mr`
     /// with `n`, GEL-242), oldest first, as `operator_arrived`.
     pub request_arrived: Vec<RequestArrival>,
+    /// The reactions to the account's messages the gateway announced
+    /// (`rx`, GEL-231), oldest first, for the popup and the system
+    /// notification; each consumer keeps the last `seq` it handled.
+    pub reactions_arrived: Vec<ReactionArrival>,
     /// Bumped by every `oc` and every recovery after a (re)connect: the
     /// operator counts on screen read themselves again (GEL-172).
     pub operator_changes: u64,

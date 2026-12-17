@@ -222,6 +222,14 @@ export type AccountFrame =
       m?: unknown;
     }
   | {
+      /** Someone reacted to one of the account's messages (GEL-231): a
+       * notice to announce, at most one per message in ten minutes. Its
+       * fields are checked where it is applied
+       * (messages/reactionNotices.ts). */
+      op: "rx";
+      [field: string]: unknown;
+    }
+  | {
       /** The call moved to another device of the account (GEL-304), to
        * channel `c` of server `s`: this socket lost its seat. */
       op: "vm";
@@ -318,6 +326,7 @@ export function decode(raw: string): ServerFrame | null {
     op === "nt" ||
     op === "oc" ||
     op === "om" ||
+    op === "rx" ||
     op === "vm" ||
     op === "vr"
   ) {

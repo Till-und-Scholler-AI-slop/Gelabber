@@ -200,6 +200,17 @@ describe("ws protocol", () => {
         op: "om",
         m: { id: "m1", content: "Hallo", created_at: "2026-12-16T10:00:00Z" },
       },
+      // Someone reacted to one of the account's messages (GEL-231).
+      {
+        op: "rx",
+        message: "m1",
+        channel: "dm1",
+        emoji: "👍",
+        from: { id: "u2", name: "Ada", avatar_url: null },
+        others: 0,
+        excerpt: "Hallo",
+        at: "2026-12-17T10:00:00Z",
+      },
       // The call moved to another device of the account (GEL-304).
       { op: "vm", s: "srv", c: "voice" },
     ])

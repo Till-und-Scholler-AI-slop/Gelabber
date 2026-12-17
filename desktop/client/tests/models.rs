@@ -85,8 +85,17 @@ fn auth_and_account() {
     assert!(!mail.enabled);
     let themes: ThemeDocument = round_trip("themes");
     assert_eq!(themes.active, "dark");
-    let privacy: NotificationPrivacy = round_trip("notification_privacy");
-    assert!(!privacy.hide_content);
+    // Recorded from a server before v0.21, without `reactions` (GEL-231):
+    // read as "only in direct messages", the default.
+    let privacy: NotificationPrivacy =
+        serde_json::from_value(fixture("notification_privacy")).unwrap();
+    assert_eq!(
+        privacy,
+        NotificationPrivacy {
+            hide_content: false,
+            reactions: ReactionNotices::Dms,
+        }
+    );
     let gifs: GifStatus = round_trip("gifs");
     assert!(!gifs.enabled && gifs.provider.is_none());
 }
@@ -2021,4 +2030,59 @@ fn the_upload_quota_names_the_attachment_limits() {
     let new: UploadQuota = serde_json::from_value(json.clone()).unwrap();
     assert_eq!(new.attachment_limits().file, 100 * MIB);
     assert_eq!(serde_json::to_value(&new).unwrap(), json);
+}
+
+/// GEL-231: the account's choice for reactions as the API spells it, both
+/// ways, and the gateway frame `rx` that announces one.
+#[test]
+fn reaction_notices_and_their_frame() {
+    use serde_json::json;
+    for (choice, word) in [
+        (ReactionNotices::Off, "off"),
+        (ReactionNotices::Dms, "dms"),
+        (ReactionNotices::All, "all"),
+    ] {
+        let answer = json!({"hide_content": true, "reactions": word});
+        let privacy: NotificationPrivacy = serde_json::from_value(answer.clone()).unwrap();
+        assert_eq!(privacy.reactions, choice);
+        assert_eq!(serde_json::to_value(privacy).unwrap(), answer);
+    }
+
+    let channel = json!({"op": "rx",
+        "message": "00000000-0000-4000-8000-000000000001",
+        "channel": "00000000-0000-4000-8000-000000000002",
+        "server": "00000000-0000-4000-8000-000000000003",
+        "emoji": "👍",
+        "from": {"id": "00000000-0000-4000-8000-000000000004", "name": "Ada",
+                 "avatar_url": "/api/avatars/ada.png"},
+        "others": 3,
+        "excerpt": "hallo zusammen",
+        "at": "2026-12-17T10:00:00Z"});
+    let frame: ServerFrame = serde_json::from_value(channel.clone()).unwrap();
+    let ServerFrame::Reaction(notice) = &frame else {
+        panic!("{frame:?}");
+    };
+    assert_eq!(
+        notice.message,
+        uuid::Uuid::from_u128(0x4000_8000_0000_0000_0001)
+    );
+    assert_eq!(
+        notice.server,
+        Some(uuid::Uuid::from_u128(0x4000_8000_0000_0000_0003))
+    );
+    assert_eq!(notice.emoji, "👍");
+    assert_eq!(notice.from.name, "Ada");
+    assert_eq!(notice.others, 3);
+    assert_eq!(notice.excerpt, "hallo zusammen");
+    assert_eq!(serde_json::to_value(&frame).unwrap(), channel);
+
+    // A direct message has no server.
+    let mut dm = channel.clone();
+    dm.as_object_mut().unwrap().remove("server");
+    let frame: ServerFrame = serde_json::from_value(dm.clone()).unwrap();
+    let ServerFrame::Reaction(notice) = &frame else {
+        panic!("{frame:?}");
+    };
+    assert_eq!(notice.server, None);
+    assert_eq!(serde_json::to_value(&frame).unwrap(), dm);
 }

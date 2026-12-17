@@ -250,6 +250,7 @@ impl Client {
             ServerFrame::OperatorNotice => self.load_notice(),
             ServerFrame::OperatorMessages { m } => self.operator_messages_changed(m),
             ServerFrame::OperatorCounts => self.write(|s| s.operator_changes += 1),
+            ServerFrame::Reaction(notice) => self.write(|s| s.reaction_arrive(notice)),
             ServerFrame::VoiceMoved { .. } => self.voice_moved(),
             ServerFrame::VoiceRemoved { s, c, to } => self.voice_removed(s, c, to),
             _ => {}
