@@ -92,6 +92,9 @@ pub struct Prefs {
     /// for a moment (GEL-211).
     pub voice_chat_preview: bool,
     pub desktop_notify: bool,
+    /// The kinds the system notifications show (GEL-235), all until
+    /// switched off; stored by the push's words.
+    pub notify_kinds: crate::platform::notify::rules::Kinds,
     pub message_sound: bool,
     /// The cue also for the conversation being read (GEL-201).
     pub open_conversation_sound: bool,
@@ -171,6 +174,7 @@ impl Default for Prefs {
             // The desktop app announces messages from the start, as chat
             // apps do (`desktopNotify: isDesktopApp()`).
             desktop_notify: true,
+            notify_kinds: Default::default(),
             message_sound: true,
             open_conversation_sound: false,
             unread_dot: true,
@@ -247,6 +251,14 @@ impl Prefs {
             message_toasts: b("messageToasts", d.message_toasts),
             voice_chat_preview: b("voiceChatPreview", d.voice_chat_preview),
             desktop_notify: b("desktopNotify", d.desktop_notify),
+            notify_kinds: v.get("notifyKinds").and_then(Value::as_array).map_or(
+                d.notify_kinds,
+                |kinds| {
+                    crate::platform::notify::rules::Kinds::from_keys(
+                        kinds.iter().filter_map(Value::as_str),
+                    )
+                },
+            ),
             message_sound: b("messageSound", d.message_sound),
             open_conversation_sound: b("openConversationSound", d.open_conversation_sound),
             unread_dot: b("unreadDot", d.unread_dot),
@@ -331,6 +343,7 @@ impl Prefs {
         put("messageToasts", json!(self.message_toasts));
         put("voiceChatPreview", json!(self.voice_chat_preview));
         put("desktopNotify", json!(self.desktop_notify));
+        put("notifyKinds", json!(self.notify_kinds.keys()));
         put("messageSound", json!(self.message_sound));
         put("openConversationSound", json!(self.open_conversation_sound));
         put("unreadDot", json!(self.unread_dot));
@@ -574,6 +587,34 @@ mod tests {
         assert_eq!(
             kept(json!({"taskbarFlash": false})),
             (json!(true), json!(false))
+        );
+    }
+
+    /// GEL-235: every kind of system notification is on until switched
+    /// off, also after an older version that stored none; each is kept on
+    /// its own once it is off.
+    #[test]
+    fn the_kinds_of_system_notification_are_on_until_switched_off() {
+        use crate::platform::notify::rules::{Kind, Kinds};
+        assert_eq!(Prefs::from_json(&json!({})).notify_kinds, Kinds::default());
+        assert_eq!(
+            Prefs::default().to_json()["notifyKinds"],
+            json!(["server", "dm", "request", "voice"])
+        );
+        let mut p = Prefs::default();
+        p.notify_kinds.set(Kind::Dm, false);
+        p.notify_kinds.set(Kind::Voice, false);
+        assert_eq!(p.to_json()["notifyKinds"], json!(["server", "request"]));
+        assert_eq!(Prefs::from_json(&p.to_json()), p);
+        let mut none = Prefs::default();
+        for kind in Kind::ALL {
+            none.notify_kinds.set(kind, false);
+        }
+        assert_eq!(Prefs::from_json(&none.to_json()), none);
+        // Not a list: as never chosen.
+        assert_eq!(
+            Prefs::from_json(&json!({"notifyKinds": "dm"})).notify_kinds,
+            Kinds::default()
         );
     }
 

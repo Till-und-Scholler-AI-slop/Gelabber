@@ -92,6 +92,84 @@ pub fn wants_notification(
     }
 }
 
+/// The kinds of system notification (GEL-235), as the push names them:
+/// a server's message, a direct message (and the operators'), a friend or
+/// message request and its acceptance, a Live or a call.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Kind {
+    Server,
+    Dm,
+    Request,
+    Voice,
+}
+
+impl Kind {
+    pub const ALL: [Kind; 4] = [Self::Server, Self::Dm, Self::Request, Self::Voice];
+
+    /// The push's word for it, which the device settings store.
+    pub fn key(self) -> &'static str {
+        match self {
+            Self::Server => "server",
+            Self::Dm => "dm",
+            Self::Request => "request",
+            Self::Voice => "voice",
+        }
+    }
+
+    pub fn parse(key: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|kind| kind.key() == key)
+    }
+
+    pub fn label(self) -> &'static str {
+        use gelabber_i18n::notifications as texts;
+        match self {
+            Self::Server => texts::kind_server(),
+            Self::Dm => texts::kind_dm(),
+            Self::Request => texts::kind_request(),
+            Self::Voice => texts::kind_voice(),
+        }
+    }
+}
+
+/// Which kinds this device shows as system notifications; all until
+/// switched off. Only the system notification hangs on it, not the popup.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Kinds([bool; 4]);
+
+impl Default for Kinds {
+    fn default() -> Self {
+        Self([true; 4])
+    }
+}
+
+impl Kinds {
+    pub fn shows(self, kind: Kind) -> bool {
+        self.0[kind as usize]
+    }
+
+    pub fn set(&mut self, kind: Kind, on: bool) {
+        self.0[kind as usize] = on;
+    }
+
+    /// The kinds switched on, by their keys.
+    pub fn keys(self) -> Vec<&'static str> {
+        Kind::ALL
+            .into_iter()
+            .filter(|kind| self.shows(*kind))
+            .map(Kind::key)
+            .collect()
+    }
+
+    /// Those named; an unknown key is left out.
+    pub fn from_keys<'a>(keys: impl IntoIterator<Item = &'a str>) -> Self {
+        let mut kinds = Self([false; 4]);
+        for kind in keys.into_iter().filter_map(Kind::parse) {
+            kinds.set(kind, true);
+        }
+        kinds
+    }
+}
+
 /// The desktop half of `messageNotificationDecision`: on, the window not
 /// in front, someone else's message.
 pub fn wants_desktop(enabled: bool, in_front: bool, own: bool) -> bool {
@@ -982,6 +1060,21 @@ mod tests {
         }
     }
     use chrono::Duration;
+
+    /// GEL-235: the device stores the kinds it shows by the push's words;
+    /// an unknown word is left out.
+    #[test]
+    fn the_kinds_are_stored_by_the_pushs_words() {
+        let all = Kinds::default();
+        assert_eq!(all.keys(), ["server", "dm", "request", "voice"]);
+        let mut some = all;
+        some.set(Kind::Dm, false);
+        some.set(Kind::Voice, false);
+        assert_eq!(some.keys(), ["server", "request"]);
+        assert_eq!(Kinds::from_keys(some.keys()), some);
+        let read = Kinds::from_keys(["voice", "push", "voice"]);
+        assert!(read.shows(Kind::Voice) && !read.shows(Kind::Server));
+    }
 
     fn setting(
         scope: SettingScope,

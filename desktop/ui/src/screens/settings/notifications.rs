@@ -8,6 +8,7 @@ use gelabber_i18n::notifications as texts;
 use super::controls::{self, Scope};
 use super::{op_pending, prefs, settled};
 use crate::app::AppCtx;
+use crate::platform::notify::rules::Kind;
 use crate::text;
 use crate::theme::Theme;
 
@@ -78,6 +79,23 @@ pub fn area(ui: &mut Ui, app: &mut AppCtx, s: &mut State) {
             false,
             texts::alerts_desktop_app_note(),
         );
+        // The kinds it shows (GEL-235), set in under the switch they hang on.
+        let off = !p.desktop_notify;
+        controls::indented(ui, 24.0, |ui| {
+            for kind in Kind::ALL {
+                let mut on = p.notify_kinds.shows(kind);
+                if controls::switch_row(
+                    ui,
+                    ("notify-kind", kind.key()),
+                    kind.label(),
+                    None,
+                    &mut on,
+                    off,
+                ) {
+                    p.notify_kinds.set(kind, on);
+                }
+            }
+        });
     } else {
         controls::switch_row_noted(
             ui,
@@ -318,6 +336,13 @@ mod tests {
         }
         wait_for(&mut harness, dot, |h| row(h, dot).is_some());
         assert_eq!(shown(&harness), [true, true]);
+        // Under the kinds of system notification (GEL-235).
+        harness
+            .get_all_by_role_and_label(Role::Switch, flash)
+            .next()
+            .expect(flash)
+            .scroll_to_me();
+        harness.run_steps(3);
         click_node(&mut harness, dot, |h| row(h, dot));
         harness.run_steps(3);
         assert_eq!(chosen(&harness), (false, true));
@@ -325,6 +350,56 @@ mod tests {
         harness.run_steps(3);
         assert_eq!(chosen(&harness), (false, false));
         assert_eq!(shown(&harness), [false, false]);
+    }
+
+    /// GEL-235: the four kinds of system notification are on until
+    /// switched off, each changes its own, and they rest while the
+    /// notifications are off.
+    #[test]
+    fn the_kinds_of_system_notification_can_be_switched_off() {
+        use crate::platform::notify::rules::{Kind, Kinds};
+        let _config = TempConfig::new("settings-notify-kinds");
+        let api = FakeApi::start(true, |method, path, _| workspace(method, path));
+        let mut harness = launcher(&api, "/settings/notifications");
+        let labels = [
+            "Servernachrichten",
+            "Direktnachrichten",
+            "Freundschafts- und Nachrichtenanfragen",
+            "Anrufe und Live",
+        ];
+        fn node(h: &egui_kittest::Harness<'_, Launcher>, label: &str) -> (Option<Toggled>, bool) {
+            let node = h
+                .get_all_by_role_and_label(Role::Switch, label)
+                .next()
+                .expect(label);
+            let node = node.accesskit_node();
+            (node.toggled(), node.is_disabled())
+        }
+        fn row(h: &egui_kittest::Harness<'_, Launcher>, label: &str) -> Option<NodeId> {
+            h.query_all_by_role_and_label(Role::Switch, label)
+                .next()
+                .map(id_of)
+        }
+        wait_for(&mut harness, labels[3], |h| row(h, labels[3]).is_some());
+        for label in labels {
+            assert_eq!(
+                node(&harness, label),
+                (Some(Toggled::True), false),
+                "{label}"
+            );
+        }
+        click_node(&mut harness, labels[1], |h| row(h, labels[1]));
+        harness.run_steps(3);
+        let mut chosen = Kinds::default();
+        chosen.set(Kind::Dm, false);
+        assert_eq!(super::prefs::get(&harness.ctx).notify_kinds, chosen);
+        assert_eq!(node(&harness, labels[1]).0, Some(Toggled::False));
+        assert_eq!(node(&harness, labels[0]).0, Some(Toggled::True));
+        click_node(&mut harness, SWITCH, |h| row(h, SWITCH));
+        harness.run_steps(3);
+        for label in labels {
+            assert!(node(&harness, label).1, "{label} rests");
+        }
     }
 
     /// GEL-235: the account's "Live-Hinweise" is on until switched off, and

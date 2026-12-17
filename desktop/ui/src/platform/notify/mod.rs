@@ -19,7 +19,7 @@ use parking_lot::Mutex;
 use uuid::Uuid;
 
 use picture::{Lookup, Picture, Pictures};
-use rules::{Dedupe, LiveRate, Pacing, Setting};
+use rules::{Dedupe, Kind, Kinds, LiveRate, Pacing, Setting};
 
 /// Longest tag and text, as the Tauri app's notify.rs capped them.
 const TAG_MAX: usize = 200;
@@ -218,6 +218,8 @@ pub struct Context {
     /// Focused, not minimized and not hidden in the tray.
     pub in_front: bool,
     pub desktop_enabled: bool,
+    /// The kinds of system notification this device shows (GEL-235).
+    pub kinds: Kinds,
     /// The `messageToasts` switch: the popup the cue goes with in front.
     pub toasts: bool,
     /// The `openConversationSound` switch.
@@ -236,6 +238,15 @@ pub struct Context {
     pub deafened: bool,
     /// The page shows the official messages (`/d/operator`, GEL-191).
     pub operator_open: bool,
+}
+
+impl Context {
+    /// System notifications of `kind` are on: the switch and the kind's.
+    /// Only the notification hangs on the kind; the popup, the cue in front
+    /// and the taskbar's flash do not.
+    fn desktop(&self, kind: Kind) -> bool {
+        self.desktop_enabled && self.kinds.shows(kind)
+    }
 }
 
 /// How a decided notice shows ([`Notifier::show`]).
@@ -658,7 +669,7 @@ impl Notifier {
                     .is_some_and(|seat| seat.channel_id == start.channel);
             let device = rules::LiveDevice {
                 toasts: false,
-                desktop: cx.desktop_enabled,
+                desktop: cx.desktop(Kind::Voice),
                 in_front: cx.in_front,
                 viewing: state.view.channel,
             };
@@ -758,7 +769,7 @@ impl Notifier {
         if cx.flash && self.attention.take(Uuid::nil(), cx.now_ms) {
             out.attention = true;
         }
-        if !rules::wants_desktop(cx.desktop_enabled, cx.in_front, false) {
+        if !rules::wants_desktop(cx.desktop(Kind::Dm), cx.in_front, false) {
             return;
         }
         let instance = state.operator_instance(&self.host).to_owned();
@@ -812,7 +823,7 @@ impl Notifier {
         if cx.flash && self.attention.take(Uuid::nil(), cx.now_ms) {
             out.attention = true;
         }
-        if !rules::wants_desktop(cx.desktop_enabled, cx.in_front, false) {
+        if !rules::wants_desktop(cx.desktop(Kind::Request), cx.in_front, false) {
             return;
         }
         for arrival in arrived {
@@ -965,7 +976,8 @@ impl Notifier {
             }
             return None;
         }
-        if !rules::wants_desktop(cx.desktop_enabled, cx.in_front, own) || !live {
+        let kind = if dm { Kind::Dm } else { Kind::Server };
+        if !rules::wants_desktop(cx.desktop(kind), cx.in_front, own) || !live {
             return None;
         }
         // Another client of the account shows it in front (GEL-125).
@@ -1262,6 +1274,7 @@ mod tests {
         Context {
             in_front,
             desktop_enabled: true,
+            kinds: Kinds::default(),
             toasts: true,
             open_sound: false,
             flash: true,
@@ -1611,6 +1624,130 @@ mod tests {
             heard_ms: 0,
             at: Utc::now(),
         }
+    }
+
+    /// A pass's context with system notifications of `kind` switched off.
+    fn without(kind: Kind, in_front: bool, minute: i64) -> Context {
+        let mut kinds = Kinds::default();
+        kinds.set(kind, false);
+        Context {
+            kinds,
+            now_ms: minute * 60_000,
+            ..cx(in_front)
+        }
+    }
+
+    /// The titles shown so far.
+    fn titles(fake: &Fake) -> Vec<String> {
+        fake.shown.lock().iter().map(|n| n.title.clone()).collect()
+    }
+
+    /// GEL-235: "Servernachrichten" off, a server's message shows no system
+    /// notification, a mention neither, and with none its cue stays
+    /// quiet; a direct message still shows. In front the popup's cue holds.
+    #[test]
+    fn server_messages_switched_off_show_no_system_notification() {
+        let (mut notifier, fake) = notifier();
+        let (me, anna, server, channel) = (
+            Uuid::new_v4(),
+            Uuid::new_v4(),
+            Uuid::new_v4(),
+            Uuid::new_v4(),
+        );
+        let st = state(me);
+        let tap = notifier.tap(Arc::new(|| {}));
+        tap(&created(server, channel, anna, "hallo", &[]));
+        tap(&created(server, Uuid::new_v4(), anna, "du", &[me]));
+        let out = notifier.pass(&st, without(Kind::Server, false, 1));
+        assert!(titles(&fake).is_empty() && !out.sound);
+        let dm = Uuid::new_v4();
+        tap(&created(dm, dm, anna, "privat", &[]));
+        notifier.pass(&st, without(Kind::Server, false, 2));
+        assert_eq!(titles(&fake), ["Anna"]);
+        tap(&created(server, channel, anna, "vorne", &[me]));
+        assert!(notifier.pass(&st, without(Kind::Server, true, 3)).sound);
+    }
+
+    /// GEL-235: "Direktnachrichten" off, a direct message and an official
+    /// message show no system notification; the taskbar still flashes,
+    /// and a server's message still shows.
+    #[test]
+    fn direct_messages_switched_off_show_no_system_notification() {
+        let (mut notifier, fake) = notifier();
+        let (me, anna, server, channel) = (
+            Uuid::new_v4(),
+            Uuid::new_v4(),
+            Uuid::new_v4(),
+            Uuid::new_v4(),
+        );
+        let mut st = state(me);
+        let tap = notifier.tap(Arc::new(|| {}));
+        let dm = Uuid::new_v4();
+        tap(&created(dm, dm, anna, "privat", &[]));
+        let out = notifier.pass(&st, without(Kind::Dm, false, 1));
+        assert!(titles(&fake).is_empty() && !out.sound);
+        assert!(out.attention, "the flash is not the notification");
+        st.operator_arrive(gelabber_client::OperatorMessageArrived {
+            id: Uuid::new_v4(),
+            content: "Wartung".into(),
+            created_at: Utc::now(),
+        });
+        notifier.pass(&st, without(Kind::Dm, false, 2));
+        assert!(titles(&fake).is_empty());
+        tap(&created(server, channel, anna, "hallo", &[]));
+        notifier.pass(&st, without(Kind::Dm, false, 3));
+        assert_eq!(fake.shown.lock().len(), 1);
+        assert_eq!(fake.shown.lock()[0].body, "hallo");
+    }
+
+    /// GEL-235: "Freundschafts- und Nachrichtenanfragen" off, a request
+    /// shows no system notification; the taskbar still flashes, a direct
+    /// message still shows.
+    #[test]
+    fn requests_switched_off_show_no_system_notification() {
+        use gelabber_client::RequestEvent::Incoming;
+        use gelabber_client::store::RequestKind;
+        let (mut notifier, fake) = notifier();
+        let (me, anna) = (Uuid::new_v4(), Uuid::new_v4());
+        let mut st = state(me);
+        let jonas = gelabber_client::FriendPerson {
+            id: Uuid::new_v4(),
+            name: "Jonas".into(),
+            avatar_url: None,
+        };
+        st.request_arrive(Incoming, RequestKind::Friend, jonas);
+        let out = notifier.pass(&st, without(Kind::Request, false, 1));
+        assert!(titles(&fake).is_empty() && !out.sound);
+        assert!(out.attention);
+        let tap = notifier.tap(Arc::new(|| {}));
+        let dm = Uuid::new_v4();
+        tap(&created(dm, dm, anna, "privat", &[]));
+        notifier.pass(&st, without(Kind::Request, false, 2));
+        assert_eq!(titles(&fake), ["Anna"]);
+    }
+
+    /// GEL-235: "Anrufe und Live" off, a new Live shows no system
+    /// notification and plays no cue; messages still show.
+    #[test]
+    fn calls_and_live_switched_off_show_no_system_notification() {
+        let (mut notifier, fake) = notifier();
+        let (me, ada, server, lounge) = (
+            Uuid::new_v4(),
+            Uuid::new_v4(),
+            Uuid::new_v4(),
+            Uuid::new_v4(),
+        );
+        let mut st = state(me);
+        st.server_details
+            .insert(server, voice_detail(server, lounge, ada));
+        st.live_started = vec![live_start(1, server, lounge, ada)];
+        let out = notifier.pass(&st, without(Kind::Voice, false, 1));
+        assert!(titles(&fake).is_empty() && !out.live_sound);
+        let tap = notifier.tap(Arc::new(|| {}));
+        let dm = Uuid::new_v4();
+        tap(&created(dm, dm, ada, "privat", &[]));
+        notifier.pass(&st, without(Kind::Voice, false, 2));
+        assert_eq!(titles(&fake), ["Anna"]);
     }
 
     /// GEL-235: one Live notice per streamer and server in half an hour;

@@ -50,6 +50,13 @@ crate::strings! {
     alerts_flash_hint = "Wenn das Gelabber-Fenster nicht im Vordergrund ist."
         | "When the Gelabber window is not in the foreground.";
 
+    /// The kinds of system notification the desktop app shows (GEL-235),
+    /// switched under its notification switch; the push's kinds.
+    kind_server = "Servernachrichten" | "Server messages";
+    kind_dm = "Direktnachrichten" | "Direct messages";
+    kind_request = "Freundschafts- und Nachrichtenanfragen" | "Friend and message requests";
+    kind_voice = "Anrufe und Live" | "Calls and Live";
+
     /// Lives announced independently of the message level (GEL-235): the
     /// account's switch, under its own legend, and a server's in its
     /// dialog.
