@@ -1241,6 +1241,9 @@ struct Deleted {
     author_name: String,
     mentions_everyone: bool,
     mentioned: Vec<Uuid>,
+    content: String,
+    mention_roles: Vec<Uuid>,
+    reply_to: Option<Uuid>,
     /// Some push of it may still be shown ([`crate::push::recall`]).
     pushed: bool,
 }
@@ -1277,6 +1280,7 @@ pub(crate) async fn delete_recent_in_server(
                  WHERE channel_id = $1 AND author_id = $2 AND created_at >= $3 LIMIT $4) \
              RETURNING m.id, m.created_at, m.sender_only, u.name AS author_name, \
                  m.mentions_everyone, m.mentions || m.hidden_mentions AS mentioned, \
+                 m.content, m.mention_roles, m.reply_to, \
                  EXISTS (SELECT 1 FROM push_receipts r WHERE r.message_id = m.id) AS pushed",
         )
         .bind(channel)
@@ -1311,6 +1315,9 @@ pub(crate) async fn delete_recent_in_server(
                 author_name: message.author_name,
                 mention_everyone: message.mentions_everyone,
                 mentioned: message.mentioned,
+                content: message.content,
+                mention_roles: message.mention_roles,
+                reply_to: message.reply_to,
             };
             crate::push::recall(state, recalled, Some(server));
         }

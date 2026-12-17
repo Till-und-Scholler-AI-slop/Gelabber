@@ -38,7 +38,7 @@ import {
   previewText,
 } from "./notify.ts";
 import {
-  mentionsMe,
+  countsAsMention,
   readableMentions,
   type MentionMember,
 } from "./mentions.ts";
@@ -108,6 +108,19 @@ export function channelOf(
   return client
     .getQueryData<ServerDetail>(serverKeys.detail(userId, generation, event.s))
     ?.channels.find((row) => row.id === event.c);
+}
+
+/** My roles in a server, from its cached detail; undefined while that is
+ * not cached. */
+function myRoles(
+  client: QueryClient,
+  userId: string,
+  generation: number,
+  serverId: string,
+): string[] | undefined {
+  return client
+    .getQueryData<ServerDetail>(serverKeys.detail(userId, generation, serverId))
+    ?.members.find((member) => member.user_id === userId)?.role_ids;
 }
 
 /** Where a toast says the message landed. */
@@ -275,7 +288,6 @@ export function createMessageNotices(
     if (!own && blocksAuthor(client, userId, generation, message.author.id))
       return;
     const dm = isDmTopic(event.s, event.c);
-    const mentioned = !own && mentionsMe(message, userId);
     // Level and mute of the conversation (#242), from the unread rows.
     // A conversation too new for a row yet follows its own setting and
     // its server's, as the row would (#276).
@@ -300,6 +312,17 @@ export function createMessageNotices(
             },
         deps.serverNow(),
       );
+    // Where `@everyone` and `@here` are ignored, only a personal mention
+    // counts (GEL-207); an edit that adds no other is no news.
+    const mentioned =
+      !own &&
+      countsAsMention(
+        message,
+        userId,
+        row?.suppress_everyone ?? false,
+        dm ? undefined : myRoles(client, userId, generation, event.s),
+      );
+    if (event.t === "e" && !mentioned) return;
     if (!wantsNotification(row, { dm, mentioned }, deps.serverNow())) return;
     const situation = {
       hidden: device.hidden,

@@ -37,6 +37,9 @@ export type NotificationSetting = {
   /** A server's only (GEL-235): Live notices on or off, whatever the
    * level; null while no choice is made (liveNotices.ts `liveWanted`). */
   live: boolean | null;
+  /** A server's only (GEL-207): `@everyone` and `@here` neither notify
+   * nor count as a mention there. */
+  suppress_everyone: boolean;
 };
 
 export type SettingChange = {
@@ -48,6 +51,7 @@ export type SettingChange = {
   voice?: boolean;
   /** A server's only; absent leaves it as it is. */
   live?: boolean;
+  suppress_everyone?: boolean;
 };
 
 export const settingsKey = (stamp: ScopeStamp) =>
@@ -92,6 +96,7 @@ export function settingOf(
       muted_until: null,
       voice: false,
       live: null,
+      suppress_everyone: false,
     }
   );
 }
@@ -100,7 +105,8 @@ export function settingOf(
  * yet, in the shape of an unread row's, as the server works them out: the
  * conversation's own level, else its server's, else the server's default
  * (GEL-203), "all" for a DM; muted while its
- * own mute or its server's holds at `now`. A DM has no server. Unknown
+ * own mute or its server's holds at `now`; `@everyone` and `@here`
+ * ignored as its server says (GEL-207). A DM has no server. Unknown
  * settings: undefined. */
 export function conversationSetting(
   settings: readonly NotificationSetting[] | undefined,
@@ -108,7 +114,12 @@ export function conversationSetting(
   inServer: { id: string; defaultLevel: NotifyLevel } | null,
   now: number,
 ):
-  | { level: NotifyLevel; muted: boolean; muted_until: string | null }
+  | {
+      level: NotifyLevel;
+      muted: boolean;
+      muted_until: string | null;
+      suppress_everyone: boolean;
+    }
   | undefined {
   if (!settings) return undefined;
   const own = settingOf(settings, "channel", channelId);
@@ -125,6 +136,7 @@ export function conversationSetting(
       holding.length === 0 || ends.includes(null)
         ? null
         : ends.reduce((a, b) => (Date.parse(a!) >= Date.parse(b!) ? a : b)),
+    suppress_everyone: server?.suppress_everyone ?? false,
   };
 }
 
@@ -152,7 +164,11 @@ export function useChangeNotificationSetting() {
     if (!stampHolds(stamp)) return saved;
     client.setQueryData<NotificationSetting[]>(settingsKey(stamp), (rows) => [
       ...(rows ?? []).filter((row) => row.scope !== scope || row.id !== id),
-      ...(saved.level || saved.muted || saved.voice || saved.live !== null
+      ...(saved.level ||
+      saved.muted ||
+      saved.voice ||
+      saved.live !== null ||
+      saved.suppress_everyone
         ? [saved]
         : []),
     ]);

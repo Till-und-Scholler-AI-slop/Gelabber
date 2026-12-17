@@ -63,6 +63,9 @@ pub struct Button<'a> {
     text_color: Option<Color32>,
     /// Opens the browser: the mark after the label ([`super::external`]).
     external: bool,
+    /// The accessible name where the label alone does not say what it
+    /// acts on (`aria-label`).
+    name: Option<&'a str>,
 }
 
 impl<'a> Button<'a> {
@@ -80,7 +83,14 @@ impl<'a> Button<'a> {
             pending: None,
             text_color: None,
             external: false,
+            name: None,
         }
+    }
+
+    /// The accessible name in place of the label (`aria-label`).
+    pub fn name(mut self, name: &'a str) -> Self {
+        self.name = Some(name);
+        self
     }
 
     /// A click that opens the browser: the mark after the label.
@@ -275,7 +285,8 @@ impl Widget for Button<'_> {
         };
         let (rect, response) = ui.allocate_exact_size(Vec2::new(width, height), sense);
         super::popover::focus_first(&response);
-        response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, enabled, label));
+        let name = self.name.unwrap_or(label);
+        response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, enabled, name));
         if self.external {
             super::external::describe(&response);
         }

@@ -3414,3 +3414,52 @@ async fn a_reaction_pushes_to_the_author(pool: PgPool) {
     assert_eq!(r.status, StatusCode::OK, "{}", r.body);
     assert!(pushed_to(&state, &mut hits).await.is_empty());
 }
+
+/// GEL-207: who ignores `@everyone` and `@here` in a server gets no
+/// mention push for them; `<@id>` still pushes as a mention. At "all" the
+/// crowd's message pushes as any message there does, titled as one.
+#[sqlx::test]
+async fn ignoring_crowds_pushes_only_personal_mentions(pool: PgPool) {
+    let World {
+        state,
+        mut a,
+        mut b,
+        server,
+        channel,
+        dm,
+        mut hits,
+        service,
+        ..
+    } = setup(pool).await;
+    let browser = Browser::new(&service, "sub/bob");
+    subscribe(&mut b, &browser).await;
+    let bob = b.user_id().to_owned();
+    let r = b
+        .send(
+            Method::PUT,
+            &format!("/api/servers/{server}/notification-settings"),
+            Some(json!({"level": "mentions", "suppress_everyone": true})),
+        )
+        .await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.body);
+
+    post(&mut a, &channel, "@everyone Essen").await;
+    settled(&state).await;
+    post(&mut a, &dm, "marker").await;
+    assert_eq!(browser.open(&next(&mut hits).await)["body"], "marker");
+
+    post(&mut a, &channel, &format!("<@{bob}> schau")).await;
+    let hit = next(&mut hits).await;
+    assert_eq!(hit.headers["urgency"], "high");
+    assert_eq!(browser.open(&hit)["title"], "Ada hat dich erwähnt");
+
+    // At "all" (the default, the switch kept) as an ordinary message.
+    level(&mut b, "servers", &server, Value::Null).await;
+    let quiet = self::channel(&mut a, &server, "zwei").await;
+    post(&mut a, &quiet, "@everyone Kuchen").await;
+    let hit = next(&mut hits).await;
+    assert_eq!(hit.headers["urgency"], "normal");
+    let payload = browser.open(&hit);
+    assert_eq!(payload["title"], "Ada · #zwei · Chat");
+    assert_eq!(payload["body"], "@everyone Kuchen");
+}

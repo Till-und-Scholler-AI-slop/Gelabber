@@ -1906,6 +1906,11 @@ pub struct ReadState {
     pub muted: bool,
     #[serde(default)]
     pub muted_until: Option<Timestamp>,
+    /// The flag of the channel's server setting (GEL-207): `@everyone` and
+    /// `@here` alone are no mention. Absent from an older server; left out
+    /// when off, as the recorded fixtures predate it.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub suppress_everyone: bool,
 }
 
 impl ReadState {
@@ -2068,6 +2073,11 @@ pub struct NotificationSetting {
     /// previous minor sends, which has no such field.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub live: Option<bool>,
+    /// A server's only (GEL-207): `@everyone` and `@here` alone are no
+    /// mention. Absent from an older server; left out when off, as the
+    /// recorded fixtures predate it.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub suppress_everyone: bool,
 }
 
 /// `PUT …/notification-settings`; `level: None` + not muted = inherit.
@@ -2084,6 +2094,9 @@ pub struct NotificationSettingBody {
     /// A server's only (GEL-235); absent leaves it as it is.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub live: Option<bool>,
+    /// A server's only (GEL-207); absent leaves it as it is.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub suppress_everyone: Option<bool>,
 }
 
 /// `GET /api/notification-privacy`: the account's choices for every

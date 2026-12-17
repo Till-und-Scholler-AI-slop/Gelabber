@@ -927,7 +927,6 @@ impl Notifier {
             return None;
         }
         let dm = event.s == channel;
-        let mentioned = !own && (message.mention_everyone || message.mentions.contains(&me));
         let setting = state
             .read
             .get(&channel)
@@ -946,6 +945,18 @@ impl Notifier {
                     cx.server_now,
                 )
             });
+        let mentioned = !own
+            && rules::mentions_me(
+                &message,
+                me,
+                setting.suppress_everyone,
+                rules::my_roles(state, event.s, me),
+            );
+        // An edit is announced only as a new mention (GEL-217), and one
+        // through an ignored `@everyone` or `@here` is none (GEL-207).
+        if event.t == EventKind::E && !mentioned {
+            return None;
+        }
         if !rules::wants_notification(Some(setting), dm, mentioned, cx.server_now) {
             return None;
         }
@@ -1829,6 +1840,7 @@ mod tests {
             muted_until: None,
             voice: false,
             live,
+            suppress_everyone: false,
         };
         use gelabber_client::NotificationLevel::{All, Mentions};
         assert_eq!(live(&mut st, 0), 1);
@@ -2104,6 +2116,105 @@ mod tests {
         assert_eq!(fake.shown.lock().len(), 1);
     }
 
+    /// GEL-207: with the server's switch on, `@everyone` and `@here` alone
+    /// do not notify at "Nur @Erwähnungen", and an edit that adds one is no
+    /// new mention, while `<@me>` and a role I hold still notify as a
+    /// mention. The switch comes from the read row, else from the settings.
+    #[test]
+    fn an_ignored_everyone_does_not_notify_and_a_personal_mention_does() {
+        let (mut notifier, fake) = notifier();
+        let (me, anna, server, channel, role) = (
+            Uuid::new_v4(),
+            Uuid::new_v4(),
+            Uuid::new_v4(),
+            Uuid::new_v4(),
+            Uuid::new_v4(),
+        );
+        let mut st = state(me);
+        let mut detail = detail(server, channel);
+        detail.members = vec![
+            serde_json::from_value(json!({
+                "user_id": me, "name": "Lena", "avatar_url": null,
+                "joined_at": "2026-10-01T00:00:00Z", "status_text": null,
+                "accent_color": null, "avatar_decoration": null, "role": "member",
+                "role_ids": [role], "timeout_until": null,
+            }))
+            .unwrap(),
+        ];
+        st.server_details.insert(server, detail);
+        st.read.insert(
+            channel,
+            serde_json::from_value(json!({
+                "channel_id": channel, "server_id": server, "read_message_id": null,
+                "read_at": null, "read_order": null,
+                "membership_at": "2026-01-01T00:00:00Z", "latest_order": null,
+                "unread_count": 0, "mention_count": 0, "level": "mentions",
+                "muted": false, "muted_until": null, "suppress_everyone": true,
+            }))
+            .unwrap(),
+        );
+        let tap = notifier.tap(Arc::new(|| {}));
+        let everyone = |content: &str| {
+            let mut event = created(server, channel, anna, content, &[me]);
+            event.d.as_mut().unwrap()["mention_everyone"] = json!(true);
+            event
+        };
+        tap(&everyone("@everyone essen"));
+        tap(&created(server, channel, anna, "@here essen", &[me]));
+        notifier.pass(&st, cx(false));
+        assert!(fake.shown.lock().is_empty());
+        let mut later = cx(false);
+        later.now_ms += 60_000;
+        tap(&created(
+            server,
+            channel,
+            anna,
+            &format!("essen <@{me}>"),
+            &[me],
+        ));
+        notifier.pass(&st, later);
+        assert_eq!(fake.shown.lock().len(), 1);
+        assert_eq!(fake.shown.lock()[0].title, "Anna hat dich erwähnt");
+        let mut by_role = created(server, channel, anna, "essen <@&x>", &[me]);
+        by_role.d.as_mut().unwrap()["mention_roles"] = json!([role]);
+        tap(&by_role);
+        later.now_ms += 60_000;
+        notifier.pass(&st, later);
+        assert_eq!(fake.shown.lock().len(), 2);
+
+        // At "Alle Nachrichten" an edit that adds `@everyone` is no new
+        // mention; the switch from the settings, without a read row.
+        st.read.clear();
+        st.notification_settings = vec![NotificationSetting {
+            scope: SettingScope::Server,
+            id: server,
+            level: Some(gelabber_client::NotificationLevel::All),
+            muted: false,
+            muted_until: None,
+            voice: false,
+            live: None,
+            suppress_everyone: true,
+        }];
+        let mut edit = everyone("@everyone essen jetzt");
+        edit.t = EventKind::E;
+        let d = edit.d.as_mut().unwrap();
+        d["created_at"] = json!(Utc::now() - chrono::Duration::hours(1));
+        d["edited_at"] = json!(Utc::now());
+        d["mentioned_now"] = json!([me]);
+        tap(&edit);
+        later.now_ms += 60_000;
+        notifier.pass(&st, later);
+        assert_eq!(fake.shown.lock().len(), 2);
+        // Off, the same edit is a mention.
+        st.notification_settings[0].suppress_everyone = false;
+        let mut again = edit.clone();
+        again.d.as_mut().unwrap()["id"] = json!(Uuid::new_v4());
+        tap(&again);
+        later.now_ms += 60_000;
+        notifier.pass(&st, later);
+        assert_eq!(fake.shown.lock().len(), 3);
+    }
+
     /// One message, one notification per account (GEL-125): a conversation
     /// another client of the account shows in front is not announced here;
     /// one it does not show is.
@@ -2155,6 +2266,7 @@ mod tests {
             muted_until: None,
             voice: false,
             live: None,
+            suppress_everyone: false,
         }];
         let tap = notifier.tap(Arc::new(|| {}));
         tap(&created(server, channel, anna, "leise", &[]));
@@ -2372,6 +2484,7 @@ mod tests {
             muted_until: None,
             voice: false,
             live: None,
+            suppress_everyone: false,
         }];
         assert!(!sounds(&mut notifier, &st, direct(), front));
         st.notification_settings.clear();

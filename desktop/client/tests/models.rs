@@ -453,6 +453,11 @@ fn read_state_and_notifications() {
     let _: Vec<ReadState> = round_trip("unread");
     let row: ReadState = round_trip("read");
     assert_eq!(row.unread_count, 0);
+    assert!(!row.suppress_everyone);
+    let mut suppressed = fixture("read");
+    suppressed["suppress_everyone"] = true.into();
+    let row: ReadState = serde_json::from_value(suppressed).unwrap();
+    assert!(row.suppress_everyone);
     let setting: NotificationSetting = round_trip("ns_set");
     assert_eq!(setting.level, Some(NotificationLevel::Mentions));
     assert!(setting.muted && setting.muted_until.is_some());
@@ -471,6 +476,7 @@ fn read_state_and_notifications() {
         mute_minutes: None,
         voice: None,
         live: None,
+        suppress_everyone: None,
     };
     assert_eq!(
         serde_json::to_value(&body).unwrap(),
@@ -491,13 +497,29 @@ fn read_state_and_notifications() {
     asked["live"] = serde_json::Value::Null;
     let setting: NotificationSetting = serde_json::from_value(asked).unwrap();
     assert_eq!(setting.live, None);
-    let body = NotificationSettingBody {
+    let live = NotificationSettingBody {
         live: Some(true),
+        ..body.clone()
+    };
+    assert_eq!(
+        serde_json::to_value(&live).unwrap(),
+        serde_json::json!({"level": null, "muted": false, "live": true})
+    );
+    // GEL-207: an older server sends no `suppress_everyone`; the switch
+    // goes out only when it is turned.
+    assert!(!setting.suppress_everyone);
+    let mut server = fixture("ns_set");
+    server["scope"] = "server".into();
+    server["suppress_everyone"] = true.into();
+    let setting: NotificationSetting = serde_json::from_value(server).unwrap();
+    assert!(setting.suppress_everyone);
+    let body = NotificationSettingBody {
+        suppress_everyone: Some(true),
         ..body
     };
     assert_eq!(
         serde_json::to_value(&body).unwrap(),
-        serde_json::json!({"level": null, "muted": false, "live": true})
+        serde_json::json!({"level": null, "muted": false, "suppress_everyone": true})
     );
 }
 

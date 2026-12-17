@@ -148,6 +148,11 @@ export function useNotificationActions(target: NotificationTarget) {
   const { data: reads } = useReadState();
   const now = useMuteClock();
   const own = settingOf(settings, target.scope, target.id);
+  // A change of something else keeps a running mute and its end.
+  const runningMute =
+    own.muted && own.muted_until
+      ? { mute_minutes: minutesUntil(own.muted_until, now) }
+      : {};
   const server = target.serverId
     ? settingOf(settings, "server", target.serverId)
     : null;
@@ -159,13 +164,13 @@ export function useNotificationActions(target: NotificationTarget) {
     servers?.find((row) => row.id === serverId)?.default_notify_level ?? "all";
   const { data: privacy } = useNotificationPrivacy();
   /** Level and mute as they are, with one more change of a server's. */
-  const keeping = (extra: Pick<SettingChange, "voice" | "live">) =>
+  const keeping = (
+    extra: Pick<SettingChange, "voice" | "live" | "suppress_everyone">,
+  ) =>
     change(target.scope, target.id, {
       level: own.level,
       muted: own.muted,
-      ...(own.muted && own.muted_until
-        ? { mute_minutes: minutesUntil(own.muted_until, now) }
-        : {}),
+      ...runningMute,
       ...extra,
     });
   return {
@@ -204,9 +209,7 @@ export function useNotificationActions(target: NotificationTarget) {
       change(target.scope, target.id, {
         level,
         muted: own.muted,
-        ...(own.muted && own.muted_until
-          ? { mute_minutes: minutesUntil(own.muted_until, now) }
-          : {}),
+        ...runningMute,
       }),
     /** The server's voice push (#616); level and mute stay as they are. */
     voice: own.voice,
@@ -220,6 +223,11 @@ export function useNotificationActions(target: NotificationTarget) {
     ),
     /** Saved as the server's own choice; level and mute stay as they are. */
     setLive: (live: boolean) => keeping({ live }),
+    /** The server ignores `@everyone` and `@here` for this member
+     * (GEL-207); level, mute and the rest stay as they are. */
+    suppressEveryone: own.suppress_everyone,
+    setSuppressEveryone: (suppress: boolean) =>
+      keeping({ suppress_everyone: suppress }),
     restore: (snapshot: Snapshot) =>
       change(target.scope, target.id, restoring(snapshot, serverNow())),
     markRead: () =>

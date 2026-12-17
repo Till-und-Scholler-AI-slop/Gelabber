@@ -118,6 +118,7 @@ fn an_unknown_level_is_not_saved_back() {
             mute_minutes: None,
             voice: None,
             live: None,
+            suppress_everyone: None,
         },
     );
     let start = std::time::Instant::now();
@@ -164,6 +165,7 @@ fn a_menu_change_confirms_only_once_saved() {
         muted_until: None,
         voice: false,
         live: None,
+        suppress_everyone: false,
     };
     let mute = NotificationSettingBody {
         level: None,
@@ -171,6 +173,7 @@ fn a_menu_change_confirms_only_once_saved() {
         mute_minutes: None,
         voice: None,
         live: None,
+        suppress_everyone: None,
     };
     let done = |id| Notice::Undoable {
         text: "#spiele stummgeschaltet, bis du es aufhebst".into(),

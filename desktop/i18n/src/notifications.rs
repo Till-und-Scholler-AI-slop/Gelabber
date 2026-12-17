@@ -109,6 +109,15 @@ crate::strings! {
     voice_call_hint = "Wenn jemand einen leeren Sprachkanal betritt. Kommt auf Geräten an, auf denen Gelabber geschlossen ist."
         | "When someone joins an empty voice channel. Arrives on devices where Gelabber is closed.";
     dialog_mark_read = "Als gelesen markieren" | "Mark as read";
+    /// A server's switch for `@everyone` and `@here` (GEL-207).
+    dialog_mentions_legend = "Erwähnungen" | "Mentions";
+    suppress_everyone = "@everyone und @here ignorieren" | "Ignore @everyone and @here";
+    suppress_everyone_hint = "Solche Nachrichten benachrichtigen dich nicht und zählen nicht als Erwähnung. Mit @Name oder über eine deiner Rollen erreicht man dich weiter."
+        | "Those messages neither notify you nor count as a mention. @Name or one of your roles still reaches you.";
+    /// The server's channels with a setting of their own (GEL-207).
+    dialog_channels_legend = "Kanäle mit eigener Einstellung" | "Channels with their own setting";
+    dialog_channels_none = "Alle Kanäle folgen dem Server." | "Every channel follows the server.";
+    dialog_channel_reset = "Zurücksetzen" | "Reset";
 
     bell_title = "Benachrichtigungen" | "Notifications";
     bell_title_muted = "Stummgeschaltet" | "Muted";
@@ -167,6 +176,14 @@ pub fn dialog_title_for(name: &str) -> String {
     match get() {
         Locale::De => format!("Benachrichtigungen: {name}"),
         Locale::En => format!("Notifications: {name}"),
+    }
+}
+
+/// A listed channel's "Zurücksetzen", by name: "{name} zurücksetzen".
+pub fn dialog_channel_reset_label(name: &str) -> String {
+    match get() {
+        Locale::De => format!("{name} zurücksetzen"),
+        Locale::En => format!("Reset {name}"),
     }
 }
 

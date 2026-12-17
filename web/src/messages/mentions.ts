@@ -52,6 +52,34 @@ export function mentionsMe(
   return Boolean(message.mention_everyone || message.mentions.includes(me));
 }
 
+/** Whether the message counts as a mention of `me` for notifications
+ * (GEL-207). Where `me` ignores `@everyone` and `@here` in its server
+ * (`ignoreCrowd`), only a message that names `me` personally does: by
+ * `<@me>` in its text, by one of `myRoles` among its role mentions, or as
+ * a reply to a message of mine (GEL-228). The
+ * server counts and pushes by the same rule (`names_personally`).
+ * `myRoles` undefined: the server's members are not known here, and a
+ * role mention that reached `me` counts. */
+export function countsAsMention(
+  message: Pick<
+    Message,
+    "content" | "mentions" | "mention_everyone" | "mention_roles" | "reply"
+  >,
+  me: string | undefined,
+  ignoreCrowd: boolean,
+  myRoles: readonly string[] | undefined,
+): boolean {
+  if (!ignoreCrowd) return mentionsMe(message, me);
+  if (!me || !message.mentions.includes(me)) return false;
+  if (message.content.toLowerCase().includes(`<@${me.toLowerCase()}>`))
+    return true;
+  if (message.reply?.author?.id === me) return true;
+  const roles = message.mention_roles ?? [];
+  return myRoles
+    ? roles.some((role) => myRoles.includes(role))
+    : roles.length > 0;
+}
+
 export type TextPart =
   | { kind: "text"; text: string }
   | { kind: "user"; id: string; name: string | null }

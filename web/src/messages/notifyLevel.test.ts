@@ -181,6 +181,7 @@ describe("a conversation without an unread row", () => {
     muted_until: null,
     voice: false,
     live: null,
+    suppress_everyone: false,
     ...change,
   });
   const s1 = { id: "s1", defaultLevel: "all" as const };
@@ -197,8 +198,17 @@ describe("a conversation without an unread row", () => {
       level: "all",
       muted: false,
       muted_until: null,
+      suppress_everyone: false,
     });
     expect(conversationSetting(undefined, "c1", s1, 0)).toBeUndefined();
+    // Whether @everyone and @here count is the server's (GEL-207).
+    const ignoring = [setting("server", "s1", { suppress_everyone: true })];
+    expect(conversationSetting(ignoring, "c1", s1, 0)?.suppress_everyone).toBe(
+      true,
+    );
+    expect(
+      conversationSetting(ignoring, "dm", null, 0)?.suppress_everyone,
+    ).toBe(false);
   });
 
   it("falls back to the server's default, not to all (GEL-203)", () => {
@@ -230,6 +240,7 @@ describe("a conversation without an unread row", () => {
       level: "none",
       muted: true,
       muted_until: null,
+      suppress_everyone: false,
     });
     // A DM has no server, only its own setting.
     expect(conversationSetting(settings, "dm", null, 0)?.level).toBe(

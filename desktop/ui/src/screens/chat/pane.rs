@@ -2117,6 +2117,7 @@ mod tests {
             level: Default::default(),
             muted: false,
             muted_until: None,
+            suppress_everyone: false,
         };
         let later = joined + chrono::Duration::minutes(5);
         let earlier = joined - chrono::Duration::minutes(5);
