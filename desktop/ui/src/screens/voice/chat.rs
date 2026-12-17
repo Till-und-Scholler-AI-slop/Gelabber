@@ -5,7 +5,7 @@
 //! shell draws the column itself (screens/shell.rs), the conversation is
 //! screens/chat's.
 
-use egui::{Color32, Id, Rect, Sense, Stroke, StrokeKind, Ui, Vec2, pos2};
+use egui::{Color32, Id, Rect, Sense, Ui, Vec2, pos2};
 use gelabber_i18n::chat as chat_texts;
 use gelabber_i18n::voice as texts;
 use uuid::Uuid;
@@ -18,7 +18,7 @@ use crate::screens::shell::common::{self, line};
 // A preview counts and holds as a toast does (design review F3).
 use crate::screens::shell::overlays::message_toasts::{self, Countdown};
 use crate::text::{self, TextStyle};
-use crate::theme::{Theme, corner, mix};
+use crate::theme::{Theme, corner};
 use crate::widgets::tooltip::{Side, Tooltip};
 use crate::widgets::{Button, IconButton, count_badge, eased};
 
@@ -358,10 +358,10 @@ pub fn show_preview(ctx: &egui::Context, preview: Preview, now: f64) {
     let shown = ctx.data(|d| d.get_temp::<(Preview, Countdown)>(preview_id()));
     let countdown = match shown {
         Some((old, mut countdown)) if old.channel == preview.channel && countdown.stacks(now) => {
-            countdown.bump(now);
+            countdown.bump(now, preview.mentioned);
             countdown
         }
-        _ => Countdown::new(now),
+        _ => Countdown::new(now, preview.mentioned),
     };
     ctx.data_mut(|d| d.insert_temp(preview_id(), (preview, countdown)));
 }
@@ -488,20 +488,8 @@ pub fn preview(ui: &mut Ui, app: &mut AppCtx, stage: Rect, top: f32, right: f32)
     }
     // Read or used, it stays.
     hold_preview(&ctx, hover || card.has_focus(), now);
-    let fill = if hover {
-        mix(c.elevated, c.text, 0.08)
-    } else {
-        c.elevated
-    };
     let painter = ui.painter().clone();
-    painter.add(theme.shadow_2.as_shape(rect, corner(theme.radius.lg)));
-    painter.rect(
-        rect,
-        corner(theme.radius.lg),
-        fill,
-        Stroke::new(1.0, c.border),
-        StrokeKind::Inside,
-    );
+    let fill = message_toasts::paint_card(&painter, &theme, rect, hover, preview.mentioned);
     let avatar = Rect::from_min_size(rect.min + Vec2::splat(13.0), Vec2::splat(32.0));
     common::avatar(
         ui,

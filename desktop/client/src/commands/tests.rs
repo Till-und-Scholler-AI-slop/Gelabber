@@ -594,6 +594,42 @@ fn a_blocked_author_raises_no_notice() {
     );
 }
 
+/// GEL-217: an edit that mentions me for the first time raises a notice as
+/// a new mention does; any other edit raises none.
+#[test]
+fn an_edit_that_mentions_me_anew_raises_a_notice() {
+    let (url, _) = broken_server();
+    let client = Client::new(&url).unwrap();
+    signed_in(&client, Uuid::from_u128(5));
+    let me = Uuid::from_u128(1);
+    let (home, channel, message) = (Uuid::from_u128(7), Uuid::from_u128(8), Uuid::from_u128(9));
+    let edited = |n: u64, now: &[Uuid]| EventFrame {
+        t: EventKind::E,
+        s: home,
+        c: Some(channel),
+        n,
+        ep: None,
+        i: Some(message),
+        d: Some(serde_json::json!({
+            "id": message, "channel_id": channel,
+            "author": {"id": Uuid::from_u128(3), "name": "Ada"},
+            "content": format!("<@{me}> hallo"), "created_at": "2026-11-01T00:00:00Z",
+            "edited_at": "2026-11-01T00:05:00Z", "mentions": [me],
+            "mention_everyone": false, "revision": n, "created_order": 1,
+            "mentioned_now": now,
+        })),
+        r: None,
+    };
+    client.on_gateway(GatewayEvent::Event(edited(1, &[Uuid::from_u128(4)])));
+    assert!(client.take_notices().is_empty());
+    client.on_gateway(GatewayEvent::Event(edited(2, &[me])));
+    let notices = client.take_notices();
+    assert!(
+        matches!(notices.as_slice(), [Notice::Message { message: m, .. }] if m.id == message),
+        "{notices:?}"
+    );
+}
+
 /// `k: "o"` (`isOwnerChange`): the list and that server's detail are
 /// read again, since the caller's role may have moved too.
 #[test]

@@ -23,15 +23,19 @@ use crate::text::{self, Block, TextStyle};
 use crate::theme::{Theme, corner, mix};
 use crate::widgets::{Button, IconButton};
 
-/// `TOAST_HOLD_MS`, `TOAST_STACK_MS`, `TOAST_MAX`, `RELEASE_MIN_MS`.
+/// `TOAST_HOLD_MS`, `MENTION_HOLD_MS`, `TOAST_STACK_MS`, `TOAST_MAX`,
+/// `RELEASE_MIN_MS`.
 pub(crate) const HOLD: f64 = 6.0;
+/// A toast that mentions me stays twice as long (GEL-217).
+pub(crate) const MENTION_HOLD: f64 = 2.0 * HOLD;
 pub(crate) const STACK: f64 = 1.6;
 const MAX: usize = 4;
 pub(crate) const RELEASE_MIN: f64 = 1.5;
 
 /// How long a toast stays and how many messages of a burst it counts
 /// (messages/toasts.ts): held while someone reads it, with a moment left
-/// once let go. The preview over a voice channel's stage counts and holds
+/// once let go. The latest message of the burst sets the time: twice as
+/// long for one that mentions me (GEL-217). The preview over a voice channel's stage counts and holds
 /// the same (voice/chat.rs, design review F3).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct Countdown {
@@ -43,12 +47,17 @@ pub(crate) struct Countdown {
     held: Option<f64>,
 }
 
+/// How long a toast of a message stays (`holdFor`).
+fn hold_for(mentioned: bool) -> f64 {
+    if mentioned { MENTION_HOLD } else { HOLD }
+}
+
 impl Countdown {
-    pub fn new(now: f64) -> Self {
+    pub fn new(now: f64, mentioned: bool) -> Self {
         Self {
             count: 1,
             at: now,
-            until: now + HOLD,
+            until: now + hold_for(mentioned),
             held: None,
         }
     }
@@ -59,12 +68,13 @@ impl Countdown {
     }
 
     /// One more message of the burst: counted, and the full time again.
-    pub fn bump(&mut self, now: f64) {
+    pub fn bump(&mut self, now: f64, mentioned: bool) {
         self.count += 1;
         self.at = now;
+        let hold = hold_for(mentioned);
         match self.held.as_mut() {
-            Some(left) => *left = left.max(HOLD),
-            None => self.until = now + HOLD,
+            Some(left) => *left = left.max(hold),
+            None => self.until = now + hold,
         }
     }
 
@@ -173,7 +183,7 @@ impl MessageToasts {
             .iter_mut()
             .find(|t| t.channel == input.channel && t.countdown.stacks(now))
         {
-            t.countdown.bump(now);
+            t.countdown.bump(now, input.mentioned);
             t.voice_chat = input.voice_chat;
             t.label = input.label;
             t.author = input.author;
@@ -200,7 +210,7 @@ impl MessageToasts {
             operator: input.operator,
             preview: input.preview,
             live: input.live,
-            countdown: Countdown::new(now),
+            countdown: Countdown::new(now, input.mentioned),
         });
         let over = self.items.len().saturating_sub(MAX);
         self.items.drain(..over);
@@ -589,6 +599,57 @@ fn with_server(place: &str, server: Option<&str>) -> String {
     }
 }
 
+/// A toast's card (`.ui-message-toast`), and its fill: one that mentions
+/// me in the colours of such a message in the chat (`[data-mentioned]`,
+/// `row.rs`; GEL-217), its mark along the straight part of the left edge.
+pub(crate) fn paint_card(
+    painter: &egui::Painter,
+    theme: &Theme,
+    rect: Rect,
+    hover: bool,
+    mentioned: bool,
+) -> egui::Color32 {
+    let c = theme.c;
+    let (fill, border) = card_colors(theme, hover, mentioned);
+    painter.add(theme.shadow_2.as_shape(rect, corner(theme.radius.lg)));
+    painter.rect(
+        rect,
+        corner(theme.radius.lg),
+        fill,
+        Stroke::new(1.0, border),
+        StrokeKind::Inside,
+    );
+    if mentioned {
+        let r = theme.radius.lg;
+        painter.rect_filled(
+            Rect::from_min_max(
+                pos2(rect.left(), rect.top() + r),
+                pos2(rect.left() + 2.0, rect.bottom() - r),
+            ),
+            0.0,
+            c.warning,
+        );
+    }
+    fill
+}
+
+/// A card's fill and border ([`paint_card`]).
+fn card_colors(theme: &Theme, hover: bool, mentioned: bool) -> (egui::Color32, egui::Color32) {
+    let c = theme.c;
+    match (mentioned, hover) {
+        (true, true) => (
+            mix(c.elevated, c.warning, 0.13),
+            mix(c.border, c.warning, 0.4),
+        ),
+        (true, false) => (
+            mix(c.elevated, c.warning, 0.09),
+            mix(c.border, c.warning, 0.4),
+        ),
+        (false, true) => (mix(c.elevated, c.text, 0.08), c.border),
+        (false, false) => (c.elevated, c.border),
+    }
+}
+
 const WHO: TextStyle = text::UI.weight(600.0);
 /// `.ui-message-toast__live > b`: the on-air tag.
 const LIVE_TAG: TextStyle = TextStyle::new(10.0, 600.0, 1.3).tracking(0.04);
@@ -701,20 +762,8 @@ pub fn show(ui: &Ui, app: &mut AppCtx, toasts: &mut MessageToasts) {
                     hovered_ids.push(toast.id);
                     ctx.set_cursor_icon(egui::CursorIcon::PointingHand);
                 }
-                let fill = if hover {
-                    mix(c.elevated, c.text, 0.08)
-                } else {
-                    c.elevated
-                };
                 let painter = ui.painter();
-                painter.add(theme.shadow_2.as_shape(rect, corner(theme.radius.lg)));
-                painter.rect(
-                    rect,
-                    corner(theme.radius.lg),
-                    fill,
-                    Stroke::new(1.0, c.border),
-                    StrokeKind::Inside,
-                );
+                let fill = paint_card(painter, &theme, rect, hover, toast.mentioned);
                 let avatar = Rect::from_min_size(rect.min + Vec2::splat(13.0), Vec2::splat(32.0));
                 if toast.operator {
                     crate::screens::shell::operator_messages::paint_mark(ui, avatar);
@@ -879,6 +928,53 @@ mod tests {
             t.push(incoming(Uuid::from_u128(n)), 6.0);
         }
         assert_eq!(t.items.len(), 4);
+    }
+
+    /// GEL-217: a toast that mentions me stays twice as long, and the
+    /// latest message of a burst sets the time.
+    #[test]
+    fn a_mention_stays_twice_as_long() {
+        let mut t = MessageToasts::default();
+        let (plain, mention) = (Uuid::from_u128(1), Uuid::from_u128(2));
+        t.push(incoming(plain), 0.0);
+        t.push(
+            Incoming {
+                mentioned: true,
+                ..incoming(mention)
+            },
+            0.0,
+        );
+        let alive = |t: &MessageToasts, now: f64| -> Vec<Uuid> {
+            t.items
+                .iter()
+                .filter(|toast| toast.countdown.alive(now))
+                .map(|toast| toast.channel)
+                .collect()
+        };
+        assert_eq!(MENTION_HOLD, 2.0 * HOLD);
+        assert_eq!(alive(&t, HOLD), vec![mention]);
+        assert_eq!(alive(&t, MENTION_HOLD - 0.01), vec![mention]);
+        assert!(alive(&t, MENTION_HOLD).is_empty());
+        t.push(incoming(mention), 1.0);
+        assert_eq!(alive(&t, 1.0 + HOLD), Vec::<Uuid>::new());
+    }
+
+    /// GEL-217: a card that mentions me is tinted with the chat's mention
+    /// colour, in both themes; any other keeps the plain card.
+    #[test]
+    fn a_mentions_card_takes_the_mention_colour() {
+        for theme in [Theme::dark(), Theme::light()] {
+            let c = theme.c;
+            assert_eq!(card_colors(&theme, false, false), (c.elevated, c.border));
+            let (fill, border) = card_colors(&theme, false, true);
+            assert_eq!(fill, mix(c.elevated, c.warning, 0.09));
+            assert_ne!(fill, c.elevated);
+            assert_ne!(border, c.border);
+            assert_eq!(
+                card_colors(&theme, true, true).0,
+                mix(c.elevated, c.warning, 0.13)
+            );
+        }
     }
 
     #[test]
