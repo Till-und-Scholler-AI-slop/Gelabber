@@ -647,17 +647,39 @@ fn effects(ui: &Ui, app: &mut AppCtx) {
     }
 }
 
+/// Where Alt+↑/↓ steps to.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Step {
+    Channel,
+    Unread,
+    /// A channel whose badge counts (GEL-213): a mention in a server's text
+    /// channel, any message in a DM.
+    Mention,
+    Server,
+}
+
 /// shellShortcuts.ts: Alt+↑/↓ the previous or next channel, with Umschalt
-/// the previous or next unread one, with Strg the previous or next server.
-/// Strg+Alt+S folds the channel list (GEL-89), except in Kino, which has
-/// none. Alt Gr does not count: egui-winit reports it without Strg and Alt
-/// (`composer`).
+/// the previous or next unread one, with Strg the previous or next server,
+/// with both the previous or next one with a mention.
+fn step_of(m: Modifiers) -> Option<Step> {
+    match (m.alt, m.shift, m.command) {
+        (true, false, false) => Some(Step::Channel),
+        (true, true, false) => Some(Step::Unread),
+        (true, false, true) => Some(Step::Server),
+        (true, true, true) => Some(Step::Mention),
+        (false, _, _) => None,
+    }
+}
+
+/// The arrow keys of [`step_of`]. Strg+Alt+S folds the channel list
+/// (GEL-89), except in Kino, which has none. Alt Gr does not count:
+/// egui-winit reports it without Strg and Alt (`composer`).
 fn shortcuts(ui: &Ui, app: &mut AppCtx, route: &Route, other_modal: bool, kino: bool) {
     if other_modal || dialog_open(ui.ctx()) || overlays::is_open(ui.ctx()) {
         return;
     }
     let mut step = 0i32;
-    let mut kind = 0u8;
+    let mut kind = Step::Channel;
     let mut fold = false;
     ui.ctx().input_mut(|i| {
         i.events.retain(|event| {
@@ -680,12 +702,8 @@ fn shortcuts(ui: &Ui, app: &mut AppCtx, route: &Route, other_modal: bool, kino: 
                 Key::ArrowUp => -1,
                 _ => return true,
             };
-            let m: &Modifiers = modifiers;
-            let which = match (m.alt, m.shift, m.command) {
-                (true, false, false) => 0,
-                (true, true, false) => 1,
-                (true, false, true) => 2,
-                _ => return true,
+            let Some(which) = step_of(*modifiers) else {
+                return true;
             };
             step = dir;
             kind = which;
@@ -706,7 +724,7 @@ fn shortcuts(ui: &Ui, app: &mut AppCtx, route: &Route, other_modal: bool, kino: 
         Route::Channel(_, c) | Route::Dm(c) => Some(*c),
         _ => None,
     };
-    if kind == 2 {
+    if kind == Step::Server {
         let list = app
             .client
             .with_state(|s| s.servers.iter().map(|v| v.id).collect::<Vec<_>>());
@@ -747,18 +765,15 @@ fn shortcuts(ui: &Ui, app: &mut AppCtx, route: &Route, other_modal: bool, kino: 
         None => Vec::new(),
     });
     let index = current.and_then(|c| ids.iter().position(|x| *x == c));
-    let at = if kind == 0 {
+    let at = if kind == Step::Channel {
         step_index(ids.len(), index, step)
     } else {
-        let unread: Vec<bool> = app.client.with_state(|s| {
+        let flagged: Vec<bool> = app.client.with_state(|s| {
             ids.iter()
-                .map(|id| {
-                    let b = s.channel_badge(*id, now);
-                    b.count > 0 || b.dot
-                })
+                .map(|id| flagged(s.channel_badge(*id, now), kind))
                 .collect()
         });
-        next_unread(&unread, index, step)
+        next_unread(&flagged, index, step)
     };
     let Some(next) = at.map(|i| ids[i]) else {
         return;
@@ -782,6 +797,12 @@ fn step_index(count: usize, index: Option<usize>, step: i32) -> Option<usize> {
             (0..count as i64).contains(&next).then_some(next as usize)
         }
     }
+}
+
+/// Whether the unread or the mention step stops at a channel with this
+/// badge (GEL-213: a mention is a badge that counts).
+fn flagged(badge: gelabber_client::Badge, step: Step) -> bool {
+    badge.count > 0 || (step == Step::Unread && badge.dot)
 }
 
 /// `nextUnread`: round the end of the list.
@@ -824,6 +845,51 @@ mod tests {
         assert_eq!(step_index(3, Some(1), -1), Some(0));
         assert_eq!(next_unread(&[true, false, true], Some(2), 1), Some(0));
         assert_eq!(next_unread(&[false, false, true], Some(2), 1), None);
+    }
+
+    /// GEL-213: Strg+Alt+Umschalt+↑/↓ steps through the channels with a
+    /// mention; the other three keep their steps.
+    #[test]
+    fn the_arrow_keys_modifiers_pick_the_step() {
+        let alt = Modifiers::ALT;
+        assert_eq!(step_of(alt), Some(Step::Channel));
+        assert_eq!(step_of(alt | Modifiers::SHIFT), Some(Step::Unread));
+        assert_eq!(step_of(alt | Modifiers::COMMAND), Some(Step::Server));
+        assert_eq!(
+            step_of(alt | Modifiers::SHIFT | Modifiers::COMMAND),
+            Some(Step::Mention)
+        );
+        assert_eq!(step_of(Modifiers::SHIFT | Modifiers::COMMAND), None);
+    }
+
+    /// The mention step goes round the end to the next channel with a
+    /// badge count, past channels that only have a dot; the unread step
+    /// stops at those.
+    #[test]
+    fn the_mention_step_wraps_past_dots() {
+        use gelabber_client::Badge;
+        let badges = [
+            Badge {
+                count: 0,
+                dot: true,
+            },
+            Badge {
+                count: 2,
+                dot: false,
+            },
+            Badge {
+                count: 0,
+                dot: false,
+            },
+            Badge {
+                count: 0,
+                dot: true,
+            },
+        ];
+        let flags = |step| badges.iter().map(|b| flagged(*b, step)).collect::<Vec<_>>();
+        assert_eq!(next_unread(&flags(Step::Mention), Some(2), 1), Some(1));
+        assert_eq!(next_unread(&flags(Step::Mention), Some(1), -1), None);
+        assert_eq!(next_unread(&flags(Step::Unread), Some(2), 1), Some(3));
     }
 
     /// A dialog, menu or question of one account is not shown to the

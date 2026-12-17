@@ -105,6 +105,8 @@ crate::strings! {
     keys_enter = "Eingabe" | "Enter";
     keys_home = "Pos1" | "Home";
     keys_end = "Ende" | "End";
+    keys_page_up = "Bild ↑" | "Page Up";
+    keys_page_down = "Bild ↓" | "Page Down";
 
     shortcuts_title = "Tastenkürzel" | "Keyboard shortcuts";
     shortcuts_general = "Allgemein" | "General";
@@ -115,6 +117,8 @@ crate::strings! {
     shortcuts_channel = "Vorheriger oder nächster Kanal" | "Previous or next channel";
     shortcuts_unread_channel = "Vorheriger oder nächster ungelesener Kanal"
         | "Previous or next unread channel";
+    shortcuts_mention_channel = "Vorheriger oder nächster Kanal mit Erwähnung"
+        | "Previous or next channel with a mention";
     shortcuts_server = "Vorheriger oder nächster Server" | "Previous or next server";
     shortcuts_escape = "Schließen, sonst Unterhaltung als gelesen markieren"
         | "Close, otherwise mark the conversation as read";
@@ -127,6 +131,8 @@ crate::strings! {
     shortcuts_message_back = "Zurück zur Nachricht" | "Back to the message";
     shortcuts_message_ends = "Erste oder letzte geladene Nachricht" | "First or last loaded message";
     shortcuts_messages_leave = "Liste verlassen" | "Leave the list";
+    shortcuts_first_unread = "Zur ersten ungelesenen Nachricht" | "Jump to the first unread message";
+    shortcuts_latest = "Zur neuesten Nachricht" | "Jump to the newest message";
     shortcuts_voice = "Im Sprachkanal" | "In a voice channel";
     shortcuts_mute = "Stummschaltung ein oder aus" | "Mute on or off";
     shortcuts_deafen = "Taubschaltung ein oder aus" | "Deafen on or off";
