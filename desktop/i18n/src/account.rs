@@ -41,11 +41,21 @@ crate::strings! {
         | "You can download it here as soon as it is ready.";
     export_hint_building = "Wird erstellt. Das kann eine Weile dauern."
         | "Being prepared. This can take a while.";
-    export_hint_failed = "Der Export ist fehlgeschlagen." | "The export failed.";
+    export_hint_failed = "Etwas ist schiefgelaufen. Versuche es erneut."
+        | "Something went wrong. Try again.";
     export_request = "Export anfordern" | "Request export";
     export_building = "Wird erstellt…" | "Being prepared…";
     export_download = "Herunterladen" | "Download";
     export_retry = "Erneut anfordern" | "Request again";
+    export_new = "Neuer Export" | "New export";
+    export_dialog_lead = "Wähle, was das Archiv enthält."
+        | "Choose what the archive contains.";
+    export_dialog_replaces = "Das bisherige Archiv wird dabei gelöscht."
+        | "This deletes the current archive.";
+    export_part_account = "Konto und Profil" | "Account and profile";
+    export_part_messages = "Nachrichten" | "Messages";
+    export_part_files = "Gesendete Dateien" | "Files I sent";
+    export_part_servers = "Eigene Server" | "Servers I own";
 
     delete_title = "Konto löschen" | "Delete account";
     delete_hint = "Endgültig. Server, die dir gehören, übergibst oder löschst du vorher."
@@ -121,6 +131,39 @@ pub fn export_hint_ready(date: &str, size: &str) -> String {
     match get() {
         Locale::De => format!("Bereit bis {date}, {size}."),
         Locale::En => format!("Ready until {date}, {size}."),
+    }
+}
+
+/// `export.hint.next`: from when on a new export can be requested.
+pub fn export_hint_next(date: &str, time: &str) -> String {
+    match get() {
+        Locale::De => format!("Einen neuen Export kannst du ab {date}, {time} Uhr anfordern."),
+        Locale::En => format!("You can request a new export from {date}, {time}."),
+    }
+}
+
+/// `export.hint.tooLarge`: the archive would pass the server's limit.
+pub fn export_hint_too_large(size: &str) -> String {
+    match get() {
+        Locale::De => format!(
+            "Das Archiv wäre größer als {size}. Lass deine Dateien weg und versuche es erneut."
+        ),
+        Locale::En => {
+            format!("The archive would be larger than {size}. Leave out your files and try again.")
+        }
+    }
+}
+
+/// `export.hint.tooLargeWithoutFiles`: it would although the files were
+/// left out already.
+pub fn export_hint_too_large_without_files(size: &str) -> String {
+    match get() {
+        Locale::De => {
+            format!("Das Archiv wäre größer als {size}. Wähle weniger aus und versuche es erneut.")
+        }
+        Locale::En => {
+            format!("The archive would be larger than {size}. Choose less and try again.")
+        }
     }
 }
 

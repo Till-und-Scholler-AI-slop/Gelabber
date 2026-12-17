@@ -1,0 +1,140 @@
+//! A server as its owner takes it along in their data export (GEL-331): its
+//! layout, roles and settings. Nothing of the other members is in it, not
+//! even their ids: a channel only says how many single members it is opened
+//! to.
+
+use chrono::{DateTime, Utc};
+use serde::Serialize;
+use sqlx::{FromRow, PgPool};
+use uuid::Uuid;
+
+use super::channel::{self, Category, Channel, ChannelKind};
+use super::permissions::Permissions;
+use super::roles::{self, Role};
+use super::safety::Safety;
+use super::{DefaultLevel, ServerRow};
+use crate::error::ApiError;
+
+/// One `servers/{id}.json` of the archive.
+#[derive(Debug, Serialize)]
+pub struct OwnedServer {
+    id: Uuid,
+    name: String,
+    created_at: DateTime<Utc>,
+    settings: Settings,
+    roles: Vec<Role>,
+    categories: Vec<Category>,
+    channels: Vec<OwnedChannel>,
+}
+
+#[derive(Debug, Serialize)]
+struct Settings {
+    icon_url: Option<String>,
+    default_notify_level: DefaultLevel,
+    /// What every member may do ("Alle Mitglieder").
+    member_permissions: Permissions,
+    mention_limit: Option<u8>,
+    blocked_name_words: Vec<String>,
+    wait_minutes: Option<i32>,
+    min_account_age_days: Option<i32>,
+    /// The entry in the directory; `null` when the form was never saved.
+    directory: Option<Directory>,
+}
+
+#[derive(Debug, Serialize, FromRow)]
+struct Directory {
+    listed: bool,
+    description: String,
+    language: String,
+    join_mode: String,
+}
+
+#[derive(Debug, Serialize)]
+struct OwnedChannel {
+    id: Uuid,
+    category_id: Option<Uuid>,
+    name: String,
+    kind: ChannelKind,
+    created_at: DateTime<Utc>,
+    limited: bool,
+    role_ids: Vec<Uuid>,
+    /// How many single members a limited channel is opened to.
+    single_members: usize,
+    send_limited: bool,
+    send_role_ids: Vec<Uuid>,
+}
+
+impl From<Channel> for OwnedChannel {
+    fn from(channel: Channel) -> Self {
+        Self {
+            id: channel.id,
+            category_id: channel.category_id,
+            name: channel.name,
+            kind: channel.kind,
+            created_at: channel.created_at,
+            limited: channel.limited,
+            role_ids: channel.role_ids,
+            single_members: channel.member_ids.len(),
+            send_limited: channel.send_limited,
+            send_role_ids: channel.send_role_ids,
+        }
+    }
+}
+
+/// The servers the person owns, oldest first, blocked ones included.
+pub async fn owned_by(db: &PgPool, user_id: Uuid) -> Result<Vec<Uuid>, ApiError> {
+    Ok(
+        sqlx::query_scalar("SELECT id FROM servers WHERE owner_id = $1 ORDER BY created_at, id")
+            .bind(user_id)
+            .fetch_all(db)
+            .await?,
+    )
+}
+
+/// One server of `owner_id`; `None` when it was deleted or handed over
+/// meanwhile.
+pub async fn load(
+    db: &PgPool,
+    owner_id: Uuid,
+    server_id: Uuid,
+) -> Result<Option<OwnedServer>, ApiError> {
+    let server: Option<ServerRow> = sqlx::query_as(
+        "SELECT id, name, owner_id, member_permissions, icon_url, created_at, \
+                default_notify_level \
+         FROM servers WHERE id = $1 AND owner_id = $2",
+    )
+    .bind(server_id)
+    .bind(owner_id)
+    .fetch_optional(db)
+    .await?;
+    let Some(server) = server else {
+        return Ok(None);
+    };
+    let directory: Option<Directory> = sqlx::query_as(
+        "SELECT listed, description, language, join_mode FROM server_listings \
+         WHERE server_id = $1",
+    )
+    .bind(server_id)
+    .fetch_optional(db)
+    .await?;
+    let safety = Safety::load(db, server_id).await?;
+    let channels = channel::list_channels(db, server_id).await?;
+    Ok(Some(OwnedServer {
+        id: server.id,
+        name: server.name,
+        created_at: server.created_at,
+        settings: Settings {
+            icon_url: server.icon_url,
+            default_notify_level: server.default_notify_level,
+            member_permissions: server.member_permissions,
+            mention_limit: safety.mention_limit,
+            blocked_name_words: safety.blocked_name_words,
+            wait_minutes: safety.wait_minutes,
+            min_account_age_days: safety.min_account_age_days,
+            directory,
+        },
+        roles: roles::list(db, server_id).await?,
+        categories: channel::list_categories(db, server_id).await?,
+        channels: channels.into_iter().map(OwnedChannel::from).collect(),
+    }))
+}

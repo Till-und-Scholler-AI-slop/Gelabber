@@ -12,17 +12,18 @@ use chrono::{DateTime, Local, Utc};
 use egui::{Sense, Ui, Vec2, vec2};
 use gelabber_client::{
     ApiError, AuthProvider, DeleteConfirmation, DeviceClient, DeviceOs, DeviceSession,
-    DownloadError, EXPORT_POLL, ExportState, ExportStatus, OidcPurpose, OidcStart, OpState,
-    OwnedServer, Role, User,
+    DownloadError, EXPORT_POLL, ExportFailure, ExportOptions, ExportState, ExportStatus,
+    ExportView, OidcPurpose, OidcStart, OpState, OwnedServer, Role, User,
 };
 use gelabber_i18n::{account as texts, common, intl, settings as settings_texts};
 
-use super::controls::{self, RowButton, Status, action_row, action_row_badged};
+use super::controls::{self, RowButton, Status, action_row, action_row_badged, action_row_buttons};
 use super::sign_in::{self, SECURITY_PATH, SignInState, dialog_error, reauth_note};
 use super::{op_pending, settled};
 use crate::app::AppCtx;
 use crate::rules::{Failure, FormErrors, failure_message, field_message, format_day};
 use crate::screens::auth::oidc::{self, Done, Flow, poll_flow};
+use crate::screens::shell::overlays::confirm::check_row;
 use crate::text;
 use crate::theme::Theme;
 use crate::widgets::{Button, ButtonVariant, Modal, TextField};
@@ -53,6 +54,8 @@ struct ExportRow {
     requesting: bool,
     /// When the export was last asked for (egui time), for the polling.
     read_at: f64,
+    /// The dialog's choice while it is open (GEL-331).
+    choosing: Option<ExportOptions>,
 }
 
 /// Settings area "Sicherheit".
@@ -644,53 +647,89 @@ fn account_data(ui: &mut Ui, app: &mut AppCtx, s: &mut SecurityState) {
     delete_row(ui, app, s);
 }
 
-/// What the export row's button does in each state.
+/// The button that asks for an export, or `Building` while one is made.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum ExportAction {
+pub enum ExportAsk {
     Request,
-    Building,
-    Download,
     Retry,
+    New,
+    Building,
 }
 
-/// `exportRow`: the row's hint and button for an export state.
-pub fn export_row_for(status: &ExportStatus) -> (String, ExportAction) {
+/// The export row's hint and buttons (`ExportRowState`).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ExportRowView {
+    pub hint: String,
+    /// `None` while the ready export is too young to be replaced.
+    pub ask: Option<ExportAsk>,
+    pub download: bool,
+}
+
+/// `exportRow`: the row for an export state at `now`, the server's time.
+pub fn export_row_for(status: &ExportStatus, now: DateTime<Utc>) -> ExportRowView {
+    let asks = |hint: String, ask: ExportAsk| ExportRowView {
+        hint,
+        ask: Some(ask),
+        download: false,
+    };
     let mail = texts::export_hint_mail();
-    match status.export.as_ref() {
-        None => {
-            let second = if status.mail {
-                mail
+    let Some(view) = status.export.as_ref() else {
+        let second = if status.mail {
+            mail
+        } else {
+            texts::export_hint_no_mail()
+        };
+        let hint = format!("{} {second}", texts::export_hint_none());
+        return asks(hint, ExportAsk::Request);
+    };
+    match view.state {
+        ExportState::Pending | ExportState::Running => {
+            let building = texts::export_hint_building();
+            let hint = if status.mail {
+                format!("{building} {mail}")
             } else {
-                texts::export_hint_no_mail()
+                building.to_owned()
             };
-            (
-                format!("{} {second}", texts::export_hint_none()),
-                ExportAction::Request,
-            )
+            asks(hint, ExportAsk::Building)
         }
-        Some(view) => match view.state {
-            ExportState::Pending | ExportState::Running => {
-                let building = texts::export_hint_building();
-                let hint = if status.mail {
-                    format!("{building} {mail}")
-                } else {
-                    building.to_owned()
-                };
-                (hint, ExportAction::Building)
+        ExportState::Ready => {
+            let date = view.expires_at.map(format_day).unwrap_or_default();
+            let size = crate::rules::format_size(view.size_bytes.unwrap_or(0));
+            let ready = texts::export_hint_ready(&date, &size);
+            let (hint, ask) = match view.can_request_at {
+                Some(at) if at <= now => (ready, Some(ExportAsk::New)),
+                Some(at) => {
+                    let next = texts::export_hint_next(
+                        &format_day(at),
+                        &crate::screens::chat::time::format_clock(at),
+                    );
+                    (format!("{ready} {next}"), None)
+                }
+                // A server before v0.22 does not say when (remove in v0.23).
+                None => (ready, None),
+            };
+            ExportRowView {
+                hint,
+                ask,
+                download: true,
             }
-            ExportState::Ready => {
-                let date = view
-                    .expires_at
-                    .map(crate::rules::format_day)
-                    .unwrap_or_default();
-                let size = crate::rules::format_size(view.size_bytes.unwrap_or(0));
-                (
-                    texts::export_hint_ready(&date, &size),
-                    ExportAction::Download,
-                )
+        }
+        ExportState::Failed => asks(failure_hint(status, view), ExportAsk::Retry),
+    }
+}
+
+/// `failureHint`: why the export failed, with the way out.
+fn failure_hint(status: &ExportStatus, view: &ExportView) -> String {
+    match (view.failure, status.max_bytes) {
+        (Some(ExportFailure::TooLarge), Some(max)) => {
+            let size = crate::rules::format_quota_bytes(max);
+            if view.options.files {
+                texts::export_hint_too_large(&size)
+            } else {
+                texts::export_hint_too_large_without_files(&size)
             }
-            ExportState::Failed => (texts::export_hint_failed().to_owned(), ExportAction::Retry),
-        },
+        }
+        _ => texts::export_hint_failed().to_owned(),
     }
 }
 
@@ -738,7 +777,7 @@ fn export_saved(ctx: &egui::Context, path: &str, result: Result<(), DownloadErro
     }
 }
 
-/// "Daten exportieren": its hint and button follow the export's state.
+/// "Daten exportieren": its hint and buttons follow the export's state.
 fn export_row(ui: &mut Ui, app: &mut AppCtx, row: &mut ExportRow) {
     let ctx = ui.ctx().clone();
     let now = ui.input(|i| i.time);
@@ -749,6 +788,7 @@ fn export_row(ui: &mut Ui, app: &mut AppCtx, row: &mut ExportRow) {
         && let Some(result) = settled(app, "request_export")
     {
         row.requesting = false;
+        row.choosing = None;
         if let Err(e) = result {
             // Another device asked already, or the archive is younger than
             // a day: the row is out of date.
@@ -783,60 +823,160 @@ fn export_row(ui: &mut Ui, app: &mut AppCtx, row: &mut ExportRow) {
             ctx.request_repaint_after(std::time::Duration::from_secs_f64(due - now));
         }
     }
-    let (hint, action) = export_row_for(&export);
-    let button = match action {
+    let clock = app.client.http().server_now();
+    let view = export_row_for(&export, clock);
+    // An open page offers the next export once the day is over.
+    if let Some(at) = export.export.as_ref().and_then(|e| e.can_request_at)
+        && let Ok(wait) = (at - clock).to_std()
+    {
+        ctx.request_repaint_after(wait);
+    }
+    let mut buttons = Vec::new();
+    if let Some(ask) = view.ask {
+        let label = match ask {
+            ExportAsk::Request => texts::export_request(),
+            ExportAsk::Retry => texts::export_retry(),
+            ExportAsk::New => texts::export_new(),
+            ExportAsk::Building => texts::export_building(),
+        };
+        buttons.push(
+            RowButton::new(label)
+                .disabled(ask == ExportAsk::Building)
+                .pending(row.requesting.then_some(texts::export_building())),
+        );
+    }
+    if view.download {
         // One download at a time: its outcome comes as a toast.
-        ExportAction::Download => RowButton::new(texts::export_download())
-            .variant(ButtonVariant::Primary)
-            .disabled(op_pending(app, "export_download")),
-        ExportAction::Building => RowButton::new(texts::export_building()).disabled(true),
-        ExportAction::Request | ExportAction::Retry => {
-            let label = if action == ExportAction::Retry {
-                texts::export_retry()
-            } else {
-                texts::export_request()
-            };
-            RowButton::new(label).pending(row.requesting.then_some(texts::export_building()))
-        }
-    };
+        buttons.push(
+            RowButton::new(texts::export_download())
+                .variant(ButtonVariant::Primary)
+                .disabled(op_pending(app, "export_download")),
+        );
+    }
     let status = row.status.current(ui);
-    let clicked = action_row(
+    let clicked = action_row_buttons(
         ui,
         texts::export_title(),
-        &hint,
+        &[],
+        &view.hint,
         status.as_ref().map(|(m, t)| (m.as_str(), *t)),
-        Some(button),
+        &buttons,
     );
-    if !clicked {
-        return;
-    }
-    match action {
-        ExportAction::Download => {
-            let name = export
-                .export
-                .as_ref()
-                .map(|v| v.file_name())
-                .unwrap_or_default();
-            let client = app.client.clone();
-            let toast = ctx.clone();
-            crate::platform::files::save_to(
-                &ctx,
-                gelabber_i18n::chat::attachment_save_title(),
-                &name,
-                move |path| {
-                    let shown = path.display().to_string();
-                    client.download_export(path, move |result| {
-                        export_saved(&toast, &shown, result);
-                    });
-                },
-            );
-        }
-        ExportAction::Request | ExportAction::Retry if !row.requesting => {
+    match clicked {
+        // The download is the last button.
+        Some(index) if view.download && index + 1 == buttons.len() => download(&ctx, app, &export),
+        Some(_) if !row.requesting => {
             row.status.clear();
-            row.requesting = true;
-            app.client.request_export();
+            if export.takes_options() {
+                row.choosing = Some(ExportOptions::default());
+            } else {
+                row.requesting = true;
+                app.client.request_export(ExportOptions::default());
+            }
         }
         _ => {}
+    }
+    export_dialog(&ctx, app, row, view.download);
+}
+
+/// "Herunterladen": asks where to, then streams the archive there.
+fn download(ctx: &egui::Context, app: &AppCtx, export: &ExportStatus) {
+    let name = export
+        .export
+        .as_ref()
+        .map(|v| v.file_name())
+        .unwrap_or_default();
+    let client = app.client.clone();
+    let toast = ctx.clone();
+    crate::platform::files::save_to(
+        ctx,
+        gelabber_i18n::chat::attachment_save_title(),
+        &name,
+        move |path| {
+            let shown = path.display().to_string();
+            client.download_export(path, move |result| {
+                export_saved(&toast, &shown, result);
+            });
+        },
+    );
+}
+
+/// `ExportDialog` (GEL-331): what the archive contains, everything at
+/// first. `replaces` says that the ready archive goes with the request.
+fn export_dialog(ctx: &egui::Context, app: &AppCtx, row: &mut ExportRow, replaces: bool) {
+    let Some(options) = &mut row.choosing else {
+        return;
+    };
+    let pending = row.requesting;
+    let output = Modal::new("request-export", texts::export_request()).show(
+        ctx,
+        |ui| {
+            ui.spacing_mut().item_spacing.y = 0.0;
+            let c = Theme::of(ui.ctx()).c;
+            announced_hint(ui, texts::export_dialog_lead(), c.muted);
+            for (id, label, value) in [
+                (
+                    "export-account",
+                    texts::export_part_account(),
+                    &mut options.account,
+                ),
+                (
+                    "export-messages",
+                    texts::export_part_messages(),
+                    &mut options.messages,
+                ),
+                (
+                    "export-files",
+                    texts::export_part_files(),
+                    &mut options.files,
+                ),
+                (
+                    "export-servers",
+                    texts::export_part_servers(),
+                    &mut options.servers,
+                ),
+            ] {
+                // `.ui-choice-row`: 36px tall.
+                ui.add_space(7.5);
+                check_row(ui, id, label, value, false);
+                ui.add_space(7.5);
+            }
+            if replaces {
+                ui.add_space(20.0);
+                announced_hint(ui, texts::export_dialog_replaces(), c.muted);
+            }
+            ui.add_space(20.0);
+            let mut out = (false, false);
+            ui.allocate_ui_with_layout(
+                Vec2::new(ui.available_width(), 36.0),
+                egui::Layout::right_to_left(egui::Align::Center),
+                |ui| {
+                    ui.spacing_mut().item_spacing.x = 8.0;
+                    out.1 = ui
+                        .add(
+                            Button::new(texts::export_request())
+                                .primary()
+                                .disabled(options.is_empty())
+                                .pending(pending.then_some(texts::export_building())),
+                        )
+                        .clicked();
+                    out.0 = ui.add(Button::new(common::cancel()).ghost()).clicked();
+                },
+            );
+            out
+        },
+        None,
+    );
+    let (cancel, submit) = output.inner;
+    if submit && !pending && !options.is_empty() {
+        row.requesting = true;
+        app.client.request_export(*options);
+    } else if cancel || output.close_requested {
+        row.choosing = None;
+    }
+    // An answer arrives without input; the window looks again.
+    if row.requesting {
+        ctx.request_repaint_after(std::time::Duration::from_millis(250));
     }
 }
 
@@ -1137,7 +1277,6 @@ fn confirm_dialog(
 mod tests {
     use super::*;
     use chrono::TimeZone;
-    use gelabber_client::ExportView;
     use gelabber_i18n::{Locale, on_this_thread};
 
     fn session(client: DeviceClient, os: DeviceOs, current: bool, days: i64) -> DeviceSession {
@@ -1254,58 +1393,121 @@ mod tests {
                 finished_at: Some(at),
                 expires_at: Some("2036-11-18T12:00:00Z".parse().expect("time")),
                 size_bytes: Some(48_234_496),
+                options: ExportOptions::default(),
+                failure: None,
+                can_request_at: Some(next_export()),
             }),
             mail,
+            max_bytes: Some(10 << 30),
         }
+    }
+
+    /// Local time, so the test reads the same in every zone.
+    fn next_export() -> DateTime<Utc> {
+        chrono::NaiveDate::from_ymd_opt(2036, 11, 12)
+            .and_then(|day| day.and_hms_opt(13, 0, 0))
+            .and_then(|at| at.and_local_timezone(Local).single())
+            .expect("time")
+            .with_timezone(&Utc)
     }
 
     #[test]
     fn the_export_row_follows_the_state() {
         let _de = on_this_thread(Locale::De);
+        let now = next_export();
+        let row = |state, mail| export_row_for(&status(state, mail), now);
+        let asks = |hint: &str, ask| ExportRowView {
+            hint: hint.to_owned(),
+            ask: Some(ask),
+            download: false,
+        };
         assert_eq!(
-            export_row_for(&status(None, false)),
-            (
-                "Deine Nachrichten, Dateien und Kontodaten als Archiv. Du kannst es hier herunterladen, sobald es bereitsteht."
-                    .to_owned(),
-                ExportAction::Request
+            row(None, false),
+            asks(
+                "Deine Nachrichten, Dateien und Kontodaten als Archiv. Du kannst es hier herunterladen, sobald es bereitsteht.",
+                ExportAsk::Request
             )
         );
         assert_eq!(
-            export_row_for(&status(None, true)).0,
+            row(None, true).hint,
             "Deine Nachrichten, Dateien und Kontodaten als Archiv. Du bekommst eine E-Mail, sobald es bereitsteht."
         );
         assert_eq!(
-            export_row_for(&status(Some(ExportState::Running), true)),
-            (
-                "Wird erstellt. Das kann eine Weile dauern. Du bekommst eine E-Mail, sobald es bereitsteht."
-                    .to_owned(),
-                ExportAction::Building
+            row(Some(ExportState::Running), true),
+            asks(
+                "Wird erstellt. Das kann eine Weile dauern. Du bekommst eine E-Mail, sobald es bereitsteht.",
+                ExportAsk::Building
             )
         );
         assert_eq!(
-            export_row_for(&status(Some(ExportState::Pending), false)).0,
+            row(Some(ExportState::Pending), false).hint,
             "Wird erstellt. Das kann eine Weile dauern."
         );
         assert_eq!(
-            export_row_for(&status(Some(ExportState::Ready), true)),
-            (
-                "Bereit bis 18. November 2036, 46,0 MB.".to_owned(),
-                ExportAction::Download
+            row(Some(ExportState::Failed), true),
+            asks(
+                "Etwas ist schiefgelaufen. Versuche es erneut.",
+                ExportAsk::Retry
             )
         );
+    }
+
+    /// Within a day of its request a ready export offers only its download
+    /// and says when the next one can be asked for; then both.
+    #[test]
+    fn a_ready_export_is_joined_by_a_new_one_after_a_day() {
+        let _de = on_this_thread(Locale::De);
+        let mut ready = status(Some(ExportState::Ready), true);
+        let before = next_export() - chrono::Duration::seconds(1);
         assert_eq!(
-            export_row_for(&status(Some(ExportState::Failed), true)),
-            (
-                "Der Export ist fehlgeschlagen.".to_owned(),
-                ExportAction::Retry
-            )
+            export_row_for(&ready, before),
+            ExportRowView {
+                hint: "Bereit bis 18. November 2036, 46,0 MB. Einen neuen Export kannst du ab 12. November 2036, 13:00 Uhr anfordern.".to_owned(),
+                ask: None,
+                download: true,
+            }
         );
+        let after = ExportRowView {
+            hint: "Bereit bis 18. November 2036, 46,0 MB.".to_owned(),
+            ask: Some(ExportAsk::New),
+            download: true,
+        };
+        assert_eq!(export_row_for(&ready, next_export()), after);
         drop(_de);
         let _en = on_this_thread(Locale::En);
         assert_eq!(
-            export_row_for(&status(Some(ExportState::Ready), true)).0,
-            "Ready until 18 November 2036, 46.0 MB."
+            export_row_for(&ready, before).hint,
+            "Ready until 18 November 2036, 46.0 MB. You can request a new export from 12 November 2036, 13:00."
         );
+        // A server before v0.22 does not say when: the download alone.
+        ready.export.as_mut().expect("export").can_request_at = None;
+        let old = export_row_for(&ready, next_export());
+        assert_eq!((old.ask, old.download), (None, true));
+        assert_eq!(old.hint, "Ready until 18 November 2036, 46.0 MB.");
+    }
+
+    #[test]
+    fn a_failed_export_says_why() {
+        let _en = on_this_thread(Locale::En);
+        let mut failed = status(Some(ExportState::Failed), true);
+        let mut hint = |failure, files| {
+            let view = failed.export.as_mut().expect("export");
+            view.failure = failure;
+            view.options.files = files;
+            export_row_for(&failed, next_export()).hint
+        };
+        assert_eq!(
+            hint(Some(ExportFailure::TooLarge), true),
+            "The archive would be larger than 10 GB. Leave out your files and try again."
+        );
+        // Its files were left out already: that is no way out.
+        assert_eq!(
+            hint(Some(ExportFailure::TooLarge), false),
+            "The archive would be larger than 10 GB. Choose less and try again."
+        );
+        for failure in [Some(ExportFailure::Internal), None] {
+            assert_eq!(hint(failure, true), "Something went wrong. Try again.");
+        }
     }
 
     #[test]
@@ -1350,7 +1552,7 @@ mod drawn {
 
     use crate::Launcher;
     use crate::app::testkit::{
-        FakeApi, HOME, Reply, launcher, wait_for, wait_for_label, workspace,
+        FakeApi, HOME, Reply, click_role, launcher, wait_for, wait_for_label, workspace,
     };
 
     const OTHER: &str = "00000000-0000-4000-8000-0000000000d2";
@@ -1391,7 +1593,7 @@ mod drawn {
     }
 
     fn no_export() -> Value {
-        json!({"export": null, "mail": false})
+        json!({"export": null, "mail": false, "max_bytes": 10_737_418_240_u64})
     }
 
     fn export(state: &str) -> Value {
@@ -1401,8 +1603,11 @@ mod drawn {
             "requested_at": "2036-11-11T10:00:00Z",
             "finished_at": ready.then_some("2036-11-11T10:05:00Z"),
             "expires_at": ready.then_some("2036-11-18T10:05:00Z"),
-            "size_bytes": ready.then_some(48_234_496)
-        }, "mail": false})
+            "size_bytes": ready.then_some(48_234_496),
+            "options": {"account": true, "messages": true, "files": true, "servers": true},
+            "failure": null,
+            "can_request_at": ready.then(|| ago(1))
+        }, "mail": false, "max_bytes": 10_737_418_240_u64})
     }
 
     /// The page's own reads; `None` for the rest.
@@ -1721,19 +1926,18 @@ mod drawn {
         assert!(!api.saw("DELETE /auth/sessions/00000000-0000-4000-8000-0000000000d1"));
     }
 
-    /// "Export anfordern" turns the row into "Wird erstellt…"; a request
-    /// within a day of the last says when the next one can be.
+    /// "Export anfordern" asks what the archive contains, everything at
+    /// first, and turns the row into "Wird erstellt…"; a request within a
+    /// day of the last says when the next one can be.
     #[test]
     fn requesting_the_export() {
         let _config = crate::platform::paths::testing::TempConfig::new("security-export");
-        let asked = Arc::new(AtomicBool::new(false));
-        let flag = asked.clone();
-        let api = FakeApi::start(true, move |method, path, _| match (method, path) {
-            ("GET", "/me/export") if flag.load(Ordering::SeqCst) => {
-                Some(Reply::json(export("pending")))
-            }
+        let sent = Arc::new(parking_lot::Mutex::new(None::<Value>));
+        let log = sent.clone();
+        let api = FakeApi::start(true, move |method, path, body| match (method, path) {
+            ("GET", "/me/export") if log.lock().is_some() => Some(Reply::json(export("pending"))),
             ("POST", "/me/export") => {
-                flag.store(true, Ordering::SeqCst);
+                *log.lock() = serde_json::from_str(body).ok();
                 Some(Reply::status(202, export("pending")))
             }
             _ => page(method, path),
@@ -1741,11 +1945,38 @@ mod drawn {
         let mut h = launcher(&api, "/settings/security");
         wait_for_label(&mut h, "Export anfordern");
         press(&mut h, "Export anfordern", 0);
+        wait_for_label(&mut h, "Wähle, was das Archiv enthält.");
+        const PARTS: [&str; 4] = [
+            "Konto und Profil",
+            "Nachrichten",
+            "Gesendete Dateien",
+            "Eigene Server",
+        ];
+        for part in PARTS {
+            click_role(&mut h, A11y::CheckBox, part);
+        }
+        // Nothing chosen: nothing to ask for.
+        h.run_steps(2);
+        let submit = |h: &Harness<'_, Launcher>| {
+            button(h, "Export anfordern")
+                .last()
+                .is_some_and(|b| !b.accesskit_node().is_disabled())
+        };
+        assert!(!submit(&h));
+        for part in ["Konto und Profil", "Nachrichten", "Eigene Server"] {
+            click_role(&mut h, A11y::CheckBox, part);
+        }
+        wait_for(&mut h, "the button", submit);
+        press_last(&mut h, "Export anfordern");
         wait_for_label(&mut h, "Wird erstellt. Das kann eine Weile dauern.");
+        assert_eq!(
+            *sent.lock(),
+            Some(json!({"account": true, "messages": true, "files": false, "servers": true}))
+        );
+        assert!(h.query_by_label("Wähle, was das Archiv enthält.").is_none());
         let building = button(&h, "Wird erstellt…");
         assert_eq!(building.len(), 1);
         assert!(building[0].accesskit_node().is_disabled());
-        assert!(api.saw("POST /me/export"));
 
         let api = FakeApi::start(true, |method, path, _| match (method, path) {
             ("POST", "/me/export") => {
@@ -1756,10 +1987,46 @@ mod drawn {
         let mut h = launcher(&api, "/settings/security");
         wait_for_label(&mut h, "Export anfordern");
         press(&mut h, "Export anfordern", 0);
+        wait_for_label(&mut h, "Wähle, was das Archiv enthält.");
+        press_last(&mut h, "Export anfordern");
         crate::app::testkit::wait_for_text(
             &mut h,
             "Einen neuen Export kannst du in 5 Stunden anfordern.",
         );
+    }
+
+    /// A server before v0.22 builds everything whatever the request says,
+    /// so the app asks nothing (remove in v0.23).
+    #[test]
+    fn an_older_server_is_asked_for_everything_at_once() {
+        let _config = crate::platform::paths::testing::TempConfig::new("security-export-old");
+        let api = FakeApi::start(true, |method, path, _| match (method, path) {
+            ("GET", "/me/export") => Some(Reply::json(json!({"export": null, "mail": false}))),
+            ("POST", "/me/export") => Some(Reply::status(202, export("pending"))),
+            _ => page(method, path),
+        });
+        let mut h = launcher(&api, "/settings/security");
+        wait_for_label(&mut h, "Export anfordern");
+        press(&mut h, "Export anfordern", 0);
+        wait_for_label(&mut h, "Wird erstellt. Das kann eine Weile dauern.");
+        assert!(api.saw("POST /me/export"));
+    }
+
+    /// A day after its request a ready export has both buttons; the dialog
+    /// of a new one says that the old archive goes.
+    #[test]
+    fn a_new_export_beside_the_ready_one() {
+        let _config = crate::platform::paths::testing::TempConfig::new("security-export-new");
+        let api = FakeApi::start(true, |method, path, _| match (method, path) {
+            ("GET", "/me/export") => Some(Reply::json(export("ready"))),
+            _ => page(method, path),
+        });
+        let mut h = launcher(&api, "/settings/security");
+        wait_for_label(&mut h, "Neuer Export");
+        assert_eq!(button(&h, "Herunterladen").len(), 1);
+        press(&mut h, "Neuer Export", 0);
+        wait_for_label(&mut h, "Das bisherige Archiv wird dabei gelöscht.");
+        assert!(!api.saw("GET /me/export/download"));
     }
 
     /// A ready export: "Herunterladen" streams it into the file the save

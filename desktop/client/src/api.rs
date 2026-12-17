@@ -403,11 +403,12 @@ impl Http {
         self.get("/me/export").await
     }
 
-    /// `POST /api/me/export` (202): a new archive, replacing a failed or
-    /// day-old one. `409 export_pending` while one is being built,
-    /// `429 rate_limited` (with `retry_after`) within a day of the last.
-    pub async fn request_export(&self) -> Result<ExportStatus> {
-        self.send_empty(Method::POST, "/me/export").await
+    /// `POST /api/me/export` (202): a new archive of the chosen parts,
+    /// replacing a failed or day-old one. `409 export_pending` while one is
+    /// being built, `429 rate_limited` (with `retry_after`) within a day of
+    /// the last.
+    pub async fn request_export(&self, options: &ExportOptions) -> Result<ExportStatus> {
+        self.send(Method::POST, "/me/export", options).await
     }
 
     /// `DELETE /api/me`. `202` ends the account and this session (the
@@ -2643,7 +2644,15 @@ mod tests {
             http.revoke_session(Uuid::from_u128(2), "pw").await.unwrap();
             http.revoke_other_sessions("pw").await.unwrap();
             assert!(http.export_status().await.unwrap().export.is_none());
-            assert!(http.request_export().await.unwrap().building());
+            assert!(
+                http.request_export(&ExportOptions {
+                    files: false,
+                    ..Default::default()
+                })
+                .await
+                .unwrap()
+                .building()
+            );
             let deleted = http
                 .delete_account(&DeleteConfirmation::Password("pw".into()))
                 .await
@@ -2665,7 +2674,10 @@ mod tests {
                 r#"{"current_password":"pw"}"#.to_owned(),
             ),
             ("GET /api/me/export".to_owned(), String::new()),
-            ("POST /api/me/export".to_owned(), String::new()),
+            (
+                "POST /api/me/export".to_owned(),
+                r#"{"account":true,"messages":true,"files":false,"servers":true}"#.to_owned(),
+            ),
             (
                 "DELETE /api/me".to_owned(),
                 r#"{"password":"pw"}"#.to_owned(),
@@ -2726,7 +2738,9 @@ mod tests {
             )
         });
         let http = Http::new(&base).unwrap();
-        let error = runtime.block_on(http.request_export()).unwrap_err();
+        let error = runtime
+            .block_on(http.request_export(&ExportOptions::default()))
+            .unwrap_err();
         assert_eq!(error.code(), "export_pending");
     }
 

@@ -1463,15 +1463,31 @@ pub fn action_row_badged(
     status: Option<(&str, StatusTone)>,
     button: Option<RowButton<'_>>,
 ) -> bool {
+    action_row_buttons(ui, title, badges, hint, status, button.as_slice()).is_some()
+}
+
+/// [`action_row_badged`] with any number of buttons, 8px apart
+/// (`.settings-action-row__buttons`); the index of the one clicked.
+pub fn action_row_buttons(
+    ui: &mut Ui,
+    title: &str,
+    badges: &[&str],
+    hint: &str,
+    status: Option<(&str, StatusTone)>,
+    buttons: &[RowButton<'_>],
+) -> Option<usize> {
     let theme = Theme::of(ui.ctx());
     let c = &theme.c;
     let width = ui.available_width();
     // A primary or danger label is set at 600, so its button is wider.
-    let button_w = button
-        .as_ref()
-        .map_or(0.0, |b| b.widget().natural_width(ui));
-    let gap = if button.is_some() { 16.0 } else { 0.0 };
-    let text_w = (width - button_w - gap).max(1.0);
+    let button_widths: Vec<f32> = buttons
+        .iter()
+        .map(|b| b.widget().natural_width(ui))
+        .collect();
+    // Each button with the gap before it: 16px after the text, else 8px.
+    let buttons_w = button_widths.iter().map(|w| w + 8.0).sum::<f32>()
+        + if buttons.is_empty() { 0.0 } else { 8.0 };
+    let text_w = (width - buttons_w).max(1.0);
     let title_block = Block::single(ui, title, ROW_TITLE, c.text);
     let hint_block = Block::wrapped(ui, hint, HINT, c.muted, text_w);
     let status_h = status.map_or(0.0, |(message, _)| {
@@ -1529,26 +1545,23 @@ pub fn action_row_badged(
         let at = Rect::from_min_size(pos2(rect.left(), y + 4.0), vec2(text_w, status_h - 4.0));
         ui.put(at, InlineStatus::new(Some(message), tone));
     }
-    let Some(button) = button else {
-        // `put` leaves the cursor under what it placed: back under the row.
-        ui.advance_cursor_after_rect(rect);
-        return false;
-    };
-    let at = Rect::from_min_size(
-        pos2(rect.right() - button_w, middle - 16.0),
-        vec2(button_w, 32.0),
-    );
-    let response = ui.put(
-        at,
-        button.widget().width(button_w).disabled(button.disabled),
-    );
-    if let Some(reason) = button.disabled_reason.filter(|_| button.disabled) {
-        crate::widgets::Tooltip::new(reason)
-            .on_hover_or_focus(&response, crate::widgets::tooltip::Side::Above);
+    let mut clicked = None;
+    let mut x = rect.right() - buttons_w + 16.0;
+    for (index, (button, width)) in buttons.iter().zip(&button_widths).enumerate() {
+        let at = Rect::from_min_size(pos2(x, middle - 16.0), vec2(*width, 32.0));
+        x += width + 8.0;
+        let response = ui.put(at, button.widget().width(*width).disabled(button.disabled));
+        if let Some(reason) = button.disabled_reason.filter(|_| button.disabled) {
+            crate::widgets::Tooltip::new(reason)
+                .on_hover_or_focus(&response, crate::widgets::tooltip::Side::Above);
+        }
+        if response.clicked() {
+            clicked = Some(index);
+        }
     }
     // `put` leaves the cursor under what it placed: back under the row.
     ui.advance_cursor_after_rect(rect);
-    response.clicked()
+    clicked
 }
 
 #[cfg(test)]

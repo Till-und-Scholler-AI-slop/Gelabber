@@ -45,12 +45,25 @@ export const account = defineCatalog(
       "Du kannst es hier herunterladen, sobald es bereitsteht.",
     "export.hint.building": "Wird erstellt. Das kann eine Weile dauern.",
     "export.hint.ready": "Bereit bis {date}, {size}.",
-    "export.hint.failed": "Der Export ist fehlgeschlagen.",
+    "export.hint.next":
+      "Einen neuen Export kannst du ab {date}, {time} Uhr anfordern.",
+    "export.hint.failed": "Etwas ist schiefgelaufen. Versuche es erneut.",
+    "export.hint.tooLarge":
+      "Das Archiv wäre größer als {size}. Lass deine Dateien weg und versuche es erneut.",
+    "export.hint.tooLargeWithoutFiles":
+      "Das Archiv wäre größer als {size}. Wähle weniger aus und versuche es erneut.",
     "export.request": "Export anfordern",
     "export.building": "Wird erstellt…",
     "export.download": "Herunterladen",
     "export.retry": "Erneut anfordern",
+    "export.new": "Neuer Export",
     "export.tooSoon": "Einen neuen Export kannst du {when} anfordern.",
+    "export.dialog.lead": "Wähle, was das Archiv enthält.",
+    "export.dialog.replaces": "Das bisherige Archiv wird dabei gelöscht.",
+    "export.part.account": "Konto und Profil",
+    "export.part.messages": "Nachrichten",
+    "export.part.files": "Gesendete Dateien",
+    "export.part.servers": "Eigene Server",
 
     "delete.title": "Konto löschen",
     "delete.hint":
@@ -114,12 +127,24 @@ export const account = defineCatalog(
     "export.hint.noMail": "You can download it here as soon as it is ready.",
     "export.hint.building": "Being prepared. This can take a while.",
     "export.hint.ready": "Ready until {date}, {size}.",
-    "export.hint.failed": "The export failed.",
+    "export.hint.next": "You can request a new export from {date}, {time}.",
+    "export.hint.failed": "Something went wrong. Try again.",
+    "export.hint.tooLarge":
+      "The archive would be larger than {size}. Leave out your files and try again.",
+    "export.hint.tooLargeWithoutFiles":
+      "The archive would be larger than {size}. Choose less and try again.",
     "export.request": "Request export",
     "export.building": "Being prepared…",
     "export.download": "Download",
     "export.retry": "Request again",
+    "export.new": "New export",
     "export.tooSoon": "You can request a new export {when}.",
+    "export.dialog.lead": "Choose what the archive contains.",
+    "export.dialog.replaces": "This deletes the current archive.",
+    "export.part.account": "Account and profile",
+    "export.part.messages": "Messages",
+    "export.part.files": "Files I sent",
+    "export.part.servers": "Servers I own",
 
     "delete.title": "Delete account",
     "delete.hint":

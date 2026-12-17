@@ -894,6 +894,11 @@
   font: var(--lr-type-ui);
   font-weight: 600;
 }
+.settings-action-row__buttons {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
 /* The 20px tag must not make its row taller than a row without one. */
 .settings-action-row__title .ui-badge {
   margin-block: -2px;
