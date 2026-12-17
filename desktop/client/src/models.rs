@@ -566,7 +566,7 @@ pub struct Server {
     pub member_permissions: Vec<Permission>,
     /// The level for members without their own setting for this server
     /// (GEL-203); read it through [`Server::default_level`]. A v0.20
-    /// server sends none.
+    /// server sends none (`Option`: remove in v0.22).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub default_notify_level: Option<NotificationLevel>,
     /// An operator blocked the server: it stays in the list, everything
@@ -677,7 +677,8 @@ impl Server {
     }
 
     /// The level members without their own setting for this server get
-    /// (GEL-203); "all" from a server that sends none.
+    /// (GEL-203); "all" from a v0.20 server, which sends none (remove in
+    /// v0.22).
     pub fn default_level(&self) -> NotificationLevel {
         self.default_notify_level.unwrap_or_default()
     }
