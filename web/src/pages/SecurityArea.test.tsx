@@ -314,6 +314,7 @@ describe("Sicherheit → Angemeldete Geräte", () => {
       created_at: ago(3),
       last_used_at: ago(0),
       current: true,
+      new: false,
     },
     {
       id: "00000000-0000-0000-0000-0000000000a2",
@@ -323,6 +324,7 @@ describe("Sicherheit → Angemeldete Geräte", () => {
       created_at: ago(20),
       last_used_at: ago(1),
       current: false,
+      new: false,
     },
     {
       id: "00000000-0000-0000-0000-0000000000a3",
@@ -332,6 +334,7 @@ describe("Sicherheit → Angemeldete Geräte", () => {
       created_at: ago(30),
       last_used_at: ago(12),
       current: false,
+      new: false,
     },
   ];
   const devices = (prepare?: (client: QueryClient) => void) =>
@@ -372,6 +375,19 @@ describe("Sicherheit → Angemeldete Geräte", () => {
       "Zuletzt aktiv: vor 12 Tagen",
     );
     expect(html.match(/class="ui-badge /g)).toHaveLength(1);
+  });
+
+  it("marks a device the account did not use before", () => {
+    const html = devices(
+      listed(SESSIONS.map((session, i) => ({ ...session, new: i < 2 }))),
+    );
+    const badges = (title: string) =>
+      [...row(html, title).matchAll(/class="ui-badge [^>]*>([^<]+)/g)].map(
+        (m) => m[1],
+      );
+    expect(badges("Gelabber 0.22 für Linux")).toEqual(["Dieses Gerät", "Neu"]);
+    expect(badges("Firefox 133 unter Windows")).toEqual(["Neu"]);
+    expect(badges("Gelabber für Windows")).toEqual([]);
   });
 
   it("names the action the same on its row and button, and keeps this device", () => {

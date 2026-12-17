@@ -55,6 +55,7 @@ const signedIn = (minutes: number): DeviceSession[] => [
     created_at: new Date(Date.now() - minutes * 60_000).toISOString(),
     last_used_at: new Date().toISOString(),
     current: true,
+    new: false,
   },
 ];
 

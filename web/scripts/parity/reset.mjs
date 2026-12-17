@@ -65,6 +65,8 @@ values (sha256(convert_to('parity-lena-firefox', 'UTF8')), ${lena}, now() - inte
         now() - interval '1 day', now() + interval '14 days', 'firefox', 'windows'),
        (sha256(convert_to('parity-lena-desktop', 'UTF8')), ${lena}, now() - interval '12 days',
         now() - interval '12 days', now() + interval '14 days', 'desktop', 'windows');
+-- With no device recorded, the scene's sign-in is a first one, not "Neu".
+delete from account_devices_seen where user_id in (${lena}, ${kai});
 -- A data export (say.mjs export); the trigger queues its archive key.
 delete from account_exports where user_id in (${people});
 -- Feedback (seed.mjs): Tom's problem with Lena's one reply, unread; Jonas'

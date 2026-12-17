@@ -26,6 +26,8 @@ export type DeviceSession = {
   created_at: string;
   last_used_at: string;
   current: boolean;
+  /** A device the account did not use before, for a day after its sign-in. */
+  new: boolean;
 };
 
 /** Live sessions: the current one first, then by last use. */

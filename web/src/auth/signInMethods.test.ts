@@ -91,6 +91,7 @@ describe("whether a step wants a fresh sign-in before anything is typed", () => 
     created_at: new Date(NOW - minutesAgo * 60_000).toISOString(),
     last_used_at: new Date(NOW).toISOString(),
     current,
+    new: false,
   });
 
   it("follows the age of this device's sign-in, with a minute to type", () => {
