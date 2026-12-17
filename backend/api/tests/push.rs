@@ -2790,3 +2790,74 @@ async fn an_edit_that_adds_a_mention_pushes_it_once(pool: PgPool) {
     post(&mut a, &dm, "marker").await;
     assert_eq!(browser.open(&next(&mut hits).await)["body"], "marker");
 }
+
+/// The sender hears when a request is accepted (GEL-242): a message
+/// request opens its DM, a friend request the friend list.
+#[sqlx::test]
+async fn an_accepted_request_pushes_its_sender(pool: PgPool) {
+    let World {
+        state,
+        mut a,
+        mut b,
+        server,
+        mut hits,
+        service,
+        ..
+    } = setup(pool).await;
+    let mut cara = user(&state, "c@test.example", "Cara").await;
+    let invite = a
+        .send(
+            Method::POST,
+            &format!("/api/servers/{server}/invites"),
+            Some(json!({})),
+        )
+        .await;
+    let code = invite.body["code"].as_str().unwrap();
+    let joined = cara
+        .send(Method::POST, &format!("/api/invites/{code}/join"), None)
+        .await;
+    assert_eq!(joined.status, StatusCode::OK, "{}", joined.body);
+    let browser = Browser::new(&service, "sub/cara");
+    subscribe(&mut cara, &browser).await;
+    let bob = b.user_id().to_owned();
+    let cara_id = cara.user_id().to_owned();
+
+    let request = cara
+        .send(Method::POST, "/api/dms", Some(json!({"user_id": bob})))
+        .await;
+    let request = request.body["id"].as_str().unwrap().to_owned();
+    post(&mut cara, &request, "hallo").await;
+    let r = b
+        .send(Method::POST, &format!("/api/dms/{request}/accept"), None)
+        .await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.body);
+    let payload = browser.open(&next(&mut hits).await);
+    assert_eq!(
+        payload["title"],
+        "Bob hat deine Nachrichtenanfrage angenommen"
+    );
+    assert_eq!(payload["path"], format!("/d/{request}"));
+
+    let r = cara
+        .send(
+            Method::POST,
+            "/api/friends/requests",
+            Some(json!({"user_id": bob})),
+        )
+        .await;
+    assert_eq!(r.status, StatusCode::CREATED, "{}", r.body);
+    let r = b
+        .send(
+            Method::POST,
+            &format!("/api/friends/requests/{cara_id}/accept"),
+            None,
+        )
+        .await;
+    assert_eq!(r.status, StatusCode::NO_CONTENT, "{}", r.body);
+    let payload = browser.open(&next(&mut hits).await);
+    assert_eq!(
+        payload["title"],
+        "Bob hat deine Freundschaftsanfrage angenommen"
+    );
+    assert_eq!(payload["path"], "/d/friends");
+}
