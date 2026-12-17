@@ -2,7 +2,7 @@ use crate::Client;
 use crate::http::ApiError;
 use crate::models::User;
 use crate::store::{OpState, Session, SessionEnd, State};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 /// Session check retries while the server is unreachable (`session.ts`).
 const SESSION_RETRY: [Duration; 4] = [
@@ -209,8 +209,8 @@ impl Client {
         let epoch = self.epoch();
         self.write(|s| s.ops.insert("bootstrap".into(), OpState::Pending));
         let (servers, dms, unread, settings, privacy, themes, mode) = tokio::join!(
-            http.servers(),
-            http.dms(),
+            self.read_servers(),
+            self.read_dms(),
             http.unread(),
             http.notification_settings(),
             http.notification_privacy(),
@@ -220,18 +220,11 @@ impl Client {
         let mut failure: Option<ApiError> = None;
         let current = self.write_in(epoch, |s| {
             match servers {
-                Ok(list) => {
-                    s.servers = list;
-                    s.servers_loaded = true;
-                    s.servers_fetched = Some(Instant::now());
-                }
+                Ok((read, list)) => s.show_servers(read, list),
                 Err(e) => failure = Some(e),
             }
             match dms {
-                Ok(list) => {
-                    s.dms = list;
-                    s.dms_loaded = true;
-                }
+                Ok((read, list)) => s.show_dms(read, list),
                 Err(e) => failure = failure.take().or(Some(e)),
             }
             match unread {

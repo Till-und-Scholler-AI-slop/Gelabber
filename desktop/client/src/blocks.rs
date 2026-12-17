@@ -22,10 +22,12 @@ impl Client {
     /// which a block may have cut.
     pub(crate) fn blocks_changed(&self) {
         self.load_blocks();
-        let http = self.http().clone();
-        self.run("dms_blocks", async move { http.dms().await }, |s, list| {
-            s.dms = list
-        });
+        let this = self.clone();
+        self.run(
+            "dms_blocks",
+            async move { this.read_dms().await },
+            |s, (read, list)| s.show_dms(read, list),
+        );
         self.load_friends();
         self.load_dm_requests();
     }

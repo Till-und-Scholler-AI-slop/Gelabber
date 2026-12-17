@@ -426,24 +426,15 @@ impl Client {
         self.reload_flag_counts();
         let http = self.http().clone();
         let epoch = self.epoch();
-        let (servers, dms, unread) = tokio::join!(http.servers(), http.dms(), http.unread());
+        let (servers, dms, unread) =
+            tokio::join!(self.read_servers(), self.read_dms(), http.unread());
         let mut ok = servers.is_ok() && dms.is_ok() && unread.is_ok();
         let current = self.write_in(epoch, |s| {
-            if let Ok(list) = servers {
-                let gone: Vec<Uuid> = s
-                    .server_details
-                    .keys()
-                    .filter(|id| !list.iter().any(|v| v.id == **id))
-                    .copied()
-                    .collect();
-                for id in gone {
-                    s.forget_server(id);
-                }
-                s.servers = list;
-                s.servers_fetched = Some(Instant::now());
+            if let Ok((read, list)) = servers {
+                s.show_servers(read, list);
             }
-            if let Ok(list) = dms {
-                s.dms = list;
+            if let Ok((read, list)) = dms {
+                s.show_dms(read, list);
             }
             if let Ok(rows) = unread {
                 s.replace_read_states(rows);
