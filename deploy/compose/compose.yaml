@@ -165,6 +165,8 @@ services:
       API_EXPORT_MAX_BYTES: ${API_EXPORT_MAX_BYTES:-}
       # Days after which unused accounts are deleted, at least 365; empty: never.
       API_ACCOUNT_RETENTION_DAYS: ${API_ACCOUNT_RETENTION_DAYS:-}
+      # Days a deleted account can still be restored, 0 to 365; empty: 14, 0: at once.
+      API_ACCOUNT_DELETION_GRACE_DAYS: ${API_ACCOUNT_DELETION_GRACE_DAYS:-}
       # Minimum age registration asks to confirm, 1 to 99; empty: none.
       API_MIN_AGE: ${API_MIN_AGE:-}
     expose:

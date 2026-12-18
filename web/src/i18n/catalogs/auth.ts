@@ -47,6 +47,7 @@ export const auth = defineCatalog(
     "error.accountDisabled": "Dieses Konto ist gesperrt.",
     "error.accountDeactivated": "Dieses Konto ist deaktiviert.",
     "error.userDeactivated": "Dieses Konto ist deaktiviert.",
+    "error.peerDeleted": "Dieses Konto wurde gelöscht.",
     "error.serverBlocked": "Dieser Server wurde vom Betreiber gesperrt.",
     "error.oidcUnavailable":
       "Die Anmeldung beim Anbieter ist gerade nicht erreichbar. Bitte später noch einmal versuchen.",
@@ -309,13 +310,21 @@ export const auth = defineCatalog(
     "login.passwordChanged":
       "Dein Passwort wurde geändert. Melde dich mit dem neuen Passwort an.",
     "login.accountDisabled": "Dein Konto wurde vom Betreiber gesperrt.",
-    "login.accountDeleted": "Dein Konto wurde gelöscht.",
+    // Also another tab's or device's deletion, which may still wait (GEL-291).
+    "login.accountDeleted":
+      "Dein Konto wird gelöscht. Solange die Frist läuft, stellst du es wieder her, indem du dich anmeldest.",
     "notice.deactivated":
       "Dein Konto ist deaktiviert. Melde dich an, um es wiederherzustellen.",
-    // The dialog after a sign-in of a deactivated account (GEL-287).
+    "notice.deletionScheduled":
+      "Dein Konto wird am {date} gelöscht. Melde dich vorher an, um es wiederherzustellen.",
+    // The dialog after a sign-in of a deactivated account (GEL-287), or of
+    // one whose deletion waits (GEL-291).
     "restore.title": "Dein Konto ist deaktiviert",
     "restore.lead":
       "Stelle es wieder her, um Gelabber weiter zu nutzen. Danach ist alles wie vorher.",
+    "restore.deletionTitle": "Dein Konto wird gelöscht",
+    "restore.deletionLead":
+      "Am {date} wird es endgültig gelöscht. Stellst du es jetzt wieder her, ist alles wie vorher.",
     "restore.submit": "Konto wiederherstellen",
     "restore.cancel": "Abbrechen",
     "login.title": "Anmelden",
@@ -540,6 +549,7 @@ export const auth = defineCatalog(
     "error.accountDisabled": "This account has been disabled.",
     "error.accountDeactivated": "This account is deactivated.",
     "error.userDeactivated": "This account is deactivated.",
+    "error.peerDeleted": "This account was deleted.",
     "error.serverBlocked": "This server has been blocked by the operator.",
     "error.oidcUnavailable":
       "Sign-in through the provider isn’t reachable right now. Please try again later.",
@@ -774,11 +784,17 @@ export const auth = defineCatalog(
     "login.passwordChanged":
       "Your password was changed. Sign in with the new password.",
     "login.accountDisabled": "The operator has disabled your account.",
-    "login.accountDeleted": "Your account has been deleted.",
+    "login.accountDeleted":
+      "Your account is being deleted. While the grace period runs, signing in restores it.",
     "notice.deactivated": "Your account is deactivated. Sign in to restore it.",
+    "notice.deletionScheduled":
+      "Your account will be deleted on {date}. Sign in before then to restore it.",
     "restore.title": "Your account is deactivated",
     "restore.lead":
       "Restore it to use Gelabber again. Everything will be as before.",
+    "restore.deletionTitle": "Your account is scheduled for deletion",
+    "restore.deletionLead":
+      "It will be deleted for good on {date}. Restore it now and everything will be as before.",
     "restore.submit": "Restore account",
     "restore.cancel": "Cancel",
     "login.title": "Sign in",

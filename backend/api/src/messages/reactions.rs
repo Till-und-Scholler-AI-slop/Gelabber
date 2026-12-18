@@ -306,6 +306,7 @@ async fn notify(
             id: reactor,
             name: heard.name,
             avatar_url: heard.avatar_url,
+            deleted: false,
         },
         others: heard.others,
         excerpt: crate::push::excerpt(state, message, heard.server, heard.locale).await?,

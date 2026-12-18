@@ -162,7 +162,9 @@ async fn each_join_path_records_its_source(pool: PgPool) {
 /// from the moment they delete it, and the purge leaves the entry intact.
 #[sqlx::test]
 async fn a_deleted_inviter_leaves_the_code_without_a_name(pool: PgPool) {
-    let state = state(pool);
+    // Without a grace period (GEL-291): phase one runs at once.
+    let mut state = state(pool);
+    state.account_deletion_grace_days = 0;
     let mut ada = registered(&state, "ada@example.test", "Ada").await;
     let mut bob = registered(&state, "bob@example.test", "Bob").await;
     let mut cara = registered(&state, "cara@example.test", "Cara").await;
@@ -194,12 +196,12 @@ async fn a_deleted_inviter_leaves_the_code_without_a_name(pool: PgPool) {
     assert_eq!(entry(&list, id_of(&cara)), &gone, "{list}");
 
     deletion::purge_pending(&state).await.unwrap();
-    let left: bool = sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM users WHERE id = $1)")
+    let purged: bool = sqlx::query_scalar("SELECT purged_at IS NOT NULL FROM users WHERE id = $1")
         .bind(bob_id)
         .fetch_one(&state.db)
         .await
         .unwrap();
-    assert!(!left, "Bob's account was not purged");
+    assert!(purged, "Bob's account was not purged");
     let list = joins_ok(&mut ada, server).await;
     assert_eq!(entry(&list, id_of(&cara)), &gone, "{list}");
 }

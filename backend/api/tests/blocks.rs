@@ -938,7 +938,10 @@ async fn mentions_from_someone_blocked_do_not_count(pool: PgPool) {
 
 #[sqlx::test]
 async fn account_deletion_takes_its_blocks_both_ways(pool: PgPool) {
-    let mut w = world(common::state(pool.clone())).await;
+    // Without a grace period (GEL-291): phase one runs at once.
+    let mut state = common::state(pool.clone());
+    state.account_deletion_grace_days = 0;
+    let mut w = world(state).await;
     let bob = w.bob.user_id().to_owned();
     let ada = w.ada.user_id().to_owned();
     block(&mut w.ada, &bob).await;

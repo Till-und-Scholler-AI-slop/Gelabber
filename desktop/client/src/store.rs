@@ -441,6 +441,9 @@ pub struct State {
     /// The account was deleted or deactivated from here ("Dein Konto wurde
     /// gelöscht." on the login page).
     pub account_closed: Option<AccountClosed>,
+    /// When the deletion from here is carried out (GEL-291); until then
+    /// signing in restores the account. `None` once it went at once.
+    pub deletion_due: Option<crate::models::Timestamp>,
     /// When the server list and each server's detail were last fetched
     /// (or a background refetch began), for the stale refetch.
     pub(crate) servers_fetched: Option<Instant>,

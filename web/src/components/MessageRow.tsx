@@ -83,6 +83,7 @@ import {
   FlagsToModerators,
   JumpTo,
 } from "./messagePaneContext.ts";
+import { personName } from "./personName.ts";
 import { RoleName } from "./RoleDot.tsx";
 import { copyLink } from "./copyLink.ts";
 import { openReport } from "../reports/reportTarget.ts";
@@ -230,6 +231,7 @@ function MessageRowContent({
   const id = useId();
   const whoId = `${id}who`;
   const authorColor = useContext(AuthorColors).get(message.author.id) ?? null;
+  const authorName = personName(message.author);
   const textId = `${id}text`;
   const whenId = `${id}when`;
   const editOpener = useRef<HTMLElement | null>(null);
@@ -364,6 +366,7 @@ function MessageRowContent({
   const canBanAuthor =
     banAuthor !== null &&
     canReport &&
+    !message.author.deleted &&
     !members.some((member) => member.id === message.author.id);
   const reply = asReply(message.reply);
   const [reactionSlot, setReactionSlot] = useState<HTMLSpanElement | null>(
@@ -405,7 +408,7 @@ function MessageRowContent({
                 openReport({
                   kind: "flag",
                   id: message.id,
-                  author: { id: message.author.id, name: message.author.name },
+                  author: { id: message.author.id, name: authorName },
                   excerpt:
                     fromWire(message.content, members, roles) ||
                     message.attachments.map((file) => file.filename).join(", "),
@@ -416,7 +419,7 @@ function MessageRowContent({
                 openReport({
                   kind: "message",
                   id: message.id,
-                  author: { id: message.author.id, name: message.author.name },
+                  author: { id: message.author.id, name: authorName },
                 })
             : undefined,
           banAuthor: canBanAuthor
@@ -588,7 +591,7 @@ function MessageRowContent({
       open={menu !== null}
       onClose={() => setMenu(null)}
       anchor={menu === "row" ? rowRef : moreButton}
-      author={message.author.name}
+      author={authorName}
       actions={menuActions}
       mine={myReactions}
     />
@@ -639,7 +642,7 @@ function MessageRowContent({
         </span>
         <div className="min-w-0 flex-1">
           <span id={whoId} className="sr-only">
-            {message.author.name}, {when}
+            {authorName}, {when}
           </span>
           {message.content && !linkOnly ? (
             <div id={textId} className="lr-message-text">
@@ -702,7 +705,7 @@ function MessageRowContent({
         {reply ? <ReplyHeader reply={reply} /> : null}
         <div className="flex flex-wrap items-baseline gap-2">
           <span id={whoId} className="lr-message-author">
-            <RoleName color={authorColor}>{message.author.name}</RoleName>
+            <RoleName color={authorColor}>{authorName}</RoleName>
           </span>
           <span id={whenId} className="contents">
             {status ?? (
@@ -939,10 +942,13 @@ function ReplyHeader({ reply }: { reply: Reply }) {
       type="button"
       className="lr-reply-header"
       onClick={() => jumpTo(reply.id)}
-      aria-label={t("row.replyLabel", { name: reply.author.name, summary })}
+      aria-label={t("row.replyLabel", {
+        name: personName(reply.author),
+        summary,
+      })}
     >
       <ReplyIcon size={13} />
-      <span className="lr-reply-author">{reply.author.name}</span>
+      <span className="lr-reply-author">{personName(reply.author)}</span>
       <span className="lr-reply-excerpt">
         {summary}
         {reply.excerpt && (reply.has_attachment || reply.has_gif) ? (

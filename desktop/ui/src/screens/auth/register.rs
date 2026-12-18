@@ -57,7 +57,7 @@ pub struct State {
     asked: bool,
     /// A provider sign-in that found a deactivated account, held back
     /// while the page asks whether to restore it (GEL-287).
-    restore: Option<oidc::Restart>,
+    restore: Option<(oidc::Restart, restore::Refused)>,
 }
 
 const ORDER: [&str; 6] = [
@@ -137,13 +137,13 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx, s: &mut State) {
     if s.provider.poll(ui, app, &mut s.errors, &ORDER) {
         return;
     }
-    if let Some(restart) = s.provider.take_deactivated() {
-        s.restore = Some(restart);
+    if let Some(deactivated) = s.provider.take_deactivated() {
+        s.restore = Some(deactivated);
     }
-    if s.restore.is_some() {
-        match restore::dialog(ui.ctx()) {
+    if let Some((_, refused)) = &s.restore {
+        match restore::dialog(ui.ctx(), *refused) {
             Some(restore::Answer::Restore) => {
-                if let Some(restart) = s.restore.take() {
+                if let Some((restart, _)) = s.restore.take() {
                     s.provider.restart(ui.ctx(), app.client, restart);
                 }
             }

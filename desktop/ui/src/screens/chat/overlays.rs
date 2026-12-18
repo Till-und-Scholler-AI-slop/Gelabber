@@ -327,14 +327,14 @@ pub(super) fn overlays(
                     chat.requests.push(super::ChatRequest::Report {
                         message: id,
                         author: message.author.id,
-                        name: message.author.name.clone(),
+                        name: message.author.shown_name().to_owned(),
                     });
                 }
                 MenuChoice::Entry(MenuEntry::Flag) => {
                     let text = mentions::from_wire(&message.content, &conv.members);
                     chat.requests.push(super::ChatRequest::Flag {
                         message: id,
-                        name: message.author.name.clone(),
+                        name: message.author.shown_name().to_owned(),
                         excerpt: gelabber_client::store::excerpt(&text),
                     });
                 }
@@ -345,7 +345,7 @@ pub(super) fn overlays(
                             crate::screens::shell::overlays::Question::ban(
                                 server,
                                 message.author.id,
-                                &message.author.name,
+                                message.author.shown_name(),
                             ),
                         );
                     }
@@ -366,7 +366,7 @@ pub(super) fn overlays(
     if let Some(id) = pane.confirm_delete {
         let author = client.with_state(|s| {
             s.find_message(id)
-                .map(|m| (m.author.id, m.author.name.clone()))
+                .map(|m| (m.author.id, m.author.shown_name().to_owned()))
         });
         match author {
             None => pane.confirm_delete = None,

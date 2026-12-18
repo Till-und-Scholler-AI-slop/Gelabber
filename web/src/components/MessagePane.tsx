@@ -69,6 +69,7 @@ import { asGif } from "../messages/types.ts";
 import { gifBox } from "../gifs/api.ts";
 import { Avatar } from "./Avatar.tsx";
 import { confirmAction } from "./confirm.ts";
+import { personName } from "./personName.ts";
 import { ImageLightbox, type LightboxImage } from "./ImageLightbox.tsx";
 import { picturesHeight } from "./imageBox.ts";
 import {
@@ -188,7 +189,7 @@ export function MessagePane({
   /** The bell in the header: notification settings of this conversation. */
   notify?: NotificationTarget;
   /** A DM's other person, shown where its history begins. */
-  peer?: { name: string; avatar_url: string | null };
+  peer?: { name: string; avatar_url: string | null; deleted?: boolean };
   /** Under the line where a server channel's history begins (GEL-103):
    * whom it is for and the next step; `empty` while it has no messages. */
   start?: (empty: boolean) => ReactNode;
@@ -1266,7 +1267,9 @@ function confirmDelete(message: Message, meId: string | undefined) {
   return confirmAction({
     title: own
       ? translate(chat, "delete.titleOwn")
-      : translate(chat, "delete.titleOther", { name: message.author.name }),
+      : translate(chat, "delete.titleOther", {
+          name: personName(message.author),
+        }),
     message: translate(chat, "delete.message"),
     confirmLabel: translate(common, "delete"),
   });
@@ -1283,7 +1286,7 @@ function HistoryStart({
   mention: "#" | "@";
   voice: boolean;
   channelName: string;
-  peer?: { name: string; avatar_url: string | null };
+  peer?: { name: string; avatar_url: string | null; deleted?: boolean };
   /** A server channel's own lines, under the start line. */
   children?: ReactNode;
 }) {
@@ -1294,7 +1297,7 @@ function HistoryStart({
         {peer ? (
           <Avatar name={peer.name} url={peer.avatar_url} size="lg" decorative />
         ) : null}
-        <h2>{peer?.name ?? channelName}</h2>
+        <h2>{peer ? personName(peer) : channelName}</h2>
         <p>{t("list.startOfDm")}</p>
       </div>
     );

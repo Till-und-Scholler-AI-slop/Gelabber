@@ -22,7 +22,7 @@ macro_rules! message_columns {
     ($n:literal) => {
         concat!(
             "m.id, m.channel_id, m.author_id, u.name AS author_name, \
-             u.avatar_url AS author_avatar_url, \
+             u.avatar_url AS author_avatar_url, u.deleted_at IS NOT NULL AS author_deleted, \
              CASE WHEN m.author_id = $", $n, " THEN COALESCE(m.sender_only_content, m.content) \
                   ELSE m.content END AS content, \
              m.created_at, \
@@ -104,6 +104,10 @@ pub struct Author {
     pub id: Uuid,
     pub name: String,
     pub avatar_url: Option<String>,
+    /// The author deleted their account (GEL-291): `name` is empty and the
+    /// clients show a deleted user. Absent otherwise.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub deleted: bool,
 }
 
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]
@@ -193,6 +197,7 @@ struct MessageRow {
     author_id: Uuid,
     author_name: String,
     author_avatar_url: Option<String>,
+    author_deleted: bool,
     content: String,
     created_at: DateTime<Utc>,
     edited_at: Option<DateTime<Utc>>,
@@ -224,6 +229,7 @@ impl From<MessageRow> for Message {
                 id: row.author_id,
                 name: row.author_name,
                 avatar_url: row.author_avatar_url,
+                deleted: row.author_deleted,
             },
             content: row.content,
             created_at: row.created_at,
@@ -312,6 +318,7 @@ impl MessageInsert {
                 id: user.id,
                 name: user.name.clone(),
                 avatar_url: user.avatar_url.clone(),
+                deleted: false,
             },
             content: self.content,
             created_at: self.created_at,

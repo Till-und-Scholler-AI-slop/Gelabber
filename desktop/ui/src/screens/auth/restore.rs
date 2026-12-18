@@ -1,10 +1,12 @@
 //! The question a sign-in of a deactivated account asks (GEL-287):
 //! "Konto wiederherstellen" sends the same sign-in again with `restore`,
 //! "Abbrechen" sends nothing and the account stays deactivated. Each page
-//! keeps the sign-in to send again while the question is open.
+//! keeps the sign-in to send again while the question is open. An account
+//! its owner deleted waits deactivated for its deletion (GEL-291): the
+//! question names the day.
 
 use egui::Vec2;
-use gelabber_client::ApiError;
+use gelabber_client::{ApiError, Timestamp};
 use gelabber_i18n::auth;
 
 use crate::theme::Theme;
@@ -17,22 +19,38 @@ pub enum Answer {
     Cancel,
 }
 
-/// Whether `error` refused a deactivated account's sign-in.
-pub fn refused(error: &ApiError) -> bool {
-    error.code() == "account_deactivated"
+/// A deactivated account's refusal of a sign-in.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Refused {
+    /// When its deletion is due (GEL-291); `None` for a deactivation alone.
+    pub deletion: Option<Timestamp>,
+}
+
+/// The refusal of a deactivated account's sign-in in `error`, if it is one.
+pub fn refused(error: &ApiError) -> Option<Refused> {
+    (error.code() == "account_deactivated").then(|| Refused {
+        deletion: error.deletion_due(),
+    })
 }
 
 /// The dialog, drawn while a page keeps a sign-in to send again; the
 /// answer once given. Esc and the close button cancel.
-pub fn dialog(ctx: &egui::Context) -> Option<Answer> {
-    let output = Modal::new("restore-account", auth::restore_title()).show(
+pub fn dialog(ctx: &egui::Context, refused: Refused) -> Option<Answer> {
+    let (title, lead) = match refused.deletion {
+        Some(due) => (
+            auth::restore_deletion_title(),
+            auth::restore_deletion_lead(&crate::rules::format_day(due)),
+        ),
+        None => (auth::restore_title(), auth::restore_lead().to_owned()),
+    };
+    let output = Modal::new("restore-account", title).show(
         ctx,
         |ui| {
             let theme = Theme::of(ui.ctx());
             let width = ui.available_width();
             crate::screens::settings::controls::paragraph(
                 ui,
-                auth::restore_lead(),
+                &lead,
                 crate::screens::settings::controls::HINT,
                 theme.c.muted,
                 width,

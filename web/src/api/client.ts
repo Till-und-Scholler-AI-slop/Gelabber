@@ -79,6 +79,9 @@ export type ApiErrorCode =
   /** The person asked for (a DM, a friend request, a server's new owner)
    * deactivated their account (GEL-287). */
   | "user_deactivated"
+  /** The other person of a DM deleted their account (GEL-291): the
+   * conversation stays readable and takes nothing new. */
+  | "peer_deleted"
   | "server_blocked"
   | "oidc_unavailable"
   | "oidc_email_unverified"
@@ -541,6 +544,7 @@ const KNOWN_CODES: ReadonlySet<string> = new Set<ApiErrorCode>([
   "account_disabled",
   "account_deactivated",
   "user_deactivated",
+  "peer_deleted",
   "server_blocked",
   "oidc_unavailable",
   "oidc_email_unverified",

@@ -9,6 +9,7 @@ import { translate } from "../i18n/catalog.ts";
 import { shell } from "../i18n/catalogs/shell.ts";
 import { presenceOf, type PresenceMap } from "../ws/live.ts";
 import type { PresenceStatus } from "../ws/protocol.ts";
+import { personName } from "./personName.ts";
 
 export type SwitchTarget =
   | { kind: "server"; serverId: string }
@@ -71,7 +72,7 @@ export function switchEntries({
     entries.push({
       id: `dm:${dm.id}`,
       kind: "dm",
-      label: dm.peer.name,
+      label: personName(dm.peer),
       detail: translate(shell, "switcher.dmDetail"),
       target: { kind: "dm", channelId: dm.id },
       badge: badges.get(dm.id) ?? NO_BADGE,

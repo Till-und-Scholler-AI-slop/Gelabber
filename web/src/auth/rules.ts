@@ -647,6 +647,8 @@ export function errorMessage(code: ApiErrorCode): string {
       return translate(auth, "error.accountDeactivated");
     case "user_deactivated":
       return translate(auth, "error.userDeactivated");
+    case "peer_deleted":
+      return translate(auth, "error.peerDeleted");
     case "server_blocked":
       return translate(auth, "error.serverBlocked");
     case "oidc_unavailable":

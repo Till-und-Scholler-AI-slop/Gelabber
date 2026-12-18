@@ -138,8 +138,17 @@ pub enum Mail {
         at: chrono::DateTime<chrono::Utc>,
     },
     /// The account was deleted and its data is gone (#519); sent to the
-    /// address it had, in the language it had.
-    AccountDeleted,
+    /// address it had, in the language it had. `kept_messages`: its
+    /// messages in servers stayed for the others, without its name (GEL-291).
+    AccountDeleted {
+        kept_messages: bool,
+    },
+    /// Its owner deleted the account, which goes at `due` unless they sign
+    /// in and restore it (GEL-291). Sent at once; it links to the sign-in
+    /// page and carries no token.
+    AccountDeletionScheduled {
+        due: chrono::DateTime<chrono::Utc>,
+    },
     /// The account's data export is ready to download until `expires_at`
     /// (#519). It links to the settings page and carries no token: the
     /// download needs the account's session.
@@ -438,7 +447,8 @@ impl Mail {
             Self::BetaInvitation { .. } => "beta_invitation",
             Self::ProviderConnected { .. } => "provider_connected",
             Self::NewSignIn { .. } => "new_sign_in",
-            Self::AccountDeleted => "account_deleted",
+            Self::AccountDeleted { .. } => "account_deleted",
+            Self::AccountDeletionScheduled { .. } => "account_deletion_scheduled",
             Self::ExportReady { .. } => "export_ready",
             Self::RetentionWarning { .. } => "retention_warning",
             Self::FeedbackConfirm { .. } => "feedback_confirm",

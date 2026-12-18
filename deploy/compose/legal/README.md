@@ -31,7 +31,13 @@ writes their own. `.gitignore` keeps `*.html` in this folder out of commits.
   published.
 
 **Your privacy text** has to say how long account data is kept. By default
-an account stays until its owner or an operator deletes it. With
+an account stays until its owner or an operator deletes it. A person who
+deletes their own account can restore it for 14 days
+(`API_ACCOUNT_DELETION_GRACE_DAYS`, `0` deletes at once); only then is it
+removed. They choose whether their messages stay for the others without
+their name or are deleted, and in a direct message the other person keeps
+their own messages. A text that promises everything is deleted at once is
+wrong from v0.22 on; name the period and both choices. With
 `API_ACCOUNT_RETENTION_DAYS` set in `.env`, an account nobody signed in to or
 used for that many days is deleted, after warning mails 30 and 7 days before
 (without account mail, operators see it in Betrieb instead). Name the period

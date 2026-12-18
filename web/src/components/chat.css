@@ -37,7 +37,8 @@
   color: inherit;
   text-align: left;
 }
-.dm-peer-button:hover {
+/* A deleted peer (GEL-291) has no profile to open: no hover either. */
+button.dm-peer-button:hover {
   background: var(--lr-hover);
 }
 /* The conversation search field (#377): typing filters the history in

@@ -7,6 +7,7 @@ import { afterSignIn } from "../auth/codeStep.ts";
 import { confirmationHelpReason } from "../auth/confirmationHelp.ts";
 import { useAccountMailStatus } from "../auth/mail.ts";
 import { isInviteRedirect, savePendingRedirect } from "../auth/redirect.ts";
+import { deactivationOf, type Deactivation } from "../auth/restore.ts";
 import {
   fieldMessage,
   oidcErrorMessage,
@@ -34,6 +35,7 @@ import { PasswordField } from "../components/ui/PasswordField.tsx";
 import { useT } from "../i18n/catalog.ts";
 import { auth } from "../i18n/catalogs/auth.ts";
 import { KeyIcon } from "../components/Icons.tsx";
+import { formatDate } from "../i18n/format.ts";
 import { DesktopAppDisclosure } from "../pwa/DesktopApp.tsx";
 import { InstallDisclosure } from "../pwa/InstallApp.tsx";
 import { installHintUseful, useInstallation } from "../pwa/install.ts";
@@ -53,14 +55,17 @@ const REASON_TEXT = {
 
 /**
  * A sign-in the API refused because its owner deactivated the account
- * (GEL-287), kept while the page asks whether to restore it: the password
- * sign-in as it was sent, the provider whose sign-in came back with
+ * (GEL-287) or deleted it, the deletion still waiting (GEL-291), kept while
+ * the page asks whether to restore it: the password sign-in as it was sent,
+ * the provider whose sign-in came back with
  * `oidc_error=account_deactivated`, or a passkey, which is asked again.
  */
-type RefusedSignIn =
+type RefusedSignIn = (
   | ({ kind: "password" } & PasswordSignIn)
   | { kind: "provider"; provider: string }
-  | { kind: "passkey" };
+  | { kind: "passkey" }
+) &
+  Deactivation;
 
 type PasswordSignIn = { email: string; password: string };
 
@@ -73,6 +78,7 @@ export function LoginPage() {
     email: carriedEmail,
     oidc_error: oidcError,
     provider: refusedProvider,
+    until,
   } = useSearch({ from: "/auth/login" });
   // A provider that refused an unconfirmed account names its address.
   const [email, setEmail] = useState(carriedEmail ?? "");
@@ -91,7 +97,7 @@ export function LoginPage() {
   const help = confirmationHelpReason(refusal, oidcError, accountMail);
   const [deactivated, setDeactivated] = useState<RefusedSignIn | null>(() =>
     oidcError === "account_deactivated" && refusedProvider
-      ? { kind: "provider", provider: refusedProvider }
+      ? { kind: "provider", provider: refusedProvider, until: until ?? null }
       : null,
   );
 
@@ -104,11 +110,13 @@ export function LoginPage() {
       void navigate({ href: afterSignIn(signedIn, redirect), replace: true });
     },
     onError: (error, sent) => {
-      if (error instanceof ApiError && error.code === "account_deactivated") {
+      const deactivation = deactivationOf(error);
+      if (deactivation) {
         setDeactivated({
           kind: "password",
           email: sent.email,
           password: sent.password,
+          ...deactivation,
         });
         return;
       }
@@ -134,8 +142,9 @@ export function LoginPage() {
       signInWithPasskey(undefined, { restore }),
     onSuccess: () => void navigate({ href: redirect ?? "/", replace: true }),
     onError: (error) => {
-      if (error instanceof ApiError && error.code === "account_deactivated") {
-        setDeactivated({ kind: "passkey" });
+      const deactivation = deactivationOf(error);
+      if (deactivation) {
+        setDeactivated({ kind: "passkey", ...deactivation });
         return;
       }
       setDeactivated(null);
@@ -191,7 +200,9 @@ export function LoginPage() {
       {invited ? <InviteContextBanner /> : null}
       {reason ? (
         <p role="status" className="auth-banner">
-          {t(REASON_TEXT[reason])}
+          {reason === "deleted" && until
+            ? t("notice.deletionScheduled", { date: formatDate(until) })
+            : t(REASON_TEXT[reason])}
         </p>
       ) : null}
       <h1>{t("login.title")}</h1>

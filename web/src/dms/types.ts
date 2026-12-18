@@ -2,8 +2,12 @@
 
 export type DmPeer = {
   id: string;
+  /** Empty for a deleted account. */
   name: string;
   avatar_url: string | null;
+  /** The account was deleted (GEL-291): the DM stays readable and takes
+   * nothing new. Absent otherwise. */
+  deleted?: boolean;
 };
 
 /** A 1:1 DM as the signed-in user sees it. `peer` is the other person. */

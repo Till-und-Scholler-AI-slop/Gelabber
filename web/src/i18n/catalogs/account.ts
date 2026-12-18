@@ -86,10 +86,24 @@ export const account = defineCatalog(
       one: "{count} Mitglied",
       other: "{count} Mitglieder",
     },
-    "delete.owned.settings": "Servereinstellungen",
+    "delete.owned.typeName": "Name des Servers zur Bestätigung",
+    "delete.owned.nameWrong":
+      "Der Name stimmt nicht mit dem des Servers überein.",
     "delete.confirm.title": "Konto endgültig löschen?",
     "delete.confirm.lead":
-      "Deine Nachrichten, Dateien, Direktnachrichten und Reaktionen werden gelöscht. Du verlässt alle Server. Das lässt sich nicht rückgängig machen.",
+      "Wenn dein Konto gelöscht ist, verlässt du alle Server, und deine Freundschaften, Dateien und Reaktionen werden entfernt. Deine Nachrichten bleiben ohne deinen Namen oder werden gelöscht, je nachdem, was du unten wählst. Wer mit dir Direktnachrichten geschrieben hat, behält seine eigenen Nachrichten.",
+    // GEL-291: the operator's grace period, or none.
+    "delete.confirm.grace": {
+      one: "Einen Tag lang, bis zum {date}, ist dein Konto nur deaktiviert und alles bleibt erhalten. Meldest du dich vorher an, stellst du es wieder her.",
+      other:
+        "{count} Tage lang, bis zum {date}, ist dein Konto nur deaktiviert und alles bleibt erhalten. Meldest du dich vorher an, stellst du es wieder her.",
+    },
+    "delete.confirm.now":
+      "Dein Konto wird sofort gelöscht. Das lässt sich nicht rückgängig machen.",
+    "delete.messages.legend": "Deine Nachrichten",
+    "delete.messages.keep":
+      "Meine Nachrichten für andere behalten, ohne meinen Namen",
+    "delete.messages.delete": "Meine Nachrichten auch löschen",
     "delete.confirm.exportHint":
       "Exportiere deine Daten vorher, wenn du sie behalten willst.",
     "delete.password": "Passwort",
@@ -178,10 +192,21 @@ export const account = defineCatalog(
       one: "{count} member",
       other: "{count} members",
     },
-    "delete.owned.settings": "Server settings",
+    "delete.owned.typeName": "Server name to confirm",
+    "delete.owned.nameWrong": "That is not the server’s name.",
     "delete.confirm.title": "Delete your account for good?",
     "delete.confirm.lead":
-      "Your messages, files, direct messages and reactions will be deleted. You will leave every server. This cannot be undone.",
+      "Once your account is deleted, you leave every server, and your friends, files and reactions are removed. Your messages stay without your name or are deleted, as you choose below. People you wrote direct messages with keep their own messages.",
+    "delete.confirm.grace": {
+      one: "For one day, until {date}, your account is only deactivated and everything stays. Sign in before then to restore it.",
+      other:
+        "For {count} days, until {date}, your account is only deactivated and everything stays. Sign in before then to restore it.",
+    },
+    "delete.confirm.now":
+      "Your account is deleted right away. This cannot be undone.",
+    "delete.messages.legend": "Your messages",
+    "delete.messages.keep": "Keep my messages for others, without my name",
+    "delete.messages.delete": "Delete my messages too",
     "delete.confirm.exportHint":
       "Export your data first if you want to keep it.",
     "delete.password": "Password",

@@ -177,7 +177,7 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx, rect: Rect, active: Option<Uuid>) {
                     ui.scroll_to_rect(row, None);
                 }
                 let response = common::click_stop(ui, row, item, stop);
-                let owner = || Owner::Dm(dm.id, dm.peer.name.clone());
+                let owner = || Owner::Dm(dm.id, dm.peer.shown_name().to_owned());
                 if response.secondary_clicked() || row_menu::menu_key(ui, &response) {
                     row_menu::open(ui.ctx(), owner(), row, Some(item));
                 }
@@ -212,7 +212,7 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx, rect: Rect, active: Option<Uuid>) {
                     egui::WidgetInfo::labeled(
                         egui::Role::Link,
                         true,
-                        common::with_unread(&dm.peer.name, badge),
+                        common::with_unread(dm.peer.shown_name(), badge),
                     )
                 });
                 let unread = badge.count > 0 || badge.dot;
@@ -228,13 +228,16 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx, rect: Rect, active: Option<Uuid>) {
                     ui,
                     app.images,
                     avatar,
-                    &dm.peer.name,
+                    dm.peer.shown_name(),
                     dm.peer.avatar_url.as_deref(),
                     12.0,
                     fade,
                     under,
                 );
-                common::presence_dot(ui.painter(), &theme, avatar, common::presence(presence));
+                // A deleted account (GEL-291) is never online.
+                if !dm.peer.deleted {
+                    common::presence_dot(ui.painter(), &theme, avatar, common::presence(presence));
+                }
                 let mut right = row.right() - 10.0;
                 if badge.count > 0 {
                     let r = count_badge(
@@ -280,7 +283,7 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx, rect: Rect, active: Option<Uuid>) {
                 let left = avatar.right() + 10.0;
                 let name = line(
                     ui,
-                    &dm.peer.name,
+                    dm.peer.shown_name(),
                     style,
                     mix(under, color, fade.into()),
                     right - left,
@@ -302,7 +305,7 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx, rect: Rect, active: Option<Uuid>) {
                     );
                     let more_stop =
                         roved.is_stop(i, 1) && within || ui.memory(|m| m.has_focus(more_id));
-                    let label = shell::channel_actions_label(&dm.peer.name);
+                    let label = shell::channel_actions_label(dm.peer.shown_name());
                     let pressed = super::channel_sidebar::shell_icon_button_stop(
                         ui,
                         more,

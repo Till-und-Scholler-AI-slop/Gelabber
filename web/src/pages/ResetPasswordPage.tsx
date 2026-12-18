@@ -6,6 +6,7 @@ import { ApiError } from "../api/client.ts";
 import { afterSignIn, asksForCode } from "../auth/codeStep.ts";
 import { useLinkToken } from "../auth/mail.ts";
 import { takePendingRedirect } from "../auth/redirect.ts";
+import { deactivationOf, type Deactivation } from "../auth/restore.ts";
 import { PASSWORD_MIN, fieldMessage, validatePassword } from "../auth/rules.ts";
 import { resetPassword } from "../auth/session.ts";
 import { SECURITY_PATH } from "../auth/signInMethods.ts";
@@ -28,7 +29,9 @@ export function ResetPasswordPage() {
   // The new password of a reset refused for a deactivated account
   // (GEL-287); the link still holds, and the same reset goes again with
   // `restore`.
-  const [deactivated, setDeactivated] = useState<string | null>(null);
+  const [deactivated, setDeactivated] = useState<
+    ({ password: string } & Deactivation) | null
+  >(null);
   const form = useRef<HTMLFormElement>(null);
   const { errors, clearField, setFields, fromError, cooldown } =
     useFormErrors(form);
@@ -56,8 +59,9 @@ export function ResetPasswordPage() {
       });
     },
     onError: (error, sent) => {
-      if (error instanceof ApiError && error.code === "account_deactivated") {
-        setDeactivated(sent.password);
+      const deactivation = deactivationOf(error);
+      if (deactivation) {
+        setDeactivated({ password: sent.password, ...deactivation });
         return;
       }
       setDeactivated(null);
@@ -112,7 +116,9 @@ export function ResetPasswordPage() {
       <RestoreAccountDialog
         refused={deactivated}
         pending={mutation.isPending}
-        onRestore={(sent) => mutation.mutate({ password: sent, restore: true })}
+        onRestore={(sent) =>
+          mutation.mutate({ password: sent.password, restore: true })
+        }
         onCancel={() => setDeactivated(null)}
       />
     </section>

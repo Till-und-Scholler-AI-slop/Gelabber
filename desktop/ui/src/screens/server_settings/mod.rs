@@ -11,7 +11,7 @@ mod members;
 mod prune;
 pub(crate) mod roles;
 mod safety;
-mod transfer;
+pub(crate) mod transfer;
 
 use std::collections::HashMap;
 use std::sync::Arc;

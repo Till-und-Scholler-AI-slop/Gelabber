@@ -117,6 +117,9 @@ pub const API_EXPORT_MAX_BYTES: &str = "API_EXPORT_MAX_BYTES";
 /// Days after which an unused account is deleted (`account::retention`);
 /// unset: never.
 pub const API_ACCOUNT_RETENTION_DAYS: &str = "API_ACCOUNT_RETENTION_DAYS";
+/// Days between a person deleting their account and its purge
+/// (`account::deletion`, GEL-291); `0` deletes it at once.
+pub const API_ACCOUNT_DELETION_GRACE_DAYS: &str = "API_ACCOUNT_DELETION_GRACE_DAYS";
 /// The age a new account must confirm it has reached (GEL-251); unset:
 /// nothing is asked.
 pub const API_MIN_AGE: &str = "API_MIN_AGE";
@@ -148,6 +151,10 @@ const MIN_ACCOUNT_RETENTION_DAYS: u32 = 365;
 /// Ten years, as for sessions: the dates the worker reckons stay in range.
 const MAX_ACCOUNT_RETENTION_DAYS: u32 = 3650;
 const MAX_MIN_AGE: u8 = 99;
+const DEFAULT_ACCOUNT_DELETION_GRACE_DAYS: u32 = 14;
+/// A year: long enough for anyone, short enough that a deleted account
+/// does not linger.
+const MAX_ACCOUNT_DELETION_GRACE_DAYS: u32 = 365;
 
 #[derive(Debug, Clone)]
 pub struct Config {
@@ -249,6 +256,9 @@ pub struct Config {
     /// `API_ACCOUNT_RETENTION_DAYS`: accounts unused this long are deleted.
     /// `None` (default): never. At least 365.
     pub account_retention_days: Option<u32>,
+    /// `API_ACCOUNT_DELETION_GRACE_DAYS`, 0 to 365: how long a deleted
+    /// account can still be restored. Default 14; 0 deletes it at once.
+    pub account_deletion_grace_days: u32,
     /// `API_MIN_AGE`, 1 to 99: registration asks to confirm this age.
     /// `None` (default): it asks nothing.
     pub min_age: Option<u8>,
@@ -824,6 +834,23 @@ impl Config {
             }
             None => None,
         };
+        let account_deletion_grace_days = match get(API_ACCOUNT_DELETION_GRACE_DAYS) {
+            Some(raw) => {
+                let days = raw
+                    .trim()
+                    .parse::<u32>()
+                    .map_err(|err| invalid(API_ACCOUNT_DELETION_GRACE_DAYS, &raw, err))?;
+                if days > MAX_ACCOUNT_DELETION_GRACE_DAYS {
+                    return Err(invalid(
+                        API_ACCOUNT_DELETION_GRACE_DAYS,
+                        &raw,
+                        "must be at most 365 days; 0 deletes accounts at once",
+                    ));
+                }
+                days
+            }
+            None => DEFAULT_ACCOUNT_DELETION_GRACE_DAYS,
+        };
         let totp_key = match get(API_TOTP_KEY) {
             Some(raw) => Some(TotpKey::parse(&raw).ok_or_else(|| {
                 invalid(
@@ -891,6 +918,7 @@ impl Config {
             export_retention: Duration::from_secs(export_retention_hours * 3600),
             export_max_bytes,
             account_retention_days,
+            account_deletion_grace_days,
             min_age,
         })
     }
@@ -2790,6 +2818,31 @@ mod tests {
                     days(raw),
                     Err(ConfigError::Invalid {
                         key: API_ACCOUNT_RETENTION_DAYS,
+                        ..
+                    })
+                ),
+                "{raw}"
+            );
+        }
+    }
+
+    #[test]
+    fn deleted_accounts_wait_14_days_unless_set_between_0_and_365() {
+        let days = |raw: &'static str| {
+            base(&[(API_ACCOUNT_DELETION_GRACE_DAYS, raw)])
+                .map(|config| config.account_deletion_grace_days)
+        };
+        assert_eq!(base(&[]).unwrap().account_deletion_grace_days, 14);
+        assert_eq!(days("0").unwrap(), 0);
+        assert_eq!(days(" 30 ").unwrap(), 30);
+        assert_eq!(days("365").unwrap(), 365);
+        assert_eq!(days("").unwrap(), 14);
+        for raw in ["-1", "366", "two weeks", "1.5"] {
+            assert!(
+                matches!(
+                    days(raw),
+                    Err(ConfigError::Invalid {
+                        key: API_ACCOUNT_DELETION_GRACE_DAYS,
                         ..
                     })
                 ),

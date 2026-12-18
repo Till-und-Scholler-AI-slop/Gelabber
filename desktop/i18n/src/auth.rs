@@ -182,6 +182,9 @@ crate::strings! {
         | "Restore it to use Gelabber again. Everything will be as before.";
     restore_submit = "Konto wiederherstellen" | "Restore account";
     restore_cancel = "Abbrechen" | "Cancel";
+    /// The same question for an account its owner deleted, while its
+    /// grace period runs (GEL-291).
+    restore_deletion_title = "Dein Konto wird gelöscht" | "Your account is scheduled for deletion";
     login_title = "Anmelden" | "Sign in";
     login_new_here = "Neu bei Gelabber?" | "New to Gelabber?";
     login_create_account = "Konto anlegen" | "Create account";
@@ -327,6 +330,8 @@ crate::strings! {
     error_account_disabled = "Dieses Konto ist gesperrt." | "This account has been disabled.";
     error_account_deactivated = "Dieses Konto ist deaktiviert." | "This account is deactivated.";
     error_user_deactivated = "Dieses Konto ist deaktiviert." | "This account is deactivated.";
+    /// Writing into the DM of a deleted account (GEL-291).
+    error_peer_deleted = "Dieses Konto wurde gelöscht." | "This account was deleted.";
     error_server_blocked = "Dieser Server wurde vom Betreiber gesperrt."
         | "This server has been blocked by the operator.";
     /// A write, reaction or voice join during one's own timeout (GEL-113)
@@ -709,5 +714,31 @@ pub fn error_join_request_declined_until(date: &str) -> String {
             )
         }
         Locale::En => format!("Your request was not accepted. You can ask again from {date}."),
+    }
+}
+
+/// The restore question of an account whose deletion is due on `date`
+/// (GEL-291).
+pub fn restore_deletion_lead(date: &str) -> String {
+    match get() {
+        Locale::De => format!(
+            "Am {date} wird es endgültig gelöscht. Stelle es vorher wieder her, um Gelabber weiter zu nutzen. Danach ist alles wie vorher."
+        ),
+        Locale::En => format!(
+            "It will be deleted for good on {date}. Restore it before then to use Gelabber again. Everything will be as before."
+        ),
+    }
+}
+
+/// The login page after deleting the account here, while its grace
+/// period runs until `date` (GEL-291).
+pub fn login_account_deletion_due(date: &str) -> String {
+    match get() {
+        Locale::De => format!(
+            "Dein Konto wird am {date} gelöscht. Melde dich bis dahin an, um es wiederherzustellen."
+        ),
+        Locale::En => {
+            format!("Your account will be deleted on {date}. Sign in before then to restore it.")
+        }
     }
 }

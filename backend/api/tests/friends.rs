@@ -837,7 +837,10 @@ async fn friend_codes_regenerate_and_lookups_are_limited(pool: PgPool) {
 
 #[sqlx::test]
 async fn account_deletion_removes_friends_requests_and_code(pool: PgPool) {
-    let mut w = world(pool.clone()).await;
+    // Without a grace period (GEL-291): phase one runs at once.
+    let mut state = common::state(pool.clone());
+    state.account_deletion_grace_days = 0;
+    let mut w = world_with(state).await;
     let (ada, bob) = (w.ada.user_id().to_owned(), w.bob.user_id().to_owned());
     common::befriend(&pool, &ada, w.cara.user_id()).await;
     ask(&mut w.ada, json!({ "user_id": bob })).await;

@@ -10,7 +10,7 @@ import {
   useQueryClient,
   type QueryClient,
 } from "@tanstack/react-query";
-import { Link, useNavigate, useSearch } from "@tanstack/react-router";
+import { useNavigate, useSearch } from "@tanstack/react-router";
 import {
   useEffect,
   useId,
@@ -25,10 +25,12 @@ import {
   onDeletionRefused,
   ownedServers,
   submitDeletion,
+  useDeletionTerms,
   type OwnedServer,
 } from "../account/deletion.ts";
 import { EmailRow } from "../account/EmailRow.tsx";
 import { ExportRow } from "../account/ExportRow.tsx";
+import { OwnedServersDialog } from "../account/OwnedServers.tsx";
 import { UploadQuotaSection } from "../account/uploadQuota.tsx";
 import { ApiError, type AccountEnd } from "../api/client.ts";
 import {
@@ -92,8 +94,8 @@ import { GhostButton, Modal } from "../components/Modal.tsx";
 import { SubmitButton } from "../components/SubmitButton.tsx";
 import { Button } from "../components/ui/Button.tsx";
 import { Badge } from "../components/ui/Badge.tsx";
-import { buttonClass } from "../components/ui/buttonClass.ts";
 import { PasswordField } from "../components/ui/PasswordField.tsx";
+import { RadioCard } from "../components/ui/RadioCard.tsx";
 import { SkeletonRows } from "../components/ui/Skeleton.tsx";
 import { useTooltip } from "../components/ui/Tooltip.tsx";
 import {
@@ -106,7 +108,7 @@ import { formatDate } from "../i18n/format.ts";
 import { auth } from "../i18n/catalogs/auth.ts";
 import { common } from "../i18n/catalogs/common.ts";
 import { settings } from "../i18n/catalogs/settings.ts";
-import { useServer, useServers } from "../servers/queries.ts";
+import { useServers } from "../servers/queries.ts";
 import { PasskeyRows } from "./Passkeys.tsx";
 import { TwoFactorRow } from "./TwoFactor.tsx";
 import "./settings.css";
@@ -1380,10 +1382,12 @@ function LeaveAccountRow({ userId, end }: { userId: string; end: AccountEnd }) {
 /**
  * "Konto deaktivieren" and "Konto löschen". While the account owns servers
  * (by the server list, or by the API's `409 owns_servers`, which outranks
- * it) the dialog lists them with a way to their settings. Otherwise it asks
- * for the password, or for the address of an account without one; that path
- * may first want a fresh sign-in through the provider, asked for before
- * anything is typed when this device's sign-in is already too old (GEL-80).
+ * it) the dialog lists them, each to hand over or delete right there
+ * (GEL-291). Otherwise it asks for the password, or for the address of an
+ * account without one, and a deletion what becomes of the messages. The
+ * address may first want a fresh sign-in through the provider, asked for
+ * before anything is typed when this device's sign-in is already too old
+ * (GEL-80).
  */
 export function LeaveAccountDialog({
   userId,
@@ -1410,26 +1414,35 @@ export function LeaveAccountDialog({
   // Until the methods are known, ask for the password as before sign-in.
   const hasPassword = methods?.password ?? true;
   const provider = methods ? signInProvider(methods) : null;
+  const t = useT(account);
   const [refused, setRefused] = useState<OwnedServer[] | null>(initialOwned);
+  // Handed over or deleted from here: off the list at once, whichever list.
+  const [settled, setSettled] = useState<ReadonlySet<string>>(new Set());
 
   const close = () => {
     setRefused(null);
+    setSettled(new Set());
     onClose();
   };
 
-  const owned = refused ?? (listed.length > 0 ? listed : null);
-  if (owned) {
+  // With none left, the dialog goes on to the confirmation.
+  const owned = (refused ?? listed).filter(({ id }) => !settled.has(id));
+  if (owned.length > 0) {
+    const { texts } = LEAVE[end];
     return (
       <OwnedServersDialog
-        end={end}
+        title={t(`${texts}.title`)}
+        lead={t(`${texts}.owned.lead`)}
         servers={owned}
         open={open}
         onClose={close}
+        onSettled={(id) => setSettled((done) => new Set(done).add(id))}
       />
     );
   }
   return (
     <ConfirmLeaveDialog
+      userId={userId}
       end={end}
       hasPassword={hasPassword}
       provider={provider}
@@ -1443,76 +1456,8 @@ export function LeaveAccountDialog({
   );
 }
 
-function OwnedServersDialog({
-  end,
-  servers,
-  open,
-  onClose,
-}: {
-  end: AccountEnd;
-  servers: OwnedServer[];
-  open: boolean;
-  onClose: () => void;
-}) {
-  const t = useT(account);
-  const tc = useT(common);
-  const leadId = useId();
-  const { texts } = LEAVE[end];
-  return (
-    <Modal
-      open={open}
-      onClose={onClose}
-      title={t(`${texts}.title`)}
-      describedBy={leadId}
-    >
-      <div className="settings-form">
-        <p id={leadId} className="settings-hint">
-          {t(`${texts}.owned.lead`)}
-        </p>
-        <ul className="settings-action-list">
-          {servers.map((server) => (
-            <OwnedServerRow key={server.id} server={server} />
-          ))}
-        </ul>
-        <div className="settings-dialog-actions">
-          <Button onClick={onClose}>{tc("close")}</Button>
-        </div>
-      </div>
-    </Modal>
-  );
-}
-
-/** A server in the way: its name, its members, and its settings. */
-function OwnedServerRow({ server }: { server: OwnedServer }) {
-  const t = useT(account);
-  // The list has no member count; the server's own detail does.
-  const detail = useServer(
-    server.member_count === undefined ? server.id : undefined,
-  ).data;
-  const count = server.member_count ?? detail?.members.length;
-  return (
-    <ActionRow
-      title={server.name}
-      hint={count === undefined ? "" : t("delete.owned.members", { count })}
-      status={null}
-      action={(describedBy) => (
-        <Link
-          to="/s/$serverId/settings"
-          params={{ serverId: server.id }}
-          hash="server-settings-gefahrenzone"
-          // The settings page goes to the section itself, inside its scroller.
-          hashScrollIntoView={false}
-          className={buttonClass({ size: "sm" })}
-          aria-describedby={describedBy}
-        >
-          {t("delete.owned.settings")}
-        </Link>
-      )}
-    />
-  );
-}
-
 function ConfirmLeaveDialog({
+  userId,
   end,
   hasPassword,
   provider,
@@ -1523,6 +1468,7 @@ function ConfirmLeaveDialog({
   confirmFirst,
   initialReauth,
 }: {
+  userId: string;
   end: AccountEnd;
   hasPassword: boolean;
   provider: AuthProvider | null;
@@ -1543,6 +1489,10 @@ function ConfirmLeaveDialog({
   const leadId = useId();
   const [value, setValue] = useState("");
   const [reauth, setReauth] = useState(initialReauth);
+  // Deleting: the messages stay for others, without the name, unless the
+  // person deletes them too (GEL-291).
+  const [keepMessages, setKeepMessages] = useState(true);
+  const terms = useDeletionTerms(userId, open && end === "deleted").data;
   const code = useStepUpCode(twoFactor);
   const { errors, clear, clearField, setFields, fromError } =
     useFormErrors(form);
@@ -1553,13 +1503,21 @@ function ConfirmLeaveDialog({
     setValue("");
     code.reset();
     setReauth(false);
+    setKeepMessages(true);
     clear();
     onClose();
   };
 
   const remove = useMutation({
     mutationFn: (confirmation: AccountConfirmation) =>
-      leaveAccount(end, confirmation, navigate),
+      end === "deleted"
+        ? leaveAccount(
+            { end, keepMessages },
+            confirmation,
+            navigate,
+            terms?.due_at,
+          )
+        : leaveAccount({ end }, confirmation, navigate),
     onError: (error) =>
       onDeletionRefused(error, {
         owned: (servers) => {
@@ -1614,6 +1572,37 @@ function ConfirmLeaveDialog({
         <p id={leadId} className="settings-hint">
           {t(`${leave.texts}.confirm.lead`)}
         </p>
+        {end === "deleted" ? (
+          <>
+            {terms ? (
+              <p className="settings-hint">
+                {terms.due_at
+                  ? t("delete.confirm.grace", {
+                      count: terms.grace_days,
+                      date: formatDate(terms.due_at),
+                    })
+                  : t("delete.confirm.now")}
+              </p>
+            ) : null}
+            <fieldset className="flex flex-col gap-2">
+              <legend className="ui-label mb-2">
+                {t("delete.messages.legend")}
+              </legend>
+              <RadioCard
+                name="delete-messages"
+                label={t("delete.messages.keep")}
+                checked={keepMessages}
+                onChange={() => setKeepMessages(true)}
+              />
+              <RadioCard
+                name="delete-messages"
+                label={t("delete.messages.delete")}
+                checked={!keepMessages}
+                onChange={() => setKeepMessages(false)}
+              />
+            </fieldset>
+          </>
+        ) : null}
         {leave.exportHint ? (
           <p className="settings-hint">{t(leave.exportHint)}</p>
         ) : null}

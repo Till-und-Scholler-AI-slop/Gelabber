@@ -7,6 +7,10 @@ crate::strings! {
     sidebar_label = "Direktnachrichten" | "Direct messages";
     sidebar_title = "Direktnachrichten" | "Direct messages";
     sidebar_empty = "Noch keine Direktnachrichten." | "No direct messages yet.";
+    /// In place of the composer when the other person deleted their
+    /// account (GEL-291).
+    composer_peer_deleted = "Dieses Konto wurde gelöscht. Du kannst die Unterhaltung lesen, aber nicht mehr schreiben."
+        | "This account was deleted. You can read the conversation but not write here any more.";
     list_label = "Unterhaltungen" | "Conversations";
     new_message = "Neue Nachricht" | "New message";
     new_message_person = "Person" | "Person";

@@ -353,6 +353,14 @@ describe("admission and operator codes (#517)", () => {
     );
   });
 
+  it("says a DM's peer deleted their account (GEL-291)", () => {
+    expect(apiErrorMessage(new ApiError("peer_deleted", 409, "Deleted."))).toBe(
+      "Dieses Konto wurde gelöscht.",
+    );
+    setLocale("en", { persist: false });
+    expect(errorMessage("peer_deleted")).toBe("This account was deleted.");
+  });
+
   it("puts the API's invitation field codes at the invitation field", () => {
     expect(fieldMessages({ invitation: "required", email: "invalid" })).toEqual(
       {

@@ -28,6 +28,9 @@ pub enum Title<'a> {
         name: &'a str,
         avatar: Option<&'a str>,
         presence: Presence,
+        /// The account was deleted (GEL-291): no profile to open and no
+        /// presence, only the name.
+        deleted: bool,
     },
     /// The chat of a voice channel (GEL-211, components/VoiceChat.tsx).
     VoiceChat {
@@ -179,6 +182,7 @@ pub fn show(
             name,
             avatar,
             presence,
+            deleted,
         } => {
             let mut job = crate::text::job(name, TITLE, c.text, Some(max_title.max(40.0)));
             job.wrap.max_rows = 1;
@@ -191,20 +195,28 @@ pub fn show(
             let response = ui.interact(
                 button,
                 egui::Id::unique(("gelabber-dm-peer", channel)),
-                Sense::click(),
+                if deleted {
+                    Sense::hover()
+                } else {
+                    Sense::click()
+                },
             );
             // The button reads its contents: the presence, then the name.
             response.widget_info(|| {
-                egui::WidgetInfo::labeled(
-                    egui::Role::Button,
-                    true,
-                    format!("{} {name}", presence.label()),
-                )
+                if deleted {
+                    egui::WidgetInfo::labeled(egui::Role::Label, true, name)
+                } else {
+                    egui::WidgetInfo::labeled(
+                        egui::Role::Button,
+                        true,
+                        format!("{} {name}", presence.label()),
+                    )
+                }
             });
             let fill = eased(
                 ui.ctx(),
                 response.id.with("hover"),
-                response.hovered(),
+                response.hovered() && !deleted,
                 Color32::TRANSPARENT,
                 c.hover,
             );
@@ -213,17 +225,19 @@ pub fn show(
                 Rect::from_min_size(pos2(button.left() + 6.0, mid - 16.0), Vec2::splat(32.0));
             Avatar::new(name)
                 .image(avatar, images)
-                .presence(Some(presence))
+                .presence((!deleted).then_some(presence))
                 .paint(ui, avatar_rect);
             block.paint(
                 ui.painter(),
                 pos2(avatar_rect.right() + 10.0, mid - TITLE.line_px() / 2.0),
             );
-            if response.hovered() {
-                ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+            if !deleted {
+                if response.hovered() {
+                    ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+                }
+                Tooltip::new(&texts::header_profile_of(name)).on_hover(&response, Side::Below);
+                out.peer_clicked = response.clicked();
             }
-            Tooltip::new(&texts::header_profile_of(name)).on_hover(&response, Side::Below);
-            out.peer_clicked = response.clicked();
         }
         // Narrow, the open search covers the name, as in the column.
         Title::VoiceChat { column: false, .. } if narrow && wide => {

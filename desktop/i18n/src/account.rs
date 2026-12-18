@@ -78,8 +78,20 @@ crate::strings! {
         | "You still own these servers. Hand them over to another member or delete them before you delete your account.";
     delete_owned_settings = "Servereinstellungen" | "Server settings";
     delete_confirm_title = "Konto endgültig löschen?" | "Delete your account for good?";
+    /// What a server without a grace period does (v0.21: remove in v0.23).
     delete_confirm_lead = "Deine Nachrichten, Dateien, Direktnachrichten und Reaktionen werden gelöscht. Du verlässt alle Server. Das lässt sich nicht rückgängig machen."
         | "Your messages, files, direct messages and reactions will be deleted. You will leave every server. This cannot be undone.";
+    /// GEL-291: an instance that deletes at once (`grace_days` 0).
+    delete_confirm_lead_now = "Dein Konto wird sofort gelöscht, mit deinen Mitgliedschaften, Freundschaften, Dateien und Reaktionen. Deine Nachrichten bleiben ohne deinen Namen oder werden gelöscht, wie du unten wählst. In Direktnachrichten behält die andere Person ihre eigenen Nachrichten. Das lässt sich nicht rückgängig machen."
+        | "Your account is deleted at once, with your memberships, friends, files and reactions. Your messages stay without your name or are deleted, as you choose below. In direct messages the other person keeps their own messages. This cannot be undone.";
+    /// GEL-291: what happens to one's messages.
+    delete_messages_keep = "Meine Nachrichten für andere behalten, ohne meinen Namen"
+        | "Keep my messages for others, without my name";
+    delete_messages_delete = "Meine Nachrichten auch löschen" | "Delete my messages too";
+    /// GEL-291: deleting an owned server from the deletion dialog, which
+    /// asks for its name first.
+    delete_owned_name = "Name des Servers" | "Server name";
+    delete_owned_name_wrong = "Der Name stimmt nicht." | "That is not the server’s name.";
     delete_confirm_export_hint = "Exportiere deine Daten vorher, wenn du sie behalten willst."
         | "Export your data first if you want to keep it.";
     delete_password = "Passwort" | "Password";
@@ -186,6 +198,27 @@ pub fn export_too_soon(when: &str) -> String {
     match get() {
         Locale::De => format!("Einen neuen Export kannst du {when} anfordern."),
         Locale::En => format!("You can request a new export {when}."),
+    }
+}
+
+/// GEL-291: the deletion waits until `date`; signing in before then
+/// restores everything.
+pub fn delete_confirm_lead_grace(date: &str) -> String {
+    match get() {
+        Locale::De => format!(
+            "Bis zum {date} ist dein Konto nur deaktiviert, und alles bleibt. Melde dich bis dahin an, um es wiederherzustellen. Danach werden deine Mitgliedschaften, Freundschaften, Dateien und Reaktionen gelöscht. Deine Nachrichten bleiben ohne deinen Namen oder werden gelöscht, wie du unten wählst. In Direktnachrichten behält die andere Person ihre eigenen Nachrichten."
+        ),
+        Locale::En => format!(
+            "Until {date} your account is only deactivated, and everything stays. Sign in before then to restore it. After that your memberships, friends, files and reactions are deleted. Your messages stay without your name or are deleted, as you choose below. In direct messages the other person keeps their own messages."
+        ),
+    }
+}
+
+/// GEL-291: the hint under the name field of an owned server's deletion.
+pub fn delete_owned_name_hint(name: &str) -> String {
+    match get() {
+        Locale::De => format!("Gib „{name}“ ein, um das Löschen zu bestätigen."),
+        Locale::En => format!("Type “{name}” to confirm."),
     }
 }
 

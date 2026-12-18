@@ -2,9 +2,9 @@ use super::{SettingTarget, record_locale};
 use crate::Client;
 use crate::http::ApiError;
 use crate::models::{
-    AccountClosing, DeleteConfirmation, EXPORT_DOWNLOAD_PATH, ExportOptions, ModeDuration,
-    ModeState, NotificationLevel, NotificationPrivacy, NotificationSettingBody, PresenceMode,
-    ProfilePatch, ThemeDocument,
+    AccountClosing, DeleteConfirmation, Deletion, EXPORT_DOWNLOAD_PATH, ExportOptions,
+    ModeDuration, ModeState, NotificationLevel, NotificationPrivacy, NotificationSettingBody,
+    PresenceMode, ProfilePatch, ThemeDocument,
 };
 use crate::store::{AccountClosed, Notice, OpState, Session};
 use std::sync::atomic::Ordering;
@@ -372,28 +372,40 @@ impl Client {
         });
     }
 
-    /// Deletes the account (`deleteAndLeave`). On `202` this client signs
-    /// out as [`Self::logout`] does, without a request of its own, and
-    /// `State::account_closed` asks the login page for its notice; the
-    /// interface leaves the call. `409 owns_servers` puts the servers in
-    /// the way into `State::owned_servers` and fails the op with that code.
-    /// Op key `delete_account`. `code`: with two-factor sign-in.
-    pub fn delete_account(&self, confirmation: DeleteConfirmation, code: Option<String>) {
-        self.close_account(AccountClosed::Deleted, confirmation, code);
+    /// Deletes the account (`deleteAndLeave`): at once, or deactivated
+    /// until `deletion.due` (GEL-291). On `202` this client signs out as
+    /// [`Self::logout`] does, without a request of its own, and
+    /// `State::account_closed` with `State::deletion_due` ask the login
+    /// page for its notice; the interface leaves the call. `409
+    /// owns_servers` puts the servers in the way into
+    /// `State::owned_servers` and fails the op with that code. Op key
+    /// `delete_account`. `code`: with two-factor sign-in.
+    pub fn delete_account(
+        &self,
+        confirmation: DeleteConfirmation,
+        code: Option<String>,
+        deletion: Deletion,
+    ) {
+        self.close_account(Some(deletion), confirmation, code);
     }
 
     /// Deactivates the account (GEL-287), as [`Self::delete_account`] with
     /// the same answers. Op key `deactivate_account`.
     pub fn deactivate_account(&self, confirmation: DeleteConfirmation, code: Option<String>) {
-        self.close_account(AccountClosed::Deactivated, confirmation, code);
+        self.close_account(None, confirmation, code);
     }
 
+    /// Deletes the account with `deletion`, else deactivates it.
     fn close_account(
         &self,
-        closed: AccountClosed,
+        deletion: Option<Deletion>,
         confirmation: DeleteConfirmation,
         code: Option<String>,
     ) {
+        let closed = match deletion {
+            Some(_) => AccountClosed::Deleted,
+            None => AccountClosed::Deactivated,
+        };
         let key = closed.op_key();
         // Pending at once: a 401 from the closing socket meanwhile is this
         // request, not an expired session.
@@ -405,9 +417,12 @@ impl Client {
         self.spawn(async move {
             let epoch = this.epoch();
             let http = this.http().clone();
-            let answer = match closed {
-                AccountClosed::Deleted => http.delete_account(&confirmation, code.as_deref()).await,
-                AccountClosed::Deactivated => {
+            let answer = match deletion {
+                Some(deletion) => {
+                    http.delete_account(&confirmation, code.as_deref(), deletion.keep_messages)
+                        .await
+                }
+                None => {
                     http.deactivate_account(&confirmation, code.as_deref())
                         .await
                 }
@@ -420,6 +435,7 @@ impl Client {
                         s.reset_account();
                         s.session = Session::Anonymous;
                         s.account_closed = Some(closed);
+                        s.deletion_due = deletion.and_then(|d| d.due);
                         s.ops.insert(key.into(), OpState::Done);
                     });
                 }

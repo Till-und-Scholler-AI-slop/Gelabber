@@ -183,7 +183,7 @@ impl Replying {
         Self {
             id: message.id,
             author_id: message.author.id,
-            author_name: message.author.name.clone(),
+            author_name: message.author.shown_name().to_owned(),
             notify,
         }
     }

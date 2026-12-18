@@ -292,9 +292,9 @@ pub struct Restart {
 #[derive(Default)]
 pub struct ProviderSignIn {
     flow: Option<Flow>,
-    /// The flow the exchange refused with `account_deactivated`; see
-    /// [`Self::take_deactivated`].
-    deactivated: Option<Restart>,
+    /// The flow the exchange refused with `account_deactivated`, with the
+    /// refusal; see [`Self::take_deactivated`].
+    deactivated: Option<(Restart, super::restore::Refused)>,
     /// The code of the last refusal shown on the form, for the help the
     /// page adds to some (GEL-40); see [`Self::take_refusal`].
     refusal: Option<String>,
@@ -340,8 +340,11 @@ impl ProviderSignIn {
             // Not asked for here; nothing to show.
             Ok(Done::Linked(_)) => {}
             // The page asks whether to restore it; the form stays as it was.
-            Err(OidcError::Api(error)) if super::restore::refused(&error) && restart.is_some() => {
-                self.deactivated = restart;
+            Err(OidcError::Api(error))
+                if let Some(refused) = super::restore::refused(&error)
+                    && restart.is_some() =>
+            {
+                self.deactivated = restart.map(|restart| (restart, refused));
             }
             // A new account wants a code: on to /register, which says why
             // and asks for it, as the web's callback sends the browser.
@@ -398,7 +401,7 @@ impl ProviderSignIn {
     /// The flow a deactivated account's refusal ended after the last
     /// [`Self::poll`], once: the page asks, and [`Self::restart`] runs it
     /// again.
-    pub fn take_deactivated(&mut self) -> Option<Restart> {
+    pub fn take_deactivated(&mut self) -> Option<(Restart, super::restore::Refused)> {
         self.deactivated.take()
     }
 

@@ -160,6 +160,13 @@ impl ApiError {
         self.measure("account_disabled")
     }
 
+    /// When the account of an `account_deactivated` is deleted unless
+    /// this sign-in restores it (GEL-291); `None` for a deactivation
+    /// without a deletion (GEL-287).
+    pub fn deletion_due(&self) -> Option<crate::models::Timestamp> {
+        self.measure("account_deactivated")?.until
+    }
+
     fn measure(&self, of: &str) -> Option<&Measure> {
         match self {
             Self::Api { code, measure, .. } if code == of => measure.as_deref(),
@@ -245,7 +252,7 @@ impl ApiError {
     }
 }
 
-const KNOWN_CODES: [&str; 61] = [
+const KNOWN_CODES: [&str; 62] = [
     "validation_failed",
     "bad_request",
     "unauthenticated",
@@ -284,6 +291,7 @@ const KNOWN_CODES: [&str; 61] = [
     "account_disabled",
     "account_deactivated",
     "user_deactivated",
+    "peer_deleted",
     "server_blocked",
     "join_request_required",
     "join_request_declined",
@@ -349,6 +357,7 @@ pub fn error_message(code: &str) -> &'static str {
         "account_disabled" => auth::error_account_disabled(),
         "account_deactivated" => auth::error_account_deactivated(),
         "user_deactivated" => auth::error_user_deactivated(),
+        "peer_deleted" => auth::error_peer_deleted(),
         "server_blocked" => auth::error_server_blocked(),
         "timed_out" => auth::error_timed_out(),
         "waiting_period" => auth::error_waiting_period(),
@@ -2127,6 +2136,9 @@ mod tests {
             assert_eq!(api(code).code(), code);
             assert_eq!(api(code).text(), "Dieses Konto ist deaktiviert.");
         }
+        // GEL-291: writing into the DM of a deleted account.
+        assert_eq!(api("peer_deleted").code(), "peer_deleted");
+        assert_eq!(api("peer_deleted").text(), "Dieses Konto wurde gelöscht.");
         drop(german);
         let _english = gelabber_i18n::on_this_thread(gelabber_i18n::Locale::En);
         assert_eq!(
@@ -2137,6 +2149,27 @@ mod tests {
             api("user_deactivated").text(),
             "This account is deactivated."
         );
+        assert_eq!(api("peer_deleted").text(), "This account was deleted.");
+    }
+
+    /// GEL-291: an `account_deactivated` names when the deletion it waits
+    /// for is due; a plain deactivation (GEL-287) and other codes name
+    /// none.
+    #[test]
+    fn a_scheduled_deletion_names_its_day() {
+        let refusal = |body: &str| envelope(StatusCode::FORBIDDEN, body.as_bytes(), None);
+        let due = refusal(
+            r#"{"error":"account_deactivated","message":"x","until":"2027-01-01T09:00:00Z"}"#,
+        );
+        assert_eq!(due.code(), "account_deactivated");
+        assert_eq!(
+            due.deletion_due().map(|at| at.to_rfc3339()).as_deref(),
+            Some("2027-01-01T09:00:00+00:00")
+        );
+        let plain = refusal(r#"{"error":"account_deactivated","message":"x"}"#);
+        assert_eq!(plain.deletion_due(), None);
+        let other = refusal(r#"{"error":"banned","message":"x","until":"2027-01-01T09:00:00Z"}"#);
+        assert_eq!(other.deletion_due(), None);
     }
 
     /// `send_bytes_within` sets its own timeout on that one request (the

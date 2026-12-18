@@ -58,6 +58,8 @@ export function dmCandidates(
   }
   const recent: DmCandidate[] = [];
   for (const dm of dms) {
+    // A deleted account takes no new message (GEL-291).
+    if (dm.peer.deleted) continue;
     // An accepted DM stays open whatever the two share now.
     const person = add(dm.peer.id, dm.peer.name, dm.peer.avatar_url);
     person.dmId = dm.id;

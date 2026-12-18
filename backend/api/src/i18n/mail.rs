@@ -79,7 +79,12 @@ fn german(mail: &Mail, base: &str, instance: &str) -> (String, String) {
         Mail::NewSignIn { client, os, at } => {
             super::account::new_sign_in(Locale::De, base, instance, *client, *os, *at)
         }
-        Mail::AccountDeleted => super::account::account_deleted(Locale::De, instance),
+        Mail::AccountDeleted { kept_messages } => {
+            super::account::account_deleted(Locale::De, instance, *kept_messages)
+        }
+        Mail::AccountDeletionScheduled { due } => {
+            super::account::deletion_scheduled(Locale::De, base, instance, *due)
+        }
         Mail::ExportReady { expires_at } => {
             super::account::export_ready(Locale::De, base, instance, *expires_at)
         }
@@ -268,7 +273,12 @@ fn english(mail: &Mail, base: &str, instance: &str) -> (String, String) {
         Mail::NewSignIn { client, os, at } => {
             super::account::new_sign_in(Locale::En, base, instance, *client, *os, *at)
         }
-        Mail::AccountDeleted => super::account::account_deleted(Locale::En, instance),
+        Mail::AccountDeleted { kept_messages } => {
+            super::account::account_deleted(Locale::En, instance, *kept_messages)
+        }
+        Mail::AccountDeletionScheduled { due } => {
+            super::account::deletion_scheduled(Locale::En, base, instance, *due)
+        }
         Mail::ExportReady { expires_at } => {
             super::account::export_ready(Locale::En, base, instance, *expires_at)
         }
@@ -399,7 +409,7 @@ mod tests {
     /// the instance, not by way of a link.
     const INSTANCE: &str = "gelabber.example.net";
 
-    fn mails() -> [Mail; 25] {
+    fn mails() -> [Mail; 26] {
         let notice = crate::mail::MeasureNotice {
             reason: "Spam".into(),
             until: None,
@@ -439,6 +449,9 @@ mod tests {
             },
             Mail::RetentionWarning {
                 delete_on: chrono::NaiveDate::from_ymd_opt(2027, 3, 1).unwrap(),
+            },
+            Mail::AccountDeletionScheduled {
+                due: chrono::Utc::now(),
             },
             Mail::FeedbackAnswered,
             Mail::FeedbackReply {

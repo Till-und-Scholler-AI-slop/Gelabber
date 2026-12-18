@@ -24,17 +24,50 @@ vi.mock("../auth/session.ts", async (importOriginal) => ({
   // The API's answer; the tab's own sign-out is session.test.ts's.
   endAccount: ended,
 }));
+// GEL-291: the servers in the way are handed over or deleted in the dialog.
+const owned = vi.hoisted(() => ({
+  servers: [] as unknown[],
+  details: {} as Record<string, unknown>,
+  deleted: vi.fn(),
+  transferred: vi.fn(),
+}));
+vi.mock("../servers/queries.ts", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../servers/queries.ts")>()),
+  useServers: () => ({ data: owned.servers }),
+  useServer: (id: string | undefined) => ({
+    data: id ? owned.details[id] : undefined,
+  }),
+  useDeleteServer: () => ({
+    isPending: false,
+    mutate: (id: string, options?: { onSuccess?: () => void }) => {
+      owned.deleted(id);
+      options?.onSuccess?.();
+    },
+  }),
+  useTransferServer: (serverId: string) => ({
+    isPending: false,
+    mutate: (userId: string, options?: { onSuccess?: () => void }) => {
+      owned.transferred(serverId, userId);
+      options?.onSuccess?.();
+    },
+  }),
+}));
 vi.mock("@tanstack/react-router", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@tanstack/react-router")>()),
   useSearch: () => ({}),
   useNavigate: () => navigate,
 }));
 
+import { deletionTermsKey } from "../account/deletion.ts";
 import { exportKey } from "../account/export.ts";
 import { sessionsKey, type DeviceSession } from "../auth/devices.ts";
 import { signInMethodsKey } from "../auth/signInMethods.ts";
 import type { SignInMethods } from "../auth/types.ts";
-import { AccountDataSection, SignInSection } from "./SecurityArea.tsx";
+import {
+  AccountDataSection,
+  LeaveAccountDialog,
+  SignInSection,
+} from "./SecurityArea.tsx";
 
 const USER = "00000000-0000-0000-0000-000000000001";
 const WITHOUT_PASSWORD: SignInMethods = {
@@ -77,6 +110,10 @@ async function security(
     mail: true,
     max_bytes: 10 * 1024 ** 3,
   });
+  client.setQueryData(deletionTermsKey(USER), {
+    grace_days: 14,
+    due_at: "2027-01-01T12:00:00Z",
+  });
   return render(
     <QueryClientProvider client={client}>
       <SignInSection userId={USER} />
@@ -87,9 +124,14 @@ async function security(
 
 beforeEach(() => {
   oidc.start.mockReset();
-  asked.mockClear();
+  asked.mockReset();
+  asked.mockResolvedValue(false);
   ended.mockClear();
   navigate.mockClear();
+  owned.servers = [];
+  owned.details = {};
+  owned.deleted.mockReset();
+  owned.transferred.mockReset();
 });
 
 describe("Festlegen on an account without a password", () => {
@@ -197,9 +239,10 @@ describe("Konto deaktivieren", () => {
       confirmDialog().getByRole("button", { name: "Deaktivieren" }),
     );
 
-    expect(ended).toHaveBeenCalledWith("deactivated", {
-      password: "geheimgeheim",
-    });
+    expect(ended).toHaveBeenCalledWith(
+      { end: "deactivated" },
+      { password: "geheimgeheim" },
+    );
     await landsOnSignIn();
   });
 
@@ -216,9 +259,10 @@ describe("Konto deaktivieren", () => {
       confirmDialog().getByRole("button", { name: "Deaktivieren" }),
     );
 
-    expect(ended).toHaveBeenCalledWith("deactivated", {
-      email: "lena@example.test",
-    });
+    expect(ended).toHaveBeenCalledWith(
+      { end: "deactivated" },
+      { email: "lena@example.test" },
+    );
     await landsOnSignIn();
   });
 
@@ -235,5 +279,188 @@ describe("Konto deaktivieren", () => {
       redirect: "/settings/security?deactivate=1",
     });
     expect(ended).not.toHaveBeenCalled();
+  });
+});
+
+// GEL-291: deleting waits out the grace period, and the person chooses
+// whether their messages stay for others.
+describe("Konto löschen with a grace period", () => {
+  const WITH_PASSWORD: SignInMethods = { password: true, providers: [] };
+  const confirmDialog = () =>
+    page.getByRole("dialog", { name: "Konto endgültig löschen?" });
+
+  it("states the date, sends the choice and lands on the sign-in page with it", async () => {
+    await security(signedIn(60), WITH_PASSWORD);
+    await userEvent.click(page.getByRole("button", { name: "Konto löschen" }));
+    await expect
+      .element(
+        confirmDialog().getByText(
+          "14 Tage lang, bis zum 1. Januar 2027, ist dein Konto nur deaktiviert",
+          { exact: false },
+        ),
+      )
+      .toBeVisible();
+    await expect
+      .element(
+        confirmDialog().getByRole("radio", {
+          name: "Meine Nachrichten für andere behalten, ohne meinen Namen",
+        }),
+      )
+      .toBeChecked();
+    await userEvent.click(
+      confirmDialog().getByRole("radio", {
+        name: "Meine Nachrichten auch löschen",
+      }),
+    );
+    await userEvent.fill(
+      confirmDialog().getByLabelText("Passwort", { exact: true }),
+      "geheimgeheim",
+    );
+    await userEvent.click(
+      confirmDialog().getByRole("button", { name: "Konto löschen" }),
+    );
+
+    expect(ended).toHaveBeenCalledWith(
+      { end: "deleted", keepMessages: false },
+      { password: "geheimgeheim" },
+    );
+    await expect
+      .poll(() => navigate)
+      .toHaveBeenCalledWith({
+        to: "/login",
+        search: { reason: "deleted", until: "2027-01-01T12:00:00Z" },
+      });
+  });
+
+  it("keeps the messages when nothing else is chosen", async () => {
+    await security(signedIn(60), WITH_PASSWORD);
+    await userEvent.click(page.getByRole("button", { name: "Konto löschen" }));
+    await userEvent.fill(
+      confirmDialog().getByLabelText("Passwort", { exact: true }),
+      "geheimgeheim",
+    );
+    await userEvent.click(
+      confirmDialog().getByRole("button", { name: "Konto löschen" }),
+    );
+    expect(ended).toHaveBeenCalledWith(
+      { end: "deleted", keepMessages: true },
+      { password: "geheimgeheim" },
+    );
+  });
+});
+
+describe("the servers in the way of Konto löschen", () => {
+  const member = (user_id: string, name: string) => ({ user_id, name });
+  const OWNED = [
+    { id: "s1", name: "Wohnzimmer", member_count: 2 },
+    { id: "s2", name: "Werkstatt", member_count: 1 },
+  ];
+
+  async function dialogWithServers() {
+    owned.details = {
+      s1: {
+        id: "s1",
+        name: "Wohnzimmer",
+        owner_id: USER,
+        members: [member(USER, "Lena"), member("jonas", "Jonas")],
+      },
+      s2: {
+        id: "s2",
+        name: "Werkstatt",
+        owner_id: USER,
+        members: [member(USER, "Lena")],
+      },
+    };
+    const client = new QueryClient({
+      defaultOptions: { queries: { retry: false, staleTime: Infinity } },
+    });
+    client.setQueryData(signInMethodsKey(USER), {
+      password: true,
+      providers: [],
+    });
+    return render(
+      <QueryClientProvider client={client}>
+        <LeaveAccountDialog
+          userId={USER}
+          end="deleted"
+          open
+          onClose={() => {}}
+          initialOwned={OWNED}
+        />
+      </QueryClientProvider>,
+    );
+  }
+  const list = () => page.getByRole("dialog", { name: "Konto löschen" });
+  const row = (name: string) =>
+    list().getByRole("listitem").filter({ hasText: name });
+
+  it("deletes a server once its name is typed, and lists the rest", async () => {
+    await dialogWithServers();
+    await userEvent.click(
+      row("Werkstatt").getByRole("button", { name: "Server löschen" }),
+    );
+    const confirm = page.getByRole("dialog", {
+      name: "Server „Werkstatt“ endgültig löschen?",
+    });
+    const field = confirm.getByLabelText("Name des Servers zur Bestätigung");
+    await userEvent.fill(field, "Werk");
+    await userEvent.click(
+      confirm.getByRole("button", { name: "Server löschen" }),
+    );
+    await expect
+      .element(
+        confirm.getByText("Der Name stimmt nicht mit dem des Servers überein."),
+      )
+      .toBeVisible();
+    expect(owned.deleted).not.toHaveBeenCalled();
+
+    await userEvent.fill(field, "Werkstatt");
+    await userEvent.click(
+      confirm.getByRole("button", { name: "Server löschen" }),
+    );
+
+    expect(owned.deleted).toHaveBeenCalledWith("s2");
+    await expect.element(list().getByText("Werkstatt")).not.toBeInTheDocument();
+    await expect.element(list().getByText("Wohnzimmer")).toBeVisible();
+  });
+
+  it("goes on to the confirmation once the last server is handed over", async () => {
+    owned.servers = [];
+    asked.mockResolvedValue(true);
+    await dialogWithServers();
+    // Nobody to hand Werkstatt to: it can only be deleted.
+    await expect
+      .element(row("Werkstatt").getByRole("button", { name: "Übergeben…" }))
+      .toBeDisabled();
+    await userEvent.click(
+      row("Werkstatt").getByRole("button", { name: "Server löschen" }),
+    );
+    const confirm = page.getByRole("dialog", {
+      name: "Server „Werkstatt“ endgültig löschen?",
+    });
+    await userEvent.fill(
+      confirm.getByLabelText("Name des Servers zur Bestätigung"),
+      "Werkstatt",
+    );
+    await userEvent.click(
+      confirm.getByRole("button", { name: "Server löschen" }),
+    );
+
+    await userEvent.click(
+      row("Wohnzimmer").getByRole("button", { name: "Übergeben…" }),
+    );
+    const transfer = page.getByRole("dialog", { name: "Server übergeben" });
+    await expect
+      .element(transfer.getByLabelText("Neuer Inhaber"))
+      .toHaveValue("jonas");
+    await userEvent.click(transfer.getByRole("button", { name: "Übergeben" }));
+
+    expect(owned.transferred).toHaveBeenCalledWith("s1", "jonas");
+    await expect
+      .element(page.getByRole("dialog", { name: "Konto endgültig löschen?" }))
+      .toBeVisible();
+    await expect
+      .element(page.getByLabelText("Passwort", { exact: true }))
+      .toBeVisible();
   });
 });

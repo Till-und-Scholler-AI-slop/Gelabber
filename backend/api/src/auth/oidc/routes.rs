@@ -424,7 +424,7 @@ async fn callback(
         _ => None,
     };
     let Some(flow) = flow.filter(|flow| flow.provider == provider_id) else {
-        return Ok(web_failure(&state, Purpose::SignIn, "expired", None, None));
+        return Ok(web_failure(&state, Purpose::SignIn, "expired", None, &[]));
     };
     let fail = |code: &'static str| failure(&state, &flow, code);
 
@@ -508,16 +508,22 @@ async fn callback(
         Err(err) => match oidc_error_code(&err) {
             Some(code) => {
                 info!(provider = provider.id, outcome = code, "oidc callback");
-                let email = match &err {
-                    ApiError::OidcAccountUnverified { email } => Some(email.as_str()),
-                    _ => None,
-                };
+                let mut extra = Vec::new();
+                match &err {
+                    ApiError::OidcAccountUnverified { email } => {
+                        extra.push(("email", email.clone()))
+                    }
+                    ApiError::AccountDeactivated {
+                        deletion: Some(deletion),
+                    } => extra.push(("until", deletion.to_rfc3339())),
+                    _ => {}
+                }
                 Ok(web_failure(
                     &state,
                     flow.purpose(),
                     code,
                     Some(&flow),
-                    email,
+                    &extra,
                 ))
             }
             None => Err(err),
@@ -1203,7 +1209,7 @@ fn oidc_error_code(err: &ApiError) -> Option<&'static str> {
         ApiError::InvitationRequired => "invitation_required",
         ApiError::InvitationInvalid => "invitation_invalid",
         ApiError::AccountDisabled(_) => "account_disabled",
-        ApiError::AccountDeactivated => "account_deactivated",
+        ApiError::AccountDeactivated { .. } => "account_deactivated",
         ApiError::InsecureTransport => "insecure_transport",
         ApiError::SessionChanged => "session_changed",
         _ => return None,
@@ -1217,28 +1223,29 @@ fn failure(state: &AppState, flow: &Flow, code: &'static str) -> Response {
         Some((port, desktop_state)) => {
             see_other(&loopback(port, desktop_state, ("error", code)), [])
         }
-        None => web_failure(state, flow.purpose(), code, Some(flow), None),
+        None => web_failure(state, flow.purpose(), code, Some(flow), &[]),
     }
 }
 
 /// `/login?oidc_error=…`, `/settings/security?oidc_error=…` for a link, or
 /// `/register?oidc_error=…` (with the invitation kept) when the admission
 /// gate refused a new account. A sign-in keeps its target, so an invite or
-/// the page that asked for a fresh sign-in is not lost. `email` is the
-/// provider's address, which the login page fills into its confirmation
-/// form. A deactivated account also gets the `provider`, whose flow the
-/// login page starts again with `restore` (GEL-287).
+/// the page that asked for a fresh sign-in is not lost. `extra` holds the
+/// provider's `email`, which the login page fills into its confirmation
+/// form, or the `until` of an account waiting for its deletion (GEL-291).
+/// A deactivated account also gets the `provider`, whose flow the login
+/// page starts again with `restore` (GEL-287).
 fn web_failure(
     state: &AppState,
     purpose: Purpose,
     code: &str,
     flow: Option<&Flow>,
-    email: Option<&str>,
+    extra: &[(&str, String)],
 ) -> Response {
     let mut query = url::form_urlencoded::Serializer::new(String::new());
     query.append_pair("oidc_error", code);
-    if let Some(email) = email {
-        query.append_pair("email", email);
+    for (key, value) in extra {
+        query.append_pair(key, value);
     }
     if code == "account_deactivated"
         && let Some(flow) = flow

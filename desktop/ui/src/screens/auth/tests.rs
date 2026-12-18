@@ -2779,3 +2779,116 @@ fn a_reset_link_restores_a_deactivated_account() {
         assert_eq!(body["password"], "ein-neues-passwort");
     }
 }
+
+/// GEL-291: the refusal of an account waiting for its deletion names the
+/// day (`until`); the question says so before it restores the account.
+fn deletion_refusal() -> Reply {
+    Reply::status(
+        403,
+        serde_json::json!({
+            "error": "account_deactivated",
+            "message": "This account is scheduled for deletion.",
+            "until": "2036-12-01T10:00:00Z"
+        }),
+    )
+}
+
+/// "Am 1. Dezember 2036 wird es endgültig gelöscht. …"
+fn deletion_lead() -> String {
+    let due = chrono::DateTime::parse_from_rfc3339("2036-12-01T10:00:00Z")
+        .unwrap()
+        .to_utc();
+    gelabber_i18n::auth::restore_deletion_lead(&crate::rules::format_day(due))
+}
+
+/// GEL-291: a password sign-in of an account whose deletion is scheduled
+/// asks with the day it goes; "Konto wiederherstellen" sends the same
+/// sign-in with `restore`, which signs in.
+#[test]
+fn an_account_waiting_for_its_deletion_names_the_day() {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    let _config = TempConfig::new("auth-restore-deletion");
+    let sent = Sent::default();
+    let seen = sent.clone();
+    let signed_in = std::sync::Arc::new(AtomicBool::new(false));
+    let flag = signed_in.clone();
+    let api = FakeApi::start(false, move |method, at, body| match (method, at) {
+        ("POST", "/auth/login") => {
+            let body: serde_json::Value = serde_json::from_str(body).expect("body");
+            let restore = body["restore"] == true;
+            seen.lock().push(body);
+            Some(if restore {
+                flag.store(true, Ordering::SeqCst);
+                Reply::json(serde_json::json!({
+                    "user": crate::app::testkit::lena(), "csrf_token": "c2", "operator": false
+                }))
+            } else {
+                deletion_refusal()
+            })
+        }
+        _ => lena_once(&flag, method, at),
+    });
+    let mut harness = launcher(&api, "/login");
+    wait_for_label(&mut harness, "E-Mail-Adresse");
+    type_into(&mut harness, "E-Mail-Adresse", "lena@example.test");
+    type_into(&mut harness, "Passwort", "parity-pass-123");
+    click_role(&mut harness, Role::Button, "Anmelden");
+    wait_for_label(&mut harness, "Dein Konto wird gelöscht");
+    assert!(painted(&harness, &deletion_lead()));
+    assert!(
+        harness
+            .query_by_label("Dein Konto ist deaktiviert")
+            .is_none()
+    );
+    click_role(&mut harness, Role::Button, "Konto wiederherstellen");
+    wait_for(&mut harness, "signed in", |h| {
+        h.query_by_label("E-Mail-Adresse").is_none() && signed_in.load(Ordering::SeqCst)
+    });
+    let sent = sent.lock();
+    assert_eq!(sent.len(), 2, "{sent:?}");
+    assert_eq!(sent[1]["restore"], true);
+}
+
+/// GEL-291: the provider's exchange answers the same refusal as JSON, so
+/// a provider sign-in names the day too.
+#[test]
+fn a_provider_sign_in_names_the_deletion_day() {
+    let _config = TempConfig::new("auth-restore-deletion-provider");
+    let api = FakeApi::start(false, move |method, at, body| match (method, at) {
+        ("POST", "/auth/oidc/google/start") => Some(back_to_the_app(body, &"c".repeat(64))),
+        ("POST", "/auth/oidc/desktop/exchange") => Some(deletion_refusal()),
+        _ => google(method, at),
+    });
+    let mut harness = launcher(&api, "/login");
+    browser(&harness, true);
+    wait_for_label(&mut harness, "Über Google anmelden");
+    click(&mut harness, "Über Google anmelden");
+    wait_for_label(&mut harness, "Dein Konto wird gelöscht");
+    assert!(painted(&harness, &deletion_lead()));
+    harness.get_by_role_and_label(Role::Button, "Konto wiederherstellen");
+}
+
+/// GEL-291: after deleting the account here with a grace period the login
+/// page names the day; an unreadable day reads as a deletion without one.
+#[test]
+fn the_login_page_names_the_deletion_day() {
+    let api = FakeApi::start(false, |_, _, _| None);
+    let due = chrono::DateTime::parse_from_rfc3339("2036-12-01T10:00:00Z")
+        .unwrap()
+        .to_utc();
+    let day = crate::rules::format_day(due);
+    for (until, said) in [
+        (
+            "2036-12-01T10%3A00%3A00%2B00%3A00",
+            format!(
+                "Dein Konto wird am {day} gelöscht. Melde dich bis dahin an, um es wiederherzustellen."
+            ),
+        ),
+        ("morgen", "Dein Konto wurde gelöscht.".to_owned()),
+    ] {
+        let _config = TempConfig::new("auth-login-deletion-day");
+        let mut harness = launcher(&api, &format!("/login?reason=deleted&until={until}"));
+        wait_for_label(&mut harness, "E-Mail-Adresse");
+        wait_for_label(&mut harness, &said);
+    }
+}

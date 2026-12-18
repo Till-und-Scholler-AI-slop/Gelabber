@@ -413,7 +413,7 @@ async fn delete(
         // Rolled back; the next pass clears or moves its date.
         return Ok(());
     };
-    let removed = deletion::mark_deleted(&mut tx, user_id).await?;
+    let removed = deletion::mark_deleted(&mut tx, user_id, false).await?;
     tx.commit().await?;
     for (server_id, heir) in servers {
         match heir {

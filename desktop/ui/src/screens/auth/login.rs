@@ -30,8 +30,8 @@ pub struct State {
     refusal: Option<String>,
     help: Help,
     /// The sign-in a deactivated account's refusal holds back while the
-    /// page asks whether to restore it (GEL-287).
-    restore: Option<Resubmit>,
+    /// page asks whether to restore it (GEL-287), with the refusal.
+    restore: Option<(Resubmit, restore::Refused)>,
     /// The instance's accounts still signed in here (GEL-281), read once.
     accounts: Option<crate::platform::accounts::Accounts>,
 }
@@ -102,7 +102,9 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx, s: &mut State) {
                 return;
             }
             // The form stays as it was; the page asks first.
-            Err(error) if restore::refused(&error) => s.restore = Some(Resubmit::Password),
+            Err(error) if let Some(refused) = restore::refused(&error) => {
+                s.restore = Some((Resubmit::Password, refused));
+            }
             Err(error) => {
                 let code = Failure::from_api(&error).code;
                 if code == "email_unverified" {
@@ -125,14 +127,14 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx, s: &mut State) {
     if let Some(code) = s.provider.take_refusal() {
         s.refusal = Some(code);
     }
-    if let Some(restart) = s.provider.take_deactivated() {
-        s.restore = Some(Resubmit::Provider(restart));
+    if let Some((restart, refused)) = s.provider.take_deactivated() {
+        s.restore = Some((Resubmit::Provider(restart), refused));
     }
-    if s.restore.is_some() {
-        match restore::dialog(ui.ctx()) {
+    if let Some((_, refused)) = s.restore {
+        match restore::dialog(ui.ctx(), refused) {
             Some(restore::Answer::Restore) => match s.restore.take() {
-                Some(Resubmit::Password) => sign_in(app, s, Restore::Yes),
-                Some(Resubmit::Provider(restart)) => {
+                Some((Resubmit::Password, _)) => sign_in(app, s, Restore::Yes),
+                Some((Resubmit::Provider(restart), _)) => {
                     s.provider.restart(ui.ctx(), app.client, restart);
                 }
                 None => {}
@@ -147,8 +149,10 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx, s: &mut State) {
         app.account_mail,
     );
     let invited = is_invite_redirect(redirect.as_deref());
-    let reason = app.nav.location().query("reason");
-    let ended = reason.and_then(session_end_notice);
+    let location = app.nav.location();
+    let ended = location
+        .query("reason")
+        .and_then(|reason| session_end_notice(reason, location.query("until")));
     let pending = s.request.is_some();
     let accounts = s
         .accounts
@@ -159,7 +163,7 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx, s: &mut State) {
         if invited {
             invite_banner(ui);
         }
-        if let Some(notice) = ended {
+        if let Some(notice) = &ended {
             banner(ui, notice, false);
         }
         layout::heading(ui, auth::login_title());
@@ -410,8 +414,18 @@ pub fn errors_after(error: &ApiError) -> FormErrors {
 
 /// The sign-in page's notice for `reason=`: why the session ended (GEL-83),
 /// as on the web's login page.
-fn session_end_notice(reason: &str) -> Option<&'static str> {
-    Some(match reason {
+/// `until`: the end of a deletion's grace period (GEL-291), as
+/// `reason=deleted&until=<RFC 3339>` names it.
+fn session_end_notice(reason: &str, until: Option<&str>) -> Option<String> {
+    let due = until
+        .and_then(|at| chrono::DateTime::parse_from_rfc3339(at).ok())
+        .map(|at| at.to_utc());
+    if let ("deleted", Some(due)) = (reason, due) {
+        return Some(auth::login_account_deletion_due(&crate::rules::format_day(
+            due,
+        )));
+    }
+    let notice = match reason {
         "expired" => auth::login_session_expired(),
         "signed_out" => auth::login_signed_out(),
         "password_changed" => auth::login_password_changed(),
@@ -421,5 +435,6 @@ fn session_end_notice(reason: &str) -> Option<&'static str> {
         // The desktop app's own: a waiting account's session ended (GEL-281).
         "account_gone" => gelabber_i18n::shell::accounts_gone(),
         _ => return None,
-    })
+    };
+    Some(notice.to_owned())
 }

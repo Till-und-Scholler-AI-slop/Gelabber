@@ -57,6 +57,16 @@ describe("new message candidates", () => {
     expect(people[1]?.dmId).toBeNull();
   });
 
+  it("leaves out a conversation whose peer deleted their account (GEL-291)", () => {
+    const deleted: DirectMessage = {
+      ...dm("d2", "u-gone"),
+      peer: { id: "u-gone", name: "", avatar_url: null, deleted: true },
+    };
+    const people = dmCandidates(details, [deleted, dm("d1", "u-zoe")], "me");
+    expect(people.map((person) => person.id)).not.toContain("u-gone");
+    expect(people[0]?.dmId).toBe("d1");
+  });
+
   it("filters by name, best match first", () => {
     const people = dmCandidates(details, [], "me");
     expect(filterCandidates(people, "").map((p) => p.name)).toEqual([

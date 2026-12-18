@@ -373,7 +373,7 @@ struct Conversation {
     can_everyone: bool,
     /// The members and, in a server, its roles (GEL-107).
     members: Vec<Member>,
-    peer: Option<(String, Option<String>, Presence)>,
+    peer: Option<DmPeer>,
     muted: bool,
     /// Who the `@…` suggestions offer: `members`, or in a channel limited
     /// to roles only who can read it, and the roles this account mentions
@@ -384,11 +384,29 @@ struct Conversation {
     limited: bool,
     /// A DM that is still a message request (#563): its bar or note.
     request: Option<gelabber_client::DirectMessage>,
-    /// A DM the user blocks (#565): its bar instead of the composer.
-    closed: Option<gelabber_client::DirectMessage>,
+    /// Why a DM takes nothing new: its bar instead of the composer.
+    closed: Option<Closed>,
     /// The chat of a voice channel (GEL-211), and whether it stands beside
     /// the stage (`true`) or in its place.
     voice_chat: Option<bool>,
+}
+
+/// The other person of a DM, for the header.
+struct DmPeer {
+    name: String,
+    avatar: Option<String>,
+    presence: Presence,
+    /// The account was deleted (GEL-291).
+    deleted: bool,
+}
+
+/// Why a DM has a bar in the composer's place.
+enum Closed {
+    /// The user blocks the other person (#565).
+    Blocked(gelabber_client::DirectMessage),
+    /// The other person deleted their account (GEL-291): the conversation
+    /// stays readable.
+    PeerDeleted,
 }
 
 /// Whether the close button of a voice channel's chat was pressed.
@@ -477,10 +495,11 @@ fn show_conversation(ui: &mut Ui, app: &mut AppCtx, conv: Conversation) -> bool 
     let search_state = chat.searches.entry(channel).or_default();
     search_state.settle();
     let title = match &conv.peer {
-        Some((name, avatar, presence)) => header::Title::Dm {
-            name,
-            avatar: avatar.as_deref(),
-            presence: *presence,
+        Some(peer) => header::Title::Dm {
+            name: &peer.name,
+            avatar: peer.avatar.as_deref(),
+            presence: peer.presence,
+            deleted: peer.deleted,
         },
         None => match conv.voice_chat {
             Some(column) => header::Title::VoiceChat {
@@ -790,8 +809,12 @@ fn show_conversation(ui: &mut Ui, app: &mut AppCtx, conv: Conversation) -> bool 
     let composer_rect = Rect::from_min_max(pos2(page.left(), page.bottom() - composer_h), page.max);
     let composer_state = chat.composers.entry(channel).or_default();
     let composer_actions = match (&conv.closed, incoming) {
-        (Some(dm), _) => {
+        (Some(Closed::Blocked(dm)), _) => {
             crate::screens::shell::blocks::closed_bar(ui, app, composer_rect, dm);
+            Vec::new()
+        }
+        (Some(Closed::PeerDeleted), _) => {
+            crate::screens::shell::blocks::peer_deleted_bar(ui, composer_rect);
             Vec::new()
         }
         (None, Some(dm)) => {

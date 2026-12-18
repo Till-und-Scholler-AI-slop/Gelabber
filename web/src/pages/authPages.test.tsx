@@ -129,13 +129,20 @@ describe("login page", () => {
     expect(html).not.toContain(INVITE_BANNER);
   });
 
-  it("says the account was deleted, in the same place", () => {
-    fixture.search = { reason: "deleted" };
+  it("says until when a deleted account can be restored, in the same place (GEL-291)", () => {
+    fixture.search = { reason: "deleted", until: "2027-01-01T12:00:00Z" };
     const html = render(<LoginPage />);
     expect(html).toContain(
-      '<p role="status" class="auth-banner">Dein Konto wurde gelöscht.</p>',
+      '<p role="status" class="auth-banner">Dein Konto wird am 1. Januar 2027 gelöscht. Melde dich vorher an, um es wiederherzustellen.</p>',
     );
     expect(html).not.toContain("Sitzung abgelaufen");
+  });
+
+  it("without the date, says the deletion may still wait", () => {
+    fixture.search = { reason: "deleted" };
+    expect(render(<LoginPage />)).toContain(
+      '<p role="status" class="auth-banner">Dein Konto wird gelöscht. Solange die Frist läuft, stellst du es wieder her, indem du dich anmeldest.</p>',
+    );
   });
 
   it("tells a routine expiry from a security event (GEL-83)", () => {
