@@ -15,7 +15,7 @@ import {
   type AccountEnd,
   type SessionSinkOptions,
 } from "../api/client.ts";
-import { isUser, whole } from "../api/wire.ts";
+import { isUser, malformed, whole } from "../api/wire.ts";
 import { translate } from "../i18n/catalog.ts";
 import { auth } from "../i18n/catalogs/auth.ts";
 import { currentLocale } from "../i18n/locale.ts";
@@ -603,6 +603,52 @@ export async function setPassword(
     // Push is extra; the next start subscribes again.
   });
   return session.user as User;
+}
+
+/**
+ * What `POST /api/auth/email` did (GEL-273): with account mail a link went
+ * to the new address, which counts only once it is opened; without, the
+ * address changed at once.
+ */
+export type EmailChange = { kind: "sent" } | { kind: "changed"; user: User };
+
+/**
+ * Asks to move the account to `email`, confirmed with the current password
+ * (none for an account without one; the API then wants a recent sign-in)
+ * and a `code` while two-factor sign-in is on. Sessions stay; a change
+ * made at once replaces the account in the store.
+ */
+export async function changeEmail(
+  email: string,
+  currentPassword: string | undefined,
+  code?: string,
+): Promise<EmailChange> {
+  const stamp = takeStamp();
+  const answer = await api<{ user?: unknown }>("/auth/email", {
+    method: "POST",
+    body: { email, current_password: currentPassword, code },
+  });
+  if (answer.user === undefined) return { kind: "sent" };
+  const user = whole(answer.user, isUser, "account");
+  if (stampHolds(stamp) && user.id === stamp.userId) {
+    useSession.setState({ status: "authenticated", user });
+  }
+  return { kind: "changed", user };
+}
+
+/**
+ * Opens the link `changeEmail` mailed to the new address; resolves to that
+ * address. Works signed in or not; a signed-in tab asks for its account
+ * again, which may be the one that changed.
+ */
+export async function confirmEmailChange(token: string): Promise<string> {
+  const answer = await api<{ email?: unknown }>("/auth/email/confirm", {
+    method: "POST",
+    body: { token },
+  });
+  if (typeof answer.email !== "string") throw malformed("address", answer);
+  void checkSession();
+  return answer.email;
 }
 
 /** How long `startOidc` stays busy after leaving, should the page stay. */

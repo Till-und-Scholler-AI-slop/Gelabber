@@ -623,6 +623,7 @@ fn is_auth_path(path: &str) -> bool {
             | "/api/auth/verify-email/resend"
             | "/api/auth/password-reset"
             | "/api/auth/password-reset/confirm"
+            | "/api/auth/email/confirm"
     ) || path.starts_with("/api/auth/oidc/")
 }
 
@@ -812,7 +813,9 @@ fn guesser_key(ip: &str) -> Cow<'_, str> {
 /// Reset mails, however triggered, only ever reach the owner.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum MailBudget {
-    /// Confirmation links and the "already registered" notice.
+    /// Confirmation links and the "already registered" notice, and the
+    /// link to an address an account asked to move to (GEL-273) or the
+    /// notice that the address has an account already.
     Registration,
     /// Password reset links.
     Reset,
@@ -826,6 +829,10 @@ pub enum MailBudget {
     Notice,
     /// The notice of a sign-in from a new device (GEL-254).
     NewSignIn,
+    /// The notice to the old address that the account moved (GEL-273).
+    /// Strangers can use up an address's registration mails; they must not
+    /// silence this one.
+    EmailChanged,
 }
 
 impl MailBudget {
@@ -837,15 +844,18 @@ impl MailBudget {
             Self::Feedback => "mail_feedback",
             Self::Notice => "mail_notice",
             Self::NewSignIn => "mail_new_sign_in",
+            Self::EmailChanged => "mail_email_changed",
         }
     }
 
     /// Mails per address and hour this budget allows.
     pub fn per_hour(self) -> u32 {
         match self {
-            Self::Registration | Self::Reset | Self::Invitation | Self::Feedback => {
-                MAIL_PER_ADDRESS_PER_HOUR
-            }
+            Self::Registration
+            | Self::Reset
+            | Self::Invitation
+            | Self::Feedback
+            | Self::EmailChanged => MAIL_PER_ADDRESS_PER_HOUR,
             Self::Notice => FEEDBACK_NOTICES_PER_HOUR,
             Self::NewSignIn => NEW_SIGN_IN_MAILS_PER_HOUR,
         }
@@ -896,6 +906,7 @@ fn is_per_account(key: &str) -> bool {
         || key.starts_with("mail_feedback:")
         || key.starts_with("mail_notice:")
         || key.starts_with("mail_new_sign_in:")
+        || key.starts_with("mail_email_changed:")
 }
 
 /// The client address the rate limits are keyed by, with IPv6 grouped per
@@ -1078,6 +1089,7 @@ mod tests {
             "/api/auth/login",
             "/api/auth/login/mfa",
             "/api/auth/verify-email/resend",
+            "/api/auth/email/confirm",
             "/api/auth/oidc/google/start",
             "/api/auth/oidc/pending",
             "/api/auth/oidc/complete",
@@ -1085,7 +1097,12 @@ mod tests {
         ] {
             assert!(is_auth_path(path), "{path}");
         }
-        for path in ["/api/auth/logout", "/api/auth/oidcx", "/api/servers"] {
+        for path in [
+            "/api/auth/logout",
+            "/api/auth/email",
+            "/api/auth/oidcx",
+            "/api/servers",
+        ] {
             assert!(!is_auth_path(path), "{path}");
         }
     }
@@ -1197,6 +1214,7 @@ mod tests {
             MailBudget::Feedback.bucket(),
             MailBudget::Notice.bucket(),
             MailBudget::NewSignIn.bucket(),
+            MailBudget::EmailChanged.bucket(),
         ] {
             assert!(is_per_account(&format!("{bucket}:victim")), "{bucket}");
         }

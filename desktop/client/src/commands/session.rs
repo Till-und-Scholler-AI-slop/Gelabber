@@ -188,6 +188,17 @@ impl Client {
         });
     }
 
+    /// The signed-in account as an answer that changed it returned (a new
+    /// email address, GEL-273). Dropped when another account signed in
+    /// meanwhile.
+    pub fn adopt_me(&self, user: User) {
+        self.write(|s| {
+            if s.me().is_some_and(|me| me.id == user.id) {
+                s.session = Session::Authenticated(Box::new(user));
+            }
+        });
+    }
+
     /// `GET /api/auth/mail` for the login page into `State::mail`.
     pub fn load_mail_status(&self) {
         let http = self.http().clone();

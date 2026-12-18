@@ -51,6 +51,7 @@ import {
   UserSettingsPage,
 } from "./pages/UserSettingsPage.tsx";
 import { VerifyEmailPage } from "./pages/VerifyEmailPage.tsx";
+import { ConfirmEmailPage } from "./pages/ConfirmEmailPage.tsx";
 import { WorkspaceIndexPage } from "./pages/WorkspaceIndexPage.tsx";
 import { WorkspaceLayout } from "./pages/WorkspaceLayout.tsx";
 import { DiscoverPage } from "./pages/DiscoverPage.tsx";
@@ -249,6 +250,14 @@ const verifyEmailRoute = createRoute({
   path: "/verify-email",
   beforeLoad: () => ensureSession(),
   component: VerifyEmailPage,
+});
+
+// The link that moves an account to a new address (GEL-273).
+const confirmEmailRoute = createRoute({
+  getParentRoute: () => authLayout,
+  path: "/confirm-email",
+  beforeLoad: () => ensureSession(),
+  component: ConfirmEmailPage,
 });
 
 const inviteRoute = createRoute({
@@ -538,6 +547,7 @@ const routeTree = rootRoute.addChildren([
     forgotPasswordRoute,
     resetPasswordRoute,
     verifyEmailRoute,
+    confirmEmailRoute,
     inviteRoute,
     signInNameRoute,
     signInCodeRoute,

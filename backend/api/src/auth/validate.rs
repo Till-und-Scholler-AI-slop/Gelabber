@@ -83,6 +83,19 @@ pub fn canonical(value: &str) -> String {
     ascii_domain(&lower).unwrap_or(lower)
 }
 
+/// How an address shows where it is not asked for in full (GEL-273): its
+/// first character, `•••`, and the domain, `l•••@example.test`. The web
+/// client and the app mask by the same rule.
+pub fn masked_email(email: &str) -> String {
+    match email.rsplit_once('@') {
+        Some((local, domain)) => match local.chars().next() {
+            Some(first) => format!("{first}•••@{domain}"),
+            None => "•••".to_owned(),
+        },
+        None => "•••".to_owned(),
+    }
+}
+
 /// `value` with its domain in ASCII (IDNA) form, if that differs from how
 /// it was typed. Sign-in and reset look an address up both ways, since
 /// registration stores the ASCII form.
@@ -397,6 +410,18 @@ mod tests {
         let long = format!("{}@example.com", "a".repeat(EMAIL_MAX));
         let (_, errors) = run(|e| email(&long, e));
         assert_eq!(errors.get("email"), Some(&"too_long"));
+    }
+
+    #[test]
+    fn a_masked_address_keeps_its_first_character_and_its_domain() {
+        assert_eq!(masked_email("lena@example.test"), "l•••@example.test");
+        assert_eq!(masked_email("n@example.test"), "n•••@example.test");
+        assert_eq!(masked_email("ölaf@bücher.de"), "ö•••@bücher.de");
+        // The domain starts after the last `@`.
+        assert_eq!(masked_email("\"a@b\"@example.test"), "\"•••@example.test");
+        for nothing_to_show in ["", "@example.test", "lena"] {
+            assert_eq!(masked_email(nothing_to_show), "•••", "{nothing_to_show:?}");
+        }
     }
 
     #[test]

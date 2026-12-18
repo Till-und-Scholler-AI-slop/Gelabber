@@ -546,6 +546,8 @@ export function fieldMessage(
       return field === "password"
         ? translate(auth, "fieldError.passwordTooCommon")
         : labelled(field, "fieldError.invalid");
+    case "unchanged":
+      return translate(auth, "fieldError.emailUnchanged");
     case "limit":
       // Only a message's reactions have this limit: 20 different emoji.
       return field === "emoji"

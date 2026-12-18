@@ -209,7 +209,7 @@ pub(super) fn row(
     change
 }
 
-fn lead(ui: &mut Ui, lead: &str) {
+pub(super) fn lead(ui: &mut Ui, lead: &str) {
     let theme = Theme::of(ui.ctx());
     let rect = controls::paragraph(
         ui,
@@ -224,7 +224,12 @@ fn lead(ui: &mut Ui, lead: &str) {
 }
 
 /// A dialog's actions, its submit waiting out a rate limit.
-fn actions(ui: &mut Ui, label: &str, pending: Option<&str>, errors: &FormErrors) -> (bool, bool) {
+pub(super) fn actions(
+    ui: &mut Ui,
+    label: &str,
+    pending: Option<&str>,
+    errors: &FormErrors,
+) -> (bool, bool) {
     match errors.cooldown() {
         0 => dialog_actions(ui, Button::new(label).pending(pending)),
         seconds => {

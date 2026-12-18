@@ -142,6 +142,11 @@ pub struct SignInState {
 }
 
 impl SignInState {
+    /// Reads the methods again: a change used up a recovery code.
+    pub(super) fn reload(&mut self, app: &AppCtx) {
+        self.load = load(app);
+    }
+
     /// For tests: the section with these methods.
     #[cfg(test)]
     pub(super) fn with_methods(methods: SignInMethods) -> Self {

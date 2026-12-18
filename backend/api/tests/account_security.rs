@@ -590,3 +590,113 @@ async fn password_change_needs_a_session(pool: PgPool) {
         .await;
     assert_eq!(res.status, StatusCode::UNAUTHORIZED, "{}", res.body);
 }
+
+// GEL-273: without account mail, a new address takes over at once.
+
+const NOVA: &str = "nova@example.org";
+
+async fn change_email(client: &mut Client, body: serde_json::Value) -> common::Response {
+    client
+        .send(Method::POST, "/api/auth/email", Some(body))
+        .await
+}
+
+async fn session_email(client: &mut Client) -> serde_json::Value {
+    client.bootstrap().await.body["user"]["email"].clone()
+}
+
+#[sqlx::test]
+async fn without_mail_a_new_address_takes_over_at_once(pool: PgPool) {
+    let mut ada = signed_up(state_with(pool.clone(), &[])).await;
+    let mut laptop = Client::from_state(state_with(pool.clone(), &[]));
+    laptop.bootstrap().await;
+    let res = laptop.login("ada@example.com", "correct horse").await;
+    assert_eq!(res.status, StatusCode::OK, "{}", res.body);
+
+    // Every field's problem at once, before the password is checked.
+    let res = change_email(&mut ada, json!({ "email": "nope" })).await;
+    assert_eq!(res.status, StatusCode::UNPROCESSABLE_ENTITY, "{}", res.body);
+    assert_eq!(
+        res.body["fields"],
+        json!({ "email": "invalid", "current_password": "required" })
+    );
+    let body = json!({ "email": " Ada@Example.com ", "current_password": "correct horse" });
+    let res = change_email(&mut ada, body).await;
+    assert_eq!(res.body["fields"], json!({ "email": "unchanged" }));
+    let body = json!({ "email": NOVA, "current_password": "wrong password" });
+    let res = change_email(&mut ada, body).await;
+    assert_eq!(res.status, StatusCode::UNPROCESSABLE_ENTITY, "{}", res.body);
+    assert_eq!(res.body["fields"], json!({ "current_password": "wrong" }));
+    assert_eq!(session_email(&mut ada).await, "ada@example.com");
+
+    let body = json!({ "email": NOVA, "current_password": "correct horse" });
+    let res = change_email(&mut ada, body).await;
+    assert_eq!(res.status, StatusCode::OK, "{}", res.body);
+    assert_eq!(res.body["user"]["email"], NOVA);
+    assert_eq!(res.body["user"]["id"], ada.user_id());
+    assert!(res.set_cookie(common::SESSION).is_none());
+
+    // Nobody proved the new inbox.
+    let confirmed: bool =
+        sqlx::query_scalar("SELECT email_verified_at IS NOT NULL FROM users WHERE email = $1")
+            .bind(NOVA)
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    assert!(!confirmed);
+    // Every device stays signed in, and the old address signs in no more.
+    assert_eq!(session_email(&mut laptop).await, NOVA);
+    let mut fresh = Client::from_state(state_with(pool, &[]));
+    fresh.bootstrap().await;
+    let res = fresh.login("ada@example.com", "correct horse").await;
+    assert_eq!(res.status, StatusCode::UNAUTHORIZED, "{}", res.body);
+    let res = fresh.login(NOVA, "correct horse").await;
+    assert_eq!(res.status, StatusCode::OK, "{}", res.body);
+}
+
+#[sqlx::test]
+async fn without_mail_a_taken_address_is_named(pool: PgPool) {
+    let mut ada = signed_up(state_with(pool.clone(), &[])).await;
+    let mut bea = Client::from_state(state_with(pool, &[]));
+    bea.bootstrap().await;
+    let res = bea.register(NOVA, "bea's password", "Bea").await;
+    assert_eq!(res.status, StatusCode::CREATED, "{}", res.body);
+
+    let body = json!({ "email": NOVA, "current_password": "correct horse" });
+    let res = change_email(&mut ada, body).await;
+    assert_eq!(res.status, StatusCode::CONFLICT, "{}", res.body);
+    assert_eq!(res.body["error"], "email_taken");
+    assert_eq!(res.body["fields"], json!({ "email": "taken" }));
+    assert_eq!(session_email(&mut ada).await, "ada@example.com");
+}
+
+#[sqlx::test]
+async fn changing_the_address_takes_a_code_while_two_factor_is_on(pool: PgPool) {
+    let mut state = state_with(pool.clone(), &[]);
+    common::authenticator::available(&mut state);
+    let mut ada = signed_up(state).await;
+    let app = common::authenticator::Authenticator::turn_on(&mut ada, "correct horse").await;
+
+    let password = json!({ "email": NOVA, "current_password": "correct horse" });
+    let wrong = app.wrong_code();
+    for (code, refused) in [("", "required"), (wrong.as_str(), "wrong")] {
+        let mut body = password.clone();
+        body["code"] = json!(code);
+        let res = change_email(&mut ada, body).await;
+        assert_eq!(res.status, StatusCode::UNPROCESSABLE_ENTITY, "{}", res.body);
+        assert_eq!(
+            res.body["fields"],
+            json!({ "code": refused }),
+            "{}",
+            res.body
+        );
+    }
+    assert_eq!(session_email(&mut ada).await, "ada@example.com");
+
+    let mut body = password;
+    // The setup used the code the app shows now.
+    body["code"] = json!(app.unused_code(&pool).await);
+    let res = change_email(&mut ada, body).await;
+    assert_eq!(res.status, StatusCode::OK, "{}", res.body);
+    assert_eq!(session_email(&mut ada).await, NOVA);
+}

@@ -166,6 +166,14 @@ fn german(mail: &Mail, base: &str, instance: &str) -> (String, String) {
             base,
             instance,
         ),
+        Mail::ConfirmEmailChange { token } => {
+            super::email::confirm_change(Locale::De, base, instance, token)
+        }
+        Mail::EmailInUse => super::email::in_use(Locale::De, base, instance),
+        Mail::EmailChanged {
+            masked_new,
+            contact,
+        } => super::email::changed(Locale::De, base, instance, masked_new, contact.as_ref()),
         Mail::TwoFactorDisabled => (
             "Die Anmeldung mit Code ist aus".to_owned(),
             format!(
@@ -335,6 +343,14 @@ fn english(mail: &Mail, base: &str, instance: &str) -> (String, String) {
             base,
             instance,
         ),
+        Mail::ConfirmEmailChange { token } => {
+            super::email::confirm_change(Locale::En, base, instance, token)
+        }
+        Mail::EmailInUse => super::email::in_use(Locale::En, base, instance),
+        Mail::EmailChanged {
+            masked_new,
+            contact,
+        } => super::email::changed(Locale::En, base, instance, masked_new, contact.as_ref()),
         Mail::TwoFactorDisabled => (
             "Sign-in with a code is off".to_owned(),
             format!(
@@ -360,7 +376,7 @@ mod tests {
     /// the instance, not by way of a link.
     const INSTANCE: &str = "gelabber.example.net";
 
-    fn mails() -> [Mail; 21] {
+    fn mails() -> [Mail; 24] {
         let notice = crate::mail::MeasureNotice {
             reason: "Spam".into(),
             until: None,
@@ -443,6 +459,16 @@ mod tests {
             },
             Mail::AccountDisabled { notice },
             Mail::TwoFactorDisabled,
+            Mail::ConfirmEmailChange {
+                token: "abc".into(),
+            },
+            Mail::EmailInUse,
+            Mail::EmailChanged {
+                masked_new: "n•••@example.org".into(),
+                contact: Some(crate::config::OperatorContact::Web(format!(
+                    "{BASE}/kontakt"
+                ))),
+            },
         ]
     }
 

@@ -228,6 +228,7 @@ describe("router", () => {
       "/auth/forgot-password",
       "/auth/reset-password",
       "/auth/verify-email",
+      "/auth/confirm-email",
       "/auth/invite/$code",
       "/auth/sign-in/name",
       "/auth/sign-in/code",

@@ -388,7 +388,8 @@ fi
             echo "Allow: /en/$(slug en "$page")"
         done
         for path in /login /register /forgot-password /reset-password \
-            /verify-email /invite/ /s/ /d /settings /api/ /media/ /ws \
+            /verify-email /confirm-email /invite/ /s/ /d /settings /api/ \
+            /media/ /ws \
             /de/feedback /en/feedback; do
             echo "Disallow: $path"
         done

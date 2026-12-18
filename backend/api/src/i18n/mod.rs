@@ -10,6 +10,7 @@
 //! predate it show its message as it is.
 
 pub mod account;
+pub mod email;
 pub mod feedback;
 pub mod mail;
 pub mod measure;

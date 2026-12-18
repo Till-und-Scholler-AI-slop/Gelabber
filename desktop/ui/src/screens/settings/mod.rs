@@ -9,6 +9,7 @@ pub mod card;
 pub(crate) mod close;
 pub mod controls;
 pub mod desktop_app;
+mod email;
 pub mod feedback;
 pub mod media;
 pub mod notifications;

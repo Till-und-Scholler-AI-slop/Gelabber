@@ -1037,3 +1037,19 @@
   font: var(--lr-type-ui);
   font-weight: 600;
 }
+
+/* Sicherheit: "Angemeldet als l•••@…", Anzeigen and E-Mail ändern (GEL-273). */
+.settings-email {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 8px;
+}
+/* In line with the buttons of the rows below. */
+.settings-email-change {
+  margin-left: auto;
+}
+.settings-email-check {
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}

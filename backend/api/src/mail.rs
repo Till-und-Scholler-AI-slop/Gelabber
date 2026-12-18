@@ -7,7 +7,8 @@
 //! reporter an operator handled their report (GEL-136), and the mails
 //! about an operator's block, delisting or disabling (GEL-176), whose
 //! replies go to the operators, and the one after an operator turned an
-//! account's two-factor sign-in off (GEL-258).
+//! account's two-factor sign-in off (GEL-258), and the three around a
+//! change of the account's address (GEL-273).
 //!
 //! Mail goes to the operator's SMTP relay (`SMTP_*`), plain text, in the
 //! account's language (`crate::i18n::mail` holds the texts). Sending runs in
@@ -214,6 +215,21 @@ pub enum Mail {
     /// To the account: an operator turned its two-factor sign-in off
     /// (GEL-258). It links to the security settings.
     TwoFactorDisabled,
+    /// To the address an account asked to move to (GEL-273): the link that
+    /// moves it.
+    ConfirmEmailChange {
+        token: String,
+    },
+    /// To an address that already has an account, which someone asked to
+    /// move another account to. Nothing changed.
+    EmailInUse,
+    /// To the address the account had: it now has `masked_new`
+    /// ([`crate::auth::validate::masked_email`]). `contact` is whom to turn
+    /// to if that was not its owner; `None`: the instance's imprint.
+    EmailChanged {
+        masked_new: String,
+        contact: Option<OperatorContact>,
+    },
 }
 
 impl Mailer {
@@ -432,6 +448,9 @@ impl Mail {
             Self::ServerDelisted { .. } => "server_delisted",
             Self::AccountDisabled { .. } => "account_disabled",
             Self::TwoFactorDisabled => "two_factor_disabled",
+            Self::ConfirmEmailChange { .. } => "confirm_email_change",
+            Self::EmailInUse => "email_in_use",
+            Self::EmailChanged { .. } => "email_changed",
         }
     }
 
