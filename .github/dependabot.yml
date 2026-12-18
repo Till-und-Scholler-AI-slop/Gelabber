@@ -57,6 +57,13 @@ updates:
         versions: [">= 0.16"]
       - dependency-name: tract*
         versions: [">= 0.21.5"]
+      # The desktop app uses the zbus that accesskit_unix and ksni bring and
+      # the fontique of egui_system_font_provider (desktop/ui/Cargo.toml); a
+      # newer major builds a second copy. Lift a rule once they require it.
+      - dependency-name: zbus
+        versions: [">= 6"]
+      - dependency-name: fontique
+        versions: [">= 0.14"]
 
   # web/scripts/mutation: Stryker for mutation-web.yml, kept out of web's
   # own install (GEL-388).

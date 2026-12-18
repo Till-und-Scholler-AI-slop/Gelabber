@@ -647,7 +647,7 @@ fn paint_image(
     if let ImageState::Ready(texture) = state {
         let inner = rect.shrink(1.0);
         let uv = if cover {
-            cover_uv(texture.size_vec2(), inner.size())
+            cover_uv(texture.resolution_vec2(), inner.size())
         } else {
             Rect::from_min_max(Pos2::ZERO, pos2(1.0, 1.0))
         };
@@ -1425,7 +1425,7 @@ pub fn lightbox(ctx: &egui::Context, images: &Images, view: &mut Lightbox) -> (b
         let natural = item
             .size
             .or_else(|| images.natural(ctx, &item.url, Fit::Full))
-            .or_else(|| texture.as_ref().map(|t| t.size_vec2()));
+            .or_else(|| texture.as_ref().map(|t| t.resolution_vec2()));
         let mut image_rect = None;
         // Where the alt caption was last frame: the wheel scrolls it there.
         let caption_id = egui::Id::unique("gelabber-lightbox-alt-rect");
@@ -1730,7 +1730,10 @@ pub fn paint_gif(
                     CornerRadius::same(6),
                     Color32::WHITE,
                 )
-                .with_texture(texture.id(), cover_uv(texture.size_vec2(), rect.size())),
+                .with_texture(
+                    texture.id(),
+                    cover_uv(texture.resolution_vec2(), rect.size()),
+                ),
             );
         }
         _ => {
@@ -2164,7 +2167,7 @@ impl Previews {
                             CornerRadius::same(5),
                             Color32::WHITE,
                         )
-                        .with_texture(t.id(), cover_uv(t.size_vec2(), img_rect.size())),
+                        .with_texture(t.id(), cover_uv(t.resolution_vec2(), img_rect.size())),
                     );
                 }
                 let response = ui.interact(img_rect, id.with(("preview-image", n)), Sense::click());
@@ -2249,7 +2252,10 @@ impl PictureCard {
             let inner = rect.shrink(1.0);
             ui.painter().add(
                 egui::epaint::RectShape::filled(inner, CornerRadius::same(6), Color32::WHITE)
-                    .with_texture(texture.id(), cover_uv(texture.size_vec2(), inner.size())),
+                    .with_texture(
+                        texture.id(),
+                        cover_uv(texture.resolution_vec2(), inner.size()),
+                    ),
             );
         }
         ui.painter().rect_stroke(

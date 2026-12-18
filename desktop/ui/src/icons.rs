@@ -36,7 +36,12 @@ fn cache(ctx: &egui::Context) -> Cache {
 }
 
 fn rasterize(icon: Icon, size_px: f32, fx: f32, fy: f32) -> Option<ColorImage> {
-    let tree = usvg::Tree::from_data(icon.svg(), &usvg::Options::default()).ok()?;
+    let tree = usvg::Tree::from_data(
+        icon.svg(),
+        &usvg::Options::default(),
+        &usvg::Resolvers::default(),
+    )
+    .ok()?;
     let w = (size_px + fx).ceil().max(1.0) as u32;
     let h = (size_px + fy).ceil().max(1.0) as u32;
     let mut pixmap = tiny_skia::Pixmap::new(w, h)?;
@@ -106,7 +111,7 @@ pub fn paint_turned(
             .clone()
     };
     let Some(texture) = texture else { return };
-    let [w, h] = texture.size();
+    let [w, h] = texture.resolution();
     let rect = Rect::from_min_size(
         Pos2::new(x0 / ppp, y0 / ppp),
         Vec2::new(w as f32 / ppp, h as f32 / ppp),
@@ -162,7 +167,10 @@ mod tests {
     fn every_icon_rasterizes() {
         for icon in Icon::ALL {
             let image = rasterize(icon, 16.0, 0.0, 0.0).expect("icon renders");
-            assert!(image.pixels.iter().any(|p| p.a() > 0), "{icon:?} is empty");
+            assert!(
+                image.pixels().iter().any(|p| p.a() > 0),
+                "{icon:?} is empty"
+            );
         }
     }
 }

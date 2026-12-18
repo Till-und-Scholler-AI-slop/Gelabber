@@ -1029,7 +1029,7 @@ fn icon_tile(ui: &mut Ui, app: &AppCtx, detail: &ServerDetail) {
             });
     match texture {
         Some(tex) => {
-            let uv = crate::images::cover_uv(tex.size_vec2(), rect.size());
+            let uv = crate::images::cover_uv(tex.resolution_vec2(), rect.size());
             painter.add(
                 egui::epaint::RectShape::filled(rect, corner(radius), Color32::WHITE)
                     .with_texture(tex.id(), uv),

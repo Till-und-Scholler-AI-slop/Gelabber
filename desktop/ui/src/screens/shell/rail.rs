@@ -1193,7 +1193,7 @@ fn server_tile(
         _ => None,
     });
     if let Some(texture) = texture {
-        let uv = crate::images::cover_uv(texture.size_vec2(), tile.size());
+        let uv = crate::images::cover_uv(texture.resolution_vec2(), tile.size());
         painter.add(
             egui::epaint::RectShape::filled(
                 tile,

@@ -286,7 +286,7 @@ pub fn avatar(
         }
     };
     if let Some(texture) = texture {
-        let uv = crate::images::cover_uv(texture.size_vec2(), rect.size());
+        let uv = crate::images::cover_uv(texture.resolution_vec2(), rect.size());
         let shape = egui::epaint::RectShape::filled(
             rect,
             CornerRadius::same(radius.round() as u8),

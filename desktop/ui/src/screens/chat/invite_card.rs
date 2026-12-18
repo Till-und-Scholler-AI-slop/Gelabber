@@ -385,7 +385,7 @@ fn paint_tile(ui: &Ui, images: &Images, tile: Rect, id: Uuid, name: &str, icon: 
         ui.painter().add(
             egui::epaint::RectShape::filled(tile, radius, Color32::WHITE).with_texture(
                 texture.id(),
-                crate::images::cover_uv(texture.size_vec2(), tile.size()),
+                crate::images::cover_uv(texture.resolution_vec2(), tile.size()),
             ),
         );
         return;

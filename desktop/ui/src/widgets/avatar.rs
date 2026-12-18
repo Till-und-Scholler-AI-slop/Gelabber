@@ -176,7 +176,7 @@ impl<'a> Avatar<'a> {
         };
         let radius = rect.width() / 2.0;
         if let Some(texture) = texture {
-            let size = texture.size_vec2();
+            let size = texture.resolution_vec2();
             let uv = crate::images::cover_uv(size, rect.size());
             let shape = egui::epaint::RectShape::filled(
                 rect,

@@ -195,7 +195,7 @@ fn invite_server(ui: &mut Ui, app: &AppCtx, preview: &Value) {
                 egui::epaint::RectShape::filled(tile, corner(theme.radius.lg), Color32::WHITE)
                     .with_texture(
                         texture.id(),
-                        crate::images::cover_uv(texture.size_vec2(), tile.size()),
+                        crate::images::cover_uv(texture.resolution_vec2(), tile.size()),
                     ),
             );
         }

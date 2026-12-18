@@ -4,8 +4,8 @@
 //! browser's caret, selection and thin scrollbars.
 
 use egui::style::{
-    HandleShape, Interaction, ScrollStyle, Selection, Spacing, TextCursorStyle, WidgetVisuals,
-    Widgets,
+    CodeVisuals, GridStyle, HandleShape, Interaction, ScrollStyle, Selection, Spacing,
+    TextCursorStyle, WidgetVisuals, Widgets,
 };
 use egui::{
     Color32, CornerRadius, FontFamily, FontId, Margin, Stroke, TextStyle as EguiTextStyle, Visuals,
@@ -197,7 +197,10 @@ fn visuals(theme: &Theme) -> Visuals {
         faint_bg_color: c.surface,
         extreme_bg_color: c.bg,
         text_edit_bg_color: Some(c.bg),
-        code_bg_color: c.surface,
+        code: CodeVisuals {
+            bg_color: c.surface,
+            ..base.code
+        },
         warn_fg_color: c.warning,
         error_fg_color: c.danger,
         window_corner_radius: corner(theme.radius.xl),
@@ -219,7 +222,10 @@ fn visuals(theme: &Theme) -> Visuals {
         button_frame: true,
         collapsing_header_frame: false,
         indent_has_left_vline: false,
-        striped: false,
+        grid: GridStyle {
+            striped: false,
+            ..base.grid
+        },
         slider_trailing_fill: true,
         handle_shape: HandleShape::Circle,
         interact_cursor: Some(egui::CursorIcon::PointingHand),
