@@ -29,7 +29,9 @@ line by a pull request that keeps the hotfix commits.
    `web/src/version.ts`, the image tags in `deploy/compose/compose.yaml`,
    `deploy/README.md`). It writes nothing if a file is not where it
    expects; fix that file or the script's `SITES`, not the files by hand.
-   Then
+   Set every `target-branch` in `.github/dependabot.yml` to `vX.(Y+1)`, the
+   line cut from `main` after this release: Dependabot reads the file on
+   `main` only. Then
    `PYTHONPATH=~/.cache/gelabber-pyyaml python3 -m unittest discover -s deploy/compose/tests`
    with the PyYAML that `deploy/compose/tests/requirements.txt` pins (it
    checks that the versions agree).

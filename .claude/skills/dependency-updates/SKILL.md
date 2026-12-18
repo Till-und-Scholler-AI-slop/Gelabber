@@ -9,15 +9,17 @@ description: Use for the weekly dependency update, when asked to carry this week
 Dependabot (`.github/dependabot.yml`) opens one grouped pull request per
 ecosystem and directory every Monday (for npm: `web/` and
 `web/scripts/mutation/`) and a single pull request per security update at any
-time. They target `main` and are never merged. This procedure carries their
+time. Version updates target the development line (`target-branch`),
+security updates `main`; none is merged. This procedure carries their
 commits onto the development line in one draft pull request, renews the files
 they make stale, and waits for CI. Green: the pull request is marked ready
 for a maintainer. Red: it stays a draft and the run stops with a report; a
 maintainer, or an agent a maintainer starts, takes it from there. The run
 never searches for the update that broke the build, never records a
 left-out update by itself, and never repairs a conflicting pick: a pull request
-that does not apply cleanly to the development line waits for the next
-release, when Dependabot rebuilds it on `main`.
+that does not apply cleanly to the development line waits until Dependabot
+rebases it on its target branch (for a security update, `main`: after the
+next release).
 
 **Rules.**
 - Never merge a pull request. Never push to `main` or a `v*` branch, never
@@ -144,8 +146,7 @@ A pick either applies cleanly or it does not:
   lists it under **Waiting** with its conflicting files (`git diff
   --name-only --diff-filter=U`, read before the abort) and this sentence:
   "It conflicts with what the development line already has; it applies
-  again after the next release, when Dependabot rebuilds its pull requests
-  on `main`."
+  again once Dependabot rebases it on its target branch."
 
 A pull request whose every update is left out up front is not picked; an
 update left out up front inside a group gets a leave-out commit right after
@@ -231,8 +232,8 @@ Dependabot's updates of the week, carried onto the development line
 
 **Left out up front:** <name> <to> (#<n>): <ignore rule or GEL-414 row>.
 **Waiting:** #<n> (<conflicting files>): it conflicts with what the
-development line already has; it applies again after the next release,
-when Dependabot rebuilds its pull requests on `main`. (Or: Nothing.)
+development line already has; it applies again once Dependabot rebases it
+on its target branch. (Or: Nothing.)
 
 **Renewed:** <files renew.sh changed, or nothing>.
 
