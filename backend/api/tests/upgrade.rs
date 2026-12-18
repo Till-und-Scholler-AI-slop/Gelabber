@@ -24,14 +24,17 @@ use serde_json::{Value, json};
 use sqlx::PgPool;
 use sqlx::migrate::Migrator;
 
-use common::{Client, SESSION};
+use common::{Client, SESSION, authenticator};
+use gelabber_api::auth::two_factor::{key::TotpKey, totp};
 
 const PASSWORD: &str = "correct horse";
 
-// Ada owns the server; Bob is a member with a role; Cara signed up through
-// a provider, has no password, came in through the directory and is timed
-// out; Dora asked to join through the directory and is disabled; Eve is
-// banned and blocked; Finn's account is being deleted.
+// Ada owns the server, signs in with an authenticator app or a passkey and
+// is moving to another address; Bob is a member with a role; Cara signed up
+// through a provider, has no password, came in through the directory and is
+// timed out; Dora asked to join through the directory and is disabled; Eve
+// is banned and blocked; Finn's account is being deleted; Gus asked to
+// delete his and has two weeks to change his mind.
 const ADA: &str = "00000000-0000-4000-8000-00000000000a";
 const BOB: &str = "00000000-0000-4000-8000-00000000000b";
 const CARA: &str = "00000000-0000-4000-8000-00000000000c";
@@ -56,9 +59,16 @@ const NOTICE: &str = "00000000-0000-4000-8000-000000000701";
 const REPORT_NOTICE: &str = "00000000-0000-4000-8000-000000000702";
 const FLAG: &str = "00000000-0000-4000-8000-000000000801";
 const OPERATOR_MESSAGE: &str = "00000000-0000-4000-8000-000000000901";
+const PASSKEY: &str = "00000000-0000-4000-8000-000000000a01";
+/// The link that moves Ada to her new address.
+const EMAIL_TOKEN: &str = "e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1";
+/// What Ada's authenticator app holds.
+const TOTP_SECRET: &[u8] = b"12345678901234567890";
 
 /// The rows, in the previous release's schema. `{hash}` is the accounts'
-/// password hash, `{session}` the hash of Ada's session token. Every table
+/// password hash, `{session}` the hash of Ada's session token,
+/// `{email_token}` the hash of [`EMAIL_TOKEN`] and `{totp_secret}`
+/// [`TOTP_SECRET`] sealed with the test key of `API_TOTP_KEY`. Every table
 /// of that schema gets a row (`every_table_of_the_previous_release_gets_a_row`).
 ///
 /// The rows of these tables are only written, not read back: a migration
@@ -66,33 +76,70 @@ const OPERATOR_MESSAGE: &str = "00000000-0000-4000-8000-000000000901";
 /// default, say), one that rewrites them lossily does not. A sign-in through
 /// `user_identities`, the operator's view of `reports`, `operator_audit`,
 /// `operator_preferences` and `feedback`, joining a call under a moderator's
-/// mute, and the workers behind the rest are more than this test runs.
+/// mute, a passkey ceremony or device sign-in in its few minutes, and the
+/// workers behind the rest are more than this test runs.
 /// They are listed in [`ONLY_WRITTEN`].
 const ROWS: &str = r#"
 INSERT INTO users (id, email, name, password_hash, email_verified_at, locale, bio, pronouns,
                    status_text, accent_color, banner_color, avatar_decoration, friend_code,
                    presence_mode, presence_mode_until, notifications_hide_content,
-                   reaction_notices, live_notices)
+                   reaction_notices, live_notices, username, username_chosen,
+                   username_changed_at, terms_accepted_at, age_confirmed_at)
 VALUES ('00000000-0000-4000-8000-00000000000a', 'ada@example.test', 'Ada', '{hash}', now(), 'en',
         'Baut Möbel', 'sie/ihr', 'In der Werkstatt', '#336699', '#996633', 'ring', 'ABCD-EFGH',
-        'dnd', now() + interval '1 hour', true, 'all', false);
-INSERT INTO users (id, email, name, password_hash, email_verified_at, locale)
-VALUES ('00000000-0000-4000-8000-00000000000b', 'bob@example.test', 'Bob', '{hash}', now(), 'de');
+        'dnd', now() + interval '1 hour', true, 'all', false, 'ada', true,
+        ARRAY[now() - interval '2 days'], now() - interval '90 days', now() - interval '90 days');
+INSERT INTO users (id, email, name, password_hash, email_verified_at, locale, username)
+VALUES ('00000000-0000-4000-8000-00000000000b', 'bob@example.test', 'Bob', '{hash}', now(), 'de',
+        'bob1');
 INSERT INTO users (id, email, name, email_verified_at, locale, last_seen_on, retention_delete_on,
-                   retention_mails)
+                   retention_mails, username)
 VALUES ('00000000-0000-4000-8000-00000000000c', 'cara@example.test', 'Cara', now(), 'de',
-        current_date - 400, current_date + 30, 1);
-INSERT INTO users (id, email, name, password_hash, disabled_at, disabled_reason, disabled_until)
+        current_date - 400, current_date + 30, 1, 'cara1');
+INSERT INTO users (id, email, name, password_hash, disabled_at, disabled_reason, disabled_until,
+                   username)
 VALUES ('00000000-0000-4000-8000-00000000000d', 'dora@example.test', 'Dora', '{hash}', now(), 'Spam',
-        now() + interval '30 days');
-INSERT INTO users (id, email, name, password_hash, deleted_at)
-VALUES ('00000000-0000-4000-8000-00000000000f', 'finn@example.test', 'Finn', '{hash}', now());
-INSERT INTO users (id, email, name, password_hash)
-VALUES ('00000000-0000-4000-8000-00000000000e', 'eve@example.test', 'Eve', '{hash}');
-INSERT INTO sessions (token_hash, user_id, expires_at, device_client, device_os)
-VALUES ('\x{session}', '00000000-0000-4000-8000-00000000000a', now() + interval '1 hour', 'firefox', 'linux');
-INSERT INTO account_tokens (token_hash, user_id, purpose, expires_at)
-VALUES ('\x01', '00000000-0000-4000-8000-00000000000b', 'reset_password', now() + interval '1 hour');
+        now() + interval '30 days', 'dora1');
+INSERT INTO users (id, email, name, password_hash, deleted_at, username)
+VALUES ('00000000-0000-4000-8000-00000000000f', 'finn@example.test', 'Finn', '{hash}', now(),
+        'finn1');
+INSERT INTO users (id, email, name, password_hash, username)
+VALUES ('00000000-0000-4000-8000-00000000000e', 'eve@example.test', 'Eve', '{hash}', 'eve1');
+INSERT INTO users (id, email, name, password_hash, email_verified_at, username, deactivated_at,
+                   deletion_due_at, deletion_keep_messages)
+VALUES ('00000000-0000-4000-8000-000000000010', 'gus@example.test', 'Gus', '{hash}', now(), 'gus1',
+        now() - interval '1 day', now() + interval '13 days', true);
+INSERT INTO released_usernames (username, user_id, released_at)
+VALUES ('ada.werkstatt', '00000000-0000-4000-8000-00000000000a', now() - interval '2 days');
+INSERT INTO sessions (token_hash, user_id, expires_at, device_client, device_os, device_version)
+VALUES ('\x{session}', '00000000-0000-4000-8000-00000000000a', now() + interval '1 hour', 'firefox',
+        'linux', '133');
+INSERT INTO account_devices_seen (user_id, client, os, last_seen_at, new_at) VALUES
+  ('00000000-0000-4000-8000-00000000000a', 'firefox', 'linux', now(), NULL),
+  ('00000000-0000-4000-8000-00000000000b', 'safari', 'macos', now() - interval '20 days',
+   now() - interval '30 days');
+INSERT INTO account_tokens (token_hash, user_id, purpose, expires_at, new_email) VALUES
+  ('\x01', '00000000-0000-4000-8000-00000000000b', 'reset_password', now() + interval '1 hour', NULL),
+  ('\x{email_token}', '00000000-0000-4000-8000-00000000000a', 'change_email',
+   now() + interval '1 hour', 'ada@werkstatt.test');
+INSERT INTO user_totp (user_id, secret_enc, created_at, confirmed_at, last_step)
+VALUES ('00000000-0000-4000-8000-00000000000a', '\x{totp_secret}', now() - interval '10 days',
+        now() - interval '10 days', NULL);
+INSERT INTO user_recovery_codes (user_id, code_hash, used_at) VALUES
+  ('00000000-0000-4000-8000-00000000000a', '\x06', NULL),
+  ('00000000-0000-4000-8000-00000000000a', '\x0a', now() - interval '3 days');
+INSERT INTO user_passkeys (id, user_id, credential_id, name, credential, created_at, last_used_at)
+VALUES ('00000000-0000-4000-8000-000000000a01', '00000000-0000-4000-8000-00000000000a',
+        '\xd705fbde912d432e465cb564f651ce54', 'YubiKey',
+        '{"cred": {"cred": {"key": {"EC_EC2": {"x": "84C4OJKUhEelbLL_Vt6QR_e26yL9udqJBO_CVmNhpPM", "y": "_qQFea54hhCXBjgRYMsBe760yqcEDcX7YsCLbasB7LQ", "curve": "SECP256R1"}}, "type_": "ES256"}, "counter": 4, "cred_id": "1wX73pEtQy5GXLVk9lHOVA", "extensions": {"appid": "NotRequested", "cred_props": "Ignored", "cred_protect": "Ignored", "hmac_create_secret": "NotRequested"}, "transports": null, "attestation": {"data": "None", "metadata": "None"}, "backup_state": false, "user_verified": true, "backup_eligible": false, "attestation_format": "none", "registration_policy": "required"}}',
+        now() - interval '5 days', now() - interval '1 day');
+INSERT INTO passkey_ceremonies (token_hash, kind, user_id, state, desktop_challenge, expires_at)
+VALUES ('\x07', 'desktop', '00000000-0000-4000-8000-00000000000a', NULL, 'challenge',
+        now() + interval '5 minutes');
+INSERT INTO device_sign_ins (id, code_hash, poll_hash, device_client, device_os, device_version,
+                             expires_at, approved_by, approved_at)
+VALUES ('00000000-0000-4000-8000-000000000a02', '\x08', '\x09', 'chrome', 'windows', '133',
+        now() + interval '1 minute', '00000000-0000-4000-8000-00000000000a', now());
 INSERT INTO user_identities (provider, subject, user_id, email)
 VALUES ('google', 'cara-sub', '00000000-0000-4000-8000-00000000000c', 'cara@example.test');
 INSERT INTO account_themes (user_id, revision, document)
@@ -274,16 +321,18 @@ VALUES ('00000000-0000-4000-8000-00000000000e', CURRENT_DATE - 1, 0, 8192)
 ON CONFLICT (uploader_id, day) DO NOTHING;
 INSERT INTO storage_cleanup (object_key, retain_until)
 VALUES ('att/left-over', now() + interval '1 day');
-INSERT INTO account_exports (user_id, state)
-VALUES ('00000000-0000-4000-8000-00000000000b', 'pending');
+INSERT INTO account_exports (user_id, state, finished_at, options, failure)
+VALUES ('00000000-0000-4000-8000-00000000000b', 'failed', now(), '{"files": false}', 'too_large');
 INSERT INTO gateway_outbox (id, channel_id, server_id, kind)
 VALUES (1, '00000000-0000-4000-8000-000000000103', '00000000-0000-4000-8000-000000000101', 'c');
-INSERT INTO oidc_flows (state_hash, provider, purpose, nonce, pkce_verifier, binding_hash, expires_at)
-VALUES ('\x02', 'google', 'sign_in', 'nonce', 'verifier', '\x04', now() + interval '10 minutes');
+INSERT INTO oidc_flows (state_hash, provider, purpose, nonce, pkce_verifier, binding_hash, expires_at,
+                        restore)
+VALUES ('\x02', 'google', 'sign_in', 'nonce', 'verifier', '\x04', now() + interval '10 minutes',
+        true);
 INSERT INTO oidc_results (code_hash, provider, subject, email, email_verified, purpose, binding_hash,
-                          expires_at)
+                          expires_at, restore)
 VALUES ('\x03', 'google', 'cara-sub', 'cara@example.test', true, 'sign_in', '\x05',
-        now() + interval '1 minute');
+        now() + interval '1 minute', true);
 INSERT INTO operator_audit (operator_email, action, target_server, detail)
 VALUES ('lena@example.test', 'servers.block', '00000000-0000-4000-8000-000000000101', '{"reason":"Test"}');
 INSERT INTO feedback (id, kind, user_id, client, os, app_version, locale, page, body, status)
@@ -306,8 +355,8 @@ VALUES ('00000000-0000-4000-8000-000000000901', '00000000-0000-4000-8000-0000000
 /// Tables whose rows [`ROWS`] writes but the test does not read back.
 const ONLY_WRITTEN: &[&str] = &[
     "account_exports",
-    "account_tokens",
     "beta_invitations",
+    "device_sign_ins",
     "feedback",
     "feedback_messages",
     "gateway_outbox",
@@ -315,6 +364,7 @@ const ONLY_WRITTEN: &[&str] = &[
     "oidc_results",
     "operator_audit",
     "operator_preferences",
+    "passkey_ceremonies",
     "push_receipts",
     "push_subscriptions",
     "reports",
@@ -382,16 +432,28 @@ async fn previous_release_with_rows(pool: &PgPool) -> (String, i64, String) {
         .await
         .unwrap();
     let token = gelabber_api::token::generate();
-    let session: String = gelabber_api::token::hash(&token)
-        .iter()
-        .map(|byte| format!("{byte:02x}"))
-        .collect();
-    let rows = ROWS.replace("{hash}", &hash).replace("{session}", &session);
+    let session = hex(&gelabber_api::token::hash(&token));
+    let ada = ADA.parse().unwrap();
+    let totp_secret = TotpKey::parse(authenticator::KEY)
+        .unwrap()
+        .seal(ada, TOTP_SECRET);
+    let rows = ROWS
+        .replace("{hash}", &hash)
+        .replace("{session}", &session)
+        .replace(
+            "{email_token}",
+            &hex(&gelabber_api::token::hash(EMAIL_TOKEN)),
+        )
+        .replace("{totp_secret}", &hex(&totp_secret));
     sqlx::raw_sql(sqlx::AssertSqlSafe(rows))
         .execute(pool)
         .await
         .unwrap_or_else(|err| panic!("rows in {tag}'s schema: {err}"));
     (tag, last, token)
+}
+
+fn hex(bytes: &[u8]) -> String {
+    bytes.iter().map(|byte| format!("{byte:02x}")).collect()
 }
 
 async fn get(client: &mut Client, path: &str) -> Value {
@@ -431,9 +493,8 @@ async fn a_server_upgrades_from_the_previous_release_with_its_rows(pool: PgPool)
     ada.jar.insert(SESSION.to_owned(), token);
     let me = get(&mut ada, "/api/me").await;
     assert_eq!(me["id"], ADA, "{me}");
-    // Ada gets a username from her name and is asked for her own (GEL-269).
-    assert_eq!(me["username"], "ada1", "{me}");
-    assert_eq!(me["username_chosen"], false, "{me}");
+    assert_eq!(me["username"], "ada", "{me}");
+    assert_eq!(me["username_chosen"], true, "{me}");
     assert_eq!(me["locale"], "en", "{me}");
     assert_eq!(me["pronouns"], "sie/ihr", "{me}");
     assert_eq!(me["accent_color"], "#336699", "{me}");
@@ -454,15 +515,70 @@ async fn a_server_upgrades_from_the_previous_release_with_its_rows(pool: PgPool)
     );
     // Her device from before the upgrade is known.
     assert_eq!(sessions["sessions"][0]["new"], false, "{sessions}");
+    assert_eq!(sessions["sessions"][0]["version"], "133", "{sessions}");
+    // She signs in with an authenticator app, or with her security key.
+    let methods = get(&mut ada, "/api/auth/methods").await;
+    let two_factor = &methods["two_factor"];
+    assert!(two_factor["since"].is_string(), "{methods}");
+    assert_eq!(two_factor["recovery_codes_left"], 1, "{methods}");
+    let passkey = find(&methods["passkeys"]["registered"], "id", PASSKEY);
+    assert_eq!(passkey["name"], "YubiKey", "{passkey}");
+    assert!(passkey["last_used_at"].is_string(), "{passkey}");
+    // The secret opens with the key it was sealed with: her app's code
+    // signs her in on another device.
+    let mut with_key = common::state(pool.clone());
+    authenticator::available(&mut with_key);
+    let mut laptop = Client::from_state(with_key);
+    laptop.bootstrap().await;
+    let body = json!({ "email": "ada@example.test", "password": PASSWORD, "mfa": true });
+    let res = laptop
+        .send(Method::POST, "/api/auth/login", Some(body))
+        .await;
+    assert_eq!(res.body["mfa_required"], true, "{}", res.body);
+    let code = totp::code_at(TOTP_SECRET, totp::step_at(chrono::Utc::now().timestamp()));
+    let body = json!({ "ticket": res.body["ticket"], "code": code });
+    let res = laptop
+        .send(Method::POST, "/api/auth/login/mfa", Some(body))
+        .await;
+    assert_eq!(res.status, StatusCode::OK, "{}", res.body);
+    assert_eq!(res.body["user"]["id"], ADA, "{}", res.body);
 
     // Bob signs in with his password.
     let mut bob = Client::new(pool.clone());
     bob.bootstrap().await;
     let res = bob.login("bob@example.test", PASSWORD).await;
     assert_eq!(res.status, StatusCode::OK, "{}", res.body);
-    // He had signed in before, but no session says from where (GEL-254).
+    // He had signed in from his Mac before; this device is new to him.
     let sessions = get(&mut bob, "/api/auth/sessions").await;
     assert_eq!(sessions["sessions"][0]["new"], true, "{sessions}");
+    // His export without the files was too large.
+    let export = get(&mut bob, "/api/me/export").await;
+    let export = &export["export"];
+    assert_eq!(export["state"], "failed", "{export}");
+    assert_eq!(export["failure"], "too_large", "{export}");
+    assert_eq!(
+        export["options"],
+        json!({"account": true, "messages": true, "files": false, "servers": true}),
+        "{export}"
+    );
+    // Others see Ada under the username she chose; the one she gave up
+    // is still hers for a month.
+    let profile = get(&mut bob, &format!("/api/users/{ADA}")).await;
+    assert_eq!(profile["username"], "ada", "{profile}");
+    let res = bob
+        .send(
+            Method::PATCH,
+            "/api/me",
+            Some(json!({ "username": "ada.werkstatt" })),
+        )
+        .await;
+    assert_eq!(res.status, StatusCode::UNPROCESSABLE_ENTITY, "{}", res.body);
+    assert_eq!(
+        res.body["fields"],
+        json!({"username": "taken"}),
+        "{}",
+        res.body
+    );
     // Dora's account is disabled for a month, and she hears why.
     let mut dora = Client::new(pool.clone());
     dora.bootstrap().await;
@@ -471,6 +587,21 @@ async fn a_server_upgrades_from_the_previous_release_with_its_rows(pool: PgPool)
     assert_eq!(res.body["error"], "account_disabled", "{}", res.body);
     assert_eq!(res.body["reason"], "Spam", "{}", res.body);
     assert!(res.body["until"].is_string(), "{}", res.body);
+    // Gus's account waits for its deletion; signing in restores it.
+    let mut gus = Client::new(pool.clone());
+    gus.bootstrap().await;
+    let res = gus.login("gus@example.test", PASSWORD).await;
+    assert_eq!(res.status, StatusCode::FORBIDDEN, "{}", res.body);
+    assert_eq!(res.body["error"], "account_deactivated", "{}", res.body);
+    assert_eq!(
+        res.body["message"], "This account is scheduled for deletion.",
+        "{}",
+        res.body
+    );
+    assert!(res.body["until"].is_string(), "{}", res.body);
+    let body = json!({ "email": "gus@example.test", "password": PASSWORD, "restore": true });
+    let res = gus.send(Method::POST, "/api/auth/login", Some(body)).await;
+    assert_eq!(res.status, StatusCode::OK, "{}", res.body);
 
     let server = get(&mut ada, &format!("/api/servers/{SERVER}")).await;
     let channels = &server["channels"];
@@ -727,6 +858,17 @@ async fn a_server_upgrades_from_the_previous_release_with_its_rows(pool: PgPool)
         (json!("light"), json!(3)),
         "{theme}"
     );
+
+    // The link to her new address, opened in her mail, still moves her there.
+    let mut mail = Client::new(pool.clone());
+    mail.bootstrap().await;
+    let body = json!({ "token": EMAIL_TOKEN });
+    let res = mail
+        .send(Method::POST, "/api/auth/email/confirm", Some(body))
+        .await;
+    assert_eq!(res.status, StatusCode::OK, "{}", res.body);
+    let me = get(&mut ada, "/api/me").await;
+    assert_eq!(me["email"], "ada@werkstatt.test", "{me}");
 }
 
 /// Every table of the previous release's schema has a row of [`ROWS`], or
