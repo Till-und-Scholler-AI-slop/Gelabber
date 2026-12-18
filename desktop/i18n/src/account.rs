@@ -11,7 +11,7 @@ crate::strings! {
     devices_load_failed = "Deine Geräte konnten nicht geladen werden."
         | "Your devices could not be loaded.";
     devices_current = "Dieses Gerät" | "This device";
-    devices_desktop_only = "Gelabber" | "Gelabber";
+    devices_new = "Neu" | "New";
     devices_browser = "Browser" | "Browser";
     devices_unknown = "Unbekanntes Gerät" | "Unknown device";
     devices_last_active_now = "gerade eben" | "just now";
@@ -41,11 +41,35 @@ crate::strings! {
         | "You can download it here as soon as it is ready.";
     export_hint_building = "Wird erstellt. Das kann eine Weile dauern."
         | "Being prepared. This can take a while.";
-    export_hint_failed = "Der Export ist fehlgeschlagen." | "The export failed.";
+    export_hint_failed = "Etwas ist schiefgelaufen. Versuche es erneut."
+        | "Something went wrong. Try again.";
     export_request = "Export anfordern" | "Request export";
     export_building = "Wird erstellt…" | "Being prepared…";
     export_download = "Herunterladen" | "Download";
     export_retry = "Erneut anfordern" | "Request again";
+    export_new = "Neuer Export" | "New export";
+    export_dialog_lead = "Wähle, was das Archiv enthält."
+        | "Choose what the archive contains.";
+    export_dialog_replaces = "Das bisherige Archiv wird dabei gelöscht."
+        | "This deletes the current archive.";
+    export_part_account = "Konto und Profil" | "Account and profile";
+    export_part_messages = "Nachrichten" | "Messages";
+    export_part_files = "Gesendete Dateien" | "Files I sent";
+    export_part_servers = "Eigene Server" | "Servers I own";
+
+    /// Deactivating the account (GEL-287): the row above "Konto löschen"
+    /// and its dialogs, which take the delete texts for the password,
+    /// the address and a fresh sign-in.
+    deactivate_title = "Konto deaktivieren" | "Deactivate account";
+    deactivate_hint = "Verbirgt dein Konto, bis du dich wieder anmeldest. Nachrichten und Mitgliedschaften bleiben."
+        | "Hides your account until you sign in again. Messages and memberships stay.";
+    deactivate_owned_lead = "Dir gehören noch diese Server. Übergib sie an ein anderes Mitglied oder lösche sie, bevor du dein Konto deaktivierst."
+        | "You still own these servers. Hand them over to another member or delete them before you deactivate your account.";
+    deactivate_confirm_title = "Konto deaktivieren?" | "Deactivate your account?";
+    deactivate_confirm_lead = "Du wirst überall abgemeldet. Niemand kann dir schreiben oder dir eine Freundschaftsanfrage senden. Deine Nachrichten, Dateien und Mitgliedschaften bleiben. Melde dich wieder an, um dein Konto wiederherzustellen."
+        | "You will be signed out everywhere. Nobody can message you or send you a friend request. Your messages, files and memberships stay. Sign in again to restore your account.";
+    deactivate_submit = "Deaktivieren" | "Deactivate";
+    deactivate_deactivating = "Deaktivieren…" | "Deactivating…";
 
     delete_title = "Konto löschen" | "Delete account";
     delete_hint = "Endgültig. Server, die dir gehören, übergibst oder löschst du vorher."
@@ -54,8 +78,20 @@ crate::strings! {
         | "You still own these servers. Hand them over to another member or delete them before you delete your account.";
     delete_owned_settings = "Servereinstellungen" | "Server settings";
     delete_confirm_title = "Konto endgültig löschen?" | "Delete your account for good?";
+    /// What a server without a grace period does (v0.21: remove in v0.23).
     delete_confirm_lead = "Deine Nachrichten, Dateien, Direktnachrichten und Reaktionen werden gelöscht. Du verlässt alle Server. Das lässt sich nicht rückgängig machen."
         | "Your messages, files, direct messages and reactions will be deleted. You will leave every server. This cannot be undone.";
+    /// GEL-291: an instance that deletes at once (`grace_days` 0).
+    delete_confirm_lead_now = "Dein Konto wird sofort gelöscht, mit deinen Mitgliedschaften, Freundschaften, Dateien und Reaktionen. Deine Nachrichten bleiben ohne deinen Namen oder werden gelöscht, wie du unten wählst. In Direktnachrichten behält die andere Person ihre eigenen Nachrichten. Das lässt sich nicht rückgängig machen."
+        | "Your account is deleted at once, with your memberships, friends, files and reactions. Your messages stay without your name or are deleted, as you choose below. In direct messages the other person keeps their own messages. This cannot be undone.";
+    /// GEL-291: what happens to one's messages.
+    delete_messages_keep = "Meine Nachrichten für andere behalten, ohne meinen Namen"
+        | "Keep my messages for others, without my name";
+    delete_messages_delete = "Meine Nachrichten auch löschen" | "Delete my messages too";
+    /// GEL-291: deleting an owned server from the deletion dialog, which
+    /// asks for its name first.
+    delete_owned_name = "Name des Servers" | "Server name";
+    delete_owned_name_wrong = "Der Name stimmt nicht." | "That is not the server’s name.";
     delete_confirm_export_hint = "Exportiere deine Daten vorher, wenn du sie behalten willst."
         | "Export your data first if you want to keep it.";
     delete_password = "Passwort" | "Password";
@@ -67,11 +103,11 @@ crate::strings! {
     delete_deleting = "Löschen…" | "Deleting…";
 }
 
-/// `devices.desktop`: "Gelabber für Linux".
-pub fn devices_desktop(os: &str) -> String {
+/// `devices.desktop`: "Gelabber 0.22 für Linux".
+pub fn devices_desktop(app: &str, os: &str) -> String {
     match get() {
-        Locale::De => format!("Gelabber für {os}"),
-        Locale::En => format!("Gelabber for {os}"),
+        Locale::De => format!("{app} für {os}"),
+        Locale::En => format!("{app} for {os}"),
     }
 }
 
@@ -88,6 +124,14 @@ pub fn devices_browser_on(browser: &str, os: &str) -> String {
     match get() {
         Locale::De => format!("{browser} unter {os}"),
         Locale::En => format!("{browser} on {os}"),
+    }
+}
+
+/// `devices.signedIn`: "Angemeldet am 3. Mai 2026".
+pub fn devices_signed_in(date: &str) -> String {
+    match get() {
+        Locale::De => format!("Angemeldet am {date}"),
+        Locale::En => format!("Signed in {date}"),
     }
 }
 
@@ -116,11 +160,65 @@ pub fn export_hint_ready(date: &str, size: &str) -> String {
     }
 }
 
+/// `export.hint.next`: from when on a new export can be requested.
+pub fn export_hint_next(date: &str, time: &str) -> String {
+    match get() {
+        Locale::De => format!("Einen neuen Export kannst du ab {date}, {time} Uhr anfordern."),
+        Locale::En => format!("You can request a new export from {date}, {time}."),
+    }
+}
+
+/// `export.hint.tooLarge`: the archive would pass the server's limit.
+pub fn export_hint_too_large(size: &str) -> String {
+    match get() {
+        Locale::De => format!(
+            "Das Archiv wäre größer als {size}. Lass deine Dateien weg und versuche es erneut."
+        ),
+        Locale::En => {
+            format!("The archive would be larger than {size}. Leave out your files and try again.")
+        }
+    }
+}
+
+/// `export.hint.tooLargeWithoutFiles`: it would although the files were
+/// left out already.
+pub fn export_hint_too_large_without_files(size: &str) -> String {
+    match get() {
+        Locale::De => {
+            format!("Das Archiv wäre größer als {size}. Wähle weniger aus und versuche es erneut.")
+        }
+        Locale::En => {
+            format!("The archive would be larger than {size}. Choose less and try again.")
+        }
+    }
+}
+
 /// `export.tooSoon`: `when` is a relative time ("in 5 Stunden").
 pub fn export_too_soon(when: &str) -> String {
     match get() {
         Locale::De => format!("Einen neuen Export kannst du {when} anfordern."),
         Locale::En => format!("You can request a new export {when}."),
+    }
+}
+
+/// GEL-291: the deletion waits until `date`; signing in before then
+/// restores everything.
+pub fn delete_confirm_lead_grace(date: &str) -> String {
+    match get() {
+        Locale::De => format!(
+            "Bis zum {date} ist dein Konto nur deaktiviert, und alles bleibt. Melde dich bis dahin an, um es wiederherzustellen. Danach werden deine Mitgliedschaften, Freundschaften, Dateien und Reaktionen gelöscht. Deine Nachrichten bleiben ohne deinen Namen oder werden gelöscht, wie du unten wählst. In Direktnachrichten behält die andere Person ihre eigenen Nachrichten."
+        ),
+        Locale::En => format!(
+            "Until {date} your account is only deactivated, and everything stays. Sign in before then to restore it. After that your memberships, friends, files and reactions are deleted. Your messages stay without your name or are deleted, as you choose below. In direct messages the other person keeps their own messages."
+        ),
+    }
+}
+
+/// GEL-291: the hint under the name field of an owned server's deletion.
+pub fn delete_owned_name_hint(name: &str) -> String {
+    match get() {
+        Locale::De => format!("Gib „{name}“ ein, um das Löschen zu bestätigen."),
+        Locale::En => format!("Type “{name}” to confirm."),
     }
 }
 

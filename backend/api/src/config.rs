@@ -9,6 +9,7 @@ use std::time::Duration;
 use serde::Serialize;
 
 use crate::attachments::validate::AttachmentLimits;
+use crate::auth::two_factor::key::TotpKey;
 use crate::limits::{FrameRate, Limits};
 use gelabber_shared::ice::{IceServer, parse_ice_servers};
 
@@ -93,6 +94,8 @@ pub const APP_PUBLIC_URL: &str = "APP_PUBLIC_URL";
 /// Read by `telemetry::init`, not by `Config`, because the subscriber has to
 /// exist before anything else can be logged.
 pub const RUST_LOG: &str = "RUST_LOG";
+/// Encrypts the authenticator secrets of two-factor sign-in (GEL-258).
+pub const API_TOTP_KEY: &str = "API_TOTP_KEY";
 /// Comma-separated addresses of the instance operators (v0.10 "Betrieb").
 pub const API_OPERATOR_EMAILS: &str = "API_OPERATOR_EMAILS";
 /// Where people affected by an operator's block, delisting or disabling
@@ -114,6 +117,12 @@ pub const API_EXPORT_MAX_BYTES: &str = "API_EXPORT_MAX_BYTES";
 /// Days after which an unused account is deleted (`account::retention`);
 /// unset: never.
 pub const API_ACCOUNT_RETENTION_DAYS: &str = "API_ACCOUNT_RETENTION_DAYS";
+/// Days between a person deleting their account and its purge
+/// (`account::deletion`, GEL-291); `0` deletes it at once.
+pub const API_ACCOUNT_DELETION_GRACE_DAYS: &str = "API_ACCOUNT_DELETION_GRACE_DAYS";
+/// The age a new account must confirm it has reached (GEL-251); unset:
+/// nothing is asked.
+pub const API_MIN_AGE: &str = "API_MIN_AGE";
 
 const DEFAULT_API_ADDR: &str = "0.0.0.0:8080";
 const DEFAULT_READY_TIMEOUT_MS: u64 = 2000;
@@ -141,6 +150,11 @@ const DEFAULT_EXPORT_MAX_BYTES: u64 = 10 * 1024 * 1024 * 1024;
 const MIN_ACCOUNT_RETENTION_DAYS: u32 = 365;
 /// Ten years, as for sessions: the dates the worker reckons stay in range.
 const MAX_ACCOUNT_RETENTION_DAYS: u32 = 3650;
+const MAX_MIN_AGE: u8 = 99;
+const DEFAULT_ACCOUNT_DELETION_GRACE_DAYS: u32 = 14;
+/// A year: long enough for anyone, short enough that a deleted account
+/// does not linger.
+const MAX_ACCOUNT_DELETION_GRACE_DAYS: u32 = 365;
 
 #[derive(Debug, Clone)]
 pub struct Config {
@@ -225,6 +239,9 @@ pub struct Config {
     pub operator_contact: Option<OperatorContact>,
     /// `API_REGISTRATION`.
     pub registration: RegistrationMode,
+    /// `API_TOTP_KEY`: encrypts the secrets of two-factor sign-in. `None`:
+    /// nobody can set it up.
+    pub totp_key: Option<TotpKey>,
     /// Sign-in through OpenID Connect. `None` (off) unless a provider's
     /// client ID and secret are both set.
     pub oidc: Option<OidcConfig>,
@@ -239,6 +256,12 @@ pub struct Config {
     /// `API_ACCOUNT_RETENTION_DAYS`: accounts unused this long are deleted.
     /// `None` (default): never. At least 365.
     pub account_retention_days: Option<u32>,
+    /// `API_ACCOUNT_DELETION_GRACE_DAYS`, 0 to 365: how long a deleted
+    /// account can still be restored. Default 14; 0 deletes it at once.
+    pub account_deletion_grace_days: u32,
+    /// `API_MIN_AGE`, 1 to 99: registration asks to confirm this age.
+    /// `None` (default): it asks nothing.
+    pub min_age: Option<u8>,
 }
 
 /// Whom people affected by an operator's measure contact
@@ -811,6 +834,43 @@ impl Config {
             }
             None => None,
         };
+        let account_deletion_grace_days = match get(API_ACCOUNT_DELETION_GRACE_DAYS) {
+            Some(raw) => {
+                let days = raw
+                    .trim()
+                    .parse::<u32>()
+                    .map_err(|err| invalid(API_ACCOUNT_DELETION_GRACE_DAYS, &raw, err))?;
+                if days > MAX_ACCOUNT_DELETION_GRACE_DAYS {
+                    return Err(invalid(
+                        API_ACCOUNT_DELETION_GRACE_DAYS,
+                        &raw,
+                        "must be at most 365 days; 0 deletes accounts at once",
+                    ));
+                }
+                days
+            }
+            None => DEFAULT_ACCOUNT_DELETION_GRACE_DAYS,
+        };
+        let totp_key = match get(API_TOTP_KEY) {
+            Some(raw) => Some(TotpKey::parse(&raw).ok_or_else(|| {
+                invalid(
+                    API_TOTP_KEY,
+                    "<redacted>",
+                    "expected 64 hex characters (openssl rand -hex 32)",
+                )
+            })?),
+            None => None,
+        };
+        let min_age = match get(API_MIN_AGE) {
+            Some(raw) => {
+                let age = parse_positive::<u8>(API_MIN_AGE, &raw)?;
+                if age > MAX_MIN_AGE {
+                    return Err(invalid(API_MIN_AGE, &raw, "must be at most 99"));
+                }
+                Some(age)
+            }
+            None => None,
+        };
         if cookie_secure {
             refuse_public_defaults(
                 &database_url,
@@ -852,11 +912,14 @@ impl Config {
             operators,
             operator_contact,
             registration,
+            totp_key,
             oidc,
             directory,
             export_retention: Duration::from_secs(export_retention_hours * 3600),
             export_max_bytes,
             account_retention_days,
+            account_deletion_grace_days,
+            min_age,
         })
     }
 }
@@ -2392,6 +2455,18 @@ mod tests {
     }
 
     #[test]
+    fn the_totp_key_is_optional_and_never_shown() {
+        assert!(base(&[]).unwrap().totp_key.is_none());
+        assert!(base(&[(API_TOTP_KEY, " ")]).unwrap().totp_key.is_none());
+        let key = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
+        assert!(base(&[(API_TOTP_KEY, key)]).unwrap().totp_key.is_some());
+        // A truncated key stops the start, without its text in the log.
+        let err = base(&[(API_TOTP_KEY, "0123456789abcdef")]).unwrap_err();
+        assert!(err.to_string().contains(API_TOTP_KEY), "{err}");
+        assert!(!format!("{err} {err:?}").contains("0123456789abcdef"));
+    }
+
+    #[test]
     fn registration_is_open_unless_set_to_invitation() {
         assert_eq!(base(&[]).unwrap().registration, RegistrationMode::Open);
         // Compose passes an unset variable through as an empty value.
@@ -2743,6 +2818,53 @@ mod tests {
                     days(raw),
                     Err(ConfigError::Invalid {
                         key: API_ACCOUNT_RETENTION_DAYS,
+                        ..
+                    })
+                ),
+                "{raw}"
+            );
+        }
+    }
+
+    #[test]
+    fn deleted_accounts_wait_14_days_unless_set_between_0_and_365() {
+        let days = |raw: &'static str| {
+            base(&[(API_ACCOUNT_DELETION_GRACE_DAYS, raw)])
+                .map(|config| config.account_deletion_grace_days)
+        };
+        assert_eq!(base(&[]).unwrap().account_deletion_grace_days, 14);
+        assert_eq!(days("0").unwrap(), 0);
+        assert_eq!(days(" 30 ").unwrap(), 30);
+        assert_eq!(days("365").unwrap(), 365);
+        assert_eq!(days("").unwrap(), 14);
+        for raw in ["-1", "366", "two weeks", "1.5"] {
+            assert!(
+                matches!(
+                    days(raw),
+                    Err(ConfigError::Invalid {
+                        key: API_ACCOUNT_DELETION_GRACE_DAYS,
+                        ..
+                    })
+                ),
+                "{raw}"
+            );
+        }
+    }
+
+    #[test]
+    fn the_minimum_age_is_off_unless_set_between_1_and_99() {
+        let age = |raw: &'static str| base(&[(API_MIN_AGE, raw)]).map(|config| config.min_age);
+        assert_eq!(base(&[]).unwrap().min_age, None);
+        assert_eq!(age("").unwrap(), None);
+        assert_eq!(age("16").unwrap(), Some(16));
+        assert_eq!(age(" 18 ").unwrap(), Some(18));
+        assert_eq!(age("99").unwrap(), Some(99));
+        for raw in ["0", "-16", "100", "256", "sixteen", "16.5"] {
+            assert!(
+                matches!(
+                    age(raw),
+                    Err(ConfigError::Invalid {
+                        key: API_MIN_AGE,
                         ..
                     })
                 ),

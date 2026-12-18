@@ -328,7 +328,7 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx, rect: Rect, active: Option<Uuid>, dm_
             .map(|(dm, count)| {
                 (
                     dm.id,
-                    dm.peer.name.clone(),
+                    dm.peer.shown_name().to_owned(),
                     dm.peer.avatar_url.clone(),
                     count,
                 )
@@ -1193,7 +1193,7 @@ fn server_tile(
         _ => None,
     });
     if let Some(texture) = texture {
-        let uv = crate::images::cover_uv(texture.size_vec2(), tile.size());
+        let uv = crate::images::cover_uv(texture.resolution_vec2(), tile.size());
         painter.add(
             egui::epaint::RectShape::filled(
                 tile,
@@ -1485,6 +1485,7 @@ mod tests {
                 "channel_id": JONAS_DM, "server_id": null, "read_message_id": null,
                 "read_at": null, "read_order": null,
                 "membership_at": "2026-01-01T00:00:00Z", "latest_order": 5,
+                "suppress_everyone": false,
                 "unread_count": 2, "mention_count": 0
             }]))),
             _ => workspace(method, path),
@@ -1779,6 +1780,7 @@ mod tests {
         json!({
             "id": id, "name": name, "owner_id": JONAS, "icon_url": null,
             "created_at": "2026-01-01T00:00:00Z", "role": "member",
+            "default_notify_level": "all",
             "permissions": ["join_voice"], "blocked": false, "member_permissions": []
         })
     }
@@ -1864,6 +1866,7 @@ mod tests {
                 "channel_id": SPIELE, "server_id": HOME, "read_message_id": null,
                 "read_at": null, "read_order": null,
                 "membership_at": "2026-01-01T00:00:00Z", "latest_order": 5,
+                "suppress_everyone": false,
                 "unread_count": 2, "mention_count": 0
             }]))),
             _ => workspace(method, path),
@@ -2204,6 +2207,7 @@ mod tests {
                         "channel_id": format!("00000000-0000-4000-8000-0000000002{n:02}"),
                         "server_id": id(n), "read_message_id": null, "read_at": null,
                         "read_order": null, "membership_at": "2026-01-01T00:00:00Z",
+                        "suppress_everyone": false,
                         "latest_order": 5, "unread_count": 1, "mention_count": 1
                     }))
                     .to_vec()

@@ -142,8 +142,12 @@ async function actor(label, credentials) {
         );
         throw error;
       });
-  if (!credentials)
+  if (!credentials) {
     await page.getByLabel("Name", { exact: true }).fill(`Chat ${label}`);
+    await page
+      .getByLabel("Benutzername")
+      .fill(`chat.${randomBytes(6).toString("hex")}`);
+  }
   await page.getByLabel("E-Mail-Adresse").fill(who.email);
   await page.getByLabel("Passwort", { exact: true }).fill(password);
   await page
@@ -729,6 +733,10 @@ try {
           await member.page.locator(".user-panel-profile").first().click();
           await member.page
             .getByRole("menuitem", { name: "Abmelden", exact: true })
+            .click();
+          await member.page
+            .getByRole("alertdialog", { name: "Von Gelabber abmelden?" })
+            .getByRole("button", { name: "Abmelden", exact: true })
             .click();
           await member.page.waitForURL((url) => url.pathname === "/login");
         })(),

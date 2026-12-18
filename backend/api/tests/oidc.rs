@@ -159,7 +159,7 @@ fn token(mail: &Sent) -> String {
 
 async fn oidc_account(pool: &PgPool) -> Uuid {
     let mut conn = pool.acquire().await.unwrap();
-    user::insert_oidc(&mut conn, ADA, "Ada", Locale::En)
+    user::insert_oidc(&mut conn, ADA, "Ada", None, Locale::En)
         .await
         .unwrap()
         .id
@@ -183,7 +183,7 @@ async fn insert_oidc_creates_a_confirmed_account_without_a_password(pool: PgPool
     assert_eq!(user::password_hash_by_id(&pool, id).await.unwrap(), None);
 
     let mut conn = pool.acquire().await.unwrap();
-    let again = user::insert_oidc(&mut conn, "ADA@example.com", "Ada", Locale::De).await;
+    let again = user::insert_oidc(&mut conn, "ADA@example.com", "Ada", None, Locale::De).await;
     assert!(matches!(again, Err(ApiError::EmailTaken)), "{again:?}");
 }
 
@@ -224,8 +224,8 @@ async fn a_confirmation_link_without_a_password_is_refused(pool: PgPool) {
     // pending flag), but must not confirm or fail with an internal error.
     let (state, _mailer) = mail_state(pool.clone());
     let id: Uuid = sqlx::query_scalar(
-        "INSERT INTO users (email, name, password_hash, registration_pending) \
-         VALUES ($1, 'Ada', NULL, true) RETURNING id",
+        "INSERT INTO users (email, name, username, password_hash, registration_pending) \
+         VALUES ($1, 'Ada', 'ada', NULL, true) RETURNING id",
     )
     .bind(ADA)
     .fetch_one(&pool)
@@ -511,6 +511,7 @@ mod flows {
     use axum::http::{Method, StatusCode};
     use gelabber_api::AppState;
     use gelabber_api::auth::oidc::pkce;
+    use gelabber_api::auth::passkeys;
     use gelabber_api::config::RegistrationMode;
     use gelabber_api::mail::Mailer;
     use serde_json::{Value, json};
@@ -518,6 +519,7 @@ mod flows {
     use url::Url;
 
     use super::{ADA, PASSWORD, outbox, token};
+    use crate::common::authenticator::{self, Authenticator};
     use crate::common::mock_issuer::{MockIssuer, MockUser};
     use crate::common::{self, Client, Response};
 
@@ -632,7 +634,7 @@ mod flows {
         let mut off = Client::new(pool.clone());
         off.bootstrap().await;
         let res = off.send(Method::GET, "/api/auth/providers", None).await;
-        assert_eq!(res.body, json!({ "providers": [] }));
+        assert_eq!(res.body, json!({ "providers": [], "passkeys": false }));
         let res = start(&mut off, sign_in()).await;
         assert_eq!(res.status, StatusCode::NOT_FOUND, "{}", res.body);
 
@@ -641,7 +643,7 @@ mod flows {
         let res = on.send(Method::GET, "/api/auth/providers", None).await;
         assert_eq!(
             res.body,
-            json!({ "providers": [{ "id": "google", "name": "Google" }] })
+            json!({ "providers": [{ "id": "google", "name": "Google" }], "passkeys": false })
         );
         let res = on
             .send_with(
@@ -760,6 +762,31 @@ mod flows {
         assert_eq!(location(&res), "/");
         assert_eq!(other.bootstrap().await.body["user"]["email"], ADA);
         assert_eq!(crate::common::settled_mails(&mailer).await.len(), 1);
+
+        // From another device the owner hears of it (GEL-254).
+        let mut firefox = browser(&state).await;
+        let res = start(&mut firefox, sign_in()).await;
+        let callback = Url::parse(&issuer.authorize(res.body["url"].as_str().unwrap(), ada()));
+        let callback = callback.unwrap();
+        let path = format!("{}?{}", callback.path(), callback.query().unwrap());
+        let res = firefox
+            .send_with(Method::GET, &path, None, |req| {
+                at_public_url(req);
+                let agent =
+                    "Mozilla/5.0 (X11; Linux x86_64; rv:132.0) Gecko/20100101 Firefox/132.0";
+                req.headers_mut()
+                    .unwrap()
+                    .insert("user-agent", agent.parse().unwrap());
+            })
+            .await;
+        assert_eq!(res.status, StatusCode::SEE_OTHER, "{}", res.body);
+        let sent = crate::common::settled_mails(&mailer).await;
+        assert_eq!(sent.len(), 2, "{sent:?}");
+        assert!(
+            sent[1].body.contains("Firefox unter Linux"),
+            "{}",
+            sent[1].body
+        );
     }
 
     #[sqlx::test]
@@ -899,9 +926,78 @@ mod flows {
         }
     }
 
+    /// GEL-287: a deactivated account is refused, and nothing is joined or
+    /// used up, until the sign-in starts again with `restore`.
+    #[sqlx::test]
+    async fn a_deactivated_account_is_restored_only_when_asked(pool: PgPool) {
+        let (issuer, state) = setup(pool.clone()).await;
+        let deactivate = |mut client: Client| async move {
+            let res = client
+                .send(
+                    Method::POST,
+                    "/api/me/deactivate",
+                    Some(json!({ "password": PASSWORD })),
+                )
+                .await;
+            assert_eq!(res.status, StatusCode::OK, "{}", res.body);
+        };
+        let deactivated = || async {
+            count(
+                &pool,
+                "SELECT count(*) FROM users WHERE deactivated_at IS NOT NULL",
+            )
+            .await
+        };
+        let restore = json!({ "purpose": "sign_in", "restore": true });
+        deactivate(registered(&state, true).await).await;
+
+        // In the browser, through the address the account would join.
+        let mut client = browser(&state).await;
+        let res = web_sign_in(&issuer, &mut client, sign_in(), ada()).await;
+        assert_eq!(
+            location(&res),
+            "/login?oidc_error=account_deactivated&provider=google"
+        );
+        assert!(res.set_cookie(common::SESSION).is_none());
+        assert_eq!(
+            count(&pool, "SELECT count(*) FROM user_identities").await,
+            0
+        );
+        assert_eq!(deactivated().await, 1);
+        let res = web_sign_in(&issuer, &mut client, restore.clone(), ada()).await;
+        assert_eq!(location(&res), "/");
+        assert_eq!(client.bootstrap().await.body["user"]["email"], ADA);
+        assert_eq!(deactivated().await, 0);
+        deactivate(client).await;
+
+        // In the desktop app, through the identity joined above.
+        let mut app = browser(&state).await;
+        let verifier = pkce::verifier();
+        let url = desktop_flow(&issuer, &state, &mut app, sign_in(), &verifier, ada()).await;
+        let code = loopback_code(&url);
+        let res = exchange(&mut app, &code, &verifier).await;
+        assert_eq!(res.status, StatusCode::FORBIDDEN, "{}", res.body);
+        assert_eq!(res.body["error"], "account_deactivated");
+        assert!(res.set_cookie(common::SESSION).is_none());
+        assert_eq!(deactivated().await, 1);
+        let url = desktop_flow(&issuer, &state, &mut app, restore, &verifier, ada()).await;
+        let res = exchange(&mut app, &loopback_code(&url), &verifier).await;
+        assert_eq!(res.status, StatusCode::OK, "{}", res.body);
+        assert_eq!(res.body["result"], "signed_in", "{}", res.body);
+        assert_eq!(res.body["user"]["email"], ADA);
+        assert_eq!(deactivated().await, 0);
+    }
+
     #[sqlx::test]
     async fn a_new_account_picks_its_name_and_has_no_password(pool: PgPool) {
         let (issuer, state) = setup(pool.clone()).await;
+        sqlx::query(
+            "INSERT INTO users (email, name, username, password_hash) \
+             VALUES ('other@example.com', 'Ada', 'ada', 'x')",
+        )
+        .execute(&pool)
+        .await
+        .unwrap();
         let mut client = browser(&state).await;
         let lena = MockUser::verified("sub-lena", "Lena@Example.com", "  Lena Example ");
         let res = web_sign_in(
@@ -958,12 +1054,26 @@ mod flows {
             .send(
                 Method::POST,
                 "/api/auth/oidc/complete",
-                Some(json!({ "token": token, "name": "Lena", "locale": "en" })),
+                Some(json!({ "token": token, "name": "Lena", "username": "ada" })),
+            )
+            .await;
+        assert_eq!(res.status, StatusCode::UNPROCESSABLE_ENTITY, "{}", res.body);
+        assert_eq!(res.body["fields"]["username"], "taken");
+
+        let res = client
+            .send(
+                Method::POST,
+                "/api/auth/oidc/complete",
+                Some(json!({
+                    "token": token, "name": "Lena", "username": "lena", "locale": "en",
+                })),
             )
             .await;
         assert_eq!(res.status, StatusCode::CREATED, "{}", res.body);
         assert_eq!(res.body["user"]["email"], "lena@example.com");
         assert_eq!(res.body["user"]["name"], "Lena");
+        assert_eq!(res.body["user"]["username"], "lena");
+        assert_eq!(res.body["user"]["username_chosen"], true);
         assert_eq!(res.body["user"]["locale"], "en");
         assert_eq!(res.body["redirect"], "/invite/abc123");
         assert!(res.body["csrf_token"].is_string());
@@ -1005,6 +1115,44 @@ mod flows {
         let lena = MockUser::verified("sub-lena", "lena@example.com", "Lena");
         let res = web_sign_in(&issuer, &mut later, sign_in(), lena).await;
         assert_eq!(location(&res), "/");
+    }
+
+    /// GEL-251: the name step asks what registration asks, and the new
+    /// account stores when it accepted the terms and confirmed its age.
+    #[sqlx::test]
+    async fn the_name_step_asks_for_the_minimum_age_and_records_consent(pool: PgPool) {
+        let (issuer, mut state) = setup(pool.clone()).await;
+        state.min_age = Some(16);
+        let mut client = browser(&state).await;
+        let lena = MockUser::verified("sub-lena", "lena@example.com", "Lena");
+        let res = web_sign_in(&issuer, &mut client, sign_in(), lena).await;
+        let token = token_of(&location(&res));
+
+        let mut complete = json!({ "token": token, "name": "Lena", "accept_terms": true });
+        complete["age_confirmed"] = json!(false);
+        let res = client
+            .send(
+                Method::POST,
+                "/api/auth/oidc/complete",
+                Some(complete.clone()),
+            )
+            .await;
+        assert_eq!(res.status, StatusCode::UNPROCESSABLE_ENTITY, "{}", res.body);
+        assert_eq!(res.body["fields"], json!({ "age_confirmed": "required" }));
+
+        complete["age_confirmed"] = json!(true);
+        let res = client
+            .send(Method::POST, "/api/auth/oidc/complete", Some(complete))
+            .await;
+        assert_eq!(res.status, StatusCode::CREATED, "{}", res.body);
+        let consent: (bool, bool) = sqlx::query_as(
+            "SELECT terms_accepted_at IS NOT NULL, age_confirmed_at IS NOT NULL \
+             FROM users WHERE email = 'lena@example.com'",
+        )
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+        assert_eq!(consent, (true, true));
     }
 
     #[sqlx::test]
@@ -1061,11 +1209,12 @@ mod flows {
             .send(
                 Method::POST,
                 "/api/auth/oidc/complete",
-                Some(json!({ "token": token, "name": "Ada" })),
+                Some(json!({ "token": token, "name": "Ada", "username": "ada" })),
             )
             .await;
         assert_eq!(res.status, StatusCode::CREATED, "{}", res.body);
         assert_eq!(res.body["user"]["name"], "Ada");
+        assert_eq!(res.body["user"]["username"], "ada");
 
         let (hash, verified, pending): (Option<String>, bool, bool) = sqlx::query_as(
             "SELECT password_hash, email_verified_at IS NOT NULL, registration_pending \
@@ -1508,6 +1657,64 @@ mod flows {
         assert_eq!(res.status, StatusCode::GONE, "{}", res.body);
     }
 
+    /// Two-factor sign-in (GEL-258): the provider is one factor like the
+    /// password, and the code step comes before any session.
+    #[sqlx::test]
+    async fn a_provider_sign_in_asks_for_the_code_too(pool: PgPool) {
+        let (issuer, mut state) = setup(pool.clone()).await;
+        authenticator::available(&mut state);
+        let mut client = registered(&state, true).await;
+        let app = Authenticator::turn_on(&mut client, PASSWORD).await;
+        // With a passkey the code step offers it (GEL-262).
+        state.webauthn = passkeys::relying_party(&Url::parse(PUBLIC).unwrap());
+        sqlx::query(
+            "INSERT INTO user_passkeys (id, user_id, credential_id, name, credential) \
+             SELECT gen_random_uuid(), id, '\\x01', 'MacBook', '{}' FROM users",
+        )
+        .execute(&pool)
+        .await
+        .unwrap();
+
+        let mut client = browser(&state).await;
+        let body = json!({ "purpose": "sign_in", "redirect": "/invite/a?b=1" });
+        let res = web_sign_in(&issuer, &mut client, body, ada()).await;
+        assert!(res.set_cookie(common::SESSION).is_none());
+        let location = location(&res);
+        let ticket = location
+            .strip_prefix("/sign-in/code?redirect=%2Finvite%2Fa%3Fb%3D1#ticket=")
+            .and_then(|fragment| fragment.strip_suffix("&passkey=1"))
+            .unwrap_or_else(|| panic!("not the code step: {location}"));
+        let code = app.unused_code(&pool).await;
+        let res = send_code(&mut client, ticket, &code).await;
+        assert_eq!(res.status, StatusCode::OK, "{}", res.body);
+        assert_eq!(client.bootstrap().await.body["user"]["email"], ADA);
+
+        let mut desktop = browser(&state).await;
+        let verifier = pkce::verifier();
+        let url = desktop_flow(&issuer, &state, &mut desktop, sign_in(), &verifier, ada()).await;
+        let mut body = json!({ "code": loopback_code(&url), "verifier": verifier });
+        let path = "/api/auth/oidc/desktop/exchange";
+        // An app from before the code step; remove in v0.23.
+        let res = desktop.send(Method::POST, path, Some(body.clone())).await;
+        assert_eq!(res.status, StatusCode::UPGRADE_REQUIRED, "{}", res.body);
+        body["mfa"] = json!(true);
+        let res = desktop.send(Method::POST, path, Some(body)).await;
+        assert_eq!(res.status, StatusCode::OK, "{}", res.body);
+        assert_eq!(res.body["result"], "mfa_required");
+        assert!(res.set_cookie(common::SESSION).is_none());
+        let ticket = res.body["ticket"].as_str().unwrap();
+        let res = send_code(&mut desktop, ticket, &app.recovery_codes[0]).await;
+        assert_eq!(res.status, StatusCode::OK, "{}", res.body);
+        assert!(res.set_cookie(common::SESSION).is_some());
+    }
+
+    async fn send_code(client: &mut Client, ticket: &str, code: &str) -> Response {
+        let body = json!({ "ticket": ticket, "code": code });
+        client
+            .send(Method::POST, "/api/auth/login/mfa", Some(body))
+            .await
+    }
+
     /// The session goes to the app, so it records the app's device, not the
     /// system browser's that ran the callback (#519).
     #[sqlx::test]
@@ -1676,6 +1883,16 @@ mod flows {
             .unwrap()
     }
 
+    /// Two-factor on an instance without `API_TOTP_KEY`.
+    fn no_two_factor() -> Value {
+        json!({ "available": false, "since": null, "recovery_codes_left": 0 })
+    }
+
+    /// Passkeys on an instance whose state has no `APP_PUBLIC_URL`.
+    fn no_passkeys() -> Value {
+        json!({ "available": false, "registered": [] })
+    }
+
     #[sqlx::test]
     async fn methods_list_the_password_and_every_provider(pool: PgPool) {
         // Signed out: nothing to show.
@@ -1689,7 +1906,15 @@ mod flows {
         let mut ada_off = registered(&off, false).await;
         let res = ada_off.send(Method::GET, "/api/auth/methods", None).await;
         assert_eq!(res.status, StatusCode::OK, "{}", res.body);
-        assert_eq!(res.body, json!({ "password": true, "providers": [] }));
+        assert_eq!(
+            res.body,
+            json!({
+                "password": true,
+                "providers": [],
+                "two_factor": no_two_factor(),
+                "passkeys": no_passkeys(),
+            })
+        );
 
         let (issuer, state) = setup(pool.clone()).await;
         let mut ada_client = Client::from_state(state.clone());
@@ -1705,6 +1930,8 @@ mod flows {
                 "providers": [
                     { "id": "google", "name": "Google", "configured": true, "connected": null },
                 ],
+                "two_factor": no_two_factor(),
+                "passkeys": no_passkeys(),
             })
         );
 
@@ -1839,6 +2066,8 @@ mod flows {
                 "providers": [
                     { "id": "google", "name": "Google", "configured": true, "connected": null },
                 ],
+                "two_factor": no_two_factor(),
+                "passkeys": no_passkeys(),
             })
         );
         assert!(identities(&pool).await.is_empty());

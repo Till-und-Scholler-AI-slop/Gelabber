@@ -22,13 +22,13 @@ async fn owner_and_member(pool: PgPool) -> (Client, Client, String) {
     let mut owner = Client::from_state(shared.clone());
     owner.bootstrap().await;
     let res = owner
-        .register("owner@example.com", "password123", "Ada")
+        .register("owner@example.com", "test-pass-123", "Ada")
         .await;
     assert_eq!(res.status, StatusCode::CREATED, "{}", res.body);
     let mut member = Client::from_state(shared);
     member.bootstrap().await;
     let res = member
-        .register("member@example.com", "password123", "Bob")
+        .register("member@example.com", "test-pass-123", "Bob")
         .await;
     assert_eq!(res.status, StatusCode::CREATED, "{}", res.body);
 
@@ -268,7 +268,7 @@ async fn thumbnails_need_membership_and_go_with_the_picture(pool: PgPool) {
     let mut stranger = Client::new(pool.clone());
     stranger.bootstrap().await;
     stranger
-        .register("stranger@example.com", "password123", "Eve")
+        .register("stranger@example.com", "test-pass-123", "Eve")
         .await;
     let (status, _, _) = stranger
         .send_raw(

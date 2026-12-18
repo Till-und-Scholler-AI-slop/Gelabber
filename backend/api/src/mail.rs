@@ -1,11 +1,15 @@
 //! Outgoing account mail (#195): address confirmation, password reset, the
-//! notice for a registration with a known address, beta invitations
+//! notice for a registration with a known address, the one for a sign-in
+//! from a new device (GEL-254), beta invitations
 //! (#517), the notice after an account was deleted and the one when a data
 //! export is ready (#519), the warning before an unused account is deleted
 //! (GEL-183), the mails around feedback (#542), the one that tells a
 //! reporter an operator handled their report (GEL-136), and the mails
 //! about an operator's block, delisting or disabling (GEL-176), whose
-//! replies go to the operators.
+//! replies go to the operators, the one after an operator turned an
+//! account's two-factor sign-in off (GEL-258), the three around a change
+//! of the account's address (GEL-273), and the one after a passkey was
+//! added (GEL-262).
 //!
 //! Mail goes to the operator's SMTP relay (`SMTP_*`), plain text, in the
 //! account's language (`crate::i18n::mail` holds the texts). Sending runs in
@@ -27,6 +31,7 @@ use lettre::transport::smtp::authentication::Credentials;
 use lettre::transport::smtp::extension::ClientId;
 use lettre::{AsyncSmtpTransport, AsyncTransport, Message, Tokio1Executor};
 
+use crate::auth::device::{DeviceClient, DeviceOs};
 use crate::config::{MailConfig, OperatorContact, SmtpSecurity};
 use crate::feedback::Kind;
 use crate::i18n::{self, Locale};
@@ -125,9 +130,25 @@ pub enum Mail {
     ProviderConnected {
         provider_name: String,
     },
+    /// A device the account did not use before signed in (GEL-254). It links
+    /// to the settings page and carries no token.
+    NewSignIn {
+        client: DeviceClient,
+        os: DeviceOs,
+        at: chrono::DateTime<chrono::Utc>,
+    },
     /// The account was deleted and its data is gone (#519); sent to the
-    /// address it had, in the language it had.
-    AccountDeleted,
+    /// address it had, in the language it had. `kept_messages`: its
+    /// messages in servers stayed for the others, without its name (GEL-291).
+    AccountDeleted {
+        kept_messages: bool,
+    },
+    /// Its owner deleted the account, which goes at `due` unless they sign
+    /// in and restore it (GEL-291). Sent at once; it links to the sign-in
+    /// page and carries no token.
+    AccountDeletionScheduled {
+        due: chrono::DateTime<chrono::Utc>,
+    },
     /// The account's data export is ready to download until `expires_at`
     /// (#519). It links to the settings page and carries no token: the
     /// download needs the account's session.
@@ -201,6 +222,27 @@ pub enum Mail {
     AccountDisabled {
         notice: MeasureNotice,
     },
+    /// To the account: an operator turned its two-factor sign-in off
+    /// (GEL-258). It links to the security settings.
+    TwoFactorDisabled,
+    /// To the address an account asked to move to (GEL-273): the link that
+    /// moves it.
+    ConfirmEmailChange {
+        token: String,
+    },
+    /// To an address that already has an account, which someone asked to
+    /// move another account to. Nothing changed.
+    EmailInUse,
+    /// To the address the account had: it now has `masked_new`
+    /// ([`crate::auth::validate::masked_email`]). `contact` is whom to turn
+    /// to if that was not its owner; `None`: the instance's imprint.
+    EmailChanged {
+        masked_new: String,
+        contact: Option<OperatorContact>,
+    },
+    /// To the account: a passkey can now sign in to it (GEL-262). It does
+    /// not name the passkey, which whoever added it chose.
+    PasskeyAdded,
 }
 
 impl Mailer {
@@ -404,7 +446,9 @@ impl Mail {
             Self::AlreadyRegistered => "already_registered",
             Self::BetaInvitation { .. } => "beta_invitation",
             Self::ProviderConnected { .. } => "provider_connected",
-            Self::AccountDeleted => "account_deleted",
+            Self::NewSignIn { .. } => "new_sign_in",
+            Self::AccountDeleted { .. } => "account_deleted",
+            Self::AccountDeletionScheduled { .. } => "account_deletion_scheduled",
             Self::ExportReady { .. } => "export_ready",
             Self::RetentionWarning { .. } => "retention_warning",
             Self::FeedbackConfirm { .. } => "feedback_confirm",
@@ -417,6 +461,11 @@ impl Mail {
             Self::ServerBlocked { .. } => "server_blocked",
             Self::ServerDelisted { .. } => "server_delisted",
             Self::AccountDisabled { .. } => "account_disabled",
+            Self::TwoFactorDisabled => "two_factor_disabled",
+            Self::ConfirmEmailChange { .. } => "confirm_email_change",
+            Self::EmailInUse => "email_in_use",
+            Self::EmailChanged { .. } => "email_changed",
+            Self::PasskeyAdded => "passkey_added",
         }
     }
 

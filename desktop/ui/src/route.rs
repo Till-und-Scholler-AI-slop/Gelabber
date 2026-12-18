@@ -34,6 +34,9 @@ pub enum Route {
     /// `/sign-in/name#token=`: a first sign-in through a provider names
     /// its new account, signed in or not.
     SignInName,
+    /// `/sign-in/code#ticket=`: the code of an account with two-factor
+    /// sign-in, signed in or not.
+    SignInCode,
     /// `/operator` and `/operator/$page`: the operator area, which the app
     /// hands to the system browser. Its old addresses, `/betrieb` and
     /// `/betrieb/$page` with [`OLD_OPERATOR_PAGES`], read as the new ones.
@@ -156,6 +159,7 @@ impl Route {
             },
             ["discover"] => Self::Discover(DiscoverSearch::parse(query)),
             ["sign-in", "name"] => Self::SignInName,
+            ["sign-in", "code"] => Self::SignInCode,
             ["operator"] | ["betrieb"] => Self::Operator(None),
             ["operator", page] => Self::Operator(Some((*page).to_owned())),
             ["betrieb", page] => OLD_OPERATOR_PAGES
@@ -192,6 +196,7 @@ impl Route {
             Self::NotFound(p) => p.clone(),
             Self::Discover(search) => format!("/discover{}", search.query()),
             Self::SignInName => "/sign-in/name".into(),
+            Self::SignInCode => "/sign-in/code".into(),
             Self::Operator(None) => "/operator".into(),
             Self::Operator(Some(page)) => format!("/operator/{page}"),
         }
@@ -323,6 +328,11 @@ mod tests {
         assert_eq!(Route::parse("/sign-in/name#token=abc"), Route::SignInName);
         assert_eq!(Route::SignInName.path(), "/sign-in/name");
         assert!(!Route::SignInName.is_anonymous());
+        assert_eq!(
+            Route::parse("/sign-in/code?redirect=/s#ticket=abc"),
+            Route::SignInCode
+        );
+        assert_eq!(Route::SignInCode.path(), "/sign-in/code");
         assert_eq!(Route::parse("/sign-in"), Route::NotFound("/sign-in".into()));
     }
 

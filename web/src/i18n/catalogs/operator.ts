@@ -157,6 +157,7 @@ export const operator = defineCatalog(
     "accounts.filterLabel": "Konten filtern",
     "accounts.filter.all": "Alle",
     "accounts.filter.disabled": "Gesperrt",
+    "accounts.filter.deactivated": "Deaktiviert",
     "accounts.filter.pending": "Unbestätigt",
     "accounts.filter.unconfirmed": "Unbestätigt",
     "accounts.filter.due": "Löschung fällig",
@@ -173,6 +174,7 @@ export const operator = defineCatalog(
     "accounts.status.pending": "Unbestätigt",
     "accounts.status.unconfirmed": "Nie bestätigt",
     "accounts.status.disabled": "Gesperrt",
+    "accounts.status.deactivated": "Deaktiviert",
     "accounts.disabledReason": "Grund: {reason}",
     "accounts.deletionDue": "Löschung fällig am {date}",
     "accounts.deletionDueHint":
@@ -189,6 +191,7 @@ export const operator = defineCatalog(
     "accounts.menu.enable": "Konto entsperren",
     "accounts.menu.resend": "Bestätigungsmail senden",
     "accounts.menu.confirm": "Adresse als bestätigt markieren",
+    "accounts.menu.twoFactorOff": "Authenticator-App abschalten",
     "accounts.menu.delete": "Konto löschen",
     "accounts.menu.official": "Offizielle Nachricht senden",
     "accounts.officialSent": {
@@ -300,6 +303,9 @@ export const operator = defineCatalog(
     "dialogs.confirmTitle": "Adresse von {name} als bestätigt markieren?",
     "dialogs.confirmMessage":
       "Nur nachdem du mit der Person gesprochen hast, der die Adresse gehört: Wer das Passwort gewählt hat, hat danach ein bestätigtes Konto, das auch eine Anmeldung über einen Anbieter wie Google übernimmt. Offene Bestätigungslinks verfallen.",
+    "dialogs.twoFactorOffTitle": "Authenticator-App von {name} abschalten?",
+    "dialogs.twoFactorOffMessage":
+      "Beim Anmelden wird dann kein Code mehr abgefragt. Prüfe vorher, dass wirklich {name} darum bittet. {name} bekommt eine E-Mail darüber.",
     "dialogs.revokeTitle": "Einladung widerrufen?",
     "dialogs.revokeMessage": "Der Link funktioniert danach nicht mehr.",
     "toasts.disabled": "{name} ist gesperrt.",
@@ -309,6 +315,8 @@ export const operator = defineCatalog(
     "toasts.resendFailed": "Bestätigungsmail nicht gesendet.",
     "toasts.confirmed": "Die Adresse von {name} gilt als bestätigt.",
     "toasts.confirmFailed": "Adresse nicht als bestätigt markiert.",
+    "toasts.twoFactorOff": "Die Authenticator-App von {name} ist abgeschaltet.",
+    "toasts.twoFactorOffFailed": "Authenticator-App nicht abgeschaltet.",
     "toasts.accountGone": "Das Konto gibt es nicht mehr.",
     "toasts.deleted": "{name} ist gelöscht.",
     "toasts.transferred": "{name} gehört jetzt {owner}.",
@@ -602,6 +610,7 @@ export const operator = defineCatalog(
     "accounts.filterLabel": "Filter accounts",
     "accounts.filter.all": "All",
     "accounts.filter.disabled": "Disabled",
+    "accounts.filter.deactivated": "Deactivated",
     "accounts.filter.pending": "Unconfirmed",
     "accounts.filter.unconfirmed": "Unconfirmed",
     "accounts.filter.due": "Due for deletion",
@@ -618,6 +627,7 @@ export const operator = defineCatalog(
     "accounts.status.pending": "Unconfirmed",
     "accounts.status.unconfirmed": "Never confirmed",
     "accounts.status.disabled": "Disabled",
+    "accounts.status.deactivated": "Deactivated",
     "accounts.disabledReason": "Reason: {reason}",
     "accounts.deletionDue": "Due for deletion on {date}",
     "accounts.deletionDueHint":
@@ -634,6 +644,7 @@ export const operator = defineCatalog(
     "accounts.menu.enable": "Enable account",
     "accounts.menu.resend": "Send confirmation email",
     "accounts.menu.confirm": "Mark address as confirmed",
+    "accounts.menu.twoFactorOff": "Turn off authenticator app",
     "accounts.menu.delete": "Delete account",
     "accounts.menu.official": "Send official message",
     "accounts.officialSent": {
@@ -744,6 +755,9 @@ export const operator = defineCatalog(
     "dialogs.confirmTitle": "Mark {name}’s address as confirmed?",
     "dialogs.confirmMessage":
       "Only after you talked to the person who owns the address: whoever chose the password then has a confirmed account, which also takes over a sign-in through a provider such as Google. Open confirmation links stop working.",
+    "dialogs.twoFactorOffTitle": "Turn off {name}’s authenticator app?",
+    "dialogs.twoFactorOffMessage":
+      "Signing in then no longer asks for a code. First check that it is really {name} who asks. {name} gets an email about it.",
     "dialogs.revokeTitle": "Revoke this invitation?",
     "dialogs.revokeMessage": "The link stops working.",
     "toasts.disabled": "{name} is disabled.",
@@ -753,6 +767,8 @@ export const operator = defineCatalog(
     "toasts.resendFailed": "Confirmation email not sent.",
     "toasts.confirmed": "{name}’s address counts as confirmed.",
     "toasts.confirmFailed": "Address not marked as confirmed.",
+    "toasts.twoFactorOff": "{name}’s authenticator app is turned off.",
+    "toasts.twoFactorOffFailed": "Authenticator app not turned off.",
     "toasts.accountGone": "That account no longer exists.",
     "toasts.deleted": "{name} is deleted.",
     "toasts.transferred": "{name} now belongs to {owner}.",

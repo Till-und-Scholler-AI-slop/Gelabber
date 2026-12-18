@@ -106,6 +106,8 @@ async function contextFor(
           id: USER,
           email: "pwa@example.test",
           name: "PWA",
+          username: "pwa",
+          username_chosen: true,
           avatar_url: null,
           created_at: "2026-01-01T00:00:00Z",
           bio: null,
@@ -132,7 +134,7 @@ async function contextFor(
             : path === "/api/friends"
               ? { friends: [], incoming: [], outgoing: [] }
               : path === "/api/notification-privacy"
-                ? { hide_content: false }
+                ? { hide_content: false, reactions: "dms", live_notices: true }
                 : path === "/api/me/themes"
                   ? themes
                   : path === "/api/me/operator-messages"
@@ -1058,6 +1060,10 @@ async function messageNotifications() {
   await second.getByRole("button", { name: /^Navigation öffnen/ }).click();
   await second.locator(".user-panel-profile").first().click();
   await second.getByRole("menuitem", { name: "Abmelden", exact: true }).click();
+  await second
+    .getByRole("alertdialog", { name: "Von Gelabber abmelden?" })
+    .getByRole("button", { name: "Abmelden", exact: true })
+    .click();
   await second
     .getByRole("heading", { name: "Anmelden", exact: true })
     .waitFor();

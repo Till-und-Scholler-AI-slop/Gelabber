@@ -1,6 +1,7 @@
 //! "Server übergeben" (web ServerSettingsPage.tsx `TransferDialog`, #519):
 //! pick the new owner among the members, then a confirmation names them
-//! before anything is sent.
+//! before anything is sent. The account's deletion dialog hands servers on
+//! with it too (GEL-291).
 
 use egui::{Rect, Ui, Vec2};
 use gelabber_client::{Member, ServerDetail};
@@ -21,7 +22,7 @@ const CONFIRM: &str = "transfer-server";
 
 /// Who the server can be handed to: every member but the owner
 /// (serverSettingsSections.ts `transferCandidates`).
-pub(super) fn candidates(detail: &ServerDetail) -> Vec<&Member> {
+pub(crate) fn candidates(detail: &ServerDetail) -> Vec<&Member> {
     detail
         .members
         .iter()
@@ -31,17 +32,24 @@ pub(super) fn candidates(detail: &ServerDetail) -> Vec<&Member> {
 
 /// The open dialog.
 #[derive(Default)]
-pub(super) struct Dialog {
+pub(crate) struct Dialog {
     /// The picked member's id; empty until one is picked.
     picked: String,
     errors: FormErrors,
     /// The member the open confirmation names.
     asking: Option<Uuid>,
+    /// The server has its new owner; see [`Self::transferred`].
+    transferred: bool,
 }
 
 impl Dialog {
+    /// Whether the dialog closed because the server has its new owner.
+    pub(crate) fn transferred(&self) -> bool {
+        self.transferred
+    }
+
     /// Draws the dialog; false once it closes.
-    pub(super) fn show(
+    pub(crate) fn show(
         &mut self,
         ctx: &egui::Context,
         app: &mut AppCtx,
@@ -64,7 +72,10 @@ impl Dialog {
             self.asking = None;
         }
         match settled(app, &op) {
-            Some(Ok(())) => return false,
+            Some(Ok(())) => {
+                self.transferred = true;
+                return false;
+            }
             Some(Err(e)) => self
                 .errors
                 .from_failure(&Failure::from_api(&e), &["user_id"]),

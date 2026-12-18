@@ -18,14 +18,14 @@ async fn two_users(pool: PgPool) -> (Client, Client) {
     let mut owner = Client::new(pool.clone());
     owner.bootstrap().await;
     let res = owner
-        .register("owner@example.com", "password123", "Ada")
+        .register("owner@example.com", "test-pass-123", "Ada")
         .await;
     assert_eq!(res.status, StatusCode::CREATED, "{}", res.body);
 
     let mut member = Client::new(pool);
     member.bootstrap().await;
     let res = member
-        .register("member@example.com", "password123", "Bob")
+        .register("member@example.com", "test-pass-123", "Bob")
         .await;
     assert_eq!(res.status, StatusCode::CREATED, "{}", res.body);
     (owner, member)
@@ -836,7 +836,7 @@ async fn another_user(pool: PgPool, owner: &mut Client, server_id: Uuid, name: &
     let mut client = Client::new(pool);
     client.bootstrap().await;
     let res = client
-        .register(&format!("{name}@example.com"), "password123", name)
+        .register(&format!("{name}@example.com"), "test-pass-123", name)
         .await;
     assert_eq!(res.status, StatusCode::CREATED, "{}", res.body);
     join_member(owner, &mut client, &server_id.to_string()).await;

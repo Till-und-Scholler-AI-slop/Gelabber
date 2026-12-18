@@ -20,25 +20,43 @@
 //! (`verify-email/resend`, GEL-40). Without it,
 //! registration signs in at once and `409 email_taken` names a known
 //! address, as before.
+//!
+//! An account with two-factor on ([`two_factor`], GEL-258) gets no session
+//! from its password, its provider or a mailed link: [`after_first_factor`]
+//! answers `{ "mfa_required": true, "ticket": … }` instead, and `POST
+//! /api/auth/login/mfa` trades the ticket and a code for the session, or
+//! `POST /api/auth/passkey/login/finish` a passkey ([`passkeys`], GEL-262).
+//!
+//! [`email`] moves an account to another address (GEL-273).
+//! [`device_sign_in`] signs in a new device once a signed-in one approves
+//! it (GEL-266).
 
+pub mod accounts;
 pub mod device;
+pub mod device_sign_in;
 pub mod devices;
+pub mod email;
 pub mod oidc;
+pub mod passkeys;
+pub mod seen_devices;
 pub mod session;
 pub mod tokens;
+pub mod two_factor;
 pub mod user;
+pub mod username;
 pub mod validate;
 
 use axum::Router;
 use axum::extract::State;
 use axum::http::header::{ACCEPT_LANGUAGE, HOST};
-use axum::http::{HeaderMap, StatusCode};
+use axum::http::{HeaderMap, HeaderName, HeaderValue, StatusCode};
 use axum::response::{AppendHeaders, IntoResponse, Json, Response};
 use axum::routing::{delete, get, post};
 use serde::{Deserialize, Serialize};
 use tracing::{info, warn};
 
 use crate::auth::oidc::routes::Peer;
+use crate::client_version;
 use crate::config::RegistrationMode;
 use crate::cookies::{self, CSRF_COOKIE, SESSION_COOKIE, SetCookie};
 use crate::error::{ApiError, FieldErrors};
@@ -111,6 +129,7 @@ pub fn router() -> Router<AppState> {
     Router::new()
         .route("/api/auth/register", post(register))
         .route("/api/auth/login", post(login))
+        .route("/api/auth/login/mfa", post(login_code))
         .route("/api/auth/logout", post(logout))
         .route("/api/auth/password", post(change_password))
         .route("/api/auth/session", get(current_session))
@@ -124,6 +143,11 @@ pub fn router() -> Router<AppState> {
         )
         .route("/api/auth/registration", get(registration_status))
         .merge(oidc::routes::router())
+        .merge(two_factor::router())
+        .merge(email::router())
+        .merge(accounts::router())
+        .merge(passkeys::router())
+        .merge(device_sign_in::router())
         .route("/api/auth/sessions", get(devices::list))
         .route(
             "/api/auth/sessions/revoke-others",
@@ -149,6 +173,10 @@ pub struct RegisterBody {
     pub password: String,
     #[serde(default)]
     pub name: String,
+    /// `validate::username`; a v0.21 client sends none and gets a generated
+    /// one. Required: remove in v0.23.
+    #[serde(default)]
+    pub username: Option<String>,
     /// `de` or `en`; without it the `Accept-Language` header decides, and
     /// without that German: the API's default, as for the OIDC sign-up. The
     /// web client and the app always send it; scripts and the tests' own
@@ -163,6 +191,13 @@ pub struct RegisterBody {
     /// account on an invitation-only instance as well.
     #[serde(default)]
     pub server_invite: Option<String>,
+    /// `true` when the form said that creating the account accepts the
+    /// published terms and privacy policy (`validate::consent`).
+    #[serde(default)]
+    pub accept_terms: Option<bool>,
+    /// The checkbox "I am at least {age} years old" (`API_MIN_AGE`).
+    #[serde(default)]
+    pub age_confirmed: Option<bool>,
 }
 
 impl std::fmt::Debug for RegisterBody {
@@ -171,9 +206,12 @@ impl std::fmt::Debug for RegisterBody {
             .field("email", &self.email)
             .field("password", &Redacted)
             .field("name", &self.name)
+            .field("username", &self.username)
             .field("locale", &self.locale)
             .field("invitation", &Redacted)
             .field("server_invite", &Redacted)
+            .field("accept_terms", &self.accept_terms)
+            .field("age_confirmed", &self.age_confirmed)
             .finish()
     }
 }
@@ -188,6 +226,14 @@ pub struct LoginBody {
     /// by now: an unconfirmed account then gets no new link.
     #[serde(default = "resend_by_default")]
     pub resend_confirmation: bool,
+    /// Whether the client can ask for a two-factor code
+    /// ([`knows_code_step`]).
+    #[serde(default)]
+    pub mfa: bool,
+    /// Restores the account if its owner deactivated it (GEL-287); without
+    /// it such an account answers `403 account_deactivated`.
+    #[serde(default)]
+    pub restore: bool,
 }
 
 fn resend_by_default() -> bool {
@@ -200,18 +246,41 @@ impl std::fmt::Debug for LoginBody {
             .field("email", &self.email)
             .field("password", &Redacted)
             .field("resend_confirmation", &self.resend_confirmation)
+            .field("mfa", &self.mfa)
+            .field("restore", &self.restore)
+            .finish()
+    }
+}
+
+/// The second step of a two-factor sign-in: the ticket of the first one,
+/// and a code of the app or a recovery code.
+#[derive(Deserialize)]
+pub struct LoginCodeBody {
+    #[serde(default)]
+    pub ticket: String,
+    #[serde(default)]
+    pub code: String,
+}
+
+impl std::fmt::Debug for LoginCodeBody {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("LoginCodeBody")
+            .field("ticket", &Redacted)
+            .field("code", &Redacted)
             .finish()
     }
 }
 
 /// `password` is the new one, so it shares the register rules and their
-/// field code.
+/// field code. `code` is a two-factor code, asked for while that is on.
 #[derive(Deserialize)]
 pub struct PasswordBody {
     #[serde(default)]
     pub current_password: String,
     #[serde(default)]
     pub password: String,
+    #[serde(default)]
+    pub code: String,
 }
 
 impl std::fmt::Debug for PasswordBody {
@@ -219,6 +288,7 @@ impl std::fmt::Debug for PasswordBody {
         f.debug_struct("PasswordBody")
             .field("current_password", &Redacted)
             .field("password", &Redacted)
+            .field("code", &Redacted)
             .finish()
     }
 }
@@ -231,6 +301,14 @@ pub struct VerifyBody {
     pub token: String,
     #[serde(default)]
     pub password: String,
+    /// Whether the client can ask for a two-factor code
+    /// ([`knows_code_step`]).
+    #[serde(default)]
+    pub mfa: bool,
+    /// Restores the account if its owner deactivated it (GEL-287); without
+    /// it such an account answers `403 account_deactivated`.
+    #[serde(default)]
+    pub restore: bool,
 }
 
 impl std::fmt::Debug for VerifyBody {
@@ -238,6 +316,8 @@ impl std::fmt::Debug for VerifyBody {
         f.debug_struct("VerifyBody")
             .field("token", &Redacted)
             .field("password", &Redacted)
+            .field("mfa", &self.mfa)
+            .field("restore", &self.restore)
             .finish()
     }
 }
@@ -256,6 +336,14 @@ pub struct ResetConfirmBody {
     pub token: String,
     #[serde(default)]
     pub password: String,
+    /// Whether the client can ask for a two-factor code
+    /// ([`knows_code_step`]).
+    #[serde(default)]
+    pub mfa: bool,
+    /// Restores the account if its owner deactivated it (GEL-287); without
+    /// it such an account answers `403 account_deactivated`.
+    #[serde(default)]
+    pub restore: bool,
 }
 
 impl std::fmt::Debug for ResetConfirmBody {
@@ -263,6 +351,8 @@ impl std::fmt::Debug for ResetConfirmBody {
         f.debug_struct("ResetConfirmBody")
             .field("token", &Redacted)
             .field("password", &Redacted)
+            .field("mfa", &self.mfa)
+            .field("restore", &self.restore)
             .finish()
     }
 }
@@ -276,6 +366,27 @@ pub struct SessionResponse {
     pub operator: bool,
     /// [`crate::SERVER_VERSION`]: each client compares it with its own.
     pub server_version: &'static str,
+}
+
+/// The answer to a right password or provider while the account has
+/// two-factor on: no session yet, and no cookie.
+#[derive(Serialize)]
+pub struct CodeRequired {
+    /// Always `true`; a [`SessionResponse`] does not have it.
+    pub mfa_required: bool,
+    /// For `POST /api/auth/login/mfa` within [`tokens::SIGN_IN_TTL`], once.
+    pub ticket: String,
+    /// The account has a passkey, which can take the code's place
+    /// (`POST /api/auth/passkey/login/start` with the ticket).
+    pub passkey: bool,
+}
+
+/// Where a first factor leads ([`after_first_factor`]).
+#[derive(Serialize)]
+#[serde(untagged)]
+pub(crate) enum FirstFactor {
+    SignedIn(Box<SessionResponse>),
+    CodeRequired(CodeRequired),
 }
 
 #[derive(Debug, Serialize)]
@@ -297,10 +408,12 @@ pub struct MailStatus {
     pub enabled: bool,
 }
 
-/// `GET /api/auth/registration`: whether registering needs an invitation.
+/// `GET /api/auth/registration`: whether registering needs an invitation,
+/// and the age it asks to confirm (`null`: none).
 #[derive(Debug, Serialize)]
 pub struct RegistrationStatus {
     pub mode: RegistrationMode,
+    pub min_age: Option<u8>,
 }
 
 async fn register(
@@ -312,7 +425,17 @@ async fn register(
     let mut errors = FieldErrors::new();
     let email = validate::new_email(&body.email, &mut errors);
     let name = validate::display_name(&body.name, None, &mut errors);
+    let username = body
+        .username
+        .as_deref()
+        .and_then(|raw| validate::username(raw, &mut errors));
     let pw = validate::password(&body.password, &mut errors);
+    let consent = validate::consent(
+        body.accept_terms,
+        body.age_confirmed,
+        state.min_age,
+        &mut errors,
+    );
     let locale = match body.locale.as_deref() {
         Some(raw) => Locale::parse(raw).or_else(|| {
             errors.insert("locale", "invalid");
@@ -335,20 +458,28 @@ async fn register(
     // Before any account lookup, so a refusal tells nothing about one.
     let admitted = {
         let mut conn = state.db.acquire().await?;
-        operator::admission::admit(
+        let admitted = operator::admission::admit(
             &state,
             &mut conn,
             &email,
             body.invitation.as_deref(),
             body.server_invite.as_deref(),
         )
-        .await?
+        .await?;
+        if let Some(username) = username.as_deref()
+            && !username::available(&mut conn, username, None).await?
+        {
+            return Err(username::taken());
+        }
+        admitted
     };
+    let username = username.as_deref();
 
     let hash = password::hash(pw).await?;
     let Some(mailer) = state.mail.as_ref() else {
         let mut tx = state.db.begin().await?;
-        let user = user::insert_in(&mut tx, &email, &name, &hash, locale).await?;
+        let user = user::insert_in(&mut tx, &email, &name, username, &hash, locale).await?;
+        user::record_consent(&mut tx, user.id, consent).await?;
         operator::admission::redeem(&mut tx, &admitted, user.id).await?;
         tx.commit().await?;
         info!(user_id = %user.id, "user registered");
@@ -362,8 +493,10 @@ async fn register(
     // link would leave the owner without a working one. Only a new or
     // taken-over pending row uses up an invitation.
     if limits::mail_allowed(&state, MailBudget::Registration, &email) {
-        let outgoing = match register_unverified(&state, &email, &name, &hash, locale, &admitted)
-            .await
+        let outgoing = match register_unverified(
+            &state, &email, &name, username, &hash, locale, consent, &admitted,
+        )
+        .await
         {
             Ok(Some(user_id)) => {
                 info!(%user_id, "user registered, awaiting confirmation");
@@ -410,21 +543,26 @@ async fn register(
 }
 
 /// [`user::insert_unverified_in`] and, for a new or taken-over pending row,
-/// [`operator::admission::redeem`] in one transaction.
+/// [`user::record_consent`] and [`operator::admission::redeem`] in one
+/// transaction.
+#[allow(clippy::too_many_arguments)]
 async fn register_unverified(
     state: &AppState,
     email: &str,
     name: &str,
+    username: Option<&str>,
     hash: &str,
     locale: Locale,
+    consent: validate::Consent,
     admitted: &operator::admission::Admitted,
 ) -> Result<Option<uuid::Uuid>, ApiError> {
     let mut tx = state.db.begin().await?;
-    let id = user::insert_unverified_in(&mut tx, email, name, hash, locale).await?;
+    let id = user::insert_unverified_in(&mut tx, email, name, username, hash, locale).await?;
     if let Some(id) = id {
+        user::record_consent(&mut tx, id, consent).await?;
         operator::admission::redeem(&mut tx, admitted, id).await?;
+        tx.commit().await?;
     }
-    tx.commit().await?;
     Ok(id)
 }
 
@@ -436,6 +574,17 @@ enum Outgoing {
     AlreadyRegistered,
     /// A provider (its display name) was connected to the account (#518).
     ProviderConnected(&'static str),
+    /// A device the account did not use before signed in (GEL-254).
+    NewSignIn {
+        client: device::DeviceClient,
+        os: device::DeviceOs,
+        at: chrono::DateTime<chrono::Utc>,
+    },
+    /// The account asked to move to the address this goes to (GEL-273);
+    /// [`email::to_new_address`] decides what it gets.
+    ChangeEmail,
+    /// A passkey was added to the account (GEL-262).
+    PasskeyAdded,
 }
 
 /// Sends a mail the caller reserved from `budget` ([`limits::mail_allowed`])
@@ -452,23 +601,27 @@ fn send_mail(
 ) {
     let (state, mailer, email) = (state.clone(), mailer.clone(), email.to_owned());
     mailer.clone().spawn(async move {
+        let own = |mail| (mail, user_id);
         let mail = match outgoing {
             Outgoing::Confirm => tokens::issue(&state.db, user_id, Purpose::VerifyEmail)
                 .await
-                .map(|token| Mail::ConfirmEmail { token }),
+                .map(|token| own(Mail::ConfirmEmail { token })),
             Outgoing::Reset => tokens::issue(&state.db, user_id, Purpose::ResetPassword)
                 .await
-                .map(|token| Mail::ResetPassword { token }),
-            Outgoing::AlreadyRegistered => Ok(Mail::AlreadyRegistered),
-            Outgoing::ProviderConnected(name) => Ok(Mail::ProviderConnected {
+                .map(|token| own(Mail::ResetPassword { token })),
+            Outgoing::AlreadyRegistered => Ok(own(Mail::AlreadyRegistered)),
+            Outgoing::ProviderConnected(name) => Ok(own(Mail::ProviderConnected {
                 provider_name: name.to_owned(),
-            }),
+            })),
+            Outgoing::NewSignIn { client, os, at } => Ok(own(Mail::NewSignIn { client, os, at })),
+            Outgoing::ChangeEmail => self::email::to_new_address(&state.db, user_id, &email).await,
+            Outgoing::PasskeyAdded => Ok(own(Mail::PasskeyAdded)),
         }
         .map_err(|err| ("token", format!("{err:?}")));
-        // The account's language, read here too so the answer's timing
-        // stays the same for every address.
+        // The language of the account that reads it, read here too so the
+        // answer's timing stays the same for every address.
         let mail = match mail {
-            Ok(mail) => i18n::of_recipient(&state.db, user_id)
+            Ok((mail, reader)) => i18n::of_recipient(&state.db, reader)
                 .await
                 .map(|locale| (mail, locale))
                 .map_err(|err| ("locale", format!("{err:?}"))),
@@ -492,10 +645,10 @@ fn send_mail(
     });
 }
 
-/// Sends `mail` to an address without an account (a beta invitation) in
-/// `locale`, after the response. The caller reserved it from `budget`
-/// ([`limits::mail_allowed`]); a mail that cannot be sent gives the
-/// reservation back. Does nothing without account mail.
+/// Sends `mail` to an address without an account (a beta invitation, the
+/// address an account left) in `locale`, after the response. The caller
+/// reserved it from `budget` ([`limits::mail_allowed`]); a mail that cannot
+/// be sent gives the reservation back. Does nothing without account mail.
 pub fn send_mail_to(
     state: &AppState,
     address: &str,
@@ -569,8 +722,13 @@ async fn login(
     // someone who does not know it. A disabled account gets no new
     // confirmation link either.
     if credentials.disabled
-        && let Some(refusal) =
-            user::refusal(&state.db, credentials.id, state.operator_contact.as_ref()).await?
+        && let Some(refusal) = user::refusal(
+            &state.db,
+            credentials.id,
+            state.operator_contact.as_ref(),
+            body.restore,
+        )
+        .await?
     {
         return Err(refusal);
     }
@@ -591,17 +749,87 @@ async fn login(
         }
         return Err(ApiError::EmailUnverified);
     }
+    knows_code_step(&state, &headers, credentials.id, body.mfa).await?;
     let user = session::reload(&state.db, credentials.id).await?;
-    info!(user_id = %user.id, "user logged in");
+    let (cookies, body) = after_first_factor(&state, &headers, user, body.restore).await?;
+    Ok((AppendHeaders(cookies), Json(body)).into_response())
+}
 
+/// The second step of a two-factor sign-in. A wrong code leaves the ticket
+/// usable; an unknown, used or expired one answers `410 token_invalid` and
+/// the person starts over. The ticket opens nothing else.
+async fn login_code(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Body(body): Body<LoginCodeBody>,
+) -> Result<Response, ApiError> {
+    transport_allowed(&state, &headers)?;
+    let mut tx = state.db.begin().await?;
+    let user_id = tokens::take_sign_in(&mut tx, &body.ticket)
+        .await?
+        .ok_or(ApiError::TokenInvalid)?;
+    two_factor::confirm_code(&state, &mut tx, user_id, &body.code).await?;
+    tx.commit().await?;
+    let user = session::reload(&state.db, user_id).await?;
     signed_in(&state, &headers, user, StatusCode::OK).await
+}
+
+/// Every sign-in that proved one factor (a password, a provider, a mailed
+/// link) ends here: with a session, or while the account has two-factor on
+/// with a ticket for [`login_code`] and no cookie. Only a registration, a
+/// password change (it asked for a code itself), [`login_code`] and a
+/// passkey (both factors at once, [`passkeys`]) issue a session without it.
+///
+/// A disabled account, and a deactivated one without `restore`, is refused
+/// first ([`user::refusal`]); with `restore` the session restores it, now
+/// or once [`login_code`] issues it.
+pub(crate) async fn after_first_factor(
+    state: &AppState,
+    headers: &HeaderMap,
+    user: User,
+    restore: bool,
+) -> Result<(Vec<(HeaderName, HeaderValue)>, FirstFactor), ApiError> {
+    if let Some(refusal) =
+        user::refusal(&state.db, user.id, state.operator_contact.as_ref(), restore).await?
+    {
+        return Err(refusal);
+    }
+    let on = two_factor::is_on(&mut *state.db.acquire().await?, user.id).await?;
+    if !on {
+        let (cookies, session) = signed_in_parts(state, headers, user).await?;
+        return Ok((cookies.into(), FirstFactor::SignedIn(Box::new(session))));
+    }
+    let ticket = tokens::issue(&state.db, user.id, Purpose::SignIn).await?;
+    info!(user_id = %user.id, "two-factor code asked");
+    let code = CodeRequired {
+        mfa_required: true,
+        ticket,
+        passkey: passkeys::can_stand_in(state, user.id).await?,
+    };
+    Ok((Vec::new(), FirstFactor::CodeRequired(code)))
+}
+
+/// Refuses a client from before two-factor sign-in (it sends no
+/// `"mfa": true`) with `426 update_required` when the account asks for a
+/// code, instead of an answer it would take for a session. Called before
+/// anything changes. remove in v0.23: every client then knows the step.
+async fn knows_code_step(
+    state: &AppState,
+    headers: &HeaderMap,
+    user_id: uuid::Uuid,
+    mfa: bool,
+) -> Result<(), ApiError> {
+    if !mfa && two_factor::is_on(&mut *state.db.acquire().await?, user_id).await? {
+        return Err(client_version::update_required(headers));
+    }
+    Ok(())
 }
 
 /// Issues a session + fresh CSRF token for `user` and builds the response.
 /// A session the browser already carries is revoked first: the cookie is
 /// about to be overwritten, so its row would otherwise linger until TTL.
 /// A disabled account is refused here (`403 account_disabled`), whichever
-/// path signed it in.
+/// path signed it in; a deactivated one is restored ([`signed_in_parts`]).
 async fn signed_in(
     state: &AppState,
     headers: &HeaderMap,
@@ -613,11 +841,12 @@ async fn signed_in(
 }
 
 /// The `Set-Cookie` headers (session, CSRF) and body of a sign-in.
-type SessionCookies = [(axum::http::HeaderName, axum::http::HeaderValue); 2];
+type SessionCookies = [(HeaderName, HeaderValue); 2];
 
-/// [`signed_in`] for a caller that answers in its own shape: a provider's
-/// callback redirects, and its JSON routes and a password reset add fields
-/// to the body.
+/// [`signed_in`] for a caller that answers in its own shape
+/// ([`after_first_factor`]). A deactivated account that gets here asked to
+/// be restored ([`after_first_factor`] refused it otherwise, and no ticket
+/// for [`login_code`] outlives a deactivation): its session restores it.
 async fn signed_in_parts(
     state: &AppState,
     headers: &HeaderMap,
@@ -641,6 +870,10 @@ async fn signed_in_parts(
             state.operator_contact.as_ref(),
         ));
     }
+    let id = user.id;
+    if user::restore(&state.db, id).await? {
+        info!(user_id = %id, "account restored");
+    }
     let operator = operator::access::is_operator(state, &user, verified);
     let previous = cookies::get(headers, SESSION_COOKIE);
     session::revoke_current(state, previous.as_deref()).await?;
@@ -651,7 +884,9 @@ async fn signed_in_parts(
     // The device is the client this answer reaches: the browser of a
     // provider's callback, the app of a desktop exchange.
     let device = device::Device::from_headers(headers);
+    let (client, os) = (device.client, device.os);
     let session_token = session::create(&state.db, user.id, state.session_idle, device).await?;
+    note_device(state, &user, client, os).await;
     let csrf_token = token::generate();
 
     let cookies = [
@@ -664,7 +899,41 @@ async fn signed_in_parts(
         operator,
         server_version: crate::SERVER_VERSION,
     };
+    info!(user_id = %id, "user signed in");
     Ok((cookies, body))
+}
+
+/// Records the device of a sign-in and, when the account did not use it
+/// before, mails its owner after the response (GEL-254): at most one such
+/// mail an hour. A failure here never fails the sign-in.
+async fn note_device(
+    state: &AppState,
+    user: &User,
+    client: device::DeviceClient,
+    os: device::DeviceOs,
+) {
+    match seen_devices::signed_in(&state.db, user.id, client, os).await {
+        Ok(true) => {}
+        Ok(false) => return,
+        Err(err) => {
+            warn!(error = err.code(), user_id = %user.id, "device of a sign-in not recorded");
+            return;
+        }
+    }
+    info!(user_id = %user.id, "sign-in from a new device");
+    if let Some(mailer) = state.mail.as_ref()
+        && limits::mail_allowed(state, MailBudget::NewSignIn, &user.email)
+    {
+        let at = chrono::Utc::now();
+        send_mail(
+            state,
+            mailer,
+            MailBudget::NewSignIn,
+            user.id,
+            &user.email,
+            Outgoing::NewSignIn { client, os, at },
+        );
+    }
 }
 
 async fn logout(State(state): State<AppState>, headers: HeaderMap) -> Result<Response, ApiError> {
@@ -681,10 +950,7 @@ fn signed_out(state: &AppState) -> Response {
 
 pub(crate) fn signed_out_cookies(
     state: &AppState,
-) -> (
-    AppendHeaders<[(axum::http::HeaderName, axum::http::HeaderValue); 2]>,
-    String,
-) {
+) -> (AppendHeaders<[(HeaderName, HeaderValue); 2]>, String) {
     let csrf_token = token::generate();
     let cookies = AppendHeaders([
         SetCookie::clear(SESSION_COOKIE)
@@ -704,6 +970,9 @@ pub(crate) fn signed_out_cookies(
 /// An account without a password (it signs in through a provider) sets its
 /// first one without `current_password`, but only from a session signed in
 /// less than [`REAUTH_WINDOW`] ago (`403 reauth_required` otherwise).
+///
+/// While two-factor is on it takes a code too, asked for once the password
+/// was right.
 async fn change_password(
     State(state): State<AppState>,
     headers: HeaderMap,
@@ -739,6 +1008,7 @@ async fn change_password(
 
     let hash = password::hash(new_password).await?;
     let mut tx = state.db.begin().await?;
+    two_factor::confirm_code(&state, &mut tx, user.id, &body.code).await?;
     let revoked = user::set_password_hash(&mut tx, user.id, &hash).await?;
     session::end(&state, tx, &revoked, EndReason::PasswordChanged).await?;
     info!(user_id = %user.id, sessions = revoked.len(), "password changed");
@@ -752,6 +1022,7 @@ async fn change_password(
 async fn registration_status(State(state): State<AppState>) -> Json<RegistrationStatus> {
     Json(RegistrationStatus {
         mode: state.registration,
+        min_age: state.min_age,
     })
 }
 
@@ -799,12 +1070,20 @@ async fn verify_email(
         )])));
     }
     limits::login_succeeded(&state, guess);
-    // A disabled account stays unconfirmed and keeps its link (#517).
-    if let Some(refusal) =
-        user::refusal(&state.db, user_id, state.operator_contact.as_ref()).await?
+    // A disabled account stays unconfirmed and keeps its link (#517), and
+    // so does a deactivated one until it asks to be restored.
+    if let Some(refusal) = user::refusal(
+        &state.db,
+        user_id,
+        state.operator_contact.as_ref(),
+        body.restore,
+    )
+    .await?
     {
         return Err(refusal);
     }
+
+    knows_code_step(&state, &headers, user_id, body.mfa).await?;
 
     // Re-registering a pending address in the meantime replaced the token,
     // so this one may be gone already.
@@ -813,7 +1092,8 @@ async fn verify_email(
         .ok_or(ApiError::TokenInvalid)?;
     info!(%user_id, "e-mail address confirmed");
     let user = session::reload(&state.db, user_id).await?;
-    signed_in(&state, &headers, user, StatusCode::OK).await
+    let (cookies, body) = after_first_factor(&state, &headers, user, body.restore).await?;
+    Ok((AppendHeaders(cookies), Json(body)).into_response())
 }
 
 /// Mails a new confirmation link (GEL-40) if the address has an account
@@ -904,7 +1184,8 @@ async fn request_password_reset(
 
 /// Sets a new password through a reset link. Like a password change every
 /// session ends, and this browser gets a fresh one. The address counts as
-/// confirmed: the link reached its inbox.
+/// confirmed: the link reached its inbox. The link is one factor, so an
+/// account with two-factor on gets the new password but no session yet.
 async fn confirm_password_reset(
     State(state): State<AppState>,
     headers: HeaderMap,
@@ -923,12 +1204,19 @@ async fn confirm_password_reset(
     let user_id = tokens::peek(&state.db, &body.token, Purpose::ResetPassword)
         .await?
         .ok_or(ApiError::TokenInvalid)?;
-    // A disabled account keeps its password (#517).
-    if let Some(refusal) =
-        user::refusal(&state.db, user_id, state.operator_contact.as_ref()).await?
+    // A disabled account keeps its password (#517), and so does a
+    // deactivated one until it asks to be restored.
+    if let Some(refusal) = user::refusal(
+        &state.db,
+        user_id,
+        state.operator_contact.as_ref(),
+        body.restore,
+    )
+    .await?
     {
         return Err(refusal);
     }
+    knows_code_step(&state, &headers, user_id, body.mfa).await?;
     let hash = password::hash(new_password).await?;
     let mut tx = state.db.begin().await?;
     let reset = tokens::reset_password(&mut tx, &body.token, &hash)
@@ -943,20 +1231,20 @@ async fn confirm_password_reset(
     );
 
     let user = session::reload(&state.db, reset.user_id).await?;
-    let (cookies, session) = signed_in_parts(&state, &headers, user).await?;
+    let (cookies, next) = after_first_factor(&state, &headers, user, body.restore).await?;
     let body = ResetResponse {
-        session,
+        next,
         providers_removed: reset.providers_removed,
     };
     Ok((AppendHeaders(cookies), Json(body)).into_response())
 }
 
-/// A reset's sign-in, and how many provider sign-ins it removed, so the
+/// Where a reset leads, and how many provider sign-ins it removed, so the
 /// client can say so.
-#[derive(Debug, Serialize)]
+#[derive(Serialize)]
 struct ResetResponse {
     #[serde(flatten)]
-    session: SessionResponse,
+    next: FirstFactor,
     providers_removed: u64,
 }
 
@@ -1006,6 +1294,6 @@ async fn current_session(
     })
 }
 
-fn csrf_cookie(state: &AppState, value: &str) -> SetCookie {
+pub(crate) fn csrf_cookie(state: &AppState, value: &str) -> SetCookie {
     SetCookie::new(CSRF_COOKIE, value, CSRF_COOKIE_MAX_AGE_SECS).secure(state.cookie_secure)
 }

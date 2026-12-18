@@ -18,6 +18,10 @@
 //! checked with its owner. Marking it confirmed vouches for whoever chose
 //! the password: that is why a provider sign-in refuses such an account
 //! (`auth::oidc::link`, case 5).
+//!
+//! An owner who lost the authenticator app and the recovery codes gets in
+//! again once an operator turns two-factor off (`auth::two_factor`,
+//! GEL-258). The account gets a mail about it, so nobody does it unseen.
 
 use axum::extract::{Query, State};
 use axum::http::StatusCode;
@@ -59,8 +63,8 @@ pub struct Account {
     pub created_at: DateTime<Utc>,
     /// `active`, `pending` (registered while mail is on, address not
     /// confirmed yet), `unconfirmed` (registered while mail was off, never
-    /// confirmed, and mail is on now: it cannot sign in until confirmed) or
-    /// `disabled`.
+    /// confirmed, and mail is on now: it cannot sign in until confirmed),
+    /// `deactivated` (by its owner, GEL-287) or `disabled`, which wins.
     pub status: &'static str,
     /// Whether the address is confirmed, also while mail is off.
     pub email_verified: bool,
@@ -79,6 +83,8 @@ pub struct Account {
     pub deletion_due_on: Option<NaiveDate>,
     /// Official messages the operators sent it (GEL-191).
     pub messages_sent: i64,
+    /// Whether signing in takes a code as well.
+    pub two_factor: bool,
 }
 
 #[derive(Debug, sqlx::FromRow)]
@@ -91,6 +97,7 @@ struct AccountRow {
     disabled_at: Option<DateTime<Utc>>,
     disabled_reason: Option<String>,
     disabled_until: Option<DateTime<Utc>>,
+    deactivated: bool,
     pending: bool,
     verified: bool,
     owned_servers: i64,
@@ -98,12 +105,15 @@ struct AccountRow {
     live_sessions: i64,
     retention_delete_on: Option<NaiveDate>,
     messages_sent: i64,
+    two_factor: bool,
 }
 
 impl AccountRow {
     fn into_account(self, state: &AppState) -> Account {
         let status = if self.disabled_at.is_some() {
             "disabled"
+        } else if self.deactivated {
+            "deactivated"
         } else if self.pending {
             "pending"
         } else if !self.verified && state.mail.is_some() {
@@ -130,6 +140,7 @@ impl AccountRow {
                 .retention_delete_on
                 .filter(|_| state.account_retention_days.is_some()),
             messages_sent: self.messages_sent,
+            two_factor: self.two_factor,
         }
     }
 }
@@ -140,13 +151,16 @@ macro_rules! account_select {
     () => {
         "SELECT u.id, u.name, u.email, u.avatar_url, u.created_at, u.disabled_at, \
              u.disabled_reason, u.disabled_until, u.retention_delete_on, \
+             u.deactivated_at IS NOT NULL AS deactivated, \
              (u.registration_pending AND u.email_verified_at IS NULL) AS pending, \
              u.email_verified_at IS NOT NULL AS verified, \
              (SELECT COUNT(*) FROM servers s WHERE s.owner_id = u.id) AS owned_servers, \
              (SELECT COUNT(*) FROM server_members m WHERE m.user_id = u.id) AS member_servers, \
              (SELECT COUNT(*) FROM sessions x \
                  WHERE x.user_id = u.id AND x.expires_at > now()) AS live_sessions, \
-             (SELECT COUNT(*) FROM operator_messages o WHERE o.user_id = u.id) AS messages_sent \
+             (SELECT COUNT(*) FROM operator_messages o WHERE o.user_id = u.id) AS messages_sent, \
+             EXISTS (SELECT 1 FROM user_totp t \
+                 WHERE t.user_id = u.id AND t.confirmed_at IS NOT NULL) AS two_factor \
          FROM users u "
     };
 }
@@ -158,12 +172,15 @@ macro_rules! account_filter {
     () => {
         "WHERE u.deleted_at IS NULL \
            AND ($1::text IS NULL \
-             OR u.name ILIKE $1 ESCAPE '\\' OR u.email ILIKE $1 ESCAPE '\\') \
+             OR u.name ILIKE $1 ESCAPE '\\' OR u.email ILIKE $1 ESCAPE '\\' \
+             OR u.username ILIKE $1 ESCAPE '\\' OR u.id::text ILIKE $1 ESCAPE '\\') \
            AND CASE $2 \
              WHEN 'disabled' THEN u.disabled_at IS NOT NULL \
-             WHEN 'pending' THEN u.disabled_at IS NULL \
+             WHEN 'deactivated' THEN u.disabled_at IS NULL AND u.deactivated_at IS NOT NULL \
+             WHEN 'pending' THEN u.disabled_at IS NULL AND u.deactivated_at IS NULL \
                  AND u.registration_pending AND u.email_verified_at IS NULL \
-             WHEN 'unconfirmed' THEN u.disabled_at IS NULL AND u.email_verified_at IS NULL \
+             WHEN 'unconfirmed' THEN u.disabled_at IS NULL AND u.deactivated_at IS NULL \
+                 AND u.email_verified_at IS NULL \
              WHEN 'due' THEN $3 AND u.retention_delete_on IS NOT NULL \
              ELSE true END "
     };
@@ -174,6 +191,8 @@ macro_rules! account_filter {
 enum Filter {
     All,
     Disabled,
+    /// Deactivated by their owners, not disabled as well.
+    Deactivated,
     Pending,
     /// Every address not confirmed yet, pending registrations included.
     Unconfirmed,
@@ -186,6 +205,7 @@ impl Filter {
         match raw.unwrap_or("all") {
             "all" => Some(Self::All),
             "disabled" => Some(Self::Disabled),
+            "deactivated" => Some(Self::Deactivated),
             "pending" => Some(Self::Pending),
             "unconfirmed" => Some(Self::Unconfirmed),
             "due" => Some(Self::Due),
@@ -197,6 +217,7 @@ impl Filter {
         match self {
             Self::All => "all",
             Self::Disabled => "disabled",
+            Self::Deactivated => "deactivated",
             Self::Pending => "pending",
             Self::Unconfirmed => "unconfirmed",
             Self::Due => "due",
@@ -258,8 +279,9 @@ pub fn offset(raw: Option<&str>, errors: &mut FieldErrors) -> i64 {
     }
 }
 
-/// `GET /api/operator/accounts?q=&filter=all|disabled|pending|unconfirmed|due&offset=`:
-/// newest first, [`PAGE`] at a time. `q` matches name or address.
+/// `GET /api/operator/accounts?q=&filter=all|disabled|deactivated|pending|unconfirmed|due&offset=`:
+/// newest first, [`PAGE`] at a time. `q` matches name, username, address or
+/// account ID (which people copy for a support request).
 async fn list(
     State(state): State<AppState>,
     op: Operator,
@@ -630,6 +652,45 @@ async fn confirm(
     Ok(Json(account))
 }
 
+/// `POST /api/operator/accounts/{id}/totp/disable`: turns two-factor off
+/// for an owner who lost the app and the recovery codes, and mails the
+/// account ([`Mail::TwoFactorDisabled`]). Sessions stay. Not for the
+/// operator's own account (`422 {"account":"self"}`), which would go around
+/// the code the settings ask for; another operator can do it. The audit
+/// row's `changed` says whether it was on.
+async fn turn_off_two_factor(
+    State(state): State<AppState>,
+    op: Operator,
+    Id(id): Id,
+) -> Result<Json<Account>, ApiError> {
+    let mut tx = state.db.begin().await?;
+    lock_target(&mut tx, id).await?.ok_or(ApiError::NotFound)?;
+    if id == op.user.id {
+        return Err(ApiError::Validation(FieldErrors::from([(
+            "account", "self",
+        )])));
+    }
+    let changed = auth::two_factor::remove(&mut tx, id).await?;
+    audit::record(
+        &mut tx,
+        &op,
+        Action::AccountsTwoFactorOff,
+        Targets {
+            user: Some(id),
+            ..Targets::default()
+        },
+        json!({ "changed": changed }),
+    )
+    .await?;
+    let to = recipient(&mut tx, id).await?;
+    let account = load(&state, &mut tx, id).await?.ok_or(ApiError::NotFound)?;
+    tx.commit().await?;
+    if changed && let Some(to) = to {
+        measure::send(&state, to, Mail::TwoFactorDisabled, id);
+    }
+    Ok(Json(account))
+}
+
 /// What becomes of one server the account owns.
 #[derive(Debug, Clone, Copy, Deserialize)]
 #[serde(tag = "action", rename_all = "lowercase")]
@@ -751,7 +812,7 @@ async fn delete(
         }
     }
     // Under deletion meanwhile: gone, as far as the console is concerned.
-    let removed = deletion::mark_deleted(&mut tx, id)
+    let removed = deletion::mark_deleted(&mut tx, id, false)
         .await
         .map_err(|err| match err {
             ApiError::Unauthenticated => ApiError::NotFound,
@@ -788,6 +849,10 @@ pub fn router() -> axum::Router<AppState> {
             post(resend_confirmation),
         )
         .route("/api/operator/accounts/{id}/confirm", post(confirm))
+        .route(
+            "/api/operator/accounts/{id}/totp/disable",
+            post(turn_off_two_factor),
+        )
 }
 
 #[cfg(test)]
@@ -830,6 +895,10 @@ mod tests {
         assert_eq!(Filter::parse(None), Some(Filter::All));
         assert_eq!(Filter::parse(Some("pending")), Some(Filter::Pending));
         assert_eq!(Filter::parse(Some("disabled")), Some(Filter::Disabled));
+        assert_eq!(
+            Filter::parse(Some("deactivated")),
+            Some(Filter::Deactivated)
+        );
         assert_eq!(Filter::parse(Some("due")), Some(Filter::Due));
         assert_eq!(Filter::parse(Some("blocked")), None);
     }

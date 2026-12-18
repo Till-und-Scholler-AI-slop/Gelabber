@@ -10,7 +10,7 @@ use sqlx::PgPool;
 
 use common::Client;
 
-const PASSWORD: &str = "password123";
+const PASSWORD: &str = "test-pass-123";
 
 /// With the directory on, for the joins through it.
 fn state(pool: PgPool) -> AppState {

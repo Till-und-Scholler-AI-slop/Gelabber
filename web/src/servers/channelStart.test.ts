@@ -25,6 +25,7 @@ const role = (id: string, name: string, position: number): ServerRole => ({
 const member = (user_id: string, name: string): Member => ({
   user_id,
   name,
+  username: name.toLowerCase(),
   avatar_url: null,
   joined_at: created_at,
   role: user_id === "lena" ? "owner" : "member",
@@ -34,6 +35,7 @@ const server = (
   permissions: Permission[],
   members = [member("lena", "Lena"), member("jonas", "Jonas")],
 ): ServerDetail => ({
+  default_notify_level: "all",
   id: "s1",
   name: "Spieleabend",
   owner_id: "lena",

@@ -1316,6 +1316,7 @@ mod tests {
                 "channel_id": ALLGEMEIN, "server_id": HOME,
                 "read_message_id": null, "read_at": null, "read_order": read,
                 "membership_at": "2026-01-01T00:00:00Z", "latest_order": 3,
+                "suppress_everyone": false,
                 "unread_count": 3 - read, "mention_count": 0,
             })
         };

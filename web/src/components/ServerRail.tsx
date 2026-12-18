@@ -81,6 +81,7 @@ import { inModalDialog, tooltipEscape } from "./ui/tooltipState.ts";
 import { useT } from "../i18n/catalog.ts";
 import { shell } from "../i18n/catalogs/shell.ts";
 import { voice } from "../i18n/catalogs/voice.ts";
+import { personName } from "./personName.ts";
 
 const ROW_PX = 60;
 /** A server tile, in the middle of its row. */
@@ -472,7 +473,7 @@ function UnreadDmTile({
   // the tooltip's place; the tooltip also ends when the finger leaves.
   const menu = useRowMenu(onTipEnd);
   const { onPointerLeave: endHold, ...trigger } = menu.trigger;
-  const name = dm.peer.name;
+  const name = personName(dm.peer);
   return (
     <>
       {/* A conversation is where the drawer leads, as a DM row: it closes
@@ -503,7 +504,7 @@ function UnreadDmTile({
         className="server-tile server-dm-tile is-unread"
         {...trigger}
       >
-        <Avatar name={name} url={dm.peer.avatar_url} decorative />
+        <Avatar name={dm.peer.name} url={dm.peer.avatar_url} decorative />
         {/* The link's name says the count; the badge only shows it. */}
         <span aria-hidden="true">
           <UnreadBadge channelId={dm.id} rail showDot={false} />
@@ -514,7 +515,7 @@ function UnreadDmTile({
           target={{
             scope: "channel",
             id: dm.id,
-            name: dm.peer.name,
+            name,
             dm: true,
           }}
           anchor={menu.anchor}

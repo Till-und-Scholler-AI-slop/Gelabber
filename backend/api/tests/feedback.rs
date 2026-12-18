@@ -16,7 +16,7 @@ use uuid::Uuid;
 
 use common::Client;
 
-const PASSWORD: &str = "password123";
+const PASSWORD: &str = "test-pass-123";
 
 fn state_with(pool: PgPool, operators: bool, extra: &[(&str, &str)]) -> AppState {
     let extra: HashMap<String, String> = extra

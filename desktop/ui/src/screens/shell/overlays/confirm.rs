@@ -5,7 +5,7 @@
 
 use egui::{Rect, Ui, Vec2, pos2};
 use gelabber_client::{DeleteMessages, PauseJoins, Timeout};
-use gelabber_i18n::{chat, common, members, server_settings, servers};
+use gelabber_i18n::{chat, common, members, server_settings, servers, shell};
 use url::Url;
 use uuid::Uuid;
 
@@ -80,8 +80,18 @@ pub enum ConfirmAction {
     LeaveServer {
         server: Uuid,
     },
-    /// Signing out ends the call (components/logout.ts).
-    Logout,
+    /// Signing out (components/logout.tsx). With nothing to lose,
+    /// `dont_ask` is the checkbox that ends the question on this device.
+    Logout {
+        dont_ask: Option<bool>,
+    },
+    /// Another account of this instance, or the sign-in of one more
+    /// (GEL-281), where that ends a call or an edit.
+    SwitchAccount {
+        change: crate::app::AccountChange,
+    },
+    /// Every account of this instance signed out (GEL-281).
+    SignOutAll,
     /// Ends a friendship (#563); the conversation stays.
     RemoveFriend {
         user: Uuid,
@@ -209,6 +219,42 @@ impl Question {
         }
     }
 
+    /// "Von Gelabber abmelden?" (components/logout.tsx) with what would be
+    /// lost, one sentence each, or else with the checkbox.
+    pub fn sign_out(lost: &[&str]) -> Self {
+        let message = (!lost.is_empty()).then(|| lost.join(" "));
+        Self::danger(
+            shell::logout_title(),
+            message.as_deref(),
+            shell::logout_confirm(),
+            ConfirmAction::Logout {
+                dont_ask: lost.is_empty().then_some(false),
+            },
+        )
+    }
+
+    /// "Konto wechseln?" with what the switch ends, one sentence each.
+    pub fn switch_account(change: crate::app::AccountChange, lost: &[&str]) -> Self {
+        Self {
+            title: shell::accounts_switch_title().into(),
+            message: Some(lost.join(" ")),
+            label: shell::accounts_switch_confirm().into(),
+            neutral: true,
+            action: ConfirmAction::SwitchAccount { change },
+        }
+    }
+
+    /// "Von allen Konten abmelden?" with what would be lost.
+    pub fn sign_out_all(lost: &[&str]) -> Self {
+        let message = (!lost.is_empty()).then(|| lost.join(" "));
+        Self::danger(
+            shell::accounts_sign_out_all_title(),
+            message.as_deref(),
+            shell::accounts_sign_out_all_confirm(),
+            ConfirmAction::SignOutAll,
+        )
+    }
+
     /// `confirmAndLeave` (servers/leave.ts).
     pub fn leave(server: Uuid, name: &str) -> Self {
         Self::danger(
@@ -240,6 +286,7 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx, q: &mut Question, escape: bool) -> bo
     let mut moderation_body;
     let mut timeout_body;
     let mut pause_body;
+    let mut logout_body;
     let body: Option<&mut dyn FnMut(&mut Ui)> = match &mut q.action {
         ConfirmAction::OpenLink { link, trust } => {
             link_body = |ui: &mut Ui| outside(ui, link, trust);
@@ -268,6 +315,20 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx, q: &mut Question, escape: bool) -> bo
         ConfirmAction::PauseJoins { pause, .. } => {
             pause_body = |ui: &mut Ui| pause_fields(ui, pause);
             Some(&mut pause_body)
+        }
+        ConfirmAction::Logout {
+            dont_ask: Some(dont_ask),
+        } => {
+            logout_body = |ui: &mut Ui| {
+                check_row(
+                    ui,
+                    "logout-dont-ask",
+                    shell::logout_dont_ask(),
+                    dont_ask,
+                    false,
+                )
+            };
+            Some(&mut logout_body)
         }
         _ => None,
     };
@@ -315,7 +376,13 @@ fn outside(ui: &mut Ui, link: &Outside, trust: &mut bool) {
 
 /// A checkbox before its `label`, which wraps (anywhere with
 /// `break_anywhere`) and toggles it too.
-fn check_row(ui: &mut Ui, id: &str, label: &str, value: &mut bool, break_anywhere: bool) {
+pub(crate) fn check_row(
+    ui: &mut Ui,
+    id: &str,
+    label: &str,
+    value: &mut bool,
+    break_anywhere: bool,
+) {
     let c = Theme::of(ui.ctx()).c;
     let width = ui.available_width();
     let mut job = text::job(label, text::UI, c.text, Some(width - 28.0));
@@ -670,7 +737,14 @@ fn run(ctx: &egui::Context, app: &mut AppCtx, action: &ConfirmAction) {
                 app.nav.replace("/");
             }
         }
-        ConfirmAction::Logout => crate::screens::shell::user_panel::sign_out(app),
+        ConfirmAction::Logout { dont_ask } => {
+            if dont_ask == Some(true) {
+                prefs::update(ctx, |p| p.sign_out_unasked = true);
+            }
+            crate::screens::shell::user_panel::sign_out(app);
+        }
+        ConfirmAction::SwitchAccount { change } => crate::app::change_account(ctx, change),
+        ConfirmAction::SignOutAll => crate::screens::shell::user_panel::sign_out_all(app),
         ConfirmAction::RemoveFriend { user } => app
             .client
             .friend_action(gelabber_client::FriendAction::Remove, user),

@@ -1,9 +1,16 @@
-// Deleting the account (#519): which servers stand in the way, and how
-// the dialog confirms it is the person.
+// Deleting the account (#519, with a grace period since GEL-291) or
+// deactivating it (GEL-287): which servers stand in the way, and how the
+// dialog confirms it is the person.
 
-import { ApiError } from "../api/client.ts";
+import { queryOptions, useQuery } from "@tanstack/react-query";
+
+import { ApiError, api, type AccountEnd } from "../api/client.ts";
 import { needsReauth } from "../auth/signInMethods.ts";
-import { deleteAccount } from "../auth/session.ts";
+import {
+  endAccount,
+  type AccountConfirmation,
+  type AccountEnding,
+} from "../auth/session.ts";
 import type { Server } from "../servers/types.ts";
 import { leaveVoice } from "../voice/session.ts";
 
@@ -36,27 +43,50 @@ export function ownedServersOf(error: unknown): OwnedServer[] | null {
   });
 }
 
-/** How the person confirms: the password, or the account's address when
- * the account has none (it signs in only through a provider). */
-export type DeleteConfirmation = { password: string } | { email: string };
-
 /**
- * Deletes the account, then leaves as a logout does: the call ends (its
- * session is gone already) and the sign-in page says why.
+ * `GET /api/me/deletion` (GEL-291): the days a deletion confirmed now waits,
+ * and when it is carried out; `due_at` is `null` when that is at once.
  */
-export async function deleteAndLeave(
-  confirmation: DeleteConfirmation,
-  navigate: (options: {
-    to: "/login";
-    search: { reason: "deleted" };
-  }) => unknown,
-): Promise<void> {
-  await deleteAccount(confirmation);
-  leaveVoice();
-  void navigate({ to: "/login", search: { reason: "deleted" } });
+export type DeletionTerms = { grace_days: number; due_at: string | null };
+
+export function deletionTermsKey(userId: string) {
+  return ["account", "deletion", userId] as const;
 }
 
-/** What the dialog does with a refused deletion. */
+/** The terms the deletion dialog states, read as it opens. */
+export function useDeletionTerms(userId: string, enabled: boolean) {
+  return useQuery(
+    queryOptions({
+      queryKey: deletionTermsKey(userId),
+      queryFn: ({ signal }) => api<DeletionTerms>("/me/deletion", { signal }),
+      enabled,
+    }),
+  );
+}
+
+/**
+ * Deletes or deactivates the account, then leaves as a logout does: the
+ * call ends (its session is gone already) and the sign-in page says why,
+ * and until when a scheduled deletion can still be undone (`until`).
+ */
+export async function leaveAccount(
+  ending: AccountEnding,
+  confirmation: AccountConfirmation,
+  navigate: (options: {
+    to: "/login";
+    search: { reason: AccountEnd; until?: string };
+  }) => unknown,
+  until: string | null = null,
+): Promise<void> {
+  await endAccount(ending, confirmation);
+  leaveVoice();
+  void navigate({
+    to: "/login",
+    search: until ? { reason: ending.end, until } : { reason: ending.end },
+  });
+}
+
+/** What the dialog does with a refused deletion or deactivation. */
 export type DeletionRefusal =
   | { kind: "owned"; servers: OwnedServer[] }
   | { kind: "reauth" }
@@ -111,7 +141,7 @@ export function submitDeletion(
   }: {
     pending: boolean;
     required: () => void;
-    send: (confirmation: DeleteConfirmation) => void;
+    send: (confirmation: AccountConfirmation) => void;
   },
 ): void {
   if (pending) return;

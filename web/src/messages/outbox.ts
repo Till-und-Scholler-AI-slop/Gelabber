@@ -2,6 +2,7 @@
 // (GEL-306). One key per send: two tabs of one account never overwrite each
 // other's. Files cannot be kept; only their names are.
 
+import { accountsHere } from "../auth/accountsHere.ts";
 import type { GifPick } from "../gifs/api.ts";
 import type { SendStage, SendStatus } from "./pending.ts";
 import { asGif, asReply, type Reply } from "./types.ts";
@@ -134,14 +135,18 @@ export function storedSends(userId: string): StoredSend[] {
 }
 
 /** As `bindDraftAccount`: the first session of a tab keeps its account's
- *  stored sends; logout and an account change drop every stored send. */
+ *  stored sends; logout and an account change drop the stored sends of
+ *  every account not signed in here any more. */
 export function bindOutboxAccount(next: string | null): void {
   const target = storage();
   const retain = next === account ? next : account === null ? next : null;
-  const retained = retain ? accountPrefix(retain) : null;
+  // The accounts still signed in here keep theirs (GEL-281).
+  const kept = [...accountsHere(), ...(retain ? [retain] : [])].map(
+    accountPrefix,
+  );
   try {
     for (const id of Object.keys(target ?? {}))
-      if (id.startsWith(prefix) && (!retained || !id.startsWith(retained)))
+      if (id.startsWith(prefix) && !kept.some((p) => id.startsWith(p)))
         target?.removeItem(id);
   } catch {
     /* Storage may be disabled. */

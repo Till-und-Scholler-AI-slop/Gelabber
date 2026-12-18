@@ -110,7 +110,9 @@ fn field_label(field: &str) -> Option<&'static str> {
         "email" => auth::field_label_email(),
         "password" => auth::field_label_password(),
         "current_password" => auth::field_label_current_password(),
+        "code" => auth::field_label_code(),
         "name" => auth::field_label_name(),
+        "username" => auth::field_label_username(),
         "avatar_url" => auth::field_label_avatar_url(),
         "bio" => auth::field_label_bio(),
         "pronouns" => auth::field_label_pronouns(),
@@ -179,7 +181,7 @@ pub fn attachment_message(field: &str, code: &str, limits: AttachmentLimits) -> 
 
 /// `fieldMessage(field, code)`.
 pub fn field_message(field: &str, code: &str) -> String {
-    // Server settings › Sicherheit (GEL-154).
+    // Server settings › Sicherheit (GEL-154) and usernames (GEL-269).
     match (field, code) {
         ("mention_limit", _) => return server_settings::safety_mention_invalid().into(),
         ("blocked_name_words", "too_many") => {
@@ -189,6 +191,17 @@ pub fn field_message(field: &str, code: &str) -> String {
             return server_settings::safety_words_too_long().into();
         }
         ("blocked_name_words", _) => return server_settings::safety_words_invalid().into(),
+        ("username", "required") => return auth::field_error_username_required().into(),
+        ("username", "too_short") => return auth::field_error_username_too_short().into(),
+        ("username", "too_long") => return auth::field_error_username_too_long().into(),
+        ("username", "invalid") => return auth::field_error_username_invalid().into(),
+        ("username", "taken") => return auth::field_error_username_taken().into(),
+        ("username", "unknown") => return auth::field_error_username_unknown().into(),
+        ("age_confirmed", "required") => return auth::field_error_age_unconfirmed().into(),
+        ("email", "unchanged") => return auth::field_error_email_unchanged().into(),
+        // The code of a device waiting for approval (GEL-266).
+        ("device_code", "wrong") => return auth::field_error_device_code_wrong().into(),
+        ("device_code", _) => return auth::field_error_device_code_invalid().into(),
         _ => {}
     }
     match code {
@@ -198,6 +211,7 @@ pub fn field_message(field: &str, code: &str) -> String {
         "required" if field == "size" => auth::field_error_file_empty().into(),
         "required" => labelled(field, auth::field_error_required),
         "too_short" if field == "password" => auth::field_error_password_too_short(PASSWORD_MIN),
+        "too_common" => auth::field_error_password_too_common().into(),
         "too_short" => labelled(field, auth::field_error_too_short),
         "too_long" if field == "size" => auth::field_error_file_too_large_for_server().into(),
         "too_long" if field == "attachment_ids" => auth::field_error_too_many_files().into(),
@@ -212,6 +226,8 @@ pub fn field_message(field: &str, code: &str) -> String {
         "taken" => auth::field_error_taken().into(),
         // A display name ending in "(Operator)" (GEL-191).
         "reserved" => auth::field_error_name_reserved().into(),
+        "wrong" if field == "code" => auth::field_error_code_wrong().into(),
+        "used" => auth::field_error_code_used().into(),
         "wrong" => auth::field_error_wrong().into(),
         "stale" => auth::field_error_stale().into(),
         "exclusive" => auth::field_error_exclusive().into(),
@@ -269,11 +285,18 @@ pub fn error_message(code: &str) -> &'static str {
         "identity_taken" => auth::error_identity_taken(),
         "password_required" => auth::error_password_required(),
         "reauth_required" => auth::error_reauth_required(),
+        "two_factor_on" => auth::error_two_factor_on(),
+        "passkey_rejected" => auth::error_passkey_rejected(),
+        "last_sign_in_method" => auth::error_last_sign_in_method(),
+        "passkey_limit" => auth::error_passkey_limit(),
         "oidc_wrong_origin" => auth::error_oidc_wrong_origin(),
         "session_changed" => auth::error_session_changed(),
         "invitation_required" => auth::error_invitation_required(),
         "invitation_invalid" => auth::error_invitation_invalid(),
         "account_disabled" => auth::error_account_disabled(),
+        "account_deactivated" => auth::error_account_deactivated(),
+        "user_deactivated" => auth::error_user_deactivated(),
+        "peer_deleted" => auth::error_peer_deleted(),
         "server_blocked" => auth::error_server_blocked(),
         "waiting_period" => auth::error_waiting_period(),
         "joins_paused" => auth::error_joins_paused(),
@@ -289,6 +312,7 @@ pub fn error_message(code: &str) -> &'static str {
         "message_request_limit" => auth::error_message_request_limit(),
         "already_friends" => auth::error_already_friends(),
         "friend_request_declined" => auth::error_friend_request_declined(),
+        "username_change_limit" => auth::error_username_change_limit(),
         "friend_requests_full" => auth::error_friend_requests_full(),
         "blocked" => auth::error_blocked(),
         "dm_closed" => auth::error_dm_closed(),
@@ -317,7 +341,8 @@ pub fn shown_reference(failure: &Failure) -> Option<&str> {
 /// `apiErrorMessage`: the copy of a failure with what its body adds. A
 /// declined request to join names the day from which the person may ask
 /// again (`retry_after` seconds from `now`), a declined friend request
-/// when (GEL-265); a server fault names its reference.
+/// and a username changed too often when (GEL-265, GEL-269); a server
+/// fault names its reference.
 pub fn failure_message(failure: &Failure, now: chrono::DateTime<chrono::Utc>) -> String {
     if failure.code == "join_request_declined"
         && let Some(wait) = failure.retry_after.filter(|w| *w > 0.0)
@@ -329,6 +354,11 @@ pub fn failure_message(failure: &Failure, now: chrono::DateTime<chrono::Utc>) ->
         && let Some(wait) = failure.retry_after.filter(|w| *w > 0.0)
     {
         return friend_request_again(wait, now);
+    }
+    if failure.code == "username_change_limit"
+        && let Some(wait) = failure.retry_after.filter(|w| *w > 0.0)
+    {
+        return auth::error_username_change_limit_in(&relative_wait(wait));
     }
     if failure.code == "too_many_mentions"
         && let Some(limit) = failure.limit
@@ -572,6 +602,21 @@ fn friend_request_again(wait: f64, now: chrono::DateTime<chrono::Utc>) -> String
     auth::error_friend_request_declined_from(&format_clock(up))
 }
 
+/// A wait of up to some days, rounded up so it is never too short: "in
+/// 40 Minuten", "in 5 Stunden", "in 3 Tagen".
+fn relative_wait(seconds: f64) -> String {
+    use gelabber_i18n::intl::{Unit, format_relative};
+    let up = |unit: f64| (seconds / unit).ceil() as i64;
+    let (minutes, hours) = (up(60.0), up(3600.0));
+    if minutes < 60 {
+        format_relative(minutes, Unit::Minute)
+    } else if hours < 24 {
+        format_relative(hours, Unit::Hour)
+    } else {
+        format_relative(up(86_400.0), Unit::Day)
+    }
+}
+
 /// `formatDate(at)`: the local day, "18. November 2026".
 pub fn format_day(at: chrono::DateTime<chrono::Utc>) -> String {
     use chrono::{Datelike, Timelike};
@@ -735,18 +780,27 @@ impl FormErrors {
             let seconds = wait.ceil() as u64;
             self.cooldown_until =
                 Some(std::time::Instant::now() + std::time::Duration::from_secs(seconds));
-            self.form = Some(auth::form_rate_limited(seconds));
+            self.form = Some(if seconds >= 120 {
+                auth::form_rate_limited_minutes(seconds.div_ceil(60))
+            } else {
+                auth::form_rate_limited(seconds)
+            });
             self.reference = None;
             self.disabled = None;
             self.fields.clear();
             self.focus = None;
             return;
         }
-        let fields: BTreeMap<String, String> = failure
+        let mut fields: BTreeMap<String, String> = failure
             .fields
             .iter()
             .map(|(f, code)| (f.clone(), field_message(f, code)))
             .collect();
+        // Said at the field it is about, as a taken username is (GEL-269).
+        if failure.code == "username_change_limit" {
+            let message = failure_message(failure, chrono::Utc::now());
+            fields.insert("username".into(), message);
+        }
         self.reference = fields
             .is_empty()
             .then(|| shown_reference(failure).map(str::to_owned))
@@ -782,10 +836,15 @@ impl FormErrors {
 
 /// `readLinkToken`: the 64-hex `token` of a mailed link's fragment.
 pub fn link_token(fragment: &str) -> Option<String> {
+    fragment_token(fragment, "token")
+}
+
+/// The 64-hex value of `name` in a location's fragment.
+pub fn fragment_token(fragment: &str, name: &str) -> Option<String> {
     fragment
         .trim_start_matches('#')
         .split('&')
-        .find_map(|part| part.strip_prefix("token="))
+        .find_map(|part| part.strip_prefix(name)?.strip_prefix('='))
         .filter(|t| t.len() == 64 && t.chars().all(|c| c.is_ascii_hexdigit()))
         .map(str::to_lowercase)
 }
@@ -832,6 +891,17 @@ mod tests {
             "Mindestens 8 Zeichen."
         );
         assert_eq!(field_message("name", "too_long"), "Name: zu lang.");
+        // GEL-251: at registration, password change and reset.
+        for field in ["password", "new_password"] {
+            assert_eq!(
+                field_message(field, "too_common"),
+                "Dieses Passwort ist zu verbreitet. Wähle ein anderes."
+            );
+        }
+        assert_eq!(
+            field_message("age_confirmed", "required"),
+            "Bestätige dein Alter, um ein Konto anzulegen."
+        );
     }
 
     #[test]
@@ -873,6 +943,19 @@ mod tests {
             Some("Zu viele Versuche. Bitte 8 Sekunden warten.")
         );
         assert_eq!(errors.cooldown(), 8);
+        // Wrong two-factor codes block for a quarter of an hour.
+        errors.from_failure(
+            &Failure {
+                code: "rate_limited".into(),
+                retry_after: Some(900.0),
+                ..Failure::default()
+            },
+            &["code"],
+        );
+        assert_eq!(
+            errors.form.as_deref(),
+            Some("Zu viele Versuche. Bitte 15 Minuten warten.")
+        );
         // Without one, the generic line.
         let mut plain = FormErrors::default();
         plain.from_failure(
@@ -887,6 +970,31 @@ mod tests {
             plain.form.as_deref(),
             Some("Zu viele Anfragen. Bitte kurz warten und noch einmal versuchen.")
         );
+    }
+
+    /// GEL-269: too many changes are said at the field, with the wait in
+    /// the largest unit that fits, never too short.
+    #[test]
+    fn a_username_changed_too_often_says_when_it_goes_again() {
+        for (wait, when) in [
+            (Some(90.0), " Wieder möglich in 2 Minuten."),
+            (Some(3600.0), " Wieder möglich in 1 Stunde."),
+            (Some(2.0 * 86_400.0 + 1.0), " Wieder möglich in 3 Tagen."),
+            (None, ""),
+        ] {
+            let mut errors = FormErrors::default();
+            let failure = Failure {
+                code: "username_change_limit".into(),
+                retry_after: wait,
+                ..Failure::default()
+            };
+            errors.from_failure(&failure, &["name", "username"]);
+            let expected =
+                format!("Du hast deinen Benutzernamen schon zweimal in 7 Tagen geändert.{when}");
+            assert_eq!(errors.field("username"), Some(expected.as_str()));
+            assert_eq!(errors.form, None);
+            assert_eq!(errors.focus.as_deref(), Some("username"));
+        }
     }
 
     #[test]
@@ -941,6 +1049,9 @@ mod tests {
         let token = "ab".repeat(32);
         assert_eq!(link_token(&format!("#token={token}")), Some(token.clone()));
         assert_eq!(link_token("#token=xyz"), None);
+        let ticket = format!("#ticket={token}");
+        assert_eq!(fragment_token(&ticket, "ticket"), Some(token));
+        assert_eq!(link_token(&ticket), None);
     }
 
     /// Every sign-in code has its own copy, and only the listed
@@ -1282,6 +1393,9 @@ mod tests {
             "owns_servers",
             "export_pending",
             "update_required",
+            "account_deactivated",
+            "user_deactivated",
+            "peer_deleted",
         ] {
             assert_eq!(
                 error_message(code),

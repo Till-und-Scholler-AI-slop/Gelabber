@@ -1,6 +1,6 @@
 use super::*;
 use crate::gateway::{GatewayEvent, GatewayStatus};
-use crate::store::{SessionEnd, View};
+use crate::store::{AccountClosed, SessionEnd, View};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -143,7 +143,8 @@ fn a_menu_change_confirms_only_once_saved() {
                 "200 OK",
                 serde_json::json!({
                     "scope": "channel", "id": Uuid::from_u128(5), "level": null,
-                    "muted": true, "muted_until": null, "voice": false,
+                    "muted": true, "muted_until": null, "voice": false, "live": null,
+                    "suppress_everyone": false,
                 })
                 .to_string(),
             )
@@ -209,6 +210,7 @@ fn read_row(channel: u128, read: Option<i64>, joined: &str) -> serde_json::Value
         "read_message_id": read.map(|r| Uuid::from_u128(1000 + r as u128)),
         "read_at": "2026-12-17T10:00:00Z", "read_order": read,
         "membership_at": joined, "latest_order": 10,
+        "suppress_everyone": false,
         "unread_count": read.map_or(10, |r| 10 - r), "mention_count": 0,
     })
 }
@@ -372,6 +374,7 @@ fn a_blocked_server_is_marked_with_one_notice() {
             serde_json::from_value(serde_json::json!({
                 "id": server, "name": "Wohnzimmer", "owner_id": Uuid::from_u128(9),
                 "icon_url": null, "created_at": "2026-10-01T00:00:00Z", "role": "member",
+                "default_notify_level": "all",
                 "permissions": [], "blocked": false, "member_permissions": [],
             }))
             .unwrap(),
@@ -417,6 +420,7 @@ fn a_removal_notice_names_the_server() {
         serde_json::from_value(serde_json::json!({
             "id": Uuid::from_u128(id), "name": name, "owner_id": Uuid::from_u128(9),
             "icon_url": null, "created_at": "2026-10-01T00:00:00Z", "role": "member",
+            "default_notify_level": "all",
             "permissions": [], "blocked": false, "member_permissions": [],
         }))
         .unwrap()
@@ -575,6 +579,7 @@ fn listed(id: Uuid, name: &str) -> serde_json::Value {
     serde_json::json!({
         "id": id, "name": name, "owner_id": Uuid::from_u128(9),
         "icon_url": null, "created_at": "2026-10-01T00:00:00Z", "role": "member",
+        "default_notify_level": "all",
         "permissions": [], "blocked": false, "member_permissions": [],
     })
 }
@@ -981,6 +986,7 @@ fn a_role_order_is_in_the_detail_when_its_op_is_done() {
     let detail: ServerDetail = serde_json::from_value(serde_json::json!({
         "id": server, "name": "Filmclub", "owner_id": Uuid::from_u128(1), "icon_url": null,
         "created_at": "2026-10-01T00:00:00Z", "role": "owner",
+        "default_notify_level": "all",
         "permissions": [], "member_permissions": [], "blocked": false,
         "categories": [], "channels": [], "members": [],
         "roles": ([2u128, 3].map(|n| serde_json::json!({
@@ -1036,6 +1042,7 @@ fn a_duplicate_is_in_the_detail_below_its_source() {
     let detail: ServerDetail = serde_json::from_value(serde_json::json!({
         "id": server, "name": "Filmclub", "owner_id": Uuid::from_u128(1), "icon_url": null,
         "created_at": "2026-10-01T00:00:00Z", "role": "owner",
+        "default_notify_level": "all",
         "permissions": [], "member_permissions": [], "blocked": false,
         "categories": [], "channels": [], "members": [],
         "roles": ([2u128, 3].map(|n| serde_json::json!({
@@ -1092,6 +1099,7 @@ fn a_role_members_write_puts_the_holders_into_the_detail() {
     let detail: ServerDetail = serde_json::from_value(serde_json::json!({
         "id": server, "name": "Filmclub", "owner_id": Uuid::from_u128(1), "icon_url": null,
         "created_at": "2026-10-01T00:00:00Z", "role": "owner",
+        "default_notify_level": "all",
         "permissions": [], "member_permissions": [], "blocked": false,
         "categories": [], "channels": [],
         "members": [member(11, &[]), member(12, &[3]), member(13, &[2, 3])],
@@ -1278,7 +1286,14 @@ fn a_late_401_of_a_deletion_spares_the_next_account() {
     let client = Client::new(&format!("http://{addr}")).unwrap();
     client.http().restore_session_cookie("a");
     signed_in(&client, Uuid::from_u128(5));
-    client.delete_account(DeleteConfirmation::Password("pw".into()));
+    client.delete_account(
+        DeleteConfirmation::Password("pw".into()),
+        None,
+        Deletion {
+            keep_messages: true,
+            due: None,
+        },
+    );
     wait("deletion not sent", || {
         seen.lock()
             .iter()
@@ -1316,14 +1331,61 @@ fn a_deleted_account_signs_out_with_its_notice() {
     client.signed_out_by_server();
     std::thread::sleep(Duration::from_millis(50));
     assert!(client.with_state(|s| s.me().is_some() && s.session_ended.is_none()));
-    client.delete_account(DeleteConfirmation::Password("pw".into()));
-    wait("not deleted", || client.with_state(|s| s.account_deleted));
+    // GEL-291: with a grace period the login page names its end.
+    let due = chrono::DateTime::parse_from_rfc3339("2027-01-01T09:00:00Z")
+        .unwrap()
+        .to_utc();
+    client.delete_account(
+        DeleteConfirmation::Password("pw".into()),
+        None,
+        Deletion {
+            keep_messages: true,
+            due: Some(due),
+        },
+    );
+    wait("not deleted", || {
+        client.with_state(|s| s.account_closed == Some(AccountClosed::Deleted))
+    });
     client.with_state(|s| {
         assert!(matches!(s.session, Session::Anonymous));
         assert!(s.session_ended.is_none());
         assert!(matches!(s.op("delete_account"), Some(OpState::Done)));
+        assert_eq!(s.deletion_due, Some(due));
     });
     assert!(seen.lock().contains(&"DELETE /api/me HTTP/1.1".to_owned()));
+}
+
+/// GEL-287: a deactivation that went through signs this client out as a
+/// deletion does, and the login page says the account is deactivated; a
+/// 401 meanwhile is no expired session.
+#[test]
+fn a_deactivated_account_signs_out_with_its_notice() {
+    let (url, seen) = routes(|line| {
+        if line.starts_with("POST /api/me/deactivate ") {
+            ("200 OK", r#"{"csrf_token":"n"}"#.to_owned())
+        } else {
+            ("500 Internal Server Error", String::new())
+        }
+    });
+    let client = Client::new(&url).unwrap();
+    signed_in(&client, Uuid::from_u128(5));
+    client.write(|s| s.ops.insert("deactivate_account".into(), OpState::Pending));
+    client.signed_out_by_server();
+    std::thread::sleep(Duration::from_millis(50));
+    assert!(client.with_state(|s| s.me().is_some() && s.session_ended.is_none()));
+    client.deactivate_account(DeleteConfirmation::Password("pw".into()), None);
+    wait("not deactivated", || {
+        client.with_state(|s| s.account_closed == Some(AccountClosed::Deactivated))
+    });
+    client.with_state(|s| {
+        assert!(matches!(s.session, Session::Anonymous));
+        assert!(s.session_ended.is_none());
+        assert!(matches!(s.op("deactivate_account"), Some(OpState::Done)));
+    });
+    assert!(
+        seen.lock()
+            .contains(&"POST /api/me/deactivate HTTP/1.1".to_owned())
+    );
 }
 
 /// The 401 that ends the session takes the reason the gateway's close
@@ -1370,7 +1432,14 @@ fn a_deletion_refused_for_owned_servers_names_them() {
     });
     let client = Client::new(&url).unwrap();
     signed_in(&client, Uuid::from_u128(5));
-    client.delete_account(DeleteConfirmation::Password("pw".into()));
+    client.delete_account(
+        DeleteConfirmation::Password("pw".into()),
+        None,
+        Deletion {
+            keep_messages: true,
+            due: None,
+        },
+    );
     wait("not refused", || {
         client.with_state(|s| matches!(s.op("delete_account"), Some(OpState::Failed(_))))
     });
@@ -1382,7 +1451,7 @@ fn a_deletion_refused_for_owned_servers_names_them() {
         let owned = s.owned_servers.as_ref().unwrap();
         assert_eq!(owned[0].name, "Wohnzimmer");
         assert_eq!(owned[0].member_count, Some(5));
-        assert!(s.me().is_some() && !s.account_deleted);
+        assert!(s.me().is_some() && s.account_closed.is_none());
     });
 }
 
@@ -1421,7 +1490,7 @@ fn devices_and_the_export_land_in_the_state() {
         client.with_state(|s| matches!(s.op(&key), Some(OpState::Done)))
     });
     client.with_state(|s| assert_eq!(s.devices.as_ref().unwrap().len(), 1));
-    client.request_export();
+    client.request_export(ExportOptions::default());
     wait("no export", || client.with_state(|s| s.export.is_some()));
     assert!(client.with_state(|s| s.export.as_ref().unwrap().building()));
     assert_eq!(
@@ -1675,6 +1744,7 @@ fn a_moderator_taking_the_seat_sends_no_leave_and_says_so() {
     let detail: ServerDetail = serde_json::from_value(serde_json::json!({
         "id": server, "name": "Filmclub", "owner_id": Uuid::from_u128(9), "icon_url": null,
         "created_at": "2026-10-01T00:00:00Z", "role": "member",
+        "default_notify_level": "all",
         "permissions": [], "member_permissions": [], "blocked": false,
         "categories": [], "members": [], "roles": [],
         "channels": [voice(sofa, "Sofa"), voice(kino, "Kino")],
@@ -2004,11 +2074,12 @@ fn a_refusal_for_a_deleted_role_reads_the_server_again() {
     }
 }
 
-/// Holds the first read of `server` until `release` sends, after saying
+/// Holds the first read of `path` until `release` sends, after saying
 /// on `held` that it arrived, and answers it with `stale`; every later
-/// read gets `fresh`. Deletes answer `204`, the session its CSRF token.
+/// read gets `fresh`. Deletes answer `204`, the session its CSRF token, a
+/// join by invite the server of `join.json`.
 fn holding_first_read(
-    server: Uuid,
+    path: &str,
     stale: String,
     fresh: String,
 ) -> (
@@ -2022,7 +2093,7 @@ fn holding_first_read(
     let (held_tx, held) = std::sync::mpsc::channel();
     let (release, release_rx) = std::sync::mpsc::channel::<()>();
     let first = Arc::new(parking_lot::Mutex::new(Some((held_tx, release_rx))));
-    let read = format!("GET /api/servers/{server} ");
+    let read = format!("GET {path} ");
     std::thread::spawn(move || {
         for stream in listener.incoming() {
             let Ok(mut stream) = stream else { return };
@@ -2050,6 +2121,8 @@ fn holding_first_read(
                     } else {
                         ok(&fresh)
                     }
+                } else if line.starts_with("POST /api/invites/") {
+                    ok(include_str!("../../tests/fixtures/join.json"))
                 } else if line.starts_with("DELETE ") {
                     "HTTP/1.1 204 No Content\r\nConnection: close\r\n\r\n".to_owned()
                 } else {
@@ -2077,7 +2150,8 @@ fn a_read_that_left_before_a_delete_does_not_bring_the_channel_back() {
         .as_array_mut()
         .unwrap()
         .retain(|ch| ch["id"] != channel.to_string());
-    let (url, held, release) = holding_first_read(server, raw.to_owned(), without.to_string());
+    let path = format!("/api/servers/{server}");
+    let (url, held, release) = holding_first_read(&path, raw.to_owned(), without.to_string());
     let client = Client::new(&url).unwrap();
     client.write(|s| {
         s.server_details.insert(server, with);
@@ -2119,7 +2193,8 @@ fn a_read_that_left_before_the_server_was_forgotten_does_not_bring_it_back() {
     let raw = include_str!("../../tests/fixtures/server_detail.json");
     let detail: ServerDetail = serde_json::from_str(raw).unwrap();
     let server = detail.server.id;
-    let (url, held, release) = holding_first_read(server, raw.to_owned(), raw.to_owned());
+    let path = format!("/api/servers/{server}");
+    let (url, held, release) = holding_first_read(&path, raw.to_owned(), raw.to_owned());
     let client = Client::new(&url).unwrap();
     client.write(|s| {
         s.servers.push(detail.server.clone());
@@ -2145,6 +2220,95 @@ fn a_read_that_left_before_the_server_was_forgotten_does_not_bring_it_back() {
             "it is listed again"
         );
     });
+}
+
+/// What reads a list, for the failure message, and how it is started.
+type ListRead = (&'static str, fn(&Client));
+
+/// The read of every list after the gateway (re)connects.
+fn recover(client: &Client) {
+    signed_in(client, Uuid::from_u128(5));
+    let this = client.clone();
+    client.spawn(async move {
+        this.recover().await;
+    });
+}
+
+/// A read of the server list that left before a join and answers after
+/// the join's own read does not take the joined server off the list,
+/// whichever read it was (GEL-642).
+#[test]
+fn a_list_read_that_left_before_a_join_does_not_drop_the_joined_server() {
+    let joined: Server =
+        serde_json::from_str(include_str!("../../tests/fixtures/join.json")).unwrap();
+    let before = listed(Uuid::from_u128(6), "Wohnzimmer");
+    let after = serde_json::json!([before, listed(joined.id, &joined.name)]);
+    let reads: [ListRead; 3] = [
+        ("the start", Client::bootstrap),
+        ("a refresh", Client::refresh_servers),
+        ("a connect", recover),
+    ];
+    let mut dropped = Vec::new();
+    for (which, read) in reads {
+        let stale = serde_json::json!([before]).to_string();
+        let (url, held, release) = holding_first_read("/api/servers", stale, after.to_string());
+        let client = Client::new(&url).unwrap();
+        let shown = || client.with_state(|s| s.server(joined.id).is_some());
+        read(&client);
+        held.recv_timeout(Duration::from_secs(5)).unwrap();
+
+        client.join_invite("abc");
+        wait("the join's own read never answered", shown);
+
+        release.send(()).unwrap();
+        wait("the held read never ended", || !client.busy());
+        if !shown() {
+            dropped.push(which);
+        }
+    }
+    assert!(dropped.is_empty(), "dropped by the read of {dropped:?}");
+}
+
+/// The same for the DM list: the older answer does not take a DM off it
+/// that a later read brought (GEL-642).
+#[test]
+fn a_dm_list_read_answered_late_does_not_drop_a_newer_dm() {
+    let after = include_str!("../../tests/fixtures/dms.json");
+    let reads: [ListRead; 4] = [
+        ("the start", Client::bootstrap),
+        ("a connect", recover),
+        ("a block", Client::blocks_changed),
+        ("an accepted request", |client| {
+            client.dm_requests_changed(Some(RequestNotice {
+                k: RequestEvent::Accepted,
+                u: FriendPerson {
+                    id: Uuid::from_u128(5),
+                    name: "Jonas".into(),
+                    username: None,
+                    avatar_url: None,
+                },
+                c: None,
+            }));
+        }),
+    ];
+    let mut dropped = Vec::new();
+    for (which, read) in reads {
+        let (url, held, release) = holding_first_read("/api/dms", "[]".into(), after.into());
+        let client = Client::new(&url).unwrap();
+        let shown = || client.with_state(|s| !s.dms.is_empty());
+        read(&client);
+        held.recv_timeout(Duration::from_secs(5)).unwrap();
+
+        client.blocks_changed();
+        wait("the later read never answered", shown);
+
+        release.send(()).unwrap();
+        wait("the held read never ended", || !client.busy());
+        if !shown() {
+            dropped.push(which);
+        }
+    }
+    assert!(dropped.is_empty(), "dropped by the read of {dropped:?}");
 }
 
 /// The instance caps a send or an edit met are said in one notice
@@ -2302,4 +2466,33 @@ fn a_failed_mentions_read_keeps_the_entries() {
         client.with_state(|s| s.mentions.failed == Some(crate::store::MentionRead::Older))
     });
     assert_eq!(client.with_state(|s| s.mentions.entries.len()), 1);
+}
+
+/// GEL-281: another signed-in account takes over without a word to the
+/// server: the jar holds its cookie, the last account's data is gone and
+/// the session waits for its check; with none, the sign-in of one more
+/// starts from an empty jar, so it ends no session of the others.
+#[test]
+fn another_account_takes_over_the_jar_and_nothing_else() {
+    let (origin, seen) = broken_server();
+    let client = Client::new(&origin).unwrap();
+    client.http().restore_session_cookie("first");
+    signed_in(&client, Uuid::from_u128(5));
+    let epoch = client.with_state(|s| s.epoch());
+
+    client.use_session(Some("second"));
+    assert_eq!(client.http().session_cookie().as_deref(), Some("second"));
+    client.with_state(|s| {
+        assert_eq!(s.session, Session::Unknown);
+        assert!(s.me().is_none());
+        assert!(
+            s.epoch() > epoch,
+            "answers for the last account are dropped"
+        );
+    });
+
+    client.use_session(None);
+    assert_eq!(client.http().session_cookie(), None);
+    assert_eq!(client.with_state(|s| s.session.clone()), Session::Anonymous);
+    assert!(seen.lock().is_empty(), "the server is not asked");
 }

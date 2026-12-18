@@ -417,6 +417,7 @@ function MemberRow({
       ? {
           ...listed,
           name: meUser.name,
+          username: meUser.username,
           avatar_url: meUser.avatar_url,
           status_text: meUser.status_text,
           accent_color: meUser.accent_color,
@@ -426,13 +427,16 @@ function MemberRow({
   const profileLabel = t(owner ? "row.ownerProfileLabel" : "row.profileLabel", {
     name: member.name,
   });
-  const label = timeoutMark ? `${profileLabel}, ${timeoutMark}` : profileLabel;
+  const deactivated = listed.deactivated ? t("deactivated") : null;
+  const label = [profileLabel, deactivated, timeoutMark]
+    .filter(Boolean)
+    .join(", ");
   const flags = flagsFor(roster, serverId, member.user_id, me, session);
   const isLive = isLiveIn(live, member.user_id);
   return (
     <button
       type="button"
-      title={label}
+      title={`${label} · @${member.username}`}
       aria-label={label}
       aria-describedby={hintId}
       aria-haspopup="dialog"
@@ -464,6 +468,7 @@ function MemberRow({
             </span>
           ) : null}
           {self && <small> · {t("row.you")}</small>}
+          {deactivated ? <small> · {deactivated}</small> : null}
         </strong>
         {/* The group's heading says who is online; a row repeats only what
             is its own. */}

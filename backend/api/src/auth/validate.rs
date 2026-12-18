@@ -1,12 +1,17 @@
 //! Input rules for auth and profile bodies. Every rule yields a field code
-//! (`required`, `invalid`, `too_short`, `too_long`) that the web client turns
+//! (`required`, `invalid`, `too_short`, `too_long`, …) that the web client turns
 //! into inline copy; the same limits are mirrored in `web/src/auth/rules.ts`.
+
+use std::collections::HashSet;
+use std::sync::LazyLock;
 
 use crate::error::{ApiError, FieldErrors};
 
 pub const PASSWORD_MIN: usize = 8;
 pub const PASSWORD_MAX: usize = 128;
 pub const NAME_MAX: usize = 64;
+pub const USERNAME_MIN: usize = 2;
+pub const USERNAME_MAX: usize = 32;
 pub const EMAIL_MAX: usize = 254;
 pub const AVATAR_URL_MAX: usize = 2048;
 pub const BIO_MAX: usize = 190;
@@ -78,6 +83,19 @@ pub fn canonical(value: &str) -> String {
     ascii_domain(&lower).unwrap_or(lower)
 }
 
+/// How an address shows where it is not asked for in full (GEL-273): its
+/// first character, `•••`, and the domain, `l•••@example.test`. The web
+/// client and the app mask by the same rule.
+pub fn masked_email(email: &str) -> String {
+    match email.rsplit_once('@') {
+        Some((local, domain)) => match local.chars().next() {
+            Some(first) => format!("{first}•••@{domain}"),
+            None => "•••".to_owned(),
+        },
+        None => "•••".to_owned(),
+    }
+}
+
 /// `value` with its domain in ASCII (IDNA) form, if that differs from how
 /// it was typed. Sign-in and reset look an address up both ways, since
 /// registration stores the ASCII form.
@@ -89,8 +107,19 @@ pub fn ascii_domain(value: &str) -> Option<String> {
     }
 }
 
-/// Length is measured in characters. No composition rules: length is what
-/// Argon2id needs; everything else pushes users towards worse passwords.
+/// The most common passwords (GEL-251), in lower case. The list ships with
+/// the code: `backend/shared/data/common-passwords/README.md`.
+static COMMON_PASSWORDS: LazyLock<HashSet<String>> = LazyLock::new(|| {
+    include_str!("../../../shared/data/common-passwords/xato-net-10-million-passwords-10000.txt")
+        .lines()
+        .map(str::to_lowercase)
+        .collect()
+});
+
+/// A new password. Length is measured in characters. No composition rules:
+/// length is what Argon2id needs; everything else pushes users towards worse
+/// passwords. One of the most common passwords, in any case, is
+/// `too_common`: the first a guesser tries.
 pub fn password(raw: &str, errors: &mut FieldErrors) -> Option<String> {
     let count = raw.chars().count();
     if count == 0 {
@@ -105,7 +134,41 @@ pub fn password(raw: &str, errors: &mut FieldErrors) -> Option<String> {
         errors.insert("password", "too_long");
         return None;
     }
+    if COMMON_PASSWORDS.contains(&raw.to_lowercase()) {
+        errors.insert("password", "too_common");
+        return None;
+    }
     Some(raw.to_owned())
+}
+
+/// What a new account agreed to (GEL-251), stored as the moment it did
+/// (`users.terms_accepted_at`, `users.age_confirmed_at`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Consent {
+    /// The client showed "By creating an account you accept the Terms and
+    /// the Privacy policy": the instance published either.
+    pub terms: bool,
+    /// The person confirmed the instance's minimum age.
+    pub age: bool,
+}
+
+/// A registration's `accept_terms` and `age_confirmed`. With `min_age`
+/// (`API_MIN_AGE`) set, an unconfirmed age is `required`. A v0.21 client
+/// sends neither field; it is let through and records nothing: remove in
+/// v0.23, when every client asks.
+pub fn consent(
+    accept_terms: Option<bool>,
+    age_confirmed: Option<bool>,
+    min_age: Option<u8>,
+    errors: &mut FieldErrors,
+) -> Consent {
+    if min_age.is_some() && age_confirmed == Some(false) {
+        errors.insert("age_confirmed", "required");
+    }
+    Consent {
+        terms: accept_terms == Some(true),
+        age: min_age.is_some() && age_confirmed == Some(true),
+    }
 }
 
 pub fn name(raw: &str, errors: &mut FieldErrors) -> Option<String> {
@@ -150,6 +213,31 @@ fn reserved_name(name: &str) -> bool {
         .flat_map(char::to_lowercase)
         .collect();
     folded.ends_with("(operator)")
+}
+
+/// A username (GEL-269): [`USERNAME_MIN`] to [`USERNAME_MAX`] of a–z, 0–9, `_`
+/// and `.`, no two dots in a row (`users_username_format`, migration 0090).
+/// Capitals are taken as lower case, so no two usernames differ in case alone.
+pub fn username(raw: &str, errors: &mut FieldErrors) -> Option<String> {
+    let value = raw.trim().to_ascii_lowercase();
+    let count = value.chars().count();
+    let code = if count == 0 {
+        "required"
+    } else if count > USERNAME_MAX {
+        "too_long"
+    } else if value.contains("..")
+        || !value
+            .bytes()
+            .all(|b| matches!(b, b'a'..=b'z' | b'0'..=b'9' | b'_' | b'.'))
+    {
+        "invalid"
+    } else if count < USERNAME_MIN {
+        "too_short"
+    } else {
+        return Some(value);
+    };
+    errors.insert("username", code);
+    None
 }
 
 /// `None` (empty string) clears the avatar; otherwise an absolute `https://`
@@ -325,6 +413,47 @@ mod tests {
     }
 
     #[test]
+    fn a_masked_address_keeps_its_first_character_and_its_domain() {
+        assert_eq!(masked_email("lena@example.test"), "l•••@example.test");
+        assert_eq!(masked_email("n@example.test"), "n•••@example.test");
+        assert_eq!(masked_email("ölaf@bücher.de"), "ö•••@bücher.de");
+        // The domain starts after the last `@`.
+        assert_eq!(masked_email("\"a@b\"@example.test"), "\"•••@example.test");
+        for nothing_to_show in ["", "@example.test", "lena"] {
+            assert_eq!(masked_email(nothing_to_show), "•••", "{nothing_to_show:?}");
+        }
+    }
+
+    #[test]
+    fn usernames_are_lower_case_and_plain() {
+        for (raw, stored) in [
+            ("lena", "lena"),
+            (" Lena.M_87 ", "lena.m_87"),
+            ("ab", "ab"),
+            ("a.b.c", "a.b.c"),
+        ] {
+            let (value, errors) = run(|e| username(raw, e));
+            assert_eq!(value.as_deref(), Some(stored));
+            assert!(errors.is_empty());
+        }
+        let long = "a".repeat(USERNAME_MAX + 1);
+        for (raw, code) in [
+            ("  ", "required"),
+            ("a", "too_short"),
+            (long.as_str(), "too_long"),
+            ("le..na", "invalid"),
+            ("le na", "invalid"),
+            ("@lena", "invalid"),
+            ("lenä", "invalid"),
+            ("le-na", "invalid"),
+        ] {
+            let (value, errors) = run(|e| username(raw, e));
+            assert!(value.is_none(), "{raw:?}");
+            assert_eq!(errors.get("username"), Some(&code), "{raw:?}");
+        }
+    }
+
+    #[test]
     fn a_new_address_is_one_bare_mailbox() {
         assert_eq!(
             run(|e| new_email(" Ada.Lovelace+chat@Example.org ", e))
@@ -393,7 +522,7 @@ mod tests {
 
     #[test]
     fn password_checks_length_in_chars() {
-        assert!(run(|e| password("12345678", e)).0.is_some());
+        assert!(run(|e| password("k8#vq2mz", e)).0.is_some());
         assert!(run(|e| password("pässwörd", e)).0.is_some());
         assert_eq!(
             run(|e| password("", e)).1.get("password"),
@@ -409,6 +538,39 @@ mod tests {
                 .get("password"),
             Some(&"too_long")
         );
+    }
+
+    #[test]
+    fn common_passwords_are_refused_in_any_case() {
+        for raw in ["12345678", "password", "PassWord1", "qwertyuiop"] {
+            let (value, errors) = run(|e| password(raw, e));
+            assert!(value.is_none(), "{raw:?}");
+            assert_eq!(errors.get("password"), Some(&"too_common"), "{raw:?}");
+        }
+        assert!(run(|e| password("lindwurm-am-teich", e)).0.is_some());
+    }
+
+    #[test]
+    fn the_minimum_age_must_be_confirmed() {
+        let (given, errors) = run(|e| Some(consent(Some(true), Some(true), Some(16), e)));
+        let both = Consent {
+            terms: true,
+            age: true,
+        };
+        assert_eq!(given, Some(both));
+        assert!(errors.is_empty());
+
+        let (_, errors) = run(|e| Some(consent(Some(true), Some(false), Some(16), e)));
+        assert_eq!(errors.get("age_confirmed"), Some(&"required"));
+
+        // Without a minimum age nothing is asked, and nothing is recorded.
+        let (given, errors) = run(|e| Some(consent(Some(false), Some(true), None, e)));
+        let neither = Consent {
+            terms: false,
+            age: false,
+        };
+        assert_eq!(given, Some(neither));
+        assert!(errors.is_empty());
     }
 
     #[test]

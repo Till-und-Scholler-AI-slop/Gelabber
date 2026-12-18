@@ -31,7 +31,7 @@ async fn register(pool: &PgPool, name: &str) -> Client {
     let mut client = Client::new(pool.clone());
     client.bootstrap().await;
     let res = client
-        .register(&format!("{name}@example.test"), "password123", name)
+        .register(&format!("{name}@example.test"), "test-pass-123", name)
         .await;
     assert_eq!(res.status, StatusCode::CREATED, "{}", res.body);
     client

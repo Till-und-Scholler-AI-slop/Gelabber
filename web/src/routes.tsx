@@ -6,7 +6,14 @@ import {
   redirect,
 } from "@tanstack/react-router";
 
+import { validateDesktopSearch } from "./auth/desktopHandoff.ts";
+import {
+  APPROVE_DEVICE_PATH,
+  approvalTarget,
+  parseDeviceCode,
+} from "./auth/deviceSignIn.ts";
 import { safeRedirect } from "./auth/redirect.ts";
+import { deletionDate } from "./auth/restore.ts";
 import { isOidcError, type OidcError } from "./auth/rules.ts";
 import { currentUserId, takeStamp } from "./auth/scope.ts";
 import { SECURITY_PATH } from "./auth/signInMethods.ts";
@@ -33,10 +40,12 @@ import { ForgotPasswordPage } from "./pages/ForgotPasswordPage.tsx";
 import { InvitePage } from "./pages/InvitePage.tsx";
 import { LoginPage } from "./pages/LoginPage.tsx";
 import { NotFoundCard, NotFoundPage } from "./pages/NotFoundPage.tsx";
+import { PasskeySignInPage } from "./pages/PasskeySignInPage.tsx";
 import { RegisterPage } from "./pages/RegisterPage.tsx";
 import { ResetPasswordPage } from "./pages/ResetPasswordPage.tsx";
 import { RouteErrorPage } from "./pages/RouteErrorPage.tsx";
 import { ServerPage } from "./pages/ServerPage.tsx";
+import { SignInCodePage } from "./pages/SignInCodePage.tsx";
 import { SignInNamePage } from "./pages/SignInNamePage.tsx";
 import {
   DEFAULT_SETTINGS_AREA,
@@ -50,6 +59,7 @@ import {
   UserSettingsPage,
 } from "./pages/UserSettingsPage.tsx";
 import { VerifyEmailPage } from "./pages/VerifyEmailPage.tsx";
+import { ConfirmEmailPage } from "./pages/ConfirmEmailPage.tsx";
 import { WorkspaceIndexPage } from "./pages/WorkspaceIndexPage.tsx";
 import { WorkspaceLayout } from "./pages/WorkspaceLayout.tsx";
 import { DiscoverPage } from "./pages/DiscoverPage.tsx";
@@ -104,7 +114,17 @@ export type AuthSearch = {
   invitation?: string;
   /** Why a Google sign-in sent the visitor here instead of signing in. */
   oidc_error?: OidcError;
+  /** Which provider's sign-in found a deactivated account, so it can start
+   * again with `restore` (GEL-287). */
+  provider?: string;
+  /** When the account's scheduled deletion is carried out (RFC 3339): after
+   * deleting it here, or from a provider sign-in that found it waiting
+   * (GEL-291). */
+  until?: string;
 };
+
+/** A provider's id as the API names it (`oidc_providers.id`). */
+const PROVIDER_ID = /^[a-z0-9_-]{1,32}$/;
 
 export const validateAuthSearch = (
   search: Record<string, unknown>,
@@ -128,6 +148,10 @@ export const validateAuthSearch = (
   if (typeof invitation === "string" && /^[A-Za-z0-9]{1,64}$/.test(invitation))
     out.invitation = invitation;
   if (isOidcError(search.oidc_error)) out.oidc_error = search.oidc_error;
+  if (typeof search.provider === "string" && PROVIDER_ID.test(search.provider))
+    out.provider = search.provider;
+  const until = deletionDate(search.until);
+  if (until && until.length <= 40) out.until = until;
   return out;
 };
 
@@ -188,6 +212,19 @@ const profileRoute = createRoute({
   },
 });
 
+// The QR code of "Mit anderem Gerät anmelden" (GEL-266) leads here with the
+// code in the fragment. It goes on to Sicherheit, whose dialog asks to
+// approve it; the workspace guard sends a signed-out visitor through the
+// sign-in first, and back.
+const approveDeviceRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: APPROVE_DEVICE_PATH,
+  beforeLoad: ({ location }) => {
+    const code = parseDeviceCode(location.hash.replace(/^#/, ""));
+    throw redirect({ href: approvalTarget(code), replace: true });
+  },
+});
+
 // ---------------------------------------------------------------------------
 // The front door: sign-in, mail links and the invite landing, without the
 // app header (`bare`).
@@ -242,6 +279,14 @@ const verifyEmailRoute = createRoute({
   component: VerifyEmailPage,
 });
 
+// The link that moves an account to a new address (GEL-273).
+const confirmEmailRoute = createRoute({
+  getParentRoute: () => authLayout,
+  path: "/confirm-email",
+  beforeLoad: () => ensureSession(),
+  component: ConfirmEmailPage,
+});
+
 const inviteRoute = createRoute({
   getParentRoute: () => authLayout,
   path: "/invite/$code",
@@ -261,6 +306,26 @@ const signInNameRoute = createRoute({
   path: "/sign-in/name",
   beforeLoad: () => ensureSession(),
   component: SignInNamePage,
+});
+
+// An account with two-factor sign-in (GEL-258) enters its code here, after a
+// password or a provider. Like the name step it works signed in or not.
+const signInCodeRoute = createRoute({
+  getParentRoute: () => authLayout,
+  path: "/sign-in/code",
+  validateSearch: validateAuthSearch,
+  beforeLoad: () => ensureSession(),
+  component: SignInCodePage,
+});
+
+// The desktop app's passkey sign-in (GEL-262), in the system browser. It
+// signs in for the app, so it works whoever this browser is signed in as.
+const passkeySignInRoute = createRoute({
+  getParentRoute: () => authLayout,
+  path: "/passkey-sign-in",
+  validateSearch: validateDesktopSearch,
+  beforeLoad: () => ensureSession(),
+  component: PasskeySignInPage,
 });
 
 // ---------------------------------------------------------------------------
@@ -513,14 +578,18 @@ const discoverRoute = createRoute({
 
 const routeTree = rootRoute.addChildren([
   profileRoute,
+  approveDeviceRoute,
   authLayout.addChildren([
     loginRoute,
     registerRoute,
     forgotPasswordRoute,
     resetPasswordRoute,
     verifyEmailRoute,
+    confirmEmailRoute,
     inviteRoute,
     signInNameRoute,
+    signInCodeRoute,
+    passkeySignInRoute,
   ]),
   workspaceLayout.addChildren([
     indexRoute,

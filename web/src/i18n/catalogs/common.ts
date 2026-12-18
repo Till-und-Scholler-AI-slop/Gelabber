@@ -23,6 +23,7 @@ export const common = defineCatalog(
     "scope.device": "Nur dieses Gerät",
     online: "Online",
     offline: "Offline",
+    deletedPerson: "Gelöschtes Konto",
   },
   {
     cancel: "Cancel",
@@ -43,5 +44,6 @@ export const common = defineCatalog(
     "scope.device": "This device only",
     online: "Online",
     offline: "Offline",
+    deletedPerson: "Deleted user",
   },
 );

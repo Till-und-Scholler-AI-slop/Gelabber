@@ -33,7 +33,7 @@ import { usePresenceMode } from "../presence/mode.ts";
 import { useMediaSettings } from "../voice/settings.ts";
 import { announceRequest, type RequestNotice } from "./notices.ts";
 
-const ada = { id: "ada", name: "Ada", avatar_url: null };
+const ada = { id: "ada", name: "Ada", username: "ada", avatar_url: null };
 let fetches: { url: string; method: string }[] = [];
 
 beforeEach(() => {
@@ -169,14 +169,14 @@ describe("the popup of a request", () => {
   it("raises nothing for someone blocked, nor during do not disturb", async () => {
     const { announce, client } = await mount("lena");
     client.setQueryData(blockKeys.list("lena", 0), [
-      { id: "ada", name: "Ada", avatar_url: null },
+      { id: "ada", name: "Ada", username: "ada", avatar_url: null },
     ]);
     announce({ kind: "friend", event: "incoming", user: ada });
     usePresenceMode.setState({ mode: "dnd", until: null });
     announce({
       kind: "friend",
       event: "accepted",
-      user: { id: "bo", name: "Bo", avatar_url: null },
+      user: { id: "bo", name: "Bo", username: "bo", avatar_url: null },
     });
     expect(useMessageToasts.getState().toasts).toEqual([]);
     expect(sounds.played).toBe(0);

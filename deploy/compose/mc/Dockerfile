@@ -20,7 +20,7 @@ RUN --mount=type=cache,id=gelabber-go-mod,target=/go/pkg/mod \
     && LDFLAGS="$(MC_RELEASE=RELEASE go run buildscripts/gen-ldflags.go "${VERSION}")" \
     && go build -tags kqueue -trimpath -ldflags "$LDFLAGS" -o /out/mc .
 
-FROM alpine:3.24
+FROM alpine:3.25
 RUN apk add --no-cache ca-certificates
 COPY --from=compile /out/mc /usr/bin/mc
 ENTRYPOINT ["/usr/bin/mc"]

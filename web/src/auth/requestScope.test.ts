@@ -15,10 +15,14 @@ import {
 } from "./session.ts";
 import type { User } from "./types.ts";
 
+const NO_CONSENT = { accept_terms: false, age_confirmed: false };
+
 const ada: User = {
   id: "user-a",
   email: "ada@example.com",
   name: "Ada",
+  username: "ada",
+  username_chosen: true,
   avatar_url: null,
   created_at: "2026-09-13T00:00:00Z",
   locale: "de",
@@ -255,7 +259,14 @@ describe("controlled responses across session changes", () => {
         operation === "login"
           ? login(ada.email, "password123")
           : operation === "register"
-            ? register(ada.email, "password123", ada.name)
+            ? register(
+                ada.email,
+                "password123",
+                ada.name,
+                ada.username,
+                {},
+                NO_CONSENT,
+              )
             : ensureSession()
       ).catch((error: unknown) => error);
       await started.promise;
@@ -506,7 +517,15 @@ describe("controlled responses across session changes", () => {
           json(200, { user: null, csrf_token: "csrf-anon" }),
       });
       if (operation === "login") await login(ada.email, "password123");
-      else await register(ada.email, "password123", ada.name);
+      else
+        await register(
+          ada.email,
+          "password123",
+          ada.name,
+          ada.username,
+          {},
+          NO_CONSENT,
+        );
 
       expect(calls.map((call) => call.key)).toEqual([
         path,
@@ -539,7 +558,15 @@ describe("controlled responses across session changes", () => {
         observed.push(state.user?.id ?? null),
       );
       if (operation === "login") await login(bob.email, "password123");
-      else await register(bob.email, "password123", bob.name);
+      else
+        await register(
+          bob.email,
+          "password123",
+          bob.name,
+          bob.username,
+          {},
+          NO_CONSENT,
+        );
       unsubscribe();
       expect(calls.map((call) => call.key)).toEqual([
         path,

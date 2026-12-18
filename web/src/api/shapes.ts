@@ -33,6 +33,8 @@ export const isUser: Check<User> = (value): value is User =>
   value.id.length > 0 &&
   text(value.email) &&
   text(value.name) &&
+  text(value.username) &&
+  flag(value.username_chosen) &&
   textOrNull(value.avatar_url) &&
   text(value.created_at) &&
   // The one check against a fixed list: a third language needs `isLocale`

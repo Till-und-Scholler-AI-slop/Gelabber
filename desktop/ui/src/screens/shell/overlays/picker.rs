@@ -248,7 +248,7 @@ fn paint_row(ui: &Ui, images: &Images, theme: &Theme, rect: Rect, row: &Row, act
             });
             match texture {
                 Some(t) => {
-                    let uv = crate::images::cover_uv(t.size_vec2(), icon.size());
+                    let uv = crate::images::cover_uv(t.resolution_vec2(), icon.size());
                     painter.add(
                         egui::epaint::RectShape::filled(
                             icon,

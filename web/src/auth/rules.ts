@@ -19,6 +19,8 @@ import {
 } from "../i18n/format.ts";
 import type { AttachmentLimits } from "../messages/rules.ts";
 import { holdSentence } from "../servers/timeout.ts";
+import { PasskeyPromptError } from "./passkeys.ts";
+import { normaliseUsername, validateUsername } from "./username.ts";
 import type {
   AvatarDecoration,
   ProfileCard,
@@ -250,15 +252,20 @@ export function profileCardPatch(
 }
 
 /**
- * The profile page's text fields: name and avatar link next to the card's.
+ * The profile page's text fields: names and avatar link next to the card's.
  * The picture and banner images are not in it: they save at once.
  */
-export type ProfileFields = CardForm & { name: string; avatar_url: string };
+export type ProfileFields = CardForm & {
+  name: string;
+  username: string;
+  avatar_url: string;
+};
 
 export function profileFieldsOf(user: User): ProfileFields {
   return {
     ...cardFormOf(user),
     name: user.name,
+    username: user.username,
     avatar_url: user.avatar_url ?? "",
   };
 }
@@ -272,6 +279,8 @@ export function profilePatch(form: ProfileFields, saved: User): ProfilePatch {
   const patch = profileCardPatch(form, saved);
   const name = form.name.trim();
   if (name !== saved.name) patch.name = name;
+  const username = normaliseUsername(form.username);
+  if (username !== saved.username) patch.username = username;
   const avatar = form.avatar_url.trim();
   if (avatar !== (saved.avatar_url ?? "")) patch.avatar_url = avatar;
   return patch;
@@ -285,6 +294,8 @@ export function validateProfileFields(
     validateCardForm(form);
   const name = validateName(form.name);
   if (name) codes.name = name;
+  const username = validateUsername(form.username);
+  if (username) codes.username = username;
   const avatar = validateAvatarUrl(form.avatar_url);
   if (avatar) codes.avatar_url = avatar;
   return codes;
@@ -317,6 +328,7 @@ type FieldName =
   | "password"
   | "current_password"
   | "name"
+  | "username"
   | "avatar_url"
   | "bio"
   | "pronouns"
@@ -351,6 +363,7 @@ type FieldName =
   | "roles"
   | "role_ids"
   | "invitation"
+  | "code"
   | "blocked_name_words";
 
 type LabelKey = Extract<keyof typeof auth.de, `fieldLabel.${string}`>;
@@ -360,6 +373,7 @@ const FIELD_LABEL: Record<FieldName, LabelKey> = {
   password: "fieldLabel.password",
   current_password: "fieldLabel.currentPassword",
   name: "fieldLabel.name",
+  username: "fieldLabel.username",
   avatar_url: "fieldLabel.avatarUrl",
   bio: "fieldLabel.bio",
   pronouns: "fieldLabel.pronouns",
@@ -395,6 +409,7 @@ const FIELD_LABEL: Record<FieldName, LabelKey> = {
   roles: "fieldLabel.roles",
   role_ids: "fieldLabel.roleIds",
   invitation: "fieldLabel.invitation",
+  code: "fieldLabel.code",
   blocked_name_words: "fieldLabel.blockedNameWords",
 };
 
@@ -426,6 +441,16 @@ function labelled(field: string, sentence: LabelSentence): string {
   return translate(auth, sentence, { label: translate(auth, key) });
 }
 
+const USERNAME_ERROR = {
+  required: "fieldError.usernameRequired",
+  too_short: "fieldError.usernameTooShort",
+  too_long: "fieldError.usernameTooLong",
+  invalid: "fieldError.usernameInvalid",
+  taken: "fieldError.usernameTaken",
+  // Only a friend request looks one up.
+  unknown: "fieldError.usernameUnknown",
+} as const satisfies Partial<Record<FieldCode, keyof typeof auth.de>>;
+
 /** Inline copy for a field code. Fields no form shows get a sentence
  * that names what failed. A file or message over the size limit names
  * `limits` when the caller knows the server's; a refusal from the server
@@ -435,8 +460,13 @@ export function fieldMessage(
   code: FieldCode,
   limits?: AttachmentLimits,
 ): string {
+  if (field === "username" && code in USERNAME_ERROR)
+    return translate(auth, USERNAME_ERROR[code as keyof typeof USERNAME_ERROR]);
   switch (code) {
     case "required":
+      // The minimum age's checkbox (GEL-251) was left empty.
+      if (field === "age_confirmed")
+        return translate(auth, "fieldError.ageUnconfirmed");
       // The API's `{"invitation":"required"}` (invitation_required).
       if (field === "invitation")
         return translate(auth, "error.invitationRequired");
@@ -479,7 +509,14 @@ export function fieldMessage(
         ? translate(auth, "fieldError.tooManyWords")
         : translate(auth, "fieldError.tooManyRoles");
     case "wrong":
-      return translate(auth, "fieldError.wrong");
+      // A device's code is wrong, expired or approved already (GEL-266).
+      if (field === "device_code")
+        return translate(auth, "fieldError.deviceCodeWrong");
+      return field === "code"
+        ? translate(auth, "fieldError.codeWrong")
+        : translate(auth, "fieldError.wrong");
+    case "used":
+      return translate(auth, "fieldError.codeUsed");
     case "stale":
       return translate(auth, "fieldError.stale");
     case "exclusive":
@@ -509,6 +546,12 @@ export function fieldMessage(
         : labelled(field, "fieldError.invalid");
     case "reserved":
       return translate(auth, "fieldError.nameReserved");
+    case "too_common":
+      return field === "password"
+        ? translate(auth, "fieldError.passwordTooCommon")
+        : labelled(field, "fieldError.invalid");
+    case "unchanged":
+      return translate(auth, "fieldError.emailUnchanged");
     case "limit":
       // Only a message's reactions have this limit: 20 different emoji.
       return field === "emoji"
@@ -537,6 +580,10 @@ export function fieldMessage(
           return translate(auth, "error.invitationInvalid");
         case "code":
           return translate(auth, "fieldError.friendCodeInvalid");
+        case "device_code":
+          return translate(auth, "fieldError.deviceCodeInvalid");
+        case "credential":
+          return translate(auth, "fieldError.credentialInvalid");
         case "mention_limit":
           return translate(auth, "fieldError.mentionLimitInvalid");
         case "blocked_name_words":
@@ -601,6 +648,12 @@ export function errorMessage(code: ApiErrorCode): string {
       return translate(auth, "error.invitationInvalid");
     case "account_disabled":
       return translate(auth, "error.accountDisabled");
+    case "account_deactivated":
+      return translate(auth, "error.accountDeactivated");
+    case "user_deactivated":
+      return translate(auth, "error.userDeactivated");
+    case "peer_deleted":
+      return translate(auth, "error.peerDeleted");
     case "server_blocked":
       return translate(auth, "error.serverBlocked");
     case "oidc_unavailable":
@@ -615,6 +668,14 @@ export function errorMessage(code: ApiErrorCode): string {
       return translate(auth, "error.passwordRequired");
     case "reauth_required":
       return translate(auth, "error.reauthRequired");
+    case "two_factor_on":
+      return translate(auth, "error.twoFactorOn");
+    case "passkey_rejected":
+      return translate(auth, "error.passkeyRejected");
+    case "last_sign_in_method":
+      return translate(auth, "error.lastSignInMethod");
+    case "passkey_limit":
+      return translate(auth, "error.passkeyLimit");
     case "oidc_wrong_origin":
       return translate(auth, "error.oidcWrongOrigin");
     case "session_changed":
@@ -643,12 +704,16 @@ export function errorMessage(code: ApiErrorCode): string {
       return translate(auth, "error.friendRequestDeclined");
     case "friend_requests_full":
       return translate(auth, "error.friendRequestsFull");
+    case "username_change_limit":
+      return translate(auth, "error.usernameChangeLimit");
     case "blocked":
       return translate(auth, "error.blocked");
     case "dm_closed":
       return translate(auth, "error.dmClosed");
     case "blocks_full":
       return translate(auth, "error.blocksFull");
+    case "accounts_full":
+      return translate(auth, "error.accountsFull");
     case "role_hierarchy":
       return translate(auth, "error.roleHierarchy");
     case "permission_not_held":
@@ -688,6 +753,9 @@ export const OIDC_ERRORS = [
   "invitation_required",
   "invitation_invalid",
   "account_disabled",
+  /** With `&provider=`: that provider's sign-in, to start again with
+   * `restore` (GEL-287). */
+  "account_deactivated",
 ] as const;
 
 export type OidcError = (typeof OIDC_ERRORS)[number];
@@ -715,6 +783,7 @@ export function oidcErrorMessage(code: OidcError): string {
     case "invitation_required":
     case "invitation_invalid":
     case "account_disabled":
+    case "account_deactivated":
       return errorMessage(code);
   }
 }
@@ -744,7 +813,8 @@ export function shownReference(
 /**
  * The copy of an API error, with what its body adds: a declined request to
  * join names the day from which the person may ask again, a declined
- * friend request when (GEL-265), a message over the server's mention limit
+ * friend request when (GEL-265), a username changed too often when it may
+ * change again (GEL-269), a message over the server's mention limit
  * that limit (GEL-154), a timeout its end (GEL-113), a new member's
  * waiting period how long it still runs (GEL-157); a server fault names
  * its reference.
@@ -760,6 +830,10 @@ export function apiErrorMessage(
   if (error.code === "friend_request_declined" && error.retryAfter) {
     return friendRequestAgain(error.retryAfter, now);
   }
+  if (error.code === "username_change_limit" && error.retryAfter) {
+    const when = relativeWait(error.retryAfter);
+    return translate(auth, "error.usernameChangeLimitUntil", { when });
+  }
   const limit = error.body?.limit;
   if (error.code === "too_many_mentions" && typeof limit === "number") {
     return translate(auth, "error.tooManyMentions", { limit });
@@ -774,6 +848,17 @@ export function apiErrorMessage(
   const reference = shownReference(error);
   if (reference) return translate(auth, "error.server", { reference });
   return errorMessage(error.code);
+}
+
+/** A wait of `seconds` in its largest unit, rounded up so it is never too
+ * short: "in 40 Minuten", "in 5 Stunden", "in 3 Tagen". */
+function relativeWait(seconds: number): string {
+  const minutes = Math.ceil(seconds / 60);
+  if (minutes < 60) return formatRelative(minutes, "minute");
+  const hours = Math.ceil(minutes / 60);
+  return hours < 24
+    ? formatRelative(hours, "hour")
+    : formatRelative(Math.ceil(hours / 24), "day");
 }
 
 /** When a declined friend request may be sent again, `wait` seconds from
@@ -798,4 +883,12 @@ export function fieldMessages(fields: FieldErrors): Record<string, string> {
     if (code) out[field] = fieldMessage(field, code);
   }
   return out;
+}
+
+/** Copy for a passkey sign-in whose prompt was closed (GEL-262); `null`
+ * for any other error, which the form shows as usual. */
+export function passkeySignInFailure(error: unknown): string | null {
+  return error instanceof PasskeyPromptError
+    ? translate(auth, "passkey.cancelled")
+    : null;
 }

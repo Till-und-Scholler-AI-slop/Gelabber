@@ -24,6 +24,11 @@ vi.mock("@tanstack/react-router", async (importOriginal) => ({
 vi.mock("../feedback/queries.ts", () => ({
   useFeedbackStatus: () => ({ data: undefined }),
 }));
+const account = vi.hoisted(() => ({ logout: vi.fn(async () => undefined) }));
+vi.mock("../auth/session.ts", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../auth/session.ts")>()),
+  logout: account.logout,
+}));
 // The server refuses every mode change.
 vi.mock("../presence/mode.ts", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../presence/mode.ts")>()),
@@ -33,6 +38,9 @@ vi.mock("../presence/mode.ts", async (importOriginal) => ({
 import { useSession } from "../auth/store.ts";
 import { resetPresenceMode, usePresenceMode } from "../presence/mode.ts";
 import { closeAccountMenu } from "./accountMenu.ts";
+import { useConfirm } from "./confirm.ts";
+import { ConfirmHost } from "./ConfirmHost.tsx";
+import { resetEditDrafts, setEditDraft } from "./editDrafts.ts";
 import { clearToasts, useToasts } from "./toasts.ts";
 import { UserPanel } from "./UserPanel.tsx";
 
@@ -58,6 +66,7 @@ function Sidebar({ loaded }: { loaded: boolean | null }) {
   return (
     <QueryClientProvider client={client}>
       {loaded === null ? null : loaded ? <Loaded /> : <Loading />}
+      <ConfirmHost />
     </QueryClientProvider>
   );
 }
@@ -72,6 +81,8 @@ beforeEach(() => {
       id: "lena",
       email: "lena@example.com",
       name: "Lena",
+      username: "lena",
+      username_chosen: true,
       avatar_url: null,
       created_at: "2026-01-01T00:00:00.000Z",
       locale: "de",
@@ -79,9 +90,13 @@ beforeEach(() => {
   });
 });
 afterEach(() => {
+  useConfirm.setState({ pending: null });
   closeAccountMenu();
   clearToasts();
   resetPresenceMode();
+  resetEditDrafts();
+  account.logout.mockClear();
+  localStorage.clear();
 });
 
 // GEL-528: after a reload the placeholder's panel shows first; the
@@ -106,6 +121,56 @@ describe("the account menu", () => {
     await screen.rerender(<Sidebar loaded={true} />);
     await expect.element(profile()).toHaveAttribute("aria-expanded", "false");
     await expect.element(signOut()).not.toBeInTheDocument();
+  });
+});
+
+// GEL-277: a slip in the menu does not sign anyone out.
+describe("signing out", () => {
+  const question = () =>
+    page.getByRole("alertdialog", { name: "Von Gelabber abmelden?" });
+  const answer = (name: string) =>
+    question().getByRole("button", { name, exact: true });
+  const dontAsk = () =>
+    question().getByRole("checkbox", {
+      name: "Auf diesem Gerät nicht mehr fragen",
+    });
+  const choose = async () => {
+    await profile().click();
+    await signOut().click();
+  };
+
+  it("asks first, and Abbrechen leads back to the avatar", async () => {
+    await render(<Sidebar loaded={true} />);
+    await choose();
+    await expect.element(answer("Abbrechen")).toHaveFocus();
+    await dontAsk().click();
+    await answer("Abbrechen").click();
+    await expect.element(question()).not.toBeInTheDocument();
+    await expect.element(profile()).toHaveFocus();
+    expect(account.logout).not.toHaveBeenCalled();
+    // Called off, the checkbox does not count either.
+    await choose();
+    await expect.element(dontAsk()).not.toBeChecked();
+  });
+
+  it("asks no more once told so, except with something to lose", async () => {
+    await render(<Sidebar loaded={true} />);
+    await choose();
+    await dontAsk().click();
+    await answer("Abmelden").click();
+    await expect.poll(() => account.logout.mock.calls.length).toBe(1);
+
+    await choose();
+    await expect.poll(() => account.logout.mock.calls.length).toBe(2);
+    await expect.element(question()).not.toBeInTheDocument();
+
+    setEditDraft("c1", "m1", "geändert");
+    await choose();
+    await expect
+      .element(question())
+      .toHaveAccessibleDescription("Deine offene Bearbeitung geht verloren.");
+    await expect.element(dontAsk()).not.toBeInTheDocument();
+    expect(account.logout).toHaveBeenCalledTimes(2);
   });
 });
 

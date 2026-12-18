@@ -36,15 +36,21 @@ vi.mock("@tanstack/react-router", () => ({
   ),
 }));
 
-import { exportKey, type ExportStatus } from "../account/export.ts";
+import {
+  EVERYTHING,
+  exportKey,
+  type ExportStatus,
+  type ExportView,
+} from "../account/export.ts";
+import { deletionTermsKey } from "../account/deletion.ts";
 import { sessionsKey } from "../auth/devices.ts";
 import { signInMethodsKey } from "../auth/signInMethods.ts";
 import {
   AccountDataSection,
   ChangePasswordDialog,
   ConnectProviderDialog,
-  DeleteAccountDialog,
   DevicesSection,
+  LeaveAccountDialog,
   OtherDeviceRow,
   OtherDevicesRow,
   SetPasswordDialog,
@@ -117,7 +123,7 @@ describe("Sicherheit → Anmeldung", () => {
     expect(button(password)).toEqual({ label: "Ändern", disabled: false });
     const google = row(html, "Google");
     expect(google).toContain(
-      "Verbunden mit lena@example.test seit 10. November 2026. Trennen geht nur, solange ein Passwort gesetzt ist.",
+      "Verbunden mit lena@example.test seit 10. November 2026. Trennen geht nur, solange du dich noch anders anmelden kannst.",
     );
     expect(button(google)).toEqual({ label: "Trennen", disabled: false });
   });
@@ -310,25 +316,31 @@ describe("Sicherheit → Angemeldete Geräte", () => {
       id: "00000000-0000-0000-0000-0000000000a1",
       client: "desktop",
       os: "linux",
+      version: "0.22",
       created_at: ago(3),
       last_used_at: ago(0),
       current: true,
+      new: false,
     },
     {
       id: "00000000-0000-0000-0000-0000000000a2",
       client: "firefox",
       os: "windows",
+      version: "133",
       created_at: ago(20),
       last_used_at: ago(1),
       current: false,
+      new: false,
     },
     {
       id: "00000000-0000-0000-0000-0000000000a3",
       client: "desktop",
       os: "windows",
+      version: null,
       created_at: ago(30),
       last_used_at: ago(12),
       current: false,
+      new: false,
     },
   ];
   const devices = (prepare?: (client: QueryClient) => void) =>
@@ -340,28 +352,29 @@ describe("Sicherheit → Angemeldete Geräte", () => {
       (m) => m[1],
     );
 
-  it("lists the devices in the API's order, then Alle anderen Geräte abmelden", () => {
+  it("lists the devices in the API's order, then Gerät anmelden and Alle anderen Geräte abmelden", () => {
     const html = devices(listed(SESSIONS));
     expect(html).toMatch(
       /<h3 id="devices-heading" class="settings-group-title">Angemeldete Geräte<\/h3><p class="settings-hint">Du erkennst ein Gerät nicht\? Melde es ab und ändere dein Passwort\.<\/p>/,
     );
     expect(titles(html)).toEqual([
-      "Gelabber für Linux",
-      "Firefox unter Windows",
+      "Gelabber 0.22 für Linux",
+      "Firefox 133 unter Windows",
       "Gelabber für Windows",
+      "Gerät anmelden",
       "Alle anderen Geräte abmelden",
     ]);
   });
 
   it("marks this device and says when the others were last active", () => {
     const html = devices(listed(SESSIONS));
-    const here = row(html, "Gelabber für Linux");
+    const here = row(html, "Gelabber 0.22 für Linux");
     expect(here).toContain(
       '<span class="ui-badge ui-badge--accent">Dieses Gerät</span>',
     );
     expect(here).toContain("Zuletzt aktiv: gerade eben");
     expect(button(here)).toEqual({ label: "Abmelden", disabled: false });
-    const firefox = row(html, "Firefox unter Windows");
+    const firefox = row(html, "Firefox 133 unter Windows");
     expect(firefox).not.toContain("ui-badge");
     expect(firefox).toContain("Zuletzt aktiv: gestern");
     expect(button(firefox)).toEqual({ label: "Abmelden", disabled: false });
@@ -369,6 +382,19 @@ describe("Sicherheit → Angemeldete Geräte", () => {
       "Zuletzt aktiv: vor 12 Tagen",
     );
     expect(html.match(/class="ui-badge /g)).toHaveLength(1);
+  });
+
+  it("marks a device the account did not use before", () => {
+    const html = devices(
+      listed(SESSIONS.map((session, i) => ({ ...session, new: i < 2 }))),
+    );
+    const badges = (title: string) =>
+      [...row(html, title).matchAll(/class="ui-badge [^>]*>([^<]+)/g)].map(
+        (m) => m[1],
+      );
+    expect(badges("Gelabber 0.22 für Linux")).toEqual(["Dieses Gerät", "Neu"]);
+    expect(badges("Firefox 133 unter Windows")).toEqual(["Neu"]);
+    expect(badges("Gelabber für Windows")).toEqual([]);
   });
 
   it("names the action the same on its row and button, and keeps this device", () => {
@@ -389,14 +415,15 @@ describe("Sicherheit → Angemeldete Geräte", () => {
 
   it("offers no Alle anderen Geräte abmelden while this device is alone", () => {
     const html = devices(listed(SESSIONS.slice(0, 1)));
-    expect(titles(html)).toEqual(["Gelabber für Linux"]);
+    expect(titles(html)).toEqual(["Gelabber 0.22 für Linux", "Gerät anmelden"]);
   });
 
   it("waits for the list with skeleton rows and the hint", () => {
     const html = devices();
     expect(html).toContain("ui-skeleton");
     expect(html).toContain("Du erkennst ein Gerät nicht?");
-    expect(titles(html)).toEqual([]);
+    // Signing in a new device (GEL-266) needs no list.
+    expect(titles(html)).toEqual(["Gerät anmelden"]);
   });
 
   it("offers to load the list again when it failed", () => {
@@ -415,7 +442,7 @@ describe("Sicherheit → Angemeldete Geräte", () => {
     expect(html).toMatch(
       /role="alert" class="ui-load-error"><p>Deine Geräte konnten nicht geladen werden\.<\/p>/,
     );
-    expect(titles(html)).toEqual([]);
+    expect(titles(html)).toEqual(["Gerät anmelden"]);
   });
 
   it("opens the sign-out dialog again after a fresh sign-in", () => {
@@ -463,7 +490,7 @@ describe("Sicherheit → Angemeldete Geräte", () => {
         <OtherDeviceRow userId={USER} session={SESSIONS[1]!} initialFailed />
       </ul>,
     );
-    const firefox = row(html, "Firefox unter Windows");
+    const firefox = row(html, "Firefox 133 unter Windows");
     expect(firefox).toContain(
       "Das Gerät ist noch angemeldet. Versuche es erneut.",
     );
@@ -477,11 +504,13 @@ describe("Sicherheit → Angemeldete Geräte", () => {
     expect(html).toContain(
       "Don&#x27;t recognise a device? Sign it out and change your password.",
     );
-    const here = row(html, "Gelabber for Linux");
+    const here = row(html, "Gelabber 0.22 for Linux");
     expect(here).toContain(">This device</span>");
     expect(here).toContain("Last active: just now");
     expect(button(here).label).toBe("Sign out");
-    expect(row(html, "Firefox on Windows")).toContain("Last active: yesterday");
+    expect(row(html, "Firefox 133 on Windows")).toContain(
+      "Last active: yesterday",
+    );
     const others = row(html, "Sign out all other devices");
     expect(others).toContain("This device stays signed in.");
     expect(button(others).label).toBe("Sign out all other devices");
@@ -501,7 +530,7 @@ describe("the dialog that signs out other devices", () => {
         title={
           target === "others"
             ? "Alle anderen Geräte abmelden"
-            : "Firefox unter Windows abmelden?"
+            : "Firefox 133 unter Windows abmelden?"
         }
         lead={target === "others" ? "Dieses Gerät bleibt angemeldet." : null}
         submitLabel={
@@ -534,7 +563,7 @@ describe("the dialog that signs out other devices", () => {
 
   it("asks for it before signing out a single device too", () => {
     const html = dialog({ password: true, providers: [] }, { id: "a2" });
-    expect(html).toContain(">Firefox unter Windows abmelden?</h2>");
+    expect(html).toContain(">Firefox 133 unter Windows abmelden?</h2>");
     expect(html).toMatch(
       /for="sign_out_current_password"[^>]*>Aktuelles Passwort/,
     );
@@ -565,16 +594,49 @@ describe("Sicherheit → Kontodaten", () => {
       if (status) client.setQueryData(exportKey(USER), status);
     });
   const exportRowOf = (html: string) => row(html, "Daten exportieren");
+  const NONE: ExportStatus = {
+    export: null,
+    mail: true,
+    max_bytes: 10 * 1024 ** 3,
+  };
+  const exported = (extra: Partial<ExportView>): ExportStatus => ({
+    ...NONE,
+    export: {
+      state: "ready",
+      requested_at: "2026-11-10T18:00:00Z",
+      finished_at: "2026-11-10T18:05:00Z",
+      expires_at: "2026-11-17T12:00:00Z",
+      size_bytes: 2_621_440,
+      options: EVERYTHING,
+      failure: null,
+      can_request_at: "2026-11-11T18:00:00Z",
+      ...extra,
+    },
+  });
 
-  it("titles the section, the export first, then Konto löschen", () => {
-    const html = data({ export: null, mail: true });
+  it("titles the section, the export first, then deactivating and deleting", () => {
+    const html = data(NONE);
     expect(html).toMatch(
       /<h3 id="account-data-heading" class="settings-group-title">Kontodaten<\/h3>/,
     );
     const titles = [
       ...html.matchAll(/class="settings-action-row__title">([^<]+)/g),
     ].map((m) => m[1]);
-    expect(titles).toEqual(["Daten exportieren", "Konto löschen"]);
+    expect(titles).toEqual([
+      "Daten exportieren",
+      "Konto deaktivieren",
+      "Konto löschen",
+    ]);
+    const deactivate = row(html, "Konto deaktivieren");
+    expect(deactivate).toContain(
+      "Verbirgt dein Konto, bis du dich wieder anmeldest. Nachrichten und Mitgliedschaften bleiben.",
+    );
+    // Reversible, so not as loud as deleting.
+    expect(deactivate).not.toContain("ui-button--danger");
+    expect(button(deactivate)).toEqual({
+      label: "Konto deaktivieren",
+      disabled: false,
+    });
     const remove = row(html, "Konto löschen");
     expect(remove).toContain(
       "Endgültig. Server, die dir gehören, übergibst oder löschst du vorher.",
@@ -584,21 +646,22 @@ describe("Sicherheit → Kontodaten", () => {
   });
 
   it("opens Konto löschen again after Mit Google bestätigen", () => {
-    expect(data({ export: null, mail: true })).not.toContain(
-      "Konto endgültig löschen?",
-    );
+    expect(data(NONE)).not.toContain("Konto endgültig löschen?");
     fixture.search = { delete: 1 };
-    expect(data({ export: null, mail: true })).toContain(
-      "Konto endgültig löschen?",
-    );
+    expect(data(NONE)).toContain("Konto endgültig löschen?");
     fixture.search = { delete: 1, oidc_error: "failed" };
-    expect(data({ export: null, mail: true })).not.toContain(
-      "Konto endgültig löschen?",
-    );
+    expect(data(NONE)).not.toContain("Konto endgültig löschen?");
+  });
+
+  it("opens Konto deaktivieren again after Mit Google bestätigen, and only it", () => {
+    fixture.search = { deactivate: 1 };
+    const html = data(NONE);
+    expect(html).toContain("Konto deaktivieren?");
+    expect(html).not.toContain("Konto endgültig löschen?");
   });
 
   it("offers a first export", () => {
-    const html = exportRowOf(data({ export: null, mail: true }));
+    const html = exportRowOf(data(NONE));
     expect(html).toContain(
       "Deine Nachrichten, Dateien und Kontodaten als Archiv. Du bekommst eine E-Mail, sobald es bereitsteht.",
     );
@@ -610,16 +673,7 @@ describe("Sicherheit → Kontodaten", () => {
 
   it("disables the button while the archive is built", () => {
     const html = exportRowOf(
-      data({
-        export: {
-          state: "running",
-          requested_at: "2026-11-10T18:00:00Z",
-          finished_at: null,
-          expires_at: null,
-          size_bytes: null,
-        },
-        mail: false,
-      }),
+      data({ ...exported({ state: "running" }), mail: false }),
     );
     expect(html).toContain("Wird erstellt. Das kann eine Weile dauern.");
     expect(button(html)).toEqual({ label: "Wird erstellt…", disabled: true });
@@ -627,39 +681,34 @@ describe("Sicherheit → Kontodaten", () => {
     expect(html).not.toMatch(/<button[^>]* disabled=""/);
   });
 
-  it("links the ready archive as the primary action", () => {
+  it("links the ready archive as the primary action, alone within a day", () => {
     const html = exportRowOf(
-      data({
-        export: {
-          state: "ready",
-          requested_at: "2026-11-10T18:00:00Z",
-          finished_at: "2026-11-10T18:05:00Z",
-          expires_at: "2026-11-17T12:00:00Z",
-          size_bytes: 2_621_440,
-        },
-        mail: true,
-      }),
+      data(exported({ can_request_at: "2126-11-11T18:00:00Z" })),
     );
     expect(html).toContain("Bereit bis 17. November 2026, 2,5 MB.");
+    expect(html).toContain("Einen neuen Export kannst du ab");
     expect(html).toMatch(
       /<a href="\/api\/me\/export\/download" class="ui-button ui-button--primary ui-button--sm"[^>]*>Herunterladen<\/a>/,
     );
+    expect(html).not.toContain("Neuer Export");
   });
 
-  it("offers to ask again after a failure", () => {
+  it("offers a new export beside the download after a day", () => {
     const html = exportRowOf(
-      data({
-        export: {
-          state: "failed",
-          requested_at: "2026-11-10T18:00:00Z",
-          finished_at: "2026-11-10T18:05:00Z",
-          expires_at: null,
-          size_bytes: null,
-        },
-        mail: true,
-      }),
+      data(exported({ can_request_at: "2025-11-11T18:00:00Z" })),
     );
-    expect(html).toContain("Der Export ist fehlgeschlagen.");
+    expect(button(html)).toEqual({ label: "Neuer Export", disabled: false });
+    expect(html).toContain(">Herunterladen</a>");
+    expect(html).not.toContain("Einen neuen Export kannst du ab");
+  });
+
+  it("says why the export failed and offers to ask again", () => {
+    const html = exportRowOf(
+      data(exported({ state: "failed", failure: "too_large" })),
+    );
+    expect(html).toContain(
+      "Das Archiv wäre größer als 10 GB. Lass deine Dateien weg und versuche es erneut.",
+    );
     expect(button(html).label).toBe("Erneut anfordern");
   });
 
@@ -672,7 +721,7 @@ describe("Sicherheit → Kontodaten", () => {
 
   it("speaks English with the interface", () => {
     setLocale("en", { persist: false });
-    const html = data({ export: null, mail: false });
+    const html = data({ ...NONE, mail: false });
     expect(html).toContain(">Account data</h3>");
     const exported = row(html, "Export data");
     expect(exported).toContain(
@@ -680,6 +729,9 @@ describe("Sicherheit → Kontodaten", () => {
     );
     expect(button(exported).label).toBe("Request export");
     expect(button(row(html, "Delete account")).label).toBe("Delete account");
+    expect(row(html, "Deactivate account")).toContain(
+      "Hides your account until you sign in again. Messages and memberships stay.",
+    );
   });
 });
 
@@ -692,8 +744,9 @@ describe("the dialog Konto löschen", () => {
     initialOwned?: { id: string; name: string; member_count?: number }[],
   ) =>
     wrap(
-      <DeleteAccountDialog
+      <LeaveAccountDialog
         userId={USER}
+        end="deleted"
         open
         onClose={() => {}}
         initialOwned={initialOwned ?? null}
@@ -706,7 +759,7 @@ describe("the dialog Konto löschen", () => {
     const html = dialog({ password: true, providers: [] });
     expect(html).toContain(">Konto endgültig löschen?</h2>");
     expect(html).toContain(
-      "Deine Nachrichten, Dateien, Direktnachrichten und Reaktionen werden gelöscht. Du verlässt alle Server. Das lässt sich nicht rückgängig machen.",
+      "Wenn dein Konto gelöscht ist, verlässt du alle Server, und deine Freundschaften, Dateien und Reaktionen werden entfernt. Deine Nachrichten bleiben ohne deinen Namen oder werden gelöscht, je nachdem, was du unten wählst. Wer mit dir Direktnachrichten geschrieben hat, behält seine eigenen Nachrichten.",
     );
     expect(html).toContain(
       "Exportiere deine Daten vorher, wenn du sie behalten willst.",
@@ -733,8 +786,9 @@ describe("the dialog Konto löschen", () => {
 
   it("offers a fresh sign-in through the provider after reauth_required", () => {
     const html = wrap(
-      <DeleteAccountDialog
+      <LeaveAccountDialog
         userId={USER}
+        end="deleted"
         open
         onClose={() => {}}
         initialReauth
@@ -749,8 +803,9 @@ describe("the dialog Konto löschen", () => {
 
   it("on an old sign-in asks for the fresh one before the address", () => {
     const html = wrap(
-      <DeleteAccountDialog
+      <LeaveAccountDialog
         userId={USER}
+        end="deleted"
         open
         onClose={() => {}}
         confirmFirst
@@ -765,8 +820,9 @@ describe("the dialog Konto löschen", () => {
     expect(html).not.toContain('type="submit"');
     // An account with a password confirms with it, however old the sign-in.
     const withPassword = wrap(
-      <DeleteAccountDialog
+      <LeaveAccountDialog
         userId={USER}
+        end="deleted"
         open
         onClose={() => {}}
         confirmFirst
@@ -777,7 +833,49 @@ describe("the dialog Konto löschen", () => {
     expect(withPassword).not.toContain("Mit Google bestätigen");
   });
 
-  it("lists the servers in the way, each with a way to its settings", () => {
+  it("states until when the account is only deactivated (GEL-291)", () => {
+    const html = dialog({ password: true, providers: [] }, (client) =>
+      client.setQueryData(deletionTermsKey(USER), {
+        grace_days: 14,
+        due_at: "2027-01-01T12:00:00Z",
+      }),
+    );
+    expect(html).toContain(
+      "14 Tage lang, bis zum 1. Januar 2027, ist dein Konto nur deaktiviert und alles bleibt erhalten. Meldest du dich vorher an, stellst du es wieder her.",
+    );
+    expect(html).not.toContain("sofort gelöscht");
+  });
+
+  it("says when the deletion is carried out at once", () => {
+    const html = dialog({ password: true, providers: [] }, (client) =>
+      client.setQueryData(deletionTermsKey(USER), {
+        grace_days: 0,
+        due_at: null,
+      }),
+    );
+    expect(html).toContain(
+      "Dein Konto wird sofort gelöscht. Das lässt sich nicht rückgängig machen.",
+    );
+    expect(html).not.toContain("nur deaktiviert");
+  });
+
+  it("keeps the messages for others unless they are deleted too", () => {
+    const html = dialog({ password: true, providers: [] });
+    expect(html).toContain(
+      '<legend class="ui-label mb-2">Deine Nachrichten</legend>',
+    );
+    const choices = [
+      ...html.matchAll(
+        /<input type="radio"[^>]*?( checked="")?\/><span class="ui-choice-text">([^<]+)/g,
+      ),
+    ].map((match) => [match[2], Boolean(match[1])]);
+    expect(choices).toEqual([
+      ["Meine Nachrichten für andere behalten, ohne meinen Namen", true],
+      ["Meine Nachrichten auch löschen", false],
+    ]);
+  });
+
+  it("lists the servers in the way, each to hand over or delete", () => {
     // As from the server list, which has no member count.
     const html = dialog({ password: true, providers: [] }, undefined, [
       { id: SERVER_ID, name: "Wohnzimmer" },
@@ -788,10 +886,10 @@ describe("the dialog Konto löschen", () => {
     );
     const owned = row(html, "Wohnzimmer");
     expect(owned).not.toContain("Mitglied");
-    expect(owned).toContain(
-      `<a href="/s/${SERVER_ID}/settings#server-settings-gefahrenzone" class="ui-button ui-button--secondary ui-button--sm"`,
+    expect(owned).toMatch(/<button[^>]*>Übergeben…<\/button>/);
+    expect(owned).toMatch(
+      /<button[^>]*ui-button--danger-outline[^>]*>Server löschen<\/button>/,
     );
-    expect(owned).toContain(">Servereinstellungen</a>");
     expect(html).not.toContain('for="delete_password"');
     expect(html).toMatch(/<button type="button"[^>]*>Schließen<\/button>/);
   });
@@ -802,5 +900,67 @@ describe("the dialog Konto löschen", () => {
     ]);
     expect(html).toContain(">Konto löschen</h2>");
     expect(row(html, "Werkstatt")).toContain("1 Mitglied");
+  });
+});
+
+describe("the dialog Konto deaktivieren (GEL-287)", () => {
+  const dialog = (
+    methods: SignInMethods,
+    initialOwned?: { id: string; name: string; member_count?: number }[],
+  ) =>
+    wrap(
+      <LeaveAccountDialog
+        userId={USER}
+        end="deactivated"
+        open
+        onClose={() => {}}
+        initialOwned={initialOwned ?? null}
+      />,
+      methods,
+    );
+
+  it("asks for the password and says what stays", () => {
+    const html = dialog({ password: true, providers: [] });
+    expect(html).toContain(">Konto deaktivieren?</h2>");
+    expect(html).toContain(
+      "Du wirst überall abgemeldet. Niemand kann dir schreiben oder dir eine Freundschaftsanfrage senden. Deine Nachrichten, Dateien und Mitgliedschaften bleiben. Melde dich wieder an, um dein Konto wiederherzustellen.",
+    );
+    // Nothing is deleted, so no export is suggested, and nothing is asked
+    // about the messages (GEL-291).
+    expect(html).not.toContain("Exportiere deine Daten vorher");
+    expect(html).not.toContain("Deine Nachrichten</legend>");
+    expect(html).toMatch(/for="delete_password"[^>]*>Passwort/);
+    expect(html).toMatch(/<button type="button"[^>]*>Abbrechen<\/button>/);
+    expect(html).toMatch(
+      /<button type="submit" class="ui-button ui-button--danger[^"]*"[^>]*>Deaktivieren<\/button>/,
+    );
+  });
+
+  it("asks an account without a password for its address", () => {
+    const html = dialog({ password: false, providers: [CONNECTED] });
+    expect(html).not.toContain('for="delete_password"');
+    expect(html).toMatch(/for="delete_email"[^>]*>E-Mail-Adresse/);
+    expect(html).toContain(
+      "Dein Konto hat kein Passwort. Gib zur Bestätigung seine E-Mail-Adresse ein.",
+    );
+  });
+
+  it("lists the servers in the way with its own lead", () => {
+    const html = dialog({ password: true, providers: [] }, [
+      { id: "s9", name: "Werkstatt", member_count: 3 },
+    ]);
+    expect(html).toContain(">Konto deaktivieren</h2>");
+    expect(html).toContain(
+      "Dir gehören noch diese Server. Übergib sie an ein anderes Mitglied oder lösche sie, bevor du dein Konto deaktivierst.",
+    );
+    expect(row(html, "Werkstatt")).toContain("3 Mitglieder");
+    expect(html).not.toContain('for="delete_password"');
+  });
+
+  it("speaks English with the interface", () => {
+    setLocale("en", { persist: false });
+    const html = dialog({ password: true, providers: [] });
+    expect(html).toContain(">Deactivate your account?</h2>");
+    expect(html).toMatch(/<button type="submit"[^>]*>Deactivate<\/button>/);
   });
 });

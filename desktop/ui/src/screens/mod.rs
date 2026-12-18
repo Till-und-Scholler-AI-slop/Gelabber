@@ -27,6 +27,7 @@ pub enum ScreenState {
     VerifyEmail(auth::verify_email::State),
     Invite(auth::invite::State),
     SignInName(auth::sign_in_name::State),
+    SignInCode(auth::sign_in_code::State),
 }
 
 impl ScreenState {
@@ -48,6 +49,9 @@ impl ScreenState {
             Route::Invite(code) => Self::Invite(auth::invite::State::new(code)),
             Route::SignInName => {
                 Self::SignInName(auth::sign_in_name::State::new(&location.fragment))
+            }
+            Route::SignInCode => {
+                Self::SignInCode(auth::sign_in_code::State::new(&location.fragment))
             }
             _ => Self::None,
         }
@@ -84,6 +88,7 @@ fn page(ui: &mut Ui, app: &mut AppCtx, state: &mut ScreenState) -> bool {
         ScreenState::VerifyEmail(s) => auth::verify_email::show(ui, app, s),
         ScreenState::Invite(s) => auth::invite::show(ui, app, s),
         ScreenState::SignInName(s) => auth::sign_in_name::show(ui, app, s),
+        ScreenState::SignInCode(s) => auth::sign_in_code::show(ui, app, s),
         ScreenState::None => match app.nav.route() {
             Route::NotFound(_) => auth::not_found::show(ui, app),
             // Only for an operator: everyone else meets "not found", as on

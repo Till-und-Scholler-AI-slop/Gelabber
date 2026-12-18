@@ -72,6 +72,7 @@ describe("what the server hands over", () => {
   it("fails a single answer that is not whole", () => {
     vi.spyOn(console, "warn").mockImplementation(() => {});
     const detail = {
+      default_notify_level: "all",
       id: "s1",
       name: "Wohnzimmer",
       owner_id: "u1",
@@ -98,6 +99,8 @@ describe("what the server hands over", () => {
         id: "u1",
         email: "ada@example.test",
         name: "Ada",
+        username: "ada",
+        username_chosen: true,
         avatar_url: null,
         created_at: "2026-01-01T00:00:00Z",
       }),
@@ -234,6 +237,7 @@ describe("everything a server sends, filled in", () => {
 
   it("takes a server detail with roles, a limited channel and full members", () => {
     const full = {
+      default_notify_level: "all",
       id: "s1",
       name: "Wohnzimmer",
       owner_id: "u1",
@@ -270,6 +274,7 @@ describe("everything a server sends, filled in", () => {
         {
           user_id: "u2",
           name: "Bea",
+          username: "bea",
           avatar_url: "/api/avatars/u2",
           joined_at: "2026-01-02T00:00:00Z",
           status_text: "Im Urlaub",
@@ -308,6 +313,7 @@ describe("everything a server sends, filled in", () => {
         latest_order: 44,
         unread_count: 3,
         mention_count: 1,
+        suppress_everyone: false,
         level: "mentions",
         muted: true,
         muted_until: "2026-11-28T08:00:00Z",
@@ -318,6 +324,8 @@ describe("everything a server sends, filled in", () => {
         id: "u1",
         email: "ada@example.test",
         name: "Ada",
+        username: "ada",
+        username_chosen: true,
         avatar_url: "/api/avatars/u1",
         created_at: "2026-01-01T00:00:00Z",
         bio: "Hallo",

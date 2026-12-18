@@ -266,7 +266,7 @@ async fn notify(
          LEFT JOIN notification_settings ss ON ss.user_id=a.id
            AND ss.scope_kind='server' AND ss.scope_id=c.server_id
          WHERE m.id=$1 AND a.id<>r.id
-           AND a.deleted_at IS NULL AND a.disabled_at IS NULL
+           AND a.deleted_at IS NULL AND a.disabled_at IS NULL AND a.deactivated_at IS NULL
            AND (a.reaction_notices='all' OR (a.reaction_notices='dms' AND c.kind='dm'))
            AND NOT EXISTS (SELECT 1 FROM user_blocks b
                            WHERE b.blocker_id=a.id AND b.blocked_id=r.id)
@@ -306,6 +306,7 @@ async fn notify(
             id: reactor,
             name: heard.name,
             avatar_url: heard.avatar_url,
+            deleted: false,
         },
         others: heard.others,
         excerpt: crate::push::excerpt(state, message, heard.server, heard.locale).await?,

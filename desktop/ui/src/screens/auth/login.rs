@@ -1,14 +1,15 @@
 //! `/login` (pages/LoginPage.tsx).
 
 use egui::{Sense, Ui, Vec2};
-use gelabber_client::{ApiError, OidcPurpose, OidcStart};
+use gelabber_client::{ApiError, OidcPurpose, OidcStart, Restore};
 use gelabber_i18n::auth;
 use reqwest::Method;
 use serde_json::{Value, json};
 
 use super::{
-    RESEND_COOLDOWN_S, Request, banner, fail, focus_invalid, invite_banner, layout, oidc,
-    oidc_error_line, seconds_left, sign_in_error, submit_after,
+    RESEND_COOLDOWN_S, Request, SignInRequest, banner, device_sign_in, fail, focus_invalid,
+    invite_banner, layout, oidc, oidc_error_line, restore, seconds_left,
+    sign_in_code::after_sign_in, sign_in_error, submit_after,
 };
 use crate::app::{AppCtx, is_invite_redirect, with_query};
 use crate::rules::{Failure, FormErrors, failure_message, field_message, validate_email};
@@ -22,12 +23,26 @@ pub struct State {
     pub email: String,
     pub password: String,
     pub errors: FormErrors,
-    request: Request,
+    request: SignInRequest,
     /// "Über Google anmelden" and its flow through the system browser.
     pub provider: oidc::ProviderSignIn,
     /// Why the last sign-in on this page was refused, for the help.
     refusal: Option<String>,
     help: Help,
+    /// The sign-in a deactivated account's refusal holds back while the
+    /// page asks whether to restore it (GEL-287), with the refusal.
+    restore: Option<(Resubmit, restore::Refused)>,
+    /// The instance's accounts still signed in here (GEL-281), read once.
+    accounts: Option<crate::platform::accounts::Accounts>,
+    /// "Mit anderem Gerät anmelden" while its code shows (GEL-266).
+    device: Option<device_sign_in::DeviceSignIn>,
+}
+
+/// What "Konto wiederherstellen" sends again, with `restore`.
+enum Resubmit {
+    /// The form's address and password.
+    Password,
+    Provider(oidc::Restart),
 }
 
 impl State {
@@ -84,10 +99,13 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx, s: &mut State) {
     let redirect = app.nav.location().redirect();
     if let Some(result) = poll(&mut s.request) {
         match result {
-            Ok(session) => {
-                app.session.adopt(&session);
-                app.nav.replace(redirect.as_deref().unwrap_or("/"));
+            Ok(sign_in) => {
+                after_sign_in(app, sign_in, redirect.as_deref());
                 return;
+            }
+            // The form stays as it was; the page asks first.
+            Err(error) if let Some(refused) = restore::refused(&error) => {
+                s.restore = Some((Resubmit::Password, refused));
             }
             Err(error) => {
                 let code = Failure::from_api(&error).code;
@@ -100,6 +118,13 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx, s: &mut State) {
             }
         }
     }
+    if let Some(device) = &mut s.device {
+        match device_sign_in::show(ui, app, device, redirect.as_deref()) {
+            device_sign_in::Next::Stay | device_sign_in::Next::SignedIn => {}
+            device_sign_in::Next::Close => s.device = None,
+        }
+        return;
+    }
     if s.provider.poll(ui, app, &mut s.errors, &ORDER) {
         if let Some(email) = s.provider.take_address() {
             // Already at this refusal's address: the page shows it again.
@@ -111,24 +136,47 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx, s: &mut State) {
     if let Some(code) = s.provider.take_refusal() {
         s.refusal = Some(code);
     }
+    if let Some((restart, refused)) = s.provider.take_deactivated() {
+        s.restore = Some((Resubmit::Provider(restart), refused));
+    }
+    if let Some((_, refused)) = s.restore {
+        match restore::dialog(ui.ctx(), refused) {
+            Some(restore::Answer::Restore) => match s.restore.take() {
+                Some((Resubmit::Password, _)) => sign_in(app, s, Restore::Yes),
+                Some((Resubmit::Provider(restart), _)) => {
+                    s.provider.restart(ui.ctx(), app.client, restart);
+                }
+                None => {}
+            },
+            Some(restore::Answer::Cancel) => s.restore = None,
+            None => {}
+        }
+    }
     let help = help_reason(
         s.refusal.as_deref(),
         app.nav.location().query("oidc_error"),
         app.account_mail,
     );
     let invited = is_invite_redirect(redirect.as_deref());
-    let reason = app.nav.location().query("reason");
-    let ended = reason.and_then(session_end_notice);
+    let location = app.nav.location();
+    let ended = location
+        .query("reason")
+        .and_then(|reason| session_end_notice(reason, location.query("until")));
     let pending = s.request.is_some();
+    let accounts = s
+        .accounts
+        .get_or_insert_with(|| crate::platform::accounts::load(&crate::app::origin(app.client)))
+        .clone();
 
     layout::frame(ui, app, "login", |ui, app| {
         if invited {
             invite_banner(ui);
         }
-        if let Some(notice) = ended {
+        if let Some(notice) = &ended {
             banner(ui, notice, false);
         }
         layout::heading(ui, auth::login_title());
+        signed_in_accounts(ui, &accounts);
         let register = with_query(
             "/register",
             &[("redirect", redirect.as_deref().unwrap_or(""))],
@@ -206,23 +254,54 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx, s: &mut State) {
             }
             s.refusal = None;
             if fields.is_empty() {
-                s.errors = FormErrors::default();
-                // The password goes first; the browser's sign-in is dropped.
-                s.provider.cancel();
-                let http = app.client.http().clone();
-                let (email, password) = (s.email.clone(), s.password.clone());
-                s.request = Some(Pending::spawn(app.client, async move {
-                    http.login(&email, &password).await
-                }));
+                sign_in(app, s, Restore::No);
             } else {
                 s.errors.set_fields(fields);
             }
         }
         focus_invalid(ui, &mut s.errors);
+        ui.add_space(space::S3);
+        if super::wide_button(ui, auth::device_sign_in(), false) {
+            // A sign-in in the browser gives way.
+            s.provider.cancel();
+            s.device = Some(device_sign_in::DeviceSignIn::open(app));
+        }
 
         ui.add_space(space::S5);
         recovery(ui, app, &s.email);
     });
+}
+
+/// Signs in with the form's address and password.
+fn sign_in(app: &AppCtx, s: &mut State, restore: Restore) {
+    s.errors = FormErrors::default();
+    // The password goes first; the browser's sign-in is dropped.
+    s.provider.cancel();
+    let http = app.client.http().clone();
+    let (email, password) = (s.email.clone(), s.password.clone());
+    s.request = Some(Pending::spawn(app.client, async move {
+        http.login(&email, &password, restore).await
+    }));
+}
+
+/// The accounts of this instance still signed in here (GEL-281), each a
+/// click away, then "oder" before the sign-in of another.
+fn signed_in_accounts(ui: &mut Ui, accounts: &crate::platform::accounts::Accounts) {
+    use gelabber_i18n::shell;
+    if accounts.is_empty() {
+        return;
+    }
+    layout::message_lead(ui, shell::accounts_signed_in());
+    for account in accounts.others(None) {
+        ui.add_space(space::S3);
+        let label = shell::accounts_continue_as(&account.name);
+        if ui.add(Button::new(&label).large().fill()).clicked() {
+            crate::app::change_account(ui.ctx(), crate::app::AccountChange::Switch(account.id));
+        }
+    }
+    ui.add_space(space::S5);
+    layout::divider(ui);
+    ui.add_space(space::S3);
 }
 
 /// `.auth-confirm-help`: what to do, the button that mails a new link
@@ -319,23 +398,7 @@ fn recovery(ui: &mut Ui, app: &mut AppCtx, email: &str) {
     let style = text::META.size(13.0);
     match app.account_mail {
         Some(true) => {
-            let block = text::Rich::new(style)
-                .push(
-                    auth::page_forgot_password(),
-                    style.weight(500.0),
-                    theme.c.accent_text,
-                )
-                .layout(ui);
-            let top_left = ui.cursor().min;
-            layout::show_block(ui, &block);
-            if layout::paragraph_link(
-                ui,
-                &block,
-                top_left,
-                0,
-                style.weight(500.0),
-                auth::page_forgot_password(),
-            ) {
+            if layout::recovery_link(ui, auth::page_forgot_password()) {
                 let typed = email.trim();
                 app.nav
                     .navigate(&with_query("/forgot-password", &[("email", typed)]));
@@ -366,13 +429,27 @@ pub fn errors_after(error: &ApiError) -> FormErrors {
 
 /// The sign-in page's notice for `reason=`: why the session ended (GEL-83),
 /// as on the web's login page.
-fn session_end_notice(reason: &str) -> Option<&'static str> {
-    Some(match reason {
+/// `until`: the end of a deletion's grace period (GEL-291), as
+/// `reason=deleted&until=<RFC 3339>` names it.
+fn session_end_notice(reason: &str, until: Option<&str>) -> Option<String> {
+    let due = until
+        .and_then(|at| chrono::DateTime::parse_from_rfc3339(at).ok())
+        .map(|at| at.to_utc());
+    if let ("deleted", Some(due)) = (reason, due) {
+        return Some(auth::login_account_deletion_due(&crate::rules::format_day(
+            due,
+        )));
+    }
+    let notice = match reason {
         "expired" => auth::login_session_expired(),
         "signed_out" => auth::login_signed_out(),
         "password_changed" => auth::login_password_changed(),
         "disabled" => auth::login_account_disabled(),
         "deleted" => auth::login_account_deleted(),
+        "deactivated" => auth::login_account_deactivated(),
+        // The desktop app's own: a waiting account's session ended (GEL-281).
+        "account_gone" => gelabber_i18n::shell::accounts_gone(),
         _ => return None,
-    })
+    };
+    Some(notice.to_owned())
 }

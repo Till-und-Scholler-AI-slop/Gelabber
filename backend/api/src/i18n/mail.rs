@@ -76,7 +76,15 @@ fn german(mail: &Mail, base: &str, instance: &str) -> (String, String) {
                  Einstellungen → Sicherheit und ändere dein Passwort.\n"
             ),
         ),
-        Mail::AccountDeleted => super::account::account_deleted(Locale::De, instance),
+        Mail::NewSignIn { client, os, at } => {
+            super::account::new_sign_in(Locale::De, base, instance, *client, *os, *at)
+        }
+        Mail::AccountDeleted { kept_messages } => {
+            super::account::account_deleted(Locale::De, instance, *kept_messages)
+        }
+        Mail::AccountDeletionScheduled { due } => {
+            super::account::deletion_scheduled(Locale::De, base, instance, *due)
+        }
         Mail::ExportReady { expires_at } => {
             super::account::export_ready(Locale::De, base, instance, *expires_at)
         }
@@ -163,6 +171,40 @@ fn german(mail: &Mail, base: &str, instance: &str) -> (String, String) {
             base,
             instance,
         ),
+        Mail::ConfirmEmailChange { token } => {
+            super::email::confirm_change(Locale::De, base, instance, token)
+        }
+        Mail::EmailInUse => super::email::in_use(Locale::De, base, instance),
+        Mail::EmailChanged {
+            masked_new,
+            contact,
+        } => super::email::changed(Locale::De, base, instance, masked_new, contact.as_ref()),
+        Mail::TwoFactorDisabled => (
+            "Die Anmeldung mit Code ist aus".to_owned(),
+            format!(
+                "Hallo,\n\n\
+                 ein Betreiber von {instance} hat für dein Gelabber-Konto die \
+                 Anmeldung mit der Authenticator-App abgeschaltet. Für die \
+                 Anmeldung reicht jetzt der erste Schritt, also dein Passwort \
+                 oder dein Anbieter. Deine bisherigen Wiederherstellungscodes \
+                 gelten nicht mehr.\n\n\
+                 Wieder einrichten: {base}/settings/security\n\n\
+                 Hast du nicht darum gebeten? Dann ändere dein Passwort und \
+                 melde dich bei den Betreibern.\n"
+            ),
+        ),
+        Mail::PasskeyAdded => (
+            "Neuer Passkey für dein Gelabber-Konto".to_owned(),
+            format!(
+                "Hallo,\n\n\
+                 für dein Gelabber-Konto auf {instance} wurde ein Passkey \
+                 hinzugefügt. Mit ihm kannst du dich jetzt ohne Passwort \
+                 anmelden.\n\n\
+                 Anmeldung verwalten: {base}/settings/security\n\n\
+                 Warst du das nicht? Dann melde dich an, entferne den Passkey \
+                 unter Einstellungen → Sicherheit und ändere dein Passwort.\n"
+            ),
+        ),
     }
 }
 
@@ -228,7 +270,15 @@ fn english(mail: &Mail, base: &str, instance: &str) -> (String, String) {
                  Settings → Security and change your password.\n"
             ),
         ),
-        Mail::AccountDeleted => super::account::account_deleted(Locale::En, instance),
+        Mail::NewSignIn { client, os, at } => {
+            super::account::new_sign_in(Locale::En, base, instance, *client, *os, *at)
+        }
+        Mail::AccountDeleted { kept_messages } => {
+            super::account::account_deleted(Locale::En, instance, *kept_messages)
+        }
+        Mail::AccountDeletionScheduled { due } => {
+            super::account::deletion_scheduled(Locale::En, base, instance, *due)
+        }
         Mail::ExportReady { expires_at } => {
             super::account::export_ready(Locale::En, base, instance, *expires_at)
         }
@@ -315,6 +365,38 @@ fn english(mail: &Mail, base: &str, instance: &str) -> (String, String) {
             base,
             instance,
         ),
+        Mail::ConfirmEmailChange { token } => {
+            super::email::confirm_change(Locale::En, base, instance, token)
+        }
+        Mail::EmailInUse => super::email::in_use(Locale::En, base, instance),
+        Mail::EmailChanged {
+            masked_new,
+            contact,
+        } => super::email::changed(Locale::En, base, instance, masked_new, contact.as_ref()),
+        Mail::TwoFactorDisabled => (
+            "Sign-in with a code is off".to_owned(),
+            format!(
+                "Hi,\n\n\
+                 An operator of {instance} turned off sign-in with the \
+                 authenticator app for your Gelabber account. The first step, \
+                 your password or your provider, is now enough to sign in. Your \
+                 recovery codes no longer work.\n\n\
+                 Set it up again: {base}/settings/security\n\n\
+                 Didn't ask for this? Then change your password and contact the \
+                 operators.\n"
+            ),
+        ),
+        Mail::PasskeyAdded => (
+            "A new passkey for your Gelabber account".to_owned(),
+            format!(
+                "Hi,\n\n\
+                 A passkey was added to your Gelabber account on {instance}. \
+                 It can now sign you in without a password.\n\n\
+                 Manage sign-in: {base}/settings/security\n\n\
+                 Wasn't you? Then sign in, remove the passkey under \
+                 Settings → Security and change your password.\n"
+            ),
+        ),
     }
 }
 
@@ -327,7 +409,7 @@ mod tests {
     /// the instance, not by way of a link.
     const INSTANCE: &str = "gelabber.example.net";
 
-    fn mails() -> [Mail; 19] {
+    fn mails() -> [Mail; 26] {
         let notice = crate::mail::MeasureNotice {
             reason: "Spam".into(),
             until: None,
@@ -350,6 +432,11 @@ mod tests {
             Mail::ProviderConnected {
                 provider_name: "Google".into(),
             },
+            Mail::NewSignIn {
+                client: crate::auth::device::DeviceClient::Firefox,
+                os: crate::auth::device::DeviceOs::Windows,
+                at: chrono::Utc::now(),
+            },
             Mail::FeedbackConfirm {
                 link: format!("{BASE}/api/public/feedback/confirm?token=abc"),
             },
@@ -362,6 +449,9 @@ mod tests {
             },
             Mail::RetentionWarning {
                 delete_on: chrono::NaiveDate::from_ymd_opt(2027, 3, 1).unwrap(),
+            },
+            Mail::AccountDeletionScheduled {
+                due: chrono::Utc::now(),
             },
             Mail::FeedbackAnswered,
             Mail::FeedbackReply {
@@ -404,6 +494,18 @@ mod tests {
                 notice: notice.clone(),
             },
             Mail::AccountDisabled { notice },
+            Mail::TwoFactorDisabled,
+            Mail::ConfirmEmailChange {
+                token: "abc".into(),
+            },
+            Mail::EmailInUse,
+            Mail::EmailChanged {
+                masked_new: "n•••@example.org".into(),
+                contact: Some(crate::config::OperatorContact::Web(format!(
+                    "{BASE}/kontakt"
+                ))),
+            },
+            Mail::PasskeyAdded,
         ]
     }
 

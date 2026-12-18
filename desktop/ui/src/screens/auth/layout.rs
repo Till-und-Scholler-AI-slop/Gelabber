@@ -385,7 +385,7 @@ fn backdrop(ui: &Ui, artwork: Option<&egui::TextureHandle>, screen: Rect) {
     let theme = Theme::of(ui.ctx());
     let painter = ui.painter();
     if let Some(texture) = artwork {
-        let uv = images::cover_uv(texture.size_vec2(), screen.size());
+        let uv = images::cover_uv(texture.resolution_vec2(), screen.size());
         painter.image(texture.id(), screen, uv, Color32::from_white_alpha(46));
     }
     painter.add(vignette(screen, theme.c.bg));
@@ -547,6 +547,18 @@ pub fn show_block(ui: &mut Ui, block: &Block) {
     block.paint(ui.painter(), rect.min);
 }
 
+/// The link of `.auth-recovery`, 13px under a form.
+pub fn recovery_link(ui: &mut Ui, label: &str) -> bool {
+    let theme = Theme::of(ui.ctx());
+    let style = text::META.size(13.0);
+    let block = text::Rich::new(style)
+        .push(label, style.weight(500.0), theme.c.accent_text)
+        .layout(ui);
+    let top_left = ui.cursor().min;
+    show_block(ui, &block);
+    paragraph_link(ui, &block, top_left, 0, style.weight(500.0), label)
+}
+
 /// A standalone link on its own line (`.auth-link self-start`).
 pub fn link_line(ui: &mut Ui, label: &str) -> bool {
     links_line(ui, &[label]).is_some()
@@ -614,7 +626,12 @@ fn google_mark(ctx: &egui::Context, size: f32) -> Option<egui::TextureHandle> {
     if let Some(texture) = ctx.data(|d| d.get_temp::<egui::TextureHandle>(id)) {
         return Some(texture);
     }
-    let tree = usvg::Tree::from_data(GOOGLE_MARK, &usvg::Options::default()).ok()?;
+    let tree = usvg::Tree::from_data(
+        GOOGLE_MARK,
+        &usvg::Options::default(),
+        &usvg::Resolvers::default(),
+    )
+    .ok()?;
     let mut pixmap = tiny_skia::Pixmap::new(px, px)?;
     let scale = px as f32 / 48.0;
     resvg::render(

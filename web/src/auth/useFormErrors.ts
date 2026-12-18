@@ -36,10 +36,21 @@ export function focusFirstInvalid(root: ParentNode | null | undefined): void {
   root?.querySelector<HTMLElement>('[aria-invalid="true"]')?.focus();
 }
 
+/** How long to wait, from two minutes on in minutes: five wrong two-factor
+ * codes block for a quarter of an hour (GEL-258). */
+function waitMessage(seconds: number): string {
+  return seconds < 120
+    ? translate(auth, "form.rateLimited", { count: seconds })
+    : translate(auth, "form.rateLimitedMinutes", {
+        count: Math.ceil(seconds / 60),
+      });
+}
+
 /**
  * Inline error state for a form: per-field messages plus one form-level
  * message. `fromError` maps an `ApiError` (or anything thrown) onto it.
  * With `form`, focus moves to the first invalid field once errors render.
+ * The limit on username changes is an error of that field.
  * A rate limit with a known wait starts `cooldown`, the seconds until the
  * form may be sent again.
  */
@@ -78,13 +89,16 @@ export function useFormErrors(form?: RefObject<HTMLFormElement | null>) {
           const seconds = Math.ceil(error.retryAfter);
           startCooldown(seconds);
           setErrors({
-            form: translate(auth, "form.rateLimited", { count: seconds }),
+            form: waitMessage(seconds),
             fields: {},
             reference: null,
           });
           return;
         }
-        const fields = fieldMessages(error.fields);
+        const fields =
+          error.code === "username_change_limit"
+            ? { username: apiErrorMessage(error) }
+            : fieldMessages(error.fields);
         const hasFieldErrors = Object.keys(fields).length > 0;
         setErrors({
           form: hasFieldErrors ? fieldSummary(fields) : apiErrorMessage(error),
@@ -106,5 +120,13 @@ export function useFormErrors(form?: RefObject<HTMLFormElement | null>) {
     [focusInvalid, startCooldown],
   );
 
-  return { errors, clear, clearField, setFields, fromError, cooldown };
+  /** A form-level message of the form's own, such as a closed passkey
+   * prompt (GEL-262). */
+  const setForm = useCallback(
+    (message: string) =>
+      setErrors({ form: message, fields: {}, reference: null }),
+    [],
+  );
+
+  return { errors, clear, clearField, setFields, setForm, fromError, cooldown };
 }

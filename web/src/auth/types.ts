@@ -23,6 +23,10 @@ export type User = ProfileCard & {
   id: string;
   email: string;
   name: string;
+  /** Unique, without the `@` it is shown with (GEL-269). */
+  username: string;
+  /** `false`: generated; its owner is asked once to pick or keep it. */
+  username_chosen: boolean;
   avatar_url: string | null;
   created_at: string;
   /** The account's language: the interface, push texts and mail. */
@@ -33,8 +37,11 @@ export type User = ProfileCard & {
 export type PublicProfile = ProfileCard & {
   id: string;
   name: string;
+  username: string;
   avatar_url: string | null;
   created_at: string;
+  /** Its owner deactivated the account (GEL-287); absent before v0.22. */
+  deactivated?: boolean;
 };
 
 export type SessionResponse = {
@@ -43,6 +50,21 @@ export type SessionResponse = {
   /** An instance operator, who may open "Betrieb" (v0.10). */
   operator?: boolean;
 };
+
+/**
+ * What a sign-in answers for an account with two-factor sign-in (GEL-258):
+ * nobody is signed in until `ticket` is sent with a code.
+ */
+export type CodeRequired = {
+  mfa_required: true;
+  ticket: string;
+  /** The account has a passkey, which may stand in for the code (GEL-262).
+   * Absent from a server before v0.22, remove in v0.23. */
+  passkey?: boolean;
+};
+
+/** What a sign-in comes to: the account, or the step that asks for a code. */
+export type SignInResult = User | CodeRequired;
 
 /**
  * `POST /api/auth/register` while the server sends account mail: nobody is
@@ -60,6 +82,8 @@ export type LogoutResponse = {
 
 export type ProfilePatch = {
   name?: string;
+  username?: string;
+  username_chosen?: true;
   /** Empty string clears the avatar. */
   avatar_url?: string;
   /** Empty strings clear the card fields below. */
@@ -90,6 +114,43 @@ export type SignInMethods = {
     configured: boolean;
     connected: { email: string; since: string } | null;
   })[];
+  /** Two-factor sign-in (GEL-258). Absent from a server before v0.22,
+   * remove in v0.23. */
+  two_factor?: {
+    /** Whether the server can set it up. */
+    available: boolean;
+    /** When it was turned on; `null` while it is off. */
+    since: string | null;
+    recovery_codes_left: number;
+  };
+  /** Passkeys and security keys (GEL-262). Absent from a server before
+   * v0.22, remove in v0.23. */
+  passkeys?: {
+    /** Whether the server can use them (it knows its public address). */
+    available: boolean;
+    /** Oldest first. */
+    registered: Passkey[];
+  };
+};
+
+/** A passkey or security key the account signs in with (GEL-262). */
+export type Passkey = {
+  id: string;
+  name: string;
+  created_at: string;
+  last_used_at: string | null;
+};
+
+/** The confirmation a passkey change asks for (GEL-262): a code of the
+ * authenticator app while two-factor sign-in is on, else the password. */
+export type StepUp = { current_password?: string; code?: string };
+
+/** `POST /api/auth/totp/setup`: what the authenticator app needs. */
+export type AuthenticatorSetup = {
+  /** Base32, for typing into the app. */
+  secret: string;
+  /** The `otpauth://` address the QR code holds. */
+  uri: string;
 };
 
 /** `POST /api/auth/oidc/{provider}/start`, web variant. */
@@ -101,6 +162,8 @@ export type OidcStartBody = {
   current_password?: string;
   /** A beta invitation's code, which admits a new account. */
   invitation?: string;
+  /** Restores a deactivated account by signing in (GEL-287). */
+  restore?: true;
 };
 
 /** `POST /api/auth/oidc/pending`: a first sign-in waiting for its name. */
@@ -111,9 +174,11 @@ export type OidcPending = {
   name: string | null;
 };
 
-/** `POST /api/auth/oidc/complete`: the new account, signed in. */
-export type OidcCompleteResponse = SessionResponse & {
-  user: User;
+/** `POST /api/auth/oidc/complete`: the new account, signed in, or the code
+ * of the account the sign-in turned out to belong to. */
+export type OidcCompleteResponse = (
+  (SessionResponse & { user: User }) | CodeRequired
+) & {
   /** Where the sign-in was headed, e.g. an invite. */
   redirect: string | null;
 };

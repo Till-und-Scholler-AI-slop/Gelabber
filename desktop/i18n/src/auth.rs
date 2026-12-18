@@ -47,7 +47,9 @@ crate::strings! {
     field_label_email = "E-Mail-Adresse" | "Email address";
     field_label_password = "Passwort" | "Password";
     field_label_current_password = "Aktuelles Passwort" | "Current password";
+    field_label_code = "Code" | "Code";
     field_label_name = "Name" | "Name";
+    field_label_username = "Benutzername" | "Username";
     field_label_avatar_url = "Avatar-URL" | "Avatar URL";
     field_label_bio = "Über mich" | "About me";
     field_label_pronouns = "Pronomen" | "Pronouns";
@@ -99,6 +101,14 @@ crate::strings! {
     field_error_taken = "Diese E-Mail-Adresse ist schon registriert."
         | "This email address is already registered.";
     field_error_wrong = "Das Passwort stimmt nicht." | "The password is wrong.";
+    field_error_code_wrong = "Der Code stimmt nicht." | "The code is wrong.";
+    field_error_code_used = "Diesen Code hast du schon benutzt. Warte auf den nächsten."
+        | "You have already used this code. Wait for the next one.";
+    // The code of a device waiting for approval (GEL-266).
+    field_error_device_code_invalid = "Ein Code hat 8 Zeichen, zum Beispiel ABCD-2345."
+        | "A code has 8 characters, for example ABCD-2345.";
+    field_error_device_code_wrong = "Diesen Code gibt es nicht oder er ist abgelaufen."
+        | "This code does not exist or has expired.";
     field_error_stale = "Dein Bild wurde inzwischen woanders geändert. Lade die Seite neu."
         | "Your image was changed somewhere else in the meantime. Reload the page.";
     field_error_exclusive = "Ein GIF wird ohne Text und Anhang gesendet."
@@ -108,6 +118,9 @@ crate::strings! {
     field_error_not_editable = "Ein GIF lässt sich nicht bearbeiten." | "A GIF can’t be edited.";
     field_error_email_invalid = "Das sieht nicht wie eine E-Mail-Adresse aus."
         | "That doesn’t look like an email address.";
+    /// A new address that is the account's own already (GEL-273).
+    field_error_email_unchanged = "Das ist schon deine E-Mail-Adresse."
+        | "That is already your email address.";
     field_error_avatar_url_invalid = "Bitte eine vollständige https-URL angeben."
         | "Please enter a full https URL.";
     field_error_color_invalid = "Bitte eine Farbe im Format #rrggbb wählen."
@@ -166,6 +179,17 @@ crate::strings! {
     login_account_disabled = "Dein Konto wurde vom Betreiber gesperrt."
         | "The operator has disabled your account.";
     login_account_deleted = "Dein Konto wurde gelöscht." | "Your account has been deleted.";
+    login_account_deactivated = "Dein Konto ist deaktiviert. Melde dich an, um es wiederherzustellen."
+        | "Your account is deactivated. Sign in to restore it.";
+    /// A sign-in of a deactivated account asks first (GEL-287).
+    restore_title = "Dein Konto ist deaktiviert" | "Your account is deactivated";
+    restore_lead = "Stelle es wieder her, um Gelabber weiter zu nutzen. Danach ist alles wie vorher."
+        | "Restore it to use Gelabber again. Everything will be as before.";
+    restore_submit = "Konto wiederherstellen" | "Restore account";
+    restore_cancel = "Abbrechen" | "Cancel";
+    /// The same question for an account its owner deleted, while its
+    /// grace period runs (GEL-291).
+    restore_deletion_title = "Dein Konto wird gelöscht" | "Your account is scheduled for deletion";
     login_title = "Anmelden" | "Sign in";
     login_new_here = "Neu bei Gelabber?" | "New to Gelabber?";
     login_create_account = "Konto anlegen" | "Create account";
@@ -189,6 +213,8 @@ crate::strings! {
     register_have_account = "Schon registriert?" | "Already registered?";
     register_sign_in = "Anmelden" | "Sign in";
     register_name_hint = "Für andere sichtbar." | "Visible to others.";
+    register_username_hint = "Andere finden dich damit, zum Beispiel als @lena."
+        | "Others find you by it, for example as @lena.";
     register_submit = "Registrieren" | "Register";
     register_submitting = "Konto wird angelegt…" | "Creating account…";
     register_mail_sent = "Bestätigungslink an <b>{email}</b> gesendet. Er gilt 24 Stunden."
@@ -282,10 +308,18 @@ crate::strings! {
         | "Set a password first, or you won’t be able to sign in any more.";
     error_reauth_required = "Bitte bestätige zuerst, dass du es bist, und melde dich noch einmal an."
         | "Please confirm it’s you first by signing in again.";
+    error_two_factor_on = "Die Authenticator-App ist schon eingerichtet."
+        | "The authenticator app is already set up.";
     error_oidc_wrong_origin = "Die Anmeldung über einen Anbieter geht nur unter der eingerichteten Adresse dieses Gelabber-Servers. Öffne Gelabber dort und versuche es noch einmal."
         | "Signing in through a provider only works at this Gelabber server’s configured address. Open Gelabber there and try again.";
     error_session_changed = "Inzwischen ist hier ein anderes Konto angemeldet. Bitte noch einmal versuchen."
         | "Another account has signed in here in the meantime. Please try again.";
+    error_passkey_rejected = "Dieser Passkey gehört zu keinem Konto hier oder wurde entfernt."
+        | "This passkey belongs to no account here or was removed.";
+    error_last_sign_in_method = "Das ist deine letzte Möglichkeit, dich anzumelden. Lege zuerst ein Passwort fest oder füge einen weiteren Passkey hinzu."
+        | "This is your last way to sign in. Set a password or add another passkey first.";
+    error_passkey_limit = "Du hast schon 20 Passkeys. Entferne zuerst einen."
+        | "You already have 20 passkeys. Remove one first.";
     oidc_error_cancelled = "Anmeldung abgebrochen." | "Sign-in cancelled.";
     oidc_error_expired = "Die Anmeldung ist abgelaufen oder wurde in einem anderen Browser gestartet. Bitte noch einmal versuchen."
         | "The sign-in expired or was started in another browser. Please try again.";
@@ -299,6 +333,10 @@ crate::strings! {
     error_invitation_invalid = "Diese Einladung ist unbekannt, abgelaufen oder schon benutzt."
         | "This invitation is unknown, expired or already used.";
     error_account_disabled = "Dieses Konto ist gesperrt." | "This account has been disabled.";
+    error_account_deactivated = "Dieses Konto ist deaktiviert." | "This account is deactivated.";
+    error_user_deactivated = "Dieses Konto ist deaktiviert." | "This account is deactivated.";
+    /// Writing into the DM of a deleted account (GEL-291).
+    error_peer_deleted = "Dieses Konto wurde gelöscht." | "This account was deleted.";
     error_server_blocked = "Dieser Server wurde vom Betreiber gesperrt."
         | "This server has been blocked by the operator.";
     /// A write, reaction or voice join during one's own timeout (GEL-113)
@@ -375,6 +413,24 @@ crate::strings! {
     field_error_friend_code_unknown = "Zu diesem Code gibt es kein Konto. Prüf, ob er stimmt."
         | "No account has this code. Check that it is right.";
 
+    // Usernames (GEL-269), wherever one is typed: registration, the profile
+    // form, the one-time dialog and "Freund hinzufügen".
+    field_error_username_required = "Gib einen Benutzernamen ein." | "Enter a username.";
+    field_error_username_too_short = "Mindestens 2 Zeichen." | "At least 2 characters.";
+    field_error_username_too_long = "Höchstens 32 Zeichen." | "At most 32 characters.";
+    field_error_username_invalid = "Erlaubt sind a–z, 0–9, _ und . (keine zwei Punkte hintereinander)."
+        | "Use a–z, 0–9, _ and . (no two dots in a row).";
+    field_error_username_taken = "Dieser Benutzername ist vergeben." | "This username is taken.";
+    field_error_username_unknown = "Niemand hat diesen Benutzernamen oder Freundescode."
+        | "Nobody has this username or friend code.";
+    /// `username_change_limit` without the answer's `retry_after`.
+    error_username_change_limit = "Du hast deinen Benutzernamen schon zweimal in 7 Tagen geändert."
+        | "You changed your username twice in 7 days.";
+    // The one-time dialog for an account whose username the server made up.
+    username_prompt_title = "Wähle deinen Benutzernamen" | "Pick your username";
+    username_prompt_text = "Jedes Konto hat jetzt einen eindeutigen Benutzernamen. Andere sehen ihn in deinem Profil und können dich damit als Freund hinzufügen."
+        | "Every account now has a unique username. Others see it on your profile and can add you as a friend with it.";
+
     // Sign-in through a provider on /login and /register (#518): Google's
     // own wording for its button, the divider above the form, and, native
     // only, the card while the system browser has the sign-in.
@@ -382,6 +438,28 @@ crate::strings! {
     oidc_sign_up_with_google = "Über Google registrieren" | "Sign up with Google";
     oidc_or = "oder" | "or";
     oidc_waiting = "Weiter im Browser …" | "Continue in your browser …";
+    // Sign-in with a passkey on /login (GEL-262): the app cannot ask for
+    // one itself, the system browser does.
+    passkey_sign_in = "Mit Passkey anmelden" | "Sign in with a passkey";
+    passkey_waiting = "Melde dich im Browser mit deinem Passkey an."
+        | "Sign in with your passkey in the browser.";
+    // Sign-in by approval from a signed-in device (GEL-266): /login shows a
+    // code and its QR code until another device approves it.
+    device_sign_in = "Mit anderem Gerät anmelden" | "Sign in with another device";
+    device_sign_in_lead = "Öffne auf einem Gerät, auf dem du angemeldet bist, Einstellungen › Sicherheit › Gerät anmelden und gib diesen Code ein."
+        | "On a device where you are signed in, open Settings › Security › Sign in a device and enter this code.";
+    device_sign_in_renewed = "Läuft der Code ab, erscheint von selbst ein neuer."
+        | "A new code appears automatically when this one expires.";
+    device_sign_in_qr = "QR-Code zum Anmelden dieses Geräts" | "QR code to sign in this device";
+    device_sign_in_creating = "Code wird erstellt …" | "Creating a code …";
+    // /sign-in/code: the second step for an account with two-factor sign-in.
+    sign_in_code_title = "Code eingeben" | "Enter code";
+    sign_in_code_lead = "Öffne deine Authenticator-App und gib den Code für Gelabber ein."
+        | "Open your authenticator app and enter the code for Gelabber.";
+    sign_in_code_hint = "Ohne die App geht auch ein Wiederherstellungscode."
+        | "Without the app, a recovery code works too.";
+    sign_in_code_expired = "Seit deiner Anmeldung ist zu viel Zeit vergangen. Melde dich noch einmal an."
+        | "Too much time has passed since you signed in. Sign in again.";
     // /sign-in/name: a first sign-in through a provider picks its name.
     sign_in_name_title = "Name wählen" | "Choose your name";
     sign_in_name_lead = "Dein Konto ist gleich fertig. Wähle den Namen, den andere sehen."
@@ -399,6 +477,27 @@ crate::strings! {
     field_label_invitation = "Einladungscode" | "Invitation code";
     register_invitation_only = "Gelabber ist gerade nur mit Einladung offen."
         | "Gelabber is open by invitation only for now.";
+    // /register and /sign-in/name (GEL-251): the published pages a new
+    // account accepts, split with [`crate::pieces`]; one variant per pair.
+    consent_terms_and_privacy = "Wenn du ein Konto anlegst, akzeptierst du die <terms>Nutzungsbedingungen</terms> und die <privacy>Datenschutzerklärung</privacy>"
+        | "By creating an account you accept the <terms>Terms</terms> and the <privacy>Privacy policy</privacy>";
+    consent_terms = "Wenn du ein Konto anlegst, akzeptierst du die <terms>Nutzungsbedingungen</terms>"
+        | "By creating an account you accept the <terms>Terms</terms>";
+    consent_privacy = "Wenn du ein Konto anlegst, akzeptierst du die <privacy>Datenschutzerklärung</privacy>"
+        | "By creating an account you accept the <privacy>Privacy policy</privacy>";
+    field_error_password_too_common = "Dieses Passwort ist zu verbreitet. Wähle ein anderes."
+        | "This password is too common. Choose another one.";
+    field_error_age_unconfirmed = "Bestätige dein Alter, um ein Konto anzulegen."
+        | "Confirm your age to create an account.";
+}
+
+/// `consent.age`: the box a new account ticks when the instance has a
+/// minimum age (GEL-251).
+pub fn consent_age(age: u8) -> String {
+    match get() {
+        Locale::De => format!("Ich bin mindestens {age} Jahre alt"),
+        Locale::En => format!("I am at least {age} years old"),
+    }
 }
 
 /// `oidc.signInWith`: the button of a provider other than Google.
@@ -503,6 +602,20 @@ pub fn form_rate_limited(count: u64) -> String {
     }
 }
 
+/// `form.rateLimitedMinutes`: [`form_rate_limited`] for a longer wait.
+pub fn form_rate_limited_minutes(count: u64) -> String {
+    match get() {
+        Locale::De => format!(
+            "Zu viele Versuche. Bitte {count} {} warten.",
+            plural(count, "Minute", "Minuten")
+        ),
+        Locale::En => format!(
+            "Too many attempts. Please wait {count} {}.",
+            plural(count, "minute", "minutes")
+        ),
+    }
+}
+
 /// `page.resendIn`: the resend button while it waits.
 pub fn page_resend_in(seconds: u64) -> String {
     match get() {
@@ -578,6 +691,24 @@ pub fn error_friend_request_declined_from(time: &str) -> String {
     }
 }
 
+/// `error.usernameChangeLimit`: `when` the username may change again, "in
+/// 3 Tagen" / "in 3 days" (GEL-269).
+pub fn error_username_change_limit_in(when: &str) -> String {
+    let limit = error_username_change_limit();
+    match get() {
+        Locale::De => format!("{limit} Wieder möglich {when}."),
+        Locale::En => format!("{limit} Possible again {when}."),
+    }
+}
+
+/// The one-time dialog's way out: "@lena.4821 behalten".
+pub fn username_prompt_keep(username: &str) -> String {
+    match get() {
+        Locale::De => format!("@{username} behalten"),
+        Locale::En => format!("Keep @{username}"),
+    }
+}
+
 /// `error.tooManyMentions`: a send or edit over the server's mention
 /// limit (GEL-154); `limit` is the answer's.
 pub fn error_too_many_mentions(limit: u16) -> String {
@@ -597,5 +728,31 @@ pub fn error_join_request_declined_until(date: &str) -> String {
             )
         }
         Locale::En => format!("Your request was not accepted. You can ask again from {date}."),
+    }
+}
+
+/// The restore question of an account whose deletion is due on `date`
+/// (GEL-291).
+pub fn restore_deletion_lead(date: &str) -> String {
+    match get() {
+        Locale::De => format!(
+            "Am {date} wird es endgültig gelöscht. Stelle es vorher wieder her, um Gelabber weiter zu nutzen. Danach ist alles wie vorher."
+        ),
+        Locale::En => format!(
+            "It will be deleted for good on {date}. Restore it before then to use Gelabber again. Everything will be as before."
+        ),
+    }
+}
+
+/// The login page after deleting the account here, while its grace
+/// period runs until `date` (GEL-291).
+pub fn login_account_deletion_due(date: &str) -> String {
+    match get() {
+        Locale::De => format!(
+            "Dein Konto wird am {date} gelöscht. Melde dich bis dahin an, um es wiederherzustellen."
+        ),
+        Locale::En => {
+            format!("Your account will be deleted on {date}. Sign in before then to restore it.")
+        }
     }
 }

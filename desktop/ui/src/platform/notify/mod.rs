@@ -936,10 +936,11 @@ impl Notifier {
                     &state.notification_settings,
                     channel,
                     (!dm).then(|| {
-                        let default = state.server(event.s).map_or(
-                            gelabber_client::NotificationLevel::All,
-                            gelabber_client::Server::default_level,
-                        );
+                        let default = state
+                            .server(event.s)
+                            .map_or(gelabber_client::NotificationLevel::All, |server| {
+                                server.default_notify_level
+                            });
                         (event.s, default)
                     }),
                     cx.server_now,
@@ -1142,7 +1143,7 @@ fn names(state: &State, server: Uuid, channel: Uuid, dm: bool) -> HashMap<String
             names.insert(me.id.to_string(), me.name.clone());
         }
         if let Some(d) = state.dms.iter().find(|d| d.id == channel) {
-            names.insert(d.peer.id.to_string(), d.peer.name.clone());
+            names.insert(d.peer.id.to_string(), d.peer.shown_name().to_owned());
         }
     } else if let Some(detail) = state.server_details.get(&server) {
         names = crate::screens::chat::mentions::server_names(detail);
@@ -1270,6 +1271,7 @@ mod tests {
         serde_json::from_value(json!({
             "id": server, "name": "Runde", "owner_id": Uuid::new_v4(), "icon_url": null,
             "created_at": "2026-10-01T00:00:00Z", "role": "member",
+            "default_notify_level": "all",
             "permissions": [], "blocked": false, "member_permissions": [],
             "roles": [], "categories": [],
             "channels": [{
@@ -1322,6 +1324,7 @@ mod tests {
         let jonas = gelabber_client::FriendPerson {
             id: Uuid::new_v4(),
             name: "Jonas".into(),
+            username: None,
             avatar_url: None,
         };
         let dm = Uuid::new_v4();
@@ -1540,6 +1543,7 @@ mod tests {
                     id: Uuid::new_v4(),
                     name: "Ada".into(),
                     avatar_url: None,
+                    deleted: false,
                 },
                 others,
                 excerpt: "hallo zusammen".into(),
@@ -1614,6 +1618,7 @@ mod tests {
         serde_json::from_value(json!({
             "id": server, "name": "Runde", "owner_id": Uuid::new_v4(), "icon_url": null,
             "created_at": "2026-10-01T00:00:00Z", "role": "member",
+            "default_notify_level": "all",
             "permissions": ["join_voice"], "blocked": false, "member_permissions": ["join_voice"],
             "roles": [], "categories": [],
             "channels": [{
@@ -1661,6 +1666,7 @@ mod tests {
                     id: Uuid::new_v4(),
                     name: "Ada".into(),
                     avatar_url: None,
+                    deleted: false,
                 },
                 others: 0,
                 excerpt: "hallo".into(),
@@ -1765,6 +1771,7 @@ mod tests {
         let jonas = gelabber_client::FriendPerson {
             id: Uuid::new_v4(),
             name: "Jonas".into(),
+            username: None,
             avatar_url: None,
         };
         st.request_arrive(Incoming, RequestKind::Friend, jonas);
@@ -1948,6 +1955,7 @@ mod tests {
         let detail = serde_json::from_value(json!({
             "id": server, "name": "Runde", "owner_id": Uuid::new_v4(), "icon_url": null,
             "created_at": "2026-10-01T00:00:00Z", "role": "member",
+            "default_notify_level": "all",
             "permissions": [], "blocked": false, "member_permissions": [],
             "roles": [], "categories": [],
             "channels": [{
@@ -1987,6 +1995,7 @@ mod tests {
         let detail = serde_json::from_value(json!({
             "id": server, "name": "Runde", "owner_id": Uuid::new_v4(), "icon_url": null,
             "created_at": "2026-10-01T00:00:00Z", "role": "member",
+            "default_notify_level": "all",
             "permissions": [], "blocked": false, "member_permissions": [],
             "roles": [], "categories": [], "channels": [], "members": [],
         }))

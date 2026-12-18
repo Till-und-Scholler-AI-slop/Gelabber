@@ -922,7 +922,7 @@ fn draw_row(
                 egui::epaint::RectShape::filled(tile, corner(theme.radius.lg), Color32::WHITE)
                     .with_texture(
                         texture.id(),
-                        crate::images::cover_uv(texture.size_vec2(), tile.size()),
+                        crate::images::cover_uv(texture.resolution_vec2(), tile.size()),
                     ),
             );
         }

@@ -1,5 +1,6 @@
 //! Sicherheit → "Anmeldung" (pages/SecurityArea.tsx `SignInSection`): the
-//! password row and one row per sign-in provider, as settings action rows
+//! password row, one row per sign-in provider, the passkeys (passkeys.rs)
+//! and the authenticator app (two_factor.rs), as settings action rows
 //! (components/ActionRow.tsx), with their dialogs and confirmations. The
 //! rows keep their own state so the section can move as a whole.
 //!
@@ -12,17 +13,21 @@ use std::collections::HashMap;
 
 use egui::{Rect, Sense, Ui, Vec2, pos2, vec2};
 use gelabber_client::{
-    ApiError, AuthProvider, OidcPurpose, OidcStart, SessionResponse, SignInMethods, SignInProvider,
+    ApiError, AuthProvider, OidcPurpose, OidcStart, SessionResponse, SignIn, SignInMethods,
+    SignInProvider,
 };
 use gelabber_i18n::{common, settings as texts};
 
 use super::controls::{self, Confirm, RowButton, Status, action_row};
+use super::passkeys::{self, PasskeysRow};
 use super::settled;
+use super::two_factor::{self, StepUpCode, TwoFactorRow};
 use crate::app::AppCtx;
 use crate::rules::{
     Failure, FormErrors, error_message, failure_message, field_message, validate_password,
 };
 use crate::screens::auth::oidc::{self, Done, Flow, poll_flow};
+use crate::screens::auth::sign_in_code::after_sign_in;
 use crate::task::{Pending, poll};
 use crate::text::{self, Block};
 use crate::theme::{Theme, corner};
@@ -31,7 +36,7 @@ use crate::widgets::{Button, FormError, Modal, StatusTone, TextField};
 /// Where a provider flow started from Sicherheit comes back to.
 pub const SECURITY_PATH: &str = "/settings/security";
 
-type Request<T> = Option<Pending<Result<T, ApiError>>>;
+pub(super) type Request<T> = Option<Pending<Result<T, ApiError>>>;
 
 /// What a provider flow reported on arrival (`signInFeedback`):
 /// `?connected={provider}` or `?oidc_error={code}`.
@@ -58,6 +63,37 @@ impl Feedback {
     }
 }
 
+/// Applies the fresh sign-in a change asked for ("Mit … bestätigen"): true
+/// when the change goes through now. With two-factor sign-in the code step
+/// comes first, and leads back to Sicherheit.
+pub(super) fn signed_in_afresh(app: &mut AppCtx, done: Done) -> bool {
+    match done {
+        Done::SignedIn(SignIn::Session(session)) => {
+            app.session.adopt(&session);
+            true
+        }
+        Done::SignedIn(code_required) => {
+            after_sign_in(app, code_required, Some(SECURITY_PATH));
+            false
+        }
+        Done::NeedsName { .. } | Done::Linked(_) => false,
+    }
+}
+
+/// "Mit … bestätigen": a sign-in through the browser that comes back to
+/// Sicherheit.
+pub(super) fn confirm_flow(
+    ctx: &egui::Context,
+    app: &AppCtx,
+    provider: Option<&AuthProvider>,
+) -> Option<Flow> {
+    let start = OidcStart {
+        redirect: Some(SECURITY_PATH.to_owned()),
+        ..OidcStart::new(OidcPurpose::SignIn)
+    };
+    provider.map(|provider| Flow::start(ctx, app.client, provider, start))
+}
+
 /// `signInProvider`: the provider a password-less account signs in with.
 pub fn sign_in_provider(methods: &SignInMethods) -> Option<AuthProvider> {
     let connected: Vec<&SignInProvider> = methods
@@ -73,6 +109,18 @@ pub fn sign_in_provider(methods: &SignInMethods) -> Option<AuthProvider> {
             id: p.id.clone(),
             name: p.name.clone(),
         })
+}
+
+/// Whether disconnecting `provider` leaves the account a way to sign in:
+/// a password, another connected provider or a passkey (else the server
+/// answers `409 password_required`).
+pub fn can_disconnect(methods: &SignInMethods, provider: &str) -> bool {
+    methods.password
+        || !methods.passkeys.registered.is_empty()
+        || methods
+            .providers
+            .iter()
+            .any(|p| p.id != provider && p.connected.is_some())
 }
 
 /// `oidcErrorRows`: an `oidc_error` shows on the rows that are not
@@ -104,9 +152,16 @@ pub struct SignInState {
     feedback: Feedback,
     password: PasswordRow,
     rows: HashMap<String, ProviderRow>,
+    passkeys: PasskeysRow,
+    two_factor: TwoFactorRow,
 }
 
 impl SignInState {
+    /// Reads the methods again: a change used up a recovery code.
+    pub(super) fn reload(&mut self, app: &AppCtx) {
+        self.load = load(app);
+    }
+
     /// For tests: the section with these methods.
     #[cfg(test)]
     pub(super) fn with_methods(methods: SignInMethods) -> Self {
@@ -209,7 +264,18 @@ pub fn section(ui: &mut Ui, app: &mut AppCtx, s: &mut SignInState) {
                     )
                 })
         };
-        provider_row(ui, app, s, provider, methods.password, feedback);
+        provider_row(ui, app, s, provider, &methods, feedback);
+    }
+    let provider = sign_in_provider(&methods);
+    let changes = [
+        passkeys::rows(ui, app, &mut s.passkeys, &methods, provider.as_ref()),
+        two_factor::row(ui, app, &mut s.two_factor, &methods, provider.as_ref()),
+    ];
+    for change in changes.into_iter().flatten() {
+        match change {
+            two_factor::Change::Methods(methods) => s.methods = Some(methods),
+            two_factor::Change::Stale => s.load = load(app),
+        }
     }
 }
 
@@ -221,6 +287,7 @@ struct PasswordRow {
     open: bool,
     current: String,
     password: String,
+    code: StepUpCode,
     errors: FormErrors,
     /// "Ändern" runs the client's `change_password` (op `password`).
     changing: bool,
@@ -241,7 +308,7 @@ impl PasswordRow {
     }
 }
 
-const CHANGE_ORDER: [&str; 2] = ["current_password", "password"];
+const CHANGE_ORDER: [&str; 3] = ["current_password", "password", "code"];
 
 fn password_row(ui: &mut Ui, app: &mut AppCtx, s: &mut SignInState, methods: &SignInMethods) {
     let row = &mut s.password;
@@ -255,14 +322,20 @@ fn password_row(ui: &mut Ui, app: &mut AppCtx, s: &mut SignInState, methods: &Si
                 if let Some(updated) = app.client.with_state(|st| st.me().cloned()) {
                     super::adopt_user(app, &updated);
                 }
+                // The code may have been one of the recovery codes.
+                if row.code.is_asked() {
+                    s.load = load(app);
+                }
                 row.close();
                 row.status.success(ui, texts::security_changed());
                 // The other sessions are gone: the device list is stale.
                 app.client.load_devices();
             }
-            Err(e) => row
-                .errors
-                .from_failure(&Failure::from_api(&e), &CHANGE_ORDER),
+            Err(e) => {
+                let failure = Failure::from_api(&e);
+                row.code.note(&failure);
+                row.errors.from_failure(&failure, &CHANGE_ORDER);
+            }
         }
     }
     if let Some(result) = poll(&mut row.setting) {
@@ -270,6 +343,9 @@ fn password_row(ui: &mut Ui, app: &mut AppCtx, s: &mut SignInState, methods: &Si
             Ok(_) => {
                 if let Some(methods) = &mut s.methods {
                     methods.password = true;
+                }
+                if row.code.is_asked() {
+                    s.load = load(app);
                 }
                 row.close();
                 row.status
@@ -280,20 +356,21 @@ fn password_row(ui: &mut Ui, app: &mut AppCtx, s: &mut SignInState, methods: &Si
                 row.errors = FormErrors::default();
                 row.reauth = true;
             }
-            Err(e) => row
-                .errors
-                .from_failure(&Failure::from_api(&e), &["password"]),
+            Err(e) => {
+                let failure = Failure::from_api(&e);
+                row.code.note(&failure);
+                row.errors.from_failure(&failure, &["password", "code"]);
+            }
         }
     }
     if let Some(result) = poll_flow(&mut row.confirm) {
         match result {
-            // Signed in afresh: "Festlegen" goes through now.
-            Ok(Done::SignedIn(session)) => {
-                app.session.adopt(&session);
-                row.reauth = false;
-                row.errors = FormErrors::default();
+            Ok(done) => {
+                if signed_in_afresh(app, done) {
+                    row.reauth = false;
+                    row.errors = FormErrors::default();
+                }
             }
-            Ok(_) => {}
             Err(error) => oidc::fail(&mut row.errors, &error, &["password"]),
         }
     }
@@ -322,6 +399,7 @@ fn password_row(ui: &mut Ui, app: &mut AppCtx, s: &mut SignInState, methods: &Si
         Some(RowButton::new(label)),
     ) {
         row.status.clear();
+        row.code = StepUpCode::new(Some(methods));
         row.open = true;
     }
     if row.open {
@@ -334,7 +412,7 @@ fn password_row(ui: &mut Ui, app: &mut AppCtx, s: &mut SignInState, methods: &Si
 }
 
 /// The dialog's actions: "Abbrechen" and the submit button, right-aligned.
-fn dialog_actions(ui: &mut Ui, submit: Button<'_>) -> (bool, bool) {
+pub(super) fn dialog_actions(ui: &mut Ui, submit: Button<'_>) -> (bool, bool) {
     let mut out = (false, false);
     ui.allocate_ui_with_layout(
         Vec2::new(ui.available_width(), 36.0),
@@ -363,7 +441,7 @@ pub(super) fn dialog_error(ui: &mut Ui, errors: &FormErrors) {
 /// "Ändern": today's current and new password form, in a dialog.
 fn change_dialog(ui: &mut Ui, app: &mut AppCtx, row: &mut PasswordRow) {
     let ctx = ui.ctx().clone();
-    let dirty = !row.current.is_empty() || !row.password.is_empty();
+    let dirty = !row.current.is_empty() || !row.password.is_empty() || row.code.is_dirty();
     let output = Modal::new("change-password", texts::security_change())
         .dirty(dirty)
         .show(
@@ -389,13 +467,17 @@ fn change_dialog(ui: &mut Ui, app: &mut AppCtx, row: &mut PasswordRow) {
                     row.errors.clear_field("password");
                 }
                 ui.add_space(20.0);
+                let code = row.code.show(ui, &mut row.errors);
                 dialog_error(ui, &row.errors);
                 let (cancel, clicked) = dialog_actions(
                     ui,
                     Button::new(texts::security_change())
                         .pending(row.changing.then_some(texts::security_changing())),
                 );
-                (cancel, clicked || current.submitted || new.submitted)
+                (
+                    cancel,
+                    clicked || current.submitted || new.submitted || code,
+                )
             },
             None,
         );
@@ -415,10 +497,12 @@ fn change_dialog(ui: &mut Ui, app: &mut AppCtx, row: &mut PasswordRow) {
         if let Some(code) = validate_password(&row.password) {
             fields.push(("password", field_message("password", code)));
         }
+        fields.extend(row.code.missing());
         if fields.is_empty() {
             row.errors = FormErrors::default();
             row.changing = true;
-            app.client.change_password(&row.current, &row.password);
+            app.client
+                .change_password(&row.current, &row.password, row.code.sent().as_deref());
         } else {
             row.errors.set_fields(fields);
         }
@@ -439,7 +523,7 @@ fn set_dialog(
     let confirm_label = row.confirm.as_ref().map(Flow::label);
     let mut confirm = false;
     let output = Modal::new("set-password", texts::security_sign_in_password_set_title())
-        .dirty(!row.password.is_empty())
+        .dirty(!row.password.is_empty() || row.code.is_dirty())
         .show(
             &ctx,
             |ui| {
@@ -454,6 +538,7 @@ fn set_dialog(
                     row.errors.clear_field("password");
                 }
                 ui.add_space(20.0);
+                let code = row.code.show(ui, &mut row.errors);
                 if row.reauth {
                     confirm = reauth_note(ui, provider, confirm_label.as_deref());
                     ui.add_space(20.0);
@@ -464,7 +549,7 @@ fn set_dialog(
                     Button::new(texts::security_sign_in_password_set_submit())
                         .pending(setting.then_some(texts::security_sign_in_password_setting())),
                 );
-                (cancel, clicked || new.submitted)
+                (cancel, clicked || new.submitted || code)
             },
             None,
         );
@@ -473,28 +558,25 @@ fn set_dialog(
         row.close();
         return;
     }
-    if confirm
-        && row.confirm.is_none()
-        && let Some(provider) = provider
-    {
+    if confirm && row.confirm.is_none() && provider.is_some() {
         row.errors = FormErrors::default();
-        let start = OidcStart {
-            redirect: Some(SECURITY_PATH.to_owned()),
-            ..OidcStart::new(OidcPurpose::SignIn)
-        };
-        row.confirm = Some(Flow::start(&ctx, app.client, provider, start));
+        row.confirm = confirm_flow(&ctx, app, provider);
     }
     if submit && !setting {
+        let mut fields = Vec::new();
         if let Some(code) = validate_password(&row.password) {
-            row.errors
-                .set_fields(vec![("password", field_message("password", code))]);
-        } else {
+            fields.push(("password", field_message("password", code)));
+        }
+        fields.extend(row.code.missing());
+        if fields.is_empty() {
             row.errors = FormErrors::default();
             let http = app.client.http().clone();
-            let password = row.password.clone();
+            let (password, code) = (row.password.clone(), row.code.sent());
             row.setting = Some(Pending::spawn(app.client, async move {
-                http.set_password(&password).await
+                http.set_password(&password, code.as_deref()).await
             }));
+        } else {
+            row.errors.set_fields(fields);
         }
     }
     row.errors.focus = None;
@@ -591,10 +673,11 @@ fn provider_row(
     app: &mut AppCtx,
     s: &mut SignInState,
     provider: &SignInProvider,
-    has_password: bool,
+    methods: &SignInMethods,
     feedback: Option<(String, StatusTone)>,
 ) {
     let ctx = ui.ctx().clone();
+    let has_password = methods.password;
     let row = s.rows.entry(provider.id.clone()).or_default();
     let own = AuthProvider {
         id: provider.id.clone(),
@@ -674,10 +757,13 @@ fn provider_row(
         Some(
             RowButton::new(texts::security_sign_in_provider_disconnect())
                 .pending(disconnecting.then_some(texts::security_sign_in_provider_disconnecting()))
-                .disabled_because(
-                    (!has_password)
-                        .then(texts::security_sign_in_provider_disconnect_needs_password),
-                ),
+                .disabled_because((!can_disconnect(methods, &provider.id)).then(
+                    if methods.passkeys.available {
+                        texts::security_sign_in_provider_disconnect_needs_password_or_passkey
+                    } else {
+                        texts::security_sign_in_provider_disconnect_needs_password
+                    },
+                )),
         )
     } else if row.flow.is_some() {
         // The browser has the provider's page: the row can give up.
@@ -817,7 +903,7 @@ fn connect_dialog(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use gelabber_client::ProviderConnection;
+    use gelabber_client::{Passkey, Passkeys, ProviderConnection};
 
     fn methods(password: bool, connected: bool) -> SignInMethods {
         SignInMethods {
@@ -831,7 +917,68 @@ mod tests {
                     since: "2026-11-10T10:00:00Z".parse().expect("time"),
                 }),
             }],
+            two_factor: None,
+            passkeys: Passkeys::default(),
         }
+    }
+
+    fn passkey(id: &str) -> Passkey {
+        Passkey {
+            id: id.into(),
+            name: id.into(),
+            created_at: "2026-12-01T09:00:00Z".parse().expect("time"),
+            last_used_at: None,
+        }
+    }
+
+    fn with_passkeys(mut methods: SignInMethods, ids: &[&str]) -> SignInMethods {
+        methods.passkeys = Passkeys {
+            available: true,
+            registered: ids.iter().map(|id| passkey(id)).collect(),
+        };
+        methods
+    }
+
+    /// A provider goes as long as a password, another provider or a
+    /// passkey stays, as the server decides.
+    #[test]
+    fn a_provider_disconnects_while_another_way_to_sign_in_stays() {
+        assert!(can_disconnect(&methods(true, true), "google"));
+        assert!(!can_disconnect(&methods(false, true), "google"));
+        assert!(can_disconnect(
+            &with_passkeys(methods(false, true), &["mac"]),
+            "google"
+        ));
+        let mut two = methods(false, true);
+        two.providers.push(SignInProvider {
+            id: "github".into(),
+            name: "GitHub".into(),
+            ..two.providers[0].clone()
+        });
+        assert!(can_disconnect(&two, "google"));
+    }
+
+    /// The one passkey of an account without a password or provider is
+    /// its last way to sign in; with any other way it can go.
+    #[test]
+    fn the_last_passkey_stays_without_another_way_to_sign_in() {
+        use super::passkeys::last_sign_in_method;
+        assert!(last_sign_in_method(&with_passkeys(
+            methods(false, false),
+            &["mac"]
+        )));
+        assert!(!last_sign_in_method(&with_passkeys(
+            methods(false, false),
+            &["mac", "key"]
+        )));
+        assert!(!last_sign_in_method(&with_passkeys(
+            methods(true, false),
+            &["mac"]
+        )));
+        assert!(!last_sign_in_method(&with_passkeys(
+            methods(false, true),
+            &["mac"]
+        )));
     }
 
     #[test]

@@ -78,6 +78,8 @@ beforeEach(() => {
       id: "u1",
       email: "ada@example.com",
       name: "Ada",
+      username: "ada",
+      username_chosen: true,
       avatar_url: null,
       created_at: "2026-01-01T00:00:00.000Z",
       locale: "de",
@@ -514,6 +516,75 @@ describe("„Konto sperren“ for a former member (GEL-121)", () => {
     const menu = await openMenu(message, [], vi.fn());
     await expect
       .element(menu.getByRole("menuitem", entry))
+      .not.toBeInTheDocument();
+  });
+});
+
+// GEL-291: a deleted account's messages stay, without its name or picture.
+describe("a message of a deleted account", () => {
+  const gone = { id: "u3", name: "", avatar_url: null, deleted: true };
+  const shown: Message = {
+    ...message,
+    id: "m9",
+    author: gone,
+    reply: {
+      id: "m8",
+      deleted: false,
+      author: { id: "u3", name: "", deleted: true },
+      excerpt: "Bis gleich",
+    },
+  };
+
+  it("names the author „Gelöschtes Konto“ with a blank avatar, also in its answer", async () => {
+    const screen = await render(
+      <QueryClientProvider client={new QueryClient()}>
+        <MentionContext.Provider
+          value={{
+            members: [{ id: "u1", name: "u1" }],
+            mentionable: [],
+            roles: [],
+            me: "u1",
+            keywords: true,
+          }}
+        >
+          <BanAuthor.Provider value={vi.fn()}>
+            <MessageRow
+              message={shown}
+              continued={false}
+              mine={false}
+              canSend
+              canReact
+              canDelete
+              onEdit={() => {}}
+              onDelete={() => {}}
+            />
+          </BanAuthor.Provider>
+        </MentionContext.Provider>
+      </QueryClientProvider>,
+    );
+    const row = screen.getByRole("article");
+    await expect
+      .element(row.getByText("Gelöschtes Konto", { exact: true }).first())
+      .toBeVisible();
+    await expect.element(row.getByText("?", { exact: true })).toBeVisible();
+    await expect
+      .element(
+        row.getByRole("button", { name: /^Antwort auf Gelöschtes Konto/ }),
+      )
+      .toBeVisible();
+
+    await userEvent.click(
+      screen.getByRole("button", { name: "Weitere Aktionen" }),
+    );
+    const menu = page.getByRole("menu", {
+      name: "Nachricht von Gelöschtes Konto",
+    });
+    await expect
+      .element(menu.getByRole("menuitem", { name: "Nachricht melden" }))
+      .toBeVisible();
+    // There is no account left to ban.
+    await expect
+      .element(menu.getByRole("menuitem", { name: "Konto sperren" }))
       .not.toBeInTheDocument();
   });
 });

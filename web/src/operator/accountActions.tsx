@@ -1,7 +1,8 @@
 // What an operator can do to an account on the Konten page: write to it,
 // directly or officially (GEL-191), disable it (a dialog with a reason and an optional end, GEL-176) or
 // enable it again, delete it (GEL-179), and for an address that was never
-// confirmed, mail a new link or mark it confirmed (GEL-40). An operator's
+// confirmed, mail a new link or mark it confirmed (GEL-40), and turn off
+// the authenticator app its owner lost (GEL-258). An operator's
 // account can be neither disabled nor deleted here: who is one is set by
 // the deployment. The menus are data, so tests can choose their entries.
 
@@ -30,7 +31,13 @@ import type { Account, Person } from "./types.ts";
 
 export type AccountTarget = Pick<
   Account,
-  "id" | "name" | "email" | "status" | "operator" | "email_verified"
+  | "id"
+  | "name"
+  | "email"
+  | "status"
+  | "operator"
+  | "email_verified"
+  | "two_factor"
 >;
 
 export type AccountHandlers = {
@@ -45,19 +52,25 @@ export type AccountHandlers = {
   resend?: () => void;
   confirm: () => void;
   /** Absent for your own account. */
+  twoFactorOff?: () => void;
+  /** Absent for your own account. */
   remove?: () => void;
 };
 
 /**
  * A row's menu. Any other account can be written to, directly or
  * officially (GEL-191). An unconfirmed address that is not disabled can get a new
- * link, and be marked confirmed unless it is a pending registration. A
+ * link, and be marked confirmed unless it is a pending registration. An
+ * authenticator app can be turned off. A
  * disabled account can be enabled; any other can be disabled unless it is
  * an operator's. Any account but an operator's can be deleted. Empty when
  * nothing applies.
  */
 export function accountMenuEntries(
-  account: Pick<AccountTarget, "status" | "operator" | "email_verified">,
+  account: Pick<
+    AccountTarget,
+    "status" | "operator" | "email_verified" | "two_factor"
+  >,
   on: AccountHandlers,
 ): MenuEntry[] {
   const entries: MenuEntry[] = [];
@@ -73,8 +86,8 @@ export function accountMenuEntries(
       label: translate(operator, "accounts.menu.official"),
       onSelect: on.official,
     });
+  const help: MenuEntry[] = [];
   if (!account.email_verified && account.status !== "disabled") {
-    const help: MenuEntry[] = [];
     if (on.resend)
       help.push({
         kind: "item",
@@ -89,10 +102,16 @@ export function accountMenuEntries(
         label: translate(operator, "accounts.menu.confirm"),
         onSelect: on.confirm,
       });
-    if (help.length > 0 && entries.length > 0)
-      entries.push({ kind: "separator" });
-    entries.push(...help);
   }
+  if (account.two_factor && on.twoFactorOff)
+    help.push({
+      kind: "item",
+      label: translate(operator, "accounts.menu.twoFactorOff"),
+      onSelect: on.twoFactorOff,
+    });
+  if (help.length > 0 && entries.length > 0)
+    entries.push({ kind: "separator" });
+  entries.push(...help);
   const change: MenuEntry | null =
     account.status === "disabled"
       ? {
@@ -200,6 +219,20 @@ export function confirmAddress(account: AccountTarget, refresh: () => void) {
   });
 }
 
+export function turnOffTwoFactor(account: AccountTarget, refresh: () => void) {
+  const name = account.name;
+  return askThenRun({
+    title: translate(operator, "dialogs.twoFactorOffTitle", { name }),
+    message: translate(operator, "dialogs.twoFactorOffMessage", { name }),
+    confirmLabel: translate(operator, "accounts.menu.twoFactorOff"),
+    run: () => remote.turnOffTwoFactor(account.id),
+    done: translate(operator, "toasts.twoFactorOff", { name }),
+    failed: translate(operator, "toasts.twoFactorOffFailed"),
+    gone: translate(operator, "toasts.accountGone"),
+    refresh,
+  });
+}
+
 /** The account actions of the page plus the dialog; render `dialog` once. */
 export function useAccountActions() {
   const me = useSession((state) => state.user?.id);
@@ -217,6 +250,10 @@ export function useAccountActions() {
     enable: () => void enableAccount(account, refresh),
     resend: mail ? () => void resendConfirmation(account, refresh) : undefined,
     confirm: () => void confirmAddress(account, refresh),
+    twoFactorOff:
+      account.id !== me
+        ? () => void turnOffTwoFactor(account, refresh)
+        : undefined,
     remove: account.id !== me ? () => setDeleting(account) : undefined,
   });
   return {

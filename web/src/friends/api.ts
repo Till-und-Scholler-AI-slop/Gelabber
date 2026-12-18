@@ -4,8 +4,9 @@ import type { FriendList, SendAnswer } from "./types.ts";
 export const listFriends = (signal?: AbortSignal) =>
   api<FriendList>("/friends", { signal });
 
-export const sendRequest = (target: { user_id: string } | { code: string }) =>
-  api<SendAnswer>("/friends/requests", { method: "POST", body: target });
+export const sendRequest = (
+  target: { user_id: string } | { code: string } | { username: string },
+) => api<SendAnswer>("/friends/requests", { method: "POST", body: target });
 
 export const acceptRequest = (userId: string) =>
   api<void>(`/friends/requests/${userId}/accept`, { method: "POST" });

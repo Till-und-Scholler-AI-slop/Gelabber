@@ -8,6 +8,9 @@
 use crate::{Locale, get, plural};
 
 crate::strings! {
+    /// The name of an account deleted for good (GEL-291), as author, in a
+    /// reply and as a DM's other person.
+    deleted_user = "Gelöschtes Konto" | "Deleted user";
     // Message list and its header.
     pane_search_hint = "Wörter oder eine Phrase in Anführungszeichen" | "Words, or a phrase in quotes";
     pane_search_placeholder = "Suchen" | "Search";

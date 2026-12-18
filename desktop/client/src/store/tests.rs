@@ -12,6 +12,7 @@ fn message(n: u128, secs: i64, revision: i64) -> Message {
             id: id(1),
             name: "Jonas".into(),
             avatar_url: None,
+            deleted: false,
         },
         content: format!("m{n}"),
         created_at: chrono::DateTime::from_timestamp(secs, 0).unwrap(),
@@ -67,6 +68,7 @@ fn nonce_confirms_pending_and_delete_marks_replies() {
         author: Some(ReplyAuthor {
             id: id(1),
             name: "Jonas".into(),
+            deleted: false,
         }),
         excerpt: Some("m1".into()),
         has_attachment: false,
@@ -217,6 +219,7 @@ fn calls_state() -> State {
     let detail: ServerDetail = serde_json::from_value(serde_json::json!({
         "id": id(1), "name": "Wohnzimmer", "owner_id": id(9), "icon_url": null,
         "created_at": "2026-10-01T00:00:00Z", "role": "member",
+        "default_notify_level": "all",
         "permissions": [], "blocked": false, "member_permissions": [],
         "roles": [], "categories": [],
         "channels": [voice(10, "Lounge"), voice(11, "Kino"), voice(12, "Werkstatt")],
@@ -428,6 +431,7 @@ fn every_channel_of_the_server_is_subscribed() {
     let detail: ServerDetail = serde_json::from_value(serde_json::json!({
         "id": id(1), "name": "Wohnzimmer", "owner_id": id(9), "icon_url": null,
         "created_at": "2026-10-01T00:00:00Z", "role": "member",
+        "default_notify_level": "all",
         "permissions": [], "blocked": false, "member_permissions": [],
         "roles": [], "categories": [], "members": [],
         "channels": [channel(100, "text"), channel(200, "voice")],
@@ -452,6 +456,7 @@ fn a_blocked_server_stays_listed_and_marked() {
         serde_json::from_value(serde_json::json!({
             "id": id(n), "name": name, "owner_id": id(9), "icon_url": null,
             "created_at": "2026-10-01T00:00:00Z", "role": "member",
+            "default_notify_level": "all",
             "permissions": [], "blocked": false, "member_permissions": [],
         }))
         .unwrap()
@@ -793,6 +798,7 @@ fn frames_queue_only_new_lives_of_others() {
         id: id(7),
         name: "Ich".into(),
         avatar_url: None,
+        deleted: false,
     };
     s.session = Session::Authenticated(Box::new(
         serde_json::from_value(serde_json::json!({
@@ -1462,6 +1468,7 @@ fn the_rail_shows_unread_dms_newest_first() {
             id: id(channel + 100),
             name: format!("peer {channel}"),
             avatar_url: None,
+            deleted: false,
         },
         request: None,
         blocked: false,
@@ -1597,6 +1604,7 @@ fn workspace() -> State {
     let detail: ServerDetail = serde_json::from_value(serde_json::json!({
         "id": id(1), "name": "Wohnzimmer", "owner_id": id(9), "icon_url": null,
         "created_at": "2026-10-01T00:00:00Z", "role": "member",
+        "default_notify_level": "all",
         "permissions": [], "blocked": false, "member_permissions": [],
         "roles": [], "categories": [],
         "channels": [{"id": id(100), "server_id": id(1), "limited": false, "role_ids": [], "category_id": null,
@@ -1801,6 +1809,7 @@ fn a_changed_profile_reaches_every_copy_of_the_person() {
     history.messages[2].reply.as_mut().unwrap().author = Some(ReplyAuthor {
         id: jonas,
         name: "Jonas".into(),
+        deleted: false,
     });
     let dm = |n: u128, peer: Uuid, name: &str| -> DirectMessage {
         serde_json::from_value(serde_json::json!({
@@ -1826,7 +1835,8 @@ fn a_changed_profile_reaches_every_copy_of_the_person() {
         EventKind::E,
         Some(jonas),
         serde_json::json!({"k": "m", "profile": {
-            "user_id": jonas, "name": "Jonas B.", "avatar_url": "/a/jonas.png",
+            "user_id": jonas, "name": "Jonas B.", "username": "jonas.b",
+            "avatar_url": "/a/jonas.png",
             "status_text": "unterwegs", "accent_color": "#336699",
             "avatar_decoration": "sterne"}}),
     );
@@ -1835,6 +1845,7 @@ fn a_changed_profile_reaches_every_copy_of_the_person() {
     let members = &s.server_details[&id(1)].members;
     let row = &members[0];
     assert_eq!(row.name, "Jonas B.");
+    assert_eq!(row.username.as_deref(), Some("jonas.b"));
     assert_eq!(row.avatar_url.as_deref(), Some("/a/jonas.png"));
     assert_eq!(row.status_text.as_deref(), Some("unterwegs"));
     assert_eq!(row.accent_color.as_deref(), Some("#336699"));
@@ -1929,6 +1940,7 @@ fn member_groups_list_online_members_under_their_role_shown_apart() {
     let detail: ServerDetail = serde_json::from_value(serde_json::json!({
         "id": id(1), "name": "Wohnzimmer", "owner_id": id(9), "icon_url": null,
         "created_at": "2026-10-01T00:00:00Z", "role": "member",
+        "default_notify_level": "all",
         "permissions": [], "blocked": false, "member_permissions": [],
         "roles": [
             role(50, "Stammgäste", 2, true),

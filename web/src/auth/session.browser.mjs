@@ -15,6 +15,8 @@ const users = Object.fromEntries(
       id: `user-${id}`,
       email: `${id.toLowerCase()}@example.com`,
       name: id,
+      username: id.toLowerCase(),
+      username_chosen: true,
       avatar_url: null,
       created_at: "2026-09-28T00:00:00Z",
     },

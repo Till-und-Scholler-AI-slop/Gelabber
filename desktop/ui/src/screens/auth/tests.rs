@@ -33,6 +33,11 @@ pub(crate) fn input<'t>(
         .unwrap_or_else(|| panic!("no input {label:?}"))
 }
 
+pub(crate) fn value(harness: &egui_kittest::Harness<'_, crate::Launcher>, label: &str) -> String {
+    let node = input(harness, label);
+    node.accesskit_node().value().unwrap_or_default()
+}
+
 pub(crate) fn type_into(
     harness: &mut egui_kittest::Harness<'_, crate::Launcher>,
     label: &str,
@@ -42,6 +47,14 @@ pub(crate) fn type_into(
     harness.step();
     input(harness, label).type_text(text);
     harness.step();
+}
+
+/// Steps until `text` is painted: a card's heading or a field's error.
+pub(crate) fn wait_for_painted(
+    harness: &mut egui_kittest::Harness<'_, crate::Launcher>,
+    text: &str,
+) {
+    wait_for(harness, text, |h| painted(h, text));
 }
 
 /// The message, and the submit button waiting the seconds out.
@@ -473,7 +486,8 @@ fn legal_links_follow_the_language() {
     let _config = TempConfig::new("auth-legal-english");
     let opened = crate::platform::open_testing::Recording::start();
     let api = FakeApi::start(false, published);
-    let mut harness = launcher(&api, "/register");
+    // /register links the terms in its card too (GEL-251).
+    let mut harness = launcher(&api, "/login");
     wait_for_label(&mut harness, "Terms");
     assert_eq!(legal_links(&harness), ["Imprint", "Privacy", "Terms"]);
     assert!(harness.query_by_label("Legal").is_some());
@@ -841,6 +855,214 @@ fn a_provider_sign_in_signs_in() {
     assert_eq!(path, "/settings/profile");
 }
 
+// ------------------------------------------------- sign-in with a passkey
+
+/// `GET /auth/providers` with passkeys and no provider.
+fn passkeys(method: &str, at: &str) -> Option<Reply> {
+    (method == "GET" && at == "/auth/providers")
+        .then(|| Reply::json(serde_json::json!({"providers": [], "passkeys": true})))
+}
+
+/// "Mit Passkey anmelden" shows on /login once the server takes passkeys,
+/// not on /register, and not from a server that says nothing of them.
+#[test]
+fn the_passkey_button_shows_when_the_server_takes_passkeys() {
+    let _config = TempConfig::new("auth-passkey-button");
+    let older = FakeApi::start(false, |method, at, _| {
+        (method == "GET" && at == "/auth/providers")
+            .then(|| Reply::json(serde_json::json!({"providers": []})))
+    });
+    let mut harness = launcher(&older, "/login");
+    wait_for_label(&mut harness, "E-Mail-Adresse");
+    harness.run_steps(10);
+    assert!(older.saw("GET /auth/providers"));
+    assert!(harness.query_by_label("Mit Passkey anmelden").is_none());
+
+    let api = FakeApi::start(false, |method, at, _| passkeys(method, at));
+    let mut harness = launcher(&api, "/login");
+    wait_for_label(&mut harness, "Mit Passkey anmelden");
+    assert_eq!(
+        harness
+            .get_by_label("Mit Passkey anmelden")
+            .accesskit_node()
+            .role(),
+        Role::Button
+    );
+    let mut harness = launcher(&api, "/register");
+    wait_for_label(&mut harness, "E-Mail-Adresse");
+    harness.run_steps(10);
+    assert!(harness.query_by_label("Mit Passkey anmelden").is_none());
+    let _locale = gelabber_i18n::on_this_thread(gelabber_i18n::Locale::En);
+    let mut harness = launcher(&api, "/login");
+    wait_for_label(&mut harness, "Sign in with a passkey");
+}
+
+/// The browser gets the web's passkey page with the app's loopback port,
+/// state and PKCE challenge; it comes back with a code, the exchange
+/// proves it with the verifier and signs in, and the app goes where the
+/// sign-in was headed.
+#[test]
+fn a_passkey_sign_in_runs_through_the_browser() {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    let _config = TempConfig::new("auth-passkey-signed-in");
+    let signed_in = std::sync::Arc::new(AtomicBool::new(false));
+    let exchanged: std::sync::Arc<parking_lot::Mutex<Option<serde_json::Value>>> =
+        std::sync::Arc::default();
+    let (flag, kept) = (signed_in.clone(), exchanged.clone());
+    let api = FakeApi::start(false, move |method, at, body| match (method, at) {
+        ("POST", "/auth/passkey/desktop/exchange") => {
+            *kept.lock() = Some(serde_json::from_str(body).expect("body"));
+            flag.store(true, Ordering::SeqCst);
+            Some(Reply::json(serde_json::json!({
+                "result": "signed_in", "user": crate::app::testkit::lena(), "csrf_token": "c2", "operator": false
+            })))
+        }
+        ("GET", "/auth/session") if flag.load(Ordering::SeqCst) => Some(Reply::json(
+            serde_json::json!({"user": crate::app::testkit::lena(), "csrf_token": "c2", "operator": false}),
+        )),
+        ("GET", "/me") if flag.load(Ordering::SeqCst) => {
+            Some(Reply::json(crate::app::testkit::lena()))
+        }
+        _ => passkeys(method, at),
+    });
+    let mut harness = launcher(&api, "/login?redirect=%2Fsettings%2Fprofile");
+    let opened: std::sync::Arc<parking_lot::Mutex<Vec<String>>> = std::sync::Arc::default();
+    let seen = opened.clone();
+    super::oidc::set_opener(
+        &harness.ctx,
+        std::sync::Arc::new(move |url: &str| {
+            seen.lock().push(url.to_owned());
+            // The page signs in and sends the browser to the app.
+            let page = url::Url::parse(url).expect("url");
+            let query = |name: &str| {
+                page.query_pairs()
+                    .find(|(key, _)| key == name)
+                    .map(|(_, value)| value.into_owned())
+                    .expect(name)
+            };
+            let back = format!(
+                "http://127.0.0.1:{}/callback?state={}&code={}",
+                query("port"),
+                query("state"),
+                "p".repeat(64)
+            );
+            std::thread::spawn(move || get(&back));
+            Ok(())
+        }),
+    );
+    wait_for_label(&mut harness, "Mit Passkey anmelden");
+    click(&mut harness, "Mit Passkey anmelden");
+    wait_for(&mut harness, "signed in", |h| {
+        h.query_by_label("E-Mail-Adresse").is_none() && signed_in.load(Ordering::SeqCst)
+    });
+
+    let url = url::Url::parse(&opened.lock()[0]).expect("url");
+    assert_eq!(
+        url.origin().ascii_serialization(),
+        api.origin,
+        "the instance's own page"
+    );
+    assert_eq!(url.path(), "/passkey-sign-in");
+    let query: std::collections::HashMap<String, String> = url.query_pairs().into_owned().collect();
+    assert!(query["port"].parse::<u16>().expect("port") >= 1024);
+    assert_eq!(query["state"].len(), 43);
+    let exchange = exchanged.lock().clone().expect("exchanged");
+    assert_eq!(exchange["code"], "p".repeat(64));
+    let verifier = exchange["verifier"].as_str().expect("verifier");
+    assert_eq!(
+        query["challenge"],
+        gelabber_client::oidc::challenge(verifier)
+    );
+    let path = harness
+        .state_mut()
+        .app()
+        .expect("app")
+        .nav()
+        .location()
+        .path
+        .clone();
+    assert_eq!(path, "/settings/profile");
+}
+
+/// While the browser has the page the card says what to do there, and
+/// "Abbrechen" ends the wait.
+#[test]
+fn the_passkey_card_waits_for_the_browser_and_can_give_up() {
+    let _config = TempConfig::new("auth-passkey-wait");
+    let api = FakeApi::start(false, |method, at, _| passkeys(method, at));
+    let mut harness = launcher(&api, "/login");
+    let opened = browser(&harness, false);
+    wait_for_label(&mut harness, "Mit Passkey anmelden");
+    click(&mut harness, "Mit Passkey anmelden");
+    wait_for_label(&mut harness, "Melde dich im Browser mit deinem Passkey an.");
+    assert_eq!(opened.lock().len(), 1);
+    assert!(
+        harness
+            .get_by_label("Weiter im Browser …")
+            .accesskit_node()
+            .is_disabled()
+    );
+    click_role_now(&mut harness, Role::Button, "Abbrechen");
+    wait_for_label(&mut harness, "Mit Passkey anmelden");
+    assert!(
+        harness
+            .query_by_label("Melde dich im Browser mit deinem Passkey an.")
+            .is_none()
+    );
+}
+
+/// A refused exchange is the form's error, as for a provider.
+#[test]
+fn a_refused_passkey_exchange_says_why() {
+    let _config = TempConfig::new("auth-passkey-refused");
+    let api = FakeApi::start(false, |method, at, _| match (method, at) {
+        ("POST", "/auth/passkey/desktop/exchange") => Some(Reply::error(410, "token_invalid")),
+        _ => passkeys(method, at),
+    });
+    let mut harness = launcher(&api, "/login");
+    super::oidc::set_opener(
+        &harness.ctx,
+        std::sync::Arc::new(|url: &str| {
+            let page = url::Url::parse(url).expect("url");
+            let query: std::collections::HashMap<String, String> =
+                page.query_pairs().into_owned().collect();
+            let back = format!(
+                "http://127.0.0.1:{}/callback?state={}&code=x",
+                query["port"], query["state"]
+            );
+            std::thread::spawn(move || get(&back));
+            Ok(())
+        }),
+    );
+    wait_for_label(&mut harness, "Mit Passkey anmelden");
+    click(&mut harness, "Mit Passkey anmelden");
+    wait_for_text(&mut harness, gelabber_i18n::auth::error_token_invalid());
+    assert!(api.saw("POST /auth/passkey/desktop/exchange"));
+    harness.get_by_label("Mit Passkey anmelden");
+}
+
+/// With two-factor sign-in the provider is not enough: the code comes next.
+#[test]
+fn a_provider_sign_in_goes_on_with_the_code() {
+    let _config = TempConfig::new("auth-oidc-code");
+    let api = FakeApi::start(false, |method, at, body| match (method, at) {
+        ("POST", "/auth/oidc/google/start") => Some(back_to_the_app(body, &"c".repeat(64))),
+        ("POST", "/auth/oidc/desktop/exchange") => {
+            let exchange: serde_json::Value = serde_json::from_str(body).expect("body");
+            assert_eq!(exchange["mfa"], true);
+            Some(Reply::json(
+                serde_json::json!({"result": "mfa_required", "ticket": "e".repeat(64)}),
+            ))
+        }
+        _ => google(method, at),
+    });
+    let mut harness = launcher(&api, "/login");
+    browser(&harness, true);
+    wait_for_label(&mut harness, "Über Google anmelden");
+    click(&mut harness, "Über Google anmelden");
+    wait_for_painted(&mut harness, "Code eingeben");
+}
+
 /// A refusal of the exchange is the form's error, in the web's words; an
 /// `oidc_error` in the address shows in the same place.
 #[test]
@@ -953,6 +1175,10 @@ fn a_first_provider_sign_in_picks_its_name() {
             let complete: serde_json::Value = serde_json::from_str(body).expect("body");
             assert_eq!(complete["token"], token);
             assert_eq!(complete["name"], "Neu Ling");
+            assert_eq!(complete["username"], "neu.ling");
+            // Nothing published, no minimum age (GEL-251).
+            assert_eq!(complete["accept_terms"], false);
+            assert_eq!(complete["age_confirmed"], false);
             let verifier = complete["verifier"].as_str().unwrap_or_default();
             assert_eq!(
                 gelabber_client::oidc::challenge(verifier),
@@ -987,6 +1213,7 @@ fn a_first_provider_sign_in_picks_its_name() {
         Some("Neu Ling")
     );
     assert!(painted(&harness, "Für andere sichtbar."));
+    assert_eq!(value(&harness, "Benutzername"), "neu.ling");
     let path = harness
         .state_mut()
         .app()
@@ -999,6 +1226,73 @@ fn a_first_provider_sign_in_picks_its_name() {
     wait_for(&mut harness, "account created", |h| {
         created.load(Ordering::SeqCst) && !painted(h, "Name wählen")
     });
+}
+
+/// The username follows the name until it is edited, and again once it is
+/// emptied; what stands in the field is sent (GEL-269).
+#[test]
+fn register_suggests_a_username_until_it_is_edited() {
+    let _config = TempConfig::new("auth-register-username");
+    let (api, bodies) = registration("open", mailed);
+    let mut harness = launcher(&api, "/register");
+    fill_account(&mut harness);
+    assert_eq!(value(&harness, "Benutzername"), "mira");
+    type_into(&mut harness, "Name", " Groß");
+    assert_eq!(value(&harness, "Benutzername"), "mira.gross");
+    click_role(&mut harness, Role::Button, "Registrieren");
+    wait_for_label(&mut harness, "Andere Adresse verwenden");
+    assert_eq!(bodies.lock()[0]["name"], "Mira Groß");
+    assert_eq!(bodies.lock()[0]["username"], "mira.gross");
+
+    let mut harness = launcher(&api, "/register");
+    fill_account(&mut harness);
+    type_into(&mut harness, "Benutzername", "_87");
+    type_into(&mut harness, "Name", " Groß");
+    assert_eq!(value(&harness, "Benutzername"), "mira_87");
+    click_role(&mut harness, Role::Button, "Registrieren");
+    wait_for_label(&mut harness, "Andere Adresse verwenden");
+    assert_eq!(bodies.lock()[1]["username"], "mira_87");
+
+    let mut harness = launcher(&api, "/register");
+    wait_for_label(&mut harness, "Name");
+    type_into(&mut harness, "Benutzername", "x");
+    harness.key_press(egui::Key::Backspace);
+    harness.run_steps(2);
+    type_into(&mut harness, "Name", "Mira");
+    assert_eq!(value(&harness, "Benutzername"), "mira");
+}
+
+/// A username someone has is said at its field (GEL-269), and one that
+/// cannot be one is not sent at all.
+#[test]
+fn register_says_what_is_wrong_with_a_username() {
+    let _config = TempConfig::new("auth-register-username-taken");
+    let (api, bodies) = registration("open", || {
+        Reply::status(
+            422,
+            serde_json::json!({"error": "validation_failed", "message": "validation_failed",
+                               "fields": {"username": "taken"}}),
+        )
+    });
+    let error = |h: &egui_kittest::Harness<'_, crate::Launcher>, text: &str| {
+        let shown = input(h, "Benutzername").accesskit_node().description();
+        shown.as_deref() == Some(text)
+    };
+    let mut harness = launcher(&api, "/register");
+    fill_account(&mut harness);
+    click_role(&mut harness, Role::Button, "Registrieren");
+    wait_for(&mut harness, "the taken username", |h| {
+        error(h, "Dieser Benutzername ist vergeben.")
+    });
+    type_into(&mut harness, "Benutzername", "..b");
+    click_role(&mut harness, Role::Button, "Registrieren");
+    wait_for(&mut harness, "the two dots", |h| {
+        error(
+            h,
+            "Erlaubt sind a–z, 0–9, _ und . (keine zwei Punkte hintereinander).",
+        )
+    });
+    assert_eq!(bodies.lock().len(), 1, "nothing more was sent");
 }
 
 /// The name step's token is gone: the page says the sign-in expired.
@@ -1082,6 +1376,178 @@ fn an_invitation_link_fills_the_code_and_sends_it() {
     assert_eq!(body["invitation"], "k7m2p9qrs4tx");
     assert_eq!(body["locale"], "de");
     assert!(body.get("server_invite").is_none(), "{body}");
+}
+
+// ------------------------------------------------------------ consent
+
+/// The stand-in API for `/register` and the name step (GEL-251): `status`
+/// for `GET /auth/registration` (the second answer and later: `then`), the
+/// legal pages when `pages`; the bodies of `POST /auth/register` and
+/// `/auth/oidc/complete` land in the returned list, and `answer` replies.
+fn consenting(
+    status: serde_json::Value,
+    then: serde_json::Value,
+    pages: bool,
+    answer: fn() -> Reply,
+) -> (
+    FakeApi,
+    std::sync::Arc<parking_lot::Mutex<Vec<serde_json::Value>>>,
+) {
+    let bodies: std::sync::Arc<parking_lot::Mutex<Vec<serde_json::Value>>> = Default::default();
+    let seen = bodies.clone();
+    let asked = std::sync::atomic::AtomicBool::new(false);
+    let api = FakeApi::start(false, move |method, at, body| match (method, at) {
+        ("GET", "/auth/registration") => {
+            let again = asked.swap(true, std::sync::atomic::Ordering::SeqCst);
+            Some(Reply::json(if again {
+                then.clone()
+            } else {
+                status.clone()
+            }))
+        }
+        ("GET", "/public-pages.json") if pages => published(method, at, body),
+        ("POST", "/auth/oidc/pending") => Some(Reply::json(serde_json::json!({
+            "provider": {"id": "google", "name": "Google"},
+            "email": "neu@example.test", "name": "Neu Ling"
+        }))),
+        ("POST", "/auth/register" | "/auth/oidc/complete") => {
+            seen.lock()
+                .push(serde_json::from_str(body).unwrap_or_default());
+            Some(answer())
+        }
+        _ => None,
+    });
+    (api, bodies)
+}
+
+const AGE: &str = "Ich bin mindestens 16 Jahre alt";
+const AGE_UNCONFIRMED: &str = "Bestätige dein Alter, um ein Konto anzulegen.";
+const ACCEPTS: &str = "Wenn du ein Konto anlegst, akzeptierst du die ";
+
+fn age_error(harness: &egui_kittest::Harness<'_, crate::Launcher>) -> Option<String> {
+    harness
+        .query_by_role_and_label(Role::CheckBox, AGE)?
+        .accesskit_node()
+        .description()
+}
+
+/// With `API_MIN_AGE=16` and published pages: the box stops the form until
+/// it is ticked, the line links the pages, and the request says both.
+#[test]
+fn register_asks_for_the_minimum_age_and_accepts_the_published_pages() {
+    let _config = TempConfig::new("auth-register-consent");
+    let opened = crate::platform::open_testing::Recording::start();
+    let status = serde_json::json!({"mode": "open", "min_age": 16});
+    let (api, bodies) = consenting(status.clone(), status, true, mailed);
+    let mut harness = launcher(&api, "/register");
+    wait_for_label(&mut harness, AGE);
+    fill_account(&mut harness);
+    wait_for(&mut harness, "the accepted pages", |h| painted(h, ACCEPTS));
+    click_role(&mut harness, Role::Link, "Datenschutzerklärung");
+    harness.run_steps(2);
+    assert_eq!(opened.opened(), [format!("{}/de/datenschutz", api.origin)]);
+
+    click_role(&mut harness, Role::Button, "Registrieren");
+    wait_for(&mut harness, "the box's error", |h| {
+        age_error(h).as_deref() == Some(AGE_UNCONFIRMED)
+    });
+    assert_eq!(
+        crate::app::testkit::focused_label(&harness).as_deref(),
+        Some(AGE)
+    );
+    assert!(bodies.lock().is_empty());
+
+    click_role(&mut harness, Role::CheckBox, AGE);
+    wait_for(&mut harness, "the ticked box without its error", |h| {
+        h.get_by_role_and_label(Role::CheckBox, AGE)
+            .accesskit_node()
+            .toggled()
+            == Some(egui::accesskit::Toggled::True)
+            && age_error(h).is_none()
+    });
+    click_role(&mut harness, Role::Button, "Registrieren");
+    wait_for_label(&mut harness, "Andere Adresse verwenden");
+    let body = bodies.lock()[0].clone();
+    assert_eq!(body["accept_terms"], true, "{body}");
+    assert_eq!(body["age_confirmed"], true, "{body}");
+}
+
+/// Nothing published and no minimum age: neither the box nor the line,
+/// and the request accepts nothing.
+#[test]
+fn register_without_pages_or_age_asks_nothing() {
+    let _config = TempConfig::new("auth-register-no-consent");
+    let status = serde_json::json!({"mode": "open"});
+    let (api, bodies) = consenting(status.clone(), status, false, mailed);
+    let mut harness = launcher(&api, "/register");
+    fill_account(&mut harness);
+    wait_for(&mut harness, "the public pages and the status", |_| {
+        api.saw("GET /public-pages.json") && api.saw("GET /auth/registration")
+    });
+    harness.run_steps(5);
+    assert!(!painted(&harness, ACCEPTS));
+    assert!(harness.query_by_role(Role::CheckBox).is_none());
+    click_role(&mut harness, Role::Button, "Registrieren");
+    wait_for_label(&mut harness, "Andere Adresse verwenden");
+    let body = bodies.lock()[0].clone();
+    assert_eq!(body["accept_terms"], false, "{body}");
+    assert_eq!(body["age_confirmed"], false, "{body}");
+}
+
+fn age_required() -> Reply {
+    Reply::status(
+        422,
+        serde_json::json!({"error": "validation_failed", "message": "validation_failed",
+                           "fields": {"age_confirmed": "required"}}),
+    )
+}
+
+/// The operator set a minimum age after the page asked: the refusal asks
+/// again, and the box comes up with the error.
+#[test]
+fn a_minimum_age_set_since_brings_the_box_up() {
+    let _config = TempConfig::new("auth-register-age-since");
+    let (api, bodies) = consenting(
+        serde_json::json!({"mode": "open"}),
+        serde_json::json!({"mode": "open", "min_age": 16}),
+        false,
+        age_required,
+    );
+    let mut harness = launcher(&api, "/register");
+    fill_account(&mut harness);
+    wait_for(&mut harness, "the status", |_| {
+        api.saw("GET /auth/registration")
+    });
+    harness.run_steps(5);
+    click_role(&mut harness, Role::Button, "Registrieren");
+    wait_for(&mut harness, "the box with its error", |h| {
+        age_error(h).as_deref() == Some(AGE_UNCONFIRMED)
+    });
+    assert_eq!(bodies.lock()[0]["age_confirmed"], false);
+}
+
+/// The name step of a provider's first sign-in asks the same.
+#[test]
+fn the_name_step_asks_for_the_minimum_age_and_accepts_the_pages() {
+    let _config = TempConfig::new("auth-oidc-name-consent");
+    let status = serde_json::json!({"mode": "open", "min_age": 16});
+    let (api, bodies) = consenting(status.clone(), status, true, || {
+        Reply::error(429, "rate_limited")
+    });
+    let mut harness = launcher(&api, &format!("/sign-in/name{LINK}"));
+    wait_for_label(&mut harness, AGE);
+    wait_for(&mut harness, "the accepted pages", |h| painted(h, ACCEPTS));
+    click_role(&mut harness, Role::Button, "Konto anlegen");
+    wait_for(&mut harness, "the box's error", |h| {
+        age_error(h).as_deref() == Some(AGE_UNCONFIRMED)
+    });
+    assert!(bodies.lock().is_empty());
+    click_role(&mut harness, Role::CheckBox, AGE);
+    click_role(&mut harness, Role::Button, "Konto anlegen");
+    wait_for(&mut harness, "the request", |_| !bodies.lock().is_empty());
+    let body = bodies.lock()[0].clone();
+    assert_eq!(body["accept_terms"], true, "{body}");
+    assert_eq!(body["age_confirmed"], true, "{body}");
 }
 
 /// Invitation-only without a code: the line above the heading, the field,
@@ -1191,6 +1657,10 @@ fn the_login_page_says_why_the_session_ended() {
         ),
         ("disabled", "Dein Konto wurde vom Betreiber gesperrt."),
         ("deleted", "Dein Konto wurde gelöscht."),
+        (
+            "deactivated",
+            "Dein Konto ist deaktiviert. Melde dich an, um es wiederherzustellen.",
+        ),
     ] {
         let mut harness = launcher(&api, &format!("/login?reason={reason}"));
         wait_for_label(&mut harness, "E-Mail-Adresse");
@@ -1435,7 +1905,7 @@ fn blocked() -> Reply {
 
 /// Whether the last frame painted a text that contains `text`: the result
 /// lines of the auth cards are painted, not in the accessibility tree.
-fn painted(harness: &egui_kittest::Harness<'_, crate::Launcher>, text: &str) -> bool {
+pub(crate) fn painted(harness: &egui_kittest::Harness<'_, crate::Launcher>, text: &str) -> bool {
     fn walk(shape: &egui::Shape, text: &str) -> bool {
         match shape {
             egui::Shape::Text(t) => t.galley.text().contains(text),
@@ -1947,7 +2417,8 @@ fn the_inbox_card_signs_in_once_the_window_is_back() {
         serde_json::json!({
             "email": "mira@example.test",
             "password": "parity-pass-123",
-            "resend_confirmation": false
+            "resend_confirmation": false,
+            "mfa": true
         })
     );
     crate::app::testkit::wait_until_idle(&mut harness);
@@ -2129,4 +2600,299 @@ fn another_address_is_checked_when_the_window_is_back() {
     wait_for(&mut harness, "the new address's check", |_| {
         logins.lock().len() == 2
     });
+}
+
+// ------------------------------------------- restoring a deactivated account
+
+/// The requests `path` got, with their bodies.
+type Sent = std::sync::Arc<parking_lot::Mutex<Vec<serde_json::Value>>>;
+
+/// After `signed_in` is set, the session and the account are Lena's.
+pub(crate) fn lena_once(
+    signed_in: &std::sync::atomic::AtomicBool,
+    method: &str,
+    at: &str,
+) -> Option<Reply> {
+    use std::sync::atomic::Ordering;
+    match (method, at) {
+        ("GET", "/auth/session") if signed_in.load(Ordering::SeqCst) => Some(Reply::json(
+            serde_json::json!({"user": crate::app::testkit::lena(), "csrf_token": "c2", "operator": false}),
+        )),
+        ("GET", "/me") if signed_in.load(Ordering::SeqCst) => {
+            Some(Reply::json(crate::app::testkit::lena()))
+        }
+        _ => None,
+    }
+}
+
+/// Steps until the restore question is open, then answers it.
+fn answer_restore(harness: &mut egui_kittest::Harness<'_, crate::Launcher>, button: &str) {
+    wait_for_label(harness, "Dein Konto ist deaktiviert");
+    click_role(harness, Role::Button, button);
+}
+
+/// GEL-287: a deactivated account's password sign-in asks first and leaves
+/// the form as it was. "Abbrechen" sends nothing; "Konto wiederherstellen"
+/// sends the same sign-in with `restore` and signs in.
+#[test]
+fn a_deactivated_account_is_asked_before_it_is_restored() {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    let _config = TempConfig::new("auth-restore-password");
+    let sent = Sent::default();
+    let seen = sent.clone();
+    let signed_in = std::sync::Arc::new(AtomicBool::new(false));
+    let flag = signed_in.clone();
+    let api = FakeApi::start(false, move |method, at, body| match (method, at) {
+        ("POST", "/auth/login") => {
+            let body: serde_json::Value = serde_json::from_str(body).expect("body");
+            let restore = body["restore"] == true;
+            seen.lock().push(body);
+            Some(if restore {
+                flag.store(true, Ordering::SeqCst);
+                Reply::json(serde_json::json!({
+                    "user": crate::app::testkit::lena(), "csrf_token": "c2", "operator": false
+                }))
+            } else {
+                Reply::error(403, "account_deactivated")
+            })
+        }
+        _ => lena_once(&flag, method, at),
+    });
+    let mut harness = launcher(&api, "/login");
+    wait_for_label(&mut harness, "E-Mail-Adresse");
+    type_into(&mut harness, "E-Mail-Adresse", "lena@example.test");
+    type_into(&mut harness, "Passwort", "parity-pass-123");
+    click_role(&mut harness, Role::Button, "Anmelden");
+    answer_restore(&mut harness, "Abbrechen");
+    wait_for(&mut harness, "the question closed", |h| {
+        h.query_by_label("Dein Konto ist deaktiviert").is_none()
+    });
+    harness.run_steps(5);
+    assert_eq!(sent.lock().len(), 1, "Abbrechen sends nothing");
+    assert!(!painted(&harness, "Dieses Konto ist deaktiviert."));
+    assert_eq!(value(&harness, "E-Mail-Adresse"), "lena@example.test");
+
+    click_role(&mut harness, Role::Button, "Anmelden");
+    answer_restore(&mut harness, "Konto wiederherstellen");
+    wait_for(&mut harness, "signed in", |h| {
+        h.query_by_label("E-Mail-Adresse").is_none() && signed_in.load(Ordering::SeqCst)
+    });
+    let sent = sent.lock();
+    assert_eq!(sent.len(), 3, "{sent:?}");
+    for asked in &sent[..2] {
+        assert!(asked.get("restore").is_none(), "{asked}");
+    }
+    assert_eq!(sent[2]["restore"], true);
+    assert_eq!(sent[2]["email"], "lena@example.test");
+    assert_eq!(sent[2]["password"], "parity-pass-123");
+}
+
+/// GEL-287: the provider's exchange refuses a deactivated account; the
+/// page asks, "Abbrechen" starts nothing, and "Konto wiederherstellen"
+/// starts the same provider's flow again with `restore`, which signs in.
+#[test]
+fn a_deactivated_account_restores_through_its_provider() {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    let _config = TempConfig::new("auth-restore-provider");
+    let starts = Sent::default();
+    let seen = starts.clone();
+    let signed_in = std::sync::Arc::new(AtomicBool::new(false));
+    let flag = signed_in.clone();
+    let restoring = std::sync::Arc::new(AtomicBool::new(false));
+    let api = FakeApi::start(false, move |method, at, body| match (method, at) {
+        ("POST", "/auth/oidc/google/start") => {
+            let start: serde_json::Value = serde_json::from_str(body).expect("body");
+            restoring.store(start["restore"] == true, Ordering::SeqCst);
+            seen.lock().push(start);
+            Some(back_to_the_app(body, &"c".repeat(64)))
+        }
+        ("POST", "/auth/oidc/desktop/exchange") if restoring.load(Ordering::SeqCst) => {
+            flag.store(true, Ordering::SeqCst);
+            Some(Reply::json(serde_json::json!({
+                "result": "signed_in", "user": crate::app::testkit::lena(), "csrf_token": "c2", "operator": false
+            })))
+        }
+        ("POST", "/auth/oidc/desktop/exchange") => Some(Reply::error(403, "account_deactivated")),
+        _ => lena_once(&flag, method, at).or_else(|| google(method, at)),
+    });
+    let mut harness = launcher(&api, "/login?redirect=%2Fsettings%2Fprofile");
+    browser(&harness, true);
+    wait_for_label(&mut harness, "Über Google anmelden");
+    click(&mut harness, "Über Google anmelden");
+    answer_restore(&mut harness, "Abbrechen");
+    wait_for(&mut harness, "the question closed", |h| {
+        h.query_by_label("Dein Konto ist deaktiviert").is_none()
+    });
+    harness.run_steps(5);
+    assert_eq!(starts.lock().len(), 1, "Abbrechen starts nothing");
+    assert!(!painted(&harness, "Dieses Konto ist deaktiviert."));
+
+    click(&mut harness, "Über Google anmelden");
+    answer_restore(&mut harness, "Konto wiederherstellen");
+    wait_for(&mut harness, "signed in", |h| {
+        h.query_by_label("E-Mail-Adresse").is_none() && signed_in.load(Ordering::SeqCst)
+    });
+    let starts = starts.lock();
+    assert_eq!(starts.len(), 3, "{starts:?}");
+    assert!(starts[1].get("restore").is_none());
+    assert_eq!(starts[2]["restore"], true);
+    assert_eq!(starts[2]["purpose"], "sign_in");
+    assert_eq!(starts[2]["redirect"], "/settings/profile");
+}
+
+/// GEL-287: a password reset for a deactivated account leaves the link
+/// unused and asks; "Konto wiederherstellen" sends the same token and
+/// password again with `restore`.
+#[test]
+fn a_reset_link_restores_a_deactivated_account() {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    let _config = TempConfig::new("auth-restore-reset");
+    let sent = Sent::default();
+    let seen = sent.clone();
+    let signed_in = std::sync::Arc::new(AtomicBool::new(false));
+    let flag = signed_in.clone();
+    let api = FakeApi::start(false, move |method, at, body| match (method, at) {
+        ("POST", "/auth/password-reset/confirm") => {
+            let body: serde_json::Value = serde_json::from_str(body).expect("body");
+            let restore = body["restore"] == true;
+            seen.lock().push(body);
+            Some(if restore {
+                flag.store(true, Ordering::SeqCst);
+                Reply::json(serde_json::json!({"csrf_token": "c2", "providers_removed": 0}))
+            } else {
+                Reply::error(403, "account_deactivated")
+            })
+        }
+        _ => lena_once(&flag, method, at),
+    });
+    let token = "a".repeat(64);
+    let mut harness = launcher(&api, &format!("/reset-password#token={token}"));
+    wait_for_label(&mut harness, "Neues Passwort");
+    type_into(&mut harness, "Neues Passwort", "ein-neues-passwort");
+    harness.key_press(egui::Key::Enter);
+    answer_restore(&mut harness, "Konto wiederherstellen");
+    wait_for(&mut harness, "signed in", |_| {
+        signed_in.load(Ordering::SeqCst)
+    });
+    let sent = sent.lock();
+    assert_eq!(sent.len(), 2, "{sent:?}");
+    assert!(sent[0].get("restore").is_none());
+    assert_eq!(sent[1]["restore"], true);
+    for body in sent.iter() {
+        assert_eq!(body["token"], token);
+        assert_eq!(body["password"], "ein-neues-passwort");
+    }
+}
+
+/// GEL-291: the refusal of an account waiting for its deletion names the
+/// day (`until`); the question says so before it restores the account.
+fn deletion_refusal() -> Reply {
+    Reply::status(
+        403,
+        serde_json::json!({
+            "error": "account_deactivated",
+            "message": "This account is scheduled for deletion.",
+            "until": "2036-12-01T10:00:00Z"
+        }),
+    )
+}
+
+/// "Am 1. Dezember 2036 wird es endgültig gelöscht. …"
+fn deletion_lead() -> String {
+    let due = chrono::DateTime::parse_from_rfc3339("2036-12-01T10:00:00Z")
+        .unwrap()
+        .to_utc();
+    gelabber_i18n::auth::restore_deletion_lead(&crate::rules::format_day(due))
+}
+
+/// GEL-291: a password sign-in of an account whose deletion is scheduled
+/// asks with the day it goes; "Konto wiederherstellen" sends the same
+/// sign-in with `restore`, which signs in.
+#[test]
+fn an_account_waiting_for_its_deletion_names_the_day() {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    let _config = TempConfig::new("auth-restore-deletion");
+    let sent = Sent::default();
+    let seen = sent.clone();
+    let signed_in = std::sync::Arc::new(AtomicBool::new(false));
+    let flag = signed_in.clone();
+    let api = FakeApi::start(false, move |method, at, body| match (method, at) {
+        ("POST", "/auth/login") => {
+            let body: serde_json::Value = serde_json::from_str(body).expect("body");
+            let restore = body["restore"] == true;
+            seen.lock().push(body);
+            Some(if restore {
+                flag.store(true, Ordering::SeqCst);
+                Reply::json(serde_json::json!({
+                    "user": crate::app::testkit::lena(), "csrf_token": "c2", "operator": false
+                }))
+            } else {
+                deletion_refusal()
+            })
+        }
+        _ => lena_once(&flag, method, at),
+    });
+    let mut harness = launcher(&api, "/login");
+    wait_for_label(&mut harness, "E-Mail-Adresse");
+    type_into(&mut harness, "E-Mail-Adresse", "lena@example.test");
+    type_into(&mut harness, "Passwort", "parity-pass-123");
+    click_role(&mut harness, Role::Button, "Anmelden");
+    wait_for_label(&mut harness, "Dein Konto wird gelöscht");
+    assert!(painted(&harness, &deletion_lead()));
+    assert!(
+        harness
+            .query_by_label("Dein Konto ist deaktiviert")
+            .is_none()
+    );
+    click_role(&mut harness, Role::Button, "Konto wiederherstellen");
+    wait_for(&mut harness, "signed in", |h| {
+        h.query_by_label("E-Mail-Adresse").is_none() && signed_in.load(Ordering::SeqCst)
+    });
+    let sent = sent.lock();
+    assert_eq!(sent.len(), 2, "{sent:?}");
+    assert_eq!(sent[1]["restore"], true);
+}
+
+/// GEL-291: the provider's exchange answers the same refusal as JSON, so
+/// a provider sign-in names the day too.
+#[test]
+fn a_provider_sign_in_names_the_deletion_day() {
+    let _config = TempConfig::new("auth-restore-deletion-provider");
+    let api = FakeApi::start(false, move |method, at, body| match (method, at) {
+        ("POST", "/auth/oidc/google/start") => Some(back_to_the_app(body, &"c".repeat(64))),
+        ("POST", "/auth/oidc/desktop/exchange") => Some(deletion_refusal()),
+        _ => google(method, at),
+    });
+    let mut harness = launcher(&api, "/login");
+    browser(&harness, true);
+    wait_for_label(&mut harness, "Über Google anmelden");
+    click(&mut harness, "Über Google anmelden");
+    wait_for_label(&mut harness, "Dein Konto wird gelöscht");
+    assert!(painted(&harness, &deletion_lead()));
+    harness.get_by_role_and_label(Role::Button, "Konto wiederherstellen");
+}
+
+/// GEL-291: after deleting the account here with a grace period the login
+/// page names the day; an unreadable day reads as a deletion without one.
+#[test]
+fn the_login_page_names_the_deletion_day() {
+    let api = FakeApi::start(false, |_, _, _| None);
+    let due = chrono::DateTime::parse_from_rfc3339("2036-12-01T10:00:00Z")
+        .unwrap()
+        .to_utc();
+    let day = crate::rules::format_day(due);
+    for (until, said) in [
+        (
+            "2036-12-01T10%3A00%3A00%2B00%3A00",
+            format!(
+                "Dein Konto wird am {day} gelöscht. Melde dich bis dahin an, um es wiederherzustellen."
+            ),
+        ),
+        ("morgen", "Dein Konto wurde gelöscht.".to_owned()),
+    ] {
+        let _config = TempConfig::new("auth-login-deletion-day");
+        let mut harness = launcher(&api, &format!("/login?reason=deleted&until={until}"));
+        wait_for_label(&mut harness, "E-Mail-Adresse");
+        wait_for_label(&mut harness, &said);
+    }
 }

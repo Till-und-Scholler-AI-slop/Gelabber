@@ -94,6 +94,7 @@ import { useLiveWatchers } from "../voice/useLiveWatchers.ts";
 import { currentCall, joinToWatch } from "../voice/watchLive.ts";
 import { usePictureWakeLock } from "../voice/wakeLock.ts";
 import "./overview.css";
+import { personName } from "../components/personName.ts";
 
 /**
  * The server's front door (GEL-69, GEL-75): the sidebar has the channels,
@@ -756,7 +757,7 @@ export function MissedChannel({
             {last ? (
               <>
                 <span className="overview-card__preview-author">
-                  {last.author.name}:
+                  {personName(last.author)}:
                 </span>{" "}
                 {linePreview(last, members, roles)}
               </>
@@ -859,7 +860,7 @@ function OverviewMessage({
       <div className="overview-message__body">
         <div className="overview-message__top">
           <span className="overview-message__author">
-            {message.author.name}
+            {personName(message.author)}
           </span>
           <time
             dateTime={message.created_at}
@@ -1038,7 +1039,7 @@ function SharedItem({
             }
             alt={
               file.description ??
-              t("overview.pictureBy", { name: file.author.name })
+              t("overview.pictureBy", { name: personName(file.author) })
             }
             loading="lazy"
           />
@@ -1068,7 +1069,7 @@ function SharedItem({
           url={file.author.avatar_url}
           decorative
         />
-        <span className="overview-shared__name">{file.author.name}</span>
+        <span className="overview-shared__name">{personName(file.author)}</span>
         <time dateTime={file.created_at} title={formatFull(file.created_at)}>
           {formatWhen(file.created_at)}
         </time>

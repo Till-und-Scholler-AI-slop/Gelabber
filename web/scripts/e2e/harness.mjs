@@ -482,6 +482,9 @@ export async function startHarness() {
     await step(`${label}-register-page`, async () => {
       await page.goto(`${base}/register`);
       await page.getByLabel("Name", { exact: true }).fill(`E2E ${label}`);
+      await page
+        .getByLabel("Benutzername")
+        .fill(`e2e.${randomBytes(6).toString("hex")}`);
     });
     await step(`${label}-register-submit`, async () => {
       await page.getByLabel("E-Mail-Adresse").fill(email);
@@ -1044,9 +1047,14 @@ export async function click(actor, name) {
       .first()
       .isVisible())
   ) {
-    // The account popover under the avatar holds it, as a menu entry.
+    // The account popover under the avatar holds it, as a menu entry, and
+    // it asks first (GEL-277).
     await actor.page.locator(".user-panel-profile").first().click();
     await actor.page.getByRole("menuitem", { name, exact: true }).click();
+    await actor.page
+      .getByRole("alertdialog", { name: "Von Gelabber abmelden?" })
+      .getByRole("button", { name, exact: true })
+      .click();
     return;
   }
   const target = actor.page.getByRole("button", { name, exact: true }).first();

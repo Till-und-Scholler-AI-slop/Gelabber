@@ -223,6 +223,7 @@ mod tests {
         serde_json::from_value(json!({
             "id": id(100), "name": "Filmclub", "owner_id": id(OWNER), "icon_url": null,
             "created_at": "2026-10-01T00:00:00Z", "role": "member",
+            "default_notify_level": "all",
             "permissions": [], "member_permissions": ["send_messages"], "blocked": false,
             "categories": [], "channels": [],
             "members": [

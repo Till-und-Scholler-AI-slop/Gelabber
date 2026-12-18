@@ -10,5 +10,6 @@
   "mention_count": 0,
   "level": "all",
   "muted": false,
-  "muted_until": null
+  "muted_until": null,
+  "suppress_everyone": false
 }

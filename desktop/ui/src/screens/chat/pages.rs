@@ -1,7 +1,9 @@
 use super::mentions::{self, Member};
 use super::pane::Start;
 use super::start_note::StartNote;
-use super::{Conversation, chat_state, denied, ensure_workspace, notice, show_conversation};
+use super::{
+    Closed, Conversation, DmPeer, chat_state, denied, ensure_workspace, notice, show_conversation,
+};
 use crate::app::AppCtx;
 use crate::theme::Theme;
 use egui::{Ui, pos2};
@@ -169,36 +171,50 @@ pub fn dm_page(ui: &mut Ui, app: &mut AppCtx, channel: Uuid) {
         let dm = s.dm(channel)?;
         let me = s.me();
         let presence = crate::screens::shell::common::presence(s.presence_of(channel, dm.peer.id));
-        let mut members = vec![Member::person(dm.peer.id, dm.peer.name.clone())];
+        let name = dm.peer.shown_name().to_owned();
+        // Writing to a deleted account is refused (GEL-291).
+        let open = !dm.blocked && !dm.peer.deleted;
+        let mut members = vec![Member::person(dm.peer.id, name.clone())];
         if let Some(me) = me {
             members.push(Member::person(me.id, me.name.clone()));
         }
         Some(Conversation {
             channel,
             server: None,
-            title: dm.peer.name.clone(),
+            title: name.clone(),
             mention: '@',
             start: Start::Dm {
-                name: dm.peer.name.clone(),
+                name: name.clone(),
                 avatar: dm.peer.avatar_url.clone(),
             },
-            can_send: !dm.blocked,
+            can_send: open,
             only_roles: None,
             held: None,
             preview: false,
             preview_writes: false,
-            can_react: !dm.blocked,
+            can_react: open,
             can_send_files: dm.request.is_none(),
             can_moderate: false,
             can_ban: false,
             can_everyone: false,
             mentionable: members.clone(),
             members,
-            peer: Some((dm.peer.name.clone(), dm.peer.avatar_url.clone(), presence)),
+            peer: Some(DmPeer {
+                name,
+                avatar: dm.peer.avatar_url.clone(),
+                presence,
+                deleted: dm.peer.deleted,
+            }),
             muted: s.read.get(&channel).is_some_and(|r| r.is_muted(now)),
             limited: false,
             request: dm.request.is_some().then(|| dm.clone()),
-            closed: dm.blocked.then(|| dm.clone()),
+            closed: if dm.blocked {
+                Some(Closed::Blocked(dm.clone()))
+            } else if dm.peer.deleted {
+                Some(Closed::PeerDeleted)
+            } else {
+                None
+            },
             voice_chat: None,
         })
     });

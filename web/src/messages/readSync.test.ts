@@ -24,6 +24,8 @@ beforeEach(async () => {
               email: "sync@example.test",
               locale: "de",
               name: "Sync",
+              username: "sync",
+              username_chosen: true,
               avatar_url: null,
               created_at: "2026-10-05T00:00:00Z",
             },
@@ -42,6 +44,7 @@ afterEach(() => {
 });
 const row = (channel_id: string, read_at: string | null, unread: number) =>
   ({
+    suppress_everyone: false,
     channel_id,
     server_id: "s",
     read_message_id: read_at ? `m-${read_at}` : null,

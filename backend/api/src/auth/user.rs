@@ -10,12 +10,18 @@ use crate::error::ApiError;
 use crate::i18n::Locale;
 use crate::operator::measure::Measure;
 
+use super::{username, validate};
+
 /// What the API returns about an account. Never carries the password hash.
 #[derive(Debug, Clone, Serialize, FromRow, PartialEq, Eq)]
 pub struct User {
     pub id: Uuid,
     pub email: String,
     pub name: String,
+    pub username: String,
+    /// `false`: the username was generated, and its owner has not picked or
+    /// kept one yet. Private to the account, like `locale`.
+    pub username_chosen: bool,
     pub avatar_url: Option<String>,
     pub created_at: DateTime<Utc>,
     #[sqlx(flatten)]
@@ -50,6 +56,7 @@ pub struct ProfileCard {
 pub struct ProfileSummary {
     pub user_id: Uuid,
     pub name: String,
+    pub username: String,
     pub avatar_url: Option<String>,
     pub status_text: Option<String>,
     pub accent_color: Option<String>,
@@ -61,6 +68,7 @@ impl From<&User> for ProfileSummary {
         Self {
             user_id: user.id,
             name: user.name.clone(),
+            username: user.username.clone(),
             avatar_url: user.avatar_url.clone(),
             status_text: user.card.status_text.clone(),
             accent_color: user.card.accent_color.clone(),
@@ -75,11 +83,14 @@ impl From<&User> for ProfileSummary {
 pub struct PublicProfile {
     pub id: Uuid,
     pub name: String,
+    pub username: String,
     pub avatar_url: Option<String>,
     pub created_at: DateTime<Utc>,
     #[sqlx(flatten)]
     #[serde(flatten)]
     pub card: ProfileCard,
+    /// Its owner deactivated the account (GEL-287): the card labels it.
+    pub deactivated: bool,
 }
 
 /// Who may see `u`'s profile card (bound as `$1` = viewer): themselves,
@@ -110,8 +121,9 @@ pub async fn public_profile(
     target: Uuid,
 ) -> Result<Option<PublicProfile>, ApiError> {
     Ok(sqlx::query_as::<_, PublicProfile>(concat!(
-        "SELECT u.id, u.name, u.avatar_url, u.created_at, u.bio, u.pronouns, u.status_text, \
-                u.accent_color, u.banner_color, u.banner_url, u.avatar_decoration \
+        "SELECT u.id, u.name, u.username, u.avatar_url, u.created_at, u.bio, u.pronouns, \
+                u.status_text, u.accent_color, u.banner_color, u.banner_url, u.avatar_decoration, \
+                u.deactivated_at IS NOT NULL AS deactivated \
          FROM users u WHERE u.id = $2 AND u.deleted_at IS NULL AND ",
         card_visible_to_viewer!()
     ))
@@ -148,8 +160,20 @@ pub struct Credentials {
     pub disabled: bool,
 }
 
-/// Inserts a new account. `email` must already be normalised (trimmed,
-/// lower-cased). A unique-index hit maps to `ApiError::EmailTaken`.
+/// The error of an insert into `users` that hit a unique index.
+fn insert_error(err: sqlx::Error) -> ApiError {
+    if username::lost(&err) {
+        return username::taken();
+    }
+    match &err {
+        sqlx::Error::Database(db_err) if db_err.is_unique_violation() => ApiError::EmailTaken,
+        _ => err.into(),
+    }
+}
+
+/// Inserts a new account with a generated username. `email` must already be
+/// normalised (trimmed, lower-cased). A unique-index hit maps to
+/// `ApiError::EmailTaken`.
 pub async fn insert(
     db: &PgPool,
     email: &str,
@@ -158,36 +182,36 @@ pub async fn insert(
     locale: Locale,
 ) -> Result<User, ApiError> {
     let mut conn = db.acquire().await?;
-    insert_in(&mut conn, email, name, password_hash, locale).await
+    insert_in(&mut conn, email, name, None, password_hash, locale).await
 }
 
 /// [`insert`] on the caller's connection, so registration can redeem its
-/// invitation in the same transaction (`operator::admission::redeem`).
+/// invitation in the same transaction (`operator::admission::redeem`), and
+/// with the `username` its owner typed ([`username::for_account`]).
 pub async fn insert_in(
     conn: &mut PgConnection,
     email: &str,
     name: &str,
+    username: Option<&str>,
     password_hash: &str,
     locale: Locale,
 ) -> Result<User, ApiError> {
+    let (username, chosen) = username::for_account(conn, username, name, None).await?;
     sqlx::query_as::<_, User>(
-        "INSERT INTO users (email, name, password_hash, locale) VALUES ($1, $2, $3, $4) \
-         RETURNING id, email, name, avatar_url, created_at, bio, pronouns, status_text, \
+        "INSERT INTO users (email, name, password_hash, locale, username, username_chosen) \
+         VALUES ($1, $2, $3, $4, $5, $6) \
+         RETURNING id, email, name, username, username_chosen, avatar_url, created_at, bio, pronouns, status_text, \
              accent_color, banner_color, banner_url, avatar_decoration, locale",
     )
     .bind(email)
     .bind(name)
     .bind(password_hash)
     .bind(locale)
+    .bind(username)
+    .bind(chosen)
     .fetch_one(&mut *conn)
     .await
-    .map_err(|err| match &err {
-        // SQLSTATE 23505 = unique_violation.
-        sqlx::Error::Database(db_err) if db_err.code().as_deref() == Some("23505") => {
-            ApiError::EmailTaken
-        }
-        _ => err.into(),
-    })
+    .map_err(insert_error)
 }
 
 /// Inserts an account created through a provider's first sign-in: no
@@ -198,63 +222,54 @@ pub async fn insert_oidc(
     conn: &mut PgConnection,
     email: &str,
     name: &str,
+    username: Option<&str>,
     locale: Locale,
 ) -> Result<User, ApiError> {
+    let (username, chosen) = username::for_account(conn, username, name, None).await?;
     sqlx::query_as::<_, User>(
         "INSERT INTO users (email, name, password_hash, email_verified_at, \
-             registration_pending, locale) \
-         VALUES ($1, $2, NULL, now(), false, $3) \
-         RETURNING id, email, name, avatar_url, created_at, bio, pronouns, status_text, \
+             registration_pending, locale, username, username_chosen) \
+         VALUES ($1, $2, NULL, now(), false, $3, $4, $5) \
+         RETURNING id, email, name, username, username_chosen, avatar_url, created_at, bio, pronouns, status_text, \
              accent_color, banner_color, banner_url, avatar_decoration, locale",
     )
     .bind(email)
     .bind(name)
     .bind(locale)
+    .bind(username)
+    .bind(chosen)
     .fetch_one(&mut *conn)
     .await
-    .map_err(|err| match &err {
-        // SQLSTATE 23505 = unique_violation.
-        sqlx::Error::Database(db_err) if db_err.code().as_deref() == Some("23505") => {
-            ApiError::EmailTaken
-        }
-        _ => err.into(),
-    })
+    .map_err(insert_error)
 }
 
 /// Registration while account mail is on: inserts an unconfirmed account,
 /// or takes over a pending one (`registration_pending`, migration 0021)
-/// with this registrant's name, password and language, dropping its earlier
+/// with this registrant's names, password and language, dropping its earlier
 /// confirmation links (a reset link the owner asked for stays).
 /// Nobody has proven they own a pending address, so the person who finally
 /// confirms it gets the credentials they typed, never a stranger's.
 /// Returns `None` when the address has a confirmed account or one from a
-/// time without mail; that row does not change.
-pub async fn insert_unverified(
-    db: &PgPool,
-    email: &str,
-    name: &str,
-    password_hash: &str,
-    locale: Locale,
-) -> Result<Option<Uuid>, ApiError> {
-    let mut tx = db.begin().await?;
-    let id = insert_unverified_in(&mut tx, email, name, password_hash, locale).await?;
-    tx.commit().await?;
-    Ok(id)
-}
-
-/// [`insert_unverified`] inside the caller's transaction.
+/// time without mail; that row does not change, and the caller rolls back
+/// what the `username` took from another pending one. The username is
+/// refused before the address is looked at, so the answer says nothing about
+/// the address.
 pub async fn insert_unverified_in(
     conn: &mut PgConnection,
     email: &str,
     name: &str,
+    username: Option<&str>,
     password_hash: &str,
     locale: Locale,
 ) -> Result<Option<Uuid>, ApiError> {
+    let (username, chosen) = username::for_account(conn, username, name, None).await?;
     let id: Option<Uuid> = sqlx::query_scalar(
-        "INSERT INTO users (email, name, password_hash, registration_pending, locale) \
-         VALUES ($1, $2, $3, true, $4) \
+        "INSERT INTO users (email, name, password_hash, registration_pending, locale, \
+             username, username_chosen) \
+         VALUES ($1, $2, $3, true, $4, $5, $6) \
          ON CONFLICT ((lower(email))) DO UPDATE \
          SET name = EXCLUDED.name, password_hash = EXCLUDED.password_hash, \
+             username = EXCLUDED.username, username_chosen = EXCLUDED.username_chosen, \
              locale = EXCLUDED.locale, updated_at = now(), \
              last_seen_on = current_date, retention_delete_on = NULL, retention_mails = 0 \
          WHERE users.registration_pending AND users.email_verified_at IS NULL \
@@ -265,8 +280,11 @@ pub async fn insert_unverified_in(
     .bind(name)
     .bind(password_hash)
     .bind(locale)
+    .bind(username)
+    .bind(chosen)
     .fetch_optional(&mut *conn)
-    .await?;
+    .await
+    .map_err(insert_error)?;
     if let Some(id) = id {
         sqlx::query("DELETE FROM account_tokens WHERE user_id = $1 AND purpose = 'verify_email'")
             .bind(id)
@@ -274,6 +292,27 @@ pub async fn insert_unverified_in(
             .await?;
     }
     Ok(id)
+}
+
+/// Stores what the new account `id` agreed to as now, and clears what it
+/// did not: a taken-over pending registration keeps nothing of the
+/// previous registrant's.
+pub async fn record_consent(
+    conn: &mut PgConnection,
+    id: Uuid,
+    consent: validate::Consent,
+) -> Result<(), ApiError> {
+    sqlx::query(
+        "UPDATE users SET terms_accepted_at = CASE WHEN $2 THEN now() END, \
+             age_confirmed_at = CASE WHEN $3 THEN now() END \
+         WHERE id = $1",
+    )
+    .bind(id)
+    .bind(consent.terms)
+    .bind(consent.age)
+    .execute(conn)
+    .await?;
+    Ok(())
 }
 
 /// The account behind `email` and whether its address is confirmed. An
@@ -304,23 +343,45 @@ pub async fn credentials_by_email(
     .await?)
 }
 
-/// The `403 account_disabled` of an account an operator disabled, with
-/// the reason, the end date and `contact` (GEL-176); `None` while it is not
-/// disabled, and for an unknown id. Only for a caller who proved who they
-/// are.
+/// Why the account may not sign in, for a caller who proved a first factor;
+/// `None` when it may. In this order:
+///
+/// - an unknown id or an account under deletion: `None`, the caller's own
+///   lookup finds nothing;
+/// - an operator disabled it: `403 account_disabled` with the reason, the
+///   end date and `contact` (GEL-176), with `restore` or without;
+/// - its owner deactivated it (GEL-287), or deleted it and it waits for
+///   its purge (GEL-291, with the date in `until`): `403
+///   account_deactivated` unless the sign-in asks to `restore` it, which
+///   the session it ends with does (`auth::signed_in_parts`).
 pub async fn refusal(
-    db: &PgPool,
+    db: impl sqlx::PgExecutor<'_>,
     id: Uuid,
     contact: Option<&OperatorContact>,
+    restore: bool,
 ) -> Result<Option<ApiError>, ApiError> {
-    let disabled: Option<(Option<String>, Option<DateTime<Utc>>)> = sqlx::query_as(
-        "SELECT disabled_reason, disabled_until FROM users \
-         WHERE id = $1 AND disabled_at IS NOT NULL",
+    type Standing = (
+        bool,
+        Option<String>,
+        Option<DateTime<Utc>>,
+        bool,
+        Option<DateTime<Utc>>,
+    );
+    let standing: Option<Standing> = sqlx::query_as(
+        "SELECT disabled_at IS NOT NULL, disabled_reason, disabled_until, \
+             deactivated_at IS NOT NULL, deletion_due_at \
+         FROM users WHERE id = $1 AND deleted_at IS NULL",
     )
     .bind(id)
     .fetch_optional(db)
     .await?;
-    Ok(disabled.map(|(reason, until)| disabled_error(reason, until, contact)))
+    Ok(match standing {
+        Some((true, reason, until, _, _)) => Some(disabled_error(reason, until, contact)),
+        Some((false, _, _, true, deletion)) if !restore => {
+            Some(ApiError::AccountDeactivated { deletion })
+        }
+        _ => None,
+    })
 }
 
 /// `403 account_disabled` with the operator's reason, end date and contact.
@@ -330,6 +391,21 @@ pub fn disabled_error(
     contact: Option<&OperatorContact>,
 ) -> ApiError {
     ApiError::AccountDisabled(Box::new(Measure::new(reason, until, contact)))
+}
+
+/// Restores a deactivated account (GEL-287) as a sign-in issues its
+/// session, and cancels its deletion if one waits (GEL-291). `false` when
+/// it was not deactivated, or its purge has begun.
+pub async fn restore(db: &PgPool, id: Uuid) -> Result<bool, ApiError> {
+    let restored = sqlx::query(
+        "UPDATE users SET deactivated_at = NULL, deletion_due_at = NULL, \
+             deletion_keep_messages = false, updated_at = now() \
+         WHERE id = $1 AND deactivated_at IS NOT NULL AND deleted_at IS NULL",
+    )
+    .bind(id)
+    .execute(db)
+    .await?;
+    Ok(restored.rows_affected() == 1)
 }
 
 /// The account's password hash; `None` for an unknown id and for an
@@ -346,7 +422,7 @@ pub async fn password_hash_by_id(db: &PgPool, id: Uuid) -> Result<Option<String>
 
 /// Replaces the hash and drops every session of the account in `tx`, so no
 /// cookie issued under the old password outlives it, nor a mailed reset
-/// link. Returns the removed session hashes for `session::end`.
+/// link or a sign-in that still waits for its code. Returns the removed session hashes for `session::end`.
 pub async fn set_password_hash(
     tx: &mut PgConnection,
     id: Uuid,
@@ -357,10 +433,13 @@ pub async fn set_password_hash(
         .bind(password_hash)
         .execute(&mut *tx)
         .await?;
-    sqlx::query("DELETE FROM account_tokens WHERE user_id = $1 AND purpose = 'reset_password'")
-        .bind(id)
-        .execute(&mut *tx)
-        .await?;
+    sqlx::query(
+        "DELETE FROM account_tokens \
+         WHERE user_id = $1 AND purpose IN ('reset_password', 'sign_in')",
+    )
+    .bind(id)
+    .execute(&mut *tx)
+    .await?;
     let revoked =
         sqlx::query_scalar("DELETE FROM sessions WHERE user_id = $1 RETURNING token_hash")
             .bind(id)
@@ -369,11 +448,51 @@ pub async fn set_password_hash(
     Ok(revoked)
 }
 
+/// Moves the account to `email` (GEL-273), confirmed or not, and drops its
+/// confirmation, reset and change links in `conn`: a reset link mailed to
+/// the old address must not open the account any more. Sessions stay.
+/// Returns the old address; `None` for an account under deletion.
+/// `ApiError::EmailTaken` when another account has the address.
+pub async fn set_email(
+    conn: &mut PgConnection,
+    id: Uuid,
+    email: &str,
+    confirmed: bool,
+) -> Result<Option<String>, ApiError> {
+    let old: Option<String> = sqlx::query_scalar(
+        "UPDATE users u SET email = $2, \
+             email_verified_at = CASE WHEN $3 THEN now() END, updated_at = now() \
+         FROM users old \
+         WHERE u.id = $1 AND old.id = u.id AND u.deleted_at IS NULL \
+         RETURNING old.email",
+    )
+    .bind(id)
+    .bind(email)
+    .bind(confirmed)
+    .fetch_optional(&mut *conn)
+    .await
+    .map_err(|err| match &err {
+        sqlx::Error::Database(db_err) if db_err.is_unique_violation() => ApiError::EmailTaken,
+        _ => err.into(),
+    })?;
+    if old.is_some() {
+        sqlx::query(
+            "DELETE FROM account_tokens WHERE user_id = $1 \
+             AND purpose IN ('verify_email', 'reset_password', 'change_email')",
+        )
+        .bind(id)
+        .execute(&mut *conn)
+        .await?;
+    }
+    Ok(old)
+}
+
 /// `None` for an unknown id and for an account under deletion.
 pub async fn by_id(db: &PgPool, id: Uuid) -> Result<Option<User>, ApiError> {
     Ok(sqlx::query_as::<_, User>(
-        "SELECT id, email, name, avatar_url, created_at, bio, pronouns, status_text, \
-             accent_color, banner_color, banner_url, avatar_decoration, locale \
+        "SELECT id, email, name, username, username_chosen, avatar_url, created_at, bio, \
+             pronouns, status_text, accent_color, banner_color, banner_url, avatar_decoration, \
+             locale \
          FROM users WHERE id = $1 AND deleted_at IS NULL",
     )
     .bind(id)
@@ -386,6 +505,10 @@ pub async fn by_id(db: &PgPool, id: Uuid) -> Result<Option<User>, ApiError> {
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
 pub struct ProfilePatch {
     pub name: Option<String>,
+    /// Written by [`username::change`], not [`update_profile`].
+    pub username: Option<String>,
+    /// Written by [`username::keep`], not [`update_profile`].
+    pub keep_username: bool,
     pub avatar_url: Option<Option<String>>,
     pub bio: Option<Option<String>>,
     pub pronouns: Option<Option<String>>,
@@ -439,7 +562,8 @@ pub async fn update_profile(
              updated_at = now() \
          FROM (SELECT id, avatar_url, banner_url FROM users WHERE id = $1 FOR NO KEY UPDATE) prev \
          WHERE u.id = prev.id \
-         RETURNING u.id, u.email, u.name, u.avatar_url, u.created_at, u.bio, u.pronouns, \
+         RETURNING u.id, u.email, u.name, u.username, u.username_chosen, u.avatar_url, \
+             u.created_at, u.bio, u.pronouns, \
              u.status_text, u.accent_color, u.banner_color, u.banner_url, u.avatar_decoration, \
              u.locale, prev.avatar_url AS previous_avatar_url, prev.banner_url AS previous_banner_url",
     )

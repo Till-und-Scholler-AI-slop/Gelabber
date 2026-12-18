@@ -92,6 +92,18 @@ pub enum ApiError {
     /// with the operator's reason, end date and contact (GEL-176). Boxed:
     /// the measure would make every `Result<_, ApiError>` larger.
     AccountDisabled(Box<crate::operator::measure::Measure>),
+    /// 403: its owner deactivated the account (`users.deactivated_at`,
+    /// GEL-287). Only answered to someone who proved the first factor; the
+    /// same sign-in with `restore: true` restores it. `deletion`: its owner
+    /// deleted it and it goes then (GEL-291), unless restored; the body's
+    /// `until`.
+    AccountDeactivated { deletion: Option<DateTime<Utc>> },
+    /// 409: the person to reach deactivated their account: no new DM,
+    /// friend request or server is handed to it.
+    UserDeactivated,
+    /// 409: the other person of this DM deleted their account (GEL-291):
+    /// the conversation stays readable and takes nothing new.
+    PeerDeleted,
     /// 403: registration on an invitation-only instance without a beta
     /// invitation or a server invite (`operator::admission`).
     InvitationRequired,
@@ -152,12 +164,31 @@ pub enum ApiError {
     FriendRequestDeclined { retry_after: u64 },
     /// 409: the caller has as many outgoing friend requests as allowed.
     FriendRequestsFull,
+    /// 409: the caller changed their username as often as allowed
+    /// (`auth::username`); the next change works in `retry_after` seconds.
+    UsernameChangeLimit { retry_after: u64 },
     /// 403: the caller blocks the person they try to reach (#565).
     Blocked,
     /// 409: the caller blocks as many people as allowed.
     BlocksFull,
+    /// 409: this browser has as many accounts signed in as allowed
+    /// (`auth::accounts::MAX_ACCOUNTS`, GEL-281).
+    AccountsFull,
+    /// 409: setting up two-factor while it is on already (another tab or
+    /// device was faster).
+    TwoFactorOn,
+    /// 401: a passkey this instance does not know (removed here, still on
+    /// the authenticator), or an assertion that did not verify (GEL-262).
+    PasskeyRejected,
+    /// 409: removing the account's last way to sign in: no password, no
+    /// connected provider and no other passkey would be left.
+    LastSignInMethod,
+    /// 409: the account has as many passkeys as allowed
+    /// (`auth::passkeys::MAX_PASSKEYS`).
+    PasskeyLimit,
     /// 426: a desktop app older than this server supports
-    /// (`client_version`). The message is in the request's language, since
+    /// (`client_version`), or a client that does not know the code step of
+    /// a two-factor sign-in (`auth::knows_code_step`). The message is in the request's language, since
     /// apps from before the code show it as it is.
     UpdateRequired(Locale),
     /// 403: the role or member is ranked at or above the caller's highest
@@ -255,6 +286,9 @@ impl ApiError {
             Self::UpstreamQuota { .. } => "upstream_quota",
             Self::Internal(_) => "internal",
             Self::AccountDisabled(_) => "account_disabled",
+            Self::AccountDeactivated { .. } => "account_deactivated",
+            Self::UserDeactivated => "user_deactivated",
+            Self::PeerDeleted => "peer_deleted",
             Self::InvitationRequired => "invitation_required",
             Self::InvitationInvalid => "invitation_invalid",
             Self::ServerBlocked => "server_blocked",
@@ -278,8 +312,14 @@ impl ApiError {
             Self::AlreadyFriends => "already_friends",
             Self::FriendRequestDeclined { .. } => "friend_request_declined",
             Self::FriendRequestsFull => "friend_requests_full",
+            Self::UsernameChangeLimit { .. } => "username_change_limit",
             Self::Blocked => "blocked",
             Self::BlocksFull => "blocks_full",
+            Self::AccountsFull => "accounts_full",
+            Self::TwoFactorOn => "two_factor_on",
+            Self::PasskeyRejected => "passkey_rejected",
+            Self::LastSignInMethod => "last_sign_in_method",
+            Self::PasskeyLimit => "passkey_limit",
             Self::UpdateRequired(_) => "update_required",
             Self::RoleHierarchy => "role_hierarchy",
             Self::PermissionNotHeld => "permission_not_held",
@@ -313,7 +353,8 @@ impl ApiError {
             Self::Upstream(_) => StatusCode::BAD_GATEWAY,
             Self::UpstreamQuota { .. } => StatusCode::SERVICE_UNAVAILABLE,
             Self::Internal(_) => StatusCode::INTERNAL_SERVER_ERROR,
-            Self::AccountDisabled(_) => StatusCode::FORBIDDEN,
+            Self::AccountDisabled(_) | Self::AccountDeactivated { .. } => StatusCode::FORBIDDEN,
+            Self::UserDeactivated | Self::PeerDeleted => StatusCode::CONFLICT,
             Self::InvitationRequired => StatusCode::FORBIDDEN,
             Self::InvitationInvalid => StatusCode::GONE,
             Self::ServerBlocked => StatusCode::FORBIDDEN,
@@ -335,9 +376,14 @@ impl ApiError {
             Self::MessageRequestLimit
             | Self::AlreadyFriends
             | Self::FriendRequestDeclined { .. }
-            | Self::FriendRequestsFull => StatusCode::CONFLICT,
+            | Self::FriendRequestsFull
+            | Self::UsernameChangeLimit { .. } => StatusCode::CONFLICT,
             Self::Blocked => StatusCode::FORBIDDEN,
             Self::BlocksFull => StatusCode::CONFLICT,
+            Self::AccountsFull => StatusCode::CONFLICT,
+            Self::TwoFactorOn => StatusCode::CONFLICT,
+            Self::PasskeyRejected => StatusCode::UNAUTHORIZED,
+            Self::LastSignInMethod | Self::PasskeyLimit => StatusCode::CONFLICT,
             Self::UpdateRequired(_) => StatusCode::UPGRADE_REQUIRED,
             Self::RoleHierarchy
             | Self::PermissionNotHeld
@@ -379,6 +425,13 @@ impl ApiError {
             }
             Self::Internal(_) => "Something went wrong on our side.",
             Self::AccountDisabled(_) => "This account has been disabled.",
+            Self::AccountDeactivated { deletion: Some(_) } => {
+                "This account is scheduled for deletion."
+            }
+            Self::AccountDeactivated { deletion: None } | Self::UserDeactivated => {
+                "This account is deactivated."
+            }
+            Self::PeerDeleted => "This account was deleted.",
             Self::InvitationRequired => "Registration needs an invitation.",
             Self::InvitationInvalid => "This invitation is unknown, expired or already used.",
             Self::ServerBlocked => "This server has been blocked by the operator.",
@@ -416,8 +469,16 @@ impl ApiError {
             Self::FriendRequestsFull => {
                 "Too many open friend requests. Wait for some answers first."
             }
+            Self::UsernameChangeLimit { .. } => "You can change your username again later.",
             Self::Blocked => "You blocked this person. Unblock them to write.",
             Self::BlocksFull => "You block as many people as allowed.",
+            Self::AccountsFull => "As many accounts as allowed are signed in here.",
+            Self::TwoFactorOn => "Two-factor sign-in is already on.",
+            Self::PasskeyRejected => "This passkey belongs to no account here or was removed.",
+            Self::LastSignInMethod => {
+                "This is your last way to sign in. Set a password or add another passkey first."
+            }
+            Self::PasskeyLimit => "You already have 20 passkeys. Remove one first.",
             Self::UpdateRequired(Locale::De) => {
                 "Diese Version der Gelabber-App ist zu alt für diesen Server. Bitte lade die neue Version herunter."
             }
@@ -457,7 +518,8 @@ impl ApiError {
             | Self::UploadRateLimited { retry_after }
             | Self::UpstreamQuota { retry_after }
             | Self::JoinRequestDeclined { retry_after }
-            | Self::FriendRequestDeclined { retry_after } => Some(*retry_after),
+            | Self::FriendRequestDeclined { retry_after }
+            | Self::UsernameChangeLimit { retry_after } => Some(*retry_after),
             _ => None,
         };
         let scope = match self {
@@ -484,6 +546,7 @@ impl ApiError {
                 measure.contact.clone(),
             ),
             Self::TimedOut { until } | Self::WaitingPeriod { until } => (None, Some(*until), None),
+            Self::AccountDeactivated { deletion } => (None, *deletion, None),
             _ => (None, None, None),
         };
         ErrorBody {
@@ -704,6 +767,9 @@ mod tests {
             ApiError::ReauthRequired,
             ApiError::OidcWrongOrigin,
             ApiError::SessionChanged,
+            ApiError::PasskeyRejected,
+            ApiError::LastSignInMethod,
+            ApiError::PasskeyLimit,
         ] {
             let json = serde_json::to_value(err.body()).unwrap();
             assert!(json.get("fields").is_none(), "{json}");

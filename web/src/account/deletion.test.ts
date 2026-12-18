@@ -1,27 +1,28 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { ApiError } from "../api/client.ts";
-import { deleteAccount } from "../auth/session.ts";
+import { endAccount } from "../auth/session.ts";
 import type { Server } from "../servers/types.ts";
 import { leaveVoice } from "../voice/session.ts";
 import {
-  deleteAndLeave,
   deletionRefusal,
+  leaveAccount,
   onDeletionRefused,
   ownedServers,
   ownedServersOf,
   submitDeletion,
 } from "./deletion.ts";
 
-vi.mock("../auth/session.ts", () => ({ deleteAccount: vi.fn() }));
+vi.mock("../auth/session.ts", () => ({ endAccount: vi.fn() }));
 vi.mock("../voice/session.ts", () => ({ leaveVoice: vi.fn() }));
 
 beforeEach(() => {
-  vi.mocked(deleteAccount).mockReset();
+  vi.mocked(endAccount).mockReset();
   vi.mocked(leaveVoice).mockReset();
 });
 
 const server = (id: string, role: Server["role"]): Server => ({
+  default_notify_level: "all",
   id,
   name: `Server ${id}`,
   owner_id: "owner",
@@ -80,29 +81,73 @@ describe("the servers in the way of a deletion", () => {
 describe("deleting the account", () => {
   it("leaves the call and goes to the sign-in page with the notice", async () => {
     const order: string[] = [];
-    vi.mocked(deleteAccount).mockImplementation(async () => {
+    vi.mocked(endAccount).mockImplementation(async () => {
       order.push("deleted");
     });
     vi.mocked(leaveVoice).mockImplementation(() => void order.push("voice"));
     const navigate = vi.fn(() => void order.push("navigate"));
 
-    await deleteAndLeave({ password: "secret" }, navigate);
+    await leaveAccount(
+      { end: "deleted", keepMessages: true },
+      { password: "secret" },
+      navigate,
+      "2027-01-01T12:00:00Z",
+    );
 
-    expect(deleteAccount).toHaveBeenCalledWith({ password: "secret" });
+    expect(endAccount).toHaveBeenCalledWith(
+      { end: "deleted", keepMessages: true },
+      { password: "secret" },
+    );
+    // Until then a sign-in restores the account (GEL-291).
     expect(navigate).toHaveBeenCalledWith({
       to: "/login",
-      search: { reason: "deleted" },
+      search: { reason: "deleted", until: "2027-01-01T12:00:00Z" },
     });
     expect(order).toEqual(["deleted", "voice", "navigate"]);
   });
 
+  it("says nothing of a date when the deletion was carried out at once", async () => {
+    const navigate = vi.fn();
+    await leaveAccount(
+      { end: "deleted", keepMessages: false },
+      { password: "secret" },
+      navigate,
+    );
+    expect(navigate).toHaveBeenCalledWith({
+      to: "/login",
+      search: { reason: "deleted" },
+    });
+  });
+
+  it("deactivates the same way, and the sign-in page says so (GEL-287)", async () => {
+    const navigate = vi.fn();
+    await leaveAccount(
+      { end: "deactivated" },
+      { email: "lena@example.test" },
+      navigate,
+    );
+    expect(endAccount).toHaveBeenCalledWith(
+      { end: "deactivated" },
+      { email: "lena@example.test" },
+    );
+    expect(leaveVoice).toHaveBeenCalled();
+    expect(navigate).toHaveBeenCalledWith({
+      to: "/login",
+      search: { reason: "deactivated" },
+    });
+  });
+
   it("stays put when the API refuses", async () => {
-    vi.mocked(deleteAccount).mockRejectedValue(
+    vi.mocked(endAccount).mockRejectedValue(
       new ApiError("validation_failed", 422, "Invalid.", { password: "wrong" }),
     );
     const navigate = vi.fn();
     await expect(
-      deleteAndLeave({ password: "nope" }, navigate),
+      leaveAccount(
+        { end: "deleted", keepMessages: true },
+        { password: "nope" },
+        navigate,
+      ),
     ).rejects.toMatchObject({ code: "validation_failed" });
     expect(leaveVoice).not.toHaveBeenCalled();
     expect(navigate).not.toHaveBeenCalled();

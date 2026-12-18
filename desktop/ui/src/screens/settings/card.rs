@@ -6,7 +6,7 @@ use egui::{
     Color32, Id, Painter, Pos2, Rect, Sense, Shape, Stroke, StrokeKind, Ui, UiBuilder, pos2, vec2,
 };
 use gelabber_client::{ProfilePatch, User};
-use gelabber_i18n::{common, settings as texts};
+use gelabber_i18n::{auth, common, settings as texts};
 
 use super::controls::{self, Picked};
 use super::profile::{
@@ -20,6 +20,7 @@ use crate::rules::{Failure, FormErrors, field_message, validate_name};
 use crate::screens::auth::form_error;
 use crate::text::{self, Block, TextStyle};
 use crate::theme::{Theme, corner, hex, mix};
+use crate::username;
 use crate::widgets::field::layout_unit;
 use crate::widgets::{
     Avatar, AvatarSize, Button, IconButton, InlineStatus, Presence, StatusTone, TextField, eased,
@@ -58,6 +59,9 @@ pub fn color_hex(c: Color32) -> String {
 #[derive(Clone, Debug, Default)]
 pub struct CardPerson {
     pub name: String,
+    /// `None` until the profile is there, and from a v0.21 server (`Option`:
+    /// remove in v0.23).
+    pub username: Option<String>,
     pub avatar_url: Option<String>,
     pub banner_url: Option<String>,
     pub banner_color: Option<String>,
@@ -66,6 +70,8 @@ pub struct CardPerson {
     pub status_text: Option<String>,
     pub bio: Option<String>,
     pub avatar_decoration: Option<String>,
+    /// Deactivated by its owner (GEL-287): said in place of the presence.
+    pub deactivated: bool,
 }
 
 const NAME: TextStyle = TextStyle::new(22.0, 650.0, 1.5);
@@ -74,8 +80,16 @@ const STATUS: TextStyle = text::BODY;
 const ABOUT_HEAD: TextStyle = TextStyle::new(11.0, 650.0, 1.5).tracking(0.6 / 11.0);
 const ABOUT: TextStyle = TextStyle::new(14.0, 400.0, 1.45);
 
-/// Paints the card `width` wide with its top-left at `min`; returns its
-/// height. `presence` adds the dot and the presence line.
+pub struct PaintedCard {
+    pub height: f32,
+    /// The line "@lena" under the name.
+    pub username: Option<Rect>,
+    /// The line "Deaktiviert", for a deactivated account.
+    pub deactivated: Option<Rect>,
+}
+
+/// Paints the card `width` wide with its top-left at `min`. `presence`
+/// adds the dot and the presence line.
 pub fn paint_card(
     ui: &Ui,
     images: &Images,
@@ -83,7 +97,7 @@ pub fn paint_card(
     width: f32,
     person: &CardPerson,
     presence: Option<Presence>,
-) -> f32 {
+) -> PaintedCard {
     let theme = Theme::of(ui.ctx());
     let c = &theme.c;
     let inner_w = width - 2.0 - 36.0;
@@ -95,15 +109,32 @@ pub fn paint_card(
             .filter(|s| !s.trim().is_empty())
             .map(str::to_owned)
     };
+    let username = person.username.as_ref().map(|username| {
+        let b = Block::wrapped(ui, &format!("@{username}"), SMALL, c.muted, inner_w);
+        let at = Rect::from_min_size(pos2(0.0, h + 2.0), b.size());
+        lines.push((b, h + 2.0));
+        h += 2.0 + at.height();
+        at
+    });
     if let Some(p) = nonempty(&person.pronouns) {
         let b = Block::wrapped(ui, &p, SMALL, c.muted, inner_w);
         lines.push((b, h + 2.0));
         h += 2.0 + lines.last().map_or(0.0, |l| l.0.height());
     }
-    if let Some(p) = presence {
-        let b = Block::wrapped(ui, p.label(), SMALL, c.muted, inner_w);
-        lines.push((b, h + 2.0));
-        h += 2.0 + lines.last().map_or(0.0, |l| l.0.height());
+    let mut deactivated = None;
+    let state = if person.deactivated {
+        Some(gelabber_i18n::members::deactivated())
+    } else {
+        presence.map(|p| p.label())
+    };
+    if let Some(state) = state {
+        let b = Block::wrapped(ui, state, SMALL, c.muted, inner_w);
+        if person.deactivated {
+            deactivated = Some(Rect::from_min_size(pos2(0.0, h + 2.0), b.size()));
+        }
+        let top = h + 2.0;
+        h = top + b.height();
+        lines.push((b, top));
     }
     let status = nonempty(&person.status_text)
         .map(|t| Block::wrapped(ui, &t, STATUS, c.text, inner_w - 3.0 - 20.0));
@@ -144,7 +175,7 @@ pub fn paint_card(
         });
     match texture {
         Some(t) => {
-            let uv = crate::images::cover_uv(t.size_vec2(), banner.size());
+            let uv = crate::images::cover_uv(t.resolution_vec2(), banner.size());
             painter.add(
                 egui::epaint::RectShape::filled(banner, banner_radius, Color32::WHITE)
                     .with_texture(t.id(), uv),
@@ -180,6 +211,8 @@ pub fn paint_card(
     );
     let x = rect.left() + 1.0 + 18.0;
     let mut y = rect.top() + 1.0 + 96.0 + 46.0;
+    let username = username.map(|line| line.translate(vec2(x, y)));
+    let deactivated = deactivated.map(|line| line.translate(vec2(x, y)));
     name.paint(painter, pos2(x, y));
     for (b, dy) in &lines {
         b.paint(painter, pos2(x, y + dy));
@@ -203,7 +236,11 @@ pub fn paint_card(
         y += ABOUT_HEAD.line_px() + 4.0;
         b.paint(painter, pos2(x, y));
     }
-    height
+    PaintedCard {
+        height,
+        username,
+        deactivated,
+    }
 }
 
 /// An avatar in `rect` with its decoration around it; `gap` is the surface
@@ -331,6 +368,7 @@ fn star(painter: &Painter, center: Pos2, r: f32, color: Color32, halo: Color32) 
 #[derive(Clone, Debug, Default, PartialEq)]
 struct Form {
     name: String,
+    username: String,
     avatar_url: String,
     bio: String,
     pronouns: String,
@@ -344,6 +382,7 @@ impl Form {
     fn of(u: &User) -> Self {
         Self {
             name: u.name.clone(),
+            username: u.username.clone().unwrap_or_default(),
             avatar_url: u.avatar_url.clone().unwrap_or_default(),
             bio: u.bio.clone().unwrap_or_default(),
             pronouns: u.pronouns.clone().unwrap_or_default(),
@@ -362,8 +401,13 @@ impl Form {
         let differ =
             |v: String, old: &Option<String>| (v != old.clone().unwrap_or_default()).then_some(v);
         let name = self.name.trim().to_owned();
+        let username = username::normalise(&self.username);
         ProfilePatch {
             name: (name != saved.name).then_some(name),
+            username: saved
+                .username
+                .as_ref()
+                .and_then(|old| (username != *old).then_some(username)),
             avatar_url: differ(self.avatar_url.trim().to_owned(), &saved.avatar_url),
             bio: differ(norm(&self.bio), &saved.bio),
             pronouns: differ(norm(&self.pronouns), &saved.pronouns),
@@ -375,7 +419,7 @@ impl Form {
         }
     }
 
-    fn validate(&self) -> Vec<(&'static str, String)> {
+    fn validate(&self, saved: &User) -> Vec<(&'static str, String)> {
         let mut out = Vec::new();
         let text = |raw: &str, max: usize, multiline: bool| -> Option<&'static str> {
             let v = raw.replace("\r\n", "\n");
@@ -392,6 +436,14 @@ impl Form {
         };
         for (field, code) in [
             ("name", validate_name(&self.name)),
+            (
+                "username",
+                // A v0.21 server knows none (remove in v0.23).
+                saved
+                    .username
+                    .as_ref()
+                    .and_then(|_| username::validate(&self.username)),
+            ),
             ("avatar_url", validate_avatar_url(&self.avatar_url)),
             ("bio", text(&self.bio, BIO_MAX, true)),
             ("pronouns", text(&self.pronouns, PRONOUNS_MAX, false)),
@@ -464,8 +516,9 @@ pub struct CardState {
     banner_rect: Option<Rect>,
 }
 
-const ORDER: [&str; 8] = [
+const ORDER: [&str; 9] = [
     "name",
+    "username",
     "avatar_url",
     "banner_url",
     "banner_color",
@@ -617,6 +670,23 @@ pub fn area(ui: &mut Ui, app: &mut AppCtx, user: &User, s: &mut CardState, viewp
         }
         save_clicked |= name.submitted;
         ui.add_space(20.0);
+
+        // A v0.21 server knows no usernames (remove in v0.23).
+        if user.username.is_some() {
+            let username = TextField::new("username", &mut form.username)
+                .label(auth::field_label_username())
+                // And an "@" typed before it.
+                .char_limit(username::USERNAME_MAX + 1)
+                .error(s.errors.field("username"))
+                .hint(Some(texts::profile_username_hint()))
+                .show(ui);
+            if username.response.changed() {
+                s.saved = false;
+                s.errors.clear_field("username");
+            }
+            save_clicked |= username.submitted;
+            ui.add_space(20.0);
+        }
 
         // The picture: an lg avatar and its actions.
         controls::paint(
@@ -1018,7 +1088,7 @@ pub fn area(ui: &mut Ui, app: &mut AppCtx, user: &User, s: &mut CardState, viewp
     }
     if save_clicked && dirty && !busy {
         s.saved = false;
-        let fields = form.validate();
+        let fields = form.validate(&user);
         if fields.is_empty() {
             s.running = Some("save");
             app.client.update_profile(form.patch(&user));
@@ -1032,6 +1102,14 @@ pub fn area(ui: &mut Ui, app: &mut AppCtx, user: &User, s: &mut CardState, viewp
     // The preview sticks 24px under the top while the form scrolls.
     let person = CardPerson {
         name: preview_name,
+        username: user.username.as_ref().map(|saved| {
+            let typed = username::normalise(&form.username);
+            if typed.is_empty() {
+                saved.clone()
+            } else {
+                typed
+            }
+        }),
         avatar_url: preview_avatar,
         banner_url: user.banner_url.clone(),
         banner_color: Some(form.banner_color.clone()).filter(|v| !v.is_empty()),
@@ -1040,6 +1118,7 @@ pub fn area(ui: &mut Ui, app: &mut AppCtx, user: &User, s: &mut CardState, viewp
         status_text: Some(form.status_text.clone()),
         bio: Some(form.bio.clone()),
         avatar_decoration: Some(form.avatar_decoration.clone()).filter(|v| !v.is_empty()),
+        deactivated: false,
     };
     let x = top.x + form_w + 40.0;
     // Sticky inside the editor: it stops where the form ends.
@@ -1048,7 +1127,7 @@ pub fn area(ui: &mut Ui, app: &mut AppCtx, user: &User, s: &mut CardState, viewp
         .max(viewport.top() + 24.0)
         .min(form_bottom - s.card_h)
         .max(top.y);
-    s.card_h = paint_card(ui, app.images, pos2(x, y), 320.0, &person, None);
+    s.card_h = paint_card(ui, app.images, pos2(x, y), 320.0, &person, None).height;
     s.form = Some(form);
 }
 
@@ -1191,11 +1270,12 @@ mod tests {
     use parking_lot::Mutex;
 
     use crate::app::testkit::{
-        FakeApi, Reply, click, launcher, lena, wait_for, wait_for_path, wait_for_text,
+        FakeApi, Reply, account, click, launcher, lena, lena_without_username, wait_for,
+        wait_for_path, wait_for_text,
     };
     use crate::platform::paths::testing::TempConfig;
-    use crate::screens::auth::tests::type_into;
-    use egui_kittest::kittest::Queryable;
+    use crate::screens::auth::tests::{input, type_into};
+    use egui_kittest::kittest::{NodeT, Queryable};
 
     #[derive(Debug)]
     struct Dropped(std::path::PathBuf);
@@ -1338,5 +1418,92 @@ mod tests {
             *patches.lock(),
             vec![serde_json::json!({ "name": "Lenaa", "pronouns": "sie/ihr" })]
         );
+    }
+
+    /// GEL-269: the username goes along only when it changed, as the server
+    /// reads it.
+    #[test]
+    fn the_username_is_sent_when_it_changed() {
+        let _config = TempConfig::new("profile-username");
+        let (api, patches) = profile_api(serde_json::json!({}));
+        let mut harness = launcher(&api, "/settings/profile");
+        wait_for(&mut harness, "the page", |h| {
+            h.query_by_label("Benutzername").is_some()
+        });
+        type_into(&mut harness, "Benutzername", "_87");
+        wait_for(&mut harness, "the save bar", |h| {
+            h.query_by_label("Speichern").is_some()
+        });
+        click(&mut harness, "Speichern");
+        wait_for_text(&mut harness, "Gespeichert.");
+        type_into(&mut harness, "Name", "a");
+        wait_for(&mut harness, "the save bar again", |h| {
+            h.query_by_label("Speichern").is_some()
+        });
+        click(&mut harness, "Speichern");
+        wait_for(&mut harness, "the second save", |_| {
+            patches.lock().len() == 2
+        });
+        assert_eq!(
+            *patches.lock(),
+            vec![
+                serde_json::json!({ "username": "lena_87" }),
+                serde_json::json!({ "name": "Lenaa" })
+            ]
+        );
+    }
+
+    /// GEL-269: a taken username and the limit on changes are said at the
+    /// field, the limit with when it goes again.
+    #[test]
+    fn a_refused_username_is_said_at_the_field() {
+        let taken = serde_json::json!({
+            "error": "validation_failed", "message": "x", "fields": {"username": "taken"}
+        });
+        let limit = serde_json::json!({
+            "error": "username_change_limit", "message": "x", "retry_after": 3 * 86400
+        });
+        for (status, body, text) in [
+            (422, taken, "Dieser Benutzername ist vergeben."),
+            (
+                409,
+                limit,
+                "Du hast deinen Benutzernamen schon zweimal in 7 Tagen geändert. Wieder möglich in 3 Tagen.",
+            ),
+        ] {
+            let _config = TempConfig::new("profile-username-refused");
+            let api = FakeApi::start(true, move |method, path, _| {
+                ((method, path) == ("PATCH", "/me")).then(|| Reply::status(status, body.clone()))
+            });
+            let mut harness = launcher(&api, "/settings/profile");
+            wait_for(&mut harness, "the page", |h| {
+                h.query_by_label("Benutzername").is_some()
+            });
+            type_into(&mut harness, "Benutzername", "2");
+            wait_for(&mut harness, "the save bar", |h| {
+                h.query_by_label("Speichern").is_some()
+            });
+            click(&mut harness, "Speichern");
+            wait_for(&mut harness, text, |h| {
+                input(h, "Benutzername")
+                    .accesskit_node()
+                    .description()
+                    .is_some_and(|d| d.contains(text))
+            });
+        }
+    }
+
+    /// A v0.21 server knows no usernames: no field (remove in v0.23).
+    #[test]
+    fn without_usernames_the_page_has_no_field_for_one() {
+        let _config = TempConfig::new("profile-no-username");
+        let api = FakeApi::start(true, |method, path, _| {
+            account(&lena_without_username(), method, path)
+        });
+        let mut harness = launcher(&api, "/settings/profile");
+        wait_for(&mut harness, "the page", |h| {
+            h.query_by_label("Pronomen").is_some()
+        });
+        assert!(harness.query_by_label("Benutzername").is_none());
     }
 }

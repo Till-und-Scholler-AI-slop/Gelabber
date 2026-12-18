@@ -20,7 +20,9 @@ use crate::screens::settings::card::{CardPerson, paint_card};
 use crate::screens::shell::common;
 use crate::text::{self, Block, TextStyle};
 use crate::theme::{Theme, corner};
-use crate::widgets::{Button, ButtonSize, ButtonVariant, Modal, Presence, eased, hairline_h};
+use crate::widgets::{
+    Button, ButtonSize, ButtonVariant, IconButton, Modal, Presence, eased, hairline_h,
+};
 
 pub struct MemberDialog {
     server: Uuid,
@@ -66,20 +68,14 @@ impl UserDialog {
     }
 }
 
-/// `withCard`: what the list knows, filled in from `GET /api/users/{id}`.
-fn card_of(
-    s: &gelabber_client::State,
-    user: Uuid,
-    name: &str,
-    avatar: Option<&str>,
-    accent: Option<&str>,
-    status: Option<&str>,
-    decoration: Option<&str>,
-) -> CardPerson {
+/// `withCard`: what the list knows (`known`), or the whole card from
+/// `GET /api/users/{id}` once it is in.
+fn card_of(s: &gelabber_client::State, user: Uuid, known: CardPerson) -> CardPerson {
     if let Some(me) = s.me().filter(|m| m.id == user) {
         // Your own card comes from the session, which every save updates.
         return CardPerson {
             name: me.name.clone(),
+            username: me.username.clone(),
             avatar_url: me.avatar_url.clone(),
             banner_url: me.banner_url.clone(),
             banner_color: me.banner_color.clone(),
@@ -88,26 +84,30 @@ fn card_of(
             status_text: me.status_text.clone(),
             bio: me.bio.clone(),
             avatar_decoration: me.avatar_decoration.clone(),
+            deactivated: false,
         };
     }
-    let p = s.profiles.get(&user);
+    let Some(p) = s.profiles.get(&user) else {
+        return known;
+    };
     CardPerson {
-        name: p.map_or_else(|| name.to_owned(), |p| p.name.clone()),
-        avatar_url: p.map_or(avatar.map(str::to_owned), |p| p.avatar_url.clone()),
-        banner_url: p.and_then(|p| p.banner_url.clone()),
-        banner_color: p.and_then(|p| p.banner_color.clone()),
-        accent_color: p.map_or(accent.map(str::to_owned), |p| p.accent_color.clone()),
-        pronouns: p.and_then(|p| p.pronouns.clone()),
-        status_text: p.map_or(status.map(str::to_owned), |p| p.status_text.clone()),
-        bio: p.and_then(|p| p.bio.clone()),
-        avatar_decoration: p.map_or(decoration.map(str::to_owned), |p| {
-            p.avatar_decoration.clone()
-        }),
+        name: p.name.clone(),
+        username: p.username.clone(),
+        avatar_url: p.avatar_url.clone(),
+        banner_url: p.banner_url.clone(),
+        banner_color: p.banner_color.clone(),
+        accent_color: p.accent_color.clone(),
+        pronouns: p.pronouns.clone(),
+        status_text: p.status_text.clone(),
+        bio: p.bio.clone(),
+        avatar_decoration: p.avatar_decoration.clone(),
+        deactivated: p.deactivated,
     }
 }
 
-/// The card as a block in the dialog body.
-fn card(ui: &mut Ui, app: &AppCtx, person: &CardPerson, presence: Presence) {
+/// The card as a block in the dialog body; "Benutzernamen kopieren" sits
+/// behind its username.
+fn card(ui: &mut Ui, app: &mut AppCtx, person: &CardPerson, presence: Presence) {
     let width = ui.available_width();
     let min = ui.cursor().min;
     // Measured on a throwaway pass, then painted where the space is taken.
@@ -118,10 +118,37 @@ fn card(ui: &mut Ui, app: &AppCtx, person: &CardPerson, presence: Presence) {
         width,
         person,
         Some(presence),
-    );
+    )
+    .height;
     let (rect, _) = ui.allocate_exact_size(Vec2::new(width, height), Sense::hover());
-    paint_card(ui, app.images, rect.min, width, person, Some(presence));
+    let painted = paint_card(ui, app.images, rect.min, width, person, Some(presence));
+    if let Some(line) = painted.deactivated {
+        let read = ui.interact(line, ui.scope_id().with("card-deactivated"), Sense::hover());
+        crate::widgets::announce(&read, egui::Role::Label, members::deactivated());
+    }
+    let Some((line, username)) = painted.username.zip(person.username.as_deref()) else {
+        return;
+    };
+    let read = ui.interact(line, ui.scope_id().with("card-username"), Sense::hover());
+    crate::widgets::announce(&read, egui::Role::Label, &format!("@{username}"));
+    let at = Rect::from_center_size(
+        pos2(line.right() + 4.0 + COPY / 2.0, line.center().y),
+        Vec2::splat(COPY),
+    );
+    let copy = IconButton::new(Icon::Copy, members::profile_copy_username())
+        .size(COPY)
+        .icon_size(14.0)
+        .at(at);
+    if ui.add(copy).clicked() {
+        if crate::screens::chat::clipboard::copy(ui.ctx(), username) {
+            app.toasts.notify(gelabber_i18n::common::copied());
+        } else {
+            app.toasts.error(gelabber_i18n::chat::row_copy_failed());
+        }
+    }
 }
+
+const COPY: f32 = 24.0;
 
 const PRIMARY: TextStyle = TextStyle::new(14.0, 650.0, 1.5);
 
@@ -434,11 +461,16 @@ pub fn member_dialog(ui: &mut Ui, app: &mut AppCtx, d: &mut MemberDialog) -> boo
             person: card_of(
                 s,
                 m.user_id,
-                &m.name,
-                m.avatar_url.as_deref(),
-                m.accent_color.as_deref(),
-                m.status_text.as_deref(),
-                m.avatar_decoration.as_deref(),
+                CardPerson {
+                    name: m.name.clone(),
+                    username: m.username.clone(),
+                    avatar_url: m.avatar_url.clone(),
+                    accent_color: m.accent_color.clone(),
+                    status_text: m.status_text.clone(),
+                    avatar_decoration: m.avatar_decoration.clone(),
+                    deactivated: m.deactivated,
+                    ..CardPerson::default()
+                },
             ),
             presence: common::presence(s.presence_of(d.server, m.user_id)),
             name: m.name.clone(),
@@ -742,11 +774,11 @@ pub fn user_dialog(ui: &mut Ui, app: &mut AppCtx, d: &mut UserDialog) -> bool {
         let person = card_of(
             s,
             d.user,
-            &dm.peer.name,
-            dm.peer.avatar_url.as_deref(),
-            None,
-            None,
-            None,
+            CardPerson {
+                name: dm.peer.name.clone(),
+                avatar_url: dm.peer.avatar_url.clone(),
+                ..CardPerson::default()
+            },
         );
         Some((person, common::presence(s.presence_of(dm.id, d.user))))
     });
@@ -915,6 +947,85 @@ mod tests {
                 .query_by_role_and_label(Role::Label, "Rollen")
                 .is_none()
         );
+    }
+
+    thread_local! {
+        static COPIED: std::cell::RefCell<String> = const { std::cell::RefCell::new(String::new()) };
+    }
+
+    /// GEL-269: the card shows the username and copies it without the "@";
+    /// from a v0.21 server, which sends none, it has neither (remove in
+    /// v0.23).
+    #[test]
+    fn the_profile_shows_and_copies_the_username() {
+        use crate::app::testkit::{click_role, wait_for_label};
+        for username in [Some("jonas.b"), None] {
+            let _config = TempConfig::new("member-profile-username");
+            let base = jonas_route(false, Log::default());
+            let api = FakeApi::start(true, move |method, path, body| {
+                let mut reply = base(method, path, body)?;
+                let (server, user) = (format!("/servers/{HOME}"), format!("/users/{JONAS}"));
+                if let Some(username) = username {
+                    if path == server {
+                        reply.body["members"][1]["username"] = username.into();
+                    } else if path == user {
+                        reply.body["username"] = username.into();
+                    }
+                }
+                Some(reply)
+            });
+            let mut harness = launcher(&api, &format!("/s/{HOME}"));
+            let ctx = harness.ctx.clone();
+            wait_until_idle(&mut harness);
+            super::super::open_member(&ctx, HOME.parse().unwrap(), JONAS.parse().unwrap());
+            wait_for(&mut harness, "his account's date", |h| {
+                dd_of(h, "Konto erstellt").is_some()
+            });
+            if username.is_none() {
+                assert!(harness.query_by_label("Benutzernamen kopieren").is_none());
+                assert!(harness.query_by_label_contains("@").is_none());
+                continue;
+            }
+            harness.get_by_role_and_label(Role::Label, "@jonas.b");
+            crate::screens::chat::clipboard::set_copier(&ctx, |_, text| {
+                COPIED.with(|c| text.clone_into(&mut c.borrow_mut()));
+                true
+            });
+            click_role(&mut harness, Role::Button, "Benutzernamen kopieren");
+            wait_for_label(&mut harness, "Kopiert");
+            assert_eq!(COPIED.with(std::cell::RefCell::take), "jonas.b");
+        }
+    }
+
+    /// GEL-287: the card of a deactivated account says "Deaktiviert" in
+    /// place of the presence; an active one's does not.
+    #[test]
+    fn a_deactivated_account_reads_so_on_its_card() {
+        for deactivated in [true, false] {
+            let _config = TempConfig::new("member-profile-deactivated");
+            let base = jonas_route(false, Log::default());
+            let api = FakeApi::start(true, move |method, path, body| {
+                let mut reply = base(method, path, body)?;
+                if path == format!("/users/{JONAS}") {
+                    reply.body["deactivated"] = deactivated.into();
+                }
+                Some(reply)
+            });
+            let mut harness = launcher(&api, &format!("/s/{HOME}"));
+            let ctx = harness.ctx.clone();
+            wait_until_idle(&mut harness);
+            super::super::open_member(&ctx, HOME.parse().unwrap(), JONAS.parse().unwrap());
+            wait_for(&mut harness, "his account's date", |h| {
+                dd_of(h, "Konto erstellt").is_some()
+            });
+            harness.run_steps(2);
+            assert_eq!(
+                harness
+                    .query_by_role_and_label(Role::Label, "Deaktiviert")
+                    .is_some(),
+                deactivated
+            );
+        }
     }
 
     /// A member without "Server verwalten" sees Jonas's roles but cannot

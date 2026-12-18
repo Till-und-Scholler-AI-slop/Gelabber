@@ -40,6 +40,8 @@ export const settings = defineCatalog(
       "Hinweise auf neue Nachrichten und wann du als abwesend giltst.",
     "area.privacy.label": "Datenschutz",
     "area.privacy.description": "Vertrauenswürdige Domains",
+    "area.advanced.label": "Erweitert",
+    "area.advanced.description": "Konto-ID für Support-Anfragen.",
     "area.app.label": "App",
     "area.app.description": "Desktop-App und Web-App installieren.",
     "area.about.label": "Über",
@@ -78,10 +80,29 @@ export const settings = defineCatalog(
       "Wird bei jedem Aufruf von der fremden Seite geladen.",
     "profile.saving": "Speichern…",
     "profile.formLabel": "Profil bearbeiten",
+    "profile.usernameHint":
+      "Andere finden dich damit. Du kannst ihn zweimal in 7 Tagen ändern. Der alte bleibt 30 Tage für dich reserviert.",
     "profile.picture": "Profilbild",
     "profile.picture.saved": "Profilbild gespeichert.",
 
     "security.signedInAs": "Angemeldet als <b>{email}</b>",
+    // The address stays masked until "Anzeigen" (GEL-273).
+    "security.email.show": "Anzeigen",
+    "security.email.hide": "Verbergen",
+    "security.email.change": "E-Mail ändern",
+    "security.email.title": "E-Mail-Adresse ändern",
+    "security.email.new": "Neue E-Mail-Adresse",
+    "security.email.leadMail":
+      "An die neue Adresse geht ein Link. Erst wenn du ihn öffnest, ändert sich deine Adresse.",
+    "security.email.sendLink": "Link senden",
+    "security.email.checkLead":
+      "Dieser Server verschickt keine E-Mails, die neue Adresse wird also nicht bestätigt. Stimmt sie?",
+    "security.email.submit": "Adresse ändern",
+    "security.email.sent":
+      "Wir haben einen Link an <b>{email}</b> geschickt. Er gilt 24 Stunden. Bis du ihn öffnest, bleibt deine bisherige Adresse.",
+    "security.email.changed": "Deine E-Mail-Adresse ist jetzt <b>{email}</b>.",
+    "security.email.reauthLead":
+      "Bestätige zuerst mit {provider}, dass du es bist. Danach geht dieser Dialog wieder auf.",
     "security.currentPassword": "Aktuelles Passwort",
     "security.newPassword": "Neues Passwort",
     "security.newPasswordHint": "Andere Geräte werden dabei abgemeldet.",
@@ -107,7 +128,7 @@ export const settings = defineCatalog(
     "security.signIn.password.reauthLead":
       "Bestätige zuerst mit {provider}, dass du es bist. Danach geht dieser Dialog wieder auf und du legst das Passwort fest.",
     "security.signIn.provider.connected":
-      "Verbunden mit {email} seit {date}. Trennen geht nur, solange ein Passwort gesetzt ist.",
+      "Verbunden mit {email} seit {date}. Trennen geht nur, solange du dich noch anders anmelden kannst.",
     "security.signIn.provider.disconnectNeedsPassword":
       "Erst ein Passwort festlegen",
     "security.signIn.provider.notConnected": "Nicht verbunden.",
@@ -116,6 +137,77 @@ export const settings = defineCatalog(
     "security.signIn.provider.disconnecting": "Trennen…",
     "security.signIn.provider.justConnected": "{provider} ist jetzt verbunden.",
     "security.signIn.provider.disconnected": "Getrennt.",
+    "security.signIn.provider.disconnectNeedsPasswordOrPasskey":
+      "Erst ein Passwort festlegen oder einen Passkey hinzufügen",
+    "security.passkeys": "Passkeys",
+    "security.passkeys.lead":
+      "Melde dich mit Fingerabdruck, Gesicht, Bildschirmsperre oder einem Sicherheitsschlüssel an, ohne Passwort.",
+    "security.passkeys.add": "Passkey hinzufügen",
+    "security.passkeys.adding": "Warte auf den Passkey…",
+    "security.passkeys.addLead":
+      "Danach fragt dein Browser nach Fingerabdruck, Gesicht, Bildschirmsperre oder Sicherheitsschlüssel.",
+    "security.passkeys.nameHint": "Zum Beispiel „MacBook“ oder „YubiKey“.",
+    "security.passkeys.reauthLead":
+      "Bestätige zuerst mit {provider}, dass du es bist. Danach geht dieser Dialog wieder auf.",
+    "security.passkeys.cancelled": "Das Hinzufügen wurde abgebrochen.",
+    "security.passkeys.known": "Dieser Passkey ist schon hinzugefügt.",
+    "security.passkeys.addedDone": "Hinzugefügt.",
+    "security.passkeys.used":
+      "Hinzugefügt am {added}. Zuletzt verwendet am {used}.",
+    "security.passkeys.unused": "Hinzugefügt am {added}. Noch nicht verwendet.",
+    "security.passkeys.remove": "Entfernen",
+    "security.passkeys.removing": "Entfernen…",
+    "security.passkeys.removeTitle": "Passkey „{name}“ entfernen?",
+    "security.passkeys.removeLead":
+      "Mit diesem Passkey kannst du dich danach nicht mehr anmelden.",
+    "security.passkeys.removed": "Entfernt.",
+    "security.twoFactor": "Authenticator-App",
+    "security.twoFactor.off":
+      "Beim Anmelden wird dann zusätzlich ein Code aus einer App abgefragt.",
+    "security.twoFactor.on": {
+      one: "Eingerichtet am {date}. Noch {count} Wiederherstellungscode.",
+      other: "Eingerichtet am {date}. Noch {count} Wiederherstellungscodes.",
+    },
+    "security.twoFactor.setUp": "Einrichten",
+    "security.twoFactor.newCodes": "Neue Codes",
+    "security.twoFactor.turnOff": "Abschalten",
+    "security.twoFactor.turnedOff": "Abgeschaltet.",
+    "security.twoFactor.setUp.title": "Authenticator-App einrichten",
+    "security.twoFactor.setUp.lead":
+      "Du brauchst eine Authenticator-App auf deinem Handy, zum Beispiel Aegis oder Google Authenticator.",
+    "security.twoFactor.setUp.reauthLead":
+      "Bestätige zuerst mit {provider}, dass du es bist. Danach geht dieser Dialog wieder auf.",
+    "security.twoFactor.setUp.next": "Weiter",
+    "security.twoFactor.setUp.loading": "Lädt…",
+    "security.twoFactor.setUp.scan":
+      "Scanne den QR-Code mit der App oder gib dort den Schlüssel ein.",
+    "security.twoFactor.setUp.qr": "QR-Code für die Authenticator-App",
+    "security.twoFactor.setUp.secret": "Schlüssel",
+    "security.twoFactor.setUp.copySecret": "Schlüssel kopieren",
+    "security.twoFactor.setUp.code": "Code aus der App",
+    "security.twoFactor.setUp.submit": "Einrichten",
+    "security.twoFactor.setUp.submitting": "Einrichten…",
+    "security.twoFactor.code": "Code aus der Authenticator-App",
+    "security.twoFactor.codeHint":
+      "Ohne die App geht auch ein Wiederherstellungscode.",
+    "security.twoFactor.codes.title": "Wiederherstellungscodes",
+    "security.twoFactor.codes.lead":
+      "Wenn du nicht an die App kommst, meldest du dich mit einem dieser Codes an. Jeder geht einmal. Speichere sie jetzt, du siehst sie nur hier.",
+    "security.twoFactor.codes.download": "Herunterladen",
+    "security.twoFactor.codes.copy": "Kopieren",
+    "security.twoFactor.codes.done": "Fertig",
+    "security.twoFactor.codes.fileName": "gelabber-wiederherstellungscodes",
+    "security.twoFactor.codes.fileTitle":
+      "Gelabber: Wiederherstellungscodes für {email}",
+    "security.twoFactor.newCodes.title": "Neue Wiederherstellungscodes",
+    "security.twoFactor.newCodes.lead":
+      "Du bekommst zehn neue Codes. Die alten gehen danach nicht mehr.",
+    "security.twoFactor.newCodes.submit": "Codes erstellen",
+    "security.twoFactor.newCodes.submitting": "Codes werden erstellt…",
+    "security.twoFactor.turnOff.title": "Authenticator-App abschalten",
+    "security.twoFactor.turnOff.lead":
+      "Beim Anmelden wird dann kein Code mehr abgefragt. Deine Wiederherstellungscodes gehen danach nicht mehr.",
+    "security.twoFactor.turnOff.submitting": "Abschalten…",
     "security.signIn.connect.title": "{provider} verbinden",
     "security.signIn.connect.lead":
       "Bestätige mit deinem Passwort. Danach geht es weiter zu {provider}.",
@@ -177,6 +269,10 @@ export const settings = defineCatalog(
     "about.app.web": "Web",
     "about.app.copy": "Version kopieren",
     "about.app.copyFailed": "Kopieren nicht möglich.",
+    "advanced.accountId": "Konto-ID",
+    "advanced.accountId.hint":
+      "Gib sie an, wenn du dich an den Support wendest.",
+    "advanced.accountId.copy": "Konto-ID kopieren",
     "about.app.releaseNotes": "Versionshinweise",
     "about.whatsNew.title": "Was ist neu",
     "about.whatsNew.version": "Version {version}",
@@ -232,6 +328,8 @@ export const settings = defineCatalog(
       "Alerts for new messages and when you count as away.",
     "area.privacy.label": "Privacy",
     "area.privacy.description": "Trusted domains",
+    "area.advanced.label": "Advanced",
+    "area.advanced.description": "Account ID for support requests.",
     "area.app.label": "App",
     "area.app.description": "Install the desktop app and the web app.",
     "area.about.label": "About",
@@ -269,10 +367,28 @@ export const settings = defineCatalog(
       "Loaded from the other site every time it is shown.",
     "profile.saving": "Saving…",
     "profile.formLabel": "Edit profile",
+    "profile.usernameHint":
+      "Others find you by it. You can change it twice in 7 days. The old one stays reserved for you for 30 days.",
     "profile.picture": "Profile picture",
     "profile.picture.saved": "Profile picture saved.",
 
     "security.signedInAs": "Signed in as <b>{email}</b>",
+    "security.email.show": "Show",
+    "security.email.hide": "Hide",
+    "security.email.change": "Change email",
+    "security.email.title": "Change email address",
+    "security.email.new": "New email address",
+    "security.email.leadMail":
+      "We send a link to the new address. Your address changes only once you open it.",
+    "security.email.sendLink": "Send link",
+    "security.email.checkLead":
+      "This server sends no email, so the new address is not confirmed. Is it right?",
+    "security.email.submit": "Change address",
+    "security.email.sent":
+      "We sent a link to <b>{email}</b>. It is valid for 24 hours. Until you open it, your current address stays.",
+    "security.email.changed": "Your email address is now <b>{email}</b>.",
+    "security.email.reauthLead":
+      "First confirm with {provider} that it’s you. This dialog then opens again.",
     "security.currentPassword": "Current password",
     "security.newPassword": "New password",
     "security.newPasswordHint": "This signs out your other devices.",
@@ -297,7 +413,7 @@ export const settings = defineCatalog(
     "security.signIn.password.reauthLead":
       "First confirm with {provider} that it’s you. This dialog then opens again and you set the password.",
     "security.signIn.provider.connected":
-      "Connected to {email} since {date}. You can only disconnect while a password is set.",
+      "Connected to {email} since {date}. You can only disconnect while you can still sign in another way.",
     "security.signIn.provider.disconnectNeedsPassword": "Set a password first",
     "security.signIn.provider.notConnected": "Not connected.",
     "security.signIn.provider.connect": "Connect",
@@ -305,6 +421,75 @@ export const settings = defineCatalog(
     "security.signIn.provider.disconnecting": "Disconnecting…",
     "security.signIn.provider.justConnected": "{provider} is now connected.",
     "security.signIn.provider.disconnected": "Disconnected.",
+    "security.signIn.provider.disconnectNeedsPasswordOrPasskey":
+      "Set a password or add a passkey first",
+    "security.passkeys": "Passkeys",
+    "security.passkeys.lead":
+      "Sign in with your fingerprint, face, screen lock or a security key, without a password.",
+    "security.passkeys.add": "Add passkey",
+    "security.passkeys.adding": "Waiting for the passkey…",
+    "security.passkeys.addLead":
+      "Your browser then asks for your fingerprint, face, screen lock or security key.",
+    "security.passkeys.nameHint": 'For example "MacBook" or "YubiKey".',
+    "security.passkeys.reauthLead":
+      "First confirm with {provider} that it is you. This dialog opens again afterwards.",
+    "security.passkeys.cancelled": "Adding the passkey was cancelled.",
+    "security.passkeys.known": "This passkey has already been added.",
+    "security.passkeys.addedDone": "Added.",
+    "security.passkeys.used": "Added {added}. Last used {used}.",
+    "security.passkeys.unused": "Added {added}. Not used yet.",
+    "security.passkeys.remove": "Remove",
+    "security.passkeys.removing": "Removing…",
+    "security.passkeys.removeTitle": 'Remove passkey "{name}"?',
+    "security.passkeys.removeLead": "You can no longer sign in with it.",
+    "security.passkeys.removed": "Removed.",
+    "security.twoFactor": "Authenticator app",
+    "security.twoFactor.off":
+      "Signing in then also asks for a code from an app.",
+    "security.twoFactor.on": {
+      one: "Set up on {date}. {count} recovery code left.",
+      other: "Set up on {date}. {count} recovery codes left.",
+    },
+    "security.twoFactor.setUp": "Set up",
+    "security.twoFactor.newCodes": "New codes",
+    "security.twoFactor.turnOff": "Turn off",
+    "security.twoFactor.turnedOff": "Turned off.",
+    "security.twoFactor.setUp.title": "Set up authenticator app",
+    "security.twoFactor.setUp.lead":
+      "You need an authenticator app on your phone, such as Aegis or Google Authenticator.",
+    "security.twoFactor.setUp.reauthLead":
+      "First confirm with {provider} that it is you. This dialog opens again afterwards.",
+    "security.twoFactor.setUp.next": "Continue",
+    "security.twoFactor.setUp.loading": "Loading…",
+    "security.twoFactor.setUp.scan":
+      "Scan the QR code with the app or enter the key there.",
+    "security.twoFactor.setUp.qr": "QR code for the authenticator app",
+    "security.twoFactor.setUp.secret": "Key",
+    "security.twoFactor.setUp.copySecret": "Copy key",
+    "security.twoFactor.setUp.code": "Code from the app",
+    "security.twoFactor.setUp.submit": "Set up",
+    "security.twoFactor.setUp.submitting": "Setting up…",
+    "security.twoFactor.code": "Code from the authenticator app",
+    "security.twoFactor.codeHint":
+      "Without the app, a recovery code works too.",
+    "security.twoFactor.codes.title": "Recovery codes",
+    "security.twoFactor.codes.lead":
+      "If you cannot get to the app, sign in with one of these codes. Each works once. Save them now, you only see them here.",
+    "security.twoFactor.codes.download": "Download",
+    "security.twoFactor.codes.copy": "Copy",
+    "security.twoFactor.codes.done": "Done",
+    "security.twoFactor.codes.fileName": "gelabber-recovery-codes",
+    "security.twoFactor.codes.fileTitle":
+      "Gelabber: recovery codes for {email}",
+    "security.twoFactor.newCodes.title": "New recovery codes",
+    "security.twoFactor.newCodes.lead":
+      "You get ten new codes. The old ones stop working.",
+    "security.twoFactor.newCodes.submit": "Create codes",
+    "security.twoFactor.newCodes.submitting": "Creating codes…",
+    "security.twoFactor.turnOff.title": "Turn off authenticator app",
+    "security.twoFactor.turnOff.lead":
+      "Signing in then no longer asks for a code. Your recovery codes stop working.",
+    "security.twoFactor.turnOff.submitting": "Turning off…",
     "security.signIn.connect.title": "Connect {provider}",
     "security.signIn.connect.lead":
       "Confirm with your password. Then you continue to {provider}.",
@@ -363,6 +548,9 @@ export const settings = defineCatalog(
     "about.app.web": "Web",
     "about.app.copy": "Copy version",
     "about.app.copyFailed": "Could not copy.",
+    "advanced.accountId": "Account ID",
+    "advanced.accountId.hint": "Include it when you contact support.",
+    "advanced.accountId.copy": "Copy account ID",
     "about.app.releaseNotes": "Release notes",
     "about.whatsNew.title": "What's new",
     "about.whatsNew.version": "Version {version}",

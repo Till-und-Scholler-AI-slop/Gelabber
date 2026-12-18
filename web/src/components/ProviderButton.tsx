@@ -1,4 +1,5 @@
 import { useMutation } from "@tanstack/react-query";
+import type { ReactNode } from "react";
 
 import { useAuthProviders } from "../auth/providers.ts";
 import { startOidc } from "../auth/session.ts";
@@ -102,12 +103,14 @@ function GoogleMark() {
 /**
  * One button per configured provider, then the "oder" divider above the
  * page's own form. Nothing at all while no provider is configured (or the
- * list is still loading), so such a page looks as it always did.
+ * list is still loading) and there is no `passkey` button, so such a page
+ * looks as it always did.
  */
 export function ProviderSignIn({
   action,
   redirect,
   invitation,
+  passkey,
   onError,
 }: {
   action: ProviderAction;
@@ -115,6 +118,8 @@ export function ProviderSignIn({
   redirect: string | undefined;
   /** The register page's invitation code, read when a button is clicked. */
   invitation?: () => string | undefined;
+  /** "Mit Passkey anmelden" (GEL-262), after the providers. */
+  passkey?: ReactNode;
   /** A refusal before leaving the page, for the page's form error. */
   onError: (error: unknown) => void;
 }) {
@@ -129,7 +134,7 @@ export function ProviderSignIn({
       }),
     onError,
   });
-  if (providers.length === 0) return null;
+  if (providers.length === 0 && !passkey) return null;
   return (
     <>
       <div className="auth-providers">
@@ -143,6 +148,7 @@ export function ProviderSignIn({
             onClick={() => start.mutate(provider.id)}
           />
         ))}
+        {passkey}
       </div>
       <p className="auth-divider">{t("oidc.or")}</p>
     </>

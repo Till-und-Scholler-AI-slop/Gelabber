@@ -132,6 +132,7 @@ const channel = (id: string): Channel => ({
   role_ids: [],
 });
 const server = (channels: string[]): ServerDetail => ({
+  default_notify_level: "all",
   id: "s1",
   name: "Spieleabend",
   owner_id: "jonas",
@@ -159,6 +160,8 @@ beforeEach(() => {
       id: "lena",
       email: "lena@example.com",
       name: "Lena",
+      username: "lena",
+      username_chosen: true,
       avatar_url: null,
       created_at,
       locale: "de",
@@ -298,6 +301,7 @@ describe("a text channel that lets only some roles write", () => {
   const lena = (role_ids: string[]) => ({
     user_id: "lena",
     name: "Lena",
+    username: "lena",
     avatar_url: null,
     joined_at: created_at,
     role: "member" as const,
@@ -486,6 +490,7 @@ describe("the start of a channel", () => {
   const person = (user_id: string, name: string) => ({
     user_id,
     name,
+    username: name.toLowerCase(),
     avatar_url: null,
     joined_at: created_at,
     role: user_id === "jonas" ? ("owner" as const) : ("member" as const),
@@ -594,6 +599,7 @@ describe("a DM peer's new profile (pf)", () => {
         {
           user_id: "bea",
           name: "Bea",
+          username: "bea",
           avatar_url: null,
           joined_at: created_at,
           role: "member",
@@ -608,6 +614,7 @@ describe("a DM peer's new profile (pf)", () => {
       p: {
         user_id: "bea",
         name: "Bea Neu",
+        username: "bea.neu",
         avatar_url: null,
         status_text: null,
         accent_color: null,
@@ -620,9 +627,9 @@ describe("a DM peer's new profile (pf)", () => {
         () =>
           client.getQueryData<ServerDetail>(
             serverKeys.detail("lena", scopeGeneration(), "s1"),
-          )?.members[0]?.name,
+          )?.members[0],
       )
-      .toBe("Bea Neu");
+      .toMatchObject({ name: "Bea Neu", username: "bea.neu" });
   });
 });
 
@@ -681,6 +688,7 @@ describe("„Konto sperren“ on a former member's message (GEL-121)", () => {
         {
           user_id: "lena",
           name: "Lena",
+          username: "lena",
           avatar_url: null,
           joined_at: created_at,
           role: "owner",

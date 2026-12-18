@@ -11,6 +11,7 @@ const fixture = vi.hoisted(() => ({
   mail: undefined as boolean | undefined,
   links: [] as string[],
   registration: undefined as "open" | "invitation" | undefined,
+  minAge: null as number | null,
   providers: [] as { id: string; name: string }[],
   desktop: null as "windows" | "linux" | null,
 }));
@@ -60,10 +61,12 @@ vi.mock("../auth/mail.ts", () => ({
 }));
 vi.mock("../auth/providers.ts", () => ({
   useAuthProviders: () => fixture.providers,
+  usePasskeySignIn: () => false,
 }));
 vi.mock("../auth/registration.ts", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../auth/registration.ts")>()),
   useRegistrationMode: () => fixture.registration,
+  useMinAge: () => fixture.minAge,
 }));
 
 import { AuthFrame } from "./AuthLayout.tsx";
@@ -92,6 +95,7 @@ beforeEach(() => {
   fixture.mail = undefined;
   fixture.links = [];
   fixture.registration = undefined;
+  fixture.minAge = null;
   fixture.providers = [];
   fixture.desktop = null;
 });
@@ -125,13 +129,20 @@ describe("login page", () => {
     expect(html).not.toContain(INVITE_BANNER);
   });
 
-  it("says the account was deleted, in the same place", () => {
-    fixture.search = { reason: "deleted" };
+  it("says until when a deleted account can be restored, in the same place (GEL-291)", () => {
+    fixture.search = { reason: "deleted", until: "2027-01-01T12:00:00Z" };
     const html = render(<LoginPage />);
     expect(html).toContain(
-      '<p role="status" class="auth-banner">Dein Konto wurde gelöscht.</p>',
+      '<p role="status" class="auth-banner">Dein Konto wird am 1. Januar 2027 gelöscht. Melde dich vorher an, um es wiederherzustellen.</p>',
     );
     expect(html).not.toContain("Sitzung abgelaufen");
+  });
+
+  it("without the date, says the deletion may still wait", () => {
+    fixture.search = { reason: "deleted" };
+    expect(render(<LoginPage />)).toContain(
+      '<p role="status" class="auth-banner">Dein Konto wird gelöscht. Solange die Frist läuft, stellst du es wieder her, indem du dich anmeldest.</p>',
+    );
   });
 
   it("tells a routine expiry from a security event (GEL-83)", () => {
@@ -167,6 +178,23 @@ describe("login page", () => {
   it("lets the password be shown", () => {
     const html = render(<LoginPage />);
     expect(html).toMatch(/aria-label="Passwort anzeigen" aria-pressed="false"/);
+  });
+});
+
+describe("signing in with another device (GEL-266)", () => {
+  it("is offered under the form, whatever else the instance offers", () => {
+    const html = render(<LoginPage />);
+    const offer = html.indexOf("Mit anderem Gerät anmelden</button>");
+    expect(offer).toBeGreaterThan(html.indexOf("</form>"));
+  });
+
+  it("says why to sign in when the way leads on to approving a device", () => {
+    fixture.search = { redirect: "/settings/security#device=ABCD2345" };
+    expect(render(<LoginPage />)).toContain(
+      '<p role="status" class="auth-banner">Melde dich hier an. Danach kannst du das andere Gerät anmelden.</p>',
+    );
+    fixture.search = { redirect: "/settings/security" };
+    expect(render(<LoginPage />)).not.toContain("das andere Gerät");
   });
 });
 
@@ -207,6 +235,74 @@ describe("register page", () => {
     const html = render(<RegisterPage />);
     expect(html).not.toContain(INVITE_BANNER);
     expect(html).not.toContain('role="alert"');
+  });
+});
+
+describe("what a new account accepts (GEL-251)", () => {
+  afterEach(() => setLocale("de", { persist: false }));
+
+  const pages = (
+    legal: PublicPages["legal"] = {
+      terms: { de: "/de/nutzungsbedingungen", en: "/en/terms" },
+      privacy: { de: "/de/datenschutz", en: "/en/privacy" },
+    },
+  ): PublicPages => ({ landing: false, legal });
+  const link = (href: string, text: string) =>
+    `<a href="${href}" target="_blank" rel="noopener noreferrer" class="auth-link">${text}</a>`;
+
+  it("names the published terms and privacy policy with links", () => {
+    const html = render(<RegisterPage />, pages());
+    expect(html).toContain(
+      "Wenn du ein Konto anlegst, akzeptierst du die " +
+        link("/de/nutzungsbedingungen", "Nutzungsbedingungen") +
+        " und die " +
+        link("/de/datenschutz", "Datenschutzerklärung"),
+    );
+    setLocale("en", { persist: false });
+    expect(render(<RegisterPage />, pages())).toContain(
+      "By creating an account you accept the " +
+        link("/en/terms", "Terms") +
+        " and the " +
+        link("/en/privacy", "Privacy policy"),
+    );
+  });
+
+  it("names only what is published, and nothing without either", () => {
+    const terms = render(
+      <RegisterPage />,
+      pages({ terms: { de: "/de/nutzungsbedingungen" } }),
+    );
+    expect(terms).toContain(
+      "akzeptierst du die " +
+        link("/de/nutzungsbedingungen", "Nutzungsbedingungen") +
+        "</p>",
+    );
+    const privacy = render(
+      <RegisterPage />,
+      pages({ privacy: { en: "/en/privacy" } }),
+    );
+    expect(privacy).toContain(
+      "akzeptierst du die " +
+        link("/en/privacy", "Datenschutzerklärung") +
+        "</p>",
+    );
+    const imprintOnly = render(
+      <RegisterPage />,
+      pages({ imprint: { de: "/de/impressum" } }),
+    );
+    expect(imprintOnly).not.toContain("akzeptierst");
+    expect(render(<RegisterPage />)).not.toContain("akzeptierst");
+  });
+
+  it("asks to confirm the minimum age only when the instance has one", () => {
+    expect(render(<RegisterPage />)).not.toContain('id="age_confirmed"');
+    fixture.minAge = 16;
+    const html = render(<RegisterPage />);
+    expect(html).toMatch(
+      /<input type="checkbox" class="ui-check" id="age_confirmed"[^>]*\/><span class="ui-choice-text">Ich bin mindestens 16 Jahre alt<\/span>/,
+    );
+    expect(html).not.toMatch(/id="age_confirmed"[^>]*checked/);
+    expect(html).not.toContain("Geburt");
   });
 });
 

@@ -81,15 +81,31 @@ fn auth_and_account() {
     assert_eq!(saved.locale, "en");
     let profile: PublicProfile = round_trip("user_profile");
     assert_eq!(profile.name, "Jonas");
+    // Recorded from a v0.21 server, without usernames (GEL-269): there is
+    // none to pick. A generated one waits for its owner until they chose.
+    assert_eq!((&me.username, me.username_to_pick()), (&None, None));
+    let mut named = fixture("me");
+    named["username"] = "lena".into();
+    for (chosen, to_pick) in [
+        (None, None),
+        (Some(true), None),
+        (Some(false), Some("lena")),
+    ] {
+        if let Some(chosen) = chosen {
+            named["username_chosen"] = chosen.into();
+        }
+        let user: User = serde_json::from_value(named.clone()).unwrap();
+        assert_eq!(user.username.as_deref(), Some("lena"));
+        assert_eq!(user.username_to_pick(), to_pick);
+        assert_eq!(serde_json::to_value(&user).unwrap(), named);
+    }
     let mail: MailStatus = round_trip("mail");
     assert!(!mail.enabled);
     let themes: ThemeDocument = round_trip("themes");
     assert_eq!(themes.active, "dark");
-    // Recorded from a server before v0.21, without `reactions` (GEL-231)
-    // and `live_notices` (GEL-235): read as the defaults, "only in direct
-    // messages" and Lives on.
-    let privacy: NotificationPrivacy =
-        serde_json::from_value(fixture("notification_privacy")).unwrap();
+    // A new account hears of reactions only in direct messages (GEL-231),
+    // and of Lives (GEL-235).
+    let privacy: NotificationPrivacy = round_trip("notification_privacy");
     assert_eq!(
         privacy,
         NotificationPrivacy {
@@ -360,24 +376,26 @@ fn a_wait_and_a_pause_read_from_the_server() {
     assert!(paused.dms);
 }
 
-/// GEL-203: a server names its default notification level, which a v0.20
-/// server does not: there everyone without a setting of their own gets
-/// every message. An update sends only the level.
+/// GEL-203: a server names its default notification level. An update sends
+/// only the level.
 #[test]
 fn a_server_names_its_default_notification_level() {
     let mut detail = fixture("server_wohnzimmer");
     let old: ServerDetail = serde_json::from_value(detail.clone()).unwrap();
-    assert_eq!(old.server.default_level(), NotificationLevel::All);
+    assert_eq!(old.server.default_notify_level, NotificationLevel::All);
     detail["default_notify_level"] = "mentions".into();
     let new: ServerDetail = serde_json::from_value(detail.clone()).unwrap();
-    assert_eq!(new.server.default_level(), NotificationLevel::Mentions);
+    assert_eq!(new.server.default_notify_level, NotificationLevel::Mentions);
     assert_eq!(serde_json::to_value(&new).unwrap(), detail);
     let mut servers = fixture("servers");
     servers[0]["default_notify_level"] = "all".into();
     servers[1]["default_notify_level"] = "mentions".into();
     let servers: Vec<Server> = serde_json::from_value(servers).unwrap();
     assert_eq!(
-        (servers[0].default_level(), servers[1].default_level()),
+        (
+            servers[0].default_notify_level,
+            servers[1].default_notify_level
+        ),
         (NotificationLevel::All, NotificationLevel::Mentions)
     );
     let patch = ServerPatch {
@@ -482,8 +500,8 @@ fn read_state_and_notifications() {
         serde_json::to_value(&body).unwrap(),
         serde_json::json!({"level": null, "muted": false})
     );
-    // GEL-235: recorded without `live`, a server's row has no choice of
-    // its own; a server's own choice and a change of it are named.
+    // GEL-235: `live: null` is no choice of its own; a server's own choice
+    // and a change of it are named.
     assert_eq!(setting.live, None);
     assert!(
         round_trip::<Vec<NotificationSetting>>("ns_list")
@@ -505,8 +523,8 @@ fn read_state_and_notifications() {
         serde_json::to_value(&live).unwrap(),
         serde_json::json!({"level": null, "muted": false, "live": true})
     );
-    // GEL-207: an older server sends no `suppress_everyone`; the switch
-    // goes out only when it is turned.
+    // GEL-207: `suppress_everyone` is off until turned on; the switch goes
+    // out only when it is turned.
     assert!(!setting.suppress_everyone);
     let mut server = fixture("ns_set");
     server["scope"] = "server".into();
@@ -1515,6 +1533,11 @@ fn sign_in_through_a_provider() {
     assert_eq!(providers.providers[0].name, "Google");
     let off: AuthProviders = serde_json::from_value(json!({"providers": []})).unwrap();
     assert!(off.providers.is_empty());
+    // A server before v0.22 says nothing about passkeys.
+    assert!(!providers.passkeys && !off.passkeys);
+    let passkeys: AuthProviders =
+        serde_json::from_value(json!({"providers": [], "passkeys": true})).unwrap();
+    assert!(passkeys.passkeys);
 
     let methods = json!({
         "password": false,
@@ -1529,7 +1552,41 @@ fn sign_in_through_a_provider() {
     let google = read.providers[0].connected.as_ref().unwrap();
     assert_eq!(google.email, "lena@example.test");
     assert!(!read.providers[1].configured && read.providers[1].connected.is_none());
+    // A server before v0.22 says nothing about two-factor sign-in.
+    assert!(read.two_factor.is_none() && !read.two_factor_on());
     assert_eq!(serde_json::to_value(&read).unwrap(), methods);
+    let mut with_code = methods.clone();
+    with_code["two_factor"] = json!({
+        "available": true, "since": "2026-12-17T10:00:00Z", "recovery_codes_left": 9,
+    });
+    let read: SignInMethods = serde_json::from_value(with_code.clone()).unwrap();
+    assert!(read.two_factor_on());
+    assert_eq!(serde_json::to_value(&read).unwrap(), with_code);
+    // Without passkeys from a server before v0.22; with them after.
+    assert_eq!(read.passkeys, Passkeys::default());
+    assert!(!read.passkeys.available);
+    let mut with_passkeys = with_code.clone();
+    with_passkeys["passkeys"] = json!({
+        "available": true,
+        "registered": [
+            {"id": "6a0c4c1e-1111-4a4a-8a8a-000000000001", "name": "MacBook",
+             "created_at": "2026-12-01T09:00:00Z", "last_used_at": "2026-12-17T08:30:00Z"},
+            {"id": "6a0c4c1e-1111-4a4a-8a8a-000000000002", "name": "YubiKey",
+             "created_at": "2026-12-02T09:00:00Z", "last_used_at": null},
+        ],
+    });
+    let read: SignInMethods = serde_json::from_value(with_passkeys.clone()).unwrap();
+    assert!(read.passkeys.available);
+    let names: Vec<&str> = read
+        .passkeys
+        .registered
+        .iter()
+        .map(|p| p.name.as_str())
+        .collect();
+    assert_eq!(names, ["MacBook", "YubiKey"]);
+    assert!(read.passkeys.registered[0].last_used_at.is_some());
+    assert_eq!(read.passkeys.registered[1].last_used_at, None);
+    assert_eq!(serde_json::to_value(&read).unwrap(), with_passkeys);
 
     let pending = json!({
         "provider": {"id": "google", "name": "Google"},
@@ -1539,13 +1596,6 @@ fn sign_in_through_a_provider() {
     let read: OidcPending = serde_json::from_value(pending.clone()).unwrap();
     assert_eq!(read.name, None);
     assert_eq!(serde_json::to_value(&read).unwrap(), pending);
-
-    let mut session = fixture("session");
-    session["redirect"] = "/invite/abc123".into();
-    let complete: OidcCompleteResponse = serde_json::from_value(session.clone()).unwrap();
-    assert_eq!(complete.user.name, "Lena");
-    assert_eq!(complete.redirect.as_deref(), Some("/invite/abc123"));
-    assert_eq!(serde_json::to_value(&complete).unwrap(), session);
 
     // The exchange, by `result`.
     let mut signed_in = fixture("session");
@@ -1559,6 +1609,10 @@ fn sign_in_through_a_provider() {
     let read: OidcExchange = serde_json::from_value(needs_name.clone()).unwrap();
     assert!(matches!(&read, OidcExchange::NeedsName(p) if p.name.as_deref() == Some("Lena")));
     assert_eq!(serde_json::to_value(&read).unwrap(), needs_name);
+    let code = json!({"result": "mfa_required", "ticket": "t"});
+    let read: OidcExchange = serde_json::from_value(code.clone()).unwrap();
+    assert!(matches!(&read, OidcExchange::MfaRequired { ticket } if ticket == "t"));
+    assert_eq!(serde_json::to_value(&read).unwrap(), code);
     let mut linked = methods;
     linked["result"] = "linked".into();
     let read: OidcExchange = serde_json::from_value(linked.clone()).unwrap();
@@ -1629,13 +1683,19 @@ fn operator_flags_registration_and_admission_codes() {
     ] {
         let read: RegistrationStatus = serde_json::from_value(json!({"mode": mode})).unwrap();
         assert_eq!(read.mode, expected);
+        // A server before v0.22 asks for no age (GEL-251).
+        assert_eq!(read.min_age, None);
     }
+    let read: RegistrationStatus =
+        serde_json::from_value(json!({"mode": "open", "min_age": 16})).unwrap();
+    assert_eq!(read.min_age, Some(16));
 
     // Only the codes that are there go out, and the log shows none.
-    let mut body = RegisterBody::new("neu@example.test", "geheim123", "Neu");
+    let mut body = RegisterBody::new("neu@example.test", "geheim123", "Neu", "neu");
     assert_eq!(
         serde_json::to_value(&body).unwrap(),
-        json!({"email": "neu@example.test", "password": "geheim123", "name": "Neu", "locale": "de"})
+        json!({"email": "neu@example.test", "password": "geheim123", "name": "Neu", "username": "neu", "locale": "de",
+               "accept_terms": false, "age_confirmed": false})
     );
     body.invitation = Some("k7m2p9qrs4tx".into());
     body.server_invite = Some("abcdefghjkmn".into());
@@ -1804,8 +1864,9 @@ fn devices_export_and_deletion() {
     use serde_json::json;
     let devices = json!({"sessions": [
         {"id": "00000000-0000-0000-0000-000000000001", "client": "desktop", "os": "linux",
+         "version": "0.22",
          "created_at": "2026-11-01T18:00:00Z", "last_used_at": "2026-11-10T19:02:00Z",
-         "current": true},
+         "current": true, "new": true},
         {"id": "00000000-0000-0000-0000-000000000002", "client": "firefox", "os": "windows",
          "created_at": "2026-11-01T18:00:00Z", "last_used_at": "2026-11-09T19:02:00Z",
          "current": false}]});
@@ -1815,6 +1876,10 @@ fn devices_export_and_deletion() {
         (DeviceClient::Desktop, DeviceOs::Linux, true)
     );
     assert_eq!(serde_json::to_value(&row).unwrap(), devices["sessions"][0]);
+    // A v0.21 server names no version and marks no device as new.
+    let before: DeviceSession = serde_json::from_value(devices["sessions"][1].clone()).unwrap();
+    assert_eq!(before.version, None);
+    assert!(row.new && !before.new);
     // A device a newer server knows reads as unknown, not as an error.
     let newer: DeviceSession = serde_json::from_value(json!({
         "id": "00000000-0000-0000-0000-000000000003", "client": "opera", "os": "haiku",
@@ -1828,18 +1893,31 @@ fn devices_export_and_deletion() {
 
     let ready = json!({"export": {"state": "ready", "requested_at": "2026-11-10T22:00:00Z",
         "finished_at": "2026-11-11T00:10:00Z", "expires_at": "2026-11-18T00:10:00Z",
-        "size_bytes": 123456}, "mail": true});
+        "size_bytes": 123456,
+        "options": {"account": true, "messages": true, "files": false, "servers": true},
+        "failure": null, "can_request_at": "2026-11-11T22:00:00Z"},
+        "mail": true, "max_bytes": 10_737_418_240_u64});
     let status: ExportStatus = serde_json::from_value(ready.clone()).unwrap();
     assert_eq!(serde_json::to_value(&status).unwrap(), ready);
     assert!(!status.building());
     let view = status.export.unwrap();
     assert_eq!(view.size_bytes, Some(123_456));
     assert_eq!(view.file_name(), "gelabber-export-2026-11-11.zip");
+    // What a server before v0.22 sends: everything is in the archive.
     let pending: ExportStatus = serde_json::from_value(json!({"export": {"state": "pending",
         "requested_at": "2026-11-10T22:00:00Z", "finished_at": null, "expires_at": null,
         "size_bytes": null}, "mail": false}))
     .unwrap();
-    assert!(pending.building());
+    assert!(pending.building() && !pending.takes_options());
+    assert_eq!(pending.export.unwrap().options, ExportOptions::default());
+    for (code, failure) in [
+        ("too_large", ExportFailure::TooLarge),
+        ("internal", ExportFailure::Internal),
+        ("of_a_later_server", ExportFailure::Internal),
+    ] {
+        let read: ExportFailure = serde_json::from_value(json!(code)).unwrap();
+        assert_eq!(read, failure, "{code}");
+    }
     let none: ExportStatus =
         serde_json::from_value(json!({"export": null, "mail": false})).unwrap();
     assert!(none.export.is_none() && !none.building());

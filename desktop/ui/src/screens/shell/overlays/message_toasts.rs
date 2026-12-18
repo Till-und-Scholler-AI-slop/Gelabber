@@ -725,7 +725,7 @@ fn incoming(app: &AppCtx, server: Uuid, message: &Message) -> Option<Incoming> {
                         me.to_string(),
                         s.me().map(|m| m.name.clone()).unwrap_or_default(),
                     ),
-                    (dm.peer.id.to_string(), dm.peer.name.clone()),
+                    (dm.peer.id.to_string(), dm.peer.shown_name().to_owned()),
                 ]),
             ),
             None => {

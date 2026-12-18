@@ -1,5 +1,5 @@
 # syntax=docker/dockerfile:1
-FROM rust:1.100.0-slim-trixie@sha256:6f14b2b4b278ec0d50aa1d69541c304ce0f95e0f6268487aa9924af1c2e9aebe AS toolchain
+FROM rust:1.100.1-slim-trixie@sha256:996ea1f6b13cbc7c6af06cca5e109a178aadc9717bfcd58ca64240f9bbc15e7c AS toolchain
 
 FROM toolchain AS base
 COPY backend/build/debian-snapshot.sources /etc/apt/sources.list.d/debian.sources
@@ -52,7 +52,7 @@ COPY backend/api ./api
 COPY backend/shared ./shared
 RUN cargo build --locked --release -p gelabber-api
 
-FROM debian:trixie-slim@sha256:a72b4433de1cf7d6bae0c4cee74d0547f58601a643b3375f070c51600d63b6b2
+FROM debian:trixie-slim@sha256:8aa5a7bf5a1955bddbe7d74fcdd0b91ab30e74362a8b73af672b0481b35b44a0
 # Bootstrap HTTPS APT with the untouched, digest-pinned public CA bundle.
 # Build-time proxy certificates must never be copied into the runtime image.
 COPY --from=toolchain /etc/ssl/certs/ca-certificates.crt /etc/ssl/certs/ca-certificates.crt

@@ -84,6 +84,14 @@ pub struct User {
     pub id: Uuid,
     pub email: String,
     pub name: String,
+    /// Unique on the instance, shown as `@lena` (GEL-269). `None` from a
+    /// v0.21 server (`Option`: remove in v0.23).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub username: Option<String>,
+    /// The person picked their username; `Some(false)`: the server made it
+    /// up, see [`User::username_to_pick`] (`Option`: remove in v0.23).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub username_chosen: Option<bool>,
     pub avatar_url: Option<String>,
     pub created_at: Timestamp,
     pub bio: Option<String>,
@@ -97,11 +105,50 @@ pub struct User {
     pub locale: String,
 }
 
+impl User {
+    /// The generated username of an account whose owner has not picked one
+    /// yet (GEL-269).
+    pub fn username_to_pick(&self) -> Option<&str> {
+        self.username
+            .as_deref()
+            .filter(|_| self.username_chosen == Some(false))
+    }
+}
+
+/// An address as Sicherheit shows it until "Anzeigen" (GEL-273):
+/// `lena@example.test` becomes `l•••@example.test`. The same rule as the
+/// backend and the web: the first character of the local part, three
+/// bullets, and the domain from the last `@` on. Without a local part only
+/// the bullets.
+pub fn mask_email(address: &str) -> String {
+    const HIDDEN: &str = "\u{2022}\u{2022}\u{2022}";
+    match address.rfind('@') {
+        Some(at) if at > 0 => {
+            let first = address.chars().next().unwrap_or_default();
+            format!("{first}{HIDDEN}{}", &address[at..])
+        }
+        _ => HIDDEN.to_owned(),
+    }
+}
+
+/// `POST /api/auth/email` (GEL-273): what changing the address came to.
+#[derive(Clone, Debug, PartialEq)]
+pub enum EmailChange {
+    /// `202`: the instance sends account mail; a link went to the new
+    /// address, and the address changes once it is opened.
+    ConfirmationSent,
+    /// `200`: without account mail the address changed at once.
+    Changed(Box<User>),
+}
+
 /// `GET /api/users/{id}`: a user card without the e-mail address.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct PublicProfile {
     pub id: Uuid,
     pub name: String,
+    /// As [`User::username`] (`Option`: remove in v0.23).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub username: Option<String>,
     pub avatar_url: Option<String>,
     pub created_at: Timestamp,
     pub bio: Option<String>,
@@ -111,6 +158,9 @@ pub struct PublicProfile {
     pub banner_color: Option<String>,
     pub banner_url: Option<String>,
     pub avatar_decoration: Option<String>,
+    /// The account is deactivated (GEL-287); a v0.22 server leaves it out.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub deactivated: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -157,6 +207,10 @@ pub struct ProfilePatch {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub name: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    pub username: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub username_chosen: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub avatar_url: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub bio: Option<String>,
@@ -184,10 +238,14 @@ pub struct AuthProvider {
 }
 
 /// `GET /api/auth/providers`: empty while the operator has it off.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AuthProviders {
     #[serde(deserialize_with = "lenient_list")]
     pub providers: Vec<AuthProvider>,
+    /// Whether the instance takes passkeys ("Mit Passkey anmelden").
+    /// `false` from a server before v0.22; remove the default in v0.23.
+    #[serde(default)]
+    pub passkeys: bool,
 }
 
 /// `GET /api/auth/methods`: how the signed-in account can sign in.
@@ -197,6 +255,83 @@ pub struct SignInMethods {
     pub password: bool,
     #[serde(deserialize_with = "lenient_list")]
     pub providers: Vec<SignInProvider>,
+    /// `None` from a server before v0.22, which has no two-factor sign-in;
+    /// remove the option in v0.23.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub two_factor: Option<TwoFactor>,
+    /// Unavailable and none from a server before v0.22, which has no
+    /// passkeys; remove the default in v0.23.
+    #[serde(default, skip_serializing_if = "Passkeys::is_none")]
+    pub passkeys: Passkeys,
+}
+
+impl SignInMethods {
+    /// Whether the account's changes ask for a code too.
+    pub fn two_factor_on(&self) -> bool {
+        self.two_factor.as_ref().is_some_and(|t| t.since.is_some())
+    }
+}
+
+/// The account's authenticator app ([`SignInMethods::two_factor`]).
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct TwoFactor {
+    /// Whether this server can set one up (the operator gave it a key).
+    pub available: bool,
+    /// Since when it is on; `None` while it is off.
+    pub since: Option<Timestamp>,
+    pub recovery_codes_left: u32,
+}
+
+/// The account's passkeys ([`SignInMethods::passkeys`]).
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct Passkeys {
+    /// Whether this server takes passkeys (it has a public address).
+    pub available: bool,
+    /// Oldest first.
+    #[serde(deserialize_with = "lenient_list")]
+    pub registered: Vec<Passkey>,
+}
+
+impl Passkeys {
+    /// What a server without passkeys stands for.
+    pub fn is_none(&self) -> bool {
+        *self == Self::default()
+    }
+}
+
+/// One passkey or security key of the account.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Passkey {
+    pub id: String,
+    pub name: String,
+    pub created_at: Timestamp,
+    pub last_used_at: Option<Timestamp>,
+}
+
+/// `POST /api/auth/totp/setup`: the secret for the authenticator app, once
+/// as text and once as the `otpauth://` address its QR code holds.
+#[derive(Clone, PartialEq, Eq, Deserialize)]
+pub struct TotpSetup {
+    pub secret: String,
+    pub uri: String,
+}
+
+impl std::fmt::Debug for TotpSetup {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("TotpSetup(<redacted>)")
+    }
+}
+
+/// New recovery codes; the server shows them this once.
+#[derive(Clone, PartialEq, Eq, Deserialize)]
+pub struct RecoveryCodes {
+    pub recovery_codes: Vec<String>,
+}
+
+impl std::fmt::Debug for RecoveryCodes {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("RecoveryCodes(<redacted>)")
+    }
 }
 
 /// One provider row of [`SignInMethods`].
@@ -225,6 +360,28 @@ pub enum OidcPurpose {
     Link,
 }
 
+/// Whether a sign-in restores a deactivated account (GEL-287): without it
+/// such an account answers `account_deactivated` and stays as it is. Sent
+/// as `"restore": true`, left out otherwise.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Restore {
+    #[default]
+    No,
+    Yes,
+}
+
+impl Restore {
+    fn is_no(&self) -> bool {
+        *self == Self::No
+    }
+}
+
+impl Serialize for Restore {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.serialize_bool(*self == Self::Yes)
+    }
+}
+
 /// `POST /api/auth/oidc/{provider}/start`, apart from the app's loopback
 /// fields ([`OidcDesktop`]), which the flow adds itself.
 #[derive(Clone, PartialEq, Eq, Serialize)]
@@ -239,6 +396,9 @@ pub struct OidcStart {
     /// A beta invitation's code, which admits a new account.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub invitation: Option<String>,
+    /// A sign-in that restores the deactivated account it finds.
+    #[serde(skip_serializing_if = "Restore::is_no")]
+    pub restore: Restore,
 }
 
 impl OidcStart {
@@ -248,6 +408,7 @@ impl OidcStart {
             redirect: None,
             current_password: None,
             invitation: None,
+            restore: Restore::No,
         }
     }
 }
@@ -265,6 +426,7 @@ impl std::fmt::Debug for OidcStart {
                 "invitation",
                 &self.invitation.as_ref().map(|_| "<redacted>"),
             )
+            .field("restore", &self.restore)
             .finish()
     }
 }
@@ -295,15 +457,23 @@ pub struct OidcPending {
     pub name: Option<String>,
 }
 
-/// `POST /api/auth/oidc/complete`: the new account, signed in.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-pub struct OidcCompleteResponse {
-    pub user: User,
-    pub csrf_token: String,
-    /// Where the sign-in was headed, e.g. an invite.
-    pub redirect: Option<String>,
-    /// As [`SessionResponse::operator`].
-    pub operator: bool,
+/// How far a sign-in got.
+#[derive(Clone, PartialEq)]
+pub enum SignIn {
+    /// Signed in: the session as `GET /api/auth/session` answers it.
+    Session(serde_json::Value),
+    /// The account has two-factor sign-in: [`crate::Http::sign_in_code`]
+    /// takes this ticket with a code, and only then is there a session.
+    CodeRequired(String),
+}
+
+impl std::fmt::Debug for SignIn {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(match self {
+            Self::Session(_) => "Session(<redacted>)",
+            Self::CodeRequired(_) => "CodeRequired(<redacted>)",
+        })
+    }
 }
 
 /// `POST /api/auth/oidc/desktop/exchange`, by its `result`.
@@ -312,6 +482,8 @@ pub struct OidcCompleteResponse {
 pub enum OidcExchange {
     /// Signed in; the session cookie is in the jar.
     SignedIn(Box<SessionResponse>),
+    /// As [`SignIn::CodeRequired`].
+    MfaRequired { ticket: String },
     /// A new account: `complete` with the same code and verifier.
     NeedsName(OidcPending),
     /// The provider is now connected to the signed-in account.
@@ -333,6 +505,20 @@ pub enum RegistrationMode {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct RegistrationStatus {
     pub mode: RegistrationMode,
+    /// `API_MIN_AGE` (GEL-251): a new account confirms it is at least this
+    /// old; `None` asks nobody.
+    #[serde(default)]
+    pub min_age: Option<u8>,
+}
+
+/// What a new account agrees to besides its fields (GEL-251), in
+/// `POST /api/auth/register` and `/api/auth/oidc/complete`.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize)]
+pub struct Consent {
+    /// The form showed the published terms or privacy policy.
+    pub accept_terms: bool,
+    /// The box "Ich bin mindestens {age} Jahre alt" was ticked.
+    pub age_confirmed: bool,
 }
 
 /// `POST /api/auth/register`. The codes admit a new account on an
@@ -342,6 +528,7 @@ pub struct RegisterBody {
     pub email: String,
     pub password: String,
     pub name: String,
+    pub username: String,
     /// `de` or `en`: the language the app shows becomes the account's.
     pub locale: String,
     /// A beta invitation's code.
@@ -350,18 +537,22 @@ pub struct RegisterBody {
     /// The code of the server invite being followed.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub server_invite: Option<String>,
+    #[serde(flatten)]
+    pub consent: Consent,
 }
 
 impl RegisterBody {
     /// Without codes, in the language the app shows.
-    pub fn new(email: &str, password: &str, name: &str) -> Self {
+    pub fn new(email: &str, password: &str, name: &str, username: &str) -> Self {
         Self {
             email: email.to_owned(),
             password: password.to_owned(),
             name: name.to_owned(),
+            username: username.to_owned(),
             locale: gelabber_i18n::get().as_str().to_owned(),
             invitation: None,
             server_invite: None,
+            consent: Consent::default(),
         }
     }
 }
@@ -372,6 +563,7 @@ impl std::fmt::Debug for RegisterBody {
             .field("email", &self.email)
             .field("password", &"<redacted>")
             .field("name", &self.name)
+            .field("username", &self.username)
             .field("locale", &self.locale)
             .field(
                 "invitation",
@@ -381,6 +573,7 @@ impl std::fmt::Debug for RegisterBody {
                 "server_invite",
                 &self.server_invite.as_ref().map(|_| "<redacted>"),
             )
+            .field("consent", &self.consent)
             .finish()
     }
 }
@@ -565,10 +758,8 @@ pub struct Server {
     /// What every non-owner holds.
     pub member_permissions: Vec<Permission>,
     /// The level for members without their own setting for this server
-    /// (GEL-203); read it through [`Server::default_level`]. A v0.20
-    /// server sends none (`Option`: remove in v0.22).
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub default_notify_level: Option<NotificationLevel>,
+    /// (GEL-203).
+    pub default_notify_level: NotificationLevel,
     /// An operator blocked the server: it stays in the list, everything
     /// else answers `403 server_blocked`.
     pub blocked: bool,
@@ -672,13 +863,6 @@ impl Server {
 
     pub fn can(&self, permission: Permission) -> bool {
         self.permissions.contains(&permission)
-    }
-
-    /// The level members without their own setting for this server get
-    /// (GEL-203); "all" from a v0.20 server, which sends none (remove in
-    /// v0.22).
-    pub fn default_level(&self) -> NotificationLevel {
-        self.default_notify_level.unwrap_or_default()
     }
 
     /// Whether the caller sees and answers the flags of messages here
@@ -993,6 +1177,9 @@ pub struct Channel {
 pub struct Member {
     pub user_id: Uuid,
     pub name: String,
+    /// As [`User::username`] (`Option`: remove in v0.23).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub username: Option<String>,
     pub avatar_url: Option<String>,
     pub joined_at: Timestamp,
     pub status_text: Option<String>,
@@ -1006,6 +1193,9 @@ pub struct Member {
     /// one's own row.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub timeout_until: Option<Timestamp>,
+    /// The account is deactivated (GEL-287); a v0.22 server leaves it out.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub deactivated: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -1520,6 +1710,9 @@ pub struct BlockedUser {
 pub struct FriendPerson {
     pub id: Uuid,
     pub name: String,
+    /// As [`User::username`] (`Option`: remove in v0.23).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub username: Option<String>,
     #[serde(default)]
     pub avatar_url: Option<String>,
 }
@@ -1590,6 +1783,27 @@ pub struct Peer {
     pub id: Uuid,
     pub name: String,
     pub avatar_url: Option<String>,
+    /// The account was deleted (GEL-291): `name` is empty; see
+    /// [`deleted_name`]. Writing into the DM answers `peer_deleted`.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub deleted: bool,
+}
+
+impl Peer {
+    /// The name to show: "Gelöschtes Konto" for a deleted account.
+    pub fn shown_name(&self) -> &str {
+        deleted_name(&self.name, self.deleted)
+    }
+}
+
+/// The name of a person as the interface shows it: a deleted account's
+/// (GEL-291) has none left, so it reads "Gelöschtes Konto".
+pub fn deleted_name(name: &str, deleted: bool) -> &str {
+    if deleted {
+        gelabber_i18n::chat::deleted_user()
+    } else {
+        name
+    }
 }
 
 /// Someone's profile as it is now, as the gateway announces a change
@@ -1599,6 +1813,9 @@ pub struct Peer {
 pub struct ProfileUpdate {
     pub user_id: Uuid,
     pub name: String,
+    /// As [`User::username`] (`Option`: remove in v0.23).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub username: Option<String>,
     pub avatar_url: Option<String>,
     pub status_text: Option<String>,
     pub accent_color: Option<String>,
@@ -1612,6 +1829,16 @@ pub struct Author {
     pub id: Uuid,
     pub name: String,
     pub avatar_url: Option<String>,
+    /// As [`Peer::deleted`].
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub deleted: bool,
+}
+
+impl Author {
+    /// As [`Peer::shown_name`].
+    pub fn shown_name(&self) -> &str {
+        deleted_name(&self.name, self.deleted)
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -1762,6 +1989,16 @@ pub struct Reply {
 pub struct ReplyAuthor {
     pub id: Uuid,
     pub name: String,
+    /// As [`Peer::deleted`].
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub deleted: bool,
+}
+
+impl ReplyAuthor {
+    /// As [`Peer::shown_name`].
+    pub fn shown_name(&self) -> &str {
+        deleted_name(&self.name, self.deleted)
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -1925,9 +2162,7 @@ pub struct ReadState {
     #[serde(default)]
     pub muted_until: Option<Timestamp>,
     /// The flag of the channel's server setting (GEL-207): `@everyone` and
-    /// `@here` alone are no mention. Absent from an older server; left out
-    /// when off, as the recorded fixtures predate it.
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    /// `@here` alone are no mention.
     pub suppress_everyone: bool,
 }
 
@@ -2100,14 +2335,10 @@ pub struct NotificationSetting {
     /// A server's only (#616): push when someone starts a call there.
     pub voice: bool,
     /// A server's only (GEL-235): its Lives announced, or not, whatever
-    /// the level. `None`: no choice of its own, and what a server of the
-    /// previous minor sends, which has no such field.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    /// the level. `None`: no choice of its own.
     pub live: Option<bool>,
     /// A server's only (GEL-207): `@everyone` and `@here` alone are no
-    /// mention. Absent from an older server; left out when off, as the
-    /// recorded fixtures predate it.
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    /// mention.
     pub suppress_everyone: bool,
 }
 
@@ -2135,20 +2366,11 @@ pub struct NotificationSettingBody {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct NotificationPrivacy {
     pub hide_content: bool,
-    /// Who hears about reactions to the account's messages (GEL-231). A
-    /// server before v0.21 leaves it out: read as the default, and a PUT
-    /// there keeps nothing of it.
-    #[serde(default)]
+    /// Who hears about reactions to the account's messages (GEL-231).
     pub reactions: ReactionNotices,
     /// Lives are announced on servers without a choice of their own, at
-    /// the level "all" (GEL-235). A server before v0.21 leaves it out: on,
-    /// as there, and a PUT there keeps nothing of it.
-    #[serde(default = "live_notices_default")]
+    /// the level "all" (GEL-235).
     pub live_notices: bool,
-}
-
-fn live_notices_default() -> bool {
-    true
 }
 
 impl Default for NotificationPrivacy {
@@ -2494,11 +2716,18 @@ pub struct DeviceSession {
     pub id: Uuid,
     pub client: DeviceClient,
     pub os: DeviceOs,
+    /// "133" of a browser, "0.22" of this app; `None` when the server does
+    /// not know it or is older than v0.22.
+    pub version: Option<String>,
     pub created_at: Timestamp,
     /// Moves with the session's renewal: right to the day, not the minute.
     pub last_used_at: Timestamp,
     /// The session of this app.
     pub current: bool,
+    /// A device the account did not use before, for a day after its sign-in;
+    /// a server older than v0.22 does not say.
+    #[serde(default)]
+    pub new: bool,
 }
 
 #[derive(Deserialize)]
@@ -2515,6 +2744,43 @@ pub enum ExportState {
     Failed,
 }
 
+/// What an archive contains (GEL-331), the body of `POST /api/me/export`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ExportOptions {
+    pub account: bool,
+    pub messages: bool,
+    pub files: bool,
+    pub servers: bool,
+}
+
+/// Everything, as the dialog starts and as servers before v0.22 build it.
+impl Default for ExportOptions {
+    fn default() -> Self {
+        Self {
+            account: true,
+            messages: true,
+            files: true,
+            servers: true,
+        }
+    }
+}
+
+impl ExportOptions {
+    pub fn is_empty(self) -> bool {
+        !(self.account || self.messages || self.files || self.servers)
+    }
+}
+
+/// Why an export is `failed`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ExportFailure {
+    TooLarge,
+    /// Anything else, a reason a later server adds included.
+    #[serde(other)]
+    Internal,
+}
+
 /// The account's one data export (`ExportView`).
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct ExportView {
@@ -2523,6 +2789,13 @@ pub struct ExportView {
     pub finished_at: Option<Timestamp>,
     pub expires_at: Option<Timestamp>,
     pub size_bytes: Option<u64>,
+    /// Servers before v0.22 send none of the fields below (the `default`:
+    /// remove in v0.23).
+    #[serde(default)]
+    pub options: ExportOptions,
+    pub failure: Option<ExportFailure>,
+    /// From when on a new one can be requested, while this one is ready.
+    pub can_request_at: Option<Timestamp>,
 }
 
 impl ExportView {
@@ -2534,15 +2807,23 @@ impl ExportView {
     }
 }
 
-/// `GET`/`POST /api/me/export`: the export, if any, and whether a mail
-/// announces it when ready.
+/// `GET`/`POST /api/me/export`: the export, if any, whether a mail
+/// announces it when ready, and the largest archive the server builds.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct ExportStatus {
     pub export: Option<ExportView>,
     pub mail: bool,
+    /// Servers before v0.22 send none (`Option`: remove in v0.23).
+    pub max_bytes: Option<u64>,
 }
 
 impl ExportStatus {
+    /// Whether the server builds only what a request chooses. One before
+    /// v0.22 ignores the choice and builds everything (remove in v0.23).
+    pub fn takes_options(&self) -> bool {
+        self.max_bytes.is_some()
+    }
+
     /// Pending or running: the page asks again every 10 s
     /// ([`EXPORT_POLL`]).
     pub fn building(&self) -> bool {
@@ -2635,11 +2916,32 @@ pub struct OwnedServer {
     pub member_count: Option<i64>,
 }
 
-/// What `DELETE /api/me` did.
+/// `GET /api/me/deletion` (GEL-291): how long a deletion confirmed now
+/// waits. Until `due_at` the account is only deactivated, and signing in
+/// restores it; with `grace_days` 0 it goes at once and `due_at` is
+/// `None`.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DeletionTerms {
+    pub grace_days: u32,
+    #[serde(default)]
+    pub due_at: Option<Timestamp>,
+}
+
+/// What a deletion of the account chose (GEL-291).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Deletion {
+    /// The messages stay for others, without the name (`keep_messages`).
+    pub keep_messages: bool,
+    /// When it is carried out, as [`DeletionTerms::due_at`] said; `None`
+    /// at once. Not sent: the login page names it.
+    pub due: Option<Timestamp>,
+}
+
+/// What `DELETE /api/me` or `POST /api/me/deactivate` did.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub enum AccountDeletion {
-    /// `202`: the account is gone and this session with it.
-    Deleted,
+pub enum AccountClosing {
+    /// The account is deleted or deactivated, and this session ended.
+    Done,
     /// `409 owns_servers`: these servers have to be handed over or deleted
     /// first.
     OwnsServers(Vec<OwnedServer>),
@@ -3712,5 +4014,53 @@ impl PublicPages {
             legal,
             status_url,
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The rule the backend and the web follow too (GEL-273).
+    #[test]
+    fn an_address_keeps_its_first_character_and_its_domain() {
+        assert_eq!(mask_email("lena@example.test"), "l•••@example.test");
+        assert_eq!(mask_email("Ünal@example.test"), "Ü•••@example.test");
+        assert_eq!(mask_email("x@example.test"), "x•••@example.test");
+        // The domain is what follows the last `@`.
+        assert_eq!(mask_email("\"a@b\"@example.test"), "\"•••@example.test");
+        assert_eq!(mask_email("@example.test"), "•••");
+        assert_eq!(mask_email("lena"), "•••");
+        assert_eq!(mask_email(""), "•••");
+    }
+
+    /// GEL-291: an author, a reply's author and a DM's other person whose
+    /// account was deleted carry `deleted` and read as "Gelöschtes Konto";
+    /// without the field (every other person, and servers before v0.22)
+    /// they keep their name, and it is not written back.
+    #[test]
+    fn a_deleted_person_reads_as_a_deleted_account() {
+        let _german = gelabber_i18n::on_this_thread(gelabber_i18n::Locale::De);
+        let gone = serde_json::json!({
+            "id": "00000000-0000-0000-0000-000000000007", "name": "",
+            "avatar_url": null, "deleted": true
+        });
+        let author: Author = serde_json::from_value(gone.clone()).unwrap();
+        let peer: Peer = serde_json::from_value(gone.clone()).unwrap();
+        let replied: ReplyAuthor = serde_json::from_value(gone).unwrap();
+        assert!(author.deleted && peer.deleted && replied.deleted);
+        for name in [author.shown_name(), peer.shown_name(), replied.shown_name()] {
+            assert_eq!(name, "Gelöschtes Konto");
+        }
+        let kept = serde_json::json!({
+            "id": "00000000-0000-0000-0000-000000000008", "name": "Jonas", "avatar_url": null
+        });
+        let author: Author = serde_json::from_value(kept.clone()).unwrap();
+        assert!(!author.deleted);
+        assert_eq!(author.shown_name(), "Jonas");
+        assert_eq!(serde_json::to_value(&author).unwrap(), kept);
+        drop(_german);
+        let _english = gelabber_i18n::on_this_thread(gelabber_i18n::Locale::En);
+        assert_eq!(peer.shown_name(), "Deleted user");
     }
 }

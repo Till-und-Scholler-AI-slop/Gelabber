@@ -42,13 +42,16 @@ export type Page = { total: number };
 // ---------------------------------------------------------------------------
 // Konten
 
-export type AccountStatus = "active" | "pending" | "unconfirmed" | "disabled";
+/** `deactivated`: by its owner, until they sign in again (GEL-287); a
+ * disabled account is `disabled` either way. */
+export type AccountStatus =
+  "active" | "pending" | "unconfirmed" | "disabled" | "deactivated";
 /**
  * `unconfirmed`: every address not confirmed yet, pending ones included.
  * `due`: accounts the retention rule deletes (GEL-183).
  */
 export type AccountFilter =
-  "all" | "disabled" | "pending" | "unconfirmed" | "due";
+  "all" | "disabled" | "deactivated" | "pending" | "unconfirmed" | "due";
 
 export type Account = {
   id: string;
@@ -70,6 +73,8 @@ export type Account = {
   disabled_until: string | null;
   /** Named in `API_OPERATOR_EMAILS`; cannot be disabled here. */
   operator: boolean;
+  /** Two-factor sign-in is on (GEL-258). */
+  two_factor: boolean;
   owned_servers: number;
   /** Every server the account is a member of, its own included. */
   member_servers: number;

@@ -72,6 +72,7 @@ Response handling (`client.ts:591-604, 646-671`):
 | Cookie | Value | Attributes | Set by | Cleared by |
 |---|---|---|---|---|
 | `gelabber_session` | 64 lower-case hex chars (32 random bytes, `token.rs:9-13`). Server stores only SHA-256. | `Path=/; Max-Age=34560000; HttpOnly; SameSite=Lax` + `; Secure` when `API_COOKIE_SECURE=true` (v0.15: 400 days whatever the session settings; before, `Max-Age` was the absolute TTL) | login, register (no mail), change-password, verify-email, password-reset confirm; v0.10: the web callback, `oidc/complete` and `oidc/desktop/exchange` (§2.3); v0.15: any response to a request that renewed the session, with the same value (GEL-83) | logout, register-with-mail (`Max-Age=0`, empty value) |
+| `gelabber_parked_1` … `gelabber_parked_4` (v0.22, GEL-281) | a session token like `gelabber_session`'s: an account signed in on this browser but not in use (§2.6) | as `gelabber_session` | `POST /api/auth/accounts/add`, `POST /api/auth/accounts/switch` | `accounts/switch` (the slot it empties), `accounts/logout`, `GET /api/auth/accounts` (a slot whose session is gone or holds an account already listed) |
 | `gelabber_csrf` | 64 hex chars | `Path=/; Max-Age=31536000; HttpOnly; SameSite=Lax` (+`Secure`) | `GET /api/auth/session` when the browser has none or an invalid one; **rotated** by every sign-in/sign-out response above | never cleared, only replaced |
 | `gelabber_oidc` (v0.10) | 64 hex chars; the server stores only its SHA-256 in the flow | `Path=/api/auth/oidc; Max-Age=1800; HttpOnly; SameSite=Lax` (+`Secure`) | `POST /api/auth/oidc/{provider}/start` without `desktop` (§2.3) | every web callback answer except the redirect to the name step, and `oidc/complete` of a web result (`Max-Age=0`, same path) |
 
@@ -114,7 +115,7 @@ Web retry on CSRF failure (`client.ts:498-563`): when a non-GET answers `403` wi
 | `error` | string code (table below) | always |
 | `message` | English fallback string | always |
 | `fields` | object `{field: field_code}` | only when non-empty (`skip_serializing_if = BTreeMap::is_empty`) |
-| `retry_after` | integer seconds | only for `rate_limited` and `upstream_quota`, where the same value is also sent as `Retry-After` header; and (v0.10) for `join_request_declined`, (v0.11) `friend_request_declined`, in the body only |
+| `retry_after` | integer seconds | only for `rate_limited` and `upstream_quota`, where the same value is also sent as `Retry-After` header; and (v0.10) for `join_request_declined`, (v0.11) `friend_request_declined`, (v0.22) `username_change_limit`, in the body only |
 | `servers` | `[{id, name, member_count}]` | only for `owns_servers` (v0.10, §3.4) |
 | `request_id` | string, 16 lowercase hex characters | (v0.17) only on 5xx answers; the same id is in the `x-request-id` header and in the API's log lines for the request |
 
@@ -142,6 +143,9 @@ Every answer of the API (v0.17) carries its request's id in the `x-request-id` h
 | `upstream_quota` | 503 | This server has used up its GIF requests for now. Try again later. | Dieser Server hat sein GIF-Kontingent gerade aufgebraucht. Bitte später noch einmal versuchen. |
 | `internal` | 500 | Something went wrong on our side. | Da ist etwas schiefgelaufen. Bitte noch einmal versuchen. |
 | `account_disabled` | 403 | This account has been disabled. | v0.10: catalog `auth` `error.accountDisabled` |
+| `account_deactivated` | 403 | This account is deactivated. / v0.22 (GEL-291): This account is scheduled for deletion. (then also `until`: ts, when it is deleted) | v0.22 (GEL-287, §3.4): the sign-in page offers "Restore account", which sends the sign-in again with `"restore": true` |
+| `peer_deleted` | 409 | This account was deleted. | v0.22 (GEL-291, §3.4): writing or reacting in a DM whose other person deleted their account |
+| `user_deactivated` | 409 | This account is deactivated. | v0.22 (GEL-287): opening a DM, a friend request or a server transfer to a deactivated account; `auth` `error.userDeactivated` |
 | `invitation_required` | 403 | Registration needs an invitation. (also `fields.invitation = "required"`) | v0.10: `auth` `error.invitationRequired` |
 | `invitation_invalid` | 410 | This invitation is unknown, expired or already used. (also `fields.invitation = "invalid"`) | v0.10: `auth` `error.invitationInvalid` |
 | `server_blocked` | 403 | This server has been blocked by the operator. | v0.10: `auth` `error.serverBlocked` |
@@ -164,10 +168,12 @@ Every answer of the API (v0.17) carries its request's id in the `x-request-id` h
 | `message_request_limit` | 409 | Wait until your message request is accepted to send more. | v0.11: `auth` `error.messageRequestLimit` |
 | `already_friends` | 409 | You are already friends. | v0.11: `auth` `error.alreadyFriends` |
 | `friend_request_declined` | 409 | You can send a new friend request later. (also `retry_after`: seconds until the cooldown ends, body only) | v0.11: `auth` `error.friendRequestDeclined` |
+| `username_change_limit` | 409 | You can change your username again later. (also `retry_after`: seconds until then, body only) | v0.22 (GEL-269, §3.1a): `auth` `error.usernameChangeLimitUntil`, shown at the username field |
 | `friend_requests_full` | 409 | Too many open friend requests. Wait for some answers first. | v0.11: `auth` `error.friendRequestsFull` |
 | `blocked` | 403 | You blocked this person. Unblock them to write. | v0.11 (#565, §5.4): `auth` `error.blocked` |
 | `dm_closed` | 403 | You can't send messages in this conversation. | v0.11: `auth` `error.dmClosed`; since v0.12 (#619) only for an edit of a message the blocker has seen; no longer sent since v0.13 (GEL-21). Clients keep the code for older servers |
 | `blocks_full` | 409 | You already block as many people as you can. | v0.11: `auth` `error.blocksFull` |
+| `accounts_full` | 409 | As many accounts as allowed are signed in here. | v0.22 (GEL-281, §2.6): `shell` `accounts.full` |
 | `update_required` | 426 | v0.15 (GEL-419): the desktop app is older than the server supports (§2.4); `message` is in the request's `Accept-Language` (`de` without one), since older apps show it as it is: "Diese Version der Gelabber-App ist zu alt für diesen Server. Bitte lade die neue Version herunter." / "This version of the Gelabber app is too old for this server. Please download the new version." | The app shows one notice "Update nötig" with the download link in place of its pages |
 | `role_hierarchy` | 403 | This role or member is ranked at or above your highest role. | v0.19 (GEL-317, §4.2a): `auth` `error.roleHierarchy` |
 | `permission_not_held` | 403 | You can only grant permissions you hold. | v0.19 (GEL-317, §4.2a): `auth` `error.permissionNotHeld` |
@@ -176,6 +182,10 @@ Every answer of the API (v0.17) carries its request's id in the `x-request-id` h
 | `waiting_period` | 403 | You can write in this server soon. (also `until`: when it ends, RFC 3339) | v0.20 (GEL-157, §4.3): sending, editing, uploading, reacting and the media ticket in a server where the caller waits as a new member. `timed_out` wins while a timeout runs too |
 | `joins_paused` | 403 | This server is not accepting new members right now. | v0.20 (GEL-157, §4.3): an invite's preview and join, a directory join, a request to join and accepting one while a moderator paused joins |
 | `dms_paused` | 403 | New direct messages are paused right now. | v0.20 (GEL-157, §5.1): opening a DM, and the sender writing or reacting in their own pending request, when the two are no friends and share only servers whose pause covers DMs |
+| `two_factor_on` | 409 | Two-factor sign-in is already on. | v0.22 (GEL-258, §2.5): `auth` `error.twoFactorOn` |
+| `passkey_rejected` | 401 | This passkey belongs to no account here or was removed. | v0.22 (GEL-262, §2.8): "Dieser Passkey gehört zu keinem Konto hier oder wurde entfernt." |
+| `last_sign_in_method` | 409 | This is your last way to sign in. Set a password or add another passkey first. | v0.22 (GEL-262, §2.8): "Das ist deine letzte Möglichkeit, dich anzumelden. Lege zuerst ein Passwort fest oder füge einen weiteren Passkey hinzu." |
+| `passkey_limit` | 409 | You already have 20 passkeys. Remove one first. | v0.22 (GEL-262, §2.8): "Du hast schon 20 Passkeys. Entferne zuerst einen." |
 | client-only `network` | 0 | Network error. | Keine Verbindung zum Server. |
 | client-only `timeout` | 0 | Request timed out. | Der Server antwortet nicht. Bitte noch einmal versuchen. |
 
@@ -193,7 +203,8 @@ Field codes (`web/src/api/client.ts:8-20`): `required`, `invalid`, `too_short`, 
 | `too_large` | `Alle Dateien zusammen sind zu groß (max. ${message_max}).` when the client checked it (§9), `Alle Dateien zusammen sind größer, als dieser Server erlaubt.` when the server refused it. The limit reads like the upload quota: `25 MB`, `100 MB`, `1 GB`. |
 | `mismatch` | `Der Inhalt der Datei passt nicht zu ihrem Typ.` |
 | `taken` | `Diese E-Mail-Adresse ist schon registriert.` |
-| `wrong` | `Das Passwort stimmt nicht.` |
+| `wrong` | code (v0.22, §2.5): `Der Code stimmt nicht.`; else `Das Passwort stimmt nicht.` |
+| `used` | code (v0.22): `Diesen Code hast du schon benutzt. Warte auf den nächsten.` |
 | `stale` | `Dein Bild wurde inzwischen woanders geändert. Lade die Seite neu.` |
 | `exclusive` | `Ein GIF wird ohne Text und Anhang gesendet.` |
 | `unavailable` | `GIFs sind auf diesem Server nicht eingerichtet.` |
@@ -206,14 +217,15 @@ Not-found semantics: a server/channel/message the caller cannot see is `404`, ne
 
 ### 1.6 Rate limits (`backend/api/src/limits.rs`)
 
-All on non-safe methods unless noted; windows are in-process per API node. Values are the defaults (`limits.rs:34-56`); each is overridable by env (`API_RATE_AUTH_PER_MIN`, `API_RATE_API_PER_MIN`, `API_RATE_MSG_PER_MIN`, `API_RATE_UPLOAD_PER_HOUR`, `API_RATE_GIF_PER_MIN`, `API_RATE_GIF_MEDIA_PER_MIN`, `API_RATE_PREVIEW_PER_MIN`; `config.rs:40-65, 770-800`), and `0` disables a bucket. The gate matches by path shape (`limits.rs:330-335`): `up` = any `POST …/attachments` or `PUT /api/me/avatar|banner|/api/servers/*/icon`, and (v0.10) `POST /api/feedback/images`; `msg` = any `POST …/messages`. Logout and `/auth/password` are **not** in the `auth` bucket; they count against `api`.
+All on non-safe methods unless noted; windows are in-process per API node. Values are the defaults (`limits.rs:34-56`); each is overridable by env (`API_RATE_AUTH_PER_MIN`, `API_RATE_API_PER_MIN`, `API_RATE_MSG_PER_MIN`, `API_RATE_UPLOAD_PER_HOUR`, `API_RATE_GIF_PER_MIN`, `API_RATE_GIF_MEDIA_PER_MIN`, `API_RATE_PREVIEW_PER_MIN`; `config.rs:40-65, 770-800`), and `0` disables a bucket. The gate matches by path shape (`limits.rs:330-335`): `up` = any `POST …/attachments` or `PUT /api/me/avatar|banner|/api/servers/*/icon`, and (v0.10) `POST /api/feedback/images`; `msg` = any `POST …/messages`. Logout, `/auth/password` and (v0.22) `/auth/email` are **not** in the `auth` bucket; they count against `api`. `/auth/email/confirm` is.
 
 | Bucket | Key | Limit | Routes |
 |---|---|---|---|
-| `auth` | client IP (IPv6 /64; last `X-Forwarded-For` entry, else peer) | 20 / min | POST `/api/auth/login`, `/register`, `/verify-email`, `/password-reset`, `/password-reset/confirm` (`limits.rs:422-431`), and (v0.13) `/verify-email/resend`; v0.10: every non-GET under `/api/auth/oidc/` (start, pending, complete, desktop exchange, and `DELETE /api/auth/oidc/{provider}`), and the GET callback, which counts itself (`limits::anonymous_hit`) |
+| `auth` | client IP (IPv6 /64; last `X-Forwarded-For` entry, else peer) | 20 / min | POST `/api/auth/login`, `/register`, `/verify-email`, `/password-reset`, `/password-reset/confirm` (`limits.rs:422-431`), and (v0.13) `/verify-email/resend`, (v0.22) `/login/mfa` and every POST under `/api/auth/passkey/` (§2.8); v0.10: every non-GET under `/api/auth/oidc/` (start, pending, complete, desktop exchange, and `DELETE /api/auth/oidc/{provider}`), and the GET callback, which counts itself (`limits::anonymous_hit`) |
 | `login` (failures) | account e-mail and client IP (as `auth`, but IPv6 per /56, v0.13) | 10 failures / 15 min → 429, also for the right password | login, verify-email wrong password |
 | `login_session` (failures, v0.13) | account e-mail, shared by all of its sessions | 10 failures / 15 min → 429, also for the right password; sign-in is not affected | change-password, `DELETE /api/me`, linking a provider, (v0.15) signing out other devices: wrong password |
 | `login_all` (failures, v0.13) | account e-mail | 100 failures / 15 min from all IPs together → 429 (`API_RATE_LOGIN_FAILURES_ACCOUNT_CEILING`) | login, verify-email wrong password; not counted for an IP that signed in to the account with its password within the session lifetime plus 30 days (`API_SESSION_TTL_HOURS`, 720 h when unset, + 720 h: 60 days by default), counted from its latest such sign-in (in memory) |
+| `mfa` (v0.22) | user | 5 wrong codes in a row → `429` for 15 min from the last one, also for the right code; a right one starts the count over | every place that takes a two-factor code (§2.5) |
 | `api` | `u:{user_id}` if cookie is a live session, else IP | 180 / min | every other mutation |
 | `msg` | same | 60 / min (plus `api`) | `POST …/messages` |
 | `up` | same | 60 / hour (plus `api`) | `POST …/attachments`, `PUT /api/me/avatar`, `PUT /api/me/banner`, `PUT /api/servers/{id}/icon`, `POST /api/feedback/images` (v0.10) |
@@ -230,6 +242,8 @@ All on non-safe methods unless noted; windows are in-process per API node. Value
 | `feedback_reply` | user | 30 / hour → `429 rate_limited` | `POST /api/feedback/{id}/messages` (v0.10, §3.5) |
 | `feedback_public` | client IP (IPv6 /64) | 5 / hour → error page | `POST /api/public/feedback`, the static form (v0.10, web only) |
 | `feedback_form_hour`, `feedback_form_day` | instance, Postgres | 20 / hour and 100 / 24 hours of accepted posts → error page | `POST /api/public/feedback` (v0.10, web only) |
+| `mail_new_sign_in` | address | 1 / hour (silently not sent) | the mail about a sign-in from a new device, whichever route signed in (v0.22) |
+| `mail_email_changed` | old address | 5 / hour (silently not sent) | the notice to the address an account left (v0.22, §2.6); the link to the new address comes out of the account mail budget above |
 | `mail_feedback`, `mail_notice` | address | 5 / hour, 30 / hour (silently not sent) | confirmation mails of the public form; feedback notices and "there is an answer" mails (v0.10) |
 
 A native client must not send `X-Forwarded-For` (the API trusts the last entry).
@@ -267,9 +281,9 @@ Browser-only machinery that a native client does **not** need: the `localStorage
 | Method & path | Web caller | Request | Success | Errors |
 |---|---|---|---|---|
 | `GET /api/auth/session` | `session.ts:210`, CSRF retry `client.ts:528` | — (cookies) | `200 SessionResponse`. Sets `gelabber_csrf` only when the request had no valid (64-hex) one (`auth/mod.rs:555-575`). Never 401. | — |
-| `GET /api/auth/registration` | v0.10 register page | — (no session needed) | `200 {"mode": "open" \| "invitation"}` (`API_REGISTRATION`). `invitation`: a new account needs a beta invitation or the invite code of a server that is not blocked | — (`404` from servers older than v0.10: treat as `open`) |
+| `GET /api/auth/registration` | v0.10 register page | — (no session needed) | `200 {"mode": "open" \| "invitation", "min_age": int \| null}` (`API_REGISTRATION`; v0.22: `min_age` from `API_MIN_AGE`, absent before v0.22: treat as `null`). `invitation`: a new account needs a beta invitation or the invite code of a server that is not blocked | — (`404` from servers older than v0.10: treat as `open`) |
 | `GET /api/auth/mail` | `auth/mail.ts:20` (login page, `staleTime: Infinity`, no retry) | — | `200 {"enabled": bool}` — login page (`pages/LoginPage.tsx:136-148`): `true` → link `Passwort vergessen?` to the forgot-password screen (prefilled with the typed e-mail); `false` → plain text `Passwort vergessen? Frag die Person, die diesen Gelabber-Server betreibt.`; unknown/failed → nothing | — |
-| `POST /api/auth/register` | `session.ts:280` | `{email, password, name}` all strings, default `""` (`auth/mod.rs:79-87`); optional `locale` (`"de"` \| `"en"`); optional `invitation` (beta invitation code) and `server_invite` (a server invite code, e.g. from an `/invite/{code}` redirect), both ignored while registration is `open`. In `invitation` mode a valid beta invitation is used up by the new account (with mail on: only by a new or taken-over pending registration, never by a confirmed address); a server invite admits without being used up, and joining still takes `POST /api/invites/{code}/join`. Without `locale` the `Accept-Language` header decides (first range by `q` whose primary subtag is `de` or `en`; only other languages → `en`), without a usable header `de` (clients older than v0.10). Taking over a pending registration (mail on) overwrites its `locale` like its name and password; a confirmed account keeps its own | no mail: `201 SessionResponse` + both cookies. Mail on: `202 {"user":null,"csrf_token":…,"verification_sent":true}`, session cookie cleared, CSRF rotated — identical answer whether the address existed or not | `422` fields `email` required/too_long/invalid, `name` required/too_long/invalid, `password` required/too_short/too_long, `locale` invalid (present but not `de`/`en`); `403 invitation_required` (invitation mode, no code); `410 invitation_invalid` (unknown, used, revoked, expired or for another address; a server invite that is expired, used up or of a blocked server) — both after the `422` checks and before any account lookup; `409 email_taken` (no mail only); `403 insecure_transport`; `429` |
+| `POST /api/auth/register` | `session.ts:280` | `{email, password, name}` all strings, default `""` (`auth/mod.rs:79-87`); v0.22: `username` (§3.1a), left out by v0.21 clients, whose account then gets a generated one (remove in v0.23); optional `locale` (`"de"` \| `"en"`); optional `invitation` (beta invitation code) and `server_invite` (a server invite code, e.g. from an `/invite/{code}` redirect), both ignored while registration is `open`; v0.22 (GEL-251): `accept_terms` (bool, `true` when the form showed the published terms or privacy policy; stores `users.terms_accepted_at`) and `age_confirmed` (bool; with `API_MIN_AGE` set, `false` answers `422 age_confirmed: required`, `true` stores `users.age_confirmed_at`). v0.21 clients leave both out: the account is created and nothing is stored (remove in v0.23). In `invitation` mode a valid beta invitation is used up by the new account (with mail on: only by a new or taken-over pending registration, never by a confirmed address); a server invite admits without being used up, and joining still takes `POST /api/invites/{code}/join`. Without `locale` the `Accept-Language` header decides (first range by `q` whose primary subtag is `de` or `en`; only other languages → `en`), without a usable header `de` (clients older than v0.10). Taking over a pending registration (mail on) overwrites its `locale` like its name and password; a confirmed account keeps its own | no mail: `201 SessionResponse` + both cookies. Mail on: `202 {"user":null,"csrf_token":…,"verification_sent":true}`, session cookie cleared, CSRF rotated — identical answer whether the address existed or not | `422` fields `email` required/too_long/invalid, `name` required/too_long/invalid, `password` required/too_short/too_long, `locale` invalid (present but not `de`/`en`); `403 invitation_required` (invitation mode, no code); `410 invitation_invalid` (unknown, used, revoked, expired or for another address; a server invite that is expired, used up or of a blocked server) — both after the `422` checks and before any account lookup; v0.22: then `422 username: taken`, also before any look at the address; `409 email_taken` (no mail only); `403 insecure_transport`; `429` |
 | `POST /api/auth/login` | `session.ts:268` | `{email, password}` | `200 SessionResponse` + cookies | `422` email codes / `password: required`; `401 invalid_credentials` (also for unknown e-mail and for password > 128 chars); `403 account_disabled` (v0.10: an operator disabled the account; only after the correct password, before `email_unverified`, no mail is sent); `403 email_unverified` (mail on, after correct password; a new link is mailed); `429` (`login_blocked` or `auth` bucket); `403 insecure_transport` |
 | `POST /api/auth/logout` | `session.ts:335` | none | `200 {"csrf_token": string}`; clears session cookie, rotates CSRF. Works without a session. | `403 csrf_invalid` |
 | `POST /api/auth/password` | `session.ts:362` | `{current_password, password}`; v0.10: an account without a password (§2.3) sets its first one with `{password}` alone, and any `current_password` is ignored | `200 SessionResponse` + new cookies | `422 current_password: required\|wrong` (only for an account that has a password), `password` register rules; `401`; `429`; `403 insecure_transport`; `403 reauth_required` (v0.10: no password yet and the session was signed in 10 minutes ago or more, `REAUTH_WINDOW`) |
@@ -283,29 +297,29 @@ Validation constants (`auth/validate.rs`; web mirror `web/src/auth/rules.ts:8-16
 | Field | Rule |
 |---|---|
 | email | trimmed + lower-cased; ≤ 254 chars; exactly one `@`, non-empty local part, domain contains `.`, does not start/end with `.`, no whitespace/control chars |
-| password | 8..=128 Unicode scalar values (not trimmed) |
+| password | 8..=128 Unicode scalar values (not trimmed); v0.22: not one of the 10,000 most common passwords, compared lower-cased (`backend/shared/data/common-passwords`), else `too_common` at register, password change and password reset |
 | name (user) | trimmed, 1..=64 chars, no control chars |
 
-`transport_allowed` (`auth/mod.rs:543-552`): routes register, login, password, verify-email, password-reset/confirm answer `403 insecure_transport` when **both** `API_COOKIE_SECURE` and `API_ALLOW_PLAIN_HTTP` are false **and** the request has a `Host` header that is not loopback (`localhost`, `*.localhost`, `127.0.0.0/8`, `[::1]`, any port, case-insensitive; `cookies.rs:26-41`). No `Host` header → allowed. The check runs **before** body validation (an empty login on a LAN IP answers 403, not 422). `logout`, `session`, `mail`, `password-reset` (request) and `verify-email/resend` (v0.13) have no transport check.
+`transport_allowed` (`auth/mod.rs:543-552`): routes register, login, password, email (v0.22), verify-email, password-reset/confirm answer `403 insecure_transport` when **both** `API_COOKIE_SECURE` and `API_ALLOW_PLAIN_HTTP` are false **and** the request has a `Host` header that is not loopback (`localhost`, `*.localhost`, `127.0.0.0/8`, `[::1]`, any port, case-insensitive; `cookies.rs:26-41`). No `Host` header → allowed. The check runs **before** body validation (an empty login on a LAN IP answers 403, not 422). `logout`, `session`, `mail`, `password-reset` (request) and `verify-email/resend` (v0.13) have no transport check.
 
 Check order in `login` (`auth/mod.rs:273-320`): transport → `422` (email rules, `password: required`) → `429` login lockout for the address → password > 128 chars = `401 invalid_credentials` (counts as a failure) → Argon2 verify (unknown address runs against a dummy hash; failure counts) → `403 account_disabled` (v0.10) → `403 email_unverified` (mail on only; mails a new link if within 5/h) → `200`. In `register`: transport → `422` → `403 invitation_required` / `410 invitation_invalid` (v0.10, invitation mode only) → (no mail) insert → `409 email_taken` or `201`. Every sign-in ends in `signed_in`, which refuses a disabled account with `403 account_disabled`; a disabled account's sessions are deleted, so its old cookie answers like no session (`user: null`, `401`). A previous session cookie the request carried is revoked on every sign-in (`signed_in`, `auth/mod.rs:325-351`).
 
 ### 2.3 Sign-in through a provider (v0.10, `backend/api/src/auth/oidc/`)
 
-OpenID Connect with Google as the only provider (`id` `google`, `name` `Google`). Off unless the operator sets `OIDC_GOOGLE_CLIENT_ID` and `OIDC_GOOGLE_CLIENT_SECRET` (deploy/README.md, "Sign-in with Google"). The provider's redirect URI is `{APP_PUBLIC_URL}/api/auth/oidc/{provider}/callback`. Every session issued here goes through `signed_in` (§2.2), so `403 account_disabled` and the revocation of the previous session cookie apply. Servers older than v0.10 answer `404` (or `405`) on all of these routes; treat that as "no providers".
+OpenID Connect with Google as the only provider (`id` `google`, `name` `Google`). Off unless the operator sets `OIDC_GOOGLE_CLIENT_ID` and `OIDC_GOOGLE_CLIENT_SECRET` (deploy/README.md, "Sign-in with Google"). The provider's redirect URI is `{APP_PUBLIC_URL}/api/auth/oidc/{provider}/callback`. Every session issued here goes through `signed_in` (§2.2), after the code step of an account with two-factor on (§2.5), so `403 account_disabled` and the revocation of the previous session cookie apply. Servers older than v0.10 answer `404` (or `405`) on all of these routes; treat that as "no providers".
 
 An account may have no password (created through a provider). Its password login answers `401 invalid_credentials` with the usual timing, `verify-email` answers `422 password: wrong`, a password reset mail sets a first password, and `POST /api/auth/password` sets one without `current_password` from a session younger than 10 minutes (§2.2). A password reset also disconnects every provider account whose last address is not the account's, and all of them when the account's address was not confirmed before the reset: whoever knew or chose the old password may have connected them.
 
 | Method & path | Auth | Request | Success | Errors |
 |---|---|---|---|---|
-| `GET /api/auth/providers` | none | — | `200 {"providers":[{"id":"google","name":"Google"}]}`; `[]` while off | — |
+| `GET /api/auth/providers` | none | — | `200 {"providers":[{"id":"google","name":"Google"}], "passkeys": bool}`; `[]` while off. `passkeys` (v0.22, §2.8): the sign-in pages offer a passkey | — |
 | `POST /api/auth/oidc/{provider}/start` | CSRF; `link` needs a session | `{"purpose":"sign_in"\|"link", "redirect"?: string, "current_password"?: string, "invitation"?: string, "desktop"?: {"port": int, "state": string, "challenge": string}}` | `200 {"url": "<authorization URL>"}`; open it in the system browser (web: `window.location.assign`). Without `desktop` also sets `gelabber_oidc` (§1.3) | `404 not_found` (unknown provider or off); `403 insecure_transport`; `422` `purpose` required\|invalid, `invitation` invalid, `desktop.port` invalid (1024..=65535), `desktop.state` invalid (43..=128 of `[A-Za-z0-9._~-]`), `desktop.challenge` invalid (43 base64url chars); `401 unauthenticated` (`link` without session); `409 identity_taken` (`link`: this account already has this provider); `422 current_password: required\|wrong` (`link`, account has a password; counted like a failed login in `login_session`, `429` once that is full); `409 oidc_wrong_origin` (no `desktop` and `Host` is not `APP_PUBLIC_URL`'s host and port); `502 oidc_unavailable` (discovery failed); `429` |
 | `GET /api/auth/oidc/{provider}/callback` | none (the provider redirects the browser here) | `?code=&state=` or `?error=&state=` | every outcome of the flow, errors included, is a `303` with `Cache-Control: no-store` and `Referrer-Policy: no-referrer`, see below | `429` JSON with `Retry-After` (the `auth` bucket, counted before the flow is looked at); `500` on a server fault |
 | `POST /api/auth/oidc/pending` | CSRF | `{"token": "<64 hex>"}` | `200 {"provider":{"id","name"},"email": string,"name": string\|null}`; does not use the token up | `410 token_invalid` (unknown, expired, not a name-step result, provider off) |
-| `POST /api/auth/oidc/complete` | CSRF; web: `gelabber_oidc`; desktop: `verifier` | `{"token", "name", "verifier"?: string, "locale"?: "de"\|"en"}` | `201` (also when an existing account was joined or signed in meanwhile): `SessionResponse` plus `"redirect": string\|null`, cookies | `403 insecure_transport`; `410 token_invalid` (also a missing or wrong binding); `422` `name` rules, `locale` invalid; `403 invitation_required` / `410 invitation_invalid` (the result stays usable until it expires); `403 oidc_email_unverified`; `409 oidc_account_unverified`; `403 account_disabled`; `429` |
+| `POST /api/auth/oidc/complete` | CSRF; web: `gelabber_oidc`; desktop: `verifier` | `{"token", "name", "username"?: string (v0.22, §3.1a), "verifier"?: string, "locale"?: "de"\|"en", "accept_terms"?: bool, "age_confirmed"?: bool}` (v0.22, as in `register`) | `201` (also when an existing account was joined or signed in meanwhile): `SessionResponse` plus `"redirect": string\|null`, cookies | `403 insecure_transport`; `410 token_invalid` (also a missing or wrong binding); `422` `name` and `username` rules, `locale` invalid, `age_confirmed: required`; `403 invitation_required` / `410 invitation_invalid` (the result stays usable until it expires); `403 oidc_email_unverified`; `409 oidc_account_unverified`; `403 account_disabled`; `429` |
 | `POST /api/auth/oidc/desktop/exchange` | CSRF; `link` needs the session that started it | `{"code": "<64 hex>", "verifier": "<43 chars>"}` | `200`, by `result`: `{"result":"signed_in", …SessionResponse}` + cookies; `{"result":"needs_name","provider":{…},"email","name"}` (call `complete` with the same code as `token` and the verifier, within 30 min); `{"result":"linked", …methods body}` | `403 insecure_transport`; `410 token_invalid` (unknown or expired code, wrong verifier: a wrong verifier does not use the code up); `409 session_changed` (link); `403 oidc_email_unverified`; `409 oidc_account_unverified`; `409 identity_taken`; `403 invitation_required` / `410 invitation_invalid`; `403 account_disabled`; `429` |
 | `GET /api/auth/methods` | session | — | `200 {"password": bool, "providers":[{"id","name","configured": bool,"connected": {"email": string,"since": ts}\|null}]}`: configured providers in config order, then providers still connected after the operator turned them off (`configured: false`). `since` is when it was connected | `401` |
-| `DELETE /api/auth/oidc/{provider}` | session, CSRF | — | `200` methods body; the identity is gone, every session stays | `401`; `404 not_found` (not connected); `409 password_required` (no password); `429` |
+| `DELETE /api/auth/oidc/{provider}` | session, CSRF | — | `200` methods body; the identity is gone, every session stays | `401`; `404 not_found` (not connected); `409 password_required` (no password, and from v0.22 also no other connected provider and no passkey, §2.6); `429` |
 
 `redirect` follows the web `safeRedirect` rule (a path starting with `/`, not `//` or `/\`, no control characters, at most 2048 chars); anything else is dropped. A `redirect` of the form `/invite/{code}` also carries a server invite for the admission gate, like `server_invite` at registration.
 
@@ -315,7 +329,7 @@ An account may have no password (created through a provider). Its password login
 - New account: `Location: /sign-in/name#token=<64 hex>` (a result valid 30 min; `pending`, then `complete`).
 - Link done: `Location: /settings/security?connected={provider}`.
 - Sign-in error: `/login?oidc_error={code}`; refused by the admission gate: `/register?oidc_error=invitation_required|invitation_invalid` with `invitation` kept. Both keep the flow's `redirect`. Link error: `/settings/security?oidc_error={code}`.
-- Codes: `cancelled` (the person declined at the provider), `expired` (unknown, used or expired state, or a missing or foreign `gelabber_oidc`), `failed` (provider error, token exchange or `id_token` check failed, provider turned off meanwhile), `email_unverified`, `account_unverified`, `identity_taken`, `invitation_required`, `invitation_invalid`, `account_disabled`, `insecure_transport`, `session_changed`.
+- Codes: `cancelled` (the person declined at the provider), `expired` (unknown, used or expired state, or a missing or foreign `gelabber_oidc`), `failed` (provider error, token exchange or `id_token` check failed, provider turned off meanwhile), `email_unverified`, `account_unverified`, `identity_taken`, `invitation_required`, `invitation_invalid`, `account_disabled`, `account_deactivated` (v0.22, with `provider={id}`), `insecure_transport`, `session_changed`.
 
 **Desktop flow** (no cookie; the app proves with PKCE that it started the flow):
 
@@ -328,20 +342,88 @@ An account may have no password (created through a provider). Its password login
 
 ### 2.4 Signed-in devices (v0.10, `backend/api/src/auth/devices.rs`, `auth/device.rs`)
 
-Every session records the device it was issued to, parsed from the `User-Agent` of the request that receives the session cookie (in `signed_in`: login, register, password change, verify-email, password reset, and a provider sign-in, where the desktop app's own `exchange`/`complete` request counts, not the system browser). Only the two codes are stored; the raw `User-Agent` is never stored or logged. A session from before v0.10 has `unknown`/`other` until its next renewal (§2.2, `session::touch`) fills them from that request; a known device is never overwritten.
+Every session records the device it was issued to, parsed from the `User-Agent` of the request that receives the session cookie (in `signed_in`: login, register, password change, verify-email, password reset, and a provider sign-in, where the desktop app's own `exchange`/`complete` request counts, not the system browser). Only the two codes and, from v0.22 (GEL-277), a short version are stored; the raw `User-Agent`, an address or a location is never stored or logged. A session from before v0.10 has `unknown`/`other` until its next renewal (§2.2, `session::touch`) fills them from that request; a known device is never overwritten, only its version follows at each renewal by a request of the same client, so a session from before v0.22 gets one too.
 
 - **Native app:** `User-Agent: Gelabber-Desktop/{version} ({os})`, `{os}` one of `linux`, `windows`, `macos` (compile-time target) → `desktop` and that OS. Without the parenthesis (apps older than v0.10) → `desktop` / `other`.
 - **Supported versions** (v0.15, GEL-419, `client_version.rs`): every `/api` request and the `/ws` upgrade of an app whose `{version}` is older than the server's previous minor version (a v0.15 server: older than v0.14.0) is answered `426 update_required` before anything else. Requests without that `User-Agent`, and an app whose version does not start with `major.minor`, are answered as before; `/health`, `/ready` and `/metrics` are never refused. A `x.0` server refuses nothing. The header is a hint, not a security check.
 - **Browsers**, first match wins: `Edg/` → `edge`; `Firefox/` → `firefox`; `Chrome/` or `Chromium/` → `chrome`; `Safari/` without `Chrome` → `safari`; any other `Mozilla/…` → `browser`; anything else (or no header) → `unknown` / `other`.
+- **Version** (v0.22): a browser's major number after the token that named it (`Version/` for Safari, none for another browser) → `"133"`; the native app's `major.minor` → `"0.22"`; `null` when it cannot be read.
 - **OS of a browser**, first match wins: `Android` → `android`; `iPhone`/`iPad`/`iPod` → `ios`; `Windows` → `windows`; `Mac OS X`/`Macintosh` → `macos`; `Linux`/`X11` → `linux`; else `other`.
 
-`DeviceSession`: `{id: uuid, client: "desktop"|"firefox"|"chrome"|"edge"|"safari"|"browser"|"unknown", os: "linux"|"windows"|"macos"|"android"|"ios"|"other", created_at: ts, last_used_at: ts, current: bool}`. `last_used_at` moves with the sliding expiry, so it is accurate to one renewal step (idle/12, at most an hour); clients show day-level words only, and "just now" for `current`.
+`DeviceSession`: `{id: uuid, client: "desktop"|"firefox"|"chrome"|"edge"|"safari"|"browser"|"unknown", os: "linux"|"windows"|"macos"|"android"|"ios"|"other", version: string|null, created_at: ts, last_used_at: ts, current: bool, new: bool}` (`version` and `new` from v0.22, missing before). `created_at` is the sign-in; clients show its day ("Angemeldet am 3. Mai 2026"). `last_used_at` moves with the sliding expiry, so it is accurate to one renewal step (idle/12, at most an hour); clients show day-level words only, and "just now" for `current`. `new` marks a device (`client` and `os` together) the account had not used in the 90 days before it signed in, for 24 hours after that sign-in ("Neu"); the account's first sign-in is never new. With account mail on, such a sign-in also mails the owner (at most once an hour).
 
 | Method & path | Request | Success | Errors |
 |---|---|---|---|
 | `GET /api/auth/sessions` | — | `200 {"sessions": DeviceSession[]}`: live sessions (`expires_at > now`) of the account, the caller's own first, then `last_used_at` DESC, `id`; at most 50 | `401` |
 | `DELETE /api/auth/sessions/{id}` | another session (v0.15, GEL-139): `{current_password}`; the caller's own: nothing (CSRF) | another session of the account: `204`; its sockets close and its media tickets end, its push subscriptions go with it. The caller's own session: the same as `POST /api/auth/logout`, `200 {"csrf_token"}` with the session cookie cleared and CSRF rotated | `401`; `403 csrf_invalid`; `404 not_found` for an unknown or expired id, another account's session, or an id that is not a UUID (checked before the password); another session (v0.15): `422 current_password: required\|wrong` (no body at all counts as empty, as an app of v0.14 sends it), `403 reauth_required` for an account without a password and a sign-in older than 10 minutes, `429` (`login_session` bucket) |
 | `POST /api/auth/sessions/revoke-others` (v0.15, GEL-139) | `{current_password}` (CSRF); an account without a password sends `{}` | `204`, also with no other session: every session of the account but the caller's ends, as above; the caller stays signed in | `401`; `403 csrf_invalid`; `422 current_password: required\|wrong`; `403 reauth_required` (account without a password, sign-in older than 10 minutes); `429` (`login_session` bucket) |
+
+### 2.5 Two-factor sign-in (v0.22, GEL-258, `backend/api/src/auth/two_factor/`)
+
+An account can ask for a code of an authenticator app (TOTP: SHA-1, 6 digits, 30 seconds, one step early or late counts) or one of ten one-time recovery codes. Setting it up needs `API_TOTP_KEY` on the server.
+
+**Signing in.** While it is on, `login`, `verify-email`, `password-reset/confirm`, `oidc/complete` and `oidc/desktop/exchange` set no cookie and answer, in place of the `SessionResponse` fields, `{"mfa_required": true, "ticket": "<64 hex>"}` with their usual status and their own extra fields (`providers_removed`, `redirect`); the exchange says `{"result": "mfa_required", "ticket"}`. The web callback of a provider goes to `/sign-in/code?redirect=…#ticket=<64 hex>`. The ticket lives 5 minutes, works once and opens nothing but `login/mfa`, or a passkey in place of the code (§2.8). From v0.22 (GEL-262) the answer also has `"passkey": bool`: the account has a passkey and the server has passkeys on; the callback then ends the fragment with `&passkey=1`.
+
+Those five requests take `"mfa": true` from a client that knows the step. Without it an account with two-factor on gets `426 update_required` before anything changes (until v0.23; clients send it until v0.24). Servers older than v0.22 ignore the field.
+
+A `code` is six digits or a recovery code (`XXXX-XXXX-XXXX-XXXX`); case, spaces and dashes do not matter. Wherever one is asked for, the answers are `422 code: required | wrong | used` (`used`: an app code that already worked once, the next one will do) and `429` after five wrong ones in a row (§1.6). A request refused for another reason leaves the code usable.
+
+| Method & path | Auth | Request | Success | Errors |
+|---|---|---|---|---|
+| `POST /api/auth/login/mfa` | CSRF | `{"ticket", "code"}` | `200 SessionResponse` + cookies | `422 code`; `410 token_invalid` (ticket unknown, used, expired, or the password changed): start over; `403 account_disabled`, `insecure_transport`; `429` |
+| `POST /api/auth/totp/setup` | session, CSRF | `{"current_password"?}` | `200 {"secret": "<base32>", "uri": "otpauth://totp/…"}`; nothing is on yet, and a second call starts over. The client draws the QR code itself | `404 not_found` (no `API_TOTP_KEY`); `422 current_password: required\|wrong`, or for an account without a password `403 reauth_required` as in §2.2; `409 two_factor_on`; `429` |
+| `POST /api/auth/totp/confirm` | session, CSRF | `{"code"}` of the app | `200 {"recovery_codes": [10 strings]}`: two-factor is on, and the codes are shown only here | `422 code`; `404` (no setup started); `409 two_factor_on`; `429` |
+| `DELETE /api/auth/totp` | session, CSRF | `{"code"}` | `200` methods body (§2.3); also when it was off already | `422 code`; `429` |
+| `POST /api/auth/recovery-codes` | session, CSRF | `{"code"}` | `201 {"recovery_codes": [10 strings]}`; the old ones stop working | `422 code`; `404` (off); `429` |
+
+`POST /api/auth/password` and `DELETE /api/me` take `code` too while it is on, checked after the password. The methods body (§2.3) has `"two_factor": {"available": bool, "since": ts\|null, "recovery_codes_left": int}`; `since` is null while it is off, and a server older than v0.22 omits the object.
+
+### 2.6 Changing the account's address (v0.22, GEL-273, `backend/api/src/auth/email.rs`)
+
+With account mail (`GET /api/auth/mail` → `enabled`), the account moves to a new address only once a link mailed there is opened; without mail it moves at once. Sessions stay either way: every device remains signed in. Afterwards password resets go to the new address, and every confirmation, reset and change link of the account stops working.
+
+The clients show the address masked until the person asks to see it: the first Unicode scalar of the part before the **last** `@`, then `•••` (three U+2022), then `@` and the domain, so `lena@example.test` shows as `l•••@example.test`. No `@`, or nothing before it: `•••`. The backend masks by the same rule (`validate::masked_email`) for the notice to the old address.
+
+| Method & path | Auth | Request | Success | Errors |
+|---|---|---|---|---|
+| `POST /api/auth/email` | session, CSRF | `{"email", "current_password", "code"}`, all default `""`; an account without a password sends no `current_password` | mail on: `202 {"confirmation_sent": true}`, the same answer whether or not another account has the address. A free address gets a link `{APP_PUBLIC_URL}/confirm-email#token=<64 hex>`, valid 24 hours, once; a newer request replaces it. A taken address (any account, a pending registration too) gets a notice instead and no link. Both draw on the address's confirmation budget (5 mails/h, shared with register and login); past it nothing is mailed and the answer is the same. Mail off: `200 {"user": User}` (§3.1) under the new address, which counts as unconfirmed | checked in this order: `403 insecure_transport`; `422` with every field problem at once: `email` (`required` \| `invalid` \| `too_long` by the register rules, `unchanged` when it is the account's address in another spelling), `current_password: required` (account with a password); `429` login lockout; `422 current_password: wrong`, or for an account without a password `403 reauth_required` (§2.2); `422 code` (§2.5); mail off only: `409 email_taken` with `fields.email = "taken"` |
+| `POST /api/auth/email/confirm` | CSRF, no session | `{"token"}` from the link | `200 {"email": "<new address>"}`: the account has it now, confirmed; no cookie. The old address gets a notice with the masked new address and the operator's contact (`API_OPERATOR_CONTACT`, else the imprint), from a budget of its own (5 mails/h) | `410 token_invalid` (unknown, used or expired link, or an account under deletion); `403 account_disabled` or `403 account_deactivated` (the link stays usable); `409 email_taken` (another account took the address since the request; the link stays usable); `429` auth bucket |
+
+Servers older than v0.22 answer `404` (or `405`) on both routes: the clients then offer no address change.
+
+### 2.7 Several accounts on one browser (v0.22, GEL-281, `backend/api/src/auth/accounts.rs`)
+
+A browser keeps up to five accounts signed in. The account in use holds `gelabber_session` as before, so every other route, `/ws`, images and the service worker work unchanged; the others wait in `gelabber_parked_1` … `_4` (§1.3), which only these routes read. A waiting session is not renewed: it ends after the idle window like any unused session. Push stays with the session that subscribed (§13); `push` says which account that is. The desktop app keeps its accounts itself (one cookie per account and instance) and uses none of these routes.
+
+`Account`: `{id, name, username, avatar_url, avatar_decoration, accent_color, current: bool, push: bool}`.
+
+| Method & path | Auth | Request | Success | Errors |
+|---|---|---|---|---|
+| `GET /api/auth/accounts` | — | — | `200 {"accounts": Account[], "max": 5}`: the account in use first, then the waiting ones by slot; also signed out. Clears the slot of a session that is gone, and signs out a waiting session of an account already listed | — |
+| `POST /api/auth/accounts/add` | CSRF | — | `200 {"csrf_token"}`: the session in use waits in a free slot, `gelabber_session` is cleared and CSRF rotated; the next sign-in ends no session. Without a session in use, the same as `POST /api/auth/logout` | `409 accounts_full` with five accounts; `403 csrf_invalid` |
+| `POST /api/auth/accounts/switch` | CSRF | `{"user_id"}` | `200 SessionResponse`: that account's waiting session is in use, the one in use waits in its slot, CSRF rotated | `404 not_found` when no session of that account waits here; `403 csrf_invalid` |
+| `POST /api/auth/accounts/logout` | CSRF | — | `200 {"csrf_token"}`: every session of this browser ends, its cookies are cleared, CSRF rotated | `403 csrf_invalid` |
+
+### 2.8 Passkeys and security keys (v0.22, GEL-262, `backend/api/src/auth/passkeys/`)
+
+A passkey (WebAuthn, also a security key) signs in without a password, or takes the place of the two-factor code. It checks the person (fingerprint, face, screen lock or PIN) as well as the device, so a sign-in with one is both factors and never answers `mfa_required`. The relying party is the host of `APP_PUBLIC_URL` and its origin the only one accepted; without `APP_PUBLIC_URL` (or with an IP address there) every route below answers `404 not_found`. A passkey works only for the domain it was created at (deploy/README.md, "Passkeys").
+
+`options` is what webauthn-rs serializes: `{"publicKey": {…}}`, binary fields as base64url without padding. Pass `options.publicKey` to `navigator.credentials.create` or `.get`, and send the result back with its binary fields as base64url without padding (what `PublicKeyCredential.toJSON()` gives). A ceremony token is 64 hex characters, lives 5 minutes and is used up by its finish, also when the finish fails. A server older than v0.22 answers `404` on all of these routes.
+
+| Method & path | Auth | Request | Success | Errors |
+|---|---|---|---|---|
+| `POST /api/auth/passkeys/register/start` | session, CSRF | `{"current_password"?, "code"?}`: with two-factor on a `code` (§2.5), otherwise the current password | `200 {"ceremony", "options"}`; user verification required, attestation `none`, `residentKey` `preferred`, the account's passkeys in `excludeCredentials` | `404`; `409 passkey_limit` (20 already); `422 code` (two-factor on) or `422 current_password: required\|wrong`, for an account without a password `403 reauth_required` as in §2.2; `429` |
+| `POST /api/auth/passkeys/register/finish` | session, CSRF | `{"ceremony", "name", "credential"}` | `201` methods body; with account mail on the owner gets a `passkey_added` mail (it does not name the passkey) | `404`; `422 name: required\|too_long` (1..=64 characters after trimming; checked first, the ceremony stays usable); `410 token_invalid` (unknown, expired, used, or another account's ceremony); `422 credential: invalid` (did not verify, or already registered); `409 passkey_limit` |
+| `DELETE /api/auth/passkeys/{id}` | session, CSRF | the step-up of `register/start` | `200` methods body; sessions stay | `404 not_found` (no public URL, unknown id or another account's); the step-up's errors; `409 last_sign_in_method` (no password, no connected provider and no other passkey would be left) |
+| `POST /api/auth/passkey/login/start` | CSRF | `{"ticket"?}` | `200 {"ceremony", "options"}`. Without `ticket` a sign-in without a name (no `allowCredentials`; `options` carries `mediation`, which the web ignores). With the `ticket` of `mfa_required` the account's passkeys in `allowCredentials`; the ticket stays usable | `404` (no public URL, or the ticket's account has no passkey); `410 token_invalid` (dead ticket); `429` |
+| `POST /api/auth/passkey/login/finish` | CSRF | `{"ceremony", "credential", "ticket"?, "desktop"?: {"port", "state", "challenge"}, "restore"?}` | Without `desktop`: `200 SessionResponse` + cookies, as `login/mfa`. With `desktop`: `200 {"redirect": "http://127.0.0.1:{port}/callback?state={state}&code=<64 hex>"}` and no cookie; the page navigates there | `422 desktop.port\|desktop.state\|desktop.challenge: invalid` (as in §2.3, checked first); `403 insecure_transport` (without `desktop`); `410 token_invalid` (unknown, expired or used ceremony; for a ceremony started with a ticket a missing, dead or another account's `ticket`); `401 passkey_rejected` (a passkey unknown here, removed on the server but still on the authenticator, or an assertion that does not verify); `403 account_disabled`; `403 account_deactivated` (a sign-in without a ticket and without `"restore": true`, GEL-287); `429` |
+| `POST /api/auth/passkey/desktop/exchange` | CSRF | `{"code", "verifier"}` | `200 {"result": "signed_in", …SessionResponse}` + cookies, as the provider exchange (§2.3) | `404`; `403 insecure_transport`; `410 token_invalid` (unknown, expired or used code, or a verifier whose `S256` challenge does not match: unlike §2.3 a wrong verifier uses the code up); `403 account_disabled`; `429` |
+
+A sign-in stores the passkey's new signature counter and its `last_used_at`. A counter that goes backwards (a copied key) is `401 passkey_rejected`.
+
+**Desktop flow.** The app makes `port`, `state` and the PKCE pair as in §2.3 and opens `{APP_PUBLIC_URL}/passkey-sign-in?port=&state=&challenge=` in the system browser. That page runs the sign-in without a name with `desktop` and navigates to `redirect`; the app's loopback receiver gets `code` (valid 5 minutes) and calls `desktop/exchange`. Adding a passkey happens in the browser too: the app opens `/settings/security?add_passkey=1`.
+
+**Methods body** (§2.3) from v0.22: `"passkeys": {"available": bool, "registered": [{"id": uuid, "name": string, "created_at": ts, "last_used_at": ts|null}]}`, oldest first; `available` is false without a public URL. The data export (§3.4) lists each passkey's `name`, `created_at` and `last_used_at` in `account.json` under `passkeys`, never its key.
 
 ---
 
@@ -356,6 +438,8 @@ Every session records the device it was issued to, parsed from the `User-Agent` 
 | `id` | uuid | |
 | `email` | string | lower-case |
 | `name` | string | |
+| `username` | string | v0.22 (§3.1a), without the `@` it is shown with |
+| `username_chosen` | bool | v0.22: `false` for a generated username its owner has not answered for yet |
 | `avatar_url` | nullable string | `/api/avatars/{user}/{file}` (upload) **or** any `https://…` URL (legacy link). Web renders with `referrerPolicy="no-referrer"` (`components/Avatar.tsx:42-47`) |
 | `created_at` | ts | |
 | `bio` | nullable string | ≤ 190 chars, may contain `\n` |
@@ -369,14 +453,23 @@ Every session records the device it was issued to, parsed from the `User-Agent` 
 
 All card keys are always present (serialised `null` when unset). Key order on the wire: as listed.
 
-`PublicProfile` (`auth/user.rs:42-51`): same as `User` without `email` and `locale`; member lists do not carry `locale` either.
+`PublicProfile` (`auth/user.rs:42-51`): same as `User` without `email`, `locale` and `username_chosen`; member lists do not carry `locale` either.
+
+### 3.1a Usernames (v0.22, GEL-269, `backend/api/src/auth/username.rs`)
+
+- 2 to 32 characters of `a–z`, `0–9`, `_` and `.`, no two dots in a row. The server trims, drops a leading `@` and lower-cases before it checks, so `" @Lena "` is `lena`. Codes: `required`, `too_short`, `too_long`, `invalid`, `taken`.
+- `taken`: another account has it, or gave it up less than 30 days ago. Its last owner may take it back. The names of a deleted account are free once its row is gone.
+- An account changes its username at most twice in 7 days, then `409 username_change_limit`. Picking one in place of a generated one does not count.
+- With account mail on, a registration nobody confirmed holds no username: whoever else asks for it gets it, and the pending account gets a generated one. So `taken` never says that an address is registered.
+- Generated usernames are the display name in these characters and some digits (`lena.mueller4821`). While `username_chosen` is `false` the clients ask once, in a dialog over the workspace and never during a call, to pick one or to keep it.
+- The clients suggest a username from the display name while nobody edited the field: `Lena Müller` becomes `lena.mueller`. Web and desktop follow the same rules (`web/src/auth/username.ts`, `desktop/ui/src/username.rs`).
 
 ### 3.2 Endpoints
 
 | Method & path | Web caller | Request | Success | Errors / notes |
 |---|---|---|---|---|
 | `GET /api/me` | not called by web (session payload is used) | — | `200 User` | 401 |
-| `PATCH /api/me` | `session.ts:425` | any subset of `{name, avatar_url, bio, pronouns, status_text, accent_color, banner_color, banner_url, avatar_decoration}` (all `Option<String>`, `profile.rs:26-39`). Absent or `null` = unchanged; `""` = clear (not allowed for `name`). | `200 User` (fresh row). Empty/no-op patch returns current user. | `422` codes: name required/too_long/invalid; avatar_url too_long(>2048)/invalid(not `https://host…`)/stale (an `/api/avatars/…` URL other than the current one); bio/pronouns/status_text too_long/invalid (control or bidi chars U+202A–202E, U+2066–2069); colours invalid; banner_url invalid/stale (only `""` or the current value accepted); avatar_decoration invalid. `401` if the row vanished. |
+| `PATCH /api/me` | `session.ts:425` | any subset of `{name, username, username_chosen, avatar_url, bio, pronouns, status_text, accent_color, banner_color, banner_url, avatar_decoration}` (all `Option<String>`, `profile.rs:26-39`). Absent or `null` = unchanged; `""` = clear (not allowed for `name` and `username`). `username_chosen: true` keeps a generated username, `false` does nothing. | `200 User` (fresh row). Empty/no-op patch returns current user. | `422` codes: name required/too_long/invalid; username as in §3.1a; avatar_url too_long(>2048)/invalid(not `https://host…`)/stale (an `/api/avatars/…` URL other than the current one); bio/pronouns/status_text too_long/invalid (control or bidi chars U+202A–202E, U+2066–2069); colours invalid; banner_url invalid/stale (only `""` or the current value accepted); avatar_decoration invalid. `409 username_change_limit`: nothing of the patch is saved. `401` if the row vanished. |
 | `GET /api/users/{id}` | `profile/queries.ts:22` (profile card dialog) | — | `200 PublicProfile` | `404` unless viewer is the user, shares a server, has a DM with them, or (v0.11) is their friend (`auth/user.rs`, `card_visible_to_viewer!`) |
 | `PUT /api/me/avatar` | `session.ts:450,460` | raw image bytes; web sends 256×256 WebP (quality 0.85), else JPEG 0.85 or PNG (`web/src/auth/avatarImage.ts:2-15,87-114`); `Content-Type` = blob type, server ignores it and sniffs | `200 User` with new `avatar_url` | `400 bad_request` not PNG/JPEG/WebP or declared size > 256×256; body > 512 KiB → 413 (plain text); `429` up bucket / `quota_exceeded`; not optimistic |
 | `PUT /api/me/banner` | `session.ts:455` | raw bytes, web 960×320 WebP/JPEG | `200 User` with new `banner_url` | as avatar, max 960×320, body ≤ 1 MiB |
@@ -410,7 +503,9 @@ Web flow: on sign-in `GET`; if `revision === 0` the device's current local choic
 
 ### 3.4 Deleting the account and exporting its data (v0.10, `backend/api/src/account/`)
 
-**Deleting.** `DELETE /api/me` (CSRF). Body `{"password": string}`, or for an account without a password (§2.3) `{"email": string}` (the account's own address, compared like a login address).
+**Deleting.** `DELETE /api/me` (CSRF). Body `{"password": string}`, or for an account without a password (§2.3) `{"email": string}` (the account's own address, compared like a login address). v0.22: with two-factor on also `code` (§2.5), checked between 2 and 3 below. v0.22 (GEL-291): `"keep_messages": bool`, whether the person's messages stay for the others without their name; missing means `false`, as clients before v0.22 promise full deletion.
+
+v0.22 (GEL-291): `GET /api/me/deletion` answers `200 {"grace_days": int, "due_at": ts|null}`: the days a deletion waits (`API_ACCOUNT_DELETION_GRACE_DAYS`, default 14) and when one confirmed now would be carried out, `null` for at once (0 days). The dialog states that date.
 
 Checks, in this order:
 
@@ -418,25 +513,42 @@ Checks, in this order:
 2. Account with a password: `422 password: required` when empty; `429` while the count of the account's signed-in password checks (`login_session`) is full; `422 password: wrong` (also > 128 chars), counted like a failed login. Account without one: `403 reauth_required` unless the session was signed in less than 10 minutes ago (`REAUTH_WINDOW`; the client offers to confirm with the provider again), then `422 email: required` or `email: wrong`.
 3. `409 owns_servers` while the account owns any server, blocked ones included, with `servers: [{id, name, member_count}]` in the envelope (§1.5). The person transfers (§4.2 `POST /api/servers/{id}/transfer`) or deletes each one first.
 
-Success: `202 {"csrf_token"}` with the cookies of a logout. At that moment the account is marked deleted and every session ends (sockets and media tickets close); its sign-in tokens, server memberships (with their roles), the invites it created and its data export are removed; members of its servers get `{"k":"x"}` (protocol-gateway §4.2). From then on it cannot sign in (`401 invalid_credentials`), a password reset sends nothing, `GET /api/users/{id}` and `POST /api/dms` with its id answer `404`, and the address cannot be registered again until the purge is done. A second request answers `401`.
+Success: `202 {"csrf_token"}` with the cookies of a logout. v0.22 (GEL-291): with a grace period the account is first deactivated as below (sessions end with `4401 deleted`; `users.deletion_due_at` is set) and the address gets a mail with the date. A sign-in then answers `403 account_deactivated` with `until`, and the same sign-in with `"restore": true` cancels the deletion and keeps everything. At the date, or at once with 0 days, the account is marked deleted and every session ends (sockets and media tickets close); its sign-in tokens, server memberships (with their roles), the invites it created and its data export are removed; members of its servers get `{"k":"x"}` (protocol-gateway §4.2). From then on it cannot sign in (`401 invalid_credentials`), a password reset sends nothing, `GET /api/users/{id}` and `POST /api/dms` with its id answer `404`, and the address cannot be registered again until the purge is done. A second request answers `401`.
 
-In the background a worker then deletes its messages (replies to them render as `{id, deleted: true}`, mentions as an unknown user), its DM channels with both sides' messages (the peer gets `{"op":"dm","c":<channel>}`, its rediscovery reloads `/api/dms` without the channel, and the channel's routes answer `404`), its files, avatar and banner, the reactions it gave, and last the account row. Bans it issued stay with `banned_by: null` (§4.3). Its feedback stays for the operators without its images and without a link to the account; replies it wrote as an operator stay as operator replies without an author. With account mail on, the address gets a "your account was deleted" mail in the account's language when the purge is done.
+In the background a worker then deletes its messages (replies to them render as `{id, deleted: true}`, mentions as an unknown user) unless `keep_messages` was set, its files not bound to a kept message, avatar and banner, the reactions it gave, and everything else that refers to the account. v0.22 (GEL-291): the account row stays as a tombstone with `name: ""`; kept messages carry `author: {id, name: "", avatar_url: null, deleted: true}`, reply headers `author: {id, name: "", deleted: true}`, and clients show "Deleted user". A DM whose other person stays is kept for them with their own messages: `peer` carries `deleted: true`, the peer gets `{"op":"dm","c":<channel>}`, and writing there answers `409 peer_deleted`. A DM whose other side is deleted too, and a message request, is removed with both sides' messages (the peer gets `{"op":"dm","c":<channel>}`, its rediscovery reloads `/api/dms` without the channel, and the channel's routes answer `404`). Bans it issued stay with `banned_by: null` (§4.3). Its feedback stays for the operators without its images and without a link to the account; replies it wrote as an operator stay as operator replies without an author. With account mail on, the address gets a "your account was deleted" mail in the account's language when the purge is done.
 
-**Exporting.** `ExportView`: `{state: "pending"|"running"|"ready"|"failed", requested_at: ts, finished_at: ts|null, expires_at: ts|null, size_bytes: int|null}`.
+**Deactivating** (v0.22, GEL-287). `POST /api/me/deactivate` (CSRF) takes the body of `DELETE /api/me` and runs its checks 1–3 in the same order, two-factor `code` included. Success: `200 {"csrf_token"}` with the cookies of a logout. In one transaction `users.deactivated_at` is set, every session and every two-factor sign-in ticket is removed; then sockets close with `4401 signed_out` and media tickets end. Everything else stays: memberships, roles, friends, requests, blocks, messages, DMs, files and settings. While deactivated, `GET /api/users/{id}` and the server member rows carry `"deactivated": true` (always present from v0.22, `false` otherwise); `POST /api/dms`, a friend request (by id or username) and a server transfer to it answer `409 user_deactivated`; existing DMs stay; reaction notices and operator mails no longer reach it.
+
+Sign-in with a first factor (`/api/auth/login`, `/verify-email`, `/password-reset/confirm`, the provider `start` body, and a passkey's `login/finish` without a ticket) takes `"restore": bool` (default `false`). A deactivated account answers `403 account_deactivated` once the factor is proved (right password, valid token, known identity) and before anything changes: the token is not used up and the password not set. With `"restore": true` the sign-in goes on and the session it ends with clears `deactivated_at`; with two-factor on, `/login/mfa` does. A provider flow keeps `restore` from `start` to its end: the web callback sends a refused sign-in to `/login?oidc_error=account_deactivated&provider={id}`, the desktop exchange answers `403 account_deactivated`. An account an operator disabled answers `account_disabled` with or without `restore`. Clients before v0.22 send no `restore` and show `account_deactivated` as a generic error.
+
+**Exporting.** `ExportView`: `{state: "pending"|"running"|"ready"|"failed", requested_at: ts, finished_at: ts|null, expires_at: ts|null, size_bytes: int|null}`, and from v0.22 (GEL-331) `options: ExportOptions`, `failure: "too_large"|"internal"|null` and `can_request_at: ts|null`.
+
+- `ExportOptions`: `{account: bool, messages: bool, files: bool, servers: bool}`, the parts the request chose.
+- `failure` says why a `failed` export failed: `too_large` (the archive would exceed `max_bytes`) or `internal` (every attempt failed). It is `null` for a failure from before v0.22.
+- `can_request_at` is set while the export is `ready`: 24 h after `requested_at`, or `expires_at` if that is sooner. From then on a new one can be requested beside the download.
 
 | Method & path | Request | Success | Errors |
 |---|---|---|---|
-| `GET /api/me/export` | — | `200 {"export": ExportView \| null, "mail": bool}`; `mail` as `GET /api/auth/mail`. A ready export past `expires_at` shows as `null` | `401` |
-| `POST /api/me/export` | none (CSRF) | `202 {"export": ExportView, "mail": bool}` with `state: "pending"`; replaces a `failed` export, a ready one requested 24 h ago or more, and one past `expires_at` (its archive is deleted) | `401`; `409 export_pending` (one is `pending` or `running`); `429 rate_limited` with `retry_after`/`Retry-After` = seconds until 24 h after the ready export's `requested_at` |
+| `GET /api/me/export` | — | `200 {"export": ExportView \| null, "mail": bool, "max_bytes": int}`; `mail` as `GET /api/auth/mail`; `max_bytes` (v0.22) is `API_EXPORT_MAX_BYTES`, and a server without it ignores `ExportOptions`. A ready export past `expires_at` shows as `null` | `401` |
+| `POST /api/me/export` | `ExportOptions` (v0.22); a part left out is `true`, and no body asks for everything, as clients before v0.22 do (remove in v0.23) | `202 {"export": ExportView, "mail": bool, "max_bytes": int}` with `state: "pending"`; replaces a `failed` export and a ready one past `can_request_at` (its archive is deleted) | `401`; `422 options: required` (every part is `false`); `409 export_pending` (one is `pending` or `running`); `429 rate_limited` with `retry_after`/`Retry-After` = seconds until the ready export's `can_request_at` |
 | `GET /api/me/export/download` | — | the ready archive, `application/zip`, `Content-Disposition: attachment; filename="gelabber-export-YYYY-MM-DD.zip"` (UTC date of `finished_at`). Redirect mode: `307` to MinIO, `Vary: Cookie`, `Cache-Control: private, no-store`; proxy mode: `200`/`206` stream as an attachment download (§9.2) | `401`; `404` (none ready, or past `expires_at`); `416` |
 
 While an export is `pending` or `running`, clients poll `GET /api/me/export` (the web every 10 s while the page is visible). A build that fails is retried a minute later and is `failed` after its third attempt. An archive larger than `API_EXPORT_MAX_BYTES` (default 10 GiB) is `failed` at once. A ready archive is kept `API_EXPORT_RETENTION_HOURS` (default 168) and then deleted. With account mail on, the account gets a mail when it is ready that links to `/settings/security` (no token: the download needs the session). A native client streams the download to the file the person picked rather than holding it in memory.
 
-**Archive layout.** Stored (uncompressed) ZIP entries. JSON is UTF-8 and pretty-printed; times are RFC 3339 UTC.
+**Archive layout.** `README.txt` is always there; the other entries follow `ExportOptions` (before v0.22 all but `servers/` were always there):
+
+- `account`: `account.json`, `profile/`, `feedback.json`, `operator_messages.json`
+- `messages`: `messages/`, `reactions.json`
+- `files`: `files/`, `feedback/`
+- `servers`: `servers/`
+
+Stored (uncompressed) ZIP entries. JSON is UTF-8 and pretty-printed; times are RFC 3339 UTC.
 
 ```
-README.txt                                  short explanation, in the account's language
-account.json                                { id, email, name, created_at, email_verified_at, bio, pronouns,
+README.txt                                  the chosen parts with their entries and the parts left out,
+                                            in the account's language
+account.json                                { id, email, name, username (v0.22), created_at, email_verified_at,
+                                              terms_accepted_at, age_confirmed_at (v0.22), bio, pronouns,
                                               status_text, accent_color, banner_color, avatar_decoration,
                                               notifications_hide_content, locale,
                                               themes: <account theme document | null>,
@@ -456,6 +568,7 @@ reactions.json                              [ {message_id, channel_id, emoji} ]
 files/<attachment-id>/<file name>           every file the person sent with a message
 feedback.json                               the person's feedback with the replies to it (below)
 feedback/<feedback-id>.<ext>                the image of a feedback entry; ext png | jpg | webp from the stored type
+servers/<server-id>.json                    v0.22: a server the person owns (below), blocked ones included
 ```
 
 A channel file:
@@ -467,7 +580,7 @@ A channel file:
 ```
 
 - Only messages the person wrote, in `(created_at, id)` order, also in servers they have left.
-- `<file name>` is the attachment's name made safe as one path part: path separators, characters Windows forbids (`<>:"/\|?*`) and control characters become `_`, it is cut to 200 bytes, leading and trailing dots and spaces go, a Windows device name (`CON`, `COM1`, …) gets a leading `_`, and an empty name becomes `file`. `path` is `null` when the object was gone while the archive was built.
+- `<file name>` is the attachment's name made safe as one path part: path separators, characters Windows forbids (`<>:"/\|?*`) and control characters become `_`, it is cut to 200 bytes, leading and trailing dots and spaces go, a Windows device name (`CON`, `COM1`, …) gets a leading `_`, and an empty name becomes `file`. `path` is `null` when the request left `files` out, or when the object was gone while the archive was built.
 - Push endpoints and keys, the password hash, session tokens and other people's messages are never part of it.
 
 `feedback.json` (v0.10, #542), the person's entries in `(created_at, id)` order:
@@ -479,7 +592,23 @@ A channel file:
     "messages": [ { "from": "you"|"operators", "text", "created_at" } ] } ]
 ```
 
-Operator replies are included without the operator's name. `image` is `null` without an image, or when the object was gone while the archive was built.
+Operator replies are included without the operator's name. `image` is `null` without an image, when the request left `files` out, or when the object was gone while the archive was built.
+
+`servers/<server-id>.json` (v0.22, GEL-331):
+
+```json
+{ "id", "name", "created_at",
+  "settings": { "icon_url", "default_notify_level", "member_permissions": [Permission],
+                "mention_limit", "blocked_name_words", "wait_minutes", "min_account_age_days",
+                "directory": { "listed", "description", "language", "join_mode" } | null },
+  "roles": [ServerRole],
+  "categories": [Category],
+  "channels": [ { "id", "category_id", "name", "kind", "created_at",
+                  "limited", "role_ids", "single_members": int,
+                  "send_limited", "send_role_ids" } ] }
+```
+
+Nothing in it is about the other members: no names, no ids and no role assignments. `single_members` is how many single members a limited channel is opened to.
 
 ### 3.5 Feedback (v0.10, #542, `backend/api/src/feedback/person.rs`)
 
@@ -572,7 +701,7 @@ German labels (`web/src/servers/permissions.ts:6-51`):
 
 `Category` (`servers/channel.rs`): `{id, server_id, name, created_at, limited: bool, role_ids: uuid[], send_limited: bool, send_role_ids: uuid[]}`. The two lists (v0.19, GEL-95) work as on a channel, without single members: `limited`/`role_ids` say who sees the category, `send_limited`/`send_role_ids` who writes or speaks in channels created in it; `limited: true` with `role_ids: []` is "Nur Inhaber". A new channel in the category starts with each list its create body gives none of the fields of; channels already in it keep their own lists until `apply-access`, and moving a channel in or deleting the category changes no channel's lists. The server detail lists a category that holds a channel the caller sees (single members of a channel included), or that holds no hidden channel and is open to the caller by its own list; a member without `view_channels` gets no category and no channel at all (GEL-103). A category without these fields (a server before v0.19) is open.
 `Channel` (`servers/channel.rs`): `{id, server_id: uuid (nullable; null only for DM channels), category_id: nullable uuid, name, kind: "text"|"voice"|"dm", created_at, limited: bool, role_ids: uuid[], member_ids: uuid[], send_limited: bool, send_role_ids: uuid[]}`. `limited`/`role_ids` (v0.10) and `member_ids` (v0.19, GEL-99) say who sees the channel: everyone with `view_channels`, or the owner, administrators, and among members with `view_channels` the holders of one of `role_ids` and the single members in `member_ids` (GEL-103). A limited channel with neither roles nor members is "Nur Inhaber": the owner and administrators alone. `member_ids` is sorted by user id and empty when the channel is not limited; leaving the server, a kick or a ban removes a member from it for good (a rejoin does not bring the access back). A channel without `member_ids` (a server before v0.19) has none. `send_limited`/`send_role_ids` (v0.19, GEL-92) say who writes in a text channel or speaks in a voice channel: everyone who sees it, or the owner, administrators and holders of one of `send_role_ids`; `send_messages` and `speak` still apply on top. Both role id lists are sorted by id and empty when the list is not limited; a limited list whose last role was deleted stays limited with `[]`. DMs are never limited. A channel without `send_limited` (a server before v0.19) is open. The chat of a voice channel follows `send_messages` alone. Clients decide "talks in" from the server detail: `role: "owner"`, `administrator` in `permissions`, the channel's `send_limited`/`send_role_ids` and the caller's own `role_ids` in `members`.
-`Member` (`servers/mod.rs:100-118`, flattened): `{user_id, name, avatar_url: nullable, joined_at: ts, status_text: nullable, accent_color: nullable, avatar_decoration: nullable, role: "owner"|"member", timeout_until: nullable ts}`. `timeout_until` (v0.20, GEL-113) is when the member's timeout ends (§4.3). A caller with `moderate_members` gets it for every member, everyone else only on their own row; it is `null` on every other row and in the join event `{"k":"j"}`.
+`Member` (`servers/mod.rs:100-118`, flattened): `{user_id, name, username (v0.22), avatar_url: nullable, joined_at: ts, status_text: nullable, accent_color: nullable, avatar_decoration: nullable, role: "owner"|"member", timeout_until: nullable ts}`. `timeout_until` (v0.20, GEL-113) is when the member's timeout ends (§4.3). A caller with `moderate_members` gets it for every member, everyone else only on their own row; it is `null` on every other row and in the join event `{"k":"j"}`.
 `ServerDetail` (`servers/mod.rs:121-128`): `ServerView` fields flattened + `categories: Category[]`, `channels: Channel[]`, `members: Member[]`.
 
 Ordering (server-side, the client must not re-sort differently): servers by the caller's `joined_at`, then id (`servers/mod.rs:148-153`); categories and channels by `created_at`, then id (`servers/channel.rs:99-111`); members by `joined_at`, then user_id (`servers/mod.rs:263-275`). There is no position/reorder field. Channels with `category_id: null` are uncategorised.
@@ -739,11 +868,12 @@ Report notices (v0.20, GEL-136, `operator/report_notices.rs`): the reporter hear
 | `GET /api/operator/invitations` | `?status=open\|used\|all&offset=` | `200 {"invitations": Invitation[], "total": int}` (50 per page) |
 | `POST /api/operator/invitations` | `{"email"?, "note"?, "expires_in_days"?: 1\|7\|30\|null, "send_mail"?: bool}` | `201 Invitation` |
 | `DELETE /api/operator/invitations/{id}` | — | `204` |
-| `GET /api/operator/accounts` | `?q=&filter=all\|disabled\|pending\|unconfirmed\|due&offset=` | `200 {"accounts": Account[], "total": int}`. v0.13: `Account.status` is `active`, `pending` (registered with mail on, not confirmed yet), `unconfirmed` (registered while mail was off and never confirmed; only while mail is on, else `active`) or `disabled`; `Account.email_verified: bool`; `filter=unconfirmed` lists every unconfirmed address that is not disabled, pending registrations included. v0.20: `Account.deletion_due_on: "YYYY-MM-DD" \| null`, the day an unused account is deleted while `API_ACCOUNT_RETENTION_DAYS` is set (GEL-183); `filter=due` lists those accounts (none while the setting is off) |
+| `GET /api/operator/accounts` | `?q=&filter=all\|disabled\|deactivated\|pending\|unconfirmed\|due&offset=` | `200 {"accounts": Account[], "total": int}`. `q` matches name or address, since v0.22 also the username or the account ID. v0.13: `Account.status` is `active`, `pending` (registered with mail on, not confirmed yet), `unconfirmed` (registered while mail was off and never confirmed; only while mail is on, else `active`) or `disabled`, and from v0.22 `deactivated` (GEL-287: its owner deactivated it; `disabled` wins); `Account.email_verified: bool`; `filter=unconfirmed` lists every unconfirmed address that is not disabled, pending registrations included. v0.20: `Account.deletion_due_on: "YYYY-MM-DD" \| null`, the day an unused account is deleted while `API_ACCOUNT_RETENTION_DAYS` is set (GEL-183); `filter=due` lists those accounts (none while the setting is off) |
 | `POST /api/operator/accounts/{id}/disable` | `{"reason"?: string}` (send `{}` without one) | `200 Account`; the account's sessions, sockets and media tickets end |
 | `POST /api/operator/accounts/{id}/enable` | — | `200 Account` |
 | `POST /api/operator/accounts/{id}/resend-confirmation` (v0.13) | — | `200 Account`; a new confirmation link is mailed. `422 {"mail": "unavailable"}` without account mail; `422 {"account": "stale"}` when the address is confirmed or the account disabled; `429 rate_limited` once the address's 5 confirmation mails an hour are used (no audit row then). Audit `accounts.resend` |
 | `POST /api/operator/accounts/{id}/confirm` (v0.13) | — | `200 Account`; the address counts as confirmed and its open confirmation links are dropped. Only for an account registered while mail was off: `422 {"account": "pending"}` for a pending registration (anyone who registers the address replaces its password, so nobody can vouch for it), `422 {"account": "stale"}` for a disabled unconfirmed account. Audit `accounts.confirm` with `changed` |
+| `POST /api/operator/accounts/{id}/totp/disable` (v0.22) | — | `200 Account` with `two_factor: false`; two-factor sign-in (§2.5) is off, the recovery codes are gone, sessions stay, and the account gets a mail. `422 {"account": "self"}` for the operator's own account. Audit `accounts.totp_off` with `changed` |
 | `POST /api/operator/accounts/{id}/delete` (v0.20) | `{"email", "note", "servers": [{"id", "action": "transfer", "to"} \| {"id", "action": "delete"}]}`; `email` the account's address, `note` 1..=500, one entry per server the account owns | `204`; the account is deleted as by `DELETE /api/me` (§3.4), after each of its servers went to the member `to` or was deleted. `422 {"account": "self"}` for the operator's own account, `403` for another operator's; `422` fields `email: required \| wrong`, `note: required \| too_long \| invalid`, `servers: not_member` (`to` is no member who can sign in); `409 owns_servers` with the servers when `servers` does not name each of them once. A new owner gets a mail. Audit `accounts.delete` |
 | `GET /api/operator/servers` | `?q=&filter=all\|listed\|reported\|blocked&owner=&offset=` | `200 {"servers": ServerAdmin[], "total": int}`; `owner` (v0.20) keeps one account's servers, `422 {"owner": "invalid"}` when it is no id |
 | `POST /api/operator/servers/{id}/delist`, `/relist`, `/block`, `/unblock` | delist `{"reason"?}` (send `{}` without one), block `{"reason"}` (1..=500, required); relist and unblock none | `200 ServerAdmin` |
@@ -820,12 +950,12 @@ Messages, reads, notification settings and attachments of a DM use the channel r
 
 ### 5.3 Friends (v0.11, #563)
 
-`Person`: `{id, name, avatar_url: nullable}`. `FriendList`: `{friends: [{user: Person, since: ts, status?: "o"|"i"}], incoming: [{user: Person, created_at: ts}], outgoing: [{user: Person, created_at: ts}]}`, each newest first. `status` is the friend's presence when online or idle, read when the list is fetched (not live; the web reads the list again every 60 s while it is shown).
+`Person`: `{id, name, username (v0.22), avatar_url: nullable}`. `FriendList`: `{friends: [{user: Person, since: ts, status?: "o"|"i"}], incoming: [{user: Person, created_at: ts}], outgoing: [{user: Person, created_at: ts}]}`, each newest first. `status` is the friend's presence when online or idle, read when the list is fetched (not live; the web reads the list again every 60 s while it is shown).
 
 | Method & path | Request | Success | Errors |
 |---|---|---|---|
 | `GET /api/friends` | — | `200 FriendList` | 401 |
-| `POST /api/friends/requests` | `{user_id}` (someone whose card the caller can see) **or** `{code}` (`K7QX-M2PD`, case and dash optional) | `201 {status: "pending", peer: Person}` for a new request; `200` with `"pending"` when it was pending already, or `"friends"` when the other person had asked the caller (that accepts theirs) | `422` `user_id: required\|invalid\|self`, `code: invalid\|self\|exclusive` (both given), (v0.17) `code: unknown` for a code no account has, of a deleted account or of someone who blocks the caller (before: `404`); `404` `user_id` unknown, deleted or not visible; `409 already_friends`; `409 friend_request_declined` with `retry_after` (1 h after a decline); `409 friend_requests_full` (50 outgoing pending); `429 rate_limited` for code lookups (20 per hour and account) |
+| `POST /api/friends/requests` | `{user_id}` (someone whose card the caller can see) **or** `{code}` (`K7QX-M2PD`, case and dash optional) **or** (v0.22) `{username}`, which may also be a friend code without its dash; the code wins | `201 {status: "pending", peer: Person}` for a new request; `200` with `"pending"` when it was pending already, or `"friends"` when the other person had asked the caller (that accepts theirs) | `422` `user_id: required\|invalid\|self`, `code` and `username: invalid\|self\|exclusive` (more than one given), (v0.17) `code: unknown` (v0.22 also `username: unknown`) for one no account has, of a deleted account or of someone who blocks the caller (before: `404`); `404` `user_id` unknown, deleted or not visible; `409 already_friends`; `409 friend_request_declined` with `retry_after` (1 h after a decline); `409 friend_requests_full` (50 outgoing pending); `429 rate_limited` for code and username lookups (together 20 per hour and account) |
 | `POST /api/friends/requests/{user}/accept` | — | `204`; a pending message request between the two is accepted too | `404` no pending request from `{user}` |
 | `POST /api/friends/requests/{user}/decline` | — | `204`; not silent, the request leaves both lists, and `{user}` may ask again after 1 h | `404` |
 | `DELETE /api/friends/requests/{user}` | — | `204`, the caller withdraws their request. Asking again within 1 h is quiet: no second push | `404` |
@@ -863,7 +993,7 @@ A's sockets get `{"op":"bl"}` (protocol-gateway §3) and read the list and `GET 
 |---|---|---|
 | `id` | uuid | always |
 | `channel_id` | uuid | always |
-| `author` | `{id: uuid, name: string, avatar_url: nullable string}` | always |
+| `author` | `{id: uuid, name: string, avatar_url: nullable string, deleted?: true}` (v0.22, GEL-291: `deleted` only for a deleted account, then `name` is `""`) | always |
 | `content` | string (≤ 2000 chars, may be `""` for GIF/attachment-only) | always |
 | `created_at` | ts | always |
 | `edited_at` | nullable ts | always |
@@ -950,7 +1080,7 @@ Content normalisation (server): `\r\n` and `\r` → `\n`, then trim. Optimistic 
 | `level` | `"all"` \| `"mentions"` \| `"none"` — effective notification level (channel → server → `all`) |
 | `muted` | bool — channel or its server muted now |
 | `muted_until` | nullable ts — null while muted indefinitely or not muted |
-| `suppress_everyone` | bool — the server's setting ignores `@everyone` and `@here` (v0.21, GEL-207); false for a DM or without a server setting. Missing from older servers; read it as `false` |
+| `suppress_everyone` | bool — the server's setting ignores `@everyone` and `@here` (v0.21, GEL-207); false for a DM or without a server setting |
 
 | Method & path | Web fn | Request | Success | Notes |
 |---|---|---|---|---|
@@ -969,7 +1099,7 @@ Moves are pushed to the account's other sockets as a `read` user frame (gateway 
 
 `Setting`: `{scope: "server" | "channel", id: uuid, level: "all"|"mentions"|"none"|null, muted: bool, muted_until: nullable ts, voice: bool, suppress_everyone: bool}`. Only explicit settings are listed (ordered by scope, id); an absent row means inherit (`level: null`, not muted, `voice: false`). The effective level is the channel's, else the server's, else the server's `default_notify_level` (v0.21, GEL-203; before, push used "mentions" in a server of more than 50 members), else (a DM) `"all"`; push, the unread rows' `level` and so badges and notices all follow it. A server's `"all"` is stored like any level: before v0.21 both clients sent it as `null`. `voice` (v0.12, #616, migration 0044) is a server's only: a Web Push when someone joins a voice channel nobody was in. It is missing from servers older than v0.12; read it as `false`.
 
-`suppress_everyone` (v0.21, GEL-207, migration 0084) is a server's only, `false` on a channel row. While set, a message of that server counts as a mention of the user (unread `mention_count`, push, the clients' notices) only when it names them personally: the user is among its `mentions` and its text holds `<@user-id>` (a plain case-insensitive substring check) or it mentions a role the user holds (`mention_roles`) or it answers a message of the user (`reply_to`, GEL-228). A message that reached them only through `@everyone` or `@here` is then an ordinary message: at `"all"` it notifies as one, at `"mentions"` not at all. A row that holds only this switch is kept. Missing from older servers; read it as `false`.
+`suppress_everyone` (v0.21, GEL-207, migration 0084) is a server's only, `false` on a channel row. While set, a message of that server counts as a mention of the user (unread `mention_count`, push, the clients' notices) only when it names them personally: the user is among its `mentions` and its text holds `<@user-id>` (a plain case-insensitive substring check) or it mentions a role the user holds (`mention_roles`) or it answers a message of the user (`reply_to`, GEL-228). A message that reached them only through `@everyone` or `@here` is then an ordinary message: at `"all"` it notifies as one, at `"mentions"` not at all. A row that holds only this switch is kept.
 
 | Method & path | Request | Success | Errors |
 |---|---|---|---|
@@ -983,8 +1113,8 @@ Moves are pushed to the account's other sockets as a `read` user frame (gateway 
 
 | Method & path | Request | Success |
 |---|---|---|
-| `GET /api/notification-privacy` | — | `200 {"hide_content": bool}` |
-| `PUT /api/notification-privacy` | `{"hide_content": bool}` (required; missing → 400) | `200 {"hide_content": bool}` |
+| `GET /api/notification-privacy` | — | `200 {"hide_content": bool, "reactions": "off"\|"dms"\|"all", "live_notices": bool}` (`reactions` GEL-231, `live_notices` GEL-235) |
+| `PUT /api/notification-privacy` | `{"hide_content"?: bool, "reactions"?: "off"\|"dms"\|"all", "live_notices"?: bool}`; a switch left out stays as it is | `200` as `GET` |
 
 ---
 
@@ -1152,6 +1282,12 @@ Set-Cookie: gelabber_csrf=c3…; Path=/; Max-Age=31536000; HttpOnly; SameSite=La
 | GET | /api/auth/mail | yes | 2 |
 | GET | /api/auth/registration | yes (v0.10) | 2 |
 | POST | /api/auth/register, /login, /logout, /password, /verify-email, /password-reset, /password-reset/confirm | yes | 2 |
+| POST | /api/auth/login/mfa, /totp/setup, /totp/confirm, /recovery-codes | yes (v0.22) | 2.5 |
+| DELETE | /api/auth/totp | yes (v0.22) | 2.5 |
+| POST | /api/auth/email, /email/confirm | yes (v0.22) | 2.6 |
+| POST | /api/auth/passkeys/register/start, /api/auth/passkeys/register/finish, /api/auth/passkey/login/start, /api/auth/passkey/login/finish | yes (v0.22) | 2.8 |
+| DELETE | /api/auth/passkeys/{id} | yes (v0.22) | 2.8 |
+| POST | /api/auth/passkey/desktop/exchange | native only (v0.22) | 2.8 |
 | GET, PATCH | /api/me | PATCH only | 3 |
 | GET | /api/users/{id} | yes | 3 |
 | PUT | /api/me/avatar, /api/me/banner | yes | 3 |

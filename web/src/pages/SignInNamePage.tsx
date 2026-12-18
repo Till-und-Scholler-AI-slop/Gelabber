@@ -4,6 +4,7 @@ import { useRef, useState, type FormEvent } from "react";
 
 import { ApiError } from "../api/client.ts";
 import { useLinkToken } from "../auth/mail.ts";
+import { consentBody, validateAge } from "../auth/consent.ts";
 import { completeNameStep, isDeadToken } from "../auth/nameStep.ts";
 import {
   NAME_MAX,
@@ -16,19 +17,24 @@ import { oidcPending } from "../auth/session.ts";
 import type { OidcPending } from "../auth/types.ts";
 import { useFocusOnMount } from "../auth/useFocusOnMount.ts";
 import { useFormErrors } from "../auth/useFormErrors.ts";
+import { useRegistrationConsent } from "../auth/useRegistrationConsent.ts";
+import { validateUsername } from "../auth/username.ts";
+import { useSuggestedUsername } from "../auth/useSuggestedUsername.ts";
 import { Field } from "../components/Field.tsx";
 import { FormError } from "../components/FormError.tsx";
 import { LoadError } from "../components/LoadError.tsx";
+import { RegistrationConsent } from "../components/RegistrationConsent.tsx";
 import { SubmitButton } from "../components/SubmitButton.tsx";
 import { SkeletonCard } from "../components/ui/Skeleton.tsx";
+import { UsernameField } from "../components/UsernameField.tsx";
 import { T, useT } from "../i18n/catalog.ts";
 import { auth } from "../i18n/catalogs/auth.ts";
 
 /**
  * The last step of a first sign-in through a provider: the new account's
- * display name. The provider's callback sends the browser here with the
- * step's token in the fragment; the account exists only after "Konto
- * anlegen", and then this tab is signed in.
+ * display name and username. The provider's callback sends the browser here
+ * with the step's token in the fragment; the account exists only after
+ * "Konto anlegen", and then this tab is signed in.
  */
 export function SignInNamePage() {
   const token = useLinkToken();
@@ -71,27 +77,42 @@ function SignInNameHeading() {
 function NameForm({ token, pending }: { token: string; pending: OidcPending }) {
   const t = useT(auth);
   const navigate = useNavigate();
-  const [name, setName] = useState(pending.name ?? "");
+  const { name, setName, username, setUsername } = useSuggestedUsername(
+    pending.name ?? "",
+  );
   const [deadLink, setDeadLink] = useState(false);
+  const { consent, setAgeConfirmed, refused } = useRegistrationConsent();
   const form = useRef<HTMLFormElement>(null);
   const { errors, clearField, setFields, fromError, cooldown } =
     useFormErrors(form);
 
   const mutation = useMutation({
-    mutationFn: () => completeNameStep(token, name),
+    mutationFn: () =>
+      completeNameStep(token, name, username, consentBody(consent)),
     onSuccess: (outcome) => {
       if (outcome.kind === "signed_in")
         void navigate({ href: outcome.href, replace: true });
       else if (outcome.kind === "dead") setDeadLink(true);
-      else fromError(outcome.error);
+      else {
+        refused(outcome.error);
+        fromError(outcome.error);
+      }
     },
   });
 
   const onSubmit = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
-    const code = validateName(name);
-    if (code) {
-      setFields({ name: fieldMessage("name", code) });
+    const fields: Record<string, string> = {};
+    const checks = [
+      ["name", validateName(name)],
+      ["username", validateUsername(username)],
+      ["age_confirmed", validateAge(consent)],
+    ] as const;
+    for (const [field, code] of checks) {
+      if (code) fields[field] = fieldMessage(field, code);
+    }
+    if (Object.keys(fields).length > 0) {
+      setFields(fields);
       return;
     }
     mutation.mutate();
@@ -126,6 +147,23 @@ function NameForm({ token, pending }: { token: string; pending: OidcPending }) {
           }}
           error={errors.fields.name}
           hint={t("register.nameHint")}
+        />
+        <UsernameField
+          value={username}
+          onChange={(value) => {
+            setUsername(value);
+            clearField("username");
+          }}
+          error={errors.fields.username}
+          hint={t("register.usernameHint")}
+        />
+        <RegistrationConsent
+          consent={consent}
+          onAgeConfirmed={(confirmed) => {
+            setAgeConfirmed(confirmed);
+            clearField("age_confirmed");
+          }}
+          error={errors.fields.age_confirmed}
         />
         <FormError message={errors.form} reference={errors.reference} />
         <SubmitButton

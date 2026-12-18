@@ -6,19 +6,23 @@ import { create } from "zustand";
 
 import {
   api,
+  ApiError,
   setCsrfToken,
   setSessionScope,
   setSessionSink,
   setSessionReconciler,
-  sharedAccountDeleted,
+  sharedAccountEnd,
   synchronizeSharedSession,
+  type AccountEnd,
   type SessionSinkOptions,
 } from "../api/client.ts";
-import { isUser, whole } from "../api/wire.ts";
+import { isUser, malformed, whole } from "../api/wire.ts";
 import { translate } from "../i18n/catalog.ts";
 import { auth } from "../i18n/catalogs/auth.ts";
 import { currentLocale } from "../i18n/locale.ts";
 import { syncPush } from "../pwa/push.ts";
+import type { ConsentBody } from "./consent.ts";
+import { forgetAccountHere, rememberAccountHere } from "./accountsHere.ts";
 import { releaseUserScope } from "./release.ts";
 import {
   invalidateSessionRequests,
@@ -27,7 +31,19 @@ import {
   takeStamp,
 } from "./scope.ts";
 import { useSession } from "./store.ts";
+import { asksForCode } from "./codeStep.ts";
+import type { DesktopHandoff } from "./desktopHandoff.ts";
+import type { DeviceSignInPoll } from "./deviceSignIn.ts";
+import {
+  createPasskey,
+  getPasskey,
+  type CreationOptionsJSON,
+  type RegistrationJSON,
+  type RequestOptionsJSON,
+} from "./passkeys.ts";
 import type {
+  AuthenticatorSetup,
+  CodeRequired,
   LogoutResponse,
   OidcCompleteResponse,
   OidcPending,
@@ -35,6 +51,8 @@ import type {
   ProfilePatch,
   SessionResponse,
   SignInMethods,
+  SignInResult,
+  StepUp,
   User,
 } from "./types.ts";
 
@@ -128,7 +146,7 @@ export function loggedOutOnPurpose(): boolean {
 /** Why the server ended a session, as the gateway's close frame says
  * (GEL-83, `docs/native/protocol-gateway.md` §1.5). */
 export type SessionEndReason =
-  "expired" | "signed_out" | "password_changed" | "disabled" | "deleted";
+  "expired" | "signed_out" | "password_changed" | "disabled" | AccountEnd;
 
 export function isSessionEndReason(value: unknown): value is SessionEndReason {
   return (
@@ -136,7 +154,8 @@ export function isSessionEndReason(value: unknown): value is SessionEndReason {
     value === "signed_out" ||
     value === "password_changed" ||
     value === "disabled" ||
-    value === "deleted"
+    value === "deleted" ||
+    value === "deactivated"
   );
 }
 
@@ -161,16 +180,17 @@ export function sessionEndReason(): SessionEndReason | null {
   return endReason;
 }
 
-let deletedHere = false;
+let endedHere: AccountEnd | null = null;
 
-/** Whether this tab's own account deletion ended the session (#519). */
-export function accountDeletedHere(): boolean {
-  return deletedHere;
+/** How this tab's own deletion (#519) or deactivation (GEL-287) of the
+ * account ended the session, if it did. */
+export function accountEndedHere(): AccountEnd | null {
+  return endedHere;
 }
 
-/** Whether another tab of this browser deleted the account (#519). */
-export function accountDeletedElsewhere(): boolean {
-  return sharedAccountDeleted();
+/** How another tab of this browser ended the account, if it did. */
+export function accountEndedElsewhere(): AccountEnd | null {
+  return sharedAccountEnd();
 }
 
 /**
@@ -187,7 +207,7 @@ function applySession(
   const nextId = user?.id ?? null;
   if (user) {
     loggedOutHere = false;
-    deletedHere = false;
+    endedHere = null;
     endReason = null;
   }
   stopSessionRetry();
@@ -320,14 +340,24 @@ function finishAuthIntent(intent: number): void {
   synchronizeSharedSession();
 }
 
-async function signIn(path: string, body: unknown): Promise<User | null> {
-  return (await signInSession<SessionResponse>(path, body)).user;
+/** Says that this client knows the code step of an account with two-factor
+ * sign-in (GEL-258); remove in v0.24. */
+const KNOWS_CODE_STEP = { mfa: true } as const;
+
+async function signIn(path: string, body: object): Promise<SignInResult> {
+  const answer = await signInSession<SignInAnswer>(path, {
+    ...body,
+    ...KNOWS_CODE_STEP,
+  });
+  return asksForCode(answer) ? answer : answer.user;
 }
 
+type SignInAnswer = (SessionResponse & { user: User }) | CodeRequired;
+
 /** `signIn` with the whole answer, for routes that say more than the user. */
-async function signInSession<T extends SessionResponse>(
+async function signInSession<T extends SessionResponse | CodeRequired>(
   path: string,
-  body: unknown,
+  body: object,
 ): Promise<T> {
   const intent = startAuthIntent();
   useSessionProblems.setState({ bootstrap: null });
@@ -339,12 +369,26 @@ async function signInSession<T extends SessionResponse>(
     });
     if (authIntent !== intent)
       throw new DOMException("The session changed. Try again.", "AbortError");
-    failedLogoutUserId = null;
-    useSessionProblems.setState({ logout: null });
+    if (!asksForCode(session)) {
+      failedLogoutUserId = null;
+      useSessionProblems.setState({ logout: null });
+    }
     return session;
   } finally {
     finishAuthIntent(intent);
   }
+}
+
+/**
+ * Asks a sign-in to restore the account if its owner deactivated it
+ * (GEL-287); without it such an account is refused with
+ * `account_deactivated` and stays as it is.
+ */
+export type Restore = { restore?: boolean };
+
+/** The body field for `Restore`: sent only when asked for. */
+function restoreField({ restore }: Restore): { restore?: true } {
+  return restore ? { restore: true } : {};
 }
 
 /**
@@ -355,33 +399,138 @@ async function signInSession<T extends SessionResponse>(
 export async function login(
   email: string,
   password: string,
-  { resendConfirmation = true }: { resendConfirmation?: boolean } = {},
-): Promise<User> {
-  return (await signIn("/auth/login", {
+  {
+    resendConfirmation = true,
+    ...restore
+  }: { resendConfirmation?: boolean } & Restore = {},
+): Promise<SignInResult> {
+  return signIn("/auth/login", {
     email,
     password,
     resend_confirmation: resendConfirmation,
-  })) as User;
+    ...restoreField(restore),
+  });
+}
+
+/**
+ * The code step of an account with two-factor sign-in (GEL-258): a code of
+ * the authenticator app, or a recovery code, for the `ticket` the sign-in
+ * answered. A ticket that is used or expired is refused with
+ * `token_invalid`.
+ */
+export async function signInWithCode(
+  ticket: string,
+  code: string,
+): Promise<User> {
+  const session = await signInSession<SessionResponse & { user: User }>(
+    "/auth/login/mfa",
+    { ticket, code },
+  );
+  return session.user;
+}
+
+/** A passkey ceremony the server started; `ceremony` finishes it once. */
+type Ceremony<Options> = { ceremony: string; options: Options };
+
+/** The prompt for a passkey sign-in: any passkey of this site, or with the
+ * two-factor `ticket` one of that account's (GEL-262). */
+async function promptPasskey(ticket: string | undefined) {
+  const started = await api<Ceremony<RequestOptionsJSON>>(
+    "/auth/passkey/login/start",
+    { method: "POST", body: ticket ? { ticket } : {} },
+  );
+  const credential = await getPasskey(started.options);
+  return { ceremony: started.ceremony, credential };
+}
+
+/**
+ * Signs in with a passkey (GEL-262), with nothing typed. With the `ticket`
+ * of the code step it stands in for the code. Either way the passkey counts
+ * as both factors. A closed prompt throws `PasskeyPromptError`. An account
+ * its owner deactivated is refused as `account_deactivated` unless
+ * `restore` (GEL-287).
+ */
+export async function signInWithPasskey(
+  ticket?: string,
+  { restore = false }: { restore?: boolean } = {},
+): Promise<User> {
+  const signed = await promptPasskey(ticket);
+  const session = await signInSession<SessionResponse & { user: User }>(
+    "/auth/passkey/login/finish",
+    {
+      ...signed,
+      ...(ticket ? { ticket } : {}),
+      ...(restore ? { restore } : {}),
+    },
+  );
+  return session.user;
+}
+
+/**
+ * Asks whether a signed-in device approved this one (GEL-266). Once it did,
+ * this tab is signed in, as after a password; `"expired"` when the code no
+ * longer works, so the caller shows a new one.
+ */
+export async function pollDeviceSignIn(
+  secret: string,
+): Promise<DeviceSignInPoll> {
+  let answer:
+    | { result: "pending" }
+    | (SessionResponse & { result: "signed_in"; user: User });
+  try {
+    answer = await api("/auth/device-sign-in/poll", {
+      method: "POST",
+      body: { secret },
+    });
+  } catch (error) {
+    if (error instanceof ApiError && error.code === "token_invalid")
+      return "expired";
+    throw error;
+  }
+  if (answer.result !== "signed_in") return "pending";
+  failedLogoutUserId = null;
+  useSessionProblems.setState({ logout: null });
+  return answer.user;
+}
+
+/**
+ * A passkey sign-in for the desktop app (GEL-262): this browser stays as it
+ * is, and the answer is the app's own address to go on to.
+ */
+export async function signInForDesktop(
+  desktop: DesktopHandoff,
+): Promise<string> {
+  const signed = await promptPasskey(undefined);
+  const answer = await api<{ redirect: string }>("/auth/passkey/login/finish", {
+    method: "POST",
+    body: { ...signed, desktop },
+  });
+  return answer.redirect;
 }
 
 /**
  * Signs the new account in, or resolves to `null` when the server mails a
  * confirmation link first (account mail on); the tab stays signed out then.
  */
-export function register(
+export async function register(
   email: string,
   password: string,
   name: string,
-  codes: AdmissionCodes = {},
+  username: string,
+  codes: AdmissionCodes,
+  consent: ConsentBody,
 ): Promise<User | null> {
   // The new account keeps the language this device shows.
-  return signIn("/auth/register", {
+  const session = await signInSession<SessionResponse>("/auth/register", {
     email,
     password,
     name,
+    username,
     locale: currentLocale(),
     ...codes,
+    ...consent,
   });
+  return session.user;
 }
 
 /** What admits a new account on an invitation-only instance: a beta
@@ -395,24 +544,39 @@ export type AdmissionCodes = { invitation?: string; server_invite?: string };
 export async function verifyEmail(
   token: string,
   password: string,
-): Promise<User> {
-  return (await signIn("/auth/verify-email", { token, password })) as User;
+  restore: Restore = {},
+): Promise<SignInResult> {
+  return signIn("/auth/verify-email", {
+    token,
+    password,
+    ...restoreField(restore),
+  });
 }
 
 /**
  * Sets a new password through a mailed reset link. Every session of the
- * account ends; this tab is signed in with a fresh one. `providersRemoved`
+ * account ends; this tab is signed in with a fresh one, or `signedIn` asks
+ * for a code first. `providersRemoved`
  * counts the provider sign-ins the reset dropped because they did not
  * belong to the confirmed address.
  */
 export async function resetPassword(
   token: string,
   password: string,
-): Promise<{ user: User; providersRemoved: number }> {
-  const session = await signInSession<
-    SessionResponse & { user: User; providers_removed: number }
-  >("/auth/password-reset/confirm", { token, password });
-  return { user: session.user, providersRemoved: session.providers_removed };
+  restore: Restore = {},
+): Promise<{ signedIn: SignInResult; providersRemoved: number }> {
+  const answer = await signInSession<
+    SignInAnswer & { providers_removed: number }
+  >("/auth/password-reset/confirm", {
+    token,
+    password,
+    ...restoreField(restore),
+    ...KNOWS_CODE_STEP,
+  });
+  return {
+    signedIn: asksForCode(answer) ? answer : answer.user,
+    providersRemoved: answer.providers_removed,
+  };
 }
 
 /**
@@ -434,15 +598,28 @@ export async function requestPasswordReset(email: string): Promise<void> {
   });
 }
 
-/** Optimistically release the current account, then revoke its cookie. */
-export async function logout(): Promise<void> {
+/** Optimistically release the current account, then revoke its cookie.
+ * The other accounts signed in here stay (GEL-281). */
+export function logout(): Promise<void> {
+  return endSession("/auth/logout");
+}
+
+/** "Sign out of all accounts" (GEL-281): every account signed in on this
+ * browser, as `logout` does it for the one in use. */
+export function logoutAll(): Promise<void> {
+  forgetAccountHere(null);
+  return endSession("/auth/accounts/logout");
+}
+
+async function endSession(path: string): Promise<void> {
   const logoutUserId = useSession.getState().user?.id ?? failedLogoutUserId;
   const intent = startAuthIntent();
   useSessionProblems.setState({ logout: null });
   loggedOutHere = true;
+  if (logoutUserId) forgetAccountHere(logoutUserId);
   applySession(null);
   try {
-    await api<LogoutResponse>("/auth/logout", {
+    await api<LogoutResponse>(path, {
       method: "POST",
       logoutUserId,
       authIntent: () => authIntent === intent,
@@ -460,23 +637,91 @@ export async function logout(): Promise<void> {
   }
 }
 
+/** How the person confirms ending the account: the password, or the
+ * account's address when it has none, and a `code` while two-factor
+ * sign-in is on. */
+export type AccountConfirmation = ({ password: string } | { email: string }) & {
+  code?: string;
+};
+
+/** The account in use is about to wait on this browser: it keeps its
+ * drafts and unsent messages here (accountsHere.ts). */
+function waitsHere(): void {
+  const id = useSession.getState().user?.id;
+  if (id) rememberAccountHere(id);
+}
+
 /**
- * Deletes the account for good (`DELETE /api/me`, #519), confirmed with the
- * password, or with the address for an account without one. Every session
- * ends, this tab's too, as on a logout; a refusal (wrong password, servers
- * still owned) leaves it signed in.
+ * "Add account" (GEL-281): the account in use waits on this browser, signed
+ * in, and the tab is signed out for the next sign-in, which then ends no
+ * session. Refused with `accounts_full` while five accounts are signed in
+ * here; the tab stays as it was then.
  */
-export async function deleteAccount(
-  confirmation: { password: string } | { email: string },
+export async function addAccount(): Promise<void> {
+  waitsHere();
+  const intent = startAuthIntent();
+  useSessionProblems.setState({ logout: null });
+  try {
+    await api<LogoutResponse>("/auth/accounts/add", {
+      method: "POST",
+      authIntent: () => authIntent === intent,
+    });
+    loggedOutHere = true;
+  } finally {
+    finishAuthIntent(intent);
+  }
+}
+
+/**
+ * Switches to `userId`, an account waiting on this browser (GEL-281): the
+ * tab drops what it held of the account in use and loads the other one,
+ * as after a sign-in. Refused with `not_found` when that account is no
+ * longer signed in here.
+ */
+export async function switchAccount(userId: string): Promise<User> {
+  waitsHere();
+  const session = await signInSession<SessionResponse & { user: User }>(
+    "/auth/accounts/switch",
+    { user_id: userId },
+  );
+  return session.user;
+}
+
+/**
+ * How the account ends: deactivated until its next sign-in (GEL-287), or
+ * deleted (#519), its messages staying for others without the name or
+ * deleted with it (GEL-291).
+ */
+export type AccountEnding =
+  { end: "deactivated" } | { end: "deleted"; keepMessages: boolean };
+
+/**
+ * Deletes the account (`DELETE /api/me`, #519; after the operator's grace
+ * period, GEL-291), or deactivates it until its next sign-in
+ * (`POST /api/me/deactivate`, GEL-287). Every session ends, this tab's too,
+ * as on a logout; a refusal (wrong password, servers still owned) leaves it
+ * signed in.
+ */
+export async function endAccount(
+  ending: AccountEnding,
+  confirmation: AccountConfirmation,
 ): Promise<void> {
-  const before = { loggedOutHere, deletedHere };
+  const before = { loggedOutHere, endedHere };
   // Set before the answer flips the store, so the guards see why.
   loggedOutHere = true;
-  deletedHere = true;
+  endedHere = ending.end;
   try {
-    await api<LogoutResponse>("/me", { method: "DELETE", body: confirmation });
+    await api<LogoutResponse>(
+      ending.end === "deleted" ? "/me" : "/me/deactivate",
+      ending.end === "deleted"
+        ? {
+            method: "DELETE",
+            body: { ...confirmation, keep_messages: ending.keepMessages },
+          }
+        : { method: "POST", body: confirmation },
+    );
   } catch (error) {
-    ({ loggedOutHere, deletedHere } = before);
+    ({ loggedOutHere, endedHere } = before);
     throw error;
   }
 }
@@ -484,14 +729,16 @@ export async function deleteAccount(
 /**
  * Sets a new password. The server ends every session of the account and
  * answers with a fresh one for this browser; the account and its caches stay.
+ * `code` is asked for while two-factor sign-in is on.
  */
 export async function changePassword(
   currentPassword: string,
   password: string,
+  code?: string,
 ): Promise<User> {
   const session = await api<SessionResponse>("/auth/password", {
     method: "POST",
-    body: { current_password: currentPassword, password },
+    body: { current_password: currentPassword, password, code },
   });
   // Ending the old sessions dropped this browser's push subscription too.
   void syncPush().catch(() => {
@@ -505,15 +752,64 @@ export async function changePassword(
  * provider. Like `changePassword`, every other session ends. The API wants
  * a recent sign-in for this (`reauth_required`).
  */
-export async function setPassword(password: string): Promise<User> {
+export async function setPassword(
+  password: string,
+  code?: string,
+): Promise<User> {
   const session = await api<SessionResponse>("/auth/password", {
     method: "POST",
-    body: { password },
+    body: { password, code },
   });
   void syncPush().catch(() => {
     // Push is extra; the next start subscribes again.
   });
   return session.user as User;
+}
+
+/**
+ * What `POST /api/auth/email` did (GEL-273): with account mail a link went
+ * to the new address, which counts only once it is opened; without, the
+ * address changed at once.
+ */
+export type EmailChange = { kind: "sent" } | { kind: "changed"; user: User };
+
+/**
+ * Asks to move the account to `email`, confirmed with the current password
+ * (none for an account without one; the API then wants a recent sign-in)
+ * and a `code` while two-factor sign-in is on. Sessions stay; a change
+ * made at once replaces the account in the store.
+ */
+export async function changeEmail(
+  email: string,
+  currentPassword: string | undefined,
+  code?: string,
+): Promise<EmailChange> {
+  const stamp = takeStamp();
+  const answer = await api<{ user?: unknown }>("/auth/email", {
+    method: "POST",
+    body: { email, current_password: currentPassword, code },
+  });
+  if (answer.user === undefined) return { kind: "sent" };
+  const user = whole(answer.user, isUser, "account");
+  if (stampHolds(stamp) && user.id === stamp.userId) {
+    useSession.setState({ status: "authenticated", user });
+  }
+  return { kind: "changed", user };
+}
+
+/**
+ * Opens the link `changeEmail` mailed to the new address; resolves to that
+ * address. Works signed in or not; a signed-in tab asks for its account
+ * again, which may be the one that changed.
+ */
+export async function confirmEmailChange(token: string): Promise<string> {
+  const answer = await api<{ email?: unknown }>("/auth/email/confirm", {
+    method: "POST",
+    body: { token },
+  });
+  if (typeof answer.email !== "string") throw malformed("address", answer);
+  void checkSession();
+  return answer.email;
 }
 
 /** How long `startOidc` stays busy after leaving, should the page stay. */
@@ -535,9 +831,12 @@ export async function startOidc(
     redirect?: string | undefined;
     currentPassword?: string | undefined;
     invitation?: string | undefined;
-  },
+  } & Restore,
 ): Promise<void> {
-  const body: OidcStartBody = { purpose: options.purpose };
+  const body: OidcStartBody = {
+    purpose: options.purpose,
+    ...restoreField(options),
+  };
   if (options.redirect) body.redirect = options.redirect;
   if (options.currentPassword !== undefined)
     body.current_password = options.currentPassword;
@@ -580,12 +879,17 @@ export function oidcPending(
 export function completeOidc(
   token: string,
   name: string,
+  username: string,
+  consent: ConsentBody,
 ): Promise<OidcCompleteResponse> {
   // The new account keeps the language this device shows.
   return signInSession<OidcCompleteResponse>("/auth/oidc/complete", {
     token,
     name,
+    username,
     locale: currentLocale(),
+    ...KNOWS_CODE_STEP,
+    ...consent,
   });
 }
 
@@ -602,8 +906,83 @@ export function disconnectProvider(provider: string): Promise<SignInMethods> {
 }
 
 /**
+ * Starts setting up two-factor sign-in (GEL-258). Nothing is on until
+ * `confirmAuthenticator`, and a second call starts over. An account without
+ * a password needs a recent sign-in instead (`reauth_required`).
+ */
+export function setUpAuthenticator(
+  currentPassword?: string,
+): Promise<AuthenticatorSetup> {
+  return api<AuthenticatorSetup>("/auth/totp/setup", {
+    method: "POST",
+    body: { current_password: currentPassword },
+  });
+}
+
+/** Turns two-factor sign-in on with a code of the app, and answers the
+ * recovery codes. The server shows them only this once. */
+export async function confirmAuthenticator(code: string): Promise<string[]> {
+  const answer = await api<{ recovery_codes: string[] }>("/auth/totp/confirm", {
+    method: "POST",
+    body: { code },
+  });
+  return answer.recovery_codes;
+}
+
+/** Replaces the recovery codes; the old ones stop working. */
+export async function newRecoveryCodes(code: string): Promise<string[]> {
+  const answer = await api<{ recovery_codes: string[] }>(
+    "/auth/recovery-codes",
+    { method: "POST", body: { code } },
+  );
+  return answer.recovery_codes;
+}
+
+/** The first half of adding a passkey (GEL-262): the confirmation, then
+ * the browser's prompt. A closed prompt throws `PasskeyPromptError`. */
+export async function createAccountPasskey(
+  stepUp: StepUp,
+): Promise<{ ceremony: string; credential: RegistrationJSON }> {
+  const started = await api<Ceremony<CreationOptionsJSON>>(
+    "/auth/passkeys/register/start",
+    { method: "POST", body: stepUp },
+  );
+  const credential = await createPasskey(started.options);
+  return { ceremony: started.ceremony, credential };
+}
+
+/** The second half: the server keeps the passkey under `name`. A refused
+ * name leaves the ceremony open, so it can be sent again. */
+export function saveAccountPasskey(
+  created: { ceremony: string; credential: RegistrationJSON },
+  name: string,
+): Promise<SignInMethods> {
+  return api<SignInMethods>("/auth/passkeys/register/finish", {
+    method: "POST",
+    body: { ...created, name },
+  });
+}
+
+/** Removes a passkey; the API refuses the account's last way to sign in. */
+export function removePasskey(
+  id: string,
+  stepUp: StepUp,
+): Promise<SignInMethods> {
+  return api<SignInMethods>(`/auth/passkeys/${encodeURIComponent(id)}`, {
+    method: "DELETE",
+    body: stepUp,
+  });
+}
+
+/** Turns two-factor sign-in off; the recovery codes go with it. */
+export function turnOffAuthenticator(code: string): Promise<SignInMethods> {
+  return api<SignInMethods>("/auth/totp", { method: "DELETE", body: { code } });
+}
+
+/**
  * Optimistic: the new name/avatar show up at once; on error the previous
- * user is restored and the error goes back to the form.
+ * user is restored and the error goes back to the form. A username waits for
+ * the server: it may belong to someone else.
  *
  * The user id and generation are captured before the request. Success and
  * rollback both no-op once that stamp is stale, so a slow PATCH from the
@@ -644,7 +1023,11 @@ export async function updateProfile(patch: ProfilePatch): Promise<User> {
   if (previous && stamp) {
     const optional: Partial<User> = {};
     for (const [field, value] of Object.entries(patch)) {
-      if (field !== "name" && typeof value === "string") {
+      if (
+        field !== "name" &&
+        field !== "username" &&
+        typeof value === "string"
+      ) {
         Object.assign(optional, { [field]: value.trim() || null });
       }
     }
@@ -715,7 +1098,7 @@ export function resetSessionForTests(): void {
   activeAuthIntent = null;
   failedLogoutUserId = null;
   loggedOutHere = false;
-  deletedHere = false;
+  endedHere = null;
   endReason = null;
   stopSessionRetry();
   useSessionProblems.setState({

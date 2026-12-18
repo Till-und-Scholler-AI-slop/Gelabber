@@ -29,6 +29,8 @@ const created_at = "2026-11-01T00:00:00Z";
 const me = {
   id: "jonas",
   name: "Jonas",
+  username: "jonas",
+  username_chosen: true,
   email: "jonas@test.invalid",
   locale: "de",
   avatar_url: null,
@@ -54,6 +56,7 @@ const role = (
 const member = (user_id: string, role_ids: string[] = []): Member => ({
   user_id,
   name: user_id,
+  username: user_id.toLowerCase(),
   avatar_url: null,
   joined_at: created_at,
   role: user_id === "lena" ? "owner" : "member",
@@ -72,6 +75,7 @@ const spiele: Channel = {
 const moderation = role("r-mod", "Moderation", 0, ["moderate_members"]);
 const regulars = role("r-reg", "Stammgäste", 1);
 const listItem: Server = {
+  default_notify_level: "all",
   id: "s1",
   name: "Spieleabend",
   owner_id: "lena",

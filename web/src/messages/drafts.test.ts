@@ -6,6 +6,10 @@ import {
   loadDraft,
   saveDraft,
 } from "./drafts.ts";
+import {
+  forgetAccountHere,
+  rememberAccountHere,
+} from "../auth/accountsHere.ts";
 
 const stamped = (text: string, at = Date.now()) => JSON.stringify({ text, at });
 
@@ -72,6 +76,27 @@ describe("account and chat scoped drafts", () => {
     saveDraft("b", "one", { text: "next", files: [] });
     bindDraftAccount(null);
     expect(loadDraft("b", "one")).toEqual({ text: "", files: [] });
+    expect(Object.keys(stored)).toEqual([]);
+  });
+  it("keeps the drafts of an account that waits signed in here (GEL-281)", () => {
+    bindDraftAccount("a");
+    saveDraft("a", "one", { text: "club news", files: [] });
+    rememberAccountHere("a");
+    bindDraftAccount("b");
+    saveDraft("b", "one", { text: "personal", files: [] });
+    rememberAccountHere("b");
+    bindDraftAccount("a");
+    expect(loadDraft("a", "one").text).toBe("club news");
+    // Signing out of b alone drops b's drafts, not a's.
+    forgetAccountHere("b");
+    bindDraftAccount(null);
+    expect(loadDraft("b", "one").text).toBe("");
+    expect(Object.keys(stored).sort()).toEqual([
+      "gelabber:accounts-here",
+      "gelabber:chat-draft:a:one",
+    ]);
+    forgetAccountHere(null);
+    bindDraftAccount(null);
     expect(Object.keys(stored)).toEqual([]);
   });
   it("owns image preview URLs through navigation and releases them on replacement/logout", () => {

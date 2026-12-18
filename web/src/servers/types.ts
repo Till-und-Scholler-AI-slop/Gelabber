@@ -62,9 +62,8 @@ export type Server = {
    * (`activeJoinsPause`). */
   joins_pause: JoinsPause | null;
   /** What members without their own setting for this server get (GEL-203):
-   * push, badges and pop-ups follow it. Absent from a server before v0.21,
-   * which read as "all" (remove in v0.22). */
-  default_notify_level?: ServerNotifyLevel;
+   * push, badges and pop-ups follow it. */
+  default_notify_level: ServerNotifyLevel;
 };
 
 /** The levels a server's default can take (GEL-203). */
@@ -122,6 +121,7 @@ export type Member = Pick<
 > & {
   user_id: string;
   name: string;
+  username: string;
   avatar_url: string | null;
   joined_at: string;
   role: Role;
@@ -130,6 +130,8 @@ export type Member = Pick<
   /** The end of the member's timeout (GEL-113), as on `Server`: sent to
    * moderators for everyone, to anyone else only on their own row. */
   timeout_until?: string | null;
+  /** The member deactivated their account (GEL-287); absent before v0.22. */
+  deactivated?: boolean;
 };
 
 /** The twelve colours a role can show (GEL-323). */

@@ -58,6 +58,7 @@ const channel = (id: string, kind: Channel["kind"]): Channel => ({
   role_ids: [],
 });
 const serverWith = (permissions: Permission[]): ServerDetail => ({
+  default_notify_level: "all",
   id: "s1",
   name: "Spieleabend",
   owner_id: "u1",

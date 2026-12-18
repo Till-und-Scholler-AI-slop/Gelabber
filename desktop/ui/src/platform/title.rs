@@ -48,7 +48,7 @@ pub fn place(route: &Route, state: &State) -> Option<String> {
             .iter()
             .chain(state.dm_requests.iter().flatten())
             .find(|d| d.id == *id)
-            .map(|d| d.peer.name.clone()),
+            .map(|d| d.peer.shown_name().to_owned()),
         Route::OperatorMessages => state
             .operator_messages
             .as_ref()
@@ -181,6 +181,7 @@ mod tests {
         let detail: ServerDetail = serde_json::from_value(json!({
             "id": server, "name": "Lerngruppe", "owner_id": Uuid::from_u128(9),
             "icon_url": null, "created_at": at, "role": "member",
+            "default_notify_level": "all",
             "permissions": [], "member_permissions": [], "blocked": false,
             "categories": [], "members": [], "roles": [],
             "channels": [{

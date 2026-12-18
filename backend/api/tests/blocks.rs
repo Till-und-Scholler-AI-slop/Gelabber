@@ -17,7 +17,7 @@ use tokio_tungstenite::tungstenite::Message;
 use common::ws::{self, connect, within};
 use common::{Client, Response};
 
-const PASSWORD: &str = "password123";
+const PASSWORD: &str = "test-pass-123";
 
 async fn person(state: &AppState, email: &str, name: &str) -> Client {
     let mut client = Client::from_state(state.clone());
@@ -194,8 +194,8 @@ async fn a_thousand_blocks_are_the_most(pool: PgPool) {
     let mut w = world(common::state(pool.clone())).await;
     let ada = w.ada.user_id().to_owned();
     sqlx::query(
-        "WITH made AS (INSERT INTO users (email, name, password_hash) \
-                       SELECT 'b' || n || '@example.com', 'B' || n, 'x' \
+        "WITH made AS (INSERT INTO users (email, name, username, password_hash) \
+                       SELECT 'b' || n || '@example.com', 'B' || n, 'b_' || n, 'x' \
                        FROM generate_series(1, 1000) n RETURNING id) \
          INSERT INTO user_blocks (blocker_id, blocked_id) SELECT $1::uuid, id FROM made",
     )
@@ -938,7 +938,10 @@ async fn mentions_from_someone_blocked_do_not_count(pool: PgPool) {
 
 #[sqlx::test]
 async fn account_deletion_takes_its_blocks_both_ways(pool: PgPool) {
-    let mut w = world(common::state(pool.clone())).await;
+    // Without a grace period (GEL-291): phase one runs at once.
+    let mut state = common::state(pool.clone());
+    state.account_deletion_grace_days = 0;
+    let mut w = world(state).await;
     let bob = w.bob.user_id().to_owned();
     let ada = w.ada.user_id().to_owned();
     block(&mut w.ada, &bob).await;

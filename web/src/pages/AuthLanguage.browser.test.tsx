@@ -27,10 +27,14 @@ import {
 } from "../i18n/locale.ts";
 import { AuthFrame } from "./AuthLayout.tsx";
 
+const NO_CONSENT = { accept_terms: false, age_confirmed: false };
+
 const lena: User = {
   id: "u1",
   email: "lena@example.com",
   name: "Lena",
+  username: "lena",
+  username_chosen: true,
   avatar_url: null,
   created_at: "2026-01-01T00:00:00Z",
   locale: "de",
@@ -117,7 +121,14 @@ describe("the language switch before sign-in", () => {
       .toHaveAttribute("aria-pressed", "true");
 
     api.mockResolvedValue({ user: { ...lena, locale: "en" }, csrf_token: "c" });
-    await register("lena@example.com", "password123", "Lena");
+    await register(
+      "lena@example.com",
+      "password123",
+      "Lena",
+      "lena",
+      {},
+      NO_CONSENT,
+    );
 
     expect(api).toHaveBeenCalledWith(
       "/auth/register",

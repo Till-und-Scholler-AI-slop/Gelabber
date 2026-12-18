@@ -8,6 +8,7 @@ const created_at = "2026-09-13T00:00:00Z";
 const member = (user_id: string, name: string) =>
   ({ user_id, name, avatar_url: null }) as Member;
 const server = (id: string, name: string, members: Member[]): ServerDetail => ({
+  default_notify_level: "all",
   id,
   name,
   owner_id: "me",
@@ -57,6 +58,16 @@ describe("new message candidates", () => {
     expect(people[1]?.dmId).toBeNull();
   });
 
+  it("leaves out a conversation whose peer deleted their account (GEL-291)", () => {
+    const deleted: DirectMessage = {
+      ...dm("d2", "u-gone"),
+      peer: { id: "u-gone", name: "", avatar_url: null, deleted: true },
+    };
+    const people = dmCandidates(details, [deleted, dm("d1", "u-zoe")], "me");
+    expect(people.map((person) => person.id)).not.toContain("u-gone");
+    expect(people[0]?.dmId).toBe("d1");
+  });
+
   it("filters by name, best match first", () => {
     const people = dmCandidates(details, [], "me");
     expect(filterCandidates(people, "").map((p) => p.name)).toEqual([
@@ -73,7 +84,12 @@ describe("new message candidates", () => {
 });
 
 describe("new message candidates with friends (#563)", () => {
-  const friend = (id: string, name: string) => ({ id, name, avatar_url: null });
+  const friend = (id: string, name: string) => ({
+    id,
+    name,
+    username: name.toLowerCase(),
+    avatar_url: null,
+  });
 
   it("offers friends without a shared server before server members", () => {
     const people = dmCandidates(details, [], "me", [friend("u-ida", "Ida")]);

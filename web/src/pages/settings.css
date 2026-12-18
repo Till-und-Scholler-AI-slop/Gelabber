@@ -894,6 +894,11 @@
   font: var(--lr-type-ui);
   font-weight: 600;
 }
+.settings-action-row__buttons {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
 /* The 20px tag must not make its row taller than a row without one. */
 .settings-action-row__title .ui-badge {
   margin-block: -2px;
@@ -907,6 +912,42 @@
 }
 .settings-signin-reauth {
   margin-top: 10px;
+}
+/* Authenticator-App: the QR code, its key for typing, and the recovery
+   codes in two columns (GEL-258). */
+.qr-code {
+  display: block;
+  width: 200px;
+  max-width: 100%;
+  margin-inline: auto;
+  border-radius: var(--lr-radius-md);
+}
+.two-factor-key {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 12px;
+}
+.two-factor-key .settings-hint {
+  flex-basis: 100%;
+}
+.two-factor-key code {
+  flex: 1 1 16rem;
+  overflow-wrap: anywhere;
+  user-select: all;
+}
+.recovery-codes {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(10.5rem, 1fr));
+  gap: 6px 16px;
+  margin: 0;
+  padding: 12px;
+  border-radius: var(--lr-radius-md);
+  background: var(--lr-surface);
+  list-style: none;
+}
+.recovery-codes:focus {
+  outline: none;
 }
 .settings-dialog-actions {
   display: flex;
@@ -995,4 +1036,43 @@
   margin-right: auto;
   font: var(--lr-type-ui);
   font-weight: 600;
+}
+
+/* Sicherheit: "Angemeldet als l•••@…", Anzeigen and E-Mail ändern (GEL-273). */
+.settings-email {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 8px;
+}
+/* In line with the buttons of the rows below. */
+.settings-email-change {
+  margin-left: auto;
+}
+.settings-email-check {
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+/* "Gerät anmelden" (GEL-266): the device that waits, in the size of a title,
+   the question under it, and the camera's picture while scanning. */
+.approve-device__device {
+  font: var(--lr-type-title-sm);
+  overflow-wrap: anywhere;
+}
+.approve-device__question {
+  margin-top: -12px;
+  font: var(--lr-type-body);
+}
+.approve-device__scanner {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.approve-device__camera {
+  width: 100%;
+  max-height: 320px;
+  border-radius: var(--lr-radius-md);
+  background: var(--lr-surface);
+  object-fit: cover;
 }

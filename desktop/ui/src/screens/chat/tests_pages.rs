@@ -638,6 +638,7 @@ fn the_editors_emoji_button_opens_the_picker() {
                 "channel_id": ALLGEMEIN, "server_id": HOME, "read_message_id": null,
                 "read_at": null, "read_order": null,
                 "membership_at": "2026-11-01T00:00:00Z", "latest_order": null,
+                "suppress_everyone": false,
                 "unread_count": 0, "mention_count": 0,
             })));
         }
@@ -703,6 +704,7 @@ fn mark_unread_holds_the_lists_own_mark_read() {
                 "read_message_id": format!("00000000-0000-4000-8000-0000000001{read:02}"),
                 "read_at": "2026-11-05T17:00:00Z", "read_order": read,
                 "membership_at": "2026-01-01T00:00:00Z", "latest_order": 3,
+                "suppress_everyone": false,
                 "unread_count": 3 - read, "mention_count": 0,
             }))
         };
@@ -1136,6 +1138,7 @@ fn long_history_routes(
             "channel_id": ALLGEMEIN, "server_id": HOME,
             "read_message_id": id(30), "read_at": time(30), "read_order": 30,
             "membership_at": "2026-01-01T00:00:00Z", "latest_order": 120,
+            "suppress_everyone": false,
             "unread_count": 90, "mention_count": 0,
         }]))),
         _ => workspace(method, path),
@@ -2198,4 +2201,84 @@ fn the_start_of_a_limited_channel_says_whom_it_is_for() {
         h.query_by_role_and_label(Role::Heading, "Zu Wohnzimmer einladen")
             .is_some()
     });
+}
+
+/// GEL-291: a DM whose other person deleted their account stays readable:
+/// their messages, and replies to them, read "Gelöschtes Konto", the list
+/// and the header name them so, the header opens no profile, and a note
+/// takes the composer's place.
+#[test]
+fn a_dm_with_a_deleted_account_stays_readable() {
+    use crate::app::testkit::LENA;
+    use egui::accesskit::Role;
+    use egui_kittest::kittest::NodeT;
+    let _config = TempConfig::new("dm-peer-deleted");
+    const GONE: &str = "00000000-0000-4000-8000-00000000007c";
+    let gone = json!({"id": GONE, "name": "", "avatar_url": null, "deleted": true});
+    let dm = json!({
+        "id": DM, "kind": "dm", "created_at": "2026-01-01T00:00:00Z", "peer": gone
+    });
+    let messages = json!([
+        {
+            "id": "00000000-0000-4000-8000-000000000101", "channel_id": DM,
+            "author": gone, "content": "Bis bald",
+            "created_at": "2026-11-05T16:01:00Z", "edited_at": null,
+            "revision": 0, "created_order": 1
+        },
+        {
+            "id": "00000000-0000-4000-8000-000000000102", "channel_id": DM,
+            "author": {"id": LENA, "name": "Lena", "avatar_url": null},
+            "content": "Mach's gut",
+            "created_at": "2026-11-05T16:02:00Z", "edited_at": null,
+            "revision": 0, "created_order": 2,
+            "reply": {
+                "id": "00000000-0000-4000-8000-000000000101", "deleted": false,
+                "author": {"id": GONE, "name": "", "deleted": true}, "excerpt": "Bis bald"
+            }
+        }
+    ]);
+    let api = FakeApi::start(true, move |method, path, _| match (method, path) {
+        ("GET", "/dms") => Some(Reply::json(json!([dm]))),
+        ("GET", p) if p == format!("/dms/{DM}") => Some(Reply::json(dm.clone())),
+        ("GET", p) if p == format!("/channels/{DM}/messages") => Some(Reply::json(
+            json!({"messages": messages, "has_more": false}),
+        )),
+        _ => workspace(method, path),
+    });
+    let mut harness = launcher(&api, &format!("/d/{DM}"));
+    let note =
+        "Dieses Konto wurde gelöscht. Du kannst die Unterhaltung lesen, aber nicht mehr schreiben.";
+    wait_for_label(&mut harness, note);
+    wait_for(&mut harness, "the messages", |h| {
+        crate::screens::auth::tests::painted(h, "Mach's gut")
+    });
+    // The list's row and the header.
+    harness.get_by_role_and_label(Role::Link, "Gelöschtes Konto");
+    assert!(
+        harness
+            .query_all_by_label("Gelöschtes Konto")
+            .all(|n| n.accesskit_node().role() != Role::Button)
+    );
+    assert!(harness.query_by_label_contains("Profil von").is_none());
+    // No composer to write in.
+    assert!(harness.query_by_label_contains("Nachricht an").is_none());
+    // Each place that names the person says "Gelöschtes Konto".
+    let painted_count = |h: &egui_kittest::Harness<'_, crate::setup::Launcher>| {
+        fn walk(shape: &egui::Shape, n: &mut usize) {
+            match shape {
+                egui::Shape::Text(t) if t.galley.text() == "Gelöschtes Konto" => *n += 1,
+                egui::Shape::Vec(shapes) => shapes.iter().for_each(|s| walk(s, n)),
+                _ => {}
+            }
+        }
+        let mut n = 0;
+        h.output()
+            .shapes
+            .iter()
+            .for_each(|c| walk(&c.shape, &mut n));
+        n
+    };
+    // Header, list row, the conversation's start, the message's author
+    // and the reply's head.
+    assert_eq!(painted_count(&harness), 5);
 }

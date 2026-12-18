@@ -11,6 +11,7 @@ use uuid::Uuid;
 
 use gelabber_shared::ice::{self, IceServer};
 
+use crate::auth::two_factor::key::TotpKey;
 use crate::config::{Config, OperatorContact, RegistrationMode, StartupWarning};
 use crate::gateway::{ConnTable, EventLog, Gateway, VoiceRoster};
 use crate::gifs::Gifs;
@@ -90,6 +91,11 @@ pub struct AppState {
     pub operator_contact: Option<OperatorContact>,
     /// `API_REGISTRATION`.
     pub registration: RegistrationMode,
+    /// `API_TOTP_KEY` (`auth::two_factor`); `None` without it.
+    pub totp_key: Option<TotpKey>,
+    /// The passkeys' relying party at `public_url` (`auth::passkeys`);
+    /// `None` without one.
+    pub webauthn: Option<Arc<webauthn_rs::Webauthn>>,
     /// [`Config::startup_warnings`]: `main` logs them, `GET /api/operator`
     /// shows them.
     pub startup_warnings: Arc<[StartupWarning]>,
@@ -110,6 +116,11 @@ pub struct AppState {
     /// `API_ACCOUNT_RETENTION_DAYS`: unused accounts are deleted after this
     /// many days (`account::retention`); `None` keeps them.
     pub account_retention_days: Option<u32>,
+    /// `API_ACCOUNT_DELETION_GRACE_DAYS`: how long a deleted account can
+    /// still be restored (`account::deletion`); 0 deletes it at once.
+    pub account_deletion_grace_days: u32,
+    /// `API_MIN_AGE`: the age registration asks to confirm.
+    pub min_age: Option<u8>,
     pub(crate) retention_worker_started: Arc<AtomicBool>,
     /// The sweeper of the public feedback form (`feedback::public`).
     pub(crate) feedback_worker_started: Arc<AtomicBool>,
@@ -399,6 +410,11 @@ impl AppState {
             operators: Arc::new(config.operators.clone()),
             operator_contact: config.operator_contact.clone(),
             registration: config.registration,
+            totp_key: config.totp_key.clone(),
+            webauthn: config
+                .public_url
+                .as_ref()
+                .and_then(crate::auth::passkeys::relying_party),
             startup_warnings: config.startup_warnings().into(),
             oidc,
             directory: config.directory,
@@ -409,6 +425,8 @@ impl AppState {
             account_export: Arc::new(tokio::sync::Notify::new()),
             export_worker_started: Arc::new(AtomicBool::new(false)),
             account_retention_days: config.account_retention_days,
+            account_deletion_grace_days: config.account_deletion_grace_days,
+            min_age: config.min_age,
             retention_worker_started: Arc::new(AtomicBool::new(false)),
             feedback_worker_started: Arc::new(AtomicBool::new(false)),
             audit_worker_started: Arc::new(AtomicBool::new(false)),

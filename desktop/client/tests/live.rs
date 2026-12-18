@@ -300,10 +300,7 @@ fn messages_typing_and_presence_arrive_over_the_gateway() {
     assert!(message.nonce.is_some());
 
     // A reply from Lena, a reaction, an edit and a delete, all live. The
-    // reply mentions Jonas, whom it answers (GEL-228). A v0.20 server
-    // ignores `reply_mention` and mentions nobody; it is the one without
-    // `default_notify_level`, as both lines name themselves 0.20.0 until
-    // the release (remove in v0.22).
+    // reply mentions Jonas, whom it answers (GEL-228).
     lena.send_message(
         text,
         "Antwort",
@@ -312,18 +309,10 @@ fn messages_typing_and_presence_arrive_over_the_gateway() {
             mention: true,
         }),
     );
-    let mentioned: &[Uuid] = if lena.with_state(|s| {
-        s.server(server)
-            .is_some_and(|v| v.default_notify_level.is_some())
-    }) {
-        &[jonas_id]
-    } else {
-        &[]
-    };
     wait(&jonas, "reply arrives", |s| {
         s.messages(text).is_some_and(|h| {
             h.messages.iter().any(|m| {
-                m.reply.as_ref().is_some_and(|r| r.id == message.id) && m.mentions == mentioned
+                m.reply.as_ref().is_some_and(|r| r.id == message.id) && m.mentions == [jonas_id]
             })
         })
     });

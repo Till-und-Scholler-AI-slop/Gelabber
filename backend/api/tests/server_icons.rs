@@ -20,7 +20,7 @@ const BIG_PNG: &[u8] = b"\x89PNG\r\n\x1a\n\0\0\0\x0dIHDR\0\0\x02\0\0\0\x02\0\x08
 async fn signed_in(state: &AppState, email: &str, name: &str) -> Client {
     let mut client = Client::from_state(state.clone());
     client.bootstrap().await;
-    let res = client.register(email, "password123", name).await;
+    let res = client.register(email, "test-pass-123", name).await;
     assert_eq!(res.status, StatusCode::CREATED, "{}", res.body);
     client
 }

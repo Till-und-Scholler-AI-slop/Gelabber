@@ -25,12 +25,15 @@ export function useAccountMailStatus(): boolean | undefined {
 }
 
 /**
- * The token of a mailed link (`…#token=<hex>`). The fragment never reaches
- * a server log.
+ * The token of a mailed link (`…#token=<hex>`), or the ticket of the code
+ * step (`…#ticket=<hex>`). The fragment never reaches a server log.
  */
-export function readLinkToken(hash: string): string {
-  const match = /(?:^#|&)token=([0-9a-f]{64})(?:&|$)/i.exec(hash);
-  return match?.[1]?.toLowerCase() ?? "";
+export function readLinkToken(
+  hash: string,
+  name: "token" | "ticket" = "token",
+): string {
+  const value = new URLSearchParams(hash.replace(/^#/, "")).get(name) ?? "";
+  return /^[0-9a-f]{64}$/i.test(value) ? value.toLowerCase() : "";
 }
 
 /** Drops the token from the address bar, so the history does not keep it. */
@@ -44,9 +47,11 @@ export function forgetLinkToken(): void {
 }
 
 /** The link token this page was opened with, read once. */
-export function useLinkToken(): string {
+export function useLinkToken(name?: "token" | "ticket"): string {
   const [token] = useState(() =>
-    typeof window === "undefined" ? "" : readLinkToken(window.location.hash),
+    typeof window === "undefined"
+      ? ""
+      : readLinkToken(window.location.hash, name),
   );
   useEffect(forgetLinkToken, []);
   return token;

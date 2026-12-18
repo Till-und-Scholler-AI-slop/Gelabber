@@ -46,13 +46,13 @@ async fn setup(pool: PgPool) -> World {
     let mut owner = Client::from_state(state(pool.clone()));
     owner.bootstrap().await;
     let res = owner
-        .register("owner@example.com", "password123", "Ada")
+        .register("owner@example.com", "test-pass-123", "Ada")
         .await;
     assert_eq!(res.status, StatusCode::CREATED, "{}", res.body);
     let mut member = Client::from_state(state(pool));
     member.bootstrap().await;
     let res = member
-        .register("member@example.com", "password123", "Bob")
+        .register("member@example.com", "test-pass-123", "Bob")
         .await;
     assert_eq!(res.status, StatusCode::CREATED, "{}", res.body);
     let res = owner
@@ -633,7 +633,9 @@ async fn a_bad_mode_or_duration_is_refused(pool: PgPool) {
 async fn join(pool: &PgPool, owner: &mut Client, server: Uuid) -> Client {
     let mut cem = Client::new(pool.clone());
     cem.bootstrap().await;
-    let res = cem.register("cem@example.com", "password123", "Cem").await;
+    let res = cem
+        .register("cem@example.com", "test-pass-123", "Cem")
+        .await;
     assert_eq!(res.status, StatusCode::CREATED, "{}", res.body);
     let res = owner
         .send(

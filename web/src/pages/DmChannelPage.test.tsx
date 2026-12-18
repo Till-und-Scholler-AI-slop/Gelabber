@@ -34,6 +34,21 @@ vi.mock("../dms/queries.ts", async (importOriginal) => ({
   forgetDm: () => {},
 }));
 
+// The pane is MessagePane's tests'; here, what the conversation hands it.
+vi.mock("../components/MessagePane.tsx", () => ({
+  MessagePane: (props: {
+    title: ReactNode;
+    composer?: ReactNode;
+    canSend: boolean;
+    canReact: boolean;
+  }) => (
+    <div data-can-send={props.canSend} data-can-react={props.canReact}>
+      {props.title}
+      {props.composer ?? <textarea />}
+    </div>
+  ),
+}));
+
 import { DmChannelPage } from "./DmChannelPage.tsx";
 
 const gone = {
@@ -80,5 +95,33 @@ describe("a conversation the API calls gone", () => {
       isError: false,
     };
     expect(renderToStaticMarkup(<DmChannelPage />)).toBe("");
+  });
+});
+
+// GEL-291: a conversation with a deleted account stays readable and takes
+// nothing new.
+describe("a conversation whose peer deleted their account", () => {
+  it("names them „Gelöschtes Konto“, opens no profile and has no composer", () => {
+    const dm = {
+      id: "d1",
+      kind: "dm",
+      created_at: "2026-01-01T00:00:00Z",
+      peer: { id: "u2", name: "", avatar_url: null, deleted: true },
+    };
+    fixture.dm = {
+      data: dm,
+      error: null,
+      isFetching: false,
+      refetch: () => {},
+    };
+    fixture.dms = { data: [dm], isError: false };
+    const html = renderToStaticMarkup(<DmChannelPage />);
+    expect(html).toContain('data-can-send="false" data-can-react="false"');
+    expect(html).toContain("<h1>Gelöschtes Konto</h1>");
+    expect(html).not.toContain('aria-haspopup="dialog"');
+    expect(html).toContain(
+      "Dieses Konto wurde gelöscht. Du kannst die Unterhaltung weiter lesen, aber nichts mehr schreiben.",
+    );
+    expect(html).not.toContain("<textarea");
   });
 });

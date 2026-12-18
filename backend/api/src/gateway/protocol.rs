@@ -1870,12 +1870,13 @@ mod tests {
                         crate::friends::Person {
                             id: Uuid::from_u128(4),
                             name: "Tom".into(),
+                            username: "tom".into(),
                             avatar_url: None,
                         },
                         None,
                     )),
                 },
-                r#"{"op":"fr","n":{"k":"incoming","u":{"id":"00000000-0000-0000-0000-000000000004","name":"Tom","avatar_url":null}}}"#,
+                r#"{"op":"fr","n":{"k":"incoming","u":{"id":"00000000-0000-0000-0000-000000000004","name":"Tom","username":"tom","avatar_url":null}}}"#,
             ),
             (
                 super::UserFrame::MessageRequests { n: None },
@@ -1888,12 +1889,13 @@ mod tests {
                         crate::friends::Person {
                             id: Uuid::from_u128(4),
                             name: "Tom".into(),
+                            username: "tom".into(),
                             avatar_url: Some("/avatars/t.png".into()),
                         },
                         Some(s),
                     )),
                 },
-                r#"{"op":"mr","n":{"k":"accepted","u":{"id":"00000000-0000-0000-0000-000000000004","name":"Tom","avatar_url":"/avatars/t.png"},"c":"00000000-0000-0000-0000-000000000001"}}"#,
+                r#"{"op":"mr","n":{"k":"accepted","u":{"id":"00000000-0000-0000-0000-000000000004","name":"Tom","username":"tom","avatar_url":"/avatars/t.png"},"c":"00000000-0000-0000-0000-000000000001"}}"#,
             ),
             (super::UserFrame::Blocks, r#"{"op":"bl"}"#),
             (super::UserFrame::OperatorCounts, r#"{"op":"oc"}"#),
@@ -1935,6 +1937,7 @@ mod tests {
                 id: Uuid::from_u128(4),
                 name: "Ada".into(),
                 avatar_url: None,
+                deleted: false,
             },
             others: 3,
             excerpt: "hallo zusammen".into(),
@@ -1969,13 +1972,14 @@ mod tests {
         let p = crate::auth::user::ProfileSummary {
             user_id: Uuid::from_u128(1),
             name: "Ada".into(),
+            username: "ada".into(),
             avatar_url: None,
             status_text: Some("Im Urlaub".into()),
             accent_color: Some("#3366ff".into()),
             avatar_decoration: None,
         };
         let frame = super::UserFrame::Profile { p };
-        let wire = r##"{"op":"pf","p":{"user_id":"00000000-0000-0000-0000-000000000001","name":"Ada","avatar_url":null,"status_text":"Im Urlaub","accent_color":"#3366ff","avatar_decoration":null}}"##;
+        let wire = r##"{"op":"pf","p":{"user_id":"00000000-0000-0000-0000-000000000001","name":"Ada","username":"ada","avatar_url":null,"status_text":"Im Urlaub","accent_color":"#3366ff","avatar_decoration":null}}"##;
         let raw = serde_json::to_string(&frame).unwrap();
         assert_eq!(raw, wire);
         assert_eq!(

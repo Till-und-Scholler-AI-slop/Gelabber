@@ -70,11 +70,11 @@ impl Client {
         }
         self.load_dm_requests();
         if accepted {
-            let http = self.http().clone();
+            let this = self.clone();
             self.run(
                 "dms_accepted",
-                async move { http.dms().await },
-                |s, list| s.dms = list,
+                async move { this.read_dms().await },
+                |s, (read, list)| s.show_dms(read, list),
             );
         }
     }
@@ -109,7 +109,7 @@ impl Client {
         );
     }
 
-    /// Sends a friend request by profile or code. Op key `friend_send`;
+    /// Sends a friend request by profile, code or username. Op key `friend_send`;
     /// the toast names the person, or says they are friends now when they
     /// had asked already.
     pub fn send_friend_request(&self, target: FriendTarget) {

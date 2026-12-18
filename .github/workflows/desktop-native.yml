@@ -447,7 +447,7 @@ jobs:
       # the core's, and those of the call crate that start its engine
       # (`media::`); its other tests run side by side (GEL-586). Without
       # core_tests, ci-media runs the call crate's engine tests alone (GEL-559).
-      - name: Loopback call against mediasoup 0.33
+      - name: Loopback call against mediasoup 0.36
         if: inputs.release_tag == ''
         env:
           GELABBER_EXPECT_H264: "1"
@@ -985,7 +985,7 @@ jobs:
       # GELABBER_TEST_SCREEN_MONITOR captures the primary monitor without the
       # picker; where Windows cannot capture, the test fails in CI. A release build
       # makes the call alone, without the tests that measure frame rates.
-      - name: Loopback call against mediasoup 0.33
+      - name: Loopback call against mediasoup 0.36
         id: tests
         if: ${{ !cancelled() && steps.worker.outcome == 'success' }}
         timeout-minutes: 20

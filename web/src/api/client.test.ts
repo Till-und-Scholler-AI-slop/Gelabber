@@ -220,6 +220,8 @@ describe("api client", () => {
           id: "u1",
           email: "u1@example.test",
           name: "U1",
+          username: "u1",
+          username_chosen: true,
           avatar_url: null,
           created_at: "2026-01-01T00:00:00Z",
           locale: "de",
@@ -294,6 +296,19 @@ describe("api client", () => {
       expect(getCsrfToken()).toBe("original");
     },
   );
+
+  it("keeps peer_deleted, so a DM to a deleted account says why (GEL-291)", async () => {
+    install(() =>
+      jsonResponse(409, {
+        error: "peer_deleted",
+        message: "This account was deleted.",
+      }),
+    );
+    await expect(api("/dms/d1")).rejects.toMatchObject({
+      code: "peer_deleted",
+      status: 409,
+    });
+  });
 
   it("turns a fetch failure into a network ApiError", async () => {
     vi.stubGlobal(

@@ -6,6 +6,10 @@ const fixture = vi.hoisted(() => ({
   voice: { status: "idle" },
   leaveVoice: vi.fn(),
   logout: vi.fn(async () => undefined),
+  logoutAll: vi.fn(async () => undefined),
+  switchAccount: vi.fn(async () => undefined),
+  accounts: undefined as
+    { accounts: Record<string, unknown>[]; max: number } | undefined,
   session: {
     user: null as Record<string, unknown> | null,
     operator: false,
@@ -32,12 +36,23 @@ vi.mock("../voice/session.ts", () => ({
 // A server render reads a store's initial state: the session comes from here.
 vi.mock("../auth/session.ts", () => ({
   logout: fixture.logout,
+  logoutAll: fixture.logoutAll,
+  switchAccount: fixture.switchAccount,
+  addAccount: vi.fn(),
   useSession: (select: (state: typeof fixture.session) => unknown) =>
     select(fixture.session),
   useProfileWrites: (select: (state: { pending: number }) => unknown) =>
     select({ pending: 0 }),
   claimProfileWrite: () => null,
   updateProfile: vi.fn(),
+}));
+vi.mock("../auth/accounts.ts", () => ({
+  useAccounts: () => ({ data: fixture.accounts }),
+  useSeveralAccounts: () => (fixture.accounts?.accounts.length ?? 0) > 1,
+}));
+vi.mock("@tanstack/react-query", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@tanstack/react-query")>()),
+  useQueryClient: () => ({ invalidateQueries: () => Promise.resolve() }),
 }));
 vi.mock("../feedback/queries.ts", () => ({
   useFeedbackStatus: () => ({ data: fixture.feedback }),
@@ -79,9 +94,18 @@ vi.mock("@tanstack/react-router", async (importOriginal) => ({
   useNavigate: () => () => Promise.resolve(),
 }));
 
+import { useSession as useAccount } from "../auth/store.ts";
+import type { User } from "../auth/types.ts";
 import { setLocale } from "../i18n/locale.ts";
+import { bindDraftAccount, saveDraft } from "../messages/drafts.ts";
+import {
+  resetPendingMessages,
+  saveAttempt,
+  type SendAttempt,
+} from "../messages/pending.ts";
 import { useConfirm } from "./confirm.ts";
-import { logOut } from "./logout.ts";
+import { resetEditDrafts, setEditDraft } from "./editDrafts.ts";
+import { logOut, switchTo } from "./logout.tsx";
 import { accountStep } from "./accountKeys.ts";
 import { mayReload } from "./reload.ts";
 import { AccountMenu, UserPanel } from "./UserPanel.tsx";
@@ -99,20 +123,77 @@ describe("logging out", () => {
     fixture.voice = { status: "idle" };
     fixture.leaveVoice.mockReset();
     fixture.logout.mockReset();
+    useAccount.setState({ user: lena as User });
   });
-  afterEach(() => useConfirm.setState({ pending: null }));
+  afterEach(() => {
+    useConfirm.setState({ pending: null });
+    resetPendingMessages();
+    resetEditDrafts();
+    bindDraftAccount(null);
+    useAccount.setState({ user: null });
+  });
 
-  it("signs out at once when no call would end", async () => {
-    await expect(logOut()).resolves.toBe(true);
-    expect(useConfirm.getState().pending).toBeNull();
-    expect(fixture.logout).toHaveBeenCalledOnce();
+  const asked = async () => {
+    const result = logOut();
+    const pending = useConfirm.getState().pending;
+    if (pending) useConfirm.getState().answer(pending.id, false);
+    await expect(result).resolves.toBe(false);
+    return pending;
+  };
+  const queued = (): SendAttempt => ({
+    id: "tmp:1",
+    channelId: "c1",
+    stamp: { userId: lena.id, generation: 0 },
+    content: "hallo",
+    files: [],
+    replyMention: true,
+    createdAt: 0,
+    status: "queued",
+    stage: "bind",
+    retry: false,
+    uploadedIds: [],
+    controller: new AbortController(),
+  });
+
+  it("asks with nothing to lose too", async () => {
+    const pending = await asked();
+    expect(pending?.title).toBe("Von Gelabber abmelden?");
+    expect(pending?.message).toBeUndefined();
+    expect(renderToStaticMarkup(pending?.details)).toContain(
+      "Auf diesem Gerät nicht mehr fragen",
+    );
+    expect(fixture.logout).not.toHaveBeenCalled();
+  });
+
+  it("names a message that is not sent yet", async () => {
+    const unsent = "Noch nicht gesendete Nachrichten gehen verloren.";
+    saveAttempt(queued());
+    const pending = await asked();
+    expect(pending?.message).toBe(unsent);
+    // "Nicht mehr fragen" would not apply to this question.
+    expect(pending?.details).toBeUndefined();
+    resetPendingMessages();
+
+    saveDraft(lena.id, "c1", { text: "  ", files: [] });
+    expect((await asked())?.message).toBeUndefined();
+    saveDraft(lena.id, "c1", { text: "angefangen", files: [] });
+    expect((await asked())?.message).toBe(unsent);
+  });
+
+  it("names an open edit and the call along with it", async () => {
+    fixture.voice = { status: "joined" };
+    setEditDraft("c1", "m1", "geändert");
+    expect((await asked())?.message).toBe(
+      "Du verlässt dabei den Sprachkanal. Deine offene Bearbeitung geht verloren.",
+    );
   });
 
   it("asks first during a call, and stays on Abbrechen", async () => {
     fixture.voice = { status: "joined" };
     const result = logOut();
     const pending = useConfirm.getState().pending;
-    expect(pending?.title).toBe("Abmelden und Anruf beenden?");
+    expect(pending?.title).toBe("Von Gelabber abmelden?");
+    expect(pending?.message).toBe("Du verlässt dabei den Sprachkanal.");
     expect(pending?.confirmLabel).toBe("Abmelden");
     useConfirm.getState().answer(pending!.id, false);
     await expect(result).resolves.toBe(false);
@@ -184,6 +265,109 @@ const menuLabels = (markup: string) =>
     ([, label]) => label,
   );
 
+describe("switching accounts (GEL-281)", () => {
+  const account = (id: string, name: string, current = false) => ({
+    id,
+    name,
+    username: name.toLowerCase(),
+    avatar_url: null,
+    avatar_decoration: null,
+    accent_color: null,
+    current,
+    push: current,
+  });
+  beforeEach(() => {
+    fixture.voice = { status: "idle" };
+    fixture.leaveVoice.mockReset();
+    fixture.switchAccount.mockReset();
+    fixture.session = { user: lena, operator: false };
+    useAccount.setState({ user: lena as User });
+  });
+  afterEach(() => {
+    useConfirm.setState({ pending: null });
+    resetEditDrafts();
+    fixture.accounts = undefined;
+    fixture.session = { user: null, operator: false };
+    useAccount.setState({ user: null });
+  });
+
+  it("lists the accounts signed in here, the one in use checked, then Konto hinzufügen", () => {
+    fixture.accounts = {
+      accounts: [account("u1", "Lena", true), account("u2", "Verein")],
+      max: 5,
+    };
+    const markup = menuMarkup();
+    expect(markup).toContain(">Konto wechseln</div>");
+    const rows = [
+      ...markup.matchAll(
+        /role="menuitemradio" aria-checked="(true|false)" class="shell-menu-item account-switch">.*?<span class="shell-menu-label">(.*?)<\/span>/g,
+      ),
+    ].map(([, checked, label]) => [
+      checked,
+      label!.replace(/<small>/g, " | ").replace(/<\/small>/g, ""),
+    ]);
+    expect(rows).toEqual([
+      ["true", "Lena | @lena | Benachrichtigungen auf diesem Gerät"],
+      ["false", "Verein | @verein"],
+    ]);
+    expect(markup).toMatch(
+      /role="menuitem" class="shell-menu-item"><span class="shell-menu-label">Konto hinzufügen<\/span>/,
+    );
+    expect(menuLabels(markup)).toEqual([
+      "Profil bearbeiten",
+      "Abmelden",
+      "Von allen Konten abmelden",
+    ]);
+  });
+
+  it("offers no second sign-out with one account, and no sixth account", () => {
+    fixture.accounts = { accounts: [account("u1", "Lena", true)], max: 5 };
+    expect(menuLabels(menuMarkup())).not.toContain("Von allen Konten abmelden");
+
+    fixture.accounts = {
+      accounts: ["Lena", "A", "B", "C", "D"].map((name, i) =>
+        account(`u${i + 1}`, name, i === 0),
+      ),
+      max: 5,
+    };
+    expect(menuMarkup()).toMatch(
+      /<button type="button" role="menuitem" class="shell-menu-item" disabled="">.*?Konto hinzufügen<small>Höchstens 5 Konten<\/small>/,
+    );
+  });
+
+  it("switches without a question when nothing would end", async () => {
+    await expect(switchTo("u2")).resolves.toBe(true);
+    expect(useConfirm.getState().pending).toBeNull();
+    expect(fixture.switchAccount).toHaveBeenCalledWith("u2");
+  });
+
+  it("asks first during a call, and stays on Abbrechen", async () => {
+    fixture.voice = { status: "joined" };
+    const result = switchTo("u2");
+    const pending = useConfirm.getState().pending;
+    expect(pending?.title).toBe("Konto wechseln?");
+    expect(pending?.message).toBe("Du verlässt dabei den Sprachkanal.");
+    expect(pending?.confirmLabel).toBe("Wechseln");
+    useConfirm.getState().answer(pending!.id, false);
+    await expect(result).resolves.toBe(false);
+    expect(fixture.leaveVoice).not.toHaveBeenCalled();
+    expect(fixture.switchAccount).not.toHaveBeenCalled();
+
+    const again = switchTo("u2");
+    useConfirm.getState().answer(useConfirm.getState().pending!.id, true);
+    await expect(again).resolves.toBe(true);
+    expect(fixture.leaveVoice).toHaveBeenCalledOnce();
+    expect(fixture.switchAccount).toHaveBeenCalledWith("u2");
+  });
+
+  it("keeps an unsent message out of the question: it waits with its account", async () => {
+    saveDraft(lena.id, "c1", { text: "angefangen", files: [] });
+    await expect(switchTo("u2")).resolves.toBe(true);
+    expect(useConfirm.getState().pending).toBeNull();
+    bindDraftAccount(null);
+  });
+});
+
 describe("account menu", () => {
   afterEach(() => {
     fixture.session = { user: null, operator: false };
@@ -194,9 +378,11 @@ describe("account menu", () => {
     const markup = menuMarkup();
     expect(markup).toMatch(/^<div role="menu" aria-label="Benutzermenü"/);
     expect(menuLabels(markup)).toEqual(["Profil bearbeiten", "Abmelden"]);
-    // A line under the status card, and one before signing out.
+    expect(markup).toMatch(/is-danger"[^>]*>Abmelden</);
+    // A line under the status card, one before the accounts and one before
+    // signing out.
     expect(markup.match(/<hr class="shell-menu-separator"\/>/g)).toHaveLength(
-      2,
+      3,
     );
     expect(markup).toContain('href="/settings/profile"');
   });

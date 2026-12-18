@@ -45,6 +45,9 @@ export const auth = defineCatalog(
     "error.invitationInvalid":
       "Diese Einladung ist unbekannt, abgelaufen oder schon benutzt.",
     "error.accountDisabled": "Dieses Konto ist gesperrt.",
+    "error.accountDeactivated": "Dieses Konto ist deaktiviert.",
+    "error.userDeactivated": "Dieses Konto ist deaktiviert.",
+    "error.peerDeleted": "Dieses Konto wurde gelöscht.",
     "error.serverBlocked": "Dieser Server wurde vom Betreiber gesperrt.",
     "error.oidcUnavailable":
       "Die Anmeldung beim Anbieter ist gerade nicht erreichbar. Bitte später noch einmal versuchen.",
@@ -56,6 +59,12 @@ export const auth = defineCatalog(
       "Dieses Konto beim Anbieter ist schon mit einem anderen Gelabber-Konto verbunden.",
     "error.passwordRequired":
       "Lege zuerst ein Passwort fest, sonst kannst du dich nicht mehr anmelden.",
+    "error.twoFactorOn": "Die Authenticator-App ist schon eingerichtet.",
+    "error.passkeyRejected":
+      "Dieser Passkey gehört zu keinem Konto hier oder wurde entfernt.",
+    "error.lastSignInMethod":
+      "Das ist deine letzte Möglichkeit, dich anzumelden. Lege zuerst ein Passwort fest oder füge einen weiteren Passkey hinzu.",
+    "error.passkeyLimit": "Du hast schon 20 Passkeys. Entferne zuerst einen.",
     "error.reauthRequired":
       "Bitte bestätige zuerst, dass du es bist, und melde dich noch einmal an.",
     "error.oidcWrongOrigin":
@@ -87,6 +96,10 @@ export const auth = defineCatalog(
       "Eine neue Freundschaftsanfrage geht {when} wieder.",
     "error.friendRequestDeclinedFrom":
       "Eine neue Freundschaftsanfrage geht ab {time} wieder.",
+    "error.usernameChangeLimit":
+      "Du hast deinen Benutzernamen schon zweimal in 7 Tagen geändert.",
+    "error.usernameChangeLimitUntil":
+      "Du hast deinen Benutzernamen schon zweimal in 7 Tagen geändert. Wieder möglich {when}.",
     "error.friendRequestsFull":
       "Du hast zu viele offene Freundschaftsanfragen. Warte erst auf Antworten.",
     "error.blocked":
@@ -94,6 +107,7 @@ export const auth = defineCatalog(
     "error.dmClosed":
       "Du kannst in dieser Unterhaltung keine Nachrichten senden.",
     "error.blocksFull": "Du blockierst schon so viele Leute wie möglich.",
+    "error.accountsFull": "Hier sind schon 5 Konten angemeldet.",
     "error.roleHierarchy":
       "Das geht nur bei Rollen und Mitgliedern unter deiner höchsten Rolle.",
     "error.permissionNotHeld":
@@ -120,8 +134,10 @@ export const auth = defineCatalog(
     // Field names inside field messages (auth/rules.ts `FIELD_LABEL`).
     "fieldLabel.email": "E-Mail-Adresse",
     "fieldLabel.password": "Passwort",
+    "fieldLabel.code": "Code",
     "fieldLabel.currentPassword": "Aktuelles Passwort",
     "fieldLabel.name": "Name",
+    "fieldLabel.username": "Benutzername",
     "fieldLabel.avatarUrl": "Avatar-URL",
     "fieldLabel.bio": "Über mich",
     "fieldLabel.pronouns": "Pronomen",
@@ -158,6 +174,10 @@ export const auth = defineCatalog(
     // Field codes (auth/rules.ts `fieldMessage`).
     "fieldError.required": "{label}: Angabe fehlt.",
     "fieldError.passwordTooShort": "Mindestens {min} Zeichen.",
+    "fieldError.passwordTooCommon":
+      "Dieses Passwort ist zu verbreitet. Wähle ein anderes.",
+    "fieldError.ageUnconfirmed":
+      "Bestätige dein Alter, um ein Konto anzulegen.",
     "fieldError.tooShort": "{label}: zu kurz.",
     "fieldError.fileEmpty": "Die Datei ist leer.",
     "fieldError.fileTooLarge": "Die Datei ist zu groß (max. {max}).",
@@ -173,6 +193,14 @@ export const auth = defineCatalog(
     "fieldError.mismatch": "Der Inhalt der Datei passt nicht zu ihrem Typ.",
     "fieldError.taken": "Diese E-Mail-Adresse ist schon registriert.",
     "fieldError.wrong": "Das Passwort stimmt nicht.",
+    // A two-factor code (GEL-258).
+    "fieldError.codeWrong": "Der Code stimmt nicht.",
+    "fieldError.deviceCodeInvalid":
+      "Gib die 8 Zeichen ein, die das andere Gerät zeigt.",
+    "fieldError.deviceCodeWrong":
+      "Diesen Code gibt es nicht oder er ist abgelaufen. Sieh auf dem anderen Gerät nach.",
+    "fieldError.codeUsed":
+      "Diesen Code hast du schon benutzt. Warte auf den nächsten.",
     "fieldError.stale":
       "Dein Bild wurde inzwischen woanders geändert. Lade die Seite neu.",
     "fieldError.exclusive": "Ein GIF wird ohne Text und Anhang gesendet.",
@@ -189,9 +217,12 @@ export const auth = defineCatalog(
       "In einer Nachrichtenanfrage geht nur Text, keine Dateien oder GIFs.",
     "fieldError.friendCodeInvalid":
       "Ein Freundescode hat acht Zeichen, etwa K7QX-M2PD.",
+    "fieldError.credentialInvalid":
+      "Der Passkey ließ sich nicht prüfen. Bitte noch einmal versuchen.",
     "fieldError.friendCodeUnknown":
       "Zu diesem Code gibt es kein Konto. Prüf, ob er stimmt.",
     "fieldError.emailInvalid": "Das sieht nicht wie eine E-Mail-Adresse aus.",
+    "fieldError.emailUnchanged": "Das ist schon deine E-Mail-Adresse.",
     "fieldError.avatarUrlInvalid": "Bitte eine vollständige https-URL angeben.",
     "fieldError.colorInvalid": "Bitte eine Farbe im Format #rrggbb wählen.",
     "fieldError.bioInvalid":
@@ -204,6 +235,14 @@ export const auth = defineCatalog(
     "fieldError.person": "Diese Person wurde nicht gefunden.",
     "fieldError.request": "Die Anfrage war ungültig.",
     "fieldError.roleNameTaken": "Diesen Namen hat schon eine Rolle.",
+    "fieldError.usernameRequired": "Gib einen Benutzernamen ein.",
+    "fieldError.usernameTooShort": "Mindestens 2 Zeichen.",
+    "fieldError.usernameTooLong": "Höchstens 32 Zeichen.",
+    "fieldError.usernameInvalid":
+      "Erlaubt sind a–z, 0–9, _ und . (keine zwei Punkte hintereinander).",
+    "fieldError.usernameTaken": "Dieser Benutzername ist vergeben.",
+    "fieldError.usernameUnknown":
+      "Niemand hat diesen Benutzernamen oder Freundescode.",
     "fieldError.tooManyRoles": "Ein Server hat höchstens 50 Rollen.",
     "fieldError.reactionLimit":
       "Eine Nachricht kann höchstens 20 verschiedene Reaktionen haben.",
@@ -222,6 +261,10 @@ export const auth = defineCatalog(
       "Namen, die auf „(Operator)“ enden, sind den Betreibern vorbehalten.",
 
     // A rate limit with a known wait (auth/useFormErrors.ts).
+    "form.rateLimitedMinutes": {
+      one: "Zu viele Versuche. Bitte {count} Minute warten.",
+      other: "Zu viele Versuche. Bitte {count} Minuten warten.",
+    },
     "form.rateLimited": {
       one: "Zu viele Versuche. Bitte {count} Sekunden warten.",
       other: "Zu viele Versuche. Bitte {count} Sekunden warten.",
@@ -271,7 +314,23 @@ export const auth = defineCatalog(
     "login.passwordChanged":
       "Dein Passwort wurde geändert. Melde dich mit dem neuen Passwort an.",
     "login.accountDisabled": "Dein Konto wurde vom Betreiber gesperrt.",
-    "login.accountDeleted": "Dein Konto wurde gelöscht.",
+    // Also another tab's or device's deletion, which may still wait (GEL-291).
+    "login.accountDeleted":
+      "Dein Konto wird gelöscht. Solange die Frist läuft, stellst du es wieder her, indem du dich anmeldest.",
+    "notice.deactivated":
+      "Dein Konto ist deaktiviert. Melde dich an, um es wiederherzustellen.",
+    "notice.deletionScheduled":
+      "Dein Konto wird am {date} gelöscht. Melde dich vorher an, um es wiederherzustellen.",
+    // The dialog after a sign-in of a deactivated account (GEL-287), or of
+    // one whose deletion waits (GEL-291).
+    "restore.title": "Dein Konto ist deaktiviert",
+    "restore.lead":
+      "Stelle es wieder her, um Gelabber weiter zu nutzen. Danach ist alles wie vorher.",
+    "restore.deletionTitle": "Dein Konto wird gelöscht",
+    "restore.deletionLead":
+      "Am {date} wird es endgültig gelöscht. Stellst du es jetzt wieder her, ist alles wie vorher.",
+    "restore.submit": "Konto wiederherstellen",
+    "restore.cancel": "Abbrechen",
     "login.title": "Anmelden",
     "login.newHere": "Neu bei Gelabber?",
     "login.createAccount": "Konto anlegen",
@@ -279,6 +338,21 @@ export const auth = defineCatalog(
     "login.register": "Registrieren",
     "login.submit": "Anmelden",
     "login.submitting": "Anmelden…",
+    // Passkeys (GEL-262), on /login and the code step.
+    "passkey.signIn": "Mit Passkey anmelden",
+    "passkey.waiting": "Warte auf den Passkey…",
+    "passkey.cancelled": "Die Anmeldung mit dem Passkey wurde abgebrochen.",
+    // Signing in by approving this device on another one (GEL-266).
+    "deviceSignIn.open": "Mit anderem Gerät anmelden",
+    "deviceSignIn.lead":
+      "Öffne auf einem Gerät, auf dem du angemeldet bist, Einstellungen › Sicherheit › Gerät anmelden und gib diesen Code ein.",
+    "deviceSignIn.qr": "QR-Code mit dem Code",
+    "deviceSignIn.renews": "Läuft der Code ab, erscheint von selbst ein neuer.",
+    "deviceSignIn.loading": "Code wird geholt…",
+    "deviceSignIn.stopped": "Der Code ist abgelaufen.",
+    "deviceSignIn.again": "Neuen Code anzeigen",
+    "login.approveDevice":
+      "Melde dich hier an. Danach kannst du das andere Gerät anmelden.",
     "login.forgotPasswordNoMail":
       "Passwort vergessen? Frag die Person, die diesen Gelabber-Server betreibt.",
     // An address that was never confirmed (GEL-40), with account mail on.
@@ -295,6 +369,8 @@ export const auth = defineCatalog(
     "register.haveAccount": "Schon registriert?",
     "register.signIn": "Anmelden",
     "register.nameHint": "Für andere sichtbar.",
+    "register.usernameHint":
+      "Andere finden dich damit, zum Beispiel als @lena.",
     "register.submit": "Registrieren",
     "register.submitting": "Konto wird angelegt…",
     "register.mailSent":
@@ -303,6 +379,15 @@ export const auth = defineCatalog(
     "register.confirmed": "Ich habe bestätigt",
     "register.notConfirmed":
       "Noch nicht bestätigt. Öffne den Link aus der Mail.",
+    // /register and /sign-in/name (GEL-251): what a new account accepts,
+    // one line per pair of published pages, and the minimum age.
+    "consent.termsAndPrivacy":
+      "Wenn du ein Konto anlegst, akzeptierst du die <terms>Nutzungsbedingungen</terms> und die <privacy>Datenschutzerklärung</privacy>",
+    "consent.terms":
+      "Wenn du ein Konto anlegst, akzeptierst du die <terms>Nutzungsbedingungen</terms>",
+    "consent.privacy":
+      "Wenn du ein Konto anlegst, akzeptierst du die <privacy>Datenschutzerklärung</privacy>",
+    "consent.age": "Ich bin mindestens {age} Jahre alt",
     "register.invitationOnly": "Gelabber ist gerade nur mit Einladung offen.",
 
     // /forgot-password
@@ -334,6 +419,20 @@ export const auth = defineCatalog(
     "verify.submitting": "Wird bestätigt…",
     "verify.done": "E-Mail-Adresse bestätigt.",
     "verify.signInForNew": "Melde dich an, um einen neuen zu erhalten.",
+
+    // /confirm-email (GEL-273)
+    "confirmEmail.title": "Neue E-Mail-Adresse bestätigen",
+    "confirmEmail.confirming": "Wird bestätigt…",
+    "confirmEmail.doneTitle": "E-Mail-Adresse geändert",
+    "confirmEmail.done": "Deine E-Mail-Adresse ist jetzt <b>{email}</b>.",
+    "confirmEmail.doneHint":
+      "Neue Links zum Zurücksetzen des Passworts gehen an diese Adresse. Deine Geräte bleiben angemeldet.",
+    "confirmEmail.takenTitle": "Adresse schon vergeben",
+    "confirmEmail.taken":
+      "Diese Adresse gehört inzwischen zu einem anderen Konto. Deine bisherige Adresse bleibt.",
+    "confirmEmail.askAgain":
+      "Unter Einstellungen › Sicherheit kannst du die Änderung neu anfordern.",
+    "confirmEmail.failedTitle": "Nicht bestätigt",
 
     // /invite/$code
     "invite.loadFailed": "Einladung konnte nicht geladen werden",
@@ -392,6 +491,25 @@ export const auth = defineCatalog(
     "oidc.error.failed":
       "Die Anmeldung beim Anbieter hat nicht geklappt. Bitte noch einmal versuchen.",
 
+    // /sign-in/code: an account with two-factor sign-in (GEL-258)
+    "signInCode.title": "Code eingeben",
+    "signInCode.lead":
+      "Öffne deine Authenticator-App und gib den Code für Gelabber ein.",
+    "signInCode.hint": "Ohne die App geht auch ein Wiederherstellungscode.",
+    "signInCode.passkey": "Stattdessen Passkey verwenden",
+    "signInCode.expired":
+      "Seit deiner Anmeldung ist zu viel Zeit vergangen. Melde dich noch einmal an.",
+
+    // /passkey-sign-in: the desktop app's passkey sign-in (GEL-262)
+    "passkeyDesktop.title": "Bei der Gelabber-App anmelden",
+    "passkeyDesktop.lead":
+      "Melde dich mit deinem Passkey an. Danach geht es in der App weiter.",
+    "passkeyDesktop.leaving": "Weiter zur App…",
+    "passkeyDesktop.unsupported":
+      "Dieser Browser kann keine Passkeys verwenden. Öffne den Link in einem anderen Browser.",
+    "passkeyDesktop.badLink":
+      "Dieser Link ist unvollständig. Starte die Anmeldung in der App noch einmal.",
+
     // /sign-in/name: a first sign-in through a provider picks its name
     "signInName.title": "Name wählen",
     "signInName.lead":
@@ -401,6 +519,13 @@ export const auth = defineCatalog(
     "signInName.submitting": "Konto wird angelegt…",
     "signInName.expiredTitle": "Anmeldung abgelaufen",
     "signInName.expired": "Melde dich noch einmal an, um dein Konto anzulegen.",
+
+    // Asked once when an account's username was generated (GEL-269)
+    "usernamePrompt.title": "Wähle deinen Benutzernamen",
+    "usernamePrompt.text":
+      "Jedes Konto hat jetzt einen eindeutigen Benutzernamen. Andere sehen ihn in deinem Profil und können dich damit als Freund hinzufügen.",
+    "usernamePrompt.keep": "@{username} behalten",
+    "usernamePrompt.saving": "Speichern…",
   },
   {
     "error.invalidCredentials": "Wrong email or password.",
@@ -437,6 +562,9 @@ export const auth = defineCatalog(
     "error.invitationInvalid":
       "This invitation is unknown, expired or already used.",
     "error.accountDisabled": "This account has been disabled.",
+    "error.accountDeactivated": "This account is deactivated.",
+    "error.userDeactivated": "This account is deactivated.",
+    "error.peerDeleted": "This account was deleted.",
     "error.serverBlocked": "This server has been blocked by the operator.",
     "error.oidcUnavailable":
       "Sign-in through the provider isn’t reachable right now. Please try again later.",
@@ -448,6 +576,12 @@ export const auth = defineCatalog(
       "This provider account is already connected to another Gelabber account.",
     "error.passwordRequired":
       "Set a password first, or you won’t be able to sign in any more.",
+    "error.twoFactorOn": "The authenticator app is already set up.",
+    "error.passkeyRejected":
+      "This passkey belongs to no account here or was removed.",
+    "error.lastSignInMethod":
+      "This is your last way to sign in. Set a password or add another passkey first.",
+    "error.passkeyLimit": "You already have 20 passkeys. Remove one first.",
     "error.reauthRequired":
       "Please confirm it’s you first by signing in again.",
     "error.oidcWrongOrigin":
@@ -476,11 +610,15 @@ export const auth = defineCatalog(
       "You can send a new friend request {when}.",
     "error.friendRequestDeclinedFrom":
       "You can send a new friend request from {time}.",
+    "error.usernameChangeLimit": "You changed your username twice in 7 days.",
+    "error.usernameChangeLimitUntil":
+      "You changed your username twice in 7 days. Possible again {when}.",
     "error.friendRequestsFull":
       "You have too many open friend requests. Wait for some answers first.",
     "error.blocked": "You blocked this person. Unblock them to write.",
     "error.dmClosed": "You can’t send messages in this conversation.",
     "error.blocksFull": "You already block as many people as you can.",
+    "error.accountsFull": "Five accounts are already signed in here.",
     "error.roleHierarchy":
       "You can only do this for roles and members ranked below your highest role.",
     "error.permissionNotHeld":
@@ -502,8 +640,10 @@ export const auth = defineCatalog(
 
     "fieldLabel.email": "Email address",
     "fieldLabel.password": "Password",
+    "fieldLabel.code": "Code",
     "fieldLabel.currentPassword": "Current password",
     "fieldLabel.name": "Name",
+    "fieldLabel.username": "Username",
     "fieldLabel.avatarUrl": "Avatar URL",
     "fieldLabel.bio": "About me",
     "fieldLabel.pronouns": "Pronouns",
@@ -539,6 +679,9 @@ export const auth = defineCatalog(
 
     "fieldError.required": "{label}: required.",
     "fieldError.passwordTooShort": "At least {min} characters.",
+    "fieldError.passwordTooCommon":
+      "This password is too common. Choose another one.",
+    "fieldError.ageUnconfirmed": "Confirm your age to create an account.",
     "fieldError.tooShort": "{label}: too short.",
     "fieldError.fileEmpty": "The file is empty.",
     "fieldError.fileTooLarge": "The file is too large (max. {max}).",
@@ -554,6 +697,13 @@ export const auth = defineCatalog(
     "fieldError.mismatch": "The file’s content doesn’t match its type.",
     "fieldError.taken": "This email address is already registered.",
     "fieldError.wrong": "The password is wrong.",
+    "fieldError.codeWrong": "The code is wrong.",
+    "fieldError.deviceCodeInvalid":
+      "Enter the 8 characters the other device shows.",
+    "fieldError.deviceCodeWrong":
+      "This code does not exist or has expired. Check the other device.",
+    "fieldError.codeUsed":
+      "You have already used this code. Wait for the next one.",
     "fieldError.stale":
       "Your image was changed somewhere else in the meantime. Reload the page.",
     "fieldError.exclusive": "A GIF is sent without text or attachments.",
@@ -569,9 +719,12 @@ export const auth = defineCatalog(
       "A message request is text only, no files or GIFs.",
     "fieldError.friendCodeInvalid":
       "A friend code has eight characters, like K7QX-M2PD.",
+    "fieldError.credentialInvalid":
+      "The passkey could not be checked. Please try again.",
     "fieldError.friendCodeUnknown":
       "No account has this code. Check that it is right.",
     "fieldError.emailInvalid": "That doesn’t look like an email address.",
+    "fieldError.emailUnchanged": "That is already your email address.",
     "fieldError.avatarUrlInvalid": "Please enter a full https URL.",
     "fieldError.colorInvalid": "Please pick a colour in the format #rrggbb.",
     "fieldError.bioInvalid":
@@ -583,6 +736,13 @@ export const auth = defineCatalog(
     "fieldError.person": "This person could not be found.",
     "fieldError.request": "The request was not valid.",
     "fieldError.roleNameTaken": "A role already has this name.",
+    "fieldError.usernameRequired": "Enter a username.",
+    "fieldError.usernameTooShort": "At least 2 characters.",
+    "fieldError.usernameTooLong": "At most 32 characters.",
+    "fieldError.usernameInvalid":
+      "Use a–z, 0–9, _ and . (no two dots in a row).",
+    "fieldError.usernameTaken": "This username is taken.",
+    "fieldError.usernameUnknown": "Nobody has this username or friend code.",
     "fieldError.tooManyRoles": "A server has at most 50 roles.",
     "fieldError.reactionLimit":
       "A message can have at most 20 different reactions.",
@@ -598,6 +758,10 @@ export const auth = defineCatalog(
     "fieldError.nameReserved":
       "Names ending in “(Operator)” are reserved for the operators.",
 
+    "form.rateLimitedMinutes": {
+      one: "Too many attempts. Please wait {count} minute.",
+      other: "Too many attempts. Please wait {count} minutes.",
+    },
     "form.rateLimited": {
       one: "Too many attempts. Please wait {count} second.",
       other: "Too many attempts. Please wait {count} seconds.",
@@ -639,7 +803,19 @@ export const auth = defineCatalog(
     "login.passwordChanged":
       "Your password was changed. Sign in with the new password.",
     "login.accountDisabled": "The operator has disabled your account.",
-    "login.accountDeleted": "Your account has been deleted.",
+    "login.accountDeleted":
+      "Your account is being deleted. While the grace period runs, signing in restores it.",
+    "notice.deactivated": "Your account is deactivated. Sign in to restore it.",
+    "notice.deletionScheduled":
+      "Your account will be deleted on {date}. Sign in before then to restore it.",
+    "restore.title": "Your account is deactivated",
+    "restore.lead":
+      "Restore it to use Gelabber again. Everything will be as before.",
+    "restore.deletionTitle": "Your account is scheduled for deletion",
+    "restore.deletionLead":
+      "It will be deleted for good on {date}. Restore it now and everything will be as before.",
+    "restore.submit": "Restore account",
+    "restore.cancel": "Cancel",
     "login.title": "Sign in",
     "login.newHere": "New to Gelabber?",
     "login.createAccount": "Create account",
@@ -647,6 +823,20 @@ export const auth = defineCatalog(
     "login.register": "Register",
     "login.submit": "Sign in",
     "login.submitting": "Signing in…",
+    "passkey.signIn": "Sign in with a passkey",
+    "passkey.waiting": "Waiting for the passkey…",
+    "passkey.cancelled": "Signing in with the passkey was cancelled.",
+    "deviceSignIn.open": "Sign in with another device",
+    "deviceSignIn.lead":
+      "On a device where you are signed in, open Settings › Security › Sign in a device and enter this code.",
+    "deviceSignIn.qr": "QR code with the code",
+    "deviceSignIn.renews":
+      "A new code appears automatically when this one expires.",
+    "deviceSignIn.loading": "Getting a code…",
+    "deviceSignIn.stopped": "The code has expired.",
+    "deviceSignIn.again": "Show a new code",
+    "login.approveDevice":
+      "Sign in here. Then you can sign in the other device.",
     "login.forgotPasswordNoMail":
       "Forgot your password? Ask the person who runs this Gelabber server.",
     "login.oidcAccountUnverified":
@@ -661,6 +851,7 @@ export const auth = defineCatalog(
     "register.haveAccount": "Already registered?",
     "register.signIn": "Sign in",
     "register.nameHint": "Visible to others.",
+    "register.usernameHint": "Others find you by it, for example as @lena.",
     "register.submit": "Register",
     "register.submitting": "Creating account…",
     "register.mailSent":
@@ -668,6 +859,13 @@ export const auth = defineCatalog(
     "register.thenInvite": "After that, you’ll continue to the invite.",
     "register.confirmed": "I’ve confirmed it",
     "register.notConfirmed": "Not confirmed yet. Open the link in the email.",
+    "consent.termsAndPrivacy":
+      "By creating an account you accept the <terms>Terms</terms> and the <privacy>Privacy policy</privacy>",
+    "consent.terms":
+      "By creating an account you accept the <terms>Terms</terms>",
+    "consent.privacy":
+      "By creating an account you accept the <privacy>Privacy policy</privacy>",
+    "consent.age": "I am at least {age} years old",
     "register.invitationOnly": "Gelabber is open by invitation only for now.",
 
     "forgot.title": "Forgot password",
@@ -696,6 +894,20 @@ export const auth = defineCatalog(
     "verify.submitting": "Confirming…",
     "verify.done": "Email address confirmed.",
     "verify.signInForNew": "Sign in to get a new one.",
+
+    // /confirm-email (GEL-273)
+    "confirmEmail.title": "Confirm new email address",
+    "confirmEmail.confirming": "Confirming…",
+    "confirmEmail.doneTitle": "Email address changed",
+    "confirmEmail.done": "Your email address is now <b>{email}</b>.",
+    "confirmEmail.doneHint":
+      "New password reset links go to this address. Your devices stay signed in.",
+    "confirmEmail.takenTitle": "Address already taken",
+    "confirmEmail.taken":
+      "This address now belongs to another account. Your current address stays.",
+    "confirmEmail.askAgain":
+      "You can ask for the change again under Settings › Security.",
+    "confirmEmail.failedTitle": "Not confirmed",
 
     "invite.loadFailed": "The invite couldn’t be loaded",
     "invite.joinsPausedTitle": "Joining is paused",
@@ -743,6 +955,23 @@ export const auth = defineCatalog(
     "oidc.error.failed":
       "Signing in with the provider didn’t work. Please try again.",
 
+    "signInCode.title": "Enter code",
+    "signInCode.lead":
+      "Open your authenticator app and enter the code for Gelabber.",
+    "signInCode.hint": "Without the app, a recovery code works too.",
+    "signInCode.passkey": "Use a passkey instead",
+    "signInCode.expired":
+      "Too much time has passed since you signed in. Sign in again.",
+
+    "passkeyDesktop.title": "Sign in to the Gelabber app",
+    "passkeyDesktop.lead":
+      "Sign in with your passkey. The app then takes over.",
+    "passkeyDesktop.leaving": "Continuing to the app…",
+    "passkeyDesktop.unsupported":
+      "This browser cannot use passkeys. Open the link in another browser.",
+    "passkeyDesktop.badLink":
+      "This link is incomplete. Start signing in from the app again.",
+
     "signInName.title": "Choose your name",
     "signInName.lead":
       "Your account is almost ready. Choose the name others will see.",
@@ -751,5 +980,11 @@ export const auth = defineCatalog(
     "signInName.submitting": "Creating account…",
     "signInName.expiredTitle": "Sign-in expired",
     "signInName.expired": "Sign in again to create your account.",
+
+    "usernamePrompt.title": "Pick your username",
+    "usernamePrompt.text":
+      "Every account now has a unique username. Others see it on your profile and can add you as a friend with it.",
+    "usernamePrompt.keep": "Keep @{username}",
+    "usernamePrompt.saving": "Saving…",
   },
 );

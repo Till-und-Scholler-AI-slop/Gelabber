@@ -66,6 +66,7 @@ export class Client {
       email,
       password: PASSWORD,
       name,
+      username: email.split("@")[0].replaceAll("-", "."),
       locale: "de",
     });
   }

@@ -23,6 +23,7 @@ import {
 const MINUTE = 60_000;
 
 const server: ServerDetail = {
+  default_notify_level: "all",
   id: "srv",
   name: "Runde",
   owner_id: "owner",
@@ -71,6 +72,7 @@ const server: ServerDetail = {
     {
       user_id: "ada",
       name: "Ada",
+      username: "ada",
       avatar_url: "/avatars/ada.png",
       joined_at: "2026-10-01T00:00:00Z",
       role: "member",

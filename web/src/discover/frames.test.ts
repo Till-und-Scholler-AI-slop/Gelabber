@@ -33,6 +33,7 @@ import {
 const stamp = { userId: "lena", generation: 1 };
 
 const server = (id: string, name: string): Server => ({
+  default_notify_level: "all",
   id,
   name,
   owner_id: "owner",

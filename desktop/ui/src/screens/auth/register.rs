@@ -1,17 +1,20 @@
 //! `/register` (pages/RegisterPage.tsx) and its "Postfach prüfen" step.
 
 use egui::Ui;
-use gelabber_client::{ApiError, OidcPurpose, OidcStart, RegisterBody, RegistrationMode};
+use gelabber_client::{ApiError, OidcPurpose, OidcStart, RegisterBody, Restore, SignIn};
 use gelabber_i18n::auth;
 use serde_json::{Value, json};
 
+use super::consent::Consent;
 use super::registration::{
     InvitationState, invitation_param, invite_code_of, is_admission_error, shows_invitation_field,
     shows_invitation_only, validate_invitation,
 };
+use super::username::Username;
 use super::{
     RESEND_COOLDOWN_S, Request, banner, focus_invalid, form_error, invite_banner, layout, oidc,
-    oidc_error_line, result_lines, result_with_strong, seconds_left, submit_after, wide_button,
+    oidc_error_line, restore, result_lines, result_with_strong, seconds_left,
+    sign_in_code::after_sign_in, submit_after, wide_button,
 };
 use crate::app::{AppCtx, is_invite_redirect, with_query};
 use crate::rules::{
@@ -26,6 +29,7 @@ use crate::widgets::{InlineStatus, StatusTone, TextField};
 #[derive(Default)]
 pub struct State {
     pub name: String,
+    pub username: Username,
     pub email: String,
     pub password: String,
     pub errors: FormErrors,
@@ -33,7 +37,7 @@ pub struct State {
     /// Set once the server mailed a confirmation link.
     mailed_to: Option<String>,
     /// The "Postfach prüfen" card's sign-in in flight, and what asked for it.
-    inbox: Option<(Ask, Pending<Result<Value, ApiError>>)>,
+    inbox: Option<(Ask, Pending<Result<SignIn, ApiError>>)>,
     resend_until: Option<f64>,
     /// When the card last asked whether the address is confirmed.
     checked_at: Option<f64>,
@@ -44,16 +48,26 @@ pub struct State {
     pub provider: oidc::ProviderSignIn,
     /// The "Einladungscode" field (#517), pre-filled from `?invitation=`.
     pub invitation: String,
-    /// `GET /api/auth/registration`, asked once per page.
-    mode: Option<RegistrationMode>,
-    mode_request: Option<Pending<Result<RegistrationMode, ApiError>>>,
+    /// The registration mode, the minimum age and the accepted pages
+    /// (GEL-251), asked once per page.
+    consent: Consent,
     /// The page was set up from its address (the code, a sign-in refusal).
     started: bool,
     /// The API (or a refused sign-in) asked for a code.
     asked: bool,
+    /// A provider sign-in that found a deactivated account, held back
+    /// while the page asks whether to restore it (GEL-287).
+    restore: Option<(oidc::Restart, restore::Refused)>,
 }
 
-const ORDER: [&str; 4] = ["name", "email", "password", "invitation"];
+const ORDER: [&str; 6] = [
+    "name",
+    "username",
+    "email",
+    "password",
+    "invitation",
+    "age_confirmed",
+];
 
 /// The window coming back to the front asks at most this often.
 pub const CHECK_EVERY_S: f64 = 10.0;
@@ -80,16 +94,12 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx, s: &mut State) {
         // A refusal for want of a code brings the field up even before
         // (or without) the mode check.
         s.asked = oidc_refusal.is_some_and(is_admission_error);
-        let http = app.client.http().clone();
-        s.mode_request = Some(Pending::spawn(app.client, async move {
-            http.registration_mode().await
-        }));
+        s.consent.ask(app);
     }
-    if let Some(result) = poll(&mut s.mode_request) {
-        s.mode = result.ok();
-    }
+    s.consent.poll();
+    let mode = s.consent.mode();
     let code_state = |asked| InvitationState {
-        mode: s.mode,
+        mode,
         invitation: param.as_deref(),
         redirect: redirect.as_deref(),
         asked,
@@ -108,6 +118,7 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx, s: &mut State) {
             }
             Err(error) => {
                 let mut failure = Failure::from_api(&error);
+                s.consent.refused(app, &failure);
                 if is_admission_error(&failure.code) {
                     if shows_invitation_field(code_state(true)) {
                         s.asked = true;
@@ -125,6 +136,20 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx, s: &mut State) {
     let invitation_only = oidc_refusal.is_none() && shows_invitation_only(code_state(s.asked));
     if s.provider.poll(ui, app, &mut s.errors, &ORDER) {
         return;
+    }
+    if let Some(deactivated) = s.provider.take_deactivated() {
+        s.restore = Some(deactivated);
+    }
+    if let Some((_, refused)) = &s.restore {
+        match restore::dialog(ui.ctx(), *refused) {
+            Some(restore::Answer::Restore) => {
+                if let Some((restart, _)) = s.restore.take() {
+                    s.provider.restart(ui.ctx(), app.client, restart);
+                }
+            }
+            Some(restore::Answer::Cancel) => s.restore = None,
+            None => {}
+        }
     }
     if s.mailed_to.is_some() {
         mail_sent(ui, app, s, redirect.as_deref());
@@ -173,7 +198,10 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx, s: &mut State) {
             .show(ui);
         if name.response.changed() {
             s.errors.clear_field("name");
+            s.username.follow(&s.name, &mut s.errors);
         }
+        ui.add_space(space::S5);
+        let username = s.username.show(ui, &mut s.errors);
         ui.add_space(space::S5);
         let email = TextField::new("email", &mut s.email)
             .label(auth::field_label_email())
@@ -207,6 +235,7 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx, s: &mut State) {
             invitation_submitted = invitation.submitted;
             ui.add_space(space::S5);
         }
+        s.consent.show(ui, app, &mut s.errors);
         if !oidc_error_line(ui, app, &s.errors) {
             form_error(ui, &s.errors);
         }
@@ -220,6 +249,7 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx, s: &mut State) {
         );
         if (clicked
             || name.submitted
+            || username.submitted
             || email.submitted
             || password.submitted
             || invitation_submitted)
@@ -228,14 +258,16 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx, s: &mut State) {
         {
             let checks = [
                 ("name", validate_name(&s.name)),
+                ("username", crate::username::validate(&s.username.text)),
                 ("email", validate_email(&s.email)),
                 ("password", validate_password(&s.password)),
                 (
                     "invitation",
                     ask_code
-                        .then(|| validate_invitation(&s.invitation, s.mode, redirect.as_deref()))
+                        .then(|| validate_invitation(&s.invitation, mode, redirect.as_deref()))
                         .flatten(),
                 ),
+                ("age_confirmed", s.consent.check()),
             ];
             let fields: Vec<(&str, String)> = checks
                 .iter()
@@ -251,7 +283,13 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx, s: &mut State) {
                     invitation: Some(s.invitation.trim().to_owned())
                         .filter(|c| ask_code && !c.is_empty()),
                     server_invite: invite_code_of(redirect.as_deref()).map(str::to_owned),
-                    ..RegisterBody::new(&s.email, &s.password, &s.name)
+                    consent: s.consent.body(app),
+                    ..RegisterBody::new(
+                        &s.email,
+                        &s.password,
+                        &s.name,
+                        &crate::username::normalise(&s.username.text),
+                    )
                 };
                 s.request = Some(Pending::spawn(app.client, async move {
                     let response = http.register_with(&body).await?;
@@ -281,10 +319,9 @@ fn mail_sent(ui: &mut Ui, app: &mut AppCtx, s: &mut State, redirect: Option<&str
     if let Some((ask, result)) = answer {
         s.inbox = None;
         match result {
-            Ok(response) => {
-                // Confirmed meanwhile, here or on another device: signed in.
-                app.session.adopt(&response);
-                app.nav.replace(redirect.unwrap_or("/"));
+            Ok(sign_in) => {
+                // Confirmed meanwhile, here or on another device.
+                after_sign_in(app, sign_in, redirect);
                 return;
             }
             Err(error) => {
@@ -405,12 +442,12 @@ fn sign_in(
     ask: Ask,
     email: &str,
     password: &str,
-) -> Pending<Result<Value, ApiError>> {
+) -> Pending<Result<SignIn, ApiError>> {
     let http = app.client.http().clone();
     let (email, password) = (email.to_owned(), password.to_owned());
     Pending::spawn(app.client, async move {
         if ask == Ask::Resend {
-            http.login(&email, &password).await
+            http.login(&email, &password, Restore::No).await
         } else {
             http.login_if_confirmed(&email, &password).await
         }

@@ -40,6 +40,8 @@ const created_at = "2026-11-01T00:00:00Z";
 const me = {
   id: "jonas",
   name: "Jonas",
+  username: "jonas",
+  username_chosen: true,
   email: "jonas@test.invalid",
   locale: "de",
   avatar_url: null,
@@ -49,6 +51,7 @@ const me = {
 const member = (user_id: string): Member => ({
   user_id,
   name: user_id,
+  username: user_id.toLowerCase(),
   avatar_url: null,
   joined_at: created_at,
   role: user_id === "lena" ? "owner" : "member",
@@ -75,6 +78,7 @@ const channel = (id: string, category_id: string | null = null): Channel => ({
   role_ids: [],
 });
 const server = (id: string, name = id): Server => ({
+  default_notify_level: "all",
   id,
   name,
   owner_id: "lena",

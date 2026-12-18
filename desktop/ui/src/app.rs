@@ -3,8 +3,11 @@
 //! navigation with a back stack, the page background, toasts, and dispatch
 //! to the screens.
 
+mod accounts;
 mod navigation;
 mod session;
+
+pub use accounts::{AccountChange, change_account, origin};
 
 pub use navigation::{Location, Nav, is_invite_redirect, safe_redirect, with_query};
 use session::{RETRY, mail_check};
@@ -84,6 +87,12 @@ pub struct GelabberApp {
     account_locale: Option<(String, String)>,
     /// This run asked for the notice after an update ([`Self::show_whats_new`]).
     whats_new_asked: bool,
+    username_prompt: screens::shell::username_prompt::State,
+    /// A switch to this waiting account (GEL-281) until its session is
+    /// known: none means the server no longer knows it.
+    switching: Option<uuid::Uuid>,
+    /// The account in use as last written to the instance's accounts.
+    recorded: Option<crate::platform::accounts::Account>,
     /// For [`Self::busy`]: the sign-in pages' artwork decodes per context.
     ctx: egui::Context,
 }
@@ -131,6 +140,9 @@ impl GelabberApp {
             background: std::cell::Cell::new(Theme::dark().c.bg),
             account_locale: None,
             whats_new_asked: false,
+            username_prompt: Default::default(),
+            switching: None,
+            recorded: None,
             ctx: ctx.clone(),
         }
     }
@@ -216,12 +228,13 @@ impl GelabberApp {
     /// and follows the client when the server ends the session.
     fn sync_workspace(&mut self) {
         let signed_in = matches!(self.session.status, SessionStatus::Authenticated(_));
-        let (client_signed_in, epoch, ended, deleted) = self.client.with_state(|s| {
+        let (client_signed_in, epoch, ended, closed, due) = self.client.with_state(|s| {
             (
                 matches!(s.session, gelabber_client::Session::Authenticated(_)),
                 s.epoch(),
                 s.session_ended,
-                s.account_deleted,
+                s.account_closed,
+                s.deletion_due,
             )
         });
         // Every sign-out of the client resets its account, which moves the
@@ -232,11 +245,16 @@ impl GelabberApp {
             self.session.adopt(&Value::Null);
             self.workspace = None;
             self.ended = ended;
-            // Deleted from Sicherheit (`deleteAndLeave`): the call ends and
-            // the sign-in page says why.
-            if deleted {
+            // Deleted or deactivated from Sicherheit (`deleteAndLeave`):
+            // the call ends and the sign-in page says why, and until when
+            // a deletion can be undone (GEL-291).
+            if let Some(closed) = closed {
                 self.call.leave();
-                self.nav.navigate("/login?reason=deleted");
+                let until = due.map(|at| at.to_rfc3339()).unwrap_or_default();
+                self.nav.navigate(&with_query(
+                    "/login",
+                    &[("reason", closed.as_str()), ("until", &until)],
+                ));
             }
         } else if signed_in && self.workspace.is_none() {
             self.workspace = Some(epoch);
@@ -276,6 +294,7 @@ impl GelabberApp {
         let now = ctx.input(|i| i.time);
         crate::style::scroll_activity(&ctx);
         self.session.poll(now);
+        self.follow_accounts(&ctx);
         match poll(&mut self.mail_check) {
             // Unknown, not "no mail" (offline, server restarting): asked
             // again on the session's backoff; "Passwort vergessen?" waits.
@@ -410,6 +429,8 @@ impl GelabberApp {
         }
         hand_over_jump(&ctx, app.nav);
         screens::show(ui, &mut app, &mut self.screen);
+        let ready = signed_in && !in_call && is_workspace(app.nav.route());
+        screens::shell::username_prompt::show(ui, &mut app, &mut self.username_prompt, ready);
         hand_over_jump(&ctx, &mut self.nav);
         skip.paint(ui);
         if signed_in {

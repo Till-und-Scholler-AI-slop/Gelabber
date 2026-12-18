@@ -92,6 +92,7 @@ pub async fn precheck_in(
     if crate::blocks::in_dm(&mut *db, channel_id, user_id).await? == Block::Mine {
         return Err(ApiError::Blocked);
     }
+    refuse_deleted_peer(&mut *db, channel_id, user_id).await?;
     match row(&mut *db, channel_id).await?.request_by {
         None => Ok(()),
         Some(by) if by != user_id => Err(ApiError::MessageRequestPending),
@@ -101,6 +102,28 @@ pub async fn precheck_in(
             refuse(draft)
         }
     }
+}
+
+/// `409 peer_deleted` when the other member deleted their account
+/// (GEL-291): the DM stays for reading only. An account still in its grace
+/// period is only deactivated and still receives.
+async fn refuse_deleted_peer(
+    db: &mut PgConnection,
+    channel_id: Uuid,
+    user_id: Uuid,
+) -> Result<(), ApiError> {
+    let deleted: bool = sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM channel_members p JOIN users u ON u.id = p.user_id \
+         WHERE p.channel_id = $1 AND p.user_id <> $2 AND u.deleted_at IS NOT NULL)",
+    )
+    .bind(channel_id)
+    .bind(user_id)
+    .fetch_one(&mut *db)
+    .await?;
+    if deleted {
+        return Err(ApiError::PeerDeleted);
+    }
+    Ok(())
 }
 
 /// The other member of the DM.
@@ -140,6 +163,7 @@ pub async fn gate(
     if block == Block::Mine {
         return Err(ApiError::Blocked);
     }
+    refuse_deleted_peer(&mut *tx, channel_id, user_id).await?;
     let hidden = block == Block::Theirs;
     let current = row(&mut *tx, channel_id).await?;
     let Some(by) = current.request_by else {

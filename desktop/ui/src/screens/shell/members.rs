@@ -27,12 +27,16 @@ struct Entry {
     role: Option<RoleColor>,
     owner: bool,
     name: String,
+    /// None from a v0.21 server (remove in v0.23).
+    username: Option<String>,
     avatar: Option<String>,
     status: Option<String>,
     voice: Option<(String, bool, bool)>,
     live: bool,
     /// The end of the member's timeout (GEL-113): the clock after the name.
     timeout: Option<chrono::DateTime<chrono::Utc>>,
+    /// Deactivated by its owner (GEL-287): " · Deaktiviert" after the name.
+    deactivated: bool,
 }
 
 impl Entry {
@@ -175,6 +179,8 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx, rect: Rect, server: Uuid, channel: Op
                             owner: m.user_id == detail.server.owner_id
                                 || m.role == gelabber_client::Role::Owner,
                             name: own.map_or_else(|| m.name.clone(), |u| u.name.clone()),
+                            username: own
+                                .map_or_else(|| m.username.clone(), |u| u.username.clone()),
                             avatar: own
                                 .map_or_else(|| m.avatar_url.clone(), |u| u.avatar_url.clone()),
                             status: own
@@ -185,6 +191,7 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx, rect: Rect, server: Uuid, channel: Op
                             }),
                             live,
                             timeout: crate::timeout::active(ui.ctx(), m.timeout_until, now),
+                            deactivated: m.deactivated,
                         }
                     })
                     .collect();
@@ -306,11 +313,14 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx, rect: Rect, server: Uuid, channel: Op
                 y += 16.5 + 6.0;
                 for (e, text) in entries.iter().zip(&texts[gi]) {
                     let offline = e.presence == PresenceStatus::Offline;
-                    let label = if e.owner {
+                    let mut label = if e.owner {
                         members::row_owner_profile_label(&e.name)
                     } else {
                         members::row_profile_label(&e.name)
                     };
+                    if e.deactivated {
+                        label = format!("{label}, {}", members::deactivated());
+                    }
                     let h = text.row_h();
                     let row = Rect::from_min_size(pos2(left, y), Vec2::new(right - left, h));
                     y += h + 2.0;
@@ -326,7 +336,10 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx, rect: Rect, server: Uuid, channel: Op
                     if !ui.is_rect_visible(row) {
                         continue;
                     }
-                    let response = response.on_hover_text(&label);
+                    let response = response.on_hover_text(match &e.username {
+                        Some(username) => format!("{label} · @{username}"),
+                        None => label,
+                    });
                     let under = if response.hovered() {
                         common::fill(ui.painter(), row, theme.radius.md, c.hover);
                         c.hover
@@ -366,14 +379,17 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx, rect: Rect, server: Uuid, channel: Op
                     let name_color = role_name.unwrap_or(if offline { c.muted } else { c.text });
                     let own = me == Some(e.id);
                     let small_style = TextStyle::new(11.0, 400.0, 1.5);
-                    let du = own.then(|| {
-                        Block::single(
-                            ui,
-                            &format!(" · {}", members::row_you()),
-                            small_style,
-                            c.muted,
-                        )
-                    });
+                    // " · Du", " · Deaktiviert" in the name's line.
+                    let marks: String = [
+                        own.then(members::row_you),
+                        e.deactivated.then(members::deactivated),
+                    ]
+                    .into_iter()
+                    .flatten()
+                    .map(|mark| format!(" · {mark}"))
+                    .collect();
+                    let du = (!marks.is_empty())
+                        .then(|| Block::single(ui, &marks, small_style, c.muted));
                     let du_w = du.as_ref().map_or(0.0, Block::width);
                     // `.role-name__dot`: 6px gap, 8px; `.member-owner`: 4px gap, 14px.
                     let dot_w = if dot.is_some() { 6.0 + 8.0 } else { 0.0 };
@@ -528,6 +544,52 @@ mod tests {
         wait_for_label(&mut harness, "Profil von Lena, Inhaber");
     }
 
+    /// GEL-269: pointing at a row shows the member's username.
+    #[test]
+    fn a_rows_tooltip_says_the_username() {
+        use crate::app::testkit::{FakeApi, HOME, launcher, wait_for, wait_for_label, workspace};
+        use egui_kittest::kittest::Queryable;
+        let _config = crate::platform::paths::testing::TempConfig::new("members-username");
+        let api = FakeApi::start(true, |method, path, _| workspace(method, path));
+        let mut harness = launcher(&api, &format!("/s/{HOME}"));
+        wait_for_label(&mut harness, "Profil von Lena, Inhaber");
+        harness.get_by_label("Profil von Lena, Inhaber").hover();
+        wait_for(&mut harness, "the tooltip", |h| {
+            h.query_by_label_contains("@lena").is_some()
+        });
+    }
+
+    /// GEL-287: a deactivated member's row says so after the name, and
+    /// its accessible name too; the others' do not.
+    #[test]
+    fn a_deactivated_member_is_marked() {
+        use crate::app::testkit::{FakeApi, HOME, launcher, wait_for_label, workspace};
+        use crate::screens::auth::tests::painted;
+        use egui_kittest::kittest::Queryable;
+        let _config = crate::platform::paths::testing::TempConfig::new("members-deactivated");
+        let api = FakeApi::start(true, move |method, path, _| {
+            let mut reply = workspace(method, path)?;
+            if path == format!("/servers/{HOME}") {
+                let members = reply.body["members"].as_array_mut()?;
+                members.push(serde_json::json!({
+                    "user_id": "00000000-0000-4000-8000-00000000007d", "name": "Kai",
+                    "avatar_url": null, "joined_at": "2026-01-02T00:00:00Z",
+                    "status_text": null, "accent_color": null, "avatar_decoration": null,
+                    "role": "member", "role_ids": [], "deactivated": true
+                }));
+            }
+            Some(reply)
+        });
+        let mut harness = launcher(&api, &format!("/s/{HOME}"));
+        wait_for_label(&mut harness, "Profil von Kai, Deaktiviert");
+        assert!(painted(&harness, " · Deaktiviert"));
+        harness.get_by_label("Profil von Lena, Inhaber");
+        assert_eq!(
+            harness.query_all_by_label_contains("Deaktiviert").count(),
+            1
+        );
+    }
+
     /// GEL-113: a member whose timeout runs carries the clock, named by
     /// its end; one whose timeout ended does not.
     #[test]
@@ -632,11 +694,13 @@ mod tests {
             role: None,
             owner: false,
             name: "Rafi".into(),
+            username: None,
             avatar: None,
             status: Some("Viben".into()),
             voice: Some(("Lernen 1 a bubensahne".into(), false, false)),
             live,
             timeout: None,
+            deactivated: false,
         }
     }
 

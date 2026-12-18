@@ -92,12 +92,14 @@ const server = {
   timeout_until: null,
   waiting_until: null,
   joins_pause: null,
+  default_notify_level: "all",
 };
 const person = (userId, name) => ({ id: userId, name, avatar_url: null });
 /** A member as `GET /api/servers/{id}` lists them. */
 const member = (userId, name, role) => ({
   user_id: userId,
   name,
+  username: name.toLowerCase(),
   avatar_url: null,
   joined_at: AT,
   status_text: null,
@@ -158,6 +160,7 @@ const readRow = (fields) => ({
   level: "all",
   muted: false,
   muted_until: null,
+  suppress_everyone: false,
   ...fields,
 });
 const newest = all.slice(50);
@@ -169,6 +172,8 @@ function answer(path, method, unread) {
       user: {
         ...person(ME, "Lena"),
         email: "lena@example.test",
+        username: "lena",
+        username_chosen: true,
         created_at: AT,
         bio: null,
         pronouns: null,

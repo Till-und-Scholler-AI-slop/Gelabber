@@ -20,7 +20,7 @@ const WEBP: &[u8] = b"RIFF\x16\0\0\0WEBPVP8 \x0a\0\0\0\x10\x02\x00\x9d\x01\x2a\x
 async fn signed_in(state: &AppState, email: &str, name: &str) -> Client {
     let mut client = Client::from_state(state.clone());
     client.bootstrap().await;
-    let res = client.register(email, "password123", name).await;
+    let res = client.register(email, "test-pass-123", name).await;
     assert_eq!(res.status, StatusCode::CREATED, "{}", res.body);
     client
 }
@@ -518,14 +518,14 @@ async fn profile_changes_reach_servers_and_dm_peers(pool: PgPool) {
 
     let res = patch_me(
         &mut ada,
-        json!({ "name": "Ada L.", "status_text": "Im Urlaub", "accent_color": "#3366ff",
-                "avatar_decoration": "rainbow", "bio": "nicht im Event" }),
+        json!({ "name": "Ada L.", "username": "ada_l", "status_text": "Im Urlaub",
+                "accent_color": "#3366ff", "avatar_decoration": "rainbow", "bio": "nicht im Event" }),
     )
     .await;
     assert_eq!(res.status, StatusCode::OK, "{}", res.body);
     let profile = json!({
-        "user_id": ada_id, "name": "Ada L.", "avatar_url": null, "status_text": "Im Urlaub",
-        "accent_color": "#3366ff", "avatar_decoration": "rainbow",
+        "user_id": ada_id, "name": "Ada L.", "username": "ada_l", "avatar_url": null,
+        "status_text": "Im Urlaub", "accent_color": "#3366ff", "avatar_decoration": "rainbow",
     });
     for (ws, server) in [(&mut bob_ws, &own), (&mut cara_ws, &joined)] {
         let frame = ws::until(ws, |f| f["op"] == "e" && f.get("c").is_none()).await;

@@ -20,6 +20,8 @@ import type { Message, MessagePage } from "./types.ts";
 const user = {
   id: "me",
   name: "Ada",
+  username: "ada",
+  username_chosen: true,
   email: "ada@test.invalid",
   locale: "de",
   avatar_url: null,

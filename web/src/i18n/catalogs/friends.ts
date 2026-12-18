@@ -15,7 +15,7 @@ export const friends = defineCatalog(
     "tab.add": "Hinzufügen",
     "tabs.label": "Freundesliste",
     "list.empty":
-      "Noch keine Freunde. Schick eine Anfrage per Freundescode oder über das Profil von jemandem.",
+      "Noch keine Freunde. Schick eine Anfrage per Benutzername, Freundescode oder über das Profil von jemandem.",
     "list.loadFailed": "Die Freundesliste konnte nicht geladen werden.",
     "status.online": "Online",
     "status.idle": "Abwesend",
@@ -35,8 +35,8 @@ export const friends = defineCatalog(
     "add.title": "Freund hinzufügen",
     "add.open": "Freund hinzufügen",
     "add.hint":
-      "Gib den Freundescode einer Person ein, etwa K7QX-M2PD. Sie sieht deine Anfrage unter „Freunde“.",
-    "add.label": "Freundescode",
+      "Gib den Benutzernamen oder Freundescode einer Person ein, etwa @lena oder K7QX-M2PD. Sie sieht deine Anfrage unter „Freunde“.",
+    "add.label": "Benutzername oder Freundescode",
     "add.submit": "Anfrage senden",
     "add.sent": "Anfrage an {name} gesendet.",
     "add.friends": "Du und {name} seid jetzt befreundet.",
@@ -96,7 +96,7 @@ export const friends = defineCatalog(
     "tab.add": "Add",
     "tabs.label": "Friend list",
     "list.empty":
-      "No friends yet. Send a request with a friend code or from someone’s profile.",
+      "No friends yet. Send a request by username, friend code or from someone’s profile.",
     "list.loadFailed": "Couldn’t load your friends.",
     "status.online": "Online",
     "status.idle": "Away",
@@ -116,8 +116,8 @@ export const friends = defineCatalog(
     "add.title": "Add a friend",
     "add.open": "Add a friend",
     "add.hint":
-      "Enter someone’s friend code, like K7QX-M2PD. They see your request under “Friends”.",
-    "add.label": "Friend code",
+      "Enter someone’s username or friend code, like @lena or K7QX-M2PD. They see your request under “Friends”.",
+    "add.label": "Username or friend code",
     "add.submit": "Send request",
     "add.sent": "Request sent to {name}.",
     "add.friends": "You and {name} are friends now.",

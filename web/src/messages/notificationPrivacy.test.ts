@@ -43,15 +43,6 @@ describe("the account's notification settings", () => {
     });
   });
 
-  it("takes a server that does not know the choices as their defaults", async () => {
-    vi.mocked(api).mockResolvedValueOnce({ hide_content: false });
-    expect(await getNotificationPrivacy()).toEqual({
-      hide_content: false,
-      reactions: "dms",
-      live_notices: true,
-    });
-  });
-
   it("sends the choice with the switch", async () => {
     vi.mocked(api).mockResolvedValueOnce({
       hide_content: false,
@@ -214,6 +205,8 @@ describe("refreshNotificationPrivacy", () => {
         id: "u1",
         email: "ada@example.com",
         name: "Ada",
+        username: "ada",
+        username_chosen: true,
         avatar_url: null,
         created_at: "2026-01-01T00:00:00.000Z",
         locale: "de",

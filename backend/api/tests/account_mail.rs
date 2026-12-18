@@ -336,6 +336,16 @@ async fn a_reset_link_sets_the_password_once_and_ends_every_session(pool: PgPool
     assert_eq!(res.status, StatusCode::UNPROCESSABLE_ENTITY, "{}", res.body);
     assert_eq!(res.body["fields"]["password"], "too_short");
 
+    // One of the most common passwords (GEL-251) leaves the link usable.
+    let res = post(
+        &mut other,
+        "/api/auth/password-reset/confirm",
+        json!({ "token": link, "password": "Football1" }),
+    )
+    .await;
+    assert_eq!(res.status, StatusCode::UNPROCESSABLE_ENTITY, "{}", res.body);
+    assert_eq!(res.body["fields"]["password"], "too_common");
+
     let res = post(
         &mut other,
         "/api/auth/password-reset/confirm",
@@ -900,4 +910,243 @@ async fn failed_mails_are_counted(pool: PgPool) {
     assert!(text.contains(line), "{text}");
     assert!(text.contains("# TYPE gelabber_mail_failed_total counter"));
     assert!(mailer.last_failed());
+}
+
+// GEL-273: moving an account to another address.
+
+const NOVA: &str = "nova@example.org";
+
+/// The mails `to` got so far, once every mail task has ended.
+async fn mails_to(mailer: &Mailer, to: &str) -> Vec<Sent> {
+    common::settled_mails(mailer)
+        .await
+        .into_iter()
+        .filter(|mail| mail.to == to)
+        .collect()
+}
+
+async fn change_email(client: &mut Client, email: &str, password: &str) -> common::Response {
+    let body = json!({ "email": email, "current_password": password });
+    post(client, "/api/auth/email", body).await
+}
+
+async fn confirm_change(client: &mut Client, token: &str) -> common::Response {
+    post(client, "/api/auth/email/confirm", json!({ "token": token })).await
+}
+
+/// The newest mail `to` got that says `needle`. Mail tasks end in any
+/// order, so the outbox's order is not the order they were asked for.
+async fn mail_saying(mailer: &Mailer, to: &str, needle: &str) -> Sent {
+    let mails = mails_to(mailer, to).await;
+    mails
+        .iter()
+        .rev()
+        .find(|mail| mail.body.contains(needle))
+        .cloned()
+        .unwrap_or_else(|| panic!("no mail to {to} with {needle:?}: {mails:?}"))
+}
+
+/// The token of the newest change link `to` got.
+async fn change_link(mailer: &Mailer, to: &str) -> String {
+    token(&mail_saying(mailer, to, "/confirm-email#token=").await)
+}
+
+async fn session_email(client: &mut Client) -> Value {
+    client.bootstrap().await.body["user"]["email"].clone()
+}
+
+#[sqlx::test]
+async fn a_new_address_takes_over_once_its_link_is_opened(pool: PgPool) {
+    let (state, mailer) = mail_state(pool);
+    let mut ada = confirmed_ada(&state, &mailer).await;
+    let mut laptop = client(&state).await;
+    let res = laptop.login(ADA, PASSWORD).await;
+    assert_eq!(res.status, StatusCode::OK, "{}", res.body);
+
+    // A borrowed session alone moves nothing and mails nothing.
+    let res = change_email(&mut ada, NOVA, "wrong password").await;
+    assert_eq!(res.status, StatusCode::UNPROCESSABLE_ENTITY, "{}", res.body);
+    assert_eq!(res.body["fields"], json!({ "current_password": "wrong" }));
+    assert!(mails_to(&mailer, NOVA).await.is_empty());
+
+    // A reset link mailed to the old address before the change.
+    let res = post(
+        &mut laptop,
+        "/api/auth/password-reset",
+        json!({ "email": ADA }),
+    )
+    .await;
+    assert_eq!(res.status, StatusCode::ACCEPTED, "{}", res.body);
+    let old_reset = token(&mail_saying(&mailer, ADA, "/reset-password#token=").await);
+
+    let res = change_email(&mut ada, NOVA, PASSWORD).await;
+    assert_eq!(res.status, StatusCode::ACCEPTED, "{}", res.body);
+    assert_eq!(res.body, json!({ "confirmation_sent": true }));
+    let link = change_link(&mailer, NOVA).await;
+    // Nothing changes before the link is opened.
+    assert_eq!(session_email(&mut ada).await, ADA);
+
+    let mut inbox = client(&state).await;
+    let res = confirm_change(&mut inbox, &link).await;
+    assert_eq!(res.status, StatusCode::OK, "{}", res.body);
+    assert_eq!(res.body, json!({ "email": NOVA }));
+    assert!(res.set_cookie(common::SESSION).is_none());
+
+    // The old address hears of it, without the new one in full.
+    let notice = mail_saying(&mailer, ADA, "n•••@example.org").await;
+    assert!(!notice.body.contains(NOVA), "{}", notice.body);
+    assert!(!notice.body.contains("#token="), "{}", notice.body);
+
+    // Every device stays signed in, under the new address.
+    assert_eq!(session_email(&mut ada).await, NOVA);
+    assert_eq!(session_email(&mut laptop).await, NOVA);
+
+    // The link works once, and the reset link to the old address is dead.
+    let res = confirm_change(&mut inbox, &link).await;
+    assert_eq!(res.status, StatusCode::GONE, "{}", res.body);
+    let res = post(
+        &mut inbox,
+        "/api/auth/password-reset/confirm",
+        json!({ "token": old_reset, "password": "a brand new one" }),
+    )
+    .await;
+    assert_eq!(res.status, StatusCode::GONE, "{}", res.body);
+    assert_eq!(res.body["error"], "token_invalid");
+
+    // Resets go to the new address now, and the old one opens nothing.
+    let before = mails_to(&mailer, ADA).await.len();
+    for email in [ADA, NOVA] {
+        let res = post(
+            &mut inbox,
+            "/api/auth/password-reset",
+            json!({ "email": email }),
+        )
+        .await;
+        assert_eq!(res.status, StatusCode::ACCEPTED, "{}", res.body);
+    }
+    assert_eq!(mails_to(&mailer, ADA).await.len(), before);
+    mail_saying(&mailer, NOVA, "/reset-password#token=").await;
+    let res = inbox.login(NOVA, PASSWORD).await;
+    assert_eq!(res.status, StatusCode::OK, "{}", res.body);
+}
+
+#[sqlx::test]
+async fn a_taken_address_gets_the_same_answer_and_its_owner_a_notice(pool: PgPool) {
+    let (state, mailer) = mail_state(pool.clone());
+    let mut ada = confirmed_ada(&state, &mailer).await;
+    let mut bea = client(&state).await;
+    let res = bea.register(NOVA, "bea's password", "Bea").await;
+    assert_eq!(res.status, StatusCode::ACCEPTED, "{}", res.body);
+    let registered = mails_to(&mailer, NOVA).await.len();
+
+    let free = change_email(&mut ada, "free@example.org", PASSWORD).await;
+    let taken = change_email(&mut ada, NOVA, PASSWORD).await;
+    assert_eq!(free.status, StatusCode::ACCEPTED, "{}", free.body);
+    assert_eq!((taken.status, &taken.body), (free.status, &free.body));
+
+    // Bea's inbox gets a notice, no link.
+    let mails = mails_to(&mailer, NOVA).await;
+    assert_eq!(mails.len(), registered + 1, "{mails:?}");
+    let notice = mails.iter().find(|mail| !mail.body.contains("#token="));
+    let notice = notice.unwrap_or_else(|| panic!("no notice: {mails:?}"));
+    assert!(
+        notice
+            .body
+            .contains("https://chat.example.org/forgot-password"),
+        "{}",
+        notice.body
+    );
+    let links: i64 = sqlx::query_scalar("SELECT count(*) FROM account_tokens WHERE new_email = $1")
+        .bind(NOVA)
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert_eq!(links, 0);
+    assert_eq!(session_email(&mut ada).await, ADA);
+}
+
+#[sqlx::test]
+async fn a_change_link_works_for_a_day(pool: PgPool) {
+    let (state, mailer) = mail_state(pool.clone());
+    let mut ada = confirmed_ada(&state, &mailer).await;
+    let res = change_email(&mut ada, NOVA, PASSWORD).await;
+    assert_eq!(res.status, StatusCode::ACCEPTED, "{}", res.body);
+    let link = change_link(&mailer, NOVA).await;
+
+    let expires_in: f64 = sqlx::query_scalar(
+        "SELECT extract(epoch FROM expires_at - now())::float8 FROM account_tokens \
+         WHERE purpose = 'change_email'",
+    )
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert!(
+        (23.9 * 3600.0..=24.0 * 3600.0).contains(&expires_in),
+        "{expires_in}"
+    );
+    sqlx::query("UPDATE account_tokens SET expires_at = now() WHERE purpose = 'change_email'")
+        .execute(&pool)
+        .await
+        .unwrap();
+
+    for token in [link.as_str(), "not a token"] {
+        let res = confirm_change(&mut ada, token).await;
+        assert_eq!(res.status, StatusCode::GONE, "{}", res.body);
+        assert_eq!(res.body["error"], "token_invalid");
+    }
+    assert_eq!(session_email(&mut ada).await, ADA);
+}
+
+#[sqlx::test]
+async fn an_address_taken_before_the_link_is_opened_stays_with_its_account(pool: PgPool) {
+    let (state, mailer) = mail_state(pool);
+    let mut ada = confirmed_ada(&state, &mailer).await;
+    let res = change_email(&mut ada, NOVA, PASSWORD).await;
+    assert_eq!(res.status, StatusCode::ACCEPTED, "{}", res.body);
+    let link = change_link(&mailer, NOVA).await;
+
+    let mut bea = client(&state).await;
+    let res = bea.register(NOVA, "bea's password", "Bea").await;
+    assert_eq!(res.status, StatusCode::ACCEPTED, "{}", res.body);
+
+    let res = confirm_change(&mut ada, &link).await;
+    assert_eq!(res.status, StatusCode::CONFLICT, "{}", res.body);
+    assert_eq!(res.body["error"], "email_taken");
+    assert_eq!(session_email(&mut ada).await, ADA);
+}
+
+/// An account its owner deactivated (GEL-287) keeps its address: the link
+/// answers `403 account_deactivated` and works once the account is back.
+#[sqlx::test]
+async fn a_deactivated_account_keeps_its_address_and_its_link(pool: PgPool) {
+    let (state, mailer) = mail_state(pool.clone());
+    let mut ada = confirmed_ada(&state, &mailer).await;
+    let res = change_email(&mut ada, NOVA, PASSWORD).await;
+    assert_eq!(res.status, StatusCode::ACCEPTED, "{}", res.body);
+    let link = change_link(&mailer, NOVA).await;
+
+    sqlx::query("UPDATE users SET deactivated_at = now() WHERE email = $1")
+        .bind(ADA)
+        .execute(&pool)
+        .await
+        .unwrap();
+    let mut browser = client(&state).await;
+    let res = confirm_change(&mut browser, &link).await;
+    assert_eq!(res.status, StatusCode::FORBIDDEN, "{}", res.body);
+    assert_eq!(res.body["error"], "account_deactivated");
+    let email: String = sqlx::query_scalar("SELECT email FROM users WHERE email = $1")
+        .bind(ADA)
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert_eq!(email, ADA);
+
+    sqlx::query("UPDATE users SET deactivated_at = NULL WHERE email = $1")
+        .bind(ADA)
+        .execute(&pool)
+        .await
+        .unwrap();
+    let res = confirm_change(&mut browser, &link).await;
+    assert_eq!(res.status, StatusCode::OK, "{}", res.body);
+    assert_eq!(res.body["email"], NOVA);
 }

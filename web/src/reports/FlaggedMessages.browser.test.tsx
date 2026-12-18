@@ -42,6 +42,7 @@ const flag = (id: string, overrides: Partial<Flag> = {}): Flag => ({
 });
 
 const server = (permissions: Permission[]): ServerDetail => ({
+  default_notify_level: "all",
   id: "s1",
   name: "Filmclub",
   owner_id: "lena",
@@ -77,6 +78,8 @@ beforeEach(() => {
       id: "jonas",
       email: "jonas@example.com",
       name: "Jonas",
+      username: "jonas",
+      username_chosen: true,
       avatar_url: null,
       created_at: "2026-01-01T00:00:00.000Z",
       locale: "de",

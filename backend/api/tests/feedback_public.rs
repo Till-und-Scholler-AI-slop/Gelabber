@@ -19,7 +19,7 @@ use uuid::Uuid;
 
 use common::Client;
 
-const PASSWORD: &str = "password123";
+const PASSWORD: &str = "test-pass-123";
 
 fn config() -> Config {
     Config::from_source(|key| match key {

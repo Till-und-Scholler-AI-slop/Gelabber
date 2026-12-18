@@ -18,10 +18,15 @@ crate::strings! {
     edge_hint = "Ziehen zum Ändern der Breite, Doppelklick für die Standardbreite"
         | "Drag to change the width, double-click for the default width";
 
-    logout_end_call_title = "Abmelden und Anruf beenden?" | "Sign out and end the call?";
-    logout_end_call_message = "Du verlässt dabei den Sprachkanal."
+    logout_title = "Von Gelabber abmelden?" | "Sign out of Gelabber?";
+    logout_ends_call = "Du verlässt dabei den Sprachkanal."
         | "This makes you leave the voice channel.";
-    logout_end_call_confirm = "Abmelden" | "Sign out";
+    logout_loses_unsent = "Noch nicht gesendete Nachrichten gehen verloren."
+        | "Messages you haven’t sent yet will be lost.";
+    logout_loses_edit = "Deine offene Bearbeitung geht verloren."
+        | "Your open edit will be lost.";
+    logout_dont_ask = "Auf diesem Gerät nicht mehr fragen" | "Don’t ask again on this device";
+    logout_confirm = "Abmelden" | "Sign out";
 
     connection_offline = "Keine Verbindung – dein Gerät ist offline"
         | "No connection – your device is offline";
@@ -67,6 +72,18 @@ crate::strings! {
     user_panel_saving = "Speichert…" | "Saving…";
     /// The desktop app's own menu item: back to the instance setup.
     user_panel_switch_server = "Instanz wechseln …" | "Switch instance…";
+
+    /// Several accounts of one instance signed in at once (GEL-281).
+    accounts_switch = "Konto wechseln" | "Switch account";
+    accounts_add = "Konto hinzufügen" | "Add account";
+    accounts_full = "Höchstens 5 Konten" | "At most 5 accounts";
+    accounts_sign_out_all = "Von allen Konten abmelden" | "Sign out of all accounts";
+    accounts_switch_title = "Konto wechseln?" | "Switch account?";
+    accounts_switch_confirm = "Wechseln" | "Switch";
+    accounts_sign_out_all_title = "Von allen Konten abmelden?" | "Sign out of all accounts?";
+    accounts_sign_out_all_confirm = "Alle abmelden" | "Sign out of all";
+    accounts_signed_in = "Angemeldete Konten" | "Signed-in accounts";
+    accounts_gone = "Das Konto ist nicht mehr angemeldet." | "That account is no longer signed in.";
 
     row_menu_not_saved = "Nicht gespeichert." | "Not saved.";
     row_menu_mark_read = "Als gelesen markieren" | "Mark as read";
@@ -286,6 +303,15 @@ pub fn user_panel_operator_open(count: i64) -> String {
     match get() {
         Locale::De => format!("Betrieb ({count} offen)"),
         Locale::En => format!("Operations ({count} open)"),
+    }
+}
+
+/// "Weiter als Lena": a signed-in account on the sign-in page (web
+/// `accounts.continueAs`, GEL-281).
+pub fn accounts_continue_as(name: &str) -> String {
+    match get() {
+        Locale::De => format!("Weiter als {name}"),
+        Locale::En => format!("Continue as {name}"),
     }
 }
 

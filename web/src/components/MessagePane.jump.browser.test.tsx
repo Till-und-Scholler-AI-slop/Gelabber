@@ -140,6 +140,8 @@ beforeEach(() => {
       id: "u1",
       email: "ada@example.com",
       name: "Ada",
+      username: "ada",
+      username_chosen: true,
       avatar_url: null,
       created_at: "2026-01-01T00:00:00.000Z",
       locale: "de",
@@ -586,6 +588,7 @@ describe("the conversation's keys (GEL-213)", () => {
         latest_order: null,
         unread_count: 39,
         mention_count: 0,
+        suppress_everyone: false,
       },
     ];
     const screen = await renderPane("Nachricht 161");

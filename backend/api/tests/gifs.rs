@@ -223,7 +223,7 @@ fn app_state_with_cache(
 async fn user(state: &AppState, email: &str, name: &str) -> Client {
     let mut client = Client::with_state(state.clone());
     client.bootstrap().await;
-    let res = client.register(email, "password123", name).await;
+    let res = client.register(email, "test-pass-123", name).await;
     assert_eq!(res.status, StatusCode::CREATED, "{}", res.body);
     client
 }

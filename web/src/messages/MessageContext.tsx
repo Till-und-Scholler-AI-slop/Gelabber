@@ -15,6 +15,7 @@ import { contextPage, contextRows, type ContextParam } from "./contextPages.ts";
 import type { Anchor } from "./messageJump.ts";
 import type { Message } from "./types.ts";
 import { Button } from "../components/ui/Button.tsx";
+import { personName } from "../components/personName.ts";
 
 /** Closer to an end than this, in px, the next page that way is read. */
 const PAGE_AHEAD = 400;
@@ -290,7 +291,9 @@ export function MessageContextView({
               tabIndex={message.id === target ? -1 : undefined}
               aria-label={
                 message.id === target
-                  ? t("context.foundLabel", { name: message.author.name })
+                  ? t("context.foundLabel", {
+                      name: personName(message.author),
+                    })
                   : undefined
               }
               className={

@@ -26,7 +26,7 @@ async fn users(pool: &PgPool, offline: bool) -> (Client, Client) {
     };
     a.bootstrap().await;
     assert_eq!(
-        a.register("a@test.invalid", "password123", "Ada")
+        a.register("a@test.invalid", "test-pass-123", "Ada")
             .await
             .status,
         StatusCode::CREATED
@@ -38,7 +38,7 @@ async fn users(pool: &PgPool, offline: bool) -> (Client, Client) {
     };
     b.bootstrap().await;
     assert_eq!(
-        b.register("b@test.invalid", "password123", "Bob")
+        b.register("b@test.invalid", "test-pass-123", "Bob")
             .await
             .status,
         StatusCode::CREATED
@@ -313,7 +313,7 @@ async fn dm_votes_are_private_and_invalid_sequences_are_rejected(pool: PgPool) {
     let mut other = offline_client(pool.clone());
     other.bootstrap().await;
     other
-        .register("other@test.invalid", "password123", "Other")
+        .register("other@test.invalid", "test-pass-123", "Other")
         .await;
     assert_eq!(
         other.send(Method::PUT, &path(&m, "😀"), None).await.status,
@@ -552,7 +552,7 @@ async fn moderators_remove_one_members_reaction_or_all_of_one_emoji(pool: PgPool
     let (server, ch) = channel(&mut a, &mut b).await;
     let mut c = offline_client(pool.clone());
     c.bootstrap().await;
-    let registered = c.register("c@test.invalid", "password123", "Cleo").await;
+    let registered = c.register("c@test.invalid", "test-pass-123", "Cleo").await;
     assert_eq!(registered.status, StatusCode::CREATED);
     crate::server_audit::join(&mut a, &mut c, &server).await;
     let m = message(&mut a, &ch).await;
@@ -684,7 +684,7 @@ async fn notices(pool: PgPool) -> Notices {
     ] {
         let mut client = Client::from_state(state.clone());
         client.bootstrap().await;
-        let res = client.register(email, "password123", name).await;
+        let res = client.register(email, "test-pass-123", name).await;
         assert_eq!(res.status, StatusCode::CREATED, "{}", res.body);
         clients.push(client);
     }
@@ -896,8 +896,8 @@ async fn reactions_within_the_window_are_told_together(pool: PgPool) {
     assert_eq!(notice["others"], 1);
 }
 
-/// `reactions` is "dms" until changed; a `PUT` without it, as a client of
-/// v0.20 sends, keeps it.
+/// `reactions` is "dms" until changed; a `PUT` without it, as the web client
+/// sends to change another switch, keeps it.
 #[sqlx::test]
 async fn the_reaction_setting_outlives_a_put_without_it(pool: PgPool) {
     let (mut a, _) = users(&pool, true).await;

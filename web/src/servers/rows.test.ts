@@ -6,6 +6,7 @@ import { buildRows, channelOrder, pickChannel, sidebarRows } from "./rows.ts";
 import type { Category, Channel, ServerDetail } from "./types.ts";
 
 const server: ServerDetail = {
+  default_notify_level: "all",
   id: "s1",
   name: "Team",
   owner_id: "u1",

@@ -54,6 +54,9 @@ async function account(name) {
   await page.goto(`${base}/register`);
   await page.getByLabel("Name", { exact: true }).fill(`Auth Test ${name}`);
   await page
+    .getByLabel("Benutzername")
+    .fill(`auth.${randomUUID().slice(0, 8)}`);
+  await page
     .getByLabel("E-Mail-Adresse")
     .fill(`auth-${suffix}-${name}@example.test`);
   await page.getByLabel("Passwort", { exact: true }).fill(password);

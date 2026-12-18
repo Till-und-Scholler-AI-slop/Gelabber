@@ -12,6 +12,8 @@ crate::strings! {
     row_in_voice = "Im Sprachkanal" | "In a voice channel";
 
     card_away = "Abwesend" | "Away";
+    /// A deactivated account's row and card (GEL-287).
+    deactivated = "Deaktiviert" | "Deactivated";
 
     profile_own = "Dein Profil" | "Your profile";
     profile_server = "Server" | "Server";
@@ -26,6 +28,7 @@ crate::strings! {
     profile_message = "Nachricht senden" | "Send message";
     profile_opening = "Unterhaltung wird geöffnet…" | "Opening conversation…";
     profile_report = "Melden" | "Report";
+    profile_copy_username = "Benutzernamen kopieren" | "Copy username";
 
     moderation_title = "Moderation" | "Moderation";
     moderation_kick = "Vom Server entfernen" | "Remove from server";

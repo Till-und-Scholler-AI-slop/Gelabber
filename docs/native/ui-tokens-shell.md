@@ -786,10 +786,14 @@ bearbeiten", "Feedback geben" (only while `GET /api/feedback/status` says `enabl
 opens the feedback dialog, ui-auth-settings-dialogs §6.9; while a reply is unread
 it ends with the `.unread-dot` and its name with ", neue Antwort auf dein Feedback"),
 "Betrieb" (operators), "Instanz wechseln …" (desktop app only, title
-"Strg+Umschalt+S"), then another separator and "Abmelden". No "Einstellungen": the
-gear is beside the avatar. Keys: ↓ in the status field goes to the first entry; ↑/↓
-move round the entries, Home/End jump, ↑ on the first entry goes back to the field;
-Esc closes and focuses the profile button.
+"Strg+Umschalt+S"), then another separator and "Abmelden" in `--lr-danger`.
+It asks "Von Gelabber abmelden?" (GEL-277): the message says what would be lost (a
+call, messages not sent yet, an open edit; on the web also a composer's text, which the
+desktop app keeps for the next sign-in); with nothing to lose there is the checkbox "Auf
+diesem Gerät nicht mehr fragen" instead, which skips only that question from then on.
+No "Einstellungen": the gear is beside the avatar. Keys: ↓ in the status field goes to
+the first entry; ↑/↓ move round the entries, Home/End jump, ↑ on the first entry goes
+back to the field; Esc closes and focuses the profile button.
 
 ---------------------------------------------------------------------------------
 

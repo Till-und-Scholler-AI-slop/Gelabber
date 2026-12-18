@@ -140,6 +140,10 @@ pub struct Prefs {
     /// Domains whose links open without asking (GEL-161; the web's
     /// `localStorage["gelabber.trustedDomains"]`), sorted, each once.
     pub trusted_domains: Vec<String>,
+    /// "Auf diesem Gerät nicht mehr fragen" (GEL-277; the web's
+    /// `localStorage["gelabber.signOutUnasked"]`): a sign-out that loses
+    /// nothing goes through without the question.
+    pub sign_out_unasked: bool,
 }
 
 impl Default for Prefs {
@@ -195,6 +199,7 @@ impl Default for Prefs {
             whats_new_seen: None,
             notice_dismissed: None,
             trusted_domains: Vec::new(),
+            sign_out_unasked: false,
         }
     }
 }
@@ -308,6 +313,7 @@ impl Prefs {
                     crate::links::trust(&mut list, domain);
                     list
                 }),
+            sign_out_unasked: b("signOutUnasked", d.sign_out_unasked),
         }
     }
 
@@ -360,6 +366,7 @@ impl Prefs {
         put("liveFloatSize", json!(self.live_float_size));
         put("liveFloat", json!(self.live_float));
         put("trustedDomains", json!(self.trusted_domains));
+        put("signOutUnasked", json!(self.sign_out_unasked));
         if let Some(theme) = &self.theme {
             put("theme", serde_json::to_value(theme).unwrap_or(Value::Null));
         }
@@ -527,6 +534,7 @@ mod tests {
             whats_new_seen: Some("0.17.0".into()),
             notice_dismissed: Some(uuid::Uuid::from_u128(7)),
             trusted_domains: vec!["a.example".into(), "example.org".into()],
+            sign_out_unasked: true,
             ..Prefs::default()
         };
         assert_eq!(Prefs::from_json(&p.to_json()), p);
@@ -557,6 +565,7 @@ mod tests {
         assert_eq!(partial.live_float_size, "small");
         assert!(partial.voice_chat_preview);
         assert!(partial.trusted_domains.is_empty());
+        assert!(!partial.sign_out_unasked);
     }
 
     /// GEL-161: a stored list reads sorted and without repeats; what is not

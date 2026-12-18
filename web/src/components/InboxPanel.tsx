@@ -46,6 +46,7 @@ import {
   type UnreadEntry,
 } from "./inboxUnread.ts";
 import { mentionRenderer, messagePing } from "./mentionRenderer.tsx";
+import { personName } from "./personName.ts";
 import { formatFull, formatWhen } from "./messageTime.ts";
 import { Modal } from "./Modal.tsx";
 import { shellShortcut } from "./shellShortcuts.ts";
@@ -252,7 +253,7 @@ function MentionRow({
     mention.server_id === null ? (
       <span className="inbox-where">
         <span className="inbox-where__place">
-          {dm?.peer.name ?? message.author.name}
+          {personName(dm?.peer ?? message.author)}
         </span>
         <span className="inbox-where__detail">{t("rail.dms")}</span>
       </span>
@@ -282,7 +283,9 @@ function MentionRow({
         />
         <span className="inbox-mention__body">
           <span className="inbox-mention__top">
-            <span className="inbox-mention__author">{message.author.name}</span>
+            <span className="inbox-mention__author">
+              {personName(message.author)}
+            </span>
             <time
               dateTime={message.created_at}
               title={formatFull(message.created_at)}

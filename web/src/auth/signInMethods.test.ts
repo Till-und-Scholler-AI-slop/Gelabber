@@ -4,11 +4,13 @@ import { ApiError } from "../api/client.ts";
 import { setLocale } from "../i18n/locale.ts";
 import {
   disconnectConfirm,
+  keepsASignIn,
   oidcErrorRows,
   signInFeedback,
   needsFreshSignIn,
   needsReauth,
   REAUTH_WINDOW_MS,
+  reopensDeactivation,
   reopensDeletion,
   signInProvider,
   withPassword,
@@ -46,6 +48,13 @@ describe("what a link flow reports back to Sicherheit", () => {
     expect(signInFeedback({ set_password: "yes" })).toEqual({});
   });
 
+  it("opens Passkey hinzufügen, from the desktop app or a fresh sign-in (GEL-262)", () => {
+    expect(signInFeedback({ add_passkey: 1 })).toEqual({ addPasskey: true });
+    expect(signInFeedback({ add_passkey: 1, oidc_error: "failed" })).toEqual({
+      oidcError: "failed",
+    });
+  });
+
   it("drops anything else", () => {
     expect(signInFeedback({ oidc_error: "registration_closed" })).toEqual({});
     expect(signInFeedback({ connected: "<b>x</b>" })).toEqual({});
@@ -62,7 +71,9 @@ describe("the address after the feedback was read", () => {
         connected: "google",
         oidc_error: "failed",
         delete: 1,
+        deactivate: 1,
         set_password: 1,
+        add_passkey: 1,
         tab: 2,
       }),
     ).toEqual({ tab: 2 });
@@ -79,6 +90,15 @@ describe("coming back to Konto löschen from a fresh sign-in", () => {
     expect(reopensDeletion({})).toBe(false);
     expect(reopensDeletion(undefined)).toBe(false);
   });
+
+  it("opens Konto deaktivieren again the same way, apart from deleting (GEL-287)", () => {
+    expect(reopensDeactivation({ deactivate: 1 })).toBe(true);
+    expect(reopensDeactivation({ deactivate: 1, oidc_error: "failed" })).toBe(
+      false,
+    );
+    expect(reopensDeactivation({ delete: 1 })).toBe(false);
+    expect(reopensDeletion({ deactivate: 1 })).toBe(false);
+  });
 });
 
 describe("whether a step wants a fresh sign-in before anything is typed", () => {
@@ -87,9 +107,11 @@ describe("whether a step wants a fresh sign-in before anything is typed", () => 
     id: `00000000-0000-0000-0000-00000000000${current ? 1 : 2}`,
     client: "firefox",
     os: "linux",
+    version: null,
     created_at: new Date(NOW - minutesAgo * 60_000).toISOString(),
     last_used_at: new Date(NOW).toISOString(),
     current,
+    new: false,
   });
 
   it("follows the age of this device's sign-in, with a minute to type", () => {
@@ -187,5 +209,59 @@ describe("setting a first password", () => {
       providers: [google(true)],
     });
     expect(withPassword(undefined)).toBeUndefined();
+  });
+});
+
+describe("the last way to sign in (GEL-262)", () => {
+  const passkey = (id: string) => ({
+    id,
+    name: id,
+    created_at: "2026-12-01T10:00:00Z",
+    last_used_at: null,
+  });
+  const account = (
+    password: boolean,
+    providers: ReturnType<typeof google>[],
+    passkeys: string[],
+  ): SignInMethods => ({
+    password,
+    providers,
+    passkeys: { available: true, registered: passkeys.map(passkey) },
+  });
+
+  it("lets a provider go while a passkey remains", () => {
+    expect(
+      keepsASignIn(account(false, [google(true)], ["a"]), {
+        provider: "google",
+      }),
+    ).toBe(true);
+    expect(
+      keepsASignIn(account(false, [google(true)], []), { provider: "google" }),
+    ).toBe(false);
+  });
+
+  it("keeps the last passkey of an account without password or provider", () => {
+    expect(keepsASignIn(account(false, [], ["a"]), { passkey: "a" })).toBe(
+      false,
+    );
+    expect(keepsASignIn(account(false, [], ["a", "b"]), { passkey: "a" })).toBe(
+      true,
+    );
+    expect(
+      keepsASignIn(account(false, [google(true)], ["a"]), { passkey: "a" }),
+    ).toBe(true);
+    expect(
+      keepsASignIn(account(false, [google(false)], ["a"]), { passkey: "a" }),
+    ).toBe(false);
+    expect(keepsASignIn(account(true, [], ["a"]), { passkey: "a" })).toBe(true);
+  });
+
+  it("counts no passkeys from a server that sends none", () => {
+    expect(
+      keepsASignIn(
+        { password: false, providers: [google(true)] },
+        { provider: "google" },
+      ),
+    ).toBe(false);
   });
 });

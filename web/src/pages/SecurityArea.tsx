@@ -1,34 +1,39 @@
-// Einstellungen → Sicherheit: the section "Anmeldung" with the password and
-// one row per sign-in provider (#518), "Angemeldete Geräte" with one row
-// per signed-in device and signing out all the others (GEL-139), and
-// "Kontodaten" with the data export and deleting the account (#519).
+// Einstellungen → Sicherheit: the section "Anmeldung" with the password,
+// one row per sign-in provider (#518), the passkeys (GEL-262) and the
+// authenticator app (GEL-258), "Angemeldete Geräte" with one row
+// per signed-in device, signing in a new one (GEL-266) and signing out all
+// the others (GEL-139), and
+// "Kontodaten" with the data export, deactivating the account (GEL-287) and
+// deleting it (#519).
 
 import {
   useMutation,
   useQueryClient,
   type QueryClient,
 } from "@tanstack/react-query";
-import { Link, useNavigate, useSearch } from "@tanstack/react-router";
-import { useEffect, useId, useRef, useState, type FormEvent } from "react";
+import { useNavigate, useSearch } from "@tanstack/react-router";
+import {
+  useEffect,
+  useId,
+  useRef,
+  useState,
+  type FormEvent,
+  type ReactNode,
+} from "react";
 
 import {
-  deleteAndLeave,
+  leaveAccount,
   onDeletionRefused,
   ownedServers,
   submitDeletion,
-  type DeleteConfirmation,
+  useDeletionTerms,
   type OwnedServer,
 } from "../account/deletion.ts";
-import {
-  EXPORT_DOWNLOAD_URL,
-  exportKey,
-  exportRequestFailed,
-  exportRow,
-  requestExport,
-  useExport,
-} from "../account/export.ts";
+import { EmailRow } from "../account/EmailRow.tsx";
+import { ExportRow } from "../account/ExportRow.tsx";
+import { OwnedServersDialog } from "../account/OwnedServers.tsx";
 import { UploadQuotaSection } from "../account/uploadQuota.tsx";
-import { ApiError } from "../api/client.ts";
+import { ApiError, type AccountEnd } from "../api/client.ts";
 import {
   apiErrorMessage,
   errorMessage,
@@ -38,8 +43,8 @@ import {
 } from "../auth/rules.ts";
 import {
   deviceLabel,
-  lastActiveLabel,
   failsInDialog,
+  sessionLine,
   sessionsKey,
   signOutDevices,
   signOutHere,
@@ -52,14 +57,19 @@ import {
   setPassword,
   startOidc,
   useSession,
+  type AccountConfirmation,
 } from "../auth/session.ts";
 import {
+  DEACTIVATE_ACCOUNT_RETURN,
   DELETE_ACCOUNT_RETURN,
+  twoFactorOn,
+  reopensDeactivation,
   reopensDeletion,
   oidcErrorRows,
   signInFeedback,
   signInMethodsKey,
   disconnectConfirm,
+  keepsASignIn,
   signInProvider,
   needsFreshSignIn,
   needsReauth,
@@ -73,6 +83,8 @@ import {
 } from "../auth/signInMethods.ts";
 import type { AuthProvider, SignInMethods } from "../auth/types.ts";
 import { useFormErrors } from "../auth/useFormErrors.ts";
+import { StepUpCodeField } from "../auth/StepUpCodeField.tsx";
+import { useStepUpCode } from "../auth/useStepUpCode.ts";
 import { ActionRow } from "../components/ActionRow.tsx";
 import { confirmAction } from "../components/confirm.ts";
 import { Field } from "../components/Field.tsx";
@@ -83,21 +95,24 @@ import { GhostButton, Modal } from "../components/Modal.tsx";
 import { SubmitButton } from "../components/SubmitButton.tsx";
 import { Button } from "../components/ui/Button.tsx";
 import { Badge } from "../components/ui/Badge.tsx";
-import { buttonClass } from "../components/ui/buttonClass.ts";
 import { PasswordField } from "../components/ui/PasswordField.tsx";
+import { RadioCard } from "../components/ui/RadioCard.tsx";
 import { SkeletonRows } from "../components/ui/Skeleton.tsx";
 import { useTooltip } from "../components/ui/Tooltip.tsx";
 import {
   useInlineStatus,
   type InlineStatusValue,
 } from "../components/ui/useInlineStatus.ts";
-import { T, useT } from "../i18n/catalog.ts";
+import { useT } from "../i18n/catalog.ts";
 import { account } from "../i18n/catalogs/account.ts";
 import { formatDate } from "../i18n/format.ts";
 import { auth } from "../i18n/catalogs/auth.ts";
 import { common } from "../i18n/catalogs/common.ts";
 import { settings } from "../i18n/catalogs/settings.ts";
-import { useServer, useServers } from "../servers/queries.ts";
+import { useServers } from "../servers/queries.ts";
+import { SignInDeviceRow } from "./ApproveDevice.tsx";
+import { PasskeyRows } from "./Passkeys.tsx";
+import { TwoFactorRow } from "./TwoFactor.tsx";
 import "./settings.css";
 
 /** Settings area "Sicherheit". */
@@ -107,20 +122,11 @@ export function SecurityArea() {
   return <AccountSecurity key={user.id} userId={user.id} email={user.email} />;
 }
 
-/** The sign-in methods (#518) and the signed-in devices (#519). */
+/** The address (GEL-273), the sign-in methods (#518) and the signed-in devices (#519). */
 function AccountSecurity({ userId, email }: { userId: string; email: string }) {
   return (
     <>
-      <p className="settings-hint">
-        <T
-          catalog={settings}
-          k="security.signedInAs"
-          params={{ email }}
-          tags={{
-            b: (text) => <strong className="settings-strong">{text}</strong>,
-          }}
-        />
-      </p>
+      <EmailRow userId={userId} email={email} />
       <SignInSection userId={userId} />
       <DevicesSection userId={userId} />
       <UploadQuotaSection userId={userId} />
@@ -172,7 +178,11 @@ function useSignInFeedback(): SignInFeedback {
     "connected" in search ||
     "oidc_error" in search ||
     "delete" in search ||
-    "set_password" in search;
+    "deactivate" in search ||
+    "change_email" in search ||
+    "set_password" in search ||
+    "set_up_authenticator" in search ||
+    "add_passkey" in search;
   useEffect(() => {
     if (!reported && !signingOut) return;
     void navigate({
@@ -208,7 +218,7 @@ export function SignInRows({
           key={provider.id}
           userId={userId}
           provider={provider}
-          hasPassword={methods.password}
+          methods={methods}
           feedback={
             feedback.connected === provider.id
               ? {
@@ -226,6 +236,16 @@ export function SignInRows({
           }
         />
       ))}
+      <PasskeyRows
+        userId={userId}
+        methods={methods}
+        reopen={feedback.addPasskey === true}
+      />
+      <TwoFactorRow
+        userId={userId}
+        methods={methods}
+        reopen={feedback.setUpAuthenticator === true}
+      />
     </ul>
   );
 }
@@ -248,9 +268,16 @@ function PasswordRow({
   const [confirmFirst, setConfirmFirst] = useState(false);
   const { status, show } = useInlineStatus();
   const provider = signInProvider(methods);
-  // A new password ends every other session, so the device list is stale.
-  const refreshDevices = () =>
+  const twoFactor = twoFactorOn(methods);
+  // A new password ends every other session, so the device list is stale,
+  // and it may have used up a recovery code.
+  const refresh = () => {
     void queryClient.invalidateQueries({ queryKey: sessionsKey(userId) });
+    if (twoFactor)
+      void queryClient.invalidateQueries({
+        queryKey: signInMethodsKey(userId),
+      });
+  };
   const hint = methods.password
     ? t("security.signIn.password.hint")
     : provider
@@ -282,9 +309,10 @@ function PasswordRow({
       {methods.password ? (
         <ChangePasswordDialog
           open={open}
+          twoFactor={twoFactor}
           onClose={() => setOpen(false)}
           onChanged={() => {
-            refreshDevices();
+            refresh();
             show({ tone: "success", message: t("security.changed") });
           }}
         />
@@ -294,9 +322,10 @@ function PasswordRow({
           provider={provider}
           open={open}
           confirmFirst={confirmFirst}
+          twoFactor={twoFactor}
           onClose={() => setOpen(false)}
           onSet={() => {
-            refreshDevices();
+            refresh();
             show({
               tone: "success",
               message: t("security.signIn.password.setDone"),
@@ -311,10 +340,13 @@ function PasswordRow({
 /** "Ändern": today's current and new password form, in a dialog. */
 export function ChangePasswordDialog({
   open,
+  twoFactor = false,
   onClose,
   onChanged,
 }: {
   open: boolean;
+  /** Two-factor sign-in is on, so a code is asked too (GEL-258). */
+  twoFactor?: boolean;
   onClose: () => void;
   onChanged: () => void;
 }) {
@@ -323,23 +355,28 @@ export function ChangePasswordDialog({
   const form = useRef<HTMLFormElement>(null);
   const [currentPassword, setCurrentPassword] = useState("");
   const [password, setNewPassword] = useState("");
-  const { errors, clear, clearField, setFields, fromError } =
+  const code = useStepUpCode(twoFactor);
+  const { errors, clear, clearField, setFields, fromError, cooldown } =
     useFormErrors(form);
 
   const close = () => {
     setCurrentPassword("");
     setNewPassword("");
+    code.reset();
     clear();
     onClose();
   };
 
   const mutation = useMutation({
-    mutationFn: () => changePassword(currentPassword, password),
+    mutationFn: () => changePassword(currentPassword, password, code.sent),
     onSuccess: () => {
       close();
       onChanged();
     },
-    onError: fromError,
+    onError: (error) => {
+      code.noteError(error);
+      fromError(error);
+    },
   });
 
   const onSubmit = (event: FormEvent<HTMLFormElement>) => {
@@ -349,6 +386,7 @@ export function ChangePasswordDialog({
       fields.current_password = fieldMessage("current_password", "required");
     const passwordCode = validatePassword(password);
     if (passwordCode) fields.password = fieldMessage("password", passwordCode);
+    if (code.missing) fields.code = fieldMessage("code", "required");
     if (Object.keys(fields).length > 0) {
       setFields(fields);
       return;
@@ -361,7 +399,7 @@ export function ChangePasswordDialog({
       open={open}
       onClose={close}
       title={t("security.change")}
-      dirty={currentPassword !== "" || password !== ""}
+      dirty={currentPassword !== "" || password !== "" || code.value !== ""}
     >
       <form ref={form} onSubmit={onSubmit} noValidate className="settings-form">
         <PasswordField
@@ -387,11 +425,17 @@ export function ChangePasswordDialog({
           error={errors.fields.password}
           hint={t("security.newPasswordHint")}
         />
+        <StepUpCodeField
+          code={code}
+          error={errors.fields.code}
+          onChange={() => clearField("code")}
+        />
         <FormError message={errors.form} reference={errors.reference} />
         <div className="settings-dialog-actions">
           <GhostButton onClick={close}>{tc("cancel")}</GhostButton>
           <SubmitButton
             pending={mutation.isPending}
+            cooldown={cooldown}
             pendingLabel={t("security.changing")}
           >
             {t("security.change")}
@@ -415,6 +459,7 @@ export function SetPasswordDialog({
   open,
   onClose,
   onSet,
+  twoFactor = false,
   confirmFirst = false,
   initialReauth = false,
 }: {
@@ -423,6 +468,8 @@ export function SetPasswordDialog({
   open: boolean;
   onClose: () => void;
   onSet: () => void;
+  /** Two-factor sign-in is on, so a code is asked too (GEL-258). */
+  twoFactor?: boolean;
   /** The sign-in is too old: ask for a fresh one before the password. */
   confirmFirst?: boolean;
   /** Opens as after `reauth_required` (for tests and previews). */
@@ -435,18 +482,20 @@ export function SetPasswordDialog({
   const form = useRef<HTMLFormElement>(null);
   const [password, setNewPassword] = useState("");
   const [reauth, setReauth] = useState(initialReauth);
-  const { errors, clear, clearField, setFields, fromError } =
+  const code = useStepUpCode(twoFactor);
+  const { errors, clear, clearField, setFields, fromError, cooldown } =
     useFormErrors(form);
 
   const close = () => {
     setNewPassword("");
+    code.reset();
     setReauth(false);
     clear();
     onClose();
   };
 
   const mutation = useMutation({
-    mutationFn: () => setPassword(password),
+    mutationFn: () => setPassword(password, code.sent),
     onSuccess: () => {
       markPasswordSet(queryClient, userId);
       close();
@@ -458,6 +507,7 @@ export function SetPasswordDialog({
         setReauth(true);
         return;
       }
+      code.noteError(error);
       fromError(error);
     },
   });
@@ -472,9 +522,12 @@ export function SetPasswordDialog({
   const onSubmit = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     if (confirming) return;
-    const code = validatePassword(password);
-    if (code) {
-      setFields({ password: fieldMessage("password", code) });
+    const fields: Record<string, string> = {};
+    const passwordCode = validatePassword(password);
+    if (passwordCode) fields.password = fieldMessage("password", passwordCode);
+    if (code.missing) fields.code = fieldMessage("code", "required");
+    if (Object.keys(fields).length > 0) {
+      setFields(fields);
       return;
     }
     mutation.mutate();
@@ -485,7 +538,7 @@ export function SetPasswordDialog({
       open={open}
       onClose={close}
       title={t("security.signIn.password.setTitle")}
-      dirty={password !== ""}
+      dirty={password !== "" || code.value !== ""}
     >
       <form ref={form} onSubmit={onSubmit} noValidate className="settings-form">
         {confirming ? (
@@ -518,18 +571,25 @@ export function SetPasswordDialog({
             ) : null}
           </div>
         ) : (
-          <PasswordField
-            id="new_password"
-            label={t("security.newPassword")}
-            autoComplete="new-password"
-            value={password}
-            onChange={(event) => {
-              setNewPassword(event.target.value);
-              clearField("password");
-            }}
-            error={errors.fields.password}
-            hint={t("security.newPasswordHint")}
-          />
+          <>
+            <PasswordField
+              id="new_password"
+              label={t("security.newPassword")}
+              autoComplete="new-password"
+              value={password}
+              onChange={(event) => {
+                setNewPassword(event.target.value);
+                clearField("password");
+              }}
+              error={errors.fields.password}
+              hint={t("security.newPasswordHint")}
+            />
+            <StepUpCodeField
+              code={code}
+              error={errors.fields.code}
+              onChange={() => clearField("code")}
+            />
+          </>
         )}
         <FormError message={errors.form} reference={errors.reference} />
         <div className="settings-dialog-actions">
@@ -538,6 +598,7 @@ export function SetPasswordDialog({
             <SubmitButton
               pending={mutation.isPending}
               pendingLabel={t("security.signIn.password.setting")}
+              cooldown={cooldown}
             >
               {t("security.signIn.password.setSubmit")}
             </SubmitButton>
@@ -560,12 +621,12 @@ type ProviderMethod = SignInMethods["providers"][number];
 function ProviderRow({
   userId,
   provider,
-  hasPassword,
+  methods,
   feedback,
 }: {
   userId: string;
   provider: ProviderMethod;
-  hasPassword: boolean;
+  methods: SignInMethods;
   /** What the last link flow reported, until this row does something. */
   feedback: InlineStatusValue;
 }) {
@@ -574,10 +635,13 @@ function ProviderRow({
   const queryClient = useQueryClient();
   const [dialog, setDialog] = useState(false);
   const [acted, setActed] = useState(false);
+  const hasPassword = methods.password;
   // Trennen stays focusable while it is off, so its tooltip can say why.
-  const locked = !hasPassword;
+  const locked = !keepsASignIn(methods, { provider: provider.id });
   const lockedTip = useTooltip({
-    label: t("security.signIn.provider.disconnectNeedsPassword"),
+    label: methods.passkeys?.available
+      ? t("security.signIn.provider.disconnectNeedsPasswordOrPasskey")
+      : t("security.signIn.provider.disconnectNeedsPassword"),
     disabled: !locked,
   });
   const { status, show } = useInlineStatus();
@@ -820,6 +884,7 @@ export function DevicesSection({ userId }: { userId: string }) {
             )}
           </li>
         )}
+        <SignInDeviceRow userId={userId} />
         {others ? (
           <OtherDevicesRow userId={userId} reopen={reopen === "others"} />
         ) : null}
@@ -870,8 +935,13 @@ function ThisDeviceRow({ session }: { session: DeviceSession }) {
   return (
     <ActionRow
       title={deviceLabel(session)}
-      badge={<Badge tone="accent">{t("devices.current")}</Badge>}
-      hint={lastActiveLabel(session)}
+      badge={
+        <>
+          <Badge tone="accent">{t("devices.current")}</Badge>
+          <NewDeviceBadge session={session} />
+        </>
+      }
+      hint={sessionLine(session)}
       status={status}
       action={(describedBy) => (
         <Button
@@ -887,6 +957,12 @@ function ThisDeviceRow({ session }: { session: DeviceSession }) {
       )}
     />
   );
+}
+
+/** "Neu": the sign-in the owner was mailed about (GEL-254). */
+function NewDeviceBadge({ session }: { session: DeviceSession }) {
+  const t = useT(account);
+  return session.new ? <Badge tone="accent">{t("devices.new")}</Badge> : null;
 }
 
 /** Another device: "Abmelden" asks for the password first. */
@@ -912,7 +988,8 @@ export function OtherDeviceRow({
       userId={userId}
       target={session}
       title={label}
-      hint={lastActiveLabel(session)}
+      badge={<NewDeviceBadge session={session} />}
+      hint={sessionLine(session)}
       buttonLabel={t("devices.signOut")}
       dialogTitle={t("devices.one.title", { device: label })}
       failedMessage={t("devices.one.failed")}
@@ -965,6 +1042,7 @@ function SignOutRow({
   userId,
   target,
   title,
+  badge,
   hint,
   buttonLabel,
   buttonVariant,
@@ -977,6 +1055,7 @@ function SignOutRow({
   userId: string;
   target: SignOutTarget;
   title: string;
+  badge?: ReactNode;
   hint: string;
   buttonLabel: string;
   buttonVariant?: "danger-outline";
@@ -1013,6 +1092,7 @@ function SignOutRow({
   return (
     <ActionRow
       title={title}
+      badge={badge}
       hint={hint}
       status={failed ? { tone: "error", message: failedMessage } : null}
       action={(describedBy) => (
@@ -1209,7 +1289,8 @@ function failureMessage(error: unknown): string | null {
   return errorMessage("internal");
 }
 
-/** The section "Kontodaten": the data export and deleting the account. */
+/** The section "Kontodaten": the data export, deactivating the account and
+ * deleting it. */
 export function AccountDataSection({ userId }: { userId: string }) {
   const t = useT(account);
   return (
@@ -1222,102 +1303,60 @@ export function AccountDataSection({ userId }: { userId: string }) {
       </h3>
       <ul className="settings-action-list">
         <ExportRow userId={userId} />
-        <DeleteAccountRow userId={userId} />
+        <LeaveAccountRow userId={userId} end="deactivated" />
+        <LeaveAccountRow userId={userId} end="deleted" />
       </ul>
     </section>
   );
 }
 
-/** "Daten exportieren": its hint and button follow the export's state. */
-function ExportRow({ userId }: { userId: string }) {
+/**
+ * What tells deactivating the account until the next sign-in (GEL-287)
+ * apart from deleting it for good (#519): the texts, how loud the row's
+ * button is, and where "Mit … bestätigen" comes back to. Confirming, the
+ * servers in the way and leaving for the sign-in page are the same.
+ */
+const LEAVE = {
+  deactivated: {
+    texts: "deactivate",
+    submit: "deactivate.submit",
+    pending: "deactivate.deactivating",
+    exportHint: null,
+    row: "secondary",
+    returnTo: DEACTIVATE_ACCOUNT_RETURN,
+    reopens: reopensDeactivation,
+  },
+  deleted: {
+    texts: "delete",
+    submit: "delete.title",
+    pending: "delete.deleting",
+    exportHint: "delete.confirm.exportHint",
+    row: "danger-outline",
+    returnTo: DELETE_ACCOUNT_RETURN,
+    reopens: reopensDeletion,
+  },
+} as const satisfies Record<AccountEnd, unknown>;
+
+function LeaveAccountRow({ userId, end }: { userId: string; end: AccountEnd }) {
   const t = useT(account);
-  const queryClient = useQueryClient();
-  const query = useExport(userId);
-  const { status, show } = useInlineStatus();
-
-  const request = useMutation({
-    mutationFn: requestExport,
-    onSuccess: (next) => queryClient.setQueryData(exportKey(userId), next),
-    onError: (error) => {
-      const message = exportRequestFailed(error, queryClient, userId);
-      if (message) show({ tone: "error", message });
-    },
-  });
-
-  if (!query.data) {
-    return (
-      <li className="settings-action-list__state">
-        {query.isError ? (
-          <LoadError
-            message={t("export.loadFailed")}
-            pending={query.isFetching}
-            onRetry={() => void query.refetch()}
-          />
-        ) : (
-          <SkeletonRows count={1} />
-        )}
-      </li>
-    );
-  }
-
-  const row = exportRow(query.data);
-  return (
-    <ActionRow
-      title={t("export.title")}
-      hint={row.hint}
-      status={status}
-      action={(describedBy) =>
-        row.action === "download" ? (
-          <a
-            href={EXPORT_DOWNLOAD_URL}
-            className={buttonClass({ variant: "primary", size: "sm" })}
-            aria-describedby={describedBy}
-          >
-            {t("export.download")}
-          </a>
-        ) : row.action === "building" ? (
-          // Not `disabled`: the button that asked keeps focus once it is this.
-          <Button size="sm" aria-disabled="true" aria-describedby={describedBy}>
-            {t("export.building")}
-          </Button>
-        ) : (
-          <Button
-            size="sm"
-            aria-describedby={describedBy}
-            pending={request.isPending}
-            pendingLabel={t("export.building")}
-            onClick={() => {
-              show(null);
-              request.mutate();
-            }}
-          >
-            {row.action === "retry" ? t("export.retry") : t("export.request")}
-          </Button>
-        )
-      }
-    />
-  );
-}
-
-function DeleteAccountRow({ userId }: { userId: string }) {
-  const t = useT(account);
+  const leave = LEAVE[end];
   const search = useSearch({ strict: false });
   const methods = useSignInMethods(userId).data;
   const sessions = useSessions(userId).data;
   // Back from "Mit … bestätigen": the dialog is open again. The sign-in
-  // section's feedback hook takes `delete` out of the address.
-  const [open, setOpen] = useState(() => reopensDeletion(search));
+  // section's feedback hook takes the marker out of the address.
+  const [open, setOpen] = useState(() => leave.reopens(search));
   // Decided as the dialog opens, so it does not change while typing.
   const [confirmFirst, setConfirmFirst] = useState(false);
   return (
     <ActionRow
-      title={t("delete.title")}
-      hint={t("delete.hint")}
+      title={t(`${leave.texts}.title`)}
+      hint={t(`${leave.texts}.hint`)}
       status={null}
       action={(describedBy) => (
         <Button
           size="sm"
-          variant="danger-outline"
+          variant={leave.row}
           aria-describedby={describedBy}
           onClick={() => {
             // Only an account without a password confirms with a sign-in.
@@ -1328,12 +1367,13 @@ function DeleteAccountRow({ userId }: { userId: string }) {
             setOpen(true);
           }}
         >
-          {t("delete.title")}
+          {t(`${leave.texts}.title`)}
         </Button>
       )}
     >
-      <DeleteAccountDialog
+      <LeaveAccountDialog
         userId={userId}
+        end={end}
         open={open}
         confirmFirst={confirmFirst}
         onClose={() => setOpen(false)}
@@ -1343,15 +1383,18 @@ function DeleteAccountRow({ userId }: { userId: string }) {
 }
 
 /**
- * "Konto löschen". While the account owns servers (by the server list, or
- * by the API's `409 owns_servers`, which outranks it) the dialog lists them
- * with a way to their settings. Otherwise it asks for the password, or for
- * the address of an account without one; that path may first want a fresh
- * sign-in through the provider, asked for before anything is typed when
- * this device's sign-in is already too old (GEL-80).
+ * "Konto deaktivieren" and "Konto löschen". While the account owns servers
+ * (by the server list, or by the API's `409 owns_servers`, which outranks
+ * it) the dialog lists them, each to hand over or delete right there
+ * (GEL-291). Otherwise it asks for the password, or for the address of an
+ * account without one, and a deletion what becomes of the messages. The
+ * address may first want a fresh sign-in through the provider, asked for
+ * before anything is typed when this device's sign-in is already too old
+ * (GEL-80).
  */
-export function DeleteAccountDialog({
+export function LeaveAccountDialog({
   userId,
+  end,
   open,
   onClose,
   confirmFirst = false,
@@ -1359,6 +1402,7 @@ export function DeleteAccountDialog({
   initialReauth = false,
 }: {
   userId: string;
+  end: AccountEnd;
   open: boolean;
   onClose: () => void;
   /** The sign-in is too old: ask for a fresh one before the address. */
@@ -1373,21 +1417,39 @@ export function DeleteAccountDialog({
   // Until the methods are known, ask for the password as before sign-in.
   const hasPassword = methods?.password ?? true;
   const provider = methods ? signInProvider(methods) : null;
+  const t = useT(account);
   const [refused, setRefused] = useState<OwnedServer[] | null>(initialOwned);
+  // Handed over or deleted from here: off the list at once, whichever list.
+  const [settled, setSettled] = useState<ReadonlySet<string>>(new Set());
 
   const close = () => {
     setRefused(null);
+    setSettled(new Set());
     onClose();
   };
 
-  const owned = refused ?? (listed.length > 0 ? listed : null);
-  if (owned) {
-    return <OwnedServersDialog servers={owned} open={open} onClose={close} />;
+  // With none left, the dialog goes on to the confirmation.
+  const owned = (refused ?? listed).filter(({ id }) => !settled.has(id));
+  if (owned.length > 0) {
+    const { texts } = LEAVE[end];
+    return (
+      <OwnedServersDialog
+        title={t(`${texts}.title`)}
+        lead={t(`${texts}.owned.lead`)}
+        servers={owned}
+        open={open}
+        onClose={close}
+        onSettled={(id) => setSettled((done) => new Set(done).add(id))}
+      />
+    );
   }
   return (
-    <ConfirmDeleteDialog
+    <ConfirmLeaveDialog
+      userId={userId}
+      end={end}
       hasPassword={hasPassword}
       provider={provider}
+      twoFactor={methods ? twoFactorOn(methods) : false}
       open={open}
       onClose={close}
       onOwned={setRefused}
@@ -1397,83 +1459,23 @@ export function DeleteAccountDialog({
   );
 }
 
-function OwnedServersDialog({
-  servers,
-  open,
-  onClose,
-}: {
-  servers: OwnedServer[];
-  open: boolean;
-  onClose: () => void;
-}) {
-  const t = useT(account);
-  const tc = useT(common);
-  const leadId = useId();
-  return (
-    <Modal
-      open={open}
-      onClose={onClose}
-      title={t("delete.title")}
-      describedBy={leadId}
-    >
-      <div className="settings-form">
-        <p id={leadId} className="settings-hint">
-          {t("delete.owned.lead")}
-        </p>
-        <ul className="settings-action-list">
-          {servers.map((server) => (
-            <OwnedServerRow key={server.id} server={server} />
-          ))}
-        </ul>
-        <div className="settings-dialog-actions">
-          <Button onClick={onClose}>{tc("close")}</Button>
-        </div>
-      </div>
-    </Modal>
-  );
-}
-
-/** A server in the way: its name, its members, and its settings. */
-function OwnedServerRow({ server }: { server: OwnedServer }) {
-  const t = useT(account);
-  // The list has no member count; the server's own detail does.
-  const detail = useServer(
-    server.member_count === undefined ? server.id : undefined,
-  ).data;
-  const count = server.member_count ?? detail?.members.length;
-  return (
-    <ActionRow
-      title={server.name}
-      hint={count === undefined ? "" : t("delete.owned.members", { count })}
-      status={null}
-      action={(describedBy) => (
-        <Link
-          to="/s/$serverId/settings"
-          params={{ serverId: server.id }}
-          hash="server-settings-gefahrenzone"
-          // The settings page goes to the section itself, inside its scroller.
-          hashScrollIntoView={false}
-          className={buttonClass({ size: "sm" })}
-          aria-describedby={describedBy}
-        >
-          {t("delete.owned.settings")}
-        </Link>
-      )}
-    />
-  );
-}
-
-function ConfirmDeleteDialog({
+function ConfirmLeaveDialog({
+  userId,
+  end,
   hasPassword,
   provider,
+  twoFactor,
   open,
   onClose,
   onOwned,
   confirmFirst,
   initialReauth,
 }: {
+  userId: string;
+  end: AccountEnd;
   hasPassword: boolean;
   provider: AuthProvider | null;
+  twoFactor: boolean;
   open: boolean;
   onClose: () => void;
   onOwned: (servers: OwnedServer[]) => void;
@@ -1485,10 +1487,16 @@ function ConfirmDeleteDialog({
   const ts = useT(settings);
   const ta = useT(auth);
   const navigate = useNavigate();
+  const leave = LEAVE[end];
   const form = useRef<HTMLFormElement>(null);
   const leadId = useId();
   const [value, setValue] = useState("");
   const [reauth, setReauth] = useState(initialReauth);
+  // Deleting: the messages stay for others, without the name, unless the
+  // person deletes them too (GEL-291).
+  const [keepMessages, setKeepMessages] = useState(true);
+  const terms = useDeletionTerms(userId, open && end === "deleted").data;
+  const code = useStepUpCode(twoFactor);
   const { errors, clear, clearField, setFields, fromError } =
     useFormErrors(form);
   const field = hasPassword ? "password" : "email";
@@ -1496,14 +1504,23 @@ function ConfirmDeleteDialog({
 
   const close = () => {
     setValue("");
+    code.reset();
     setReauth(false);
+    setKeepMessages(true);
     clear();
     onClose();
   };
 
   const remove = useMutation({
-    mutationFn: (confirmation: DeleteConfirmation) =>
-      deleteAndLeave(confirmation, navigate),
+    mutationFn: (confirmation: AccountConfirmation) =>
+      end === "deleted"
+        ? leaveAccount(
+            { end, keepMessages },
+            confirmation,
+            navigate,
+            terms?.due_at,
+          )
+        : leaveAccount({ end }, confirmation, navigate),
     onError: (error) =>
       onDeletionRefused(error, {
         owned: (servers) => {
@@ -1515,13 +1532,16 @@ function ConfirmDeleteDialog({
           setReauth(true);
         },
         emailWrong: () => setFields({ email: t("delete.emailWrong") }),
-        other: fromError,
+        other: () => {
+          code.noteError(error);
+          fromError(error);
+        },
       }),
   });
 
   const confirm = useMutation({
     mutationFn: (id: string) =>
-      startOidc(id, { purpose: "sign_in", redirect: DELETE_ACCOUNT_RETURN }),
+      startOidc(id, { purpose: "sign_in", redirect: leave.returnTo }),
     onError: fromError,
   });
 
@@ -1531,7 +1551,10 @@ function ConfirmDeleteDialog({
     submitDeletion(value, hasPassword, {
       pending: remove.isPending,
       required: () => setFields({ [field]: fieldMessage(field, "required") }),
-      send: (confirmation) => remove.mutate(confirmation),
+      send: (confirmation) => {
+        if (code.missing) setFields({ code: fieldMessage("code", "required") });
+        else remove.mutate({ ...confirmation, code: code.sent });
+      },
     });
   };
 
@@ -1544,15 +1567,48 @@ function ConfirmDeleteDialog({
     <Modal
       open={open}
       onClose={close}
-      title={t("delete.confirm.title")}
+      title={t(`${leave.texts}.confirm.title`)}
       describedBy={leadId}
-      dirty={value !== ""}
+      dirty={value !== "" || code.value !== ""}
     >
       <form ref={form} onSubmit={onSubmit} noValidate className="settings-form">
         <p id={leadId} className="settings-hint">
-          {t("delete.confirm.lead")}
+          {t(`${leave.texts}.confirm.lead`)}
         </p>
-        <p className="settings-hint">{t("delete.confirm.exportHint")}</p>
+        {end === "deleted" ? (
+          <>
+            {terms ? (
+              <p className="settings-hint">
+                {terms.due_at
+                  ? t("delete.confirm.grace", {
+                      count: terms.grace_days,
+                      date: formatDate(terms.due_at),
+                    })
+                  : t("delete.confirm.now")}
+              </p>
+            ) : null}
+            <fieldset className="flex flex-col gap-2">
+              <legend className="ui-label mb-2">
+                {t("delete.messages.legend")}
+              </legend>
+              <RadioCard
+                name="delete-messages"
+                label={t("delete.messages.keep")}
+                checked={keepMessages}
+                onChange={() => setKeepMessages(true)}
+              />
+              <RadioCard
+                name="delete-messages"
+                label={t("delete.messages.delete")}
+                checked={!keepMessages}
+                onChange={() => setKeepMessages(false)}
+              />
+            </fieldset>
+          </>
+        ) : null}
+        {leave.exportHint ? (
+          <p className="settings-hint">{t(leave.exportHint)}</p>
+        ) : null}
         {confirming ? (
           // The address waits until after the fresh sign-in.
           <div
@@ -1601,6 +1657,13 @@ function ConfirmDeleteDialog({
             hint={t("delete.emailHint")}
           />
         )}
+        {confirming ? null : (
+          <StepUpCodeField
+            code={code}
+            error={errors.fields.code}
+            onChange={() => clearField("code")}
+          />
+        )}
         <FormError message={errors.form} reference={errors.reference} />
         <div className="settings-dialog-actions">
           <GhostButton onClick={close}>{tc("cancel")}</GhostButton>
@@ -1609,9 +1672,9 @@ function ConfirmDeleteDialog({
               type="submit"
               variant="danger"
               pending={remove.isPending}
-              pendingLabel={t("delete.deleting")}
+              pendingLabel={t(leave.pending)}
             >
-              {t("delete.title")}
+              {t(leave.submit)}
             </Button>
           )}
         </div>

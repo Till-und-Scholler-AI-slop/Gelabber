@@ -19,7 +19,7 @@ async fn user(pool: &PgPool, email: &str, name: &str) -> Client {
 
 async fn register(mut client: Client, email: &str, name: &str) -> Client {
     client.bootstrap().await;
-    let r = client.register(email, "password123", name).await;
+    let r = client.register(email, "test-pass-123", name).await;
     assert_eq!(r.status, StatusCode::CREATED, "{}", r.body);
     client
 }

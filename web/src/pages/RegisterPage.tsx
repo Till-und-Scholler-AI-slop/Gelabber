@@ -9,6 +9,7 @@ import {
 } from "react";
 
 import { ApiError } from "../api/client.ts";
+import { afterSignIn } from "../auth/codeStep.ts";
 import {
   isInviteRedirect,
   savePendingRedirect,
@@ -33,19 +34,25 @@ import {
   validateInvitation,
   withoutInvitationField,
 } from "../auth/registration.ts";
+import { consentBody, validateAge } from "../auth/consent.ts";
 import { login, register } from "../auth/session.ts";
-import type { User } from "../auth/types.ts";
+import type { SignInResult } from "../auth/types.ts";
 import { RESEND_COOLDOWN_S, useCooldown } from "../auth/useCooldown.ts";
 import { useFocusOnMount } from "../auth/useFocusOnMount.ts";
 import { useFormErrors } from "../auth/useFormErrors.ts";
+import { useRegistrationConsent } from "../auth/useRegistrationConsent.ts";
+import { normaliseUsername, validateUsername } from "../auth/username.ts";
+import { useSuggestedUsername } from "../auth/useSuggestedUsername.ts";
 import { Field } from "../components/Field.tsx";
 import { FormError } from "../components/FormError.tsx";
 import { ProviderSignIn } from "../components/ProviderButton.tsx";
+import { RegistrationConsent } from "../components/RegistrationConsent.tsx";
 import { SubmitButton } from "../components/SubmitButton.tsx";
 import { Button } from "../components/ui/Button.tsx";
 import { InlineStatus } from "../components/ui/InlineStatus.tsx";
 import { PasswordField } from "../components/ui/PasswordField.tsx";
 import { useInlineStatus } from "../components/ui/useInlineStatus.ts";
+import { UsernameField } from "../components/UsernameField.tsx";
 import { T, useT } from "../i18n/catalog.ts";
 import { auth } from "../i18n/catalogs/auth.ts";
 import { InviteContextBanner } from "./AuthLayout.tsx";
@@ -58,11 +65,12 @@ export function RegisterPage() {
     invitation: invitationParam,
     oidc_error: oidcError,
   } = useSearch({ from: "/auth/register" });
-  const [name, setName] = useState("");
+  const { name, setName, username, setUsername } = useSuggestedUsername();
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [invitation, setInvitation] = useState(invitationParam ?? "");
   const mode = useRegistrationMode();
+  const { consent, setAgeConfirmed, refused } = useRegistrationConsent();
   // A refusal for want of a code brings the field up even before (or
   // without) the mode check.
   const [asked, setAsked] = useState(
@@ -82,7 +90,9 @@ export function RegisterPage() {
         email,
         password,
         name,
+        normaliseUsername(username),
         admissionCodes(askCode ? invitation : null, redirect),
+        consentBody(consent),
       ),
     onSuccess: (user) => {
       // `null`: the server mailed a confirmation link and nobody is signed in.
@@ -95,6 +105,7 @@ export function RegisterPage() {
       void navigate({ href: redirect ?? "/", replace: true });
     },
     onError: (error) => {
+      refused(error);
       if (!isAdmissionError(error)) {
         fromError(error);
       } else if (showsInvitationField({ ...codeState, asked: true })) {
@@ -112,12 +123,14 @@ export function RegisterPage() {
     const fields: Record<string, string> = {};
     const checks = [
       ["name", validateName(name)],
+      ["username", validateUsername(username)],
       ["email", validateNewEmail(email)],
       ["password", validatePassword(password)],
       [
         "invitation",
         askCode ? validateInvitation(invitation, mode, redirect) : null,
       ],
+      ["age_confirmed", validateAge(consent)],
     ] as const;
     for (const [field, code] of checks) {
       if (code) fields[field] = fieldMessage(field, code);
@@ -192,6 +205,15 @@ export function RegisterPage() {
           error={errors.fields.name}
           hint={t("register.nameHint")}
         />
+        <UsernameField
+          value={username}
+          onChange={(value) => {
+            setUsername(value);
+            clearField("username");
+          }}
+          error={errors.fields.username}
+          hint={t("register.usernameHint")}
+        />
         <Field
           id="email"
           label={t("fieldLabel.email")}
@@ -234,6 +256,14 @@ export function RegisterPage() {
             error={errors.fields.invitation}
           />
         ) : null}
+        <RegistrationConsent
+          consent={consent}
+          onAgeConfirmed={(confirmed) => {
+            setAgeConfirmed(confirmed);
+            clearField("age_confirmed");
+          }}
+          error={errors.fields.age_confirmed}
+        />
         {errors.form === null && oidcError ? (
           // Why the provider sign-in came back here; nothing failed on
           // this page, so no alert.
@@ -285,11 +315,11 @@ export function MailSent({
   const { status, show } = useInlineStatus();
   const lastCheck = useRef(-Infinity);
 
-  const signedIn = () => {
+  const signedIn = (result: SignInResult) => {
     // Confirmed meanwhile: signed in now, and the parked target is not
     // needed any more.
     takePendingRedirect();
-    void navigate({ href: redirect ?? "/", replace: true });
+    void navigate({ href: afterSignIn(result, redirect), replace: true });
   };
   const showError = (error: unknown) =>
     show({
@@ -302,7 +332,7 @@ export function MailSent({
 
   // The variable says whether "Ich habe bestätigt" was pressed, so a
   // refusal says why.
-  const check = useMutation<User, Error, boolean>({
+  const check = useMutation<SignInResult, Error, boolean>({
     mutationFn: () => login(email, password, { resendConfirmation: false }),
     onSuccess: signedIn,
     onError: (error, asked) => {

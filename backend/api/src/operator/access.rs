@@ -82,8 +82,8 @@ pub struct OperatorAccount {
     pub locale: Locale,
 }
 
-/// The accounts of every operator: listed, enabled, not under deletion, and
-/// confirmed while mail is on ([`is_operator_address`]).
+/// The accounts of every operator: listed, enabled, not deactivated nor
+/// under deletion, and confirmed while mail is on ([`is_operator_address`]).
 pub async fn operator_accounts(state: &AppState) -> Result<Vec<OperatorAccount>, ApiError> {
     if state.operators.is_empty() {
         return Ok(Vec::new());
@@ -91,7 +91,8 @@ pub async fn operator_accounts(state: &AppState) -> Result<Vec<OperatorAccount>,
     let canonical: Vec<String> = state.operators.iter().cloned().collect();
     let rows: Vec<(Uuid, String, Locale, bool)> = sqlx::query_as(
         "SELECT id, email, locale, email_verified_at IS NOT NULL FROM users \
-         WHERE lower(email) = ANY($1) AND disabled_at IS NULL AND deleted_at IS NULL",
+         WHERE lower(email) = ANY($1) AND disabled_at IS NULL AND deactivated_at IS NULL \
+             AND deleted_at IS NULL",
     )
     .bind(&canonical)
     .fetch_all(&state.db)

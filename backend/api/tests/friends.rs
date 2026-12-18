@@ -12,12 +12,21 @@ use uuid::Uuid;
 use common::ws::{self, connect, until};
 use common::{Client, Response};
 
-const PASSWORD: &str = "password123";
+const PASSWORD: &str = "test-pass-123";
 
 async fn person(state: &AppState, email: &str, name: &str) -> Client {
     let mut client = Client::from_state(state.clone());
     client.bootstrap().await;
-    let res = client.register(email, PASSWORD, name).await;
+    let res = client
+        .send(
+            Method::POST,
+            "/api/auth/register",
+            Some(json!({
+                "email": email, "password": PASSWORD, "name": name,
+                "username": name.to_lowercase(),
+            })),
+        )
+        .await;
     assert_eq!(res.status, StatusCode::CREATED, "{}", res.body);
     client
 }
@@ -789,8 +798,8 @@ async fn at_most_fifty_outgoing_requests(pool: PgPool) {
     let ada = w.ada.user_id().to_owned();
     sqlx::query(
         "WITH people AS ( \
-           INSERT INTO users (email, name, password_hash) \
-           SELECT 'p' || n || '@example.com', 'P' || n, 'x' FROM generate_series(1, 50) n \
+           INSERT INTO users (email, name, username, password_hash) \
+           SELECT 'p' || n || '@example.com', 'P' || n, 'p_' || n, 'x' FROM generate_series(1, 50) n \
            RETURNING id) \
          INSERT INTO friend_requests (sender_id, recipient_id) SELECT $1::uuid, id FROM people",
     )
@@ -828,7 +837,10 @@ async fn friend_codes_regenerate_and_lookups_are_limited(pool: PgPool) {
 
 #[sqlx::test]
 async fn account_deletion_removes_friends_requests_and_code(pool: PgPool) {
-    let mut w = world(pool.clone()).await;
+    // Without a grace period (GEL-291): phase one runs at once.
+    let mut state = common::state(pool.clone());
+    state.account_deletion_grace_days = 0;
+    let mut w = world_with(state).await;
     let (ada, bob) = (w.ada.user_id().to_owned(), w.bob.user_id().to_owned());
     common::befriend(&pool, &ada, w.cara.user_id()).await;
     ask(&mut w.ada, json!({ "user_id": bob })).await;
@@ -908,7 +920,7 @@ async fn requests_and_their_acceptance_reach_their_people_as_news(pool: PgPool) 
     let frame = until(&mut bob_ws, |f| f["op"] == "mr").await;
     assert_eq!(
         frame["n"],
-        json!({"k": "incoming", "u": {"id": ada, "name": "Ada", "avatar_url": null}, "c": dm})
+        json!({"k": "incoming", "u": {"id": ada, "name": "Ada", "username": "ada", "avatar_url": null}, "c": dm})
     );
     let res = w
         .bob
@@ -918,7 +930,7 @@ async fn requests_and_their_acceptance_reach_their_people_as_news(pool: PgPool) 
     let frame = until(&mut ada_ws, |f| f["op"] == "mr").await;
     assert_eq!(
         frame["n"],
-        json!({"k": "accepted", "u": {"id": bob, "name": "Bob", "avatar_url": null}, "c": dm})
+        json!({"k": "accepted", "u": {"id": bob, "name": "Bob", "username": "bob", "avatar_url": null}, "c": dm})
     );
     let frame = until(&mut bob_ws, |f| f["op"] == "mr").await;
     assert!(frame.get("n").is_none(), "{frame}");
@@ -927,7 +939,7 @@ async fn requests_and_their_acceptance_reach_their_people_as_news(pool: PgPool) 
     let frame = until(&mut bob_ws, |f| f["op"] == "fr").await;
     assert_eq!(
         frame["n"],
-        json!({"k": "incoming", "u": {"id": ada, "name": "Ada", "avatar_url": null}})
+        json!({"k": "incoming", "u": {"id": ada, "name": "Ada", "username": "ada", "avatar_url": null}})
     );
     let frame = until(&mut ada_ws, |f| f["op"] == "fr").await;
     assert!(frame.get("n").is_none(), "{frame}");
@@ -943,7 +955,7 @@ async fn requests_and_their_acceptance_reach_their_people_as_news(pool: PgPool) 
     let frame = until(&mut ada_ws, |f| f["op"] == "fr").await;
     assert_eq!(
         frame["n"],
-        json!({"k": "accepted", "u": {"id": bob, "name": "Bob", "avatar_url": null}})
+        json!({"k": "accepted", "u": {"id": bob, "name": "Bob", "username": "bob", "avatar_url": null}})
     );
     let frame = until(&mut bob_ws, |f| f["op"] == "fr").await;
     assert!(frame.get("n").is_none(), "{frame}");

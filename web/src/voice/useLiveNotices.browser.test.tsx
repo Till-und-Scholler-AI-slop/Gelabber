@@ -101,6 +101,7 @@ import { useLiveNotices } from "./useLiveNotices.ts";
 
 const created_at = "2026-11-23T00:00:00Z";
 const server = (id: string, name: string): Server => ({
+  default_notify_level: "all",
   id,
   name,
   owner_id: "ada",
@@ -134,6 +135,7 @@ const detail = (
   members: ["Ada", "Bo"].map((name) => ({
     user_id: name.toLowerCase(),
     name,
+    username: name.toLowerCase(),
     avatar_url: null,
     joined_at: created_at,
     role: "member",

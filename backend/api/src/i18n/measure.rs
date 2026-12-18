@@ -5,6 +5,7 @@
 //! names the instance's imprint.
 
 use super::Locale;
+use crate::config::OperatorContact;
 use crate::mail::MeasureNotice;
 
 /// What the operators did.
@@ -114,15 +115,21 @@ fn what(locale: Locale, kind: Kind<'_>, instance: &str) -> (String, String) {
     }
 }
 
-/// The reason, the end date if any and whom to contact, one per line.
-fn facts(locale: Locale, notice: &MeasureNotice, base: &str) -> String {
-    let contact = match &notice.contact {
+/// Whom a mail tells people to contact: the operator's contact, or
+/// without one the instance's imprint in `locale`.
+pub fn contact(locale: Locale, contact: Option<&OperatorContact>, base: &str) -> String {
+    match contact {
         Some(contact) => contact.label().to_owned(),
         None => match locale {
             Locale::De => format!("{base}/de/impressum"),
             Locale::En => format!("{base}/en/imprint"),
         },
-    };
+    }
+}
+
+/// The reason, the end date if any and whom to contact, one per line.
+fn facts(locale: Locale, notice: &MeasureNotice, base: &str) -> String {
+    let contact = contact(locale, notice.contact.as_ref(), base);
     let reason = &notice.reason;
     match locale {
         Locale::De => {
@@ -145,7 +152,6 @@ fn facts(locale: Locale, notice: &MeasureNotice, base: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::config::OperatorContact;
 
     const BASE: &str = "https://chat.example.org";
 

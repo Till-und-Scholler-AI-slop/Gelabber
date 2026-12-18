@@ -20,6 +20,7 @@ pub mod text;
 pub mod theme;
 pub mod timeout;
 pub mod toasts;
+pub mod username;
 pub mod whats_new;
 pub mod widgets;
 

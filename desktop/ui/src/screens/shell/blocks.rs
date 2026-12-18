@@ -1,6 +1,6 @@
 //! Blocking people (#565, web/src/blocks/): the composer's place in a DM
-//! the user blocks (`ClosedBar`) and the "Blockiert" settings area
-//! (`BlockedArea`).
+//! the user blocks (`ClosedBar`) or whose other person deleted their
+//! account (GEL-291), and the "Blockiert" settings area (`BlockedArea`).
 
 use chrono::{Datelike, Timelike};
 use egui::{Id, Rect, Ui, UiBuilder, pos2, vec2};
@@ -30,7 +30,7 @@ pub fn closed_bar(ui: &mut Ui, app: &mut AppCtx, rect: Rect, dm: &DirectMessage)
     let bw = unblock.natural_width(ui);
     let note = Block::wrapped(
         ui,
-        &t::composer_blocked(&dm.peer.name),
+        &t::composer_blocked(dm.peer.shown_name()),
         text::BODY.line_height(1.5),
         c.text,
         (inner.width() - bw - 16.0).max(80.0),
@@ -47,6 +47,34 @@ pub fn closed_bar(ui: &mut Ui, app: &mut AppCtx, rect: Rect, dm: &DirectMessage)
     if child.put(b, unblock).clicked() {
         app.client.unblock_user(user);
     }
+}
+
+/// In place of the composer of a DM whose other person deleted their
+/// account (GEL-291): the conversation stays readable and takes nothing
+/// new. As tall as the request bar.
+pub fn peer_deleted_bar(ui: &mut Ui, rect: Rect) {
+    let theme = Theme::of(ui.ctx());
+    let c = theme.c;
+    ui.painter().rect_filled(rect, 0.0, c.bg);
+    hairline_h(ui.painter(), &theme, rect.x_range(), rect.top());
+    let inner = rect.shrink2(vec2(16.0, 12.0));
+    let words = gelabber_i18n::dms::composer_peer_deleted();
+    let note = Block::wrapped(
+        ui,
+        words,
+        text::BODY.line_height(1.5),
+        c.muted,
+        inner.width().max(80.0),
+    );
+    let at = pos2(inner.left(), inner.center().y - note.height() / 2.0);
+    note.paint(ui.painter(), at);
+    // `role="status"`, as the request bar's note.
+    let said = ui.interact(
+        Rect::from_min_size(at, note.size()),
+        Id::unique("gelabber-peer-deleted"),
+        egui::Sense::hover(),
+    );
+    crate::widgets::announce(&said, egui::Role::Status, words);
 }
 
 /// Einstellungen → Blockiert (`BlockedArea`): the hint, then everyone the
@@ -113,6 +141,7 @@ pub fn area(ui: &mut Ui, app: &mut AppCtx) {
         let row = FriendPerson {
             id: user,
             name: person.name.clone(),
+            username: None,
             avatar_url: person.avatar_url.clone(),
         };
         let buttons = vec![

@@ -11,7 +11,7 @@ mod members;
 mod prune;
 pub(crate) mod roles;
 mod safety;
-mod transfer;
+pub(crate) mod transfer;
 
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -1029,7 +1029,7 @@ fn icon_tile(ui: &mut Ui, app: &AppCtx, detail: &ServerDetail) {
             });
     match texture {
         Some(tex) => {
-            let uv = crate::images::cover_uv(tex.size_vec2(), rect.size());
+            let uv = crate::images::cover_uv(tex.resolution_vec2(), rect.size());
             painter.add(
                 egui::epaint::RectShape::filled(rect, corner(radius), Color32::WHITE)
                     .with_texture(tex.id(), uv),
@@ -1214,7 +1214,7 @@ fn default_notifications(ui: &mut Ui, app: &mut AppCtx, s: &mut State, server: &
     if !saving {
         s.notify_pick = None;
     }
-    let shown = s.notify_pick.unwrap_or_else(|| server.default_level());
+    let shown = s.notify_pick.unwrap_or(server.default_notify_level);
     let line = crate::widgets::field::layout_unit(text::UI.line_px());
     controls::paint(
         ui,
@@ -3472,6 +3472,7 @@ mod tests {
             serde_json::from_value(serde_json::json!({
                 "id": Uuid::nil(), "name": "W", "owner_id": Uuid::nil(), "icon_url": null,
                 "created_at": "2026-01-01T00:00:00Z", "role": role,
+                "default_notify_level": "all",
                 "permissions": perms, "blocked": false, "member_permissions": []
             }))
             .unwrap()
@@ -3592,6 +3593,7 @@ mod tests {
             serde_json::from_value(serde_json::json!({
                 "id": Uuid::nil(), "name": "W", "owner_id": Uuid::nil(), "icon_url": null,
                 "created_at": "2026-01-01T00:00:00Z", "role": "member",
+                "default_notify_level": "all",
                 "permissions": perms, "blocked": false, "member_permissions": []
             }))
             .unwrap()

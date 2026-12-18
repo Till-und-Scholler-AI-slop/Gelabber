@@ -23,6 +23,7 @@ import {
 import { useMentions } from "../components/mentionContext.ts";
 import { useT } from "../i18n/catalog.ts";
 import { chat } from "../i18n/catalogs/chat.ts";
+import { personName } from "../components/personName.ts";
 
 /**
  * The hits for `q` in one conversation, shown where its history was. The
@@ -138,7 +139,7 @@ export function MessageSearch({
               }}
               onClick={() => setOpened({ q, id: message.id })}
               aria-label={t("search.hitLabel", {
-                name: message.author.name,
+                name: personName(message.author),
                 text:
                   readableMentions(
                     plainText(message.content),
@@ -149,7 +150,7 @@ export function MessageSearch({
               className="lr-search-hit"
             >
               <p>
-                <strong>{message.author.name}</strong>{" "}
+                <strong>{personName(message.author)}</strong>{" "}
                 <time dateTime={message.created_at}>
                   {formatWhen(message.created_at)}
                 </time>

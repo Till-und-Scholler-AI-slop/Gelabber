@@ -251,7 +251,7 @@ impl Images {
                 Kind::Ready { texture, .. } => {
                     return (
                         ImageState::Ready(texture.clone()),
-                        Some(texture.size_vec2()),
+                        Some(texture.resolution_vec2()),
                     );
                 }
                 Kind::Loading => return (ImageState::Loading, entry.size),
@@ -322,7 +322,7 @@ impl Images {
                     Ok(Decoded { frames, capped }) => (frames, capped, None),
                     Err(never) => (Vec::new(), false, never),
                 };
-                let bytes: usize = frames.iter().map(|(i, _)| i.pixels.len() * 4).sum();
+                let bytes: usize = frames.iter().map(|(i, _)| i.pixels().len() * 4).sum();
                 let name = match fit {
                     Fit::Full => url.clone(),
                     Fit::Inline => format!("{url}@inline"),
@@ -375,7 +375,7 @@ impl Images {
             _ => 0,
         };
         let size = match &kind {
-            Kind::Ready { texture, .. } => Some(texture.size_vec2()),
+            Kind::Ready { texture, .. } => Some(texture.resolution_vec2()),
             _ => None,
         };
         let entry = cache.entries.entry(key.clone()).or_insert_with(|| Entry {
@@ -1126,7 +1126,7 @@ pub(crate) mod tests {
     fn a_rotated_photo_is_turned_upright() {
         let frames = decode_fitted(&rotated_jpeg(), &ANY);
         assert_eq!(frames.len(), 1);
-        assert_eq!(frames[0].0.size, [2, 4]);
+        assert_eq!(frames[0].0.resolution(), [2, 4]);
     }
 
     #[test]
@@ -1135,9 +1135,9 @@ pub(crate) mod tests {
         assert_eq!(frames.len(), 2);
         assert!((frames[0].1 - 0.12).abs() < 1e-9);
         assert!((frames[1].1 - 0.3).abs() < 1e-9);
-        assert_eq!(frames[0].0.size, [4, 3]);
-        assert_eq!(frames[0].0.pixels[0], egui::Color32::from_rgb(255, 0, 0));
-        assert_eq!(frames[1].0.pixels[0], egui::Color32::from_rgb(0, 0, 255));
+        assert_eq!(frames[0].0.resolution(), [4, 3]);
+        assert_eq!(frames[0].0.pixels()[0], egui::Color32::from_rgb(255, 0, 0));
+        assert_eq!(frames[1].0.pixels()[0], egui::Color32::from_rgb(0, 0, 255));
         // Two textures, played by their delays and looping.
         let ctx = egui::Context::default();
         let animation = Animation {
@@ -1256,7 +1256,7 @@ pub(crate) mod tests {
             |s| !matches!(s, ImageState::Loading),
         );
         let texture = full.texture().expect("decoded");
-        assert_eq!(texture.size(), [8192, 9]);
+        assert_eq!(texture.resolution(), [8192, 9]);
         // Inline it covers the chat's box at most, never more than it is.
         let inline = run_until(
             &ctx,
@@ -1264,7 +1264,7 @@ pub(crate) mod tests {
             |ctx| images.shown(ctx, "/wide.png", Fit::Inline),
             |s| !matches!(s, ImageState::Loading),
         );
-        assert_eq!(inline.texture().expect("decoded").size(), [8192, 9]);
+        assert_eq!(inline.texture().expect("decoded").resolution(), [8192, 9]);
         assert_eq!(fitted(9000, 10, &ANY), [9000, 10]);
         assert_eq!(
             fitted(
@@ -1438,7 +1438,7 @@ pub(crate) mod tests {
             panic!("the scaled frames do not play");
         };
         assert_eq!(kept.len(), 5);
-        assert_eq!(kept[0].0.size, [432, 432]);
+        assert_eq!(kept[0].0.resolution(), [432, 432]);
         // Small once scaled, but more full-size frames than the decoder
         // may produce (here 5 × 16 MB over 64 MB).
         let frames = image::Frames::new(Box::new(
@@ -1483,7 +1483,7 @@ pub(crate) mod tests {
         let ctx = egui::Context::default();
         let ready = |s: &ImageState| matches!(s, ImageState::Ready(_));
         let large = run_until(&ctx, 16384, |ctx| images.get(ctx, "/large.gif"), ready);
-        assert_eq!(large.texture().expect("ready").size(), [3000, 3000]);
+        assert_eq!(large.texture().expect("ready").resolution(), [3000, 3000]);
         assert!(images.capped("/large.gif", Fit::Full));
         run_until(&ctx, 16384, |ctx| images.get(ctx, "/small.gif"), ready);
         assert!(!images.capped("/small.gif", Fit::Full));
@@ -1497,7 +1497,7 @@ pub(crate) mod tests {
         let decoded = decode_checked(&animated_gif(5000, 4000, 1), &ANY).expect("decodes");
         assert!(!decoded.capped);
         assert_eq!(decoded.frames.len(), 1);
-        assert_eq!(decoded.frames[0].0.size, [5000, 4000]);
+        assert_eq!(decoded.frames[0].0.resolution(), [5000, 4000]);
         // With a second frame the same picture is a capped animation.
         let decoded = decode_checked(&animated_gif(5000, 4000, 2), &ANY).expect("decodes");
         assert!(decoded.capped);

@@ -4,6 +4,7 @@
   "owner_id": "00000000-0000-4000-8000-000000000004",
   "icon_url": null,
   "created_at": "2030-01-01T00:00:33.000001Z",
+  "default_notify_level": "all",
   "role": "member",
   "permissions": [
     "send_messages",

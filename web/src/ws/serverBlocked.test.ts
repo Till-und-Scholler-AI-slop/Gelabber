@@ -34,6 +34,7 @@ const server = (id: string, extra: Partial<Server> = {}): Server => ({
   timeout_until: null,
   waiting_until: null,
   joins_pause: null,
+  default_notify_level: "all",
   ...extra,
 });
 

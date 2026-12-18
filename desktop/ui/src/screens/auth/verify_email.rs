@@ -2,16 +2,17 @@
 //! the account's password.
 
 use egui::Ui;
+use gelabber_client::Restore;
 use gelabber_i18n::auth;
-use reqwest::Method;
-use serde_json::{Value, json};
 
-use super::{Request, fail, focus_invalid, layout, result_lines, sign_in_error, submit_after};
+use super::{
+    SignInRequest, fail, focus_invalid, layout, restore, result_lines, sign_in_code::after_sign_in,
+    sign_in_error, submit_after,
+};
 use crate::app::AppCtx;
 use crate::rules::{Failure, FormErrors, field_message, link_token};
 use crate::task::{Pending, poll};
-use crate::text;
-use crate::theme::{Theme, space};
+use crate::theme::space;
 use crate::widgets::TextField;
 
 pub struct State {
@@ -19,7 +20,10 @@ pub struct State {
     pub password: String,
     pub errors: FormErrors,
     dead_link: bool,
-    request: Request,
+    /// The password a deactivated account's refusal holds back while the
+    /// page asks whether to restore it (GEL-287); the link is still unused.
+    restore: Option<(String, restore::Refused)>,
+    request: SignInRequest,
 }
 
 impl State {
@@ -27,6 +31,7 @@ impl State {
         let token = link_token(fragment);
         Self {
             dead_link: token.is_none(),
+            restore: None,
             token,
             password: String::new(),
             errors: FormErrors::default(),
@@ -38,13 +43,16 @@ impl State {
 pub fn show(ui: &mut Ui, app: &mut AppCtx, s: &mut State) {
     if let Some(result) = poll(&mut s.request) {
         match result {
-            Ok(session) => {
-                app.session.adopt(&session);
+            Ok(sign_in) => {
                 app.toasts.notify(auth::verify_done());
-                app.nav.replace("/");
+                after_sign_in(app, sign_in, None);
                 return;
             }
             Err(error) if Failure::from_api(&error).code == "token_invalid" => s.dead_link = true,
+            // The form stays as it was; the page asks first.
+            Err(error) if let Some(refused) = restore::refused(&error) => {
+                s.restore = Some((s.password.clone(), refused));
+            }
             Err(error) => fail(&mut s.errors, &error, &["password"]),
         }
     }
@@ -64,6 +72,17 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx, s: &mut State) {
             }
         });
         return;
+    }
+    if let Some((_, refused)) = &s.restore {
+        match restore::dialog(ui.ctx(), *refused) {
+            Some(restore::Answer::Restore) => {
+                if let Some((password, _)) = s.restore.take() {
+                    send(app, s, password, Restore::Yes);
+                }
+            }
+            Some(restore::Answer::Cancel) => s.restore = None,
+            None => {}
+        }
     }
     let pending = s.request.is_some();
     layout::frame(ui, app, "verify-email", |ui, app| {
@@ -97,36 +116,23 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx, s: &mut State) {
                     .set_fields(vec![("password", field_message("password", "required"))]);
             } else {
                 s.errors = FormErrors::default();
-                let http = app.client.http().clone();
-                let body = json!({ "token": s.token, "password": s.password });
-                s.request = Some(Pending::spawn(app.client, async move {
-                    let _: Value = http.send(Method::POST, "/auth/verify-email", &body).await?;
-                    http.session().await
-                }));
+                let password = s.password.clone();
+                send(app, s, password, Restore::No);
             }
         }
         focus_invalid(ui, &mut s.errors);
         ui.add_space(space::S5);
-        let theme = Theme::of(ui.ctx());
-        let style = text::META.size(13.0);
-        let block = text::Rich::new(style)
-            .push(
-                auth::page_forgot_password(),
-                style.weight(500.0),
-                theme.c.accent_text,
-            )
-            .layout(ui);
-        let top_left = ui.cursor().min;
-        layout::show_block(ui, &block);
-        if layout::paragraph_link(
-            ui,
-            &block,
-            top_left,
-            0,
-            style.weight(500.0),
-            auth::page_forgot_password(),
-        ) {
+        if layout::recovery_link(ui, auth::page_forgot_password()) {
             app.nav.navigate("/forgot-password");
         }
     });
+}
+
+/// Sends the link's token with `password`.
+fn send(app: &AppCtx, s: &mut State, password: String, restore: Restore) {
+    let http = app.client.http().clone();
+    let token = s.token.clone().unwrap_or_default();
+    s.request = Some(Pending::spawn(app.client, async move {
+        http.verify_email(&token, &password, restore).await
+    }));
 }

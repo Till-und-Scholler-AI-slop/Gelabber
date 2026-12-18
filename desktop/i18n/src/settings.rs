@@ -6,7 +6,7 @@
 //! updates and the window) is written in the same tone. Themes and
 //! notifications have namespaces of their own.
 
-use crate::{Locale, get};
+use crate::{Locale, get, plural};
 
 crate::strings! {
     title = "Einstellungen" | "Settings";
@@ -37,6 +37,8 @@ crate::strings! {
     area_notifications_description = "Hinweise auf neue Nachrichten." | "Alerts for new messages.";
     area_privacy_label = "Datenschutz" | "Privacy";
     area_privacy_description = "Vertrauenswürdige Domains" | "Trusted domains";
+    area_advanced_label = "Erweitert" | "Advanced";
+    area_advanced_description = "Konto-ID für Support-Anfragen." | "Account ID for support requests.";
     area_app_label = "App" | "App";
     /// The desktop app's "App" area: its updates and its window.
     area_app_description_desktop = "Updates und was beim Schließen des Fensters passiert."
@@ -55,6 +57,11 @@ crate::strings! {
         | "What you sent and the replies to it.";
     /// The nav row's accessible suffix while a reply is unread.
     area_feedback_unread = "neue Antwort" | "new reply";
+
+    advanced_account_id = "Konto-ID" | "Account ID";
+    advanced_account_id_hint = "Gib sie an, wenn du dich an den Support wendest."
+        | "Include it when you contact support.";
+    advanced_account_id_copy = "Konto-ID kopieren" | "Copy account ID";
 
     /// The domains whose links open without the question (GEL-161).
     privacy_trusted_title = "Vertrauenswürdige Domains" | "Trusted domains";
@@ -88,6 +95,8 @@ crate::strings! {
     profile_removing = "Entfernt…" | "Removing…";
     profile_pick_label = "Avatar-Bild auswählen" | "Choose avatar picture";
     profile_name = "Name" | "Name";
+    profile_username_hint = "Andere finden dich damit. Du kannst ihn zweimal in 7 Tagen ändern. Der alte bleibt 30 Tage für dich reserviert."
+        | "Others find you by it. You can change it twice in 7 days. The old one stays reserved for you for 30 days.";
     profile_avatar_url = "Avatar-URL" | "Avatar URL";
     profile_avatar_url_uploaded = "Hochgeladenes Bild" | "Uploaded picture";
     profile_avatar_url_replaces_upload = "Eine URL hier ersetzt das hochgeladene Bild."
@@ -116,6 +125,26 @@ crate::strings! {
     security_changing = "Ändern…" | "Changing…";
     security_changed = "Geändert. Andere Geräte sind abgemeldet."
         | "Changed. Your other devices are signed out.";
+    /// `security.email.*` (GEL-273): the address stays masked until
+    /// "Anzeigen".
+    security_email_show = "Anzeigen" | "Show";
+    security_email_hide = "Verbergen" | "Hide";
+    security_email_change = "E-Mail ändern" | "Change email";
+    security_email_title = "E-Mail-Adresse ändern" | "Change email address";
+    security_email_new = "Neue E-Mail-Adresse" | "New email address";
+    security_email_lead_mail = "An die neue Adresse geht ein Link. Erst wenn du ihn öffnest, ändert sich deine Adresse."
+        | "We send a link to the new address. Your address changes only once you open it.";
+    security_email_send_link = "Link senden" | "Send link";
+    /// Without account mail, over the new address in full before it is sent.
+    security_email_check_lead = "Dieser Server verschickt keine E-Mails, die neue Adresse wird also nicht bestätigt. Stimmt sie?"
+        | "This server sends no email, so the new address is not confirmed. Is it right?";
+    security_email_submit = "Adresse ändern" | "Change address";
+    /// Split with [`crate::pieces`]; `{email}` is filled in afterwards.
+    security_email_sent = "Wir haben einen Link an <b>{email}</b> geschickt. Er gilt 24 Stunden. Bis du ihn öffnest, bleibt deine bisherige Adresse."
+        | "We sent a link to <b>{email}</b>. It is valid for 24 hours. Until you open it, your current address stays.";
+    /// Split with [`crate::pieces`]; `{email}` is filled in afterwards.
+    security_email_changed = "Deine E-Mail-Adresse ist jetzt <b>{email}</b>."
+        | "Your email address is now <b>{email}</b>.";
 
     card_discard_title = "Ungespeicherte Änderungen verwerfen?" | "Discard unsaved changes?";
     card_discard_message = "Deine Änderungen am Profil gehen verloren."
@@ -336,9 +365,83 @@ crate::strings! {
     security_sign_in_provider_disconnect = "Trennen" | "Disconnect";
     security_sign_in_provider_disconnect_needs_password =
         "Erst ein Passwort festlegen" | "Set a password first";
+    security_sign_in_provider_disconnect_needs_password_or_passkey =
+        "Erst ein Passwort festlegen oder einen Passkey hinzufügen"
+        | "Set a password or add a passkey first";
     security_sign_in_provider_disconnecting = "Trennen…" | "Disconnecting…";
     security_sign_in_provider_disconnected = "Getrennt." | "Disconnected.";
     security_sign_in_disconnect_confirm_label = "Trennen" | "Disconnect";
+
+    // Sicherheit → Anmeldung → Authenticator-App (`security.twoFactor.*`).
+    security_two_factor = "Authenticator-App" | "Authenticator app";
+    security_two_factor_off = "Beim Anmelden wird dann zusätzlich ein Code aus einer App abgefragt."
+        | "Signing in then also asks for a code from an app.";
+    security_two_factor_set_up = "Einrichten" | "Set up";
+    security_two_factor_new_codes = "Neue Codes" | "New codes";
+    security_two_factor_turn_off = "Abschalten" | "Turn off";
+    security_two_factor_turned_off = "Abgeschaltet." | "Turned off.";
+    security_two_factor_set_up_title = "Authenticator-App einrichten" | "Set up authenticator app";
+    security_two_factor_set_up_lead = "Du brauchst eine Authenticator-App auf deinem Handy, zum Beispiel Aegis oder Google Authenticator."
+        | "You need an authenticator app on your phone, such as Aegis or Google Authenticator.";
+    security_two_factor_set_up_next = "Weiter" | "Continue";
+    security_two_factor_set_up_loading = "Lädt…" | "Loading…";
+    security_two_factor_set_up_scan = "Scanne den QR-Code mit der App oder gib dort den Schlüssel ein."
+        | "Scan the QR code with the app or enter the key there.";
+    security_two_factor_set_up_qr = "QR-Code für die Authenticator-App"
+        | "QR code for the authenticator app";
+    security_two_factor_set_up_secret = "Schlüssel" | "Key";
+    security_two_factor_set_up_copy_secret = "Schlüssel kopieren" | "Copy key";
+    security_two_factor_set_up_code = "Code aus der App" | "Code from the app";
+    security_two_factor_set_up_submit = "Einrichten" | "Set up";
+    security_two_factor_set_up_submitting = "Einrichten…" | "Setting up…";
+    security_two_factor_code = "Code aus der Authenticator-App" | "Code from the authenticator app";
+    security_two_factor_code_hint = "Ohne die App geht auch ein Wiederherstellungscode."
+        | "Without the app, a recovery code works too.";
+    // "Gerät anmelden" under the signed-in devices (GEL-266): the code a new
+    // device shows, what waits with it, and the approval.
+    security_device_approve = "Gerät anmelden" | "Sign in a device";
+    security_device_approve_hint = "Ein neues Gerät zeigt dir einen Code. Gib ihn hier ein, um es mit deinem Konto anzumelden."
+        | "A new device shows you a code. Enter it here to sign it in to your account.";
+    security_device_approve_code = "Code des Geräts" | "Device code";
+    security_device_approve_code_hint = "Zum Beispiel ABCD-2345." | "For example ABCD-2345.";
+    security_device_approve_continue = "Weiter" | "Continue";
+    security_device_approve_checking = "Prüfen…" | "Checking…";
+    security_device_approve_question = "Dieses Gerät anmelden?" | "Sign in this device?";
+    security_device_approve_warning = "Bestätige nur Geräte, die du gerade selbst benutzt. Bestätige nie einen Code, den dir jemand geschickt hat."
+        | "Only approve devices you are using right now. Never approve a code someone else sent you.";
+    security_device_approve_submit = "Anmelden" | "Sign in";
+    security_device_approve_submitting = "Anmelden…" | "Signing in…";
+    security_device_approve_done = "Das Gerät ist angemeldet." | "The device is signed in.";
+    security_two_factor_codes_title = "Wiederherstellungscodes" | "Recovery codes";
+    security_two_factor_codes_lead = "Wenn du nicht an die App kommst, meldest du dich mit einem dieser Codes an. Jeder geht einmal. Speichere sie jetzt, du siehst sie nur hier."
+        | "If you cannot get to the app, sign in with one of these codes. Each works once. Save them now, you only see them here.";
+    security_two_factor_codes_download = "Herunterladen" | "Download";
+    security_two_factor_codes_copy = "Kopieren" | "Copy";
+    security_two_factor_codes_done = "Fertig" | "Done";
+    security_two_factor_codes_file_name = "gelabber-wiederherstellungscodes"
+        | "gelabber-recovery-codes";
+    security_two_factor_new_codes_title = "Neue Wiederherstellungscodes" | "New recovery codes";
+    security_two_factor_new_codes_lead = "Du bekommst zehn neue Codes. Die alten gehen danach nicht mehr."
+        | "You get ten new codes. The old ones stop working.";
+    security_two_factor_new_codes_submit = "Codes erstellen" | "Create codes";
+    security_two_factor_new_codes_submitting = "Codes werden erstellt…" | "Creating codes…";
+    security_two_factor_turn_off_title = "Authenticator-App abschalten"
+        | "Turn off authenticator app";
+    security_two_factor_turn_off_lead = "Beim Anmelden wird dann kein Code mehr abgefragt. Deine Wiederherstellungscodes gehen danach nicht mehr."
+        | "Signing in then no longer asks for a code. Your recovery codes stop working.";
+    security_two_factor_turn_off_submitting = "Abschalten…" | "Turning off…";
+
+    // Sicherheit → Anmeldung → Passkeys (`security.passkeys.*`, GEL-262).
+    // The app adds them in the browser, which asks the authenticator.
+    security_passkeys = "Passkeys" | "Passkeys";
+    security_passkeys_lead = "Melde dich mit Fingerabdruck, Gesicht, Bildschirmsperre oder einem Sicherheitsschlüssel an, ohne Passwort."
+        | "Sign in with your fingerprint, face, screen lock or a security key, without a password.";
+    security_passkeys_add_in_browser = "Im Browser hinzufügen" | "Add in the browser";
+    security_passkey_remove = "Entfernen" | "Remove";
+    security_passkey_removing = "Entfernen…" | "Removing…";
+    security_passkey_removed = "Entfernt." | "Removed.";
+    security_passkey_remove_lead = "Mit diesem Passkey kannst du dich danach nicht mehr anmelden."
+        | "You can no longer sign in with it.";
 
     /// Today's uploads against the daily limit (`uploadQuota.*`, GEL-227).
     upload_quota_title = "Uploads" | "Uploads";
@@ -396,10 +499,10 @@ pub fn security_sign_in_reauth(provider: &str) -> String {
 pub fn security_sign_in_provider_connected(email: &str, date: &str) -> String {
     match get() {
         Locale::De => format!(
-            "Verbunden mit {email} seit {date}. Trennen geht nur, solange ein Passwort gesetzt ist."
+            "Verbunden mit {email} seit {date}. Trennen geht nur, solange du dich noch anders anmelden kannst."
         ),
         Locale::En => format!(
-            "Connected to {email} since {date}. You can only disconnect while a password is set."
+            "Connected to {email} since {date}. You can only disconnect while you can still sign in another way."
         ),
     }
 }
@@ -409,6 +512,49 @@ pub fn security_sign_in_provider_just_connected(provider: &str) -> String {
     match get() {
         Locale::De => format!("{provider} ist jetzt verbunden."),
         Locale::En => format!("{provider} is now connected."),
+    }
+}
+
+/// `security.passkeys.added` and `.lastUsed`, the dates as `formatDate`
+/// writes them.
+pub fn security_passkey_hint(added: &str, last_used: Option<&str>) -> String {
+    match (get(), last_used) {
+        (Locale::De, Some(used)) => {
+            format!("Hinzugefügt am {added}. Zuletzt verwendet am {used}.")
+        }
+        (Locale::De, None) => format!("Hinzugefügt am {added}. Noch nicht verwendet."),
+        (Locale::En, Some(used)) => format!("Added {added}. Last used {used}."),
+        (Locale::En, None) => format!("Added {added}. Not used yet."),
+    }
+}
+
+/// `security.passkeys.removeConfirm`: the dialog's title.
+pub fn security_passkey_remove_title(name: &str) -> String {
+    match get() {
+        Locale::De => format!("Passkey „{name}“ entfernen?"),
+        Locale::En => format!("Remove passkey “{name}”?"),
+    }
+}
+
+/// `security.twoFactor.on`: since when, and the recovery codes left.
+pub fn security_two_factor_on(date: &str, count: u64) -> String {
+    match get() {
+        Locale::De => format!(
+            "Eingerichtet am {date}. Noch {count} {}.",
+            plural(count, "Wiederherstellungscode", "Wiederherstellungscodes")
+        ),
+        Locale::En => format!(
+            "Set up on {date}. {count} recovery {} left.",
+            plural(count, "code", "codes")
+        ),
+    }
+}
+
+/// `security.twoFactor.codes.fileTitle`: the first line of the saved codes.
+pub fn security_two_factor_codes_file_title(email: &str) -> String {
+    match get() {
+        Locale::De => format!("Gelabber: Wiederherstellungscodes für {email}"),
+        Locale::En => format!("Gelabber: recovery codes for {email}"),
     }
 }
 

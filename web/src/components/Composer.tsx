@@ -63,6 +63,7 @@ import {
   WarningIcon,
 } from "./Icons.tsx";
 import { useMentions } from "./mentionContext.ts";
+import { personName } from "./personName.ts";
 import { useMentionSuggestions } from "./useMentionSuggestions.tsx";
 import { fromWire, toWire } from "../messages/mentions.ts";
 import {
@@ -531,7 +532,7 @@ export function Composer({
                 <T
                   catalog={chat}
                   k="composer.replyTo"
-                  params={{ name: replied.author.name }}
+                  params={{ name: personName(replied.author) }}
                   tags={{ b: (name) => <strong>{name}</strong> }}
                 />
                 <span className="lr-composer-reply-hint">
@@ -548,7 +549,9 @@ export function Composer({
                       setReplyNotify(channelId, event.currentTarget.checked)
                     }
                   />
-                  {t("composer.replyNotify", { name: replied.author.name })}
+                  {t("composer.replyNotify", {
+                    name: personName(replied.author),
+                  })}
                 </label>
               ) : null}
               <button

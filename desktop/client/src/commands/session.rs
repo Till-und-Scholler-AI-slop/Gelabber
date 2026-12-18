@@ -1,8 +1,8 @@
 use crate::Client;
 use crate::http::ApiError;
 use crate::models::User;
-use crate::store::{OpState, Session, SessionEnd, State};
-use std::time::{Duration, Instant};
+use crate::store::{AccountClosed, OpState, Session, SessionEnd, State};
+use std::time::Duration;
 
 /// Session check retries while the server is unreachable (`session.ts`).
 const SESSION_RETRY: [Duration; 4] = [
@@ -94,17 +94,21 @@ impl Client {
 
     /// Op key `register`. Signed in at once, or `State::verification_sent`
     /// when the instance sends a confirmation mail first.
-    pub fn register(&self, email: &str, password: &str, name: &str) {
-        let (this, email, password, name) = (
+    pub fn register(&self, email: &str, password: &str, name: &str, username: &str) {
+        let (this, email, password, name, username) = (
             self.clone(),
             email.to_owned(),
             password.to_owned(),
             name.to_owned(),
+            username.to_owned(),
         );
         self.spawn(async move {
             let http = this.http().clone();
             if let Some(answer) = this
-                .op("register", http.register(&email, &password, &name))
+                .op(
+                    "register",
+                    http.register(&email, &password, &name, &username),
+                )
                 .await
             {
                 if answer.user.is_some() {
@@ -133,6 +137,47 @@ impl Client {
         });
     }
 
+    /// Another signed-in account of this instance takes over (GEL-281), or
+    /// with `None` none yet, for the sign-in of one more. The account in
+    /// use is let go here only: its session stays on the server for a
+    /// switch back. Its typing and gateway end, its data goes, and the jar
+    /// holds `cookie` from now on; the session is unknown until checked.
+    pub fn use_session(&self, cookie: Option<&str>) {
+        self.stop_typing();
+        self.stop_gateway();
+        self.http().clear_session_cookie();
+        if let Some(cookie) = cookie {
+            self.http().restore_session_cookie(cookie);
+        }
+        self.write(|s| {
+            s.reset_account();
+            s.session = match cookie {
+                Some(_) => Session::Unknown,
+                None => Session::Anonymous,
+            };
+        });
+    }
+
+    /// Ends the sessions of other accounts of this instance on the server
+    /// ("Sign out of all accounts", GEL-281), each from a jar of its own:
+    /// the answers clear their cookie, never the one in use here.
+    pub fn sign_out_sessions(&self, cookies: Vec<String>) {
+        let origin = self.http().base().origin().ascii_serialization();
+        for cookie in cookies {
+            let origin = origin.clone();
+            self.spawn(async move {
+                let http = match crate::http::Http::new(&origin) {
+                    Ok(http) => http,
+                    Err(e) => return tracing::info!("sign-out of another account: {e}"),
+                };
+                http.restore_session_cookie(&cookie);
+                if let Err(e) = http.sign_out().await {
+                    tracing::info!("sign-out of another account: {e}");
+                }
+            });
+        }
+    }
+
     /// A `401 unauthenticated` anywhere: the session ended on the server.
     /// The HTTP layer reports only a 401 to the session in its jar; the
     /// epoch, read now, also keeps out an account signed in before the
@@ -142,9 +187,13 @@ impl Client {
         let epoch = self.epoch();
         // Counted in `busy` like other work, and repainted when done.
         self.spawn(async move {
-            // A deletion on its way ends the session itself, and says so.
-            let deleting =
-                this.with_state(|s| matches!(s.op("delete_account"), Some(OpState::Pending)));
+            // A deletion or deactivation on its way ends the session
+            // itself, and says so.
+            let deleting = this.with_state(|s| {
+                AccountClosed::ALL
+                    .iter()
+                    .any(|closed| matches!(s.op(closed.op_key()), Some(OpState::Pending)))
+            });
             if !deleting && this.with_state(|s| matches!(s.session, Session::Authenticated(_))) {
                 if this.epoch() != epoch {
                     return;
@@ -161,17 +210,32 @@ impl Client {
         });
     }
 
-    /// Op key `password`.
-    pub fn change_password(&self, current: &str, password: &str) {
+    /// Op key `password`. `code`: with two-factor sign-in.
+    pub fn change_password(&self, current: &str, password: &str, code: Option<&str>) {
         let (this, current, password) = (self.clone(), current.to_owned(), password.to_owned());
+        let code = code.map(str::to_owned);
         self.spawn(async move {
             let http = this.http().clone();
             if let Some(session) = this
-                .op("password", http.change_password(&current, &password))
+                .op(
+                    "password",
+                    http.change_password(&current, &password, code.as_deref()),
+                )
                 .await
                 && let Some(user) = session.user
             {
                 this.write(|s| s.session = Session::Authenticated(Box::new(user)));
+            }
+        });
+    }
+
+    /// The signed-in account as an answer that changed it returned (a new
+    /// email address, GEL-273). Dropped when another account signed in
+    /// meanwhile.
+    pub fn adopt_me(&self, user: User) {
+        self.write(|s| {
+            if s.me().is_some_and(|me| me.id == user.id) {
+                s.session = Session::Authenticated(Box::new(user));
             }
         });
     }
@@ -209,8 +273,8 @@ impl Client {
         let epoch = self.epoch();
         self.write(|s| s.ops.insert("bootstrap".into(), OpState::Pending));
         let (servers, dms, unread, settings, privacy, themes, mode) = tokio::join!(
-            http.servers(),
-            http.dms(),
+            self.read_servers(),
+            self.read_dms(),
             http.unread(),
             http.notification_settings(),
             http.notification_privacy(),
@@ -220,18 +284,11 @@ impl Client {
         let mut failure: Option<ApiError> = None;
         let current = self.write_in(epoch, |s| {
             match servers {
-                Ok(list) => {
-                    s.servers = list;
-                    s.servers_loaded = true;
-                    s.servers_fetched = Some(Instant::now());
-                }
+                Ok((read, list)) => s.show_servers(read, list),
                 Err(e) => failure = Some(e),
             }
             match dms {
-                Ok(list) => {
-                    s.dms = list;
-                    s.dms_loaded = true;
-                }
+                Ok((read, list)) => s.show_dms(read, list),
                 Err(e) => failure = failure.take().or(Some(e)),
             }
             match unread {

@@ -48,11 +48,13 @@ const server = {
   timeout_until: null,
   waiting_until: null,
   joins_pause: null,
+  default_notify_level: "all",
 };
 /** Member `n`, named so that the list's order is theirs. */
 const member = (n) => ({
   user_id: id(10_000 + n),
   name: `Mitglied ${String(n).padStart(5, "0")}`,
+  username: `mitglied.${n}`,
   avatar_url: null,
   joined_at: AT,
   role: "member",
@@ -83,6 +85,7 @@ function detail(count) {
       {
         user_id: ME,
         name: "Beobachter",
+        username: "beobachter",
         avatar_url: null,
         joined_at: AT,
         role: "owner",
@@ -104,6 +107,8 @@ function answer(path, count) {
         id: ME,
         email: "observer@example.test",
         name: "Beobachter",
+        username: "beobachter",
+        username_chosen: true,
         avatar_url: null,
         created_at: AT,
         bio: null,
@@ -136,10 +141,11 @@ function answer(path, count) {
   const profile = /^\/api\/users\/([^/]+)$/.exec(path)?.[1];
   if (profile) {
     const n = Number(profile.slice(-12)) - 10_000;
-    const { user_id, name, status_text } = member(n);
+    const { user_id, name, username, status_text } = member(n);
     return {
       id: user_id,
       name,
+      username,
       avatar_url: null,
       created_at: AT,
       bio: null,

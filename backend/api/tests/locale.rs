@@ -14,7 +14,7 @@ use sqlx::PgPool;
 use common::Client;
 use common::ws::{self, connect, until};
 
-const PASSWORD: &str = "password123";
+const PASSWORD: &str = "test-pass-123";
 
 fn body(email: &str, locale: Option<&str>) -> Value {
     let mut body = json!({ "email": email, "password": PASSWORD, "name": "Ada" });

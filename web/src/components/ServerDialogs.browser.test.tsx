@@ -80,6 +80,7 @@ const channel = (
   send_role_ids: send ?? [],
 });
 const server = (channels: Channel[]): ServerDetail => ({
+  default_notify_level: "all",
   id: "s1",
   name: "Wohnzimmer",
   owner_id: "lena",

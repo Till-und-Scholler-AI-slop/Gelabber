@@ -144,7 +144,8 @@ import {
 } from "./serverSettingsSections.ts";
 import { PruneMembersDialog } from "./PruneMembers.tsx";
 import { RolesEditor } from "./ServerRoles.tsx";
-import { ServerSettingsPage, TransferDialog } from "./ServerSettingsPage.tsx";
+import { TransferDialog } from "../servers/TransferDialog.tsx";
+import { ServerSettingsPage } from "./ServerSettingsPage.tsx";
 
 const created_at = "2026-09-13T00:00:00Z";
 const role = (
@@ -171,6 +172,7 @@ const member = (
 ): Member => ({
   user_id,
   name,
+  username: name.toLowerCase(),
   avatar_url: null,
   joined_at: created_at,
   role: user_id === "lena" ? "owner" : "member",
@@ -220,6 +222,7 @@ function detail(
     timeout_until: null,
     waiting_until: null,
     joins_pause: null,
+    default_notify_level: "all",
     categories: [],
     channels: [],
     members: [],

@@ -12,9 +12,11 @@
 //! - `POST /api/auth/oidc/desktop/exchange`: the desktop app trades its
 //!   result code.
 //! - `GET /api/auth/methods` and `DELETE /api/auth/oidc/{provider}`: how the
-//!   signed-in account can sign in, and disconnecting a provider.
+//!   signed-in account can sign in (password, providers, two-factor,
+//!   passkeys), and disconnecting a provider.
 //!
-//! Every session is issued by `auth::signed_in`. Logs name the provider,
+//! Every session is issued by `auth::after_first_factor`, which asks an
+//! account with two-factor on for its code first. Logs name the provider,
 //! the account and the outcome, never a state, code, verifier, nonce, token
 //! or address.
 
@@ -30,6 +32,7 @@ use axum::response::{AppendHeaders, IntoResponse, Json, Response};
 use axum::routing::{delete, get, post};
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
+use sqlx::PgConnection;
 use subtle::ConstantTimeEq;
 use tracing::{info, warn};
 use url::Url;
@@ -38,10 +41,12 @@ use uuid::Uuid;
 use super::flow::{self, Desktop, Flow, NewFlow, NewResult, Purpose, Stored};
 use super::link::{self, Identity, SignIn};
 use super::{Claims, pkce};
+use crate::auth::passkeys::{self, Leaving, Passkeys};
 use crate::auth::session::{self, CurrentSession, CurrentUser};
+use crate::auth::two_factor::{self, TwoFactor};
 use crate::auth::{
-    Outgoing, Redacted, SessionResponse, send_mail, signed_in_parts, transport_allowed, user,
-    validate,
+    CodeRequired, FirstFactor, Outgoing, Redacted, SessionResponse, after_first_factor,
+    knows_code_step, send_mail, transport_allowed, user, validate,
 };
 use crate::config::OidcProvider;
 use crate::cookies::{self, SESSION_COOKIE, SetCookie};
@@ -94,16 +99,22 @@ impl From<&OidcProvider> for ProviderInfo {
 #[derive(Debug, Serialize)]
 struct ProvidersResponse {
     providers: Vec<ProviderInfo>,
+    /// Whether the sign-in pages offer a passkey (`auth::passkeys`).
+    passkeys: bool,
 }
 
-/// The configured providers; empty while sign-in through a provider is off.
+/// The configured providers, empty while sign-in through a provider is
+/// off, and whether passkeys work here.
 async fn providers(State(state): State<AppState>) -> Json<ProvidersResponse> {
     let providers = state
         .oidc
         .as_ref()
         .map(|oidc| oidc.config.providers.iter().map(Into::into).collect())
         .unwrap_or_default();
-    Json(ProvidersResponse { providers })
+    Json(ProvidersResponse {
+        providers,
+        passkeys: state.webauthn.is_some(),
+    })
 }
 
 #[derive(Deserialize)]
@@ -122,6 +133,10 @@ pub struct StartBody {
     /// Set by the desktop app; the browser leaves it out.
     #[serde(default)]
     pub desktop: Option<DesktopBody>,
+    /// A sign-in that restores the account if its owner deactivated it
+    /// (GEL-287); without it such an account answers `account_deactivated`.
+    #[serde(default)]
+    pub restore: bool,
 }
 
 impl std::fmt::Debug for StartBody {
@@ -132,6 +147,7 @@ impl std::fmt::Debug for StartBody {
             .field("current_password", &Redacted)
             .field("invitation", &Redacted)
             .field("desktop", &self.desktop.as_ref().map(|_| Redacted))
+            .field("restore", &self.restore)
             .finish()
     }
 }
@@ -223,6 +239,7 @@ async fn start(
             desktop: desktop.as_ref(),
             redirect: redirect.as_deref(),
             invitation: invitation.as_deref(),
+            restore: body.restore,
         },
     )
     .await?;
@@ -261,8 +278,9 @@ async fn start(
     })
 }
 
-/// The desktop app's port, state and challenge, or field errors.
-fn desktop_fields(body: &DesktopBody, errors: &mut FieldErrors) -> Option<Desktop> {
+/// The desktop app's port, state and challenge, or field errors. A passkey
+/// sign-in for the app checks them the same way (`auth::passkeys`).
+pub(crate) fn desktop_fields(body: &DesktopBody, errors: &mut FieldErrors) -> Option<Desktop> {
     let port = u16::try_from(body.port).ok().filter(|port| *port >= 1024);
     if port.is_none() {
         errors.insert("desktop.port", "invalid");
@@ -406,7 +424,7 @@ async fn callback(
         _ => None,
     };
     let Some(flow) = flow.filter(|flow| flow.provider == provider_id) else {
-        return Ok(web_failure(&state, Purpose::SignIn, "expired", None, None));
+        return Ok(web_failure(&state, Purpose::SignIn, "expired", None, &[]));
     };
     let fail = |code: &'static str| failure(&state, &flow, code);
 
@@ -464,6 +482,7 @@ async fn callback(
             redirect: flow.redirect.as_deref(),
             invitation: flow.invitation.as_deref(),
             signup: false,
+            restore: flow.restore,
         };
         let result_code = flow::insert_result(&state.db, &result).await?;
         info!(
@@ -489,16 +508,22 @@ async fn callback(
         Err(err) => match oidc_error_code(&err) {
             Some(code) => {
                 info!(provider = provider.id, outcome = code, "oidc callback");
-                let email = match &err {
-                    ApiError::OidcAccountUnverified { email } => Some(email.as_str()),
-                    _ => None,
-                };
+                let mut extra = Vec::new();
+                match &err {
+                    ApiError::OidcAccountUnverified { email } => {
+                        extra.push(("email", email.clone()))
+                    }
+                    ApiError::AccountDeactivated {
+                        deletion: Some(deletion),
+                    } => extra.push(("until", deletion.to_rfc3339())),
+                    _ => {}
+                }
                 Ok(web_failure(
                     &state,
                     flow.purpose(),
                     code,
                     Some(&flow),
-                    email,
+                    &extra,
                 ))
             }
             None => Err(err),
@@ -506,8 +531,10 @@ async fn callback(
     }
 }
 
-/// A web sign-in: an existing account is signed in at once, a new one goes
-/// to the name step (`/sign-in/name#token=…`) once the gate admitted it.
+/// A web sign-in: an existing account is signed in at once, or goes to
+/// the code step (`/sign-in/code#ticket=…`) while it has two-factor on; a
+/// new one goes to the name step (`/sign-in/name#token=…`) once the gate
+/// admitted it.
 async fn web_sign_in(
     state: &AppState,
     provider: &OidcProvider,
@@ -519,18 +546,21 @@ async fn web_sign_in(
     let mut tx = state.db.begin().await?;
     match link::sign_in(&mut tx, &identity, state.operator_contact.as_ref()).await? {
         resolved @ (SignIn::Known(user_id) | SignIn::Joined(user_id)) => {
+            refuse_before_commit(state, &mut tx, user_id, flow.restore).await?;
             tx.commit().await?;
             let user = session::reload(&state.db, user_id).await?;
             if matches!(resolved, SignIn::Joined(_)) {
                 notify_connected(state, &user, provider);
             }
-            let (cookies, _) = signed_in_parts(state, headers, user).await?;
+            let (mut cookies, next) =
+                after_first_factor(state, headers, user, flow.restore).await?;
             info!(provider = provider.id, %user_id, outcome = outcome_of(resolved), "oidc callback");
-            let [session_cookie, csrf_cookie] = cookies;
-            Ok(see_other(
-                flow.redirect.as_deref().unwrap_or("/"),
-                [session_cookie, csrf_cookie, clear_binding(state)],
-            ))
+            cookies.push(clear_binding(state));
+            let redirect = flow.redirect.as_deref();
+            Ok(match next {
+                FirstFactor::SignedIn(_) => see_other(redirect.unwrap_or("/"), cookies),
+                FirstFactor::CodeRequired(code) => see_other(&code_page(&code, redirect), cookies),
+            })
         }
         SignIn::New { .. } => {
             drop(tx);
@@ -561,6 +591,7 @@ async fn web_sign_in(
                     redirect: flow.redirect.as_deref(),
                     invitation: flow.invitation.as_deref(),
                     signup: true,
+                    restore: flow.restore,
                 },
             )
             .await?;
@@ -571,6 +602,35 @@ async fn web_sign_in(
             );
             Ok(see_other(&format!("/sign-in/name#token={code}"), []))
         }
+    }
+}
+
+/// The page that asks for the two-factor code. The ticket is in the
+/// fragment, like the name step's token: no server log and no `Referer`
+/// gets to see it. `passkey=1` there offers a passkey instead.
+fn code_page(code: &CodeRequired, redirect: Option<&str>) -> String {
+    let query = redirect.map_or_else(String::new, |redirect| {
+        let query = url::form_urlencoded::Serializer::new(String::new())
+            .append_pair("redirect", redirect)
+            .finish();
+        format!("?{query}")
+    });
+    let passkey = if code.passkey { "&passkey=1" } else { "" };
+    format!("/sign-in/code{query}#ticket={}{passkey}", code.ticket)
+}
+
+/// [`user::refusal`] in the transaction that resolved the account, before
+/// it commits: a refused sign-in neither joins the identity nor uses up the
+/// desktop app's code, and mails nothing.
+async fn refuse_before_commit(
+    state: &AppState,
+    tx: &mut PgConnection,
+    user_id: Uuid,
+    restore: bool,
+) -> Result<(), ApiError> {
+    match user::refusal(&mut *tx, user_id, state.operator_contact.as_ref(), restore).await? {
+        Some(refusal) => Err(refusal),
+        None => Ok(()),
     }
 }
 
@@ -655,12 +715,22 @@ pub struct CompleteBody {
     pub token: String,
     #[serde(default)]
     pub name: String,
+    #[serde(default)]
+    pub username: Option<String>,
     /// The desktop app's PKCE verifier; the browser leaves it out.
     #[serde(default)]
     pub verifier: Option<String>,
     /// `de` or `en`, as at registration.
     #[serde(default)]
     pub locale: Option<String>,
+    /// As in `LoginBody`.
+    #[serde(default)]
+    pub mfa: bool,
+    /// As at registration (`validate::consent`).
+    #[serde(default)]
+    pub accept_terms: Option<bool>,
+    #[serde(default)]
+    pub age_confirmed: Option<bool>,
 }
 
 impl std::fmt::Debug for CompleteBody {
@@ -668,16 +738,20 @@ impl std::fmt::Debug for CompleteBody {
         f.debug_struct("CompleteBody")
             .field("token", &Redacted)
             .field("name", &self.name)
+            .field("username", &self.username)
             .field("verifier", &self.verifier.as_ref().map(|_| Redacted))
             .field("locale", &self.locale)
+            .field("mfa", &self.mfa)
+            .field("accept_terms", &self.accept_terms)
+            .field("age_confirmed", &self.age_confirmed)
             .finish()
     }
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Serialize)]
 struct CompleteResponse {
     #[serde(flatten)]
-    session: SessionResponse,
+    next: FirstFactor,
     redirect: Option<String>,
 }
 
@@ -705,7 +779,17 @@ async fn complete(
     }
     let mut errors = FieldErrors::new();
     let name = validate::display_name(&body.name, None, &mut errors);
+    let username = body
+        .username
+        .as_deref()
+        .and_then(|raw| validate::username(raw, &mut errors));
     let locale = locale_of(body.locale.as_deref(), &headers, &mut errors);
+    let consent = validate::consent(
+        body.accept_terms,
+        body.age_confirmed,
+        state.min_age,
+        &mut errors,
+    );
     validate::finish(errors)?;
     let (name, locale) = (name.expect("validated"), locale.expect("validated"));
 
@@ -721,7 +805,11 @@ async fn complete(
         .ok_or(ApiError::TokenInvalid)?;
     let resolved = link::sign_in(&mut tx, &identity, state.operator_contact.as_ref()).await?;
     let (user_id, revoked) = match resolved {
-        SignIn::Known(user_id) | SignIn::Joined(user_id) => (user_id, Vec::new()),
+        SignIn::Known(user_id) | SignIn::Joined(user_id) => {
+            knows_code_step(&state, &headers, user_id, body.mfa).await?;
+            refuse_before_commit(&state, &mut tx, user_id, stored.restore).await?;
+            (user_id, Vec::new())
+        }
         SignIn::New { takeover } => {
             let email = identity.email.ok_or(ApiError::OidcEmailUnverified)?;
             let admitted = admission::admit(
@@ -732,8 +820,16 @@ async fn complete(
                 invite_of(stored.redirect.as_deref()),
             )
             .await?;
-            let (account, revoked) =
-                link::create(&mut tx, &identity, takeover, &name, locale).await?;
+            let (account, revoked) = link::create(
+                &mut tx,
+                &identity,
+                takeover,
+                &name,
+                username.as_deref(),
+                locale,
+            )
+            .await?;
+            user::record_consent(&mut tx, account.id, consent).await?;
             admission::redeem(&mut tx, &admitted, account.id).await?;
             (account.id, revoked)
         }
@@ -744,12 +840,12 @@ async fn complete(
     if matches!(resolved, SignIn::Joined(_)) {
         notify_connected(&state, &user, provider_config(&state, provider.id)?);
     }
-    let (cookies, session) = signed_in_parts(&state, &headers, user).await?;
+    let (cookies, next) = after_first_factor(&state, &headers, user, stored.restore).await?;
     info!(provider = provider.id, %user_id, outcome = outcome_of(resolved), "oidc complete");
     // `201` also when an account that appeared meanwhile was joined: the
     // name step ends the same way for every client (#518).
     let body = Json(CompleteResponse {
-        session,
+        next,
         redirect: stored.redirect,
     });
     let mut response = (StatusCode::CREATED, AppendHeaders(cookies), body).into_response();
@@ -766,6 +862,9 @@ pub struct ExchangeBody {
     pub code: String,
     #[serde(default)]
     pub verifier: String,
+    /// As in `LoginBody`.
+    #[serde(default)]
+    pub mfa: bool,
 }
 
 impl std::fmt::Debug for ExchangeBody {
@@ -773,17 +872,20 @@ impl std::fmt::Debug for ExchangeBody {
         f.debug_struct("ExchangeBody")
             .field("code", &Redacted)
             .field("verifier", &Redacted)
+            .field("mfa", &self.mfa)
             .finish()
     }
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Serialize)]
 #[serde(tag = "result", rename_all = "snake_case")]
 enum ExchangeResponse {
     SignedIn {
         #[serde(flatten)]
         session: Box<SessionResponse>,
     },
+    /// The account has two-factor on; `POST /api/auth/login/mfa` goes on.
+    MfaRequired { ticket: String },
     NeedsName {
         provider: ProviderInfo,
         email: String,
@@ -861,20 +963,23 @@ async fn desktop_exchange(
             flow::take_result(&mut tx, &body.code)
                 .await?
                 .ok_or(ApiError::TokenInvalid)?;
+            knows_code_step(&state, &headers, user_id, body.mfa).await?;
+            refuse_before_commit(&state, &mut tx, user_id, stored.restore).await?;
             tx.commit().await?;
             let user = session::reload(&state.db, user_id).await?;
             if matches!(resolved, SignIn::Joined(_)) {
                 notify_connected(&state, &user, provider);
             }
-            let (cookies, session) = signed_in_parts(&state, &headers, user).await?;
+            let (cookies, next) =
+                after_first_factor(&state, &headers, user, stored.restore).await?;
             info!(provider = provider.id, %user_id, outcome = outcome_of(resolved), "oidc exchange");
-            Ok((
-                AppendHeaders(cookies),
-                Json(ExchangeResponse::SignedIn {
-                    session: Box::new(session),
-                }),
-            )
-                .into_response())
+            let body = match next {
+                FirstFactor::SignedIn(session) => ExchangeResponse::SignedIn { session },
+                FirstFactor::CodeRequired(CodeRequired { ticket, .. }) => {
+                    ExchangeResponse::MfaRequired { ticket }
+                }
+            };
+            Ok((AppendHeaders(cookies), Json(body)).into_response())
         }
         SignIn::New { .. } => {
             drop(tx);
@@ -907,6 +1012,8 @@ async fn desktop_exchange(
 pub struct MethodsResponse {
     password: bool,
     providers: Vec<MethodsProvider>,
+    two_factor: TwoFactor,
+    passkeys: Passkeys,
 }
 
 #[derive(Debug, Serialize)]
@@ -925,8 +1032,9 @@ struct Connected {
     since: DateTime<Utc>,
 }
 
-/// How the signed-in account can sign in: with a password or not, and
-/// every configured provider, connected or not.
+/// How the signed-in account can sign in: with a password or not, every
+/// configured provider, connected or not, whether two-factor is on, and
+/// its passkeys.
 async fn methods(
     State(state): State<AppState>,
     CurrentUser(user): CurrentUser,
@@ -934,21 +1042,18 @@ async fn methods(
     Ok(Json(methods_of(&state, user.id).await?))
 }
 
-/// Disconnects a provider. Refused while the account has no password
-/// (`409 password_required`): it could not sign in any more. Sessions stay.
+/// Disconnects a provider. Refused when the account would have no
+/// password, no other provider and no passkey left (`409
+/// password_required`): it could not sign in any more. Sessions stay.
 async fn disconnect(
     State(state): State<AppState>,
     Path(provider_id): Path<String>,
     CurrentUser(user): CurrentUser,
 ) -> Result<Json<MethodsResponse>, ApiError> {
     let mut tx = state.db.begin().await?;
-    // The row lock orders this after a concurrent first password.
-    let has_password: bool =
-        sqlx::query_scalar("SELECT password_hash IS NOT NULL FROM users WHERE id = $1 FOR UPDATE")
-            .bind(user.id)
-            .fetch_optional(&mut *tx)
-            .await?
-            .ok_or(ApiError::Unauthenticated)?;
+    // The row lock orders this after a concurrent first password or
+    // passkey removal.
+    let keeps = passkeys::keeps_a_way_in(&mut tx, user.id, Leaving::Provider(&provider_id)).await?;
     let connected: bool = sqlx::query_scalar(
         "SELECT EXISTS (SELECT 1 FROM user_identities WHERE user_id = $1 AND provider = $2)",
     )
@@ -959,7 +1064,7 @@ async fn disconnect(
     if !connected {
         return Err(ApiError::NotFound);
     }
-    if !has_password {
+    if !keeps {
         return Err(ApiError::PasswordRequired);
     }
     sqlx::query("DELETE FROM user_identities WHERE user_id = $1 AND provider = $2")
@@ -974,7 +1079,10 @@ async fn disconnect(
 
 /// The methods body: the configured providers in their order, then any
 /// provider the account is still connected to after it was turned off.
-async fn methods_of(state: &AppState, user_id: Uuid) -> Result<MethodsResponse, ApiError> {
+pub(crate) async fn methods_of(
+    state: &AppState,
+    user_id: Uuid,
+) -> Result<MethodsResponse, ApiError> {
     let password = user::password_hash_by_id(&state.db, user_id)
         .await?
         .is_some();
@@ -1021,6 +1129,8 @@ async fn methods_of(state: &AppState, user_id: Uuid) -> Result<MethodsResponse, 
     Ok(MethodsResponse {
         password,
         providers,
+        two_factor: two_factor::status(state, user_id).await?,
+        passkeys: passkeys::status(state, user_id).await?,
     })
 }
 
@@ -1099,6 +1209,7 @@ fn oidc_error_code(err: &ApiError) -> Option<&'static str> {
         ApiError::InvitationRequired => "invitation_required",
         ApiError::InvitationInvalid => "invitation_invalid",
         ApiError::AccountDisabled(_) => "account_disabled",
+        ApiError::AccountDeactivated { .. } => "account_deactivated",
         ApiError::InsecureTransport => "insecure_transport",
         ApiError::SessionChanged => "session_changed",
         _ => return None,
@@ -1112,27 +1223,34 @@ fn failure(state: &AppState, flow: &Flow, code: &'static str) -> Response {
         Some((port, desktop_state)) => {
             see_other(&loopback(port, desktop_state, ("error", code)), [])
         }
-        None => web_failure(state, flow.purpose(), code, Some(flow), None),
+        None => web_failure(state, flow.purpose(), code, Some(flow), &[]),
     }
 }
 
 /// `/login?oidc_error=…`, `/settings/security?oidc_error=…` for a link, or
 /// `/register?oidc_error=…` (with the invitation kept) when the admission
 /// gate refused a new account. A sign-in keeps its target, so an invite or
-/// the page that asked for a fresh sign-in is not lost. `email` is the
-/// provider's address, which the login page fills into its confirmation
-/// form.
+/// the page that asked for a fresh sign-in is not lost. `extra` holds the
+/// provider's `email`, which the login page fills into its confirmation
+/// form, or the `until` of an account waiting for its deletion (GEL-291).
+/// A deactivated account also gets the `provider`, whose flow the login
+/// page starts again with `restore` (GEL-287).
 fn web_failure(
     state: &AppState,
     purpose: Purpose,
     code: &str,
     flow: Option<&Flow>,
-    email: Option<&str>,
+    extra: &[(&str, String)],
 ) -> Response {
     let mut query = url::form_urlencoded::Serializer::new(String::new());
     query.append_pair("oidc_error", code);
-    if let Some(email) = email {
-        query.append_pair("email", email);
+    for (key, value) in extra {
+        query.append_pair(key, value);
+    }
+    if code == "account_deactivated"
+        && let Some(flow) = flow
+    {
+        query.append_pair("provider", &flow.provider);
     }
     let page = match purpose {
         Purpose::Link => "/settings/security",
@@ -1157,7 +1275,7 @@ fn web_failure(
 
 /// `http://127.0.0.1:{port}/callback?state=…&{name}={value}`: the desktop
 /// app's loopback receiver, never `localhost`.
-fn loopback(port: u16, desktop_state: &str, (name, value): (&str, &str)) -> String {
+pub(crate) fn loopback(port: u16, desktop_state: &str, (name, value): (&str, &str)) -> String {
     let query = url::form_urlencoded::Serializer::new(String::new())
         .append_pair("state", desktop_state)
         .append_pair(name, value)

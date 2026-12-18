@@ -28,6 +28,7 @@ const row = (
   unread_count: number,
   membership_at = "2026-10-01T00:00:00Z",
 ): ReadState => ({
+  suppress_everyone: false,
   channel_id,
   server_id: "s",
   read_message_id: read_order === null ? null : `m${read_order}`,
@@ -52,6 +53,8 @@ beforeEach(() => {
       id: "u1",
       email: "ada@example.com",
       name: "Ada",
+      username: "ada",
+      username_chosen: true,
       avatar_url: null,
       created_at: "2026-01-01T00:00:00.000Z",
       locale: "de",

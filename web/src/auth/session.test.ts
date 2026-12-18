@@ -9,15 +9,19 @@ import {
 } from "../api/client.ts";
 import { setLocale } from "../i18n/locale.ts";
 import { syncPush } from "../pwa/push.ts";
+import { accountsHere } from "./accountsHere.ts";
 import { scopeGeneration } from "./scope.ts";
 import {
-  accountDeletedElsewhere,
-  accountDeletedHere,
+  accountEndedElsewhere,
+  accountEndedHere,
+  addAccount,
+  logoutAll,
+  switchAccount,
   changePassword,
   checkSession,
   claimProfileWrite,
   completeOidc,
-  deleteAccount,
+  endAccount,
   disconnectProvider,
   ensureSession,
   login,
@@ -25,6 +29,7 @@ import {
   loggedOutOnPurpose,
   noteSessionEnd,
   OIDC_LEAVING_MS,
+  pollDeviceSignIn,
   oidcPending,
   register,
   requestConfirmationMail,
@@ -35,7 +40,10 @@ import {
   sessionEndReason,
   sessionRetryDelay,
   setPassword,
+  signInForDesktop,
   signInMethods,
+  signInWithCode,
+  signInWithPasskey,
   startOidc,
   updateProfile,
   uploadAvatar,
@@ -46,14 +54,23 @@ import {
 } from "./session.ts";
 import type { User } from "./types.ts";
 
+const NO_CONSENT = { accept_terms: false, age_confirmed: false };
+
 vi.mock("../pwa/push.ts", () => ({
   syncPush: vi.fn(() => Promise.resolve("off")),
+}));
+// The browser's prompt; passkeys.test.ts covers what it sends.
+vi.mock("./passkeys.ts", async (original) => ({
+  ...(await original<typeof import("./passkeys.ts")>()),
+  getPasskey: vi.fn(() => Promise.resolve({ id: "AQI" })),
 }));
 
 const ada: User = {
   id: "u1",
   email: "ada@example.com",
   name: "Ada",
+  username: "ada",
+  username_chosen: true,
   avatar_url: null,
   created_at: "2026-09-13T00:00:00Z",
   locale: "de",
@@ -254,6 +271,63 @@ describe("session store", () => {
     expect(getCsrfToken()).toBe("c2");
   });
 
+  it("signs an account with two-factor sign-in in only with its code (GEL-258)", async () => {
+    const ticket = "ab".repeat(32);
+    fakeApi({
+      "GET /api/auth/session": () =>
+        json(200, { user: null, csrf_token: "c0" }),
+      "POST /api/auth/login": () => json(200, { mfa_required: true, ticket }),
+      "POST /api/auth/login/mfa": () =>
+        json(200, { user: ada, csrf_token: "c2" }),
+    });
+    const fetch = vi.mocked(globalThis.fetch);
+    await ensureSession();
+
+    expect(await login("ada@example.com", "password123")).toEqual({
+      mfa_required: true,
+      ticket,
+    });
+    await ensureSession();
+    expect(useSession.getState().status).toBe("anonymous");
+
+    expect(await signInWithCode(ticket, "123456")).toEqual(ada);
+    expect(
+      JSON.parse(String(fetch.mock.calls.at(-1)?.[1]?.body)) as unknown,
+    ).toEqual({ ticket, code: "123456" });
+    expect(useSession.getState().status).toBe("authenticated");
+  });
+
+  it("signs in with a passkey, and the store follows (GEL-262)", async () => {
+    fakeApi({
+      "GET /api/auth/session": () =>
+        json(200, { user: null, csrf_token: "c0" }),
+      "POST /api/auth/passkey/login/start": () =>
+        json(200, { ceremony: "k", options: { publicKey: {} } }),
+      "POST /api/auth/passkey/login/finish": () =>
+        json(200, { user: ada, csrf_token: "c2" }),
+    });
+    await ensureSession();
+    expect(await signInWithPasskey()).toEqual(ada);
+    expect(useSession.getState().status).toBe("authenticated");
+    expect(getCsrfToken()).toBe("c2");
+  });
+
+  it("refuses an unknown passkey with its own code (GEL-262)", async () => {
+    fakeApi({
+      "GET /api/auth/session": () =>
+        json(200, { user: null, csrf_token: "c0" }),
+      "POST /api/auth/passkey/login/start": () =>
+        json(200, { ceremony: "k", options: { publicKey: {} } }),
+      "POST /api/auth/passkey/login/finish": () =>
+        json(401, { error: "passkey_rejected", message: "unknown" }),
+    });
+    await ensureSession();
+    await expect(signInWithPasskey()).rejects.toMatchObject({
+      code: "passkey_rejected",
+    });
+    expect(useSession.getState().status).toBe("anonymous");
+  });
+
   it("asks for a confirmation mail unless the sign-in is only a check (GEL-243)", async () => {
     fakeApi({
       "POST /api/auth/login": () => json(200, { user: ada, csrf_token: "c2" }),
@@ -267,6 +341,7 @@ describe("session store", () => {
       email: "ada@example.com",
       password: "password123",
       resend_confirmation: true,
+      mfa: true,
     });
     await login("ada@example.com", "password123", {
       resendConfirmation: false,
@@ -275,6 +350,7 @@ describe("session store", () => {
       email: "ada@example.com",
       password: "password123",
       resend_confirmation: false,
+      mfa: true,
     });
   });
 
@@ -331,7 +407,14 @@ describe("session store", () => {
       "POST /api/auth/register": () =>
         json(201, { user: ada, csrf_token: "c3" }),
     });
-    await register("ada@example.com", "password123", "Ada");
+    await register(
+      "ada@example.com",
+      "password123",
+      "Ada",
+      "ada",
+      {},
+      NO_CONSENT,
+    );
     expect(useSession.getState().status).toBe("authenticated");
   });
 
@@ -348,11 +431,22 @@ describe("session store", () => {
     );
     setLocale("en", { persist: false });
     try {
-      await register("ada@example.com", "password123", "Ada");
+      await register(
+        "ada@example.com",
+        "password123",
+        "Ada",
+        "ada",
+        {},
+        NO_CONSENT,
+      );
     } finally {
       setLocale("de", { persist: false });
     }
-    expect(body).toMatchObject({ name: "Ada", locale: "en" });
+    expect(body).toMatchObject({
+      name: "Ada",
+      username: "ada",
+      locale: "en",
+    });
   });
 
   it("register sends the admission codes it is given, and none otherwise", async () => {
@@ -364,14 +458,30 @@ describe("session store", () => {
         return Promise.resolve(json(201, { user: ada, csrf_token: "c3" }));
       }),
     );
-    await register("ada@example.com", "password123", "Ada", {
-      invitation: "k7m2p9qrs4tx",
-      server_invite: "abcdefghjkmn",
-    });
-    await register("ada@example.com", "password123", "Ada");
+    await register(
+      "ada@example.com",
+      "password123",
+      "Ada",
+      "ada",
+      {
+        invitation: "k7m2p9qrs4tx",
+        server_invite: "abcdefghjkmn",
+      },
+      { accept_terms: true, age_confirmed: true },
+    );
+    await register(
+      "ada@example.com",
+      "password123",
+      "Ada",
+      "ada",
+      {},
+      NO_CONSENT,
+    );
     expect(bodies[0]).toMatchObject({
       invitation: "k7m2p9qrs4tx",
       server_invite: "abcdefghjkmn",
+      accept_terms: true,
+      age_confirmed: true,
     });
     expect(bodies[1]).not.toHaveProperty("invitation");
     expect(bodies[1]).not.toHaveProperty("server_invite");
@@ -388,7 +498,14 @@ describe("session store", () => {
     });
     await ensureSession();
 
-    const user = await register("ada@example.com", "password123", "Ada");
+    const user = await register(
+      "ada@example.com",
+      "password123",
+      "Ada",
+      "ada",
+      {},
+      NO_CONSENT,
+    );
     expect(user).toBeNull();
     expect(useSession.getState()).toEqual({
       status: "anonymous",
@@ -420,7 +537,7 @@ describe("session store", () => {
     expect(useSession.getState().status).toBe("anonymous");
 
     expect(await resetPassword("f".repeat(64), "password123")).toEqual({
-      user: ada,
+      signedIn: ada,
       providersRemoved: 1,
     });
     expect(useSession.getState().status).toBe("authenticated");
@@ -469,15 +586,27 @@ describe("session store", () => {
     expect(getCsrfToken()).toBe("c4");
   });
 
-  it("deleteAccount signs this tab out once the server deleted it", async () => {
+  it("endAccount signs this tab out once the server deleted it", async () => {
     const calls = fakeApi({
       "POST /api/auth/login": () => json(200, { user: ada, csrf_token: "c2" }),
       "DELETE /api/me": () => json(202, { csrf_token: "c7" }),
     });
     await login("ada@example.com", "password123");
 
-    await deleteAccount({ password: "password123" });
+    await endAccount(
+      { end: "deleted", keepMessages: false },
+      { password: "password123" },
+    );
     expect(calls).toContain("DELETE /api/me");
+    // The choice goes with every deletion; the API takes a missing one for
+    // "delete them too" (GEL-291).
+    const [, init] = vi
+      .mocked(fetch)
+      .mock.calls.find(([, sent]) => sent?.method === "DELETE")!;
+    expect(JSON.parse(String(init!.body))).toEqual({
+      password: "password123",
+      keep_messages: false,
+    });
     expect(useSession.getState()).toEqual({
       status: "anonymous",
       user: null,
@@ -485,10 +614,10 @@ describe("session store", () => {
     });
     expect(getCsrfToken()).toBe("c7");
     expect(loggedOutOnPurpose()).toBe(true);
-    expect(accountDeletedHere()).toBe(true);
+    expect(accountEndedHere()).toBe("deleted");
   });
 
-  it("deleteAccount leaves the tab signed in when it is refused", async () => {
+  it("endAccount leaves the tab signed in when it is refused", async () => {
     fakeApi({
       "POST /api/auth/login": () => json(200, { user: ada, csrf_token: "c2" }),
       "DELETE /api/me": () =>
@@ -501,14 +630,17 @@ describe("session store", () => {
     await login("ada@example.com", "password123");
 
     await expect(
-      deleteAccount({ password: "password123" }),
+      endAccount(
+        { end: "deleted", keepMessages: true },
+        { password: "password123" },
+      ),
     ).rejects.toMatchObject({
       code: "owns_servers",
       body: { servers: [{ id: "s1", name: "Wohnzimmer", member_count: 5 }] },
     });
     expect(useSession.getState().status).toBe("authenticated");
     expect(loggedOutOnPurpose()).toBe(false);
-    expect(accountDeletedHere()).toBe(false);
+    expect(accountEndedHere()).toBeNull();
   });
 
   it("changePassword keeps the account signed in with the new token", async () => {
@@ -590,7 +722,7 @@ describe("session store", () => {
       await expect(
         operation === "login"
           ? login(ada.email, "wrong")
-          : register(ada.email, "wrong", "Ada"),
+          : register(ada.email, "wrong", "Ada", "ada", {}, NO_CONSENT),
       ).rejects.toBeInstanceOf(ApiError);
       expect(useSessionProblems.getState().logout).toBe(warning);
       fakeApi({
@@ -852,6 +984,33 @@ describe("password change across tabs", () => {
     expect(scopeGeneration()).toBe(generation);
   });
 
+  it("a passkey sign-in for the desktop app leaves this tab signed in (GEL-262)", async () => {
+    const redirect = "http://127.0.0.1:52417/callback?state=s&code=c";
+    fakeApi({
+      "POST /api/auth/login": () => json(200, { user: ada, csrf_token: "c2" }),
+      "POST /api/auth/passkey/login/start": () =>
+        json(200, { ceremony: "k", options: { publicKey: {} } }),
+      "POST /api/auth/passkey/login/finish": () => json(200, { redirect }),
+      "GET /api/servers": () => json(200, []),
+    });
+    await login("ada@example.com", "password123");
+    const generation = scopeGeneration();
+    const fetch = vi.mocked(globalThis.fetch);
+
+    const desktop = { port: 52417, state: "s", challenge: "c" };
+    expect(await signInForDesktop(desktop)).toBe(redirect);
+    expect(
+      JSON.parse(String(fetch.mock.calls.at(-1)?.[1]?.body)) as unknown,
+    ).toEqual({ ceremony: "k", credential: { id: "AQI" }, desktop });
+    await expect(api("/servers")).resolves.toEqual([]);
+    expect(useSession.getState()).toEqual({
+      status: "authenticated",
+      user: ada,
+      operator: false,
+    });
+    expect(scopeGeneration()).toBe(generation);
+  });
+
   it("a refused account deletion leaves this tab signed in for its next request", async () => {
     fakeApi({
       "POST /api/auth/login": () => json(200, { user: ada, csrf_token: "c2" }),
@@ -866,7 +1025,9 @@ describe("password change across tabs", () => {
     await login("ada@example.com", "password123");
     const generation = scopeGeneration();
 
-    await expect(deleteAccount({ password: "nope" })).rejects.toMatchObject({
+    await expect(
+      endAccount({ end: "deleted", keepMessages: true }, { password: "nope" }),
+    ).rejects.toMatchObject({
       code: "validation_failed",
     });
     await expect(api("/servers")).resolves.toEqual([]);
@@ -881,7 +1042,10 @@ describe("password change across tabs", () => {
     });
     await login("ada@example.com", "password123");
 
-    await deleteAccount({ email: "ada@example.com" });
+    await endAccount(
+      { end: "deleted", keepMessages: true },
+      { email: "ada@example.com" },
+    );
     expect(JSON.parse(storage.get(FENCE)!)).toMatchObject({
       phase: "settled",
       userId: null,
@@ -891,6 +1055,49 @@ describe("password change across tabs", () => {
     expect(useSession.getState().status).toBe("anonymous");
   });
 
+  it("a deactivation signs this tab out and tells the other tabs why (GEL-287)", async () => {
+    const calls = fakeApi({
+      "POST /api/auth/login": () => json(200, { user: ada, csrf_token: "c2" }),
+      "POST /api/me/deactivate": () => json(200, { csrf_token: "c8" }),
+    });
+    await login("ada@example.com", "password123");
+
+    await endAccount({ end: "deactivated" }, { password: "password123" });
+    expect(calls).toContain("POST /api/me/deactivate");
+    const [, init] = vi
+      .mocked(fetch)
+      .mock.calls.find(([url]) => String(url).endsWith("/me/deactivate"))!;
+    expect(JSON.parse(String(init!.body))).toEqual({ password: "password123" });
+    expect(useSession.getState().status).toBe("anonymous");
+    expect(getCsrfToken()).toBe("c8");
+    expect(accountEndedHere()).toBe("deactivated");
+    expect(JSON.parse(storage.get(FENCE)!)).toMatchObject({
+      phase: "settled",
+      userId: null,
+      ended: "deactivated",
+    });
+    expect(accountEndedElsewhere()).toBe("deactivated");
+  });
+
+  it("a refused deactivation leaves this tab signed in", async () => {
+    fakeApi({
+      "POST /api/auth/login": () => json(200, { user: ada, csrf_token: "c2" }),
+      "POST /api/me/deactivate": () =>
+        json(409, {
+          error: "owns_servers",
+          message: "Transfer or delete your servers first.",
+          servers: [],
+        }),
+    });
+    await login("ada@example.com", "password123");
+
+    await expect(
+      endAccount({ end: "deactivated" }, { password: "password123" }),
+    ).rejects.toMatchObject({ code: "owns_servers" });
+    expect(useSession.getState().status).toBe("authenticated");
+    expect(accountEndedHere()).toBeNull();
+  });
+
   it("another tab's account deletion is told apart from an expired session", async () => {
     fakeApi({
       "POST /api/auth/login": () => json(200, { user: ada, csrf_token: "c2" }),
@@ -898,7 +1105,7 @@ describe("password change across tabs", () => {
         json(401, { error: "unauthenticated", message: "Sign in." }),
     });
     await login("ada@example.com", "password123");
-    expect(accountDeletedElsewhere()).toBe(false);
+    expect(accountEndedElsewhere()).toBeNull();
 
     storage.set(
       FENCE,
@@ -910,21 +1117,21 @@ describe("password change across tabs", () => {
       }),
     );
     synchronizeSharedSession();
-    expect(accountDeletedElsewhere()).toBe(true);
-    expect(accountDeletedHere()).toBe(false);
+    expect(accountEndedElsewhere()).toBe("deleted");
+    expect(accountEndedHere()).toBeNull();
 
     // This tab's own 401 settles the same sign-out and keeps the reason.
     await expect(api("/servers")).rejects.toMatchObject({
       code: "unauthenticated",
     });
-    expect(accountDeletedElsewhere()).toBe(true);
+    expect(accountEndedElsewhere()).toBe("deleted");
 
     // A plain logout elsewhere says nothing of a deletion.
     storage.set(
       FENCE,
       JSON.stringify({ generation: "g-out", phase: "settled", userId: null }),
     );
-    expect(accountDeletedElsewhere()).toBe(false);
+    expect(accountEndedElsewhere()).toBeNull();
   });
 
   it("a write's csrf re-bootstrap after another tab's password change keeps the mark", async () => {
@@ -1023,6 +1230,212 @@ describe("password change across tabs", () => {
     other({ generation: "g-again", phase: "changing", userId: ada.id });
     expect(useSession.getState().status).toBe("unknown");
     expect(scopeGeneration()).not.toBe(generation);
+  });
+});
+
+describe("several accounts on one browser (GEL-281)", () => {
+  const FENCE = "gelabber:auth-generation";
+  const bob: User = { ...ada, id: "u2", name: "Bob", username: "bob" };
+  let storage: Map<string, string>;
+  beforeEach(() => {
+    resetSharedSessionForTests();
+    resetSessionForTests();
+    storage = new Map();
+    const local = {
+      getItem: (key: string) => storage.get(key) ?? null,
+      setItem: (key: string, value: string) => void storage.set(key, value),
+      removeItem: (key: string) => void storage.delete(key),
+    };
+    vi.stubGlobal("localStorage", local);
+    vi.stubGlobal(
+      "window",
+      Object.assign(new EventTarget(), { localStorage: local }),
+    );
+  });
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    resetSharedSessionForTests();
+  });
+
+  const fence = () => JSON.parse(storage.get(FENCE) ?? "null");
+
+  it("switching loads the other account as a sign-in does, and Ada waits", async () => {
+    fakeApi({
+      "POST /api/auth/login": () => json(200, { user: ada, csrf_token: "c1" }),
+      "POST /api/auth/accounts/switch": () =>
+        json(200, { user: bob, csrf_token: "c2", operator: false }),
+    });
+    const fetch = vi.mocked(globalThis.fetch);
+    await login("ada@example.com", "password123");
+    const generation = scopeGeneration();
+
+    await expect(switchAccount("u2")).resolves.toEqual(bob);
+    const sent: unknown = JSON.parse(
+      String(fetch.mock.calls.at(-1)?.[1]?.body),
+    );
+    expect(sent).toEqual({ user_id: "u2" });
+    expect(useSession.getState().user).toEqual(bob);
+    expect(scopeGeneration()).toBeGreaterThan(generation);
+    expect(getCsrfToken()).toBe("c2");
+    expect(fence()).toMatchObject({ phase: "settled", userId: "u2" });
+    expect(accountsHere()).toEqual(["u1"]);
+  });
+
+  it("adding an account signs the tab out and keeps Ada waiting", async () => {
+    fakeApi({
+      "POST /api/auth/login": () => json(200, { user: ada, csrf_token: "c1" }),
+      "POST /api/auth/accounts/add": () => json(200, { csrf_token: "c2" }),
+    });
+    await login("ada@example.com", "password123");
+
+    await addAccount();
+    expect(useSession.getState()).toEqual({
+      status: "anonymous",
+      user: null,
+      operator: false,
+    });
+    expect(loggedOutOnPurpose()).toBe(true);
+    expect(fence()).toMatchObject({ phase: "settled", userId: null });
+    expect(accountsHere()).toEqual(["u1"]);
+  });
+
+  it("a sixth account is refused and the tab stays signed in", async () => {
+    fakeApi({
+      "POST /api/auth/login": () => json(200, { user: ada, csrf_token: "c1" }),
+      "POST /api/auth/accounts/add": () =>
+        json(409, { error: "accounts_full", message: "full" }),
+    });
+    await login("ada@example.com", "password123");
+
+    await expect(addAccount()).rejects.toMatchObject({ code: "accounts_full" });
+    expect(useSession.getState().user).toEqual(ada);
+  });
+
+  it("a switch to an account no longer here keeps Ada and her caches", async () => {
+    fakeApi({
+      "POST /api/auth/login": () => json(200, { user: ada, csrf_token: "c1" }),
+      "POST /api/auth/accounts/switch": () =>
+        json(404, { error: "not_found", message: "gone" }),
+    });
+    await login("ada@example.com", "password123");
+    const generation = scopeGeneration();
+
+    await expect(switchAccount("u2")).rejects.toMatchObject({
+      code: "not_found",
+    });
+    synchronizeSharedSession();
+    expect(useSession.getState().user).toEqual(ada);
+    expect(scopeGeneration()).toBe(generation);
+  });
+
+  it("signing out of all accounts forgets every account here", async () => {
+    const calls = fakeApi({
+      "POST /api/auth/login": () => json(200, { user: ada, csrf_token: "c1" }),
+      "POST /api/auth/accounts/logout": () => json(200, { csrf_token: "c2" }),
+    });
+    await login("ada@example.com", "password123");
+    storage.set("gelabber:accounts-here", JSON.stringify(["u1", "u2"]));
+
+    await logoutAll();
+    expect(calls.at(-1)).toBe("POST /api/auth/accounts/logout");
+    expect(useSession.getState().user).toBeNull();
+    expect(accountsHere()).toEqual([]);
+  });
+
+  it("signing out keeps the other accounts here", async () => {
+    fakeApi({
+      "POST /api/auth/login": () => json(200, { user: ada, csrf_token: "c1" }),
+      "POST /api/auth/logout": () => json(200, { csrf_token: "c2" }),
+    });
+    await login("ada@example.com", "password123");
+    storage.set("gelabber:accounts-here", JSON.stringify(["u2", "u1"]));
+
+    await logout();
+    expect(accountsHere()).toEqual(["u2"]);
+  });
+});
+
+describe("signing in by approval on another device (GEL-266)", () => {
+  const FENCE = "gelabber:auth-generation";
+  let storage: Map<string, string>;
+  beforeEach(() => {
+    resetSharedSessionForTests();
+    resetSessionForTests();
+    storage = new Map();
+    const local = {
+      getItem: (key: string) => storage.get(key) ?? null,
+      setItem: (key: string, value: string) => void storage.set(key, value),
+      removeItem: (key: string) => void storage.delete(key),
+    };
+    vi.stubGlobal("localStorage", local);
+    vi.stubGlobal(
+      "window",
+      Object.assign(new EventTarget(), { localStorage: local }),
+    );
+  });
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    resetSharedSessionForTests();
+  });
+
+  const anonymous = () => json(200, { user: null, csrf_token: "c0" });
+
+  it("asks without a word to the other tabs while nobody approved", async () => {
+    fakeApi({
+      "GET /api/auth/session": anonymous,
+      "POST /api/auth/device-sign-in/poll": () =>
+        json(200, { result: "pending" }),
+    });
+    await ensureSession();
+    const before = storage.get(FENCE);
+
+    await expect(pollDeviceSignIn("s".repeat(64))).resolves.toBe("pending");
+    // Every other tab reads this to see whether its account changed.
+    expect(storage.get(FENCE)).toBe(before);
+    expect(useSession.getState().status).toBe("anonymous");
+  });
+
+  it("signs this tab in once approved, as a password does", async () => {
+    fakeApi({
+      "GET /api/auth/session": anonymous,
+      "POST /api/auth/device-sign-in/poll": () =>
+        json(200, {
+          result: "signed_in",
+          user: ada,
+          csrf_token: "c2",
+          operator: false,
+          server_version: "0.21.0",
+        }),
+    });
+    const fetch = vi.mocked(globalThis.fetch);
+    await ensureSession();
+
+    await expect(pollDeviceSignIn("s".repeat(64))).resolves.toEqual(ada);
+    expect(
+      JSON.parse(String(fetch.mock.calls.at(-1)?.[1]?.body)) as unknown,
+    ).toEqual({ secret: "s".repeat(64) });
+    expect(useSession.getState()).toEqual({
+      status: "authenticated",
+      user: ada,
+      operator: false,
+    });
+    expect(getCsrfToken()).toBe("c2");
+    expect(JSON.parse(storage.get(FENCE) ?? "null")).toMatchObject({
+      phase: "settled",
+      userId: ada.id,
+    });
+  });
+
+  it("says a code that no longer works expired, and stays signed out", async () => {
+    fakeApi({
+      "GET /api/auth/session": anonymous,
+      "POST /api/auth/device-sign-in/poll": () =>
+        json(410, { error: "token_invalid", message: "gone" }),
+    });
+    await ensureSession();
+
+    await expect(pollDeviceSignIn("s".repeat(64))).resolves.toBe("expired");
+    expect(useSession.getState().status).toBe("anonymous");
   });
 });
 
@@ -1216,10 +1629,21 @@ describe("sign-in through a provider", () => {
       }),
     );
 
-    const answer = await completeOidc("ab".repeat(32), "Ada");
+    const answer = await completeOidc("ab".repeat(32), "Ada", "ada", {
+      accept_terms: true,
+      age_confirmed: false,
+    });
 
     expect(answer.redirect).toBe("/invite/abc123");
-    expect(body).toEqual({ token: "ab".repeat(32), name: "Ada", locale: "de" });
+    expect(body).toEqual({
+      token: "ab".repeat(32),
+      name: "Ada",
+      username: "ada",
+      locale: "de",
+      mfa: true,
+      accept_terms: true,
+      age_confirmed: false,
+    });
     expect(useSession.getState()).toEqual({
       status: "authenticated",
       user: ada,

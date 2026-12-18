@@ -55,11 +55,12 @@ fn given(reason: Option<&str>) -> Option<&str> {
 }
 
 /// Whom a friend request goes to (#563): someone the user can see, or the
-/// owner of a friend code.
+/// owner of a friend code or a username (GEL-269).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum FriendTarget {
     User(Uuid),
     Code(String),
+    Username(String),
 }
 
 /// Paging of `GET /api/channels/{id}/messages`; `before` and `after` take
@@ -97,6 +98,14 @@ impl HistoryQuery {
     }
 }
 
+/// `body` with the two-factor `code` of a change that asks for one.
+fn with_code(mut body: serde_json::Value, code: Option<&str>) -> serde_json::Value {
+    if let Some(code) = code {
+        body["code"] = code.into();
+    }
+    body
+}
+
 impl Http {
     // ------------------------------------------------------------- auth
 
@@ -106,7 +115,8 @@ impl Http {
         serde_json::from_value(value).map_err(|e| ApiError::Decode(format!("/auth/session: {e}")))
     }
 
-    /// `POST /api/auth/login`, typed; adopts the rotated CSRF token.
+    /// `POST /api/auth/login`, typed; adopts the rotated CSRF token. For
+    /// accounts without two-factor sign-in: with it, [`Http::login`].
     pub async fn sign_in(&self, email: &str, password: &str) -> Result<SessionResponse> {
         if self.csrf_token().is_none() {
             self.session().await?;
@@ -126,8 +136,9 @@ impl Http {
         email: &str,
         password: &str,
         name: &str,
+        username: &str,
     ) -> Result<RegisterResponse> {
-        self.register_with(&RegisterBody::new(email, password, name))
+        self.register_with(&RegisterBody::new(email, password, name, username))
             .await
     }
 
@@ -136,18 +147,53 @@ impl Http {
     }
 
     /// Changes the password; this client gets a fresh session, all others
-    /// are revoked.
+    /// are revoked. `code`: with two-factor sign-in.
     pub async fn change_password(
         &self,
         current_password: &str,
         password: &str,
+        code: Option<&str>,
     ) -> Result<SessionResponse> {
         self.send(
             Method::POST,
             "/auth/password",
-            &json!({"current_password": current_password, "password": password}),
+            &with_code(
+                json!({"current_password": current_password, "password": password}),
+                code,
+            ),
         )
         .await
+    }
+
+    /// `POST /api/auth/email` (GEL-273): a new address for the account.
+    /// `current_password` is empty for an account without one, which may
+    /// get `403 reauth_required` instead. `code`: with two-factor sign-in.
+    pub async fn change_email(
+        &self,
+        email: &str,
+        current_password: &str,
+        code: Option<&str>,
+    ) -> Result<EmailChange> {
+        /// `202 {"confirmation_sent": true}` or `200 {"user": …}`.
+        #[derive(serde::Deserialize)]
+        struct Answer {
+            #[serde(default)]
+            user: Option<User>,
+        }
+        let answer: Answer = self
+            .send(
+                Method::POST,
+                "/auth/email",
+                &with_code(
+                    json!({"email": email, "current_password": current_password}),
+                    code,
+                ),
+            )
+            .await?;
+        Ok(match answer.user {
+            Some(user) => EmailChange::Changed(Box::new(user)),
+            None => EmailChange::ConfirmationSent,
+        })
     }
 
     /// `GET /api/auth/mail`: whether the instance sends account mail.
@@ -155,13 +201,21 @@ impl Http {
         self.get("/auth/mail").await
     }
 
-    pub async fn verify_email(&self, token: &str, password: &str) -> Result<SessionResponse> {
-        self.send(
-            Method::POST,
+    /// `restore`: as [`Http::login`]; `account_deactivated` leaves the
+    /// link unused.
+    pub async fn verify_email(
+        &self,
+        token: &str,
+        password: &str,
+        restore: Restore,
+    ) -> Result<SignIn> {
+        self.post_sign_in(
             "/auth/verify-email",
-            &json!({"token": token, "password": password}),
+            json!({"token": token, "password": password}),
+            restore,
         )
         .await
+        .map(|(signed_in, _)| signed_in)
     }
 
     /// Always `202 {}` (also for unknown addresses); 404 without mail.
@@ -176,24 +230,109 @@ impl Http {
         Ok(())
     }
 
+    /// Sets the new password and signs in; with how many provider sign-ins
+    /// that removed. `restore`: as [`Http::login`]; `account_deactivated`
+    /// leaves the link unused and the password as it was.
     pub async fn confirm_password_reset(
         &self,
         token: &str,
         password: &str,
-    ) -> Result<SessionResponse> {
+        restore: Restore,
+    ) -> Result<(SignIn, u64)> {
+        let (signed_in, answer) = self
+            .post_sign_in(
+                "/auth/password-reset/confirm",
+                json!({"token": token, "password": password}),
+                restore,
+            )
+            .await?;
+        Ok((signed_in, answer["providers_removed"].as_u64().unwrap_or(0)))
+    }
+
+    /// `POST /api/auth/login/mfa`: ends a sign-in that came back with
+    /// [`SignIn::CodeRequired`], by a code of the authenticator app or a
+    /// recovery code. The session as `GET /api/auth/session` answers it.
+    /// `410 token_invalid` once the ticket is used or too old.
+    pub async fn sign_in_code(&self, ticket: &str, code: &str) -> Result<serde_json::Value> {
+        let _: serde_json::Value = self
+            .send(
+                Method::POST,
+                "/auth/login/mfa",
+                &json!({"ticket": ticket, "code": code}),
+            )
+            .await?;
+        // A new session has a new CSRF token.
+        self.session().await
+    }
+
+    /// `POST /api/auth/totp/setup`: a new secret, which counts only once
+    /// [`Self::totp_confirm`] proved it. `403 reauth_required` for an
+    /// account without a password that signed in too long ago.
+    pub async fn totp_setup(&self, current_password: Option<&str>) -> Result<TotpSetup> {
+        let body = match current_password {
+            Some(password) => json!({"current_password": password}),
+            None => json!({}),
+        };
+        self.send(Method::POST, "/auth/totp/setup", &body).await
+    }
+
+    /// `POST /api/auth/totp/confirm`: turns two-factor sign-in on.
+    pub async fn totp_confirm(&self, code: &str) -> Result<RecoveryCodes> {
+        self.send(Method::POST, "/auth/totp/confirm", &json!({"code": code}))
+            .await
+    }
+
+    /// `DELETE /api/auth/totp`: turns two-factor sign-in off.
+    pub async fn totp_disable(&self, code: &str) -> Result<SignInMethods> {
+        self.send(Method::DELETE, "/auth/totp", &json!({"code": code}))
+            .await
+    }
+
+    /// `POST /api/auth/recovery-codes`: ten new ones; the old stop working.
+    pub async fn new_recovery_codes(&self, code: &str) -> Result<RecoveryCodes> {
+        self.send(Method::POST, "/auth/recovery-codes", &json!({"code": code}))
+            .await
+    }
+
+    /// `GET /api/auth/providers`: the sign-in providers the instance
+    /// offers, and whether it takes passkeys.
+    pub async fn auth_providers(&self) -> Result<AuthProviders> {
+        self.get("/auth/providers").await
+    }
+
+    /// `POST /api/auth/passkey/desktop/exchange`: trades the code the
+    /// loopback receiver got after a passkey sign-in in the browser,
+    /// proven by the flow's PKCE verifier. Signs in like the OIDC
+    /// exchange's `signed_in`; `410 token_invalid` for a used or foreign
+    /// code.
+    pub async fn passkey_exchange(&self, code: &str, verifier: &str) -> Result<SessionResponse> {
         self.send(
             Method::POST,
-            "/auth/password-reset/confirm",
-            &json!({"token": token, "password": password}),
+            "/auth/passkey/desktop/exchange",
+            &json!({"code": code, "verifier": verifier}),
         )
         .await
     }
 
-    /// `GET /api/auth/providers`: the sign-in providers the instance offers.
-    pub async fn auth_providers(&self) -> Result<Vec<AuthProvider>> {
-        self.get::<AuthProviders>("/auth/providers")
-            .await
-            .map(|answer| answer.providers)
+    /// `DELETE /api/auth/passkeys/{id}`, confirmed by the password, or by
+    /// `code` while two-factor sign-in is on. `409 last_sign_in_method`
+    /// when the account could not sign in any more.
+    pub async fn remove_passkey(
+        &self,
+        id: &str,
+        current_password: Option<&str>,
+        code: Option<&str>,
+    ) -> Result<SignInMethods> {
+        let mut body = json!({});
+        if let Some(password) = current_password {
+            body["current_password"] = password.into();
+        }
+        self.send(
+            Method::DELETE,
+            &format!("/auth/passkeys/{}", encode_component(id)),
+            &with_code(body, code),
+        )
+        .await
     }
 
     /// `POST /api/auth/oidc/{provider}/start`, desktop variant: the URL of
@@ -234,7 +373,8 @@ impl Http {
         self.send_keeping_refusal(
             Method::POST,
             "/auth/oidc/desktop/exchange",
-            &json!({"code": code, "verifier": verifier}),
+            // `mfa` as in `post_sign_in`; remove in v0.24.
+            &json!({"code": code, "verifier": verifier, "mfa": true}),
         )
         .await
     }
@@ -247,25 +387,33 @@ impl Http {
     }
 
     /// `POST /api/auth/oidc/complete` with the desktop flow's verifier:
-    /// creates the account with its chosen name and signs it in.
+    /// creates the account with its chosen names and signs it in. With
+    /// where the sign-in was headed, e.g. an invite.
     pub async fn oidc_complete(
         &self,
         token: &str,
         name: &str,
+        username: &str,
         verifier: &str,
-    ) -> Result<OidcCompleteResponse> {
-        self.send(
-            Method::POST,
-            "/auth/oidc/complete",
-            // The language the app shows becomes the account's.
-            &json!({
-                "token": token,
-                "name": name,
-                "verifier": verifier,
-                "locale": gelabber_i18n::get().as_str(),
-            }),
-        )
-        .await
+        consent: Consent,
+    ) -> Result<(SignIn, Option<String>)> {
+        let (signed_in, answer) = self
+            .post_sign_in(
+                "/auth/oidc/complete",
+                // The language the app shows becomes the account's.
+                json!({
+                    "token": token,
+                    "name": name,
+                    "username": username,
+                    "verifier": verifier,
+                    "locale": gelabber_i18n::get().as_str(),
+                    "accept_terms": consent.accept_terms,
+                    "age_confirmed": consent.age_confirmed,
+                }),
+                Restore::No,
+            )
+            .await?;
+        Ok((signed_in, answer["redirect"].as_str().map(str::to_owned)))
     }
 
     /// `GET /api/auth/methods`: password and providers of the account.
@@ -273,7 +421,8 @@ impl Http {
         self.get("/auth/methods").await
     }
 
-    /// Detaches a provider; `409 password_required` without a password.
+    /// Detaches a provider; `409 password_required` when the account would
+    /// keep no password, no other provider and no passkey.
     pub async fn disconnect_provider(&self, provider: &str) -> Result<SignInMethods> {
         self.send_empty(
             Method::DELETE,
@@ -285,21 +434,25 @@ impl Http {
     /// The first password of an account that signs in only through a
     /// provider (no `current_password`). Needs a recent sign-in
     /// (`403 reauth_required`); like [`Self::change_password`], this client
-    /// gets a fresh session and all others are revoked.
-    pub async fn set_password(&self, password: &str) -> Result<SessionResponse> {
+    /// gets a fresh session and all others are revoked. `code`: with
+    /// two-factor sign-in.
+    pub async fn set_password(
+        &self,
+        password: &str,
+        code: Option<&str>,
+    ) -> Result<SessionResponse> {
         self.send(
             Method::POST,
             "/auth/password",
-            &json!({"password": password}),
+            &with_code(json!({"password": password}), code),
         )
         .await
     }
 
-    /// `GET /api/auth/registration`: whether registering needs a code.
-    pub async fn registration_mode(&self) -> Result<RegistrationMode> {
-        self.get::<RegistrationStatus>("/auth/registration")
-            .await
-            .map(|status| status.mode)
+    /// `GET /api/auth/registration`: whether registering needs a code, and
+    /// the minimum age a new account confirms.
+    pub async fn registration_status(&self) -> Result<RegistrationStatus> {
+        self.get("/auth/registration").await
     }
 
     /// [`Self::register`] with the whole body, e.g. with the codes that
@@ -403,25 +556,82 @@ impl Http {
         self.get("/me/export").await
     }
 
-    /// `POST /api/me/export` (202): a new archive, replacing a failed or
-    /// day-old one. `409 export_pending` while one is being built,
-    /// `429 rate_limited` (with `retry_after`) within a day of the last.
-    pub async fn request_export(&self) -> Result<ExportStatus> {
-        self.send_empty(Method::POST, "/me/export").await
+    /// `POST /api/me/export` (202): a new archive of the chosen parts,
+    /// replacing a failed or day-old one. `409 export_pending` while one is
+    /// being built, `429 rate_limited` (with `retry_after`) within a day of
+    /// the last.
+    pub async fn request_export(&self, options: &ExportOptions) -> Result<ExportStatus> {
+        self.send(Method::POST, "/me/export", options).await
     }
 
-    /// `DELETE /api/me`. `202` ends the account and this session (the
-    /// server clears the cookie); `409 owns_servers` names the servers in
+    /// `GET /api/me/deletion` (GEL-291): the grace period a deletion
+    /// confirmed now gets, and its end.
+    pub async fn deletion_terms(&self) -> Result<DeletionTerms> {
+        self.get("/me/deletion").await
+    }
+
+    /// `DELETE /api/me`. `202` ends this session (the server clears the
+    /// cookie) and the account, at once or after its grace period
+    /// ([`Self::deletion_terms`]); `409 owns_servers` names the servers in
     /// the way. Field codes as `password`/`email`: `required`, `wrong`.
+    /// `code`: with two-factor sign-in. `keep_messages`: the messages stay
+    /// for others without the name; always sent, as a server reads a
+    /// missing one as `false`.
     pub async fn delete_account(
         &self,
         confirmation: &DeleteConfirmation,
-    ) -> Result<AccountDeletion> {
+        code: Option<&str>,
+        keep_messages: bool,
+    ) -> Result<AccountClosing> {
+        self.close_account(
+            Method::DELETE,
+            "/me",
+            confirmation,
+            code,
+            Some(keep_messages),
+        )
+        .await
+    }
+
+    /// `POST /api/me/deactivate` (GEL-287): as [`Self::delete_account`],
+    /// with the same body and answers, but the account stays and signing
+    /// in with `restore` brings it back. Every session of it ends.
+    pub async fn deactivate_account(
+        &self,
+        confirmation: &DeleteConfirmation,
+        code: Option<&str>,
+    ) -> Result<AccountClosing> {
+        self.close_account(Method::POST, "/me/deactivate", confirmation, code, None)
+            .await
+    }
+
+    async fn close_account(
+        &self,
+        method: Method,
+        path: &str,
+        confirmation: &DeleteConfirmation,
+        code: Option<&str>,
+        keep_messages: Option<bool>,
+    ) -> Result<AccountClosing> {
+        #[derive(Serialize)]
+        struct Body<'a> {
+            #[serde(flatten)]
+            confirmation: &'a DeleteConfirmation,
+            #[serde(skip_serializing_if = "Option::is_none")]
+            code: Option<&'a str>,
+            #[serde(skip_serializing_if = "Option::is_none")]
+            keep_messages: Option<bool>,
+        }
+        let body = Body {
+            confirmation,
+            code,
+            keep_messages,
+        };
         let refusal = match self
-            .send_keeping_refusal::<_, serde_json::Value>(Method::DELETE, "/me", confirmation)
+            .send_keeping_refusal::<_, serde_json::Value>(method, path, &body)
             .await
         {
-            Ok(_) => return Ok(AccountDeletion::Deleted),
+            Ok(_) => return Ok(AccountClosing::Done),
             Err(refusal) => refusal,
         };
         let (error, body) = *refusal;
@@ -434,7 +644,7 @@ impl Http {
             .and_then(|list| serde_json::from_value::<Lenient<OwnedServer>>(list).ok())
             .map(|Lenient(list)| list)
             .unwrap_or_default();
-        Ok(AccountDeletion::OwnsServers(servers))
+        Ok(AccountClosing::OwnsServers(servers))
     }
 
     // ---------------------------------------------------------- servers
@@ -958,11 +1168,12 @@ impl Http {
         self.get("/friends").await
     }
 
-    /// By user id (someone the user can see) or by friend code.
+    /// By user id (someone the user can see), friend code or username.
     pub async fn send_friend_request(&self, target: FriendTarget) -> Result<FriendAnswer> {
         let body = match target {
             FriendTarget::User(id) => json!({ "user_id": id }),
             FriendTarget::Code(code) => json!({ "code": code }),
+            FriendTarget::Username(username) => json!({ "username": username }),
         };
         self.send(Method::POST, "/friends/requests", &body).await
     }
@@ -1860,6 +2071,7 @@ mod tests {
         serde_json::json!({
             "id": id, "name": "Filmclub", "owner_id": Uuid::from_u128(9), "icon_url": null,
             "created_at": "2026-10-01T00:00:00Z", "role": "member",
+            "default_notify_level": "all",
             "permissions": [], "member_permissions": [], "blocked": false,
         })
         .to_string()
@@ -2607,7 +2819,8 @@ mod tests {
     }
 
     /// Devices, export, deletion and transfer go to their routes with the
-    /// web's bodies (#519).
+    /// web's bodies (#519); a deletion always says whether the messages
+    /// stay (GEL-291), a deactivation never.
     #[test]
     fn the_account_calls_go_to_their_routes() {
         let runtime = tokio::runtime::Runtime::new().unwrap();
@@ -2627,7 +2840,12 @@ mod tests {
                 }
                 ["GET", "/api/me/export"] => ("200 OK", r#"{"export":null,"mail":false}"#.to_owned()),
                 ["POST", "/api/me/export"] => ("202 Accepted", export.to_owned()),
+                ["GET", "/api/me/deletion"] => (
+                    "200 OK",
+                    r#"{"grace_days":14,"due_at":"2026-12-01T10:00:00Z"}"#.to_owned(),
+                ),
                 ["DELETE", "/api/me"] => ("202 Accepted", r#"{"csrf_token":"n"}"#.to_owned()),
+                ["POST", "/api/me/deactivate"] => ("200 OK", r#"{"csrf_token":"d"}"#.to_owned()),
                 ["POST", path] if path.ends_with("/transfer") => {
                     ("200 OK", server_row(Uuid::from_u128(1)))
                 }
@@ -2643,13 +2861,38 @@ mod tests {
             http.revoke_session(Uuid::from_u128(2), "pw").await.unwrap();
             http.revoke_other_sessions("pw").await.unwrap();
             assert!(http.export_status().await.unwrap().export.is_none());
-            assert!(http.request_export().await.unwrap().building());
-            let deleted = http
-                .delete_account(&DeleteConfirmation::Password("pw".into()))
+            assert!(
+                http.request_export(&ExportOptions {
+                    files: false,
+                    ..Default::default()
+                })
+                .await
+                .unwrap()
+                .building()
+            );
+            let terms = http.deletion_terms().await.unwrap();
+            assert_eq!(terms.grace_days, 14);
+            assert_eq!(
+                terms.due_at.map(|at| at.to_rfc3339()).as_deref(),
+                Some("2026-12-01T10:00:00+00:00")
+            );
+            for keep in [true, false] {
+                let deleted = http
+                    .delete_account(&DeleteConfirmation::Password("pw".into()), None, keep)
+                    .await
+                    .unwrap();
+                assert_eq!(deleted, AccountClosing::Done);
+            }
+            assert_eq!(http.csrf_token().as_deref(), Some("n"));
+            let deactivated = http
+                .deactivate_account(
+                    &DeleteConfirmation::Email("lena@example.test".into()),
+                    Some("123456"),
+                )
                 .await
                 .unwrap();
-            assert_eq!(deleted, AccountDeletion::Deleted);
-            assert_eq!(http.csrf_token().as_deref(), Some("n"));
+            assert_eq!(deactivated, AccountClosing::Done);
+            assert_eq!(http.csrf_token().as_deref(), Some("d"));
             let row = http.transfer_server(server, kai).await.unwrap();
             assert_eq!(row.id, server);
         });
@@ -2665,10 +2908,22 @@ mod tests {
                 r#"{"current_password":"pw"}"#.to_owned(),
             ),
             ("GET /api/me/export".to_owned(), String::new()),
-            ("POST /api/me/export".to_owned(), String::new()),
+            (
+                "POST /api/me/export".to_owned(),
+                r#"{"account":true,"messages":true,"files":false,"servers":true}"#.to_owned(),
+            ),
+            ("GET /api/me/deletion".to_owned(), String::new()),
             (
                 "DELETE /api/me".to_owned(),
-                r#"{"password":"pw"}"#.to_owned(),
+                r#"{"password":"pw","keep_messages":true}"#.to_owned(),
+            ),
+            (
+                "DELETE /api/me".to_owned(),
+                r#"{"password":"pw","keep_messages":false}"#.to_owned(),
+            ),
+            (
+                "POST /api/me/deactivate".to_owned(),
+                r#"{"email":"lena@example.test","code":"123456"}"#.to_owned(),
             ),
             (
                 format!("POST /api/servers/{s}/transfer"),
@@ -2681,6 +2936,54 @@ mod tests {
             assert_eq!(line, &format!("{want_line} HTTP/1.1"));
             assert_eq!(body, &want_body, "{line}");
         }
+    }
+
+    /// GEL-287: a sign-in that restores a deactivated account says so in
+    /// its body, on every route that signs in with a first factor; the
+    /// others leave the field out.
+    #[test]
+    fn a_restoring_sign_in_says_so() {
+        let runtime = tokio::runtime::Runtime::new().unwrap();
+        let (base, seen) = fake_api(|_| ("200 OK", r#"{"csrf_token":"n"}"#.to_owned()));
+        let http = Http::new(&base).unwrap();
+        runtime.block_on(async {
+            for restore in [Restore::No, Restore::Yes] {
+                http.login("lena@example.test", "pw", restore)
+                    .await
+                    .unwrap();
+                http.verify_email("tok", "pw", restore).await.unwrap();
+                http.confirm_password_reset("tok", "pw", restore)
+                    .await
+                    .unwrap();
+            }
+        });
+        let seen = seen.lock();
+        let bodies: Vec<serde_json::Value> = seen
+            .iter()
+            .filter(|(line, _)| line.starts_with("POST"))
+            .map(|(_, body)| serde_json::from_str(body).unwrap())
+            .collect();
+        assert_eq!(bodies.len(), 6, "{seen:?}");
+        for (i, body) in bodies.iter().enumerate() {
+            let restoring = i >= 3;
+            assert_eq!(body.get("restore").is_some(), restoring, "{body}");
+            if restoring {
+                assert_eq!(body["restore"], true, "{body}");
+            }
+            assert_eq!(body["password"], "pw", "{body}");
+        }
+        let start = |restore| {
+            serde_json::to_value(OidcStart {
+                restore,
+                ..OidcStart::new(OidcPurpose::SignIn)
+            })
+            .unwrap()
+        };
+        assert_eq!(start(Restore::No), json!({"purpose": "sign_in"}));
+        assert_eq!(
+            start(Restore::Yes),
+            json!({"purpose": "sign_in", "restore": true})
+        );
     }
 
     /// `409 owns_servers` is an answer, not a failure: it names the servers
@@ -2697,11 +3000,15 @@ mod tests {
         });
         let http = Http::new(&base).unwrap();
         let answer = runtime
-            .block_on(http.delete_account(&DeleteConfirmation::Email("lena@example.test".into())))
+            .block_on(http.delete_account(
+                &DeleteConfirmation::Email("lena@example.test".into()),
+                None,
+                true,
+            ))
             .unwrap();
         assert_eq!(
             answer,
-            AccountDeletion::OwnsServers(vec![OwnedServer {
+            AccountClosing::OwnsServers(vec![OwnedServer {
                 id: Uuid::from_u128(7),
                 name: "Wohnzimmer".into(),
                 member_count: Some(5),
@@ -2716,7 +3023,7 @@ mod tests {
         });
         let http = Http::new(&base).unwrap();
         let error = runtime
-            .block_on(http.delete_account(&DeleteConfirmation::Password("nope".into())))
+            .block_on(http.delete_account(&DeleteConfirmation::Password("nope".into()), None, true))
             .unwrap_err();
         assert_eq!(error.field("password"), Some("wrong"));
         let (base, _) = fake_api(|_| {
@@ -2726,7 +3033,9 @@ mod tests {
             )
         });
         let http = Http::new(&base).unwrap();
-        let error = runtime.block_on(http.request_export()).unwrap_err();
+        let error = runtime
+            .block_on(http.request_export(&ExportOptions::default()))
+            .unwrap_err();
         assert_eq!(error.code(), "export_pending");
     }
 

@@ -4,7 +4,7 @@
 # comes from the daemon (its registry mirror, then Docker Hub) or else from
 # AWS's copy of the official images, and keeps its Docker Hub name.
 #
-#   pull-official-images.sh postgres:19.0-alpine3.24 redis:8.10.3-alpine
+#   pull-official-images.sh postgres:19.0-alpine3.24 redis:8.12.2-alpine
 set -euo pipefail
 
 pull() {

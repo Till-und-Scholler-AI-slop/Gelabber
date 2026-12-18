@@ -30,10 +30,17 @@ pub struct DeviceSession {
     pub client: DeviceClient,
     #[sqlx(rename = "device_os")]
     pub os: DeviceOs,
+    /// "133" of a browser, "0.22" of the native app; `null` when unknown.
+    #[sqlx(rename = "device_version")]
+    pub version: Option<String>,
     pub created_at: DateTime<Utc>,
     pub last_used_at: DateTime<Utc>,
     /// Whether this is the session of the request.
     pub current: bool,
+    /// Whether the account did not use this device before and it signed in
+    /// less than a day ago (`auth::seen_devices`).
+    #[sqlx(rename = "new_device")]
+    pub new: bool,
 }
 
 #[derive(Debug, Serialize)]
@@ -48,10 +55,13 @@ pub(super) async fn list(
     current: CurrentSession,
 ) -> Result<Json<SessionList>, ApiError> {
     let sessions = sqlx::query_as::<_, DeviceSession>(
-        "SELECT id, device_client, device_os, created_at, last_used_at, \
-                token_hash = $2 AS current \
-         FROM sessions WHERE user_id = $1 AND expires_at > now() \
-         ORDER BY token_hash = $2 DESC, last_used_at DESC, id LIMIT $3",
+        "SELECT s.id, s.device_client, s.device_os, s.device_version, s.created_at, \
+                s.last_used_at, s.token_hash = $2 AS current, \
+                COALESCE(seen.new_at > now() - interval '24 hours', false) AS new_device \
+         FROM sessions s LEFT JOIN account_devices_seen seen ON seen.user_id = s.user_id \
+             AND seen.client = s.device_client AND seen.os = s.device_os \
+         WHERE s.user_id = $1 AND s.expires_at > now() \
+         ORDER BY s.token_hash = $2 DESC, s.last_used_at DESC, s.id LIMIT $3",
     )
     .bind(current.user.id)
     .bind(&current.hash)

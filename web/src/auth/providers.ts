@@ -1,22 +1,39 @@
 import { useQuery } from "@tanstack/react-query";
 
 import { api } from "../api/client.ts";
+import { passkeysSupported } from "./passkeys.ts";
 import type { AuthProvider } from "./types.ts";
 
+/** `GET /api/auth/providers`: how this instance lets people sign in. */
+type SignInOptions = {
+  providers: AuthProvider[];
+  /** Passkeys (GEL-262); absent from a server before v0.22. */
+  passkeys?: boolean;
+};
+
 /**
- * The sign-in providers the instance offers (`GET /api/auth/providers`).
  * Fixed per deployment, so it is asked once; while unknown or after a
- * failed check the list is empty and the auth pages look as without any.
+ * failed check the auth pages look as without any provider or passkey.
  */
-export function useAuthProviders(): AuthProvider[] {
+function useSignInOptions(): SignInOptions | undefined {
   const { data } = useQuery({
     queryKey: ["instance", "providers"],
-    queryFn: ({ signal }) =>
-      api<{ providers: AuthProvider[] }>("/auth/providers", { signal }),
+    queryFn: ({ signal }) => api<SignInOptions>("/auth/providers", { signal }),
     staleTime: Infinity,
     retry: retryProviders,
   });
-  return data?.providers ?? NONE;
+  return data;
+}
+
+/** The sign-in providers the instance offers. */
+export function useAuthProviders(): AuthProvider[] {
+  return useSignInOptions()?.providers ?? NONE;
+}
+
+/** Whether "Mit Passkey anmelden" fits: the instance offers passkeys and
+ * this browser can use them (GEL-262). */
+export function usePasskeySignIn(): boolean {
+  return useSignInOptions()?.passkeys === true && passkeysSupported();
 }
 
 const NONE: AuthProvider[] = [];

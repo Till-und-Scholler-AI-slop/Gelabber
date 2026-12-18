@@ -64,6 +64,9 @@ async function actor(label) {
   };
   await page.goto(`${base}/register`);
   await page.getByLabel("Name", { exact: true }).fill(`A11y ${label}`);
+  await page
+    .getByLabel("Benutzername")
+    .fill(`a11y.${randomBytes(6).toString("hex")}`);
   await page.getByLabel("E-Mail-Adresse").fill(who.email);
   await page.getByLabel("Passwort", { exact: true }).fill(password);
   await page.getByRole("button", { name: "Registrieren", exact: true }).click();

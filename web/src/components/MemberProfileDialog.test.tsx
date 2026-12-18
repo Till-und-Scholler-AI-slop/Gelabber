@@ -73,6 +73,7 @@ const member = (
 ): Member => ({
   user_id,
   name,
+  username: name.toLowerCase(),
   avatar_url: null,
   joined_at: created_at,
   role: user_id === "lena" ? "owner" : "member",
@@ -81,6 +82,8 @@ const member = (
 const user = (id: string, name: string): User => ({
   id,
   name,
+  username: name.toLowerCase(),
+  username_chosen: true,
   email: `${id}@example.test`,
   avatar_url: null,
   created_at: "2025-02-03T00:00:00Z",
@@ -89,6 +92,7 @@ const user = (id: string, name: string): User => ({
 
 function server(permissions: Permission[]): ServerDetail {
   return {
+    default_notify_level: "all",
     id: "s1",
     name: "Wohnzimmer",
     owner_id: "lena",
@@ -145,6 +149,7 @@ describe("member profile, roles and account (GEL-88)", () => {
     fixture.card = {
       id: "mira",
       name: "Mira",
+      username: "mira",
       avatar_url: null,
       created_at: "2025-03-04T00:00:00Z",
     };
@@ -197,6 +202,7 @@ describe("member profile, roles and account (GEL-88)", () => {
     fixture.card = {
       id: "mira",
       name: "Mira",
+      username: "mira",
       avatar_url: null,
       created_at: "2025-03-04T00:00:00Z",
     };

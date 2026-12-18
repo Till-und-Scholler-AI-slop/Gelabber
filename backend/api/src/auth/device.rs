@@ -1,11 +1,13 @@
 //! The device behind a session (B2), parsed from `User-Agent` when the
-//! session is issued (`auth::signed_in`). Only the two codes are stored, so
-//! each client words them in the reader's language; the raw User-Agent is
-//! never stored or logged.
+//! session is issued (`auth::signed_in`). Only the two codes and the short
+//! version are stored, so each client words them in the reader's language;
+//! the raw User-Agent is never stored or logged.
 
 use axum::http::HeaderMap;
 use axum::http::header::USER_AGENT;
 use serde::{Deserialize, Serialize};
+
+use crate::client_version;
 
 /// The app or browser. The codes match `sessions.device_client`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, sqlx::Type)]
@@ -36,10 +38,13 @@ pub enum DeviceOs {
     Other,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Device {
     pub client: DeviceClient,
     pub os: DeviceOs,
+    /// A browser's major version ("133"), the native app's minor one
+    /// ("0.22"); nothing finer, which would tell people apart.
+    pub version: Option<String>,
 }
 
 /// The native app's `User-Agent` starts with it, then its version.
@@ -49,6 +54,7 @@ impl Device {
     pub const UNKNOWN: Self = Self {
         client: DeviceClient::Unknown,
         os: DeviceOs::Other,
+        version: None,
     };
 
     /// The device a request comes from; [`Self::UNKNOWN`] without a
@@ -65,26 +71,41 @@ impl Device {
             return Self {
                 client: DeviceClient::Desktop,
                 os: desktop_os(rest),
+                version: client_version::desktop_version(agent)
+                    .map(|(major, minor)| format!("{major}.{minor}")),
             };
         }
-        let client = if agent.contains("Edg/") {
-            DeviceClient::Edge
+        // The token that names the browser, or for Safari the one beside it,
+        // carries the version.
+        let (client, version) = if agent.contains("Edg/") {
+            (DeviceClient::Edge, major(agent, "Edg/"))
         } else if agent.contains("Firefox/") {
-            DeviceClient::Firefox
-        } else if agent.contains("Chrome/") || agent.contains("Chromium/") {
-            DeviceClient::Chrome
+            (DeviceClient::Firefox, major(agent, "Firefox/"))
+        } else if agent.contains("Chrome/") {
+            (DeviceClient::Chrome, major(agent, "Chrome/"))
+        } else if agent.contains("Chromium/") {
+            (DeviceClient::Chrome, major(agent, "Chromium/"))
         } else if agent.contains("Safari/") && !agent.contains("Chrome") {
-            DeviceClient::Safari
+            (DeviceClient::Safari, major(agent, "Version/"))
         } else if agent.starts_with("Mozilla/") {
-            DeviceClient::Browser
+            (DeviceClient::Browser, None)
         } else {
             return Self::UNKNOWN;
         };
         Self {
             client,
             os: browser_os(agent),
+            version,
         }
     }
+}
+
+/// The number right after `token` in a browser's `User-Agent`.
+fn major(agent: &str, token: &str) -> Option<String> {
+    let (_, rest) = agent.split_once(token)?;
+    let digits = rest.split(|c: char| !c.is_ascii_digit()).next()?;
+    let major: u16 = digits.parse().ok()?;
+    Some(major.to_string())
 }
 
 /// The parenthesis after the native app's version.
@@ -280,11 +301,57 @@ mod tests {
         assert_eq!(Device::from_headers(&HeaderMap::new()), Device::UNKNOWN);
     }
 
+    /// The major version only: "130.0.6723.90" would tell people apart.
+    #[test]
+    fn the_version_is_the_major_one_of_the_named_browser() {
+        for (agent, version) in [
+            (
+                "Mozilla/5.0 (X11; Linux x86_64; rv:132.0) Gecko/20100101 Firefox/132.0.1",
+                Some("132"),
+            ),
+            (
+                "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) \
+                 Chrome/130.0.6723.90 Safari/537.36",
+                Some("130"),
+            ),
+            (
+                "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) \
+                 Chromium/129.0.0.0 Safari/537.36",
+                Some("129"),
+            ),
+            (
+                "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) \
+                 Chrome/130.0.0.0 Safari/537.36 Edg/131.0.2903.51",
+                Some("131"),
+            ),
+            // Safari's own version, not its engine's.
+            (
+                "Mozilla/5.0 (iPhone; CPU iPhone OS 18_1 like Mac OS X) AppleWebKit/605.1.15 \
+                 (KHTML, like Gecko) Version/18.1 Mobile/15E148 Safari/604.1",
+                Some("18"),
+            ),
+            // Chrome on iOS reads as Safari and says no Safari version.
+            (
+                "Mozilla/5.0 (iPhone; CPU iPhone OS 18_1 like Mac OS X) AppleWebKit/605.1.15 \
+                 (KHTML, like Gecko) CriOS/130.0.6723.90 Mobile/15E148 Safari/604.1",
+                None,
+            ),
+            ("Mozilla/5.0 (X11; Linux x86_64) Firefox/beta", None),
+            ("Mozilla/5.0 (X11; Linux x86_64) Firefox/99999999", None),
+            ("Mozilla/5.0 (X11; Linux x86_64)", None),
+            ("Gelabber-Desktop/0.22.3 (linux)", Some("0.22")),
+            ("Gelabber-Desktop/dev (linux)", None),
+            ("curl/8.10.1", None),
+        ] {
+            assert_eq!(Device::parse(agent).version.as_deref(), version, "{agent}");
+        }
+    }
+
     #[test]
     fn codes_match_the_columns() {
         assert_eq!(
             serde_json::to_value(Device::parse("Gelabber-Desktop/0.10.0 (macos)")).unwrap(),
-            serde_json::json!({ "client": "desktop", "os": "macos" })
+            serde_json::json!({ "client": "desktop", "os": "macos", "version": "0.10" })
         );
     }
 }

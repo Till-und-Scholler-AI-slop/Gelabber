@@ -14,7 +14,7 @@ use serde::de::DeserializeOwned;
 
 use gelabber_i18n::{auth, shell as texts};
 
-use crate::models::{CsrfResponse, Measure};
+use crate::models::{CsrfResponse, Measure, Restore, SignIn};
 use crate::network::{self, NetworkFault};
 
 /// Per REST request, as the web (`REQUEST_TIMEOUT_MS`).
@@ -160,6 +160,13 @@ impl ApiError {
         self.measure("account_disabled")
     }
 
+    /// When the account of an `account_deactivated` is deleted unless
+    /// this sign-in restores it (GEL-291); `None` for a deactivation
+    /// without a deletion (GEL-287).
+    pub fn deletion_due(&self) -> Option<crate::models::Timestamp> {
+        self.measure("account_deactivated")?.until
+    }
+
     fn measure(&self, of: &str) -> Option<&Measure> {
         match self {
             Self::Api { code, measure, .. } if code == of => measure.as_deref(),
@@ -245,7 +252,7 @@ impl ApiError {
     }
 }
 
-const KNOWN_CODES: [&str; 55] = [
+const KNOWN_CODES: [&str; 62] = [
     "validation_failed",
     "bad_request",
     "unauthenticated",
@@ -273,11 +280,18 @@ const KNOWN_CODES: [&str; 55] = [
     "identity_taken",
     "password_required",
     "reauth_required",
+    "two_factor_on",
+    "passkey_rejected",
+    "last_sign_in_method",
+    "passkey_limit",
     "oidc_wrong_origin",
     "session_changed",
     "invitation_required",
     "invitation_invalid",
     "account_disabled",
+    "account_deactivated",
+    "user_deactivated",
+    "peer_deleted",
     "server_blocked",
     "join_request_required",
     "join_request_declined",
@@ -332,11 +346,18 @@ pub fn error_message(code: &str) -> &'static str {
         "identity_taken" => auth::error_identity_taken(),
         "password_required" => auth::error_password_required(),
         "reauth_required" => auth::error_reauth_required(),
+        "two_factor_on" => auth::error_two_factor_on(),
+        "passkey_rejected" => auth::error_passkey_rejected(),
+        "last_sign_in_method" => auth::error_last_sign_in_method(),
+        "passkey_limit" => auth::error_passkey_limit(),
         "oidc_wrong_origin" => auth::error_oidc_wrong_origin(),
         "session_changed" => auth::error_session_changed(),
         "invitation_required" => auth::error_invitation_required(),
         "invitation_invalid" => auth::error_invitation_invalid(),
         "account_disabled" => auth::error_account_disabled(),
+        "account_deactivated" => auth::error_account_deactivated(),
+        "user_deactivated" => auth::error_user_deactivated(),
+        "peer_deleted" => auth::error_peer_deleted(),
         "server_blocked" => auth::error_server_blocked(),
         "timed_out" => auth::error_timed_out(),
         "waiting_period" => auth::error_waiting_period(),
@@ -608,6 +629,12 @@ impl Http {
             &format!("gelabber_session={value}; Path=/; HttpOnly{secure}"), // i18n-ok
             &self.base,
         );
+    }
+
+    /// Takes the session cookie out of the jar; the server is not told.
+    pub fn clear_session_cookie(&self) {
+        self.jar
+            .add_cookie_str("gelabber_session=; Path=/; Max-Age=0", &self.base); // i18n-ok
     }
 
     /// Whether the jar holds a session cookie (not whether it is valid).
@@ -945,8 +972,7 @@ impl Http {
         let held = {
             let mut held = self.held.write();
             if let Some(cookie) = self.session_cookie() {
-                self.jar
-                    .add_cookie_str("gelabber_session=; Path=/; Max-Age=0", &self.base); // i18n-ok
+                self.clear_session_cookie();
                 *held = Some(HeldSignOut { cookie });
             }
             held.clone()
@@ -984,8 +1010,16 @@ impl Http {
         self.session().await.map(|_| ())
     }
 
-    pub async fn login(&self, email: &str, password: &str) -> Result<serde_json::Value, ApiError> {
-        self.sign_in_with_password(email, password, true).await
+    /// `restore`: sign in a deactivated account and so restore it
+    /// (GEL-287); without it such an account answers `account_deactivated`.
+    pub async fn login(
+        &self,
+        email: &str,
+        password: &str,
+        restore: Restore,
+    ) -> Result<SignIn, ApiError> {
+        self.sign_in_with_password(email, password, true, restore)
+            .await
     }
 
     /// [`Self::login`] that only asks whether the address is confirmed by
@@ -995,8 +1029,9 @@ impl Http {
         &self,
         email: &str,
         password: &str,
-    ) -> Result<serde_json::Value, ApiError> {
-        self.sign_in_with_password(email, password, false).await
+    ) -> Result<SignIn, ApiError> {
+        self.sign_in_with_password(email, password, false, Restore::No)
+            .await
     }
 
     async fn sign_in_with_password(
@@ -1004,22 +1039,41 @@ impl Http {
         email: &str,
         password: &str,
         resend_confirmation: bool,
-    ) -> Result<serde_json::Value, ApiError> {
-        #[derive(Serialize)]
-        struct Body<'a> {
-            email: &'a str,
-            password: &'a str,
-            resend_confirmation: bool,
-        }
-        let body = Body {
-            email,
-            password,
-            resend_confirmation,
-        };
+        restore: Restore,
+    ) -> Result<SignIn, ApiError> {
         self.refresh_csrf().await?;
-        let _: serde_json::Value = self.send(Method::POST, "/auth/login", &body).await?;
+        let body = serde_json::json!({
+            "email": email,
+            "password": password,
+            "resend_confirmation": resend_confirmation,
+        });
+        self.post_sign_in("/auth/login", body, restore)
+            .await
+            .map(|(signed_in, _)| signed_in)
+    }
+
+    /// Posts `body` to a route that signs in, and how far that got, with
+    /// the route's whole answer.
+    pub async fn post_sign_in(
+        &self,
+        path: &str,
+        mut body: serde_json::Value,
+        restore: Restore,
+    ) -> Result<(SignIn, serde_json::Value), ApiError> {
+        // This app can ask for the account's code; without the field a
+        // v0.22 server refuses an account that needs one. Remove in v0.24.
+        body["mfa"] = true.into();
+        if restore == Restore::Yes {
+            body["restore"] = true.into();
+        }
+        let answer: serde_json::Value = self.send(Method::POST, path, &body).await?;
+        if answer["mfa_required"] == true {
+            let ticket = serde_json::from_value(answer["ticket"].clone())
+                .map_err(|e| ApiError::Decode(format!("{path}: {e}")))?;
+            return Ok((SignIn::CodeRequired(ticket), answer));
+        }
         // A new session has a new CSRF token.
-        self.session().await
+        Ok((SignIn::Session(self.session().await?), answer))
     }
 
     /// Raw bytes of a resource (avatars, attachments, images), at most
@@ -1880,6 +1934,9 @@ mod tests {
             "reauth_required",
             "oidc_wrong_origin",
             "session_changed",
+            "passkey_rejected",
+            "last_sign_in_method",
+            "passkey_limit",
         ] {
             assert_eq!(api(code).code(), code);
             assert_ne!(api(code).text(), auth::error_internal(), "{code}");
@@ -1887,6 +1944,10 @@ mod tests {
         assert_eq!(
             api("password_required").text(),
             "Lege zuerst ein Passwort fest, sonst kannst du dich nicht mehr anmelden."
+        );
+        assert_eq!(
+            api("last_sign_in_method").text(),
+            "Das ist deine letzte Möglichkeit, dich anzumelden. Lege zuerst ein Passwort fest oder füge einen weiteren Passkey hinzu."
         );
     }
 
@@ -1931,10 +1992,10 @@ mod tests {
     }
 
     #[test]
-    fn the_registration_mode_is_read() {
+    fn the_registration_status_is_read() {
         let runtime = tokio::runtime::Runtime::new().unwrap();
         let (base, seen) = serve(|_| {
-            let body = r#"{"mode":"invitation"}"#;
+            let body = r#"{"mode":"invitation","min_age":16}"#;
             format!(
                 "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
                 body.len()
@@ -1942,8 +2003,9 @@ mod tests {
             .into_bytes()
         });
         let http = Http::new(&base).unwrap();
-        let mode = runtime.block_on(http.registration_mode()).unwrap();
-        assert_eq!(mode, crate::models::RegistrationMode::Invitation);
+        let status = runtime.block_on(http.registration_status()).unwrap();
+        assert_eq!(status.mode, crate::models::RegistrationMode::Invitation);
+        assert_eq!(status.min_age, Some(16));
         assert!(seen.lock()[0].starts_with("GET /api/auth/registration "));
     }
 
@@ -2068,12 +2130,46 @@ mod tests {
             api("export_pending").text(),
             "Dein Export wird schon erstellt."
         );
+        // GEL-287: a deactivated account's sign-in, and someone who
+        // reaches out to one.
+        for code in ["account_deactivated", "user_deactivated"] {
+            assert_eq!(api(code).code(), code);
+            assert_eq!(api(code).text(), "Dieses Konto ist deaktiviert.");
+        }
+        // GEL-291: writing into the DM of a deleted account.
+        assert_eq!(api("peer_deleted").code(), "peer_deleted");
+        assert_eq!(api("peer_deleted").text(), "Dieses Konto wurde gelöscht.");
         drop(german);
         let _english = gelabber_i18n::on_this_thread(gelabber_i18n::Locale::En);
         assert_eq!(
             api("export_pending").text(),
             "Your export is already being prepared."
         );
+        assert_eq!(
+            api("user_deactivated").text(),
+            "This account is deactivated."
+        );
+        assert_eq!(api("peer_deleted").text(), "This account was deleted.");
+    }
+
+    /// GEL-291: an `account_deactivated` names when the deletion it waits
+    /// for is due; a plain deactivation (GEL-287) and other codes name
+    /// none.
+    #[test]
+    fn a_scheduled_deletion_names_its_day() {
+        let refusal = |body: &str| envelope(StatusCode::FORBIDDEN, body.as_bytes(), None);
+        let due = refusal(
+            r#"{"error":"account_deactivated","message":"x","until":"2027-01-01T09:00:00Z"}"#,
+        );
+        assert_eq!(due.code(), "account_deactivated");
+        assert_eq!(
+            due.deletion_due().map(|at| at.to_rfc3339()).as_deref(),
+            Some("2027-01-01T09:00:00+00:00")
+        );
+        let plain = refusal(r#"{"error":"account_deactivated","message":"x"}"#);
+        assert_eq!(plain.deletion_due(), None);
+        let other = refusal(r#"{"error":"banned","message":"x","until":"2027-01-01T09:00:00Z"}"#);
+        assert_eq!(other.deletion_due(), None);
     }
 
     /// `send_bytes_within` sets its own timeout on that one request (the

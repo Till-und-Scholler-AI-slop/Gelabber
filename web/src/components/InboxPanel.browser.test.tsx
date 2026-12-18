@@ -58,6 +58,7 @@ const uuid = (n: number) =>
   `00000000-0000-4000-8000-${String(n).padStart(12, "0")}`;
 
 const server = (id: string, name: string): Server => ({
+  default_notify_level: "all",
   id,
   name,
   owner_id: ME,
@@ -94,6 +95,7 @@ const detail = (
   ].map(([user_id, name]) => ({
     user_id: user_id!,
     name: name!,
+    username: name!.toLowerCase(),
     avatar_url: null,
     joined_at: created_at,
     role: "member",
@@ -158,6 +160,7 @@ const row = (
   latest_order: unread_count,
   unread_count,
   mention_count: 0,
+  suppress_everyone: false,
   ...more,
 });
 
@@ -210,6 +213,8 @@ beforeEach(() => {
       id: ME,
       email: "lena@example.com",
       name: "Lena",
+      username: "lena",
+      username_chosen: true,
       avatar_url: null,
       created_at,
       locale: "de",

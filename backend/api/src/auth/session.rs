@@ -10,7 +10,8 @@ use sqlx::PgPool;
 use tracing::warn;
 use uuid::Uuid;
 
-use super::device::{Device, DeviceClient};
+use super::device::{Device, DeviceClient, DeviceOs};
+use super::seen_devices;
 use super::user::{self, User};
 use crate::cookies::{self, SESSION_COOKIE};
 use crate::error::ApiError;
@@ -31,14 +32,16 @@ pub async fn create(
         + chrono::Duration::from_std(ttl)
             .map_err(|err| ApiError::Internal(format!("session ttl out of range: {err}")))?;
     sqlx::query(
-        "INSERT INTO sessions (token_hash, user_id, expires_at, device_client, device_os) \
-         VALUES ($1, $2, $3, $4, $5)",
+        "INSERT INTO sessions \
+             (token_hash, user_id, expires_at, device_client, device_os, device_version) \
+         VALUES ($1, $2, $3, $4, $5, $6)",
     )
     .bind(token::hash(&raw))
     .bind(user_id)
     .bind(expires_at)
     .bind(device.client)
     .bind(device.os)
+    .bind(device.version)
     .execute(db)
     .await?;
     used(db, user_id).await;
@@ -53,14 +56,14 @@ pub(crate) async fn used(db: &PgPool, user_id: Uuid) {
     }
 }
 
-const SESSION_ROW: &str = "SELECT u.id, u.email, u.name, u.avatar_url, u.created_at, u.bio, \
-         u.pronouns, u.status_text, u.accent_color, u.banner_color, u.banner_url, \
+const SESSION_ROW: &str = "SELECT u.id, u.email, u.name, u.username, u.username_chosen, \
+         u.avatar_url, u.created_at, u.bio, u.pronouns, u.status_text, u.accent_color, u.banner_color, u.banner_url, \
          u.avatar_decoration, u.locale, s.created_at AS session_created_at, s.expires_at, \
-         s.id AS session_id, s.device_client, \
+         s.id AS session_id, \
          (u.last_seen_on < current_date OR u.retention_delete_on IS NOT NULL) AS use_unrecorded \
      FROM sessions s JOIN users u ON u.id = s.user_id \
      WHERE s.token_hash = $1 AND s.expires_at > now() AND u.disabled_at IS NULL \
-         AND u.deleted_at IS NULL";
+         AND u.deactivated_at IS NULL AND u.deleted_at IS NULL";
 
 #[derive(sqlx::FromRow)]
 struct SessionRow {
@@ -69,7 +72,6 @@ struct SessionRow {
     session_created_at: DateTime<Utc>,
     expires_at: DateTime<Utc>,
     session_id: Uuid,
-    device_client: DeviceClient,
     use_unrecorded: bool,
 }
 
@@ -85,7 +87,8 @@ async fn row_of<'e, E: sqlx::Executor<'e, Database = sqlx::Postgres>>(
 
 /// Resolves a raw cookie token to its user. Expired rows are treated as
 /// absent; the next sign-in sweeps them (`revoke`). So is any session of a
-/// disabled account (#517), whose rows disabling removes. Read-only: the
+/// disabled account (#517) or a deactivated one (GEL-287), whose rows
+/// disabling and deactivating remove. Read-only: the
 /// request extractors renew the session on top ([`touch`]).
 pub async fn resolve<'e, E: sqlx::Executor<'e, Database = sqlx::Postgres>>(
     db: E,
@@ -182,7 +185,9 @@ pub async fn hold_for_seat(db: &PgPool, hash: &[u8]) -> Result<Option<DateTime<U
 ///
 /// The same write moves `last_used_at`, so "last active" is accurate to one
 /// renewal step. A row still on the `unknown` device (issued before devices
-/// were recorded) takes `device`, the one of the request that renews it.
+/// were recorded) takes `device`, the one of the request that renews it. A
+/// known app or browser stays; only its version follows its updates. The
+/// account's devices record the use as well (`seen_devices`).
 pub async fn touch(
     state: &AppState,
     hash: &[u8],
@@ -204,35 +209,44 @@ pub async fn touch(
         state.session_idle,
         state.session_ttl,
     );
-    // Both CASEs read the row as it was, so the client guards the OS too.
-    Ok(sqlx::query_scalar(
+    // Every CASE reads the row as it was, so the client guards the rest too.
+    let row: Option<(DateTime<Utc>, Uuid, DeviceClient, DeviceOs)> = sqlx::query_as(
         "UPDATE sessions SET expires_at = GREATEST(expires_at, $2), last_used_at = now(), \
              device_client = CASE WHEN device_client = 'unknown' AND $3::text IS NOT NULL \
                  THEN $3 ELSE device_client END, \
              device_os = CASE WHEN device_client = 'unknown' AND $3::text IS NOT NULL \
-                 THEN $4 ELSE device_os END \
-         WHERE token_hash = $1 AND expires_at > now() RETURNING expires_at",
+                 THEN $4 ELSE device_os END, \
+             device_version = CASE WHEN device_client IN ('unknown', $3) \
+                 THEN COALESCE($5, device_version) ELSE device_version END \
+         WHERE token_hash = $1 AND expires_at > now() \
+         RETURNING expires_at, user_id, device_client, device_os",
     )
     .bind(hash)
     .bind(target)
-    .bind(device.map(|device| device.client))
-    .bind(device.map(|device| device.os))
+    .bind(device.as_ref().map(|device| device.client))
+    .bind(device.as_ref().map(|device| device.os))
+    .bind(device.and_then(|device| device.version))
     .fetch_optional(&state.db)
-    .await?)
+    .await?;
+    let Some((expires_at, user_id, client, os)) = row else {
+        return Ok(None);
+    };
+    if let Err(err) = seen_devices::used(&state.db, user_id, client, os).await {
+        warn!(error = err.code(), %user_id, "device use not recorded");
+    }
+    Ok(Some(expires_at))
 }
 
 /// [`touch`] for the request extractors: a failed renewal must not fail a
 /// request the session already authorized. The session then simply keeps
-/// its current expiry until the next use. `device` is the request's; only a
-/// row whose device is still unknown takes it.
+/// its current expiry until the next use. `device` is the request's.
 async fn renew(state: &AppState, session: &CurrentSession, device: Device) -> DateTime<Utc> {
-    let fill = (session.device_client == DeviceClient::Unknown).then_some(device);
     match touch(
         state,
         &session.hash,
         session.created_at,
         session.expires_at,
-        fill,
+        Some(device),
     )
     .await
     {
@@ -339,8 +353,6 @@ pub struct CurrentSession {
     pub expires_at: DateTime<Utc>,
     /// The public id clients address the session by (`/api/auth/sessions`).
     pub id: Uuid,
-    /// As stored; `unknown` for a row issued before devices were recorded.
-    pub device_client: DeviceClient,
     /// The account's use today is not recorded yet, or a deletion is
     /// scheduled (`account::retention`): this use records it.
     pub use_unrecorded: bool,
@@ -377,8 +389,9 @@ impl CurrentSession {
         Ok(exists.map(|_| tx))
     }
 
-    /// The account is checked too, like in [`resolve`]: a disabled one ends
-    /// its sockets and voice leases even with session rows left (#694). Only
+    /// The account is checked too, like in [`resolve`]: a disabled or
+    /// deactivated one ends its sockets and voice leases even with session
+    /// rows left (#694). Only
     /// the session row is locked: disabling and deletion lock the user row
     /// first and then delete the sessions. A socket that locks the user row
     /// later in the same transaction (`presence::restore`) can still meet
@@ -387,7 +400,8 @@ impl CurrentSession {
         Ok(sqlx::query_scalar(
             "SELECT s.token_hash FROM sessions s JOIN users u ON u.id = s.user_id \
              WHERE s.token_hash = $1 AND s.user_id = $2 AND s.expires_at > now() \
-                 AND u.disabled_at IS NULL AND u.deleted_at IS NULL \
+                 AND u.disabled_at IS NULL AND u.deactivated_at IS NULL \
+                 AND u.deleted_at IS NULL \
              FOR SHARE OF s",
         )
         .bind(&self.hash)
@@ -421,7 +435,6 @@ pub async fn lookup(db: &PgPool, raw: &str) -> Result<Option<CurrentSession>, Ap
         created_at: row.session_created_at,
         expires_at: row.expires_at,
         id: row.session_id,
-        device_client: row.device_client,
         use_unrecorded: row.use_unrecorded,
     }))
 }
@@ -597,7 +610,8 @@ const END_REASON_TTL: Duration = Duration::from_secs(600);
 
 /// Why the session behind `hash` is gone, for the close frame of a socket
 /// that found it so. The reason its revocation left ([`disconnect`]); else
-/// a disabled or deleted account; else it expired. Best effort: without
+/// a deleted (or waiting for its deletion), disabled or deactivated
+/// account (its owner signed out everywhere); else it expired. Best effort: without
 /// Redis or the database the answer is `Expired`.
 pub async fn end_reason(state: &AppState, hash: &[u8], user_id: Uuid) -> EndReason {
     let key = end_key(&fingerprint(hash));
@@ -621,16 +635,19 @@ pub async fn end_reason(state: &AppState, hash: &[u8], user_id: Uuid) -> EndReas
     }
     let account = tokio::time::timeout(
         Duration::from_millis(500),
-        sqlx::query_as::<_, (bool, bool)>(
-            "SELECT disabled_at IS NOT NULL, deleted_at IS NOT NULL FROM users WHERE id = $1",
+        sqlx::query_as::<_, (bool, bool, bool)>(
+            "SELECT disabled_at IS NOT NULL, \
+                 deleted_at IS NOT NULL OR deletion_due_at IS NOT NULL, \
+                 deactivated_at IS NOT NULL FROM users WHERE id = $1",
         )
         .bind(user_id)
         .fetch_optional(&state.db),
     )
     .await;
     match account {
-        Ok(Ok(Some((_, true)))) => EndReason::Deleted,
-        Ok(Ok(Some((true, _)))) => EndReason::Disabled,
+        Ok(Ok(Some((_, true, _)))) => EndReason::Deleted,
+        Ok(Ok(Some((true, _, _)))) => EndReason::Disabled,
+        Ok(Ok(Some((_, _, true)))) => EndReason::SignedOut,
         _ => EndReason::Expired,
     }
 }

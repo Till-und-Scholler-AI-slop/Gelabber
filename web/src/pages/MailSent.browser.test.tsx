@@ -25,6 +25,8 @@ const lena: User = {
   id: "u1",
   email: "lena@example.com",
   name: "Lena",
+  username: "lena",
+  username_chosen: true,
   avatar_url: null,
   created_at: "2026-01-01T00:00:00Z",
   locale: "de",
@@ -33,6 +35,7 @@ const CHECK = {
   email: "lena@example.com",
   password: "password123",
   resend_confirmation: false,
+  mfa: true,
 };
 const unverified = () =>
   new ApiError("email_unverified", 403, "Confirm your address first.");

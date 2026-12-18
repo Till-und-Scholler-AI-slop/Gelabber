@@ -641,7 +641,7 @@ pub fn live_decision(
     if !voice || !may_join {
         return none;
     }
-    let default = detail.server.default_level();
+    let default = detail.server.default_notify_level;
     if !live_wanted(state, start.server, start.channel, default, now) || !rate.take(start) {
         return none;
     }
@@ -742,6 +742,7 @@ mod tests {
             let detail = serde_json::from_value(serde_json::json!({
                 "id": id(SRV), "name": "Runde", "owner_id": id(99), "icon_url": null,
                 "created_at": "2026-10-01T00:00:00Z", "role": role,
+                "default_notify_level": "all",
                 "permissions": permissions, "blocked": false, "member_permissions": permissions,
                 "roles": [], "categories": [],
                 "channels": [channel(LOUNGE, "Lounge", "voice"), channel(CHAT, "allgemein", "text")],
@@ -904,7 +905,7 @@ mod tests {
                 .get_mut(&id(SRV))
                 .unwrap()
                 .server
-                .default_notify_level = Some(Mentions);
+                .default_notify_level = Mentions;
             assert!(!announce(&quiet, &start(ADA, LOUNGE), false, HIDDEN, now).0);
             quiet.notification_settings = vec![row(Server, SRV, Some(All), false)];
             assert!(announce(&quiet, &start(ADA, LOUNGE), false, HIDDEN, now).0);
@@ -969,13 +970,6 @@ mod tests {
                 decide_with(Some(server_row(Some(Mentions), None)), true),
                 (false, false)
             );
-            // A server without the field (the previous minor) is no choice.
-            let old: NotificationSetting = serde_json::from_value(serde_json::json!({
-                "scope": "server", "id": id(SRV), "level": "all",
-                "muted": false, "muted_until": null, "voice": false,
-            }))
-            .unwrap();
-            assert_eq!(decide_with(Some(old), true), (true, true));
         }
 
         #[test]
@@ -1484,6 +1478,7 @@ mod tests {
                     id: Uuid::from_u128(4),
                     name: "Ada".into(),
                     avatar_url: None,
+                    deleted: false,
                 },
                 others,
                 excerpt: "hallo zusammen".into(),

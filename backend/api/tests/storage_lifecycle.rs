@@ -31,7 +31,7 @@ async fn owner(state: &AppState) -> (Client, Value, String) {
     client.bootstrap().await;
     assert_eq!(
         client
-            .register("ada@example.com", "password123", "Ada")
+            .register("ada@example.com", "test-pass-123", "Ada")
             .await
             .status,
         StatusCode::CREATED
@@ -376,7 +376,7 @@ async fn valid_and_foreign_pending_objects_survive_failed_attachment_bind(pool: 
     other.bootstrap().await;
     assert_eq!(
         other
-            .register("bob@example.com", "password123", "Bob")
+            .register("bob@example.com", "test-pass-123", "Bob")
             .await
             .status,
         StatusCode::CREATED
@@ -1017,7 +1017,7 @@ async fn stale_cleanup_ack_cannot_remove_a_new_claim_and_s3_does_not_hold_pool_c
 #[sqlx::test]
 async fn cleanup_batches_are_bounded_and_never_delete_a_referenced_object(pool: PgPool) {
     let state = state(pool, 0); // no router/worker: deterministic batch observation
-    let user:Uuid=sqlx::query_scalar("INSERT INTO users (email,name,password_hash) VALUES ('test@example.com','Test','unused') RETURNING id")
+    let user:Uuid=sqlx::query_scalar("INSERT INTO users (email,name,username,password_hash) VALUES ('test@example.com','Test','test','unused') RETURNING id")
         .fetch_one(&state.db).await.unwrap();
     let server: Uuid =
         sqlx::query_scalar("INSERT INTO servers (name,owner_id) VALUES ('Test',$1) RETURNING id")

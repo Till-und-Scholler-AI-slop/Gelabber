@@ -19,10 +19,14 @@ export const members = defineCatalog(
     "row.liveIn": "Live in {channel}",
     "row.aVoiceChannel": "einem Sprachkanal",
     "row.inVoice": "Im Sprachkanal",
+    // The member list and the profile card of a deactivated account (GEL-287).
+    deactivated: "Deaktiviert",
 
     "card.away": "Abwesend",
     "card.dnd": "Nicht stören",
     "card.about": "Über mich",
+    "card.copyUsername": "Benutzernamen kopieren",
+    "card.copyFailed": "Kopieren nicht möglich.",
 
     "profile.title": "Profil von {name}",
     "profile.own": "Dein Profil",
@@ -88,10 +92,13 @@ export const members = defineCatalog(
     "row.liveIn": "Live in {channel}",
     "row.aVoiceChannel": "a voice channel",
     "row.inVoice": "In a voice channel",
+    deactivated: "Deactivated",
 
     "card.away": "Away",
     "card.dnd": "Do not disturb",
     "card.about": "About me",
+    "card.copyUsername": "Copy username",
+    "card.copyFailed": "Could not copy.",
 
     "profile.title": "{name}’s profile",
     "profile.own": "Your profile",

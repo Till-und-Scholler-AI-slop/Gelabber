@@ -27,6 +27,7 @@ import { ServerSettingsPage } from "./ServerSettingsPage.tsx";
 import { recordSettingsOrigin } from "./settingsClose.ts";
 
 const SERVER: ServerDetail = {
+  default_notify_level: "all",
   id: "s1",
   name: "Wohnzimmer",
   owner_id: "lena",
@@ -113,6 +114,7 @@ it("filters the members as one types into the search (GEL-166)", async () => {
   const member = (user_id: string, name: string) => ({
     user_id,
     name,
+    username: name.toLowerCase(),
     avatar_url: null,
     joined_at: "2026-09-13T00:00:00Z",
     role: "member" as const,
@@ -392,6 +394,7 @@ const person = (user_id: string, name: string, role_ids: string[] = []) =>
   ({
     user_id,
     name,
+    username: name.toLowerCase(),
     avatar_url: null,
     joined_at: "2026-09-13T00:00:00Z",
     role: user_id === "lena" ? "owner" : "member",

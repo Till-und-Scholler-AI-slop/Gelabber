@@ -251,22 +251,10 @@ enum Act {
     Retry,
 }
 
-/// Whether a server of `version` lists the account's mentions (v0.21). A
-/// v0.20 server, or one that has not named its version yet, answers
-/// `GET /me/mentions` with `404`, so the inbox is "Ungelesen" alone there.
-/// Serves v0.20 servers; remove in v0.22.
-fn mentions_offered(version: Option<&str>) -> bool {
-    version.is_some_and(|v| gelabber_client::version::at_least(v, 0, 21))
-}
-
 pub fn show(ui: &mut Ui, app: &mut AppCtx, inbox: &mut Inbox) -> bool {
     let ctx = ui.ctx().clone();
-    let offered = mentions_offered(app.client.http().server_version().as_deref());
-    let view = match inbox.view {
-        InboxView::Mentions if !offered => InboxView::Unread { server: None },
-        view => view,
-    };
-    if offered && !inbox.fetched {
+    let view = inbox.view;
+    if !inbox.fetched {
         inbox.fetched = true;
         app.client.load_mentions();
     }
@@ -277,10 +265,8 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx, inbox: &mut Inbox) -> bool {
         &ctx,
         |ui| {
             ui.spacing_mut().item_spacing.y = 0.0;
-            if offered {
-                tabs(ui, view, &mut act);
-                ui.add_space(16.0);
-            }
+            tabs(ui, view, &mut act);
+            ui.add_space(16.0);
             match view {
                 InboxView::Mentions => mentions_tab(ui, app, now, &mut act),
                 InboxView::Unread { server } => unread_tab(ui, app, inbox, server, now, &mut act),
@@ -678,6 +664,7 @@ mod tests {
         json!({
             "channel_id": channel, "server_id": server, "read_message_id": null,
             "read_at": null, "read_order": 0, "membership_at": "2026-01-01T00:00:00Z",
+            "suppress_everyone": false,
             "latest_order": unread, "unread_count": unread, "mention_count": mentions,
         })
     }
@@ -705,19 +692,10 @@ mod tests {
         })
     }
 
-    /// [`api_of`] a v0.21 server.
-    fn api() -> FakeApi {
-        api_of("0.21.0")
-    }
-
     /// Wohnzimmer with a fifth chat, #kino; Jonas's DM; the mentions in
-    /// two pages, which a v0.20 server does not have; Mia is blocked.
-    fn api_of(version: &'static str) -> FakeApi {
+    /// two pages; Mia is blocked.
+    fn api() -> FakeApi {
         FakeApi::start(true, move |method, path, _| match (method, path) {
-            ("GET", "/auth/session") => Some(Reply::json(json!({
-                "user": crate::app::testkit::lena(), "csrf_token": "csrf",
-                "operator": false, "server_version": version
-            }))),
             ("GET", "/dms") => Some(Reply::json(json!([jonas_dm()]))),
             ("GET", "/users/me/blocks") => Some(Reply::json(json!([
                 {"id": MIA, "name": "Mia", "avatar_url": null, "created_at": "2026-01-01T00:00:00Z"}
@@ -731,7 +709,7 @@ mod tests {
                 read_row(KINO, Some(HOME), 6, 0),
             ]))),
             ("GET", "/notification-settings") => Some(Reply::json(json!([]))),
-            ("GET", "/me/mentions") if version != "0.20.0" => {
+            ("GET", "/me/mentions") => {
                 let q = query();
                 let page = if q.contains("before=8") {
                     json!({"mentions": [mention(3, (JONAS, "Jonas"), JONAS_DM, "dm")],
@@ -821,23 +799,6 @@ mod tests {
         wait_for(&mut h, "the mentions read anew", |_| {
             mention_requests(&api) > before
         });
-    }
-
-    /// A v0.20 server has no mentions to list: the inbox opens on the
-    /// unread conversations, without tabs, and does not ask for them.
-    #[test]
-    fn a_v0_20_server_offers_only_the_unread() {
-        let _config = TempConfig::new("inbox-v0-20");
-        let api = api_of("0.20.0");
-        let mut h = launcher(&api, "/d");
-        wait_for_label(&mut h, "Posteingang");
-        click_role(&mut h, Role::Button, "Posteingang");
-        wait_for_label(&mut h, "#kino, 6 ungelesene Nachrichten");
-        assert!(in_inbox(&h, "Jonas, 2 ungelesene Nachrichten").is_some());
-        for label in ["Erwähnungen", "Ungelesen"] {
-            assert!(h.query_by_label(label).is_none(), "{label}");
-        }
-        assert_eq!(mention_requests(&api), 0);
     }
 
     /// A mention opens its conversation at the message, which the chat
@@ -957,6 +918,7 @@ mod tests {
             0,
             json!({"id": other, "name": "Spielplatz", "owner_id": JONAS,
                 "icon_url": null, "created_at": "2026-01-01T00:00:00Z", "role": "member",
+                "default_notify_level": "all",
                 "permissions": [], "blocked": false, "member_permissions": []}),
         );
         let mut muted = read_row(SPIELE, Some(HOME), 4, 2);

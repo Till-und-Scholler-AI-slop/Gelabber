@@ -18,6 +18,7 @@ function member(n: number): Member {
   return {
     user_id: `user-${String(n).padStart(5, "0")}`,
     name: `Member ${String(n).padStart(5, "0")}`,
+    username: `member.${n}`,
     avatar_url: null,
     joined_at: at,
     role: "member",
@@ -44,6 +45,7 @@ function role(id: string, position: number, hoist: boolean): ServerRole {
 
 function server(members: Member[], roles: ServerRole[] = []): ServerDetail {
   return {
+    default_notify_level: "all",
     id: SERVER,
     name: "Load",
     owner_id: members[0]?.user_id ?? "",
@@ -106,6 +108,20 @@ describe("member panel", () => {
     const html = render([member(1), member(2), member(3)]);
     expect(headings(html)).toEqual(["Offline — 3"]);
     expect(html.match(/member-row is-offline/g)?.length).toBe(3);
+  });
+
+  it("labels a deactivated member's row, for the eye and the screen reader (GEL-287)", () => {
+    const [kept, gone] = [1, 2].map(member);
+    gone!.deactivated = true;
+    const html = render([kept!, gone!]);
+    const rows = html
+      .split("<button")
+      .filter((row) => row.includes("member-profile-button"));
+    expect(rows[1]).toContain(
+      'aria-label="Profil von Member 00002, Deaktiviert"',
+    );
+    expect(rows[1]).toContain("<small> · Deaktiviert</small>");
+    expect(rows[0]).not.toContain("Deaktiviert");
   });
 
   it("colours a name by the member's highest role and crowns the owner (GEL-321)", () => {

@@ -80,8 +80,30 @@ pub fn lena() -> Value {
         "id": LENA, "email": "lena@example.test", "name": "Lena", "avatar_url": null,
         "created_at": "2026-01-01T00:00:00Z", "bio": null, "pronouns": null,
         "status_text": null, "accent_color": null, "banner_color": null,
-        "banner_url": null, "avatar_decoration": null, "locale": "de"
+        "banner_url": null, "avatar_decoration": null, "locale": "de",
+        "username": "lena", "username_chosen": true
     })
+}
+
+/// [`lena`] as a v0.21 server sends her, without a username (remove in
+/// v0.23).
+pub fn lena_without_username() -> Value {
+    let mut user = lena();
+    for key in ["username", "username_chosen"] {
+        user.as_object_mut().expect("a user").remove(key);
+    }
+    user
+}
+
+/// `/auth/session` and `/me` of `user`.
+pub fn account(user: &Value, method: &str, path: &str) -> Option<Reply> {
+    match (method, path) {
+        ("GET", "/auth/session") => Some(Reply::json(
+            json!({"user": user, "csrf_token": "csrf", "operator": false}),
+        )),
+        ("GET", "/me") => Some(Reply::json(user.clone())),
+        _ => None,
+    }
 }
 
 /// The stand-in API. Signed in as Lena (no servers, no DMs) or signed out.
@@ -443,6 +465,14 @@ impl FakeApi {
 thread_local! {
     /// The query of the request a route answers.
     static QUERY: std::cell::RefCell<String> = const { std::cell::RefCell::new(String::new()) };
+    /// The session cookie of the request a route answers.
+    static SESSION: std::cell::RefCell<Option<String>> = const { std::cell::RefCell::new(None) };
+}
+
+/// The `gelabber_session` cookie the request being answered carried, for
+/// a route of [`FakeApi::start`]: which account asks (GEL-281).
+pub fn sent_session() -> Option<String> {
+    SESSION.with(|s| s.borrow().clone())
 }
 
 /// The query of the request being answered, for a route of
@@ -478,6 +508,7 @@ fn serve(
         let _answering = (!upgrade).then(|| Answering::new(answering));
         let mut length = 0;
         let mut websocket_key = None;
+        let mut session = None;
         loop {
             let mut header = String::new();
             if reader.read_line(&mut header).unwrap_or(0) == 0 {
@@ -492,6 +523,11 @@ fn serve(
                     length = value.trim().parse().unwrap_or(0);
                 } else if name.eq_ignore_ascii_case("sec-websocket-key") {
                     websocket_key = Some(value.trim().to_owned());
+                } else if name.eq_ignore_ascii_case("cookie") {
+                    session = value
+                        .split(';')
+                        .find_map(|kv| kv.trim().strip_prefix("gelabber_session="))
+                        .map(str::to_owned);
                 }
             }
         }
@@ -508,6 +544,7 @@ fn serve(
         let path = path.strip_prefix("/api").unwrap_or(&path).to_owned();
         log.lock().push(format!("{method} {path}"));
         QUERY.with(|q| *q.borrow_mut() = target.split_once('?').map_or("", |(_, q)| q).to_owned());
+        SESSION.with(|s| *s.borrow_mut() = session);
         let reply =
             route(&method, &path, &body).unwrap_or_else(|| default(&method, &path, signed_in));
         // The route ran (a test may read what it kept); only the answer is late.
@@ -555,7 +592,9 @@ fn default(method: &str, path: &str, signed_in: &Mutex<bool>) -> Reply {
         ("GET", "/servers" | "/dms" | "/messages/unread" | "/notification-settings") => {
             Reply::json(json!([]))
         }
-        ("GET", "/notification-privacy") => Reply::json(json!({"hide_content": false})),
+        ("GET", "/notification-privacy") => {
+            Reply::json(json!({"hide_content": false, "reactions": "dms", "live_notices": true}))
+        }
         ("GET", "/me/themes") => {
             Reply::json(json!({"version": 1, "revision": 0, "active": "dark", "customThemes": []}))
         }
@@ -568,13 +607,7 @@ fn default(method: &str, path: &str, signed_in: &Mutex<bool>) -> Reply {
 pub fn english_account(method: &str, path: &str) -> Option<Reply> {
     let mut user = lena();
     user["locale"] = "en".into();
-    match (method, path) {
-        ("GET", "/auth/session") => Some(Reply::json(
-            json!({"user": user, "csrf_token": "csrf", "operator": false}),
-        )),
-        ("GET", "/me") => Some(Reply::json(user)),
-        _ => None,
-    }
+    account(&user, method, path)
 }
 
 pub const HOME: &str = "00000000-0000-4000-8000-0000000000a0";
@@ -603,6 +636,7 @@ pub fn workspace(method: &str, path: &str) -> Option<Reply> {
         "id": HOME, "name": "Wohnzimmer", "owner_id": LENA, "icon_url": null,
         "created_at": "2026-01-01T00:00:00Z", "role": "owner",
         "permissions": ["manage_server", "create_invites", "manage_channels", "join_voice"],
+        "default_notify_level": "all",
         "blocked": false, "member_permissions": ["view_channels", "create_invites"]
     });
     let category = |n: u8, name: &str| {

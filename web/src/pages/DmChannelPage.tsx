@@ -7,6 +7,7 @@ import { useEffect, useMemo, useState } from "react";
 import { useUserId } from "../auth/scope.ts";
 import { useSession } from "../auth/session.ts";
 import { useGonePlace } from "../components/gonePlace.ts";
+import { personName } from "../components/personName.ts";
 import { MessagePane } from "../components/MessagePane.tsx";
 import { NoAccess } from "../components/NoAccess.tsx";
 import { LoadError } from "../components/LoadError.tsx";
@@ -18,7 +19,6 @@ import { useLastDm } from "../dms/lastDm.ts";
 import { isGoneError } from "../dms/open.ts";
 import { forgetDm, useDm, useDms } from "../dms/queries.ts";
 import type { DirectMessage } from "../dms/types.ts";
-import type { Member } from "../servers/types.ts";
 import { presenceOf, usePresenceStore } from "../ws/live.ts";
 import { useTypingInput } from "../ws/useLive.ts";
 import { notify } from "../components/toasts.ts";
@@ -91,19 +91,33 @@ export function DmChannelPage() {
 function DmChat({ dm }: { dm: DirectMessage }) {
   const t = useT(dmsCatalog);
   const typing = useTypingInput(dm.id, dm.id, true);
-  const members = [peerMember(dm)];
+  // A deleted peer (GEL-291): the conversation stays readable, without a
+  // profile and taking nothing new.
+  const gone = dm.peer.deleted === true;
+  const name = personName(dm.peer);
+  const members = [{ user_id: dm.peer.id, name }];
   const status = usePresenceStore((s) =>
     presenceOf(s.byServer, dm.id, dm.peer.id),
   );
   const [profileOpen, setProfileOpen] = useState(false);
   const me = useSession((s) => s.user);
-  usePlaceTitle(dm.peer.name);
+  usePlaceTitle(name);
   const mentionable = useMemo(
     () => [
-      { id: dm.peer.id, name: dm.peer.name },
+      ...(gone ? [] : [{ id: dm.peer.id, name: dm.peer.name }]),
       ...(me ? [{ id: me.id, name: me.name }] : []),
     ],
-    [dm.peer.id, dm.peer.name, me],
+    [gone, dm.peer.id, dm.peer.name, me],
+  );
+  const face = (
+    <>
+      <PresenceAvatar
+        name={dm.peer.name}
+        url={dm.peer.avatar_url}
+        status={status}
+      />
+      <h1>{name}</h1>
+    </>
   );
 
   return (
@@ -117,29 +131,32 @@ function DmChat({ dm }: { dm: DirectMessage }) {
             <MessagePane
               key={dm.id}
               title={
-                <button
-                  type="button"
-                  className="dm-peer-button"
-                  aria-haspopup="dialog"
-                  title={t("conversation.profileOf", { name: dm.peer.name })}
-                  onClick={() => setProfileOpen(true)}
-                >
-                  <PresenceAvatar
-                    name={dm.peer.name}
-                    url={dm.peer.avatar_url}
-                    status={status}
-                  />
-                  <h1>{dm.peer.name}</h1>
-                </button>
+                gone ? (
+                  <div className="dm-peer-button">{face}</div>
+                ) : (
+                  <button
+                    type="button"
+                    className="dm-peer-button"
+                    aria-haspopup="dialog"
+                    title={t("conversation.profileOf", { name })}
+                    onClick={() => setProfileOpen(true)}
+                  >
+                    {face}
+                  </button>
+                )
               }
               channelId={dm.id}
-              channelName={dm.peer.name}
+              channelName={name}
               path={conversationPath({ dmId: dm.id })}
-              canSend={!dm.request?.incoming && !dm.blocked}
-              canReact={!dm.request?.incoming && !dm.blocked}
-              canSendFiles={!dm.request}
+              canSend={!dm.request?.incoming && !dm.blocked && !gone}
+              canReact={!dm.request?.incoming && !dm.blocked && !gone}
+              canSendFiles={!dm.request && !gone}
               composer={
-                dm.blocked ? (
+                gone ? (
+                  <p className="request-bar request-bar--note" role="status">
+                    {t("conversation.peerDeleted")}
+                  </p>
+                ) : dm.blocked ? (
                   <ClosedBar peerId={dm.peer.id} peerName={dm.peer.name} />
                 ) : dm.request?.incoming ? (
                   <RequestBar
@@ -157,7 +174,7 @@ function DmChat({ dm }: { dm: DirectMessage }) {
               notify={{
                 scope: "channel",
                 id: dm.id,
-                name: dm.peer.name,
+                name,
                 dm: true,
               }}
               footer={
@@ -180,24 +197,15 @@ function DmChat({ dm }: { dm: DirectMessage }) {
           </div>
         </div>
       </div>
-      <UserProfileDialog
-        userId={dm.peer.id}
-        known={{ name: dm.peer.name, avatar_url: dm.peer.avatar_url }}
-        presence={status}
-        open={profileOpen}
-        onClose={() => setProfileOpen(false)}
-      />
+      {gone ? null : (
+        <UserProfileDialog
+          userId={dm.peer.id}
+          known={{ name: dm.peer.name, avatar_url: dm.peer.avatar_url }}
+          presence={status}
+          open={profileOpen}
+          onClose={() => setProfileOpen(false)}
+        />
+      )}
     </div>
   );
-}
-
-function peerMember(dm: DirectMessage): Member {
-  return {
-    user_id: dm.peer.id,
-    name: dm.peer.name,
-    avatar_url: dm.peer.avatar_url,
-    joined_at: dm.created_at,
-    role: "member",
-    role_ids: [],
-  };
 }

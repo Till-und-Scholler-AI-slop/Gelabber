@@ -129,8 +129,8 @@ pub fn failure_text(op: &str) -> Option<&'static str> {
 pub fn form_fields(op: &str) -> &'static [&'static str] {
     let kind = op.split_once(':').map_or(op, |(kind, _)| kind);
     match kind {
-        // Only "Freund hinzufügen" sends a code.
-        "friend_send" => &["code"],
+        // Only "Freund hinzufügen" sends a code or a username.
+        "friend_send" => &["code", "username"],
         _ => &[],
     }
 }
@@ -279,6 +279,8 @@ pub enum SessionEnd {
     PasswordChanged,
     Disabled,
     Deleted,
+    /// The account was deactivated on another device (GEL-287).
+    Deactivated,
 }
 
 impl SessionEnd {
@@ -289,6 +291,7 @@ impl SessionEnd {
             "password_changed" => Self::PasswordChanged,
             "disabled" => Self::Disabled,
             "deleted" => Self::Deleted,
+            "deactivated" => Self::Deactivated,
             _ => Self::Expired,
         }
     }
@@ -301,6 +304,36 @@ impl SessionEnd {
             Self::PasswordChanged => "password_changed",
             Self::Disabled => "disabled",
             Self::Deleted => "deleted",
+            Self::Deactivated => "deactivated",
+        }
+    }
+}
+
+/// How the account was closed from this client (Einstellungen →
+/// Sicherheit): the login page says so.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AccountClosed {
+    Deleted,
+    /// Until the next sign-in, which restores it (GEL-287).
+    Deactivated,
+}
+
+impl AccountClosed {
+    pub const ALL: [Self; 2] = [Self::Deleted, Self::Deactivated];
+
+    /// The op key of the request that closes it.
+    pub fn op_key(self) -> &'static str {
+        match self {
+            Self::Deleted => "delete_account",
+            Self::Deactivated => "deactivate_account",
+        }
+    }
+
+    /// As the login page's `reason=` takes it, as [`SessionEnd::as_str`].
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Deleted => "deleted",
+            Self::Deactivated => "deactivated",
         }
     }
 }
@@ -405,9 +438,12 @@ pub struct State {
     pub upload_quota: Option<UploadQuota>,
     /// The servers a refused deletion named (`409 owns_servers`).
     pub owned_servers: Option<Vec<OwnedServer>>,
-    /// The account was deleted from here ("Dein Konto wurde gelöscht." on
-    /// the login page).
-    pub account_deleted: bool,
+    /// The account was deleted or deactivated from here ("Dein Konto wurde
+    /// gelöscht." on the login page).
+    pub account_closed: Option<AccountClosed>,
+    /// When the deletion from here is carried out (GEL-291); until then
+    /// signing in restores the account. `None` once it went at once.
+    pub deletion_due: Option<crate::models::Timestamp>,
     /// When the server list and each server's detail were last fetched
     /// (or a background refetch began), for the stale refetch.
     pub(crate) servers_fetched: Option<Instant>,
@@ -420,6 +456,11 @@ pub struct State {
     /// answer to an earlier read is older than that one and is dropped.
     pub(crate) server_reads_sent: u64,
     pub(crate) server_read_written: HashMap<Uuid, u64>,
+    /// Likewise for the reads of the server list and of the DM list.
+    pub(crate) server_list_reads_sent: u64,
+    pub(crate) server_list_read_written: u64,
+    pub(crate) dm_list_reads_sent: u64,
+    pub(crate) dm_list_read_written: u64,
     /// Bumped by every account reset; answers started before are dropped.
     pub(crate) epoch: u64,
     /// The queued send the outbox's flush has on its way: a new send in its
@@ -474,6 +515,11 @@ impl State {
                 .iter()
                 .any(|p| p.status == SendStatus::Queued || self.flushing == Some(p.nonce))
         })
+    }
+
+    /// Whether any message is not sent yet: signing out drops them all.
+    pub fn has_unsent(&self) -> bool {
+        self.channels.values().any(|h| !h.pending.is_empty())
     }
 
     pub(crate) fn has_queued(&self) -> bool {
@@ -847,6 +893,7 @@ impl State {
         for detail in self.server_details.values_mut() {
             for member in detail.members.iter_mut().filter(|m| m.user_id == user) {
                 member.name.clone_from(&profile.name);
+                member.username.clone_from(&profile.username);
                 member.avatar_url.clone_from(&profile.avatar_url);
                 member.status_text.clone_from(&profile.status_text);
                 member.accent_color.clone_from(&profile.accent_color);
@@ -900,6 +947,40 @@ impl State {
                 history.remove(id);
             }
         }
+    }
+
+    /// The answer to the server list's read number `read`
+    /// (`Client::read_servers`): what belongs to a server it no longer
+    /// holds goes. Dropped when a later read's answer is already shown.
+    pub(crate) fn show_servers(&mut self, read: u64, list: Vec<Server>) {
+        if read <= self.server_list_read_written {
+            return;
+        }
+        self.server_list_read_written = read;
+        let gone: Vec<Uuid> = self
+            .server_details
+            .keys()
+            .filter(|id| !list.iter().any(|v| v.id == **id))
+            .copied()
+            .collect();
+        for id in gone {
+            self.forget_server(id);
+        }
+        self.servers = list;
+        self.servers_loaded = true;
+        self.servers_fetched = Some(Instant::now());
+    }
+
+    /// The answer to the DM list's read number `read`
+    /// (`Client::read_dms`). Dropped when a later read's answer is already
+    /// shown.
+    pub(crate) fn show_dms(&mut self, read: u64, list: Vec<DirectMessage>) {
+        if read <= self.dm_list_read_written {
+            return;
+        }
+        self.dm_list_read_written = read;
+        self.dms = list;
+        self.dms_loaded = true;
     }
 
     /// Kicked, banned, left or deleted: drop everything of that server.

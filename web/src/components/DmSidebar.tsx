@@ -42,6 +42,7 @@ import { shell } from "../i18n/catalogs/shell.ts";
 import { usePendingRequests } from "../friends/queries.ts";
 import { OperatorConversationEntry } from "../operatorMessages/OperatorConversation.tsx";
 import "../friends/friends.css";
+import { personName } from "./personName.ts";
 
 const ROW_PX = 48;
 
@@ -232,7 +233,8 @@ export function DmRow({
   const menu = useRowMenu();
   const roving = useRovingRow(true, tabStop, true);
   const coarse = useMediaQuery("(pointer: coarse)");
-  const label = ts("channel.actionsLabel", { name: dm.peer.name });
+  const name = personName(dm.peer);
+  const label = ts("channel.actionsLabel", { name });
   return (
     <div
       className={`group dm-row-item${menu.open ? " is-menu-open" : ""}`}
@@ -260,7 +262,7 @@ export function DmRow({
           url={dm.peer.avatar_url}
           status={status}
         />
-        <span className="dm-row-name">{dm.peer.name}</span>
+        <span className="dm-row-name">{name}</span>
         {draft ? (
           <span className="channel-row-draft" title={ts("channel.draft")}>
             <PencilIcon size={13} />
@@ -286,7 +288,7 @@ export function DmRow({
           target={{
             scope: "channel",
             id: dm.id,
-            name: dm.peer.name,
+            name,
             dm: true,
           }}
           anchor={menu.anchor}

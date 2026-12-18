@@ -15,6 +15,8 @@ export type FieldCode =
   | "too_long"
   | "taken"
   | "wrong"
+  /** A two-factor code that was used before (GEL-258). */
+  | "used"
   | "stale"
   | "exclusive"
   | "unavailable"
@@ -35,7 +37,11 @@ export type FieldCode =
   | "past"
   /** A name only the operators' conversation may carry: one ending in
    * "(Operator)" (GEL-191). */
-  | "reserved";
+  | "reserved"
+  /** One of the most common passwords (GEL-251). */
+  | "too_common"
+  /** A new address that is the account's own already (GEL-273). */
+  | "unchanged";
 
 export type FieldErrors = Partial<Record<string, FieldCode>>;
 
@@ -67,6 +73,15 @@ export type ApiErrorCode =
   | "invitation_required"
   | "invitation_invalid"
   | "account_disabled"
+  /** A first factor that holds, for an account its owner deactivated: the
+   * same sign-in again with `restore: true` restores it (GEL-287). */
+  | "account_deactivated"
+  /** The person asked for (a DM, a friend request, a server's new owner)
+   * deactivated their account (GEL-287). */
+  | "user_deactivated"
+  /** The other person of a DM deleted their account (GEL-291): the
+   * conversation stays readable and takes nothing new. */
+  | "peer_deleted"
   | "server_blocked"
   | "oidc_unavailable"
   | "oidc_email_unverified"
@@ -74,6 +89,13 @@ export type ApiErrorCode =
   | "identity_taken"
   | "password_required"
   | "reauth_required"
+  | "two_factor_on"
+  /** A passkey no account here has, or a failed assertion (GEL-262). */
+  | "passkey_rejected"
+  /** Removing the account's last way to sign in (GEL-262). */
+  | "last_sign_in_method"
+  /** The account has the most passkeys it may have (GEL-262). */
+  | "passkey_limit"
   | "oidc_wrong_origin"
   | "session_changed"
   | "join_request_required"
@@ -88,9 +110,11 @@ export type ApiErrorCode =
   | "already_friends"
   | "friend_request_declined"
   | "friend_requests_full"
+  | "username_change_limit"
   | "blocked"
   | "dm_closed"
   | "blocks_full"
+  | "accounts_full"
   | "role_hierarchy"
   | "permission_not_held"
   | "own_manage_server"
@@ -190,9 +214,14 @@ type CookieState = {
   userId: string | null;
   /** A password change: the cookie changes, the signed-in account does not. */
   keepsAccount?: true;
-  /** Signed out because the account was deleted, for the other tabs' notice. */
-  ended?: "deleted";
+  /** Signed out because the account was deleted or deactivated, for the
+   * other tabs' notice. */
+  ended?: AccountEnd;
 };
+
+/** How an account ended every one of its sessions itself: deleted for good
+ * (#519), or deactivated until its next sign-in (GEL-287). */
+export type AccountEnd = "deleted" | "deactivated";
 let observedCookieState = "";
 let adoptedCookieGeneration = "";
 let reconcileSession: (() => Promise<void>) | null = null;
@@ -223,18 +252,20 @@ function readCookieState(): CookieState | null {
 }
 
 /** Whether the shared cookie state says the browser's account was deleted
- * (#519) and nobody has signed in since. */
-export function sharedAccountDeleted(): boolean {
+ * (#519) or deactivated (GEL-287) and nobody has signed in since. */
+export function sharedAccountEnd(): AccountEnd | null {
   try {
     const state = readCookieState();
-    return (
-      state?.phase === "settled" &&
-      state.userId === null &&
-      state.ended === "deleted"
-    );
+    return state?.phase === "settled" && state.userId === null
+      ? accountEndOf(state.ended)
+      : null;
   } catch {
-    return false;
+    return null;
   }
+}
+
+function accountEndOf(value: unknown): AccountEnd | null {
+  return value === "deleted" || value === "deactivated" ? value : null;
 }
 
 export function sessionCookieGeneration(): string {
@@ -355,21 +386,45 @@ function withSessionCookieLock<T>(
 /** Tests: the lock itself, to see which actions it runs. */
 export const withSessionCookieLockForTests = withSessionCookieLock;
 
-function changesAuthCookies(path: string, method?: Method): boolean {
+function changesAuthCookies(
+  path: string,
+  { method, body }: RequestOptions,
+): boolean {
   return (
     path === "/auth/session" ||
-    isSignInPath(path) ||
+    (isSignInPath(path) && !isDesktopHandoff(body)) ||
     path === "/auth/password" ||
     isLogoutPath(path) ||
-    isAccountDeletion(path, method)
+    accountEndOfRequest(path, method) !== null
   );
 }
 
-/** `DELETE /me` (#519): a deleted account's every session ends, this
- * browser's cookie with them, as on a logout. */
-function isAccountDeletion(path: string, method?: Method): boolean {
-  return path === "/me" && method === "DELETE";
+/** `DELETE /me` (#519) and `POST /me/deactivate` (GEL-287): every session
+ * of the account ends, this browser's cookie with them, as on a logout. */
+function accountEndOfRequest(path: string, method?: Method): AccountEnd | null {
+  if (path === "/me" && method === "DELETE") return "deleted";
+  if (path === "/me/deactivate" && method === "POST") return "deactivated";
+  return null;
 }
+
+/** Auth requests whose refusal leaves the cookies as they were, so the tab
+ * keeps its account instead of asking again who it is: a password change,
+ * ending the account, "Add account" and a switch (GEL-281). */
+function refusalChangesNothing(
+  path: string,
+  ending: AccountEnd | null,
+): boolean {
+  return (
+    ending !== null ||
+    path === "/auth/password" ||
+    path === "/auth/accounts/add" ||
+    path === "/auth/accounts/switch"
+  );
+}
+
+/** A new device asks every 2 s whether it was approved (GEL-266), and gets
+ * a session only once it was. */
+const DEVICE_SIGN_IN_POLL = "/auth/device-sign-in/poll";
 
 /**
  * Explicit sign-ins: credentials or a mailed link. Registration with
@@ -378,16 +433,31 @@ function isAccountDeletion(path: string, method?: Method): boolean {
 function isSignInPath(path: string): boolean {
   return (
     path === "/auth/login" ||
+    path === "/auth/login/mfa" ||
     path === "/auth/register" ||
     path === "/auth/verify-email" ||
     path === "/auth/password-reset/confirm" ||
-    path === "/auth/oidc/complete"
+    path === "/auth/oidc/complete" ||
+    path === "/auth/accounts/switch" ||
+    path === "/auth/passkey/login/finish" ||
+    path === DEVICE_SIGN_IN_POLL
   );
 }
 
-/** Ends this browser's session. */
+/** A passkey sign-in for the desktop app (GEL-262): it answers where the
+ * app takes over and sets no cookie in this browser. */
+function isDesktopHandoff(body: unknown): boolean {
+  return typeof body === "object" && body !== null && "desktop" in body;
+}
+
+/** Ends this browser's session: a sign-out, of one account or of all of
+ * them, and "Add account", which leaves the account in use waiting. */
 function isLogoutPath(path: string): boolean {
-  return path === "/auth/logout";
+  return (
+    path === "/auth/logout" ||
+    path === "/auth/accounts/logout" ||
+    path === "/auth/accounts/add"
+  );
 }
 
 export function setSessionSink(sink: SessionSink | null): void {
@@ -477,6 +547,9 @@ const KNOWN_CODES: ReadonlySet<string> = new Set<ApiErrorCode>([
   "invitation_required",
   "invitation_invalid",
   "account_disabled",
+  "account_deactivated",
+  "user_deactivated",
+  "peer_deleted",
   "server_blocked",
   "oidc_unavailable",
   "oidc_email_unverified",
@@ -484,6 +557,10 @@ const KNOWN_CODES: ReadonlySet<string> = new Set<ApiErrorCode>([
   "identity_taken",
   "password_required",
   "reauth_required",
+  "two_factor_on",
+  "passkey_rejected",
+  "last_sign_in_method",
+  "passkey_limit",
   "oidc_wrong_origin",
   "session_changed",
   "owns_servers",
@@ -498,9 +575,11 @@ const KNOWN_CODES: ReadonlySet<string> = new Set<ApiErrorCode>([
   "already_friends",
   "friend_request_declined",
   "friend_requests_full",
+  "username_change_limit",
   "blocked",
   "dm_closed",
   "blocks_full",
+  "accounts_full",
   "role_hierarchy",
   "permission_not_held",
   "own_manage_server",
@@ -529,7 +608,7 @@ export async function api<T>(
   options: RequestOptions = {},
 ): Promise<T> {
   const stamp = options.scope ?? sessionScope();
-  if (changesAuthCookies(path, options.method)) {
+  if (changesAuthCookies(path, options)) {
     return withSessionCookieLock(
       () => performAuthApi<T>(path, options, stamp),
       options.signal,
@@ -558,39 +637,54 @@ async function performAuthApi<T>(
 ): Promise<T> {
   requireAuthRequest(options, stamp);
   const explicit = path !== "/auth/session";
-  const deletion = isAccountDeletion(path, options.method);
+  // A device sign-in poll mostly answers "pending" and changes no cookie:
+  // announcing each one would make every other tab check its session every
+  // 2 s. It settles the new identity once it signs in, and marks it unknown
+  // when its answer is lost.
+  const quiet = path === DEVICE_SIGN_IN_POLL;
+  const ending = accountEndOfRequest(path, options.method);
   const previous = readCookieState();
   let changing: CookieState | null = null;
-  if (explicit && typeof window !== "undefined") {
+  if (explicit && !quiet && typeof window !== "undefined") {
     changing = {
       generation: randomUuid(),
       phase: "changing",
       userId: previous?.userId ?? stamp.userId,
-      // Until it is done, a deletion may still be refused (wrong password).
-      ...(path === "/auth/password" || deletion
+      // Until it is done, an ending may still be refused (wrong password).
+      ...(path === "/auth/password" || ending
         ? { keepsAccount: true as const }
         : {}),
     };
     publishCookieState(changing);
   }
   try {
-    const response = await requestWithCsrfRetry(path, options, stamp);
+    const response = await requestWithCsrfRetry(path, options, stamp).catch(
+      (error: unknown) => {
+        if (quiet)
+          publishCookieState({
+            generation: randomUuid(),
+            phase: "unknown",
+            userId: null,
+          });
+        throw error;
+      },
+    );
     const payload = await readJson(response);
     // Even a superseded response has already changed the browser's cookies.
     // Publish its actual identity before allowing the next auth intent to send.
     const valid = response.ok && isSessionPayload(payload);
-    const logout = response.ok && (isLogoutPath(path) || deletion);
+    const logout = response.ok && (isLogoutPath(path) || ending !== null);
     const user = logout ? null : valid ? payload.user : undefined;
     if (user !== undefined) {
       settleCookieIdentity(
         user?.id ?? null,
         changing?.generation,
         logout ? undefined : changing?.keepsAccount,
-        deletion ? "deleted" : undefined,
+        ending ?? undefined,
       );
     } else if (
       changing &&
-      (path === "/auth/password" || deletion) &&
+      refusalChangesNothing(path, ending) &&
       previous?.phase === "settled" &&
       // Without Web Locks another tab may have published since.
       readCookieState()?.generation === changing.generation &&
@@ -598,7 +692,8 @@ async function performAuthApi<T>(
       response.status < 500 &&
       response.status !== 401
     ) {
-      // Refused (wrong current password, validation): nothing changed.
+      // Refused (wrong current password, validation, five accounts, an
+      // account no longer waiting): nothing changed.
       publishCookieState({ ...previous, keepsAccount: true });
     } else if (changing) {
       // A failed/timed-out response might still have committed on the server.
@@ -630,7 +725,7 @@ function settleCookieIdentity(
   userId: string | null,
   generation?: string,
   keepsAccount?: true,
-  ended?: "deleted",
+  ended?: AccountEnd,
 ): void {
   if (typeof window === "undefined") return;
   const previous = readCookieState();
@@ -638,6 +733,7 @@ function settleCookieIdentity(
     generation === undefined &&
     previous?.phase === "settled" &&
     previous.userId === userId;
+  const end = ended ?? (same ? accountEndOf(previous.ended) : null);
   publishCookieState({
     generation: generation ?? (same ? previous.generation : randomUuid()),
     phase: "settled",
@@ -646,10 +742,8 @@ function settleCookieIdentity(
     ...(keepsAccount || (same && previous.keepsAccount)
       ? { keepsAccount: true as const }
       : {}),
-    // So does a deletion's sign-out, re-settled by another tab's 401.
-    ...(ended || (same && previous.ended === "deleted")
-      ? { ended: "deleted" as const }
-      : {}),
+    // So does an ending's sign-out, re-settled by another tab's 401.
+    ...(end ? { ended: end } : {}),
   });
 }
 
@@ -712,7 +806,7 @@ async function requestWithCsrfRetry(
   const refresh = () => retryWithSession(path, options, stamp, first);
   // Auth already holds this lock. Other mutations keep bootstrap+retry in
   // one critical section so another tab cannot switch cookies between them.
-  return changesAuthCookies(path, options.method)
+  return changesAuthCookies(path, options)
     ? refresh()
     : withSessionCookieLock(refresh, options.signal);
 }
@@ -723,7 +817,7 @@ async function retryWithSession(
   stamp: SessionStamp,
   first: Response,
 ): Promise<Response> {
-  const auth = changesAuthCookies(path, options.method);
+  const auth = changesAuthCookies(path, options);
   const requireIntent = () =>
     auth
       ? requireAuthRequest(options, stamp)

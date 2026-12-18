@@ -22,7 +22,7 @@ async fn register(state: &AppState, name: &str) -> Client {
     let mut client = Client::with_state(state.clone());
     client.bootstrap().await;
     let res = client
-        .register(&format!("{name}@example.test"), "password123", name)
+        .register(&format!("{name}@example.test"), "test-pass-123", name)
         .await;
     assert_eq!(res.status, StatusCode::CREATED, "{}", res.body);
     client

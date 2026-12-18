@@ -2,8 +2,11 @@
 
 export type MessageAuthor = {
   id: string;
+  /** Empty for a deleted account. */
   name: string;
   avatar_url: string | null;
+  /** The account was deleted (GEL-291); absent otherwise. */
+  deleted?: boolean;
 };
 
 export type Attachment = {
@@ -65,7 +68,7 @@ export type Message = {
   dropped_mentions?: string[];
   /** An edit's answer and event only (GEL-217): the people of a server
    *  channel the edit mentions for the first time. They hear of it as of a
-   *  new message that mentions them. A server before v0.21 sends none. */
+   *  new message that mentions them. */
   mentioned_now?: string[];
 };
 
@@ -77,7 +80,8 @@ export type Reply = {
   /** The original is from before the reader joined, and they may not read
    *  older history (GEL-607). The server also says `deleted`. */
   unavailable?: boolean;
-  author?: { id: string; name: string };
+  /** `deleted`: the author's account was deleted (GEL-291). */
+  author?: { id: string; name: string; deleted?: boolean };
   excerpt?: string;
   has_attachment?: boolean;
   has_gif?: boolean;
@@ -108,7 +112,9 @@ export function replyTo(original: Message): Reply {
   return {
     id: original.id,
     deleted: false,
-    author: { id: original.author.id, name: original.author.name },
+    author: original.author.deleted
+      ? { id: original.author.id, name: original.author.name, deleted: true }
+      : { id: original.author.id, name: original.author.name },
     excerpt: replyExcerpt(original.content),
     has_attachment: original.attachments.length > 0,
     has_gif: Boolean(original.gif),
@@ -129,7 +135,9 @@ export function asReply(value: unknown): Reply | null {
     reply.author &&
     typeof reply.author.id === "string" &&
     typeof reply.author.name === "string"
-      ? { id: reply.author.id, name: reply.author.name }
+      ? reply.author.deleted === true
+        ? { id: reply.author.id, name: reply.author.name, deleted: true }
+        : { id: reply.author.id, name: reply.author.name }
       : undefined;
   return {
     id: reply.id,
