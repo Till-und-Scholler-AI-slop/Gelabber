@@ -42,6 +42,7 @@ import {
   type ExportStatus,
   type ExportView,
 } from "../account/export.ts";
+import { deletionTermsKey } from "../account/deletion.ts";
 import { sessionsKey } from "../auth/devices.ts";
 import { signInMethodsKey } from "../auth/signInMethods.ts";
 import {
@@ -756,7 +757,7 @@ describe("the dialog Konto löschen", () => {
     const html = dialog({ password: true, providers: [] });
     expect(html).toContain(">Konto endgültig löschen?</h2>");
     expect(html).toContain(
-      "Deine Nachrichten, Dateien, Direktnachrichten und Reaktionen werden gelöscht. Du verlässt alle Server. Das lässt sich nicht rückgängig machen.",
+      "Wenn dein Konto gelöscht ist, verlässt du alle Server, und deine Freundschaften, Dateien und Reaktionen werden entfernt. Deine Nachrichten bleiben ohne deinen Namen oder werden gelöscht, je nachdem, was du unten wählst. Wer mit dir Direktnachrichten geschrieben hat, behält seine eigenen Nachrichten.",
     );
     expect(html).toContain(
       "Exportiere deine Daten vorher, wenn du sie behalten willst.",
@@ -830,7 +831,49 @@ describe("the dialog Konto löschen", () => {
     expect(withPassword).not.toContain("Mit Google bestätigen");
   });
 
-  it("lists the servers in the way, each with a way to its settings", () => {
+  it("states until when the account is only deactivated (GEL-291)", () => {
+    const html = dialog({ password: true, providers: [] }, (client) =>
+      client.setQueryData(deletionTermsKey(USER), {
+        grace_days: 14,
+        due_at: "2027-01-01T12:00:00Z",
+      }),
+    );
+    expect(html).toContain(
+      "14 Tage lang, bis zum 1. Januar 2027, ist dein Konto nur deaktiviert und alles bleibt erhalten. Meldest du dich vorher an, stellst du es wieder her.",
+    );
+    expect(html).not.toContain("sofort gelöscht");
+  });
+
+  it("says when the deletion is carried out at once", () => {
+    const html = dialog({ password: true, providers: [] }, (client) =>
+      client.setQueryData(deletionTermsKey(USER), {
+        grace_days: 0,
+        due_at: null,
+      }),
+    );
+    expect(html).toContain(
+      "Dein Konto wird sofort gelöscht. Das lässt sich nicht rückgängig machen.",
+    );
+    expect(html).not.toContain("nur deaktiviert");
+  });
+
+  it("keeps the messages for others unless they are deleted too", () => {
+    const html = dialog({ password: true, providers: [] });
+    expect(html).toContain(
+      '<legend class="ui-label mb-2">Deine Nachrichten</legend>',
+    );
+    const choices = [
+      ...html.matchAll(
+        /<input type="radio"[^>]*?( checked="")?\/><span class="ui-choice-text">([^<]+)/g,
+      ),
+    ].map((match) => [match[2], Boolean(match[1])]);
+    expect(choices).toEqual([
+      ["Meine Nachrichten für andere behalten, ohne meinen Namen", true],
+      ["Meine Nachrichten auch löschen", false],
+    ]);
+  });
+
+  it("lists the servers in the way, each to hand over or delete", () => {
     // As from the server list, which has no member count.
     const html = dialog({ password: true, providers: [] }, undefined, [
       { id: SERVER_ID, name: "Wohnzimmer" },
@@ -841,10 +884,10 @@ describe("the dialog Konto löschen", () => {
     );
     const owned = row(html, "Wohnzimmer");
     expect(owned).not.toContain("Mitglied");
-    expect(owned).toContain(
-      `<a href="/s/${SERVER_ID}/settings#server-settings-gefahrenzone" class="ui-button ui-button--secondary ui-button--sm"`,
+    expect(owned).toMatch(/<button[^>]*>Übergeben…<\/button>/);
+    expect(owned).toMatch(
+      /<button[^>]*ui-button--danger-outline[^>]*>Server löschen<\/button>/,
     );
-    expect(owned).toContain(">Servereinstellungen</a>");
     expect(html).not.toContain('for="delete_password"');
     expect(html).toMatch(/<button type="button"[^>]*>Schließen<\/button>/);
   });
@@ -880,8 +923,10 @@ describe("the dialog Konto deaktivieren (GEL-287)", () => {
     expect(html).toContain(
       "Du wirst überall abgemeldet. Niemand kann dir schreiben oder dir eine Freundschaftsanfrage senden. Deine Nachrichten, Dateien und Mitgliedschaften bleiben. Melde dich wieder an, um dein Konto wiederherzustellen.",
     );
-    // Nothing is deleted, so no export is suggested.
+    // Nothing is deleted, so no export is suggested, and nothing is asked
+    // about the messages (GEL-291).
     expect(html).not.toContain("Exportiere deine Daten vorher");
+    expect(html).not.toContain("Deine Nachrichten</legend>");
     expect(html).toMatch(/for="delete_password"[^>]*>Passwort/);
     expect(html).toMatch(/<button type="button"[^>]*>Abbrechen<\/button>/);
     expect(html).toMatch(

@@ -659,24 +659,38 @@ export async function switchAccount(userId: string): Promise<User> {
 }
 
 /**
- * Deletes the account for good (`DELETE /api/me`, #519), or deactivates it
- * until its next sign-in (`POST /api/me/deactivate`, GEL-287). Every session
- * ends, this tab's too, as on a logout; a refusal (wrong password, servers
- * still owned) leaves it signed in.
+ * How the account ends: deactivated until its next sign-in (GEL-287), or
+ * deleted (#519), its messages staying for others without the name or
+ * deleted with it (GEL-291).
+ */
+export type AccountEnding =
+  { end: "deactivated" } | { end: "deleted"; keepMessages: boolean };
+
+/**
+ * Deletes the account (`DELETE /api/me`, #519; after the operator's grace
+ * period, GEL-291), or deactivates it until its next sign-in
+ * (`POST /api/me/deactivate`, GEL-287). Every session ends, this tab's too,
+ * as on a logout; a refusal (wrong password, servers still owned) leaves it
+ * signed in.
  */
 export async function endAccount(
-  end: AccountEnd,
+  ending: AccountEnding,
   confirmation: AccountConfirmation,
 ): Promise<void> {
   const before = { loggedOutHere, endedHere };
   // Set before the answer flips the store, so the guards see why.
   loggedOutHere = true;
-  endedHere = end;
+  endedHere = ending.end;
   try {
-    await api<LogoutResponse>(end === "deleted" ? "/me" : "/me/deactivate", {
-      method: end === "deleted" ? "DELETE" : "POST",
-      body: confirmation,
-    });
+    await api<LogoutResponse>(
+      ending.end === "deleted" ? "/me" : "/me/deactivate",
+      ending.end === "deleted"
+        ? {
+            method: "DELETE",
+            body: { ...confirmation, keep_messages: ending.keepMessages },
+          }
+        : { method: "POST", body: confirmation },
+    );
   } catch (error) {
     ({ loggedOutHere, endedHere } = before);
     throw error;

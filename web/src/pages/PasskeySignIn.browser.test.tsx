@@ -213,6 +213,40 @@ describe("Mit Passkey anmelden on /login", () => {
     expect(navigator.credentials.get).toHaveBeenCalledTimes(2);
   });
 
+  // GEL-291: a deleted account waiting for its purge names the date.
+  it("names the date of a pending deletion before restoring it", async () => {
+    prompt().mockResolvedValue(SIGNED as unknown as Credential);
+    finish = () =>
+      Promise.reject(
+        new ApiError(
+          "account_deactivated",
+          403,
+          "This account is scheduled for deletion.",
+          {},
+          null,
+          { error: "account_deactivated", until: "2027-01-01T12:00:00Z" },
+        ),
+      );
+    await open("/login");
+    await userEvent.click(button("Mit Passkey anmelden"));
+    const dialog = page.getByRole("dialog", {
+      name: "Dein Konto wird gelöscht",
+    });
+    await expect
+      .element(
+        dialog.getByText(
+          "Am 1. Januar 2027 wird es endgültig gelöscht. Stellst du es jetzt wieder her, ist alles wie vorher.",
+        ),
+      )
+      .toBeVisible();
+
+    finish = () => Promise.resolve({ user: { id: "u1" }, csrf_token: "c" });
+    await userEvent.click(
+      dialog.getByRole("button", { name: "Konto wiederherstellen" }),
+    );
+    await expect.poll(() => finishBody()?.restore).toBe(true);
+  });
+
   it("is not offered while the server has no passkeys", async () => {
     offered = false;
     await open("/login");

@@ -275,6 +275,7 @@ describe("while two-factor sign-in is on", () => {
     await userEvent.click(submit);
     await expect
       .poll(() => bodyOf("/me"))
-      .toEqual({ password: "geheimgeheim", code: CODE });
+      // The choice for the messages goes along, kept by default (GEL-291).
+      .toEqual({ password: "geheimgeheim", code: CODE, keep_messages: true });
   });
 });

@@ -42,7 +42,6 @@ import { confirmAction } from "../components/confirm.ts";
 import { LoadError } from "../components/LoadError.tsx";
 import { FormError } from "../components/FormError.tsx";
 import { InviteDialog } from "../components/InviteDialog.tsx";
-import { GhostButton, Modal } from "../components/Modal.tsx";
 import { MemberActionsMenu } from "../components/MemberActions.tsx";
 import {
   MemberRoleChips,
@@ -95,12 +94,12 @@ import {
   useServer,
   useServerIcon,
   useServerSafety,
-  useTransferServer,
   useUnbanMember,
   useUpdateServer,
 } from "../servers/queries.ts";
 import { SELECTION_MAX, mayModerate, maySelect } from "../servers/roles.ts";
 import { safetyFormOf, safetyInput, validateName } from "../servers/rules.ts";
+import { TransferDialog } from "../servers/TransferDialog.tsx";
 import type { DirectoryLanguage } from "../discover/types.ts";
 import type {
   AccountAgeDays,
@@ -1497,96 +1496,5 @@ function TransferRow({ server }: { server: ServerDetail }) {
         onClose={() => setOpen(false)}
       />
     </ActionRow>
-  );
-}
-
-/** Pick the new owner; a confirmation names them before anything is sent. */
-export function TransferDialog({
-  server,
-  open,
-  onClose,
-}: {
-  server: ServerDetail;
-  open: boolean;
-  onClose: () => void;
-}) {
-  const t = useT(serverSettings);
-  const tc = useT(common);
-  const form = useRef<HTMLFormElement>(null);
-  const candidates = transferCandidates(server);
-  const [picked, setPicked] = useState("");
-  // The first member until one is picked, or when the picked one has left.
-  const chosen =
-    candidates.find((member) => member.user_id === picked) ?? candidates[0];
-  const { errors, clear, clearField, fromError } = useFormErrors(form);
-  const transfer = useTransferServer(server.id);
-
-  const close = () => {
-    setPicked("");
-    clear();
-    onClose();
-  };
-
-  const onSubmit = async (event: FormEvent<HTMLFormElement>) => {
-    event.preventDefault();
-    if (!chosen || transfer.isPending) return;
-    if (
-      !(await confirmAction({
-        title: t("transfer.confirmTitle", {
-          server: server.name,
-          name: chosen.name,
-        }),
-        message: t("transfer.confirmMessage"),
-        confirmLabel: t("transfer.submit"),
-      }))
-    )
-      return;
-    transfer.mutate(chosen.user_id, { onSuccess: close, onError: fromError });
-  };
-
-  return (
-    <Modal open={open} onClose={close} title={t("transfer.title")}>
-      <form
-        ref={form}
-        onSubmit={(event) => void onSubmit(event)}
-        noValidate
-        className="settings-form"
-      >
-        <FormField
-          id="transfer-member"
-          label={t("transfer.member")}
-          error={errors.fields.user_id}
-        >
-          <Select
-            id="transfer-member"
-            value={chosen?.user_id ?? ""}
-            invalid={Boolean(errors.fields.user_id)}
-            onChange={(event) => {
-              setPicked(event.target.value);
-              clearField("user_id");
-            }}
-          >
-            {candidates.map((member) => (
-              <option key={member.user_id} value={member.user_id}>
-                {member.name}
-              </option>
-            ))}
-          </Select>
-        </FormField>
-        <FormError message={errors.form} reference={errors.reference} />
-        <div className="settings-dialog-actions">
-          <GhostButton onClick={close}>{tc("cancel")}</GhostButton>
-          <Button
-            type="submit"
-            variant="danger"
-            disabled={!chosen}
-            pending={transfer.isPending}
-            pendingLabel={t("transfer.pending")}
-          >
-            {t("transfer.submit")}
-          </Button>
-        </div>
-      </form>
-    </Modal>
   );
 }

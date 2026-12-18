@@ -8,6 +8,7 @@ import {
 
 import { validateDesktopSearch } from "./auth/desktopHandoff.ts";
 import { safeRedirect } from "./auth/redirect.ts";
+import { deletionDate } from "./auth/restore.ts";
 import { isOidcError, type OidcError } from "./auth/rules.ts";
 import { currentUserId, takeStamp } from "./auth/scope.ts";
 import { SECURITY_PATH } from "./auth/signInMethods.ts";
@@ -111,6 +112,10 @@ export type AuthSearch = {
   /** Which provider's sign-in found a deactivated account, so it can start
    * again with `restore` (GEL-287). */
   provider?: string;
+  /** When the account's scheduled deletion is carried out (RFC 3339): after
+   * deleting it here, or from a provider sign-in that found it waiting
+   * (GEL-291). */
+  until?: string;
 };
 
 /** A provider's id as the API names it (`oidc_providers.id`). */
@@ -140,6 +145,8 @@ export const validateAuthSearch = (
   if (isOidcError(search.oidc_error)) out.oidc_error = search.oidc_error;
   if (typeof search.provider === "string" && PROVIDER_ID.test(search.provider))
     out.provider = search.provider;
+  const until = deletionDate(search.until);
+  if (until && until.length <= 40) out.until = until;
   return out;
 };
 

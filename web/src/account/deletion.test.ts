@@ -86,22 +86,49 @@ describe("deleting the account", () => {
     vi.mocked(leaveVoice).mockImplementation(() => void order.push("voice"));
     const navigate = vi.fn(() => void order.push("navigate"));
 
-    await leaveAccount("deleted", { password: "secret" }, navigate);
+    await leaveAccount(
+      { end: "deleted", keepMessages: true },
+      { password: "secret" },
+      navigate,
+      "2027-01-01T12:00:00Z",
+    );
 
-    expect(endAccount).toHaveBeenCalledWith("deleted", { password: "secret" });
+    expect(endAccount).toHaveBeenCalledWith(
+      { end: "deleted", keepMessages: true },
+      { password: "secret" },
+    );
+    // Until then a sign-in restores the account (GEL-291).
     expect(navigate).toHaveBeenCalledWith({
       to: "/login",
-      search: { reason: "deleted" },
+      search: { reason: "deleted", until: "2027-01-01T12:00:00Z" },
     });
     expect(order).toEqual(["deleted", "voice", "navigate"]);
   });
 
+  it("says nothing of a date when the deletion was carried out at once", async () => {
+    const navigate = vi.fn();
+    await leaveAccount(
+      { end: "deleted", keepMessages: false },
+      { password: "secret" },
+      navigate,
+    );
+    expect(navigate).toHaveBeenCalledWith({
+      to: "/login",
+      search: { reason: "deleted" },
+    });
+  });
+
   it("deactivates the same way, and the sign-in page says so (GEL-287)", async () => {
     const navigate = vi.fn();
-    await leaveAccount("deactivated", { email: "lena@example.test" }, navigate);
-    expect(endAccount).toHaveBeenCalledWith("deactivated", {
-      email: "lena@example.test",
-    });
+    await leaveAccount(
+      { end: "deactivated" },
+      { email: "lena@example.test" },
+      navigate,
+    );
+    expect(endAccount).toHaveBeenCalledWith(
+      { end: "deactivated" },
+      { email: "lena@example.test" },
+    );
     expect(leaveVoice).toHaveBeenCalled();
     expect(navigate).toHaveBeenCalledWith({
       to: "/login",
@@ -115,7 +142,11 @@ describe("deleting the account", () => {
     );
     const navigate = vi.fn();
     await expect(
-      leaveAccount("deleted", { password: "nope" }, navigate),
+      leaveAccount(
+        { end: "deleted", keepMessages: true },
+        { password: "nope" },
+        navigate,
+      ),
     ).rejects.toMatchObject({ code: "validation_failed" });
     expect(leaveVoice).not.toHaveBeenCalled();
     expect(navigate).not.toHaveBeenCalled();

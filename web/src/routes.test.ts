@@ -178,6 +178,14 @@ describe("router", () => {
     });
   });
 
+  it("keeps the date a scheduled deletion is carried out, and only a date (GEL-291)", () => {
+    expect(
+      validateAuthSearch({ reason: "deleted", until: "2027-01-01T12:00:00Z" }),
+    ).toEqual({ reason: "deleted", until: "2027-01-01T12:00:00Z" });
+    expect(validateAuthSearch({ until: "bald" })).toEqual({});
+    expect(validateAuthSearch({ until: 1_798_800_000_000 })).toEqual({});
+  });
+
   it("keeps an invitation code and a sign-in's admission refusal", () => {
     expect(
       validateAuthSearch({

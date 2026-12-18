@@ -592,8 +592,20 @@ describe("session store", () => {
     });
     await login("ada@example.com", "password123");
 
-    await endAccount("deleted", { password: "password123" });
+    await endAccount(
+      { end: "deleted", keepMessages: false },
+      { password: "password123" },
+    );
     expect(calls).toContain("DELETE /api/me");
+    // The choice goes with every deletion; the API takes a missing one for
+    // "delete them too" (GEL-291).
+    const [, init] = vi
+      .mocked(fetch)
+      .mock.calls.find(([, sent]) => sent?.method === "DELETE")!;
+    expect(JSON.parse(String(init!.body))).toEqual({
+      password: "password123",
+      keep_messages: false,
+    });
     expect(useSession.getState()).toEqual({
       status: "anonymous",
       user: null,
@@ -617,7 +629,10 @@ describe("session store", () => {
     await login("ada@example.com", "password123");
 
     await expect(
-      endAccount("deleted", { password: "password123" }),
+      endAccount(
+        { end: "deleted", keepMessages: true },
+        { password: "password123" },
+      ),
     ).rejects.toMatchObject({
       code: "owns_servers",
       body: { servers: [{ id: "s1", name: "Wohnzimmer", member_count: 5 }] },
@@ -1010,7 +1025,7 @@ describe("password change across tabs", () => {
     const generation = scopeGeneration();
 
     await expect(
-      endAccount("deleted", { password: "nope" }),
+      endAccount({ end: "deleted", keepMessages: true }, { password: "nope" }),
     ).rejects.toMatchObject({
       code: "validation_failed",
     });
@@ -1026,7 +1041,10 @@ describe("password change across tabs", () => {
     });
     await login("ada@example.com", "password123");
 
-    await endAccount("deleted", { email: "ada@example.com" });
+    await endAccount(
+      { end: "deleted", keepMessages: true },
+      { email: "ada@example.com" },
+    );
     expect(JSON.parse(storage.get(FENCE)!)).toMatchObject({
       phase: "settled",
       userId: null,
@@ -1043,8 +1061,12 @@ describe("password change across tabs", () => {
     });
     await login("ada@example.com", "password123");
 
-    await endAccount("deactivated", { password: "password123" });
+    await endAccount({ end: "deactivated" }, { password: "password123" });
     expect(calls).toContain("POST /api/me/deactivate");
+    const [, init] = vi
+      .mocked(fetch)
+      .mock.calls.find(([url]) => String(url).endsWith("/me/deactivate"))!;
+    expect(JSON.parse(String(init!.body))).toEqual({ password: "password123" });
     expect(useSession.getState().status).toBe("anonymous");
     expect(getCsrfToken()).toBe("c8");
     expect(accountEndedHere()).toBe("deactivated");
@@ -1069,7 +1091,7 @@ describe("password change across tabs", () => {
     await login("ada@example.com", "password123");
 
     await expect(
-      endAccount("deactivated", { password: "password123" }),
+      endAccount({ end: "deactivated" }, { password: "password123" }),
     ).rejects.toMatchObject({ code: "owns_servers" });
     expect(useSession.getState().status).toBe("authenticated");
     expect(accountEndedHere()).toBeNull();

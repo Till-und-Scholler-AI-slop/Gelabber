@@ -144,7 +144,8 @@ import {
 } from "./serverSettingsSections.ts";
 import { PruneMembersDialog } from "./PruneMembers.tsx";
 import { RolesEditor } from "./ServerRoles.tsx";
-import { ServerSettingsPage, TransferDialog } from "./ServerSettingsPage.tsx";
+import { TransferDialog } from "../servers/TransferDialog.tsx";
+import { ServerSettingsPage } from "./ServerSettingsPage.tsx";
 
 const created_at = "2026-09-13T00:00:00Z";
 const role = (

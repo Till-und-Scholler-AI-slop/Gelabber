@@ -297,6 +297,19 @@ describe("api client", () => {
     },
   );
 
+  it("keeps peer_deleted, so a DM to a deleted account says why (GEL-291)", async () => {
+    install(() =>
+      jsonResponse(409, {
+        error: "peer_deleted",
+        message: "This account was deleted.",
+      }),
+    );
+    await expect(api("/dms/d1")).rejects.toMatchObject({
+      code: "peer_deleted",
+      status: 409,
+    });
+  });
+
   it("turns a fetch failure into a network ApiError", async () => {
     vi.stubGlobal(
       "fetch",

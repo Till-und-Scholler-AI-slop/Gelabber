@@ -275,3 +275,57 @@ describe("signing in to a deactivated account", () => {
     await expect.element(restoreDialog()).not.toBeInTheDocument();
   });
 });
+
+// GEL-291: an account whose deletion waits is refused the same way, with
+// the date; restoring it cancels the deletion.
+describe("signing in to an account scheduled for deletion", () => {
+  const deletionDialog = () =>
+    page.getByRole("dialog", { name: "Dein Konto wird gelöscht" });
+  const LEAD =
+    "Am 1. Januar 2027 wird es endgültig gelöscht. Stellst du es jetzt wieder her, ist alles wie vorher.";
+
+  it("names the date and restores it with the same password sign-in", async () => {
+    fixture.refusal = new ApiError(
+      "account_deactivated",
+      403,
+      "This account is scheduled for deletion.",
+      {},
+      null,
+      { error: "account_deactivated", until: "2027-01-01T12:00:00Z" },
+    );
+    await showLogin();
+    await submit();
+    await expect.element(deletionDialog().getByText(LEAD)).toBeVisible();
+    fixture.login.mockResolvedValue({ id: "u1" });
+
+    await userEvent.click(
+      deletionDialog().getByRole("button", { name: "Konto wiederherstellen" }),
+    );
+
+    expect(fixture.login.mock.calls[1]).toEqual([
+      "lena@example.org",
+      "geheimgeheim",
+      { restore: true },
+    ]);
+  });
+
+  it("names the date a provider sign-in came back with", async () => {
+    fixture.search = {
+      oidc_error: "account_deactivated",
+      provider: "google",
+      until: "2027-01-01T12:00:00Z",
+    };
+    fixture.startOidc.mockReturnValue(new Promise(() => {}));
+    await showLogin();
+    await expect.element(deletionDialog().getByText(LEAD)).toBeVisible();
+
+    await userEvent.click(
+      deletionDialog().getByRole("button", { name: "Konto wiederherstellen" }),
+    );
+    expect(fixture.startOidc).toHaveBeenCalledWith("google", {
+      purpose: "sign_in",
+      redirect: undefined,
+      restore: true,
+    });
+  });
+});

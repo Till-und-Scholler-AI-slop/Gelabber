@@ -6,6 +6,7 @@ import { isMuted } from "../messages/notifyLevel.ts";
 import type { ReadState } from "../messages/readState.ts";
 import { channelOrder } from "../servers/rows.ts";
 import type { Server, ServerDetail } from "../servers/types.ts";
+import { personName } from "./personName.ts";
 
 export type UnreadEntry = {
   channelId: string;
@@ -65,7 +66,12 @@ export function unreadGroups({
     const entries = dms.flatMap((dm) => {
       const row = unread.get(dm.id);
       return row?.server_id === null
-        ? [{ ...entry(row, dm.peer.name, "dm"), avatar: dm.peer.avatar_url }]
+        ? [
+            {
+              ...entry(row, personName(dm.peer), "dm"),
+              avatar: dm.peer.avatar_url,
+            },
+          ]
         : [];
     });
     if (entries.length > 0) groups.push({ server: null, entries });

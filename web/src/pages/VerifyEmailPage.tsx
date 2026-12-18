@@ -6,6 +6,7 @@ import { ApiError } from "../api/client.ts";
 import { afterSignIn } from "../auth/codeStep.ts";
 import { useLinkToken } from "../auth/mail.ts";
 import { takePendingRedirect } from "../auth/redirect.ts";
+import { deactivationOf, type Deactivation } from "../auth/restore.ts";
 import { fieldMessage } from "../auth/rules.ts";
 import { verifyEmail } from "../auth/session.ts";
 import { useFocusOnMount } from "../auth/useFocusOnMount.ts";
@@ -33,7 +34,9 @@ export function VerifyEmailPage() {
   // The password of a confirmation refused for a deactivated account
   // (GEL-287); the link still holds, and the same confirmation goes again
   // with `restore`.
-  const [deactivated, setDeactivated] = useState<string | null>(null);
+  const [deactivated, setDeactivated] = useState<
+    ({ password: string } & Deactivation) | null
+  >(null);
   const form = useRef<HTMLFormElement>(null);
   const { errors, clearField, setFields, fromError, cooldown } =
     useFormErrors(form);
@@ -49,8 +52,9 @@ export function VerifyEmailPage() {
       });
     },
     onError: (error, sent) => {
-      if (error instanceof ApiError && error.code === "account_deactivated") {
-        setDeactivated(sent.password);
+      const deactivation = deactivationOf(error);
+      if (deactivation) {
+        setDeactivated({ password: sent.password, ...deactivation });
         return;
       }
       setDeactivated(null);
@@ -108,7 +112,9 @@ export function VerifyEmailPage() {
       <RestoreAccountDialog
         refused={deactivated}
         pending={mutation.isPending}
-        onRestore={(sent) => mutation.mutate({ password: sent, restore: true })}
+        onRestore={(sent) =>
+          mutation.mutate({ password: sent.password, restore: true })
+        }
         onCancel={() => setDeactivated(null)}
       />
     </section>
