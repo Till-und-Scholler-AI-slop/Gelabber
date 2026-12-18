@@ -349,7 +349,7 @@ mod native {
         FOS_ALLOWMULTISELECT, FOS_FORCEFILESYSTEM, FOS_OVERWRITEPROMPT, FileOpenDialog,
         FileSaveDialog, IFileOpenDialog, IFileSaveDialog, IShellItem, SIGDN_FILESYSPATH,
     };
-    use windows::core::{HRESULT, HSTRING, PCWSTR};
+    use windows::core::{HSTRING, PCWSTR};
 
     use super::{Choice, Mode, Request};
 
@@ -369,7 +369,7 @@ mod native {
         unsafe { CoUninitialize() };
         match result {
             Ok(choice) => Some(choice),
-            Err(e) if e.code() == HRESULT::from_win32(ERROR_CANCELLED.0) => Some(Choice::Cancelled),
+            Err(e) if e.code() == ERROR_CANCELLED.to_hresult() => Some(Choice::Cancelled),
             Err(e) => {
                 tracing::warn!("file dialog: {e}");
                 None
