@@ -28,6 +28,7 @@ const row = (
   unread_count: number,
   membership_at = "2026-10-01T00:00:00Z",
 ): ReadState => ({
+  suppress_everyone: false,
   channel_id,
   server_id: "s",
   read_message_id: read_order === null ? null : `m${read_order}`,

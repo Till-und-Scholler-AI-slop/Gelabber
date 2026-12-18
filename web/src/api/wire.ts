@@ -103,7 +103,7 @@ export const isServer: Check<Server> = (value): value is Server =>
   textOrNull(value.timeout_until) &&
   textOrNull(value.waiting_until) &&
   isJoinsPauseOrNull(value.joins_pause) &&
-  absentOr(value.default_notify_level, isServerLevel);
+  isServerLevel(value.default_notify_level);
 
 const isCategory: Check<Category> = (value): value is Category =>
   record(value) &&
@@ -241,7 +241,7 @@ export const isReadState: Check<ReadState> = (value): value is ReadState =>
   absentOr((value as Fields).level, text) &&
   absentOr((value as Fields).muted, flag) &&
   absentOr((value as Fields).muted_until, textOrNull) &&
-  absentOr((value as Fields).suppress_everyone, flag);
+  flag((value as Fields).suppress_everyone);
 
 /** A page of messages with its whole rows; the others are reported and left
  *  out. */

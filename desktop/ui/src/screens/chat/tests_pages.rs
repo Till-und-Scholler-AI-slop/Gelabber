@@ -638,6 +638,7 @@ fn the_editors_emoji_button_opens_the_picker() {
                 "channel_id": ALLGEMEIN, "server_id": HOME, "read_message_id": null,
                 "read_at": null, "read_order": null,
                 "membership_at": "2026-11-01T00:00:00Z", "latest_order": null,
+                "suppress_everyone": false,
                 "unread_count": 0, "mention_count": 0,
             })));
         }
@@ -703,6 +704,7 @@ fn mark_unread_holds_the_lists_own_mark_read() {
                 "read_message_id": format!("00000000-0000-4000-8000-0000000001{read:02}"),
                 "read_at": "2026-11-05T17:00:00Z", "read_order": read,
                 "membership_at": "2026-01-01T00:00:00Z", "latest_order": 3,
+                "suppress_everyone": false,
                 "unread_count": 3 - read, "mention_count": 0,
             }))
         };
@@ -1136,6 +1138,7 @@ fn long_history_routes(
             "channel_id": ALLGEMEIN, "server_id": HOME,
             "read_message_id": id(30), "read_at": time(30), "read_order": 30,
             "membership_at": "2026-01-01T00:00:00Z", "latest_order": 120,
+            "suppress_everyone": false,
             "unread_count": 90, "mention_count": 0,
         }]))),
         _ => workspace(method, path),

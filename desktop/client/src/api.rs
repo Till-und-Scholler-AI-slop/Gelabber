@@ -2071,6 +2071,7 @@ mod tests {
         serde_json::json!({
             "id": id, "name": "Filmclub", "owner_id": Uuid::from_u128(9), "icon_url": null,
             "created_at": "2026-10-01T00:00:00Z", "role": "member",
+            "default_notify_level": "all",
             "permissions": [], "member_permissions": [], "blocked": false,
         })
         .to_string()

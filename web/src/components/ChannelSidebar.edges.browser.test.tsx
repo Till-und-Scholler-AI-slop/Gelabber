@@ -53,6 +53,7 @@ const channel = (id: string): Channel => ({
 });
 // 30 text channels, far more than the 300 px column holds.
 const long: ServerDetail = {
+  default_notify_level: "all",
   id: "s1",
   name: "Spieleabend",
   owner_id: "u1",

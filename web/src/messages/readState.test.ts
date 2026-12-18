@@ -89,6 +89,7 @@ describe("read eligibility and recovery", () => {
       latest_order: null,
       unread_count,
       mention_count: 0,
+      suppress_everyone: false,
     });
     response = () => json([row(1)]);
     await refreshChatWorkflows(client, stamp);
@@ -111,6 +112,7 @@ describe("read eligibility and recovery", () => {
       latest_order: null,
       unread_count,
       mention_count: 0,
+      suppress_everyone: false,
     });
     let resolve!: (r: Response) => void;
     response = () => json([row("a", 0), row("b", 0)]);

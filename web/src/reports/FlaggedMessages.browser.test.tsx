@@ -42,6 +42,7 @@ const flag = (id: string, overrides: Partial<Flag> = {}): Flag => ({
 });
 
 const server = (permissions: Permission[]): ServerDetail => ({
+  default_notify_level: "all",
   id: "s1",
   name: "Filmclub",
   owner_id: "lena",

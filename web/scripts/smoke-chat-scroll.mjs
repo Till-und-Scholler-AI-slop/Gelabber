@@ -92,6 +92,7 @@ const server = {
   timeout_until: null,
   waiting_until: null,
   joins_pause: null,
+  default_notify_level: "all",
 };
 const person = (userId, name) => ({ id: userId, name, avatar_url: null });
 /** A member as `GET /api/servers/{id}` lists them. */
@@ -159,6 +160,7 @@ const readRow = (fields) => ({
   level: "all",
   muted: false,
   muted_until: null,
+  suppress_everyone: false,
   ...fields,
 });
 const newest = all.slice(50);

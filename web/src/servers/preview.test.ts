@@ -79,6 +79,7 @@ const member = (user_id: string, rest: Partial<Member> = {}): Member => ({
 // Lena alone, "Intern" holds only #team, "Leer" is limited to Moderation
 // and empty, "Offen" is open and empty.
 const server: ServerDetail = {
+  default_notify_level: "all",
   id: "s1",
   name: "Wohnzimmer",
   owner_id: "lena",

@@ -35,6 +35,7 @@ const server = (
   permissions: Permission[],
   members = [member("lena", "Lena"), member("jonas", "Jonas")],
 ): ServerDetail => ({
+  default_notify_level: "all",
   id: "s1",
   name: "Spieleabend",
   owner_id: "lena",

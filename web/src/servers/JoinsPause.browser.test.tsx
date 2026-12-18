@@ -29,6 +29,7 @@ const created_at = "2026-12-01T00:00:00Z";
 
 // Lena moderates Jonas's server.
 const SERVER: ServerDetail = {
+  default_notify_level: "all",
   id: "s1",
   name: "Wohnzimmer",
   owner_id: "jonas",

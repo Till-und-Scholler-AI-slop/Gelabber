@@ -52,6 +52,7 @@ const role = (id: string, name: string, position: number): ServerRole => ({
 
 // Lena owns it; #team is Moderation's.
 const SERVER: ServerDetail = {
+  default_notify_level: "all",
   id: "s1",
   name: "Wohnzimmer",
   owner_id: "lena",

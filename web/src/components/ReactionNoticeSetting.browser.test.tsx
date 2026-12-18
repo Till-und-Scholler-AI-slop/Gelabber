@@ -9,6 +9,8 @@ import { ReactionNoticeSetting } from "./ReactionNoticeSetting.tsx";
 import "../pages/settings.css";
 
 const server = vi.hoisted(() => ({ api: vi.fn() }));
+/** The account's switches as the server keeps them before the change. */
+const STORED = { hide_content: false, reactions: "dms", live_notices: true };
 vi.mock("../api/client.ts", async (original) => ({
   ...(await original<typeof import("../api/client.ts")>()),
   api: server.api,
@@ -35,12 +37,14 @@ afterEach(() => {
 });
 
 // GEL-231: Settings › Notifications, "Reaktionen auf meine Nachrichten".
-// A server that does not know the choice yet reads as its default, and the
-// choice goes to the server with the account's other switch.
+// A new account starts at its default, and the choice goes to the server
+// with the account's other switch.
 it("starts at direct messages and saves another choice for the account", async () => {
   server.api.mockImplementation(
     async (_path: string, options?: { method?: string; body?: unknown }) =>
-      options?.method === "PUT" ? options.body : { hide_content: false },
+      options?.method === "PUT"
+        ? { ...STORED, ...(options.body as object) }
+        : STORED,
   );
   await render(
     <QueryClientProvider client={new QueryClient()}>

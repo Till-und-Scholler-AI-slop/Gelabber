@@ -758,10 +758,8 @@ pub struct Server {
     /// What every non-owner holds.
     pub member_permissions: Vec<Permission>,
     /// The level for members without their own setting for this server
-    /// (GEL-203); read it through [`Server::default_level`]. A v0.20
-    /// server sends none (`Option`: remove in v0.22).
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub default_notify_level: Option<NotificationLevel>,
+    /// (GEL-203).
+    pub default_notify_level: NotificationLevel,
     /// An operator blocked the server: it stays in the list, everything
     /// else answers `403 server_blocked`.
     pub blocked: bool,
@@ -865,13 +863,6 @@ impl Server {
 
     pub fn can(&self, permission: Permission) -> bool {
         self.permissions.contains(&permission)
-    }
-
-    /// The level members without their own setting for this server get
-    /// (GEL-203); "all" from a v0.20 server, which sends none (remove in
-    /// v0.22).
-    pub fn default_level(&self) -> NotificationLevel {
-        self.default_notify_level.unwrap_or_default()
     }
 
     /// Whether the caller sees and answers the flags of messages here
@@ -2171,9 +2162,7 @@ pub struct ReadState {
     #[serde(default)]
     pub muted_until: Option<Timestamp>,
     /// The flag of the channel's server setting (GEL-207): `@everyone` and
-    /// `@here` alone are no mention. Absent from an older server; left out
-    /// when off, as the recorded fixtures predate it.
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    /// `@here` alone are no mention.
     pub suppress_everyone: bool,
 }
 
@@ -2346,14 +2335,10 @@ pub struct NotificationSetting {
     /// A server's only (#616): push when someone starts a call there.
     pub voice: bool,
     /// A server's only (GEL-235): its Lives announced, or not, whatever
-    /// the level. `None`: no choice of its own, and what a server of the
-    /// previous minor sends, which has no such field.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    /// the level. `None`: no choice of its own.
     pub live: Option<bool>,
     /// A server's only (GEL-207): `@everyone` and `@here` alone are no
-    /// mention. Absent from an older server; left out when off, as the
-    /// recorded fixtures predate it.
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    /// mention.
     pub suppress_everyone: bool,
 }
 
@@ -2381,20 +2366,11 @@ pub struct NotificationSettingBody {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct NotificationPrivacy {
     pub hide_content: bool,
-    /// Who hears about reactions to the account's messages (GEL-231). A
-    /// server before v0.21 leaves it out: read as the default, and a PUT
-    /// there keeps nothing of it.
-    #[serde(default)]
+    /// Who hears about reactions to the account's messages (GEL-231).
     pub reactions: ReactionNotices,
     /// Lives are announced on servers without a choice of their own, at
-    /// the level "all" (GEL-235). A server before v0.21 leaves it out: on,
-    /// as there, and a PUT there keeps nothing of it.
-    #[serde(default = "live_notices_default")]
+    /// the level "all" (GEL-235).
     pub live_notices: bool,
-}
-
-fn live_notices_default() -> bool {
-    true
 }
 
 impl Default for NotificationPrivacy {

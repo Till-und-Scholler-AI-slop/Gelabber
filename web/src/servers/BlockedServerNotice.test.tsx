@@ -21,6 +21,7 @@ const server = (
   role: Server["role"],
   block: Measure | null = null,
 ): Server => ({
+  default_notify_level: "all",
   id: "s1",
   name: "Abendrunde",
   owner_id: role === "owner" ? "me" : "owner",

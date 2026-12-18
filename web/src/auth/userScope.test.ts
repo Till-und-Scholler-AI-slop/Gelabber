@@ -59,6 +59,7 @@ const secretDm: DirectMessage = {
 };
 
 const secretServer: Server = {
+  default_notify_level: "all",
   id: "srv-a",
   name: "secret-server-a",
   owner_id: ada.id,

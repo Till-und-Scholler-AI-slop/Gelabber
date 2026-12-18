@@ -143,7 +143,8 @@ fn a_menu_change_confirms_only_once_saved() {
                 "200 OK",
                 serde_json::json!({
                     "scope": "channel", "id": Uuid::from_u128(5), "level": null,
-                    "muted": true, "muted_until": null, "voice": false,
+                    "muted": true, "muted_until": null, "voice": false, "live": null,
+                    "suppress_everyone": false,
                 })
                 .to_string(),
             )
@@ -209,6 +210,7 @@ fn read_row(channel: u128, read: Option<i64>, joined: &str) -> serde_json::Value
         "read_message_id": read.map(|r| Uuid::from_u128(1000 + r as u128)),
         "read_at": "2026-12-17T10:00:00Z", "read_order": read,
         "membership_at": joined, "latest_order": 10,
+        "suppress_everyone": false,
         "unread_count": read.map_or(10, |r| 10 - r), "mention_count": 0,
     })
 }
@@ -372,6 +374,7 @@ fn a_blocked_server_is_marked_with_one_notice() {
             serde_json::from_value(serde_json::json!({
                 "id": server, "name": "Wohnzimmer", "owner_id": Uuid::from_u128(9),
                 "icon_url": null, "created_at": "2026-10-01T00:00:00Z", "role": "member",
+                "default_notify_level": "all",
                 "permissions": [], "blocked": false, "member_permissions": [],
             }))
             .unwrap(),
@@ -417,6 +420,7 @@ fn a_removal_notice_names_the_server() {
         serde_json::from_value(serde_json::json!({
             "id": Uuid::from_u128(id), "name": name, "owner_id": Uuid::from_u128(9),
             "icon_url": null, "created_at": "2026-10-01T00:00:00Z", "role": "member",
+            "default_notify_level": "all",
             "permissions": [], "blocked": false, "member_permissions": [],
         }))
         .unwrap()
@@ -575,6 +579,7 @@ fn listed(id: Uuid, name: &str) -> serde_json::Value {
     serde_json::json!({
         "id": id, "name": name, "owner_id": Uuid::from_u128(9),
         "icon_url": null, "created_at": "2026-10-01T00:00:00Z", "role": "member",
+        "default_notify_level": "all",
         "permissions": [], "blocked": false, "member_permissions": [],
     })
 }
@@ -981,6 +986,7 @@ fn a_role_order_is_in_the_detail_when_its_op_is_done() {
     let detail: ServerDetail = serde_json::from_value(serde_json::json!({
         "id": server, "name": "Filmclub", "owner_id": Uuid::from_u128(1), "icon_url": null,
         "created_at": "2026-10-01T00:00:00Z", "role": "owner",
+        "default_notify_level": "all",
         "permissions": [], "member_permissions": [], "blocked": false,
         "categories": [], "channels": [], "members": [],
         "roles": ([2u128, 3].map(|n| serde_json::json!({
@@ -1036,6 +1042,7 @@ fn a_duplicate_is_in_the_detail_below_its_source() {
     let detail: ServerDetail = serde_json::from_value(serde_json::json!({
         "id": server, "name": "Filmclub", "owner_id": Uuid::from_u128(1), "icon_url": null,
         "created_at": "2026-10-01T00:00:00Z", "role": "owner",
+        "default_notify_level": "all",
         "permissions": [], "member_permissions": [], "blocked": false,
         "categories": [], "channels": [], "members": [],
         "roles": ([2u128, 3].map(|n| serde_json::json!({
@@ -1092,6 +1099,7 @@ fn a_role_members_write_puts_the_holders_into_the_detail() {
     let detail: ServerDetail = serde_json::from_value(serde_json::json!({
         "id": server, "name": "Filmclub", "owner_id": Uuid::from_u128(1), "icon_url": null,
         "created_at": "2026-10-01T00:00:00Z", "role": "owner",
+        "default_notify_level": "all",
         "permissions": [], "member_permissions": [], "blocked": false,
         "categories": [], "channels": [],
         "members": [member(11, &[]), member(12, &[3]), member(13, &[2, 3])],
@@ -1736,6 +1744,7 @@ fn a_moderator_taking_the_seat_sends_no_leave_and_says_so() {
     let detail: ServerDetail = serde_json::from_value(serde_json::json!({
         "id": server, "name": "Filmclub", "owner_id": Uuid::from_u128(9), "icon_url": null,
         "created_at": "2026-10-01T00:00:00Z", "role": "member",
+        "default_notify_level": "all",
         "permissions": [], "member_permissions": [], "blocked": false,
         "categories": [], "members": [], "roles": [],
         "channels": [voice(sofa, "Sofa"), voice(kino, "Kino")],

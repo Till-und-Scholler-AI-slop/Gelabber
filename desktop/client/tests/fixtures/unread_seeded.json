@@ -11,7 +11,8 @@
     "mention_count": 0,
     "level": "all",
     "muted": false,
-    "muted_until": null
+    "muted_until": null,
+    "suppress_everyone": false
   },
   {
     "channel_id": "00000000-0000-4000-8000-000000000036",
@@ -25,7 +26,8 @@
     "mention_count": 0,
     "level": "all",
     "muted": false,
-    "muted_until": null
+    "muted_until": null,
+    "suppress_everyone": false
   },
   {
     "channel_id": "00000000-0000-4000-8000-000000000039",
@@ -39,7 +41,8 @@
     "mention_count": 0,
     "level": "all",
     "muted": false,
-    "muted_until": null
+    "muted_until": null,
+    "suppress_everyone": false
   },
   {
     "channel_id": "00000000-0000-4000-8000-000000000043",
@@ -53,7 +56,8 @@
     "mention_count": 0,
     "level": "all",
     "muted": false,
-    "muted_until": null
+    "muted_until": null,
+    "suppress_everyone": false
   },
   {
     "channel_id": "00000000-0000-4000-8000-000000000006",
@@ -67,6 +71,7 @@
     "mention_count": 0,
     "level": "all",
     "muted": false,
-    "muted_until": null
+    "muted_until": null,
+    "suppress_everyone": false
   }
 ]

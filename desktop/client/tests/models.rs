@@ -103,11 +103,9 @@ fn auth_and_account() {
     assert!(!mail.enabled);
     let themes: ThemeDocument = round_trip("themes");
     assert_eq!(themes.active, "dark");
-    // Recorded from a server before v0.21, without `reactions` (GEL-231)
-    // and `live_notices` (GEL-235): read as the defaults, "only in direct
-    // messages" and Lives on.
-    let privacy: NotificationPrivacy =
-        serde_json::from_value(fixture("notification_privacy")).unwrap();
+    // A new account hears of reactions only in direct messages (GEL-231),
+    // and of Lives (GEL-235).
+    let privacy: NotificationPrivacy = round_trip("notification_privacy");
     assert_eq!(
         privacy,
         NotificationPrivacy {
@@ -378,24 +376,26 @@ fn a_wait_and_a_pause_read_from_the_server() {
     assert!(paused.dms);
 }
 
-/// GEL-203: a server names its default notification level, which a v0.20
-/// server does not: there everyone without a setting of their own gets
-/// every message. An update sends only the level.
+/// GEL-203: a server names its default notification level. An update sends
+/// only the level.
 #[test]
 fn a_server_names_its_default_notification_level() {
     let mut detail = fixture("server_wohnzimmer");
     let old: ServerDetail = serde_json::from_value(detail.clone()).unwrap();
-    assert_eq!(old.server.default_level(), NotificationLevel::All);
+    assert_eq!(old.server.default_notify_level, NotificationLevel::All);
     detail["default_notify_level"] = "mentions".into();
     let new: ServerDetail = serde_json::from_value(detail.clone()).unwrap();
-    assert_eq!(new.server.default_level(), NotificationLevel::Mentions);
+    assert_eq!(new.server.default_notify_level, NotificationLevel::Mentions);
     assert_eq!(serde_json::to_value(&new).unwrap(), detail);
     let mut servers = fixture("servers");
     servers[0]["default_notify_level"] = "all".into();
     servers[1]["default_notify_level"] = "mentions".into();
     let servers: Vec<Server> = serde_json::from_value(servers).unwrap();
     assert_eq!(
-        (servers[0].default_level(), servers[1].default_level()),
+        (
+            servers[0].default_notify_level,
+            servers[1].default_notify_level
+        ),
         (NotificationLevel::All, NotificationLevel::Mentions)
     );
     let patch = ServerPatch {
@@ -500,8 +500,8 @@ fn read_state_and_notifications() {
         serde_json::to_value(&body).unwrap(),
         serde_json::json!({"level": null, "muted": false})
     );
-    // GEL-235: recorded without `live`, a server's row has no choice of
-    // its own; a server's own choice and a change of it are named.
+    // GEL-235: `live: null` is no choice of its own; a server's own choice
+    // and a change of it are named.
     assert_eq!(setting.live, None);
     assert!(
         round_trip::<Vec<NotificationSetting>>("ns_list")
@@ -523,8 +523,8 @@ fn read_state_and_notifications() {
         serde_json::to_value(&live).unwrap(),
         serde_json::json!({"level": null, "muted": false, "live": true})
     );
-    // GEL-207: an older server sends no `suppress_everyone`; the switch
-    // goes out only when it is turned.
+    // GEL-207: `suppress_everyone` is off until turned on; the switch goes
+    // out only when it is turned.
     assert!(!setting.suppress_everyone);
     let mut server = fixture("ns_set");
     server["scope"] = "server".into();

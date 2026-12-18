@@ -133,6 +133,7 @@ const moderation = role("r-mod", "Moderation", 0, "blue", [
 ]);
 const regulars = role("r-reg", "Stammgäste", 1, "green");
 const server: ServerDetail = {
+  default_notify_level: "all",
   id: "s1",
   name: "Spieleabend",
   owner_id: "lena",

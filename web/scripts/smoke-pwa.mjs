@@ -134,7 +134,7 @@ async function contextFor(
             : path === "/api/friends"
               ? { friends: [], incoming: [], outgoing: [] }
               : path === "/api/notification-privacy"
-                ? { hide_content: false }
+                ? { hide_content: false, reactions: "dms", live_notices: true }
                 : path === "/api/me/themes"
                   ? themes
                   : path === "/api/me/operator-messages"

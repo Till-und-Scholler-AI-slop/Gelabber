@@ -41,6 +41,7 @@ const NAMES = [
 
 function server(count: number): ServerDetail {
   return {
+    default_notify_level: "all",
     id: "s1",
     name: "Wohnzimmer",
     owner_id: "lena",

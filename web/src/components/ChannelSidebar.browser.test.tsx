@@ -88,6 +88,7 @@ const channel = (
   role_ids: [],
 });
 const server: ServerDetail = {
+  default_notify_level: "all",
   id: "s1",
   name: "Spieleabend",
   owner_id: "u1",

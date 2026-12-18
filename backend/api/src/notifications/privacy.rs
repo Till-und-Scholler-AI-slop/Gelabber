@@ -4,9 +4,9 @@
 //! `reactions` (GEL-231) is where the account hears of reactions to its own
 //! messages. With `live_notices` off (GEL-235) a Live is announced only in
 //! servers whose setting asks for it (`settings::Setting::live`). A `PUT`
-//! changes only the switches it names: clients of v0.20 send only
-//! `hide_content`. A change goes to the account's other sockets (`ns`), which
-//! fetch again.
+//! changes only the switches it names: the web client sends only the one it
+//! changes. A change goes to the account's other sockets (`ns`), which fetch
+//! again.
 
 use axum::{Router, extract::State, response::Json, routing::get};
 use serde::{Deserialize, Serialize};

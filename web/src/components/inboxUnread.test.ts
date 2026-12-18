@@ -23,9 +23,11 @@ const row = (
   latest_order: unread_count,
   unread_count,
   mention_count: 0,
+  suppress_everyone: false,
   ...more,
 });
 const server = (id: string, name: string): Server => ({
+  default_notify_level: "all",
   id,
   name,
   owner_id: "ada",

@@ -1160,6 +1160,7 @@ mod tests {
                 "server_id": crate::app::testkit::HOME,
                 "read_message_id": null, "read_at": null, "read_order": 0,
                 "membership_at": "2026-01-01T00:00:00Z", "latest_order": 3,
+                "suppress_everyone": false,
                 "unread_count": 3, "mention_count": 0, "level": "all",
                 "muted": false, "muted_until": null
             }]))),

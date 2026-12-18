@@ -41,6 +41,7 @@ const history = [
   message(3, "Dritte"),
 ];
 const read = (order: number): ReadState => ({
+  suppress_everyone: false,
   channel_id: "c1",
   server_id: "s1",
   read_message_id: `m${order}`,
@@ -53,6 +54,7 @@ const read = (order: number): ReadState => ({
 });
 
 const spieleabend: Server = {
+  default_notify_level: "all",
   id: "s1",
   name: "Spieleabend",
   owner_id: "u2",

@@ -23,6 +23,7 @@ import {
 const MINUTE = 60_000;
 
 const server: ServerDetail = {
+  default_notify_level: "all",
   id: "srv",
   name: "Runde",
   owner_id: "owner",

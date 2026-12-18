@@ -38,40 +38,17 @@ export type NotificationPrivacy = {
 /** A change: a field left out stays as the server has it. */
 export type NotificationPrivacyChange = Partial<NotificationPrivacy>;
 
-/** The answer of `GET` and `PUT`. */
-type PrivacyAnswer = {
-  hide_content: boolean;
-  reactions?: unknown;
-  live_notices?: unknown;
-};
-
-/** A server before v0.21 answers without `reactions` and `live_notices`:
- * its notices are those of the defaults, direct messages and Lives on
- * (remove in v0.22). */
-function privacyOf(answer: PrivacyAnswer): NotificationPrivacy {
-  const { reactions } = answer;
-  return {
-    hide_content: answer.hide_content,
-    reactions: reactions === "off" || reactions === "all" ? reactions : "dms",
-    live_notices: answer.live_notices !== false,
-  };
-}
-
 export const privacyKey = (stamp: ScopeStamp) =>
   ["user", stamp.userId, stamp.generation, "notification-privacy"] as const;
 
-export const getNotificationPrivacy = async (signal?: AbortSignal) =>
-  privacyOf(await api<PrivacyAnswer>("/notification-privacy", { signal }));
+export const getNotificationPrivacy = (signal?: AbortSignal) =>
+  api<NotificationPrivacy>("/notification-privacy", { signal });
 
-export const putNotificationPrivacy = async (
-  change: NotificationPrivacyChange,
-) =>
-  privacyOf(
-    await api<PrivacyAnswer>("/notification-privacy", {
-      method: "PUT",
-      body: change,
-    }),
-  );
+export const putNotificationPrivacy = (change: NotificationPrivacyChange) =>
+  api<NotificationPrivacy>("/notification-privacy", {
+    method: "PUT",
+    body: change,
+  });
 
 export function useNotificationPrivacy() {
   const userId = useUserId();

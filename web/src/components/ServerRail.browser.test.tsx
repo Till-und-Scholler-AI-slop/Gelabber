@@ -125,6 +125,7 @@ import { WorkspaceDrawer } from "./WorkspaceNavigation.tsx";
 
 const created_at = "2026-11-23T00:00:00Z";
 const server = (id: string, name: string): Server => ({
+  default_notify_level: "all",
   id,
   name,
   owner_id: "ada",
@@ -870,6 +871,7 @@ describe("the rail's DM button with requests waiting", () => {
 
 describe("the direct messages' menu", () => {
   const unread = (count: number): ReadState => ({
+    suppress_everyone: false,
     channel_id: "d1",
     server_id: null,
     read_message_id: null,

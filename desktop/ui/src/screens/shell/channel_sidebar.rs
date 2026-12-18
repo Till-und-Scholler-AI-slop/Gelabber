@@ -1625,6 +1625,7 @@ mod tests {
         serde_json::from_value(serde_json::json!({
             "id": id('a', 0), "name": "Wohnzimmer", "owner_id": id('d', 1), "icon_url": null,
             "created_at": "2026-01-01T00:00:00Z", "role": "owner",
+            "default_notify_level": "all",
             "permissions": [], "blocked": false, "member_permissions": [],
             "roles": [], "categories": categories, "channels": channels, "members": []
         }))
@@ -1988,18 +1989,21 @@ mod tests {
                 "channel_id": "00000000-0000-4000-8000-0000000000c4", "server_id": HOME,
                 "read_message_id": null, "read_at": null, "read_order": null,
                 "membership_at": "2026-01-01T00:00:00Z", "latest_order": null,
+                "suppress_everyone": false,
                 "unread_count": 0, "mention_count": 0, "level": "all",
                 "muted": true, "muted_until": null
             }, {
                 "channel_id": "00000000-0000-4000-8000-0000000000c2", "server_id": HOME,
                 "read_message_id": null, "read_at": null, "read_order": null,
                 "membership_at": "2026-01-01T00:00:00Z", "latest_order": null,
+                "suppress_everyone": false,
                 "unread_count": 0, "mention_count": 0, "level": "all",
                 "muted": true, "muted_until": null
             }]))),
             ("GET", "/notification-settings") => Some(Reply::json(json!([{
                 "scope": "channel", "id": SPIELE, "level": "none",
-                "muted": false, "muted_until": null, "voice": false
+                "muted": false, "muted_until": null, "voice": false, "live": null,
+                "suppress_everyone": false
             }]))),
             _ => workspace(method, path),
         });
@@ -2071,6 +2075,7 @@ mod tests {
                 "channel_id": SPIELE, "server_id": HOME, "read_message_id": null,
                 "read_at": null, "read_order": null,
                 "membership_at": "2026-01-01T00:00:00Z", "latest_order": 5,
+                "suppress_everyone": false,
                 "unread_count": 1, "mention_count": 1
             }]))),
             _ => workspace(method, path),
@@ -2108,6 +2113,7 @@ mod tests {
                 "channel_id": MUSIK, "server_id": HOME, "read_message_id": null,
                 "read_at": null, "read_order": null,
                 "membership_at": "2026-01-01T00:00:00Z", "latest_order": 5,
+                "suppress_everyone": false,
                 "unread_count": 3, "mention_count": 3
             }]))),
             _ => workspace(method, path),
@@ -2156,6 +2162,7 @@ mod tests {
                         "channel_id": id(n), "server_id": HOME, "read_message_id": null,
                         "read_at": null, "read_order": null,
                         "membership_at": "2026-01-01T00:00:00Z", "latest_order": 5,
+                        "suppress_everyone": false,
                         "unread_count": 1, "mention_count": mentions
                     })
                 };

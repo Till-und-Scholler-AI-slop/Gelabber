@@ -4,5 +4,7 @@
   "level": "mentions",
   "muted": true,
   "muted_until": "2030-01-01T00:00:43.000001Z",
-  "voice": false
+  "voice": false,
+  "live": null,
+  "suppress_everyone": false
 }

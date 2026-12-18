@@ -62,9 +62,8 @@ export type Server = {
    * (`activeJoinsPause`). */
   joins_pause: JoinsPause | null;
   /** What members without their own setting for this server get (GEL-203):
-   * push, badges and pop-ups follow it. Absent from a server before v0.21,
-   * which read as "all" (remove in v0.22). */
-  default_notify_level?: ServerNotifyLevel;
+   * push, badges and pop-ups follow it. */
+  default_notify_level: ServerNotifyLevel;
 };
 
 /** The levels a server's default can take (GEL-203). */

@@ -8,6 +8,7 @@ const created_at = "2026-09-13T00:00:00Z";
 const member = (user_id: string, name: string) =>
   ({ user_id, name, avatar_url: null }) as Member;
 const server = (id: string, name: string, members: Member[]): ServerDetail => ({
+  default_notify_level: "all",
   id,
   name,
   owner_id: "me",

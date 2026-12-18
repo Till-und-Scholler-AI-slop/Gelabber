@@ -22,6 +22,7 @@ const member = (user_id: string, name: string): Member => ({
   role_ids: [],
 });
 const SERVER: ServerDetail = {
+  default_notify_level: "all",
   id: "s1",
   name: "Wohnzimmer",
   owner_id: "lena",

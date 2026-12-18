@@ -75,6 +75,7 @@ const spiele: Channel = {
 const moderation = role("r-mod", "Moderation", 0, ["moderate_members"]);
 const regulars = role("r-reg", "Stammgäste", 1);
 const listItem: Server = {
+  default_notify_level: "all",
   id: "s1",
   name: "Spieleabend",
   owner_id: "lena",

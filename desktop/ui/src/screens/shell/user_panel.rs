@@ -618,24 +618,6 @@ fn mode_ids(asking: Option<PresenceMode>, durations: &[ModeDuration]) -> Vec<Id>
     ids
 }
 
-/// How long a mode can last on a server of `version`: the lengths a mute
-/// offers (GEL-199). A v0.20 server, or one that has not named its version
-/// yet, refuses all but 1 h, 8 h, 24 h and until changed.
-fn mode_durations(version: Option<&str>) -> &'static [ModeDuration] {
-    const BEFORE_V0_21: [ModeDuration; 4] = [
-        ModeDuration::Hour,
-        ModeDuration::EightHours,
-        ModeDuration::Day,
-        ModeDuration::Forever,
-    ];
-    // Serves v0.20 servers; remove in v0.22.
-    if version.is_some_and(|v| gelabber_client::version::at_least(v, 0, 21)) {
-        &ModeDuration::ALL
-    } else {
-        &BEFORE_V0_21
-    }
-}
-
 fn mode_name(mode: PresenceMode) -> &'static str {
     match mode {
         PresenceMode::Auto => shell::presence_mode_auto(),
@@ -1069,7 +1051,8 @@ fn account_popover(
         entries.update.as_ref(),
         &entries.others,
     );
-    let durations = mode_durations(app.client.http().server_version().as_deref());
+    // How long a mode can last: the lengths a mute offers (GEL-199).
+    let durations: &[ModeDuration] = &ModeDuration::ALL;
     let mut ids = mode_ids(draft.asking, durations);
     ids.extend(
         items
@@ -2045,11 +2028,10 @@ mod tests {
         assert_eq!(checked, Some(egui::accesskit::Toggled::True));
     }
 
-    /// GEL-199: a mode offers what a mute does, in its words; a v0.20
-    /// server, or one that has not named its version, only its own four.
+    /// GEL-199: a mode offers what a mute does, in its words.
     #[test]
     fn a_mode_lasts_as_long_as_a_mute() {
-        let names: Vec<&str> = super::mode_durations(Some("0.21.0"))
+        let names: Vec<&str> = gelabber_client::ModeDuration::ALL
             .iter()
             .map(|d| super::super::overlays::notify::duration_name(*d))
             .collect();
@@ -2067,17 +2049,6 @@ mod tests {
             .map(|(.., m)| *m)
             .collect();
         assert_eq!(minutes, mute_minutes);
-        for old in [Some("0.20.3"), None] {
-            assert_eq!(
-                super::mode_durations(old),
-                [
-                    gelabber_client::ModeDuration::Hour,
-                    gelabber_client::ModeDuration::EightHours,
-                    gelabber_client::ModeDuration::Day,
-                    gelabber_client::ModeDuration::Forever
-                ]
-            );
-        }
     }
 
     /// GEL-199: the bar says until when a mode lasts.
