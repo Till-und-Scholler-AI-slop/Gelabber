@@ -64,7 +64,7 @@ jobs:
   libwebrtc-linux:
     name: libwebrtc (Linux x64)
     if: inputs.prebuilt_run == ''
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     # GitHub's limit: the build plus the renewal of the notices after it.
     timeout-minutes: 360
     # Read-only like every job here: the build runs gclient hooks and other
@@ -191,7 +191,7 @@ jobs:
   libwebrtc-windows:
     name: libwebrtc (Windows x64)
     if: inputs.prebuilt_run == ''
-    runs-on: windows-2022
+    runs-on: windows-2025
     timeout-minutes: 330
     # Read-only like every job here: the build runs gclient hooks and other
     # fetched code, so libwebrtc-store.yml stores a new package in a job of its own.
@@ -294,7 +294,7 @@ jobs:
     name: Native core (Linux x64)
     needs: libwebrtc-linux
     if: inputs.prebuilt_run == ''
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     timeout-minutes: 60
     env:
       GELABBER_LIBWEBRTC_DIR: /mnt/libwebrtc-package
@@ -624,7 +624,7 @@ jobs:
   notices:
     name: Third-party notices
     if: inputs.prebuilt_run == ''
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     timeout-minutes: 15
     steps:
       - name: Checkout
@@ -681,7 +681,7 @@ jobs:
     name: Native core and app (Windows x64)
     needs: libwebrtc-windows
     if: inputs.prebuilt_run == ''
-    runs-on: windows-2022
+    runs-on: windows-2025
     timeout-minutes: 120
     defaults:
       run:
@@ -882,7 +882,7 @@ jobs:
         timeout-minutes: 5
         run: ./desktop/packaging/native/windows/authenticode.ps1 sign "$env:GELABBER_INSTALLER_STAGE\gelabber.exe" "$env:GELABBER_INSTALLER_STAGE\uninstall.exe"
 
-      # The native app's installer from its own NSIS script; NSIS of the image.
+      # The native app's installer from its own NSIS script (build-installer.ps1 gets NSIS).
       # Unsigned only where nothing is signed: for a release or its candidate.
       - name: Native installer
         id: native-installer
@@ -1038,7 +1038,7 @@ jobs:
   app-tests-windows:
     name: Platform tests of the app (Windows x64)
     if: inputs.prebuilt_run == '' && inputs.release_tag == ''
-    runs-on: windows-2022
+    runs-on: windows-2025
     timeout-minutes: 45
     defaults:
       run:
@@ -1123,7 +1123,7 @@ jobs:
   prebuilt:
     name: Sign the release's prebuilt apps
     if: inputs.prebuilt_run != ''
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     timeout-minutes: 15
     permissions:
       actions: read

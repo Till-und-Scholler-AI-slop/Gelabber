@@ -25,7 +25,7 @@ jobs:
   candidate:
     name: Packages of the release's pull request
     if: github.event_name != 'release' || startsWith(github.event.release.tag_name, 'v')
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     timeout-minutes: 5
     permissions:
       actions: read
@@ -92,7 +92,7 @@ jobs:
   release-asset:
     name: Attach the Linux app to the release
     needs: build
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     timeout-minutes: 15
     permissions:
       contents: write
@@ -113,7 +113,7 @@ jobs:
   release-asset-windows:
     name: Attach the Windows app to the release
     needs: build
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     timeout-minutes: 15
     permissions:
       contents: write
@@ -164,7 +164,7 @@ jobs:
   mark-latest:
     name: Make the release Latest
     needs: [release-asset, release-asset-windows, arch-repo]
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     timeout-minutes: 5
     permissions:
       contents: write
@@ -193,7 +193,7 @@ jobs:
     name: Prepare the pacman repository
     if: vars.ARCH_REPO_PUBLISH == 'true'
     needs: [arch-repo, release-asset]
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     timeout-minutes: 15
     outputs:
       artifact: ${{ steps.name.outputs.artifact }}
@@ -217,7 +217,7 @@ jobs:
     name: Publish the pacman repository
     if: vars.ARCH_REPO_PUBLISH == 'true'
     needs: [arch-repo-pages, release-asset]
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     timeout-minutes: 15
     permissions:
       pages: write
