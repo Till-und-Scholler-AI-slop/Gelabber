@@ -78,6 +78,10 @@ updates:
       # (docs/v0.4-mediasoup-migration.md); goes with cargo's mediasoup* rule.
       - dependency-name: mediasoup-client
         update-types: [version-update:semver-major]
+      # Playwright 1.66 (Chromium 160) fails the Chromium fault suites of the
+      # Extended E2E; 1.65 passes them (GEL-648).
+      - dependency-name: playwright
+        versions: [">= 1.66"]
 
   # The deployment tests' PyYAML, pinned with hashes (GEL-403).
   - package-ecosystem: pip
