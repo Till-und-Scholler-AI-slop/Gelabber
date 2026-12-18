@@ -55,7 +55,7 @@ describe("Konto anlegen on the name step", () => {
       ticket: TOKEN,
       redirect: "/invite/abc123",
     });
-    expect(await completeNameStep(TOKEN, "Lena", "lena")).toEqual({
+    expect(await completeNameStep(TOKEN, "Lena", "lena", CONSENT)).toEqual({
       kind: "signed_in",
       href: `/sign-in/code?redirect=%2Finvite%2Fabc123#ticket=${TOKEN}`,
     });
