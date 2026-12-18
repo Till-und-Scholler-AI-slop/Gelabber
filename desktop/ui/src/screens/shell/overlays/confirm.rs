@@ -85,6 +85,13 @@ pub enum ConfirmAction {
     Logout {
         dont_ask: Option<bool>,
     },
+    /// Another account of this instance, or the sign-in of one more
+    /// (GEL-281), where that ends a call or an edit.
+    SwitchAccount {
+        change: crate::app::AccountChange,
+    },
+    /// Every account of this instance signed out (GEL-281).
+    SignOutAll,
     /// Ends a friendship (#563); the conversation stays.
     RemoveFriend {
         user: Uuid,
@@ -223,6 +230,28 @@ impl Question {
             ConfirmAction::Logout {
                 dont_ask: lost.is_empty().then_some(false),
             },
+        )
+    }
+
+    /// "Konto wechseln?" with what the switch ends, one sentence each.
+    pub fn switch_account(change: crate::app::AccountChange, lost: &[&str]) -> Self {
+        Self {
+            title: shell::accounts_switch_title().into(),
+            message: Some(lost.join(" ")),
+            label: shell::accounts_switch_confirm().into(),
+            neutral: true,
+            action: ConfirmAction::SwitchAccount { change },
+        }
+    }
+
+    /// "Von allen Konten abmelden?" with what would be lost.
+    pub fn sign_out_all(lost: &[&str]) -> Self {
+        let message = (!lost.is_empty()).then(|| lost.join(" "));
+        Self::danger(
+            shell::accounts_sign_out_all_title(),
+            message.as_deref(),
+            shell::accounts_sign_out_all_confirm(),
+            ConfirmAction::SignOutAll,
         )
     }
 
@@ -714,6 +743,8 @@ fn run(ctx: &egui::Context, app: &mut AppCtx, action: &ConfirmAction) {
             }
             crate::screens::shell::user_panel::sign_out(app);
         }
+        ConfirmAction::SwitchAccount { change } => crate::app::change_account(ctx, change),
+        ConfirmAction::SignOutAll => crate::screens::shell::user_panel::sign_out_all(app),
         ConfirmAction::RemoveFriend { user } => app
             .client
             .friend_action(gelabber_client::FriendAction::Remove, user),

@@ -73,6 +73,18 @@ crate::strings! {
     /// The desktop app's own menu item: back to the instance setup.
     user_panel_switch_server = "Instanz wechseln …" | "Switch instance…";
 
+    /// Several accounts of one instance signed in at once (GEL-281).
+    accounts_switch = "Konto wechseln" | "Switch account";
+    accounts_add = "Konto hinzufügen" | "Add account";
+    accounts_full = "Höchstens 5 Konten" | "At most 5 accounts";
+    accounts_sign_out_all = "Von allen Konten abmelden" | "Sign out of all accounts";
+    accounts_switch_title = "Konto wechseln?" | "Switch account?";
+    accounts_switch_confirm = "Wechseln" | "Switch";
+    accounts_sign_out_all_title = "Von allen Konten abmelden?" | "Sign out of all accounts?";
+    accounts_sign_out_all_confirm = "Alle abmelden" | "Sign out of all";
+    accounts_signed_in = "Angemeldete Konten" | "Signed-in accounts";
+    accounts_gone = "Das Konto ist nicht mehr angemeldet." | "That account is no longer signed in.";
+
     row_menu_not_saved = "Nicht gespeichert." | "Not saved.";
     row_menu_mark_read = "Als gelesen markieren" | "Mark as read";
     row_menu_mark_all_dms_read = "Alle Direktnachrichten als gelesen markieren"
@@ -291,6 +303,15 @@ pub fn user_panel_operator_open(count: i64) -> String {
     match get() {
         Locale::De => format!("Betrieb ({count} offen)"),
         Locale::En => format!("Operations ({count} open)"),
+    }
+}
+
+/// "Weiter als Lena": a signed-in account on the sign-in page (web
+/// `accounts.continueAs`, GEL-281).
+pub fn accounts_continue_as(name: &str) -> String {
+    match get() {
+        Locale::De => format!("Weiter als {name}"),
+        Locale::En => format!("Continue as {name}"),
     }
 }
 

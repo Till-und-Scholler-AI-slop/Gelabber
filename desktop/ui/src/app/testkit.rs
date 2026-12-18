@@ -465,6 +465,14 @@ impl FakeApi {
 thread_local! {
     /// The query of the request a route answers.
     static QUERY: std::cell::RefCell<String> = const { std::cell::RefCell::new(String::new()) };
+    /// The session cookie of the request a route answers.
+    static SESSION: std::cell::RefCell<Option<String>> = const { std::cell::RefCell::new(None) };
+}
+
+/// The `gelabber_session` cookie the request being answered carried, for
+/// a route of [`FakeApi::start`]: which account asks (GEL-281).
+pub fn sent_session() -> Option<String> {
+    SESSION.with(|s| s.borrow().clone())
 }
 
 /// The query of the request being answered, for a route of
@@ -500,6 +508,7 @@ fn serve(
         let _answering = (!upgrade).then(|| Answering::new(answering));
         let mut length = 0;
         let mut websocket_key = None;
+        let mut session = None;
         loop {
             let mut header = String::new();
             if reader.read_line(&mut header).unwrap_or(0) == 0 {
@@ -514,6 +523,11 @@ fn serve(
                     length = value.trim().parse().unwrap_or(0);
                 } else if name.eq_ignore_ascii_case("sec-websocket-key") {
                     websocket_key = Some(value.trim().to_owned());
+                } else if name.eq_ignore_ascii_case("cookie") {
+                    session = value
+                        .split(';')
+                        .find_map(|kv| kv.trim().strip_prefix("gelabber_session="))
+                        .map(str::to_owned);
                 }
             }
         }
@@ -530,6 +544,7 @@ fn serve(
         let path = path.strip_prefix("/api").unwrap_or(&path).to_owned();
         log.lock().push(format!("{method} {path}"));
         QUERY.with(|q| *q.borrow_mut() = target.split_once('?').map_or("", |(_, q)| q).to_owned());
+        SESSION.with(|s| *s.borrow_mut() = session);
         let reply =
             route(&method, &path, &body).unwrap_or_else(|| default(&method, &path, signed_in));
         // The route ran (a test may read what it kept); only the answer is late.

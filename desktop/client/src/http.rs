@@ -616,6 +616,12 @@ impl Http {
         );
     }
 
+    /// Takes the session cookie out of the jar; the server is not told.
+    pub fn clear_session_cookie(&self) {
+        self.jar
+            .add_cookie_str("gelabber_session=; Path=/; Max-Age=0", &self.base); // i18n-ok
+    }
+
     /// Whether the jar holds a session cookie (not whether it is valid).
     pub fn has_session_cookie(&self) -> bool {
         self.cookie_header()
@@ -951,8 +957,7 @@ impl Http {
         let held = {
             let mut held = self.held.write();
             if let Some(cookie) = self.session_cookie() {
-                self.jar
-                    .add_cookie_str("gelabber_session=; Path=/; Max-Age=0", &self.base); // i18n-ok
+                self.clear_session_cookie();
                 *held = Some(HeldSignOut { cookie });
             }
             held.clone()

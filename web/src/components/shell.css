@@ -307,3 +307,13 @@
   font: 600 12px / 1.4 var(--lr-font);
   text-align: center;
 }
+
+/* "Konto wechseln" (AccountSwitcher, GEL-281): the account in use stands
+   out like a chosen row. */
+.account-switch[aria-checked="true"] {
+  background: var(--lr-selected);
+}
+.account-switch .shell-menu-label > * {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}

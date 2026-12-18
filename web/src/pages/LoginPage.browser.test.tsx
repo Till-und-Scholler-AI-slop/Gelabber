@@ -10,6 +10,8 @@ const fixture = vi.hoisted(() => ({
   login: vi.fn(),
   startOidc: vi.fn(),
   navigate: vi.fn(() => Promise.resolve()),
+  accounts: [] as Record<string, unknown>[],
+  switched: [] as string[],
 }));
 vi.mock("@tanstack/react-router", () => ({
   useSearch: () => fixture.search,
@@ -22,6 +24,12 @@ vi.mock("../auth/session.ts", async (original) => ({
   ...(await original<typeof import("../auth/session.ts")>()),
   login: fixture.login,
   startOidc: fixture.startOidc,
+  switchAccount: async (id: string) => {
+    fixture.switched.push(id);
+  },
+}));
+vi.mock("../auth/accounts.ts", () => ({
+  useAccounts: () => ({ data: { accounts: fixture.accounts, max: 5 } }),
 }));
 
 import { ApiError } from "../api/client.ts";
@@ -71,6 +79,49 @@ beforeEach(() => {
   });
   fixture.startOidc.mockReset();
   fixture.navigate.mockClear();
+  fixture.accounts = [];
+  fixture.switched = [];
+});
+
+// GEL-281: an account still signed in here is one click away, no password.
+it("continues as an account still signed in on this browser", async () => {
+  fixture.accounts = [
+    {
+      id: "u2",
+      name: "Verein",
+      username: "verein",
+      avatar_url: null,
+      avatar_decoration: null,
+      accent_color: null,
+      current: false,
+      push: false,
+    },
+  ];
+  await render(
+    <QueryClientProvider client={new QueryClient()}>
+      <LoginPage />
+    </QueryClientProvider>,
+  );
+  const accounts = page.getByRole("region", { name: "Angemeldete Konten" });
+  await expect.element(accounts.getByText("@verein")).toBeVisible();
+  await userEvent.click(
+    accounts.getByRole("button", { name: "Weiter als Verein" }),
+  );
+  await expect.poll(() => fixture.switched).toEqual(["u2"]);
+});
+
+it("shows no account list while none waits here", async () => {
+  await render(
+    <QueryClientProvider client={new QueryClient()}>
+      <LoginPage />
+    </QueryClientProvider>,
+  );
+  await expect
+    .element(page.getByRole("heading", { name: "Anmelden" }))
+    .toBeVisible();
+  await expect
+    .element(page.getByRole("region", { name: "Angemeldete Konten" }))
+    .not.toBeInTheDocument();
 });
 
 // GEL-176: the refusal of a disabled account says why, until when and whom

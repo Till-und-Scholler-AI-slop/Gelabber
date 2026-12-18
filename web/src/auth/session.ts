@@ -21,6 +21,7 @@ import { auth } from "../i18n/catalogs/auth.ts";
 import { currentLocale } from "../i18n/locale.ts";
 import { syncPush } from "../pwa/push.ts";
 import type { ConsentBody } from "./consent.ts";
+import { forgetAccountHere, rememberAccountHere } from "./accountsHere.ts";
 import { releaseUserScope } from "./release.ts";
 import {
   invalidateSessionRequests,
@@ -507,15 +508,28 @@ export async function requestPasswordReset(email: string): Promise<void> {
   });
 }
 
-/** Optimistically release the current account, then revoke its cookie. */
-export async function logout(): Promise<void> {
+/** Optimistically release the current account, then revoke its cookie.
+ * The other accounts signed in here stay (GEL-281). */
+export function logout(): Promise<void> {
+  return endSession("/auth/logout");
+}
+
+/** "Sign out of all accounts" (GEL-281): every account signed in on this
+ * browser, as `logout` does it for the one in use. */
+export function logoutAll(): Promise<void> {
+  forgetAccountHere(null);
+  return endSession("/auth/accounts/logout");
+}
+
+async function endSession(path: string): Promise<void> {
   const logoutUserId = useSession.getState().user?.id ?? failedLogoutUserId;
   const intent = startAuthIntent();
   useSessionProblems.setState({ logout: null });
   loggedOutHere = true;
+  if (logoutUserId) forgetAccountHere(logoutUserId);
   applySession(null);
   try {
-    await api<LogoutResponse>("/auth/logout", {
+    await api<LogoutResponse>(path, {
       method: "POST",
       logoutUserId,
       authIntent: () => authIntent === intent,
@@ -539,6 +553,49 @@ export async function logout(): Promise<void> {
 export type AccountConfirmation = ({ password: string } | { email: string }) & {
   code?: string;
 };
+
+/** The account in use is about to wait on this browser: it keeps its
+ * drafts and unsent messages here (accountsHere.ts). */
+function waitsHere(): void {
+  const id = useSession.getState().user?.id;
+  if (id) rememberAccountHere(id);
+}
+
+/**
+ * "Add account" (GEL-281): the account in use waits on this browser, signed
+ * in, and the tab is signed out for the next sign-in, which then ends no
+ * session. Refused with `accounts_full` while five accounts are signed in
+ * here; the tab stays as it was then.
+ */
+export async function addAccount(): Promise<void> {
+  waitsHere();
+  const intent = startAuthIntent();
+  useSessionProblems.setState({ logout: null });
+  try {
+    await api<LogoutResponse>("/auth/accounts/add", {
+      method: "POST",
+      authIntent: () => authIntent === intent,
+    });
+    loggedOutHere = true;
+  } finally {
+    finishAuthIntent(intent);
+  }
+}
+
+/**
+ * Switches to `userId`, an account waiting on this browser (GEL-281): the
+ * tab drops what it held of the account in use and loads the other one,
+ * as after a sign-in. Refused with `not_found` when that account is no
+ * longer signed in here.
+ */
+export async function switchAccount(userId: string): Promise<User> {
+  waitsHere();
+  const session = await signInSession<SessionResponse & { user: User }>(
+    "/auth/accounts/switch",
+    { user_id: userId },
+  );
+  return session.user;
+}
 
 /**
  * Deletes the account for good (`DELETE /api/me`, #519), or deactivates it

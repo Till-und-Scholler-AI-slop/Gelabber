@@ -14,6 +14,7 @@ import {
 } from "../auth/rules.ts";
 import { login, startOidc, type SessionEndReason } from "../auth/session.ts";
 import { useFormErrors } from "../auth/useFormErrors.ts";
+import { SignedInAccounts } from "../components/AccountSwitcher.tsx";
 import { Field } from "../components/Field.tsx";
 import { FormError } from "../components/FormError.tsx";
 import { disabledMeasure, type Measure } from "../components/measure.ts";
@@ -162,6 +163,7 @@ export function LoginPage() {
         </p>
       ) : null}
       <h1>{t("login.title")}</h1>
+      <SignedInAccounts redirect={redirect} />
       {invited ? (
         <>
           <p className="auth-lead">{t("login.newHere")}</p>

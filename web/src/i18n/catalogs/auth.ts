@@ -101,6 +101,7 @@ export const auth = defineCatalog(
     "error.dmClosed":
       "Du kannst in dieser Unterhaltung keine Nachrichten senden.",
     "error.blocksFull": "Du blockierst schon so viele Leute wie möglich.",
+    "error.accountsFull": "Hier sind schon 5 Konten angemeldet.",
     "error.roleHierarchy":
       "Das geht nur bei Rollen und Mitgliedern unter deiner höchsten Rolle.",
     "error.permissionNotHeld":
@@ -565,6 +566,7 @@ export const auth = defineCatalog(
     "error.blocked": "You blocked this person. Unblock them to write.",
     "error.dmClosed": "You can’t send messages in this conversation.",
     "error.blocksFull": "You already block as many people as you can.",
+    "error.accountsFull": "Five accounts are already signed in here.",
     "error.roleHierarchy":
       "You can only do this for roles and members ranked below your highest role.",
     "error.permissionNotHeld":

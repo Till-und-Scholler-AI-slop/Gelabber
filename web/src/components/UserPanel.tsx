@@ -13,6 +13,7 @@ import {
   useProfileWrites,
   useSession,
 } from "../auth/session.ts";
+import { useSeveralAccounts } from "../auth/accounts.ts";
 import type { User } from "../auth/types.ts";
 import { usePresenceStore } from "../ws/live.ts";
 import {
@@ -29,7 +30,8 @@ import {
   useAccountPanel,
 } from "./accountMenu.ts";
 import { GearIcon } from "./Icons.tsx";
-import { logOut } from "./logout.tsx";
+import { AccountSwitcher } from "./AccountSwitcher.tsx";
+import { logOut, logOutAll } from "./logout.tsx";
 import { PresenceAvatar } from "./PresenceAvatar.tsx";
 import { PresenceModeMenu } from "./PresenceModeMenu.tsx";
 import { Button } from "./ui/Button.tsx";
@@ -167,8 +169,8 @@ function useOperatorWaiting(): number {
 
 /** The account's entries under the status card: the presence modes
  * (#590), then profile, feedback, the desktop app on Windows and Linux,
- * operator, then signing out after a line. `waiting`: what is open in
- * Betrieb. */
+ * operator, then the accounts signed in here (GEL-281) and signing out,
+ * each after a line. `waiting`: what is open in Betrieb. */
 export function AccountMenu({
   feedback,
   unread,
@@ -186,6 +188,7 @@ export function AccountMenu({
   const operator = useSession((state) => state.operator);
   const standalone = useInstallation((state) => state.standalone);
   const desktop = useInstallation((state) => state.desktop);
+  const several = useSeveralAccounts();
   const navigate = useNavigate();
   return (
     <div
@@ -267,6 +270,8 @@ export function AccountMenu({
         </button>
       ) : null}
       <hr className="shell-menu-separator" />
+      <AccountSwitcher onDone={onDone} />
+      <hr className="shell-menu-separator" />
       <button
         type="button"
         role="menuitem"
@@ -278,6 +283,19 @@ export function AccountMenu({
       >
         {t("userPanel.signOut")}
       </button>
+      {several ? (
+        <button
+          type="button"
+          role="menuitem"
+          className="shell-menu-item is-danger"
+          onClick={async () => {
+            onDone();
+            if (await logOutAll()) void navigate({ to: "/login" });
+          }}
+        >
+          {t("accounts.signOutAll")}
+        </button>
+      ) : null}
     </div>
   );
 }

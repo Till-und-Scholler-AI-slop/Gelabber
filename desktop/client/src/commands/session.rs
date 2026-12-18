@@ -137,6 +137,47 @@ impl Client {
         });
     }
 
+    /// Another signed-in account of this instance takes over (GEL-281), or
+    /// with `None` none yet, for the sign-in of one more. The account in
+    /// use is let go here only: its session stays on the server for a
+    /// switch back. Its typing and gateway end, its data goes, and the jar
+    /// holds `cookie` from now on; the session is unknown until checked.
+    pub fn use_session(&self, cookie: Option<&str>) {
+        self.stop_typing();
+        self.stop_gateway();
+        self.http().clear_session_cookie();
+        if let Some(cookie) = cookie {
+            self.http().restore_session_cookie(cookie);
+        }
+        self.write(|s| {
+            s.reset_account();
+            s.session = match cookie {
+                Some(_) => Session::Unknown,
+                None => Session::Anonymous,
+            };
+        });
+    }
+
+    /// Ends the sessions of other accounts of this instance on the server
+    /// ("Sign out of all accounts", GEL-281), each from a jar of its own:
+    /// the answers clear their cookie, never the one in use here.
+    pub fn sign_out_sessions(&self, cookies: Vec<String>) {
+        let origin = self.http().base().origin().ascii_serialization();
+        for cookie in cookies {
+            let origin = origin.clone();
+            self.spawn(async move {
+                let http = match crate::http::Http::new(&origin) {
+                    Ok(http) => http,
+                    Err(e) => return tracing::info!("sign-out of another account: {e}"),
+                };
+                http.restore_session_cookie(&cookie);
+                if let Err(e) = http.sign_out().await {
+                    tracing::info!("sign-out of another account: {e}");
+                }
+            });
+        }
+    }
+
     /// A `401 unauthenticated` anywhere: the session ended on the server.
     /// The HTTP layer reports only a 401 to the session in its jar; the
     /// epoch, read now, also keeps out an account signed in before the

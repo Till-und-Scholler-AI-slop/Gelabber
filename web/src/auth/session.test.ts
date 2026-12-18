@@ -9,10 +9,14 @@ import {
 } from "../api/client.ts";
 import { setLocale } from "../i18n/locale.ts";
 import { syncPush } from "../pwa/push.ts";
+import { accountsHere } from "./accountsHere.ts";
 import { scopeGeneration } from "./scope.ts";
 import {
   accountEndedElsewhere,
   accountEndedHere,
+  addAccount,
+  logoutAll,
+  switchAccount,
   changePassword,
   checkSession,
   claimProfileWrite,
@@ -1138,6 +1142,128 @@ describe("password change across tabs", () => {
     other({ generation: "g-again", phase: "changing", userId: ada.id });
     expect(useSession.getState().status).toBe("unknown");
     expect(scopeGeneration()).not.toBe(generation);
+  });
+});
+
+describe("several accounts on one browser (GEL-281)", () => {
+  const FENCE = "gelabber:auth-generation";
+  const bob: User = { ...ada, id: "u2", name: "Bob", username: "bob" };
+  let storage: Map<string, string>;
+  beforeEach(() => {
+    resetSharedSessionForTests();
+    resetSessionForTests();
+    storage = new Map();
+    const local = {
+      getItem: (key: string) => storage.get(key) ?? null,
+      setItem: (key: string, value: string) => void storage.set(key, value),
+      removeItem: (key: string) => void storage.delete(key),
+    };
+    vi.stubGlobal("localStorage", local);
+    vi.stubGlobal(
+      "window",
+      Object.assign(new EventTarget(), { localStorage: local }),
+    );
+  });
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    resetSharedSessionForTests();
+  });
+
+  const fence = () => JSON.parse(storage.get(FENCE) ?? "null");
+
+  it("switching loads the other account as a sign-in does, and Ada waits", async () => {
+    fakeApi({
+      "POST /api/auth/login": () => json(200, { user: ada, csrf_token: "c1" }),
+      "POST /api/auth/accounts/switch": () =>
+        json(200, { user: bob, csrf_token: "c2", operator: false }),
+    });
+    const fetch = vi.mocked(globalThis.fetch);
+    await login("ada@example.com", "password123");
+    const generation = scopeGeneration();
+
+    await expect(switchAccount("u2")).resolves.toEqual(bob);
+    const sent: unknown = JSON.parse(
+      String(fetch.mock.calls.at(-1)?.[1]?.body),
+    );
+    expect(sent).toEqual({ user_id: "u2" });
+    expect(useSession.getState().user).toEqual(bob);
+    expect(scopeGeneration()).toBeGreaterThan(generation);
+    expect(getCsrfToken()).toBe("c2");
+    expect(fence()).toMatchObject({ phase: "settled", userId: "u2" });
+    expect(accountsHere()).toEqual(["u1"]);
+  });
+
+  it("adding an account signs the tab out and keeps Ada waiting", async () => {
+    fakeApi({
+      "POST /api/auth/login": () => json(200, { user: ada, csrf_token: "c1" }),
+      "POST /api/auth/accounts/add": () => json(200, { csrf_token: "c2" }),
+    });
+    await login("ada@example.com", "password123");
+
+    await addAccount();
+    expect(useSession.getState()).toEqual({
+      status: "anonymous",
+      user: null,
+      operator: false,
+    });
+    expect(loggedOutOnPurpose()).toBe(true);
+    expect(fence()).toMatchObject({ phase: "settled", userId: null });
+    expect(accountsHere()).toEqual(["u1"]);
+  });
+
+  it("a sixth account is refused and the tab stays signed in", async () => {
+    fakeApi({
+      "POST /api/auth/login": () => json(200, { user: ada, csrf_token: "c1" }),
+      "POST /api/auth/accounts/add": () =>
+        json(409, { error: "accounts_full", message: "full" }),
+    });
+    await login("ada@example.com", "password123");
+
+    await expect(addAccount()).rejects.toMatchObject({ code: "accounts_full" });
+    expect(useSession.getState().user).toEqual(ada);
+  });
+
+  it("a switch to an account no longer here keeps Ada and her caches", async () => {
+    fakeApi({
+      "POST /api/auth/login": () => json(200, { user: ada, csrf_token: "c1" }),
+      "POST /api/auth/accounts/switch": () =>
+        json(404, { error: "not_found", message: "gone" }),
+    });
+    await login("ada@example.com", "password123");
+    const generation = scopeGeneration();
+
+    await expect(switchAccount("u2")).rejects.toMatchObject({
+      code: "not_found",
+    });
+    synchronizeSharedSession();
+    expect(useSession.getState().user).toEqual(ada);
+    expect(scopeGeneration()).toBe(generation);
+  });
+
+  it("signing out of all accounts forgets every account here", async () => {
+    const calls = fakeApi({
+      "POST /api/auth/login": () => json(200, { user: ada, csrf_token: "c1" }),
+      "POST /api/auth/accounts/logout": () => json(200, { csrf_token: "c2" }),
+    });
+    await login("ada@example.com", "password123");
+    storage.set("gelabber:accounts-here", JSON.stringify(["u1", "u2"]));
+
+    await logoutAll();
+    expect(calls.at(-1)).toBe("POST /api/auth/accounts/logout");
+    expect(useSession.getState().user).toBeNull();
+    expect(accountsHere()).toEqual([]);
+  });
+
+  it("signing out keeps the other accounts here", async () => {
+    fakeApi({
+      "POST /api/auth/login": () => json(200, { user: ada, csrf_token: "c1" }),
+      "POST /api/auth/logout": () => json(200, { csrf_token: "c2" }),
+    });
+    await login("ada@example.com", "password123");
+    storage.set("gelabber:accounts-here", JSON.stringify(["u2", "u1"]));
+
+    await logout();
+    expect(accountsHere()).toEqual(["u2"]);
   });
 });
 
