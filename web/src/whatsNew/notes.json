@@ -1,5 +1,10 @@
 [
   {
+    "version": "0.22.0",
+    "de": "Du kannst dein Konto jetzt mit einer Authenticator-App oder einem Passkey schützen, und ein neues Gerät meldest du an, indem du es von einem angemeldeten Gerät aus bestätigst. Bis zu fünf Konten bleiben auf einem Gerät angemeldet, und du wechselst ohne Passwort zwischen ihnen. Jedes Konto hat jetzt einen Benutzernamen, über den andere dich als Freund hinzufügen. Du kannst deine E-Mail-Adresse ändern und dein Konto deaktivieren. Ein gelöschtes Konto lässt sich 14 Tage lang durch Anmelden wiederherstellen.",
+    "en": "You can now protect your account with an authenticator app or a passkey, and sign in a new device by approving it from one that is already signed in. Up to five accounts stay signed in on one device, and you switch between them without a password. Every account now has a username that others can add you by as a friend. You can change your email address and deactivate your account. A deleted account can be restored by signing in for 14 days."
+  },
+  {
     "version": "0.21.0",
     "de": "Im neuen Posteingang (Strg+I) findest du deine Erwähnungen der letzten 30 Tage und alles Ungelesene aus allen Servern und Direktnachrichten. Du kannst alles auf einmal als gelesen markieren, das auch wieder rückgängig machen und eine Unterhaltung ab einer Nachricht als ungelesen markieren. Antworten benachrichtigen jetzt die Person, der du antwortest, wenn du es nicht abschaltest. Für jeden Server kannst du @everyone und @here ignorieren und Live-Hinweise einzeln ein- oder ausschalten, und jedes Gerät bekommt nur die Push-Nachrichten, die du dort willst.",
     "en": "The new inbox (Ctrl+I) shows your mentions from the last 30 days and everything unread across all servers and direct messages. You can mark everything as read at once, undo it, and mark a conversation as unread from a message. A reply now notifies the person you reply to, unless you turn that off. For each server you can ignore @everyone and @here and switch Live notices on or off, and each device gets only the push notifications you want there."
