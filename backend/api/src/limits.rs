@@ -613,7 +613,8 @@ fn is_upload(method: &Method, path: &str) -> bool {
 /// Routes an anonymous caller uses to sign in or to make the API send mail;
 /// they share the per-IP auth window. Every mutation of sign-in through a
 /// provider (`/api/auth/oidc/…`, #518) or with a passkey
-/// (`/api/auth/passkey/…`, GEL-262) counts there too.
+/// (`/api/auth/passkey/…`, GEL-262) counts there too, and so does a new
+/// device's code (GEL-266) but not its polls.
 fn is_auth_path(path: &str) -> bool {
     matches!(
         path,
@@ -625,6 +626,7 @@ fn is_auth_path(path: &str) -> bool {
             | "/api/auth/password-reset"
             | "/api/auth/password-reset/confirm"
             | "/api/auth/email/confirm"
+            | "/api/auth/device-sign-in"
     ) || path.starts_with("/api/auth/oidc/")
         || path.starts_with("/api/auth/passkey/")
 }
@@ -1099,6 +1101,7 @@ mod tests {
             "/api/auth/passkey/login/start",
             "/api/auth/passkey/login/finish",
             "/api/auth/passkey/desktop/exchange",
+            "/api/auth/device-sign-in",
         ] {
             assert!(is_auth_path(path), "{path}");
         }
@@ -1108,6 +1111,8 @@ mod tests {
             "/api/auth/oidcx",
             "/api/servers",
             "/api/auth/passkeys/register/start",
+            "/api/auth/device-sign-in/poll",
+            "/api/auth/device-sign-in/approve",
         ] {
             assert!(!is_auth_path(path), "{path}");
         }
