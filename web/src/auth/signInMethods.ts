@@ -7,7 +7,7 @@ import { settings } from "../i18n/catalogs/settings.ts";
 import type { DeviceSession } from "./devices.ts";
 import { isOidcError, type OidcError } from "./rules.ts";
 import { signInMethods } from "./session.ts";
-import type { AuthProvider, SignInMethods } from "./types.ts";
+import type { AuthProvider, Passkey, SignInMethods } from "./types.ts";
 
 /** Where a provider flow started from Sicherheit comes back to. */
 export const SECURITY_PATH = "/settings/security";
@@ -38,6 +38,9 @@ export type SignInFeedback = {
   setPassword?: true;
   /** Open "Authenticator-App einrichten" again (GEL-258). */
   setUpAuthenticator?: true;
+  /** Open "Passkey hinzufügen": back from a fresh sign-in, or sent here by
+   * the desktop app (GEL-262). */
+  addPasskey?: true;
 };
 
 export function signInFeedback(search: unknown): SignInFeedback {
@@ -49,6 +52,7 @@ export function signInFeedback(search: unknown): SignInFeedback {
   if (isOidcError(oidc_error)) out.oidcError = oidc_error;
   if (backTo(search, "set_password")) out.setPassword = true;
   if (backTo(search, "set_up_authenticator")) out.setUpAuthenticator = true;
+  if (backTo(search, "add_passkey")) out.addPasskey = true;
   return out;
 }
 
@@ -61,6 +65,9 @@ export const SET_PASSWORD_RETURN = `${SECURITY_PATH}?set_password=1`;
 
 /** The same for Authenticator-App einrichten (GEL-258). */
 export const SET_UP_AUTHENTICATOR_RETURN = `${SECURITY_PATH}?set_up_authenticator=1`;
+
+/** The same for Passkey hinzufügen (GEL-262); the desktop app opens it. */
+export const ADD_PASSKEY_RETURN = `${SECURITY_PATH}?add_passkey=1`;
 
 /**
  * Where "Mit … bestätigen" in the Konto löschen dialog comes back to, so
@@ -96,7 +103,8 @@ function backTo(
     | "deactivate"
     | "set_password"
     | "set_up_authenticator"
-    | "change_email",
+    | "change_email"
+    | "add_passkey",
 ): boolean {
   if (typeof search !== "object" || search === null) return false;
   const { [key]: reopen, oidc_error } = search as Record<string, unknown>;
@@ -117,6 +125,7 @@ export function withoutFeedback<T extends object>(search: T): T {
   delete rest.change_email;
   delete rest.set_password;
   delete rest.set_up_authenticator;
+  delete rest.add_passkey;
   return rest as T;
 }
 
@@ -179,6 +188,33 @@ export function needsReauth(error: unknown): boolean {
 /** Whether signing in and the steps that matter ask for a code (GEL-258). */
 export function twoFactorOn(methods: SignInMethods): boolean {
   return typeof methods.two_factor?.since === "string";
+}
+
+/** The account's passkeys (GEL-262), oldest first. */
+export function registeredPasskeys(methods: SignInMethods): Passkey[] {
+  return methods.passkeys?.registered ?? [];
+}
+
+/** A way to sign in that "Trennen" or "Entfernen" would take away. */
+export type SignInWay = { provider: string } | { passkey: string };
+
+/**
+ * Whether the account can still sign in once `removed` is gone: with its
+ * password, another connected provider or another passkey (GEL-262). The
+ * API refuses the rest (`password_required`, `last_sign_in_method`).
+ */
+export function keepsASignIn(
+  methods: SignInMethods,
+  removed: SignInWay,
+): boolean {
+  if (methods.password) return true;
+  const provider = methods.providers.some(
+    (p) => p.connected && !("provider" in removed && removed.provider === p.id),
+  );
+  const passkey = registeredPasskeys(methods).some(
+    (p) => !("passkey" in removed && removed.passkey === p.id),
+  );
+  return provider || passkey;
 }
 
 /** The methods with a password set, after "Festlegen" succeeded. */

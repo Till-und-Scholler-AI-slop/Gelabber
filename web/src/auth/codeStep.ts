@@ -19,5 +19,12 @@ export function afterSignIn(
 ): string {
   if (!asksForCode(signedIn)) return redirect ?? "/";
   const search = redirect ? `?${new URLSearchParams({ redirect })}` : "";
-  return `/sign-in/code${search}#ticket=${signedIn.ticket}`;
+  const passkey = signedIn.passkey === true ? "&passkey=1" : "";
+  return `/sign-in/code${search}#ticket=${signedIn.ticket}${passkey}`;
+}
+
+/** Whether the code step may offer the account's passkey instead (GEL-262):
+ * `passkey=1` next to the ticket in the fragment. */
+export function offersPasskey(hash: string): boolean {
+  return new URLSearchParams(hash.replace(/^#/, "")).get("passkey") === "1";
 }

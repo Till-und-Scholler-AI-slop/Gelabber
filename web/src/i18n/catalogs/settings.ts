@@ -128,7 +128,7 @@ export const settings = defineCatalog(
     "security.signIn.password.reauthLead":
       "Bestätige zuerst mit {provider}, dass du es bist. Danach geht dieser Dialog wieder auf und du legst das Passwort fest.",
     "security.signIn.provider.connected":
-      "Verbunden mit {email} seit {date}. Trennen geht nur, solange ein Passwort gesetzt ist.",
+      "Verbunden mit {email} seit {date}. Trennen geht nur, solange du dich noch anders anmelden kannst.",
     "security.signIn.provider.disconnectNeedsPassword":
       "Erst ein Passwort festlegen",
     "security.signIn.provider.notConnected": "Nicht verbunden.",
@@ -137,6 +137,30 @@ export const settings = defineCatalog(
     "security.signIn.provider.disconnecting": "Trennen…",
     "security.signIn.provider.justConnected": "{provider} ist jetzt verbunden.",
     "security.signIn.provider.disconnected": "Getrennt.",
+    "security.signIn.provider.disconnectNeedsPasswordOrPasskey":
+      "Erst ein Passwort festlegen oder einen Passkey hinzufügen",
+    "security.passkeys": "Passkeys",
+    "security.passkeys.lead":
+      "Melde dich mit Fingerabdruck, Gesicht, Bildschirmsperre oder einem Sicherheitsschlüssel an, ohne Passwort.",
+    "security.passkeys.add": "Passkey hinzufügen",
+    "security.passkeys.adding": "Warte auf den Passkey…",
+    "security.passkeys.addLead":
+      "Danach fragt dein Browser nach Fingerabdruck, Gesicht, Bildschirmsperre oder Sicherheitsschlüssel.",
+    "security.passkeys.nameHint": "Zum Beispiel „MacBook“ oder „YubiKey“.",
+    "security.passkeys.reauthLead":
+      "Bestätige zuerst mit {provider}, dass du es bist. Danach geht dieser Dialog wieder auf.",
+    "security.passkeys.cancelled": "Das Hinzufügen wurde abgebrochen.",
+    "security.passkeys.known": "Dieser Passkey ist schon hinzugefügt.",
+    "security.passkeys.addedDone": "Hinzugefügt.",
+    "security.passkeys.used":
+      "Hinzugefügt am {added}. Zuletzt verwendet am {used}.",
+    "security.passkeys.unused": "Hinzugefügt am {added}. Noch nicht verwendet.",
+    "security.passkeys.remove": "Entfernen",
+    "security.passkeys.removing": "Entfernen…",
+    "security.passkeys.removeTitle": "Passkey „{name}“ entfernen?",
+    "security.passkeys.removeLead":
+      "Mit diesem Passkey kannst du dich danach nicht mehr anmelden.",
+    "security.passkeys.removed": "Entfernt.",
     "security.twoFactor": "Authenticator-App",
     "security.twoFactor.off":
       "Beim Anmelden wird dann zusätzlich ein Code aus einer App abgefragt.",
@@ -389,7 +413,7 @@ export const settings = defineCatalog(
     "security.signIn.password.reauthLead":
       "First confirm with {provider} that it’s you. This dialog then opens again and you set the password.",
     "security.signIn.provider.connected":
-      "Connected to {email} since {date}. You can only disconnect while a password is set.",
+      "Connected to {email} since {date}. You can only disconnect while you can still sign in another way.",
     "security.signIn.provider.disconnectNeedsPassword": "Set a password first",
     "security.signIn.provider.notConnected": "Not connected.",
     "security.signIn.provider.connect": "Connect",
@@ -397,6 +421,28 @@ export const settings = defineCatalog(
     "security.signIn.provider.disconnecting": "Disconnecting…",
     "security.signIn.provider.justConnected": "{provider} is now connected.",
     "security.signIn.provider.disconnected": "Disconnected.",
+    "security.signIn.provider.disconnectNeedsPasswordOrPasskey":
+      "Set a password or add a passkey first",
+    "security.passkeys": "Passkeys",
+    "security.passkeys.lead":
+      "Sign in with your fingerprint, face, screen lock or a security key, without a password.",
+    "security.passkeys.add": "Add passkey",
+    "security.passkeys.adding": "Waiting for the passkey…",
+    "security.passkeys.addLead":
+      "Your browser then asks for your fingerprint, face, screen lock or security key.",
+    "security.passkeys.nameHint": 'For example "MacBook" or "YubiKey".',
+    "security.passkeys.reauthLead":
+      "First confirm with {provider} that it is you. This dialog opens again afterwards.",
+    "security.passkeys.cancelled": "Adding the passkey was cancelled.",
+    "security.passkeys.known": "This passkey has already been added.",
+    "security.passkeys.addedDone": "Added.",
+    "security.passkeys.used": "Added {added}. Last used {used}.",
+    "security.passkeys.unused": "Added {added}. Not used yet.",
+    "security.passkeys.remove": "Remove",
+    "security.passkeys.removing": "Removing…",
+    "security.passkeys.removeTitle": 'Remove passkey "{name}"?',
+    "security.passkeys.removeLead": "You can no longer sign in with it.",
+    "security.passkeys.removed": "Removed.",
     "security.twoFactor": "Authenticator app",
     "security.twoFactor.off":
       "Signing in then also asks for a code from an app.",

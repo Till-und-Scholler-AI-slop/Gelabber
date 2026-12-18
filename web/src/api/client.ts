@@ -87,6 +87,12 @@ export type ApiErrorCode =
   | "password_required"
   | "reauth_required"
   | "two_factor_on"
+  /** A passkey no account here has, or a failed assertion (GEL-262). */
+  | "passkey_rejected"
+  /** Removing the account's last way to sign in (GEL-262). */
+  | "last_sign_in_method"
+  /** The account has the most passkeys it may have (GEL-262). */
+  | "passkey_limit"
   | "oidc_wrong_origin"
   | "session_changed"
   | "join_request_required"
@@ -377,10 +383,13 @@ function withSessionCookieLock<T>(
 /** Tests: the lock itself, to see which actions it runs. */
 export const withSessionCookieLockForTests = withSessionCookieLock;
 
-function changesAuthCookies(path: string, method?: Method): boolean {
+function changesAuthCookies(
+  path: string,
+  { method, body }: RequestOptions,
+): boolean {
   return (
     path === "/auth/session" ||
-    isSignInPath(path) ||
+    (isSignInPath(path) && !isDesktopHandoff(body)) ||
     path === "/auth/password" ||
     isLogoutPath(path) ||
     accountEndOfRequest(path, method) !== null
@@ -422,8 +431,15 @@ function isSignInPath(path: string): boolean {
     path === "/auth/verify-email" ||
     path === "/auth/password-reset/confirm" ||
     path === "/auth/oidc/complete" ||
-    path === "/auth/accounts/switch"
+    path === "/auth/accounts/switch" ||
+    path === "/auth/passkey/login/finish"
   );
+}
+
+/** A passkey sign-in for the desktop app (GEL-262): it answers where the
+ * app takes over and sets no cookie in this browser. */
+function isDesktopHandoff(body: unknown): boolean {
+  return typeof body === "object" && body !== null && "desktop" in body;
 }
 
 /** Ends this browser's session: a sign-out, of one account or of all of
@@ -533,6 +549,9 @@ const KNOWN_CODES: ReadonlySet<string> = new Set<ApiErrorCode>([
   "password_required",
   "reauth_required",
   "two_factor_on",
+  "passkey_rejected",
+  "last_sign_in_method",
+  "passkey_limit",
   "oidc_wrong_origin",
   "session_changed",
   "owns_servers",
@@ -580,7 +599,7 @@ export async function api<T>(
   options: RequestOptions = {},
 ): Promise<T> {
   const stamp = options.scope ?? sessionScope();
-  if (changesAuthCookies(path, options.method)) {
+  if (changesAuthCookies(path, options)) {
     return withSessionCookieLock(
       () => performAuthApi<T>(path, options, stamp),
       options.signal,
@@ -763,7 +782,7 @@ async function requestWithCsrfRetry(
   const refresh = () => retryWithSession(path, options, stamp, first);
   // Auth already holds this lock. Other mutations keep bootstrap+retry in
   // one critical section so another tab cannot switch cookies between them.
-  return changesAuthCookies(path, options.method)
+  return changesAuthCookies(path, options)
     ? refresh()
     : withSessionCookieLock(refresh, options.signal);
 }
@@ -774,7 +793,7 @@ async function retryWithSession(
   stamp: SessionStamp,
   first: Response,
 ): Promise<Response> {
-  const auth = changesAuthCookies(path, options.method);
+  const auth = changesAuthCookies(path, options);
   const requireIntent = () =>
     auth
       ? requireAuthRequest(options, stamp)

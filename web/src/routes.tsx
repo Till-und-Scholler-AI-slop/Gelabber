@@ -6,6 +6,7 @@ import {
   redirect,
 } from "@tanstack/react-router";
 
+import { validateDesktopSearch } from "./auth/desktopHandoff.ts";
 import { safeRedirect } from "./auth/redirect.ts";
 import { isOidcError, type OidcError } from "./auth/rules.ts";
 import { currentUserId, takeStamp } from "./auth/scope.ts";
@@ -33,6 +34,7 @@ import { ForgotPasswordPage } from "./pages/ForgotPasswordPage.tsx";
 import { InvitePage } from "./pages/InvitePage.tsx";
 import { LoginPage } from "./pages/LoginPage.tsx";
 import { NotFoundCard, NotFoundPage } from "./pages/NotFoundPage.tsx";
+import { PasskeySignInPage } from "./pages/PasskeySignInPage.tsx";
 import { RegisterPage } from "./pages/RegisterPage.tsx";
 import { ResetPasswordPage } from "./pages/ResetPasswordPage.tsx";
 import { RouteErrorPage } from "./pages/RouteErrorPage.tsx";
@@ -289,6 +291,16 @@ const signInCodeRoute = createRoute({
   validateSearch: validateAuthSearch,
   beforeLoad: () => ensureSession(),
   component: SignInCodePage,
+});
+
+// The desktop app's passkey sign-in (GEL-262), in the system browser. It
+// signs in for the app, so it works whoever this browser is signed in as.
+const passkeySignInRoute = createRoute({
+  getParentRoute: () => authLayout,
+  path: "/passkey-sign-in",
+  validateSearch: validateDesktopSearch,
+  beforeLoad: () => ensureSession(),
+  component: PasskeySignInPage,
 });
 
 // ---------------------------------------------------------------------------
@@ -551,6 +563,7 @@ const routeTree = rootRoute.addChildren([
     inviteRoute,
     signInNameRoute,
     signInCodeRoute,
+    passkeySignInRoute,
   ]),
   workspaceLayout.addChildren([
     indexRoute,

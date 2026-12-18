@@ -59,6 +59,11 @@ export const auth = defineCatalog(
     "error.passwordRequired":
       "Lege zuerst ein Passwort fest, sonst kannst du dich nicht mehr anmelden.",
     "error.twoFactorOn": "Die Authenticator-App ist schon eingerichtet.",
+    "error.passkeyRejected":
+      "Dieser Passkey gehört zu keinem Konto hier oder wurde entfernt.",
+    "error.lastSignInMethod":
+      "Das ist deine letzte Möglichkeit, dich anzumelden. Lege zuerst ein Passwort fest oder füge einen weiteren Passkey hinzu.",
+    "error.passkeyLimit": "Du hast schon 20 Passkeys. Entferne zuerst einen.",
     "error.reauthRequired":
       "Bitte bestätige zuerst, dass du es bist, und melde dich noch einmal an.",
     "error.oidcWrongOrigin":
@@ -207,6 +212,8 @@ export const auth = defineCatalog(
       "In einer Nachrichtenanfrage geht nur Text, keine Dateien oder GIFs.",
     "fieldError.friendCodeInvalid":
       "Ein Freundescode hat acht Zeichen, etwa K7QX-M2PD.",
+    "fieldError.credentialInvalid":
+      "Der Passkey ließ sich nicht prüfen. Bitte noch einmal versuchen.",
     "fieldError.friendCodeUnknown":
       "Zu diesem Code gibt es kein Konto. Prüf, ob er stimmt.",
     "fieldError.emailInvalid": "Das sieht nicht wie eine E-Mail-Adresse aus.",
@@ -318,6 +325,10 @@ export const auth = defineCatalog(
     "login.register": "Registrieren",
     "login.submit": "Anmelden",
     "login.submitting": "Anmelden…",
+    // Passkeys (GEL-262), on /login and the code step.
+    "passkey.signIn": "Mit Passkey anmelden",
+    "passkey.waiting": "Warte auf den Passkey…",
+    "passkey.cancelled": "Die Anmeldung mit dem Passkey wurde abgebrochen.",
     "login.forgotPasswordNoMail":
       "Passwort vergessen? Frag die Person, die diesen Gelabber-Server betreibt.",
     // An address that was never confirmed (GEL-40), with account mail on.
@@ -461,8 +472,19 @@ export const auth = defineCatalog(
     "signInCode.lead":
       "Öffne deine Authenticator-App und gib den Code für Gelabber ein.",
     "signInCode.hint": "Ohne die App geht auch ein Wiederherstellungscode.",
+    "signInCode.passkey": "Stattdessen Passkey verwenden",
     "signInCode.expired":
       "Seit deiner Anmeldung ist zu viel Zeit vergangen. Melde dich noch einmal an.",
+
+    // /passkey-sign-in: the desktop app's passkey sign-in (GEL-262)
+    "passkeyDesktop.title": "Bei der Gelabber-App anmelden",
+    "passkeyDesktop.lead":
+      "Melde dich mit deinem Passkey an. Danach geht es in der App weiter.",
+    "passkeyDesktop.leaving": "Weiter zur App…",
+    "passkeyDesktop.unsupported":
+      "Dieser Browser kann keine Passkeys verwenden. Öffne den Link in einem anderen Browser.",
+    "passkeyDesktop.badLink":
+      "Dieser Link ist unvollständig. Starte die Anmeldung in der App noch einmal.",
 
     // /sign-in/name: a first sign-in through a provider picks its name
     "signInName.title": "Name wählen",
@@ -530,6 +552,11 @@ export const auth = defineCatalog(
     "error.passwordRequired":
       "Set a password first, or you won’t be able to sign in any more.",
     "error.twoFactorOn": "The authenticator app is already set up.",
+    "error.passkeyRejected":
+      "This passkey belongs to no account here or was removed.",
+    "error.lastSignInMethod":
+      "This is your last way to sign in. Set a password or add another passkey first.",
+    "error.passkeyLimit": "You already have 20 passkeys. Remove one first.",
     "error.reauthRequired":
       "Please confirm it’s you first by signing in again.",
     "error.oidcWrongOrigin":
@@ -663,6 +690,8 @@ export const auth = defineCatalog(
       "A message request is text only, no files or GIFs.",
     "fieldError.friendCodeInvalid":
       "A friend code has eight characters, like K7QX-M2PD.",
+    "fieldError.credentialInvalid":
+      "The passkey could not be checked. Please try again.",
     "fieldError.friendCodeUnknown":
       "No account has this code. Check that it is right.",
     "fieldError.emailInvalid": "That doesn’t look like an email address.",
@@ -759,6 +788,9 @@ export const auth = defineCatalog(
     "login.register": "Register",
     "login.submit": "Sign in",
     "login.submitting": "Signing in…",
+    "passkey.signIn": "Sign in with a passkey",
+    "passkey.waiting": "Waiting for the passkey…",
+    "passkey.cancelled": "Signing in with the passkey was cancelled.",
     "login.forgotPasswordNoMail":
       "Forgot your password? Ask the person who runs this Gelabber server.",
     "login.oidcAccountUnverified":
@@ -881,8 +913,18 @@ export const auth = defineCatalog(
     "signInCode.lead":
       "Open your authenticator app and enter the code for Gelabber.",
     "signInCode.hint": "Without the app, a recovery code works too.",
+    "signInCode.passkey": "Use a passkey instead",
     "signInCode.expired":
       "Too much time has passed since you signed in. Sign in again.",
+
+    "passkeyDesktop.title": "Sign in to the Gelabber app",
+    "passkeyDesktop.lead":
+      "Sign in with your passkey. The app then takes over.",
+    "passkeyDesktop.leaving": "Continuing to the app…",
+    "passkeyDesktop.unsupported":
+      "This browser cannot use passkeys. Open the link in another browser.",
+    "passkeyDesktop.badLink":
+      "This link is incomplete. Start signing in from the app again.",
 
     "signInName.title": "Choose your name",
     "signInName.lead":

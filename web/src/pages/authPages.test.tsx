@@ -61,6 +61,7 @@ vi.mock("../auth/mail.ts", () => ({
 }));
 vi.mock("../auth/providers.ts", () => ({
   useAuthProviders: () => fixture.providers,
+  usePasskeySignIn: () => false,
 }));
 vi.mock("../auth/registration.ts", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../auth/registration.ts")>()),

@@ -10,9 +10,16 @@ import { isInviteRedirect, savePendingRedirect } from "../auth/redirect.ts";
 import {
   fieldMessage,
   oidcErrorMessage,
+  passkeySignInFailure,
   validateEmail,
 } from "../auth/rules.ts";
-import { login, startOidc, type SessionEndReason } from "../auth/session.ts";
+import { usePasskeySignIn } from "../auth/providers.ts";
+import {
+  login,
+  signInWithPasskey,
+  startOidc,
+  type SessionEndReason,
+} from "../auth/session.ts";
 import { useFormErrors } from "../auth/useFormErrors.ts";
 import { SignedInAccounts } from "../components/AccountSwitcher.tsx";
 import { Field } from "../components/Field.tsx";
@@ -20,11 +27,13 @@ import { FormError } from "../components/FormError.tsx";
 import { disabledMeasure, type Measure } from "../components/measure.ts";
 import { MeasureDetails } from "../components/MeasureDetails.tsx";
 import { ProviderSignIn } from "../components/ProviderButton.tsx";
+import { Button } from "../components/ui/Button.tsx";
 import { SubmitButton } from "../components/SubmitButton.tsx";
 import { buttonClass } from "../components/ui/buttonClass.ts";
 import { PasswordField } from "../components/ui/PasswordField.tsx";
 import { useT } from "../i18n/catalog.ts";
 import { auth } from "../i18n/catalogs/auth.ts";
+import { KeyIcon } from "../components/Icons.tsx";
 import { DesktopAppDisclosure } from "../pwa/DesktopApp.tsx";
 import { InstallDisclosure } from "../pwa/InstallApp.tsx";
 import { installHintUseful, useInstallation } from "../pwa/install.ts";
@@ -45,12 +54,13 @@ const REASON_TEXT = {
 /**
  * A sign-in the API refused because its owner deactivated the account
  * (GEL-287), kept while the page asks whether to restore it: the password
- * sign-in as it was sent, or the provider whose sign-in came back with
- * `oidc_error=account_deactivated`.
+ * sign-in as it was sent, the provider whose sign-in came back with
+ * `oidc_error=account_deactivated`, or a passkey, which is asked again.
  */
 type RefusedSignIn =
   | ({ kind: "password" } & PasswordSignIn)
-  | { kind: "provider"; provider: string };
+  | { kind: "provider"; provider: string }
+  | { kind: "passkey" };
 
 type PasswordSignIn = { email: string; password: string };
 
@@ -68,8 +78,9 @@ export function LoginPage() {
   const [email, setEmail] = useState(carriedEmail ?? "");
   const [password, setPassword] = useState("");
   const form = useRef<HTMLFormElement>(null);
-  const { errors, clearField, setFields, fromError, cooldown } =
+  const { errors, clearField, setFields, setForm, fromError, cooldown } =
     useFormErrors(form);
+  const passkeyOffered = usePasskeySignIn();
   const installHint = useInstallation(installHintUseful);
   const accountMail = useAccountMailStatus();
   const invited = isInviteRedirect(redirect);
@@ -116,6 +127,26 @@ export function LoginPage() {
     },
   });
 
+  // Nothing typed: the passkey names the account and counts as both
+  // factors, so it never leads to the code step (GEL-262).
+  const passkey = useMutation({
+    mutationFn: ({ restore }: { restore: boolean }) =>
+      signInWithPasskey(undefined, { restore }),
+    onSuccess: () => void navigate({ href: redirect ?? "/", replace: true }),
+    onError: (error) => {
+      if (error instanceof ApiError && error.code === "account_deactivated") {
+        setDeactivated({ kind: "passkey" });
+        return;
+      }
+      setDeactivated(null);
+      setRefusal(error instanceof ApiError ? error.code : null);
+      setDisabled(disabledMeasure(error));
+      const cancelled = passkeySignInFailure(error);
+      if (cancelled) setForm(cancelled);
+      else fromError(error);
+    },
+  });
+
   const onSubmit = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     setRefusal(null);
@@ -144,6 +175,7 @@ export function LoginPage() {
 
   const restore = (refused: RefusedSignIn) => {
     if (refused.kind === "provider") restart.mutate(refused.provider);
+    else if (refused.kind === "passkey") passkey.mutate({ restore: true });
     else
       mutation.mutate({
         email: refused.email,
@@ -191,6 +223,24 @@ export function LoginPage() {
         action="sign_in"
         redirect={redirect}
         onError={fromError}
+        passkey={
+          passkeyOffered ? (
+            <Button
+              size="lg"
+              className="auth-provider"
+              icon={<KeyIcon size={20} />}
+              pending={passkey.isPending}
+              pendingLabel={t("passkey.waiting")}
+              onClick={() => {
+                setRefusal(null);
+                setDisabled(null);
+                passkey.mutate({ restore: false });
+              }}
+            >
+              {t("passkey.signIn")}
+            </Button>
+          ) : null
+        }
       />
 
       <form ref={form} onSubmit={onSubmit} noValidate className="auth-form">
@@ -271,7 +321,7 @@ export function LoginPage() {
       <DesktopAppDisclosure />
       <RestoreAccountDialog
         refused={deactivated}
-        pending={mutation.isPending || restart.isPending}
+        pending={mutation.isPending || restart.isPending || passkey.isPending}
         onRestore={restore}
         onCancel={() => setDeactivated(null)}
       />

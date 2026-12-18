@@ -31,6 +31,14 @@ import {
 } from "./scope.ts";
 import { useSession } from "./store.ts";
 import { asksForCode } from "./codeStep.ts";
+import type { DesktopHandoff } from "./desktopHandoff.ts";
+import {
+  createPasskey,
+  getPasskey,
+  type CreationOptionsJSON,
+  type RegistrationJSON,
+  type RequestOptionsJSON,
+} from "./passkeys.ts";
 import type {
   AuthenticatorSetup,
   CodeRequired,
@@ -42,6 +50,7 @@ import type {
   SessionResponse,
   SignInMethods,
   SignInResult,
+  StepUp,
   User,
 } from "./types.ts";
 
@@ -416,6 +425,58 @@ export async function signInWithCode(
     { ticket, code },
   );
   return session.user;
+}
+
+/** A passkey ceremony the server started; `ceremony` finishes it once. */
+type Ceremony<Options> = { ceremony: string; options: Options };
+
+/** The prompt for a passkey sign-in: any passkey of this site, or with the
+ * two-factor `ticket` one of that account's (GEL-262). */
+async function promptPasskey(ticket: string | undefined) {
+  const started = await api<Ceremony<RequestOptionsJSON>>(
+    "/auth/passkey/login/start",
+    { method: "POST", body: ticket ? { ticket } : {} },
+  );
+  const credential = await getPasskey(started.options);
+  return { ceremony: started.ceremony, credential };
+}
+
+/**
+ * Signs in with a passkey (GEL-262), with nothing typed. With the `ticket`
+ * of the code step it stands in for the code. Either way the passkey counts
+ * as both factors. A closed prompt throws `PasskeyPromptError`. An account
+ * its owner deactivated is refused as `account_deactivated` unless
+ * `restore` (GEL-287).
+ */
+export async function signInWithPasskey(
+  ticket?: string,
+  { restore = false }: { restore?: boolean } = {},
+): Promise<User> {
+  const signed = await promptPasskey(ticket);
+  const session = await signInSession<SessionResponse & { user: User }>(
+    "/auth/passkey/login/finish",
+    {
+      ...signed,
+      ...(ticket ? { ticket } : {}),
+      ...(restore ? { restore } : {}),
+    },
+  );
+  return session.user;
+}
+
+/**
+ * A passkey sign-in for the desktop app (GEL-262): this browser stays as it
+ * is, and the answer is the app's own address to go on to.
+ */
+export async function signInForDesktop(
+  desktop: DesktopHandoff,
+): Promise<string> {
+  const signed = await promptPasskey(undefined);
+  const answer = await api<{ redirect: string }>("/auth/passkey/login/finish", {
+    method: "POST",
+    body: { ...signed, desktop },
+  });
+  return answer.redirect;
 }
 
 /**
@@ -832,6 +893,42 @@ export async function newRecoveryCodes(code: string): Promise<string[]> {
     { method: "POST", body: { code } },
   );
   return answer.recovery_codes;
+}
+
+/** The first half of adding a passkey (GEL-262): the confirmation, then
+ * the browser's prompt. A closed prompt throws `PasskeyPromptError`. */
+export async function createAccountPasskey(
+  stepUp: StepUp,
+): Promise<{ ceremony: string; credential: RegistrationJSON }> {
+  const started = await api<Ceremony<CreationOptionsJSON>>(
+    "/auth/passkeys/register/start",
+    { method: "POST", body: stepUp },
+  );
+  const credential = await createPasskey(started.options);
+  return { ceremony: started.ceremony, credential };
+}
+
+/** The second half: the server keeps the passkey under `name`. A refused
+ * name leaves the ceremony open, so it can be sent again. */
+export function saveAccountPasskey(
+  created: { ceremony: string; credential: RegistrationJSON },
+  name: string,
+): Promise<SignInMethods> {
+  return api<SignInMethods>("/auth/passkeys/register/finish", {
+    method: "POST",
+    body: { ...created, name },
+  });
+}
+
+/** Removes a passkey; the API refuses the account's last way to sign in. */
+export function removePasskey(
+  id: string,
+  stepUp: StepUp,
+): Promise<SignInMethods> {
+  return api<SignInMethods>(`/auth/passkeys/${encodeURIComponent(id)}`, {
+    method: "DELETE",
+    body: stepUp,
+  });
 }
 
 /** Turns two-factor sign-in off; the recovery codes go with it. */
