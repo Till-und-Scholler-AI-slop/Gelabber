@@ -113,6 +113,9 @@ crate::strings! {
     field_error_not_editable = "Ein GIF lässt sich nicht bearbeiten." | "A GIF can’t be edited.";
     field_error_email_invalid = "Das sieht nicht wie eine E-Mail-Adresse aus."
         | "That doesn’t look like an email address.";
+    /// A new address that is the account's own already (GEL-273).
+    field_error_email_unchanged = "Das ist schon deine E-Mail-Adresse."
+        | "That is already your email address.";
     field_error_avatar_url_invalid = "Bitte eine vollständige https-URL angeben."
         | "Please enter a full https URL.";
     field_error_color_invalid = "Bitte eine Farbe im Format #rrggbb wählen."

@@ -125,6 +125,26 @@ crate::strings! {
     security_changing = "Ändern…" | "Changing…";
     security_changed = "Geändert. Andere Geräte sind abgemeldet."
         | "Changed. Your other devices are signed out.";
+    /// `security.email.*` (GEL-273): the address stays masked until
+    /// "Anzeigen".
+    security_email_show = "Anzeigen" | "Show";
+    security_email_hide = "Verbergen" | "Hide";
+    security_email_change = "E-Mail ändern" | "Change email";
+    security_email_title = "E-Mail-Adresse ändern" | "Change email address";
+    security_email_new = "Neue E-Mail-Adresse" | "New email address";
+    security_email_lead_mail = "An die neue Adresse geht ein Link. Erst wenn du ihn öffnest, ändert sich deine Adresse."
+        | "We send a link to the new address. Your address changes only once you open it.";
+    security_email_send_link = "Link senden" | "Send link";
+    /// Without account mail, over the new address in full before it is sent.
+    security_email_check_lead = "Dieser Server verschickt keine E-Mails, die neue Adresse wird also nicht bestätigt. Stimmt sie?"
+        | "This server sends no email, so the new address is not confirmed. Is it right?";
+    security_email_submit = "Adresse ändern" | "Change address";
+    /// Split with [`crate::pieces`]; `{email}` is filled in afterwards.
+    security_email_sent = "Wir haben einen Link an <b>{email}</b> geschickt. Er gilt 24 Stunden. Bis du ihn öffnest, bleibt deine bisherige Adresse."
+        | "We sent a link to <b>{email}</b>. It is valid for 24 hours. Until you open it, your current address stays.";
+    /// Split with [`crate::pieces`]; `{email}` is filled in afterwards.
+    security_email_changed = "Deine E-Mail-Adresse ist jetzt <b>{email}</b>."
+        | "Your email address is now <b>{email}</b>.";
 
     card_discard_title = "Ungespeicherte Änderungen verwerfen?" | "Discard unsaved changes?";
     card_discard_message = "Deine Änderungen am Profil gehen verloren."

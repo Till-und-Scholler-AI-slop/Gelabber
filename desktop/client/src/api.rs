@@ -165,6 +165,37 @@ impl Http {
         .await
     }
 
+    /// `POST /api/auth/email` (GEL-273): a new address for the account.
+    /// `current_password` is empty for an account without one, which may
+    /// get `403 reauth_required` instead. `code`: with two-factor sign-in.
+    pub async fn change_email(
+        &self,
+        email: &str,
+        current_password: &str,
+        code: Option<&str>,
+    ) -> Result<EmailChange> {
+        /// `202 {"confirmation_sent": true}` or `200 {"user": …}`.
+        #[derive(serde::Deserialize)]
+        struct Answer {
+            #[serde(default)]
+            user: Option<User>,
+        }
+        let answer: Answer = self
+            .send(
+                Method::POST,
+                "/auth/email",
+                &with_code(
+                    json!({"email": email, "current_password": current_password}),
+                    code,
+                ),
+            )
+            .await?;
+        Ok(match answer.user {
+            Some(user) => EmailChange::Changed(Box::new(user)),
+            None => EmailChange::ConfirmationSent,
+        })
+    }
+
     /// `GET /api/auth/mail`: whether the instance sends account mail.
     pub async fn mail_status(&self) -> Result<MailStatus> {
         self.get("/auth/mail").await

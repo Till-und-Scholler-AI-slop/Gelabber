@@ -1,10 +1,10 @@
-//! Einstellungen → Sicherheit (pages/SecurityArea.tsx): "Angemeldet als",
-//! the section "Anmeldung" (sign_in.rs, #518), "Angemeldete Geräte" with
-//! one row per signed-in device and "Alle anderen Geräte abmelden"
-//! (GEL-139), "Uploads" with today's uploads against the daily limit
-//! (GEL-227), and "Kontodaten" with the data export and deleting the
-//! account (#519). Every row is a settings action row (controls.rs
-//! `action_row`).
+//! Einstellungen → Sicherheit (pages/SecurityArea.tsx): "Angemeldet als"
+//! (email.rs, GEL-273), the section "Anmeldung" (sign_in.rs, #518),
+//! "Angemeldete Geräte" with one row per signed-in device and "Alle anderen
+//! Geräte abmelden" (GEL-139), "Uploads" with today's uploads against the
+//! daily limit (GEL-227), and "Kontodaten" with the data export and
+//! deleting the account (#519). Every row is a settings action row
+//! (controls.rs `action_row`).
 
 use std::collections::{HashMap, HashSet};
 
@@ -36,6 +36,8 @@ use crate::widgets::{Button, ButtonVariant, Modal, TextField};
 pub struct SecurityState {
     /// "Anmeldung": the password and the providers (#518).
     pub sign_in: SignInState,
+    /// "Angemeldet als" and changing the address (GEL-273).
+    email: super::email::EmailRow,
     started: bool,
     /// The error line of this device's row when signing out here failed.
     here_status: Status,
@@ -64,8 +66,6 @@ struct ExportRow {
 
 /// Settings area "Sicherheit".
 pub fn area(ui: &mut Ui, app: &mut AppCtx, user: &User, s: &mut SecurityState) {
-    let theme = Theme::of(ui.ctx());
-    let c = &theme.c;
     if !s.started {
         s.started = true;
         app.client.load_devices();
@@ -73,18 +73,9 @@ pub fn area(ui: &mut Ui, app: &mut AppCtx, user: &User, s: &mut SecurityState) {
         app.client.load_upload_quota();
         s.export.read_at = ui.input(|i| i.time);
     }
-    // "Angemeldet als <b>{email}</b>": split first, then the address
-    // goes in, so it cannot add tags.
-    let mut block = text::Rich::new(controls::HINT);
-    for piece in gelabber_i18n::pieces(settings_texts::security_signed_in_as()) {
-        let shown = piece.text.replace("{email}", &user.email);
-        block = match piece.tag {
-            Some(_) => block.push(&shown, controls::HINT.weight(600.0), c.text),
-            None => block.push(&shown, controls::HINT, c.muted),
-        };
+    if super::email::line(ui, app, &mut s.email, user, s.sign_in.methods.as_ref()) {
+        s.sign_in.reload(app);
     }
-    let block = block.layout(ui);
-    crate::text::show(ui, &block);
     sign_in::section(ui, app, &mut s.sign_in);
     devices(ui, app, s);
     upload_quota(ui, app);

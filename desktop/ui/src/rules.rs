@@ -198,6 +198,7 @@ pub fn field_message(field: &str, code: &str) -> String {
         ("username", "taken") => return auth::field_error_username_taken().into(),
         ("username", "unknown") => return auth::field_error_username_unknown().into(),
         ("age_confirmed", "required") => return auth::field_error_age_unconfirmed().into(),
+        ("email", "unchanged") => return auth::field_error_email_unchanged().into(),
         _ => {}
     }
     match code {

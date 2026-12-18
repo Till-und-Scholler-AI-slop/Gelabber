@@ -115,6 +115,32 @@ impl User {
     }
 }
 
+/// An address as Sicherheit shows it until "Anzeigen" (GEL-273):
+/// `lena@example.test` becomes `l•••@example.test`. The same rule as the
+/// backend and the web: the first character of the local part, three
+/// bullets, and the domain from the last `@` on. Without a local part only
+/// the bullets.
+pub fn mask_email(address: &str) -> String {
+    const HIDDEN: &str = "\u{2022}\u{2022}\u{2022}";
+    match address.rfind('@') {
+        Some(at) if at > 0 => {
+            let first = address.chars().next().unwrap_or_default();
+            format!("{first}{HIDDEN}{}", &address[at..])
+        }
+        _ => HIDDEN.to_owned(),
+    }
+}
+
+/// `POST /api/auth/email` (GEL-273): what changing the address came to.
+#[derive(Clone, Debug, PartialEq)]
+pub enum EmailChange {
+    /// `202`: the instance sends account mail; a link went to the new
+    /// address, and the address changes once it is opened.
+    ConfirmationSent,
+    /// `200`: without account mail the address changed at once.
+    Changed(Box<User>),
+}
+
 /// `GET /api/users/{id}`: a user card without the e-mail address.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct PublicProfile {
@@ -3916,5 +3942,23 @@ impl PublicPages {
             legal,
             status_url,
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::mask_email;
+
+    /// The rule the backend and the web follow too (GEL-273).
+    #[test]
+    fn an_address_keeps_its_first_character_and_its_domain() {
+        assert_eq!(mask_email("lena@example.test"), "l•••@example.test");
+        assert_eq!(mask_email("Ünal@example.test"), "Ü•••@example.test");
+        assert_eq!(mask_email("x@example.test"), "x•••@example.test");
+        // The domain is what follows the last `@`.
+        assert_eq!(mask_email("\"a@b\"@example.test"), "\"•••@example.test");
+        assert_eq!(mask_email("@example.test"), "•••");
+        assert_eq!(mask_email("lena"), "•••");
+        assert_eq!(mask_email(""), "•••");
     }
 }
