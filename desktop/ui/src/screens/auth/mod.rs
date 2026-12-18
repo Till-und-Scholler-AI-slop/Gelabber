@@ -11,13 +11,14 @@ pub mod recovery;
 pub mod register;
 pub mod registration;
 pub mod reset_password;
+pub mod sign_in_code;
 pub mod sign_in_name;
 pub mod update_required;
 pub mod username;
 pub mod verify_email;
 
 use egui::{Color32, Rect, Sense, Ui, Vec2, pos2};
-use gelabber_client::ApiError;
+use gelabber_client::{ApiError, SignIn};
 use gelabber_i18n::auth;
 use serde_json::Value;
 
@@ -30,6 +31,9 @@ use crate::widgets::{Button, FormError};
 
 /// A JSON request in flight.
 pub type Request = Option<Pending<Result<Value, ApiError>>>;
+
+/// A sign-in in flight.
+pub type SignInRequest = Option<Pending<Result<SignIn, ApiError>>>;
 
 /// `.auth-banner` (margin-bottom 16): a note above the heading;
 /// `invite` gives it the accent bar.

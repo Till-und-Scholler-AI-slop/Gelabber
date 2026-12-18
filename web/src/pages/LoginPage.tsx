@@ -3,6 +3,7 @@ import { Link, useNavigate, useSearch } from "@tanstack/react-router";
 import { useRef, useState, type FormEvent } from "react";
 
 import { ApiError, type ApiErrorCode } from "../api/client.ts";
+import { afterSignIn } from "../auth/codeStep.ts";
 import { confirmationHelpReason } from "../auth/confirmationHelp.ts";
 import { useAccountMailStatus } from "../auth/mail.ts";
 import { isInviteRedirect, savePendingRedirect } from "../auth/redirect.ts";
@@ -64,10 +65,10 @@ export function LoginPage() {
 
   const mutation = useMutation({
     mutationFn: () => login(email, password),
-    onSuccess: () => {
-      // The session store already holds the user; this is a client-side
-      // route change, nothing reloads.
-      void navigate({ href: redirect ?? "/", replace: true });
+    onSuccess: (signedIn) => {
+      // The session store already holds the user, unless a code is asked
+      // first; this is a client-side route change, nothing reloads.
+      void navigate({ href: afterSignIn(signedIn, redirect), replace: true });
     },
     onError: (error) => {
       // A fresh confirmation link is on its way; it opens in a new tab,

@@ -110,6 +110,7 @@ fn field_label(field: &str) -> Option<&'static str> {
         "email" => auth::field_label_email(),
         "password" => auth::field_label_password(),
         "current_password" => auth::field_label_current_password(),
+        "code" => auth::field_label_code(),
         "name" => auth::field_label_name(),
         "username" => auth::field_label_username(),
         "avatar_url" => auth::field_label_avatar_url(),
@@ -219,6 +220,8 @@ pub fn field_message(field: &str, code: &str) -> String {
         "taken" => auth::field_error_taken().into(),
         // A display name ending in "(Operator)" (GEL-191).
         "reserved" => auth::field_error_name_reserved().into(),
+        "wrong" if field == "code" => auth::field_error_code_wrong().into(),
+        "used" => auth::field_error_code_used().into(),
         "wrong" => auth::field_error_wrong().into(),
         "stale" => auth::field_error_stale().into(),
         "exclusive" => auth::field_error_exclusive().into(),
@@ -276,6 +279,7 @@ pub fn error_message(code: &str) -> &'static str {
         "identity_taken" => auth::error_identity_taken(),
         "password_required" => auth::error_password_required(),
         "reauth_required" => auth::error_reauth_required(),
+        "two_factor_on" => auth::error_two_factor_on(),
         "oidc_wrong_origin" => auth::error_oidc_wrong_origin(),
         "session_changed" => auth::error_session_changed(),
         "invitation_required" => auth::error_invitation_required(),
@@ -764,7 +768,11 @@ impl FormErrors {
             let seconds = wait.ceil() as u64;
             self.cooldown_until =
                 Some(std::time::Instant::now() + std::time::Duration::from_secs(seconds));
-            self.form = Some(auth::form_rate_limited(seconds));
+            self.form = Some(if seconds >= 120 {
+                auth::form_rate_limited_minutes(seconds.div_ceil(60))
+            } else {
+                auth::form_rate_limited(seconds)
+            });
             self.reference = None;
             self.disabled = None;
             self.fields.clear();
@@ -816,10 +824,15 @@ impl FormErrors {
 
 /// `readLinkToken`: the 64-hex `token` of a mailed link's fragment.
 pub fn link_token(fragment: &str) -> Option<String> {
+    fragment_token(fragment, "token")
+}
+
+/// The 64-hex value of `name` in a location's fragment.
+pub fn fragment_token(fragment: &str, name: &str) -> Option<String> {
     fragment
         .trim_start_matches('#')
         .split('&')
-        .find_map(|part| part.strip_prefix("token="))
+        .find_map(|part| part.strip_prefix(name)?.strip_prefix('='))
         .filter(|t| t.len() == 64 && t.chars().all(|c| c.is_ascii_hexdigit()))
         .map(str::to_lowercase)
 }
@@ -907,6 +920,19 @@ mod tests {
             Some("Zu viele Versuche. Bitte 8 Sekunden warten.")
         );
         assert_eq!(errors.cooldown(), 8);
+        // Wrong two-factor codes block for a quarter of an hour.
+        errors.from_failure(
+            &Failure {
+                code: "rate_limited".into(),
+                retry_after: Some(900.0),
+                ..Failure::default()
+            },
+            &["code"],
+        );
+        assert_eq!(
+            errors.form.as_deref(),
+            Some("Zu viele Versuche. Bitte 15 Minuten warten.")
+        );
         // Without one, the generic line.
         let mut plain = FormErrors::default();
         plain.from_failure(
@@ -1000,6 +1026,9 @@ mod tests {
         let token = "ab".repeat(32);
         assert_eq!(link_token(&format!("#token={token}")), Some(token.clone()));
         assert_eq!(link_token("#token=xyz"), None);
+        let ticket = format!("#ticket={token}");
+        assert_eq!(fragment_token(&ticket, "ticket"), Some(token));
+        assert_eq!(link_token(&ticket), None);
     }
 
     /// Every sign-in code has its own copy, and only the listed

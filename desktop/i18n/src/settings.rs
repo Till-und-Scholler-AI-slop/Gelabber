@@ -6,7 +6,7 @@
 //! updates and the window) is written in the same tone. Themes and
 //! notifications have namespaces of their own.
 
-use crate::{Locale, get};
+use crate::{Locale, get, plural};
 
 crate::strings! {
     title = "Einstellungen" | "Settings";
@@ -349,6 +349,50 @@ crate::strings! {
     security_sign_in_provider_disconnected = "Getrennt." | "Disconnected.";
     security_sign_in_disconnect_confirm_label = "Trennen" | "Disconnect";
 
+    // Sicherheit → Anmeldung → Authenticator-App (`security.twoFactor.*`).
+    security_two_factor = "Authenticator-App" | "Authenticator app";
+    security_two_factor_off = "Beim Anmelden wird dann zusätzlich ein Code aus einer App abgefragt."
+        | "Signing in then also asks for a code from an app.";
+    security_two_factor_set_up = "Einrichten" | "Set up";
+    security_two_factor_new_codes = "Neue Codes" | "New codes";
+    security_two_factor_turn_off = "Abschalten" | "Turn off";
+    security_two_factor_turned_off = "Abgeschaltet." | "Turned off.";
+    security_two_factor_set_up_title = "Authenticator-App einrichten" | "Set up authenticator app";
+    security_two_factor_set_up_lead = "Du brauchst eine Authenticator-App auf deinem Handy, zum Beispiel Aegis oder Google Authenticator."
+        | "You need an authenticator app on your phone, such as Aegis or Google Authenticator.";
+    security_two_factor_set_up_next = "Weiter" | "Continue";
+    security_two_factor_set_up_loading = "Lädt…" | "Loading…";
+    security_two_factor_set_up_scan = "Scanne den QR-Code mit der App oder gib dort den Schlüssel ein."
+        | "Scan the QR code with the app or enter the key there.";
+    security_two_factor_set_up_qr = "QR-Code für die Authenticator-App"
+        | "QR code for the authenticator app";
+    security_two_factor_set_up_secret = "Schlüssel" | "Key";
+    security_two_factor_set_up_copy_secret = "Schlüssel kopieren" | "Copy key";
+    security_two_factor_set_up_code = "Code aus der App" | "Code from the app";
+    security_two_factor_set_up_submit = "Einrichten" | "Set up";
+    security_two_factor_set_up_submitting = "Einrichten…" | "Setting up…";
+    security_two_factor_code = "Code aus der Authenticator-App" | "Code from the authenticator app";
+    security_two_factor_code_hint = "Ohne die App geht auch ein Wiederherstellungscode."
+        | "Without the app, a recovery code works too.";
+    security_two_factor_codes_title = "Wiederherstellungscodes" | "Recovery codes";
+    security_two_factor_codes_lead = "Wenn du nicht an die App kommst, meldest du dich mit einem dieser Codes an. Jeder geht einmal. Speichere sie jetzt, du siehst sie nur hier."
+        | "If you cannot get to the app, sign in with one of these codes. Each works once. Save them now, you only see them here.";
+    security_two_factor_codes_download = "Herunterladen" | "Download";
+    security_two_factor_codes_copy = "Kopieren" | "Copy";
+    security_two_factor_codes_done = "Fertig" | "Done";
+    security_two_factor_codes_file_name = "gelabber-wiederherstellungscodes"
+        | "gelabber-recovery-codes";
+    security_two_factor_new_codes_title = "Neue Wiederherstellungscodes" | "New recovery codes";
+    security_two_factor_new_codes_lead = "Du bekommst zehn neue Codes. Die alten gehen danach nicht mehr."
+        | "You get ten new codes. The old ones stop working.";
+    security_two_factor_new_codes_submit = "Codes erstellen" | "Create codes";
+    security_two_factor_new_codes_submitting = "Codes werden erstellt…" | "Creating codes…";
+    security_two_factor_turn_off_title = "Authenticator-App abschalten"
+        | "Turn off authenticator app";
+    security_two_factor_turn_off_lead = "Beim Anmelden wird dann kein Code mehr abgefragt. Deine Wiederherstellungscodes gehen danach nicht mehr."
+        | "Signing in then no longer asks for a code. Your recovery codes stop working.";
+    security_two_factor_turn_off_submitting = "Abschalten…" | "Turning off…";
+
     /// Today's uploads against the daily limit (`uploadQuota.*`, GEL-227).
     upload_quota_title = "Uploads" | "Uploads";
     upload_quota_kept = "Gelöschte Dateien geben das Kontingent nicht wieder frei."
@@ -418,6 +462,28 @@ pub fn security_sign_in_provider_just_connected(provider: &str) -> String {
     match get() {
         Locale::De => format!("{provider} ist jetzt verbunden."),
         Locale::En => format!("{provider} is now connected."),
+    }
+}
+
+/// `security.twoFactor.on`: since when, and the recovery codes left.
+pub fn security_two_factor_on(date: &str, count: u64) -> String {
+    match get() {
+        Locale::De => format!(
+            "Eingerichtet am {date}. Noch {count} {}.",
+            plural(count, "Wiederherstellungscode", "Wiederherstellungscodes")
+        ),
+        Locale::En => format!(
+            "Set up on {date}. {count} recovery {} left.",
+            plural(count, "code", "codes")
+        ),
+    }
+}
+
+/// `security.twoFactor.codes.fileTitle`: the first line of the saved codes.
+pub fn security_two_factor_codes_file_title(email: &str) -> String {
+    match get() {
+        Locale::De => format!("Gelabber: Wiederherstellungscodes für {email}"),
+        Locale::En => format!("Gelabber: recovery codes for {email}"),
     }
 }
 

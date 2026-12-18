@@ -45,6 +45,18 @@ describe("Konto anlegen on the name step", () => {
     });
   });
 
+  it("goes to the code step when the account asks for one (GEL-258)", async () => {
+    completeOidc.mockResolvedValue({
+      mfa_required: true,
+      ticket: TOKEN,
+      redirect: "/invite/abc123",
+    });
+    expect(await completeNameStep(TOKEN, "Lena", "lena")).toEqual({
+      kind: "signed_in",
+      href: `/sign-in/code?redirect=%2Finvite%2Fabc123#ticket=${TOKEN}`,
+    });
+  });
+
   it("turns into the dead link when the step is gone", async () => {
     refuse(new ApiError("token_invalid", 410, "gone"));
     expect(await completeNameStep(TOKEN, "Lena", "lena")).toEqual({

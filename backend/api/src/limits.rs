@@ -69,6 +69,12 @@ pub const GIF_MEDIA_PER_MIN: u32 = 240;
 /// links stay plain links. Each can mean three page and three image fetches.
 pub const PREVIEW_PER_MIN: u32 = 10;
 pub const PREVIEW_SERVER_FACTOR: u32 = 6;
+/// Wrong two-factor codes in a row before an account's codes are refused
+/// for [`CODE_BLOCK`] (handler bucket `mfa`, GEL-258). A six-digit code is
+/// right by chance once in 333,333 tries, three steps counting at a time.
+pub const WRONG_CODES: u32 = 5;
+/// How long five wrong codes block, and how long a wrong one is remembered.
+pub const CODE_BLOCK: Duration = Duration::from_secs(15 * 60);
 /// Window of the per-account failure count, and so the longest wait.
 pub const LOGIN_FAILURE_WINDOW: Duration = Duration::from_secs(15 * 60);
 /// Account mails per address, hour and [`MailBudget`]. Past it the request
@@ -233,8 +239,8 @@ impl Inner {
 
     /// Makes room for a new key once the map holds `hard` of them: expired
     /// windows go first; if that is not enough, the eighth of the keys whose
-    /// windows end soonest, the per-account counts (login failures, known
-    /// addresses, account mail) last. Anyone holding an IPv6 prefix can mint address keys,
+    /// windows end soonest, the per-account counts (login failures, wrong
+    /// codes, known addresses, account mail) last. Anyone holding an IPv6 prefix can mint address keys,
     /// hour-long upload windows among them, one per /64, and such a flood
     /// must not end a lockout early. Per-account counts only
     /// grow through the per-address auth window, so filling the map with them
@@ -371,6 +377,35 @@ impl Limiter {
             inner.make_room(now, self.hard);
         }
         inner
+    }
+
+    /// [`Self::hit`] for failures in a row: each one starts the window over,
+    /// so the last one `max` allows blocks for a whole `window`. Success
+    /// clears them ([`Self::clear`]).
+    pub fn strike(&self, bucket: &str, id: &str, max: u32, window: Duration) -> Result<(), u64> {
+        self.strike_at(bucket, id, max, window, Instant::now())
+    }
+
+    fn strike_at(
+        &self,
+        bucket: &str,
+        id: &str,
+        max: u32,
+        window: Duration,
+        now: Instant,
+    ) -> Result<(), u64> {
+        self.hit_at(bucket, id, max, window, now)?;
+        let mut inner = self.inner.lock().unwrap_or_else(|err| err.into_inner());
+        if let Some(slot) = inner.windows.get_mut(&format!("{bucket}:{id}")) {
+            slot.reset_at = now + window;
+        }
+        Ok(())
+    }
+
+    /// Forgets every hit.
+    pub fn clear(&self, bucket: &str, id: &str) {
+        let mut inner = self.inner.lock().unwrap_or_else(|err| err.into_inner());
+        inner.windows.remove(&format!("{bucket}:{id}"));
     }
 
     /// Sets a mark: a window of one hit that ends `window` from now, also
@@ -582,6 +617,7 @@ fn is_auth_path(path: &str) -> bool {
     matches!(
         path,
         "/api/auth/login"
+            | "/api/auth/login/mfa"
             | "/api/auth/register"
             | "/api/auth/verify-email"
             | "/api/auth/verify-email/resend"
@@ -736,6 +772,24 @@ fn guess_was_right(limiter: &Limiter, guess: Guess, known_for: Duration) {
     }
 }
 
+/// Counts one two-factor code of the account before it is checked, and
+/// refuses it once [`WRONG_CODES`] in a row were wrong. One count for every
+/// place that asks for a code, wherever the guesses come from.
+pub fn code_attempt(state: &AppState, user_id: Uuid) -> Result<(), ApiError> {
+    state
+        .limiter
+        .strike("mfa", &user_id.to_string(), WRONG_CODES, CODE_BLOCK)
+        .map_err(|retry_after| {
+            state.metrics.rate_limited("mfa");
+            ApiError::RateLimited { retry_after }
+        })
+}
+
+/// The code [`code_attempt`] counted was right: the row of wrong ones ends.
+pub fn code_accepted(state: &AppState, user_id: Uuid) {
+    state.limiter.clear("mfa", &user_id.to_string());
+}
+
 /// The guesser a [`client_ip`] key stands for in the login counts: IPv6 per
 /// /56 rather than /64. A home connection is usually delegated a /56, so its
 /// holder needs ten networks, not ten of its own /64s, to fill an account's
@@ -835,6 +889,7 @@ fn is_per_account(key: &str) -> bool {
         || key.starts_with("login_session:")
         || key.starts_with("login_all:")
         || key.starts_with("known:")
+        || key.starts_with("mfa:")
         || key.starts_with("mail:")
         || key.starts_with("mail_reset:")
         || key.starts_with("mail_invite:")
@@ -981,6 +1036,24 @@ mod tests {
     }
 
     #[test]
+    fn strikes_in_a_row_block_for_a_whole_window_from_the_last() {
+        let limiter = Limiter::new();
+        let start = Instant::now();
+        let strike = |at| limiter.strike_at("mfa", "u", 2, MINUTE, at);
+        assert!(strike(start).is_ok());
+        let second = start + MINUTE / 2;
+        assert!(strike(second).is_ok());
+        // Blocked from the second one on, and asking does not make it longer.
+        assert_eq!(strike(second + MINUTE / 2), Err(30));
+        assert!(strike(second + MINUTE).is_ok());
+
+        limiter.clear("mfa", "u");
+        assert!(strike(second + MINUTE).is_ok());
+        assert!(strike(second + MINUTE).is_ok());
+        assert!(strike(second + MINUTE).is_err());
+    }
+
+    #[test]
     fn forwarded_for_takes_the_rightmost_ip() {
         let mut headers = HeaderMap::new();
         headers.insert("x-forwarded-for", "10.0.0.9, 10.0.0.1".parse().unwrap());
@@ -1003,6 +1076,7 @@ mod tests {
     fn sign_in_through_a_provider_counts_as_auth() {
         for path in [
             "/api/auth/login",
+            "/api/auth/login/mfa",
             "/api/auth/verify-email/resend",
             "/api/auth/oidc/google/start",
             "/api/auth/oidc/pending",

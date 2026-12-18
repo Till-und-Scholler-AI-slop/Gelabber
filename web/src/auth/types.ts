@@ -50,6 +50,15 @@ export type SessionResponse = {
 };
 
 /**
+ * What a sign-in answers for an account with two-factor sign-in (GEL-258):
+ * nobody is signed in until `ticket` is sent with a code.
+ */
+export type CodeRequired = { mfa_required: true; ticket: string };
+
+/** What a sign-in comes to: the account, or the step that asks for a code. */
+export type SignInResult = User | CodeRequired;
+
+/**
  * `POST /api/auth/register` while the server sends account mail: nobody is
  * signed in until the mailed link is opened.
  */
@@ -97,6 +106,23 @@ export type SignInMethods = {
     configured: boolean;
     connected: { email: string; since: string } | null;
   })[];
+  /** Two-factor sign-in (GEL-258). Absent from a server before v0.22,
+   * remove in v0.23. */
+  two_factor?: {
+    /** Whether the server can set it up. */
+    available: boolean;
+    /** When it was turned on; `null` while it is off. */
+    since: string | null;
+    recovery_codes_left: number;
+  };
+};
+
+/** `POST /api/auth/totp/setup`: what the authenticator app needs. */
+export type AuthenticatorSetup = {
+  /** Base32, for typing into the app. */
+  secret: string;
+  /** The `otpauth://` address the QR code holds. */
+  uri: string;
 };
 
 /** `POST /api/auth/oidc/{provider}/start`, web variant. */
@@ -118,9 +144,11 @@ export type OidcPending = {
   name: string | null;
 };
 
-/** `POST /api/auth/oidc/complete`: the new account, signed in. */
-export type OidcCompleteResponse = SessionResponse & {
-  user: User;
+/** `POST /api/auth/oidc/complete`: the new account, signed in, or the code
+ * of the account the sign-in turned out to belong to. */
+export type OidcCompleteResponse = (
+  (SessionResponse & { user: User }) | CodeRequired
+) & {
   /** Where the sign-in was headed, e.g. an invite. */
   redirect: string | null;
 };

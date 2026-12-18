@@ -4,12 +4,14 @@
 //! `complete` sends it, and the account exists only after "Konto anlegen".
 
 use egui::Ui;
-use gelabber_client::{ApiError, OidcCompleteResponse, OidcPending};
+use gelabber_client::{ApiError, OidcPending, SignIn};
 use gelabber_i18n::auth;
-use serde_json::Value;
 
 use super::username::Username;
-use super::{fail, focus_invalid, form_error, layout, oidc, result_lines, submit_after};
+use super::{
+    fail, focus_invalid, form_error, layout, oidc, result_lines, sign_in_code::after_sign_in,
+    submit_after,
+};
 use crate::app::AppCtx;
 use crate::rules::{Failure, FormErrors, NAME_MAX, failure_message, field_message, validate_name};
 use crate::task::{Pending, poll};
@@ -17,7 +19,8 @@ use crate::text;
 use crate::theme::{Theme, space};
 use crate::widgets::TextField;
 
-type Completion = Option<Pending<Result<(OidcCompleteResponse, Value), ApiError>>>;
+/// The sign-in and where it was headed.
+type Completion = Option<Pending<Result<(SignIn, Option<String>), ApiError>>>;
 
 pub struct State {
     token: Option<String>,
@@ -81,15 +84,10 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx, s: &mut State) {
     }
     if let Some(result) = poll(&mut s.request) {
         match result {
-            Ok((done, session)) => {
+            Ok((sign_in, redirect)) => {
                 oidc::forget_verifier(ui.ctx(), &token);
-                app.session.adopt(&session);
-                let href = done
-                    .redirect
-                    .as_deref()
-                    .and_then(crate::app::safe_redirect)
-                    .unwrap_or_else(|| "/".to_owned());
-                app.nav.replace(&href);
+                let redirect = redirect.as_deref().and_then(crate::app::safe_redirect);
+                after_sign_in(app, sign_in, redirect.as_deref());
                 return;
             }
             Err(error) if is_dead(&error) => s.dead_link = true,
@@ -188,12 +186,8 @@ fn form(ui: &mut Ui, app: &mut AppCtx, s: &mut State, token: &str, pending: &Oid
                 // API answers 410 and the page says the sign-in expired.
                 let verifier = oidc::verifier_for(ui.ctx(), &token).unwrap_or_default();
                 s.request = Some(Pending::spawn(app.client, async move {
-                    let done = http
-                        .oidc_complete(&token, &name, &username, &verifier)
-                        .await?;
-                    // A new session has a new CSRF token.
-                    let session = http.session().await?;
-                    Ok((done, session))
+                    http.oidc_complete(&token, &name, &username, &verifier)
+                        .await
                 }));
             }
         }

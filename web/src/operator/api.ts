@@ -93,6 +93,11 @@ export const listOfficialMessages = (id: string, signal?: AbortSignal) =>
 export const confirmAccount = (id: string) =>
   api<Account>(`/operator/accounts/${id}/confirm`, { method: "POST" });
 
+/** Turns two-factor sign-in off for an owner who lost the app (GEL-258);
+ * the owner gets a mail. */
+export const turnOffTwoFactor = (id: string) =>
+  api<Account>(`/operator/accounts/${id}/totp/disable`, { method: "POST" });
+
 /** Deletes the account as its owner would, after handing over or deleting
  * each of its servers; `409 owns_servers` when `servers` misses one. */
 export const deleteAccount = (id: string, input: DeleteAccountInput) =>

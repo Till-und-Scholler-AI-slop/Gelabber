@@ -377,8 +377,8 @@ impl Client {
     /// `State::account_deleted` asks the login page for its notice; the
     /// interface leaves the call. `409 owns_servers` puts the servers in
     /// the way into `State::owned_servers` and fails the op with that code.
-    /// Op key `delete_account`.
-    pub fn delete_account(&self, confirmation: DeleteConfirmation) {
+    /// Op key `delete_account`. `code`: with two-factor sign-in.
+    pub fn delete_account(&self, confirmation: DeleteConfirmation, code: Option<String>) {
         // Pending at once: a 401 from the closing socket meanwhile is this
         // deletion, not an expired session.
         self.write(|s| {
@@ -389,7 +389,7 @@ impl Client {
         self.spawn(async move {
             let epoch = this.epoch();
             let http = this.http().clone();
-            match http.delete_account(&confirmation).await {
+            match http.delete_account(&confirmation, code.as_deref()).await {
                 Ok(AccountDeletion::Deleted) => {
                     this.stop_typing();
                     this.stop_gateway();

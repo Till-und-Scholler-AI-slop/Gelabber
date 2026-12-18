@@ -159,8 +159,12 @@ pub enum ApiError {
     Blocked,
     /// 409: the caller blocks as many people as allowed.
     BlocksFull,
+    /// 409: setting up two-factor while it is on already (another tab or
+    /// device was faster).
+    TwoFactorOn,
     /// 426: a desktop app older than this server supports
-    /// (`client_version`). The message is in the request's language, since
+    /// (`client_version`), or a client that does not know the code step of
+    /// a two-factor sign-in (`auth::knows_code_step`). The message is in the request's language, since
     /// apps from before the code show it as it is.
     UpdateRequired(Locale),
     /// 403: the role or member is ranked at or above the caller's highest
@@ -284,6 +288,7 @@ impl ApiError {
             Self::UsernameChangeLimit { .. } => "username_change_limit",
             Self::Blocked => "blocked",
             Self::BlocksFull => "blocks_full",
+            Self::TwoFactorOn => "two_factor_on",
             Self::UpdateRequired(_) => "update_required",
             Self::RoleHierarchy => "role_hierarchy",
             Self::PermissionNotHeld => "permission_not_held",
@@ -343,6 +348,7 @@ impl ApiError {
             | Self::UsernameChangeLimit { .. } => StatusCode::CONFLICT,
             Self::Blocked => StatusCode::FORBIDDEN,
             Self::BlocksFull => StatusCode::CONFLICT,
+            Self::TwoFactorOn => StatusCode::CONFLICT,
             Self::UpdateRequired(_) => StatusCode::UPGRADE_REQUIRED,
             Self::RoleHierarchy
             | Self::PermissionNotHeld
@@ -424,6 +430,7 @@ impl ApiError {
             Self::UsernameChangeLimit { .. } => "You can change your username again later.",
             Self::Blocked => "You blocked this person. Unblock them to write.",
             Self::BlocksFull => "You block as many people as allowed.",
+            Self::TwoFactorOn => "Two-factor sign-in is already on.",
             Self::UpdateRequired(Locale::De) => {
                 "Diese Version der Gelabber-App ist zu alt für diesen Server. Bitte lade die neue Version herunter."
             }

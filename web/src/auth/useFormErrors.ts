@@ -36,6 +36,16 @@ export function focusFirstInvalid(root: ParentNode | null | undefined): void {
   root?.querySelector<HTMLElement>('[aria-invalid="true"]')?.focus();
 }
 
+/** How long to wait, from two minutes on in minutes: five wrong two-factor
+ * codes block for a quarter of an hour (GEL-258). */
+function waitMessage(seconds: number): string {
+  return seconds < 120
+    ? translate(auth, "form.rateLimited", { count: seconds })
+    : translate(auth, "form.rateLimitedMinutes", {
+        count: Math.ceil(seconds / 60),
+      });
+}
+
 /**
  * Inline error state for a form: per-field messages plus one form-level
  * message. `fromError` maps an `ApiError` (or anything thrown) onto it.
@@ -79,7 +89,7 @@ export function useFormErrors(form?: RefObject<HTMLFormElement | null>) {
           const seconds = Math.ceil(error.retryAfter);
           startCooldown(seconds);
           setErrors({
-            form: translate(auth, "form.rateLimited", { count: seconds }),
+            form: waitMessage(seconds),
             fields: {},
             reference: null,
           });

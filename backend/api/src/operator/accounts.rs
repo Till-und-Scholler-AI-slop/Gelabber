@@ -18,6 +18,10 @@
 //! checked with its owner. Marking it confirmed vouches for whoever chose
 //! the password: that is why a provider sign-in refuses such an account
 //! (`auth::oidc::link`, case 5).
+//!
+//! An owner who lost the authenticator app and the recovery codes gets in
+//! again once an operator turns two-factor off (`auth::two_factor`,
+//! GEL-258). The account gets a mail about it, so nobody does it unseen.
 
 use axum::extract::{Query, State};
 use axum::http::StatusCode;
@@ -79,6 +83,8 @@ pub struct Account {
     pub deletion_due_on: Option<NaiveDate>,
     /// Official messages the operators sent it (GEL-191).
     pub messages_sent: i64,
+    /// Whether signing in takes a code as well.
+    pub two_factor: bool,
 }
 
 #[derive(Debug, sqlx::FromRow)]
@@ -98,6 +104,7 @@ struct AccountRow {
     live_sessions: i64,
     retention_delete_on: Option<NaiveDate>,
     messages_sent: i64,
+    two_factor: bool,
 }
 
 impl AccountRow {
@@ -130,6 +137,7 @@ impl AccountRow {
                 .retention_delete_on
                 .filter(|_| state.account_retention_days.is_some()),
             messages_sent: self.messages_sent,
+            two_factor: self.two_factor,
         }
     }
 }
@@ -146,7 +154,9 @@ macro_rules! account_select {
              (SELECT COUNT(*) FROM server_members m WHERE m.user_id = u.id) AS member_servers, \
              (SELECT COUNT(*) FROM sessions x \
                  WHERE x.user_id = u.id AND x.expires_at > now()) AS live_sessions, \
-             (SELECT COUNT(*) FROM operator_messages o WHERE o.user_id = u.id) AS messages_sent \
+             (SELECT COUNT(*) FROM operator_messages o WHERE o.user_id = u.id) AS messages_sent, \
+             EXISTS (SELECT 1 FROM user_totp t \
+                 WHERE t.user_id = u.id AND t.confirmed_at IS NOT NULL) AS two_factor \
          FROM users u "
     };
 }
@@ -632,6 +642,45 @@ async fn confirm(
     Ok(Json(account))
 }
 
+/// `POST /api/operator/accounts/{id}/totp/disable`: turns two-factor off
+/// for an owner who lost the app and the recovery codes, and mails the
+/// account ([`Mail::TwoFactorDisabled`]). Sessions stay. Not for the
+/// operator's own account (`422 {"account":"self"}`), which would go around
+/// the code the settings ask for; another operator can do it. The audit
+/// row's `changed` says whether it was on.
+async fn turn_off_two_factor(
+    State(state): State<AppState>,
+    op: Operator,
+    Id(id): Id,
+) -> Result<Json<Account>, ApiError> {
+    let mut tx = state.db.begin().await?;
+    lock_target(&mut tx, id).await?.ok_or(ApiError::NotFound)?;
+    if id == op.user.id {
+        return Err(ApiError::Validation(FieldErrors::from([(
+            "account", "self",
+        )])));
+    }
+    let changed = auth::two_factor::remove(&mut tx, id).await?;
+    audit::record(
+        &mut tx,
+        &op,
+        Action::AccountsTwoFactorOff,
+        Targets {
+            user: Some(id),
+            ..Targets::default()
+        },
+        json!({ "changed": changed }),
+    )
+    .await?;
+    let to = recipient(&mut tx, id).await?;
+    let account = load(&state, &mut tx, id).await?.ok_or(ApiError::NotFound)?;
+    tx.commit().await?;
+    if changed && let Some(to) = to {
+        measure::send(&state, to, Mail::TwoFactorDisabled, id);
+    }
+    Ok(Json(account))
+}
+
 /// What becomes of one server the account owns.
 #[derive(Debug, Clone, Copy, Deserialize)]
 #[serde(tag = "action", rename_all = "lowercase")]
@@ -790,6 +839,10 @@ pub fn router() -> axum::Router<AppState> {
             post(resend_confirmation),
         )
         .route("/api/operator/accounts/{id}/confirm", post(confirm))
+        .route(
+            "/api/operator/accounts/{id}/totp/disable",
+            post(turn_off_two_factor),
+        )
 }
 
 #[cfg(test)]

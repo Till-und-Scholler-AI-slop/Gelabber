@@ -64,6 +64,7 @@ const account = (overrides: Partial<Account> = {}): Account => ({
   disabled_reason: null,
   disabled_until: null,
   operator: false,
+  two_factor: false,
   owned_servers: 2,
   member_servers: 5,
   live_sessions: 1,

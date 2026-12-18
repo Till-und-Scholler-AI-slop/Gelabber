@@ -362,6 +362,7 @@ type FieldName =
   | "roles"
   | "role_ids"
   | "invitation"
+  | "code"
   | "blocked_name_words";
 
 type LabelKey = Extract<keyof typeof auth.de, `fieldLabel.${string}`>;
@@ -407,6 +408,7 @@ const FIELD_LABEL: Record<FieldName, LabelKey> = {
   roles: "fieldLabel.roles",
   role_ids: "fieldLabel.roleIds",
   invitation: "fieldLabel.invitation",
+  code: "fieldLabel.code",
   blocked_name_words: "fieldLabel.blockedNameWords",
 };
 
@@ -503,7 +505,11 @@ export function fieldMessage(
         ? translate(auth, "fieldError.tooManyWords")
         : translate(auth, "fieldError.tooManyRoles");
     case "wrong":
-      return translate(auth, "fieldError.wrong");
+      return field === "code"
+        ? translate(auth, "fieldError.codeWrong")
+        : translate(auth, "fieldError.wrong");
+    case "used":
+      return translate(auth, "fieldError.codeUsed");
     case "stale":
       return translate(auth, "fieldError.stale");
     case "exclusive":
@@ -639,6 +645,8 @@ export function errorMessage(code: ApiErrorCode): string {
       return translate(auth, "error.passwordRequired");
     case "reauth_required":
       return translate(auth, "error.reauthRequired");
+    case "two_factor_on":
+      return translate(auth, "error.twoFactorOn");
     case "oidc_wrong_origin":
       return translate(auth, "error.oidcWrongOrigin");
     case "session_changed":

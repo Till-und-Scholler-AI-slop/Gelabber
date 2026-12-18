@@ -913,6 +913,42 @@
 .settings-signin-reauth {
   margin-top: 10px;
 }
+/* Authenticator-App: the QR code, its key for typing, and the recovery
+   codes in two columns (GEL-258). */
+.qr-code {
+  display: block;
+  width: 200px;
+  max-width: 100%;
+  margin-inline: auto;
+  border-radius: var(--lr-radius-md);
+}
+.two-factor-key {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 12px;
+}
+.two-factor-key .settings-hint {
+  flex-basis: 100%;
+}
+.two-factor-key code {
+  flex: 1 1 16rem;
+  overflow-wrap: anywhere;
+  user-select: all;
+}
+.recovery-codes {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(10.5rem, 1fr));
+  gap: 6px 16px;
+  margin: 0;
+  padding: 12px;
+  border-radius: var(--lr-radius-md);
+  background: var(--lr-surface);
+  list-style: none;
+}
+.recovery-codes:focus {
+  outline: none;
+}
 .settings-dialog-actions {
   display: flex;
   flex-wrap: wrap;

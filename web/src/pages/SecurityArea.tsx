@@ -55,6 +55,7 @@ import {
 } from "../auth/session.ts";
 import {
   DELETE_ACCOUNT_RETURN,
+  twoFactorOn,
   reopensDeletion,
   oidcErrorRows,
   signInFeedback,
@@ -73,7 +74,9 @@ import {
 } from "../auth/signInMethods.ts";
 import type { AuthProvider, SignInMethods } from "../auth/types.ts";
 import { useFormErrors } from "../auth/useFormErrors.ts";
+import { useStepUpCode } from "../auth/useStepUpCode.ts";
 import { ActionRow } from "../components/ActionRow.tsx";
+import { CodeField } from "../components/CodeField.tsx";
 import { confirmAction } from "../components/confirm.ts";
 import { Field } from "../components/Field.tsx";
 import { FormError } from "../components/FormError.tsx";
@@ -98,6 +101,7 @@ import { auth } from "../i18n/catalogs/auth.ts";
 import { common } from "../i18n/catalogs/common.ts";
 import { settings } from "../i18n/catalogs/settings.ts";
 import { useServer, useServers } from "../servers/queries.ts";
+import { TwoFactorRow } from "./TwoFactor.tsx";
 import "./settings.css";
 
 /** Settings area "Sicherheit". */
@@ -172,7 +176,8 @@ function useSignInFeedback(): SignInFeedback {
     "connected" in search ||
     "oidc_error" in search ||
     "delete" in search ||
-    "set_password" in search;
+    "set_password" in search ||
+    "set_up_authenticator" in search;
   useEffect(() => {
     if (!reported && !signingOut) return;
     void navigate({
@@ -226,6 +231,11 @@ export function SignInRows({
           }
         />
       ))}
+      <TwoFactorRow
+        userId={userId}
+        methods={methods}
+        reopen={feedback.setUpAuthenticator === true}
+      />
     </ul>
   );
 }
@@ -248,9 +258,16 @@ function PasswordRow({
   const [confirmFirst, setConfirmFirst] = useState(false);
   const { status, show } = useInlineStatus();
   const provider = signInProvider(methods);
-  // A new password ends every other session, so the device list is stale.
-  const refreshDevices = () =>
+  const twoFactor = twoFactorOn(methods);
+  // A new password ends every other session, so the device list is stale,
+  // and it may have used up a recovery code.
+  const refresh = () => {
     void queryClient.invalidateQueries({ queryKey: sessionsKey(userId) });
+    if (twoFactor)
+      void queryClient.invalidateQueries({
+        queryKey: signInMethodsKey(userId),
+      });
+  };
   const hint = methods.password
     ? t("security.signIn.password.hint")
     : provider
@@ -282,9 +299,10 @@ function PasswordRow({
       {methods.password ? (
         <ChangePasswordDialog
           open={open}
+          twoFactor={twoFactor}
           onClose={() => setOpen(false)}
           onChanged={() => {
-            refreshDevices();
+            refresh();
             show({ tone: "success", message: t("security.changed") });
           }}
         />
@@ -294,9 +312,10 @@ function PasswordRow({
           provider={provider}
           open={open}
           confirmFirst={confirmFirst}
+          twoFactor={twoFactor}
           onClose={() => setOpen(false)}
           onSet={() => {
-            refreshDevices();
+            refresh();
             show({
               tone: "success",
               message: t("security.signIn.password.setDone"),
@@ -308,13 +327,46 @@ function PasswordRow({
   );
 }
 
+/**
+ * The code field of a dialog that asks for one while two-factor sign-in is
+ * on (GEL-258); nothing otherwise.
+ */
+function StepUpCodeField({
+  code,
+  error,
+  onChange,
+}: {
+  code: ReturnType<typeof useStepUpCode>;
+  error: string | undefined;
+  onChange: () => void;
+}) {
+  const t = useT(settings);
+  if (!code.shown) return null;
+  return (
+    <CodeField
+      id="step_up_code"
+      label={t("security.twoFactor.code")}
+      hint={t("security.twoFactor.codeHint")}
+      value={code.value}
+      onChange={(value) => {
+        code.setValue(value);
+        onChange();
+      }}
+      error={error}
+    />
+  );
+}
+
 /** "Ändern": today's current and new password form, in a dialog. */
 export function ChangePasswordDialog({
   open,
+  twoFactor = false,
   onClose,
   onChanged,
 }: {
   open: boolean;
+  /** Two-factor sign-in is on, so a code is asked too (GEL-258). */
+  twoFactor?: boolean;
   onClose: () => void;
   onChanged: () => void;
 }) {
@@ -323,23 +375,28 @@ export function ChangePasswordDialog({
   const form = useRef<HTMLFormElement>(null);
   const [currentPassword, setCurrentPassword] = useState("");
   const [password, setNewPassword] = useState("");
-  const { errors, clear, clearField, setFields, fromError } =
+  const code = useStepUpCode(twoFactor);
+  const { errors, clear, clearField, setFields, fromError, cooldown } =
     useFormErrors(form);
 
   const close = () => {
     setCurrentPassword("");
     setNewPassword("");
+    code.reset();
     clear();
     onClose();
   };
 
   const mutation = useMutation({
-    mutationFn: () => changePassword(currentPassword, password),
+    mutationFn: () => changePassword(currentPassword, password, code.sent),
     onSuccess: () => {
       close();
       onChanged();
     },
-    onError: fromError,
+    onError: (error) => {
+      code.noteError(error);
+      fromError(error);
+    },
   });
 
   const onSubmit = (event: FormEvent<HTMLFormElement>) => {
@@ -349,6 +406,7 @@ export function ChangePasswordDialog({
       fields.current_password = fieldMessage("current_password", "required");
     const passwordCode = validatePassword(password);
     if (passwordCode) fields.password = fieldMessage("password", passwordCode);
+    if (code.missing) fields.code = fieldMessage("code", "required");
     if (Object.keys(fields).length > 0) {
       setFields(fields);
       return;
@@ -361,7 +419,7 @@ export function ChangePasswordDialog({
       open={open}
       onClose={close}
       title={t("security.change")}
-      dirty={currentPassword !== "" || password !== ""}
+      dirty={currentPassword !== "" || password !== "" || code.value !== ""}
     >
       <form ref={form} onSubmit={onSubmit} noValidate className="settings-form">
         <PasswordField
@@ -387,11 +445,17 @@ export function ChangePasswordDialog({
           error={errors.fields.password}
           hint={t("security.newPasswordHint")}
         />
+        <StepUpCodeField
+          code={code}
+          error={errors.fields.code}
+          onChange={() => clearField("code")}
+        />
         <FormError message={errors.form} reference={errors.reference} />
         <div className="settings-dialog-actions">
           <GhostButton onClick={close}>{tc("cancel")}</GhostButton>
           <SubmitButton
             pending={mutation.isPending}
+            cooldown={cooldown}
             pendingLabel={t("security.changing")}
           >
             {t("security.change")}
@@ -415,6 +479,7 @@ export function SetPasswordDialog({
   open,
   onClose,
   onSet,
+  twoFactor = false,
   confirmFirst = false,
   initialReauth = false,
 }: {
@@ -423,6 +488,8 @@ export function SetPasswordDialog({
   open: boolean;
   onClose: () => void;
   onSet: () => void;
+  /** Two-factor sign-in is on, so a code is asked too (GEL-258). */
+  twoFactor?: boolean;
   /** The sign-in is too old: ask for a fresh one before the password. */
   confirmFirst?: boolean;
   /** Opens as after `reauth_required` (for tests and previews). */
@@ -435,18 +502,20 @@ export function SetPasswordDialog({
   const form = useRef<HTMLFormElement>(null);
   const [password, setNewPassword] = useState("");
   const [reauth, setReauth] = useState(initialReauth);
-  const { errors, clear, clearField, setFields, fromError } =
+  const code = useStepUpCode(twoFactor);
+  const { errors, clear, clearField, setFields, fromError, cooldown } =
     useFormErrors(form);
 
   const close = () => {
     setNewPassword("");
+    code.reset();
     setReauth(false);
     clear();
     onClose();
   };
 
   const mutation = useMutation({
-    mutationFn: () => setPassword(password),
+    mutationFn: () => setPassword(password, code.sent),
     onSuccess: () => {
       markPasswordSet(queryClient, userId);
       close();
@@ -458,6 +527,7 @@ export function SetPasswordDialog({
         setReauth(true);
         return;
       }
+      code.noteError(error);
       fromError(error);
     },
   });
@@ -472,9 +542,12 @@ export function SetPasswordDialog({
   const onSubmit = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     if (confirming) return;
-    const code = validatePassword(password);
-    if (code) {
-      setFields({ password: fieldMessage("password", code) });
+    const fields: Record<string, string> = {};
+    const passwordCode = validatePassword(password);
+    if (passwordCode) fields.password = fieldMessage("password", passwordCode);
+    if (code.missing) fields.code = fieldMessage("code", "required");
+    if (Object.keys(fields).length > 0) {
+      setFields(fields);
       return;
     }
     mutation.mutate();
@@ -485,7 +558,7 @@ export function SetPasswordDialog({
       open={open}
       onClose={close}
       title={t("security.signIn.password.setTitle")}
-      dirty={password !== ""}
+      dirty={password !== "" || code.value !== ""}
     >
       <form ref={form} onSubmit={onSubmit} noValidate className="settings-form">
         {confirming ? (
@@ -518,18 +591,25 @@ export function SetPasswordDialog({
             ) : null}
           </div>
         ) : (
-          <PasswordField
-            id="new_password"
-            label={t("security.newPassword")}
-            autoComplete="new-password"
-            value={password}
-            onChange={(event) => {
-              setNewPassword(event.target.value);
-              clearField("password");
-            }}
-            error={errors.fields.password}
-            hint={t("security.newPasswordHint")}
-          />
+          <>
+            <PasswordField
+              id="new_password"
+              label={t("security.newPassword")}
+              autoComplete="new-password"
+              value={password}
+              onChange={(event) => {
+                setNewPassword(event.target.value);
+                clearField("password");
+              }}
+              error={errors.fields.password}
+              hint={t("security.newPasswordHint")}
+            />
+            <StepUpCodeField
+              code={code}
+              error={errors.fields.code}
+              onChange={() => clearField("code")}
+            />
+          </>
         )}
         <FormError message={errors.form} reference={errors.reference} />
         <div className="settings-dialog-actions">
@@ -538,6 +618,7 @@ export function SetPasswordDialog({
             <SubmitButton
               pending={mutation.isPending}
               pendingLabel={t("security.signIn.password.setting")}
+              cooldown={cooldown}
             >
               {t("security.signIn.password.setSubmit")}
             </SubmitButton>
@@ -1332,6 +1413,7 @@ export function DeleteAccountDialog({
     <ConfirmDeleteDialog
       hasPassword={hasPassword}
       provider={provider}
+      twoFactor={methods ? twoFactorOn(methods) : false}
       open={open}
       onClose={close}
       onOwned={setRefused}
@@ -1410,6 +1492,7 @@ function OwnedServerRow({ server }: { server: OwnedServer }) {
 function ConfirmDeleteDialog({
   hasPassword,
   provider,
+  twoFactor,
   open,
   onClose,
   onOwned,
@@ -1418,6 +1501,7 @@ function ConfirmDeleteDialog({
 }: {
   hasPassword: boolean;
   provider: AuthProvider | null;
+  twoFactor: boolean;
   open: boolean;
   onClose: () => void;
   onOwned: (servers: OwnedServer[]) => void;
@@ -1433,6 +1517,7 @@ function ConfirmDeleteDialog({
   const leadId = useId();
   const [value, setValue] = useState("");
   const [reauth, setReauth] = useState(initialReauth);
+  const code = useStepUpCode(twoFactor);
   const { errors, clear, clearField, setFields, fromError } =
     useFormErrors(form);
   const field = hasPassword ? "password" : "email";
@@ -1440,6 +1525,7 @@ function ConfirmDeleteDialog({
 
   const close = () => {
     setValue("");
+    code.reset();
     setReauth(false);
     clear();
     onClose();
@@ -1459,7 +1545,10 @@ function ConfirmDeleteDialog({
           setReauth(true);
         },
         emailWrong: () => setFields({ email: t("delete.emailWrong") }),
-        other: fromError,
+        other: () => {
+          code.noteError(error);
+          fromError(error);
+        },
       }),
   });
 
@@ -1475,7 +1564,10 @@ function ConfirmDeleteDialog({
     submitDeletion(value, hasPassword, {
       pending: remove.isPending,
       required: () => setFields({ [field]: fieldMessage(field, "required") }),
-      send: (confirmation) => remove.mutate(confirmation),
+      send: (confirmation) => {
+        if (code.missing) setFields({ code: fieldMessage("code", "required") });
+        else remove.mutate({ ...confirmation, code: code.sent });
+      },
     });
   };
 
@@ -1490,7 +1582,7 @@ function ConfirmDeleteDialog({
       onClose={close}
       title={t("delete.confirm.title")}
       describedBy={leadId}
-      dirty={value !== ""}
+      dirty={value !== "" || code.value !== ""}
     >
       <form ref={form} onSubmit={onSubmit} noValidate className="settings-form">
         <p id={leadId} className="settings-hint">
@@ -1543,6 +1635,13 @@ function ConfirmDeleteDialog({
             onChange={(event) => onChange(event.target.value)}
             error={errors.fields.email}
             hint={t("delete.emailHint")}
+          />
+        )}
+        {confirming ? null : (
+          <StepUpCodeField
+            code={code}
+            error={errors.fields.code}
+            onChange={() => clearField("code")}
           />
         )}
         <FormError message={errors.form} reference={errors.reference} />

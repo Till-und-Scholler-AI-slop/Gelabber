@@ -21,6 +21,7 @@ const fixture = vi.hoisted(() => ({
       async () => ({}),
     ),
     confirmAccount: vi.fn<(id: string) => Promise<unknown>>(async () => ({})),
+    turnOffTwoFactor: vi.fn<(id: string) => Promise<unknown>>(async () => ({})),
   },
 }));
 vi.mock("../components/confirm.ts", () => ({ confirmAction: fixture.confirm }));
@@ -36,6 +37,7 @@ import {
   disableRequest,
   enableAccount,
   resendConfirmation,
+  turnOffTwoFactor,
   type AccountTarget,
 } from "./accountActions.tsx";
 
@@ -45,6 +47,7 @@ const account: AccountTarget = {
   email: "tom@example.test",
   status: "active",
   operator: false,
+  two_factor: false,
   email_verified: true,
 };
 const handlers = () => ({
@@ -142,6 +145,21 @@ describe("account row menu", () => {
         { ...handlers(), message: undefined, official: undefined },
       ),
     ).toEqual([]);
+  });
+
+  it("turns an authenticator app off only where one is on (GEL-258)", () => {
+    const on = { ...handlers(), twoFactorOff: vi.fn() };
+    const label = "Authenticator-App abschalten";
+    expect(labels(accountMenuEntries(account, on))).not.toContain(label);
+    pick(
+      accountMenuEntries({ ...account, two_factor: true }, on),
+      label,
+    ).onSelect();
+    expect(on.twoFactorOff).toHaveBeenCalledOnce();
+    // Your own row has no handler for it.
+    expect(
+      labels(accountMenuEntries({ ...account, two_factor: true }, handlers())),
+    ).not.toContain(label);
   });
 
   it("writes an official message to any account (GEL-191)", () => {
@@ -328,6 +346,21 @@ describe("account actions", () => {
     expect(fixture.notify).toHaveBeenCalledWith(
       "Die Adresse von Tom gilt als bestätigt.",
     );
+  });
+
+  it("turns an authenticator app off only after asking (GEL-258)", async () => {
+    const refresh = vi.fn();
+    fixture.confirm.mockImplementation(async () => false);
+    expect(await turnOffTwoFactor(account, refresh)).toBe(false);
+    expect(fixture.api.turnOffTwoFactor).not.toHaveBeenCalled();
+
+    fixture.confirm.mockImplementation(async () => true);
+    expect(await turnOffTwoFactor(account, refresh)).toBe(true);
+    expect(fixture.api.turnOffTwoFactor).toHaveBeenCalledWith("u1");
+    expect(fixture.notify).toHaveBeenCalledWith(
+      "Die Authenticator-App von Tom ist abgeschaltet.",
+    );
+    expect(refresh).toHaveBeenCalledOnce();
   });
 
   it("names what did not happen when enabling fails", async () => {

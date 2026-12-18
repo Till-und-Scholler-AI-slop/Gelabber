@@ -518,10 +518,24 @@ pub fn take_notices(ctx: &egui::Context) -> Vec<(String, bool)> {
 /// Saves `bytes` where the user chooses (the web's download), off the UI
 /// thread; without a dialog into the Downloads folder. A toast says where.
 pub fn save(ctx: &egui::Context, title: &str, name: &str, bytes: Vec<u8>) {
+    save_then(ctx, title, name, bytes, || {});
+}
+
+/// [`save`]; `saved` runs once the file is there.
+pub fn save_then(
+    ctx: &egui::Context,
+    title: &str,
+    name: &str,
+    bytes: Vec<u8>,
+    saved: impl FnOnce() + Send + 'static,
+) {
     let notices = notices(ctx);
     save_to(ctx, title, name, move |path| {
         let notice = match write_whole(&path, &bytes) {
-            Ok(()) => (texts::file_saved_to(&path.display().to_string()), false),
+            Ok(()) => {
+                saved();
+                (texts::file_saved_to(&path.display().to_string()), false)
+            }
             Err(e) => {
                 tracing::warn!("save {}: {e}", path.display());
                 (texts::file_not_saved(&e.to_string()), true)

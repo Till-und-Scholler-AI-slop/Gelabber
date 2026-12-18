@@ -41,12 +41,11 @@ const lena: User = {
 
 /** The reset page from a mailed link, the start page it goes on to and
  * Sicherheit, with the window's toasts. */
-async function resetWith(providersRemoved: number) {
-  api.mockResolvedValue({
-    user: lena,
-    csrf_token: "c",
-    providers_removed: providersRemoved,
-  });
+async function resetWith(
+  providersRemoved: number,
+  answer: object = { user: lena, csrf_token: "c" },
+) {
+  api.mockResolvedValue({ ...answer, providers_removed: providersRemoved });
   const root = createRootRoute({
     component: () => (
       <>
@@ -64,6 +63,11 @@ async function resetWith(providersRemoved: number) {
     createRoute({
       getParentRoute: () => root,
       path: "/",
+      component: () => <h1>Start</h1>,
+    }),
+    createRoute({
+      getParentRoute: () => root,
+      path: "/sign-in/code",
       component: () => <h1>Start</h1>,
     }),
     createRoute({
@@ -111,6 +115,17 @@ describe("a password reset (GEL-243)", () => {
     await expect
       .element(page.getByRole("heading", { name: "Sicherheit" }))
       .toBeVisible();
+  });
+
+  it("offers no way to Sicherheit while a code is still asked (GEL-258)", async () => {
+    await resetWith(1, { mfa_required: true, ticket: "ab".repeat(32) });
+
+    await expect
+      .element(
+        page.getByText(/Die Anmeldung über einen Anbieter wurde entfernt/),
+      )
+      .toBeVisible();
+    expect(useToasts.getState().toasts[0]?.action).toBeUndefined();
   });
 
   it("says only that the password changed when no sign-in was removed", async () => {

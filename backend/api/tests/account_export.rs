@@ -17,6 +17,7 @@ use sqlx::PgPool;
 use uuid::Uuid;
 
 use common::Client;
+use common::authenticator::{self, Authenticator};
 
 const PASSWORD: &str = "password123";
 const PNG: &[u8] = b"\x89PNG\r\n\x1a\n\0\0\0\x0dIHDR\0\0\0\x40\0\0\0\x40\x08\x06\0\0\0\0\0\0\0";
@@ -190,8 +191,10 @@ async fn a_request_is_queued_once_and_needs_a_session(pool: PgPool) {
 
 #[sqlx::test]
 async fn the_archive_holds_what_the_person_wrote_and_nothing_of_others(pool: PgPool) {
-    let state = without_worker(pool.clone());
+    let mut state = without_worker(pool.clone());
+    authenticator::available(&mut state);
     let mut ada = signed_up(&state, "ada@example.com", "Ada").await;
+    Authenticator::turn_on(&mut ada, PASSWORD).await;
     let mut bob = signed_up(&state, "bob@example.com", "Bob").await;
     let ada_id = uuid(ada.user_id());
 
@@ -373,6 +376,7 @@ async fn the_archive_holds_what_the_person_wrote_and_nothing_of_others(pool: PgP
     assert!(account["sessions"][0].get("version").is_some());
     assert!(account["sessions"][0].get("token_hash").is_none());
     assert!(account.get("password_hash").is_none());
+    assert!(account["two_factor_since"].is_string());
     assert_eq!(account["invites"], json!([]));
     assert_eq!(account["blocks"].as_array().unwrap().len(), 1);
     assert_eq!(account["blocks"][0]["id"], cleo.user_id());

@@ -56,6 +56,7 @@ export const auth = defineCatalog(
       "Dieses Konto beim Anbieter ist schon mit einem anderen Gelabber-Konto verbunden.",
     "error.passwordRequired":
       "Lege zuerst ein Passwort fest, sonst kannst du dich nicht mehr anmelden.",
+    "error.twoFactorOn": "Die Authenticator-App ist schon eingerichtet.",
     "error.reauthRequired":
       "Bitte bestätige zuerst, dass du es bist, und melde dich noch einmal an.",
     "error.oidcWrongOrigin":
@@ -124,6 +125,7 @@ export const auth = defineCatalog(
     // Field names inside field messages (auth/rules.ts `FIELD_LABEL`).
     "fieldLabel.email": "E-Mail-Adresse",
     "fieldLabel.password": "Passwort",
+    "fieldLabel.code": "Code",
     "fieldLabel.currentPassword": "Aktuelles Passwort",
     "fieldLabel.name": "Name",
     "fieldLabel.username": "Benutzername",
@@ -178,6 +180,10 @@ export const auth = defineCatalog(
     "fieldError.mismatch": "Der Inhalt der Datei passt nicht zu ihrem Typ.",
     "fieldError.taken": "Diese E-Mail-Adresse ist schon registriert.",
     "fieldError.wrong": "Das Passwort stimmt nicht.",
+    // A two-factor code (GEL-258).
+    "fieldError.codeWrong": "Der Code stimmt nicht.",
+    "fieldError.codeUsed":
+      "Diesen Code hast du schon benutzt. Warte auf den nächsten.",
     "fieldError.stale":
       "Dein Bild wurde inzwischen woanders geändert. Lade die Seite neu.",
     "fieldError.exclusive": "Ein GIF wird ohne Text und Anhang gesendet.",
@@ -235,6 +241,10 @@ export const auth = defineCatalog(
       "Namen, die auf „(Operator)“ enden, sind den Betreibern vorbehalten.",
 
     // A rate limit with a known wait (auth/useFormErrors.ts).
+    "form.rateLimitedMinutes": {
+      one: "Zu viele Versuche. Bitte {count} Minute warten.",
+      other: "Zu viele Versuche. Bitte {count} Minuten warten.",
+    },
     "form.rateLimited": {
       one: "Zu viele Versuche. Bitte {count} Sekunden warten.",
       other: "Zu viele Versuche. Bitte {count} Sekunden warten.",
@@ -407,6 +417,14 @@ export const auth = defineCatalog(
     "oidc.error.failed":
       "Die Anmeldung beim Anbieter hat nicht geklappt. Bitte noch einmal versuchen.",
 
+    // /sign-in/code: an account with two-factor sign-in (GEL-258)
+    "signInCode.title": "Code eingeben",
+    "signInCode.lead":
+      "Öffne deine Authenticator-App und gib den Code für Gelabber ein.",
+    "signInCode.hint": "Ohne die App geht auch ein Wiederherstellungscode.",
+    "signInCode.expired":
+      "Seit deiner Anmeldung ist zu viel Zeit vergangen. Melde dich noch einmal an.",
+
     // /sign-in/name: a first sign-in through a provider picks its name
     "signInName.title": "Name wählen",
     "signInName.lead":
@@ -470,6 +488,7 @@ export const auth = defineCatalog(
       "This provider account is already connected to another Gelabber account.",
     "error.passwordRequired":
       "Set a password first, or you won’t be able to sign in any more.",
+    "error.twoFactorOn": "The authenticator app is already set up.",
     "error.reauthRequired":
       "Please confirm it’s you first by signing in again.",
     "error.oidcWrongOrigin":
@@ -527,6 +546,7 @@ export const auth = defineCatalog(
 
     "fieldLabel.email": "Email address",
     "fieldLabel.password": "Password",
+    "fieldLabel.code": "Code",
     "fieldLabel.currentPassword": "Current password",
     "fieldLabel.name": "Name",
     "fieldLabel.username": "Username",
@@ -580,6 +600,9 @@ export const auth = defineCatalog(
     "fieldError.mismatch": "The file’s content doesn’t match its type.",
     "fieldError.taken": "This email address is already registered.",
     "fieldError.wrong": "The password is wrong.",
+    "fieldError.codeWrong": "The code is wrong.",
+    "fieldError.codeUsed":
+      "You have already used this code. Wait for the next one.",
     "fieldError.stale":
       "Your image was changed somewhere else in the meantime. Reload the page.",
     "fieldError.exclusive": "A GIF is sent without text or attachments.",
@@ -631,6 +654,10 @@ export const auth = defineCatalog(
     "fieldError.nameReserved":
       "Names ending in “(Operator)” are reserved for the operators.",
 
+    "form.rateLimitedMinutes": {
+      one: "Too many attempts. Please wait {count} minute.",
+      other: "Too many attempts. Please wait {count} minutes.",
+    },
     "form.rateLimited": {
       one: "Too many attempts. Please wait {count} second.",
       other: "Too many attempts. Please wait {count} seconds.",
@@ -776,6 +803,13 @@ export const auth = defineCatalog(
       "The sign-in expired or was started in another browser. Please try again.",
     "oidc.error.failed":
       "Signing in with the provider didn’t work. Please try again.",
+
+    "signInCode.title": "Enter code",
+    "signInCode.lead":
+      "Open your authenticator app and enter the code for Gelabber.",
+    "signInCode.hint": "Without the app, a recovery code works too.",
+    "signInCode.expired":
+      "Too much time has passed since you signed in. Sign in again.",
 
     "signInName.title": "Choose your name",
     "signInName.lead":

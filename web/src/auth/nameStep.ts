@@ -1,4 +1,5 @@
 import { ApiError } from "../api/client.ts";
+import { afterSignIn, asksForCode } from "./codeStep.ts";
 import { safeRedirect } from "./redirect.ts";
 import { isAdmissionError, withoutInvitationField } from "./registration.ts";
 import { completeOidc } from "./session.ts";
@@ -6,7 +7,7 @@ import { normaliseUsername } from "./username.ts";
 
 /** What "Konto anlegen" on `/sign-in/name` comes to. */
 export type NameStepOutcome =
-  /** The account exists and this tab is signed in; go on to `href`. */
+  /** The account exists; go on to `href`, the code step if it asks. */
   | { kind: "signed_in"; href: string }
   /** The step's token is used, expired or bound to another browser. */
   | { kind: "dead" }
@@ -25,12 +26,18 @@ export async function completeNameStep(
   username: string,
 ): Promise<NameStepOutcome> {
   try {
-    const session = await completeOidc(
+    const answer = await completeOidc(
       token,
       name.trim(),
       normaliseUsername(username),
     );
-    return { kind: "signed_in", href: safeRedirect(session.redirect) ?? "/" };
+    return {
+      kind: "signed_in",
+      href: afterSignIn(
+        asksForCode(answer) ? answer : answer.user,
+        safeRedirect(answer.redirect),
+      ),
+    };
   } catch (error) {
     if (isDeadToken(error)) return { kind: "dead" };
     // No invitation field on the page: a refusal is the form's message.

@@ -547,6 +547,18 @@ pub fn show_block(ui: &mut Ui, block: &Block) {
     block.paint(ui.painter(), rect.min);
 }
 
+/// The link of `.auth-recovery`, 13px under a form.
+pub fn recovery_link(ui: &mut Ui, label: &str) -> bool {
+    let theme = Theme::of(ui.ctx());
+    let style = text::META.size(13.0);
+    let block = text::Rich::new(style)
+        .push(label, style.weight(500.0), theme.c.accent_text)
+        .layout(ui);
+    let top_left = ui.cursor().min;
+    show_block(ui, &block);
+    paragraph_link(ui, &block, top_left, 0, style.weight(500.0), label)
+}
+
 /// A standalone link on its own line (`.auth-link self-start`).
 pub fn link_line(ui: &mut Ui, label: &str) -> bool {
     links_line(ui, &[label]).is_some()

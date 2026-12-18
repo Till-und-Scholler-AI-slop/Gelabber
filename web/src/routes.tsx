@@ -37,6 +37,7 @@ import { RegisterPage } from "./pages/RegisterPage.tsx";
 import { ResetPasswordPage } from "./pages/ResetPasswordPage.tsx";
 import { RouteErrorPage } from "./pages/RouteErrorPage.tsx";
 import { ServerPage } from "./pages/ServerPage.tsx";
+import { SignInCodePage } from "./pages/SignInCodePage.tsx";
 import { SignInNamePage } from "./pages/SignInNamePage.tsx";
 import {
   DEFAULT_SETTINGS_AREA,
@@ -261,6 +262,16 @@ const signInNameRoute = createRoute({
   path: "/sign-in/name",
   beforeLoad: () => ensureSession(),
   component: SignInNamePage,
+});
+
+// An account with two-factor sign-in (GEL-258) enters its code here, after a
+// password or a provider. Like the name step it works signed in or not.
+const signInCodeRoute = createRoute({
+  getParentRoute: () => authLayout,
+  path: "/sign-in/code",
+  validateSearch: validateAuthSearch,
+  beforeLoad: () => ensureSession(),
+  component: SignInCodePage,
 });
 
 // ---------------------------------------------------------------------------
@@ -521,6 +532,7 @@ const routeTree = rootRoute.addChildren([
     verifyEmailRoute,
     inviteRoute,
     signInNameRoute,
+    signInCodeRoute,
   ]),
   workspaceLayout.addChildren([
     indexRoute,

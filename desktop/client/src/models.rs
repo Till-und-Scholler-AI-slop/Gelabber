@@ -222,6 +222,53 @@ pub struct SignInMethods {
     pub password: bool,
     #[serde(deserialize_with = "lenient_list")]
     pub providers: Vec<SignInProvider>,
+    /// `None` from a server before v0.22, which has no two-factor sign-in;
+    /// remove the option in v0.23.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub two_factor: Option<TwoFactor>,
+}
+
+impl SignInMethods {
+    /// Whether the account's changes ask for a code too.
+    pub fn two_factor_on(&self) -> bool {
+        self.two_factor.as_ref().is_some_and(|t| t.since.is_some())
+    }
+}
+
+/// The account's authenticator app ([`SignInMethods::two_factor`]).
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct TwoFactor {
+    /// Whether this server can set one up (the operator gave it a key).
+    pub available: bool,
+    /// Since when it is on; `None` while it is off.
+    pub since: Option<Timestamp>,
+    pub recovery_codes_left: u32,
+}
+
+/// `POST /api/auth/totp/setup`: the secret for the authenticator app, once
+/// as text and once as the `otpauth://` address its QR code holds.
+#[derive(Clone, PartialEq, Eq, Deserialize)]
+pub struct TotpSetup {
+    pub secret: String,
+    pub uri: String,
+}
+
+impl std::fmt::Debug for TotpSetup {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("TotpSetup(<redacted>)")
+    }
+}
+
+/// New recovery codes; the server shows them this once.
+#[derive(Clone, PartialEq, Eq, Deserialize)]
+pub struct RecoveryCodes {
+    pub recovery_codes: Vec<String>,
+}
+
+impl std::fmt::Debug for RecoveryCodes {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("RecoveryCodes(<redacted>)")
+    }
 }
 
 /// One provider row of [`SignInMethods`].
@@ -320,15 +367,23 @@ pub struct OidcPending {
     pub name: Option<String>,
 }
 
-/// `POST /api/auth/oidc/complete`: the new account, signed in.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-pub struct OidcCompleteResponse {
-    pub user: User,
-    pub csrf_token: String,
-    /// Where the sign-in was headed, e.g. an invite.
-    pub redirect: Option<String>,
-    /// As [`SessionResponse::operator`].
-    pub operator: bool,
+/// How far a sign-in got.
+#[derive(Clone, PartialEq)]
+pub enum SignIn {
+    /// Signed in: the session as `GET /api/auth/session` answers it.
+    Session(serde_json::Value),
+    /// The account has two-factor sign-in: [`crate::Http::sign_in_code`]
+    /// takes this ticket with a code, and only then is there a session.
+    CodeRequired(String),
+}
+
+impl std::fmt::Debug for SignIn {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(match self {
+            Self::Session(_) => "Session(<redacted>)",
+            Self::CodeRequired(_) => "CodeRequired(<redacted>)",
+        })
+    }
 }
 
 /// `POST /api/auth/oidc/desktop/exchange`, by its `result`.
@@ -337,6 +392,8 @@ pub struct OidcCompleteResponse {
 pub enum OidcExchange {
     /// Signed in; the session cookie is in the jar.
     SignedIn(Box<SessionResponse>),
+    /// As [`SignIn::CodeRequired`].
+    MfaRequired { ticket: String },
     /// A new account: `complete` with the same code and verifier.
     NeedsName(OidcPending),
     /// The provider is now connected to the signed-in account.

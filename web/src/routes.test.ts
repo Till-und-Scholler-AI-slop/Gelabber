@@ -230,6 +230,7 @@ describe("router", () => {
       "/auth/verify-email",
       "/auth/invite/$code",
       "/auth/sign-in/name",
+      "/auth/sign-in/code",
     ] as const) {
       expect(router.routesById[id].parentRoute.options.staticData).toEqual({
         bare: true,

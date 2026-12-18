@@ -2,7 +2,7 @@
 
 use egui::{Color32, Rect, Response, Sense, Ui, Vec2, Widget, pos2};
 
-use super::Button;
+use super::{Button, ButtonVariant};
 use crate::icons::{self, Icon};
 use crate::text::{self, Block};
 use crate::theme::{Theme, control, corner, over, space};
@@ -79,43 +79,63 @@ impl Widget for FormError<'_> {
             block.paint(painter, pos2(rect.left() + 15.0, rect.top() + 10.0));
         }
         if let Some(reference) = self.reference {
-            copy_button(
+            copy_button_at(
                 ui,
+                gelabber_i18n::auth::error_copy_reference(),
                 reference,
-                pos2(rect.left() + 15.0, rect.top() + 10.0 + text_h + space::S2),
+                ButtonVariant::Ghost,
+                Some(pos2(
+                    rect.left() + 15.0,
+                    rect.top() + 10.0 + text_h + space::S2,
+                )),
             );
         }
         response
     }
 }
 
-/// The reference's copy button: "Referenz kopieren", for a moment
-/// "Kopiert" once it is on the clipboard; both take the same room.
-fn copy_button(ui: &mut Ui, reference: &str, at: egui::Pos2) {
-    let id = egui::Id::unique(("gelabber-form-error-copied", reference));
+/// `<CopyButton size="sm">`: `label`, for a moment "Kopiert" once `text` is
+/// on the clipboard; both take the same room. True when it just got there.
+pub fn copy_button(ui: &mut Ui, label: &str, text: &str, variant: ButtonVariant) -> bool {
+    copy_button_at(ui, label, text, variant, None)
+}
+
+fn copy_button_at(
+    ui: &mut Ui,
+    label: &str,
+    text: &str,
+    variant: ButtonVariant,
+    at: Option<egui::Pos2>,
+) -> bool {
+    let id = egui::Id::unique(("gelabber-copied", text));
     let now = ui.input(|i| i.time);
     let until = ui.ctx().data(|d| d.get_temp::<f64>(id)).unwrap_or(0.0);
     let copied = now < until;
-    let (label, icon) = if copied {
+    let (shown, icon) = if copied {
         (gelabber_i18n::common::copied(), Icon::Check)
     } else {
-        (gelabber_i18n::auth::error_copy_reference(), Icon::Copy)
+        (label, Icon::Copy)
     };
-    let button = |label| Button::new(label).ghost().small().icon(icon);
-    let w = button(gelabber_i18n::auth::error_copy_reference())
+    let button = |label| Button::new(label).variant(variant).small().icon(icon);
+    let w = button(label)
         .natural_width(ui)
         .max(button(gelabber_i18n::common::copied()).natural_width(ui));
-    let rect = Rect::from_min_size(at, Vec2::new(w, control::SM));
-    if ui.put(rect, button(label).width(w)).clicked()
-        && crate::screens::chat::clipboard::copy(ui.ctx(), reference)
-    {
+    let button = button(shown).width(w);
+    let response = match at {
+        Some(at) => ui.put(Rect::from_min_size(at, Vec2::new(w, control::SM)), button),
+        None => ui.add(button),
+    };
+    if response.clicked() && crate::screens::chat::clipboard::copy(ui.ctx(), text) {
         ui.ctx().data_mut(|d| d.insert_temp(id, now + COPIED_FOR));
         ui.ctx()
             .request_repaint_after(std::time::Duration::from_secs_f64(COPIED_FOR));
-    } else if copied {
+        return true;
+    }
+    if copied {
         ui.ctx()
             .request_repaint_after(std::time::Duration::from_secs_f64(until - now));
     }
+    false
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

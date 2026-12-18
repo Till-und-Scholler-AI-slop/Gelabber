@@ -3,6 +3,7 @@ import { Link, useNavigate } from "@tanstack/react-router";
 import { useRef, useState, type FormEvent } from "react";
 
 import { ApiError } from "../api/client.ts";
+import { afterSignIn, asksForCode } from "../auth/codeStep.ts";
 import { useLinkToken } from "../auth/mail.ts";
 import { takePendingRedirect } from "../auth/redirect.ts";
 import { PASSWORD_MIN, fieldMessage, validatePassword } from "../auth/rules.ts";
@@ -29,18 +30,24 @@ export function ResetPasswordPage() {
 
   const mutation = useMutation({
     mutationFn: () => resetPassword(token, password),
-    onSuccess: ({ providersRemoved }) => {
+    onSuccess: ({ signedIn, providersRemoved }) => {
       const done = translate(auth, "reset.done");
       if (providersRemoved === 0) notify(done);
       else
         notify(`${done} ${translate(auth, "reset.providersRemoved")}`, {
-          action: {
-            label: translate(auth, "reset.toSecurity"),
-            onClick: () => void navigate({ href: SECURITY_PATH }),
-          },
+          // Still signed out while a code is asked.
+          action: asksForCode(signedIn)
+            ? undefined
+            : {
+                label: translate(auth, "reset.toSecurity"),
+                onClick: () => void navigate({ href: SECURITY_PATH }),
+              },
           duration: ERROR_MS,
         });
-      void navigate({ href: takePendingRedirect() ?? "/", replace: true });
+      void navigate({
+        href: afterSignIn(signedIn, takePendingRedirect()),
+        replace: true,
+      });
     },
     onError: (error) => {
       if (error instanceof ApiError && error.code === "token_invalid") {

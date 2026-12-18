@@ -3,6 +3,11 @@
 //! Same shape as session cookies: 256 random bits as hex in the link, only
 //! the SHA-256 at rest. Issuing a token replaces the account's earlier ones
 //! of the same purpose, so only the newest mail works; using one deletes it.
+//!
+//! [`Purpose::SignIn`] is no mailed link but the ticket between the two
+//! steps of a two-factor sign-in (GEL-258): the password or the provider was
+//! right, the code is missing. It opens nothing but `POST
+//! /api/auth/login/mfa`.
 
 use std::time::Duration;
 
@@ -18,11 +23,14 @@ use crate::token;
 pub const VERIFY_EMAIL_TTL: Duration = Duration::from_secs(24 * 3600);
 /// A reset link opens the account to whoever holds it: one hour.
 pub const RESET_PASSWORD_TTL: Duration = Duration::from_secs(3600);
+/// Time to open the authenticator app and type the code.
+pub const SIGN_IN_TTL: Duration = Duration::from_secs(5 * 60);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Purpose {
     VerifyEmail,
     ResetPassword,
+    SignIn,
 }
 
 impl Purpose {
@@ -30,6 +38,7 @@ impl Purpose {
         match self {
             Self::VerifyEmail => "verify_email",
             Self::ResetPassword => "reset_password",
+            Self::SignIn => "sign_in",
         }
     }
 
@@ -37,12 +46,19 @@ impl Purpose {
         match self {
             Self::VerifyEmail => VERIFY_EMAIL_TTL,
             Self::ResetPassword => RESET_PASSWORD_TTL,
+            Self::SignIn => SIGN_IN_TTL,
         }
+    }
+
+    /// Whether a new token ends the account's earlier ones. Two devices may
+    /// be between the two steps of a sign-in at once.
+    fn replaces_earlier(self) -> bool {
+        self != Self::SignIn
     }
 }
 
-/// Stores a fresh token for `user_id` and returns the raw value for the
-/// mail. Earlier tokens of the purpose go, and with them every expired row.
+/// Stores a fresh token for `user_id` and returns the raw value. Earlier
+/// tokens of a mailed purpose go, and with them every expired row.
 pub async fn issue(db: &PgPool, user_id: Uuid, purpose: Purpose) -> Result<String, ApiError> {
     let raw = token::generate();
     let expires_at = Utc::now()
@@ -51,10 +67,11 @@ pub async fn issue(db: &PgPool, user_id: Uuid, purpose: Purpose) -> Result<Strin
     let mut tx = db.begin().await?;
     sqlx::query(
         "DELETE FROM account_tokens \
-         WHERE expires_at <= now() OR (user_id = $1 AND purpose = $2)",
+         WHERE expires_at <= now() OR ($3 AND user_id = $1 AND purpose = $2)",
     )
     .bind(user_id)
     .bind(purpose.as_str())
+    .bind(purpose.replaces_earlier())
     .execute(&mut *tx)
     .await?;
     sqlx::query(
@@ -84,6 +101,22 @@ pub async fn peek(db: &PgPool, raw: &str, purpose: Purpose) -> Result<Option<Uui
     .bind(token::hash(raw))
     .bind(purpose.as_str())
     .fetch_optional(db)
+    .await?)
+}
+
+/// Uses up the live ticket of a two-factor sign-in on the caller's
+/// transaction, so a wrong code (a rollback) leaves it usable.
+pub async fn take_sign_in(conn: &mut PgConnection, raw: &str) -> Result<Option<Uuid>, ApiError> {
+    if !token::is_valid(raw) {
+        return Ok(None);
+    }
+    Ok(sqlx::query_scalar(
+        "DELETE FROM account_tokens \
+         WHERE token_hash = $1 AND purpose = 'sign_in' AND expires_at > now() \
+         RETURNING user_id",
+    )
+    .bind(token::hash(raw))
+    .fetch_optional(conn)
     .await?)
 }
 

@@ -11,6 +11,7 @@ use uuid::Uuid;
 
 use gelabber_shared::ice::{self, IceServer};
 
+use crate::auth::two_factor::key::TotpKey;
 use crate::config::{Config, OperatorContact, RegistrationMode, StartupWarning};
 use crate::gateway::{ConnTable, EventLog, Gateway, VoiceRoster};
 use crate::gifs::Gifs;
@@ -90,6 +91,8 @@ pub struct AppState {
     pub operator_contact: Option<OperatorContact>,
     /// `API_REGISTRATION`.
     pub registration: RegistrationMode,
+    /// `API_TOTP_KEY` (`auth::two_factor`); `None` without it.
+    pub totp_key: Option<TotpKey>,
     /// [`Config::startup_warnings`]: `main` logs them, `GET /api/operator`
     /// shows them.
     pub startup_warnings: Arc<[StartupWarning]>,
@@ -399,6 +402,7 @@ impl AppState {
             operators: Arc::new(config.operators.clone()),
             operator_contact: config.operator_contact.clone(),
             registration: config.registration,
+            totp_key: config.totp_key.clone(),
             startup_warnings: config.startup_warnings().into(),
             oidc,
             directory: config.directory,

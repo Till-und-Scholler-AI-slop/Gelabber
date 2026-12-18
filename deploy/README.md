@@ -407,6 +407,34 @@ Then `docker compose up -d --no-deps --force-recreate api`. Only one of the two 
 
 Logs name the provider, the account ID and the outcome, never an address, code or token. Migration 0033 makes `users.password_hash` optional and adds `user_identities` (connected Google accounts) and `oidc_flows` / `oidc_results` (sign-ins in progress, kept at most 30 minutes; their state and result codes are stored only as hashes). As with every migration, an older API binary does not start against the migrated database.
 
+## Two-factor sign-in
+
+People can protect their account with an authenticator app (Einstellungen → Sicherheit, "Authenticator-App"): signing in, with a password or with Google, then also takes a code from the app or one of ten one-time recovery codes. Nobody can set it up until `API_TOTP_KEY` is set in `.env`:
+
+```sh
+echo "API_TOTP_KEY=$(openssl rand -hex 32)" >> .env
+docker compose up -d --no-deps --force-recreate api
+```
+
+The key encrypts each account's app secret in the database, so a copy of the database alone yields no codes. A value that is not 64 hex characters stops the API at start.
+
+**Keep the key, and never change it.** Without the key, or with another one, the API cannot check app codes any more: everyone who turned two-factor sign-in on gets an error at the code step and the log names `API_TOTP_KEY`. Only their recovery codes still work. Store the key with your backups (see "Backup") but not in the same place as the database dump.
+
+- **Wrong codes:** after five wrong ones in a row, an account's codes are refused for 15 minutes, also the right one. This counts per account, not per address.
+- **Someone lost the app and the recovery codes:** check that the request comes from the account's owner, then turn two-factor sign-in off under Betrieb → Konten ("Authenticator-App abschalten"). The account gets a mail about it while account mail is on, and the action is in the audit trail (`accounts.totp_off`).
+- **The only operator is locked out:** nobody can do it for their own account in Betrieb. Turn it off in the database, with your `POSTGRES_USER`, `POSTGRES_DB` and the account's address:
+
+```sh
+docker compose exec postgres psql -U gelabber gelabber -c "
+  DELETE FROM user_totp USING users
+  WHERE users.id = user_totp.user_id AND users.email = 'lena@example.org'"
+```
+
+- **Password reset:** a reset link sets a new password, but signing in still takes the code.
+- **Older clients:** a v0.21 client cannot ask for the code. For an account with two-factor sign-in on, the v0.21 desktop app says that it needs an update, and a browser tab still open from before the upgrade shows an error until it is reloaded. Accounts without it sign in as before.
+
+Migration 0091 adds `user_totp` and `user_recovery_codes`. As with every migration, an older API binary does not start against the migrated database.
+
 ## Database connections
 
 The API keeps two pools of Postgres connections:
@@ -522,6 +550,8 @@ The page shows the mode but cannot change it; change `.env` and recreate the API
 **Disabling an account** (Konten) ends all of its sessions at once: open sockets close, voice seats and media tickets end, and its cookies stop working. Sign-in with the right password then answers `403 account_disabled` with the reason, the end date and the contact, and password reset and address confirmation do not sign it in either. A wrong password still answers `401 invalid_credentials`, so the answer tells nothing to someone who does not know the password. Its messages and its servers stay as they are; a server it owns keeps working for its members. Enabling it restores sign-in.
 
 **Unconfirmed addresses** (Konten, filter "Unbestätigt"): a pending registration, or an account registered while account mail was off ("Nie bestätigt"; while mail is still off it shows as active, since nothing asks for the confirmation then). Its menu has up to two actions. "Bestätigungsmail senden" mails a new link, as a sign-in would; it needs account mail and comes out of the address's 5 confirmation mails an hour (`429` past them). "Adresse als bestätigt markieren" confirms the address without a link and drops the open ones. Do that only after you checked with the person who owns the address: the account keeps the password whoever registered chose, and a confirmed account also takes a Google sign-in with that address, which is why Google refuses an unconfirmed one. A pending registration does not get it: its password is replaced by anyone who registers the address again, so nobody can vouch for it, and its owner gets a new link instead (the API answers `422 {"account":"pending"}`). A disabled account gets neither action (`422 {"account":"stale"}`).
+
+**Turning two-factor sign-in off** (Konten, "Authenticator-App abschalten", only on accounts that have it on) lets an owner back in who lost the app and the recovery codes: signing in then takes only the password or Google again, and the old recovery codes stop working. The account gets a mail. Check who asks first, because this removes a protection the owner chose. Operators cannot do it for their own account (`422 {"account":"self"}`); another operator can, or see "Two-factor sign-in" for the database.
 
 **Blocking a server** (Server, or Meldungen) closes it for everyone, its owner included: every request answers `403 server_blocked`, members in voice are removed, open sockets get `{"op":"err","e":"server_blocked"}`, and its invite links answer as invalid. It stays in its members' server list with a notice that names the reason, the end date and the contact; members can still leave it and the owner can still delete it. Its open reports are closed as actioned. Unblocking restores access; nothing was deleted. **Delisting** only removes a server from the directory and closes its open reports; its members notice nothing, its owner gets the mail, and only an operator (or its end date) lets it be listed again.
 
@@ -679,6 +709,10 @@ valid direct MinIO uploads. Drain the API first, then stop MinIO; only then
 back up both data sets. A `tar` of a running PostgreSQL data volume is not a
 consistent physical backup. Here we use `pg_dump` with the complete SQLx
 migration ledger instead. Redis is volatile and not part of a data restore.
+
+Back up `.env` as well, apart from the dump: `API_TOTP_KEY` is not in the
+database, and a restore without it locks out everyone who uses an
+authenticator app (see "Two-factor sign-in").
 
 Example for the Compose stack with a maintenance window (the MinIO volume
 actually mounted and the running image are determined before the stop):

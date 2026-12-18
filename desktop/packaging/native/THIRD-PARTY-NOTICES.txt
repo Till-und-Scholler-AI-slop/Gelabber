@@ -4340,7 +4340,7 @@ https://crates.io/crates/<name>/<version>.
 Not collected: notices that stand only inside individual source files, for
 example in the Wayland protocol descriptions that some crates turn into code.
 
-419 crates: name version | linked on | licence | texts
+420 crates: name version | linked on | licence | texts
 
 accesskit 0.25.2 | Linux, Windows | MIT OR Apache-2.0 | no licence file
 accesskit_atspi_common 0.21.1 | Linux | MIT OR Apache-2.0 | no licence file
@@ -4574,6 +4574,7 @@ prost 0.11.9 | Linux, Windows | Apache-2.0 | R004
 psl-types 2.0.11 | Linux, Windows | MIT/Apache-2.0 | R158, R004
 publicsuffix 2.3.0 | Linux, Windows | MIT/Apache-2.0 | R159, R004
 pxfm 0.1.30 | Linux, Windows | BSD-3-Clause OR Apache-2.0 | R132, R133
+qrcodegen 1.8.0 | Linux, Windows | MIT | no licence file
 quick-error 2.0.1 | Linux, Windows | MIT/Apache-2.0 | R045, R160
 quote 1.0.47 | Linux | MIT OR Apache-2.0 | R009, R003
 rand 0.10.4 | Linux, Windows | MIT OR Apache-2.0 | R161, R162, R163
@@ -4805,6 +4806,8 @@ Crates without a licence text
     https://github.com/emilk/egui/tree/main/crates/epaint
   - profiling 1.0.18: licence "MIT OR Apache-2.0"; authors: Philip Degarmo
     <aclysma@gmail.com>; repository: https://github.com/aclysma/profiling
+  - qrcodegen 1.8.0: licence "MIT"; authors: Project Nayuki; repository:
+    https://github.com/nayuki/QR-Code-generator
   - spirv 0.4.0+sdk-1.4.341.0: licence "Apache-2.0"; authors: Lei Zhang
     <antiagainst@gmail.com>; repository: https://github.com/gfx-rs/rspirv
 

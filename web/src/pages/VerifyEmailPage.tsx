@@ -3,6 +3,7 @@ import { Link, useNavigate } from "@tanstack/react-router";
 import { useRef, useState, type FormEvent } from "react";
 
 import { ApiError } from "../api/client.ts";
+import { afterSignIn } from "../auth/codeStep.ts";
 import { useLinkToken } from "../auth/mail.ts";
 import { takePendingRedirect } from "../auth/redirect.ts";
 import { fieldMessage } from "../auth/rules.ts";
@@ -34,9 +35,12 @@ export function VerifyEmailPage() {
 
   const mutation = useMutation({
     mutationFn: () => verifyEmail(token, password),
-    onSuccess: () => {
+    onSuccess: (signedIn) => {
       notify(translate(auth, "verify.done"));
-      void navigate({ href: takePendingRedirect() ?? "/", replace: true });
+      void navigate({
+        href: afterSignIn(signedIn, takePendingRedirect()),
+        replace: true,
+      });
     },
     onError: (error) => {
       if (error instanceof ApiError && error.code === "token_invalid") {

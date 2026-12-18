@@ -27,7 +27,10 @@ import {
   takeStamp,
 } from "./scope.ts";
 import { useSession } from "./store.ts";
+import { asksForCode } from "./codeStep.ts";
 import type {
+  AuthenticatorSetup,
+  CodeRequired,
   LogoutResponse,
   OidcCompleteResponse,
   OidcPending,
@@ -35,6 +38,7 @@ import type {
   ProfilePatch,
   SessionResponse,
   SignInMethods,
+  SignInResult,
   User,
 } from "./types.ts";
 
@@ -320,14 +324,24 @@ function finishAuthIntent(intent: number): void {
   synchronizeSharedSession();
 }
 
-async function signIn(path: string, body: unknown): Promise<User | null> {
-  return (await signInSession<SessionResponse>(path, body)).user;
+/** Says that this client knows the code step of an account with two-factor
+ * sign-in (GEL-258); remove in v0.24. */
+const KNOWS_CODE_STEP = { mfa: true } as const;
+
+async function signIn(path: string, body: object): Promise<SignInResult> {
+  const answer = await signInSession<SignInAnswer>(path, {
+    ...body,
+    ...KNOWS_CODE_STEP,
+  });
+  return asksForCode(answer) ? answer : answer.user;
 }
 
+type SignInAnswer = (SessionResponse & { user: User }) | CodeRequired;
+
 /** `signIn` with the whole answer, for routes that say more than the user. */
-async function signInSession<T extends SessionResponse>(
+async function signInSession<T extends SessionResponse | CodeRequired>(
   path: string,
-  body: unknown,
+  body: object,
 ): Promise<T> {
   const intent = startAuthIntent();
   useSessionProblems.setState({ bootstrap: null });
@@ -339,8 +353,10 @@ async function signInSession<T extends SessionResponse>(
     });
     if (authIntent !== intent)
       throw new DOMException("The session changed. Try again.", "AbortError");
-    failedLogoutUserId = null;
-    useSessionProblems.setState({ logout: null });
+    if (!asksForCode(session)) {
+      failedLogoutUserId = null;
+      useSessionProblems.setState({ logout: null });
+    }
     return session;
   } finally {
     finishAuthIntent(intent);
@@ -356,19 +372,36 @@ export async function login(
   email: string,
   password: string,
   { resendConfirmation = true }: { resendConfirmation?: boolean } = {},
-): Promise<User> {
-  return (await signIn("/auth/login", {
+): Promise<SignInResult> {
+  return signIn("/auth/login", {
     email,
     password,
     resend_confirmation: resendConfirmation,
-  })) as User;
+  });
+}
+
+/**
+ * The code step of an account with two-factor sign-in (GEL-258): a code of
+ * the authenticator app, or a recovery code, for the `ticket` the sign-in
+ * answered. A ticket that is used or expired is refused with
+ * `token_invalid`.
+ */
+export async function signInWithCode(
+  ticket: string,
+  code: string,
+): Promise<User> {
+  const session = await signInSession<SessionResponse & { user: User }>(
+    "/auth/login/mfa",
+    { ticket, code },
+  );
+  return session.user;
 }
 
 /**
  * Signs the new account in, or resolves to `null` when the server mails a
  * confirmation link first (account mail on); the tab stays signed out then.
  */
-export function register(
+export async function register(
   email: string,
   password: string,
   name: string,
@@ -376,7 +409,7 @@ export function register(
   codes: AdmissionCodes = {},
 ): Promise<User | null> {
   // The new account keeps the language this device shows.
-  return signIn("/auth/register", {
+  const session = await signInSession<SessionResponse>("/auth/register", {
     email,
     password,
     name,
@@ -384,6 +417,7 @@ export function register(
     locale: currentLocale(),
     ...codes,
   });
+  return session.user;
 }
 
 /** What admits a new account on an invitation-only instance: a beta
@@ -397,24 +431,28 @@ export type AdmissionCodes = { invitation?: string; server_invite?: string };
 export async function verifyEmail(
   token: string,
   password: string,
-): Promise<User> {
-  return (await signIn("/auth/verify-email", { token, password })) as User;
+): Promise<SignInResult> {
+  return signIn("/auth/verify-email", { token, password });
 }
 
 /**
  * Sets a new password through a mailed reset link. Every session of the
- * account ends; this tab is signed in with a fresh one. `providersRemoved`
+ * account ends; this tab is signed in with a fresh one, or `signedIn` asks
+ * for a code first. `providersRemoved`
  * counts the provider sign-ins the reset dropped because they did not
  * belong to the confirmed address.
  */
 export async function resetPassword(
   token: string,
   password: string,
-): Promise<{ user: User; providersRemoved: number }> {
-  const session = await signInSession<
-    SessionResponse & { user: User; providers_removed: number }
-  >("/auth/password-reset/confirm", { token, password });
-  return { user: session.user, providersRemoved: session.providers_removed };
+): Promise<{ signedIn: SignInResult; providersRemoved: number }> {
+  const answer = await signInSession<
+    SignInAnswer & { providers_removed: number }
+  >("/auth/password-reset/confirm", { token, password, ...KNOWS_CODE_STEP });
+  return {
+    signedIn: asksForCode(answer) ? answer : answer.user,
+    providersRemoved: answer.providers_removed,
+  };
 }
 
 /**
@@ -464,12 +502,13 @@ export async function logout(): Promise<void> {
 
 /**
  * Deletes the account for good (`DELETE /api/me`, #519), confirmed with the
- * password, or with the address for an account without one. Every session
+ * password, or with the address for an account without one, and a `code`
+ * while two-factor sign-in is on. Every session
  * ends, this tab's too, as on a logout; a refusal (wrong password, servers
  * still owned) leaves it signed in.
  */
 export async function deleteAccount(
-  confirmation: { password: string } | { email: string },
+  confirmation: ({ password: string } | { email: string }) & { code?: string },
 ): Promise<void> {
   const before = { loggedOutHere, deletedHere };
   // Set before the answer flips the store, so the guards see why.
@@ -486,14 +525,16 @@ export async function deleteAccount(
 /**
  * Sets a new password. The server ends every session of the account and
  * answers with a fresh one for this browser; the account and its caches stay.
+ * `code` is asked for while two-factor sign-in is on.
  */
 export async function changePassword(
   currentPassword: string,
   password: string,
+  code?: string,
 ): Promise<User> {
   const session = await api<SessionResponse>("/auth/password", {
     method: "POST",
-    body: { current_password: currentPassword, password },
+    body: { current_password: currentPassword, password, code },
   });
   // Ending the old sessions dropped this browser's push subscription too.
   void syncPush().catch(() => {
@@ -507,10 +548,13 @@ export async function changePassword(
  * provider. Like `changePassword`, every other session ends. The API wants
  * a recent sign-in for this (`reauth_required`).
  */
-export async function setPassword(password: string): Promise<User> {
+export async function setPassword(
+  password: string,
+  code?: string,
+): Promise<User> {
   const session = await api<SessionResponse>("/auth/password", {
     method: "POST",
-    body: { password },
+    body: { password, code },
   });
   void syncPush().catch(() => {
     // Push is extra; the next start subscribes again.
@@ -590,6 +634,7 @@ export function completeOidc(
     name,
     username,
     locale: currentLocale(),
+    ...KNOWS_CODE_STEP,
   });
 }
 
@@ -603,6 +648,44 @@ export function disconnectProvider(provider: string): Promise<SignInMethods> {
   return api<SignInMethods>(`/auth/oidc/${encodeURIComponent(provider)}`, {
     method: "DELETE",
   });
+}
+
+/**
+ * Starts setting up two-factor sign-in (GEL-258). Nothing is on until
+ * `confirmAuthenticator`, and a second call starts over. An account without
+ * a password needs a recent sign-in instead (`reauth_required`).
+ */
+export function setUpAuthenticator(
+  currentPassword?: string,
+): Promise<AuthenticatorSetup> {
+  return api<AuthenticatorSetup>("/auth/totp/setup", {
+    method: "POST",
+    body: { current_password: currentPassword },
+  });
+}
+
+/** Turns two-factor sign-in on with a code of the app, and answers the
+ * recovery codes. The server shows them only this once. */
+export async function confirmAuthenticator(code: string): Promise<string[]> {
+  const answer = await api<{ recovery_codes: string[] }>("/auth/totp/confirm", {
+    method: "POST",
+    body: { code },
+  });
+  return answer.recovery_codes;
+}
+
+/** Replaces the recovery codes; the old ones stop working. */
+export async function newRecoveryCodes(code: string): Promise<string[]> {
+  const answer = await api<{ recovery_codes: string[] }>(
+    "/auth/recovery-codes",
+    { method: "POST", body: { code } },
+  );
+  return answer.recovery_codes;
+}
+
+/** Turns two-factor sign-in off; the recovery codes go with it. */
+export function turnOffAuthenticator(code: string): Promise<SignInMethods> {
+  return api<SignInMethods>("/auth/totp", { method: "DELETE", body: { code } });
 }
 
 /**

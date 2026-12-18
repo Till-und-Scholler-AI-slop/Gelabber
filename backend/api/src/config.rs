@@ -9,6 +9,7 @@ use std::time::Duration;
 use serde::Serialize;
 
 use crate::attachments::validate::AttachmentLimits;
+use crate::auth::two_factor::key::TotpKey;
 use crate::limits::{FrameRate, Limits};
 use gelabber_shared::ice::{IceServer, parse_ice_servers};
 
@@ -93,6 +94,8 @@ pub const APP_PUBLIC_URL: &str = "APP_PUBLIC_URL";
 /// Read by `telemetry::init`, not by `Config`, because the subscriber has to
 /// exist before anything else can be logged.
 pub const RUST_LOG: &str = "RUST_LOG";
+/// Encrypts the authenticator secrets of two-factor sign-in (GEL-258).
+pub const API_TOTP_KEY: &str = "API_TOTP_KEY";
 /// Comma-separated addresses of the instance operators (v0.10 "Betrieb").
 pub const API_OPERATOR_EMAILS: &str = "API_OPERATOR_EMAILS";
 /// Where people affected by an operator's block, delisting or disabling
@@ -225,6 +228,9 @@ pub struct Config {
     pub operator_contact: Option<OperatorContact>,
     /// `API_REGISTRATION`.
     pub registration: RegistrationMode,
+    /// `API_TOTP_KEY`: encrypts the secrets of two-factor sign-in. `None`:
+    /// nobody can set it up.
+    pub totp_key: Option<TotpKey>,
     /// Sign-in through OpenID Connect. `None` (off) unless a provider's
     /// client ID and secret are both set.
     pub oidc: Option<OidcConfig>,
@@ -811,6 +817,16 @@ impl Config {
             }
             None => None,
         };
+        let totp_key = match get(API_TOTP_KEY) {
+            Some(raw) => Some(TotpKey::parse(&raw).ok_or_else(|| {
+                invalid(
+                    API_TOTP_KEY,
+                    "<redacted>",
+                    "expected 64 hex characters (openssl rand -hex 32)",
+                )
+            })?),
+            None => None,
+        };
         if cookie_secure {
             refuse_public_defaults(
                 &database_url,
@@ -852,6 +868,7 @@ impl Config {
             operators,
             operator_contact,
             registration,
+            totp_key,
             oidc,
             directory,
             export_retention: Duration::from_secs(export_retention_hours * 3600),
@@ -2389,6 +2406,18 @@ mod tests {
         ];
         pairs.extend_from_slice(extra);
         Config::from_source(source(&pairs))
+    }
+
+    #[test]
+    fn the_totp_key_is_optional_and_never_shown() {
+        assert!(base(&[]).unwrap().totp_key.is_none());
+        assert!(base(&[(API_TOTP_KEY, " ")]).unwrap().totp_key.is_none());
+        let key = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
+        assert!(base(&[(API_TOTP_KEY, key)]).unwrap().totp_key.is_some());
+        // A truncated key stops the start, without its text in the log.
+        let err = base(&[(API_TOTP_KEY, "0123456789abcdef")]).unwrap_err();
+        assert!(err.to_string().contains(API_TOTP_KEY), "{err}");
+        assert!(!format!("{err} {err:?}").contains("0123456789abcdef"));
     }
 
     #[test]

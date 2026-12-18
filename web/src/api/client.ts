@@ -15,6 +15,8 @@ export type FieldCode =
   | "too_long"
   | "taken"
   | "wrong"
+  /** A two-factor code that was used before (GEL-258). */
+  | "used"
   | "stale"
   | "exclusive"
   | "unavailable"
@@ -74,6 +76,7 @@ export type ApiErrorCode =
   | "identity_taken"
   | "password_required"
   | "reauth_required"
+  | "two_factor_on"
   | "oidc_wrong_origin"
   | "session_changed"
   | "join_request_required"
@@ -379,6 +382,7 @@ function isAccountDeletion(path: string, method?: Method): boolean {
 function isSignInPath(path: string): boolean {
   return (
     path === "/auth/login" ||
+    path === "/auth/login/mfa" ||
     path === "/auth/register" ||
     path === "/auth/verify-email" ||
     path === "/auth/password-reset/confirm" ||
@@ -485,6 +489,7 @@ const KNOWN_CODES: ReadonlySet<string> = new Set<ApiErrorCode>([
   "identity_taken",
   "password_required",
   "reauth_required",
+  "two_factor_on",
   "oidc_wrong_origin",
   "session_changed",
   "owns_servers",

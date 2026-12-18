@@ -49,6 +49,14 @@ pub(crate) fn type_into(
     harness.step();
 }
 
+/// Steps until `text` is painted: a card's heading or a field's error.
+pub(crate) fn wait_for_painted(
+    harness: &mut egui_kittest::Harness<'_, crate::Launcher>,
+    text: &str,
+) {
+    wait_for(harness, text, |h| painted(h, text));
+}
+
 /// The message, and the submit button waiting the seconds out.
 fn assert_cooldown(harness: &mut egui_kittest::Harness<'_, crate::Launcher>) {
     wait_for_text(harness, "Zu viele Versuche. Bitte 30 Sekunden warten.");
@@ -846,6 +854,28 @@ fn a_provider_sign_in_signs_in() {
     assert_eq!(path, "/settings/profile");
 }
 
+/// With two-factor sign-in the provider is not enough: the code comes next.
+#[test]
+fn a_provider_sign_in_goes_on_with_the_code() {
+    let _config = TempConfig::new("auth-oidc-code");
+    let api = FakeApi::start(false, |method, at, body| match (method, at) {
+        ("POST", "/auth/oidc/google/start") => Some(back_to_the_app(body, &"c".repeat(64))),
+        ("POST", "/auth/oidc/desktop/exchange") => {
+            let exchange: serde_json::Value = serde_json::from_str(body).expect("body");
+            assert_eq!(exchange["mfa"], true);
+            Some(Reply::json(
+                serde_json::json!({"result": "mfa_required", "ticket": "e".repeat(64)}),
+            ))
+        }
+        _ => google(method, at),
+    });
+    let mut harness = launcher(&api, "/login");
+    browser(&harness, true);
+    wait_for_label(&mut harness, "Über Google anmelden");
+    click(&mut harness, "Über Google anmelden");
+    wait_for_painted(&mut harness, "Code eingeben");
+}
+
 /// A refusal of the exchange is the form's error, in the web's words; an
 /// `oidc_error` in the address shows in the same place.
 #[test]
@@ -1509,7 +1539,7 @@ fn blocked() -> Reply {
 
 /// Whether the last frame painted a text that contains `text`: the result
 /// lines of the auth cards are painted, not in the accessibility tree.
-fn painted(harness: &egui_kittest::Harness<'_, crate::Launcher>, text: &str) -> bool {
+pub(crate) fn painted(harness: &egui_kittest::Harness<'_, crate::Launcher>, text: &str) -> bool {
     fn walk(shape: &egui::Shape, text: &str) -> bool {
         match shape {
             egui::Shape::Text(t) => t.galley.text().contains(text),
@@ -2021,7 +2051,8 @@ fn the_inbox_card_signs_in_once_the_window_is_back() {
         serde_json::json!({
             "email": "mira@example.test",
             "password": "parity-pass-123",
-            "resend_confirmation": false
+            "resend_confirmation": false,
+            "mfa": true
         })
     );
     crate::app::testkit::wait_until_idle(&mut harness);

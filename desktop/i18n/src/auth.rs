@@ -47,6 +47,7 @@ crate::strings! {
     field_label_email = "E-Mail-Adresse" | "Email address";
     field_label_password = "Passwort" | "Password";
     field_label_current_password = "Aktuelles Passwort" | "Current password";
+    field_label_code = "Code" | "Code";
     field_label_name = "Name" | "Name";
     field_label_username = "Benutzername" | "Username";
     field_label_avatar_url = "Avatar-URL" | "Avatar URL";
@@ -100,6 +101,9 @@ crate::strings! {
     field_error_taken = "Diese E-Mail-Adresse ist schon registriert."
         | "This email address is already registered.";
     field_error_wrong = "Das Passwort stimmt nicht." | "The password is wrong.";
+    field_error_code_wrong = "Der Code stimmt nicht." | "The code is wrong.";
+    field_error_code_used = "Diesen Code hast du schon benutzt. Warte auf den nächsten."
+        | "You have already used this code. Wait for the next one.";
     field_error_stale = "Dein Bild wurde inzwischen woanders geändert. Lade die Seite neu."
         | "Your image was changed somewhere else in the meantime. Reload the page.";
     field_error_exclusive = "Ein GIF wird ohne Text und Anhang gesendet."
@@ -285,6 +289,8 @@ crate::strings! {
         | "Set a password first, or you won’t be able to sign in any more.";
     error_reauth_required = "Bitte bestätige zuerst, dass du es bist, und melde dich noch einmal an."
         | "Please confirm it’s you first by signing in again.";
+    error_two_factor_on = "Die Authenticator-App ist schon eingerichtet."
+        | "The authenticator app is already set up.";
     error_oidc_wrong_origin = "Die Anmeldung über einen Anbieter geht nur unter der eingerichteten Adresse dieses Gelabber-Servers. Öffne Gelabber dort und versuche es noch einmal."
         | "Signing in through a provider only works at this Gelabber server’s configured address. Open Gelabber there and try again.";
     error_session_changed = "Inzwischen ist hier ein anderes Konto angemeldet. Bitte noch einmal versuchen."
@@ -403,6 +409,14 @@ crate::strings! {
     oidc_sign_up_with_google = "Über Google registrieren" | "Sign up with Google";
     oidc_or = "oder" | "or";
     oidc_waiting = "Weiter im Browser …" | "Continue in your browser …";
+    // /sign-in/code: the second step for an account with two-factor sign-in.
+    sign_in_code_title = "Code eingeben" | "Enter code";
+    sign_in_code_lead = "Öffne deine Authenticator-App und gib den Code für Gelabber ein."
+        | "Open your authenticator app and enter the code for Gelabber.";
+    sign_in_code_hint = "Ohne die App geht auch ein Wiederherstellungscode."
+        | "Without the app, a recovery code works too.";
+    sign_in_code_expired = "Seit deiner Anmeldung ist zu viel Zeit vergangen. Melde dich noch einmal an."
+        | "Too much time has passed since you signed in. Sign in again.";
     // /sign-in/name: a first sign-in through a provider picks its name.
     sign_in_name_title = "Name wählen" | "Choose your name";
     sign_in_name_lead = "Dein Konto ist gleich fertig. Wähle den Namen, den andere sehen."
@@ -520,6 +534,20 @@ pub fn form_rate_limited(count: u64) -> String {
         Locale::En => format!(
             "Too many attempts. Please wait {count} {}.",
             plural(count, "second", "seconds")
+        ),
+    }
+}
+
+/// `form.rateLimitedMinutes`: [`form_rate_limited`] for a longer wait.
+pub fn form_rate_limited_minutes(count: u64) -> String {
+    match get() {
+        Locale::De => format!(
+            "Zu viele Versuche. Bitte {count} {} warten.",
+            plural(count, "Minute", "Minuten")
+        ),
+        Locale::En => format!(
+            "Too many attempts. Please wait {count} {}.",
+            plural(count, "minute", "minutes")
         ),
     }
 }

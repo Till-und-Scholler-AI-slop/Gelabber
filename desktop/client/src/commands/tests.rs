@@ -1278,7 +1278,7 @@ fn a_late_401_of_a_deletion_spares_the_next_account() {
     let client = Client::new(&format!("http://{addr}")).unwrap();
     client.http().restore_session_cookie("a");
     signed_in(&client, Uuid::from_u128(5));
-    client.delete_account(DeleteConfirmation::Password("pw".into()));
+    client.delete_account(DeleteConfirmation::Password("pw".into()), None);
     wait("deletion not sent", || {
         seen.lock()
             .iter()
@@ -1316,7 +1316,7 @@ fn a_deleted_account_signs_out_with_its_notice() {
     client.signed_out_by_server();
     std::thread::sleep(Duration::from_millis(50));
     assert!(client.with_state(|s| s.me().is_some() && s.session_ended.is_none()));
-    client.delete_account(DeleteConfirmation::Password("pw".into()));
+    client.delete_account(DeleteConfirmation::Password("pw".into()), None);
     wait("not deleted", || client.with_state(|s| s.account_deleted));
     client.with_state(|s| {
         assert!(matches!(s.session, Session::Anonymous));
@@ -1370,7 +1370,7 @@ fn a_deletion_refused_for_owned_servers_names_them() {
     });
     let client = Client::new(&url).unwrap();
     signed_in(&client, Uuid::from_u128(5));
-    client.delete_account(DeleteConfirmation::Password("pw".into()));
+    client.delete_account(DeleteConfirmation::Password("pw".into()), None);
     wait("not refused", || {
         client.with_state(|s| matches!(s.op("delete_account"), Some(OpState::Failed(_))))
     });
