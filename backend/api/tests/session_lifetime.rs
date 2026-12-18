@@ -51,7 +51,7 @@ async fn signed_in(state: AppState) -> Client {
     let mut client = Client::with_state(state);
     client.bootstrap().await;
     let res = client
-        .register("ada@example.com", "password123", "Ada")
+        .register("ada@example.com", "test-pass-123", "Ada")
         .await;
     assert_eq!(res.status, StatusCode::CREATED, "{}", res.body);
     client
@@ -91,7 +91,7 @@ async fn cookie_outlives_the_row(pool: PgPool) {
     let mut client = Client::with_state(lifetime_state(pool, "4", "1"));
     client.bootstrap().await;
     let res = client
-        .register("ada@example.com", "password123", "Ada")
+        .register("ada@example.com", "test-pass-123", "Ada")
         .await;
     let cookie = res.set_cookie(SESSION).expect("session cookie");
     assert!(cookie.contains(COOKIE_MAX_AGE), "{cookie}");
@@ -314,7 +314,7 @@ async fn an_idle_session_ends_and_stays_ended(pool: PgPool) {
         .send(
             Method::POST,
             "/api/auth/sessions/revoke-others",
-            Some(json!({ "current_password": "password123" })),
+            Some(json!({ "current_password": "test-pass-123" })),
         )
         .await;
     assert_eq!(res.status, StatusCode::UNAUTHORIZED);

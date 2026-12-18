@@ -31,7 +31,7 @@ async fn owner(state: &AppState) -> (Client, Value, String) {
     client.bootstrap().await;
     assert_eq!(
         client
-            .register("ada@example.com", "password123", "Ada")
+            .register("ada@example.com", "test-pass-123", "Ada")
             .await
             .status,
         StatusCode::CREATED
@@ -376,7 +376,7 @@ async fn valid_and_foreign_pending_objects_survive_failed_attachment_bind(pool: 
     other.bootstrap().await;
     assert_eq!(
         other
-            .register("bob@example.com", "password123", "Bob")
+            .register("bob@example.com", "test-pass-123", "Bob")
             .await
             .status,
         StatusCode::CREATED

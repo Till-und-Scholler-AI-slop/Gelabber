@@ -113,6 +113,8 @@ pub struct AppState {
     /// `API_ACCOUNT_RETENTION_DAYS`: unused accounts are deleted after this
     /// many days (`account::retention`); `None` keeps them.
     pub account_retention_days: Option<u32>,
+    /// `API_MIN_AGE`: the age registration asks to confirm.
+    pub min_age: Option<u8>,
     pub(crate) retention_worker_started: Arc<AtomicBool>,
     /// The sweeper of the public feedback form (`feedback::public`).
     pub(crate) feedback_worker_started: Arc<AtomicBool>,
@@ -413,6 +415,7 @@ impl AppState {
             account_export: Arc::new(tokio::sync::Notify::new()),
             export_worker_started: Arc::new(AtomicBool::new(false)),
             account_retention_days: config.account_retention_days,
+            min_age: config.min_age,
             retention_worker_started: Arc::new(AtomicBool::new(false)),
             feedback_worker_started: Arc::new(AtomicBool::new(false)),
             audit_worker_started: Arc::new(AtomicBool::new(false)),

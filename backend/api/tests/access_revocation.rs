@@ -17,7 +17,7 @@ async fn register(state: &AppState, name: &str) -> Client {
     let mut client = Client::with_state(state.clone());
     client.bootstrap().await;
     let res = client
-        .register(&format!("{name}@example.test"), "password123", name)
+        .register(&format!("{name}@example.test"), "test-pass-123", name)
         .await;
     assert_eq!(res.status, StatusCode::CREATED, "{}", res.body);
     client
@@ -136,7 +136,7 @@ async fn logout_closes_only_exact_session_across_api_instances(pool: PgPool) {
     other_session.bootstrap().await;
     assert_eq!(
         other_session
-            .login("owner@example.test", "password123")
+            .login("owner@example.test", "test-pass-123")
             .await
             .status,
         StatusCode::OK

@@ -15,14 +15,14 @@ async fn two_users(pool: PgPool) -> (Client, Client) {
     let mut owner = Client::new(pool.clone());
     owner.bootstrap().await;
     let res = owner
-        .register("owner@example.com", "password123", "Ada")
+        .register("owner@example.com", "test-pass-123", "Ada")
         .await;
     assert_eq!(res.status, StatusCode::CREATED, "{}", res.body);
 
     let mut member = Client::new(pool);
     member.bootstrap().await;
     let res = member
-        .register("member@example.com", "password123", "Bob")
+        .register("member@example.com", "test-pass-123", "Bob")
         .await;
     assert_eq!(res.status, StatusCode::CREATED, "{}", res.body);
     (owner, member)
@@ -381,7 +381,7 @@ async fn invites_expire_and_run_out(pool: PgPool) {
     let mut third = Client::new(pool.clone());
     third.bootstrap().await;
     third
-        .register("third@example.com", "password123", "Cy")
+        .register("third@example.com", "test-pass-123", "Cy")
         .await;
     let res = third
         .send(Method::GET, &format!("/api/invites/{code}"), None)
@@ -529,7 +529,7 @@ async fn without_create_invites_no_new_link_but_old_links_still_work(pool: PgPoo
     let mut cara = Client::new(pool);
     cara.bootstrap().await;
     let res = cara
-        .register("cara@example.com", "password123", "Cara")
+        .register("cara@example.com", "test-pass-123", "Cara")
         .await;
     assert_eq!(res.status, StatusCode::CREATED, "{}", res.body);
     let res = cara
@@ -1190,7 +1190,7 @@ async fn transfer_is_owner_only_and_to_another_member(pool: PgPool) {
     let mut outsider = Client::new(pool.clone());
     outsider.bootstrap().await;
     let res = outsider
-        .register("outsider@example.com", "password123", "Cy")
+        .register("outsider@example.com", "test-pass-123", "Cy")
         .await;
     assert_eq!(res.status, StatusCode::CREATED);
     let cy = outsider.user_id().to_owned();
@@ -1378,13 +1378,13 @@ async fn a_transfer_publishes_the_ownership_event(pool: PgPool) {
     let mut owner = Client::with_state(state.clone());
     owner.bootstrap().await;
     let res = owner
-        .register("owner@example.com", "password123", "Ada")
+        .register("owner@example.com", "test-pass-123", "Ada")
         .await;
     assert_eq!(res.status, StatusCode::CREATED);
     let mut member = Client::with_state(state);
     member.bootstrap().await;
     let res = member
-        .register("member@example.com", "password123", "Bob")
+        .register("member@example.com", "test-pass-123", "Bob")
         .await;
     assert_eq!(res.status, StatusCode::CREATED);
     let server = server_with_member(&mut owner, &mut member).await;
@@ -1520,13 +1520,13 @@ async fn a_rename_reaches_members_once(pool: PgPool) {
     let mut owner = Client::with_state(state.clone());
     owner.bootstrap().await;
     let res = owner
-        .register("owner@example.com", "password123", "Ada")
+        .register("owner@example.com", "test-pass-123", "Ada")
         .await;
     assert_eq!(res.status, StatusCode::CREATED);
     let mut member = Client::with_state(state.clone());
     member.bootstrap().await;
     let res = member
-        .register("member@example.com", "password123", "Bob")
+        .register("member@example.com", "test-pass-123", "Bob")
         .await;
     assert_eq!(res.status, StatusCode::CREATED);
     let server = server_with_member(&mut owner, &mut member).await;
@@ -1591,7 +1591,7 @@ async fn safety_is_read_by_moderators_and_set_by_managers(pool: PgPool) {
     let mut stranger = Client::new(pool.clone());
     stranger.bootstrap().await;
     stranger
-        .register("stranger@example.com", "password123", "Cleo")
+        .register("stranger@example.com", "test-pass-123", "Cleo")
         .await;
     let res = stranger.send(Method::GET, &safety_path(&id), None).await;
     assert_eq!(res.status, StatusCode::NOT_FOUND, "{}", res.body);
@@ -1901,13 +1901,13 @@ async fn the_owner_chooses_the_default_notification_level(pool: PgPool) {
     let mut owner = Client::with_state(state.clone());
     owner.bootstrap().await;
     let res = owner
-        .register("owner@example.com", "password123", "Ada")
+        .register("owner@example.com", "test-pass-123", "Ada")
         .await;
     assert_eq!(res.status, StatusCode::CREATED);
     let mut member = Client::with_state(state.clone());
     member.bootstrap().await;
     let res = member
-        .register("member@example.com", "password123", "Bob")
+        .register("member@example.com", "test-pass-123", "Bob")
         .await;
     assert_eq!(res.status, StatusCode::CREATED);
     let server = server_with_member(&mut owner, &mut member).await;

@@ -23,14 +23,14 @@ async fn two_users(pool: PgPool) -> (Client, Client) {
     let mut owner = Client::new(pool.clone());
     owner.bootstrap().await;
     let res = owner
-        .register("owner@example.com", "password123", "Ada")
+        .register("owner@example.com", "test-pass-123", "Ada")
         .await;
     assert_eq!(res.status, StatusCode::CREATED, "{}", res.body);
 
     let mut member = Client::new(pool);
     member.bootstrap().await;
     let res = member
-        .register("member@example.com", "password123", "Bob")
+        .register("member@example.com", "test-pass-123", "Bob")
         .await;
     assert_eq!(res.status, StatusCode::CREATED, "{}", res.body);
     (owner, member)
@@ -1174,7 +1174,7 @@ async fn presence_snapshot_lists_only_members_with_a_status(pool: PgPool) {
     for (email, name) in [("cem@example.com", "Cem"), ("dora@example.com", "Dora")] {
         let mut client = Client::new(pool.clone());
         client.bootstrap().await;
-        let res = client.register(email, "password123", name).await;
+        let res = client.register(email, "test-pass-123", name).await;
         assert_eq!(res.status, StatusCode::CREATED, "{}", res.body);
         join_member(&mut owner, &mut client, &server_id.to_string()).await;
         more.push(client);
@@ -1519,14 +1519,14 @@ async fn dm_uses_the_same_subscribe_and_message_paths(pool: PgPool) {
     let mut ada = Client::with_state(state.clone());
     ada.bootstrap().await;
     let res = ada
-        .register("ada-ws@example.com", "password123", "Ada")
+        .register("ada-ws@example.com", "test-pass-123", "Ada")
         .await;
     assert_eq!(res.status, StatusCode::CREATED, "{}", res.body);
 
     let mut bob = Client::with_state(state.clone());
     bob.bootstrap().await;
     let res = bob
-        .register("bob-ws@example.com", "password123", "Bob")
+        .register("bob-ws@example.com", "test-pass-123", "Bob")
         .await;
     assert_eq!(res.status, StatusCode::CREATED, "{}", res.body);
 
@@ -1588,7 +1588,7 @@ async fn dm_uses_the_same_subscribe_and_message_paths(pool: PgPool) {
     let mut cara = Client::with_state(state);
     cara.bootstrap().await;
     let res = cara
-        .register("cara-ws@example.com", "password123", "Cara")
+        .register("cara-ws@example.com", "test-pass-123", "Cara")
         .await;
     assert_eq!(res.status, StatusCode::CREATED, "{}", res.body);
     let mut cara_ws = connect(addr, &session_cookie(&cara), None).await;
@@ -1609,13 +1609,13 @@ async fn dm_presence_arrives_live(pool: PgPool) {
     let mut ada = Client::with_state(state.clone());
     ada.bootstrap().await;
     let res = ada
-        .register("ada-dmp@example.com", "password123", "Ada")
+        .register("ada-dmp@example.com", "test-pass-123", "Ada")
         .await;
     assert_eq!(res.status, StatusCode::CREATED, "{}", res.body);
     let mut bob = Client::with_state(state.clone());
     bob.bootstrap().await;
     let res = bob
-        .register("bob-dmp@example.com", "password123", "Bob")
+        .register("bob-dmp@example.com", "test-pass-123", "Bob")
         .await;
     assert_eq!(res.status, StatusCode::CREATED, "{}", res.body);
     ada.befriend(bob.user_id()).await;
@@ -1945,7 +1945,7 @@ async fn committed_message_retries_after_redis_failure_and_ack_retry_is_deduplic
     let mut owner = Client::from_state(state.clone());
     owner.bootstrap().await;
     let res = owner
-        .register("owner@example.com", "password123", "Ada")
+        .register("owner@example.com", "test-pass-123", "Ada")
         .await;
     assert_eq!(res.status, StatusCode::CREATED, "{}", res.body);
     let server = create_server(&mut owner, "Outbox").await;
@@ -2022,7 +2022,7 @@ async fn dm_discovery_reaches_already_connected_recipient_and_no_other_user(pool
     foreign.bootstrap().await;
     assert_eq!(
         foreign
-            .register("foreign@example.com", "password123", "Foreign")
+            .register("foreign@example.com", "test-pass-123", "Foreign")
             .await
             .status,
         StatusCode::CREATED
@@ -2702,7 +2702,7 @@ async fn the_account_hears_who_announces_its_messages(pool: PgPool) {
 /// The close code when the session ended; the reason says why.
 const SESSION_ENDED: u16 = 4401;
 const ADA: &str = "ada@example.com";
-const ADA_PASSWORD: &str = "password123";
+const ADA_PASSWORD: &str = "test-pass-123";
 
 /// Ada signed in on two devices of the same server: the first one's socket
 /// is open, the second one acts.

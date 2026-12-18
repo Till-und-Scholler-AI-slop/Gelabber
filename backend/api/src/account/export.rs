@@ -529,6 +529,8 @@ struct AccountRow {
     username: String,
     created_at: DateTime<Utc>,
     email_verified_at: Option<DateTime<Utc>>,
+    terms_accepted_at: Option<DateTime<Utc>>,
+    age_confirmed_at: Option<DateTime<Utc>>,
     bio: Option<String>,
     pronouns: Option<String>,
     status_text: Option<String>,
@@ -758,7 +760,8 @@ impl Archive {
         let db = self.db.clone();
         let row: AccountRow = self.wait(
             sqlx::query_as(
-                "SELECT id, email, name, username, created_at, email_verified_at, bio, pronouns, \
+                "SELECT id, email, name, username, created_at, email_verified_at, terms_accepted_at, \
+                        age_confirmed_at, bio, pronouns, \
                         status_text, accent_color, banner_color, avatar_decoration, \
                         notifications_hide_content, reaction_notices, live_notices, locale, \
                         avatar_url, banner_url, presence_mode, presence_mode_until \
@@ -862,6 +865,8 @@ impl Archive {
                 "created_at": row.created_at,
                 "email_verified_at": row.email_verified_at,
                 "two_factor_since": two_factor_since,
+                "terms_accepted_at": row.terms_accepted_at,
+                "age_confirmed_at": row.age_confirmed_at,
                 "bio": row.bio,
                 "pronouns": row.pronouns,
                 "status_text": row.status_text,

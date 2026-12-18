@@ -20,7 +20,7 @@ const WEBP: &[u8] = b"RIFF\x16\0\0\0WEBPVP8 \x0a\0\0\0\x10\x02\x00\x9d\x01\x2a\x
 async fn signed_in(state: &AppState, email: &str, name: &str) -> Client {
     let mut client = Client::from_state(state.clone());
     client.bootstrap().await;
-    let res = client.register(email, "password123", name).await;
+    let res = client.register(email, "test-pass-123", name).await;
     assert_eq!(res.status, StatusCode::CREATED, "{}", res.body);
     client
 }

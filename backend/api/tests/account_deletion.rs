@@ -20,7 +20,7 @@ use uuid::Uuid;
 use common::Client;
 use common::ws::{self, connect, until};
 
-const PASSWORD: &str = "password123";
+const PASSWORD: &str = "test-pass-123";
 
 async fn signed_up(state: &AppState, email: &str, name: &str) -> Client {
     let mut client = Client::from_state(state.clone());

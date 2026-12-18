@@ -1054,6 +1054,44 @@ mod flows {
         assert_eq!(location(&res), "/");
     }
 
+    /// GEL-251: the name step asks what registration asks, and the new
+    /// account stores when it accepted the terms and confirmed its age.
+    #[sqlx::test]
+    async fn the_name_step_asks_for_the_minimum_age_and_records_consent(pool: PgPool) {
+        let (issuer, mut state) = setup(pool.clone()).await;
+        state.min_age = Some(16);
+        let mut client = browser(&state).await;
+        let lena = MockUser::verified("sub-lena", "lena@example.com", "Lena");
+        let res = web_sign_in(&issuer, &mut client, sign_in(), lena).await;
+        let token = token_of(&location(&res));
+
+        let mut complete = json!({ "token": token, "name": "Lena", "accept_terms": true });
+        complete["age_confirmed"] = json!(false);
+        let res = client
+            .send(
+                Method::POST,
+                "/api/auth/oidc/complete",
+                Some(complete.clone()),
+            )
+            .await;
+        assert_eq!(res.status, StatusCode::UNPROCESSABLE_ENTITY, "{}", res.body);
+        assert_eq!(res.body["fields"], json!({ "age_confirmed": "required" }));
+
+        complete["age_confirmed"] = json!(true);
+        let res = client
+            .send(Method::POST, "/api/auth/oidc/complete", Some(complete))
+            .await;
+        assert_eq!(res.status, StatusCode::CREATED, "{}", res.body);
+        let consent: (bool, bool) = sqlx::query_as(
+            "SELECT terms_accepted_at IS NOT NULL, age_confirmed_at IS NOT NULL \
+             FROM users WHERE email = 'lena@example.com'",
+        )
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+        assert_eq!(consent, (true, true));
+    }
+
     #[sqlx::test]
     async fn complete_resolves_again_for_an_account_that_appeared_meanwhile(pool: PgPool) {
         let (issuer, state) = setup(pool.clone()).await;

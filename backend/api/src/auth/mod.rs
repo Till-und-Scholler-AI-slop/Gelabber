@@ -178,6 +178,13 @@ pub struct RegisterBody {
     /// account on an invitation-only instance as well.
     #[serde(default)]
     pub server_invite: Option<String>,
+    /// `true` when the form said that creating the account accepts the
+    /// published terms and privacy policy (`validate::consent`).
+    #[serde(default)]
+    pub accept_terms: Option<bool>,
+    /// The checkbox "I am at least {age} years old" (`API_MIN_AGE`).
+    #[serde(default)]
+    pub age_confirmed: Option<bool>,
 }
 
 impl std::fmt::Debug for RegisterBody {
@@ -190,6 +197,8 @@ impl std::fmt::Debug for RegisterBody {
             .field("locale", &self.locale)
             .field("invitation", &Redacted)
             .field("server_invite", &Redacted)
+            .field("accept_terms", &self.accept_terms)
+            .field("age_confirmed", &self.age_confirmed)
             .finish()
     }
 }
@@ -368,10 +377,12 @@ pub struct MailStatus {
     pub enabled: bool,
 }
 
-/// `GET /api/auth/registration`: whether registering needs an invitation.
+/// `GET /api/auth/registration`: whether registering needs an invitation,
+/// and the age it asks to confirm (`null`: none).
 #[derive(Debug, Serialize)]
 pub struct RegistrationStatus {
     pub mode: RegistrationMode,
+    pub min_age: Option<u8>,
 }
 
 async fn register(
@@ -388,6 +399,12 @@ async fn register(
         .as_deref()
         .and_then(|raw| validate::username(raw, &mut errors));
     let pw = validate::password(&body.password, &mut errors);
+    let consent = validate::consent(
+        body.accept_terms,
+        body.age_confirmed,
+        state.min_age,
+        &mut errors,
+    );
     let locale = match body.locale.as_deref() {
         Some(raw) => Locale::parse(raw).or_else(|| {
             errors.insert("locale", "invalid");
@@ -431,6 +448,7 @@ async fn register(
     let Some(mailer) = state.mail.as_ref() else {
         let mut tx = state.db.begin().await?;
         let user = user::insert_in(&mut tx, &email, &name, username, &hash, locale).await?;
+        user::record_consent(&mut tx, user.id, consent).await?;
         operator::admission::redeem(&mut tx, &admitted, user.id).await?;
         tx.commit().await?;
         info!(user_id = %user.id, "user registered");
@@ -444,25 +462,24 @@ async fn register(
     // link would leave the owner without a working one. Only a new or
     // taken-over pending row uses up an invitation.
     if limits::mail_allowed(&state, MailBudget::Registration, &email) {
-        let outgoing =
-            match register_unverified(&state, &email, &name, username, &hash, locale, &admitted)
+        let outgoing = match register_unverified(
+            &state, &email, &name, username, &hash, locale, consent, &admitted,
+        )
+        .await
+        {
+            Ok(Some(user_id)) => {
+                info!(%user_id, "user registered, awaiting confirmation");
+                Ok(Some((user_id, Outgoing::Confirm)))
+            }
+            Ok(None) => user::verified_by_email(&state.db, &email)
                 .await
-            {
-                Ok(Some(user_id)) => {
-                    info!(%user_id, "user registered, awaiting confirmation");
-                    Ok(Some((user_id, Outgoing::Confirm)))
-                }
-                Ok(None) => {
-                    user::verified_by_email(&state.db, &email)
-                        .await
-                        .map(|found| match found {
-                            Some((user_id, true)) => Some((user_id, Outgoing::AlreadyRegistered)),
-                            Some((user_id, false)) => Some((user_id, Outgoing::Confirm)),
-                            None => None,
-                        })
-                }
-                Err(err) => Err(err),
-            };
+                .map(|found| match found {
+                    Some((user_id, true)) => Some((user_id, Outgoing::AlreadyRegistered)),
+                    Some((user_id, false)) => Some((user_id, Outgoing::Confirm)),
+                    None => None,
+                }),
+            Err(err) => Err(err),
+        };
         match outgoing {
             Ok(Some((user_id, outgoing))) => {
                 send_mail(
@@ -495,7 +512,9 @@ async fn register(
 }
 
 /// [`user::insert_unverified_in`] and, for a new or taken-over pending row,
-/// [`operator::admission::redeem`] in one transaction.
+/// [`user::record_consent`] and [`operator::admission::redeem`] in one
+/// transaction.
+#[allow(clippy::too_many_arguments)]
 async fn register_unverified(
     state: &AppState,
     email: &str,
@@ -503,11 +522,13 @@ async fn register_unverified(
     username: Option<&str>,
     hash: &str,
     locale: Locale,
+    consent: validate::Consent,
     admitted: &operator::admission::Admitted,
 ) -> Result<Option<uuid::Uuid>, ApiError> {
     let mut tx = state.db.begin().await?;
     let id = user::insert_unverified_in(&mut tx, email, name, username, hash, locale).await?;
     if let Some(id) = id {
+        user::record_consent(&mut tx, id, consent).await?;
         operator::admission::redeem(&mut tx, admitted, id).await?;
         tx.commit().await?;
     }
@@ -946,6 +967,7 @@ async fn change_password(
 async fn registration_status(State(state): State<AppState>) -> Json<RegistrationStatus> {
     Json(RegistrationStatus {
         mode: state.registration,
+        min_age: state.min_age,
     })
 }
 

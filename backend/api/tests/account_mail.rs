@@ -336,6 +336,16 @@ async fn a_reset_link_sets_the_password_once_and_ends_every_session(pool: PgPool
     assert_eq!(res.status, StatusCode::UNPROCESSABLE_ENTITY, "{}", res.body);
     assert_eq!(res.body["fields"]["password"], "too_short");
 
+    // One of the most common passwords (GEL-251) leaves the link usable.
+    let res = post(
+        &mut other,
+        "/api/auth/password-reset/confirm",
+        json!({ "token": link, "password": "Football1" }),
+    )
+    .await;
+    assert_eq!(res.status, StatusCode::UNPROCESSABLE_ENTITY, "{}", res.body);
+    assert_eq!(res.body["fields"]["password"], "too_common");
+
     let res = post(
         &mut other,
         "/api/auth/password-reset/confirm",

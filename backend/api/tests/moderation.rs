@@ -21,14 +21,14 @@ async fn two_users(pool: PgPool) -> (Client, Client) {
     let mut owner = Client::new(pool.clone());
     owner.bootstrap().await;
     let res = owner
-        .register("owner@example.com", "password123", "Ada")
+        .register("owner@example.com", "test-pass-123", "Ada")
         .await;
     assert_eq!(res.status, StatusCode::CREATED, "{}", res.body);
 
     let mut member = Client::new(pool);
     member.bootstrap().await;
     let res = member
-        .register("member@example.com", "password123", "Bob")
+        .register("member@example.com", "test-pass-123", "Bob")
         .await;
     assert_eq!(res.status, StatusCode::CREATED, "{}", res.body);
     (owner, member)
@@ -279,7 +279,7 @@ async fn ban_revokes_the_banned_members_invites(pool: PgPool) {
     let mut second = Client::new(pool);
     second.bootstrap().await;
     let res = second
-        .register("second@example.com", "password123", "Bob2")
+        .register("second@example.com", "test-pass-123", "Bob2")
         .await;
     assert_eq!(res.status, StatusCode::CREATED, "{}", res.body);
     let join = second
@@ -437,7 +437,7 @@ async fn third_member(pool: PgPool, owner: &mut Client, server_id: &str) -> Clie
     let mut other = Client::new(pool);
     other.bootstrap().await;
     let res = other
-        .register("other@example.com", "password123", "Cara")
+        .register("other@example.com", "test-pass-123", "Cara")
         .await;
     assert_eq!(res.status, StatusCode::CREATED, "{}", res.body);
     invite_and_join(owner, &mut other, server_id).await;
@@ -542,7 +542,7 @@ async fn kick_and_ban_reach_only_members_ranked_below(pool: PgPool) {
     let mut stranger = Client::new(pool);
     stranger.bootstrap().await;
     let res = stranger
-        .register("stranger@example.com", "password123", "Dora")
+        .register("stranger@example.com", "test-pass-123", "Dora")
         .await;
     assert_eq!(res.status, StatusCode::CREATED, "{}", res.body);
     let stranger_id = me_id(&mut stranger).await;
@@ -650,12 +650,12 @@ async fn delete_fans_out_on_the_channel_topic(pool: PgPool) {
     let mut owner = Client::with_state(state.clone());
     owner.bootstrap().await;
     owner
-        .register("owner@example.com", "password123", "Ada")
+        .register("owner@example.com", "test-pass-123", "Ada")
         .await;
     let mut member = Client::with_state(state);
     member.bootstrap().await;
     member
-        .register("member@example.com", "password123", "Bob")
+        .register("member@example.com", "test-pass-123", "Bob")
         .await;
 
     let server = server_with_member(&mut owner, &mut member).await;
@@ -696,12 +696,12 @@ async fn kick_revokes_the_socket_and_blocks_resubscribe(pool: PgPool) {
     let mut owner = Client::with_state(state.clone());
     owner.bootstrap().await;
     owner
-        .register("owner@example.com", "password123", "Ada")
+        .register("owner@example.com", "test-pass-123", "Ada")
         .await;
     let mut member = Client::with_state(state);
     member.bootstrap().await;
     member
-        .register("member@example.com", "password123", "Bob")
+        .register("member@example.com", "test-pass-123", "Bob")
         .await;
 
     let server = server_with_member(&mut owner, &mut member).await;
@@ -1057,12 +1057,12 @@ async fn a_ban_deletes_the_members_messages_of_the_window_in_that_server(pool: P
     let mut owner = Client::with_state(state.clone());
     owner.bootstrap().await;
     owner
-        .register("owner@example.com", "password123", "Ada")
+        .register("owner@example.com", "test-pass-123", "Ada")
         .await;
     let mut member = Client::with_state(state);
     member.bootstrap().await;
     member
-        .register("member@example.com", "password123", "Bob")
+        .register("member@example.com", "test-pass-123", "Bob")
         .await;
     let server = server_with_member(&mut owner, &mut member).await;
     let server_id = server["id"].as_str().unwrap().to_owned();
@@ -1135,12 +1135,12 @@ async fn messages_a_ban_deletes_disappear_live(pool: PgPool) {
     let mut owner = Client::with_state(state.clone());
     owner.bootstrap().await;
     owner
-        .register("owner@example.com", "password123", "Ada")
+        .register("owner@example.com", "test-pass-123", "Ada")
         .await;
     let mut member = Client::with_state(state);
     member.bootstrap().await;
     member
-        .register("member@example.com", "password123", "Bob")
+        .register("member@example.com", "test-pass-123", "Bob")
         .await;
     let server = server_with_member(&mut owner, &mut member).await;
     let server_id = server["id"].as_str().unwrap().to_owned();
@@ -1378,12 +1378,12 @@ async fn a_timeout_cuts_the_voice_seat_and_refuses_a_join(pool: PgPool) {
     let mut owner = Client::with_state(state.clone());
     owner.bootstrap().await;
     owner
-        .register("owner@example.com", "password123", "Ada")
+        .register("owner@example.com", "test-pass-123", "Ada")
         .await;
     let mut member = Client::with_state(state.clone());
     member.bootstrap().await;
     member
-        .register("member@example.com", "password123", "Bob")
+        .register("member@example.com", "test-pass-123", "Bob")
         .await;
     let server = server_with_member(&mut owner, &mut member).await;
     let server_id = server["id"].as_str().unwrap();
@@ -1770,7 +1770,7 @@ async fn member_bits_drop_the_timeout_mask_while_it_runs(pool: PgPool) {
 async fn account(pool: PgPool, email: &str, name: &str) -> Client {
     let mut client = Client::new(pool);
     client.bootstrap().await;
-    let res = client.register(email, "password123", name).await;
+    let res = client.register(email, "test-pass-123", name).await;
     assert_eq!(res.status, StatusCode::CREATED, "{}", res.body);
     client
 }

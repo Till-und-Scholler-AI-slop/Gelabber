@@ -11,12 +11,16 @@ use common::Client;
 async fn two_users(pool: PgPool) -> (Client, Client) {
     let mut ada = Client::new(pool.clone());
     ada.bootstrap().await;
-    let res = ada.register("ada@example.com", "password123", "Ada").await;
+    let res = ada
+        .register("ada@example.com", "test-pass-123", "Ada")
+        .await;
     assert_eq!(res.status, StatusCode::CREATED, "{}", res.body);
 
     let mut bob = Client::new(pool);
     bob.bootstrap().await;
-    let res = bob.register("bob@example.com", "password123", "Bob").await;
+    let res = bob
+        .register("bob@example.com", "test-pass-123", "Bob")
+        .await;
     assert_eq!(res.status, StatusCode::CREATED, "{}", res.body);
     // Friends since #563, so their DM opens as an ordinary one.
     ada.befriend(bob.user_id()).await;
@@ -27,7 +31,7 @@ async fn third_user(pool: PgPool) -> Client {
     let mut cara = Client::new(pool);
     cara.bootstrap().await;
     let res = cara
-        .register("cara@example.com", "password123", "Cara")
+        .register("cara@example.com", "test-pass-123", "Cara")
         .await;
     assert_eq!(res.status, StatusCode::CREATED, "{}", res.body);
     cara

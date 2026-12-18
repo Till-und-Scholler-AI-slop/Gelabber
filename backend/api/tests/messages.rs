@@ -18,14 +18,14 @@ async fn two_users(pool: PgPool) -> (Client, Client) {
     let mut owner = Client::new(pool.clone());
     owner.bootstrap().await;
     let res = owner
-        .register("owner@example.com", "password123", "Ada")
+        .register("owner@example.com", "test-pass-123", "Ada")
         .await;
     assert_eq!(res.status, StatusCode::CREATED, "{}", res.body);
 
     let mut member = Client::new(pool);
     member.bootstrap().await;
     let res = member
-        .register("member@example.com", "password123", "Bob")
+        .register("member@example.com", "test-pass-123", "Bob")
         .await;
     assert_eq!(res.status, StatusCode::CREATED, "{}", res.body);
     (owner, member)
@@ -365,7 +365,7 @@ async fn racing_repeats_of_a_send_write_one_message(pool: PgPool) {
     let channel_id = text_channel_id(&server);
     let mut device = Client::new(pool.clone());
     device.bootstrap().await;
-    let res = device.login("owner@example.com", "password123").await;
+    let res = device.login("owner@example.com", "test-pass-123").await;
     assert_eq!(res.status, StatusCode::OK, "{}", res.body);
     let nonce = Uuid::new_v4().to_string();
 

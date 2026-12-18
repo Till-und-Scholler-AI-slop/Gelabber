@@ -13,7 +13,7 @@ use common::ws::{self, send, until};
 async fn user(pool: &PgPool, email: &str, name: &str) -> Client {
     let mut client = Client::new(pool.clone());
     client.bootstrap().await;
-    let res = client.register(email, "password123", name).await;
+    let res = client.register(email, "test-pass-123", name).await;
     assert_eq!(res.status, StatusCode::CREATED, "{}", res.body);
     client
 }
@@ -217,7 +217,7 @@ async fn without_read_history_older_originals_stay_hidden(pool: PgPool) {
     let user = async |email: &str, name: &str| {
         let mut client = Client::with_state(state.clone());
         client.bootstrap().await;
-        let res = client.register(email, "password123", name).await;
+        let res = client.register(email, "test-pass-123", name).await;
         assert_eq!(res.status, StatusCode::CREATED, "{}", res.body);
         client
     };
