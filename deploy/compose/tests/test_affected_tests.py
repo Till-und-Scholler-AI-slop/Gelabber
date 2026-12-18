@@ -163,7 +163,7 @@ class Workflows(unittest.TestCase):
         """desktop-native.yml's Linux test step, run with a fake cargo:
         {nextest profile: its -E filter}."""
         step = next(step for step in workflow_data.load('desktop-native.yml')['jobs']['core-linux']['steps']
-                    if step['name'] == 'Loopback call against mediasoup 0.33')
+                    if step['name'] == 'Loopback call against mediasoup 0.36')
         self.assertEqual(step['env']['CORE_TESTS'], '${{ inputs.core_tests }}')
         with tempfile.TemporaryDirectory() as tmp:
             log = Path(tmp) / 'cargo.log'

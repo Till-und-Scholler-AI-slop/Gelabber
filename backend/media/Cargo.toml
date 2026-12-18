@@ -11,7 +11,7 @@ autotests = false
 [dependencies]
 axum = { version = "0.8.9", features = ["ws"] }
 tokio = { version = "1.53.1", features = ["rt-multi-thread", "macros", "net", "signal", "sync", "time"] }
-mediasoup = "=0.33.2"
+mediasoup = "=0.36.0"
 redis = { version = "1.7.0", default-features = false, features = ["tokio-comp", "connection-manager"] }
 futures-util = { version = "0.3.31", default-features = false, features = ["std"] }
 serde = { version = "1.0.229", features = ["derive"] }

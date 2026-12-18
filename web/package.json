@@ -43,7 +43,7 @@
     "@tanstack/react-query": "5.108.7",
     "@tanstack/react-router": "1.171.0",
     "@tanstack/react-virtual": "3.14.34",
-    "mediasoup-client": "3.26.0",
+    "mediasoup-client": "3.27.1",
     "react": "19.3.1",
     "react-dom": "19.3.1",
     "uqr": "0.1.3",

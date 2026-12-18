@@ -81,7 +81,7 @@ STEPS = {
     ('libwebrtc-windows', 'Is the package stored?'): BUILT & PACKAGED - CANDIDATES,
     # A release build runs one loopback call; CI ran the rest on the same tree.
     **{('core-linux', step): CI for step in (
-        'Format', 'Clippy', 'Install cargo-nextest', 'Loopback call against mediasoup 0.33',
+        'Format', 'Clippy', 'Install cargo-nextest', 'Loopback call against mediasoup 0.36',
         'Flaky tests', 'Upload the test report')},
     # An app pull request skips the core's own tests (GEL-559).
     **{('core-linux', step): CI & CORE_TESTS for step in (
@@ -117,7 +117,7 @@ STEPS = {
     # cache either; pull requests write none anyway.
     **{('core-windows', step): BUILT & CORE_TESTS for step in (
         'Tests of the core with their mediasoup worker (build)', 'Rust cache also from a run that fails from here on',
-        'Address for the loopback call', 'Loopback call against mediasoup 0.33')},
+        'Address for the loopback call', 'Loopback call against mediasoup 0.36')},
     # Only the runs that save the Rust cache app-tests-windows reads.
     ('core-windows', 'Platform tests of the app (build, for the cache)'): {
         'push to v*', 'push to main', 'release merged to main'},
