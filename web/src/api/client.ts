@@ -39,7 +39,9 @@ export type FieldCode =
    * "(Operator)" (GEL-191). */
   | "reserved"
   /** One of the most common passwords (GEL-251). */
-  | "too_common";
+  | "too_common"
+  /** A new address that is the account's own already (GEL-273). */
+  | "unchanged";
 
 export type FieldErrors = Partial<Record<string, FieldCode>>;
 

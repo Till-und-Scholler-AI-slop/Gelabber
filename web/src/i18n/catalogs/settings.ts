@@ -86,6 +86,23 @@ export const settings = defineCatalog(
     "profile.picture.saved": "Profilbild gespeichert.",
 
     "security.signedInAs": "Angemeldet als <b>{email}</b>",
+    // The address stays masked until "Anzeigen" (GEL-273).
+    "security.email.show": "Anzeigen",
+    "security.email.hide": "Verbergen",
+    "security.email.change": "E-Mail ändern",
+    "security.email.title": "E-Mail-Adresse ändern",
+    "security.email.new": "Neue E-Mail-Adresse",
+    "security.email.leadMail":
+      "An die neue Adresse geht ein Link. Erst wenn du ihn öffnest, ändert sich deine Adresse.",
+    "security.email.sendLink": "Link senden",
+    "security.email.checkLead":
+      "Dieser Server verschickt keine E-Mails, die neue Adresse wird also nicht bestätigt. Stimmt sie?",
+    "security.email.submit": "Adresse ändern",
+    "security.email.sent":
+      "Wir haben einen Link an <b>{email}</b> geschickt. Er gilt 24 Stunden. Bis du ihn öffnest, bleibt deine bisherige Adresse.",
+    "security.email.changed": "Deine E-Mail-Adresse ist jetzt <b>{email}</b>.",
+    "security.email.reauthLead":
+      "Bestätige zuerst mit {provider}, dass du es bist. Danach geht dieser Dialog wieder auf.",
     "security.currentPassword": "Aktuelles Passwort",
     "security.newPassword": "Neues Passwort",
     "security.newPasswordHint": "Andere Geräte werden dabei abgemeldet.",
@@ -332,6 +349,22 @@ export const settings = defineCatalog(
     "profile.picture.saved": "Profile picture saved.",
 
     "security.signedInAs": "Signed in as <b>{email}</b>",
+    "security.email.show": "Show",
+    "security.email.hide": "Hide",
+    "security.email.change": "Change email",
+    "security.email.title": "Change email address",
+    "security.email.new": "New email address",
+    "security.email.leadMail":
+      "We send a link to the new address. Your address changes only once you open it.",
+    "security.email.sendLink": "Send link",
+    "security.email.checkLead":
+      "This server sends no email, so the new address is not confirmed. Is it right?",
+    "security.email.submit": "Change address",
+    "security.email.sent":
+      "We sent a link to <b>{email}</b>. It is valid for 24 hours. Until you open it, your current address stays.",
+    "security.email.changed": "Your email address is now <b>{email}</b>.",
+    "security.email.reauthLead":
+      "First confirm with {provider} that it’s you. This dialog then opens again.",
     "security.currentPassword": "Current password",
     "security.newPassword": "New password",
     "security.newPasswordHint": "This signs out your other devices.",

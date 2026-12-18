@@ -209,6 +209,7 @@ export const auth = defineCatalog(
     "fieldError.friendCodeUnknown":
       "Zu diesem Code gibt es kein Konto. Prüf, ob er stimmt.",
     "fieldError.emailInvalid": "Das sieht nicht wie eine E-Mail-Adresse aus.",
+    "fieldError.emailUnchanged": "Das ist schon deine E-Mail-Adresse.",
     "fieldError.avatarUrlInvalid": "Bitte eine vollständige https-URL angeben.",
     "fieldError.colorInvalid": "Bitte eine Farbe im Format #rrggbb wählen.",
     "fieldError.bioInvalid":
@@ -382,6 +383,20 @@ export const auth = defineCatalog(
     "verify.submitting": "Wird bestätigt…",
     "verify.done": "E-Mail-Adresse bestätigt.",
     "verify.signInForNew": "Melde dich an, um einen neuen zu erhalten.",
+
+    // /confirm-email (GEL-273)
+    "confirmEmail.title": "Neue E-Mail-Adresse bestätigen",
+    "confirmEmail.confirming": "Wird bestätigt…",
+    "confirmEmail.doneTitle": "E-Mail-Adresse geändert",
+    "confirmEmail.done": "Deine E-Mail-Adresse ist jetzt <b>{email}</b>.",
+    "confirmEmail.doneHint":
+      "Neue Links zum Zurücksetzen des Passworts gehen an diese Adresse. Deine Geräte bleiben angemeldet.",
+    "confirmEmail.takenTitle": "Adresse schon vergeben",
+    "confirmEmail.taken":
+      "Diese Adresse gehört inzwischen zu einem anderen Konto. Deine bisherige Adresse bleibt.",
+    "confirmEmail.askAgain":
+      "Unter Einstellungen › Sicherheit kannst du die Änderung neu anfordern.",
+    "confirmEmail.failedTitle": "Nicht bestätigt",
 
     // /invite/$code
     "invite.loadFailed": "Einladung konnte nicht geladen werden",
@@ -649,6 +664,7 @@ export const auth = defineCatalog(
     "fieldError.friendCodeUnknown":
       "No account has this code. Check that it is right.",
     "fieldError.emailInvalid": "That doesn’t look like an email address.",
+    "fieldError.emailUnchanged": "That is already your email address.",
     "fieldError.avatarUrlInvalid": "Please enter a full https URL.",
     "fieldError.colorInvalid": "Please pick a colour in the format #rrggbb.",
     "fieldError.bioInvalid":
@@ -798,6 +814,20 @@ export const auth = defineCatalog(
     "verify.submitting": "Confirming…",
     "verify.done": "Email address confirmed.",
     "verify.signInForNew": "Sign in to get a new one.",
+
+    // /confirm-email (GEL-273)
+    "confirmEmail.title": "Confirm new email address",
+    "confirmEmail.confirming": "Confirming…",
+    "confirmEmail.doneTitle": "Email address changed",
+    "confirmEmail.done": "Your email address is now <b>{email}</b>.",
+    "confirmEmail.doneHint":
+      "New password reset links go to this address. Your devices stay signed in.",
+    "confirmEmail.takenTitle": "Address already taken",
+    "confirmEmail.taken":
+      "This address now belongs to another account. Your current address stays.",
+    "confirmEmail.askAgain":
+      "You can ask for the change again under Settings › Security.",
+    "confirmEmail.failedTitle": "Not confirmed",
 
     "invite.loadFailed": "The invite couldn’t be loaded",
     "invite.joinsPausedTitle": "Joining is paused",

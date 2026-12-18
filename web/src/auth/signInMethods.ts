@@ -80,10 +80,23 @@ export function reopensDeactivation(search: unknown): boolean {
   return backTo(search, "deactivate");
 }
 
+/** The same for E-Mail-Adresse ändern (GEL-273). */
+export const CHANGE_EMAIL_RETURN = `${SECURITY_PATH}?change_email=1`;
+
+/** Back from that sign-in, and it worked: open E-Mail-Adresse ändern again. */
+export function reopensEmailChange(search: unknown): boolean {
+  return backTo(search, "change_email");
+}
+
 /** Back from a fresh sign-in that worked, with the marker `key=1`. */
 function backTo(
   search: unknown,
-  key: "delete" | "deactivate" | "set_password" | "set_up_authenticator",
+  key:
+    | "delete"
+    | "deactivate"
+    | "set_password"
+    | "set_up_authenticator"
+    | "change_email",
 ): boolean {
   if (typeof search !== "object" || search === null) return false;
   const { [key]: reopen, oidc_error } = search as Record<string, unknown>;
@@ -92,7 +105,7 @@ function backTo(
 
 /**
  * The address's search without what `signInFeedback`, `reopensDeletion`,
- * `reopensDeactivation` and `reopensSignOut` read.
+ * `reopensDeactivation`, `reopensEmailChange` and `reopensSignOut` read.
  */
 export function withoutFeedback<T extends object>(search: T): T {
   const rest: Partial<Record<string, unknown>> = { ...search };
@@ -101,6 +114,7 @@ export function withoutFeedback<T extends object>(search: T): T {
   delete rest.oidc_error;
   delete rest.delete;
   delete rest.deactivate;
+  delete rest.change_email;
   delete rest.set_password;
   delete rest.set_up_authenticator;
   return rest as T;

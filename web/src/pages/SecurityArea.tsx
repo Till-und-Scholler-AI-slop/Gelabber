@@ -26,6 +26,7 @@ import {
   submitDeletion,
   type OwnedServer,
 } from "../account/deletion.ts";
+import { EmailRow } from "../account/EmailRow.tsx";
 import { ExportRow } from "../account/ExportRow.tsx";
 import { UploadQuotaSection } from "../account/uploadQuota.tsx";
 import { ApiError, type AccountEnd } from "../api/client.ts";
@@ -77,9 +78,9 @@ import {
 } from "../auth/signInMethods.ts";
 import type { AuthProvider, SignInMethods } from "../auth/types.ts";
 import { useFormErrors } from "../auth/useFormErrors.ts";
+import { StepUpCodeField } from "../auth/StepUpCodeField.tsx";
 import { useStepUpCode } from "../auth/useStepUpCode.ts";
 import { ActionRow } from "../components/ActionRow.tsx";
-import { CodeField } from "../components/CodeField.tsx";
 import { confirmAction } from "../components/confirm.ts";
 import { Field } from "../components/Field.tsx";
 import { FormError } from "../components/FormError.tsx";
@@ -97,7 +98,7 @@ import {
   useInlineStatus,
   type InlineStatusValue,
 } from "../components/ui/useInlineStatus.ts";
-import { T, useT } from "../i18n/catalog.ts";
+import { useT } from "../i18n/catalog.ts";
 import { account } from "../i18n/catalogs/account.ts";
 import { formatDate } from "../i18n/format.ts";
 import { auth } from "../i18n/catalogs/auth.ts";
@@ -114,20 +115,11 @@ export function SecurityArea() {
   return <AccountSecurity key={user.id} userId={user.id} email={user.email} />;
 }
 
-/** The sign-in methods (#518) and the signed-in devices (#519). */
+/** The address (GEL-273), the sign-in methods (#518) and the signed-in devices (#519). */
 function AccountSecurity({ userId, email }: { userId: string; email: string }) {
   return (
     <>
-      <p className="settings-hint">
-        <T
-          catalog={settings}
-          k="security.signedInAs"
-          params={{ email }}
-          tags={{
-            b: (text) => <strong className="settings-strong">{text}</strong>,
-          }}
-        />
-      </p>
+      <EmailRow userId={userId} email={email} />
       <SignInSection userId={userId} />
       <DevicesSection userId={userId} />
       <UploadQuotaSection userId={userId} />
@@ -180,6 +172,7 @@ function useSignInFeedback(): SignInFeedback {
     "oidc_error" in search ||
     "delete" in search ||
     "deactivate" in search ||
+    "change_email" in search ||
     "set_password" in search ||
     "set_up_authenticator" in search;
   useEffect(() => {
@@ -328,36 +321,6 @@ function PasswordRow({
         />
       )}
     </ActionRow>
-  );
-}
-
-/**
- * The code field of a dialog that asks for one while two-factor sign-in is
- * on (GEL-258); nothing otherwise.
- */
-function StepUpCodeField({
-  code,
-  error,
-  onChange,
-}: {
-  code: ReturnType<typeof useStepUpCode>;
-  error: string | undefined;
-  onChange: () => void;
-}) {
-  const t = useT(settings);
-  if (!code.shown) return null;
-  return (
-    <CodeField
-      id="step_up_code"
-      label={t("security.twoFactor.code")}
-      hint={t("security.twoFactor.codeHint")}
-      value={code.value}
-      onChange={(value) => {
-        code.setValue(value);
-        onChange();
-      }}
-      error={error}
-    />
   );
 }
 
