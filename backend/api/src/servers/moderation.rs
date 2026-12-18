@@ -378,7 +378,7 @@ async fn decide(
 ) -> Result<Decision, ApiError> {
     let rows: Vec<(Uuid, bool, bool, Option<i32>)> = sqlx::query_as(
         "SELECT t.id, \
-                EXISTS (SELECT 1 FROM users u WHERE u.id = t.id), \
+                EXISTS (SELECT 1 FROM users u WHERE u.id = t.id AND u.deleted_at IS NULL), \
                 EXISTS (SELECT 1 FROM server_members m \
                          WHERE m.server_id = $1 AND m.user_id = t.id), \
                 (SELECT min(r.position) FROM server_member_roles mr \

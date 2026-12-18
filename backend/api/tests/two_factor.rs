@@ -370,11 +370,14 @@ async fn deleting_the_account_asks_for_a_code(pool: PgPool) {
     assert!(res.status.is_success(), "{} {}", res.status, res.body);
     let res = ada.send(Method::DELETE, "/api/me", body(&code)).await;
     assert_eq!(res.status, StatusCode::ACCEPTED, "{}", res.body);
-    let left: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM user_totp")
-        .fetch_one(&pool)
-        .await
-        .unwrap();
-    assert_eq!(left, 0);
+    // The grace period begins (GEL-291); the code still guards a restore.
+    let scheduled: bool =
+        sqlx::query_scalar("SELECT deletion_due_at IS NOT NULL FROM users WHERE id = $1::uuid")
+            .bind(ada.user_id())
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    assert!(scheduled);
 }
 
 #[sqlx::test]

@@ -812,7 +812,7 @@ async fn delete(
         }
     }
     // Under deletion meanwhile: gone, as far as the console is concerned.
-    let removed = deletion::mark_deleted(&mut tx, id)
+    let removed = deletion::mark_deleted(&mut tx, id, false)
         .await
         .map_err(|err| match err {
             ApiError::Unauthenticated => ApiError::NotFound,

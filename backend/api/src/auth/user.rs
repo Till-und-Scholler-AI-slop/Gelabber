@@ -350,27 +350,36 @@ pub async fn credentials_by_email(
 ///   lookup finds nothing;
 /// - an operator disabled it: `403 account_disabled` with the reason, the
 ///   end date and `contact` (GEL-176), with `restore` or without;
-/// - its owner deactivated it (GEL-287): `403 account_deactivated` unless
-///   the sign-in asks to `restore` it, which the session it ends with does
-///   (`auth::signed_in_parts`).
+/// - its owner deactivated it (GEL-287), or deleted it and it waits for
+///   its purge (GEL-291, with the date in `until`): `403
+///   account_deactivated` unless the sign-in asks to `restore` it, which
+///   the session it ends with does (`auth::signed_in_parts`).
 pub async fn refusal(
     db: impl sqlx::PgExecutor<'_>,
     id: Uuid,
     contact: Option<&OperatorContact>,
     restore: bool,
 ) -> Result<Option<ApiError>, ApiError> {
-    type Standing = (bool, Option<String>, Option<DateTime<Utc>>, bool);
+    type Standing = (
+        bool,
+        Option<String>,
+        Option<DateTime<Utc>>,
+        bool,
+        Option<DateTime<Utc>>,
+    );
     let standing: Option<Standing> = sqlx::query_as(
         "SELECT disabled_at IS NOT NULL, disabled_reason, disabled_until, \
-             deactivated_at IS NOT NULL \
+             deactivated_at IS NOT NULL, deletion_due_at \
          FROM users WHERE id = $1 AND deleted_at IS NULL",
     )
     .bind(id)
     .fetch_optional(db)
     .await?;
     Ok(match standing {
-        Some((true, reason, until, _)) => Some(disabled_error(reason, until, contact)),
-        Some((false, _, _, true)) if !restore => Some(ApiError::AccountDeactivated),
+        Some((true, reason, until, _, _)) => Some(disabled_error(reason, until, contact)),
+        Some((false, _, _, true, deletion)) if !restore => {
+            Some(ApiError::AccountDeactivated { deletion })
+        }
         _ => None,
     })
 }
@@ -385,11 +394,13 @@ pub fn disabled_error(
 }
 
 /// Restores a deactivated account (GEL-287) as a sign-in issues its
-/// session. `false` when it was not deactivated.
+/// session, and cancels its deletion if one waits (GEL-291). `false` when
+/// it was not deactivated, or its purge has begun.
 pub async fn restore(db: &PgPool, id: Uuid) -> Result<bool, ApiError> {
     let restored = sqlx::query(
-        "UPDATE users SET deactivated_at = NULL, updated_at = now() \
-         WHERE id = $1 AND deactivated_at IS NOT NULL",
+        "UPDATE users SET deactivated_at = NULL, deletion_due_at = NULL, \
+             deletion_keep_messages = false, updated_at = now() \
+         WHERE id = $1 AND deactivated_at IS NOT NULL AND deleted_at IS NULL",
     )
     .bind(id)
     .execute(db)

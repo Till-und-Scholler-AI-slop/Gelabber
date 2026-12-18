@@ -85,6 +85,11 @@ pub struct Peer {
     pub id: Uuid,
     pub name: String,
     pub avatar_url: Option<String>,
+    /// The peer deleted their account (GEL-291): `name` is empty, the DM
+    /// stays readable and takes nothing new (`409 peer_deleted`). Absent
+    /// otherwise.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub deleted: bool,
 }
 
 #[derive(Debug, FromRow)]
@@ -94,6 +99,7 @@ struct DmRow {
     peer_id: Uuid,
     peer_name: String,
     peer_avatar_url: Option<String>,
+    peer_deleted: bool,
     request_by: Option<Uuid>,
     /// Messages sent into the request, deleted ones too.
     request_sent: i16,
@@ -114,6 +120,7 @@ impl From<DmRow> for DirectMessage {
                 id: row.peer_id,
                 name: row.peer_name,
                 avatar_url: row.peer_avatar_url,
+                deleted: row.peer_deleted,
             },
             blocked: row.blocked,
         }
@@ -198,7 +205,8 @@ async fn list_requests(
 ) -> Result<Json<Vec<DirectMessage>>, ApiError> {
     let rows = sqlx::query_as::<_, DmRow>(concat!(
         "SELECT c.id, c.created_at, \
-                p.user_id AS peer_id, u.name AS peer_name, u.avatar_url AS peer_avatar_url",
+                p.user_id AS peer_id, u.name AS peer_name, u.avatar_url AS peer_avatar_url, \
+                u.deleted_at IS NOT NULL AS peer_deleted",
         request_columns!(),
         "FROM channel_members me \
          JOIN channels c ON c.id = me.channel_id AND c.kind = 'dm' \
@@ -478,6 +486,7 @@ async fn open_or_create(
                 id: peer.id,
                 name: peer.name.clone(),
                 avatar_url: peer.avatar_url.clone(),
+                deleted: false,
             },
             request: request.then_some(DmRequest {
                 incoming: false,
@@ -554,7 +563,8 @@ async fn insert_member<'e>(
 async fn load_list(db: &PgPool, user_id: Uuid) -> Result<Vec<DirectMessage>, ApiError> {
     let rows = sqlx::query_as::<_, DmRow>(concat!(
         "SELECT c.id, c.created_at, \
-                p.user_id AS peer_id, u.name AS peer_name, u.avatar_url AS peer_avatar_url",
+                p.user_id AS peer_id, u.name AS peer_name, u.avatar_url AS peer_avatar_url, \
+                u.deleted_at IS NOT NULL AS peer_deleted",
         request_columns!(),
         "FROM channel_members me \
          JOIN channels c ON c.id = me.channel_id AND c.kind = 'dm' \
@@ -576,7 +586,8 @@ async fn load_list(db: &PgPool, user_id: Uuid) -> Result<Vec<DirectMessage>, Api
 async fn load_one(db: &PgPool, channel_id: Uuid, user_id: Uuid) -> Result<DirectMessage, ApiError> {
     let row = sqlx::query_as::<_, DmRow>(concat!(
         "SELECT c.id, c.created_at, \
-                p.user_id AS peer_id, u.name AS peer_name, u.avatar_url AS peer_avatar_url",
+                p.user_id AS peer_id, u.name AS peer_name, u.avatar_url AS peer_avatar_url, \
+                u.deleted_at IS NOT NULL AS peer_deleted",
         request_columns!(),
         "FROM channel_members me \
          JOIN channels c ON c.id = me.channel_id AND c.kind = 'dm' \
@@ -602,7 +613,8 @@ where
 {
     let row = sqlx::query_as::<_, DmRow>(concat!(
         "SELECT c.id, c.created_at, \
-                p.user_id AS peer_id, u.name AS peer_name, u.avatar_url AS peer_avatar_url",
+                p.user_id AS peer_id, u.name AS peer_name, u.avatar_url AS peer_avatar_url, \
+                u.deleted_at IS NOT NULL AS peer_deleted",
         request_columns!(),
         "FROM channels c \
          JOIN channel_members me ON me.channel_id = c.id AND me.user_id = $1 \

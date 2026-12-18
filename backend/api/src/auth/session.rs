@@ -610,8 +610,8 @@ const END_REASON_TTL: Duration = Duration::from_secs(600);
 
 /// Why the session behind `hash` is gone, for the close frame of a socket
 /// that found it so. The reason its revocation left ([`disconnect`]); else
-/// a deleted, disabled or deactivated account (its owner signed out
-/// everywhere); else it expired. Best effort: without
+/// a deleted (or waiting for its deletion), disabled or deactivated
+/// account (its owner signed out everywhere); else it expired. Best effort: without
 /// Redis or the database the answer is `Expired`.
 pub async fn end_reason(state: &AppState, hash: &[u8], user_id: Uuid) -> EndReason {
     let key = end_key(&fingerprint(hash));
@@ -636,7 +636,8 @@ pub async fn end_reason(state: &AppState, hash: &[u8], user_id: Uuid) -> EndReas
     let account = tokio::time::timeout(
         Duration::from_millis(500),
         sqlx::query_as::<_, (bool, bool, bool)>(
-            "SELECT disabled_at IS NOT NULL, deleted_at IS NOT NULL, \
+            "SELECT disabled_at IS NOT NULL, \
+                 deleted_at IS NOT NULL OR deletion_due_at IS NOT NULL, \
                  deactivated_at IS NOT NULL FROM users WHERE id = $1",
         )
         .bind(user_id)

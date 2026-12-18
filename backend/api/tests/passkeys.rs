@@ -545,7 +545,8 @@ async fn without_a_public_url_there_are_no_passkeys(pool: PgPool) {
 
 #[sqlx::test]
 async fn a_deleted_account_keeps_no_passkey(pool: PgPool) {
-    let state = state(pool.clone());
+    let mut state = state(pool.clone());
+    state.account_deletion_grace_days = 0;
     let mut ada = signed_up(&state, ADA).await;
     let (mut key, _) = add(&mut ada, password(), "MacBook").await;
     let res = ada
@@ -564,6 +565,39 @@ async fn a_deleted_account_keeps_no_passkey(pool: PgPool) {
         .await
         .unwrap();
     assert_eq!(left, 0);
+}
+
+// GEL-291: until the grace period ends, the passkey offers to restore the
+// account, names the date, and restoring cancels the deletion.
+#[sqlx::test]
+async fn a_passkey_restores_an_account_waiting_for_deletion(pool: PgPool) {
+    let state = state(pool.clone());
+    let mut ada = signed_up(&state, ADA).await;
+    let (mut key, _) = add(&mut ada, password(), "MacBook").await;
+    let res = ada
+        .send(
+            Method::DELETE,
+            "/api/me",
+            Some(json!({ "password": PASSWORD })),
+        )
+        .await;
+    assert_eq!(res.status, StatusCode::ACCEPTED, "{}", res.body);
+
+    let mut browser = browser(&state).await;
+    let res = sign_in(&mut browser, &mut key).await;
+    refused(&res, StatusCode::FORBIDDEN, "account_deactivated");
+    assert!(res.body["until"].is_string(), "{}", res.body);
+
+    let mut body = assertion(&mut browser, &mut key, None).await;
+    body["restore"] = json!(true);
+    signed_in_as(&post(&mut browser, FINISH, body).await, ADA);
+    let due: Option<chrono::DateTime<chrono::Utc>> =
+        sqlx::query_scalar("SELECT deletion_due_at FROM users WHERE email = $1")
+            .bind(ADA)
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    assert_eq!(due, None);
 }
 
 #[sqlx::test]

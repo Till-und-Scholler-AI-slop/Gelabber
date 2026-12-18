@@ -85,6 +85,7 @@ struct SharedRow {
     author_id: Uuid,
     author_name: String,
     author_avatar_url: Option<String>,
+    author_deleted: bool,
     sent_at: chrono::DateTime<chrono::Utc>,
 }
 
@@ -122,7 +123,8 @@ async fn shared_in_server(
         "SELECT a.id, a.message_id, a.filename, a.content_type, a.size_bytes, a.width, \
                 a.height, a.placeholder, a.placeholder_version, a.animated, a.thumb_type, \
                 a.description, c.id AS channel_id, m.author_id, u.name AS author_name, \
-                u.avatar_url AS author_avatar_url, m.created_at AS sent_at \
+                u.avatar_url AS author_avatar_url, \
+                u.deleted_at IS NOT NULL AS author_deleted, m.created_at AS sent_at \
          FROM channels c \
          CROSS JOIN LATERAL ( \
              SELECT DISTINCT recent.message_id FROM ( \
@@ -162,6 +164,7 @@ async fn shared_in_server(
                         id: row.author_id,
                         name: row.author_name,
                         avatar_url: row.author_avatar_url,
+                        deleted: row.author_deleted,
                     },
                     created_at: row.sent_at,
                     attachment: row.file.into(),

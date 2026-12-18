@@ -1,5 +1,6 @@
 //! Mail about the account's lifecycle (#519), in the recipient's [`Locale`]:
-//! the notice after an account was deleted, the one when a data export is
+//! the notice when its owner deleted it and when it goes (GEL-291), the
+//! notice after an account was deleted, the one when a data export is
 //! ready, the warning before an unused account is deleted (GEL-183) and the
 //! notice of a sign-in from a new device (GEL-254), plus the export's
 //! `README.txt`. Like every account mail, the texts never repeat what someone
@@ -13,28 +14,93 @@ use crate::auth::device::{DeviceClient, DeviceOs};
 
 /// Subject and body of the mail sent once a deleted account's data is gone.
 /// Sent to the address the account had, in the language it had.
-pub fn account_deleted(locale: Locale, instance: &str) -> (String, String) {
+/// `kept_messages`: its messages in servers and DMs stayed for the others,
+/// without its name (GEL-291).
+pub fn account_deleted(locale: Locale, instance: &str, kept_messages: bool) -> (String, String) {
     match locale {
-        Locale::De => (
-            "Dein Gelabber-Konto wurde gelöscht".to_owned(),
-            format!(
-                "Hallo,\n\n\
-                 dein Gelabber-Konto auf {instance} ist gelöscht. Deine Nachrichten, \
-                 Dateien, Direktnachrichten und Reaktionen sind entfernt, und du bist \
-                 aus allen Servern ausgetreten.\n\n\
-                 Diese Mail ist nur eine Bestätigung; du musst nichts tun.\n"
-            ),
-        ),
-        Locale::En => (
-            "Your Gelabber account has been deleted".to_owned(),
-            format!(
-                "Hi,\n\n\
-                 Your Gelabber account on {instance} has been deleted. Your messages, \
-                 files, direct messages and reactions have been removed, and you have \
-                 left every server.\n\n\
-                 This email is only a confirmation; there is nothing you need to do.\n"
-            ),
-        ),
+        Locale::De => {
+            let removed = if kept_messages {
+                "Deine Dateien ohne Nachricht und deine Reaktionen sind entfernt. Deine \
+                 Nachrichten bleiben für die anderen lesbar, ohne deinen Namen."
+            } else {
+                "Deine Nachrichten, Dateien und Reaktionen sind entfernt. In \
+                 Direktnachrichten behalten die anderen nur ihre eigenen Nachrichten."
+            };
+            (
+                "Dein Gelabber-Konto wurde gelöscht".to_owned(),
+                format!(
+                    "Hallo,\n\n\
+                     dein Gelabber-Konto auf {instance} ist gelöscht. {removed} Du bist \
+                     aus allen Servern ausgetreten.\n\n\
+                     Diese Mail ist nur eine Bestätigung; du musst nichts tun.\n"
+                ),
+            )
+        }
+        Locale::En => {
+            let removed = if kept_messages {
+                "Your reactions and the files you never sent have been removed. Your \
+                 messages stay readable for the others, without your name."
+            } else {
+                "Your messages, files and reactions have been removed. In direct \
+                 messages, the others keep only their own messages."
+            };
+            (
+                "Your Gelabber account has been deleted".to_owned(),
+                format!(
+                    "Hi,\n\n\
+                     Your Gelabber account on {instance} has been deleted. {removed} You \
+                     have left every server.\n\n\
+                     This email is only a confirmation; there is nothing you need to do.\n"
+                ),
+            )
+        }
+    }
+}
+
+/// Subject and body of the mail sent when its owner deleted the account,
+/// which goes at `due` unless they sign in and restore it (GEL-291). It
+/// links to the sign-in page and carries no token. `base` is the public URL
+/// without a trailing slash.
+pub fn deletion_scheduled(
+    locale: Locale,
+    base: &str,
+    instance: &str,
+    due: DateTime<Utc>,
+) -> (String, String) {
+    match locale {
+        Locale::De => {
+            let date = due.format("%d.%m.%Y");
+            let at = due.format("%d.%m.%Y, %H:%M UTC");
+            (
+                format!("Dein Gelabber-Konto wird am {date} gelöscht"),
+                format!(
+                    "Hallo,\n\n\
+                     du hast dein Gelabber-Konto auf {instance} gelöscht. Bis {at} \
+                     ist es deaktiviert: niemand sieht dich mehr, und alles bleibt, wie \
+                     es war.\n\n\
+                     Willst du es behalten? Melde dich an und wähle \
+                     „Konto wiederherstellen“:\n\n\
+                     {base}/login\n\n\
+                     Danach wird das Konto endgültig gelöscht.\n"
+                ),
+            )
+        }
+        Locale::En => {
+            let date = due.format("%d/%m/%Y");
+            let at = due.format("%d/%m/%Y, %H:%M UTC");
+            (
+                format!("Your Gelabber account will be deleted on {date}"),
+                format!(
+                    "Hi,\n\n\
+                     You deleted your Gelabber account on {instance}. Until {at} it is \
+                     deactivated: nobody sees you any more, and everything stays as it \
+                     was.\n\n\
+                     Want to keep it? Sign in and choose \"Restore account\":\n\n\
+                     {base}/login\n\n\
+                     After that, the account is deleted for good.\n"
+                ),
+            )
+        }
     }
 }
 
@@ -343,8 +409,8 @@ mod tests {
 
     #[test]
     fn account_deleted_names_the_instance_in_both_languages() {
-        let (de_subject, de_body) = account_deleted(Locale::De, "chat.example.org");
-        let (en_subject, en_body) = account_deleted(Locale::En, "chat.example.org");
+        let (de_subject, de_body) = account_deleted(Locale::De, "chat.example.org", false);
+        let (en_subject, en_body) = account_deleted(Locale::En, "chat.example.org", false);
         assert_eq!(de_subject, "Dein Gelabber-Konto wurde gelöscht");
         assert_eq!(en_subject, "Your Gelabber account has been deleted");
         assert!(
@@ -355,6 +421,39 @@ mod tests {
             en_body.contains("account on chat.example.org has been deleted"),
             "{en_body}"
         );
+    }
+
+    #[test]
+    fn account_deleted_says_whether_the_messages_stayed() {
+        let (_, kept) = account_deleted(Locale::En, "chat.example.org", true);
+        let (_, gone) = account_deleted(Locale::En, "chat.example.org", false);
+        assert!(kept.contains("stay readable for the others"), "{kept}");
+        assert!(gone.contains("messages, files and reactions"), "{gone}");
+        let (_, kept) = account_deleted(Locale::De, "chat.example.org", true);
+        assert!(kept.contains("ohne deinen Namen"), "{kept}");
+    }
+
+    #[test]
+    fn deletion_scheduled_links_to_the_sign_in_with_the_date_in_each_language() {
+        let due = DateTime::parse_from_rfc3339("2027-01-01T09:30:00Z")
+            .unwrap()
+            .with_timezone(&Utc);
+        let base = "https://chat.example.org";
+        let (de_subject, de_body) = deletion_scheduled(Locale::De, base, "chat.example.org", due);
+        let (en_subject, en_body) = deletion_scheduled(Locale::En, base, "chat.example.org", due);
+        assert_eq!(
+            de_subject,
+            "Dein Gelabber-Konto wird am 01.01.2027 gelöscht"
+        );
+        assert_eq!(
+            en_subject,
+            "Your Gelabber account will be deleted on 01/01/2027"
+        );
+        for body in [&de_body, &en_body] {
+            assert!(body.contains("https://chat.example.org/login"), "{body}");
+        }
+        assert!(de_body.contains("Konto wiederherstellen"), "{de_body}");
+        assert!(en_body.contains("Restore account"), "{en_body}");
     }
 
     #[test]

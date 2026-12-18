@@ -1,11 +1,14 @@
 //! The account's own lifecycle (#519): `DELETE /api/me` deletes it.
 //!
-//! Deletion has two phases. The route ([`delete_me`]) checks that it is
-//! really the owner, refuses while they own servers, and in one transaction
-//! marks the row (`users.deleted_at`), ends every session and removes
-//! sign-in tokens, memberships, invites and the data export. From then on
-//! nobody can sign in to or address the account. Messages, DMs, files and
-//! finally the row itself go in the background ([`deletion`]).
+//! The route ([`delete_me`]) checks that it is really the owner and
+//! refuses while they own servers. With `API_ACCOUNT_DELETION_GRACE_DAYS`
+//! (default 14, GEL-291) it deactivates the account until then and mails
+//! the date; signing in with `restore` cancels it. Then, or at once with
+//! 0 days, phase one marks the row (`users.deleted_at`), ends every session
+//! and removes sign-in tokens, memberships, invites and the data export.
+//! From then on nobody can sign in to or address the account. Messages,
+//! DMs, files and the row's contents go in the background ([`deletion`]).
+//! `GET /api/me/deletion` tells the dialog the date a deletion now gets.
 //!
 //! `POST /api/me/deactivate` hides the account until its owner signs in
 //! again ([`deactivation`], GEL-287), with the same checks.
@@ -49,6 +52,7 @@ use self::export::{ExportOptions, ExportView, can_request_at, export_columns};
 pub fn router() -> Router<AppState> {
     Router::new()
         .route("/api/me", delete(delete_me))
+        .route("/api/me/deletion", get(deletion_terms))
         .route("/api/me/deactivate", post(deactivate_me))
         .route("/api/me/export", get(export_status).post(request_export))
         .route("/api/me/export/download", get(download_export))
@@ -57,7 +61,10 @@ pub fn router() -> Router<AppState> {
 /// What deleting or deactivating the account takes ([`confirmed`]): the
 /// account's password, or for an account without one (it signs in through
 /// a provider) its e-mail address. `code` is a two-factor code, asked for
-/// while that is on.
+/// while that is on. A deletion's `keep_messages` keeps the person's
+/// messages in servers for the others, without their name (GEL-291);
+/// clients before v0.22 send none and promised that everything goes, so
+/// none deletes them.
 #[derive(Default, Deserialize)]
 pub struct DeleteAccountBody {
     #[serde(default)]
@@ -66,6 +73,8 @@ pub struct DeleteAccountBody {
     pub email: String,
     #[serde(default)]
     pub code: String,
+    #[serde(default)]
+    pub keep_messages: Option<bool>,
 }
 
 impl std::fmt::Debug for DeleteAccountBody {
@@ -74,13 +83,40 @@ impl std::fmt::Debug for DeleteAccountBody {
             .field("password", &Redacted)
             .field("email", &self.email)
             .field("code", &Redacted)
+            .field("keep_messages", &self.keep_messages)
             .finish()
     }
 }
 
-/// Deletes the signed-in account, for good, once [`confirmed`] by its
-/// owner. While the account owns a server the answer is `409 owns_servers`
-/// with those servers.
+/// `GET /api/me/deletion`: how many days a deletion waits
+/// (`API_ACCOUNT_DELETION_GRACE_DAYS`) and the time one confirmed now would
+/// be carried out, `null` for at once.
+#[derive(Debug, Serialize)]
+pub struct DeletionTerms {
+    pub grace_days: u32,
+    pub due_at: Option<DateTime<Utc>>,
+}
+
+async fn deletion_terms(
+    State(state): State<AppState>,
+    CurrentUser(_): CurrentUser,
+) -> Json<DeletionTerms> {
+    let grace_days = state.account_deletion_grace_days;
+    Json(DeletionTerms {
+        grace_days,
+        due_at: due_at(grace_days),
+    })
+}
+
+/// When a deletion confirmed now is carried out; `None` for at once.
+fn due_at(grace_days: u32) -> Option<DateTime<Utc>> {
+    (grace_days > 0).then(|| Utc::now() + chrono::Duration::days(i64::from(grace_days)))
+}
+
+/// Deletes the signed-in account once [`confirmed`] by its owner: after
+/// the grace period, during which it is deactivated and a sign-in restores
+/// it, or with no grace period at once. While the account owns a server
+/// the answer is `409 owns_servers` with those servers.
 ///
 /// Answers `202` with the cookies of a logout: the account is gone for
 /// everyone at once, its data follows in the background.
@@ -90,10 +126,22 @@ async fn delete_me(
     Body(body): Body<DeleteAccountBody>,
 ) -> Result<Response, ApiError> {
     let user_id = current.user.id;
+    let keep_messages = body.keep_messages.unwrap_or(false);
     let mut tx = confirmed(&state, &current, body).await?;
-    let removed = deletion::mark_deleted(&mut tx, user_id).await?;
-    tx.commit().await?;
-    deletion::finish(&state, user_id, &removed).await;
+    match due_at(state.account_deletion_grace_days) {
+        Some(due) => {
+            let scheduled = deletion::schedule(&mut tx, user_id, due, keep_messages).await?;
+            let count = scheduled.sessions.len();
+            session::end(&state, tx, &scheduled.sessions, EndReason::Deleted).await?;
+            deletion::mail_scheduled(&state, user_id, &scheduled, due);
+            info!(%user_id, sessions = count, %due, keep_messages, "account deletion scheduled");
+        }
+        None => {
+            let removed = deletion::mark_deleted(&mut tx, user_id, keep_messages).await?;
+            tx.commit().await?;
+            deletion::finish(&state, user_id, &removed).await;
+        }
+    }
 
     let (cookies, csrf_token) = auth::signed_out_cookies(&state);
     Ok((

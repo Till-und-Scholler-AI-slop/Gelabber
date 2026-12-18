@@ -1,4 +1,5 @@
-//! Deleting an account (#519): `DELETE /api/me` and the purge after it.
+//! Deleting an account (#519): `DELETE /api/me`, the grace period after
+//! it (GEL-291) and the purge that leaves a tombstone.
 
 use crate::common;
 
@@ -9,7 +10,7 @@ use std::time::Duration;
 use axum::http::{Method, StatusCode};
 use futures_util::SinkExt;
 use gelabber_api::AppState;
-use gelabber_api::account::deletion;
+use gelabber_api::account::deletion::{self, Purge};
 use gelabber_api::mail::Mailer;
 use gelabber_api::storage::StoreError;
 use serde_json::{Value, json};
@@ -101,7 +102,16 @@ async fn post(client: &mut Client, channel_id: &str, body: Value) -> Value {
 /// The purge and storage cleanup workers are off: the tests run their
 /// passes by hand ([`purged`], `cleanup::delete_pending`), so an account
 /// stays as phase one left it, and a queued object stays queued, until then.
+/// No grace period (`API_ACCOUNT_DELETION_GRACE_DAYS=0`): a deletion is
+/// carried out at once, as before GEL-291; [`grace_state`] has the default.
 fn state(pool: PgPool) -> AppState {
+    let mut state = grace_state(pool);
+    state.account_deletion_grace_days = 0;
+    state
+}
+
+/// [`state`] with the default grace period of 14 days.
+fn grace_state(pool: PgPool) -> AppState {
     let mut state = common::state(pool);
     state.workers.account_purge = None;
     state.workers.storage_cleanup = None;
@@ -112,6 +122,7 @@ fn ws_state(pool: PgPool) -> AppState {
     let mut state = common::ws_state(pool);
     state.workers.account_purge = None;
     state.workers.storage_cleanup = None;
+    state.account_deletion_grace_days = 0;
     state
 }
 
@@ -134,15 +145,65 @@ async fn mails(mailer: &Mailer, count: usize) -> Vec<gelabber_api::mail::Sent> {
     sent
 }
 
-/// One purge pass removes the account's row.
+/// One purge pass leaves only the account's tombstone: its id and dates,
+/// no name, and the id for address and username.
 async fn purged(state: &AppState, user_id: Uuid) {
+    /// Purged, name, address, username, password hash, avatar.
+    type Tombstone = (bool, String, String, String, Option<String>, Option<String>);
     deletion::purge_pending(state).await.unwrap();
-    let left: bool = sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM users WHERE id = $1)")
-        .bind(user_id)
-        .fetch_one(&state.db)
-        .await
-        .unwrap();
-    assert!(!left, "account {user_id} was not purged");
+    let tombstone: Option<Tombstone> = sqlx::query_as(
+        "SELECT purged_at IS NOT NULL, name, email, username, password_hash, avatar_url \
+             FROM users WHERE id = $1",
+    )
+    .bind(user_id)
+    .fetch_optional(&state.db)
+    .await
+    .unwrap();
+    let id = user_id.to_string();
+    assert_eq!(
+        tombstone,
+        Some((true, String::new(), id.clone(), id, None, None)),
+        "account {user_id} was not purged"
+    );
+}
+
+/// Moves the end of the account's grace period to the past, as if 14 days
+/// had gone by.
+async fn grace_over(pool: &PgPool, user_id: Uuid) {
+    let moved = sqlx::query(
+        "UPDATE users SET deletion_due_at = now() - interval '1 second' \
+         WHERE id = $1 AND deletion_due_at IS NOT NULL",
+    )
+    .bind(user_id)
+    .execute(pool)
+    .await
+    .unwrap();
+    assert_eq!(
+        moved.rows_affected(),
+        1,
+        "{user_id} is not waiting for deletion"
+    );
+}
+
+/// No row refers to the purged account but those [`deletion::KEPT_REFERENCES`]
+/// names, in every table that has a foreign key to `users`.
+async fn nothing_refers_to(pool: &PgPool, user_id: Uuid) {
+    let mut conn = pool.acquire().await.unwrap();
+    for reference in deletion::references(&mut conn).await.unwrap() {
+        if reference.purge == Purge::Keep {
+            continue;
+        }
+        let sql = format!(
+            "SELECT COUNT(*) FROM {} WHERE {} = $1",
+            reference.table, reference.column
+        );
+        let left: i64 = sqlx::query_scalar(sqlx::AssertSqlSafe(sql))
+            .bind(user_id)
+            .fetch_one(&mut *conn)
+            .await
+            .unwrap();
+        assert_eq!(left, 0, "{}.{}", reference.table, reference.column);
+    }
 }
 
 async fn count(pool: &PgPool, sql: &'static str, id: Uuid) -> i64 {
@@ -421,10 +482,29 @@ async fn the_purge_removes_messages_files_reactions_and_the_row(pool: PgPool) {
     .execute(&pool)
     .await
     .unwrap();
+    // The row stays as a tombstone (GEL-291): what the database removed
+    // with it, the purge removes now, settings and secrets included.
+    sqlx::query("INSERT INTO account_themes (user_id, revision, document) VALUES ($1, 1, '{}')")
+        .bind(ada_id)
+        .execute(&pool)
+        .await
+        .unwrap();
+    sqlx::query("INSERT INTO user_totp (user_id, secret_enc) VALUES ($1, '\\x00')")
+        .bind(ada_id)
+        .execute(&pool)
+        .await
+        .unwrap();
+    sqlx::query("INSERT INTO user_blocks (blocker_id, blocked_id) VALUES ($1, $2)")
+        .bind(cara_id)
+        .bind(ada_id)
+        .execute(&pool)
+        .await
+        .unwrap();
 
     let res = delete_me(&mut ada, json!({ "password": PASSWORD })).await;
     assert_eq!(res.status, StatusCode::ACCEPTED, "{}", res.body);
     purged(&state, ada_id).await;
+    nothing_refers_to(&pool, ada_id).await;
 
     for (sql, what) in [
         (
@@ -562,12 +642,16 @@ async fn invites_go_at_once_and_the_address_is_free_after_the_purge(pool: PgPool
     assert_ne!(again.user_id(), ada_id.to_string());
 }
 
+/// The peer keeps the DM with their own messages (GEL-291): it stays
+/// readable, shows a deleted user and takes nothing new. Once the peer is
+/// deleted too, it goes.
 #[sqlx::test]
-async fn a_dm_goes_on_both_sides_and_the_peer_is_told(pool: PgPool) {
+async fn the_peer_keeps_a_dm_with_their_own_messages(pool: PgPool) {
     let (addr, state) = serve(pool.clone()).await;
     let mut ada = signed_up(&state, "ada@example.com", "Ada").await;
     let mut bob = signed_up(&state, "bob@example.com", "Bob").await;
     let ada_id = Uuid::parse_str(ada.user_id()).unwrap();
+    let bob_id = Uuid::parse_str(bob.user_id()).unwrap();
     ada.befriend(bob.user_id()).await;
     let res = ada
         .send(
@@ -579,7 +663,7 @@ async fn a_dm_goes_on_both_sides_and_the_peer_is_told(pool: PgPool) {
     assert_eq!(res.status, StatusCode::CREATED, "{}", res.body);
     let dm = id_of(&res.body);
     post(&mut ada, &dm, json!({ "content": "hi" })).await;
-    post(&mut bob, &dm, json!({ "content": "hey" })).await;
+    let bobs = post(&mut bob, &dm, json!({ "content": "hey" })).await;
 
     let mut bob_ws = connect(addr, &bob).await;
     until(&mut bob_ws, |f| f["op"] == "h" || f["op"] == "hello").await;
@@ -588,14 +672,37 @@ async fn a_dm_goes_on_both_sides_and_the_peer_is_told(pool: PgPool) {
     assert_eq!(res.status, StatusCode::ACCEPTED, "{}", res.body);
     purged(&state, ada_id).await;
 
-    // Delivered although Bob can no longer read the channel.
+    // Bob's list reloads and shows a deleted user.
     let frame = until(&mut bob_ws, |f| f["op"] == "dm").await;
     assert_eq!(frame["c"], dm.as_str(), "{frame}");
     let list = bob.send(Method::GET, "/api/dms", None).await;
     assert_eq!(list.status, StatusCode::OK);
-    assert_eq!(list.body, json!([]), "{}", list.body);
-    let res = bob.send(Method::GET, &format!("/api/dms/{dm}"), None).await;
-    assert_eq!(res.status, StatusCode::NOT_FOUND);
+    assert_eq!(
+        list.body[0]["peer"],
+        json!({ "id": ada_id, "name": "", "avatar_url": null, "deleted": true }),
+        "{}",
+        list.body
+    );
+    let page = bob
+        .send(Method::GET, &format!("/api/channels/{dm}/messages"), None)
+        .await;
+    assert_eq!(page.status, StatusCode::OK, "{}", page.body);
+    let messages = page.body["messages"].as_array().unwrap();
+    assert_eq!(messages.len(), 1, "{}", page.body);
+    assert_eq!(messages[0]["id"], id_of(&bobs).as_str());
+    let res = bob
+        .send(
+            Method::POST,
+            &format!("/api/channels/{dm}/messages"),
+            Some(json!({ "content": "still there?" })),
+        )
+        .await;
+    assert_eq!(res.status, StatusCode::CONFLICT, "{}", res.body);
+    assert_eq!(res.body["error"], "peer_deleted");
+
+    let res = delete_me(&mut bob, json!({ "password": PASSWORD })).await;
+    assert_eq!(res.status, StatusCode::ACCEPTED, "{}", res.body);
+    purged(&state, bob_id).await;
     let dm_id = Uuid::parse_str(&dm).unwrap();
     for sql in [
         "SELECT COUNT(*) FROM channels WHERE id = $1",
@@ -1096,4 +1203,312 @@ async fn feedback_stays_unlinked_and_its_image_is_queued(pool: PgPool) {
             .await
             .unwrap();
     assert_eq!(kind, "operator");
+}
+
+/// Every foreign key to `users` is one the purge handles: a table added
+/// with a rule it cannot follow (`RESTRICT`, `NO ACTION`, `SET DEFAULT`)
+/// fails here, so no row of it survives a deletion unnoticed. Those it
+/// keeps on purpose all exist.
+#[sqlx::test]
+async fn every_table_that_refers_to_accounts_is_purged(pool: PgPool) {
+    let mut conn = pool.acquire().await.unwrap();
+    let references = deletion::references(&mut conn).await.unwrap();
+    let unhandled: Vec<String> = references
+        .iter()
+        .filter(|reference| reference.purge == Purge::Unhandled)
+        .map(|reference| format!("{}.{}", reference.table, reference.column))
+        .collect();
+    assert!(
+        unhandled.is_empty(),
+        "the purge leaves {unhandled:?} behind"
+    );
+    for &(table, column) in deletion::KEPT_REFERENCES {
+        assert!(
+            references
+                .iter()
+                .any(|r| r.table == table && r.column == column && r.purge == Purge::Keep),
+            "{table}.{column} is no reference to users"
+        );
+    }
+    for (table, column) in [("user_totp", "user_id"), ("user_identities", "user_id")] {
+        assert!(
+            references.iter().any(|r| r.table == table
+                && r.column == column
+                && matches!(r.purge, Purge::Delete(_))),
+            "{table}.{column}"
+        );
+    }
+}
+
+/// GEL-291: deleting starts the grace period. The account is deactivated
+/// and signed out; a sign-in is refused with the date until a restore,
+/// which cancels the deletion and keeps everything.
+#[sqlx::test]
+async fn signing_in_during_the_grace_period_restores_everything(pool: PgPool) {
+    let state = grace_state(pool.clone());
+    let mut ada = signed_up(&state, "ada@example.com", "Ada").await;
+    let mut bob = signed_up(&state, "bob@example.com", "Bob").await;
+    let server = create_server(&mut bob, "Team").await;
+    let server_id = id_of(&server);
+    let channel_id = text_channel_id(&server);
+    let code = invite(&mut bob, &server_id).await;
+    join(&mut ada, &code).await;
+    post(&mut ada, &channel_id, json!({ "content": "hallo" })).await;
+    let ada_id = Uuid::parse_str(ada.user_id()).unwrap();
+
+    let terms = ada.send(Method::GET, "/api/me/deletion", None).await;
+    assert_eq!(terms.status, StatusCode::OK, "{}", terms.body);
+    assert_eq!(terms.body["grace_days"], 14);
+    let due: chrono::DateTime<chrono::Utc> =
+        terms.body["due_at"].as_str().unwrap().parse().unwrap();
+    let in_14_days = chrono::Utc::now() + chrono::Duration::days(14);
+    assert!((due - in_14_days).num_minutes().abs() < 1, "{due}");
+
+    let res = delete_me(
+        &mut ada,
+        json!({ "password": PASSWORD, "keep_messages": true }),
+    )
+    .await;
+    assert_eq!(res.status, StatusCode::ACCEPTED, "{}", res.body);
+    assert!(!ada.jar.contains_key(common::SESSION));
+    // A pass of the worker changes nothing before the date.
+    deletion::purge_pending(&state).await.unwrap();
+
+    let mut again = Client::from_state(state.clone());
+    again.bootstrap().await;
+    let res = again.login("ada@example.com", PASSWORD).await;
+    assert_eq!(res.status, StatusCode::FORBIDDEN, "{}", res.body);
+    assert_eq!(res.body["error"], "account_deactivated");
+    assert_eq!(
+        res.body["message"],
+        "This account is scheduled for deletion."
+    );
+    let until: chrono::DateTime<chrono::Utc> = res.body["until"].as_str().unwrap().parse().unwrap();
+    assert!((until - in_14_days).num_minutes().abs() < 1, "{until}");
+
+    let res = again
+        .send(
+            Method::POST,
+            "/api/auth/login",
+            Some(json!({ "email": "ada@example.com", "password": PASSWORD, "restore": true })),
+        )
+        .await;
+    assert_eq!(res.status, StatusCode::OK, "{}", res.body);
+    let (due, deactivated): (Option<chrono::DateTime<chrono::Utc>>, bool) = sqlx::query_as(
+        "SELECT deletion_due_at, deactivated_at IS NOT NULL FROM users WHERE id = $1",
+    )
+    .bind(ada_id)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!((due, deactivated), (None, false));
+    let detail = bob
+        .send(Method::GET, &format!("/api/servers/{server_id}"), None)
+        .await;
+    assert!(
+        detail.body["members"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|m| m["user_id"] == ada_id.to_string()),
+        "{}",
+        detail.body
+    );
+    let page = again
+        .send(
+            Method::GET,
+            &format!("/api/channels/{channel_id}/messages"),
+            None,
+        )
+        .await;
+    assert_eq!(
+        page.body["messages"].as_array().unwrap().len(),
+        1,
+        "{}",
+        page.body
+    );
+}
+
+/// After the grace period the account is purged. With "keep" its messages
+/// in servers stay for the others as a deleted user's, without name or
+/// avatar, also in replies and in the DM the peer keeps.
+#[sqlx::test]
+async fn after_the_grace_period_kept_messages_show_a_deleted_user(pool: PgPool) {
+    const PNG: &[u8] = b"\x89PNG\r\n\x1a\n\0\0\0\x0dIHDR\0\0\0\x40\0\0\0\x40\x08\x06\0\0\0\0\0\0\0";
+    let state = grace_state(pool.clone());
+    let mut ada = signed_up(&state, "ada@example.com", "Ada").await;
+    let mut bob = signed_up(&state, "bob@example.com", "Bob").await;
+    let server = create_server(&mut bob, "Team").await;
+    let server_id = id_of(&server);
+    let channel_id = text_channel_id(&server);
+    let code = invite(&mut bob, &server_id).await;
+    join(&mut ada, &code).await;
+    let ada_id = Uuid::parse_str(ada.user_id()).unwrap();
+    let (status, body) = ada
+        .send_bytes(Method::PUT, "/api/me/avatar", "image/png", PNG.to_vec())
+        .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let hers = post(&mut ada, &channel_id, json!({ "content": "hallo" })).await;
+    post(
+        &mut bob,
+        &channel_id,
+        json!({ "content": "moin", "reply_to": id_of(&hers) }),
+    )
+    .await;
+    ada.befriend(bob.user_id()).await;
+    let res = ada
+        .send(
+            Method::POST,
+            "/api/dms",
+            Some(json!({ "user_id": bob.user_id() })),
+        )
+        .await;
+    let dm = id_of(&res.body);
+    post(&mut ada, &dm, json!({ "content": "hi" })).await;
+    post(&mut bob, &dm, json!({ "content": "hey" })).await;
+
+    let res = delete_me(
+        &mut ada,
+        json!({ "password": PASSWORD, "keep_messages": true }),
+    )
+    .await;
+    assert_eq!(res.status, StatusCode::ACCEPTED, "{}", res.body);
+    grace_over(&pool, ada_id).await;
+    purged(&state, ada_id).await;
+    nothing_refers_to(&pool, ada_id).await;
+
+    let deleted = json!({ "id": ada_id, "name": "", "avatar_url": null, "deleted": true });
+    let page = bob
+        .send(
+            Method::GET,
+            &format!("/api/channels/{channel_id}/messages"),
+            None,
+        )
+        .await;
+    let messages = page.body["messages"].as_array().unwrap();
+    assert_eq!(messages.len(), 2, "{}", page.body);
+    let kept = messages.iter().find(|m| m["id"] == id_of(&hers)).unwrap();
+    assert_eq!(kept["author"], deleted);
+    assert_eq!(kept["content"], "hallo");
+    let reply = messages.iter().find(|m| m["content"] == "moin").unwrap();
+    assert_eq!(
+        reply["reply"]["author"],
+        json!({ "id": ada_id, "name": "", "deleted": true }),
+        "{reply}"
+    );
+    let page = bob
+        .send(Method::GET, &format!("/api/channels/{dm}/messages"), None)
+        .await;
+    let messages = page.body["messages"].as_array().unwrap();
+    assert_eq!(messages.len(), 2, "{}", page.body);
+    // The address is free again.
+    let mut again = Client::from_state(state.clone());
+    again.bootstrap().await;
+    let res = again.login("ada@example.com", PASSWORD).await;
+    assert_eq!(res.status, StatusCode::UNAUTHORIZED, "{}", res.body);
+    let res = again.register("ada@example.com", PASSWORD, "Ada").await;
+    assert_eq!(res.status, StatusCode::CREATED, "{}", res.body);
+}
+
+/// A client before v0.22 sends no choice and promised that everything
+/// goes: the messages are deleted. In the DM the peer keeps their own.
+#[sqlx::test]
+async fn without_a_choice_the_messages_go_after_the_grace_period(pool: PgPool) {
+    let state = grace_state(pool.clone());
+    let mut ada = signed_up(&state, "ada@example.com", "Ada").await;
+    let mut bob = signed_up(&state, "bob@example.com", "Bob").await;
+    let server = create_server(&mut bob, "Team").await;
+    let server_id = id_of(&server);
+    let channel_id = text_channel_id(&server);
+    let code = invite(&mut bob, &server_id).await;
+    join(&mut ada, &code).await;
+    let ada_id = Uuid::parse_str(ada.user_id()).unwrap();
+    post(&mut ada, &channel_id, json!({ "content": "hallo" })).await;
+    ada.befriend(bob.user_id()).await;
+    let res = ada
+        .send(
+            Method::POST,
+            "/api/dms",
+            Some(json!({ "user_id": bob.user_id() })),
+        )
+        .await;
+    let dm = id_of(&res.body);
+    post(&mut ada, &dm, json!({ "content": "hi" })).await;
+    let bobs = post(&mut bob, &dm, json!({ "content": "hey" })).await;
+
+    let res = delete_me(&mut ada, json!({ "password": PASSWORD })).await;
+    assert_eq!(res.status, StatusCode::ACCEPTED, "{}", res.body);
+    grace_over(&pool, ada_id).await;
+    purged(&state, ada_id).await;
+
+    assert_eq!(
+        count(
+            &pool,
+            "SELECT COUNT(*) FROM messages WHERE author_id = $1",
+            ada_id
+        )
+        .await,
+        0
+    );
+    let page = bob
+        .send(Method::GET, &format!("/api/channels/{dm}/messages"), None)
+        .await;
+    let messages = page.body["messages"].as_array().unwrap();
+    assert_eq!(messages.len(), 1, "{}", page.body);
+    assert_eq!(messages[0]["id"], id_of(&bobs).as_str());
+}
+
+/// The mail about the date goes out at once, in the account's language,
+/// and the one about the deletion once the purge is done.
+#[sqlx::test]
+async fn the_date_is_mailed_at_once_and_the_deletion_after_the_purge(pool: PgPool) {
+    let mut state = grace_state(pool.clone());
+    let mailer = Mailer::memory(&url::Url::parse("https://chat.example.org/").unwrap());
+    state.mail = Some(mailer.clone());
+    let mut ada = Client::from_state(state.clone());
+    ada.bootstrap().await;
+    let res = ada.register("ada@example.com", PASSWORD, "Ada").await;
+    assert_eq!(res.status, StatusCode::ACCEPTED, "{}", res.body);
+    mails(&mailer, 1).await;
+    sqlx::query(
+        "UPDATE users SET email_verified_at = now(), registration_pending = false, locale = 'en' \
+         WHERE email = 'ada@example.com'",
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+    let res = ada.login("ada@example.com", PASSWORD).await;
+    assert_eq!(res.status, StatusCode::OK, "{}", res.body);
+    let ada_id = Uuid::parse_str(ada.user_id()).unwrap();
+
+    let res = delete_me(
+        &mut ada,
+        json!({ "password": PASSWORD, "keep_messages": true }),
+    )
+    .await;
+    assert_eq!(res.status, StatusCode::ACCEPTED, "{}", res.body);
+    let sent = mails(&mailer, 2).await;
+    let due = (chrono::Utc::now() + chrono::Duration::days(14)).format("%d/%m/%Y");
+    assert_eq!(sent[1].to, "ada@example.com");
+    assert_eq!(
+        sent[1].subject,
+        format!("Your Gelabber account will be deleted on {due}")
+    );
+    assert!(
+        sent[1].body.contains("https://chat.example.org/login"),
+        "{}",
+        sent[1].body
+    );
+    assert!(sent[1].body.contains("Restore account"), "{}", sent[1].body);
+
+    grace_over(&pool, ada_id).await;
+    purged(&state, ada_id).await;
+    let sent = mails(&mailer, 3).await;
+    assert_eq!(sent[2].to, "ada@example.com");
+    assert_eq!(sent[2].subject, "Your Gelabber account has been deleted");
+    assert!(
+        sent[2].body.contains("stay readable for the others"),
+        "{}",
+        sent[2].body
+    );
 }

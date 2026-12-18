@@ -94,11 +94,16 @@ pub enum ApiError {
     AccountDisabled(Box<crate::operator::measure::Measure>),
     /// 403: its owner deactivated the account (`users.deactivated_at`,
     /// GEL-287). Only answered to someone who proved the first factor; the
-    /// same sign-in with `restore: true` restores it.
-    AccountDeactivated,
+    /// same sign-in with `restore: true` restores it. `deletion`: its owner
+    /// deleted it and it goes then (GEL-291), unless restored; the body's
+    /// `until`.
+    AccountDeactivated { deletion: Option<DateTime<Utc>> },
     /// 409: the person to reach deactivated their account: no new DM,
     /// friend request or server is handed to it.
     UserDeactivated,
+    /// 409: the other person of this DM deleted their account (GEL-291):
+    /// the conversation stays readable and takes nothing new.
+    PeerDeleted,
     /// 403: registration on an invitation-only instance without a beta
     /// invitation or a server invite (`operator::admission`).
     InvitationRequired,
@@ -281,8 +286,9 @@ impl ApiError {
             Self::UpstreamQuota { .. } => "upstream_quota",
             Self::Internal(_) => "internal",
             Self::AccountDisabled(_) => "account_disabled",
-            Self::AccountDeactivated => "account_deactivated",
+            Self::AccountDeactivated { .. } => "account_deactivated",
             Self::UserDeactivated => "user_deactivated",
+            Self::PeerDeleted => "peer_deleted",
             Self::InvitationRequired => "invitation_required",
             Self::InvitationInvalid => "invitation_invalid",
             Self::ServerBlocked => "server_blocked",
@@ -347,8 +353,8 @@ impl ApiError {
             Self::Upstream(_) => StatusCode::BAD_GATEWAY,
             Self::UpstreamQuota { .. } => StatusCode::SERVICE_UNAVAILABLE,
             Self::Internal(_) => StatusCode::INTERNAL_SERVER_ERROR,
-            Self::AccountDisabled(_) | Self::AccountDeactivated => StatusCode::FORBIDDEN,
-            Self::UserDeactivated => StatusCode::CONFLICT,
+            Self::AccountDisabled(_) | Self::AccountDeactivated { .. } => StatusCode::FORBIDDEN,
+            Self::UserDeactivated | Self::PeerDeleted => StatusCode::CONFLICT,
             Self::InvitationRequired => StatusCode::FORBIDDEN,
             Self::InvitationInvalid => StatusCode::GONE,
             Self::ServerBlocked => StatusCode::FORBIDDEN,
@@ -419,7 +425,13 @@ impl ApiError {
             }
             Self::Internal(_) => "Something went wrong on our side.",
             Self::AccountDisabled(_) => "This account has been disabled.",
-            Self::AccountDeactivated | Self::UserDeactivated => "This account is deactivated.",
+            Self::AccountDeactivated { deletion: Some(_) } => {
+                "This account is scheduled for deletion."
+            }
+            Self::AccountDeactivated { deletion: None } | Self::UserDeactivated => {
+                "This account is deactivated."
+            }
+            Self::PeerDeleted => "This account was deleted.",
             Self::InvitationRequired => "Registration needs an invitation.",
             Self::InvitationInvalid => "This invitation is unknown, expired or already used.",
             Self::ServerBlocked => "This server has been blocked by the operator.",
@@ -534,6 +546,7 @@ impl ApiError {
                 measure.contact.clone(),
             ),
             Self::TimedOut { until } | Self::WaitingPeriod { until } => (None, Some(*until), None),
+            Self::AccountDeactivated { deletion } => (None, *deletion, None),
             _ => (None, None, None),
         };
         ErrorBody {

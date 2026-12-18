@@ -28,6 +28,9 @@ pub const EXCERPT_MAX: usize = 100;
 pub struct ReplyAuthor {
     pub id: Uuid,
     pub name: String,
+    /// The author deleted their account (GEL-291): `name` is empty.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub deleted: bool,
 }
 
 /// The answered message as the reply header shows it. A deleted original
@@ -79,6 +82,7 @@ struct ReplyRow {
     original_created_at: Option<DateTime<Utc>>,
     author_id: Option<Uuid>,
     author_name: Option<String>,
+    author_deleted: Option<bool>,
     content: Option<String>,
     own_content: Option<String>,
     has_attachment: bool,
@@ -97,7 +101,11 @@ impl From<ReplyRow> for Reply {
             deleted: false,
             unavailable: false,
             created_at: row.original_created_at,
-            author: Some(ReplyAuthor { id, name }),
+            author: Some(ReplyAuthor {
+                id,
+                name,
+                deleted: row.author_deleted.unwrap_or(false),
+            }),
             excerpt: Some(excerpt(&content)),
             has_attachment: row.has_attachment,
             has_gif: row.has_gif,
@@ -186,7 +194,8 @@ fn mask_spoilers(line: &str) -> String {
 // is answered as deleted rather than leaking another channel's text. Its
 // author's own text (GEL-21) comes along for [`Reply::read_by`].
 const REPLIES_SQL: &str = "SELECT m.id AS message_id, m.reply_to, o.id AS original_id, \
-        o.created_at AS original_created_at, o.author_id, u.name AS author_name, o.content, \
+        o.created_at AS original_created_at, o.author_id, u.name AS author_name, \
+        u.deleted_at IS NOT NULL AS author_deleted, o.content, \
         o.sender_only_content AS own_content, \
         EXISTS (SELECT 1 FROM attachments a WHERE a.message_id = o.id) AS has_attachment, \
         o.gif IS NOT NULL AS has_gif \
