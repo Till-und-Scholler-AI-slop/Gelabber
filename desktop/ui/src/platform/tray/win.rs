@@ -50,7 +50,7 @@ impl Win {
             }
         }));
         let (open_id, quit_id) = (open.id().clone(), quit.id().clone());
-        MenuEvent::set_event_handler(Some(move |event: MenuEvent| {
+        MenuEvent::set_event_handler(Some(Arc::new(move |event: MenuEvent| {
             let picked = if event.id == open_id {
                 Some(Event::Show)
             } else if event.id == quit_id {
@@ -62,7 +62,7 @@ impl Win {
                 events.lock().push(picked);
                 wake();
             }
-        }));
+        })));
         Some(Self {
             tray,
             picture,
