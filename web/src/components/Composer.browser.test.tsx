@@ -24,14 +24,17 @@ import { ApiError } from "../api/client.ts";
 import { useSession } from "../auth/store.ts";
 import {
   bindEmojiUsageAccount,
+  recordEmojiUse,
   resetEmojiUsageForTests,
   useEmojiUsage,
 } from "../messages/emojiUsage.ts";
+import { useInterfacePreferences } from "../interface/preferences.ts";
 import { altTextOf } from "../messages/altText.ts";
 import { setReplyTarget } from "../messages/replyTarget.ts";
 import type { Message } from "../messages/types.ts";
 import { Composer } from "./Composer.tsx";
 import { forwardTypingToComposer } from "./composerFocus.ts";
+import { MentionContext } from "./mentionContext.ts";
 import type { ComposerHandle } from "./messagePaneContext.ts";
 // The field's height comes from the stylesheet, with the app's box model
 // (Tailwind's preflight).
@@ -678,6 +681,140 @@ describe("emoji picker (GEL-181)", () => {
     await expect.element(dialog).not.toBeInTheDocument();
     await expect.element(field).toHaveValue("");
     expect(useEmojiUsage.getState().usage).toEqual({});
+  });
+});
+
+it("inserts a picked role and sends its mention (GEL-107)", async () => {
+  const role = {
+    id: "0190f7a2-0000-7000-8000-00000000000d",
+    name: "Artists",
+    color: "blue" as const,
+    mentionable: true,
+    holders: [],
+  };
+  client = new QueryClient();
+  const screen = await render(
+    <MentionContext.Provider
+      value={{
+        members: [],
+        mentionable: [],
+        roles: [role],
+        me: "u1",
+        keywords: false,
+      }}
+    >
+      <Page channelId={`c${channel}`} />
+    </MentionContext.Provider>,
+  );
+  const field = screen.getByRole("combobox", {
+    name: "Nachricht an #allgemein",
+  });
+  await frames();
+  await userEvent.click(field);
+  await userEvent.keyboard("Hi @art");
+  await expect
+    .element(page.getByRole("listbox", { name: "Erwähnen" }))
+    .toBeVisible();
+  await userEvent.keyboard("{Enter}");
+  await expect.element(field).toHaveValue("Hi @Artists ");
+  await userEvent.keyboard("{Enter}");
+  expect(sent.mutate.mock.calls[0]![0]).toMatchObject({
+    content: `Hi <@&${role.id}> `,
+  });
+});
+
+describe("emoji by name (GEL-344)", () => {
+  beforeEach(() => {
+    localStorage.clear();
+    resetEmojiUsageForTests();
+    bindEmojiUsageAccount("u1");
+    useInterfacePreferences.setState({ emoticons: false });
+  });
+
+  const list = page.getByRole("listbox", { name: "Emojis" });
+  const option = (name: string) => list.getByRole("option", { name });
+  const content = () =>
+    (sent.mutate.mock.calls[0]![0] as { content: string }).content;
+
+  it("lists up to 8 emoji after a colon and two letters, and Tab inserts one", async () => {
+    const { field } = await renderComposer();
+    await userEvent.click(field);
+    await userEvent.keyboard("Hi :g");
+    await expect.element(list).not.toBeInTheDocument();
+    await userEvent.keyboard("ri");
+    await expect
+      .element(option("grinsendes Gesicht").first())
+      .toHaveAttribute("aria-selected", "true");
+    expect(list.getByRole("option").elements()).toHaveLength(8);
+    await userEvent.keyboard("{ArrowDown}{Tab}");
+    await expect.element(field).toHaveValue("Hi 😃 ");
+    await expect.element(field).toHaveFocus();
+    await expect.element(list).not.toBeInTheDocument();
+    expect(sent.mutate).not.toHaveBeenCalled();
+    expect(useEmojiUsage.getState().usage["😃"]).toMatchObject({ insert: 1 });
+  });
+
+  it("shows all eight rows without scrolling", async () => {
+    const { field } = await renderComposer();
+    await userEvent.click(field);
+    await userEvent.keyboard(":gri");
+    await expect.element(list).toBeVisible();
+    const element = list.element();
+    expect(element.scrollHeight).toBe(element.clientHeight);
+  });
+
+  it("Escape closes the list, and Enter then sends", async () => {
+    const { field } = await renderComposer();
+    await userEvent.click(field);
+    await userEvent.keyboard("so :gri");
+    await expect.element(list).toBeVisible();
+    await userEvent.keyboard("{Escape}");
+    await expect.element(list).not.toBeInTheDocument();
+    await userEvent.keyboard("{Enter}");
+    expect(content()).toBe("so :gri");
+  });
+
+  it("offers what was used lately first", async () => {
+    recordEmojiUse("😸", "reaction");
+    const { field } = await renderComposer();
+    await userEvent.click(field);
+    await userEvent.keyboard(":gri");
+    await expect.element(list).toBeVisible();
+    await userEvent.keyboard("{Enter}");
+    await expect.element(field).toHaveValue("😸 ");
+  });
+
+  it("opens no list for a time or in code", async () => {
+    const { field } = await renderComposer();
+    await userEvent.click(field);
+    await userEvent.keyboard("12:30 a:gri `x :gri");
+    await frames();
+    await userEvent.keyboard("` ");
+    await expect.element(list).not.toBeInTheDocument();
+    await userEvent.keyboard("```{Shift>}{Enter}{/Shift} :gri");
+    await frames();
+    await expect.element(list).not.toBeInTheDocument();
+  });
+
+  it("sends a :name: as its emoji, also right after it was pasted", async () => {
+    const { field } = await renderComposer();
+    await field.fill("Hi :smile: `:smile:`");
+    await userEvent.keyboard("{Enter}");
+    await vi.waitFor(() => expect(sent.mutate).toHaveBeenCalledOnce());
+    expect(content()).toBe("Hi 😄 `:smile:`");
+    await expect.element(field).toHaveValue("");
+  });
+
+  it("converts emoticons only where the setting is on", async () => {
+    const { field } = await renderComposer();
+    await field.fill("Hi :)");
+    await userEvent.keyboard("{Enter}");
+    expect(content()).toBe("Hi :)");
+    sent.mutate.mockReset();
+    useInterfacePreferences.setState({ emoticons: true });
+    await field.fill("Hi :)");
+    await userEvent.keyboard("{Enter}");
+    expect(content()).toBe("Hi 🙂");
   });
 });
 

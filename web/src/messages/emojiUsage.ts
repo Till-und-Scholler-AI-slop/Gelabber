@@ -99,6 +99,11 @@ export function rankEmoji(
   return ranked(usage, kind, now).slice(0, Math.max(0, limit));
 }
 
+/** Every emoji of `usage`, the most used now first. */
+export function emojiByUse(usage: EmojiUsage): string[] {
+  return rankEmoji(usage, "all", MAX_TRACKED, Date.now());
+}
+
 /** What was stored, without malformed entries. */
 export function sanitizeEmojiUsage(saved: unknown): EmojiUsage {
   if (!saved || typeof saved !== "object" || Array.isArray(saved)) return {};

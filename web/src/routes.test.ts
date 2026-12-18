@@ -293,6 +293,7 @@ describe("settings routes", () => {
       "feedback",
       "blocked",
       "appearance",
+      "chat",
       "themes",
       "audio",
       "video",

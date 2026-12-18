@@ -38,6 +38,11 @@ export const SETTINGS_AREAS = [
     group: "app",
   },
   {
+    id: "chat",
+    scope: "device",
+    group: "app",
+  },
+  {
     id: "themes",
     scope: "account",
     group: "app",

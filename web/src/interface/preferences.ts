@@ -15,11 +15,14 @@ export type UiScale = keyof typeof UI_SCALES;
 
 type Preferences = {
   compactRooms: boolean;
+  /** ":)" and its like are sent as emoji (GEL-344). */
+  emoticons: boolean;
   reducedMotion: boolean;
   uiScale: UiScale;
 };
 const defaults: Preferences = {
   compactRooms: false,
+  emoticons: false,
   reducedMotion: false,
   uiScale: "compact",
 };
@@ -32,6 +35,7 @@ export function parsePreferences(saved: unknown): Preferences {
   if (!saved || typeof saved !== "object") return defaults;
   return {
     compactRooms: "compactRooms" in saved && saved.compactRooms === true,
+    emoticons: "emoticons" in saved && saved.emoticons === true,
     reducedMotion: "reducedMotion" in saved && saved.reducedMotion === true,
     uiScale:
       "uiScale" in saved && isUiScale(saved.uiScale)
@@ -58,6 +62,7 @@ export const useInterfacePreferences = create<
     set((current) => {
       const value = {
         compactRooms: next.compactRooms ?? current.compactRooms,
+        emoticons: next.emoticons ?? current.emoticons,
         reducedMotion: next.reducedMotion ?? current.reducedMotion,
         uiScale: next.uiScale ?? current.uiScale,
       };

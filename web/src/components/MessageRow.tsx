@@ -66,8 +66,9 @@ import { notify, notifyError } from "./toasts.ts";
 import { AttachmentList } from "./Attachments.tsx";
 import { useMentionRenderer } from "./mentionRenderer.tsx";
 import { useMentions } from "./mentionContext.ts";
+import { useEmojiConversion, useWhenReady } from "./useEmojiConversion.ts";
 import { useFormatting } from "./useFormatting.tsx";
-import { useMentionSuggestions } from "./useMentionSuggestions.tsx";
+import { useSuggestions } from "./useSuggestions.tsx";
 import {
   fromWire,
   namesIn,
@@ -211,7 +212,7 @@ function MessageRowContent({
   const editInput = useRef<HTMLTextAreaElement>(null);
   const formatting = useFormatting(editInput);
   const [editEmoji, setEditEmoji] = useState(false);
-  const editSuggestions = useMentionSuggestions(draft, (text, caret) => {
+  const editSuggestions = useSuggestions(draft, (text, caret) => {
     setDraft(text);
     requestAnimationFrame(() =>
       editInput.current?.setSelectionRange(caret, caret),
@@ -221,11 +222,14 @@ function MessageRowContent({
     () => namesIn(message.content, members, roles),
     [message.content, members, roles],
   );
-  const wireDraft = toWire(
-    draft,
-    members,
-    roles,
-    new Map([...sentNames, ...editSuggestions.picked]),
+  const emojiCodes = useEmojiConversion(editing ? draft : "");
+  const wireDraft = emojiCodes.convert(
+    toWire(
+      draft,
+      members,
+      roles,
+      new Map([...sentNames, ...editSuggestions.picked]),
+    ),
   );
   const rowRef = useRef<HTMLDivElement>(null);
   // An article named by its author and time and described by its text, so
@@ -320,6 +324,7 @@ function MessageRowContent({
     });
     finishEditing();
   };
+  const saveReady = useWhenReady(emojiCodes.ready, draft, saveEdit);
 
   const moreButton = useRef<HTMLButtonElement>(null);
   // The actions menu, at the "Mehr" button or for the whole row (sheet).
@@ -738,7 +743,7 @@ function MessageRowContent({
             onSubmit={(event) => {
               event.preventDefault();
               if (error) return;
-              saveEdit();
+              saveReady();
             }}
           >
             {editSuggestions.list}
@@ -777,7 +782,7 @@ function MessageRowContent({
                   !event.nativeEvent.isComposing
                 ) {
                   event.preventDefault();
-                  if (!error) saveEdit();
+                  if (!error) saveReady();
                 }
               }}
               rows={2}

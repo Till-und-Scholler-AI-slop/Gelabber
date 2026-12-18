@@ -64,7 +64,8 @@ import {
 } from "./Icons.tsx";
 import { useMentions } from "./mentionContext.ts";
 import { personName } from "./personName.ts";
-import { useMentionSuggestions } from "./useMentionSuggestions.tsx";
+import { useEmojiConversion, useWhenReady } from "./useEmojiConversion.ts";
+import { useSuggestions } from "./useSuggestions.tsx";
 import { fromWire, toWire } from "../messages/mentions.ts";
 import {
   pasteTooLong,
@@ -241,7 +242,7 @@ export function Composer({
     text: string;
   } | null>(null);
   const longPaste = pasted?.channelId === channelId ? pasted.text : null;
-  const suggestions = useMentionSuggestions(draft, (text, caret) => {
+  const suggestions = useSuggestions(draft, (text, caret) => {
     setDraft(text);
     setPasted(null);
     onDraftChange?.(text);
@@ -249,8 +250,12 @@ export function Composer({
       composerInput.current?.setSelectionRange(caret, caret),
     );
   });
-  // The field shows `@Name`; what is sent and counted is `<@id>`.
-  const wire = toWire(draft, members, roles, suggestions.picked);
+  // The field shows `@Name` and `:name:`; what is sent and counted is
+  // `<@id>` and the emoji.
+  const emojiCodes = useEmojiConversion(draft);
+  const wire = emojiCodes.convert(
+    toWire(draft, members, roles, suggestions.picked),
+  );
   const error = draft.length === 0 ? null : validateContent(wire);
   const remaining = CONTENT_MAX - Array.from(normalisedLength(wire)).length;
   const emptyText = draft.trim().length === 0;
@@ -375,8 +380,7 @@ export function Composer({
     };
   }, [canSend, canSendFiles]);
 
-  const submit = (event?: FormEvent) => {
-    event?.preventDefault();
+  const submit = () => {
     if (disabled) return;
     const text = wire;
     send.mutate({ content: text, files, replyTo: replyTarget });
@@ -388,6 +392,12 @@ export function Composer({
     if (keepKeyboard.current) composerInput.current?.focus();
     keepKeyboard.current = false;
   };
+
+  const submitReady = useWhenReady(
+    emojiCodes.ready,
+    `${channelId} ${draft}`,
+    submit,
+  );
 
   const sendGif = (pick: GifPick) => {
     setGifOpen(false);
@@ -478,7 +488,7 @@ export function Composer({
       )
     ) {
       event.preventDefault();
-      submit();
+      submitReady();
     }
   };
 
@@ -517,7 +527,10 @@ export function Composer({
       <form
         ref={composerForm}
         onFocusCapture={revealComposerFocus}
-        onSubmit={submit}
+        onSubmit={(event: FormEvent) => {
+          event.preventDefault();
+          submitReady();
+        }}
         className="lr-composer"
       >
         {unsent.length > 0 ? (

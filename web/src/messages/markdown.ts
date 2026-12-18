@@ -79,12 +79,24 @@ const MARKS: Mark[] = [
 /** The message as blocks; an empty message has none. */
 export function parseMessage(src: string): Block[] {
   const blocks: Block[] = [];
-  let text = "";
+  for (const part of messageParts(src)) {
+    if (part.code) blocks.push(part.code);
+    else pushText(blocks, src.slice(part.from, part.to));
+  }
+  return blocks;
+}
+
+/** `src` cut at its ``` blocks: each one, and the text between them (its
+ * line breaks beside a block left out). */
+function messageParts(
+  src: string,
+): { code: Block | null; from: number; to: number }[] {
+  const parts: { code: Block | null; from: number; to: number }[] = [];
+  let from = 0;
   let i = 0;
   while (i < src.length) {
-    if (src[i] === "\\" && i + 1 < src.length) {
-      // Kept for the inline pass, which drops the backslash.
-      text += src.slice(i, i + 2);
+    if (src[i] === "\\") {
+      // The inline pass drops the backslash.
       i += 2;
       continue;
     }
@@ -92,19 +104,19 @@ export function parseMessage(src: string): Block[] {
       const close = src.indexOf(FENCE, i + FENCE.length);
       const code = close === -1 ? null : codeBlock(src.slice(i + 3, close));
       if (code) {
-        pushText(blocks, text.endsWith("\n") ? text.slice(0, -1) : text);
-        blocks.push(code);
-        text = "";
+        const end = i > from && src[i - 1] === "\n" ? i - 1 : i;
+        parts.push({ code: null, from, to: end });
         i = close + FENCE.length;
+        parts.push({ code, from: end, to: i });
         if (src[i] === "\n") i++;
+        from = i;
         continue;
       }
     }
-    text += src[i];
     i++;
   }
-  pushText(blocks, text);
-  return blocks;
+  parts.push({ code: null, from, to: src.length });
+  return parts;
 }
 
 function codeBlock(body: string): Block | null {
@@ -116,54 +128,24 @@ function codeBlock(body: string): Block | null {
   return { type: "codeblock", lang: lang ? lang[1].toLowerCase() : null, text };
 }
 
-/** Text between code blocks, line by line. */
+/** Text between code blocks, run by run. */
 function pushText(blocks: Block[], text: string) {
-  if (text === "") return;
-  const lines = text.split("\n");
-  const held = heldLines(text);
-  let plain: string[] = [];
-  let quoted: string[] = [];
   let list: Extract<Block, { type: "list" }> | null = null;
-  const flush = () => {
-    const joined = plain.join("\n");
-    if (joined !== "")
-      blocks.push({ type: "paragraph", children: parseInline(joined) });
-    if (quoted.length)
-      blocks.push({ type: "quote", children: parseInline(quoted.join("\n")) });
-    plain = [];
-    quoted = [];
-  };
-  for (let n = 0; n < lines.length; n++) {
-    const line = lines[n];
-    const rest = line.startsWith(">>> ");
-    if (rest || line.startsWith("> ")) {
-      if (!quoted.length) flush();
+  for (const run of lineRuns(text)) {
+    if (run.type !== "item") {
       list = null;
-      quoted.push(line.slice(rest ? 4 : 2));
-      if (!rest) continue;
-      quoted.push(...lines.slice(n + 1));
-      break;
-    }
-    if (quoted.length) flush();
-    const marked = held.has(n) ? null : markedLine(line);
-    if (!marked || (marked.type === "item" && marked.nested && !list)) {
-      list = null;
-      plain.push(line);
-      continue;
-    }
-    flush();
-    const children = parseInline(marked.text);
-    if (marked.type !== "item") {
-      list = null;
+      if (run.type === "paragraph" && run.text === "") continue;
+      const children = parseInline(run.text);
       blocks.push(
-        marked.type === "heading"
-          ? { type: "heading", level: marked.level, children }
-          : { type: "subtext", children },
+        run.type === "heading"
+          ? { type: "heading", level: run.level, children }
+          : { type: run.type, children },
       );
       continue;
     }
-    const { start } = marked;
-    if (list && marked.nested) {
+    const { start } = run;
+    const children = parseInline(run.text);
+    if (list && run.nested) {
       const { lists } = list.items[list.items.length - 1];
       let sub = lists.at(-1);
       if (!sub || !sameKind(sub.start, start)) {
@@ -179,7 +161,44 @@ function pushText(blocks: Block[], text: string) {
     }
     list.items.push({ children, lists: [] });
   }
-  flush();
+}
+
+/** Lines that inline formatting reads as one: a paragraph, a quote or a
+ * single marked line. `text` is without the line marks; `length` counts the
+ * lines as written, with the line breaks between them. */
+type Run = (MarkedLine | { type: "paragraph" | "quote"; text: string }) & {
+  length: number;
+};
+
+function lineRuns(text: string): Run[] {
+  if (text === "") return [];
+  const runs: Run[] = [];
+  const add = (type: "paragraph" | "quote", line: string, length: number) => {
+    const last = runs.at(-1);
+    if (last?.type === type) {
+      last.text += `\n${line}`;
+      last.length += 1 + length;
+    } else runs.push({ type, text: line, length });
+  };
+  const lines = text.split("\n");
+  const held = heldLines(text);
+  for (const [n, line] of lines.entries()) {
+    if (line.startsWith(">>> ")) {
+      const rest = lines.slice(n).join("\n");
+      add("quote", rest.slice(4), rest.length);
+      break;
+    }
+    if (line.startsWith("> ")) {
+      add("quote", line.slice(2), line.length);
+      continue;
+    }
+    const marked = held.has(n) ? null : markedLine(line);
+    const inList = runs.at(-1)?.type === "item";
+    if (!marked || (marked.type === "item" && marked.nested && !inList))
+      add("paragraph", line, line.length);
+    else runs.push({ ...marked, length: line.length });
+  }
+  return runs;
 }
 
 const sameKind = (a: ListStart, b: ListStart) => (a === null) === (b === null);
@@ -243,6 +262,78 @@ function heldLines(src: string): Set<number> {
   return held;
 }
 
+/** Where `src` is prose: the stretches `[from, to)` outside code blocks,
+ * code spans, links and characters escaped with a backslash. The text of a
+ * `[text](url)` is prose too. */
+export function proseSpans(src: string): [number, number][] {
+  const spans: [number, number][] = [];
+  for (const { code, from, to } of messageParts(src)) {
+    if (code) continue;
+    let at = from;
+    // A code span ends within its run.
+    for (const { length } of lineRuns(src.slice(from, to))) {
+      for (const [start, end] of proseInline(src.slice(at, at + length)))
+        spans.push([at + start, at + end]);
+      at += length + 1;
+    }
+  }
+  return spans;
+}
+
+/** `proseSpans` of one run. */
+function proseInline(src: string): [number, number][] {
+  const spans: [number, number][] = [];
+  let from = 0;
+  let i = 0;
+  /** Nothing from `i` to `end` is prose. */
+  const leaveOut = (end: number) => {
+    if (i > from) spans.push([from, i]);
+    from = Math.max(from, end);
+  };
+  const skip = (length: number) => {
+    leaveOut(i + length);
+    i += length;
+  };
+  while (i < src.length) {
+    if (escapes(src, i)) {
+      skip(2);
+    } else if (src[i] === "`") {
+      const run = runLength(src, i, "`");
+      const end = codeSpanEnd(src, i, run);
+      if (end === -1) i += run;
+      else skip(end - i);
+    } else {
+      const masked = maskedLinkAt(src, i);
+      const link = masked?.length ?? linkLengthAt(src, i);
+      const at = i + 1;
+      const inUrl = i < from;
+      if (link) skip(link);
+      else {
+        // What only looks like an address stays as typed too: a change could
+        // make it one.
+        const url = urlRunAt(src, i);
+        if (url) leaveOut(i + url.length);
+        i++;
+      }
+      if (masked && !inUrl)
+        for (const [start, end] of proseInline(masked.label))
+          spans.push([at + start, at + end]);
+    }
+  }
+  skip(0);
+  return spans;
+}
+
+/** Whether the backslash at `i` escapes the character after it. */
+function escapes(src: string, i: number): boolean {
+  return (
+    src[i] === "\\" &&
+    i + 1 < src.length &&
+    !ALNUM.test(src[i + 1]) &&
+    !SPACE.test(src[i + 1])
+  );
+}
+
 /** Inline formatting of one run of text, such as a paragraph. */
 export function parseInline(src: string, depth = 0): Inline[] {
   const out: Inline[] = [];
@@ -258,12 +349,7 @@ export function parseInline(src: string, depth = 0): Inline[] {
   let i = 0;
   outer: while (i < src.length) {
     const c = src[i];
-    if (
-      c === "\\" &&
-      i + 1 < src.length &&
-      !ALNUM.test(src[i + 1]) &&
-      !SPACE.test(src[i + 1])
-    ) {
+    if (escapes(src, i)) {
       text += src[i + 1];
       i += 2;
       continue;
@@ -490,17 +576,22 @@ function closingBracket(url: string): number {
   return -1;
 }
 
+/** What starts like a bare http(s) URL at `i`, up to the next space. */
+function urlRunAt(src: string, i: number): string | null {
+  const c = src[i];
+  if (c !== "h" && c !== "H") return null;
+  if (i > 0 && ALNUM.test(src[i - 1])) return null;
+  return URL_START.exec(src.slice(i, i + 2048))?.[0] ?? null;
+}
+
 /** A bare http(s) URL starting at `i`, trailing punctuation left out. */
 function bareUrlAt(
   src: string,
   i: number,
 ): { text: string; href: string } | null {
-  const c = src[i];
-  if (c !== "h" && c !== "H") return null;
-  if (i > 0 && ALNUM.test(src[i - 1])) return null;
-  const match = URL_START.exec(src.slice(i, i + 2048));
-  if (!match) return null;
-  const text = trimUrl(match[0]);
+  const run = urlRunAt(src, i);
+  if (!run) return null;
+  const text = trimUrl(run);
   const href = safeHref(text);
   return href ? { text, href } : null;
 }

@@ -1,7 +1,8 @@
 // The emoji's names and search words in the interface's language. German
 // comes with the picker (emoji-data.json); English (emoji-names.en.json,
 // from English CLDR) is a chunk of its own, loaded the first time the
-// picker opens in English. Until it is there the picker shows German.
+// picker opens in English or an emoji is typed by name (emojiCodes.ts).
+// Until it is there the picker shows German.
 
 import { useEffect, useState } from "react";
 

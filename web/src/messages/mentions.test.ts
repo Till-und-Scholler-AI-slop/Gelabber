@@ -4,7 +4,6 @@ import { inlineRuns, parseMessage, plainText, type Inline } from "./markdown.ts"
 import {
   countsAsMention,
   fromWire,
-  insertMention,
   mentionAt,
   mentionRoles,
   mentionSuggestions,
@@ -15,6 +14,7 @@ import {
   toWire,
   type MentionRole,
 } from "./mentions.ts";
+import { replaceTyped } from "./typed.ts";
 
 const ADA = "0190f7a2-0000-7000-8000-00000000000a";
 const BOB = "0190f7a2-0000-7000-8000-00000000000b";
@@ -251,18 +251,16 @@ describe("mentions", () => {
     expect(mentionAt("mail a@b", 8)).toBeNull();
     expect(mentionAt("hi @Bo there", 12)).toBeNull();
     const at = mentionAt("hi @Bo und", 6)!;
-    expect(
-      insertMention("hi @Bo und", at, { kind: "user", id: BOB, name: "Bob" }),
-    ).toEqual({
+    expect(replaceTyped("hi @Bo und", at, "@Bob")).toEqual({
       text: "hi @Bob und",
       caret: 8,
     });
-    expect(
-      insertMention("@ev", { start: 0, query: "ev" }, { kind: "everyone" }),
-    ).toEqual({
-      text: "@everyone ",
-      caret: 10,
-    });
+    expect(replaceTyped("@ev", { start: 0, query: "ev" }, "@everyone")).toEqual(
+      {
+        text: "@everyone ",
+        caret: 10,
+      },
+    );
   });
 
   it("suggests members by prefix, then by part of the name", () => {
@@ -400,11 +398,9 @@ describe("role mentions (GEL-107)", () => {
       "role Moderation",
       "@everyone",
     ]);
-    const [pick] = mentionSuggestions("art", members, {
-      keywords: false,
-      roles: team,
-    });
-    expect(insertMention("hi @art", { start: 3, query: "art" }, pick)).toEqual({
+    expect(
+      replaceTyped("hi @art", { start: 3, query: "art" }, "@Artists"),
+    ).toEqual({
       text: "hi @Artists ",
       caret: 12,
     });
