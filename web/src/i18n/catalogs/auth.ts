@@ -45,6 +45,8 @@ export const auth = defineCatalog(
     "error.invitationInvalid":
       "Diese Einladung ist unbekannt, abgelaufen oder schon benutzt.",
     "error.accountDisabled": "Dieses Konto ist gesperrt.",
+    "error.accountDeactivated": "Dieses Konto ist deaktiviert.",
+    "error.userDeactivated": "Dieses Konto ist deaktiviert.",
     "error.serverBlocked": "Dieser Server wurde vom Betreiber gesperrt.",
     "error.oidcUnavailable":
       "Die Anmeldung beim Anbieter ist gerade nicht erreichbar. Bitte später noch einmal versuchen.",
@@ -299,6 +301,14 @@ export const auth = defineCatalog(
       "Dein Passwort wurde geändert. Melde dich mit dem neuen Passwort an.",
     "login.accountDisabled": "Dein Konto wurde vom Betreiber gesperrt.",
     "login.accountDeleted": "Dein Konto wurde gelöscht.",
+    "notice.deactivated":
+      "Dein Konto ist deaktiviert. Melde dich an, um es wiederherzustellen.",
+    // The dialog after a sign-in of a deactivated account (GEL-287).
+    "restore.title": "Dein Konto ist deaktiviert",
+    "restore.lead":
+      "Stelle es wieder her, um Gelabber weiter zu nutzen. Danach ist alles wie vorher.",
+    "restore.submit": "Konto wiederherstellen",
+    "restore.cancel": "Abbrechen",
     "login.title": "Anmelden",
     "login.newHere": "Neu bei Gelabber?",
     "login.createAccount": "Konto anlegen",
@@ -490,6 +500,8 @@ export const auth = defineCatalog(
     "error.invitationInvalid":
       "This invitation is unknown, expired or already used.",
     "error.accountDisabled": "This account has been disabled.",
+    "error.accountDeactivated": "This account is deactivated.",
+    "error.userDeactivated": "This account is deactivated.",
     "error.serverBlocked": "This server has been blocked by the operator.",
     "error.oidcUnavailable":
       "Sign-in through the provider isn’t reachable right now. Please try again later.",
@@ -716,6 +728,12 @@ export const auth = defineCatalog(
       "Your password was changed. Sign in with the new password.",
     "login.accountDisabled": "The operator has disabled your account.",
     "login.accountDeleted": "Your account has been deleted.",
+    "notice.deactivated": "Your account is deactivated. Sign in to restore it.",
+    "restore.title": "Your account is deactivated",
+    "restore.lead":
+      "Restore it to use Gelabber again. Everything will be as before.",
+    "restore.submit": "Restore account",
+    "restore.cancel": "Cancel",
     "login.title": "Sign in",
     "login.newHere": "New to Gelabber?",
     "login.createAccount": "Create account",

@@ -218,12 +218,12 @@ impl GelabberApp {
     /// and follows the client when the server ends the session.
     fn sync_workspace(&mut self) {
         let signed_in = matches!(self.session.status, SessionStatus::Authenticated(_));
-        let (client_signed_in, epoch, ended, deleted) = self.client.with_state(|s| {
+        let (client_signed_in, epoch, ended, closed) = self.client.with_state(|s| {
             (
                 matches!(s.session, gelabber_client::Session::Authenticated(_)),
                 s.epoch(),
                 s.session_ended,
-                s.account_deleted,
+                s.account_closed,
             )
         });
         // Every sign-out of the client resets its account, which moves the
@@ -234,11 +234,12 @@ impl GelabberApp {
             self.session.adopt(&Value::Null);
             self.workspace = None;
             self.ended = ended;
-            // Deleted from Sicherheit (`deleteAndLeave`): the call ends and
-            // the sign-in page says why.
-            if deleted {
+            // Deleted or deactivated from Sicherheit (`deleteAndLeave`):
+            // the call ends and the sign-in page says why.
+            if let Some(closed) = closed {
                 self.call.leave();
-                self.nav.navigate("/login?reason=deleted");
+                self.nav
+                    .navigate(&with_query("/login", &[("reason", closed.as_str())]));
             }
         } else if signed_in && self.workspace.is_none() {
             self.workspace = Some(epoch);

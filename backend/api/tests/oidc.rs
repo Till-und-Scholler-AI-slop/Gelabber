@@ -925,6 +925,68 @@ mod flows {
         }
     }
 
+    /// GEL-287: a deactivated account is refused, and nothing is joined or
+    /// used up, until the sign-in starts again with `restore`.
+    #[sqlx::test]
+    async fn a_deactivated_account_is_restored_only_when_asked(pool: PgPool) {
+        let (issuer, state) = setup(pool.clone()).await;
+        let deactivate = |mut client: Client| async move {
+            let res = client
+                .send(
+                    Method::POST,
+                    "/api/me/deactivate",
+                    Some(json!({ "password": PASSWORD })),
+                )
+                .await;
+            assert_eq!(res.status, StatusCode::OK, "{}", res.body);
+        };
+        let deactivated = || async {
+            count(
+                &pool,
+                "SELECT count(*) FROM users WHERE deactivated_at IS NOT NULL",
+            )
+            .await
+        };
+        let restore = json!({ "purpose": "sign_in", "restore": true });
+        deactivate(registered(&state, true).await).await;
+
+        // In the browser, through the address the account would join.
+        let mut client = browser(&state).await;
+        let res = web_sign_in(&issuer, &mut client, sign_in(), ada()).await;
+        assert_eq!(
+            location(&res),
+            "/login?oidc_error=account_deactivated&provider=google"
+        );
+        assert!(res.set_cookie(common::SESSION).is_none());
+        assert_eq!(
+            count(&pool, "SELECT count(*) FROM user_identities").await,
+            0
+        );
+        assert_eq!(deactivated().await, 1);
+        let res = web_sign_in(&issuer, &mut client, restore.clone(), ada()).await;
+        assert_eq!(location(&res), "/");
+        assert_eq!(client.bootstrap().await.body["user"]["email"], ADA);
+        assert_eq!(deactivated().await, 0);
+        deactivate(client).await;
+
+        // In the desktop app, through the identity joined above.
+        let mut app = browser(&state).await;
+        let verifier = pkce::verifier();
+        let url = desktop_flow(&issuer, &state, &mut app, sign_in(), &verifier, ada()).await;
+        let code = loopback_code(&url);
+        let res = exchange(&mut app, &code, &verifier).await;
+        assert_eq!(res.status, StatusCode::FORBIDDEN, "{}", res.body);
+        assert_eq!(res.body["error"], "account_deactivated");
+        assert!(res.set_cookie(common::SESSION).is_none());
+        assert_eq!(deactivated().await, 1);
+        let url = desktop_flow(&issuer, &state, &mut app, restore, &verifier, ada()).await;
+        let res = exchange(&mut app, &loopback_code(&url), &verifier).await;
+        assert_eq!(res.status, StatusCode::OK, "{}", res.body);
+        assert_eq!(res.body["result"], "signed_in", "{}", res.body);
+        assert_eq!(res.body["user"]["email"], ADA);
+        assert_eq!(deactivated().await, 0);
+    }
+
     #[sqlx::test]
     async fn a_new_account_picks_its_name_and_has_no_password(pool: PgPool) {
         let (issuer, state) = setup(pool.clone()).await;

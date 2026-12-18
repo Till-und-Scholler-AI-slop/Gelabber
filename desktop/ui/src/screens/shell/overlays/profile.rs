@@ -84,6 +84,7 @@ fn card_of(s: &gelabber_client::State, user: Uuid, known: CardPerson) -> CardPer
             status_text: me.status_text.clone(),
             bio: me.bio.clone(),
             avatar_decoration: me.avatar_decoration.clone(),
+            deactivated: false,
         };
     }
     let Some(p) = s.profiles.get(&user) else {
@@ -100,6 +101,7 @@ fn card_of(s: &gelabber_client::State, user: Uuid, known: CardPerson) -> CardPer
         status_text: p.status_text.clone(),
         bio: p.bio.clone(),
         avatar_decoration: p.avatar_decoration.clone(),
+        deactivated: p.deactivated,
     }
 }
 
@@ -120,6 +122,10 @@ fn card(ui: &mut Ui, app: &mut AppCtx, person: &CardPerson, presence: Presence) 
     .height;
     let (rect, _) = ui.allocate_exact_size(Vec2::new(width, height), Sense::hover());
     let painted = paint_card(ui, app.images, rect.min, width, person, Some(presence));
+    if let Some(line) = painted.deactivated {
+        let read = ui.interact(line, ui.scope_id().with("card-deactivated"), Sense::hover());
+        crate::widgets::announce(&read, egui::Role::Label, members::deactivated());
+    }
     let Some((line, username)) = painted.username.zip(person.username.as_deref()) else {
         return;
     };
@@ -462,6 +468,7 @@ pub fn member_dialog(ui: &mut Ui, app: &mut AppCtx, d: &mut MemberDialog) -> boo
                     accent_color: m.accent_color.clone(),
                     status_text: m.status_text.clone(),
                     avatar_decoration: m.avatar_decoration.clone(),
+                    deactivated: m.deactivated,
                     ..CardPerson::default()
                 },
             ),
@@ -987,6 +994,37 @@ mod tests {
             click_role(&mut harness, Role::Button, "Benutzernamen kopieren");
             wait_for_label(&mut harness, "Kopiert");
             assert_eq!(COPIED.with(std::cell::RefCell::take), "jonas.b");
+        }
+    }
+
+    /// GEL-287: the card of a deactivated account says "Deaktiviert" in
+    /// place of the presence; an active one's does not.
+    #[test]
+    fn a_deactivated_account_reads_so_on_its_card() {
+        for deactivated in [true, false] {
+            let _config = TempConfig::new("member-profile-deactivated");
+            let base = jonas_route(false, Log::default());
+            let api = FakeApi::start(true, move |method, path, body| {
+                let mut reply = base(method, path, body)?;
+                if path == format!("/users/{JONAS}") {
+                    reply.body["deactivated"] = deactivated.into();
+                }
+                Some(reply)
+            });
+            let mut harness = launcher(&api, &format!("/s/{HOME}"));
+            let ctx = harness.ctx.clone();
+            wait_until_idle(&mut harness);
+            super::super::open_member(&ctx, HOME.parse().unwrap(), JONAS.parse().unwrap());
+            wait_for(&mut harness, "his account's date", |h| {
+                dd_of(h, "Konto erstellt").is_some()
+            });
+            harness.run_steps(2);
+            assert_eq!(
+                harness
+                    .query_by_role_and_label(Role::Label, "Deaktiviert")
+                    .is_some(),
+                deactivated
+            );
         }
     }
 

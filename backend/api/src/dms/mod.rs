@@ -450,6 +450,7 @@ async fn open_or_create(
     crate::blocks::between(&mut *tx, user_id, peer.id)
         .await?
         .refuse(ApiError::DmNotAllowed)?;
+    crate::servers::refuse_deactivated(&mut tx, peer.id).await?;
     let request = match relation(&mut *tx, user_id, peer.id).await? {
         Relation::Friends => false,
         Relation::SharedServer => true,

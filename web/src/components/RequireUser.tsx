@@ -2,8 +2,8 @@ import { useLocation } from "@tanstack/react-router";
 import { useState, type ReactNode } from "react";
 
 import {
-  accountDeletedElsewhere,
-  accountDeletedHere,
+  accountEndedElsewhere,
+  accountEndedHere,
   loggedOutOnPurpose,
   sessionEndReason,
   useSession,
@@ -44,13 +44,16 @@ export function RequireUser({ children }: { children: ReactNode }) {
     // A failed check is shown by SessionRecoveryNotice instead.
     return checkFailed ? null : <AppPlaceholder />;
   }
+  // Deleted or deactivated here, or in another tab while this one was open.
+  const ended =
+    accountEndedHere() ?? (wasSignedIn ? accountEndedElsewhere() : null);
   return (
     <Redirect
       to="/login"
       search={{
         ...(target === "/" ? {} : { redirect: target }),
-        ...(accountDeletedHere() || (wasSignedIn && accountDeletedElsewhere())
-          ? { reason: "deleted" as const }
+        ...(ended
+          ? { reason: ended }
           : wasSignedIn && !loggedOutOnPurpose()
             ? { reason: sessionEndReason() ?? ("expired" as const) }
             : {}),

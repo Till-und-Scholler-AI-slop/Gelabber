@@ -99,6 +99,8 @@ describe("Konten page", () => {
     expect(fixture.chips[0]?.options).toEqual([
       { value: "all", label: "Alle" },
       { value: "disabled", label: "Gesperrt" },
+      // Deactivated by their owners, until they sign in again (GEL-287).
+      { value: "deactivated", label: "Deaktiviert" },
       // Pending registrations and accounts from before account mail.
       { value: "unconfirmed", label: "Unbestätigt" },
       // Accounts the retention rule deletes (GEL-183).
@@ -139,6 +141,15 @@ describe("Konten page", () => {
     );
     expect(html).toContain('aria-label="Aktionen für Tom"');
     expect(html).toContain('data-label="E-Mail"');
+  });
+
+  it("shows an account its owner deactivated as its own state (GEL-287)", () => {
+    fixture.result = { data: page([account({ status: "deactivated" })]) };
+    expect(render()).toContain(
+      'class="ui-badge ui-badge--neutral">Deaktiviert</span>',
+    );
+    setLocale("en", { persist: false });
+    expect(text(render())).toContain("Deactivated");
   });
 
   it("says until when a disabling lasts (GEL-176)", () => {
@@ -225,6 +236,7 @@ describe("Konten page", () => {
     expect(fixture.chips.at(-1)?.options.map((o) => o.label)).toEqual([
       "All",
       "Disabled",
+      "Deactivated",
       "Unconfirmed",
       "Due for deletion",
     ]);

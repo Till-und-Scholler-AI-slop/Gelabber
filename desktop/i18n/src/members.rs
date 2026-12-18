@@ -12,6 +12,8 @@ crate::strings! {
     row_in_voice = "Im Sprachkanal" | "In a voice channel";
 
     card_away = "Abwesend" | "Away";
+    /// A deactivated account's row and card (GEL-287).
+    deactivated = "Deaktiviert" | "Deactivated";
 
     profile_own = "Dein Profil" | "Your profile";
     profile_server = "Server" | "Server";

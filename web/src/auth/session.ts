@@ -10,8 +10,9 @@ import {
   setSessionScope,
   setSessionSink,
   setSessionReconciler,
-  sharedAccountDeleted,
+  sharedAccountEnd,
   synchronizeSharedSession,
+  type AccountEnd,
   type SessionSinkOptions,
 } from "../api/client.ts";
 import { isUser, whole } from "../api/wire.ts";
@@ -133,7 +134,7 @@ export function loggedOutOnPurpose(): boolean {
 /** Why the server ended a session, as the gateway's close frame says
  * (GEL-83, `docs/native/protocol-gateway.md` §1.5). */
 export type SessionEndReason =
-  "expired" | "signed_out" | "password_changed" | "disabled" | "deleted";
+  "expired" | "signed_out" | "password_changed" | "disabled" | AccountEnd;
 
 export function isSessionEndReason(value: unknown): value is SessionEndReason {
   return (
@@ -141,7 +142,8 @@ export function isSessionEndReason(value: unknown): value is SessionEndReason {
     value === "signed_out" ||
     value === "password_changed" ||
     value === "disabled" ||
-    value === "deleted"
+    value === "deleted" ||
+    value === "deactivated"
   );
 }
 
@@ -166,16 +168,17 @@ export function sessionEndReason(): SessionEndReason | null {
   return endReason;
 }
 
-let deletedHere = false;
+let endedHere: AccountEnd | null = null;
 
-/** Whether this tab's own account deletion ended the session (#519). */
-export function accountDeletedHere(): boolean {
-  return deletedHere;
+/** How this tab's own deletion (#519) or deactivation (GEL-287) of the
+ * account ended the session, if it did. */
+export function accountEndedHere(): AccountEnd | null {
+  return endedHere;
 }
 
-/** Whether another tab of this browser deleted the account (#519). */
-export function accountDeletedElsewhere(): boolean {
-  return sharedAccountDeleted();
+/** How another tab of this browser ended the account, if it did. */
+export function accountEndedElsewhere(): AccountEnd | null {
+  return sharedAccountEnd();
 }
 
 /**
@@ -192,7 +195,7 @@ function applySession(
   const nextId = user?.id ?? null;
   if (user) {
     loggedOutHere = false;
-    deletedHere = false;
+    endedHere = null;
     endReason = null;
   }
   stopSessionRetry();
@@ -365,6 +368,18 @@ async function signInSession<T extends SessionResponse | CodeRequired>(
 }
 
 /**
+ * Asks a sign-in to restore the account if its owner deactivated it
+ * (GEL-287); without it such an account is refused with
+ * `account_deactivated` and stays as it is.
+ */
+export type Restore = { restore?: boolean };
+
+/** The body field for `Restore`: sent only when asked for. */
+function restoreField({ restore }: Restore): { restore?: true } {
+  return restore ? { restore: true } : {};
+}
+
+/**
  * Signs in with a password. An unconfirmed account is refused with
  * `email_unverified` and, unless `resendConfirmation` is false, mailed a new
  * confirmation link.
@@ -372,12 +387,16 @@ async function signInSession<T extends SessionResponse | CodeRequired>(
 export async function login(
   email: string,
   password: string,
-  { resendConfirmation = true }: { resendConfirmation?: boolean } = {},
+  {
+    resendConfirmation = true,
+    ...restore
+  }: { resendConfirmation?: boolean } & Restore = {},
 ): Promise<SignInResult> {
   return signIn("/auth/login", {
     email,
     password,
     resend_confirmation: resendConfirmation,
+    ...restoreField(restore),
   });
 }
 
@@ -434,8 +453,13 @@ export type AdmissionCodes = { invitation?: string; server_invite?: string };
 export async function verifyEmail(
   token: string,
   password: string,
+  restore: Restore = {},
 ): Promise<SignInResult> {
-  return signIn("/auth/verify-email", { token, password });
+  return signIn("/auth/verify-email", {
+    token,
+    password,
+    ...restoreField(restore),
+  });
 }
 
 /**
@@ -448,10 +472,16 @@ export async function verifyEmail(
 export async function resetPassword(
   token: string,
   password: string,
+  restore: Restore = {},
 ): Promise<{ signedIn: SignInResult; providersRemoved: number }> {
   const answer = await signInSession<
     SignInAnswer & { providers_removed: number }
-  >("/auth/password-reset/confirm", { token, password, ...KNOWS_CODE_STEP });
+  >("/auth/password-reset/confirm", {
+    token,
+    password,
+    ...restoreField(restore),
+    ...KNOWS_CODE_STEP,
+  });
   return {
     signedIn: asksForCode(answer) ? answer : answer.user,
     providersRemoved: answer.providers_removed,
@@ -503,24 +533,34 @@ export async function logout(): Promise<void> {
   }
 }
 
+/** How the person confirms ending the account: the password, or the
+ * account's address when it has none, and a `code` while two-factor
+ * sign-in is on. */
+export type AccountConfirmation = ({ password: string } | { email: string }) & {
+  code?: string;
+};
+
 /**
- * Deletes the account for good (`DELETE /api/me`, #519), confirmed with the
- * password, or with the address for an account without one, and a `code`
- * while two-factor sign-in is on. Every session
+ * Deletes the account for good (`DELETE /api/me`, #519), or deactivates it
+ * until its next sign-in (`POST /api/me/deactivate`, GEL-287). Every session
  * ends, this tab's too, as on a logout; a refusal (wrong password, servers
  * still owned) leaves it signed in.
  */
-export async function deleteAccount(
-  confirmation: ({ password: string } | { email: string }) & { code?: string },
+export async function endAccount(
+  end: AccountEnd,
+  confirmation: AccountConfirmation,
 ): Promise<void> {
-  const before = { loggedOutHere, deletedHere };
+  const before = { loggedOutHere, endedHere };
   // Set before the answer flips the store, so the guards see why.
   loggedOutHere = true;
-  deletedHere = true;
+  endedHere = end;
   try {
-    await api<LogoutResponse>("/me", { method: "DELETE", body: confirmation });
+    await api<LogoutResponse>(end === "deleted" ? "/me" : "/me/deactivate", {
+      method: end === "deleted" ? "DELETE" : "POST",
+      body: confirmation,
+    });
   } catch (error) {
-    ({ loggedOutHere, deletedHere } = before);
+    ({ loggedOutHere, endedHere } = before);
     throw error;
   }
 }
@@ -584,9 +624,12 @@ export async function startOidc(
     redirect?: string | undefined;
     currentPassword?: string | undefined;
     invitation?: string | undefined;
-  },
+  } & Restore,
 ): Promise<void> {
-  const body: OidcStartBody = { purpose: options.purpose };
+  const body: OidcStartBody = {
+    purpose: options.purpose,
+    ...restoreField(options),
+  };
   if (options.redirect) body.redirect = options.redirect;
   if (options.currentPassword !== undefined)
     body.current_password = options.currentPassword;
@@ -812,7 +855,7 @@ export function resetSessionForTests(): void {
   activeAuthIntent = null;
   failedLogoutUserId = null;
   loggedOutHere = false;
-  deletedHere = false;
+  endedHere = null;
   endReason = null;
   stopSessionRetry();
   useSessionProblems.setState({

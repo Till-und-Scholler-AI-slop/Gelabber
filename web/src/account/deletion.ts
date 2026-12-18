@@ -1,9 +1,9 @@
-// Deleting the account (#519): which servers stand in the way, and how
-// the dialog confirms it is the person.
+// Deleting the account (#519) or deactivating it (GEL-287): which servers
+// stand in the way, and how the dialog confirms it is the person.
 
-import { ApiError } from "../api/client.ts";
+import { ApiError, type AccountEnd } from "../api/client.ts";
 import { needsReauth } from "../auth/signInMethods.ts";
-import { deleteAccount } from "../auth/session.ts";
+import { endAccount, type AccountConfirmation } from "../auth/session.ts";
 import type { Server } from "../servers/types.ts";
 import { leaveVoice } from "../voice/session.ts";
 
@@ -36,30 +36,24 @@ export function ownedServersOf(error: unknown): OwnedServer[] | null {
   });
 }
 
-/** How the person confirms: the password, or the account's address when
- * the account has none (it signs in only through a provider), and a code
- * while two-factor sign-in is on (GEL-258). */
-export type DeleteConfirmation = ({ password: string } | { email: string }) & {
-  code?: string;
-};
-
 /**
- * Deletes the account, then leaves as a logout does: the call ends (its
- * session is gone already) and the sign-in page says why.
+ * Deletes or deactivates the account, then leaves as a logout does: the
+ * call ends (its session is gone already) and the sign-in page says why.
  */
-export async function deleteAndLeave(
-  confirmation: DeleteConfirmation,
+export async function leaveAccount(
+  end: AccountEnd,
+  confirmation: AccountConfirmation,
   navigate: (options: {
     to: "/login";
-    search: { reason: "deleted" };
+    search: { reason: AccountEnd };
   }) => unknown,
 ): Promise<void> {
-  await deleteAccount(confirmation);
+  await endAccount(end, confirmation);
   leaveVoice();
-  void navigate({ to: "/login", search: { reason: "deleted" } });
+  void navigate({ to: "/login", search: { reason: end } });
 }
 
-/** What the dialog does with a refused deletion. */
+/** What the dialog does with a refused deletion or deactivation. */
 export type DeletionRefusal =
   | { kind: "owned"; servers: OwnedServer[] }
   | { kind: "reauth" }
@@ -114,7 +108,7 @@ export function submitDeletion(
   }: {
     pending: boolean;
     required: () => void;
-    send: (confirmation: DeleteConfirmation) => void;
+    send: (confirmation: AccountConfirmation) => void;
   },
 ): void {
   if (pending) return;

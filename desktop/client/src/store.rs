@@ -279,6 +279,8 @@ pub enum SessionEnd {
     PasswordChanged,
     Disabled,
     Deleted,
+    /// The account was deactivated on another device (GEL-287).
+    Deactivated,
 }
 
 impl SessionEnd {
@@ -289,6 +291,7 @@ impl SessionEnd {
             "password_changed" => Self::PasswordChanged,
             "disabled" => Self::Disabled,
             "deleted" => Self::Deleted,
+            "deactivated" => Self::Deactivated,
             _ => Self::Expired,
         }
     }
@@ -301,6 +304,36 @@ impl SessionEnd {
             Self::PasswordChanged => "password_changed",
             Self::Disabled => "disabled",
             Self::Deleted => "deleted",
+            Self::Deactivated => "deactivated",
+        }
+    }
+}
+
+/// How the account was closed from this client (Einstellungen →
+/// Sicherheit): the login page says so.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AccountClosed {
+    Deleted,
+    /// Until the next sign-in, which restores it (GEL-287).
+    Deactivated,
+}
+
+impl AccountClosed {
+    pub const ALL: [Self; 2] = [Self::Deleted, Self::Deactivated];
+
+    /// The op key of the request that closes it.
+    pub fn op_key(self) -> &'static str {
+        match self {
+            Self::Deleted => "delete_account",
+            Self::Deactivated => "deactivate_account",
+        }
+    }
+
+    /// As the login page's `reason=` takes it, as [`SessionEnd::as_str`].
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Deleted => "deleted",
+            Self::Deactivated => "deactivated",
         }
     }
 }
@@ -405,9 +438,9 @@ pub struct State {
     pub upload_quota: Option<UploadQuota>,
     /// The servers a refused deletion named (`409 owns_servers`).
     pub owned_servers: Option<Vec<OwnedServer>>,
-    /// The account was deleted from here ("Dein Konto wurde gelöscht." on
-    /// the login page).
-    pub account_deleted: bool,
+    /// The account was deleted or deactivated from here ("Dein Konto wurde
+    /// gelöscht." on the login page).
+    pub account_closed: Option<AccountClosed>,
     /// When the server list and each server's detail were last fetched
     /// (or a background refetch began), for the stale refetch.
     pub(crate) servers_fetched: Option<Instant>,

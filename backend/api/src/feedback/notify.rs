@@ -204,7 +204,7 @@ async fn answer(state: &AppState, message_id: Uuid, first_unread: bool) -> Resul
     let account: Option<(String, Locale)> = sqlx::query_as(
         "SELECT email, locale FROM users \
          WHERE id = $1 AND email_verified_at IS NOT NULL \
-           AND disabled_at IS NULL AND deleted_at IS NULL",
+           AND disabled_at IS NULL AND deactivated_at IS NULL AND deleted_at IS NULL",
     )
     .bind(user_id)
     .fetch_optional(&state.db)

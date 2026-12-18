@@ -132,6 +132,9 @@ pub struct PublicProfile {
     pub banner_color: Option<String>,
     pub banner_url: Option<String>,
     pub avatar_decoration: Option<String>,
+    /// The account is deactivated (GEL-287); a v0.22 server leaves it out.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub deactivated: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -297,6 +300,28 @@ pub enum OidcPurpose {
     Link,
 }
 
+/// Whether a sign-in restores a deactivated account (GEL-287): without it
+/// such an account answers `account_deactivated` and stays as it is. Sent
+/// as `"restore": true`, left out otherwise.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Restore {
+    #[default]
+    No,
+    Yes,
+}
+
+impl Restore {
+    fn is_no(&self) -> bool {
+        *self == Self::No
+    }
+}
+
+impl Serialize for Restore {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.serialize_bool(*self == Self::Yes)
+    }
+}
+
 /// `POST /api/auth/oidc/{provider}/start`, apart from the app's loopback
 /// fields ([`OidcDesktop`]), which the flow adds itself.
 #[derive(Clone, PartialEq, Eq, Serialize)]
@@ -311,6 +336,9 @@ pub struct OidcStart {
     /// A beta invitation's code, which admits a new account.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub invitation: Option<String>,
+    /// A sign-in that restores the deactivated account it finds.
+    #[serde(skip_serializing_if = "Restore::is_no")]
+    pub restore: Restore,
 }
 
 impl OidcStart {
@@ -320,6 +348,7 @@ impl OidcStart {
             redirect: None,
             current_password: None,
             invitation: None,
+            restore: Restore::No,
         }
     }
 }
@@ -337,6 +366,7 @@ impl std::fmt::Debug for OidcStart {
                 "invitation",
                 &self.invitation.as_ref().map(|_| "<redacted>"),
             )
+            .field("restore", &self.restore)
             .finish()
     }
 }
@@ -1112,6 +1142,9 @@ pub struct Member {
     /// one's own row.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub timeout_until: Option<Timestamp>,
+    /// The account is deactivated (GEL-287); a v0.22 server leaves it out.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub deactivated: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -2806,11 +2839,11 @@ pub struct OwnedServer {
     pub member_count: Option<i64>,
 }
 
-/// What `DELETE /api/me` did.
+/// What `DELETE /api/me` or `POST /api/me/deactivate` did.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub enum AccountDeletion {
-    /// `202`: the account is gone and this session with it.
-    Deleted,
+pub enum AccountClosing {
+    /// The account is deleted or deactivated, and this session ended.
+    Done,
     /// `409 owns_servers`: these servers have to be handed over or deleted
     /// first.
     OwnsServers(Vec<OwnedServer>),

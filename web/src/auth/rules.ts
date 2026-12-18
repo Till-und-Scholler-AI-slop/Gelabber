@@ -638,6 +638,10 @@ export function errorMessage(code: ApiErrorCode): string {
       return translate(auth, "error.invitationInvalid");
     case "account_disabled":
       return translate(auth, "error.accountDisabled");
+    case "account_deactivated":
+      return translate(auth, "error.accountDeactivated");
+    case "user_deactivated":
+      return translate(auth, "error.userDeactivated");
     case "server_blocked":
       return translate(auth, "error.serverBlocked");
     case "oidc_unavailable":
@@ -729,6 +733,9 @@ export const OIDC_ERRORS = [
   "invitation_required",
   "invitation_invalid",
   "account_disabled",
+  /** With `&provider=`: that provider's sign-in, to start again with
+   * `restore` (GEL-287). */
+  "account_deactivated",
 ] as const;
 
 export type OidcError = (typeof OIDC_ERRORS)[number];
@@ -756,6 +763,7 @@ export function oidcErrorMessage(code: OidcError): string {
     case "invitation_required":
     case "invitation_invalid":
     case "account_disabled":
+    case "account_deactivated":
       return errorMessage(code);
   }
 }

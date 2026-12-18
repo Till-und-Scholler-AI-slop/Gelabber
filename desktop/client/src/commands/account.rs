@@ -2,11 +2,11 @@ use super::{SettingTarget, record_locale};
 use crate::Client;
 use crate::http::ApiError;
 use crate::models::{
-    AccountDeletion, DeleteConfirmation, EXPORT_DOWNLOAD_PATH, ExportOptions, ModeDuration,
+    AccountClosing, DeleteConfirmation, EXPORT_DOWNLOAD_PATH, ExportOptions, ModeDuration,
     ModeState, NotificationLevel, NotificationPrivacy, NotificationSettingBody, PresenceMode,
     ProfilePatch, ThemeDocument,
 };
-use crate::store::{Notice, OpState, Session};
+use crate::store::{AccountClosed, Notice, OpState, Session};
 use std::sync::atomic::Ordering;
 use uuid::Uuid;
 
@@ -374,42 +374,65 @@ impl Client {
 
     /// Deletes the account (`deleteAndLeave`). On `202` this client signs
     /// out as [`Self::logout`] does, without a request of its own, and
-    /// `State::account_deleted` asks the login page for its notice; the
+    /// `State::account_closed` asks the login page for its notice; the
     /// interface leaves the call. `409 owns_servers` puts the servers in
     /// the way into `State::owned_servers` and fails the op with that code.
     /// Op key `delete_account`. `code`: with two-factor sign-in.
     pub fn delete_account(&self, confirmation: DeleteConfirmation, code: Option<String>) {
+        self.close_account(AccountClosed::Deleted, confirmation, code);
+    }
+
+    /// Deactivates the account (GEL-287), as [`Self::delete_account`] with
+    /// the same answers. Op key `deactivate_account`.
+    pub fn deactivate_account(&self, confirmation: DeleteConfirmation, code: Option<String>) {
+        self.close_account(AccountClosed::Deactivated, confirmation, code);
+    }
+
+    fn close_account(
+        &self,
+        closed: AccountClosed,
+        confirmation: DeleteConfirmation,
+        code: Option<String>,
+    ) {
+        let key = closed.op_key();
         // Pending at once: a 401 from the closing socket meanwhile is this
-        // deletion, not an expired session.
+        // request, not an expired session.
         self.write(|s| {
             s.owned_servers = None;
-            s.ops.insert("delete_account".into(), OpState::Pending)
+            s.ops.insert(key.into(), OpState::Pending)
         });
         let this = self.clone();
         self.spawn(async move {
             let epoch = this.epoch();
             let http = this.http().clone();
-            match http.delete_account(&confirmation, code.as_deref()).await {
-                Ok(AccountDeletion::Deleted) => {
+            let answer = match closed {
+                AccountClosed::Deleted => http.delete_account(&confirmation, code.as_deref()).await,
+                AccountClosed::Deactivated => {
+                    http.deactivate_account(&confirmation, code.as_deref())
+                        .await
+                }
+            };
+            match answer {
+                Ok(AccountClosing::Done) => {
                     this.stop_typing();
                     this.stop_gateway();
                     this.write(|s| {
                         s.reset_account();
                         s.session = Session::Anonymous;
-                        s.account_deleted = true;
-                        s.ops.insert("delete_account".into(), OpState::Done);
+                        s.account_closed = Some(closed);
+                        s.ops.insert(key.into(), OpState::Done);
                     });
                 }
-                Ok(AccountDeletion::OwnsServers(servers)) => {
+                Ok(AccountClosing::OwnsServers(servers)) => {
                     this.write_in(epoch, |s| s.owned_servers = Some(servers));
                     if this.epoch() == epoch {
-                        this.fail_op("delete_account", owns_servers());
+                        this.fail_op(key, owns_servers());
                     }
                 }
                 Err(error) => {
                     let ended = error.is_unauthenticated();
                     if this.epoch() == epoch {
-                        this.fail_op("delete_account", error);
+                        this.fail_op(key, error);
                         if ended {
                             this.signed_out_by_server();
                         }

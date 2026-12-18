@@ -11,9 +11,9 @@ use std::collections::{HashMap, HashSet};
 use chrono::{DateTime, Local, Utc};
 use egui::{Sense, Ui, Vec2, vec2};
 use gelabber_client::{
-    ApiError, AuthProvider, DeleteConfirmation, DeviceClient, DeviceOs, DeviceSession,
-    DownloadError, EXPORT_POLL, ExportFailure, ExportOptions, ExportState, ExportStatus,
-    ExportView, OpState, OwnedServer, Role, User,
+    AccountClosed, ApiError, AuthProvider, DeleteConfirmation, DeviceClient, DeviceOs,
+    DeviceSession, DownloadError, EXPORT_POLL, ExportFailure, ExportOptions, ExportState,
+    ExportStatus, ExportView, OpState, OwnedServer, Role, User,
 };
 use gelabber_i18n::{account as texts, common, intl, settings as settings_texts};
 
@@ -48,7 +48,8 @@ pub struct SecurityState {
     /// Retries on their way.
     retrying: HashSet<SignOutTarget>,
     export: ExportRow,
-    delete: Option<DeleteDialog>,
+    /// The open dialog of "Konto deaktivieren" or "Konto löschen".
+    closing: Option<CloseDialog>,
 }
 
 #[derive(Default)]
@@ -635,11 +636,12 @@ fn upload_quota(ui: &mut Ui, app: &mut AppCtx) {
 
 // --------------------------------------------------------- account data
 
-/// `AccountDataSection`: the data export and deleting the account.
+/// `AccountDataSection`: the data export, deactivating (GEL-287) and
+/// deleting the account.
 fn account_data(ui: &mut Ui, app: &mut AppCtx, s: &mut SecurityState) {
     section_heading(ui, texts::data_title(), None, "account-data-heading");
     export_row(ui, app, &mut s.export);
-    delete_row(ui, app, s);
+    close_rows(ui, app, s);
 }
 
 /// The button that asks for an export, or `Building` while one is made.
@@ -975,10 +977,61 @@ fn export_dialog(ctx: &egui::Context, app: &AppCtx, row: &mut ExportRow, replace
     }
 }
 
-// --------------------------------------------------------------- delete
+// ---------------------------------------------------- deactivate, delete
 
-#[derive(Default)]
-struct DeleteDialog {
+/// The texts of deactivating or deleting the account; the password, the
+/// address and a fresh sign-in read the same for both.
+struct Closing {
+    closed: AccountClosed,
+    title: &'static str,
+    hint: &'static str,
+    owned_lead: &'static str,
+    confirm_title: &'static str,
+    confirm_lead: &'static str,
+    /// "Exportiere deine Daten vorher …": deleting only.
+    export_hint: Option<&'static str>,
+    submit: &'static str,
+    submitting: &'static str,
+}
+
+impl Closing {
+    fn of(closed: AccountClosed) -> Self {
+        match closed {
+            AccountClosed::Deactivated => Self {
+                closed,
+                title: texts::deactivate_title(),
+                hint: texts::deactivate_hint(),
+                owned_lead: texts::deactivate_owned_lead(),
+                confirm_title: texts::deactivate_confirm_title(),
+                confirm_lead: texts::deactivate_confirm_lead(),
+                export_hint: None,
+                submit: texts::deactivate_submit(),
+                submitting: texts::deactivate_deactivating(),
+            },
+            AccountClosed::Deleted => Self {
+                closed,
+                title: texts::delete_title(),
+                hint: texts::delete_hint(),
+                owned_lead: texts::delete_owned_lead(),
+                confirm_title: texts::delete_confirm_title(),
+                confirm_lead: texts::delete_confirm_lead(),
+                export_hint: Some(texts::delete_confirm_export_hint()),
+                submit: texts::delete_title(),
+                submitting: texts::delete_deleting(),
+            },
+        }
+    }
+
+    fn send(&self, app: &AppCtx, confirmation: DeleteConfirmation, code: Option<String>) {
+        match self.closed {
+            AccountClosed::Deactivated => app.client.deactivate_account(confirmation, code),
+            AccountClosed::Deleted => app.client.delete_account(confirmation, code),
+        }
+    }
+}
+
+struct CloseDialog {
+    closed: AccountClosed,
     value: String,
     code: StepUpCode,
     errors: FormErrors,
@@ -991,20 +1044,36 @@ struct DeleteDialog {
     asked: HashSet<uuid::Uuid>,
 }
 
-fn delete_row(ui: &mut Ui, app: &mut AppCtx, s: &mut SecurityState) {
-    if action_row(
-        ui,
-        texts::delete_title(),
-        texts::delete_hint(),
-        None,
-        Some(RowButton::new(texts::delete_title()).variant(ButtonVariant::DangerOutline)),
-    ) {
-        s.delete = Some(DeleteDialog {
-            code: StepUpCode::new(s.sign_in.methods.as_ref()),
-            ..DeleteDialog::default()
-        });
+/// "Konto deaktivieren" above "Konto löschen", and the dialog of the one
+/// clicked.
+fn close_rows(ui: &mut Ui, app: &mut AppCtx, s: &mut SecurityState) {
+    for closed in [AccountClosed::Deactivated, AccountClosed::Deleted] {
+        let texts = Closing::of(closed);
+        let clicked = ui
+            .push_id(closed.op_key(), |ui| {
+                action_row(
+                    ui,
+                    texts.title,
+                    texts.hint,
+                    None,
+                    Some(RowButton::new(texts.title).variant(ButtonVariant::DangerOutline)),
+                )
+            })
+            .inner;
+        if clicked {
+            s.closing = Some(CloseDialog {
+                closed,
+                value: String::new(),
+                code: StepUpCode::new(s.sign_in.methods.as_ref()),
+                errors: FormErrors::default(),
+                refused: None,
+                reauth: false,
+                confirm: None,
+                asked: HashSet::new(),
+            });
+        }
     }
-    let Some(dialog) = &mut s.delete else {
+    let Some(dialog) = &mut s.closing else {
         return;
     };
     // Until the methods are known, ask for the password as before sign-in.
@@ -1031,7 +1100,7 @@ fn delete_row(ui: &mut Ui, app: &mut AppCtx, s: &mut SecurityState) {
         None => confirm_dialog(ui, app, dialog, has_password, provider.as_ref()),
     };
     if !open {
-        s.delete = None;
+        s.closing = None;
     }
 }
 
@@ -1040,24 +1109,19 @@ fn delete_row(ui: &mut Ui, app: &mut AppCtx, s: &mut SecurityState) {
 fn owned_dialog(
     ui: &mut Ui,
     app: &mut AppCtx,
-    dialog: &mut DeleteDialog,
+    dialog: &mut CloseDialog,
     servers: &[OwnedServer],
 ) -> bool {
     let ctx = ui.ctx().clone();
     let mut go = None;
     let mut close = false;
-    let output = Modal::new("delete-account-owned", texts::delete_title()).show(
+    let wording = Closing::of(dialog.closed);
+    let output = Modal::new(("account-owned", dialog.closed.op_key()), wording.title).show(
         &ctx,
         |ui| {
             let theme = Theme::of(ui.ctx());
             let width = ui.available_width();
-            controls::paragraph(
-                ui,
-                texts::delete_owned_lead(),
-                controls::HINT,
-                theme.c.muted,
-                width,
-            );
+            controls::paragraph(ui, wording.owned_lead, controls::HINT, theme.c.muted, width);
             ui.add_space(20.0);
             crate::widgets::rule_h(
                 ui.painter(),
@@ -1111,21 +1175,23 @@ fn owned_dialog(
     !(close || output.close_requested)
 }
 
-/// "Konto endgültig löschen?": the password, or the address of an account
-/// without one; that path may first want a fresh sign-in. False once it
-/// closes.
+/// "Konto deaktivieren?" or "Konto endgültig löschen?": the password, or
+/// the address of an account without one; that path may first want a
+/// fresh sign-in. False once it closes.
 fn confirm_dialog(
     ui: &mut Ui,
     app: &mut AppCtx,
-    dialog: &mut DeleteDialog,
+    dialog: &mut CloseDialog,
     has_password: bool,
     provider: Option<&AuthProvider>,
 ) -> bool {
     let ctx = ui.ctx().clone();
     let field = if has_password { "password" } else { "email" };
-    let pending = op_pending(app, "delete_account");
+    let wording = Closing::of(dialog.closed);
+    let key = dialog.closed.op_key();
+    let pending = op_pending(app, key);
     // Answers.
-    if let Some(Err(e)) = settled(app, "delete_account") {
+    if let Some(Err(e)) = settled(app, key) {
         let failure = Failure::from_api(&e);
         dialog.code.note(&failure);
         if failure.code == "owns_servers" {
@@ -1162,7 +1228,7 @@ fn confirm_dialog(
     }
     let confirm_label = dialog.confirm.as_ref().map(Flow::label);
     let mut confirm = false;
-    let output = Modal::new("delete-account", texts::delete_confirm_title())
+    let output = Modal::new(("close-account", key), wording.confirm_title)
         .dirty(!dialog.value.is_empty() || dialog.code.is_dirty())
         .show(
             &ctx,
@@ -1171,20 +1237,16 @@ fn confirm_dialog(
                 let width = ui.available_width();
                 controls::paragraph(
                     ui,
-                    texts::delete_confirm_lead(),
+                    wording.confirm_lead,
                     controls::HINT,
                     theme.c.muted,
                     width,
                 );
                 ui.add_space(20.0);
-                controls::paragraph(
-                    ui,
-                    texts::delete_confirm_export_hint(),
-                    controls::HINT,
-                    theme.c.muted,
-                    width,
-                );
-                ui.add_space(20.0);
+                if let Some(hint) = wording.export_hint {
+                    controls::paragraph(ui, hint, controls::HINT, theme.c.muted, width);
+                    ui.add_space(20.0);
+                }
                 let input = if has_password {
                     TextField::new("delete_password", &mut dialog.value)
                         .label(texts::delete_password())
@@ -1215,9 +1277,9 @@ fn confirm_dialog(
                         ui.spacing_mut().item_spacing.x = 8.0;
                         out.1 = ui
                             .add(
-                                Button::new(texts::delete_title())
+                                Button::new(wording.submit)
                                     .danger()
-                                    .pending(pending.then_some(texts::delete_deleting())),
+                                    .pending(pending.then_some(wording.submitting)),
                             )
                             .clicked();
                         out.0 = ui.add(Button::new(common::cancel()).ghost()).clicked();
@@ -1258,7 +1320,7 @@ fn confirm_dialog(
             } else {
                 DeleteConfirmation::Email(email.to_owned())
             };
-            app.client.delete_account(confirmation, dialog.code.sent());
+            wording.send(app, confirmation, dialog.code.sent());
         }
     }
     dialog.errors.focus = None;
@@ -2182,6 +2244,163 @@ mod drawn {
         wait_for_label(&mut h, "Dein Konto wurde gelöscht.");
         assert_eq!(href(&mut h), "/login?reason=deleted");
         assert!(deleted.load(Ordering::SeqCst));
+    }
+
+    /// GEL-287: "Konto deaktivieren" sits above "Konto löschen" and,
+    /// while the account owns a server, names it with the deactivation's
+    /// own lead instead of asking for the password.
+    #[test]
+    fn deactivating_while_owning_a_server_leads_to_it() {
+        let _config = crate::platform::paths::testing::TempConfig::new("security-deactivate-owned");
+        let api = FakeApi::start(true, |method, path, _| {
+            page(method, path).or_else(|| workspace(method, path))
+        });
+        let mut h = launcher(&api, "/settings/security");
+        wait_for(&mut h, "the page", |h| {
+            !button(h, "Konto deaktivieren").is_empty()
+        });
+        wait_for(&mut h, "the servers", |_| api.saw("GET /servers"));
+        h.run_steps(3);
+        to_the_end(&mut h);
+        let row = |h: &Harness<'_, Launcher>, label: &str| {
+            button(h, label)[0]
+                .accesskit_node()
+                .bounding_box()
+                .unwrap()
+                .y0
+        };
+        assert!(row(&h, "Konto deaktivieren") < row(&h, "Konto löschen"));
+        press(&mut h, "Konto deaktivieren", 0);
+        wait_for_label(&mut h, "1 Mitglied");
+        // The dialog's title, beside the row's button.
+        assert!(
+            h.query_all_by_label("Konto deaktivieren")
+                .any(|n| n.accesskit_node().role() != A11y::Button)
+        );
+        assert!(h.query_by_label("Konto deaktivieren?").is_none());
+        assert!(!api.saw("POST /me/deactivate"));
+    }
+
+    /// GEL-287: with the password, a wrong one is said at its field and a
+    /// `409 owns_servers` on the way shows the servers; then the
+    /// deactivation leaves for /login?reason=deactivated, which says how to
+    /// restore the account.
+    #[test]
+    fn deactivating_the_account_with_the_password() {
+        let _config = crate::platform::paths::testing::TempConfig::new("security-deactivate");
+        let done = Arc::new(AtomicBool::new(false));
+        let flag = done.clone();
+        let api = FakeApi::start(true, move |method, path, body| match (method, path) {
+            ("POST", "/me/deactivate") if body.contains(r#""password":"geheim""#) => {
+                flag.store(true, Ordering::SeqCst);
+                Some(Reply::json(json!({"csrf_token": "n"})))
+            }
+            ("POST", "/me/deactivate") if body.contains(r#""password":"falsch""#) => {
+                Some(Reply::status(
+                    422,
+                    json!({"error": "validation_failed", "message": "x",
+                           "fields": {"password": "wrong"}}),
+                ))
+            }
+            ("POST", "/me/deactivate") => Some(Reply::status(
+                409,
+                json!({"error": "owns_servers", "message": "x", "servers": [
+                    {"id": HOME, "name": "Wohnzimmer", "member_count": 5}
+                ]}),
+            )),
+            ("GET", "/auth/session") if flag.load(Ordering::SeqCst) => Some(Reply::json(
+                json!({"user": null, "csrf_token": "n", "operator": false}),
+            )),
+            _ => page(method, path),
+        });
+        let mut h = launcher(&api, "/settings/security");
+        wait_for(&mut h, "the page", |h| {
+            !button(h, "Konto deaktivieren").is_empty()
+        });
+        wait_for(&mut h, "the servers", |_| api.saw("GET /servers"));
+        h.run_steps(3);
+        to_the_end(&mut h);
+        press(&mut h, "Konto deaktivieren", 0);
+        wait_for_label(&mut h, "Konto deaktivieren?");
+        // Empty: nothing is sent.
+        press_last(&mut h, "Deaktivieren");
+        h.run_steps(4);
+        assert!(!api.saw("POST /me/deactivate"));
+        type_into(&mut h, "Passwort", "falsch");
+        press_last(&mut h, "Deaktivieren");
+        // The field's description says why.
+        wait_for(&mut h, "the wrong password", |h| {
+            input(h, "Passwort").is_some_and(|n| {
+                n.accesskit_node().description().as_deref() == Some("Das Passwort stimmt nicht.")
+            })
+        });
+        assert!(!done.load(Ordering::SeqCst));
+        press_last(&mut h, "Abbrechen");
+        h.run_steps(4);
+        // The API knows of a server the list did not.
+        press(&mut h, "Konto deaktivieren", 0);
+        type_into(&mut h, "Passwort", "anders");
+        press_last(&mut h, "Deaktivieren");
+        wait_for_label(&mut h, "5 Mitglieder");
+        press_last(&mut h, "Schließen");
+        h.run_steps(4);
+        press(&mut h, "Konto deaktivieren", 0);
+        wait_for_label(&mut h, "Konto deaktivieren?");
+        type_into(&mut h, "Passwort", "geheim");
+        press_last(&mut h, "Deaktivieren");
+        wait_for_label(
+            &mut h,
+            "Dein Konto ist deaktiviert. Melde dich an, um es wiederherzustellen.",
+        );
+        assert_eq!(href(&mut h), "/login?reason=deactivated");
+        assert!(done.load(Ordering::SeqCst));
+    }
+
+    /// GEL-287: an account without a password confirms with its address,
+    /// and with two-factor sign-in the code goes along.
+    #[test]
+    fn deactivating_without_a_password_takes_the_address_and_the_code() {
+        let _config = crate::platform::paths::testing::TempConfig::new("security-deactivate-email");
+        let done = Arc::new(AtomicBool::new(false));
+        let flag = done.clone();
+        let api = FakeApi::start(true, move |method, path, body| match (method, path) {
+            ("GET", "/auth/methods") => Some(Reply::json(json!({
+                "password": false,
+                "providers": [],
+                "two_factor": {"available": true, "since": "2036-01-01T00:00:00Z",
+                               "recovery_codes_left": 10}
+            }))),
+            ("POST", "/me/deactivate")
+                if body.contains(r#""email":"lena@example.test""#)
+                    && body.contains(r#""code":"123456""#) =>
+            {
+                flag.store(true, Ordering::SeqCst);
+                Some(Reply::json(json!({"csrf_token": "n"})))
+            }
+            ("GET", "/auth/session") if flag.load(Ordering::SeqCst) => Some(Reply::json(
+                json!({"user": null, "csrf_token": "n", "operator": false}),
+            )),
+            _ => page(method, path),
+        });
+        let mut h = launcher(&api, "/settings/security");
+        wait_for(&mut h, "the page", |h| {
+            !button(h, "Konto deaktivieren").is_empty()
+        });
+        wait_for(&mut h, "the methods", |_| api.saw("GET /auth/methods"));
+        wait_for(&mut h, "the servers", |_| api.saw("GET /servers"));
+        h.run_steps(3);
+        to_the_end(&mut h);
+        press(&mut h, "Konto deaktivieren", 0);
+        wait_for_label(&mut h, "Konto deaktivieren?");
+        type_into(&mut h, "E-Mail-Adresse", " lena@example.test ");
+        type_into(&mut h, "Code aus der Authenticator-App", "123456");
+        press_last(&mut h, "Deaktivieren");
+        wait_for_label(
+            &mut h,
+            "Dein Konto ist deaktiviert. Melde dich an, um es wiederherzustellen.",
+        );
+        assert_eq!(href(&mut h), "/login?reason=deactivated");
+        assert!(done.load(Ordering::SeqCst));
     }
 
     /// `/login?reason=deleted` on its own.

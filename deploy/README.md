@@ -435,6 +435,8 @@ docker compose exec postgres psql -U gelabber gelabber -c "
 
 Migration 0091 adds `user_totp` and `user_recovery_codes`. As with every migration, an older API binary does not start against the migrated database.
 
+Migration 0093 (GEL-287) adds `users.deactivated_at` and a `restore` flag to `oidc_flows` and `oidc_results`.
+
 ## Database connections
 
 The API keeps two pools of Postgres connections:
@@ -680,6 +682,8 @@ Other people's messages, push keys, the password hash and session tokens are not
 - One request per 24 hours; a failed export can be requested again at once. After the 24 hours "Neuer Export" stands beside the download, and a new request deletes the previous archive. With account mail on, the person gets a mail when the archive is ready; without it, the page shows when it is ready.
 - The archive is stored in the bucket under `exports/{user}/` and downloaded only by its signed-in account (like an attachment, so `ATTACHMENT_DELIVERY` applies). It is kept for `API_EXPORT_RETENTION_HOURS` (default `168`, 7 days; 1 to 720, other values stop the API at start), then deleted within seconds. Change it in `.env` and recreate the API (`docker compose up -d --no-deps --force-recreate api`); archives that are ready already keep their expiry.
 - The API writes the archive to a temporary file in the container (`/tmp`) before uploading it, one export at a time. Leave room on the Docker host's disk for the largest archive; the file is removed when the upload ends or fails. An archive may be at most `API_EXPORT_MAX_BYTES` (default `10737418240`, 10 GiB; a positive number of bytes, other values stop the API at start). A larger export fails at once without further attempts, and the person reads that the archive would be larger than this limit and can leave out their files.
+
+**Deactivating an account** (Einstellungen → Sicherheit → Kontodaten) is the reversible step before deletion. It asks for the same confirmation and is refused while the account owns a server. Every session ends at once; messages, files, memberships and friends stay. Others see the account as deactivated on its profile card and in member lists, and cannot open a new DM with it, send it a friend request or hand it a server. Signing in again offers "Konto wiederherstellen", and then everything is as before. The operator account list shows it as "Deaktiviert" (filter "deactivated"). An operator's block wins: a disabled account cannot restore itself. With `API_ACCOUNT_RETENTION_DAYS` set, a deactivated account counts as unused like any other and is warned and deleted after that time.
 
 **Deleting an account** is final; there is no grace period and no undo. It needs the account's password (wrong guesses count like failed sign-ins), or for an account without a password its address, typed within 10 minutes of signing in. Someone who owns a server must hand it to another member first (Servereinstellungen → Gefahrenzone → "Server übergeben") or delete it; until then deletion answers `409 owns_servers` with those servers, blocked ones included.
 

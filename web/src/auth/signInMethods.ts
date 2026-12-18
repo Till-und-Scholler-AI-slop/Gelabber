@@ -73,10 +73,17 @@ export function reopensDeletion(search: unknown): boolean {
   return backTo(search, "delete");
 }
 
+/** The same for Konto deaktivieren (GEL-287). */
+export const DEACTIVATE_ACCOUNT_RETURN = `${SECURITY_PATH}?deactivate=1`;
+
+export function reopensDeactivation(search: unknown): boolean {
+  return backTo(search, "deactivate");
+}
+
 /** Back from a fresh sign-in that worked, with the marker `key=1`. */
 function backTo(
   search: unknown,
-  key: "delete" | "set_password" | "set_up_authenticator",
+  key: "delete" | "deactivate" | "set_password" | "set_up_authenticator",
 ): boolean {
   if (typeof search !== "object" || search === null) return false;
   const { [key]: reopen, oidc_error } = search as Record<string, unknown>;
@@ -84,8 +91,8 @@ function backTo(
 }
 
 /**
- * The address's search without what `signInFeedback`, `reopensDeletion`
- * and `reopensSignOut` read.
+ * The address's search without what `signInFeedback`, `reopensDeletion`,
+ * `reopensDeactivation` and `reopensSignOut` read.
  */
 export function withoutFeedback<T extends object>(search: T): T {
   const rest: Partial<Record<string, unknown>> = { ...search };
@@ -93,6 +100,7 @@ export function withoutFeedback<T extends object>(search: T): T {
   delete rest.connected;
   delete rest.oidc_error;
   delete rest.delete;
+  delete rest.deactivate;
   delete rest.set_password;
   delete rest.set_up_authenticator;
   return rest as T;

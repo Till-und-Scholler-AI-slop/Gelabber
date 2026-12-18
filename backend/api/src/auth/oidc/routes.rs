@@ -31,6 +31,7 @@ use axum::response::{AppendHeaders, IntoResponse, Json, Response};
 use axum::routing::{delete, get, post};
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
+use sqlx::PgConnection;
 use subtle::ConstantTimeEq;
 use tracing::{info, warn};
 use url::Url;
@@ -124,6 +125,10 @@ pub struct StartBody {
     /// Set by the desktop app; the browser leaves it out.
     #[serde(default)]
     pub desktop: Option<DesktopBody>,
+    /// A sign-in that restores the account if its owner deactivated it
+    /// (GEL-287); without it such an account answers `account_deactivated`.
+    #[serde(default)]
+    pub restore: bool,
 }
 
 impl std::fmt::Debug for StartBody {
@@ -134,6 +139,7 @@ impl std::fmt::Debug for StartBody {
             .field("current_password", &Redacted)
             .field("invitation", &Redacted)
             .field("desktop", &self.desktop.as_ref().map(|_| Redacted))
+            .field("restore", &self.restore)
             .finish()
     }
 }
@@ -225,6 +231,7 @@ async fn start(
             desktop: desktop.as_ref(),
             redirect: redirect.as_deref(),
             invitation: invitation.as_deref(),
+            restore: body.restore,
         },
     )
     .await?;
@@ -466,6 +473,7 @@ async fn callback(
             redirect: flow.redirect.as_deref(),
             invitation: flow.invitation.as_deref(),
             signup: false,
+            restore: flow.restore,
         };
         let result_code = flow::insert_result(&state.db, &result).await?;
         info!(
@@ -523,12 +531,14 @@ async fn web_sign_in(
     let mut tx = state.db.begin().await?;
     match link::sign_in(&mut tx, &identity, state.operator_contact.as_ref()).await? {
         resolved @ (SignIn::Known(user_id) | SignIn::Joined(user_id)) => {
+            refuse_before_commit(state, &mut tx, user_id, flow.restore).await?;
             tx.commit().await?;
             let user = session::reload(&state.db, user_id).await?;
             if matches!(resolved, SignIn::Joined(_)) {
                 notify_connected(state, &user, provider);
             }
-            let (mut cookies, next) = after_first_factor(state, headers, user).await?;
+            let (mut cookies, next) =
+                after_first_factor(state, headers, user, flow.restore).await?;
             info!(provider = provider.id, %user_id, outcome = outcome_of(resolved), "oidc callback");
             cookies.push(clear_binding(state));
             let redirect = flow.redirect.as_deref();
@@ -568,6 +578,7 @@ async fn web_sign_in(
                     redirect: flow.redirect.as_deref(),
                     invitation: flow.invitation.as_deref(),
                     signup: true,
+                    restore: flow.restore,
                 },
             )
             .await?;
@@ -592,6 +603,21 @@ fn code_page(ticket: &str, redirect: Option<&str>) -> String {
         format!("?{query}")
     });
     format!("/sign-in/code{query}#ticket={ticket}")
+}
+
+/// [`user::refusal`] in the transaction that resolved the account, before
+/// it commits: a refused sign-in neither joins the identity nor uses up the
+/// desktop app's code, and mails nothing.
+async fn refuse_before_commit(
+    state: &AppState,
+    tx: &mut PgConnection,
+    user_id: Uuid,
+    restore: bool,
+) -> Result<(), ApiError> {
+    match user::refusal(&mut *tx, user_id, state.operator_contact.as_ref(), restore).await? {
+        Some(refusal) => Err(refusal),
+        None => Ok(()),
+    }
 }
 
 /// A web link: the browser must still be signed in to the account that
@@ -767,6 +793,7 @@ async fn complete(
     let (user_id, revoked) = match resolved {
         SignIn::Known(user_id) | SignIn::Joined(user_id) => {
             knows_code_step(&state, &headers, user_id, body.mfa).await?;
+            refuse_before_commit(&state, &mut tx, user_id, stored.restore).await?;
             (user_id, Vec::new())
         }
         SignIn::New { takeover } => {
@@ -799,7 +826,7 @@ async fn complete(
     if matches!(resolved, SignIn::Joined(_)) {
         notify_connected(&state, &user, provider_config(&state, provider.id)?);
     }
-    let (cookies, next) = after_first_factor(&state, &headers, user).await?;
+    let (cookies, next) = after_first_factor(&state, &headers, user, stored.restore).await?;
     info!(provider = provider.id, %user_id, outcome = outcome_of(resolved), "oidc complete");
     // `201` also when an account that appeared meanwhile was joined: the
     // name step ends the same way for every client (#518).
@@ -923,12 +950,14 @@ async fn desktop_exchange(
                 .await?
                 .ok_or(ApiError::TokenInvalid)?;
             knows_code_step(&state, &headers, user_id, body.mfa).await?;
+            refuse_before_commit(&state, &mut tx, user_id, stored.restore).await?;
             tx.commit().await?;
             let user = session::reload(&state.db, user_id).await?;
             if matches!(resolved, SignIn::Joined(_)) {
                 notify_connected(&state, &user, provider);
             }
-            let (cookies, next) = after_first_factor(&state, &headers, user).await?;
+            let (cookies, next) =
+                after_first_factor(&state, &headers, user, stored.restore).await?;
             info!(provider = provider.id, %user_id, outcome = outcome_of(resolved), "oidc exchange");
             let body = match next {
                 FirstFactor::SignedIn(session) => ExchangeResponse::SignedIn { session },
@@ -1167,6 +1196,7 @@ fn oidc_error_code(err: &ApiError) -> Option<&'static str> {
         ApiError::InvitationRequired => "invitation_required",
         ApiError::InvitationInvalid => "invitation_invalid",
         ApiError::AccountDisabled(_) => "account_disabled",
+        ApiError::AccountDeactivated => "account_deactivated",
         ApiError::InsecureTransport => "insecure_transport",
         ApiError::SessionChanged => "session_changed",
         _ => return None,
@@ -1189,7 +1219,8 @@ fn failure(state: &AppState, flow: &Flow, code: &'static str) -> Response {
 /// gate refused a new account. A sign-in keeps its target, so an invite or
 /// the page that asked for a fresh sign-in is not lost. `email` is the
 /// provider's address, which the login page fills into its confirmation
-/// form.
+/// form. A deactivated account also gets the `provider`, whose flow the
+/// login page starts again with `restore` (GEL-287).
 fn web_failure(
     state: &AppState,
     purpose: Purpose,
@@ -1201,6 +1232,11 @@ fn web_failure(
     query.append_pair("oidc_error", code);
     if let Some(email) = email {
         query.append_pair("email", email);
+    }
+    if code == "account_deactivated"
+        && let Some(flow) = flow
+    {
+        query.append_pair("provider", &flow.provider);
     }
     let page = match purpose {
         Purpose::Link => "/settings/security",

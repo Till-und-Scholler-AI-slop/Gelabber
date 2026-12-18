@@ -21,6 +21,7 @@ vi.mock("../auth/mail.ts", async (original) => ({
   useLinkToken: () => "f".repeat(64),
 }));
 
+import { ApiError } from "../api/client.ts";
 import { SECURITY_PATH } from "../auth/signInMethods.ts";
 import type { User } from "../auth/types.ts";
 import { clearToasts, useToasts } from "../components/toasts.ts";
@@ -46,6 +47,15 @@ async function resetWith(
   answer: object = { user: lena, csrf_token: "c" },
 ) {
   api.mockResolvedValue({ ...answer, providers_removed: providersRemoved });
+  await showResetPage();
+  await page.getByLabelText("Neues Passwort").fill("password123");
+  await page.getByRole("button", { name: "Passwort speichern" }).click();
+  await expect
+    .element(page.getByRole("heading", { name: "Start" }))
+    .toBeVisible();
+}
+
+async function showResetPage() {
   const root = createRootRoute({
     component: () => (
       <>
@@ -87,11 +97,6 @@ async function resetWith(
   );
   await expect
     .element(page.getByText(/Eine Anmeldung über einen Anbieter wie Google/))
-    .toBeVisible();
-  await page.getByLabelText("Neues Passwort").fill("password123");
-  await page.getByRole("button", { name: "Passwort speichern" }).click();
-  await expect
-    .element(page.getByRole("heading", { name: "Start" }))
     .toBeVisible();
 }
 
@@ -142,5 +147,55 @@ describe("a password reset (GEL-243)", () => {
       }),
     ]);
     expect(useToasts.getState().toasts[0]?.action).toBeUndefined();
+  });
+});
+
+describe("a password reset of a deactivated account (GEL-287)", () => {
+  const deactivated = () =>
+    new ApiError("account_deactivated", 403, "This account is deactivated.");
+  const bodies = () =>
+    api.mock.calls.map(([, options]) => (options as { body: object }).body);
+
+  async function refused() {
+    api.mockRejectedValueOnce(deactivated());
+    await showResetPage();
+    await page.getByLabelText("Neues Passwort").fill("password123");
+    await page.getByRole("button", { name: "Passwort speichern" }).click();
+    const dialog = page.getByRole("dialog", {
+      name: "Dein Konto ist deaktiviert",
+    });
+    await expect.element(dialog).toBeVisible();
+    return dialog;
+  }
+
+  it("sends the same reset again with restore", async () => {
+    const dialog = await refused();
+    api.mockResolvedValue({
+      user: lena,
+      csrf_token: "c",
+      providers_removed: 0,
+    });
+    await dialog
+      .getByRole("button", { name: "Konto wiederherstellen" })
+      .click();
+
+    await expect
+      .element(page.getByRole("heading", { name: "Start" }))
+      .toBeVisible();
+    const [first, second] = bodies();
+    expect(first).not.toHaveProperty("restore");
+    expect(second).toEqual({ ...first, restore: true });
+    expect(second).toMatchObject({ password: "password123" });
+  });
+
+  it("sends nothing on Abbrechen and keeps the form", async () => {
+    const dialog = await refused();
+    await dialog.getByRole("button", { name: "Abbrechen" }).click();
+
+    await expect.element(dialog).not.toBeInTheDocument();
+    await expect
+      .element(page.getByLabelText("Neues Passwort"))
+      .toHaveValue("password123");
+    expect(api).toHaveBeenCalledTimes(1);
   });
 });

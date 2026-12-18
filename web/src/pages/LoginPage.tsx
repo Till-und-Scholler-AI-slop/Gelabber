@@ -12,7 +12,7 @@ import {
   oidcErrorMessage,
   validateEmail,
 } from "../auth/rules.ts";
-import { login, type SessionEndReason } from "../auth/session.ts";
+import { login, startOidc, type SessionEndReason } from "../auth/session.ts";
 import { useFormErrors } from "../auth/useFormErrors.ts";
 import { Field } from "../components/Field.tsx";
 import { FormError } from "../components/FormError.tsx";
@@ -29,6 +29,7 @@ import { InstallDisclosure } from "../pwa/InstallApp.tsx";
 import { installHintUseful, useInstallation } from "../pwa/install.ts";
 import { InviteContextBanner } from "./AuthLayout.tsx";
 import { ConfirmationHelp } from "./ConfirmationHelp.tsx";
+import { RestoreAccountDialog } from "./RestoreAccountDialog.tsx";
 
 /** The banner for each way a session ends (GEL-83). */
 const REASON_TEXT = {
@@ -37,7 +38,20 @@ const REASON_TEXT = {
   password_changed: "login.passwordChanged",
   disabled: "login.accountDisabled",
   deleted: "login.accountDeleted",
+  deactivated: "notice.deactivated",
 } as const satisfies Record<SessionEndReason, string>;
+
+/**
+ * A sign-in the API refused because its owner deactivated the account
+ * (GEL-287), kept while the page asks whether to restore it: the password
+ * sign-in as it was sent, or the provider whose sign-in came back with
+ * `oidc_error=account_deactivated`.
+ */
+type RefusedSignIn =
+  | ({ kind: "password" } & PasswordSignIn)
+  | { kind: "provider"; provider: string };
+
+type PasswordSignIn = { email: string; password: string };
 
 export function LoginPage() {
   const t = useT(auth);
@@ -47,6 +61,7 @@ export function LoginPage() {
     reason,
     email: carriedEmail,
     oidc_error: oidcError,
+    provider: refusedProvider,
   } = useSearch({ from: "/auth/login" });
   // A provider that refused an unconfirmed account names its address.
   const [email, setEmail] = useState(carriedEmail ?? "");
@@ -62,15 +77,30 @@ export function LoginPage() {
   // Why, until when and whom to ask, when it was a disabled account.
   const [disabled, setDisabled] = useState<Measure | null>(null);
   const help = confirmationHelpReason(refusal, oidcError, accountMail);
+  const [deactivated, setDeactivated] = useState<RefusedSignIn | null>(() =>
+    oidcError === "account_deactivated" && refusedProvider
+      ? { kind: "provider", provider: refusedProvider }
+      : null,
+  );
 
   const mutation = useMutation({
-    mutationFn: () => login(email, password),
+    mutationFn: (sent: PasswordSignIn & { restore?: boolean }) =>
+      login(sent.email, sent.password, { restore: sent.restore }),
     onSuccess: (signedIn) => {
       // The session store already holds the user, unless a code is asked
       // first; this is a client-side route change, nothing reloads.
       void navigate({ href: afterSignIn(signedIn, redirect), replace: true });
     },
-    onError: (error) => {
+    onError: (error, sent) => {
+      if (error instanceof ApiError && error.code === "account_deactivated") {
+        setDeactivated({
+          kind: "password",
+          email: sent.email,
+          password: sent.password,
+        });
+        return;
+      }
+      setDeactivated(null);
       // A fresh confirmation link is on its way; it opens in a new tab,
       // which only knows where to continue from here.
       if (
@@ -98,7 +128,27 @@ export function LoginPage() {
       setFields(fields);
       return;
     }
-    mutation.mutate();
+    mutation.mutate({ email, password });
+  };
+
+  // The provider's flow starts over and comes back signed in.
+  const restart = useMutation({
+    mutationFn: (provider: string) =>
+      startOidc(provider, { purpose: "sign_in", redirect, restore: true }),
+    onError: (error) => {
+      setDeactivated(null);
+      fromError(error);
+    },
+  });
+
+  const restore = (refused: RefusedSignIn) => {
+    if (refused.kind === "provider") restart.mutate(refused.provider);
+    else
+      mutation.mutate({
+        email: refused.email,
+        password: refused.password,
+        restore: true,
+      });
   };
 
   const typedEmail = email.trim();
@@ -217,6 +267,12 @@ export function LoginPage() {
       </form>
       {installHint && <InstallDisclosure />}
       <DesktopAppDisclosure />
+      <RestoreAccountDialog
+        refused={deactivated}
+        pending={mutation.isPending || restart.isPending}
+        onRestore={restore}
+        onCancel={() => setDeactivated(null)}
+      />
     </section>
   );
 }

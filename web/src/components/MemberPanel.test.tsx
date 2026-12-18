@@ -109,6 +109,20 @@ describe("member panel", () => {
     expect(html.match(/member-row is-offline/g)?.length).toBe(3);
   });
 
+  it("labels a deactivated member's row, for the eye and the screen reader (GEL-287)", () => {
+    const [kept, gone] = [1, 2].map(member);
+    gone!.deactivated = true;
+    const html = render([kept!, gone!]);
+    const rows = html
+      .split("<button")
+      .filter((row) => row.includes("member-profile-button"));
+    expect(rows[1]).toContain(
+      'aria-label="Profil von Member 00002, Deaktiviert"',
+    );
+    expect(rows[1]).toContain("<small> · Deaktiviert</small>");
+    expect(rows[0]).not.toContain("Deaktiviert");
+  });
+
   it("colours a name by the member's highest role and crowns the owner (GEL-321)", () => {
     const [owner, mod, plain] = [0, 1, 2].map(member);
     mod!.role_ids = ["Stammgäste", "Moderation"];

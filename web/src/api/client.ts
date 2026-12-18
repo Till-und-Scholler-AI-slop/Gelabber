@@ -71,6 +71,12 @@ export type ApiErrorCode =
   | "invitation_required"
   | "invitation_invalid"
   | "account_disabled"
+  /** A first factor that holds, for an account its owner deactivated: the
+   * same sign-in again with `restore: true` restores it (GEL-287). */
+  | "account_deactivated"
+  /** The person asked for (a DM, a friend request, a server's new owner)
+   * deactivated their account (GEL-287). */
+  | "user_deactivated"
   | "server_blocked"
   | "oidc_unavailable"
   | "oidc_email_unverified"
@@ -196,9 +202,14 @@ type CookieState = {
   userId: string | null;
   /** A password change: the cookie changes, the signed-in account does not. */
   keepsAccount?: true;
-  /** Signed out because the account was deleted, for the other tabs' notice. */
-  ended?: "deleted";
+  /** Signed out because the account was deleted or deactivated, for the
+   * other tabs' notice. */
+  ended?: AccountEnd;
 };
+
+/** How an account ended every one of its sessions itself: deleted for good
+ * (#519), or deactivated until its next sign-in (GEL-287). */
+export type AccountEnd = "deleted" | "deactivated";
 let observedCookieState = "";
 let adoptedCookieGeneration = "";
 let reconcileSession: (() => Promise<void>) | null = null;
@@ -229,18 +240,20 @@ function readCookieState(): CookieState | null {
 }
 
 /** Whether the shared cookie state says the browser's account was deleted
- * (#519) and nobody has signed in since. */
-export function sharedAccountDeleted(): boolean {
+ * (#519) or deactivated (GEL-287) and nobody has signed in since. */
+export function sharedAccountEnd(): AccountEnd | null {
   try {
     const state = readCookieState();
-    return (
-      state?.phase === "settled" &&
-      state.userId === null &&
-      state.ended === "deleted"
-    );
+    return state?.phase === "settled" && state.userId === null
+      ? accountEndOf(state.ended)
+      : null;
   } catch {
-    return false;
+    return null;
   }
+}
+
+function accountEndOf(value: unknown): AccountEnd | null {
+  return value === "deleted" || value === "deactivated" ? value : null;
 }
 
 export function sessionCookieGeneration(): string {
@@ -367,14 +380,16 @@ function changesAuthCookies(path: string, method?: Method): boolean {
     isSignInPath(path) ||
     path === "/auth/password" ||
     isLogoutPath(path) ||
-    isAccountDeletion(path, method)
+    accountEndOfRequest(path, method) !== null
   );
 }
 
-/** `DELETE /me` (#519): a deleted account's every session ends, this
- * browser's cookie with them, as on a logout. */
-function isAccountDeletion(path: string, method?: Method): boolean {
-  return path === "/me" && method === "DELETE";
+/** `DELETE /me` (#519) and `POST /me/deactivate` (GEL-287): every session
+ * of the account ends, this browser's cookie with them, as on a logout. */
+function accountEndOfRequest(path: string, method?: Method): AccountEnd | null {
+  if (path === "/me" && method === "DELETE") return "deleted";
+  if (path === "/me/deactivate" && method === "POST") return "deactivated";
+  return null;
 }
 
 /**
@@ -484,6 +499,8 @@ const KNOWN_CODES: ReadonlySet<string> = new Set<ApiErrorCode>([
   "invitation_required",
   "invitation_invalid",
   "account_disabled",
+  "account_deactivated",
+  "user_deactivated",
   "server_blocked",
   "oidc_unavailable",
   "oidc_email_unverified",
@@ -567,7 +584,7 @@ async function performAuthApi<T>(
 ): Promise<T> {
   requireAuthRequest(options, stamp);
   const explicit = path !== "/auth/session";
-  const deletion = isAccountDeletion(path, options.method);
+  const ending = accountEndOfRequest(path, options.method);
   const previous = readCookieState();
   let changing: CookieState | null = null;
   if (explicit && typeof window !== "undefined") {
@@ -575,8 +592,8 @@ async function performAuthApi<T>(
       generation: randomUuid(),
       phase: "changing",
       userId: previous?.userId ?? stamp.userId,
-      // Until it is done, a deletion may still be refused (wrong password).
-      ...(path === "/auth/password" || deletion
+      // Until it is done, an ending may still be refused (wrong password).
+      ...(path === "/auth/password" || ending
         ? { keepsAccount: true as const }
         : {}),
     };
@@ -588,18 +605,18 @@ async function performAuthApi<T>(
     // Even a superseded response has already changed the browser's cookies.
     // Publish its actual identity before allowing the next auth intent to send.
     const valid = response.ok && isSessionPayload(payload);
-    const logout = response.ok && (isLogoutPath(path) || deletion);
+    const logout = response.ok && (isLogoutPath(path) || ending !== null);
     const user = logout ? null : valid ? payload.user : undefined;
     if (user !== undefined) {
       settleCookieIdentity(
         user?.id ?? null,
         changing?.generation,
         logout ? undefined : changing?.keepsAccount,
-        deletion ? "deleted" : undefined,
+        ending ?? undefined,
       );
     } else if (
       changing &&
-      (path === "/auth/password" || deletion) &&
+      (path === "/auth/password" || ending) &&
       previous?.phase === "settled" &&
       // Without Web Locks another tab may have published since.
       readCookieState()?.generation === changing.generation &&
@@ -639,7 +656,7 @@ function settleCookieIdentity(
   userId: string | null,
   generation?: string,
   keepsAccount?: true,
-  ended?: "deleted",
+  ended?: AccountEnd,
 ): void {
   if (typeof window === "undefined") return;
   const previous = readCookieState();
@@ -647,6 +664,7 @@ function settleCookieIdentity(
     generation === undefined &&
     previous?.phase === "settled" &&
     previous.userId === userId;
+  const end = ended ?? (same ? accountEndOf(previous.ended) : null);
   publishCookieState({
     generation: generation ?? (same ? previous.generation : randomUuid()),
     phase: "settled",
@@ -655,10 +673,8 @@ function settleCookieIdentity(
     ...(keepsAccount || (same && previous.keepsAccount)
       ? { keepsAccount: true as const }
       : {}),
-    // So does a deletion's sign-out, re-settled by another tab's 401.
-    ...(ended || (same && previous.ended === "deleted")
-      ? { ended: "deleted" as const }
-      : {}),
+    // So does an ending's sign-out, re-settled by another tab's 401.
+    ...(end ? { ended: end } : {}),
   });
 }
 

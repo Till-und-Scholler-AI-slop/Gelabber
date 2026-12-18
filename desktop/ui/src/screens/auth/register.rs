@@ -1,7 +1,7 @@
 //! `/register` (pages/RegisterPage.tsx) and its "Postfach prüfen" step.
 
 use egui::Ui;
-use gelabber_client::{ApiError, OidcPurpose, OidcStart, RegisterBody, SignIn};
+use gelabber_client::{ApiError, OidcPurpose, OidcStart, RegisterBody, Restore, SignIn};
 use gelabber_i18n::auth;
 use serde_json::{Value, json};
 
@@ -13,8 +13,8 @@ use super::registration::{
 use super::username::Username;
 use super::{
     RESEND_COOLDOWN_S, Request, banner, focus_invalid, form_error, invite_banner, layout, oidc,
-    oidc_error_line, result_lines, result_with_strong, seconds_left, sign_in_code::after_sign_in,
-    submit_after, wide_button,
+    oidc_error_line, restore, result_lines, result_with_strong, seconds_left,
+    sign_in_code::after_sign_in, submit_after, wide_button,
 };
 use crate::app::{AppCtx, is_invite_redirect, with_query};
 use crate::rules::{
@@ -55,6 +55,9 @@ pub struct State {
     started: bool,
     /// The API (or a refused sign-in) asked for a code.
     asked: bool,
+    /// A provider sign-in that found a deactivated account, held back
+    /// while the page asks whether to restore it (GEL-287).
+    restore: Option<oidc::Restart>,
 }
 
 const ORDER: [&str; 6] = [
@@ -133,6 +136,20 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx, s: &mut State) {
     let invitation_only = oidc_refusal.is_none() && shows_invitation_only(code_state(s.asked));
     if s.provider.poll(ui, app, &mut s.errors, &ORDER) {
         return;
+    }
+    if let Some(restart) = s.provider.take_deactivated() {
+        s.restore = Some(restart);
+    }
+    if s.restore.is_some() {
+        match restore::dialog(ui.ctx()) {
+            Some(restore::Answer::Restore) => {
+                if let Some(restart) = s.restore.take() {
+                    s.provider.restart(ui.ctx(), app.client, restart);
+                }
+            }
+            Some(restore::Answer::Cancel) => s.restore = None,
+            None => {}
+        }
     }
     if s.mailed_to.is_some() {
         mail_sent(ui, app, s, redirect.as_deref());
@@ -430,7 +447,7 @@ fn sign_in(
     let (email, password) = (email.to_owned(), password.to_owned());
     Pending::spawn(app.client, async move {
         if ask == Ask::Resend {
-            http.login(&email, &password).await
+            http.login(&email, &password, Restore::No).await
         } else {
             http.login_if_confirmed(&email, &password).await
         }

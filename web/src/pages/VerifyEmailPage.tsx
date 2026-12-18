@@ -16,6 +16,7 @@ import { notify } from "../components/toasts.ts";
 import { PasswordField } from "../components/ui/PasswordField.tsx";
 import { translate, useT } from "../i18n/catalog.ts";
 import { auth } from "../i18n/catalogs/auth.ts";
+import { RestoreAccountDialog } from "./RestoreAccountDialog.tsx";
 
 /**
  * Landing page of the confirmation mail. Confirming takes the account's
@@ -29,12 +30,17 @@ export function VerifyEmailPage() {
   const token = useLinkToken();
   const [password, setPassword] = useState("");
   const [deadLink, setDeadLink] = useState(token === "");
+  // The password of a confirmation refused for a deactivated account
+  // (GEL-287); the link still holds, and the same confirmation goes again
+  // with `restore`.
+  const [deactivated, setDeactivated] = useState<string | null>(null);
   const form = useRef<HTMLFormElement>(null);
   const { errors, clearField, setFields, fromError, cooldown } =
     useFormErrors(form);
 
   const mutation = useMutation({
-    mutationFn: () => verifyEmail(token, password),
+    mutationFn: (sent: { password: string; restore?: boolean }) =>
+      verifyEmail(token, sent.password, { restore: sent.restore }),
     onSuccess: (signedIn) => {
       notify(translate(auth, "verify.done"));
       void navigate({
@@ -42,7 +48,12 @@ export function VerifyEmailPage() {
         replace: true,
       });
     },
-    onError: (error) => {
+    onError: (error, sent) => {
+      if (error instanceof ApiError && error.code === "account_deactivated") {
+        setDeactivated(sent.password);
+        return;
+      }
+      setDeactivated(null);
       if (error instanceof ApiError && error.code === "token_invalid") {
         setDeadLink(true);
         return;
@@ -57,7 +68,7 @@ export function VerifyEmailPage() {
       setFields({ password: fieldMessage("password", "required") });
       return;
     }
-    mutation.mutate();
+    mutation.mutate({ password });
   };
 
   if (deadLink) return <DeadVerifyLink />;
@@ -94,6 +105,12 @@ export function VerifyEmailPage() {
           </Link>
         </p>
       </form>
+      <RestoreAccountDialog
+        refused={deactivated}
+        pending={mutation.isPending}
+        onRestore={(sent) => mutation.mutate({ password: sent, restore: true })}
+        onCancel={() => setDeactivated(null)}
+      />
     </section>
   );
 }

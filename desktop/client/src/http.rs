@@ -14,7 +14,7 @@ use serde::de::DeserializeOwned;
 
 use gelabber_i18n::{auth, shell as texts};
 
-use crate::models::{CsrfResponse, Measure, SignIn};
+use crate::models::{CsrfResponse, Measure, Restore, SignIn};
 use crate::network::{self, NetworkFault};
 
 /// Per REST request, as the web (`REQUEST_TIMEOUT_MS`).
@@ -245,7 +245,7 @@ impl ApiError {
     }
 }
 
-const KNOWN_CODES: [&str; 56] = [
+const KNOWN_CODES: [&str; 58] = [
     "validation_failed",
     "bad_request",
     "unauthenticated",
@@ -279,6 +279,8 @@ const KNOWN_CODES: [&str; 56] = [
     "invitation_required",
     "invitation_invalid",
     "account_disabled",
+    "account_deactivated",
+    "user_deactivated",
     "server_blocked",
     "join_request_required",
     "join_request_declined",
@@ -339,6 +341,8 @@ pub fn error_message(code: &str) -> &'static str {
         "invitation_required" => auth::error_invitation_required(),
         "invitation_invalid" => auth::error_invitation_invalid(),
         "account_disabled" => auth::error_account_disabled(),
+        "account_deactivated" => auth::error_account_deactivated(),
+        "user_deactivated" => auth::error_user_deactivated(),
         "server_blocked" => auth::error_server_blocked(),
         "timed_out" => auth::error_timed_out(),
         "waiting_period" => auth::error_waiting_period(),
@@ -986,8 +990,16 @@ impl Http {
         self.session().await.map(|_| ())
     }
 
-    pub async fn login(&self, email: &str, password: &str) -> Result<SignIn, ApiError> {
-        self.sign_in_with_password(email, password, true).await
+    /// `restore`: sign in a deactivated account and so restore it
+    /// (GEL-287); without it such an account answers `account_deactivated`.
+    pub async fn login(
+        &self,
+        email: &str,
+        password: &str,
+        restore: Restore,
+    ) -> Result<SignIn, ApiError> {
+        self.sign_in_with_password(email, password, true, restore)
+            .await
     }
 
     /// [`Self::login`] that only asks whether the address is confirmed by
@@ -998,7 +1010,8 @@ impl Http {
         email: &str,
         password: &str,
     ) -> Result<SignIn, ApiError> {
-        self.sign_in_with_password(email, password, false).await
+        self.sign_in_with_password(email, password, false, Restore::No)
+            .await
     }
 
     async fn sign_in_with_password(
@@ -1006,6 +1019,7 @@ impl Http {
         email: &str,
         password: &str,
         resend_confirmation: bool,
+        restore: Restore,
     ) -> Result<SignIn, ApiError> {
         self.refresh_csrf().await?;
         let body = serde_json::json!({
@@ -1013,7 +1027,7 @@ impl Http {
             "password": password,
             "resend_confirmation": resend_confirmation,
         });
-        self.post_sign_in("/auth/login", body)
+        self.post_sign_in("/auth/login", body, restore)
             .await
             .map(|(signed_in, _)| signed_in)
     }
@@ -1024,10 +1038,14 @@ impl Http {
         &self,
         path: &str,
         mut body: serde_json::Value,
+        restore: Restore,
     ) -> Result<(SignIn, serde_json::Value), ApiError> {
         // This app can ask for the account's code; without the field a
         // v0.22 server refuses an account that needs one. Remove in v0.24.
         body["mfa"] = true.into();
+        if restore == Restore::Yes {
+            body["restore"] = true.into();
+        }
         let answer: serde_json::Value = self.send(Method::POST, path, &body).await?;
         if answer["mfa_required"] == true {
             let ticket = serde_json::from_value(answer["ticket"].clone())
@@ -2085,11 +2103,21 @@ mod tests {
             api("export_pending").text(),
             "Dein Export wird schon erstellt."
         );
+        // GEL-287: a deactivated account's sign-in, and someone who
+        // reaches out to one.
+        for code in ["account_deactivated", "user_deactivated"] {
+            assert_eq!(api(code).code(), code);
+            assert_eq!(api(code).text(), "Dieses Konto ist deaktiviert.");
+        }
         drop(german);
         let _english = gelabber_i18n::on_this_thread(gelabber_i18n::Locale::En);
         assert_eq!(
             api("export_pending").text(),
             "Your export is already being prepared."
+        );
+        assert_eq!(
+            api("user_deactivated").text(),
+            "This account is deactivated."
         );
     }
 

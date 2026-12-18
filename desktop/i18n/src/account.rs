@@ -57,6 +57,20 @@ crate::strings! {
     export_part_files = "Gesendete Dateien" | "Files I sent";
     export_part_servers = "Eigene Server" | "Servers I own";
 
+    /// Deactivating the account (GEL-287): the row above "Konto löschen"
+    /// and its dialogs, which take the delete texts for the password,
+    /// the address and a fresh sign-in.
+    deactivate_title = "Konto deaktivieren" | "Deactivate account";
+    deactivate_hint = "Verbirgt dein Konto, bis du dich wieder anmeldest. Nachrichten und Mitgliedschaften bleiben."
+        | "Hides your account until you sign in again. Messages and memberships stay.";
+    deactivate_owned_lead = "Dir gehören noch diese Server. Übergib sie an ein anderes Mitglied oder lösche sie, bevor du dein Konto deaktivierst."
+        | "You still own these servers. Hand them over to another member or delete them before you deactivate your account.";
+    deactivate_confirm_title = "Konto deaktivieren?" | "Deactivate your account?";
+    deactivate_confirm_lead = "Du wirst überall abgemeldet. Niemand kann dir schreiben oder dir eine Freundschaftsanfrage senden. Deine Nachrichten, Dateien und Mitgliedschaften bleiben. Melde dich wieder an, um dein Konto wiederherzustellen."
+        | "You will be signed out everywhere. Nobody can message you or send you a friend request. Your messages, files and memberships stay. Sign in again to restore your account.";
+    deactivate_submit = "Deaktivieren" | "Deactivate";
+    deactivate_deactivating = "Deaktivieren…" | "Deactivating…";
+
     delete_title = "Konto löschen" | "Delete account";
     delete_hint = "Endgültig. Server, die dir gehören, übergibst oder löschst du vorher."
         | "Final. Hand over or delete the servers you own before you do this.";
