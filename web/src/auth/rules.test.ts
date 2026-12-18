@@ -333,6 +333,26 @@ describe("admission and operator codes (#517)", () => {
     );
   });
 
+  it("says a deactivated account is deactivated, signing in or asked for (GEL-287)", () => {
+    expect(errorMessage("account_deactivated")).toBe(
+      "Dieses Konto ist deaktiviert.",
+    );
+    expect(
+      apiErrorMessage(new ApiError("user_deactivated", 409, "Deactivated.")),
+    ).toBe("Dieses Konto ist deaktiviert.");
+    expect(isOidcError("account_deactivated")).toBe(true);
+    expect(oidcErrorMessage("account_deactivated")).toBe(
+      "Dieses Konto ist deaktiviert.",
+    );
+    setLocale("en", { persist: false });
+    expect(errorMessage("account_deactivated")).toBe(
+      "This account is deactivated.",
+    );
+    expect(errorMessage("user_deactivated")).toBe(
+      "This account is deactivated.",
+    );
+  });
+
   it("puts the API's invitation field codes at the invitation field", () => {
     expect(fieldMessages({ invitation: "required", email: "invalid" })).toEqual(
       {

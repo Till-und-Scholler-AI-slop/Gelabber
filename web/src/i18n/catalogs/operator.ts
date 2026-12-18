@@ -157,6 +157,7 @@ export const operator = defineCatalog(
     "accounts.filterLabel": "Konten filtern",
     "accounts.filter.all": "Alle",
     "accounts.filter.disabled": "Gesperrt",
+    "accounts.filter.deactivated": "Deaktiviert",
     "accounts.filter.pending": "Unbestätigt",
     "accounts.filter.unconfirmed": "Unbestätigt",
     "accounts.filter.due": "Löschung fällig",
@@ -173,6 +174,7 @@ export const operator = defineCatalog(
     "accounts.status.pending": "Unbestätigt",
     "accounts.status.unconfirmed": "Nie bestätigt",
     "accounts.status.disabled": "Gesperrt",
+    "accounts.status.deactivated": "Deaktiviert",
     "accounts.disabledReason": "Grund: {reason}",
     "accounts.deletionDue": "Löschung fällig am {date}",
     "accounts.deletionDueHint":
@@ -608,6 +610,7 @@ export const operator = defineCatalog(
     "accounts.filterLabel": "Filter accounts",
     "accounts.filter.all": "All",
     "accounts.filter.disabled": "Disabled",
+    "accounts.filter.deactivated": "Deactivated",
     "accounts.filter.pending": "Unconfirmed",
     "accounts.filter.unconfirmed": "Unconfirmed",
     "accounts.filter.due": "Due for deletion",
@@ -624,6 +627,7 @@ export const operator = defineCatalog(
     "accounts.status.pending": "Unconfirmed",
     "accounts.status.unconfirmed": "Never confirmed",
     "accounts.status.disabled": "Disabled",
+    "accounts.status.deactivated": "Deactivated",
     "accounts.disabledReason": "Reason: {reason}",
     "accounts.deletionDue": "Due for deletion on {date}",
     "accounts.deletionDueHint":

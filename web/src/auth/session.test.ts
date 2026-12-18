@@ -11,13 +11,13 @@ import { setLocale } from "../i18n/locale.ts";
 import { syncPush } from "../pwa/push.ts";
 import { scopeGeneration } from "./scope.ts";
 import {
-  accountDeletedElsewhere,
-  accountDeletedHere,
+  accountEndedElsewhere,
+  accountEndedHere,
   changePassword,
   checkSession,
   claimProfileWrite,
   completeOidc,
-  deleteAccount,
+  endAccount,
   disconnectProvider,
   ensureSession,
   login,
@@ -543,14 +543,14 @@ describe("session store", () => {
     expect(getCsrfToken()).toBe("c4");
   });
 
-  it("deleteAccount signs this tab out once the server deleted it", async () => {
+  it("endAccount signs this tab out once the server deleted it", async () => {
     const calls = fakeApi({
       "POST /api/auth/login": () => json(200, { user: ada, csrf_token: "c2" }),
       "DELETE /api/me": () => json(202, { csrf_token: "c7" }),
     });
     await login("ada@example.com", "password123");
 
-    await deleteAccount({ password: "password123" });
+    await endAccount("deleted", { password: "password123" });
     expect(calls).toContain("DELETE /api/me");
     expect(useSession.getState()).toEqual({
       status: "anonymous",
@@ -559,10 +559,10 @@ describe("session store", () => {
     });
     expect(getCsrfToken()).toBe("c7");
     expect(loggedOutOnPurpose()).toBe(true);
-    expect(accountDeletedHere()).toBe(true);
+    expect(accountEndedHere()).toBe("deleted");
   });
 
-  it("deleteAccount leaves the tab signed in when it is refused", async () => {
+  it("endAccount leaves the tab signed in when it is refused", async () => {
     fakeApi({
       "POST /api/auth/login": () => json(200, { user: ada, csrf_token: "c2" }),
       "DELETE /api/me": () =>
@@ -575,14 +575,14 @@ describe("session store", () => {
     await login("ada@example.com", "password123");
 
     await expect(
-      deleteAccount({ password: "password123" }),
+      endAccount("deleted", { password: "password123" }),
     ).rejects.toMatchObject({
       code: "owns_servers",
       body: { servers: [{ id: "s1", name: "Wohnzimmer", member_count: 5 }] },
     });
     expect(useSession.getState().status).toBe("authenticated");
     expect(loggedOutOnPurpose()).toBe(false);
-    expect(accountDeletedHere()).toBe(false);
+    expect(accountEndedHere()).toBeNull();
   });
 
   it("changePassword keeps the account signed in with the new token", async () => {
@@ -940,7 +940,9 @@ describe("password change across tabs", () => {
     await login("ada@example.com", "password123");
     const generation = scopeGeneration();
 
-    await expect(deleteAccount({ password: "nope" })).rejects.toMatchObject({
+    await expect(
+      endAccount("deleted", { password: "nope" }),
+    ).rejects.toMatchObject({
       code: "validation_failed",
     });
     await expect(api("/servers")).resolves.toEqual([]);
@@ -955,7 +957,7 @@ describe("password change across tabs", () => {
     });
     await login("ada@example.com", "password123");
 
-    await deleteAccount({ email: "ada@example.com" });
+    await endAccount("deleted", { email: "ada@example.com" });
     expect(JSON.parse(storage.get(FENCE)!)).toMatchObject({
       phase: "settled",
       userId: null,
@@ -965,6 +967,45 @@ describe("password change across tabs", () => {
     expect(useSession.getState().status).toBe("anonymous");
   });
 
+  it("a deactivation signs this tab out and tells the other tabs why (GEL-287)", async () => {
+    const calls = fakeApi({
+      "POST /api/auth/login": () => json(200, { user: ada, csrf_token: "c2" }),
+      "POST /api/me/deactivate": () => json(200, { csrf_token: "c8" }),
+    });
+    await login("ada@example.com", "password123");
+
+    await endAccount("deactivated", { password: "password123" });
+    expect(calls).toContain("POST /api/me/deactivate");
+    expect(useSession.getState().status).toBe("anonymous");
+    expect(getCsrfToken()).toBe("c8");
+    expect(accountEndedHere()).toBe("deactivated");
+    expect(JSON.parse(storage.get(FENCE)!)).toMatchObject({
+      phase: "settled",
+      userId: null,
+      ended: "deactivated",
+    });
+    expect(accountEndedElsewhere()).toBe("deactivated");
+  });
+
+  it("a refused deactivation leaves this tab signed in", async () => {
+    fakeApi({
+      "POST /api/auth/login": () => json(200, { user: ada, csrf_token: "c2" }),
+      "POST /api/me/deactivate": () =>
+        json(409, {
+          error: "owns_servers",
+          message: "Transfer or delete your servers first.",
+          servers: [],
+        }),
+    });
+    await login("ada@example.com", "password123");
+
+    await expect(
+      endAccount("deactivated", { password: "password123" }),
+    ).rejects.toMatchObject({ code: "owns_servers" });
+    expect(useSession.getState().status).toBe("authenticated");
+    expect(accountEndedHere()).toBeNull();
+  });
+
   it("another tab's account deletion is told apart from an expired session", async () => {
     fakeApi({
       "POST /api/auth/login": () => json(200, { user: ada, csrf_token: "c2" }),
@@ -972,7 +1013,7 @@ describe("password change across tabs", () => {
         json(401, { error: "unauthenticated", message: "Sign in." }),
     });
     await login("ada@example.com", "password123");
-    expect(accountDeletedElsewhere()).toBe(false);
+    expect(accountEndedElsewhere()).toBeNull();
 
     storage.set(
       FENCE,
@@ -984,21 +1025,21 @@ describe("password change across tabs", () => {
       }),
     );
     synchronizeSharedSession();
-    expect(accountDeletedElsewhere()).toBe(true);
-    expect(accountDeletedHere()).toBe(false);
+    expect(accountEndedElsewhere()).toBe("deleted");
+    expect(accountEndedHere()).toBeNull();
 
     // This tab's own 401 settles the same sign-out and keeps the reason.
     await expect(api("/servers")).rejects.toMatchObject({
       code: "unauthenticated",
     });
-    expect(accountDeletedElsewhere()).toBe(true);
+    expect(accountEndedElsewhere()).toBe("deleted");
 
     // A plain logout elsewhere says nothing of a deletion.
     storage.set(
       FENCE,
       JSON.stringify({ generation: "g-out", phase: "settled", userId: null }),
     );
-    expect(accountDeletedElsewhere()).toBe(false);
+    expect(accountEndedElsewhere()).toBeNull();
   });
 
   it("a write's csrf re-bootstrap after another tab's password change keeps the mark", async () => {

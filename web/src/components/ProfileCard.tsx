@@ -20,6 +20,8 @@ export type CardPerson = CardFields & {
   /** Absent until the card of a DM peer has loaded. */
   username?: string;
   avatar_url: string | null;
+  /** Deactivated by its owner (GEL-287): said in place of the presence. */
+  deactivated?: boolean;
 };
 
 /**
@@ -98,7 +100,9 @@ export function ProfileCardView({
           {person.pronouns ? (
             <p className="profile-card__pronouns">{person.pronouns}</p>
           ) : null}
-          {presence ? (
+          {person.deactivated ? (
+            <p className="profile-card__presence">{t("deactivated")}</p>
+          ) : presence ? (
             <p className="profile-card__presence">{presenceLabel[presence]}</p>
           ) : null}
         </div>

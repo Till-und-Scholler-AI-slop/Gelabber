@@ -38,6 +38,23 @@ describe("profile card", () => {
     expect(html).toContain("Online");
   });
 
+  it("says a deactivated account is deactivated, in place of its presence (GEL-287)", () => {
+    const card = (deactivated: boolean) =>
+      renderToStaticMarkup(
+        <ProfileCardView
+          person={{ name: "Ada", avatar_url: null, deactivated }}
+          presence="x"
+        />,
+      );
+    expect(card(true)).toContain(
+      '<p class="profile-card__presence">Deaktiviert</p>',
+    );
+    expect(card(true)).not.toContain(">Offline<");
+    expect(card(false)).not.toContain("Deaktiviert");
+    setLocale("en", { persist: false });
+    expect(card(true)).toContain(">Deactivated</p>");
+  });
+
   it("leaves unset parts out and falls back to the banner color", () => {
     const html = renderToStaticMarkup(
       <ProfileCardView

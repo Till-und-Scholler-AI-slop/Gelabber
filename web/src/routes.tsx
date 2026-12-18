@@ -105,7 +105,13 @@ export type AuthSearch = {
   invitation?: string;
   /** Why a Google sign-in sent the visitor here instead of signing in. */
   oidc_error?: OidcError;
+  /** Which provider's sign-in found a deactivated account, so it can start
+   * again with `restore` (GEL-287). */
+  provider?: string;
 };
+
+/** A provider's id as the API names it (`oidc_providers.id`). */
+const PROVIDER_ID = /^[a-z0-9_-]{1,32}$/;
 
 export const validateAuthSearch = (
   search: Record<string, unknown>,
@@ -129,6 +135,8 @@ export const validateAuthSearch = (
   if (typeof invitation === "string" && /^[A-Za-z0-9]{1,64}$/.test(invitation))
     out.invitation = invitation;
   if (isOidcError(search.oidc_error)) out.oidc_error = search.oidc_error;
+  if (typeof search.provider === "string" && PROVIDER_ID.test(search.provider))
+    out.provider = search.provider;
   return out;
 };
 

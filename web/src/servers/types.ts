@@ -131,6 +131,8 @@ export type Member = Pick<
   /** The end of the member's timeout (GEL-113), as on `Server`: sent to
    * moderators for everyone, to anyone else only on their own row. */
   timeout_until?: string | null;
+  /** The member deactivated their account (GEL-287); absent before v0.22. */
+  deactivated?: boolean;
 };
 
 /** The twelve colours a role can show (GEL-323). */

@@ -65,6 +65,18 @@ export const account = defineCatalog(
     "export.part.files": "Gesendete Dateien",
     "export.part.servers": "Eigene Server",
 
+    // Deactivating confirms with the texts of deleting (GEL-287).
+    "deactivate.title": "Konto deaktivieren",
+    "deactivate.hint":
+      "Verbirgt dein Konto, bis du dich wieder anmeldest. Nachrichten und Mitgliedschaften bleiben.",
+    "deactivate.owned.lead":
+      "Dir gehören noch diese Server. Übergib sie an ein anderes Mitglied oder lösche sie, bevor du dein Konto deaktivierst.",
+    "deactivate.confirm.title": "Konto deaktivieren?",
+    "deactivate.confirm.lead":
+      "Du wirst überall abgemeldet. Niemand kann dir schreiben oder dir eine Freundschaftsanfrage senden. Deine Nachrichten, Dateien und Mitgliedschaften bleiben. Melde dich wieder an, um dein Konto wiederherzustellen.",
+    "deactivate.submit": "Deaktivieren",
+    "deactivate.deactivating": "Deaktivieren…",
+
     "delete.title": "Konto löschen",
     "delete.hint":
       "Endgültig. Server, die dir gehören, übergibst oder löschst du vorher.",
@@ -145,6 +157,17 @@ export const account = defineCatalog(
     "export.part.messages": "Messages",
     "export.part.files": "Files I sent",
     "export.part.servers": "Servers I own",
+
+    "deactivate.title": "Deactivate account",
+    "deactivate.hint":
+      "Hides your account until you sign in again. Messages and memberships stay.",
+    "deactivate.owned.lead":
+      "You still own these servers. Hand them over to another member or delete them before you deactivate your account.",
+    "deactivate.confirm.title": "Deactivate your account?",
+    "deactivate.confirm.lead":
+      "You will be signed out everywhere. Nobody can message you or send you a friend request. Your messages, files and memberships stay. Sign in again to restore your account.",
+    "deactivate.submit": "Deactivate",
+    "deactivate.deactivating": "Deactivating…",
 
     "delete.title": "Delete account",
     "delete.hint":

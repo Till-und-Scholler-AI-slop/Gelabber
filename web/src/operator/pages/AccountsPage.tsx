@@ -33,6 +33,7 @@ import type { Account, AccountFilter, AccountStatus } from "../types.ts";
 const ACCOUNT_FILTERS = [
   "all",
   "disabled",
+  "deactivated",
   "unconfirmed",
   "due",
 ] as const satisfies readonly AccountFilter[];
@@ -42,6 +43,7 @@ const STATUS_TONE = {
   pending: "warning",
   unconfirmed: "warning",
   disabled: "danger",
+  deactivated: "neutral",
 } as const satisfies Record<AccountStatus, string>;
 
 export function AccountsPage({ q }: { q?: string }) {

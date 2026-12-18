@@ -9,6 +9,7 @@ import {
   needsFreshSignIn,
   needsReauth,
   REAUTH_WINDOW_MS,
+  reopensDeactivation,
   reopensDeletion,
   signInProvider,
   withPassword,
@@ -62,6 +63,7 @@ describe("the address after the feedback was read", () => {
         connected: "google",
         oidc_error: "failed",
         delete: 1,
+        deactivate: 1,
         set_password: 1,
         tab: 2,
       }),
@@ -78,6 +80,15 @@ describe("coming back to Konto löschen from a fresh sign-in", () => {
     expect(reopensDeletion({ delete: 2 })).toBe(false);
     expect(reopensDeletion({})).toBe(false);
     expect(reopensDeletion(undefined)).toBe(false);
+  });
+
+  it("opens Konto deaktivieren again the same way, apart from deleting (GEL-287)", () => {
+    expect(reopensDeactivation({ deactivate: 1 })).toBe(true);
+    expect(reopensDeactivation({ deactivate: 1, oidc_error: "failed" })).toBe(
+      false,
+    );
+    expect(reopensDeactivation({ delete: 1 })).toBe(false);
+    expect(reopensDeletion({ deactivate: 1 })).toBe(false);
   });
 });
 

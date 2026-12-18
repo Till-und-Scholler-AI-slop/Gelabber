@@ -1,7 +1,8 @@
 // Einstellungen → Sicherheit: the section "Anmeldung" with the password and
 // one row per sign-in provider (#518), "Angemeldete Geräte" with one row
 // per signed-in device and signing out all the others (GEL-139), and
-// "Kontodaten" with the data export and deleting the account (#519).
+// "Kontodaten" with the data export, deactivating the account (GEL-287) and
+// deleting it (#519).
 
 import {
   useMutation,
@@ -19,16 +20,15 @@ import {
 } from "react";
 
 import {
-  deleteAndLeave,
+  leaveAccount,
   onDeletionRefused,
   ownedServers,
   submitDeletion,
-  type DeleteConfirmation,
   type OwnedServer,
 } from "../account/deletion.ts";
 import { ExportRow } from "../account/ExportRow.tsx";
 import { UploadQuotaSection } from "../account/uploadQuota.tsx";
-import { ApiError } from "../api/client.ts";
+import { ApiError, type AccountEnd } from "../api/client.ts";
 import {
   apiErrorMessage,
   errorMessage,
@@ -52,10 +52,13 @@ import {
   setPassword,
   startOidc,
   useSession,
+  type AccountConfirmation,
 } from "../auth/session.ts";
 import {
+  DEACTIVATE_ACCOUNT_RETURN,
   DELETE_ACCOUNT_RETURN,
   twoFactorOn,
+  reopensDeactivation,
   reopensDeletion,
   oidcErrorRows,
   signInFeedback,
@@ -176,6 +179,7 @@ function useSignInFeedback(): SignInFeedback {
     "connected" in search ||
     "oidc_error" in search ||
     "delete" in search ||
+    "deactivate" in search ||
     "set_password" in search ||
     "set_up_authenticator" in search;
   useEffect(() => {
@@ -1305,7 +1309,8 @@ function failureMessage(error: unknown): string | null {
   return errorMessage("internal");
 }
 
-/** The section "Kontodaten": the data export and deleting the account. */
+/** The section "Kontodaten": the data export, deactivating the account and
+ * deleting it. */
 export function AccountDataSection({ userId }: { userId: string }) {
   const t = useT(account);
   return (
@@ -1318,31 +1323,60 @@ export function AccountDataSection({ userId }: { userId: string }) {
       </h3>
       <ul className="settings-action-list">
         <ExportRow userId={userId} />
-        <DeleteAccountRow userId={userId} />
+        <LeaveAccountRow userId={userId} end="deactivated" />
+        <LeaveAccountRow userId={userId} end="deleted" />
       </ul>
     </section>
   );
 }
 
-function DeleteAccountRow({ userId }: { userId: string }) {
+/**
+ * What tells deactivating the account until the next sign-in (GEL-287)
+ * apart from deleting it for good (#519): the texts, how loud the row's
+ * button is, and where "Mit … bestätigen" comes back to. Confirming, the
+ * servers in the way and leaving for the sign-in page are the same.
+ */
+const LEAVE = {
+  deactivated: {
+    texts: "deactivate",
+    submit: "deactivate.submit",
+    pending: "deactivate.deactivating",
+    exportHint: null,
+    row: "secondary",
+    returnTo: DEACTIVATE_ACCOUNT_RETURN,
+    reopens: reopensDeactivation,
+  },
+  deleted: {
+    texts: "delete",
+    submit: "delete.title",
+    pending: "delete.deleting",
+    exportHint: "delete.confirm.exportHint",
+    row: "danger-outline",
+    returnTo: DELETE_ACCOUNT_RETURN,
+    reopens: reopensDeletion,
+  },
+} as const satisfies Record<AccountEnd, unknown>;
+
+function LeaveAccountRow({ userId, end }: { userId: string; end: AccountEnd }) {
   const t = useT(account);
+  const leave = LEAVE[end];
   const search = useSearch({ strict: false });
   const methods = useSignInMethods(userId).data;
   const sessions = useSessions(userId).data;
   // Back from "Mit … bestätigen": the dialog is open again. The sign-in
-  // section's feedback hook takes `delete` out of the address.
-  const [open, setOpen] = useState(() => reopensDeletion(search));
+  // section's feedback hook takes the marker out of the address.
+  const [open, setOpen] = useState(() => leave.reopens(search));
   // Decided as the dialog opens, so it does not change while typing.
   const [confirmFirst, setConfirmFirst] = useState(false);
   return (
     <ActionRow
-      title={t("delete.title")}
-      hint={t("delete.hint")}
+      title={t(`${leave.texts}.title`)}
+      hint={t(`${leave.texts}.hint`)}
       status={null}
       action={(describedBy) => (
         <Button
           size="sm"
-          variant="danger-outline"
+          variant={leave.row}
           aria-describedby={describedBy}
           onClick={() => {
             // Only an account without a password confirms with a sign-in.
@@ -1353,12 +1387,13 @@ function DeleteAccountRow({ userId }: { userId: string }) {
             setOpen(true);
           }}
         >
-          {t("delete.title")}
+          {t(`${leave.texts}.title`)}
         </Button>
       )}
     >
-      <DeleteAccountDialog
+      <LeaveAccountDialog
         userId={userId}
+        end={end}
         open={open}
         confirmFirst={confirmFirst}
         onClose={() => setOpen(false)}
@@ -1368,15 +1403,16 @@ function DeleteAccountRow({ userId }: { userId: string }) {
 }
 
 /**
- * "Konto löschen". While the account owns servers (by the server list, or
- * by the API's `409 owns_servers`, which outranks it) the dialog lists them
- * with a way to their settings. Otherwise it asks for the password, or for
- * the address of an account without one; that path may first want a fresh
- * sign-in through the provider, asked for before anything is typed when
- * this device's sign-in is already too old (GEL-80).
+ * "Konto deaktivieren" and "Konto löschen". While the account owns servers
+ * (by the server list, or by the API's `409 owns_servers`, which outranks
+ * it) the dialog lists them with a way to their settings. Otherwise it asks
+ * for the password, or for the address of an account without one; that path
+ * may first want a fresh sign-in through the provider, asked for before
+ * anything is typed when this device's sign-in is already too old (GEL-80).
  */
-export function DeleteAccountDialog({
+export function LeaveAccountDialog({
   userId,
+  end,
   open,
   onClose,
   confirmFirst = false,
@@ -1384,6 +1420,7 @@ export function DeleteAccountDialog({
   initialReauth = false,
 }: {
   userId: string;
+  end: AccountEnd;
   open: boolean;
   onClose: () => void;
   /** The sign-in is too old: ask for a fresh one before the address. */
@@ -1407,10 +1444,18 @@ export function DeleteAccountDialog({
 
   const owned = refused ?? (listed.length > 0 ? listed : null);
   if (owned) {
-    return <OwnedServersDialog servers={owned} open={open} onClose={close} />;
+    return (
+      <OwnedServersDialog
+        end={end}
+        servers={owned}
+        open={open}
+        onClose={close}
+      />
+    );
   }
   return (
-    <ConfirmDeleteDialog
+    <ConfirmLeaveDialog
+      end={end}
       hasPassword={hasPassword}
       provider={provider}
       twoFactor={methods ? twoFactorOn(methods) : false}
@@ -1424,10 +1469,12 @@ export function DeleteAccountDialog({
 }
 
 function OwnedServersDialog({
+  end,
   servers,
   open,
   onClose,
 }: {
+  end: AccountEnd;
   servers: OwnedServer[];
   open: boolean;
   onClose: () => void;
@@ -1435,16 +1482,17 @@ function OwnedServersDialog({
   const t = useT(account);
   const tc = useT(common);
   const leadId = useId();
+  const { texts } = LEAVE[end];
   return (
     <Modal
       open={open}
       onClose={onClose}
-      title={t("delete.title")}
+      title={t(`${texts}.title`)}
       describedBy={leadId}
     >
       <div className="settings-form">
         <p id={leadId} className="settings-hint">
-          {t("delete.owned.lead")}
+          {t(`${texts}.owned.lead`)}
         </p>
         <ul className="settings-action-list">
           {servers.map((server) => (
@@ -1489,7 +1537,8 @@ function OwnedServerRow({ server }: { server: OwnedServer }) {
   );
 }
 
-function ConfirmDeleteDialog({
+function ConfirmLeaveDialog({
+  end,
   hasPassword,
   provider,
   twoFactor,
@@ -1499,6 +1548,7 @@ function ConfirmDeleteDialog({
   confirmFirst,
   initialReauth,
 }: {
+  end: AccountEnd;
   hasPassword: boolean;
   provider: AuthProvider | null;
   twoFactor: boolean;
@@ -1513,6 +1563,7 @@ function ConfirmDeleteDialog({
   const ts = useT(settings);
   const ta = useT(auth);
   const navigate = useNavigate();
+  const leave = LEAVE[end];
   const form = useRef<HTMLFormElement>(null);
   const leadId = useId();
   const [value, setValue] = useState("");
@@ -1532,8 +1583,8 @@ function ConfirmDeleteDialog({
   };
 
   const remove = useMutation({
-    mutationFn: (confirmation: DeleteConfirmation) =>
-      deleteAndLeave(confirmation, navigate),
+    mutationFn: (confirmation: AccountConfirmation) =>
+      leaveAccount(end, confirmation, navigate),
     onError: (error) =>
       onDeletionRefused(error, {
         owned: (servers) => {
@@ -1554,7 +1605,7 @@ function ConfirmDeleteDialog({
 
   const confirm = useMutation({
     mutationFn: (id: string) =>
-      startOidc(id, { purpose: "sign_in", redirect: DELETE_ACCOUNT_RETURN }),
+      startOidc(id, { purpose: "sign_in", redirect: leave.returnTo }),
     onError: fromError,
   });
 
@@ -1580,15 +1631,17 @@ function ConfirmDeleteDialog({
     <Modal
       open={open}
       onClose={close}
-      title={t("delete.confirm.title")}
+      title={t(`${leave.texts}.confirm.title`)}
       describedBy={leadId}
       dirty={value !== "" || code.value !== ""}
     >
       <form ref={form} onSubmit={onSubmit} noValidate className="settings-form">
         <p id={leadId} className="settings-hint">
-          {t("delete.confirm.lead")}
+          {t(`${leave.texts}.confirm.lead`)}
         </p>
-        <p className="settings-hint">{t("delete.confirm.exportHint")}</p>
+        {leave.exportHint ? (
+          <p className="settings-hint">{t(leave.exportHint)}</p>
+        ) : null}
         {confirming ? (
           // The address waits until after the fresh sign-in.
           <div
@@ -1652,9 +1705,9 @@ function ConfirmDeleteDialog({
               type="submit"
               variant="danger"
               pending={remove.isPending}
-              pendingLabel={t("delete.deleting")}
+              pendingLabel={t(leave.pending)}
             >
-              {t("delete.title")}
+              {t(leave.submit)}
             </Button>
           )}
         </div>

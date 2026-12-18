@@ -48,8 +48,8 @@ import {
   AccountDataSection,
   ChangePasswordDialog,
   ConnectProviderDialog,
-  DeleteAccountDialog,
   DevicesSection,
+  LeaveAccountDialog,
   OtherDeviceRow,
   OtherDevicesRow,
   SetPasswordDialog,
@@ -611,7 +611,7 @@ describe("Sicherheit → Kontodaten", () => {
     },
   });
 
-  it("titles the section, the export first, then Konto löschen", () => {
+  it("titles the section, the export first, then deactivating and deleting", () => {
     const html = data(NONE);
     expect(html).toMatch(
       /<h3 id="account-data-heading" class="settings-group-title">Kontodaten<\/h3>/,
@@ -619,7 +619,21 @@ describe("Sicherheit → Kontodaten", () => {
     const titles = [
       ...html.matchAll(/class="settings-action-row__title">([^<]+)/g),
     ].map((m) => m[1]);
-    expect(titles).toEqual(["Daten exportieren", "Konto löschen"]);
+    expect(titles).toEqual([
+      "Daten exportieren",
+      "Konto deaktivieren",
+      "Konto löschen",
+    ]);
+    const deactivate = row(html, "Konto deaktivieren");
+    expect(deactivate).toContain(
+      "Verbirgt dein Konto, bis du dich wieder anmeldest. Nachrichten und Mitgliedschaften bleiben.",
+    );
+    // Reversible, so not as loud as deleting.
+    expect(deactivate).not.toContain("ui-button--danger");
+    expect(button(deactivate)).toEqual({
+      label: "Konto deaktivieren",
+      disabled: false,
+    });
     const remove = row(html, "Konto löschen");
     expect(remove).toContain(
       "Endgültig. Server, die dir gehören, übergibst oder löschst du vorher.",
@@ -634,6 +648,13 @@ describe("Sicherheit → Kontodaten", () => {
     expect(data(NONE)).toContain("Konto endgültig löschen?");
     fixture.search = { delete: 1, oidc_error: "failed" };
     expect(data(NONE)).not.toContain("Konto endgültig löschen?");
+  });
+
+  it("opens Konto deaktivieren again after Mit Google bestätigen, and only it", () => {
+    fixture.search = { deactivate: 1 };
+    const html = data(NONE);
+    expect(html).toContain("Konto deaktivieren?");
+    expect(html).not.toContain("Konto endgültig löschen?");
   });
 
   it("offers a first export", () => {
@@ -705,6 +726,9 @@ describe("Sicherheit → Kontodaten", () => {
     );
     expect(button(exported).label).toBe("Request export");
     expect(button(row(html, "Delete account")).label).toBe("Delete account");
+    expect(row(html, "Deactivate account")).toContain(
+      "Hides your account until you sign in again. Messages and memberships stay.",
+    );
   });
 });
 
@@ -717,8 +741,9 @@ describe("the dialog Konto löschen", () => {
     initialOwned?: { id: string; name: string; member_count?: number }[],
   ) =>
     wrap(
-      <DeleteAccountDialog
+      <LeaveAccountDialog
         userId={USER}
+        end="deleted"
         open
         onClose={() => {}}
         initialOwned={initialOwned ?? null}
@@ -758,8 +783,9 @@ describe("the dialog Konto löschen", () => {
 
   it("offers a fresh sign-in through the provider after reauth_required", () => {
     const html = wrap(
-      <DeleteAccountDialog
+      <LeaveAccountDialog
         userId={USER}
+        end="deleted"
         open
         onClose={() => {}}
         initialReauth
@@ -774,8 +800,9 @@ describe("the dialog Konto löschen", () => {
 
   it("on an old sign-in asks for the fresh one before the address", () => {
     const html = wrap(
-      <DeleteAccountDialog
+      <LeaveAccountDialog
         userId={USER}
+        end="deleted"
         open
         onClose={() => {}}
         confirmFirst
@@ -790,8 +817,9 @@ describe("the dialog Konto löschen", () => {
     expect(html).not.toContain('type="submit"');
     // An account with a password confirms with it, however old the sign-in.
     const withPassword = wrap(
-      <DeleteAccountDialog
+      <LeaveAccountDialog
         userId={USER}
+        end="deleted"
         open
         onClose={() => {}}
         confirmFirst
@@ -827,5 +855,65 @@ describe("the dialog Konto löschen", () => {
     ]);
     expect(html).toContain(">Konto löschen</h2>");
     expect(row(html, "Werkstatt")).toContain("1 Mitglied");
+  });
+});
+
+describe("the dialog Konto deaktivieren (GEL-287)", () => {
+  const dialog = (
+    methods: SignInMethods,
+    initialOwned?: { id: string; name: string; member_count?: number }[],
+  ) =>
+    wrap(
+      <LeaveAccountDialog
+        userId={USER}
+        end="deactivated"
+        open
+        onClose={() => {}}
+        initialOwned={initialOwned ?? null}
+      />,
+      methods,
+    );
+
+  it("asks for the password and says what stays", () => {
+    const html = dialog({ password: true, providers: [] });
+    expect(html).toContain(">Konto deaktivieren?</h2>");
+    expect(html).toContain(
+      "Du wirst überall abgemeldet. Niemand kann dir schreiben oder dir eine Freundschaftsanfrage senden. Deine Nachrichten, Dateien und Mitgliedschaften bleiben. Melde dich wieder an, um dein Konto wiederherzustellen.",
+    );
+    // Nothing is deleted, so no export is suggested.
+    expect(html).not.toContain("Exportiere deine Daten vorher");
+    expect(html).toMatch(/for="delete_password"[^>]*>Passwort/);
+    expect(html).toMatch(/<button type="button"[^>]*>Abbrechen<\/button>/);
+    expect(html).toMatch(
+      /<button type="submit" class="ui-button ui-button--danger[^"]*"[^>]*>Deaktivieren<\/button>/,
+    );
+  });
+
+  it("asks an account without a password for its address", () => {
+    const html = dialog({ password: false, providers: [CONNECTED] });
+    expect(html).not.toContain('for="delete_password"');
+    expect(html).toMatch(/for="delete_email"[^>]*>E-Mail-Adresse/);
+    expect(html).toContain(
+      "Dein Konto hat kein Passwort. Gib zur Bestätigung seine E-Mail-Adresse ein.",
+    );
+  });
+
+  it("lists the servers in the way with its own lead", () => {
+    const html = dialog({ password: true, providers: [] }, [
+      { id: "s9", name: "Werkstatt", member_count: 3 },
+    ]);
+    expect(html).toContain(">Konto deaktivieren</h2>");
+    expect(html).toContain(
+      "Dir gehören noch diese Server. Übergib sie an ein anderes Mitglied oder lösche sie, bevor du dein Konto deaktivierst.",
+    );
+    expect(row(html, "Werkstatt")).toContain("3 Mitglieder");
+    expect(html).not.toContain('for="delete_password"');
+  });
+
+  it("speaks English with the interface", () => {
+    setLocale("en", { persist: false });
+    const html = dialog({ password: true, providers: [] });
+    expect(html).toContain(">Deactivate your account?</h2>");
+    expect(html).toMatch(/<button type="submit"[^>]*>Deactivate<\/button>/);
   });
 });

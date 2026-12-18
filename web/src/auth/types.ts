@@ -40,6 +40,8 @@ export type PublicProfile = ProfileCard & {
   username: string;
   avatar_url: string | null;
   created_at: string;
+  /** Its owner deactivated the account (GEL-287); absent before v0.22. */
+  deactivated?: boolean;
 };
 
 export type SessionResponse = {
@@ -134,6 +136,8 @@ export type OidcStartBody = {
   current_password?: string;
   /** A beta invitation's code, which admits a new account. */
   invitation?: string;
+  /** Restores a deactivated account by signing in (GEL-287). */
+  restore?: true;
 };
 
 /** `POST /api/auth/oidc/pending`: a first sign-in waiting for its name. */
