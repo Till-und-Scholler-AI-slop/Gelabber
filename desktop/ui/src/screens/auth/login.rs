@@ -32,6 +32,8 @@ pub struct State {
     /// The sign-in a deactivated account's refusal holds back while the
     /// page asks whether to restore it (GEL-287).
     restore: Option<Resubmit>,
+    /// The instance's accounts still signed in here (GEL-281), read once.
+    accounts: Option<crate::platform::accounts::Accounts>,
 }
 
 /// What "Konto wiederherstellen" sends again, with `restore`.
@@ -148,6 +150,10 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx, s: &mut State) {
     let reason = app.nav.location().query("reason");
     let ended = reason.and_then(session_end_notice);
     let pending = s.request.is_some();
+    let accounts = s
+        .accounts
+        .get_or_insert_with(|| crate::platform::accounts::load(&crate::app::origin(app.client)))
+        .clone();
 
     layout::frame(ui, app, "login", |ui, app| {
         if invited {
@@ -157,6 +163,7 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx, s: &mut State) {
             banner(ui, notice, false);
         }
         layout::heading(ui, auth::login_title());
+        signed_in_accounts(ui, &accounts);
         let register = with_query(
             "/register",
             &[("redirect", redirect.as_deref().unwrap_or(""))],
@@ -256,6 +263,26 @@ fn sign_in(app: &AppCtx, s: &mut State, restore: Restore) {
     s.request = Some(Pending::spawn(app.client, async move {
         http.login(&email, &password, restore).await
     }));
+}
+
+/// The accounts of this instance still signed in here (GEL-281), each a
+/// click away, then "oder" before the sign-in of another.
+fn signed_in_accounts(ui: &mut Ui, accounts: &crate::platform::accounts::Accounts) {
+    use gelabber_i18n::shell;
+    if accounts.is_empty() {
+        return;
+    }
+    layout::message_lead(ui, shell::accounts_signed_in());
+    for account in accounts.others(None) {
+        ui.add_space(space::S3);
+        let label = shell::accounts_continue_as(&account.name);
+        if ui.add(Button::new(&label).large().fill()).clicked() {
+            crate::app::change_account(ui.ctx(), crate::app::AccountChange::Switch(account.id));
+        }
+    }
+    ui.add_space(space::S5);
+    layout::divider(ui);
+    ui.add_space(space::S3);
 }
 
 /// `.auth-confirm-help`: what to do, the button that mails a new link
@@ -391,6 +418,8 @@ fn session_end_notice(reason: &str) -> Option<&'static str> {
         "disabled" => auth::login_account_disabled(),
         "deleted" => auth::login_account_deleted(),
         "deactivated" => auth::login_account_deactivated(),
+        // The desktop app's own: a waiting account's session ended (GEL-281).
+        "account_gone" => gelabber_i18n::shell::accounts_gone(),
         _ => return None,
     })
 }

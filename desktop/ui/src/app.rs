@@ -3,8 +3,11 @@
 //! navigation with a back stack, the page background, toasts, and dispatch
 //! to the screens.
 
+mod accounts;
 mod navigation;
 mod session;
+
+pub use accounts::{AccountChange, change_account, origin};
 
 pub use navigation::{Location, Nav, is_invite_redirect, safe_redirect, with_query};
 use session::{RETRY, mail_check};
@@ -85,6 +88,11 @@ pub struct GelabberApp {
     /// This run asked for the notice after an update ([`Self::show_whats_new`]).
     whats_new_asked: bool,
     username_prompt: screens::shell::username_prompt::State,
+    /// A switch to this waiting account (GEL-281) until its session is
+    /// known: none means the server no longer knows it.
+    switching: Option<uuid::Uuid>,
+    /// The account in use as last written to the instance's accounts.
+    recorded: Option<crate::platform::accounts::Account>,
     /// For [`Self::busy`]: the sign-in pages' artwork decodes per context.
     ctx: egui::Context,
 }
@@ -133,6 +141,8 @@ impl GelabberApp {
             account_locale: None,
             whats_new_asked: false,
             username_prompt: Default::default(),
+            switching: None,
+            recorded: None,
             ctx: ctx.clone(),
         }
     }
@@ -279,6 +289,7 @@ impl GelabberApp {
         let now = ctx.input(|i| i.time);
         crate::style::scroll_activity(&ctx);
         self.session.poll(now);
+        self.follow_accounts(&ctx);
         match poll(&mut self.mail_check) {
             // Unknown, not "no mail" (offline, server restarting): asked
             // again on the session's backoff; "Passwort vergessen?" waits.

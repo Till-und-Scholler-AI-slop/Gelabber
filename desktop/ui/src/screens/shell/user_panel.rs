@@ -4,6 +4,8 @@
 //! name opens the account popover (#570): the status card, then the
 //! presence modes (#590) and the account's entries as a menu. An update
 //! put off with "Später" stays there, with a dot on the avatar (GEL-270).
+//! The menu lists the instance's other signed-in accounts to switch to,
+//! and "Konto hinzufügen" (GEL-281).
 
 use egui::{Id, Rect, Ui, Vec2, pos2};
 use gelabber_client::{
@@ -13,8 +15,10 @@ use gelabber_i18n::shell;
 use uuid::Uuid;
 
 use super::common::{self, line, paint_mid};
-use crate::app::AppCtx;
+use crate::app::{AccountChange, AppCtx};
 use crate::icons::{self, Icon};
+use crate::images::Images;
+use crate::platform::accounts::{self, Account, Accounts};
 use crate::platform::update::{self, Notice, Offer, SetupAsk};
 use crate::text::{self, Block};
 use crate::theme::Theme;
@@ -34,6 +38,8 @@ struct StatusDraft {
     focus: bool,
     /// The mode whose durations show below its row (`asking`).
     asking: Option<PresenceMode>,
+    /// The instance's signed-in accounts, read when the card opens.
+    accounts: Option<Accounts>,
 }
 
 fn draft_id() -> Id {
@@ -209,6 +215,7 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx, rect: Rect, context: Option<Uuid>) {
         draft.saved = None;
         draft.focus = draft.open;
         draft.asking = None;
+        draft.accounts = None;
     }
 
     // Always Settings, in a call too: the call's own settings are in the
@@ -220,6 +227,12 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx, rect: Rect, context: Option<Uuid>) {
 
     if draft.open {
         let current = status_text.clone().unwrap_or_default();
+        let signed_in = draft
+            .accounts
+            .get_or_insert_with(|| accounts::load(&crate::app::origin(app.client)));
+        let me = app.client.with_state(|s| s.me().map(|m| m.id));
+        let others = signed_in.others(me).cloned().collect();
+        let full = !signed_in.can_add();
         account_popover(
             ui,
             app,
@@ -235,6 +248,8 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx, rect: Rect, context: Option<Uuid>) {
                 unread,
                 open,
                 update: waiting,
+                others,
+                full,
             },
         );
     }
@@ -281,8 +296,13 @@ enum MenuItem {
     InstallUpdate,
     /// An update from the release page, in the system browser.
     DownloadUpdate,
+    /// Another signed-in account of this instance (GEL-281).
+    Account(Uuid),
+    AddAccount,
     SwitchServer,
     SignOut,
+    /// While another account is signed in too.
+    SignOutAll,
 }
 
 impl MenuItem {
@@ -295,12 +315,15 @@ impl MenuItem {
 /// The account menu's entries, in the web's order (`AccountMenu`):
 /// "Profil bearbeiten", "Feedback geben" while the instance takes feedback,
 /// "Betrieb" for operators (`Some` with what is open there), the app's own
-/// update that waits and "Instanz wechseln …", and after a line
-/// "Abmelden". No "Einstellungen": the gear is beside the avatar.
+/// update that waits, under "Konto wechseln" the `others` signed in on this
+/// instance and "Konto hinzufügen", "Instanz wechseln …", and after a line
+/// "Abmelden", with others "Von allen Konten abmelden". No
+/// "Einstellungen": the gear is beside the avatar.
 fn menu_items(
     operator: Option<i64>,
     feedback: bool,
     update: Option<&Notice>,
+    others: &[Account],
 ) -> Vec<(MenuItem, String)> {
     let mut items = vec![(
         MenuItem::Profile,
@@ -329,12 +352,30 @@ fn menu_items(
         let label = gelabber_i18n::app::update_entry(action, &notice.version);
         items.push((item, label));
     }
+    for account in others {
+        items.push((MenuItem::Account(account.id), account_label(account)));
+    }
+    items.push((MenuItem::AddAccount, shell::accounts_add().to_owned()));
     items.push((
         MenuItem::SwitchServer,
         shell::user_panel_switch_server().to_owned(),
     ));
     items.push((MenuItem::SignOut, shell::user_panel_sign_out().to_owned()));
+    if !others.is_empty() {
+        items.push((
+            MenuItem::SignOutAll,
+            shell::accounts_sign_out_all().to_owned(),
+        ));
+    }
     items
+}
+
+/// An account's entry as read out: "Jonas, @jonas".
+fn account_label(account: &Account) -> String {
+    match &account.username {
+        Some(username) => format!("{}, @{username}", account.name),
+        None => account.name.clone(),
+    }
 }
 
 fn item_id(item: MenuItem) -> Id {
@@ -362,6 +403,10 @@ struct Entries {
     open: i64,
     /// An update that waits for a click ([`update::SetupView::waiting`]).
     update: Option<Notice>,
+    /// The other signed-in accounts of this instance, as listed.
+    others: Vec<Account>,
+    /// [`accounts::MAX`] signed in: "Konto hinzufügen" waits.
+    full: bool,
 }
 
 /// `hr.shell-menu-separator`: 4px above and below a 1px line, 6px in.
@@ -373,6 +418,7 @@ const MENU_GAP: f32 = 2.0;
 /// The account's entries under the status card; returns the one chosen.
 fn account_menu(
     ui: &mut Ui,
+    images: &Images,
     left: f32,
     top: f32,
     width: f32,
@@ -399,13 +445,22 @@ fn account_menu(
     let mut y = top;
     separator(ui, y);
     y += SEPARATOR_H + MENU_GAP;
-    let last = items.len() - 1;
-    for (i, (action, label)) in items.iter().enumerate() {
-        if i == last {
+    let mut headed = false;
+    for (action, label) in items {
+        if *action == MenuItem::SignOut {
             separator(ui, y);
             y += SEPARATOR_H + MENU_GAP;
         }
+        if matches!(action, MenuItem::Account(_)) && !headed {
+            headed = true;
+            y = menu_heading(ui, left, y, width, shell::accounts_switch());
+        }
         let item = Rect::from_min_size(pos2(left, y), Vec2::new(width, ITEM_H));
+        if *action == MenuItem::AddAccount && entries.full {
+            add_account_full(ui, item, label);
+            y += ITEM_H + MENU_GAP;
+            continue;
+        }
         let response = common::click(ui, item, item_id(*action));
         let dotted = match action {
             MenuItem::Feedback => entries.unread,
@@ -428,13 +483,22 @@ fn account_menu(
             common::fill(ui.painter(), item, theme.radius.sm, c.hover);
         }
         common::focus_visible(ui, &response, item, theme.radius.sm);
-        let color = if *action == MenuItem::SignOut {
+        let color = if matches!(action, MenuItem::SignOut | MenuItem::SignOutAll) {
             c.danger
         } else {
             c.text
         };
-        let block = Block::single(ui, label, text::UI, color);
-        paint_mid(ui.painter(), &block, item.left() + 10.0, item.center().y);
+        match action {
+            MenuItem::Account(id) => {
+                if let Some(account) = entries.others.iter().find(|a| a.id == *id) {
+                    account_row(ui, images, item, account, response.hovered());
+                }
+            }
+            _ => {
+                let block = Block::single(ui, label, text::UI, color);
+                paint_mid(ui.painter(), &block, item.left() + 10.0, item.center().y);
+            }
+        }
         if action.opens_browser() {
             let right = item.right() - 10.0;
             external::mark(ui.painter(), &response, right, item.center().y, c.muted);
@@ -458,6 +522,78 @@ fn account_menu(
         y += ITEM_H + MENU_GAP;
     }
     picked
+}
+
+/// A heading over rows of the menu in caps, like "Anwesenheit": a label
+/// that is no entry. Returns where the rows under it start.
+fn menu_heading(ui: &Ui, left: f32, top: f32, width: f32, label: &str) -> f32 {
+    let c = Theme::of(ui.ctx()).c;
+    let heading = Rect::from_min_size(pos2(left, top), Vec2::new(width, mode_heading_height()));
+    let response = ui.interact(
+        heading,
+        Id::unique(("user-menu-heading", label)),
+        egui::Sense::hover(),
+    );
+    crate::widgets::announce(&response, egui::Role::Label, label);
+    Block::single(ui, &label.to_uppercase(), text::CAPS, c.muted)
+        .paint(ui.painter(), pos2(left + 10.0, top + 6.0));
+    heading.bottom()
+}
+
+/// Another account's entry: its avatar, its name and its @username, muted.
+fn account_row(ui: &Ui, images: &Images, item: Rect, account: &Account, hovered: bool) {
+    let theme = Theme::of(ui.ctx());
+    let c = theme.c;
+    let avatar = Rect::from_center_size(
+        pos2(item.left() + 10.0 + 10.0, item.center().y),
+        Vec2::splat(20.0),
+    );
+    let under = if hovered { c.hover } else { c.elevated };
+    common::avatar(
+        ui,
+        images,
+        avatar,
+        &account.name,
+        account.avatar_url.as_deref(),
+        8.0,
+        1.0,
+        under,
+    );
+    let x = item.left() + MODE_TEXT_X - 6.0;
+    let max = item.right() - 10.0 - x;
+    let name = line(ui, &account.name, text::UI, c.text, max);
+    paint_mid(ui.painter(), &name, x, item.center().y);
+    if let Some(username) = &account.username {
+        let x = x + name.width() + 6.0;
+        let handle = line(
+            ui,
+            &format!("@{username}"),
+            text::UI,
+            c.muted,
+            item.right() - 10.0 - x,
+        );
+        paint_mid(ui.painter(), &handle, x, item.center().y);
+    }
+}
+
+/// "Konto hinzufügen" with [`accounts::MAX`] signed in: no entry to take,
+/// and why at its end.
+fn add_account_full(ui: &Ui, item: Rect, label: &str) {
+    let c = Theme::of(ui.ctx()).c;
+    let hint = shell::accounts_full();
+    let response = ui
+        .interact(item, item_id(MenuItem::AddAccount), egui::Sense::hover())
+        .on_hover_text(hint);
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::MenuItem, false, label));
+    let block = Block::single(ui, label, text::UI, c.muted);
+    paint_mid(ui.painter(), &block, item.left() + 10.0, item.center().y);
+    let hint = Block::single(ui, hint, text::META, c.muted);
+    paint_mid(
+        ui.painter(),
+        &hint,
+        item.right() - 10.0 - hint.width(),
+        item.center().y,
+    );
 }
 
 /// A row of the presence modes (`PresenceModeMenu`): a mode, or one of the
@@ -606,17 +742,7 @@ fn mode_menu(
     let c = theme.c;
     let mut chosen = None;
     // The heading names the modes and is no entry: no focus, no arrow stop.
-    let label = shell::presence_mode_label();
-    let heading = Rect::from_min_size(pos2(left, top), Vec2::new(width, mode_heading_height()));
-    let response = ui.interact(
-        heading,
-        Id::unique("user-presence-heading"),
-        egui::Sense::hover(),
-    );
-    crate::widgets::announce(&response, egui::Role::Label, label);
-    Block::single(ui, &label.to_uppercase(), text::CAPS, c.muted)
-        .paint(ui.painter(), pos2(left + 10.0, top + 6.0));
-    let mut y = heading.bottom();
+    let mut y = menu_heading(ui, left, top, width, shell::presence_mode_label());
     for mode in PresenceMode::ALL {
         let open = asking == Some(mode);
         let height = mode_row_height(ui, width, mode, open);
@@ -732,9 +858,15 @@ fn mode_end(until: chrono::DateTime<chrono::Utc>) -> String {
     }
 }
 
-/// The height of [`account_menu`] for `count` entries.
-fn menu_height(count: usize) -> f32 {
-    2.0 * SEPARATOR_H + count as f32 * ITEM_H + (count + 1) as f32 * MENU_GAP
+/// The height of [`account_menu`] for `items`.
+fn menu_height(items: &[(MenuItem, String)]) -> f32 {
+    let count = items.len();
+    let heading = if items.iter().any(|(i, _)| matches!(i, MenuItem::Account(_))) {
+        mode_heading_height()
+    } else {
+        0.0
+    };
+    2.0 * SEPARATOR_H + count as f32 * ITEM_H + (count + 1) as f32 * MENU_GAP + heading
 }
 
 /// The popover's keys (`moveInAccount`): ↓ from the status field to the
@@ -793,8 +925,14 @@ fn pick(ui: &Ui, app: &mut AppCtx, item: MenuItem, update: Option<&Notice>) {
         MenuItem::Operator => {
             super::operator::open_in_browser(ui.ctx(), app, &super::operator::web_path(None))
         }
+        MenuItem::Account(id) => switch(ui.ctx(), app, AccountChange::Switch(id)),
+        MenuItem::AddAccount => switch(ui.ctx(), app, AccountChange::Add),
         MenuItem::SwitchServer => crate::setup::switch_server(ui.ctx()),
         MenuItem::SignOut => log_out(ui.ctx(), app),
+        MenuItem::SignOutAll => {
+            let lost = losses(ui.ctx(), app, true);
+            super::overlays::ask(ui.ctx(), super::overlays::Question::sign_out_all(&lost));
+        }
         MenuItem::Feedback => {
             // The popover closes, and the avatar takes the focus back from
             // the dialog (UserPanel.tsx).
@@ -807,7 +945,7 @@ fn pick(ui: &Ui, app: &mut AppCtx, item: MenuItem, update: Option<&Notice>) {
 /// `logOut` (components/logout.tsx): asks first, with what would be lost.
 /// "Auf diesem Gerät nicht mehr fragen" skips only a question about nothing.
 pub fn log_out(ctx: &egui::Context, app: &mut AppCtx) {
-    let lost = losses(ctx, app);
+    let lost = losses(ctx, app, true);
     if lost.is_empty() && crate::screens::settings::prefs::get(ctx).sign_out_unasked {
         sign_out(app);
     } else {
@@ -815,10 +953,26 @@ pub fn log_out(ctx: &egui::Context, app: &mut AppCtx) {
     }
 }
 
-/// What signing out now would end or lose. A text still in a composer is
-/// not among it, unlike on the web: this app keeps it for the account's
-/// next sign-in here (platform/state.rs).
-fn losses(ctx: &egui::Context, app: &AppCtx) -> Vec<&'static str> {
+/// Another account, or the sign-in of one more (GEL-281): asks first only
+/// when that ends a call or an open edit. Drafts and unsent messages stay
+/// with their account for its next turn (platform/state.rs).
+fn switch(ctx: &egui::Context, app: &mut AppCtx, change: AccountChange) {
+    let lost = losses(ctx, app, false);
+    if lost.is_empty() {
+        crate::app::change_account(ctx, change);
+    } else {
+        super::overlays::ask(
+            ctx,
+            super::overlays::Question::switch_account(change, &lost),
+        );
+    }
+}
+
+/// What signing out now would end or lose, with `unsent` the messages not
+/// sent yet. A text still in a composer is not among it, unlike on the
+/// web: this app keeps it for the account's next sign-in here
+/// (platform/state.rs).
+fn losses(ctx: &egui::Context, app: &AppCtx, unsent: bool) -> Vec<&'static str> {
     use gelabber_call::CallStatus;
     let in_call = matches!(
         app.call.state().status,
@@ -827,7 +981,7 @@ fn losses(ctx: &egui::Context, app: &AppCtx) -> Vec<&'static str> {
     [
         (in_call, shell::logout_ends_call()),
         (
-            app.client.with_state(|s| s.has_unsent()),
+            unsent && app.client.with_state(|s| s.has_unsent()),
             shell::logout_loses_unsent(),
         ),
         (
@@ -840,12 +994,31 @@ fn losses(ctx: &egui::Context, app: &AppCtx) -> Vec<&'static str> {
     .collect()
 }
 
-/// Signed out at once like the web, then the server is told.
+/// Signed out at once like the web, then the server is told. Other
+/// accounts of the instance stay signed in, listed on the sign-in page.
 pub fn sign_out(app: &mut AppCtx) {
     app.call.leave();
     app.client.logout();
     app.session.adopt(&serde_json::Value::Null);
     app.nav.navigate("/login");
+}
+
+/// "Von allen Konten abmelden" (GEL-281): the waiting accounts' sessions
+/// end on the server too, then this one's as [`sign_out`] does.
+pub fn sign_out_all(app: &mut AppCtx) {
+    let origin = crate::app::origin(app.client);
+    let current = app.client.with_state(|s| s.me().map(|m| m.id));
+    let others: Vec<Uuid> = accounts::load(&origin)
+        .others(current)
+        .map(|a| a.id)
+        .collect();
+    let cookies = others
+        .iter()
+        .filter_map(|id| accounts::unpark(&origin, *id))
+        .collect();
+    app.client.sign_out_sessions(cookies);
+    accounts::update(&origin, |a| a.keep_only(current));
+    sign_out(app);
 }
 
 /// The account popover, 320px above the name: who you are and the status
@@ -894,10 +1067,16 @@ fn account_popover(
         app.session.operator().then_some(entries.open),
         entries.feedback,
         entries.update.as_ref(),
+        &entries.others,
     );
     let durations = mode_durations(app.client.http().server_version().as_deref());
     let mut ids = mode_ids(draft.asking, durations);
-    ids.extend(items.iter().map(|(item, _)| item_id(*item)));
+    ids.extend(
+        items
+            .iter()
+            .filter(|(item, _)| !(entries.full && *item == MenuItem::AddAccount))
+            .map(|(item, _)| item_id(*item)),
+    );
     account_keys(ui, &ids, field_id);
     let out = Popover::new("user-status", anchor)
         .min_width(320.0)
@@ -913,7 +1092,7 @@ fn account_popover(
             let card_h = 4.0 + 44.8 + 12.0 + 17.55 + 6.0 + 37.0 + status_h + 4.0;
             // `.user-account`: 4px between the card and the menu.
             let modes_h = modes_height(ui, width, draft.asking, durations);
-            let height = card_h + 4.0 + modes_h + menu_height(items.len());
+            let height = card_h + 4.0 + modes_h + menu_height(&items);
             let (card, _) = ui.allocate_exact_size(Vec2::new(width, height), egui::Sense::hover());
             let left = card.left() + 4.0;
             let inner_w = width - 8.0;
@@ -995,7 +1174,15 @@ fn account_popover(
                 draft.asking,
                 durations,
             );
-            let picked = account_menu(ui, card.left(), menu_top + modes_h, width, &items, &entries);
+            let picked = account_menu(
+                ui,
+                app.images,
+                card.left(),
+                menu_top + modes_h,
+                width,
+                &items,
+                &entries,
+            );
             (save, chosen, picked)
         });
     match out {
@@ -1298,6 +1485,218 @@ mod tests {
         }
     }
 
+    // ------------------------------------------------ accounts (GEL-281)
+
+    const JONAS: &str = "00000000-0000-4000-8000-000000000042";
+
+    fn jonas() -> serde_json::Value {
+        let mut user = crate::app::testkit::lena();
+        user["id"] = JONAS.into();
+        user["name"] = "Jonas".into();
+        user["email"] = "jonas@example.test".into();
+        user["username"] = "jonas".into();
+        user
+    }
+
+    fn jonas_account() -> super::Account {
+        super::Account::of(&jonas()).unwrap()
+    }
+
+    /// The stand-in API for several accounts: the session cookie says who
+    /// asks, "jonas" for Jonas, "gone" for a session the server ended,
+    /// Lena's otherwise. A sign-in makes Jonas's session.
+    fn accounts_api() -> FakeApi {
+        use crate::app::testkit::{account, sent_session};
+        FakeApi::start(true, |method, path, _| {
+            match (method, path, sent_session().as_deref()) {
+                ("POST", "/auth/login", None) => Some(
+                    Reply::json(serde_json::json!({
+                        "user": jonas(), "csrf_token": "csrf", "operator": false
+                    }))
+                    .header("set-cookie", "gelabber_session=jonas; Path=/"),
+                ),
+                (_, _, Some("jonas")) => account(&jonas(), method, path),
+                ("GET", "/auth/session", Some("gone")) => Some(Reply::json(
+                    serde_json::json!({"user": null, "csrf_token": "csrf"}),
+                )),
+                _ => None,
+            }
+        })
+    }
+
+    /// Lena signed in, Jonas waiting with the session `cookie`.
+    fn jonas_waiting(api: &FakeApi, cookie: &str) -> App<'static> {
+        use crate::platform::accounts;
+        accounts::update(&api.origin, |a| a.signed_in(jonas_account()));
+        accounts::park(&api.origin, jonas_account().id, cookie);
+        let client = gelabber_client::Client::new(&api.origin).unwrap();
+        client.http().restore_session_cookie("lena");
+        crate::app::testkit::launcher_with(api, client, "/")
+    }
+
+    const SWITCH_ASKS: &str = "Konto wechseln?";
+
+    /// The other account with its @username under "Konto wechseln", then
+    /// "Konto hinzufügen"; with two "Von allen Konten abmelden" too.
+    #[test]
+    fn the_menu_lists_the_other_accounts_and_add_account() {
+        let _config = TempConfig::new("accounts-menu");
+        let api = accounts_api();
+        let mut harness = jonas_waiting(&api, "jonas");
+        open_menu(&mut harness);
+        assert_eq!(
+            entries(&harness),
+            [
+                "Profil bearbeiten",
+                "Jonas, @jonas",
+                "Konto hinzufügen",
+                "Instanz wechseln …",
+                "Abmelden",
+                "Von allen Konten abmelden"
+            ]
+        );
+        assert!(
+            harness
+                .query_by_role_and_label(Role::Label, "Konto wechseln")
+                .is_some()
+        );
+    }
+
+    /// In a call, switching says so first; "Abbrechen" stays. Confirmed,
+    /// Jonas is in use without a password, and Lena waits in his menu.
+    #[test]
+    fn switching_in_a_call_asks_first() {
+        use crate::platform::{accounts, session};
+        let _config = TempConfig::new("accounts-switch-call");
+        let api = accounts_api();
+        let mut harness = jonas_waiting(&api, "jonas");
+        open_menu(&mut harness);
+        let call = harness.state_mut().app().unwrap().call().clone();
+        call.set_state(gelabber_call::CallState {
+            status: gelabber_call::CallStatus::Connected,
+            server: Some(uuid::Uuid::from_u128(1)),
+            channel: Some(uuid::Uuid::from_u128(2)),
+            ..Default::default()
+        });
+        click_role(&mut harness, Role::MenuItem, "Jonas, @jonas");
+        wait_for_label(&mut harness, SWITCH_ASKS);
+        assert!(
+            harness
+                .query_by_label("Du verlässt dabei den Sprachkanal.")
+                .is_some()
+        );
+        click_last(&mut harness, Role::Button, "Abbrechen");
+        wait_for(&mut harness, "the question to go", |h| {
+            h.query_by_label(SWITCH_ASKS).is_none()
+        });
+        let client = harness.state_mut().app().unwrap().client().clone();
+        assert_eq!(client.http().session_cookie().as_deref(), Some("lena"));
+
+        open_menu(&mut harness);
+        click_role(&mut harness, Role::MenuItem, "Jonas, @jonas");
+        wait_for_label(&mut harness, SWITCH_ASKS);
+        click_last(&mut harness, Role::Button, "Wechseln");
+        wait_for(&mut harness, "Jonas in the user panel", |h| {
+            account_button(h, "Jonas").is_some()
+        });
+        assert!(!api.saw("POST /auth/logout"), "Lena stays signed in");
+        assert!(!api.saw("POST /auth/login"), "no password");
+        // Jonas's cookie is the instance's now, Lena's waits.
+        assert_eq!(session::stored(&api.origin).as_deref(), Some("jonas"));
+        let lena = crate::app::testkit::LENA.parse().unwrap();
+        assert_eq!(
+            session::stored(&accounts::parked_key(&api.origin, lena)).as_deref(),
+            Some("lena")
+        );
+        open_account(&mut harness, "Jonas");
+        assert!(harness.query_by_label("Lena, @lena").is_some());
+    }
+
+    /// A waiting account whose session the server ended: the sign-in page
+    /// says so and it leaves the list; Lena is a click away.
+    #[test]
+    fn a_switch_to_an_ended_session_says_so() {
+        let _config = TempConfig::new("accounts-gone");
+        let api = accounts_api();
+        let mut harness = jonas_waiting(&api, "gone");
+        open_menu(&mut harness);
+        click_role(&mut harness, Role::MenuItem, "Jonas, @jonas");
+        wait_for_label(&mut harness, "Das Konto ist nicht mehr angemeldet.");
+        assert!(
+            crate::platform::accounts::load(&api.origin)
+                .get(jonas_account().id)
+                .is_none()
+        );
+        click_role(&mut harness, Role::Button, "Weiter als Lena");
+        wait_for(&mut harness, "Lena in the user panel", |h| {
+            account_button(h, "Lena").is_some()
+        });
+    }
+
+    /// "Konto hinzufügen" opens the sign-in with Lena waiting; the sign-in
+    /// sends no cookie, so her session stays, and Jonas joins the list.
+    /// "Von allen Konten abmelden" then ends both sessions.
+    #[test]
+    fn adding_an_account_keeps_the_one_in_use() {
+        use crate::screens::auth::tests::type_into;
+        let _config = TempConfig::new("accounts-add");
+        let api = accounts_api();
+        let client = gelabber_client::Client::new(&api.origin).unwrap();
+        client.http().restore_session_cookie("lena");
+        let mut harness = crate::app::testkit::launcher_with(&api, client, "/");
+        open_menu(&mut harness);
+        click_role(&mut harness, Role::MenuItem, "Konto hinzufügen");
+        wait_for_label(&mut harness, "Angemeldete Konten");
+        assert!(harness.query_by_label("Weiter als Lena").is_some());
+        type_into(&mut harness, "E-Mail-Adresse", "jonas@example.test");
+        type_into(&mut harness, "Passwort", "parity-pass-123");
+        click_last(&mut harness, Role::Button, "Anmelden");
+        wait_for(&mut harness, "Jonas in the user panel", |h| {
+            account_button(h, "Jonas").is_some()
+        });
+        assert!(!api.saw("POST /auth/logout"));
+        open_account(&mut harness, "Jonas");
+        click_role(&mut harness, Role::MenuItem, "Von allen Konten abmelden");
+        wait_for_label(&mut harness, "Von allen Konten abmelden?");
+        click_last(&mut harness, Role::Button, "Alle abmelden");
+        wait_for(&mut harness, "both sign-outs", |_| {
+            api.seen
+                .lock()
+                .iter()
+                .filter(|r| *r == "POST /auth/logout")
+                .count()
+                == 2
+        });
+        wait_for_label(&mut harness, "Anmelden");
+        assert!(harness.query_by_label("Angemeldete Konten").is_none());
+    }
+
+    /// Five signed in: "Konto hinzufügen" says why it waits.
+    #[test]
+    fn five_accounts_leave_no_room() {
+        use crate::platform::accounts;
+        let _config = TempConfig::new("accounts-full");
+        let api = accounts_api();
+        for n in 1..=4u128 {
+            accounts::update(&api.origin, |a| {
+                a.signed_in(super::Account {
+                    id: uuid::Uuid::from_u128(n),
+                    name: format!("Konto {n}"),
+                    username: None,
+                    avatar_url: None,
+                })
+            });
+        }
+        let mut harness = launcher(&api, "/");
+        open_menu(&mut harness);
+        let add = harness.get_by_role_and_label(Role::MenuItem, "Konto hinzufügen");
+        assert!(add.accesskit_node().is_disabled());
+        assert!(crate::screens::auth::tests::painted(
+            &harness,
+            "Höchstens 5 Konten"
+        ));
+    }
+
     /// The stand-in API with Lena's workspace, Lena an operator or not.
     fn operator_api(operator: bool) -> FakeApi {
         feedback_api(operator, false)
@@ -1318,29 +1717,53 @@ mod tests {
 
     /// The entries in the web's order (`AccountMenu`): "Profil bearbeiten",
     /// "Feedback geben" while the instance takes feedback, "Betrieb" for
-    /// operators, the app's own "Instanz wechseln …", then "Abmelden". No
-    /// "Einstellungen": the gear is beside the avatar.
+    /// operators, the other accounts and "Konto hinzufügen" (GEL-281), the
+    /// app's own "Instanz wechseln …", then "Abmelden", with other accounts
+    /// "Von allen Konten abmelden". No "Einstellungen": the gear is beside
+    /// the avatar.
     #[test]
     fn the_menu_keeps_the_web_order() {
         use super::MenuItem::*;
-        let order = |operator: bool, feedback| -> Vec<super::MenuItem> {
-            super::menu_items(operator.then_some(0), feedback, None)
+        let order = |operator: bool, feedback, others: &[super::Account]| {
+            super::menu_items(operator.then_some(0), feedback, None, others)
                 .into_iter()
                 .map(|(item, _)| item)
-                .collect()
+                .collect::<Vec<_>>()
         };
-        assert_eq!(order(false, false), [Profile, SwitchServer, SignOut]);
         assert_eq!(
-            order(false, true),
-            [Profile, Feedback, SwitchServer, SignOut]
+            order(false, false, &[]),
+            [Profile, AddAccount, SwitchServer, SignOut]
         );
         assert_eq!(
-            order(true, false),
-            [Profile, Operator, SwitchServer, SignOut]
+            order(false, true, &[]),
+            [Profile, Feedback, AddAccount, SwitchServer, SignOut]
         );
         assert_eq!(
-            order(true, true),
-            [Profile, Feedback, Operator, SwitchServer, SignOut]
+            order(true, false, &[]),
+            [Profile, Operator, AddAccount, SwitchServer, SignOut]
+        );
+        assert_eq!(
+            order(true, true, &[]),
+            [
+                Profile,
+                Feedback,
+                Operator,
+                AddAccount,
+                SwitchServer,
+                SignOut
+            ]
+        );
+        let jonas = jonas_account();
+        assert_eq!(
+            order(false, false, std::slice::from_ref(&jonas)),
+            [
+                Profile,
+                Account(jonas.id),
+                AddAccount,
+                SwitchServer,
+                SignOut,
+                SignOutAll
+            ]
         );
     }
 
@@ -1350,7 +1773,7 @@ mod tests {
     fn betrieb_counts_what_is_open() {
         let _locale = gelabber_i18n::on_this_thread(gelabber_i18n::Locale::De);
         let label = |open| {
-            super::menu_items(Some(open), false, None)
+            super::menu_items(Some(open), false, None, &[])
                 .into_iter()
                 .find(|(item, _)| *item == super::MenuItem::Operator)
                 .map(|(_, label)| label)
@@ -1394,6 +1817,7 @@ mod tests {
             [
                 "Profil bearbeiten",
                 "Betrieb (3 offen)",
+                "Konto hinzufügen",
                 "Instanz wechseln …",
                 "Abmelden"
             ]
@@ -1463,6 +1887,7 @@ mod tests {
                 "Profil bearbeiten",
                 "Feedback geben",
                 "Betrieb",
+                "Konto hinzufügen",
                 "Instanz wechseln …",
                 "Abmelden"
             ]
@@ -1529,7 +1954,7 @@ mod tests {
             ),
             (egui::Key::ArrowDown, invisible),
             (egui::Key::ArrowDown, super::item_id(Profile)),
-            (egui::Key::ArrowDown, super::item_id(SwitchServer)),
+            (egui::Key::ArrowDown, super::item_id(AddAccount)),
         ] {
             harness.key_press(key);
             harness.run_steps(3);
@@ -1774,6 +2199,7 @@ mod tests {
             [
                 "Profil bearbeiten",
                 "Betrieb",
+                "Konto hinzufügen",
                 "Instanz wechseln …",
                 "Abmelden"
             ]
@@ -1836,6 +2262,7 @@ mod tests {
             [
                 "Profil bearbeiten",
                 "Update installieren (0.99.0)",
+                "Konto hinzufügen",
                 "Instanz wechseln …",
                 "Abmelden"
             ]
@@ -1874,7 +2301,12 @@ mod tests {
             open_menu(&mut harness);
             assert_eq!(
                 entries(&harness),
-                ["Profil bearbeiten", "Instanz wechseln …", "Abmelden"]
+                [
+                    "Profil bearbeiten",
+                    "Konto hinzufügen",
+                    "Instanz wechseln …",
+                    "Abmelden"
+                ]
             );
             harness.key_press(egui::Key::Escape);
             harness.run_steps(3);

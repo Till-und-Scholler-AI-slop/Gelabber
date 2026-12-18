@@ -2432,3 +2432,32 @@ fn a_failed_mentions_read_keeps_the_entries() {
     });
     assert_eq!(client.with_state(|s| s.mentions.entries.len()), 1);
 }
+
+/// GEL-281: another signed-in account takes over without a word to the
+/// server: the jar holds its cookie, the last account's data is gone and
+/// the session waits for its check; with none, the sign-in of one more
+/// starts from an empty jar, so it ends no session of the others.
+#[test]
+fn another_account_takes_over_the_jar_and_nothing_else() {
+    let (origin, seen) = broken_server();
+    let client = Client::new(&origin).unwrap();
+    client.http().restore_session_cookie("first");
+    signed_in(&client, Uuid::from_u128(5));
+    let epoch = client.with_state(|s| s.epoch());
+
+    client.use_session(Some("second"));
+    assert_eq!(client.http().session_cookie().as_deref(), Some("second"));
+    client.with_state(|s| {
+        assert_eq!(s.session, Session::Unknown);
+        assert!(s.me().is_none());
+        assert!(
+            s.epoch() > epoch,
+            "answers for the last account are dropped"
+        );
+    });
+
+    client.use_session(None);
+    assert_eq!(client.http().session_cookie(), None);
+    assert_eq!(client.with_state(|s| s.session.clone()), Session::Anonymous);
+    assert!(seen.lock().is_empty(), "the server is not asked");
+}
