@@ -524,7 +524,7 @@ v0.14 servers in v0.16.
 `MessageRow.tsx:454-503`, `chat.css:910-962`.
 - Replaces the body in the group head: form column gap 6, margin-top 4.
 - Textarea: width 100%, `field-sizing: content` (NOT only under `pointer: coarse` — this one sizes on desktop too, `chat.css:921-937`), min-height 3.5em = **50.75px**, max-height 50% of the window height (**400 @800**, **450 @900**), then scrolls; no resize, padding 8 10, border 1px `--lr-accent`, radius 7, bg `--lr-panel`, text colour, 14.5px/1.5 (21.75 per line). Height = max(50.75, lines*21.75 + 16 + 2): 1 line → 50.75, 2 lines → 61.5, 3 lines → 83.25. (`rows={2}` only matters in engines without field-sizing, e.g. Firefox/WebKitGTK: fixed 61.5. Match Chromium.) Content shown with `@Name` instead of `<@id>`.
-- Mention suggestions list above it (§21.6).
+- Mention and emoji suggestions above it (§21.6).
 - Error line `.lr-field-error` 12px danger.
 - Actions row: flex wrap, align center, gap 4 6, 12px muted: "Esc bricht ab · Enter speichert" (margin-right auto), "Abbrechen" (padding 4 10, radius 5, 600, text colour, hover `--lr-hover`), "Speichern" (accent bg, accent-ink; disabled opacity .5).
 - Enter saves, Shift+Enter newline, Esc cancels.
@@ -552,7 +552,7 @@ Emoji inside messages render at the surrounding font size (14.5px body, 13px in 
    1. Reply bar (§21.4)
    2. Drop hint "Loslassen zum Anhängen" (padding 10 14 0, 13px/600, accent-text) while dragging files
    3. Pending attachments (§21.5)
-   4. Mention suggestions (§21.6)
+   4. Mention and emoji suggestions (§21.6)
    5. Row `.lr-composer-row`
 3. Status line (§21.7)
 4. File error `p` (padding 4 6 0, 12px danger)
@@ -585,13 +585,15 @@ Keys: Enter sends, Shift+Enter newline, Esc cancels a reply (`Composer.tsx:309-3
 
 `Composer.tsx:384-410`, `chat.css:1509-1520,1563-1606`. List: flex wrap gap 8, margin 10 10 0. Item: inline-flex align center gap 10, max-width min(100%, 260), padding 8 12 8 8, radius 7, bg `--lr-surface`; image thumbnail 40x40 radius 5 cover (images only); text: name 13px/600 ellipsis, size 11px muted; remove 26x26 circle (margin-left 4) muted `CloseIcon` 14, hover `--lr-hover` + text, tooltip "Anhang entfernen".
 
-### 21.6 Mention suggestions (inline list, not a floating popup)
+### 21.6 Mention and emoji suggestions (inline list, not a floating popup)
 
-`components/useMentionSuggestions.tsx`, `messages/mentions.ts:192-231`, `chat.css:2080-2103`.
-- Trigger: caret right after `@` + up to 32 non-space, non-@ chars, at start or after whitespace/`(`.
+`components/useSuggestions.tsx`, `messages/mentions.ts`, `messages/emojiCodes.ts`, `.lr-mention-list` in `chat.css`; desktop `chat/suggest.rs`, `chat/mentions.rs`, `chat/emoji_codes.rs`. A trigger is one entry in `useTrigger` (web) and `TRIGGERS` (desktop). The message editor has the same list.
+- `@` trigger: caret right after `@` + up to 32 non-space, non-@ chars, at start or after whitespace/`(`.
 - Candidates: members (not me) whose name starts with the query (case-insensitive), then those containing it; then `@everyone`, `@here` (server channels with permission) whose keyword starts with the query; max 8.
-- Rendered inside the composer field above the row (pushes the field taller; the list area shrinks): `ul` padding 4, max-height 240 (scroll), border-bottom 1px `--lr-border`. `li`: flex, baseline, gap 8, padding 6 10, radius 5, 14px (21px line → 33px rows). Active (keyboard or hover): bg `--lr-hover`. User: "@{name}". Keyword: "@everyone" + small "Alle Mitglieder" / "@here" + "Alle, die gerade online sind" (12px muted).
+- Rendered inside the composer field above the row (pushes the field taller; the list area shrinks): `ul` padding 4, as tall as its eight rows (273 with the rule), border-bottom 1px `--lr-border`. `li`: flex, baseline, gap 8, padding 6 10, radius 5, 14px (21px line → 33px rows). Active (keyboard or hover): bg `--lr-hover`. User: "@{name}". Keyword: "@everyone" + small "Alle Mitglieder" / "@here" + "Alle, die gerade online sind" (12px muted).
 - Keys: ↑/↓ cycle, Enter/Tab pick, Esc dismiss. Picking inserts "@{name} ". Sent as `<@id>`.
+- `:` trigger (v0.23, GEL-344): caret right after `:` + at least two letters (then letters, digits, `_`), at start or after whitespace/`(`, not in code and not after `\`. Up to 8 emoji: those this account used (best first, "Häufig verwendet"), then exact name, start of a name, start of a search word; skin tones last; none this device cannot draw. German and English names and search words match in either language. Row: emoji 16px in a box 20 wide, gap 8, name in the interface's language. Picking inserts the emoji and a space and counts as a use.
+- On send and on saving an edit, `:name:` becomes its emoji when the name stands for exactly one: the common codes (`emoji-codes.json`, shared by both clients) and the names in the interface's language and English. Code, addresses and `\:name:` stay as typed; the text of a `[text](url)` converts. With the switch in Einstellungen › Chat (off by default), `:)` `:D` `;)` `:(` `<3` between spaces convert too.
 
 ### 21.7 Status line
 

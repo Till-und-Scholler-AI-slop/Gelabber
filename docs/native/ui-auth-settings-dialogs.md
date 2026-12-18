@@ -562,7 +562,7 @@ Sidebar `.settings-sidebar` (224px, panel, border-right):
 | hover | bg hover, text |
 | current | bg selected, text, weight 600, plus accent bar: 3px wide, from y=7 to bottom−7, at x=0, radius 0 3 3 0 |
 
-Areas (order; `settingsAreas.ts:15-76`): Konto (`account`) → **Profil** (`profile`; v0.15, GEL-101: holds the former Profilkarte), **Sicherheit** (`security`), **Feedback** (`feedback`, v0.10: only while `GET /api/feedback/status` says `enabled`; while a reply is unread its row carries the 8px accent `.unread-dot` at its right end, padding 10, and its name gains ", neue Antwort"; native `screens/settings/mod.rs` `AREAS: [Area; 10]`); App → **Darstellung** (`appearance`, default for `/settings`), **Themes** (`themes`), **Audio** (`audio`), **Video** (`video`), **Benachrichtigungen** (`notifications`), **App** (`app`) (only when installable — hidden in the desktop app). User panel at bottom (shell spec). The addresses of v0.16 and earlier (`profil`, `profilkarte`, `konto`, `blockiert`, `darstellung`, `benachrichtigungen`) forward to these with `replace`, keeping query and fragment, so mails already sent still land (GEL-257).
+Areas (order; `settingsAreas.ts:15-76`): Konto (`account`) → **Profil** (`profile`; v0.15, GEL-101: holds the former Profilkarte), **Sicherheit** (`security`), **Feedback** (`feedback`, v0.10: only while `GET /api/feedback/status` says `enabled`; while a reply is unread its row carries the 8px accent `.unread-dot` at its right end, padding 10, and its name gains ", neue Antwort"; native `screens/settings/mod.rs` `AREAS: [Area; 10]`); App → **Darstellung** (`appearance`, default for `/settings`), **Chat** (`chat`, v0.23, GEL-344), **Themes** (`themes`), **Audio** (`audio`), **Video** (`video`), **Benachrichtigungen** (`notifications`), **App** (`app`) (only when installable — hidden in the desktop app). User panel at bottom (shell spec). The addresses of v0.16 and earlier (`profil`, `profilkarte`, `konto`, `blockiert`, `darstellung`, `benachrichtigungen`) forward to these with `replace`, keeping query and fragment, so mails already sent still land (GEL-257).
 
 Main: `.settings-screen` column: header `.lr-channel-header` with h1 **"Einstellungen"** (gap 4); beside the sidebar the h1 is `sr-only` (the sidebar title names the page) and the header is an empty 52px bar with its bottom rule; on a phone (list first) it shows with the back button, then a scroll area containing `.settings-area`: max-width **1040**, padding **32 40 48** (left-aligned). Content width **912 @1280**, **960 @1600** (1312 − 80 > 1040 − 80).
 
@@ -573,6 +573,7 @@ Area heading (margin-bottom 24): title row flex wrap gap 8/12: h2 label 600 **20
 | Profil | Für dein Konto | Name, Bild und Profilkarte: so sehen dich andere. |
 | Sicherheit | Für dein Konto | Passwort ändern und überall abmelden. |
 | Darstellung | — (per group) | Farbschema, Textgröße und Bewegung. |
+| Chat (`chat`, v0.23) | Nur dieses Gerät | Nachrichten schreiben. (Group **"Beim Schreiben"** with the switch **"Emoticons wie :) in Emojis umwandeln"**, off by default, hint "Beim Senden, für :) :D ;) :( und <3.") |
 | Themes | Für dein Konto | Farbpaletten und eigene Themes. |
 | Audio | Nur dieses Gerät | Mikrofon, Lautsprecher und Lautstärke. |
 | Video | Nur dieses Gerät | Kamera, Live gehen und Bildqualität. |
