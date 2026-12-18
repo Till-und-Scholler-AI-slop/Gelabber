@@ -1080,7 +1080,7 @@ Content normalisation (server): `\r\n` and `\r` → `\n`, then trim. Optimistic 
 | `level` | `"all"` \| `"mentions"` \| `"none"` — effective notification level (channel → server → `all`) |
 | `muted` | bool — channel or its server muted now |
 | `muted_until` | nullable ts — null while muted indefinitely or not muted |
-| `suppress_everyone` | bool — the server's setting ignores `@everyone` and `@here` (v0.21, GEL-207); false for a DM or without a server setting. Missing from older servers; read it as `false` |
+| `suppress_everyone` | bool — the server's setting ignores `@everyone` and `@here` (v0.21, GEL-207); false for a DM or without a server setting |
 
 | Method & path | Web fn | Request | Success | Notes |
 |---|---|---|---|---|
@@ -1099,7 +1099,7 @@ Moves are pushed to the account's other sockets as a `read` user frame (gateway 
 
 `Setting`: `{scope: "server" | "channel", id: uuid, level: "all"|"mentions"|"none"|null, muted: bool, muted_until: nullable ts, voice: bool, suppress_everyone: bool}`. Only explicit settings are listed (ordered by scope, id); an absent row means inherit (`level: null`, not muted, `voice: false`). The effective level is the channel's, else the server's, else the server's `default_notify_level` (v0.21, GEL-203; before, push used "mentions" in a server of more than 50 members), else (a DM) `"all"`; push, the unread rows' `level` and so badges and notices all follow it. A server's `"all"` is stored like any level: before v0.21 both clients sent it as `null`. `voice` (v0.12, #616, migration 0044) is a server's only: a Web Push when someone joins a voice channel nobody was in. It is missing from servers older than v0.12; read it as `false`.
 
-`suppress_everyone` (v0.21, GEL-207, migration 0084) is a server's only, `false` on a channel row. While set, a message of that server counts as a mention of the user (unread `mention_count`, push, the clients' notices) only when it names them personally: the user is among its `mentions` and its text holds `<@user-id>` (a plain case-insensitive substring check) or it mentions a role the user holds (`mention_roles`) or it answers a message of the user (`reply_to`, GEL-228). A message that reached them only through `@everyone` or `@here` is then an ordinary message: at `"all"` it notifies as one, at `"mentions"` not at all. A row that holds only this switch is kept. Missing from older servers; read it as `false`.
+`suppress_everyone` (v0.21, GEL-207, migration 0084) is a server's only, `false` on a channel row. While set, a message of that server counts as a mention of the user (unread `mention_count`, push, the clients' notices) only when it names them personally: the user is among its `mentions` and its text holds `<@user-id>` (a plain case-insensitive substring check) or it mentions a role the user holds (`mention_roles`) or it answers a message of the user (`reply_to`, GEL-228). A message that reached them only through `@everyone` or `@here` is then an ordinary message: at `"all"` it notifies as one, at `"mentions"` not at all. A row that holds only this switch is kept.
 
 | Method & path | Request | Success | Errors |
 |---|---|---|---|
@@ -1113,8 +1113,8 @@ Moves are pushed to the account's other sockets as a `read` user frame (gateway 
 
 | Method & path | Request | Success |
 |---|---|---|
-| `GET /api/notification-privacy` | — | `200 {"hide_content": bool}` |
-| `PUT /api/notification-privacy` | `{"hide_content": bool}` (required; missing → 400) | `200 {"hide_content": bool}` |
+| `GET /api/notification-privacy` | — | `200 {"hide_content": bool, "reactions": "off"\|"dms"\|"all", "live_notices": bool}` (`reactions` GEL-231, `live_notices` GEL-235) |
+| `PUT /api/notification-privacy` | `{"hide_content"?: bool, "reactions"?: "off"\|"dms"\|"all", "live_notices"?: bool}`; a switch left out stays as it is | `200` as `GET` |
 
 ---
 

@@ -896,8 +896,8 @@ async fn reactions_within_the_window_are_told_together(pool: PgPool) {
     assert_eq!(notice["others"], 1);
 }
 
-/// `reactions` is "dms" until changed; a `PUT` without it, as a client of
-/// v0.20 sends, keeps it.
+/// `reactions` is "dms" until changed; a `PUT` without it, as the web client
+/// sends to change another switch, keeps it.
 #[sqlx::test]
 async fn the_reaction_setting_outlives_a_put_without_it(pool: PgPool) {
     let (mut a, _) = users(&pool, true).await;
