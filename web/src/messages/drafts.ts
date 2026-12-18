@@ -1,11 +1,27 @@
-// Unsent messages per account and conversation. The text survives a restart
-// of the app for a week; attached files only live in this tab.
+// Unsent messages per account and conversation. The text and what it answers
+// survive a restart of the app for a week (GEL-342); attached files only live
+// in this tab, and so does a reply without a text.
 import { useCallback, useState, useSyncExternalStore } from "react";
 import { inferContentType, isImageType } from "./rules.ts";
 import { accountsHere } from "../auth/accountsHere.ts";
 import { scopeGeneration, stampHolds } from "../auth/scope.ts";
+import { asReply, type AnsweredMessage } from "./types.ts";
 
-export type Draft = { text: string; files: File[] };
+/** What the draft answers, and whether the answer mentions the original's
+ *  author like an @mention (GEL-228). */
+export type ReplyTarget = {
+  original: AnsweredMessage;
+  notify: boolean;
+  /** Comes from the storage, and the server has not said since whether the
+   *  original is still there: only its author is known. */
+  unchecked?: true;
+};
+
+export type Draft = {
+  text: string;
+  files: File[];
+  reply?: ReplyTarget | undefined;
+};
 const memory = new Map<string, Draft>();
 /** Object URLs of a draft's pictures, by file. */
 const previews = new Map<string, Map<File, string>>();
@@ -32,9 +48,25 @@ function changed(): void {
   for (const listener of listeners) listener();
 }
 
-/** The stored text, or "" when there is none, it expired or is unreadable. */
-function storedText(value: string | null, now: number): string {
-  if (!value) return "";
+type StoredDraft = { text: string; reply?: ReplyTarget | undefined };
+
+/** The stored part of a reply target, or none when it is not whole: the
+ *  draft is a normal message then. */
+function storedReply(value: unknown): ReplyTarget | undefined {
+  if (typeof value !== "object" || value === null) return undefined;
+  const { id, author, notify } = value as Record<string, unknown>;
+  const original = asReply({ id, author });
+  if (!original?.author || typeof notify !== "boolean") return undefined;
+  return {
+    original: { ...original, author: original.author },
+    notify,
+    unchecked: true,
+  };
+}
+
+/** The stored draft, or none when it expired or is unreadable. */
+function storedDraft(value: string | null, now: number): StoredDraft | null {
+  if (!value) return null;
   try {
     const parsed: unknown = JSON.parse(value);
     if (
@@ -44,28 +76,51 @@ function storedText(value: string | null, now: number): string {
       "at" in parsed &&
       typeof parsed.text === "string" &&
       typeof parsed.at === "number" &&
+      parsed.text &&
       now - parsed.at < DRAFT_MAX_AGE_MS
     )
-      return parsed.text;
+      return {
+        text: parsed.text,
+        reply: storedReply("reply" in parsed ? parsed.reply : undefined),
+      };
   } catch {
     /* Not ours, or damaged: no draft. */
   }
-  return "";
+  return null;
+}
+
+/** What the storage keeps of a draft, besides its time. */
+function storable({ text, reply }: Draft) {
+  if (!reply) return { text };
+  const { id, author } = reply.original;
+  return { text, reply: { id, author, notify: reply.notify } };
+}
+
+/** Whether `value` already keeps `draft`: the week counts from the last
+ *  change, and hearing that the original is still there is none. */
+function holds(value: string | null, draft: Draft): boolean {
+  if (!value) return false;
+  try {
+    const { at } = JSON.parse(value) as { at?: unknown };
+    return value === JSON.stringify({ ...storable(draft), at });
+  } catch {
+    return false;
+  }
 }
 
 export function loadDraft(userId: string, channelId: string): Draft {
   const id = key(userId, channelId);
   const cached = memory.get(id);
   if (cached) return cached;
-  let text = "";
+  let stored: StoredDraft | null = null;
   try {
     const value = storage()?.getItem(id) ?? null;
-    text = storedText(value, Date.now());
-    if (value !== null && !text) storage()?.removeItem(id);
+    stored = storedDraft(value, Date.now());
+    if (value !== null && !stored) storage()?.removeItem(id);
   } catch {
     /* Storage quota/privacy. */
   }
-  const draft: Draft = { text, files: [] };
+  const draft: Draft = { text: "", files: [], ...stored };
   memory.set(id, draft);
   return draft;
 }
@@ -90,14 +145,14 @@ export function hasDrafts(userId: string): boolean {
     return Object.keys(target ?? {}).some(
       (id) =>
         id.startsWith(own) &&
-        storedText(target?.getItem(id) ?? null, now).trim().length > 0,
+        Boolean(storedDraft(target?.getItem(id) ?? null, now)?.text.trim()),
     );
   } catch {
     return false;
   }
 }
 
-function subscribe(listener: () => void): () => void {
+export function subscribeDrafts(listener: () => void): () => void {
   listeners.add(listener);
   return () => listeners.delete(listener);
 }
@@ -105,7 +160,7 @@ function subscribe(listener: () => void): () => void {
 /** `hasDraft`, kept current while the user types elsewhere. */
 export function useHasDraft(userId: string, channelId: string): boolean {
   return useSyncExternalStore(
-    subscribe,
+    subscribeDrafts,
     () => hasDraft(userId, channelId),
     () => false,
   );
@@ -129,15 +184,17 @@ export function saveDraft(
     if (!next.has(file)) URL.revokeObjectURL(url);
   if (next.size > 0) previews.set(id, next);
   else previews.delete(id);
-  if (!draft.text && draft.files.length === 0) memory.delete(id);
+  if (!draft.text && draft.files.length === 0 && !draft.reply)
+    memory.delete(id);
   else memory.set(id, draft);
   try {
-    if (draft.text)
-      storage()?.setItem(
+    const target = storage();
+    if (!draft.text) target?.removeItem(id);
+    else if (!holds(target?.getItem(id) ?? null, draft))
+      target?.setItem(
         id,
-        JSON.stringify({ text: draft.text, at: Date.now() }),
+        JSON.stringify({ ...storable(draft), at: Date.now() }),
       );
-    else storage()?.removeItem(id);
   } catch {
     /* The in-memory draft remains available. */
   }
@@ -165,7 +222,7 @@ export function bindDraftAccount(next: string | null): void {
   try {
     for (const id of Object.keys(target ?? {})) {
       if (!id.startsWith(prefix)) continue;
-      if (!keeps(id) || !storedText(target?.getItem(id) ?? null, now))
+      if (!keeps(id) || !storedDraft(target?.getItem(id) ?? null, now))
         target?.removeItem(id);
     }
   } catch {

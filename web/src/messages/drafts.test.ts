@@ -157,6 +157,70 @@ describe("account and chat scoped drafts", () => {
     expect(loadDraft("a", "later").text).toBe("");
     expect(stored["gelabber:chat-draft:a:later"]).toBeUndefined();
   });
+  // GEL-342: a reply started yesterday is still a reply today.
+  it("stores what the draft answers with its text, for its channel only", () => {
+    bindDraftAccount("a");
+    const reply = {
+      original: {
+        id: "m1",
+        deleted: false,
+        author: { id: "bea", name: "Bea" },
+        excerpt: "Wer kommt mit?",
+      },
+      notify: false,
+    };
+    saveDraft("a", "one", { text: "ich", files: [], reply });
+    saveDraft("a", "two", { text: "anderes", files: [] });
+    saveDraft("a", "wordless", { text: "", files: [], reply });
+    expect(loadDraft("a", "wordless").reply).toEqual(reply);
+
+    const kept = { ...stored };
+    bindDraftAccount(null);
+    Object.assign(stored, kept);
+    bindDraftAccount("a");
+    expect(loadDraft("a", "one")).toMatchObject({
+      text: "ich",
+      reply: {
+        original: { id: "m1", author: { id: "bea", name: "Bea" } },
+        notify: false,
+        unchecked: true,
+      },
+    });
+    expect(loadDraft("a", "two").reply).toBeUndefined();
+    expect(loadDraft("a", "wordless").reply).toBeUndefined();
+    // Another's words do not belong in this browser's storage.
+    expect(JSON.stringify(kept)).not.toContain("Wer kommt mit?");
+  });
+  it("loads a draft whose reply is damaged as a normal message", () => {
+    const damaged = { text: "ich", at: Date.now(), reply: { id: "m1" } };
+    stored["gelabber:chat-draft:a:one"] = JSON.stringify(damaged);
+    bindDraftAccount("a");
+    expect(loadDraft("a", "one")).toEqual({ text: "ich", files: [] });
+  });
+  it("counts the week from the last change, not from the last look", () => {
+    const at = Date.now() - 1000;
+    const reply = { id: "m1", author: { id: "bea", name: "Bea" } };
+    stored["gelabber:chat-draft:a:one"] = JSON.stringify({
+      text: "ich",
+      reply: { ...reply, notify: true },
+      at,
+    });
+    bindDraftAccount("a");
+    const draft = loadDraft("a", "one");
+    const time = () =>
+      (
+        JSON.parse(stored["gelabber:chat-draft:a:one"]!) as {
+          at: number;
+        }
+      ).at;
+    saveDraft("a", "one", {
+      ...draft,
+      reply: { original: { ...reply, deleted: false }, notify: true },
+    });
+    expect(time()).toBe(at);
+    saveDraft("a", "one", { ...draft, text: "ich auch" });
+    expect(time()).toBeGreaterThan(at);
+  });
   it("says which conversations have a draft", () => {
     bindDraftAccount("a");
     stored["gelabber:chat-draft:a:stored"] = stamped("from yesterday");

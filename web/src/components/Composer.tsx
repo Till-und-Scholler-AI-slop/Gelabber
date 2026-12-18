@@ -18,6 +18,7 @@ import {
 import {
   setReplyNotify,
   setReplyTarget,
+  useReplyCheck,
   useReplyTarget,
 } from "../messages/replyTarget.ts";
 import { useChatDraft } from "../messages/drafts.ts";
@@ -151,7 +152,8 @@ export function Composer({
   // (GEL-219).
   const gifsOff = gifs.data?.enabled === false;
   const replyTarget = useReplyTarget(channelId);
-  const replied = replyTarget?.message;
+  useReplyCheck(channelId);
+  const replied = replyTarget?.original;
   const composerInput = useRef<HTMLTextAreaElement>(null);
   const composerForm = useRef<HTMLFormElement>(null);
   const keepKeyboard = useRef(false);
@@ -174,10 +176,16 @@ export function Composer({
     else if (target.top - focusMargin < boundary.top)
       pane.scrollTop -= boundary.top - target.top + focusMargin;
   }, []);
-  // "Antworten" moves the keyboard to the field it fills.
+  // "Antworten" moves the keyboard to the field it fills; a reply that comes
+  // back with a stored draft does not.
+  const focusReply = useEffectEvent(() => {
+    if (!replyTarget?.unchecked)
+      composerInput.current?.focus({ preventScroll: true });
+  });
+  const repliedId = replied?.id;
   useEffect(() => {
-    if (replied) composerInput.current?.focus({ preventScroll: true });
-  }, [replied]);
+    if (repliedId) focusReply();
+  }, [repliedId]);
   // The shell hands letters typed on the page to this field (GEL-143).
   useLayoutEffect(() => {
     const input = composerInput.current;
@@ -373,8 +381,7 @@ export function Composer({
     const text = wire;
     send.mutate({ content: text, files, replyTo: replyTarget });
     onSent();
-    setReplyTarget(channelId, null);
-    updateDraft({ text: "", files: [] });
+    updateDraft({ text: "", files: [], reply: undefined });
     fileNote.close();
     setPasted(null);
     onDraftStop?.();

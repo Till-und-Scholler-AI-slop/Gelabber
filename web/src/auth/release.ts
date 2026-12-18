@@ -12,7 +12,6 @@ import {
   resetPendingMessages,
   restorePendingMessages,
 } from "../messages/pending.ts";
-import { resetReplyTargets } from "../messages/replyTarget.ts";
 import { dropForeignUserQueries, setQueryScope } from "../queryClient.ts";
 import { endPreview } from "../servers/preview.ts";
 import { stopCallSounds } from "../voice/callSounds.ts";
@@ -44,7 +43,6 @@ export function releaseUserScope(nextUserId: string | null): void {
   resetPendingMessages();
   // The account's sends a reload interrupted (GEL-306).
   restorePendingMessages();
-  resetReplyTargets();
   endPreview();
   resetEditDrafts();
   clearMessageToasts();
