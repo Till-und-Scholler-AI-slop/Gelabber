@@ -141,7 +141,8 @@ impl Handoff {
         Ok(())
     }
 
-    /// `false`, and nothing changed, when `to` is no member who can sign in.
+    /// `false`, and nothing changed, when `to` is no member who can sign in;
+    /// `409 user_deactivated` when its owner deactivated it.
     pub(crate) async fn hand_over(
         &mut self,
         tx: &mut PgConnection,

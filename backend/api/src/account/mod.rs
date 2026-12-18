@@ -7,6 +7,9 @@
 //! nobody can sign in to or address the account. Messages, DMs, files and
 //! finally the row itself go in the background ([`deletion`]).
 //!
+//! `POST /api/me/deactivate` hides the account until its owner signs in
+//! again ([`deactivation`], GEL-287), with the same checks.
+//!
 //! `/api/me/export` requests a data export and tells its state; the archive
 //! is built in the background ([`export`]) and downloaded from
 //! `/api/me/export/download` by the signed-in account only.
@@ -14,6 +17,7 @@
 //! With `API_ACCOUNT_RETENTION_DAYS` set, an account nobody used for that
 //! long is warned and then deleted the same way ([`retention`]).
 
+pub mod deactivation;
 pub mod deletion;
 pub mod export;
 pub mod retention;
@@ -25,12 +29,13 @@ use axum::extract::State;
 use axum::http::header::{CACHE_CONTROL, CONTENT_RANGE, RANGE, VARY};
 use axum::http::{HeaderMap, HeaderValue, StatusCode};
 use axum::response::{IntoResponse, Json, Redirect, Response};
-use axum::routing::{delete, get};
+use axum::routing::{delete, get, post};
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
+use sqlx::{Postgres, Transaction};
 use tracing::info;
 
-use crate::auth::session::{CurrentSession, CurrentUser};
+use crate::auth::session::{self, CurrentSession, CurrentUser, EndReason};
 use crate::auth::{self, LogoutResponse, Redacted, user, validate};
 use crate::error::{ApiError, FieldErrors};
 use crate::json::Body;
@@ -44,13 +49,15 @@ use self::export::{ExportOptions, ExportView, can_request_at, export_columns};
 pub fn router() -> Router<AppState> {
     Router::new()
         .route("/api/me", delete(delete_me))
+        .route("/api/me/deactivate", post(deactivate_me))
         .route("/api/me/export", get(export_status).post(request_export))
         .route("/api/me/export/download", get(download_export))
 }
 
-/// The account's password, or for an account without one (it signs in
-/// through a provider) its e-mail address. `code` is a two-factor code,
-/// asked for while that is on.
+/// What deleting or deactivating the account takes ([`confirmed`]): the
+/// account's password, or for an account without one (it signs in through
+/// a provider) its e-mail address. `code` is a two-factor code, asked for
+/// while that is on.
 #[derive(Default, Deserialize)]
 pub struct DeleteAccountBody {
     #[serde(default)]
@@ -71,13 +78,9 @@ impl std::fmt::Debug for DeleteAccountBody {
     }
 }
 
-/// Deletes the signed-in account, for good. The password is checked like a
-/// password change: wrong guesses count against the account's signed-in
-/// sessions like failed logins. An account without a password types its address instead, from a
-/// session signed in less than [`auth::REAUTH_WINDOW`] ago
-/// (`403 reauth_required` otherwise). With two-factor on a code is checked
-/// last. While the account owns a server the
-/// answer is `409 owns_servers` with those servers.
+/// Deletes the signed-in account, for good, once [`confirmed`] by its
+/// owner. While the account owns a server the answer is `409 owns_servers`
+/// with those servers.
 ///
 /// Answers `202` with the cookies of a logout: the account is gone for
 /// everyone at once, its data follows in the background.
@@ -87,32 +90,7 @@ async fn delete_me(
     Body(body): Body<DeleteAccountBody>,
 ) -> Result<Response, ApiError> {
     let user_id = current.user.id;
-    let stored = user::password_hash_by_id(&state.db, user_id).await?;
-    if stored.is_some() {
-        if body.password.is_empty() {
-            return Err(field("password", "required"));
-        }
-        let key = validate::canonical(&current.user.email);
-        let guess = limits::login_attempt(&state, &key, Guesser::Session)?;
-        let ok = body.password.chars().count() <= validate::PASSWORD_MAX
-            && password::verify(body.password, stored).await?;
-        if !ok {
-            return Err(field("password", "wrong"));
-        }
-        limits::login_succeeded(&state, guess);
-    } else {
-        auth::recently_signed_in(&current)?;
-        let typed = body.email.trim();
-        if typed.is_empty() {
-            return Err(field("email", "required"));
-        }
-        if validate::canonical(typed) != validate::canonical(&current.user.email) {
-            return Err(field("email", "wrong"));
-        }
-    }
-
-    let mut tx = state.db.begin().await?;
-    auth::two_factor::confirm_code(&state, &mut tx, user_id, &body.code).await?;
+    let mut tx = confirmed(&state, &current, body).await?;
     let removed = deletion::mark_deleted(&mut tx, user_id).await?;
     tx.commit().await?;
     deletion::finish(&state, user_id, &removed).await;
@@ -124,6 +102,70 @@ async fn delete_me(
         Json(LogoutResponse { csrf_token }),
     )
         .into_response())
+}
+
+/// Deactivates the signed-in account (GEL-287), once [`confirmed`] by its
+/// owner, refused like a deletion while it owns a server. Every session
+/// ends; the account keeps its data, and signing in with `restore: true`
+/// brings it back ([`auth::after_first_factor`]).
+///
+/// Answers `200` with the cookies of a logout.
+async fn deactivate_me(
+    State(state): State<AppState>,
+    current: CurrentSession,
+    Body(body): Body<DeleteAccountBody>,
+) -> Result<Response, ApiError> {
+    let user_id = current.user.id;
+    let mut tx = confirmed(&state, &current, body).await?;
+    let sessions = deactivation::mark_deactivated(&mut tx, user_id).await?;
+    let count = sessions.len();
+    session::end(&state, tx, &sessions, EndReason::SignedOut).await?;
+    info!(%user_id, sessions = count, "account deactivated");
+
+    let (cookies, csrf_token) = auth::signed_out_cookies(&state);
+    Ok((StatusCode::OK, cookies, Json(LogoutResponse { csrf_token })).into_response())
+}
+
+/// Checks that `current` is the account's owner before it is deleted or
+/// deactivated. The password is checked like a password change: wrong
+/// guesses count against the account's signed-in sessions like failed
+/// logins. An account without a password types its address instead, from a
+/// session signed in less than [`auth::REAUTH_WINDOW`] ago
+/// (`403 reauth_required` otherwise). With two-factor on a code is checked
+/// last, in the transaction returned for the step itself.
+async fn confirmed<'a>(
+    state: &'a AppState,
+    current: &CurrentSession,
+    body: DeleteAccountBody,
+) -> Result<Transaction<'a, Postgres>, ApiError> {
+    let user_id = current.user.id;
+    let stored = user::password_hash_by_id(&state.db, user_id).await?;
+    if stored.is_some() {
+        if body.password.is_empty() {
+            return Err(field("password", "required"));
+        }
+        let key = validate::canonical(&current.user.email);
+        let guess = limits::login_attempt(state, &key, Guesser::Session)?;
+        let ok = body.password.chars().count() <= validate::PASSWORD_MAX
+            && password::verify(body.password, stored).await?;
+        if !ok {
+            return Err(field("password", "wrong"));
+        }
+        limits::login_succeeded(state, guess);
+    } else {
+        auth::recently_signed_in(current)?;
+        let typed = body.email.trim();
+        if typed.is_empty() {
+            return Err(field("email", "required"));
+        }
+        if validate::canonical(typed) != validate::canonical(&current.user.email) {
+            return Err(field("email", "wrong"));
+        }
+    }
+
+    let mut tx = state.db.begin().await?;
+    auth::two_factor::confirm_code(state, &mut tx, user_id, &body.code).await?;
+    Ok(tx)
 }
 
 fn field(name: &'static str, code: &'static str) -> ApiError {

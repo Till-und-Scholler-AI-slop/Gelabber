@@ -175,6 +175,8 @@ pub struct MemberRow {
     /// When the member's timeout ends (GEL-113). Only moderators and the
     /// member themselves get it; `None` for everyone else.
     pub timeout_until: Option<DateTime<Utc>>,
+    /// Its owner deactivated the account (GEL-287): the list labels it.
+    pub deactivated: bool,
 }
 
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]
@@ -402,7 +404,8 @@ macro_rules! member_rows {
                     ORDER BY r.position, r.id) AS role_ids, \
              (SELECT t.until FROM server_timeouts t \
                WHERE t.server_id = m.server_id AND t.user_id = m.user_id \
-                 AND t.until > now()) AS timeout_until \
+                 AND t.until > now()) AS timeout_until, \
+             u.deactivated_at IS NOT NULL AS deactivated \
          FROM server_members m JOIN users u ON u.id = m.user_id \
          WHERE m.server_id = $1"
     };
@@ -761,7 +764,8 @@ async fn transfer_server(
 
 /// Makes `target_id` the owner of `server_id`, in the caller's transaction,
 /// which holds the server row exclusively. `None` when the target is no
-/// member or cannot sign in. The former owner stays a member.
+/// member or cannot sign in; `409 user_deactivated` when its owner
+/// deactivated it (GEL-287). The former owner stays a member.
 pub(crate) async fn hand_over(
     tx: &mut sqlx::PgConnection,
     server_id: Uuid,
@@ -777,8 +781,13 @@ pub(crate) async fn hand_over(
     // An account under deletion has left every server already; one that is
     // being deleted right now is waited for. A disabled account cannot sign
     // in to manage the server, so it is refused like a non-member.
-    if !is_member || !account_usable(tx, target_id).await? {
+    if !is_member {
         return Ok(None);
+    }
+    match account_usable(tx, target_id).await? {
+        Usable::Yes => {}
+        Usable::No => return Ok(None),
+        Usable::Deactivated => return Err(ApiError::UserDeactivated),
     }
     // The owner holds every flag; a timeout would come back with a handover
     // away from them.
@@ -837,19 +846,52 @@ pub(crate) async fn account_alive(
     Ok(found.is_some())
 }
 
+/// `409 user_deactivated` while the owner of `user_id` deactivated the
+/// account (GEL-287): nothing new reaches it, no DM and no friend request.
+/// After [`account_alive`], which waits for a deactivation in progress.
+pub(crate) async fn refuse_deactivated(
+    conn: &mut sqlx::PgConnection,
+    user_id: Uuid,
+) -> Result<(), ApiError> {
+    let deactivated: bool = sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM users WHERE id = $1 AND deactivated_at IS NOT NULL)",
+    )
+    .bind(user_id)
+    .fetch_one(&mut *conn)
+    .await?;
+    if deactivated {
+        return Err(ApiError::UserDeactivated);
+    }
+    Ok(())
+}
+
+/// Whether an account can take over a server ([`account_usable`]).
+enum Usable {
+    Yes,
+    /// Under deletion, or disabled by an operator: like no member at all.
+    No,
+    /// Deactivated by its owner (GEL-287).
+    Deactivated,
+}
+
 /// [`account_alive`] for an account that must also be able to sign in:
-/// not disabled by an operator (`users.disabled_at`). A share lock, as
-/// disabling takes the row only `FOR NO KEY UPDATE`: a key-share lock would
-/// not wait for it and could hand the server to an account being disabled.
-async fn account_usable(tx: &mut sqlx::PgConnection, user_id: Uuid) -> Result<bool, ApiError> {
-    let found: Option<Uuid> = sqlx::query_scalar(
-        "SELECT id FROM users WHERE id = $1 AND deleted_at IS NULL AND disabled_at IS NULL \
-         FOR SHARE",
+/// not disabled by an operator (`users.disabled_at`), which wins, nor
+/// deactivated by its owner. A share lock, as disabling takes the row only
+/// `FOR NO KEY UPDATE`: a key-share lock would not wait for it and could
+/// hand the server to an account being disabled.
+async fn account_usable(tx: &mut sqlx::PgConnection, user_id: Uuid) -> Result<Usable, ApiError> {
+    let found: Option<(bool, bool)> = sqlx::query_as(
+        "SELECT disabled_at IS NOT NULL, deactivated_at IS NOT NULL FROM users \
+         WHERE id = $1 AND deleted_at IS NULL FOR SHARE",
     )
     .bind(user_id)
     .fetch_optional(&mut *tx)
     .await?;
-    Ok(found.is_some())
+    Ok(match found {
+        None | Some((true, _)) => Usable::No,
+        Some((false, true)) => Usable::Deactivated,
+        Some((false, false)) => Usable::Yes,
+    })
 }
 
 #[cfg(test)]

@@ -217,6 +217,10 @@ pub struct LoginBody {
     /// ([`knows_code_step`]).
     #[serde(default)]
     pub mfa: bool,
+    /// Restores the account if its owner deactivated it (GEL-287); without
+    /// it such an account answers `403 account_deactivated`.
+    #[serde(default)]
+    pub restore: bool,
 }
 
 fn resend_by_default() -> bool {
@@ -230,6 +234,7 @@ impl std::fmt::Debug for LoginBody {
             .field("password", &Redacted)
             .field("resend_confirmation", &self.resend_confirmation)
             .field("mfa", &self.mfa)
+            .field("restore", &self.restore)
             .finish()
     }
 }
@@ -287,6 +292,10 @@ pub struct VerifyBody {
     /// ([`knows_code_step`]).
     #[serde(default)]
     pub mfa: bool,
+    /// Restores the account if its owner deactivated it (GEL-287); without
+    /// it such an account answers `403 account_deactivated`.
+    #[serde(default)]
+    pub restore: bool,
 }
 
 impl std::fmt::Debug for VerifyBody {
@@ -295,6 +304,7 @@ impl std::fmt::Debug for VerifyBody {
             .field("token", &Redacted)
             .field("password", &Redacted)
             .field("mfa", &self.mfa)
+            .field("restore", &self.restore)
             .finish()
     }
 }
@@ -317,6 +327,10 @@ pub struct ResetConfirmBody {
     /// ([`knows_code_step`]).
     #[serde(default)]
     pub mfa: bool,
+    /// Restores the account if its owner deactivated it (GEL-287); without
+    /// it such an account answers `403 account_deactivated`.
+    #[serde(default)]
+    pub restore: bool,
 }
 
 impl std::fmt::Debug for ResetConfirmBody {
@@ -325,6 +339,7 @@ impl std::fmt::Debug for ResetConfirmBody {
             .field("token", &Redacted)
             .field("password", &Redacted)
             .field("mfa", &self.mfa)
+            .field("restore", &self.restore)
             .finish()
     }
 }
@@ -683,8 +698,13 @@ async fn login(
     // someone who does not know it. A disabled account gets no new
     // confirmation link either.
     if credentials.disabled
-        && let Some(refusal) =
-            user::refusal(&state.db, credentials.id, state.operator_contact.as_ref()).await?
+        && let Some(refusal) = user::refusal(
+            &state.db,
+            credentials.id,
+            state.operator_contact.as_ref(),
+            body.restore,
+        )
+        .await?
     {
         return Err(refusal);
     }
@@ -707,7 +727,7 @@ async fn login(
     }
     knows_code_step(&state, &headers, credentials.id, body.mfa).await?;
     let user = session::reload(&state.db, credentials.id).await?;
-    let (cookies, body) = after_first_factor(&state, &headers, user).await?;
+    let (cookies, body) = after_first_factor(&state, &headers, user, body.restore).await?;
     Ok((AppendHeaders(cookies), Json(body)).into_response())
 }
 
@@ -735,20 +755,25 @@ async fn login_code(
 /// with a ticket for [`login_code`] and no cookie. Only a registration, a
 /// password change (it asked for a code itself) and [`login_code`] issue a
 /// session without it.
+///
+/// A disabled account, and a deactivated one without `restore`, is refused
+/// first ([`user::refusal`]); with `restore` the session restores it, now
+/// or once [`login_code`] issues it.
 pub(crate) async fn after_first_factor(
     state: &AppState,
     headers: &HeaderMap,
     user: User,
+    restore: bool,
 ) -> Result<(Vec<(HeaderName, HeaderValue)>, FirstFactor), ApiError> {
+    if let Some(refusal) =
+        user::refusal(&state.db, user.id, state.operator_contact.as_ref(), restore).await?
+    {
+        return Err(refusal);
+    }
     let on = two_factor::is_on(&mut *state.db.acquire().await?, user.id).await?;
     if !on {
         let (cookies, session) = signed_in_parts(state, headers, user).await?;
         return Ok((cookies.into(), FirstFactor::SignedIn(Box::new(session))));
-    }
-    if let Some(refusal) =
-        user::refusal(&state.db, user.id, state.operator_contact.as_ref()).await?
-    {
-        return Err(refusal);
     }
     let ticket = tokens::issue(&state.db, user.id, Purpose::SignIn).await?;
     info!(user_id = %user.id, "two-factor code asked");
@@ -779,7 +804,7 @@ async fn knows_code_step(
 /// A session the browser already carries is revoked first: the cookie is
 /// about to be overwritten, so its row would otherwise linger until TTL.
 /// A disabled account is refused here (`403 account_disabled`), whichever
-/// path signed it in.
+/// path signed it in; a deactivated one is restored ([`signed_in_parts`]).
 async fn signed_in(
     state: &AppState,
     headers: &HeaderMap,
@@ -794,7 +819,9 @@ async fn signed_in(
 type SessionCookies = [(HeaderName, HeaderValue); 2];
 
 /// [`signed_in`] for a caller that answers in its own shape
-/// ([`after_first_factor`]).
+/// ([`after_first_factor`]). A deactivated account that gets here asked to
+/// be restored ([`after_first_factor`] refused it otherwise, and no ticket
+/// for [`login_code`] outlives a deactivation): its session restores it.
 async fn signed_in_parts(
     state: &AppState,
     headers: &HeaderMap,
@@ -819,6 +846,9 @@ async fn signed_in_parts(
         ));
     }
     let id = user.id;
+    if user::restore(&state.db, id).await? {
+        info!(user_id = %id, "account restored");
+    }
     let operator = operator::access::is_operator(state, &user, verified);
     let previous = cookies::get(headers, SESSION_COOKIE);
     session::revoke_current(state, previous.as_deref()).await?;
@@ -1015,9 +1045,15 @@ async fn verify_email(
         )])));
     }
     limits::login_succeeded(&state, guess);
-    // A disabled account stays unconfirmed and keeps its link (#517).
-    if let Some(refusal) =
-        user::refusal(&state.db, user_id, state.operator_contact.as_ref()).await?
+    // A disabled account stays unconfirmed and keeps its link (#517), and
+    // so does a deactivated one until it asks to be restored.
+    if let Some(refusal) = user::refusal(
+        &state.db,
+        user_id,
+        state.operator_contact.as_ref(),
+        body.restore,
+    )
+    .await?
     {
         return Err(refusal);
     }
@@ -1031,7 +1067,7 @@ async fn verify_email(
         .ok_or(ApiError::TokenInvalid)?;
     info!(%user_id, "e-mail address confirmed");
     let user = session::reload(&state.db, user_id).await?;
-    let (cookies, body) = after_first_factor(&state, &headers, user).await?;
+    let (cookies, body) = after_first_factor(&state, &headers, user, body.restore).await?;
     Ok((AppendHeaders(cookies), Json(body)).into_response())
 }
 
@@ -1143,9 +1179,15 @@ async fn confirm_password_reset(
     let user_id = tokens::peek(&state.db, &body.token, Purpose::ResetPassword)
         .await?
         .ok_or(ApiError::TokenInvalid)?;
-    // A disabled account keeps its password (#517).
-    if let Some(refusal) =
-        user::refusal(&state.db, user_id, state.operator_contact.as_ref()).await?
+    // A disabled account keeps its password (#517), and so does a
+    // deactivated one until it asks to be restored.
+    if let Some(refusal) = user::refusal(
+        &state.db,
+        user_id,
+        state.operator_contact.as_ref(),
+        body.restore,
+    )
+    .await?
     {
         return Err(refusal);
     }
@@ -1164,7 +1206,7 @@ async fn confirm_password_reset(
     );
 
     let user = session::reload(&state.db, reset.user_id).await?;
-    let (cookies, next) = after_first_factor(&state, &headers, user).await?;
+    let (cookies, next) = after_first_factor(&state, &headers, user, body.restore).await?;
     let body = ResetResponse {
         next,
         providers_removed: reset.providers_removed,

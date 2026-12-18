@@ -89,6 +89,8 @@ pub struct PublicProfile {
     #[sqlx(flatten)]
     #[serde(flatten)]
     pub card: ProfileCard,
+    /// Its owner deactivated the account (GEL-287): the card labels it.
+    pub deactivated: bool,
 }
 
 /// Who may see `u`'s profile card (bound as `$1` = viewer): themselves,
@@ -120,7 +122,8 @@ pub async fn public_profile(
 ) -> Result<Option<PublicProfile>, ApiError> {
     Ok(sqlx::query_as::<_, PublicProfile>(concat!(
         "SELECT u.id, u.name, u.username, u.avatar_url, u.created_at, u.bio, u.pronouns, \
-                u.status_text, u.accent_color, u.banner_color, u.banner_url, u.avatar_decoration \
+                u.status_text, u.accent_color, u.banner_color, u.banner_url, u.avatar_decoration, \
+                u.deactivated_at IS NOT NULL AS deactivated \
          FROM users u WHERE u.id = $2 AND u.deleted_at IS NULL AND ",
         card_visible_to_viewer!()
     ))
@@ -340,23 +343,36 @@ pub async fn credentials_by_email(
     .await?)
 }
 
-/// The `403 account_disabled` of an account an operator disabled, with
-/// the reason, the end date and `contact` (GEL-176); `None` while it is not
-/// disabled, and for an unknown id. Only for a caller who proved who they
-/// are.
+/// Why the account may not sign in, for a caller who proved a first factor;
+/// `None` when it may. In this order:
+///
+/// - an unknown id or an account under deletion: `None`, the caller's own
+///   lookup finds nothing;
+/// - an operator disabled it: `403 account_disabled` with the reason, the
+///   end date and `contact` (GEL-176), with `restore` or without;
+/// - its owner deactivated it (GEL-287): `403 account_deactivated` unless
+///   the sign-in asks to `restore` it, which the session it ends with does
+///   (`auth::signed_in_parts`).
 pub async fn refusal(
-    db: &PgPool,
+    db: impl sqlx::PgExecutor<'_>,
     id: Uuid,
     contact: Option<&OperatorContact>,
+    restore: bool,
 ) -> Result<Option<ApiError>, ApiError> {
-    let disabled: Option<(Option<String>, Option<DateTime<Utc>>)> = sqlx::query_as(
-        "SELECT disabled_reason, disabled_until FROM users \
-         WHERE id = $1 AND disabled_at IS NOT NULL",
+    type Standing = (bool, Option<String>, Option<DateTime<Utc>>, bool);
+    let standing: Option<Standing> = sqlx::query_as(
+        "SELECT disabled_at IS NOT NULL, disabled_reason, disabled_until, \
+             deactivated_at IS NOT NULL \
+         FROM users WHERE id = $1 AND deleted_at IS NULL",
     )
     .bind(id)
     .fetch_optional(db)
     .await?;
-    Ok(disabled.map(|(reason, until)| disabled_error(reason, until, contact)))
+    Ok(match standing {
+        Some((true, reason, until, _)) => Some(disabled_error(reason, until, contact)),
+        Some((false, _, _, true)) if !restore => Some(ApiError::AccountDeactivated),
+        _ => None,
+    })
 }
 
 /// `403 account_disabled` with the operator's reason, end date and contact.
@@ -366,6 +382,19 @@ pub fn disabled_error(
     contact: Option<&OperatorContact>,
 ) -> ApiError {
     ApiError::AccountDisabled(Box::new(Measure::new(reason, until, contact)))
+}
+
+/// Restores a deactivated account (GEL-287) as a sign-in issues its
+/// session. `false` when it was not deactivated.
+pub async fn restore(db: &PgPool, id: Uuid) -> Result<bool, ApiError> {
+    let restored = sqlx::query(
+        "UPDATE users SET deactivated_at = NULL, updated_at = now() \
+         WHERE id = $1 AND deactivated_at IS NOT NULL",
+    )
+    .bind(id)
+    .execute(db)
+    .await?;
+    Ok(restored.rows_affected() == 1)
 }
 
 /// The account's password hash; `None` for an unknown id and for an

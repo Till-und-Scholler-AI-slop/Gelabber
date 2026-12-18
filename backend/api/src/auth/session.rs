@@ -63,7 +63,7 @@ const SESSION_ROW: &str = "SELECT u.id, u.email, u.name, u.username, u.username_
          (u.last_seen_on < current_date OR u.retention_delete_on IS NOT NULL) AS use_unrecorded \
      FROM sessions s JOIN users u ON u.id = s.user_id \
      WHERE s.token_hash = $1 AND s.expires_at > now() AND u.disabled_at IS NULL \
-         AND u.deleted_at IS NULL";
+         AND u.deactivated_at IS NULL AND u.deleted_at IS NULL";
 
 #[derive(sqlx::FromRow)]
 struct SessionRow {
@@ -87,7 +87,8 @@ async fn row_of<'e, E: sqlx::Executor<'e, Database = sqlx::Postgres>>(
 
 /// Resolves a raw cookie token to its user. Expired rows are treated as
 /// absent; the next sign-in sweeps them (`revoke`). So is any session of a
-/// disabled account (#517), whose rows disabling removes. Read-only: the
+/// disabled account (#517) or a deactivated one (GEL-287), whose rows
+/// disabling and deactivating remove. Read-only: the
 /// request extractors renew the session on top ([`touch`]).
 pub async fn resolve<'e, E: sqlx::Executor<'e, Database = sqlx::Postgres>>(
     db: E,
@@ -388,8 +389,9 @@ impl CurrentSession {
         Ok(exists.map(|_| tx))
     }
 
-    /// The account is checked too, like in [`resolve`]: a disabled one ends
-    /// its sockets and voice leases even with session rows left (#694). Only
+    /// The account is checked too, like in [`resolve`]: a disabled or
+    /// deactivated one ends its sockets and voice leases even with session
+    /// rows left (#694). Only
     /// the session row is locked: disabling and deletion lock the user row
     /// first and then delete the sessions. A socket that locks the user row
     /// later in the same transaction (`presence::restore`) can still meet
@@ -398,7 +400,8 @@ impl CurrentSession {
         Ok(sqlx::query_scalar(
             "SELECT s.token_hash FROM sessions s JOIN users u ON u.id = s.user_id \
              WHERE s.token_hash = $1 AND s.user_id = $2 AND s.expires_at > now() \
-                 AND u.disabled_at IS NULL AND u.deleted_at IS NULL \
+                 AND u.disabled_at IS NULL AND u.deactivated_at IS NULL \
+                 AND u.deleted_at IS NULL \
              FOR SHARE OF s",
         )
         .bind(&self.hash)
@@ -607,7 +610,8 @@ const END_REASON_TTL: Duration = Duration::from_secs(600);
 
 /// Why the session behind `hash` is gone, for the close frame of a socket
 /// that found it so. The reason its revocation left ([`disconnect`]); else
-/// a disabled or deleted account; else it expired. Best effort: without
+/// a deleted, disabled or deactivated account (its owner signed out
+/// everywhere); else it expired. Best effort: without
 /// Redis or the database the answer is `Expired`.
 pub async fn end_reason(state: &AppState, hash: &[u8], user_id: Uuid) -> EndReason {
     let key = end_key(&fingerprint(hash));
@@ -631,16 +635,18 @@ pub async fn end_reason(state: &AppState, hash: &[u8], user_id: Uuid) -> EndReas
     }
     let account = tokio::time::timeout(
         Duration::from_millis(500),
-        sqlx::query_as::<_, (bool, bool)>(
-            "SELECT disabled_at IS NOT NULL, deleted_at IS NOT NULL FROM users WHERE id = $1",
+        sqlx::query_as::<_, (bool, bool, bool)>(
+            "SELECT disabled_at IS NOT NULL, deleted_at IS NOT NULL, \
+                 deactivated_at IS NOT NULL FROM users WHERE id = $1",
         )
         .bind(user_id)
         .fetch_optional(&state.db),
     )
     .await;
     match account {
-        Ok(Ok(Some((_, true)))) => EndReason::Deleted,
-        Ok(Ok(Some((true, _)))) => EndReason::Disabled,
+        Ok(Ok(Some((_, true, _)))) => EndReason::Deleted,
+        Ok(Ok(Some((true, _, _)))) => EndReason::Disabled,
+        Ok(Ok(Some((_, _, true)))) => EndReason::SignedOut,
         _ => EndReason::Expired,
     }
 }

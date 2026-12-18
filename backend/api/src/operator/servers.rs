@@ -580,7 +580,8 @@ pub struct MembersParams {
 
 /// `GET /api/operator/servers/{id}/members?q=`: the members who could own
 /// the server, by name, [`PAGE`] at most: not its owner, and able to sign
-/// in (neither under deletion nor disabled). `q` matches name or address.
+/// in (neither under deletion nor disabled) and not deactivated by their
+/// owner (`servers::hand_over` refuses them). `q` matches name or address.
 async fn members(
     State(state): State<AppState>,
     op: Operator,
@@ -600,7 +601,7 @@ async fn members(
         "SELECT u.id, u.name, u.email, u.avatar_url \
          FROM server_members m JOIN users u ON u.id = m.user_id \
          WHERE m.server_id = $1 AND m.user_id <> $2 \
-           AND u.deleted_at IS NULL AND u.disabled_at IS NULL \
+           AND u.deleted_at IS NULL AND u.disabled_at IS NULL AND u.deactivated_at IS NULL \
            AND ($3::text IS NULL \
              OR u.name ILIKE $3 ESCAPE '\\' OR u.email ILIKE $3 ESCAPE '\\') \
          ORDER BY u.name, u.id LIMIT $4",

@@ -63,8 +63,8 @@ pub struct Account {
     pub created_at: DateTime<Utc>,
     /// `active`, `pending` (registered while mail is on, address not
     /// confirmed yet), `unconfirmed` (registered while mail was off, never
-    /// confirmed, and mail is on now: it cannot sign in until confirmed) or
-    /// `disabled`.
+    /// confirmed, and mail is on now: it cannot sign in until confirmed),
+    /// `deactivated` (by its owner, GEL-287) or `disabled`, which wins.
     pub status: &'static str,
     /// Whether the address is confirmed, also while mail is off.
     pub email_verified: bool,
@@ -97,6 +97,7 @@ struct AccountRow {
     disabled_at: Option<DateTime<Utc>>,
     disabled_reason: Option<String>,
     disabled_until: Option<DateTime<Utc>>,
+    deactivated: bool,
     pending: bool,
     verified: bool,
     owned_servers: i64,
@@ -111,6 +112,8 @@ impl AccountRow {
     fn into_account(self, state: &AppState) -> Account {
         let status = if self.disabled_at.is_some() {
             "disabled"
+        } else if self.deactivated {
+            "deactivated"
         } else if self.pending {
             "pending"
         } else if !self.verified && state.mail.is_some() {
@@ -148,6 +151,7 @@ macro_rules! account_select {
     () => {
         "SELECT u.id, u.name, u.email, u.avatar_url, u.created_at, u.disabled_at, \
              u.disabled_reason, u.disabled_until, u.retention_delete_on, \
+             u.deactivated_at IS NOT NULL AS deactivated, \
              (u.registration_pending AND u.email_verified_at IS NULL) AS pending, \
              u.email_verified_at IS NOT NULL AS verified, \
              (SELECT COUNT(*) FROM servers s WHERE s.owner_id = u.id) AS owned_servers, \
@@ -172,9 +176,11 @@ macro_rules! account_filter {
              OR u.username ILIKE $1 ESCAPE '\\' OR u.id::text ILIKE $1 ESCAPE '\\') \
            AND CASE $2 \
              WHEN 'disabled' THEN u.disabled_at IS NOT NULL \
-             WHEN 'pending' THEN u.disabled_at IS NULL \
+             WHEN 'deactivated' THEN u.disabled_at IS NULL AND u.deactivated_at IS NOT NULL \
+             WHEN 'pending' THEN u.disabled_at IS NULL AND u.deactivated_at IS NULL \
                  AND u.registration_pending AND u.email_verified_at IS NULL \
-             WHEN 'unconfirmed' THEN u.disabled_at IS NULL AND u.email_verified_at IS NULL \
+             WHEN 'unconfirmed' THEN u.disabled_at IS NULL AND u.deactivated_at IS NULL \
+                 AND u.email_verified_at IS NULL \
              WHEN 'due' THEN $3 AND u.retention_delete_on IS NOT NULL \
              ELSE true END "
     };
@@ -185,6 +191,8 @@ macro_rules! account_filter {
 enum Filter {
     All,
     Disabled,
+    /// Deactivated by their owners, not disabled as well.
+    Deactivated,
     Pending,
     /// Every address not confirmed yet, pending registrations included.
     Unconfirmed,
@@ -197,6 +205,7 @@ impl Filter {
         match raw.unwrap_or("all") {
             "all" => Some(Self::All),
             "disabled" => Some(Self::Disabled),
+            "deactivated" => Some(Self::Deactivated),
             "pending" => Some(Self::Pending),
             "unconfirmed" => Some(Self::Unconfirmed),
             "due" => Some(Self::Due),
@@ -208,6 +217,7 @@ impl Filter {
         match self {
             Self::All => "all",
             Self::Disabled => "disabled",
+            Self::Deactivated => "deactivated",
             Self::Pending => "pending",
             Self::Unconfirmed => "unconfirmed",
             Self::Due => "due",
@@ -269,7 +279,7 @@ pub fn offset(raw: Option<&str>, errors: &mut FieldErrors) -> i64 {
     }
 }
 
-/// `GET /api/operator/accounts?q=&filter=all|disabled|pending|unconfirmed|due&offset=`:
+/// `GET /api/operator/accounts?q=&filter=all|disabled|deactivated|pending|unconfirmed|due&offset=`:
 /// newest first, [`PAGE`] at a time. `q` matches name, username, address or
 /// account ID (which people copy for a support request).
 async fn list(
@@ -885,6 +895,10 @@ mod tests {
         assert_eq!(Filter::parse(None), Some(Filter::All));
         assert_eq!(Filter::parse(Some("pending")), Some(Filter::Pending));
         assert_eq!(Filter::parse(Some("disabled")), Some(Filter::Disabled));
+        assert_eq!(
+            Filter::parse(Some("deactivated")),
+            Some(Filter::Deactivated)
+        );
         assert_eq!(Filter::parse(Some("due")), Some(Filter::Due));
         assert_eq!(Filter::parse(Some("blocked")), None);
     }

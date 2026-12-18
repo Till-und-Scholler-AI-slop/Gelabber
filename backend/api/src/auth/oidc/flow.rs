@@ -68,6 +68,8 @@ pub struct NewFlow<'a> {
     pub desktop: Option<&'a Desktop>,
     pub redirect: Option<&'a str>,
     pub invitation: Option<&'a str>,
+    /// The sign-in restores a deactivated account (GEL-287).
+    pub restore: bool,
 }
 
 /// Stores a flow under `sha256(state)`.
@@ -78,9 +80,9 @@ pub async fn insert_flow(db: &PgPool, state: &str, flow: &NewFlow<'_>) -> Result
     sqlx::query(
         "INSERT INTO oidc_flows (state_hash, provider, purpose, link_user_id, nonce, \
              pkce_verifier, binding_hash, desktop_port, desktop_state, desktop_challenge, \
-             redirect, invitation, expires_at) \
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, \
-             now() + make_interval(secs => $13))",
+             redirect, invitation, restore, expires_at) \
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, \
+             now() + make_interval(secs => $14))",
     )
     .bind(token::hash(state))
     .bind(flow.provider)
@@ -94,6 +96,7 @@ pub async fn insert_flow(db: &PgPool, state: &str, flow: &NewFlow<'_>) -> Result
     .bind(flow.desktop.map(|desktop| desktop.challenge.as_str()))
     .bind(flow.redirect)
     .bind(flow.invitation)
+    .bind(flow.restore)
     .bind(FLOW_TTL.as_secs_f64())
     .execute(db)
     .await?;
@@ -114,6 +117,7 @@ pub struct Flow {
     pub desktop_challenge: Option<String>,
     pub redirect: Option<String>,
     pub invitation: Option<String>,
+    pub restore: bool,
 }
 
 impl Flow {
@@ -135,7 +139,7 @@ pub async fn take_flow(db: &PgPool, state: &str) -> Result<Option<Flow>, ApiErro
         "DELETE FROM oidc_flows WHERE state_hash = $1 \
          RETURNING expires_at > now() AS live, provider, purpose, link_user_id, nonce, \
              pkce_verifier, binding_hash, desktop_port, desktop_state, desktop_challenge, \
-             redirect, invitation",
+             redirect, invitation, restore",
     )
     .bind(token::hash(state))
     .fetch_optional(db)
@@ -168,6 +172,8 @@ pub struct NewResult<'a> {
     /// A new account waiting for its name ([`SIGNUP_TTL`]); otherwise a
     /// desktop result waiting for its exchange ([`RESULT_TTL`]).
     pub signup: bool,
+    /// The flow's [`NewFlow::restore`].
+    pub restore: bool,
 }
 
 /// Stores a result and returns its raw code (64 hex), which only the
@@ -185,9 +191,9 @@ pub async fn insert_result(db: &PgPool, result: &NewResult<'_>) -> Result<String
     sqlx::query(
         "INSERT INTO oidc_results (code_hash, provider, subject, email, email_verified, \
              name_hint, purpose, link_user_id, binding_hash, desktop_challenge, redirect, \
-             invitation, signup, expires_at) \
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, \
-             now() + make_interval(secs => $14))",
+             invitation, signup, restore, expires_at) \
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, \
+             now() + make_interval(secs => $15))",
     )
     .bind(token::hash(&code))
     .bind(result.provider)
@@ -202,6 +208,7 @@ pub async fn insert_result(db: &PgPool, result: &NewResult<'_>) -> Result<String
     .bind(result.redirect)
     .bind(result.invitation)
     .bind(result.signup)
+    .bind(result.restore)
     .bind(ttl.as_secs_f64())
     .execute(db)
     .await?;
@@ -223,6 +230,7 @@ pub struct Stored {
     pub redirect: Option<String>,
     pub invitation: Option<String>,
     pub signup: bool,
+    pub restore: bool,
 }
 
 impl Stored {
@@ -240,7 +248,7 @@ impl Stored {
 macro_rules! stored_columns {
     () => {
         "provider, subject, email, email_verified, name_hint, purpose, link_user_id, \
-         binding_hash, desktop_challenge, redirect, invitation, signup"
+         binding_hash, desktop_challenge, redirect, invitation, signup, restore"
     };
 }
 

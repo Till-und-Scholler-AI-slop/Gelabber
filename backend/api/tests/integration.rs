@@ -8,6 +8,7 @@
 mod common;
 
 mod access_revocation;
+mod account_deactivation;
 mod account_deletion;
 mod account_export;
 mod account_mail;

@@ -434,7 +434,8 @@ async fn delete(
     Ok(())
 }
 
-/// Who takes over `server_id` from `owner_id`: members who can sign in, by
+/// Who takes over `server_id` from `owner_id`: members who can sign in and
+/// did not deactivate their account (`servers::hand_over` refuses them), by
 /// their highest role (the lowest `position`; members without a role last),
 /// then the longest member first.
 async fn heirs(
@@ -445,6 +446,7 @@ async fn heirs(
     Ok(sqlx::query_scalar(
         "SELECT m.user_id FROM server_members m \
          JOIN users u ON u.id = m.user_id AND u.deleted_at IS NULL AND u.disabled_at IS NULL \
+             AND u.deactivated_at IS NULL \
          LEFT JOIN server_member_roles mr ON mr.server_id = m.server_id AND mr.user_id = m.user_id \
          LEFT JOIN server_roles r ON r.id = mr.role_id \
          WHERE m.server_id = $1 AND m.user_id <> $2 \

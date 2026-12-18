@@ -370,6 +370,7 @@ async fn request(db: &PgPool, me: Uuid, them: Uuid) -> Result<Requested, ApiErro
     crate::blocks::between(&mut *tx, me, them)
         .await?
         .refuse(ApiError::NotFound)?;
+    crate::servers::refuse_deactivated(&mut tx, them).await?;
     if are_friends(&mut tx, me, them).await? {
         return Err(ApiError::AlreadyFriends);
     }
