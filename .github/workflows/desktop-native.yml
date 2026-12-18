@@ -259,6 +259,11 @@ jobs:
         with:
           python-version: "3.11"
 
+      - name: MSVC v143 toolset
+        if: steps.cache.outputs.cache-hit != 'true' && steps.stored.outputs.found != 'true'
+        shell: pwsh
+        run: ./desktop/native/scripts/msvc-v143.ps1
+
       - name: Build libwebrtc
         if: steps.cache.outputs.cache-hit != 'true' && steps.stored.outputs.found != 'true'
         shell: pwsh
@@ -714,6 +719,9 @@ jobs:
         shell: bash
         run: .github/workflows/scripts/rust-toolchain.sh rustfmt clippy
 
+      - name: MSVC v143 toolset
+        run: ./desktop/native/scripts/msvc-v143.ps1
+
       # MSVC stops at 260 characters: a short target directory two levels above
       # the checkout. clang-cl compiles, Visual Studio's libraries link.
       - name: Build tools and target directory
@@ -1066,6 +1074,10 @@ jobs:
       - name: Rust toolchain
         shell: bash
         run: .github/workflows/scripts/rust-toolchain.sh
+
+      # As in core-windows, whose Rust cache this job reads.
+      - name: MSVC v143 toolset
+        run: ./desktop/native/scripts/msvc-v143.ps1
 
       # As in core-windows: MSVC stops at 260 characters.
       - name: Target directory

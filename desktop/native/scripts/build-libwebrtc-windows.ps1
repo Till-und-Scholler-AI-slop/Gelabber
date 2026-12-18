@@ -3,7 +3,8 @@
 #
 #   pwsh desktop/native/scripts/build-libwebrtc-windows.ps1 <work-dir> <package-dir>
 #
-# Uses the newest local Visual Studio + Windows SDK (DEPOT_TOOLS_WIN_TOOLCHAIN=0),
+# Uses the newest local Visual Studio, with MSVC's v143 toolset (msvc-v143.ps1),
+# and the Windows SDK (DEPOT_TOOLS_WIN_TOOLCHAIN=0),
 # Chromium's clang-cl and the MSVC STL (use_custom_libcxx=false) with the
 # static CRT (/MT), so MSVC-built code links against it directly.
 param(
