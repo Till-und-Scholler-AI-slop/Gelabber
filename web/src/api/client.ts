@@ -114,6 +114,8 @@ export type ApiErrorCode =
   | "blocked"
   | "dm_closed"
   | "blocks_full"
+  /** The account keeps as many GIFs as it may (GEL-351). */
+  | "gif_favourites_full"
   | "accounts_full"
   | "role_hierarchy"
   | "permission_not_held"
@@ -579,6 +581,7 @@ const KNOWN_CODES: ReadonlySet<string> = new Set<ApiErrorCode>([
   "blocked",
   "dm_closed",
   "blocks_full",
+  "gif_favourites_full",
   "accounts_full",
   "role_hierarchy",
   "permission_not_held",

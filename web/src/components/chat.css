@@ -1305,12 +1305,25 @@ video.lr-preview-media {
   font-weight: 700;
   letter-spacing: 0.04em;
 }
+.lr-gif-scroll {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  max-height: calc(var(--lr-100dvh) * 0.5);
+  overflow-y: auto;
+}
+.lr-gif-heading {
+  margin-bottom: 6px;
+  font-size: 13px;
+  font-weight: 600;
+}
+.lr-gif-star-failure:empty {
+  display: none;
+}
 .lr-gif-grid {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 6px;
-  max-height: calc(var(--lr-100dvh) * 0.5);
-  overflow-y: auto;
 }
 @media (min-width: 480px) {
   .lr-gif-grid {
@@ -1331,6 +1344,95 @@ video.lr-preview-media {
 }
 .lr-gif-tile:hover {
   filter: brightness(1.08);
+}
+.lr-gif-cell {
+  position: relative;
+}
+.lr-gif-cell .lr-gif-tile {
+  width: 100%;
+}
+.lr-message-gif-cell {
+  width: fit-content;
+  max-width: 100%;
+}
+/* The star (GEL-351): always there once it is set, else with the pointer or
+   the keyboard on the GIF, and always without a pointer that hovers. */
+.lr-gif-star {
+  position: absolute;
+  top: 6px;
+  right: 6px;
+  display: grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  border-radius: var(--lr-radius-small);
+  background: rgb(0 0 0 / 0.65);
+  color: #fff;
+}
+.lr-message-gif-cell .lr-gif-star {
+  top: 10px;
+}
+.lr-gif-star.is-kept {
+  color: #ffd24a;
+}
+.lr-gif-star[aria-disabled="true"] {
+  color: rgb(255 255 255 / 0.55);
+}
+.lr-gif-star:focus-visible {
+  outline: 2px solid var(--lr-focus);
+  outline-offset: 2px;
+}
+@media (hover: hover) {
+  .lr-gif-cell:not(:hover, :focus-within) .lr-gif-star:not(.is-kept) {
+    opacity: 0;
+  }
+}
+@media (pointer: coarse) {
+  .lr-gif-star {
+    width: 44px;
+    height: 44px;
+  }
+}
+.lr-gif-topics {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 6px;
+}
+@media (min-width: 480px) {
+  .lr-gif-topics {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
+}
+.lr-gif-topic {
+  min-height: 44px;
+  padding: 0 12px;
+  overflow: hidden;
+  border-radius: var(--lr-radius);
+  background: var(--lr-surface);
+  font-size: 14px;
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.lr-gif-topic:hover {
+  background: var(--lr-hover);
+}
+.lr-gif-topic:focus-visible,
+.lr-gif-more:focus-visible {
+  outline: 2px solid var(--lr-focus);
+  outline-offset: -2px;
+}
+.lr-gif-more {
+  width: 100%;
+  min-height: 36px;
+  margin-top: 6px;
+  border-radius: var(--lr-radius);
+  color: var(--lr-muted);
+  font-size: 13px;
+}
+.lr-gif-more:hover {
+  background: var(--lr-hover);
+  color: var(--lr-text);
 }
 .lr-gif-attribution {
   color: var(--lr-muted);
@@ -1932,10 +2034,18 @@ video.lr-preview-media {
     height: 44px;
   }
 }
-/* The row has no room for both on a phone; a GIF goes without text. */
+/* A phone's row has no room for a text beside all the buttons: it goes above
+   them. */
 @media (max-width: 480px) {
-  .lr-composer-row.has-text:has(.lr-format-toggle) .lr-composer-gif {
-    display: none;
+  .lr-composer-row.has-text:has(.lr-format-toggle) {
+    flex-wrap: wrap;
+  }
+  .lr-composer-row.has-text:has(.lr-format-toggle) textarea {
+    order: -1;
+    flex-basis: 100%;
+  }
+  .lr-composer-row.has-text .lr-format-toggle {
+    margin-left: auto;
   }
 }
 .lr-composer-attachments {

@@ -107,6 +107,8 @@ export const auth = defineCatalog(
     "error.dmClosed":
       "Du kannst in dieser Unterhaltung keine Nachrichten senden.",
     "error.blocksFull": "Du blockierst schon so viele Leute wie möglich.",
+    "error.gifFavouritesFull":
+      "Du hast schon 100 GIF-Favoriten. Entferne zuerst einen.",
     "error.accountsFull": "Hier sind schon 5 Konten angemeldet.",
     "error.roleHierarchy":
       "Das geht nur bei Rollen und Mitgliedern unter deiner höchsten Rolle.",
@@ -203,7 +205,7 @@ export const auth = defineCatalog(
       "Diesen Code hast du schon benutzt. Warte auf den nächsten.",
     "fieldError.stale":
       "Dein Bild wurde inzwischen woanders geändert. Lade die Seite neu.",
-    "fieldError.exclusive": "Ein GIF wird ohne Text und Anhang gesendet.",
+    "fieldError.exclusive": "Ein GIF wird ohne Dateien gesendet.",
     "fieldError.unavailable": "GIFs sind auf diesem Server nicht eingerichtet.",
     "fieldError.notEditable": "Ein GIF lässt sich nicht bearbeiten.",
     "fieldError.self": "Das bist du selbst.",
@@ -618,6 +620,8 @@ export const auth = defineCatalog(
     "error.blocked": "You blocked this person. Unblock them to write.",
     "error.dmClosed": "You can’t send messages in this conversation.",
     "error.blocksFull": "You already block as many people as you can.",
+    "error.gifFavouritesFull":
+      "You already have 100 favourite GIFs. Remove one first.",
     "error.accountsFull": "Five accounts are already signed in here.",
     "error.roleHierarchy":
       "You can only do this for roles and members ranked below your highest role.",
@@ -706,7 +710,7 @@ export const auth = defineCatalog(
       "You have already used this code. Wait for the next one.",
     "fieldError.stale":
       "Your image was changed somewhere else in the meantime. Reload the page.",
-    "fieldError.exclusive": "A GIF is sent without text or attachments.",
+    "fieldError.exclusive": "A GIF is sent without files.",
     "fieldError.unavailable": "GIFs aren’t set up on this server.",
     "fieldError.notEditable": "A GIF can’t be edited.",
     "fieldError.self": "That is you.",

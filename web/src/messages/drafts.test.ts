@@ -191,6 +191,37 @@ describe("account and chat scoped drafts", () => {
     // Another's words do not belong in this browser's storage.
     expect(JSON.stringify(kept)).not.toContain("Wer kommt mit?");
   });
+  // GEL-351: "Antworten" and the reply bar save the same draft.
+  it("keeps the GIF when the reply beside it ends", () => {
+    const gif = {
+      slug: "katze",
+      query: "",
+      gif: {
+        provider: "klipy",
+        slug: "katze",
+        title: "Katze",
+        width: 200,
+        height: 150,
+        url: "https://static.klipy.com/katze.gif",
+        still: null,
+      },
+    };
+    const reply = {
+      original: {
+        id: "m1",
+        author: { id: "bea", name: "Bea" },
+        deleted: false,
+      },
+      notify: true,
+    };
+    bindDraftAccount("a");
+    saveDraft("a", "one", { text: "", files: [], gif, reply });
+    const draft = loadDraft("a", "one");
+    saveDraft("a", "one", { ...draft, reply: undefined });
+    expect(loadDraft("a", "one").gif).toEqual(gif);
+    expect(hasDraft("a", "one")).toBe(true);
+  });
+
   it("loads a draft whose reply is damaged as a normal message", () => {
     const damaged = { text: "ich", at: Date.now(), reply: { id: "m1" } };
     stored["gelabber:chat-draft:a:one"] = JSON.stringify(damaged);

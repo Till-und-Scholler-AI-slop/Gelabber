@@ -44,7 +44,7 @@ export function setEditDraft(
   });
 }
 
-/** The newest message `meId` may edit: own, sent, not a GIF. */
+/** The newest message `meId` may edit: own, sent, not a GIF alone. */
 export function lastEditable(
   items: readonly Message[],
   meId: string | undefined,
@@ -54,7 +54,7 @@ export function lastEditable(
     (message) =>
       message.author.id === meId &&
       !message.id.startsWith("tmp:") &&
-      !asGif(message.gif),
+      (message.content !== "" || !asGif(message.gif)),
   );
 }
 

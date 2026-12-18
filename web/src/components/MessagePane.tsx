@@ -1086,6 +1086,7 @@ export function MessageList({
           return (
             breaks +
             gifBox(gif).height +
+            (message.content ? 28 : 0) +
             (isContinued(items[index - 1], message) ? 16 : 60)
           );
         // One picture's box is at most 400 px, several pictures a mosaic

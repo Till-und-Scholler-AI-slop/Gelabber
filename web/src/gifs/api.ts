@@ -2,12 +2,21 @@
 // provider: search goes through the API and so do the GIF bytes.
 
 import { ApiError, api } from "../api/client.ts";
-import { errorMessage } from "../auth/rules.ts";
+import { apiErrorMessage, errorMessage } from "../auth/rules.ts";
 import { translate } from "../i18n/catalog.ts";
 import { chat } from "../i18n/catalogs/chat.ts";
-import type { Gif } from "../messages/types.ts";
+import { asGif, type Gif } from "../messages/types.ts";
 
-export type GifStatus = { enabled: boolean; provider: string | null };
+export type GifStatus = {
+  enabled: boolean;
+  provider: string | null;
+  /** This server keeps favourites and takes a GIF together with text
+   * (GEL-351). Absent from a server before v0.23, remove in v0.24. */
+  favourites?: boolean;
+};
+
+/** The GIFs the account keeps, newest first, and how many it may keep. */
+export type GifFavourites = { gifs: Gif[]; max: number };
 
 export type GifPage = { gifs: Gif[]; next_page: number | null };
 
@@ -30,6 +39,47 @@ export function gifPage(
   return api<GifPage>(
     `/gifs/${q ? "search" : "trending"}${encoded ? `?${encoded}` : ""}`,
     { signal },
+  );
+}
+
+export async function gifFavourites(
+  signal?: AbortSignal,
+): Promise<GifFavourites> {
+  const answer = await api<{ gifs: unknown[]; max: number }>(
+    "/gifs/favourites",
+    { signal },
+  );
+  return {
+    gifs: answer.gifs.flatMap((gif) => asGif(gif) ?? []),
+    max: answer.max,
+  };
+}
+
+const favouritePath = (slug: string) =>
+  `/gifs/favourites/${encodeURIComponent(slug)}`;
+
+export const keepGif = (slug: string) =>
+  api<Gif>(favouritePath(slug), { method: "PUT" });
+
+export const dropGif = (slug: string) =>
+  api<void>(favouritePath(slug), { method: "DELETE" });
+
+/** A GIF's lasting name, which messages and favourites have: Klipy's search
+ *  appends a token of its own (`hello-hi-662--kgmD1VZja`). As the server's
+ *  `klipy::base_slug`. */
+export function baseSlug(slug: string): string {
+  return /^(.+)--[A-Za-z0-9]+$/.exec(slug)?.[1] ?? slug;
+}
+
+/** The favourite that is this GIF, from a search, a message or the list. */
+export function favouriteOf(
+  favourites: readonly Gif[],
+  gif: Pick<Gif, "slug">,
+): Gif | undefined {
+  const base = baseSlug(gif.slug);
+  return (
+    favourites.find((kept) => kept.slug === gif.slug) ??
+    favourites.find((kept) => kept.slug === base)
   );
 }
 
@@ -62,8 +112,38 @@ function waitText(seconds: number): string {
     : translate(chat, "gif.waitMinutes", { minutes: Math.ceil(seconds / 60) });
 }
 
-/** The picker's status line. A full budget (the user's own or the server's
- *  GIF quota) says when to try again instead of a generic failure. */
+/** A failure with a reason of its own. A full budget (the user's own or the
+ *  server's GIF quota) says when to try again. */
+function namedFailure(error: unknown): string | null {
+  if (!(error instanceof ApiError)) return null;
+  if (error.code === "rate_limited")
+    return error.retryAfter
+      ? translate(chat, "gif.rateLimited", {
+          seconds: String(error.retryAfter),
+        })
+      : errorMessage("rate_limited");
+  if (error.code === "upstream_quota")
+    return error.retryAfter
+      ? translate(chat, "gif.quota", { wait: waitText(error.retryAfter) })
+      : errorMessage("upstream_quota");
+  if (error.code === "upstream_unavailable")
+    return errorMessage("upstream_unavailable");
+  return null;
+}
+
+/** Why a star did not change. */
+export function favouriteFailure(error: unknown): string {
+  if (error instanceof ApiError && error.code === "not_found")
+    return translate(chat, "send.gifGone");
+  return (
+    namedFailure(error) ??
+    (error instanceof ApiError
+      ? apiErrorMessage(error)
+      : errorMessage("internal"))
+  );
+}
+
+/** The picker's status line. */
 export function gifFeedStatus({
   pending,
   error,
@@ -77,20 +157,10 @@ export function gifFeedStatus({
 }): string {
   if (pending) return translate(chat, "gif.loading");
   if (error) {
-    if (error instanceof ApiError && error.code === "rate_limited")
-      return error.retryAfter
-        ? translate(chat, "gif.rateLimited", {
-            seconds: String(error.retryAfter),
-          })
-        : errorMessage("rate_limited");
-    if (error instanceof ApiError && error.code === "upstream_quota")
-      return error.retryAfter
-        ? translate(chat, "gif.quota", { wait: waitText(error.retryAfter) })
-        : errorMessage("upstream_quota");
-    if (error instanceof ApiError && error.code === "upstream_unavailable")
-      return errorMessage("upstream_unavailable");
-    if (count === 0) return translate(chat, "gif.failed");
-    return translate(chat, "gif.moreFailed");
+    return (
+      namedFailure(error) ??
+      translate(chat, count === 0 ? "gif.failed" : "gif.moreFailed")
+    );
   }
   if (count === 0) return translate(chat, "gif.none");
   return query
