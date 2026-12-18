@@ -434,6 +434,27 @@ crate::strings! {
     field_label_invitation = "Einladungscode" | "Invitation code";
     register_invitation_only = "Gelabber ist gerade nur mit Einladung offen."
         | "Gelabber is open by invitation only for now.";
+    // /register and /sign-in/name (GEL-251): the published pages a new
+    // account accepts, split with [`crate::pieces`]; one variant per pair.
+    consent_terms_and_privacy = "Wenn du ein Konto anlegst, akzeptierst du die <terms>Nutzungsbedingungen</terms> und die <privacy>Datenschutzerklärung</privacy>"
+        | "By creating an account you accept the <terms>Terms</terms> and the <privacy>Privacy policy</privacy>";
+    consent_terms = "Wenn du ein Konto anlegst, akzeptierst du die <terms>Nutzungsbedingungen</terms>"
+        | "By creating an account you accept the <terms>Terms</terms>";
+    consent_privacy = "Wenn du ein Konto anlegst, akzeptierst du die <privacy>Datenschutzerklärung</privacy>"
+        | "By creating an account you accept the <privacy>Privacy policy</privacy>";
+    field_error_password_too_common = "Dieses Passwort ist zu verbreitet. Wähle ein anderes."
+        | "This password is too common. Choose another one.";
+    field_error_age_unconfirmed = "Bestätige dein Alter, um ein Konto anzulegen."
+        | "Confirm your age to create an account.";
+}
+
+/// `consent.age`: the box a new account ticks when the instance has a
+/// minimum age (GEL-251).
+pub fn consent_age(age: u8) -> String {
+    match get() {
+        Locale::De => format!("Ich bin mindestens {age} Jahre alt"),
+        Locale::En => format!("I am at least {age} years old"),
+    }
 }
 
 /// `oidc.signInWith`: the button of a provider other than Google.

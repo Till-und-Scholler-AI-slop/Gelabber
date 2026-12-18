@@ -7,9 +7,10 @@ use egui::Ui;
 use gelabber_client::{ApiError, OidcPending, SignIn};
 use gelabber_i18n::auth;
 
+use super::consent::Consent;
 use super::username::Username;
 use super::{
-    fail, focus_invalid, form_error, layout, oidc, result_lines, sign_in_code::after_sign_in,
+    focus_invalid, form_error, layout, oidc, result_lines, sign_in_code::after_sign_in,
     submit_after,
 };
 use crate::app::AppCtx;
@@ -28,6 +29,7 @@ pub struct State {
     pending: Option<Result<OidcPending, Failure>>,
     pub name: String,
     pub username: Username,
+    consent: Consent,
     pub errors: FormErrors,
     dead_link: bool,
     request: Completion,
@@ -43,13 +45,14 @@ impl State {
             pending: None,
             name: String::new(),
             username: Username::default(),
+            consent: Consent::default(),
             errors: FormErrors::default(),
             request: None,
         }
     }
 }
 
-const ORDER: [&str; 2] = ["name", "username"];
+const ORDER: [&str; 3] = ["name", "username", "age_confirmed"];
 
 /// `isDeadToken`: `410 token_invalid`.
 fn is_dead(error: &ApiError) -> bool {
@@ -70,7 +73,9 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx, s: &mut State) {
     };
     if s.pending.is_none() && s.load.is_none() && !s.dead_link {
         s.load = load(app, &token);
+        s.consent.ask(app);
     }
+    s.consent.poll();
     if let Some(result) = poll(&mut s.load) {
         match result {
             Ok(pending) => {
@@ -91,7 +96,11 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx, s: &mut State) {
                 return;
             }
             Err(error) if is_dead(&error) => s.dead_link = true,
-            Err(error) => fail(&mut s.errors, &error, &ORDER),
+            Err(error) => {
+                let failure = Failure::from_api(&error);
+                s.consent.refused(app, &failure);
+                s.errors.from_failure(&failure, &ORDER);
+            }
         }
     }
     if s.dead_link {
@@ -156,6 +165,7 @@ fn form(ui: &mut Ui, app: &mut AppCtx, s: &mut State, token: &str, pending: &Oid
         ui.add_space(space::S5);
         let username = s.username.show(ui, &mut s.errors);
         ui.add_space(space::S5);
+        s.consent.show(ui, app, &mut s.errors);
         form_error(ui, &s.errors);
         let cooldown = s.errors.cooldown();
         let clicked = submit_after(
@@ -169,6 +179,7 @@ fn form(ui: &mut Ui, app: &mut AppCtx, s: &mut State, token: &str, pending: &Oid
             let checks = [
                 ("name", validate_name(&s.name)),
                 ("username", crate::username::validate(&s.username.text)),
+                ("age_confirmed", s.consent.check()),
             ];
             let fields: Vec<(&str, String)> = checks
                 .iter()
@@ -185,8 +196,9 @@ fn form(ui: &mut Ui, app: &mut AppCtx, s: &mut State, token: &str, pending: &Oid
                 // Without the flow's verifier (another browser's step) the
                 // API answers 410 and the page says the sign-in expired.
                 let verifier = oidc::verifier_for(ui.ctx(), &token).unwrap_or_default();
+                let consent = s.consent.body(app);
                 s.request = Some(Pending::spawn(app.client, async move {
-                    http.oidc_complete(&token, &name, &username, &verifier)
+                    http.oidc_complete(&token, &name, &username, &verifier, consent)
                         .await
                 }));
             }

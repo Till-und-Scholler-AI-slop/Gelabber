@@ -319,6 +319,7 @@ impl Http {
         name: &str,
         username: &str,
         verifier: &str,
+        consent: Consent,
     ) -> Result<(SignIn, Option<String>)> {
         let (signed_in, answer) = self
             .post_sign_in(
@@ -330,6 +331,8 @@ impl Http {
                     "username": username,
                     "verifier": verifier,
                     "locale": gelabber_i18n::get().as_str(),
+                    "accept_terms": consent.accept_terms,
+                    "age_confirmed": consent.age_confirmed,
                 }),
             )
             .await?;
@@ -368,11 +371,10 @@ impl Http {
         .await
     }
 
-    /// `GET /api/auth/registration`: whether registering needs a code.
-    pub async fn registration_mode(&self) -> Result<RegistrationMode> {
-        self.get::<RegistrationStatus>("/auth/registration")
-            .await
-            .map(|status| status.mode)
+    /// `GET /api/auth/registration`: whether registering needs a code, and
+    /// the minimum age a new account confirms.
+    pub async fn registration_status(&self) -> Result<RegistrationStatus> {
+        self.get("/auth/registration").await
     }
 
     /// [`Self::register`] with the whole body, e.g. with the codes that

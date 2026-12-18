@@ -415,6 +415,20 @@ pub enum RegistrationMode {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct RegistrationStatus {
     pub mode: RegistrationMode,
+    /// `API_MIN_AGE` (GEL-251): a new account confirms it is at least this
+    /// old; `None` asks nobody.
+    #[serde(default)]
+    pub min_age: Option<u8>,
+}
+
+/// What a new account agrees to besides its fields (GEL-251), in
+/// `POST /api/auth/register` and `/api/auth/oidc/complete`.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize)]
+pub struct Consent {
+    /// The form showed the published terms or privacy policy.
+    pub accept_terms: bool,
+    /// The box "Ich bin mindestens {age} Jahre alt" was ticked.
+    pub age_confirmed: bool,
 }
 
 /// `POST /api/auth/register`. The codes admit a new account on an
@@ -433,6 +447,8 @@ pub struct RegisterBody {
     /// The code of the server invite being followed.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub server_invite: Option<String>,
+    #[serde(flatten)]
+    pub consent: Consent,
 }
 
 impl RegisterBody {
@@ -446,6 +462,7 @@ impl RegisterBody {
             locale: gelabber_i18n::get().as_str().to_owned(),
             invitation: None,
             server_invite: None,
+            consent: Consent::default(),
         }
     }
 }
@@ -466,6 +483,7 @@ impl std::fmt::Debug for RegisterBody {
                 "server_invite",
                 &self.server_invite.as_ref().map(|_| "<redacted>"),
             )
+            .field("consent", &self.consent)
             .finish()
     }
 }

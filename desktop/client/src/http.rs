@@ -1947,10 +1947,10 @@ mod tests {
     }
 
     #[test]
-    fn the_registration_mode_is_read() {
+    fn the_registration_status_is_read() {
         let runtime = tokio::runtime::Runtime::new().unwrap();
         let (base, seen) = serve(|_| {
-            let body = r#"{"mode":"invitation"}"#;
+            let body = r#"{"mode":"invitation","min_age":16}"#;
             format!(
                 "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
                 body.len()
@@ -1958,8 +1958,9 @@ mod tests {
             .into_bytes()
         });
         let http = Http::new(&base).unwrap();
-        let mode = runtime.block_on(http.registration_mode()).unwrap();
-        assert_eq!(mode, crate::models::RegistrationMode::Invitation);
+        let status = runtime.block_on(http.registration_status()).unwrap();
+        assert_eq!(status.mode, crate::models::RegistrationMode::Invitation);
+        assert_eq!(status.min_age, Some(16));
         assert!(seen.lock()[0].starts_with("GET /api/auth/registration "));
     }
 

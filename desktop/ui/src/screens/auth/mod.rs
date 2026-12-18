@@ -1,6 +1,7 @@
 //! The signed-out screens: sign-in, register, the mailed links and the
 //! invite landing, all in the [`layout::frame`].
 
+pub mod consent;
 pub mod forgot_password;
 pub mod invite;
 pub mod layout;

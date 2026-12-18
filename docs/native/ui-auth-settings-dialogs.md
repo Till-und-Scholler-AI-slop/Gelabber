@@ -336,7 +336,7 @@ The button checks the typed email with `validateEmail` (an error marks the email
 
 ### 3.3 Register `/register` (`pages/RegisterPage.tsx:32-162`)
 
-[invite banner] **h1 "Konto anlegen"**, lead **"Schon registriert? "** + link **"Anmelden"**. Fields: **Name** (text, nickname, autofocus, maxLength 64, hint **"Für andere sichtbar."**), **Benutzername** (v0.22, GEL-269: suggested from the name until edited, hint **"Andere finden dich damit, zum Beispiel als @lena."**; also in the provider name step), **E-Mail-Adresse**, **Passwort** (new-password, hint **"Mindestens 8 Zeichen."**), FormError, submit **"Registrieren"** (pending **"Konto wird angelegt…"**).
+[invite banner] **h1 "Konto anlegen"**, lead **"Schon registriert? "** + link **"Anmelden"**. Fields: **Name** (text, nickname, autofocus, maxLength 64, hint **"Für andere sichtbar."**), **Benutzername** (v0.22, GEL-269: suggested from the name until edited, hint **"Andere finden dich damit, zum Beispiel als @lena."**; also in the provider name step), **E-Mail-Adresse**, **Passwort** (new-password, hint **"Mindestens 8 Zeichen."**), v0.22 (GEL-251, `components/RegistrationConsent.tsx`, also in the provider name step): with `min_age` from `GET /api/auth/registration` a required checkbox **"Ich bin mindestens {age} Jahre alt"** (unticked: **"Bestätige dein Alter, um ein Konto anzulegen."** under it); while terms or a privacy policy are published, the muted meta line **"Wenn du ein Konto anlegst, akzeptierst du die <Nutzungsbedingungen> und die <Datenschutzerklärung>"** with links that open in a new tab (the browser on desktop), or only the one page that is published; FormError, submit **"Registrieren"** (pending **"Konto wird angelegt…"**).
 
 "Postfach prüfen" state (`RegisterPage.tsx:168-258`) when the server mailed a link: h1 **"Postfach prüfen"**; result block: "Bestätigungslink an **{email}** gesendet. Er gilt 24 Stunden." · [invite] "Danach geht es weiter zur Einladung." · quiet "Keine Mail erhalten? Prüfe den Spam-Ordner oder sende den Link erneut."; actions: secondary lg **"Link erneut senden"** (disabled with **"Erneut senden ({s} s)"** for a 60s cooldown that starts immediately; pending "Wird gesendet…"), InlineStatus (success **"Neuer Link gesendet."**), ghost lg **"Andere Adresse verwenden"**; footer link **"Zur Anmeldung"**.
 
@@ -387,6 +387,7 @@ Field limits (`auth/rules.ts:8-15`): password 8–128 chars; name ≤64 (trimmed
 |---|---|
 | required | "{Label}: Angabe fehlt." (invitation: "Zum Registrieren brauchst du eine Einladung."; size: "Die Datei ist leer.") |
 | too_short | password: "Mindestens 8 Zeichen." else "{Label}: zu kurz." |
+| too_common | "Dieses Passwort ist zu verbreitet. Wähle ein anderes." (v0.22) |
 | too_long | "{Label}: zu lang." (size: "Die Datei ist zu groß (max. {limit})." with the server's limit, such as "25 MB", or "Die Datei ist größer, als dieser Server erlaubt." when the server refused it; attachment_ids: "Höchstens 10 Dateien pro Nachricht."; attachment_ids.N: "Das Bild hat zu viele Pixel (max. 16384 px pro Seite, 64 Megapixel).") |
 | too_large | "Alle Dateien zusammen sind zu groß (max. {limit})." with the server's message limit, or "Alle Dateien zusammen sind größer, als dieser Server erlaubt." when the server refused it |
 | mismatch | "Der Inhalt der Datei passt nicht zu ihrem Typ." |

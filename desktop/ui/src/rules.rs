@@ -197,6 +197,7 @@ pub fn field_message(field: &str, code: &str) -> String {
         ("username", "invalid") => return auth::field_error_username_invalid().into(),
         ("username", "taken") => return auth::field_error_username_taken().into(),
         ("username", "unknown") => return auth::field_error_username_unknown().into(),
+        ("age_confirmed", "required") => return auth::field_error_age_unconfirmed().into(),
         _ => {}
     }
     match code {
@@ -206,6 +207,7 @@ pub fn field_message(field: &str, code: &str) -> String {
         "required" if field == "size" => auth::field_error_file_empty().into(),
         "required" => labelled(field, auth::field_error_required),
         "too_short" if field == "password" => auth::field_error_password_too_short(PASSWORD_MIN),
+        "too_common" => auth::field_error_password_too_common().into(),
         "too_short" => labelled(field, auth::field_error_too_short),
         "too_long" if field == "size" => auth::field_error_file_too_large_for_server().into(),
         "too_long" if field == "attachment_ids" => auth::field_error_too_many_files().into(),
@@ -879,6 +881,17 @@ mod tests {
             "Mindestens 8 Zeichen."
         );
         assert_eq!(field_message("name", "too_long"), "Name: zu lang.");
+        // GEL-251: at registration, password change and reset.
+        for field in ["password", "new_password"] {
+            assert_eq!(
+                field_message(field, "too_common"),
+                "Dieses Passwort ist zu verbreitet. Wähle ein anderes."
+            );
+        }
+        assert_eq!(
+            field_message("age_confirmed", "required"),
+            "Bestätige dein Alter, um ein Konto anzulegen."
+        );
     }
 
     #[test]

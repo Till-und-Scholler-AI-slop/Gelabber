@@ -1653,13 +1653,19 @@ fn operator_flags_registration_and_admission_codes() {
     ] {
         let read: RegistrationStatus = serde_json::from_value(json!({"mode": mode})).unwrap();
         assert_eq!(read.mode, expected);
+        // A server before v0.22 asks for no age (GEL-251).
+        assert_eq!(read.min_age, None);
     }
+    let read: RegistrationStatus =
+        serde_json::from_value(json!({"mode": "open", "min_age": 16})).unwrap();
+    assert_eq!(read.min_age, Some(16));
 
     // Only the codes that are there go out, and the log shows none.
     let mut body = RegisterBody::new("neu@example.test", "geheim123", "Neu", "neu");
     assert_eq!(
         serde_json::to_value(&body).unwrap(),
-        json!({"email": "neu@example.test", "password": "geheim123", "name": "Neu", "username": "neu", "locale": "de"})
+        json!({"email": "neu@example.test", "password": "geheim123", "name": "Neu", "username": "neu", "locale": "de",
+               "accept_terms": false, "age_confirmed": false})
     );
     body.invitation = Some("k7m2p9qrs4tx".into());
     body.server_invite = Some("abcdefghjkmn".into());
