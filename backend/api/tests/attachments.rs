@@ -146,24 +146,10 @@ async fn presign_requires_session_and_membership(pool: PgPool) {
 }
 
 #[sqlx::test]
-async fn type_and_size_are_enforced(pool: PgPool) {
+async fn name_and_size_are_enforced(pool: PgPool) {
     let (mut owner, _) = two_users(pool).await;
     let server = create_server(&mut owner, "Team").await;
     let channel_id = text_channel_id(&server);
-
-    let exe = owner
-        .send(
-            Method::POST,
-            &format!("/api/channels/{channel_id}/attachments"),
-            Some(json!({
-                "filename": "virus.exe",
-                "content_type": "application/x-msdownload",
-                "size": 12,
-            })),
-        )
-        .await;
-    assert_eq!(exe.status, StatusCode::UNPROCESSABLE_ENTITY);
-    assert_eq!(exe.body["fields"]["content_type"], "invalid");
 
     let huge = owner
         .send(
@@ -918,16 +904,65 @@ async fn renamed_html_is_served_as_plain_text_download(pool: PgPool) {
     );
     assert_eq!(headers["x-content-type-options"], "nosniff");
     assert_eq!(bytes, html);
+}
 
-    // text/html itself never gets a presign.
-    let res = owner
-        .send(
-            Method::POST,
-            &format!("/api/channels/{channel_id}/attachments"),
-            Some(json!({ "filename": "x.html", "content_type": "text/html", "size": 4 })),
+/// GEL-305: any type goes up. What the server does not know is stored as
+/// `application/octet-stream` and only ever a download, whichever link
+/// asks for it; so are HTML, SVG and XML, which could run script.
+#[sqlx::test]
+async fn any_other_type_is_a_download_only(pool: PgPool) {
+    let (mut owner, mut member) = two_users(pool).await;
+    let server = server_with_member(&mut owner, &mut member).await;
+    let channel_id = text_channel_id(&server);
+    for (name, declared, content) in [
+        (
+            "brief.docx",
+            "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+            &b"PK\x03\x04word"[..],
+        ),
+        ("setup.exe", "application/x-msdownload", b"MZ\x90\0\x03"),
+        ("film.mkv", "video/x-matroska", b"\x1A\x45\xDF\xA3"),
+        ("seite.html", "text/html", b"<script>alert(1)</script>"),
+        ("logo.svg", "image/svg+xml", b"<svg onload='alert(1)'/>"),
+        ("daten.xml", "text/xml", b"<?xml version='1.0'?><a/>"),
+        ("notiz.xyz", "application/octet-stream", b"\0\x01\x02"),
+    ] {
+        let signed = presign_ok(
+            &mut owner,
+            &channel_id,
+            name,
+            declared,
+            content.len() as i64,
         )
         .await;
-    assert_eq!(res.status, StatusCode::UNPROCESSABLE_ENTITY);
+        // The upload is signed with the stored type, not the declared one.
+        assert_eq!(
+            signed["headers"]["Content-Type"], "application/octet-stream",
+            "{name}"
+        );
+        let id = signed["id"].as_str().unwrap().to_owned();
+        put_object(&owner, &id, "application/octet-stream", content).await;
+        let (status, body) = post_files(&mut owner, &channel_id, std::slice::from_ref(&id)).await;
+        assert_eq!(status, StatusCode::CREATED, "{name}: {body}");
+        let shown = &body["attachments"][0];
+        assert_eq!(shown["filename"], name);
+        assert_eq!(shown["content_type"], "application/octet-stream", "{name}");
+
+        for query in ["", "?download=1", "?size=400"] {
+            let (status, headers, bytes) = member
+                .send_raw(Method::GET, &format!("/api/attachments/{id}{query}"), None)
+                .await;
+            assert_eq!(status, StatusCode::OK, "{name}{query}");
+            assert_eq!(headers["content-type"], "application/octet-stream");
+            assert_eq!(
+                headers["content-disposition"],
+                format!("attachment; filename=\"{name}\"")
+            );
+            assert_eq!(headers["x-content-type-options"], "nosniff");
+            assert_eq!(headers["content-security-policy"], "sandbox");
+            assert_eq!(bytes, content, "{name}{query}");
+        }
+    }
 }
 
 #[sqlx::test]

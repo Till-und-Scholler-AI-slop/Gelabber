@@ -52,9 +52,15 @@ pub const FILENAME_MAX: usize = 255;
 /// clients mirror it and would otherwise disagree.
 pub const ATTACHMENTS_MAX: usize = 10;
 
+/// The type of every file outside [`KNOWN_TYPES`] (GEL-305): only ever a
+/// download.
+pub const OTHER_TYPE: &str = "application/octet-stream";
+
+/// The types kept as declared; `sniff` checks the file against them. HTML,
+/// SVG and XML stay out: they could run script if a browser showed them.
 /// Source code and other plain text is stored as `text/plain`; the file
-/// name keeps its extension. `text/html` and SVG are never accepted.
-pub const ALLOWED_TYPES: &[&str] = &[
+/// name keeps its extension.
+const KNOWN_TYPES: &[&str] = &[
     "image/jpeg",
     "image/png",
     "image/gif",
@@ -84,7 +90,7 @@ pub const ALLOWED_TYPES: &[&str] = &[
     "video/quicktime",
 ];
 
-/// Names browsers and systems use for an allowed type.
+/// Names browsers and systems use for a known type.
 fn canonical(value: &str) -> &str {
     match value {
         "image/jpg" | "image/pjpeg" => "image/jpeg",
@@ -121,7 +127,14 @@ pub fn is_text(content_type: &str) -> bool {
 
 pub fn filename(raw: &str, errors: &mut FieldErrors) -> Option<String> {
     let trimmed = raw.trim();
-    let name = trimmed.rsplit(['/', '\\']).next().unwrap_or(trimmed).trim();
+    let name = trimmed.rsplit(['/', '\\']).next().unwrap_or(trimmed);
+    // Characters that turn the reading direction would show "x<RLO>fdp.exe"
+    // as "xexe.pdf"; the name must show its real extension (GEL-305).
+    let name = name.replace(
+        |c| matches!(c, '\u{202A}'..='\u{202E}' | '\u{2066}'..='\u{2069}'),
+        "",
+    );
+    let name = name.trim();
     if name.is_empty() || name == "." || name == ".." {
         errors.insert("filename", "required");
         return None;
@@ -137,6 +150,7 @@ pub fn filename(raw: &str, errors: &mut FieldErrors) -> Option<String> {
     Some(name.to_owned())
 }
 
+/// The type to store: a known one, else [`OTHER_TYPE`].
 pub fn content_type(raw: &str, errors: &mut FieldErrors) -> Option<String> {
     let value = raw.trim().to_ascii_lowercase();
     let value = value.split(';').next().unwrap_or("").trim().to_owned();
@@ -145,11 +159,8 @@ pub fn content_type(raw: &str, errors: &mut FieldErrors) -> Option<String> {
         return None;
     }
     let value = canonical(&value);
-    if !ALLOWED_TYPES.contains(&value) {
-        errors.insert("content_type", "invalid");
-        return None;
-    }
-    Some(value.to_owned())
+    let known = KNOWN_TYPES.contains(&value);
+    Some(if known { value } else { OTHER_TYPE }.to_owned())
 }
 
 pub fn size(raw: i64, limits: AttachmentLimits, errors: &mut FieldErrors) -> Option<i64> {
@@ -252,21 +263,24 @@ mod tests {
             run(|e| filename("a\0b.jpg", e)).1.get("filename"),
             Some(&"invalid")
         );
+        // Shown as "Rechnungexe.pdf" with the override in it.
+        assert_eq!(
+            run(|e| filename("Rechnung\u{202E}fdp.exe", e)).0.as_deref(),
+            Some("Rechnungfdp.exe")
+        );
+        assert_eq!(
+            run(|e| filename("\u{2067}\u{2069}", e)).1.get("filename"),
+            Some(&"required")
+        );
     }
 
     #[test]
-    fn content_type_allowlist_and_params() {
+    fn known_types_are_kept_and_all_others_are_a_download() {
         assert_eq!(
             run(|e| content_type("image/PNG; charset=binary", e))
                 .0
                 .as_deref(),
             Some("image/png")
-        );
-        assert_eq!(
-            run(|e| content_type("application/x-msdownload", e))
-                .1
-                .get("content_type"),
-            Some(&"invalid")
         );
         assert_eq!(
             run(|e| content_type("  ", e)).1.get("content_type"),
@@ -276,13 +290,24 @@ mod tests {
             run(|e| content_type("audio/x-m4a", e)).0.as_deref(),
             Some("audio/mp4")
         );
-        for never in ["text/html", "image/svg+xml", "application/xhtml+xml"] {
+        for other in [
+            "application/x-msdownload",
+            "video/x-matroska",
+            "image/avif",
+            "text/html",
+            "text/xml",
+            "image/svg+xml",
+            "application/xhtml+xml",
+            "application/octet-stream",
+            "unsinn",
+        ] {
             assert_eq!(
-                run(|e| content_type(never, e)).1.get("content_type"),
-                Some(&"invalid"),
-                "{never}"
+                run(|e| content_type(other, e)).0.as_deref(),
+                Some(OTHER_TYPE),
+                "{other}"
             );
         }
+        assert!(!is_inline(OTHER_TYPE) && !is_text(OTHER_TYPE));
     }
 
     #[test]
