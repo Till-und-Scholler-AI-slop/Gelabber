@@ -13,6 +13,7 @@ pub mod link;
 pub mod modal;
 pub mod opener;
 pub mod popover;
+pub mod qr;
 pub mod separator;
 pub mod skeleton;
 pub mod status;

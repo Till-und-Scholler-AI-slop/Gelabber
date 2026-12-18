@@ -6,7 +6,7 @@
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
-use egui::{Color32, Rect, Sense, Ui, pos2, vec2};
+use egui::{Rect, Sense, Ui, pos2, vec2};
 use gelabber_client::{ApiError, AuthProvider, RecoveryCodes, SignInMethods, TotpSetup};
 use gelabber_i18n::{app::submit_cooldown, settings as texts};
 use qrcodegen::{QrCode, QrCodeEcc};
@@ -40,6 +40,14 @@ impl StepUpCode {
     pub fn new(methods: Option<&SignInMethods>) -> Self {
         Self {
             asked: methods.is_some_and(SignInMethods::two_factor_on),
+            value: String::new(),
+        }
+    }
+
+    /// Asks for a code when `asked`: the server said the change needs one.
+    pub fn asked(asked: bool) -> Self {
+        Self {
+            asked,
             value: String::new(),
         }
     }
@@ -470,7 +478,7 @@ fn scan_dialog(
             |ui| {
                 lead(ui, texts::security_two_factor_set_up_scan());
                 if let Some(qr) = &s.qr {
-                    qr_code(ui, qr, texts::security_two_factor_set_up_qr());
+                    crate::widgets::qr::qr_code(ui, qr, texts::security_two_factor_set_up_qr());
                     ui.add_space(GAP);
                 }
                 key(ui, &s.setup.secret);
@@ -495,43 +503,6 @@ fn scan_dialog(
         );
     }
     Next::Stay
-}
-
-/// `.qr-code`: 200px, centred.
-const QR_SIDE: f32 = 200.0;
-/// The white margin a scanner needs around the code, in modules.
-const QUIET_ZONE: i32 = 4;
-
-/// `qr` in black on white, as scanners expect, also in a dark theme.
-fn qr_code(ui: &mut Ui, qr: &QrCode, label: &str) {
-    let (row, _) = ui.allocate_exact_size(vec2(ui.available_width(), QR_SIDE), Sense::hover());
-    let side = crate::widgets::snap(
-        ui.ctx(),
-        Rect::from_center_size(row.center(), vec2(QR_SIDE, QR_SIDE)),
-    );
-    let response = ui.interact(side, ui.scope_id().with("qr-code"), Sense::hover());
-    crate::widgets::announce(&response, egui::Role::Image, label);
-    let theme = Theme::of(ui.ctx());
-    ui.painter()
-        .rect_filled(side, corner(theme.radius.md), Color32::WHITE);
-    // Whole device pixels per module, so the edges stay sharp.
-    let ppp = ui.ctx().pixels_per_point();
-    let modules = qr.size() + 2 * QUIET_ZONE;
-    let module = ((QR_SIDE * ppp / modules as f32).floor() / ppp).max(1.0 / ppp);
-    let margin = ((QR_SIDE - module * qr.size() as f32) / 2.0 * ppp).round() / ppp;
-    let mut mesh = egui::Mesh::default();
-    for y in 0..qr.size() {
-        for x in 0..qr.size() {
-            if qr.get_module(x, y) {
-                let at = side.min + vec2(margin + x as f32 * module, margin + y as f32 * module);
-                mesh.add_colored_rect(
-                    Rect::from_min_size(at, vec2(module, module)),
-                    Color32::BLACK,
-                );
-            }
-        }
-    }
-    ui.painter().add(mesh);
 }
 
 /// `.two-factor-key`: the key for typing, and its copy button.

@@ -20,6 +20,8 @@
 mod ceremony;
 mod sign_in;
 
+pub(super) use self::sign_in::{check_finish, check_start};
+
 use std::sync::Arc;
 
 use axum::Router;
@@ -266,7 +268,7 @@ async fn step_up(
 }
 
 #[derive(Serialize)]
-struct StartResponse {
+pub(super) struct StartResponse {
     ceremony: String,
     /// `{ "publicKey": … }` for `navigator.credentials.create` or `.get`,
     /// binary fields as base64url without padding.

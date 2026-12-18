@@ -23,6 +23,7 @@ mod blocks;
 mod channel_access;
 mod chat_workflows;
 mod client_version;
+mod device_sign_in;
 mod devices;
 mod directory;
 mod dms;

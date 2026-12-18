@@ -5,6 +5,7 @@ import { useRef, useState, type FormEvent } from "react";
 import { ApiError, type ApiErrorCode } from "../api/client.ts";
 import { afterSignIn } from "../auth/codeStep.ts";
 import { confirmationHelpReason } from "../auth/confirmationHelp.ts";
+import { approvesDevice } from "../auth/deviceSignIn.ts";
 import { useAccountMailStatus } from "../auth/mail.ts";
 import { isInviteRedirect, savePendingRedirect } from "../auth/redirect.ts";
 import { deactivationOf, type Deactivation } from "../auth/restore.ts";
@@ -34,13 +35,14 @@ import { buttonClass } from "../components/ui/buttonClass.ts";
 import { PasswordField } from "../components/ui/PasswordField.tsx";
 import { useT } from "../i18n/catalog.ts";
 import { auth } from "../i18n/catalogs/auth.ts";
-import { KeyIcon } from "../components/Icons.tsx";
+import { KeyIcon, QrCodeIcon } from "../components/Icons.tsx";
 import { formatDate } from "../i18n/format.ts";
 import { DesktopAppDisclosure } from "../pwa/DesktopApp.tsx";
 import { InstallDisclosure } from "../pwa/InstallApp.tsx";
 import { installHintUseful, useInstallation } from "../pwa/install.ts";
 import { InviteContextBanner } from "./AuthLayout.tsx";
 import { ConfirmationHelp } from "./ConfirmationHelp.tsx";
+import { DeviceSignInPanel } from "./DeviceSignInPanel.tsx";
 import { RestoreAccountDialog } from "./RestoreAccountDialog.tsx";
 
 /** The banner for each way a session ends (GEL-83). */
@@ -87,6 +89,8 @@ export function LoginPage() {
   const { errors, clearField, setFields, setForm, fromError, cooldown } =
     useFormErrors(form);
   const passkeyOffered = usePasskeySignIn();
+  // "Mit anderem Gerät anmelden" (GEL-266) shows its code instead of the form.
+  const [withDevice, setWithDevice] = useState(false);
   const installHint = useInstallation(installHintUseful);
   const accountMail = useAccountMailStatus();
   const invited = isInviteRedirect(redirect);
@@ -195,6 +199,20 @@ export function LoginPage() {
 
   const typedEmail = email.trim();
 
+  if (withDevice)
+    return (
+      <section className="lr-auth-card">
+        <DeviceSignInPanel
+          // Approved: this tab holds the session already, as after a
+          // password, and any account waiting here stays (GEL-281).
+          onSignedIn={() =>
+            void navigate({ href: redirect ?? "/", replace: true })
+          }
+          onClose={() => setWithDevice(false)}
+        />
+      </section>
+    );
+
   return (
     <section className="lr-auth-card">
       {invited ? <InviteContextBanner /> : null}
@@ -203,6 +221,11 @@ export function LoginPage() {
           {reason === "deleted" && until
             ? t("notice.deletionScheduled", { date: formatDate(until) })
             : t(REASON_TEXT[reason])}
+        </p>
+      ) : null}
+      {approvesDevice(redirect) ? (
+        <p role="status" className="auth-banner">
+          {t("login.approveDevice")}
         </p>
       ) : null}
       <h1>{t("login.title")}</h1>
@@ -328,6 +351,14 @@ export function LoginPage() {
           ) : null}
         </p>
       </form>
+      <Button
+        size="lg"
+        className="auth-device-sign-in"
+        icon={<QrCodeIcon size={20} />}
+        onClick={() => setWithDevice(true)}
+      >
+        {t("deviceSignIn.open")}
+      </Button>
       {installHint && <InstallDisclosure />}
       <DesktopAppDisclosure />
       <RestoreAccountDialog

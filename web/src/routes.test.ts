@@ -304,6 +304,33 @@ describe("settings routes", () => {
     ]);
   });
 
+  it("opens a scanned device code in Sicherheit, the code kept in the fragment (GEL-266)", () => {
+    expect(
+      redirectedTo(guard("/approve-device", {}, { hash: "abcd-2345" })),
+    ).toBe("/settings/security#device=ABCD2345");
+    // Anything else still opens Sicherheit, with nothing to approve.
+    expect(
+      redirectedTo(guard("/approve-device", {}, { hash: "<script>" })),
+    ).toBe("/settings/security");
+  });
+
+  it("sends a signed-out visitor of an approval to the sign-in and back (GEL-266)", async () => {
+    useSession.setState({ status: "anonymous", user: null });
+    const workspace = router.routesById["/workspace"].options.beforeLoad;
+    let thrown: unknown;
+    try {
+      await workspace?.({
+        location: { href: "/settings/security#device=ABCD2345" },
+      } as never);
+    } catch (error) {
+      thrown = error;
+    }
+    expect((thrown as { options: unknown }).options).toMatchObject({
+      to: "/login",
+      search: { redirect: "/settings/security#device=ABCD2345" },
+    });
+  });
+
   it("sends old profile links to the profile area", () => {
     expect(redirectedTo(guard("/profile"))).toBe("/settings/profile");
   });

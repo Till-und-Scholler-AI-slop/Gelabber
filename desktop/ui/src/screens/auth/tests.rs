@@ -2608,7 +2608,11 @@ fn another_address_is_checked_when_the_window_is_back() {
 type Sent = std::sync::Arc<parking_lot::Mutex<Vec<serde_json::Value>>>;
 
 /// After `signed_in` is set, the session and the account are Lena's.
-fn lena_once(signed_in: &std::sync::atomic::AtomicBool, method: &str, at: &str) -> Option<Reply> {
+pub(crate) fn lena_once(
+    signed_in: &std::sync::atomic::AtomicBool,
+    method: &str,
+    at: &str,
+) -> Option<Reply> {
     use std::sync::atomic::Ordering;
     match (method, at) {
         ("GET", "/auth/session") if signed_in.load(Ordering::SeqCst) => Some(Reply::json(

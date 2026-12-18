@@ -28,9 +28,12 @@
 //! `POST /api/auth/passkey/login/finish` a passkey ([`passkeys`], GEL-262).
 //!
 //! [`email`] moves an account to another address (GEL-273).
+//! [`device_sign_in`] signs in a new device once a signed-in one approves
+//! it (GEL-266).
 
 pub mod accounts;
 pub mod device;
+pub mod device_sign_in;
 pub mod devices;
 pub mod email;
 pub mod oidc;
@@ -144,6 +147,7 @@ pub fn router() -> Router<AppState> {
         .merge(email::router())
         .merge(accounts::router())
         .merge(passkeys::router())
+        .merge(device_sign_in::router())
         .route("/api/auth/sessions", get(devices::list))
         .route(
             "/api/auth/sessions/revoke-others",

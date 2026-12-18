@@ -509,6 +509,9 @@ export function fieldMessage(
         ? translate(auth, "fieldError.tooManyWords")
         : translate(auth, "fieldError.tooManyRoles");
     case "wrong":
+      // A device's code is wrong, expired or approved already (GEL-266).
+      if (field === "device_code")
+        return translate(auth, "fieldError.deviceCodeWrong");
       return field === "code"
         ? translate(auth, "fieldError.codeWrong")
         : translate(auth, "fieldError.wrong");
@@ -577,6 +580,8 @@ export function fieldMessage(
           return translate(auth, "error.invitationInvalid");
         case "code":
           return translate(auth, "fieldError.friendCodeInvalid");
+        case "device_code":
+          return translate(auth, "fieldError.deviceCodeInvalid");
         case "credential":
           return translate(auth, "fieldError.credentialInvalid");
         case "mention_limit":

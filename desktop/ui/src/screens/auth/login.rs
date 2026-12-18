@@ -7,9 +7,9 @@ use reqwest::Method;
 use serde_json::{Value, json};
 
 use super::{
-    RESEND_COOLDOWN_S, Request, SignInRequest, banner, fail, focus_invalid, invite_banner, layout,
-    oidc, oidc_error_line, restore, seconds_left, sign_in_code::after_sign_in, sign_in_error,
-    submit_after,
+    RESEND_COOLDOWN_S, Request, SignInRequest, banner, device_sign_in, fail, focus_invalid,
+    invite_banner, layout, oidc, oidc_error_line, restore, seconds_left,
+    sign_in_code::after_sign_in, sign_in_error, submit_after,
 };
 use crate::app::{AppCtx, is_invite_redirect, with_query};
 use crate::rules::{Failure, FormErrors, failure_message, field_message, validate_email};
@@ -34,6 +34,8 @@ pub struct State {
     restore: Option<(Resubmit, restore::Refused)>,
     /// The instance's accounts still signed in here (GEL-281), read once.
     accounts: Option<crate::platform::accounts::Accounts>,
+    /// "Mit anderem Gerät anmelden" while its code shows (GEL-266).
+    device: Option<device_sign_in::DeviceSignIn>,
 }
 
 /// What "Konto wiederherstellen" sends again, with `restore`.
@@ -115,6 +117,13 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx, s: &mut State) {
                 fail(&mut s.errors, &error, &ORDER);
             }
         }
+    }
+    if let Some(device) = &mut s.device {
+        match device_sign_in::show(ui, app, device, redirect.as_deref()) {
+            device_sign_in::Next::Stay | device_sign_in::Next::SignedIn => {}
+            device_sign_in::Next::Close => s.device = None,
+        }
+        return;
     }
     if s.provider.poll(ui, app, &mut s.errors, &ORDER) {
         if let Some(email) = s.provider.take_address() {
@@ -251,6 +260,12 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx, s: &mut State) {
             }
         }
         focus_invalid(ui, &mut s.errors);
+        ui.add_space(space::S3);
+        if super::wide_button(ui, auth::device_sign_in(), false) {
+            // A sign-in in the browser gives way.
+            s.provider.cancel();
+            s.device = Some(device_sign_in::DeviceSignIn::open(app));
+        }
 
         ui.add_space(space::S5);
         recovery(ui, app, &s.email);

@@ -2,6 +2,7 @@
 //! invite landing, all in the [`layout::frame`].
 
 pub mod consent;
+pub mod device_sign_in;
 pub mod forgot_password;
 pub mod invite;
 pub mod layout;

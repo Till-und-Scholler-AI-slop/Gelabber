@@ -65,22 +65,65 @@ pub(super) async fn start(
             let user_id = tokens::peek(&state.db, ticket, Purpose::SignIn)
                 .await?
                 .ok_or(ApiError::TokenInvalid)?;
-            let passkeys = of_account(&mut *state.db.acquire().await?, user_id).await?;
-            if passkeys.is_empty() {
-                return Err(ApiError::NotFound);
-            }
-            let (options, auth) = webauthn
-                .start_passkey_authentication(&passkeys)
-                .map_err(not_started)?;
-            let ceremony = Ceremony::SecondFactor {
-                user_id,
-                state: auth,
-            };
-            (serialized(&options)?, ceremony)
+            return second_factor_start(&state, webauthn, user_id).await;
         }
     };
     let ceremony = ceremony::start(&state.db, ceremony).await?;
     Ok(Json(StartResponse { ceremony, options }))
+}
+
+/// Offers the authenticator the passkeys of `user_id` for a check in place
+/// of its code; `404` when it has none.
+async fn second_factor_start(
+    state: &AppState,
+    webauthn: &Webauthn,
+    user_id: Uuid,
+) -> Result<Json<StartResponse>, ApiError> {
+    let passkeys = of_account(&mut *state.db.acquire().await?, user_id).await?;
+    if passkeys.is_empty() {
+        return Err(ApiError::NotFound);
+    }
+    let (options, auth) = webauthn
+        .start_passkey_authentication(&passkeys)
+        .map_err(not_started)?;
+    let options = serialized(&options)?;
+    let ceremony = Ceremony::SecondFactor {
+        user_id,
+        state: auth,
+    };
+    let ceremony = ceremony::start(&state.db, ceremony).await?;
+    Ok(Json(StartResponse { ceremony, options }))
+}
+
+/// Starts a passkey check of the signed-in `user_id` in place of its code,
+/// for a step that asks for the second factor again (approving a device,
+/// `auth::device_sign_in`). `404` without a relying party or passkeys.
+pub(in crate::auth) async fn check_start(
+    state: &AppState,
+    user_id: Uuid,
+) -> Result<Json<StartResponse>, ApiError> {
+    second_factor_start(state, relying(state)?, user_id).await
+}
+
+/// Finishes [`check_start`]: `credential` must answer `ceremony` with a
+/// passkey of `user_id`. The ceremony is used up either way.
+pub(in crate::auth) async fn check_finish(
+    state: &AppState,
+    user_id: Uuid,
+    ceremony: &str,
+    credential: Value,
+) -> Result<(), ApiError> {
+    let webauthn = relying(state)?;
+    let auth = match ceremony::take(&state.db, ceremony).await? {
+        Some(Ceremony::SecondFactor {
+            user_id: owner,
+            state,
+        }) if owner == user_id => state,
+        _ => return Err(ApiError::TokenInvalid),
+    };
+    let credential = parsed(credential)?;
+    let (stored, result) = asserted(state, webauthn, &credential, &auth, user_id).await?;
+    used(&mut *state.db.acquire().await?, stored, &result).await
 }
 
 fn not_started(err: webauthn_rs::prelude::WebauthnError) -> ApiError {
@@ -232,10 +275,7 @@ async fn second_factor(
     user_id: Uuid,
     ticket: &str,
 ) -> Result<(), ApiError> {
-    let stored = registered(state, credential.get_credential_id(), user_id).await?;
-    let result: AuthenticationResult = webauthn
-        .finish_passkey_authentication(credential, &auth)
-        .map_err(rejected(user_id))?;
+    let (stored, result) = asserted(state, webauthn, credential, &auth, user_id).await?;
     let mut tx = state.db.begin().await?;
     if tokens::take_sign_in(&mut tx, ticket).await? != Some(user_id) {
         return Err(ApiError::TokenInvalid);
@@ -243,6 +283,21 @@ async fn second_factor(
     used(&mut tx, stored, &result).await?;
     tx.commit().await?;
     Ok(())
+}
+
+/// Checks that `credential` answers `auth` with a passkey of `user_id`.
+async fn asserted(
+    state: &AppState,
+    webauthn: &Webauthn,
+    credential: &PublicKeyCredential,
+    auth: &PasskeyAuthentication,
+    user_id: Uuid,
+) -> Result<(Stored, AuthenticationResult), ApiError> {
+    let stored = registered(state, credential.get_credential_id(), user_id).await?;
+    let result = webauthn
+        .finish_passkey_authentication(credential, auth)
+        .map_err(rejected(user_id))?;
+    Ok((stored, result))
 }
 
 /// The passkey of `credential_id` if `user_id` registered it. One removed
