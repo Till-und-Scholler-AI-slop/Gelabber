@@ -3,10 +3,11 @@
 #
 #   tarball.sh [--binary <gelabber>] <libgelabber_media.so> [<out-dir>]
 #
-# Builds desktop/gelabber in release against the given media core (unless
-# --binary names a built one), checks the core with check-core.sh, strips
+# Builds desktop/gelabber in release against the given media core with the
+# toolchain of the libwebrtc package in GELABBER_LIBWEBRTC_DIR (sysroot-cc.sh),
+# unless --binary names a built one. Checks the core with check-core.sh, strips
 # both, checks the binary (no shared C++ runtime, the core found next to it,
-# no WebKitGTK, libsoup or GTK) and writes
+# no WebKitGTK, libsoup or GTK) and that both run on glibc 2.31, and writes
 # <out-dir>/gelabber-native-linux-x64.tar.gz (default: the current directory).
 # Respects CARGO_TARGET_DIR and CARGO_BUILD_JOBS.
 set -euo pipefail
@@ -30,8 +31,10 @@ test -f "$notices" || {
 }
 
 if [ -z "$binary" ]; then
+  : "${GELABBER_LIBWEBRTC_DIR:?the libwebrtc package, whose toolchain builds the binary (desktop/README.md)}"
   # The core's directory: its build script links it from there.
-  GELABBER_MEDIA_LIB_DIR="$(dirname "$lib")" \
+  GELABBER_MEDIA_LIB_DIR="$(dirname "$lib")" CC="$here/sysroot-cc.sh" \
+    CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_LINKER="$here/sysroot-cc.sh" \
     cargo build --release --locked --manifest-path "$repo/desktop/Cargo.toml" -p gelabber
   binary="${CARGO_TARGET_DIR:-$repo/desktop/target}/release/gelabber"
 fi
@@ -64,6 +67,8 @@ fi
 if needed "$pkg/gelabber" | grep -E '^lib(webkit2gtk|javascriptcoregtk|soup|gtk|gdk)-'; then
   fail "gelabber depends on WebKitGTK, libsoup or GTK"
 fi
+"$here/check-glibc.sh" "$pkg/gelabber" "$pkg/libgelabber_media.so" ||
+  fail "the package does not run on the oldest glibc it promises"
 # First, or the build machine's core directory (also in it, for cargo run) wins.
 readelf -d "$pkg/gelabber" | grep -E '\((RUNPATH|RPATH)\)' | grep -qF '[$ORIGIN' ||
   fail "gelabber's rpath does not start with \$ORIGIN: it would not load the libgelabber_media.so next to it"

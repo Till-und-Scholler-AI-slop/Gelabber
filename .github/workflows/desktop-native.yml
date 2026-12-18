@@ -376,13 +376,14 @@ jobs:
           path: ${{ steps.core-key.outputs.dir }}
           key: ${{ steps.core-key.outputs.key }}
 
-      # Only a core built here reads libwebrtc.
+      # A core built here reads libwebrtc, and tarball.sh builds the binary with
+      # the package's toolchain and sysroot.
       - name: Prepare package directory
-        if: steps.core-cache.outputs.cache-hit != 'true'
+        if: steps.core-cache.outputs.cache-hit != 'true' || inputs.package
         run: sudo mkdir -p /mnt/libwebrtc-package && sudo chown -R "$USER" /mnt/libwebrtc-package
 
       - name: Restore libwebrtc package
-        if: steps.core-cache.outputs.cache-hit != 'true'
+        if: steps.core-cache.outputs.cache-hit != 'true' || inputs.package
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: /mnt/libwebrtc-package
@@ -583,7 +584,7 @@ jobs:
           GELABBER_EXPECT_H264: "1"
         run: cargo test --locked --manifest-path desktop/Cargo.toml --test mediasoup_loopback -- --nocapture --test-threads=1
 
-      # The script also checks both files (C++ runtime, exports, rpath).
+      # The script also checks both files (C++ runtime, exports, rpath, glibc).
       - name: Package the native app
         if: inputs.package
         env:

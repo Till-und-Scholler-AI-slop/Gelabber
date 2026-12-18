@@ -38,7 +38,7 @@ client dropped its Tauri code.
 | `testing/` | Rust crate `gelabber-testing`, for tests only: `missing` skips a test whose tool or service the machine lacks, and fails it in CI (GEL-375) |
 | `client/`, `call/`, `ui/`, `gelabber/` | The app (egui, no web view): REST and gateway, calls, the interface with `ui/src/platform/` (docs/native/platform.md), the binary; see "Native app" below |
 | `parity/` | Renders the native scenes headless and scores them against the web client's screenshots; `parity/reference/` keeps the setup page (in the sign-in pages' frame), the Tauri app's update notice, its "Server wechseln …" (now "Instanz wechseln …") in the user menu and the install offers it left out, the references of the scenes `setup*`, `update-*` and those with `desktop` |
-| `packaging/native/` | The packages: `tarball.sh` and `check-core.sh` (Linux), `windows/installer.nsi` (NSIS) and the scripts `desktop-native.yml` runs on Windows (`windows/*.ps1`: `updater-key.ps1`, `stage-installer.ps1`, `authenticode.ps1`, `build-installer.ps1`, `checksum-installer.ps1`, `sign-update.ps1`, `install-test.ps1`, `check-binaries.ps1`, `loopback-address.ps1`, `smoke.ps1`), `version.sh` (the app's version for them and `release.yml`), `smoke.sh`, desktop entry, READMEs, `THIRD-PARTY-NOTICES.txt` (generated) |
+| `packaging/native/` | The packages: `tarball.sh`, `check-core.sh`, `check-glibc.sh` and `sysroot-cc.sh` (Linux), `windows/installer.nsi` (NSIS) and the scripts `desktop-native.yml` runs on Windows (`windows/*.ps1`: `updater-key.ps1`, `stage-installer.ps1`, `authenticode.ps1`, `build-installer.ps1`, `checksum-installer.ps1`, `sign-update.ps1`, `install-test.ps1`, `check-binaries.ps1`, `loopback-address.ps1`, `smoke.ps1`), `version.sh` (the app's version for them and `release.yml`), `smoke.sh`, desktop entry, READMEs, `THIRD-PARTY-NOTICES.txt` (generated) |
 | `packaging/lint.sh` | shellcheck and PSScriptAnalyzer over the packaging scripts, as CI runs them (`--install <dir>` fetches the pinned versions) |
 | `packaging/arch/` | The pacman package `gelabber-desktop` (`arch/native/PKGBUILD`) and repository; see its README |
 | `packaging/icons/` | The app icon (`icon.png`, `icon.ico`) for the packages and the installer |
@@ -116,7 +116,8 @@ under the card, in both clients; the native app reads the same
 Packages, built by `desktop-native.yml` after merge and for releases:
 
 ```sh
-# Linux: builds the release binary, checks both files, writes gelabber-native-linux-x64.tar.gz
+# Linux, with GELABBER_LIBWEBRTC_DIR set (see "Building (Linux)"): builds the
+# release binary, checks both files, writes gelabber-native-linux-x64.tar.gz
 desktop/packaging/native/tarball.sh <dir>/libgelabber_media.so [<out-dir>]
 # The notices it ships (after a change to desktop/Cargo.lock):
 python3 desktop/packaging/third-party-notices.py
@@ -164,7 +165,9 @@ cargo test --manifest-path desktop/Cargo.toml -- --nocapture
 
 The package carries its own clang, lld, sysroot (Debian bullseye, glibc 2.31)
 and libc++ headers, so the core builds the same on Ubuntu and Arch and runs on
-any glibc ≥ 2.31 system. PipeWire is loaded at runtime (`dlopen`), X11 is off.
+any glibc ≥ 2.31 system. The release binary is built with the same clang and
+sysroot (`packaging/native/sysroot-cc.sh`), and `tarball.sh` refuses a package
+that needs a newer glibc. PipeWire is loaded at runtime (`dlopen`), X11 is off.
 
 `GELABBER_MEDIA_LIB_DIR` points the Rust crate at an already built
 `libgelabber_media.so` instead of building it.
