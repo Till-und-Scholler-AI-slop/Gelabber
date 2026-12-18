@@ -201,6 +201,10 @@ COPYLEFT = re.compile(r"\b(MPL|LGPL|GPL|AGPL|EPL|CDDL|EUPL)\b")
 # table to the sentence, "note" and "skip" print the sentence only. A finding
 # without an entry is reported as not looked at, and reproduced if it is text.
 REVIEWED = {
+    ("minijinja", "src/vendor/self_cell/"): (
+        "text",
+        "A copy of the self_cell crate that is compiled into the crate.",
+    ),
     ("regex-syntax", "src/unicode_tables/"): (
         "text",
         "Unicode character tables that are compiled into the crate.",
