@@ -30,6 +30,8 @@ const TEXT_PREVIEW_MAX: i64 = 100 * 1024;
 const DOWNLOAD_STARTED: f64 = 4.0;
 /// `.lr-attachment-file` and the text summary: padding 7, a 13px line.
 const FILE_H: f32 = 35.5;
+/// What [`FILE_H`] adds to the name's line or lines.
+const FILE_PAD: f32 = FILE_H - 13.0 * 1.5;
 const FILE_STYLE: TextStyle = TextStyle::new(13.0, 600.0, 1.5);
 const SIZE_STYLE: TextStyle = TextStyle::new(11.0, 400.0, 1.5);
 const STATE_STYLE: TextStyle = TextStyle::new(12.0, 400.0, 1.5);
@@ -506,8 +508,8 @@ pub fn layout(
     for a in attachments.iter().filter(|a| !is_image(&a.content_type)) {
         let upload =
             upload_text(upload_of(a)).map(|t| (Block::single(ui, t, SIZE_STYLE, c.muted), t));
-        let name = Block::single(ui, &a.filename, FILE_STYLE, c.text);
         if is_text(&a.content_type) && a.size <= TEXT_PREVIEW_MAX {
+            let name = Block::single(ui, &a.filename, FILE_STYLE, c.text);
             let size = Block::single(ui, &format_size(a.size), SIZE_STYLE, c.muted);
             let open = state.lock().open.get(&a.id).copied().unwrap_or(false);
             let width = width.min(560.0);
@@ -586,11 +588,20 @@ pub fn layout(
             Block::single(ui, &format_size(a.size), SIZE_STYLE, c.muted)
         };
         let upload_w = upload.as_ref().map_or(0.0, |(u, _)| 8.0 + u.width());
-        let w = (10.0 + 15.0 + 8.0 + name.width() + 8.0 + size.width() + upload_w + 12.0 + 2.0)
-            .min(width);
+        let around = 10.0 + 15.0 + 8.0 + 8.0 + size.width() + upload_w + 12.0 + 2.0;
+        // The whole name, its extension too: a file can be a program
+        // (GEL-305).
+        let name = Block::wrapped(
+            ui,
+            &a.filename,
+            FILE_STYLE,
+            c.text,
+            (width - around).max(FILE_STYLE.size),
+        );
+        let w = (around + name.width()).min(width);
         push(
             &mut pieces,
-            FILE_H,
+            FILE_PAD + name.height(),
             Piece::File(Box::new(FilePiece {
                 att: a.clone(),
                 name,
@@ -1041,7 +1052,7 @@ fn paint_file_line(
     icons::paint(
         ui.painter(),
         icon,
-        pos2(rect.left() + 11.0, rect.top() + FILE_H / 2.0 - 7.5),
+        pos2(rect.left() + 11.0, rect.center().y - 7.5),
         15.0,
         c.accent_text,
     );
@@ -1049,7 +1060,7 @@ fn paint_file_line(
     let clip = ui
         .painter()
         .with_clip_rect(rect.shrink(1.0).intersect(ui.clip_rect()));
-    let mid = rect.top() + FILE_H / 2.0;
+    let mid = rect.center().y;
     name.paint(&clip, pos2(x, mid - name.height() / 2.0));
     let sx = x + name.width() + 8.0;
     size.paint(&clip, pos2(sx, mid - size.height() / 2.0 + 0.5));
@@ -1198,7 +1209,10 @@ impl Media {
                         width,
                         label,
                     } = &**file;
-                    let rect = Rect::from_min_size(pos2(origin.x, top), vec2(*width, FILE_H));
+                    let rect = Rect::from_min_size(
+                        pos2(origin.x, top),
+                        vec2(*width, FILE_PAD + name.height()),
+                    );
                     let response = ui.interact(rect, id.with(("file", n)), Sense::click());
                     response.widget_info(|| {
                         egui::WidgetInfo::labeled(egui::Role::Link, true, label.clone())
@@ -2773,6 +2787,24 @@ mod tests {
                 .is_none()
         );
         assert_eq!(upload_text(Some(UploadState::Done)), None);
+    }
+
+    /// GEL-305: a file of any type may be a program, so the end of its name
+    /// must show however long it is.
+    #[test]
+    fn a_long_name_wraps_and_shows_its_extension() {
+        let long = format!("{}.pdf.exe", "Rechnung".repeat(20));
+        let files = vec![
+            attachment(1, "a.exe", "application/octet-stream"),
+            attachment(2, &long, "application/octet-stream"),
+        ];
+        let (mut harness, images) = harness(files, None);
+        settle(&mut harness, &images);
+        let short = harness.get_by_label("a.exe 2 KB").rect();
+        let row = harness.get_by_label(&format!("{long} 2 KB")).rect();
+        assert_eq!(short.height(), FILE_H);
+        assert!(row.height() > FILE_H, "{row:?}");
+        assert!(row.width() <= 600.0, "{row:?}");
     }
 
     #[test]

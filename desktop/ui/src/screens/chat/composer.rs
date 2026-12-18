@@ -1572,7 +1572,7 @@ mod tests {
     }
 
     /// Files dragged over the window: the composer says where they go;
-    /// dropped, the ones the API refuses are named and left out.
+    /// dropped, the ones it would refuse are named and left out.
     #[test]
     fn files_over_the_window_show_where_they_go() {
         let members: Vec<Member> = Vec::new();
@@ -1588,10 +1588,7 @@ mod tests {
         harness.get_by_label("Loslassen zum Anhängen");
         harness.input_mut().hovered_files.clear();
         let dir = temp_dir("drop");
-        for (name, bytes) in [
-            ("liste.txt", b"Milch".to_vec()),
-            ("seite.html", b"<p>".to_vec()),
-        ] {
+        for (name, bytes) in [("liste.txt", b"Milch".to_vec()), ("leer.txt", Vec::new())] {
             std::fs::write(dir.join(name), bytes).expect("write");
             harness
                 .input_mut()
@@ -1602,7 +1599,7 @@ mod tests {
         loaded(&mut harness, &state);
         let _ = std::fs::remove_dir_all(&dir);
         assert!(harness.query_by_label("Loslassen zum Anhängen").is_none());
-        harness.get_by_label("seite.html: Dieser Dateityp ist nicht erlaubt.");
+        harness.get_by_label("leer.txt ist leer.");
         let state = state.borrow();
         assert_eq!(state.files.len(), 1);
         assert_eq!(state.files[0].content_type, "text/plain");
@@ -1911,7 +1908,7 @@ mod tests {
         assert!(state.borrow().chip_rows > 1);
     }
 
-    const NOTE_TEXT: &str = "setup.exe: Dieser Dateityp ist nicht erlaubt.";
+    const NOTE_TEXT: &str = "setup.exe ist leer.";
 
     fn with_note(state: &std::cell::RefCell<ComposerState>) {
         state.borrow_mut().set_file_error(Some(NOTE_TEXT.into()));
@@ -2233,7 +2230,7 @@ mod tests {
         let mut harness = composer(&state, &members);
         harness.run_steps(2);
         let dir = temp_dir("note");
-        std::fs::write(dir.join("setup.exe"), b"MZ").expect("write");
+        std::fs::write(dir.join("setup.exe"), b"").expect("write");
         std::fs::write(dir.join("liste.txt"), b"Milch").expect("write");
         for name in ["setup.exe", "liste.txt"] {
             harness
