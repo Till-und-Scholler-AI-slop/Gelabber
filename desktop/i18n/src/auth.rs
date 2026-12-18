@@ -104,6 +104,11 @@ crate::strings! {
     field_error_code_wrong = "Der Code stimmt nicht." | "The code is wrong.";
     field_error_code_used = "Diesen Code hast du schon benutzt. Warte auf den nächsten."
         | "You have already used this code. Wait for the next one.";
+    // The code of a device waiting for approval (GEL-266).
+    field_error_device_code_invalid = "Ein Code hat 8 Zeichen, zum Beispiel ABCD-2345."
+        | "A code has 8 characters, for example ABCD-2345.";
+    field_error_device_code_wrong = "Diesen Code gibt es nicht oder er ist abgelaufen."
+        | "This code does not exist or has expired.";
     field_error_stale = "Dein Bild wurde inzwischen woanders geändert. Lade die Seite neu."
         | "Your image was changed somewhere else in the meantime. Reload the page.";
     field_error_exclusive = "Ein GIF wird ohne Text und Anhang gesendet."
@@ -438,6 +443,15 @@ crate::strings! {
     passkey_sign_in = "Mit Passkey anmelden" | "Sign in with a passkey";
     passkey_waiting = "Melde dich im Browser mit deinem Passkey an."
         | "Sign in with your passkey in the browser.";
+    // Sign-in by approval from a signed-in device (GEL-266): /login shows a
+    // code and its QR code until another device approves it.
+    device_sign_in = "Mit anderem Gerät anmelden" | "Sign in with another device";
+    device_sign_in_lead = "Öffne auf einem Gerät, auf dem du angemeldet bist, Einstellungen › Sicherheit › Gerät anmelden und gib diesen Code ein."
+        | "On a device where you are signed in, open Settings › Security › Sign in a device and enter this code.";
+    device_sign_in_renewed = "Läuft der Code ab, erscheint von selbst ein neuer."
+        | "A new code appears automatically when this one expires.";
+    device_sign_in_qr = "QR-Code zum Anmelden dieses Geräts" | "QR code to sign in this device";
+    device_sign_in_creating = "Code wird erstellt …" | "Creating a code …";
     // /sign-in/code: the second step for an account with two-factor sign-in.
     sign_in_code_title = "Code eingeben" | "Enter code";
     sign_in_code_lead = "Öffne deine Authenticator-App und gib den Code für Gelabber ein."

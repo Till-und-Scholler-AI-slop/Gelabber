@@ -199,6 +199,9 @@ pub fn field_message(field: &str, code: &str) -> String {
         ("username", "unknown") => return auth::field_error_username_unknown().into(),
         ("age_confirmed", "required") => return auth::field_error_age_unconfirmed().into(),
         ("email", "unchanged") => return auth::field_error_email_unchanged().into(),
+        // The code of a device waiting for approval (GEL-266).
+        ("device_code", "wrong") => return auth::field_error_device_code_wrong().into(),
+        ("device_code", _) => return auth::field_error_device_code_invalid().into(),
         _ => {}
     }
     match code {

@@ -397,6 +397,21 @@ crate::strings! {
     security_two_factor_code = "Code aus der Authenticator-App" | "Code from the authenticator app";
     security_two_factor_code_hint = "Ohne die App geht auch ein Wiederherstellungscode."
         | "Without the app, a recovery code works too.";
+    // "Gerät anmelden" under the signed-in devices (GEL-266): the code a new
+    // device shows, what waits with it, and the approval.
+    security_device_approve = "Gerät anmelden" | "Sign in a device";
+    security_device_approve_hint = "Ein neues Gerät zeigt dir einen Code. Gib ihn hier ein, um es mit deinem Konto anzumelden."
+        | "A new device shows you a code. Enter it here to sign it in to your account.";
+    security_device_approve_code = "Code des Geräts" | "Device code";
+    security_device_approve_code_hint = "Zum Beispiel ABCD-2345." | "For example ABCD-2345.";
+    security_device_approve_continue = "Weiter" | "Continue";
+    security_device_approve_checking = "Prüfen…" | "Checking…";
+    security_device_approve_question = "Dieses Gerät anmelden?" | "Sign in this device?";
+    security_device_approve_warning = "Bestätige nur Geräte, die du gerade selbst benutzt. Bestätige nie einen Code, den dir jemand geschickt hat."
+        | "Only approve devices you are using right now. Never approve a code someone else sent you.";
+    security_device_approve_submit = "Anmelden" | "Sign in";
+    security_device_approve_submitting = "Anmelden…" | "Signing in…";
+    security_device_approve_done = "Das Gerät ist angemeldet." | "The device is signed in.";
     security_two_factor_codes_title = "Wiederherstellungscodes" | "Recovery codes";
     security_two_factor_codes_lead = "Wenn du nicht an die App kommst, meldest du dich mit einem dieser Codes an. Jeder geht einmal. Speichere sie jetzt, du siehst sie nur hier."
         | "If you cannot get to the app, sign in with one of these codes. Each works once. Save them now, you only see them here.";

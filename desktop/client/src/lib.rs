@@ -6,6 +6,7 @@
 pub mod api;
 mod blocks;
 mod commands;
+pub mod device_sign_in;
 mod friends;
 pub mod gateway;
 pub mod http;
@@ -27,6 +28,10 @@ use parking_lot::{Mutex, RwLock, RwLockReadGuard};
 
 pub use api::{FriendTarget, HistoryQuery};
 pub use commands::SettingTarget;
+pub use device_sign_in::{
+    DeviceSignInCode, DeviceSignInLookup, DeviceSignInPoll, approve_device_url, format_device_code,
+    normalize_device_code,
+};
 pub use friends::FriendAction;
 pub use gateway::{FocusClaim, Gateway, GatewayConfig, GatewayEvent, GatewayStatus};
 pub use http::{ApiError, Download, DownloadError, Http, LimitScope, error_message};

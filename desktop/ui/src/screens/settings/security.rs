@@ -1,7 +1,8 @@
 //! Einstellungen → Sicherheit (pages/SecurityArea.tsx): "Angemeldet als"
 //! (email.rs, GEL-273), the section "Anmeldung" (sign_in.rs, #518),
 //! "Angemeldete Geräte" with one row per signed-in device and "Alle anderen
-//! Geräte abmelden" (GEL-139), "Uploads" with today's uploads against the
+//! Geräte abmelden" (GEL-139) and "Gerät anmelden" (device_approval.rs,
+//! GEL-266), "Uploads" with today's uploads against the
 //! daily limit (GEL-227), and "Kontodaten" with the data export and
 //! deleting the account (#519). Every row is a settings action row
 //! (controls.rs `action_row`).
@@ -58,6 +59,8 @@ pub struct SecurityState {
     export: ExportRow,
     /// The open dialog of "Konto deaktivieren" or "Konto löschen".
     closing: Option<CloseDialog>,
+    /// "Gerät anmelden" (GEL-266).
+    device_approval: super::device_approval::DeviceApproval,
 }
 
 #[derive(Default)]
@@ -308,6 +311,7 @@ fn devices(ui: &mut Ui, app: &mut AppCtx, s: &mut SecurityState) {
             }
         }
     }
+    super::device_approval::row(ui, app, &mut s.device_approval);
     sign_out_dialog(ui, app, s);
 }
 
@@ -2280,6 +2284,8 @@ mod drawn {
         });
         let mut h = launcher(&api, "/settings/security");
         wait_for_label(&mut h, "Export anfordern");
+        // Kontodaten lie below the window.
+        to_the_end(&mut h);
         press(&mut h, "Export anfordern", 0);
         wait_for_label(&mut h, "Wähle, was das Archiv enthält.");
         const PARTS: [&str; 4] = [
@@ -2322,6 +2328,8 @@ mod drawn {
         });
         let mut h = launcher(&api, "/settings/security");
         wait_for_label(&mut h, "Export anfordern");
+        // Kontodaten lie below the window.
+        to_the_end(&mut h);
         press(&mut h, "Export anfordern", 0);
         wait_for_label(&mut h, "Wähle, was das Archiv enthält.");
         press_last(&mut h, "Export anfordern");
@@ -2343,6 +2351,8 @@ mod drawn {
         });
         let mut h = launcher(&api, "/settings/security");
         wait_for_label(&mut h, "Export anfordern");
+        // Kontodaten lie below the window.
+        to_the_end(&mut h);
         press(&mut h, "Export anfordern", 0);
         wait_for_label(&mut h, "Wird erstellt. Das kann eine Weile dauern.");
         assert!(api.saw("POST /me/export"));
@@ -2359,6 +2369,8 @@ mod drawn {
         });
         let mut h = launcher(&api, "/settings/security");
         wait_for_label(&mut h, "Neuer Export");
+        // Kontodaten lie below the window.
+        to_the_end(&mut h);
         assert_eq!(button(&h, "Herunterladen").len(), 1);
         press(&mut h, "Neuer Export", 0);
         wait_for_label(&mut h, "Das bisherige Archiv wird dabei gelöscht.");
@@ -2392,6 +2404,8 @@ mod drawn {
             },
         );
         wait_for_label(&mut h, "Bereit bis 18. November 2036, 46,0 MB.");
+        // Kontodaten lie below the window.
+        to_the_end(&mut h);
         press(&mut h, "Herunterladen", 0);
         let saved = dir.join("gelabber-export-2036-11-11.zip");
         crate::app::testkit::wait_for_text(&mut h, "Gespeichert unter");
@@ -2428,6 +2442,8 @@ mod drawn {
             },
         );
         wait_for_label(&mut h, "Bereit bis 18. November 2036, 46,0 MB.");
+        // Kontodaten lie below the window.
+        to_the_end(&mut h);
         press(&mut h, "Herunterladen", 0);
         wait_for(&mut h, "the download", |_| {
             api.saw("GET /me/export/download")
