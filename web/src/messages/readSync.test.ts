@@ -44,6 +44,7 @@ afterEach(() => {
 });
 const row = (channel_id: string, read_at: string | null, unread: number) =>
   ({
+    suppress_everyone: false,
     channel_id,
     server_id: "s",
     read_message_id: read_at ? `m-${read_at}` : null,

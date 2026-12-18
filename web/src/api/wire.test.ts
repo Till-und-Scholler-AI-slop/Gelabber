@@ -72,6 +72,7 @@ describe("what the server hands over", () => {
   it("fails a single answer that is not whole", () => {
     vi.spyOn(console, "warn").mockImplementation(() => {});
     const detail = {
+      default_notify_level: "all",
       id: "s1",
       name: "Wohnzimmer",
       owner_id: "u1",
@@ -236,6 +237,7 @@ describe("everything a server sends, filled in", () => {
 
   it("takes a server detail with roles, a limited channel and full members", () => {
     const full = {
+      default_notify_level: "all",
       id: "s1",
       name: "Wohnzimmer",
       owner_id: "u1",
@@ -311,6 +313,7 @@ describe("everything a server sends, filled in", () => {
         latest_order: 44,
         unread_count: 3,
         mention_count: 1,
+        suppress_everyone: false,
         level: "mentions",
         muted: true,
         muted_until: "2026-11-28T08:00:00Z",

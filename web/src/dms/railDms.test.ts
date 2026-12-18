@@ -28,6 +28,7 @@ const row = (
   latest_order,
   unread_count,
   mention_count: 0,
+  suppress_everyone: false,
   ...extra,
 });
 

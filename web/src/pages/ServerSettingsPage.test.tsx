@@ -222,6 +222,7 @@ function detail(
     timeout_until: null,
     waiting_until: null,
     joins_pause: null,
+    default_notify_level: "all",
     categories: [],
     channels: [],
     members: [],

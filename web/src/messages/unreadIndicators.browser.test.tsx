@@ -71,6 +71,7 @@ it("shows the dot for plain unread messages only while its switch is on", async 
   useMediaSettings.getState().patch({ unreadDot: false });
   const { screen } = await mount([
     {
+      suppress_everyone: false,
       channel_id: "allgemein",
       server_id: "s1",
       read_message_id: null,
@@ -91,6 +92,7 @@ it("shows the dot for plain unread messages only while its switch is on", async 
 });
 
 const unread: ReadState = {
+  suppress_everyone: false,
   channel_id: "dm",
   server_id: null,
   read_message_id: null,

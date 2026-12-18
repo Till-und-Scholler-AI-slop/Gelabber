@@ -45,6 +45,7 @@ function role(id: string, position: number, hoist: boolean): ServerRole {
 
 function server(members: Member[], roles: ServerRole[] = []): ServerDetail {
   return {
+    default_notify_level: "all",
     id: SERVER,
     name: "Load",
     owner_id: members[0]?.user_id ?? "",

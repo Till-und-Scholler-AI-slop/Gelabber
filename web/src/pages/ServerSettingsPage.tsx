@@ -508,7 +508,7 @@ function NotifyDefault({ server }: { server: ServerDetail }) {
   const t = useT(serverSettings);
   const update = useUpdateServer(server.id);
   const hintId = useId();
-  const current = server.default_notify_level ?? "all";
+  const current = server.default_notify_level;
   return (
     <fieldset
       className="settings-fieldset settings-radio-group"

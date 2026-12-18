@@ -59,6 +59,7 @@ const server = {
   timeout_until: null,
   waiting_until: null,
   joins_pause: null,
+  default_notify_level: "all",
 };
 const channel = (cid, name, kind) => ({
   id: cid,
@@ -128,7 +129,8 @@ function answer(path) {
   // The DM button counts the requests that wait (GEL-242).
   if (path === "/api/friends")
     return { friends: [], incoming: [], outgoing: [] };
-  if (path === "/api/notification-privacy") return { hide_content: false };
+  if (path === "/api/notification-privacy")
+    return { hide_content: false, reactions: "dms", live_notices: true };
   if (path === "/api/me/themes")
     return { version: 1, revision: 1, active: "dark", customThemes: [] };
   if (path.endsWith("/messages")) return { messages: [], has_more: false };

@@ -27,6 +27,7 @@ import { ServerSettingsPage } from "./ServerSettingsPage.tsx";
 import { recordSettingsOrigin } from "./settingsClose.ts";
 
 const SERVER: ServerDetail = {
+  default_notify_level: "all",
   id: "s1",
   name: "Wohnzimmer",
   owner_id: "lena",

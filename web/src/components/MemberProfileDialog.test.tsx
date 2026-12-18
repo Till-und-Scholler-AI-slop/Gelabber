@@ -92,6 +92,7 @@ const user = (id: string, name: string): User => ({
 
 function server(permissions: Permission[]): ServerDetail {
   return {
+    default_notify_level: "all",
     id: "s1",
     name: "Wohnzimmer",
     owner_id: "lena",

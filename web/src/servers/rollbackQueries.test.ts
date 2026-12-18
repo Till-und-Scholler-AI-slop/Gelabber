@@ -78,6 +78,7 @@ const channel = (id: string, category_id: string | null = null): Channel => ({
   role_ids: [],
 });
 const server = (id: string, name = id): Server => ({
+  default_notify_level: "all",
   id,
   name,
   owner_id: "lena",

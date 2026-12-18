@@ -59,6 +59,7 @@ const channel = (limited: boolean, role_ids: string[] = []): Channel => ({
   role_ids,
 });
 const server = (roles: ServerRole[]): ServerDetail => ({
+  default_notify_level: "all",
   id: "s1",
   name: "Wohnzimmer",
   owner_id: "lena",

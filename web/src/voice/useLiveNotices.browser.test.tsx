@@ -101,6 +101,7 @@ import { useLiveNotices } from "./useLiveNotices.ts";
 
 const created_at = "2026-11-23T00:00:00Z";
 const server = (id: string, name: string): Server => ({
+  default_notify_level: "all",
   id,
   name,
   owner_id: "ada",

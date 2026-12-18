@@ -51,6 +51,7 @@ const role = (
 
 function server(members: Member[], roles: ServerRole[]): ServerDetail {
   return {
+    default_notify_level: "all",
     id: SERVER,
     name: "Team",
     owner_id: "Ada",
