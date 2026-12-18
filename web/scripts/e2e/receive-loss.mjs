@@ -101,7 +101,7 @@ async function viewerLayer() {
   const layers = state.layers?.get(source.consumerId);
   const row = rows.length === 1 ? rows[0] : null;
   // mediasoup probes for a higher estimate with padding on SSRC 1234, which
-  // mediasoup-client receives on its "probator" track.
+  // mediasoup-client receives on its "probator" MID.
   const probation = [...(await source.pc.getStats()).values()].find(
     (r) => r.type === "inbound-rtp" && r.ssrc === 1234,
   );
