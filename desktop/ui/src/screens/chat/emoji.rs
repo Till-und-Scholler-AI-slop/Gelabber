@@ -52,20 +52,26 @@ fn data() -> &'static Data {
     static ENGLISH: OnceLock<Data> = OnceLock::new();
     match gelabber_i18n::get() {
         Locale::De => GERMAN.get_or_init(|| load(&Value::Null)),
-        Locale::En => ENGLISH.get_or_init(|| {
-            let names: Value =
-                serde_json::from_str(include_str!("../../../assets/emoji/emoji-names.en.json"))
-                    .unwrap_or(Value::Null);
-            load(&names)
-        }),
+        Locale::En => ENGLISH.get_or_init(|| load(&english_json())),
     }
+}
+
+/// emoji-data.json.
+pub(super) fn data_json() -> Value {
+    serde_json::from_str(include_str!("../../../assets/emoji/emoji-data.json"))
+        .unwrap_or(Value::Null)
+}
+
+/// emoji-names.en.json.
+pub(super) fn english_json() -> Value {
+    serde_json::from_str(include_str!("../../../assets/emoji/emoji-names.en.json"))
+        .unwrap_or(Value::Null)
 }
 
 /// `names`: emoji-names.en.json (`{groups: {de: en}, emoji: {e: [label,
 /// keywords]}}`), or null for German.
 fn load(names: &Value) -> Data {
-    let raw: Value = serde_json::from_str(include_str!("../../../assets/emoji/emoji-data.json"))
-        .unwrap_or(Value::Null);
+    let raw = data_json();
     let mut groups: Vec<String> = Vec::new();
     let mut entries = Vec::new();
     for e in raw["emoji"].as_array().into_iter().flatten() {
@@ -292,7 +298,7 @@ fn grid_step(key: egui::Key, index: usize, sections: &[usize], cols: usize) -> S
 }
 
 /// Emoji newer than the system font draws as boxes: those stay out.
-fn drawable(ui: &Ui, emoji: &str) -> bool {
+pub(super) fn drawable(ctx: &egui::Context, emoji: &str) -> bool {
     let Some(first) = emoji.chars().next() else {
         return false;
     };
@@ -300,7 +306,7 @@ fn drawable(ui: &Ui, emoji: &str) -> bool {
         return true;
     }
     let font = egui::FontId::new(24.0, egui::FontFamily::Proportional);
-    ui.fonts_mut(|f| f.has_glyph(&font, first))
+    ctx.fonts_mut(|f| f.has_glyph(&font, first))
 }
 
 /// Tailwind `text-sm font-medium`: 14px / 20px.

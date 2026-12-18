@@ -10,6 +10,7 @@ mod composer;
 pub(crate) mod content;
 mod context;
 mod emoji;
+pub(crate) mod emoji_codes;
 mod emoji_usage;
 mod field_menu;
 mod files;
@@ -32,6 +33,7 @@ mod reactions;
 mod row;
 mod search;
 mod start_note;
+mod suggest;
 pub mod time;
 
 mod actions;
@@ -687,7 +689,7 @@ fn show_conversation(ui: &mut Ui, app: &mut AppCtx, conv: Conversation) -> bool 
     let now = client.http().server_now();
     conversation_keys(ui, chat, channel);
     let pane_state = chat.panes.entry(channel).or_default();
-    settle_edit(pane_state, client, &conv);
+    settle_edit(ui.ctx(), pane_state, client, &conv);
     let searching = chat
         .searches
         .get_mut(&channel)

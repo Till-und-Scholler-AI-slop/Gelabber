@@ -15,11 +15,12 @@ use uuid::Uuid;
 
 use super::hold::{self, UnreadHold};
 use super::list_keys::{self, Drawn, Keys, Scroll};
-use super::mentions::{Member, Suggestion};
+use super::mentions::Member;
 use super::place::Place;
 use super::reactions;
 use super::row::{self, RowAction, RowCx, SendState};
 use super::start_note::{Audience, StartAction, StartNote};
+use super::suggest::{Source, Suggestion};
 use super::time;
 use crate::icons::{self, Icon};
 use crate::images::Images;
@@ -719,8 +720,12 @@ pub fn show(ui: &mut Ui, rect: Rect, input: &ListInput, pane: &mut PaneState) ->
         editing: pane.editing.clone(),
         edit_error: pane.edit_error.clone(),
         edit_suggestions: pane.editing.as_ref().map_or_else(Vec::new, |(_, draft)| {
-            pane.edit_ui
-                .suggestions(draft, input.mentionable, input.me, input.keywords)
+            let source = Source {
+                mentionable: input.mentionable,
+                me: input.me,
+                keywords: input.keywords,
+            };
+            pane.edit_ui.suggestions(ui.ctx(), draft, &source)
         }),
         copied: pane.copied,
         highlight: pane.highlight,

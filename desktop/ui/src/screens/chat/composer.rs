@@ -1,7 +1,7 @@
 //! The composer (components/Composer.tsx, chat.css `.lr-composer`): one
 //! field holding attach, the draft (as tall as its lines, up to
 //! `draft_cap`), emoji and send; the reply bar, files to attach and the
-//! `@…` suggestions above the row.
+//! `@…` and `:…` suggestions above the row.
 
 use std::collections::HashMap;
 
@@ -12,8 +12,10 @@ use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 use super::attachments::format_size;
+use super::emoji_codes::draft_to_wire;
 use super::files;
-use super::mentions::{self, Member, Suggestion};
+use super::mentions::Member;
+use super::suggest::{self, Suggestion, Took};
 use crate::icons::{self, Icon};
 use crate::task::Pending;
 use crate::text::{Block, TextStyle};
@@ -44,8 +46,7 @@ pub struct ComposerState {
     file_error_since: Option<f64>,
     pub emoji_open: bool,
     pub gif_open: bool,
-    active: usize,
-    dismissed: Option<(usize, String)>,
+    list: suggest::List,
     pub picked: HashMap<String, Uuid>,
     pub focus: bool,
     /// Its conversation just opened: the keyboard comes here as soon as no
@@ -99,12 +100,6 @@ impl ComposerState {
         if focus {
             self.focus = true;
         }
-    }
-
-    fn mention(&self) -> Option<(usize, String)> {
-        let caret = self.last_caret?;
-        let at = mentions::mention_at(&self.draft, caret)?;
-        (self.dismissed.as_ref() != Some(&at)).then_some(at)
     }
 }
 
@@ -242,13 +237,19 @@ pub enum ComposerAction {
     ShowUnsent,
 }
 
-fn suggestions_for(state: &ComposerState, input: &ComposerInput) -> Vec<Suggestion> {
-    match state.mention() {
-        Some((_, query)) => {
-            mentions::suggestions(&query, input.mentionable, input.me, input.keywords)
-        }
-        None => Vec::new(),
-    }
+fn suggestions_for(
+    ctx: &egui::Context,
+    state: &ComposerState,
+    input: &ComposerInput,
+) -> Vec<Suggestion> {
+    let source = suggest::Source {
+        mentionable: input.mentionable,
+        me: input.me.unwrap_or_default(),
+        keywords: input.keywords,
+    };
+    state
+        .list
+        .suggestions(ctx, &state.draft, state.last_caret, &source)
 }
 
 /// Files hover the window while they are dragged over it: the pane says
@@ -325,7 +326,7 @@ fn draft_height(
 /// closed before it, read as the message markdown reads it: a backslash
 /// outside a block escapes the next character (composerEnter.ts
 /// `inOpenFence`).
-fn in_open_fence(text: &str, caret: usize) -> bool {
+pub(super) fn in_open_fence(text: &str, caret: usize) -> bool {
     let chars: Vec<char> = text.chars().take(caret).collect();
     let mut open = false;
     let mut i = 0;
@@ -363,12 +364,12 @@ pub fn height(
     if !state.files.is_empty() {
         field += 10.0 + chips_height(state.chip_rows);
     }
-    field += mentions::list_height(suggestions_for(state, input).len());
+    field += suggest::list_height(suggestions_for(ctx, state, input).len());
     let mut h = field + input.bottom;
     if input.unsent > 0 {
         h += 8.0 + 30.0;
     }
-    if remaining(state, input) < 200 {
+    if remaining(ctx, state, input) < 200 {
         h += 4.0 + 18.0;
     }
     h + file_error_height(ctx, state, width)
@@ -392,8 +393,8 @@ pub fn validate_content(wire: &str) -> Option<&'static str> {
     }
 }
 
-fn remaining(state: &ComposerState, input: &ComposerInput) -> i64 {
-    let wire = mentions::to_wire(&state.draft, input.members, &state.picked);
+fn remaining(ctx: &egui::Context, state: &ComposerState, input: &ComposerInput) -> i64 {
+    let wire = draft_to_wire(ctx, &state.draft, input.members, &state.picked);
     CONTENT_MAX - wire.replace("\r\n", "\n").chars().count() as i64
 }
 
@@ -606,7 +607,7 @@ pub fn show(
         }
         y += 38.0;
     }
-    let status_h = if remaining(state, input) < 200 {
+    let status_h = if remaining(ui.ctx(), state, input) < 200 {
         22.0
     } else {
         0.0
@@ -915,34 +916,34 @@ pub fn show(
         }
         fy += 10.0 + chips_height(rows);
     }
-    // Mention suggestions, inside the field above the row.
-    let list = suggestions_for(state, input);
+    // The suggestions, inside the field above the row.
+    let list = suggestions_for(ui.ctx(), state, input);
     if !list.is_empty() {
-        let list_h = mentions::list_height(list.len());
+        let list_h = suggest::list_height(list.len());
         // Inside the field's 1px border. Keys belong to the list while it
         // is open.
         let rect = Rect::from_min_size(
             pos2(field.left() + 1.0, fy),
             vec2(field.width() - 2.0, list_h),
         );
-        let took = mentions::show_list(ui, rect, edit_id, &list, &mut state.active, had_focus);
         fy += list_h;
-        if took.dismissed {
-            state.dismissed = state.mention();
+        let took = state.list.show(
+            ui,
+            rect,
+            edit_id,
+            &list,
+            had_focus,
+            &mut state.draft,
+            state.last_caret,
+            &mut state.picked,
+            input.me.unwrap_or_default(),
+        );
+        if let Some(took) = took {
             state.focus = true;
-        }
-        if let Some(s) = took.pick
-            && let Some((start, query)) = state.mention()
-        {
-            let (text, caret) = mentions::insert_mention(&state.draft, start, &query, &s);
-            if let Suggestion::Named(m) = &s {
-                state.picked.insert(m.name.clone(), m.id);
+            if let Took::Picked(caret) = took {
+                state.caret = Some(caret);
+                actions.push(ComposerAction::Typing(state.draft.clone()));
             }
-            state.draft = text;
-            state.caret = Some(caret);
-            state.active = 0;
-            state.focus = true;
-            actions.push(ComposerAction::Typing(state.draft.clone()));
         }
     }
 
@@ -986,8 +987,10 @@ pub fn show(
 
     // Keys before the field sees them: Enter sends (inside an open code
     // block it breaks the line), ↑ edits my last one, Esc drops the reply.
+    let ctx = ui.ctx().clone();
     let disabled = |state: &ComposerState| {
-        remaining(state, input) < 0 || (state.draft.trim().is_empty() && state.files.is_empty())
+        remaining(&ctx, state, input) < 0
+            || (state.draft.trim().is_empty() && state.files.is_empty())
     };
     let mut submit = false;
     if focused {
@@ -1087,7 +1090,7 @@ pub fn show(
     if let Some(range) = output.cursor_range {
         let caret = (range.primary.index == range.secondary.index).then_some(range.primary.index.0);
         if caret != state.last_caret {
-            state.active = 0;
+            state.list.reset();
         }
         state.last_caret = caret;
         state.kept_caret = Some(range.primary.index.0.max(range.secondary.index.0));
@@ -1232,7 +1235,7 @@ pub fn show(
     // a character typed in the same frame as Enter goes along.
     if submit && !disabled(state) {
         actions.push(ComposerAction::Send {
-            text: mentions::to_wire(&state.draft, input.members, &state.picked),
+            text: draft_to_wire(ui.ctx(), &state.draft, input.members, &state.picked),
             reply: state.reply.take().map(Replying::sent),
             files: std::mem::take(&mut state.files),
         });
@@ -1244,7 +1247,7 @@ pub fn show(
     }
     // "{n} Zeichen übrig" near the limit.
     if status_h > 0.0 {
-        let left_chars = remaining(state, input);
+        let left_chars = remaining(ui.ctx(), state, input);
         let (text, color) = if left_chars < 0 {
             (
                 texts::composer_chars_over(left_chars.unsigned_abs()),
@@ -2424,6 +2427,72 @@ mod tests {
         assert_eq!(state.borrow().draft, "@Tom ");
         assert_eq!(state.borrow().picked.get("Tom"), Some(&Uuid::from_u128(1)));
         assert!(sent.borrow().is_empty());
+    }
+
+    /// A composer with the keyboard.
+    fn focused() -> std::cell::RefCell<ComposerState> {
+        std::cell::RefCell::new(ComposerState {
+            focus: true,
+            ..ComposerState::default()
+        })
+    }
+
+    /// GEL-344: two letters after a colon list eight emoji with their
+    /// names; Tab inserts the lit one.
+    #[test]
+    fn a_typed_emoji_is_picked_from_the_list() {
+        let state = focused();
+        let (covered, sent) = Default::default();
+        let mut harness = page(&state, &[], 400.0, &covered, &sent);
+        harness.run_steps(3);
+        let height = |harness: &egui_kittest::Harness<'_>| {
+            height(&harness.ctx, &state.borrow(), &input_for(&[], 400.0), 800.0)
+        };
+        typed(&mut harness, ":g");
+        let closed = height(&harness);
+        typed(&mut harness, "ri");
+        assert_eq!(height(&harness) - closed, suggest::list_height(8));
+        key(&mut harness, egui::Key::ArrowDown);
+        key(&mut harness, egui::Key::Tab);
+        assert_eq!(state.borrow().draft, "😃 ");
+        assert_eq!(height(&harness), closed);
+        // The keyboard stayed in the field, the caret behind the emoji.
+        typed(&mut harness, "ja");
+        assert_eq!(state.borrow().draft, "😃 ja");
+        assert!(sent.borrow().is_empty());
+    }
+
+    /// Esc closes the list and leaves the text; a time opens none.
+    #[test]
+    fn the_emoji_list_closes_with_escape_and_stays_closed_for_a_time() {
+        let state = focused();
+        let (covered, sent) = Default::default();
+        let mut harness = page(&state, &[], 400.0, &covered, &sent);
+        harness.run_steps(3);
+        typed(&mut harness, "12:30");
+        key(&mut harness, egui::Key::Enter);
+        typed(&mut harness, ":gri");
+        key(&mut harness, egui::Key::Escape);
+        assert_eq!(state.borrow().draft, ":gri");
+        key(&mut harness, egui::Key::Enter);
+        assert_eq!(*sent.borrow(), ["12:30", ":gri"]);
+    }
+
+    /// What is sent has emoji for complete names, outside of code; for
+    /// emoticons only once that is on.
+    #[test]
+    fn names_and_emoticons_are_sent_as_emoji() {
+        let state = focused();
+        let (covered, sent) = Default::default();
+        let mut harness = page(&state, &[], 400.0, &covered, &sent);
+        harness.run_steps(3);
+        let text = "Hi :smile: `:smile:` :)";
+        typed(&mut harness, text);
+        key(&mut harness, egui::Key::Enter);
+        crate::screens::settings::prefs::update(&harness.ctx, |p| p.emoticons = true);
+        typed(&mut harness, text);
+        key(&mut harness, egui::Key::Enter);
+        assert_eq!(*sent.borrow(), ["Hi 😄 `:smile:` :)", "Hi 😄 `:smile:` 🙂"]);
     }
 
     /// GEL-143: Enter inside a ``` block that is still open breaks the

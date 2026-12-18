@@ -13,8 +13,9 @@ use uuid::Uuid;
 
 use super::attachments::{self, Media, MediaAction, Previews};
 use super::content::{self, ContentAction, Laid, Mentions};
-use super::mentions::{self, Member, Suggestion};
+use super::mentions;
 use super::reactions::{self, ChipAction, Chips, Shown};
+use super::suggest::{self, Suggestion, Took};
 use super::time;
 use crate::icons::{self, Icon};
 use crate::images::{ImageState, Images, cover_uv};
@@ -830,31 +831,21 @@ pub struct EditUi {
     caret_seen: Option<usize>,
     /// Put the caret here and give the field the keyboard (after an insert).
     caret: Option<usize>,
-    active: usize,
-    dismissed: Option<(usize, String)>,
+    list: suggest::List,
     /// Who was picked for a name (`to_wire`).
     pub picked: HashMap<String, Uuid>,
     pub emoji_open: bool,
 }
 
 impl EditUi {
-    fn mention(&self, draft: &str) -> Option<(usize, String)> {
-        let at = mentions::mention_at(draft, self.last_caret?)?;
-        (self.dismissed.as_ref() != Some(&at)).then_some(at)
-    }
-
-    /// The `@…` suggestions for the caret in `draft`; none after Esc closed
-    /// them for this `@…`.
+    /// The suggestions for the caret in `draft`.
     pub fn suggestions(
         &self,
+        ctx: &egui::Context,
         draft: &str,
-        mentionable: &[Member],
-        me: Uuid,
-        keywords: bool,
+        source: &suggest::Source,
     ) -> Vec<Suggestion> {
-        self.mention(draft).map_or_else(Vec::new, |(_, query)| {
-            mentions::suggestions(&query, mentionable, Some(me), keywords)
-        })
+        self.list.suggestions(ctx, draft, self.last_caret, source)
     }
 
     /// Inserts `text` into `draft` at the caret the field last had (its end
@@ -874,9 +865,9 @@ impl EditUi {
     }
 }
 
-/// The room the editor's `@…` list takes above the field, with its gap.
+/// The room the editor's suggestions take above the field, with its gap.
 fn list_space(n: usize) -> f32 {
-    mentions::list_height(n) + if n > 0 { 6.0 } else { 0.0 }
+    suggest::list_height(n) + if n > 0 { 6.0 } else { 0.0 }
 }
 
 pub struct Painted {
@@ -1287,7 +1278,7 @@ fn editor_id(message: Uuid) -> egui::Id {
     egui::Id::unique(("gelabber-edit", message))
 }
 
-/// The editor with its field at `rect`, its `@…` list above it and its
+/// The editor with its field at `rect`, its suggestions above it and its
 /// actions below.
 fn paint_editor(ui: &mut Ui, cx: &RowCx, rect: Rect, edit: Editing, actions: &mut Vec<RowAction>) {
     let theme = Theme::of(ui.ctx());
@@ -1305,23 +1296,23 @@ fn paint_editor(ui: &mut Ui, cx: &RowCx, rect: Rect, edit: Editing, actions: &mu
         let had_focus = ui.memory(|m| m.has_focus(edit_id) || m.had_focus_last_frame(edit_id));
         let list_rect = Rect::from_min_size(
             pos2(rect.left(), rect.top() - list_space(list.len())),
-            vec2(rect.width(), mentions::list_height(list.len())),
+            vec2(rect.width(), suggest::list_height(list.len())),
         );
-        let took = mentions::show_list(ui, list_rect, edit_id, list, &mut state.active, had_focus);
-        if took.dismissed {
-            state.dismissed = state.mention(draft);
-            ui.memory_mut(|m| m.request_focus(edit_id));
-        }
-        if let Some(pick) = took.pick
-            && let Some((start, query)) = state.mention(draft)
-        {
-            let (text, caret) = mentions::insert_mention(draft, start, &query, &pick);
-            if let Suggestion::Named(m) = pick {
-                state.picked.insert(m.name, m.id);
-            }
-            *draft = text;
-            state.caret = Some(caret);
-            state.active = 0;
+        let took = state.list.show(
+            ui,
+            list_rect,
+            edit_id,
+            list,
+            had_focus,
+            draft,
+            state.last_caret,
+            &mut state.picked,
+            cx.me,
+        );
+        match took {
+            Some(Took::Dismissed) => ui.memory_mut(|m| m.request_focus(edit_id)),
+            Some(Took::Picked(caret)) => state.caret = Some(caret),
+            None => {}
         }
     }
     let focused = ui.memory(|m| m.has_focus(edit_id));
@@ -1375,7 +1366,7 @@ fn paint_editor(ui: &mut Ui, cx: &RowCx, rect: Rect, edit: Editing, actions: &mu
     if let Some(range) = output.cursor_range {
         let caret = (range.primary.index == range.secondary.index).then_some(range.primary.index.0);
         if caret != state.last_caret {
-            state.active = 0;
+            state.list.reset();
         }
         state.last_caret = caret;
         state.caret_seen = Some(range.primary.index.0);
@@ -1894,12 +1885,17 @@ mod tests {
         actions: Vec<RowAction>,
         height: f32,
         autofocus: bool,
-        members: Vec<Member>,
+        members: Vec<mentions::Member>,
     }
 
     impl EditorState {
-        fn suggestions(&self) -> Vec<Suggestion> {
-            self.ui.suggestions(&self.draft, &self.members, ME, false)
+        fn suggestions(&self, ctx: &egui::Context) -> Vec<Suggestion> {
+            let source = suggest::Source {
+                mentionable: &self.members,
+                me: ME,
+                keywords: false,
+            };
+            self.ui.suggestions(ctx, &self.draft, &source)
         }
 
         fn saves(&self) -> usize {
@@ -1938,7 +1934,7 @@ mod tests {
                     crate::fonts::install(ui.ctx());
                     crate::theme::ensure(ui.ctx());
                     let (names, revealed) = Default::default();
-                    let suggestions = state.suggestions();
+                    let suggestions = state.suggestions(ui.ctx());
                     let mut draft = state.draft.clone();
                     let cx = RowCx {
                         msg: &msg,
@@ -1990,7 +1986,7 @@ mod tests {
                     height: 0.0,
                     autofocus: true,
                     members: [(2, "Tom"), (3, "Atom")]
-                        .map(|(id, name)| Member::person(Uuid::from_u128(id), name))
+                        .map(|(id, name)| mentions::Member::person(Uuid::from_u128(id), name))
                         .into(),
                 },
             );
@@ -2031,7 +2027,7 @@ mod tests {
         let mut harness = editor();
         let before = harness.state().height;
         type_text(&mut harness, "@to");
-        assert_eq!(harness.state().suggestions().len(), 2);
+        assert_eq!(harness.state().suggestions(&harness.ctx).len(), 2);
         assert_eq!(harness.state().height, before + 75.0 + 6.0);
     }
 
@@ -2095,6 +2091,21 @@ mod tests {
         assert_eq!(harness.state().draft, "Hallo @Atom und");
     }
 
+    /// GEL-344: the editor offers emoji as the composer does; the pick
+    /// counts as a use, so it leads the next list.
+    #[test]
+    fn the_editor_picks_an_emoji_by_name() {
+        let mut harness = editor();
+        type_text(&mut harness, ":gri");
+        press(&mut harness, egui::Key::ArrowDown);
+        press(&mut harness, egui::Key::Tab);
+        assert_eq!(harness.state().draft, "Hallo 😃 ");
+        type_text(&mut harness, ":gri");
+        press(&mut harness, egui::Key::Enter);
+        assert_eq!(harness.state().draft, "Hallo 😃 😃 ");
+        assert_eq!(harness.state().saves(), 0);
+    }
+
     /// From the picker, which has the keyboard by then.
     #[test]
     fn an_emoji_goes_where_the_caret_was() {
@@ -2152,7 +2163,7 @@ mod tests {
         type_text(&mut harness, "@to");
         press(&mut harness, egui::Key::Escape);
         assert_eq!(harness.state().cancels(), 0);
-        assert!(harness.state().suggestions().is_empty());
+        assert!(harness.state().suggestions(&harness.ctx).is_empty());
         assert_eq!(harness.state().draft, "Hallo @to");
         press(&mut harness, egui::Key::Escape);
         assert_eq!(harness.state().cancels(), 1);

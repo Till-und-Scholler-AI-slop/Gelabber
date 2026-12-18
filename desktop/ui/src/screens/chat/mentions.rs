@@ -4,16 +4,9 @@
 
 use std::collections::HashMap;
 
-use egui::{Rect, Sense, pos2, vec2};
 use gelabber_client::{Permission, RoleColor, ServerDetail, ServerRole};
 use gelabber_i18n::chat as texts;
 use uuid::Uuid;
-
-use crate::text::{Block, TextStyle};
-use crate::theme::{Theme, corner};
-
-/// One suggestion row (`.lr-mention-list li`).
-pub const SUGGESTION: f32 = 33.0;
 
 /// What an `@Name` names.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -345,127 +338,6 @@ pub fn suggestions(
     out
 }
 
-/// The draft after picking `pick` for the `@…` at `start`, and the caret.
-pub fn insert_mention(text: &str, start: usize, query: &str, pick: &Suggestion) -> (String, usize) {
-    let chars: Vec<char> = text.chars().collect();
-    let end = (start + 1 + query.chars().count()).min(chars.len());
-    let inserted = format!("@{} ", pick.word());
-    let mut rest: String = chars[end..].iter().collect();
-    if rest.starts_with(' ') {
-        rest.remove(0);
-    }
-    let head: String = chars[..start].iter().collect();
-    let caret = start + inserted.chars().count();
-    (head + &inserted + &rest, caret)
-}
-
-/// The list's height for `n` suggestions with its 1px rule; 0 for none.
-pub fn list_height(n: usize) -> f32 {
-    if n == 0 {
-        return 0.0;
-    }
-    (8.0 + n as f32 * SUGGESTION).min(240.0) + 1.0
-}
-
-/// What the list took this frame.
-pub struct ListOutcome {
-    pub pick: Option<Suggestion>,
-    pub dismissed: bool,
-}
-
-/// Paints `list` into `rect` (`list_height` tall; rows 4px in, the rule on
-/// its last pixel row), `*active` lit. With `keys`, takes ↑ ↓ (move,
-/// wrapping), plain Enter and Tab (pick the active one) and Esc (dismiss)
-/// from the input. A click picks; hovering sets `*active`.
-pub fn show_list(
-    ui: &mut egui::Ui,
-    rect: Rect,
-    id: egui::Id,
-    list: &[Suggestion],
-    active: &mut usize,
-    keys: bool,
-) -> ListOutcome {
-    let mut out = ListOutcome {
-        pick: None,
-        dismissed: false,
-    };
-    if list.is_empty() {
-        return out;
-    }
-    let theme = Theme::of(ui.ctx());
-    let c = theme.c;
-    let current = (*active).min(list.len() - 1);
-    for (i, s) in list.iter().enumerate() {
-        let r = Rect::from_min_size(
-            pos2(rect.left() + 4.0, rect.top() + 4.0 + i as f32 * SUGGESTION),
-            vec2(rect.width() - 8.0, SUGGESTION),
-        );
-        let resp = ui.interact(r, id.with(("mention", i)), Sense::click());
-        if resp.hovered() {
-            *active = i;
-        }
-        if i == current {
-            ui.painter().rect_filled(r, corner(5.0), c.hover);
-        }
-        let style = TextStyle::new(14.0, 400.0, 1.5);
-        let label = Block::single(ui, &format!("@{}", s.word()), style, c.text);
-        label.paint(ui.painter(), pos2(r.left() + 10.0, r.top() + 6.0));
-        if let Suggestion::Named(Member {
-            kind: Kind::Role(color),
-            ..
-        }) = *s
-        {
-            // A role's dot after its name (GEL-107), as a name's role dot.
-            let center = pos2(
-                r.left() + 10.0 + label.width() + 6.0 + 4.0,
-                r.top() + 6.0 + style.line_px() / 2.0,
-            );
-            crate::screens::shell::common::role_name_dot(ui.painter(), &theme, center, color);
-        }
-        let note = match s {
-            Suggestion::Everyone => Some(texts::mention_everyone()),
-            Suggestion::Here => Some(texts::mention_here()),
-            Suggestion::Named(_) => None,
-        };
-        if let Some(note) = note {
-            Block::single(ui, note, TextStyle::new(12.0, 400.0, 1.5), c.muted).paint(
-                ui.painter(),
-                pos2(r.left() + 10.0 + label.width() + 8.0, r.top() + 6.0 + 2.0),
-            );
-        }
-        if resp.clicked() {
-            out.pick = Some(s.clone());
-        }
-    }
-    crate::widgets::rule_h(ui.painter(), c.border, rect.x_range(), rect.bottom() - 1.0);
-    if keys {
-        let (down, up, enter, tab, esc) = ui.input_mut(|i| {
-            (
-                i.consume_key(egui::Modifiers::NONE, egui::Key::ArrowDown),
-                i.consume_key(egui::Modifiers::NONE, egui::Key::ArrowUp),
-                super::consume_plain(i, egui::Key::Enter),
-                i.consume_key(egui::Modifiers::NONE, egui::Key::Tab),
-                i.consume_key(egui::Modifiers::NONE, egui::Key::Escape),
-            )
-        });
-        if tab {
-            // egui read the Tab before the pass: the field keeps the keyboard.
-            ui.memory_mut(|m| m.move_focus(egui::FocusDirection::None));
-        }
-        if down {
-            *active = (current + 1) % list.len();
-        }
-        if up {
-            *active = (current + list.len() - 1) % list.len();
-        }
-        if enter || tab {
-            out.pick = Some(list[current].clone());
-        }
-        out.dismissed = esc;
-    }
-    out
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -506,14 +378,6 @@ mod tests {
         assert_eq!(to_wire("mail@Tom", &members, &picked), "mail@Tom");
     }
 
-    /// The rows with their padding and the rule, at most 240px of them.
-    #[test]
-    fn list_height_follows_the_suggestions() {
-        assert_eq!(list_height(0), 0.0);
-        assert_eq!(list_height(2), 75.0);
-        assert_eq!(list_height(8), 241.0);
-    }
-
     #[test]
     fn suggesting() {
         assert_eq!(mention_at("hey @to", 7), Some((4, "to".into())));
@@ -528,9 +392,6 @@ mod tests {
                 Suggestion::Named(members[1].clone())
             ]
         );
-        let (text, caret) = insert_mention("hi @to x", 3, "to", &got[0]);
-        assert_eq!(text, "hi @Tom x");
-        assert_eq!(caret, 8);
     }
 
     /// GEL-107: `@Role` goes out as `<@&id>` and comes back as `@Role`;
@@ -598,14 +459,6 @@ mod tests {
             names(suggestions("", &members, None, true)),
             ["Tom", "Atom", "Autoren", "Tontechnik", "everyone", "here"]
         );
-        let (text, caret) = insert_mention(
-            "an @ton",
-            3,
-            "ton",
-            &Suggestion::Named(role(11, "Tontechnik")),
-        );
-        assert_eq!(text, "an @Tontechnik ");
-        assert_eq!(caret, 15);
     }
 
     /// Offered are the roles the author mentions with effect: the

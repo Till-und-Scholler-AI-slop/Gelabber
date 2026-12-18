@@ -25,6 +25,8 @@ crate::strings! {
     area_appearance_label = "Darstellung" | "Appearance";
     area_appearance_description = "Sprache, Farbschema, Textgröße und Bewegung."
         | "Language, colour scheme, text size and motion.";
+    area_chat_label = "Chat" | "Chat";
+    area_chat_description = "Nachrichten schreiben." | "Writing messages.";
     area_themes_label = "Themes" | "Themes";
     area_themes_description = "Farbpaletten und eigene Themes." | "Colour palettes and custom themes.";
     area_audio_label = "Audio" | "Audio";
@@ -89,6 +91,10 @@ crate::strings! {
     appearance_reduced_motion = "Bewegung reduzieren" | "Reduce motion";
     appearance_reduced_motion_hint = "Berücksichtigt auch die Einstellung deines Geräts."
         | "Also follows your device’s setting.";
+
+    chat_writing = "Beim Schreiben" | "While writing";
+    chat_emoticons = "Emoticons wie :) in Emojis umwandeln" | "Convert emoticons like :) to emoji";
+    chat_emoticons_hint = "Beim Senden, für :) :D ;) :( und <3." | "When sending, for :) :D ;) :( and <3.";
 
     profile_upload = "Bild hochladen" | "Upload picture";
     profile_uploading = "Lädt hoch…" | "Uploading…";
