@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import vm from "node:vm";
 import { setTimeout, clearTimeout } from "node:timers";
 import { URL } from "node:url";
+import { randomUUID } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import { heldMedia, holdActiveMedia, releaseHeld } from "./access.mjs";
 import { deadlineProbe, NativeInterfaceFailure } from "./native-evaluate.mjs";
@@ -285,6 +286,7 @@ function setupFixture({
   appendError = false,
   rescheduleError = false,
   extraReceiver = null,
+  extraMid = "probator",
   sockets = [],
 } = {}) {
   const callbacks = new Map(),
@@ -340,7 +342,7 @@ function setupFixture({
   };
   const transceivers = [
     { receiver, mid: "consumer-0", currentDirection: "recvonly" },
-    ...(extraReceiver ? [{ receiver: extraReceiver, mid: "probator" }] : []),
+    ...(extraReceiver ? [{ receiver: extraReceiver, mid: extraMid }] : []),
   ];
   const publication = consumerSource(peer, receiver, track);
   const state = {
@@ -421,7 +423,7 @@ function setupFixture({
   };
 }
 
-function unmappedReceiver({ id = "probator", rows } = {}) {
+function unmappedReceiver({ id = randomUUID(), rows } = {}) {
   const track = {
     kind: "video",
     id,
@@ -700,27 +702,37 @@ test("inactive native Consumer transceiver cannot establish a held-renderer posi
   }
 });
 
-test("held renderer plays only the actual bound Consumer; the native SDK probator remains held without play", async () => {
-  const probator = unmappedReceiver();
-  const r = setupFixture({ extraReceiver: probator });
-  try {
-    const baseline = await deadlineProbe(
-      () => holdActiveMedia(r.actor, { renderer: true }),
-      Date.now() + 1_000,
-    );
-    assert.ok(baseline.frames > 1);
-    assert.equal(r.plays(), 1);
-    assert.equal(r.extraPlays(), 0);
-    assert.equal(r.state.heldRenderers.length, 1);
-    assert.equal(r.state.heldRenderers[0].track, r.track);
-    assert.equal(probator.track.readyState, "live");
-  } finally {
-    await releaseHeld(r.actor);
-  }
-});
+// Chromium named a received track after the SDP's msid up to version 159; from
+// 160 on its ID is random (GEL-648).
+for (const [browser, id] of [
+  ["Chromium 159", "probator"],
+  ["Chromium 160", randomUUID()],
+])
+  test(`held renderer plays only the actual bound Consumer; the native SDK probator remains held without play: ${browser}`, async () => {
+    const probator = unmappedReceiver({ id });
+    const r = setupFixture({ extraReceiver: probator });
+    try {
+      const baseline = await deadlineProbe(
+        () => holdActiveMedia(r.actor, { renderer: true }),
+        Date.now() + 1_000,
+      );
+      assert.ok(baseline.frames > 1);
+      assert.equal(r.plays(), 1);
+      assert.equal(r.extraPlays(), 0);
+      assert.equal(r.state.heldRenderers.length, 1);
+      assert.equal(r.state.heldRenderers[0].track, r.track);
+      assert.equal(probator.track.readyState, "live");
+    } finally {
+      await releaseHeld(r.actor);
+    }
+  });
 
-for (const [name, create] of [
-  ["unannounced video track", () => unmappedReceiver({ id: "foreign-video" })],
+for (const [name, create, extraMid] of [
+  [
+    "unannounced video track",
+    () => unmappedReceiver({ id: "probator" }),
+    "foreign",
+  ],
   [
     "foreign SSRC",
     () => {
@@ -811,7 +823,7 @@ for (const [name, create] of [
   ],
 ])
   test(`unmapped receiver cannot be silently omitted from held rendering: ${name}`, async () => {
-    const r = setupFixture({ extraReceiver: create() });
+    const r = setupFixture({ extraReceiver: create(), extraMid });
     try {
       await assert.rejects(
         holdActiveMedia(r.actor, { renderer: true }),
@@ -948,12 +960,6 @@ for (const [name, change] of [
           { mimeType: "video/VP8", payloadType: 126 },
         ],
       });
-    },
-  ],
-  [
-    "wrong track ID",
-    (r) => {
-      r.transceivers[1].receiver.track.id = "foreign";
     },
   ],
   [

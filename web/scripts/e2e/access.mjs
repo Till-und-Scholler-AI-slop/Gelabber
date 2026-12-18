@@ -268,13 +268,13 @@ export async function holdActiveMedia(
             );
             if (sources.length === 0) {
               // Pinned mediasoup-client creates one non-Consumer video probator
-              // with MID/trackId "probator", sole codec PT 127 and SSRC 1234.
+              // with MID "probator", sole codec PT 127 and SSRC 1234. Its track
+              // ID says nothing: random from Chromium 160 on (GEL-648).
               // A native RTP report may not exist before probation packets ran.
               // Prove its role using public native objects; absent counters stay
               // unavailable. Never exempt a source-bound or unknown receiver.
               const codecs = receiver.getParameters?.().codecs;
               if (
-                track.id !== "probator" ||
                 ++probators > 1 ||
                 transceivers.length !== 1 ||
                 transceivers[0].mid !== "probator" ||
@@ -296,7 +296,6 @@ export async function holdActiveMedia(
               const currentCodecs = receiver.getParameters?.().codecs;
               if (
                 receiver.track !== track ||
-                track.id !== "probator" ||
                 !pc.getReceivers().includes(receiver) ||
                 currentTransceivers.filter(
                   (transceiver) => transceiver.receiver === receiver,
@@ -352,7 +351,6 @@ export async function holdActiveMedia(
               !["recvonly", "sendrecv"].includes(
                 transceivers[0].currentDirection,
               ) ||
-              track.id === "probator" ||
               transceivers.some(
                 (transceiver) => transceiver.mid === "probator",
               ) ||
