@@ -568,6 +568,12 @@ struct PasskeyRow {
 }
 
 #[derive(Serialize, FromRow)]
+struct GifFavouriteRow {
+    gif: sqlx::types::Json<Value>,
+    created_at: DateTime<Utc>,
+}
+
+#[derive(Serialize, FromRow)]
 struct SessionRow {
     client: String,
     os: String,
@@ -797,6 +803,14 @@ impl Archive {
             .bind(user_id)
             .fetch_all(&db),
         )?;
+        let gif_favourites: Vec<GifFavouriteRow> = self.wait(
+            sqlx::query_as(
+                "SELECT gif, created_at FROM gif_favourites \
+                 WHERE user_id = $1 ORDER BY created_at, slug",
+            )
+            .bind(user_id)
+            .fetch_all(&db),
+        )?;
         let notification_settings: Vec<NotificationSetting> = self.wait(
             sqlx::query_as(
                 "SELECT scope_kind, scope_id, level, muted, muted_until, voice, live, \
@@ -898,6 +912,7 @@ impl Archive {
                 "presence_mode": row.presence_mode,
                 "presence_mode_until": row.presence_mode_until,
                 "themes": themes.map(|document| document.0),
+                "gif_favourites": gif_favourites,
                 "notification_settings": notification_settings,
                 "sessions": sessions,
                 "servers": servers,

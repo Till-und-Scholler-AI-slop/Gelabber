@@ -173,6 +173,7 @@ Every answer of the API (v0.17) carries its request's id in the `x-request-id` h
 | `blocked` | 403 | You blocked this person. Unblock them to write. | v0.11 (#565, §5.4): `auth` `error.blocked` |
 | `dm_closed` | 403 | You can't send messages in this conversation. | v0.11: `auth` `error.dmClosed`; since v0.12 (#619) only for an edit of a message the blocker has seen; no longer sent since v0.13 (GEL-21). Clients keep the code for older servers |
 | `blocks_full` | 409 | You already block as many people as you can. | v0.11: `auth` `error.blocksFull` |
+| `gif_favourites_full` | 409 | You already have 100 favourite GIFs. Remove one first. | v0.23: `auth` `error.gifFavouritesFull` |
 | `accounts_full` | 409 | As many accounts as allowed are signed in here. | v0.22 (GEL-281, §2.6): `shell` `accounts.full` |
 | `update_required` | 426 | v0.15 (GEL-419): the desktop app is older than the server supports (§2.4); `message` is in the request's `Accept-Language` (`de` without one), since older apps show it as it is: "Diese Version der Gelabber-App ist zu alt für diesen Server. Bitte lade die neue Version herunter." / "This version of the Gelabber app is too old for this server. Please download the new version." | The app shows one notice "Update nötig" with the download link in place of its pages |
 | `role_hierarchy` | 403 | This role or member is ranked at or above your highest role. | v0.19 (GEL-317, §4.2a): `auth` `error.roleHierarchy` |
@@ -206,7 +207,7 @@ Field codes (`web/src/api/client.ts:8-20`): `required`, `invalid`, `too_short`, 
 | `wrong` | code (v0.22, §2.5): `Der Code stimmt nicht.`; else `Das Passwort stimmt nicht.` |
 | `used` | code (v0.22): `Diesen Code hast du schon benutzt. Warte auf den nächsten.` |
 | `stale` | `Dein Bild wurde inzwischen woanders geändert. Lade die Seite neu.` |
-| `exclusive` | `Ein GIF wird ohne Text und Anhang gesendet.` |
+| `exclusive` | `Ein GIF wird ohne Dateien gesendet.` |
 | `unavailable` | `GIFs sind auf diesem Server nicht eingerichtet.` |
 | `not_editable` | `Ein GIF lässt sich nicht bearbeiten.` |
 | `invalid` | email: `Das sieht nicht wie eine E-Mail-Adresse aus.`; avatar_url: `Bitte eine vollständige https-URL angeben.`; accent_color/banner_color: `Bitte eine Farbe im Format #rrggbb wählen.`; bio: `Nur Text und Zeilenumbrüche, keine Steuerzeichen.`; pronouns/status_text: `Nur eine Zeile Text, keine Steuerzeichen.`; content_type: `Dieser Dateityp ist nicht erlaubt.`; else `${label}: ungültige Angabe.` |
@@ -231,7 +232,7 @@ All on non-safe methods unless noted; windows are in-process per API node. Value
 | `up` | same | 60 / hour (plus `api`) | `POST …/attachments`, `PUT /api/me/avatar`, `PUT /api/me/banner`, `PUT /api/servers/{id}/icon`, `POST /api/feedback/images` (v0.10) |
 | upload bytes | user, Postgres | 1 GiB / day → `429 quota_exceeded` | presign, avatar, banner, icon, feedback images (v0.10) |
 | `read_bulk` | user | 20 / min | `PUT /api/servers/{id}/read`, `PUT /api/messages/read-all` (`messages/workflows.rs:363-378`) |
-| `gif` | user | 30 / min, **also on GET** | `/api/gifs/trending`, `/api/gifs/search`, GIF sends |
+| `gif` | user | 30 / min, **also on GET** | `/api/gifs/trending`, `/api/gifs/search`, GIF sends, a new favourite |
 | `gif_media` | user | 240 / min, GET | `/api/gifs/media` |
 | account mail | address | 5 / hour (silently not sent) | register, login of unverified, password-reset; v0.13: `POST /api/auth/verify-email/resend`, and `POST /api/operator/accounts/{id}/resend-confirmation`, which answers `429` instead (§4.6). Confirmation links share one budget whoever asks; reset links have their own |
 | `report` | user | 10 / hour → `429 rate_limited`, shared by all four routes | `POST /api/servers/{id}/reports` (v0.10), `POST /api/messages/{id}/reports`, `POST /api/users/{id}/reports`, `POST /api/messages/{id}/flags` (v0.20) |
@@ -560,7 +561,8 @@ account.json                                { id, email, name, username (v0.22),
                                               friends: [ {id, name, at} ],                               at = since
                                               friend_requests: { incoming: [ {id, name, at} ],
                                                                  outgoing: [ {id, name, at} ] },       pending only
-                                              blocks: [ {id, name, avatar_url, created_at} ] }           v0.11, newest first
+                                              blocks: [ {id, name, avatar_url, created_at} ],            v0.11, newest first
+                                              gif_favourites: [ {gif, created_at} ] }                    v0.23
 profile/avatar.<ext>, profile/banner.<ext>  uploaded images only; ext png | jpg | webp | gif | bin from the stored type
 messages/servers/<server-id>/<channel-id>.json
 messages/dms/<channel-id>.json
@@ -1042,8 +1044,8 @@ Web usage (`messages/queries.ts:336-347`, `pages.ts:147-182`, `rules.ts:7`): fir
 
 | Method & path | Web fn | Request | Success | Errors |
 |---|---|---|---|---|
-| `POST /api/channels/{id}/messages` | `createMessage` (`messages/api.ts:29-46`) | Text: `{content, attachment_ids: uuid[], attachment_descriptions?: {uuid: string\|null}, reply_to?: uuid, nonce?: uuid}` (alt texts of pictures among `attachment_ids`, #575). GIF: `{content: "", gif: {slug, query}, reply_to?, nonce?}` (no `attachment_ids`). | `201 Message` (with `nonce` echoed) | `send_messages` (server); in a text channel with `send_limited`, one of its `send_role_ids` (owner and administrators always; v0.19, GEL-92), else `403 forbidden` (`Only some roles can write in this channel.`); `send_files` when attachments; `422`: `content: required` (nothing to send) / `too_long` (> 2000) / `invalid` (control chars other than `\n`,`\t`); `attachment_ids: invalid` (duplicate, unknown, not yours, other channel, expired) / `too_long` (> 10) / `too_large` (sum over the message limit, §9); `attachment_ids.N: mismatch` (bytes don't match type); `attachment_descriptions: too_long` (> 1000 chars) / `invalid` (control chars, id not a picture of this send); `size: invalid`; `gif: exclusive\|unavailable\|invalid`; `429` msg bucket, `gif` bucket |
-| `PATCH /api/messages/{id}` | `updateMessage` (48) | `{content?, attachment_descriptions?: {uuid: string\|null}}` (no `content`: the text stays; `""`/`null` clears an alt text) | `200 Message` (nothing changed returns current; alt texts alone keep `edited_at`, but bump `revision` and send the edit event) | author only (`403 You can only edit your own messages.`); `send_messages` and, in a text channel, its `send_role_ids` as for create; `422 gif: not_editable`, `system: not_editable`, `content …` |
+| `POST /api/channels/{id}/messages` | `createMessage` (`messages/api.ts:29-46`) | Text: `{content, attachment_ids: uuid[], attachment_descriptions?: {uuid: string\|null}, reply_to?: uuid, nonce?: uuid}` (alt texts of pictures among `attachment_ids`, #575). GIF: `{content, gif: {slug, query}, reply_to?, nonce?}` (no `attachment_ids`; `content` may be `""`, and a server before v0.23 takes only that). | `201 Message` (with `nonce` echoed) | `send_messages` (server); in a text channel with `send_limited`, one of its `send_role_ids` (owner and administrators always; v0.19, GEL-92), else `403 forbidden` (`Only some roles can write in this channel.`); `send_files` when attachments; `422`: `content: required` (nothing to send) / `too_long` (> 2000) / `invalid` (control chars other than `\n`,`\t`); `attachment_ids: invalid` (duplicate, unknown, not yours, other channel, expired) / `too_long` (> 10) / `too_large` (sum over the message limit, §9); `attachment_ids.N: mismatch` (bytes don't match type); `attachment_descriptions: too_long` (> 1000 chars) / `invalid` (control chars, id not a picture of this send); `size: invalid`; `gif: exclusive\|unavailable\|invalid`; `429` msg bucket, `gif` bucket |
+| `PATCH /api/messages/{id}` | `updateMessage` (48) | `{content?, attachment_descriptions?: {uuid: string\|null}}` (no `content`: the text stays; `""`/`null` clears an alt text) | `200 Message` (nothing changed returns current; alt texts alone keep `edited_at`, but bump `revision` and send the edit event) | author only (`403 You can only edit your own messages.`); `send_messages` and, in a text channel, its `send_role_ids` as for create; `422 system: not_editable`, `content …` (a message with files or a GIF may have empty text; a server before v0.23 answers `gif: not_editable` for a GIF) |
 | `DELETE /api/messages/{id}` | `deleteMessage` (51) | — | `204` (also if already gone) | author, or `manage_messages` on a server; in a DM non-author → `403 You can only delete your own messages.` |
 | `DELETE /api/messages/{id}/previews` | `removePreviews` (55) | — | `204`; previews removed for good (`suppress_embeds`) | author or `manage_messages` |
 | `PUT /api/messages/{id}/reactions/{emoji}` | `messages/reactions.ts:71-76` | — ; `{emoji}` = `encodeURIComponent(emoji)` | `200 Message` (full, updated) | add needs `add_reactions` on a server, also without `send_messages` (GEL-329), and no permission in a DM; `422 emoji: invalid` (not in Unicode 18 emoji list, FE0F-insensitive) / `emoji: limit` (20 distinct emoji per message); idempotent |
@@ -1185,12 +1187,15 @@ Errors, in check order (`media.rs:45-67`): `404` unknown/DM/non-member channel; 
 
 | Method & path | Web fn | Request | Success | Errors |
 |---|---|---|---|---|
-| `GET /api/gifs` | `gifStatus` (15) | — | `200 {"enabled": bool, "provider": "klipy" \| null}` | 401 |
+| `GET /api/gifs` | `gifStatus` (15) | — | `200 {"enabled": bool, "provider": "klipy" \| null, "favourites": bool}`; `favourites` (v0.23, GEL-351): this server keeps favourites and takes a GIF together with text; absent before | 401 |
 | `GET /api/gifs/trending?page=` | `gifPage` with empty query (18-32) | `page` 1..=50 (web omits for page 1) | `200 GifPage` | `404` GIFs disabled; `422 page: invalid`; `429` gif bucket; `502 upstream_unavailable`; `503 upstream_quota` + `retry_after` |
 | `GET /api/gifs/search?q=&page=` | `gifPage` with query | `q` trimmed 1..=100 chars, no control chars | `200 GifPage` | as trending + `422 q: required\|too_long\|invalid` |
 | `GET /api/gifs/media?url=<klipy url>` | `gifMediaUrl` (34-36), used for every GIF `<img>` (picker and messages) | `url` must be on the configured Klipy media hosts | image stream (`image/webp|gif|jpeg`, ≤ 16 MiB), `Cache-Control: private, max-age=3600`, honours `If-None-Match`/`If-Modified-Since` | `404` disallowed URL or disabled; `429` gif_media bucket; `502` |
+| `GET /api/gifs/favourites` (v0.23) | `gifFavourites` | — | `200 {"gifs": Gif[] (newest first), "max": 100}`; asks Klipy nothing | 401; `404` GIFs disabled |
+| `PUT /api/gifs/favourites/{slug}` (v0.23) | `keepGif` | no body; `slug` as a search, a message or the list has it | `200 Gif` as kept, with Klipy's lasting slug; one kept already answers the same and asks Klipy nothing | `404` GIFs disabled or a slug Klipy does not know; `409 gif_favourites_full`; `429` gif bucket; `502`/`503` as trending |
+| `DELETE /api/gifs/favourites/{slug}` (v0.23) | `dropGif` | `slug` from the list | `204`, also when it is not kept | `404` GIFs disabled |
 
-Send a GIF via `POST …/messages` with `{content: "", gif: {slug, query}}` (§6.3). Locale for Klipy comes from the request's `Accept-Language` first tag (region if present, e.g. `de-AT` → `at`, else language) — a native client should send `Accept-Language: de-DE` (or the OS locale) to match the web.
+Send a GIF via `POST …/messages` with `{content, gif: {slug, query}}` (§6.3). Locale for Klipy comes from the request's `Accept-Language` first tag (region if present, e.g. `de-AT` → `at`, else language) — a native client should send `Accept-Language: de-DE` (or the OS locale) to match the web.
 
 GIF box in messages: at most 320×240, never upscaled (`gifBox`, `gifs/api.ts:40-50`); alt text `GIF: ${title}` or `GIF`. Picker status copy (`gifFeedStatus`, `gifs/api.ts:63-91`), first match wins: `GIFs werden geladen …` (pending); `rate_limited` with `retry_after` → `Zu viele GIF-Anfragen. Bitte in ${retry_after} s noch einmal versuchen.`, without → `Zu viele Anfragen. Bitte kurz warten und noch einmal versuchen.`; `upstream_quota` without `retry_after` → `Dieser Server hat sein GIF-Kontingent gerade aufgebraucht. Bitte später noch einmal versuchen.`; `upstream_unavailable` → `Der GIF-Dienst antwortet gerade nicht. Bitte gleich noch einmal versuchen.`; with `retry_after`: `Dieser Server hat sein GIF-Kontingent gerade aufgebraucht. Bitte in ${n s | n Min.} noch einmal versuchen.` (`< 60` → `${s} s`, else `${ceil(s/60)} Min.`); `GIFs konnten nicht geladen werden.`; `Weitere GIFs konnten nicht geladen werden.`; `Keine GIFs gefunden.`; `${count} GIFs zu „${query}“`; `${count} angesagte GIFs`.
 
@@ -1348,7 +1353,8 @@ Set-Cookie: gelabber_csrf=c3…; Path=/; Max-Age=31536000; HttpOnly; SameSite=La
 | PUT | /api/attachments/{id}/upload | proxy mode | 9 |
 | GET | /api/previews/{id}/{file} | img | 10 |
 | POST | /api/channels/{id}/media-ticket | yes | 11 |
-| GET | /api/gifs, /api/gifs/trending, /api/gifs/search, /api/gifs/media | yes | 12 |
+| GET | /api/gifs, /api/gifs/trending, /api/gifs/search, /api/gifs/media, /api/gifs/favourites | yes | 12 |
+| PUT, DELETE | /api/gifs/favourites/{slug} | yes | 12 |
 | GET | /api/push/key; POST, DELETE /api/push/subscriptions | browser | 13 |
 | POST | /api/servers/{id}/reports | yes (v0.10) | 4.5 |
 | POST | /api/messages/{id}/reports, /api/users/{id}/reports | yes (v0.20) | 4.5 |

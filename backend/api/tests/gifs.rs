@@ -1,6 +1,7 @@
 //! GIF search and sending through the API's Klipy relay (v0.7), against a
 //! local Klipy stand-in: the key stays on the server, media only from the
-//! allowlisted origin, GIFs as ordinary messages in channels and DMs.
+//! allowlisted origin, GIFs as ordinary messages in channels and DMs, and
+//! the GIFs an account keeps (GEL-351).
 
 use crate::common;
 
@@ -260,11 +261,15 @@ async fn without_a_key_gifs_are_off_and_nothing_is_relayed(pool: PgPool) {
     let mut ada = user(&state, "ada@example.com", "Ada").await;
     let res = ada.send(Method::GET, "/api/gifs", None).await;
     assert_eq!(res.status, StatusCode::OK);
-    assert_eq!(res.body, json!({ "enabled": false, "provider": null }));
+    assert_eq!(
+        res.body,
+        json!({ "enabled": false, "provider": null, "favourites": false })
+    );
     for path in [
         "/api/gifs/trending",
         "/api/gifs/search?q=hi",
         "/api/gifs/media?url=https%3A%2F%2Fstatic.klipy.com%2Fa.webp",
+        "/api/gifs/favourites",
     ] {
         let res = ada.send(Method::GET, path, None).await;
         assert_eq!(res.status, StatusCode::NOT_FOUND, "{path}");
@@ -287,7 +292,12 @@ async fn routes_require_a_session(pool: PgPool) {
     let state = app_state(pool, Some(&klipy), &[]);
     let mut anonymous = Client::with_state(state);
     anonymous.bootstrap().await;
-    for path in ["/api/gifs", "/api/gifs/trending", "/api/gifs/search?q=hi"] {
+    for path in [
+        "/api/gifs",
+        "/api/gifs/trending",
+        "/api/gifs/search?q=hi",
+        "/api/gifs/favourites",
+    ] {
         let res = anonymous.send(Method::GET, path, None).await;
         assert_eq!(res.status, StatusCode::UNAUTHORIZED, "{path}");
     }
@@ -309,7 +319,10 @@ async fn trending_and_search_are_relayed_without_exposing_the_key(pool: PgPool) 
     let mut ada = user(&state, "ada@example.com", "Ada").await;
 
     let res = ada.send(Method::GET, "/api/gifs", None).await;
-    assert_eq!(res.body, json!({ "enabled": true, "provider": "klipy" }));
+    assert_eq!(
+        res.body,
+        json!({ "enabled": true, "provider": "klipy", "favourites": true })
+    );
 
     let res = ada
         .send_with(Method::GET, "/api/gifs/trending", None, |builder| {
@@ -483,19 +496,12 @@ async fn a_gif_is_sent_as_its_own_message(pool: PgPool) {
         .await;
     assert!(res.body.get("gif").is_none(), "{}", res.body);
 
-    let res = ada
-        .send(
-            Method::PATCH,
-            &format!("/api/messages/{}", message["id"].as_str().unwrap()),
-            Some(json!({ "content": "caption" })),
-        )
-        .await;
-    assert_eq!(res.status, StatusCode::UNPROCESSABLE_ENTITY);
-    assert_eq!(res.body["fields"]["gif"], "not_editable");
-
     for (body, code) in [
         (
-            json!({ "content": "hi", "gif": { "slug": "hello-hi-662" } }),
+            json!({
+                "attachment_ids": [uuid::Uuid::new_v4()],
+                "gif": { "slug": "hello-hi-662" },
+            }),
             "exclusive",
         ),
         (json!({ "gif": { "slug": "unknown-slug" } }), "invalid"),
@@ -937,33 +943,181 @@ async fn sending_a_gif_counts_against_the_gif_bucket(pool: PgPool) {
     assert_eq!(res.status, StatusCode::CREATED, "{}", res.body);
 }
 
+/// GEL-351: the text and the GIF are one message. Its text reads like any
+/// other (reply excerpt, edit), and may go while the GIF stays.
 #[sqlx::test]
-async fn the_schema_keeps_a_gif_alone_in_its_message(pool: PgPool) {
+async fn a_gif_goes_out_together_with_text(pool: PgPool) {
     let klipy = klipy().await;
-    let state = app_state(pool.clone(), Some(&klipy), &[]);
+    let state = app_state(pool, Some(&klipy), &[]);
     let mut ada = user(&state, "ada@example.com", "Ada").await;
     let channel = text_channel(&mut ada).await;
+    let path = format!("/api/channels/{channel}/messages");
+
     let res = ada
         .send(
             Method::POST,
-            &format!("/api/channels/{channel}/messages"),
-            Some(json!({ "gif": { "slug": "hello-hi-662" } })),
+            &path,
+            Some(json!({ "content": " hallo zusammen ", "gif": { "slug": "hello-hi-662" } })),
         )
         .await;
     assert_eq!(res.status, StatusCode::CREATED, "{}", res.body);
-    let id: uuid::Uuid = res.body["id"].as_str().unwrap().parse().unwrap();
-    let err = sqlx::query("UPDATE messages SET content = 'caption' WHERE id = $1")
-        .bind(id)
-        .execute(&pool)
+    let sent = res.body;
+    assert_eq!(sent["content"], "hallo zusammen");
+    assert_eq!(sent["gif"]["slug"], "hello-hi-662");
+    let id = sent["id"].as_str().unwrap().to_owned();
+
+    let res = ada
+        .send(
+            Method::POST,
+            &path,
+            Some(json!({ "content": "selber", "reply_to": id })),
+        )
+        .await;
+    assert_eq!(res.status, StatusCode::CREATED, "{}", res.body);
+    assert_eq!(res.body["reply"]["excerpt"], "hallo zusammen");
+    assert_eq!(res.body["reply"]["has_gif"], true);
+
+    for text in ["hallo alle", ""] {
+        let res = ada
+            .send(
+                Method::PATCH,
+                &format!("/api/messages/{id}"),
+                Some(json!({ "content": text })),
+            )
+            .await;
+        assert_eq!(res.status, StatusCode::OK, "{text:?}: {}", res.body);
+        assert_eq!(res.body["content"], text);
+        assert_eq!(res.body["gif"], sent["gif"], "{text:?}");
+    }
+    let res = ada.send(Method::GET, &path, None).await;
+    let listed = res.body["messages"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|message| message["id"] == id)
+        .unwrap();
+    assert_eq!(listed["content"], "");
+    assert_eq!(listed["gif"], sent["gif"]);
+}
+
+async fn star(client: &mut Client, slug: &str) -> common::Response {
+    client
+        .send(
+            Method::PUT,
+            &format!("/api/gifs/favourites/{slug}"),
+            Some(json!({})),
+        )
         .await
-        .unwrap_err();
-    assert!(err.to_string().contains("messages_gif_alone"), "{err}");
-    let err = sqlx::query("UPDATE messages SET gif = '\"x\"'::jsonb WHERE id = $1")
-        .bind(id)
-        .execute(&pool)
-        .await
-        .unwrap_err();
-    assert!(err.to_string().contains("messages_gif_alone"), "{err}");
+}
+
+async fn favourite_slugs(client: &mut Client) -> Vec<String> {
+    let res = client.send(Method::GET, "/api/gifs/favourites", None).await;
+    assert_eq!(res.status, StatusCode::OK, "{}", res.body);
+    res.body["gifs"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|gif| gif["slug"].as_str().unwrap().to_owned())
+        .collect()
+}
+
+#[sqlx::test]
+async fn favourites_follow_the_account_and_open_without_klipy(pool: PgPool) {
+    let klipy = klipy().await;
+    let state = app_state(pool, Some(&klipy), &[]);
+    let mut ada = user(&state, "ada@example.com", "Ada").await;
+    let mut bob = user(&state, "bob@example.com", "Bob").await;
+    assert!(favourite_slugs(&mut ada).await.is_empty());
+
+    // As a search result names it; kept under the name its message has.
+    let res = star(&mut ada, "hello-hi-662--kgmD1VZja").await;
+    assert_eq!(res.status, StatusCode::OK, "{}", res.body);
+    assert_eq!(res.body["slug"], "hello-hi-662");
+    assert_eq!(res.body["title"], "Hello");
+    assert_eq!(
+        res.body["url"],
+        format!("{}/media/hello-hi-662-sm.webp", klipy.origin),
+        "the picker's rendition"
+    );
+    let res = star(&mut ada, "foo").await;
+    assert_eq!(res.status, StatusCode::OK, "{}", res.body);
+    assert_eq!(api_count(&klipy), 2);
+
+    // Kept already: nothing to ask Klipy, nothing twice.
+    let res = star(&mut ada, "foo").await;
+    assert_eq!(res.status, StatusCode::OK, "{}", res.body);
+
+    // Another device of the account sees them, newest first; others do not.
+    let mut phone = Client::with_state(state.clone());
+    phone.bootstrap().await;
+    let res = phone.login("ada@example.com", "test-pass-123").await;
+    assert_eq!(res.status, StatusCode::OK, "{}", res.body);
+    assert_eq!(favourite_slugs(&mut phone).await, ["foo", "hello-hi-662"]);
+    assert!(favourite_slugs(&mut bob).await.is_empty());
+
+    for _ in 0..2 {
+        let res = phone
+            .send(Method::DELETE, "/api/gifs/favourites/foo", None)
+            .await;
+        assert_eq!(res.status, StatusCode::NO_CONTENT, "{}", res.body);
+    }
+    assert_eq!(favourite_slugs(&mut ada).await, ["hello-hi-662"]);
+    assert_eq!(api_count(&klipy), 2, "only the two new stars asked Klipy");
+
+    for slug in ["unknown-slug", "a%20b"] {
+        let res = star(&mut ada, slug).await;
+        assert_eq!(res.status, StatusCode::NOT_FOUND, "{slug}: {}", res.body);
+    }
+}
+
+#[sqlx::test]
+async fn the_101st_favourite_is_refused_and_none_is_dropped(pool: PgPool) {
+    let klipy = klipy().await;
+    let state = app_state(pool.clone(), Some(&klipy), &[]);
+    let mut ada = user(&state, "ada@example.com", "Ada").await;
+    let res = star(&mut ada, "hello-hi-662").await;
+    assert_eq!(res.status, StatusCode::OK, "{}", res.body);
+    sqlx::query(
+        "INSERT INTO gif_favourites (user_id, slug, gif) \
+         SELECT user_id, 'kept-' || n, gif || jsonb_build_object('slug', 'kept-' || n) \
+         FROM gif_favourites, generate_series(1, 98) AS n",
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+
+    // One place left for two stars at once.
+    let mut phone = Client::with_state(state.clone());
+    phone.bootstrap().await;
+    let res = phone.login("ada@example.com", "test-pass-123").await;
+    assert_eq!(res.status, StatusCode::OK, "{}", res.body);
+    let (one, two) = tokio::join!(star(&mut ada, "foo"), star(&mut phone, "foo--bar"));
+    let mut statuses = [one.status, two.status];
+    statuses.sort();
+    assert_eq!(
+        statuses,
+        [StatusCode::OK, StatusCode::CONFLICT],
+        "{} {}",
+        one.body,
+        two.body
+    );
+    let asked = api_count(&klipy);
+    for slug in ["foo", "foo--bar"] {
+        let res = star(&mut ada, slug).await;
+        if res.status != StatusCode::OK {
+            assert_eq!(res.status, StatusCode::CONFLICT, "{}", res.body);
+            assert_eq!(res.body["error"], "gif_favourites_full");
+        }
+    }
+    assert_eq!(api_count(&klipy), asked, "a full list asks Klipy nothing");
+    let slugs = favourite_slugs(&mut ada).await;
+    assert_eq!(slugs.len(), 100);
+    let res = ada.send(Method::GET, "/api/gifs/favourites", None).await;
+    assert_eq!(res.body["max"], 100);
+    assert!(
+        slugs.contains(&"hello-hi-662".to_owned()),
+        "the oldest stays"
+    );
 }
 
 #[sqlx::test]

@@ -205,6 +205,14 @@ async fn the_archive_holds_what_the_person_wrote_and_nothing_of_others(pool: PgP
     .execute(&pool)
     .await
     .unwrap();
+    sqlx::query(
+        "INSERT INTO gif_favourites (user_id, slug, gif) VALUES \
+         ($1, 'hammer', '{\"slug\": \"hammer\", \"title\": \"Hammer\"}')",
+    )
+    .bind(ada_id)
+    .execute(&pool)
+    .await
+    .unwrap();
 
     // A server of Bob's that Ada joins and writes in.
     let res = bob
@@ -390,6 +398,9 @@ async fn the_archive_holds_what_the_person_wrote_and_nothing_of_others(pool: PgP
     assert_eq!(passkey["name"], "MacBook", "{account}");
     assert!(passkey["created_at"].is_string() && passkey["last_used_at"].is_null());
     assert_eq!(passkey.as_object().unwrap().len(), 3, "{passkey}");
+    let favourite = &account["gif_favourites"][0];
+    assert_eq!(favourite["gif"]["title"], "Hammer", "{account}");
+    assert!(favourite["created_at"].is_string(), "{favourite}");
     assert!(!account.to_string().contains("secret"));
     assert_eq!(account["invites"], json!([]));
     assert_eq!(account["blocks"].as_array().unwrap().len(), 1);

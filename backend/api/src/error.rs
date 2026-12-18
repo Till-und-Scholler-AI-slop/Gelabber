@@ -171,6 +171,9 @@ pub enum ApiError {
     Blocked,
     /// 409: the caller blocks as many people as allowed.
     BlocksFull,
+    /// 409: the account keeps as many GIFs as allowed
+    /// (`gifs::favourites::MAX`).
+    GifFavouritesFull,
     /// 409: this browser has as many accounts signed in as allowed
     /// (`auth::accounts::MAX_ACCOUNTS`, GEL-281).
     AccountsFull,
@@ -315,6 +318,7 @@ impl ApiError {
             Self::UsernameChangeLimit { .. } => "username_change_limit",
             Self::Blocked => "blocked",
             Self::BlocksFull => "blocks_full",
+            Self::GifFavouritesFull => "gif_favourites_full",
             Self::AccountsFull => "accounts_full",
             Self::TwoFactorOn => "two_factor_on",
             Self::PasskeyRejected => "passkey_rejected",
@@ -379,7 +383,7 @@ impl ApiError {
             | Self::FriendRequestsFull
             | Self::UsernameChangeLimit { .. } => StatusCode::CONFLICT,
             Self::Blocked => StatusCode::FORBIDDEN,
-            Self::BlocksFull => StatusCode::CONFLICT,
+            Self::BlocksFull | Self::GifFavouritesFull => StatusCode::CONFLICT,
             Self::AccountsFull => StatusCode::CONFLICT,
             Self::TwoFactorOn => StatusCode::CONFLICT,
             Self::PasskeyRejected => StatusCode::UNAUTHORIZED,
@@ -472,6 +476,7 @@ impl ApiError {
             Self::UsernameChangeLimit { .. } => "You can change your username again later.",
             Self::Blocked => "You blocked this person. Unblock them to write.",
             Self::BlocksFull => "You block as many people as allowed.",
+            Self::GifFavouritesFull => "You already have 100 favourite GIFs. Remove one first.",
             Self::AccountsFull => "As many accounts as allowed are signed in here.",
             Self::TwoFactorOn => "Two-factor sign-in is already on.",
             Self::PasskeyRejected => "This passkey belongs to no account here or was removed.",
@@ -770,6 +775,7 @@ mod tests {
             ApiError::PasskeyRejected,
             ApiError::LastSignInMethod,
             ApiError::PasskeyLimit,
+            ApiError::GifFavouritesFull,
         ] {
             let json = serde_json::to_value(err.body()).unwrap();
             assert!(json.get("fields").is_none(), "{json}");
