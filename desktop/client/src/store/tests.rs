@@ -219,6 +219,7 @@ fn calls_state() -> State {
     let detail: ServerDetail = serde_json::from_value(serde_json::json!({
         "id": id(1), "name": "Wohnzimmer", "owner_id": id(9), "icon_url": null,
         "created_at": "2026-10-01T00:00:00Z", "role": "member",
+        "default_notify_level": "all",
         "permissions": [], "blocked": false, "member_permissions": [],
         "roles": [], "categories": [],
         "channels": [voice(10, "Lounge"), voice(11, "Kino"), voice(12, "Werkstatt")],
@@ -430,6 +431,7 @@ fn every_channel_of_the_server_is_subscribed() {
     let detail: ServerDetail = serde_json::from_value(serde_json::json!({
         "id": id(1), "name": "Wohnzimmer", "owner_id": id(9), "icon_url": null,
         "created_at": "2026-10-01T00:00:00Z", "role": "member",
+        "default_notify_level": "all",
         "permissions": [], "blocked": false, "member_permissions": [],
         "roles": [], "categories": [], "members": [],
         "channels": [channel(100, "text"), channel(200, "voice")],
@@ -454,6 +456,7 @@ fn a_blocked_server_stays_listed_and_marked() {
         serde_json::from_value(serde_json::json!({
             "id": id(n), "name": name, "owner_id": id(9), "icon_url": null,
             "created_at": "2026-10-01T00:00:00Z", "role": "member",
+            "default_notify_level": "all",
             "permissions": [], "blocked": false, "member_permissions": [],
         }))
         .unwrap()
@@ -1601,6 +1604,7 @@ fn workspace() -> State {
     let detail: ServerDetail = serde_json::from_value(serde_json::json!({
         "id": id(1), "name": "Wohnzimmer", "owner_id": id(9), "icon_url": null,
         "created_at": "2026-10-01T00:00:00Z", "role": "member",
+        "default_notify_level": "all",
         "permissions": [], "blocked": false, "member_permissions": [],
         "roles": [], "categories": [],
         "channels": [{"id": id(100), "server_id": id(1), "limited": false, "role_ids": [], "category_id": null,
@@ -1936,6 +1940,7 @@ fn member_groups_list_online_members_under_their_role_shown_apart() {
     let detail: ServerDetail = serde_json::from_value(serde_json::json!({
         "id": id(1), "name": "Wohnzimmer", "owner_id": id(9), "icon_url": null,
         "created_at": "2026-10-01T00:00:00Z", "role": "member",
+        "default_notify_level": "all",
         "permissions": [], "blocked": false, "member_permissions": [],
         "roles": [
             role(50, "Stammgäste", 2, true),

@@ -1,3 +1,5 @@
 {
-  "hide_content": false
+  "hide_content": false,
+  "reactions": "dms",
+  "live_notices": true
 }

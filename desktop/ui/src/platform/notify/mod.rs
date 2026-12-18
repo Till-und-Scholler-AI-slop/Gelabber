@@ -936,10 +936,11 @@ impl Notifier {
                     &state.notification_settings,
                     channel,
                     (!dm).then(|| {
-                        let default = state.server(event.s).map_or(
-                            gelabber_client::NotificationLevel::All,
-                            gelabber_client::Server::default_level,
-                        );
+                        let default = state
+                            .server(event.s)
+                            .map_or(gelabber_client::NotificationLevel::All, |server| {
+                                server.default_notify_level
+                            });
                         (event.s, default)
                     }),
                     cx.server_now,
@@ -1270,6 +1271,7 @@ mod tests {
         serde_json::from_value(json!({
             "id": server, "name": "Runde", "owner_id": Uuid::new_v4(), "icon_url": null,
             "created_at": "2026-10-01T00:00:00Z", "role": "member",
+            "default_notify_level": "all",
             "permissions": [], "blocked": false, "member_permissions": [],
             "roles": [], "categories": [],
             "channels": [{
@@ -1616,6 +1618,7 @@ mod tests {
         serde_json::from_value(json!({
             "id": server, "name": "Runde", "owner_id": Uuid::new_v4(), "icon_url": null,
             "created_at": "2026-10-01T00:00:00Z", "role": "member",
+            "default_notify_level": "all",
             "permissions": ["join_voice"], "blocked": false, "member_permissions": ["join_voice"],
             "roles": [], "categories": [],
             "channels": [{
@@ -1952,6 +1955,7 @@ mod tests {
         let detail = serde_json::from_value(json!({
             "id": server, "name": "Runde", "owner_id": Uuid::new_v4(), "icon_url": null,
             "created_at": "2026-10-01T00:00:00Z", "role": "member",
+            "default_notify_level": "all",
             "permissions": [], "blocked": false, "member_permissions": [],
             "roles": [], "categories": [],
             "channels": [{
@@ -1991,6 +1995,7 @@ mod tests {
         let detail = serde_json::from_value(json!({
             "id": server, "name": "Runde", "owner_id": Uuid::new_v4(), "icon_url": null,
             "created_at": "2026-10-01T00:00:00Z", "role": "member",
+            "default_notify_level": "all",
             "permissions": [], "blocked": false, "member_permissions": [],
             "roles": [], "categories": [], "channels": [], "members": [],
         }))

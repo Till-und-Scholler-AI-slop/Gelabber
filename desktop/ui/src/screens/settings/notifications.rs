@@ -188,8 +188,7 @@ pub fn area(ui: &mut Ui, app: &mut AppCtx, s: &mut State) {
     let busy = known.is_none() && !app.client.with_state(|st| st.bootstrapped)
         || s.saving
         || op_pending(app, "privacy");
-    // Until the server answered, the default (a server before v0.21 never
-    // says, and keeps nothing of a change).
+    // Until the server answered, the default.
     let stored = known.unwrap_or_default();
 
     ui.add_space(32.0);
@@ -501,9 +500,8 @@ mod tests {
         assert!(listen(&harness));
     }
 
-    /// GEL-231: "Reaktionen auf meine Nachrichten" reads as "In
-    /// Direktnachrichten" from a server that does not say (before v0.21),
-    /// and a choice is saved with the account's other setting as it was.
+    /// GEL-231: "Reaktionen auf meine Nachrichten" shows the stored choice,
+    /// and a choice is saved with the account's other settings as they were.
     #[test]
     fn the_reactions_choice_is_saved_for_the_account() {
         use parking_lot::Mutex;
@@ -514,7 +512,9 @@ mod tests {
         let puts: Arc<Mutex<Vec<Value>>> = Arc::default();
         let sent = puts.clone();
         let api = FakeApi::start(true, move |method, path, body| match (method, path) {
-            ("GET", "/notification-privacy") => Some(Reply::json(json!({"hide_content": true}))),
+            ("GET", "/notification-privacy") => Some(Reply::json(
+                json!({"hide_content": true, "reactions": "dms", "live_notices": true}),
+            )),
             ("PUT", "/notification-privacy") => {
                 let body: Value = serde_json::from_str(body).ok()?;
                 sent.lock().push(body.clone());

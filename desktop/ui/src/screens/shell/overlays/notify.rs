@@ -359,11 +359,11 @@ impl Follows {
 
 /// What `target` follows without a level of its own; a conversation and
 /// every DM have no such choice. A server not (yet) in the list counts as
-/// "all", like one that names no default.
+/// "all".
 pub(crate) fn follows(s: &gelabber_client::State, target: &Target) -> Option<Follows> {
     let default = |id| {
         s.server(id)
-            .map_or(NotificationLevel::All, |v| v.default_level())
+            .map_or(NotificationLevel::All, |v| v.default_notify_level)
     };
     if target.dm || target.all_dms {
         None
@@ -1148,7 +1148,8 @@ mod tests {
         let api = FakeApi::start(true, |method, path, _| match (method, path) {
             ("GET", "/notification-settings") => Some(Reply::json(serde_json::json!([{
                 "scope": "channel", "id": ALLGEMEIN, "level": "digest",
-                "muted": false, "muted_until": null, "voice": false
+                "muted": false, "muted_until": null, "voice": false, "live": null,
+                "suppress_everyone": false
             }]))),
             _ => workspace(method, path),
         });
@@ -1193,7 +1194,8 @@ mod tests {
             let row = |level: &serde_json::Value| {
                 serde_json::json!({
                     "scope": "server", "id": HOME, "level": level,
-                    "muted": false, "muted_until": null, "voice": false
+                    "muted": false, "muted_until": null, "voice": false, "live": null,
+                    "suppress_everyone": false
                 })
             };
             match (method, path) {
@@ -1260,7 +1262,8 @@ mod tests {
             let row = |live: &serde_json::Value| {
                 serde_json::json!({
                     "scope": "server", "id": HOME, "level": null,
-                    "muted": false, "muted_until": null, "voice": false, "live": live
+                    "muted": false, "muted_until": null, "voice": false, "live": live,
+                    "suppress_everyone": false
                 })
             };
             match (method, path) {
@@ -1508,6 +1511,7 @@ mod tests {
             "channel_id": ALLGEMEIN, "server_id": HOME, "read_message_id": null,
             "read_at": null, "read_order": null,
             "membership_at": "2026-01-01T00:00:00Z", "latest_order": null,
+            "suppress_everyone": false,
             "unread_count": unread, "mention_count": 0, "level": "all",
             "muted": false, "muted_until": null
         })

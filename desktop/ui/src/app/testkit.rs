@@ -592,7 +592,9 @@ fn default(method: &str, path: &str, signed_in: &Mutex<bool>) -> Reply {
         ("GET", "/servers" | "/dms" | "/messages/unread" | "/notification-settings") => {
             Reply::json(json!([]))
         }
-        ("GET", "/notification-privacy") => Reply::json(json!({"hide_content": false})),
+        ("GET", "/notification-privacy") => {
+            Reply::json(json!({"hide_content": false, "reactions": "dms", "live_notices": true}))
+        }
         ("GET", "/me/themes") => {
             Reply::json(json!({"version": 1, "revision": 0, "active": "dark", "customThemes": []}))
         }
@@ -634,6 +636,7 @@ pub fn workspace(method: &str, path: &str) -> Option<Reply> {
         "id": HOME, "name": "Wohnzimmer", "owner_id": LENA, "icon_url": null,
         "created_at": "2026-01-01T00:00:00Z", "role": "owner",
         "permissions": ["manage_server", "create_invites", "manage_channels", "join_voice"],
+        "default_notify_level": "all",
         "blocked": false, "member_permissions": ["view_channels", "create_invites"]
     });
     let category = |n: u8, name: &str| {

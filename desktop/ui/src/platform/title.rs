@@ -181,6 +181,7 @@ mod tests {
         let detail: ServerDetail = serde_json::from_value(json!({
             "id": server, "name": "Lerngruppe", "owner_id": Uuid::from_u128(9),
             "icon_url": null, "created_at": at, "role": "member",
+            "default_notify_level": "all",
             "permissions": [], "member_permissions": [], "blocked": false,
             "categories": [], "members": [], "roles": [],
             "channels": [{
