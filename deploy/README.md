@@ -839,7 +839,7 @@ docker compose -f compose.yaml -f compose.observability.yaml up -d
 # Homelab: a third -f compose.homelab.yaml
 ```
 
-Grafana 13.3.1: `http://127.0.0.1:3000/d/gelabber/gelabber` (user `GRAFANA_ADMIN_USER`, default `admin`, with the `GRAFANA_ADMIN_PASSWORD` from `.env`; anonymous viewer). File: `deploy/compose/grafana/dashboards/gelabber.json`. Prometheus v3.16.0: `http://127.0.0.1:9090`, scrapes `api:8080/metrics`, `media:8081/metrics` and the exporters below. Not behind Caddy. Process tracing is JSON on stdout (`RUST_LOG`), no Jaeger.
+Grafana 13.4.0: `http://127.0.0.1:3000/d/gelabber/gelabber` (user `GRAFANA_ADMIN_USER`, default `admin`, with the `GRAFANA_ADMIN_PASSWORD` from `.env`; anonymous viewer). File: `deploy/compose/grafana/dashboards/gelabber.json`. Prometheus v3.17.0: `http://127.0.0.1:9090`, scrapes `api:8080/metrics`, `media:8081/metrics` and the exporters below. Not behind Caddy. Process tracing is JSON on stdout (`RUST_LOG`), no Jaeger.
 
 The overlay needs `GRAFANA_ADMIN_PASSWORD` and `POSTGRES_MONITOR_PASSWORD` in `.env` (`openssl rand -hex 24` each). An instance that already runs the overlay adds `POSTGRES_MONITOR_PASSWORD` before its next `up`; Compose stops with a message until it is set. Besides Prometheus and Grafana it starts:
 
