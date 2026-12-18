@@ -437,6 +437,17 @@ Migration 0091 adds `user_totp` and `user_recovery_codes`. As with every migrati
 
 Migration 0093 (GEL-287) adds `users.deactivated_at` and a `restore` flag to `oidc_flows` and `oidc_results`.
 
+## Passkeys
+
+People can add passkeys and security keys (Einstellungen → Sicherheit, "Passkeys") and sign in with them without a password, or use one in place of the authenticator code. A passkey checks the person (fingerprint, face, screen lock or PIN) as well as the device, so a sign-in with one counts as two-factor. Passkeys need `APP_PUBLIC_URL` (see "Account mail"); without it they are off and the pages do not offer them.
+
+- **The relying party is the host of `APP_PUBLIC_URL`.** Browsers create a passkey for that domain and offer it only there, so people must open Gelabber at that address; at the LAN IP or another domain the browser has no passkey to offer. An IP address as `APP_PUBLIC_URL` turns passkeys off (the log says `passkeys are off`). Browsers allow passkeys only over `https://`, or `http://localhost`.
+- **Changing the domain makes every registered passkey stop working.** They stay in the account's list but cannot sign in any more (`passkey_rejected`). Everyone then signs in another way and adds a passkey again. Before a move, make sure people keep a password or a connected Google account; the API never lets an account remove its last way to sign in.
+- **A lost device:** the owner removes its passkey under Einstellungen → Sicherheit after signing in another way. The owner gets a mail whenever a passkey is added, while account mail is on.
+- **Limits:** 20 passkeys per account. Sign-in requests count in the same per-address window as a password login (`API_RATE_AUTH_PER_MIN`).
+
+Migration 0095 adds `user_passkeys` (each passkey's public key and name; nothing secret) and `passkey_ceremonies` (sign-ins in progress, kept at most 5 minutes, stored only as hashes). As with every migration, an older API binary does not start against the migrated database.
+
 ## Database connections
 
 The API keeps two pools of Postgres connections:

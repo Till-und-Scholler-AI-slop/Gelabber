@@ -12,7 +12,8 @@
 //! - `POST /api/auth/oidc/desktop/exchange`: the desktop app trades its
 //!   result code.
 //! - `GET /api/auth/methods` and `DELETE /api/auth/oidc/{provider}`: how the
-//!   signed-in account can sign in, and disconnecting a provider.
+//!   signed-in account can sign in (password, providers, two-factor,
+//!   passkeys), and disconnecting a provider.
 //!
 //! Every session is issued by `auth::after_first_factor`, which asks an
 //! account with two-factor on for its code first. Logs name the provider,
@@ -40,6 +41,7 @@ use uuid::Uuid;
 use super::flow::{self, Desktop, Flow, NewFlow, NewResult, Purpose, Stored};
 use super::link::{self, Identity, SignIn};
 use super::{Claims, pkce};
+use crate::auth::passkeys::{self, Leaving, Passkeys};
 use crate::auth::session::{self, CurrentSession, CurrentUser};
 use crate::auth::two_factor::{self, TwoFactor};
 use crate::auth::{
@@ -97,16 +99,22 @@ impl From<&OidcProvider> for ProviderInfo {
 #[derive(Debug, Serialize)]
 struct ProvidersResponse {
     providers: Vec<ProviderInfo>,
+    /// Whether the sign-in pages offer a passkey (`auth::passkeys`).
+    passkeys: bool,
 }
 
-/// The configured providers; empty while sign-in through a provider is off.
+/// The configured providers, empty while sign-in through a provider is
+/// off, and whether passkeys work here.
 async fn providers(State(state): State<AppState>) -> Json<ProvidersResponse> {
     let providers = state
         .oidc
         .as_ref()
         .map(|oidc| oidc.config.providers.iter().map(Into::into).collect())
         .unwrap_or_default();
-    Json(ProvidersResponse { providers })
+    Json(ProvidersResponse {
+        providers,
+        passkeys: state.webauthn.is_some(),
+    })
 }
 
 #[derive(Deserialize)]
@@ -270,8 +278,9 @@ async fn start(
     })
 }
 
-/// The desktop app's port, state and challenge, or field errors.
-fn desktop_fields(body: &DesktopBody, errors: &mut FieldErrors) -> Option<Desktop> {
+/// The desktop app's port, state and challenge, or field errors. A passkey
+/// sign-in for the app checks them the same way (`auth::passkeys`).
+pub(crate) fn desktop_fields(body: &DesktopBody, errors: &mut FieldErrors) -> Option<Desktop> {
     let port = u16::try_from(body.port).ok().filter(|port| *port >= 1024);
     if port.is_none() {
         errors.insert("desktop.port", "invalid");
@@ -544,9 +553,7 @@ async fn web_sign_in(
             let redirect = flow.redirect.as_deref();
             Ok(match next {
                 FirstFactor::SignedIn(_) => see_other(redirect.unwrap_or("/"), cookies),
-                FirstFactor::CodeRequired(code) => {
-                    see_other(&code_page(&code.ticket, redirect), cookies)
-                }
+                FirstFactor::CodeRequired(code) => see_other(&code_page(&code, redirect), cookies),
             })
         }
         SignIn::New { .. } => {
@@ -594,15 +601,16 @@ async fn web_sign_in(
 
 /// The page that asks for the two-factor code. The ticket is in the
 /// fragment, like the name step's token: no server log and no `Referer`
-/// gets to see it.
-fn code_page(ticket: &str, redirect: Option<&str>) -> String {
+/// gets to see it. `passkey=1` there offers a passkey instead.
+fn code_page(code: &CodeRequired, redirect: Option<&str>) -> String {
     let query = redirect.map_or_else(String::new, |redirect| {
         let query = url::form_urlencoded::Serializer::new(String::new())
             .append_pair("redirect", redirect)
             .finish();
         format!("?{query}")
     });
-    format!("/sign-in/code{query}#ticket={ticket}")
+    let passkey = if code.passkey { "&passkey=1" } else { "" };
+    format!("/sign-in/code{query}#ticket={}{passkey}", code.ticket)
 }
 
 /// [`user::refusal`] in the transaction that resolved the account, before
@@ -999,6 +1007,7 @@ pub struct MethodsResponse {
     password: bool,
     providers: Vec<MethodsProvider>,
     two_factor: TwoFactor,
+    passkeys: Passkeys,
 }
 
 #[derive(Debug, Serialize)]
@@ -1017,9 +1026,9 @@ struct Connected {
     since: DateTime<Utc>,
 }
 
-/// How the signed-in account can sign in: with a password or not, and
-/// every configured provider, connected or not, and whether two-factor is
-/// on.
+/// How the signed-in account can sign in: with a password or not, every
+/// configured provider, connected or not, whether two-factor is on, and
+/// its passkeys.
 async fn methods(
     State(state): State<AppState>,
     CurrentUser(user): CurrentUser,
@@ -1027,21 +1036,18 @@ async fn methods(
     Ok(Json(methods_of(&state, user.id).await?))
 }
 
-/// Disconnects a provider. Refused while the account has no password
-/// (`409 password_required`): it could not sign in any more. Sessions stay.
+/// Disconnects a provider. Refused when the account would have no
+/// password, no other provider and no passkey left (`409
+/// password_required`): it could not sign in any more. Sessions stay.
 async fn disconnect(
     State(state): State<AppState>,
     Path(provider_id): Path<String>,
     CurrentUser(user): CurrentUser,
 ) -> Result<Json<MethodsResponse>, ApiError> {
     let mut tx = state.db.begin().await?;
-    // The row lock orders this after a concurrent first password.
-    let has_password: bool =
-        sqlx::query_scalar("SELECT password_hash IS NOT NULL FROM users WHERE id = $1 FOR UPDATE")
-            .bind(user.id)
-            .fetch_optional(&mut *tx)
-            .await?
-            .ok_or(ApiError::Unauthenticated)?;
+    // The row lock orders this after a concurrent first password or
+    // passkey removal.
+    let keeps = passkeys::keeps_a_way_in(&mut tx, user.id, Leaving::Provider(&provider_id)).await?;
     let connected: bool = sqlx::query_scalar(
         "SELECT EXISTS (SELECT 1 FROM user_identities WHERE user_id = $1 AND provider = $2)",
     )
@@ -1052,7 +1058,7 @@ async fn disconnect(
     if !connected {
         return Err(ApiError::NotFound);
     }
-    if !has_password {
+    if !keeps {
         return Err(ApiError::PasswordRequired);
     }
     sqlx::query("DELETE FROM user_identities WHERE user_id = $1 AND provider = $2")
@@ -1118,6 +1124,7 @@ pub(crate) async fn methods_of(
         password,
         providers,
         two_factor: two_factor::status(state, user_id).await?,
+        passkeys: passkeys::status(state, user_id).await?,
     })
 }
 
@@ -1261,7 +1268,7 @@ fn web_failure(
 
 /// `http://127.0.0.1:{port}/callback?state=…&{name}={value}`: the desktop
 /// app's loopback receiver, never `localhost`.
-fn loopback(port: u16, desktop_state: &str, (name, value): (&str, &str)) -> String {
+pub(crate) fn loopback(port: u16, desktop_state: &str, (name, value): (&str, &str)) -> String {
     let query = url::form_urlencoded::Serializer::new(String::new())
         .append_pair("state", desktop_state)
         .append_pair(name, value)

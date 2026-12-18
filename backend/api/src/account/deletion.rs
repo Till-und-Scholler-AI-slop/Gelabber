@@ -32,7 +32,7 @@ use sqlx::{PgConnection, Postgres, Transaction};
 use tracing::{info, warn};
 use uuid::Uuid;
 
-use crate::auth::{session, two_factor};
+use crate::auth::{passkeys, session, two_factor};
 use crate::avatars::ImageKind;
 use crate::directory;
 use crate::error::{ApiError, OwnedServer};
@@ -224,6 +224,7 @@ pub async fn mark_deleted(tx: &mut PgConnection, user_id: Uuid) -> Result<Remove
         .execute(&mut *tx)
         .await?;
     two_factor::remove(tx, user_id).await?;
+    passkeys::remove_all(tx, user_id).await?;
     let servers: Vec<Uuid> =
         sqlx::query_scalar("DELETE FROM server_members WHERE user_id = $1 RETURNING server_id")
             .bind(user_id)

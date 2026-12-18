@@ -24,7 +24,8 @@
 //! An account with two-factor on ([`two_factor`], GEL-258) gets no session
 //! from its password, its provider or a mailed link: [`after_first_factor`]
 //! answers `{ "mfa_required": true, "ticket": … }` instead, and `POST
-//! /api/auth/login/mfa` trades the ticket and a code for the session.
+//! /api/auth/login/mfa` trades the ticket and a code for the session, or
+//! `POST /api/auth/passkey/login/finish` a passkey ([`passkeys`], GEL-262).
 //!
 //! [`email`] moves an account to another address (GEL-273).
 
@@ -33,6 +34,7 @@ pub mod device;
 pub mod devices;
 pub mod email;
 pub mod oidc;
+pub mod passkeys;
 pub mod seen_devices;
 pub mod session;
 pub mod tokens;
@@ -141,6 +143,7 @@ pub fn router() -> Router<AppState> {
         .merge(two_factor::router())
         .merge(email::router())
         .merge(accounts::router())
+        .merge(passkeys::router())
         .route("/api/auth/sessions", get(devices::list))
         .route(
             "/api/auth/sessions/revoke-others",
@@ -369,6 +372,9 @@ pub struct CodeRequired {
     pub mfa_required: bool,
     /// For `POST /api/auth/login/mfa` within [`tokens::SIGN_IN_TTL`], once.
     pub ticket: String,
+    /// The account has a passkey, which can take the code's place
+    /// (`POST /api/auth/passkey/login/start` with the ticket).
+    pub passkey: bool,
 }
 
 /// Where a first factor leads ([`after_first_factor`]).
@@ -573,6 +579,8 @@ enum Outgoing {
     /// The account asked to move to the address this goes to (GEL-273);
     /// [`email::to_new_address`] decides what it gets.
     ChangeEmail,
+    /// A passkey was added to the account (GEL-262).
+    PasskeyAdded,
 }
 
 /// Sends a mail the caller reserved from `budget` ([`limits::mail_allowed`])
@@ -603,6 +611,7 @@ fn send_mail(
             })),
             Outgoing::NewSignIn { client, os, at } => Ok(own(Mail::NewSignIn { client, os, at })),
             Outgoing::ChangeEmail => self::email::to_new_address(&state.db, user_id, &email).await,
+            Outgoing::PasskeyAdded => Ok(own(Mail::PasskeyAdded)),
         }
         .map_err(|err| ("token", format!("{err:?}")));
         // The language of the account that reads it, read here too so the
@@ -764,8 +773,8 @@ async fn login_code(
 /// Every sign-in that proved one factor (a password, a provider, a mailed
 /// link) ends here: with a session, or while the account has two-factor on
 /// with a ticket for [`login_code`] and no cookie. Only a registration, a
-/// password change (it asked for a code itself) and [`login_code`] issue a
-/// session without it.
+/// password change (it asked for a code itself), [`login_code`] and a
+/// passkey (both factors at once, [`passkeys`]) issue a session without it.
 ///
 /// A disabled account, and a deactivated one without `restore`, is refused
 /// first ([`user::refusal`]); with `restore` the session restores it, now
@@ -791,6 +800,7 @@ pub(crate) async fn after_first_factor(
     let code = CodeRequired {
         mfa_required: true,
         ticket,
+        passkey: passkeys::can_stand_in(state, user.id).await?,
     };
     Ok((Vec::new(), FirstFactor::CodeRequired(code)))
 }

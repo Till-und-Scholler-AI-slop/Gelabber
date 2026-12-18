@@ -49,6 +49,7 @@ mod operator;
 mod operator_measures;
 mod operator_messages;
 mod outbox_fairness;
+mod passkeys;
 mod pictures;
 mod presence_mode;
 mod presence_race;

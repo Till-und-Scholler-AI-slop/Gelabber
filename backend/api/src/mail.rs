@@ -6,9 +6,10 @@
 //! (GEL-183), the mails around feedback (#542), the one that tells a
 //! reporter an operator handled their report (GEL-136), and the mails
 //! about an operator's block, delisting or disabling (GEL-176), whose
-//! replies go to the operators, and the one after an operator turned an
-//! account's two-factor sign-in off (GEL-258), and the three around a
-//! change of the account's address (GEL-273).
+//! replies go to the operators, the one after an operator turned an
+//! account's two-factor sign-in off (GEL-258), the three around a change
+//! of the account's address (GEL-273), and the one after a passkey was
+//! added (GEL-262).
 //!
 //! Mail goes to the operator's SMTP relay (`SMTP_*`), plain text, in the
 //! account's language (`crate::i18n::mail` holds the texts). Sending runs in
@@ -230,6 +231,9 @@ pub enum Mail {
         masked_new: String,
         contact: Option<OperatorContact>,
     },
+    /// To the account: a passkey can now sign in to it (GEL-262). It does
+    /// not name the passkey, which whoever added it chose.
+    PasskeyAdded,
 }
 
 impl Mailer {
@@ -451,6 +455,7 @@ impl Mail {
             Self::ConfirmEmailChange { .. } => "confirm_email_change",
             Self::EmailInUse => "email_in_use",
             Self::EmailChanged { .. } => "email_changed",
+            Self::PasskeyAdded => "passkey_added",
         }
     }
 
