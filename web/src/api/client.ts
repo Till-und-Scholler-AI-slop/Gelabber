@@ -105,6 +105,7 @@ export type ApiErrorCode =
   | "blocked"
   | "dm_closed"
   | "blocks_full"
+  | "accounts_full"
   | "role_hierarchy"
   | "permission_not_held"
   | "own_manage_server"
@@ -394,6 +395,21 @@ function accountEndOfRequest(path: string, method?: Method): AccountEnd | null {
   return null;
 }
 
+/** Auth requests whose refusal leaves the cookies as they were, so the tab
+ * keeps its account instead of asking again who it is: a password change,
+ * ending the account, "Add account" and a switch (GEL-281). */
+function refusalChangesNothing(
+  path: string,
+  ending: AccountEnd | null,
+): boolean {
+  return (
+    ending !== null ||
+    path === "/auth/password" ||
+    path === "/auth/accounts/add" ||
+    path === "/auth/accounts/switch"
+  );
+}
+
 /**
  * Explicit sign-ins: credentials or a mailed link. Registration with
  * account mail answers `user: null` and leaves the browser signed out.
@@ -405,13 +421,19 @@ function isSignInPath(path: string): boolean {
     path === "/auth/register" ||
     path === "/auth/verify-email" ||
     path === "/auth/password-reset/confirm" ||
-    path === "/auth/oidc/complete"
+    path === "/auth/oidc/complete" ||
+    path === "/auth/accounts/switch"
   );
 }
 
-/** Ends this browser's session. */
+/** Ends this browser's session: a sign-out, of one account or of all of
+ * them, and "Add account", which leaves the account in use waiting. */
 function isLogoutPath(path: string): boolean {
-  return path === "/auth/logout";
+  return (
+    path === "/auth/logout" ||
+    path === "/auth/accounts/logout" ||
+    path === "/auth/accounts/add"
+  );
 }
 
 export function setSessionSink(sink: SessionSink | null): void {
@@ -529,6 +551,7 @@ const KNOWN_CODES: ReadonlySet<string> = new Set<ApiErrorCode>([
   "blocked",
   "dm_closed",
   "blocks_full",
+  "accounts_full",
   "role_hierarchy",
   "permission_not_held",
   "own_manage_server",
@@ -618,7 +641,7 @@ async function performAuthApi<T>(
       );
     } else if (
       changing &&
-      (path === "/auth/password" || ending) &&
+      refusalChangesNothing(path, ending) &&
       previous?.phase === "settled" &&
       // Without Web Locks another tab may have published since.
       readCookieState()?.generation === changing.generation &&
@@ -626,7 +649,8 @@ async function performAuthApi<T>(
       response.status < 500 &&
       response.status !== 401
     ) {
-      // Refused (wrong current password, validation): nothing changed.
+      // Refused (wrong current password, validation, five accounts, an
+      // account no longer waiting): nothing changed.
       publishCookieState({ ...previous, keepsAccount: true });
     } else if (changing) {
       // A failed/timed-out response might still have committed on the server.
