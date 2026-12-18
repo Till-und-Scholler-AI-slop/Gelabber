@@ -22,7 +22,7 @@ pub struct State {
     dead_link: bool,
     /// The password a deactivated account's refusal holds back while the
     /// page asks whether to restore it (GEL-287); the link is still unused.
-    restore: Option<String>,
+    restore: Option<(String, restore::Refused)>,
     request: SignInRequest,
 }
 
@@ -50,7 +50,9 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx, s: &mut State) {
             }
             Err(error) if Failure::from_api(&error).code == "token_invalid" => s.dead_link = true,
             // The form stays as it was; the page asks first.
-            Err(error) if restore::refused(&error) => s.restore = Some(s.password.clone()),
+            Err(error) if let Some(refused) = restore::refused(&error) => {
+                s.restore = Some((s.password.clone(), refused));
+            }
             Err(error) => fail(&mut s.errors, &error, &["password"]),
         }
     }
@@ -71,10 +73,10 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx, s: &mut State) {
         });
         return;
     }
-    if s.restore.is_some() {
-        match restore::dialog(ui.ctx()) {
+    if let Some((_, refused)) = &s.restore {
+        match restore::dialog(ui.ctx(), *refused) {
             Some(restore::Answer::Restore) => {
-                if let Some(password) = s.restore.take() {
+                if let Some((password, _)) = s.restore.take() {
                     send(app, s, password, Restore::Yes);
                 }
             }

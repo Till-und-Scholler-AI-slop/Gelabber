@@ -293,6 +293,7 @@ pub fn error_message(code: &str) -> &'static str {
         "account_disabled" => auth::error_account_disabled(),
         "account_deactivated" => auth::error_account_deactivated(),
         "user_deactivated" => auth::error_user_deactivated(),
+        "peer_deleted" => auth::error_peer_deleted(),
         "server_blocked" => auth::error_server_blocked(),
         "waiting_period" => auth::error_waiting_period(),
         "joins_paused" => auth::error_joins_paused(),
@@ -1391,6 +1392,7 @@ mod tests {
             "update_required",
             "account_deactivated",
             "user_deactivated",
+            "peer_deleted",
         ] {
             assert_eq!(
                 error_message(code),

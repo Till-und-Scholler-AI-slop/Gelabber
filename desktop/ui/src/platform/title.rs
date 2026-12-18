@@ -48,7 +48,7 @@ pub fn place(route: &Route, state: &State) -> Option<String> {
             .iter()
             .chain(state.dm_requests.iter().flatten())
             .find(|d| d.id == *id)
-            .map(|d| d.peer.name.clone()),
+            .map(|d| d.peer.shown_name().to_owned()),
         Route::OperatorMessages => state
             .operator_messages
             .as_ref()

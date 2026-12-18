@@ -1082,7 +1082,7 @@ mod tests {
             *bodies.lock(),
             vec![(
                 "DELETE /me".to_owned(),
-                json!({"password": "parity-pass-123", "code": "123456"})
+                json!({"password": "parity-pass-123", "code": "123456", "keep_messages": false})
             )]
         );
     }

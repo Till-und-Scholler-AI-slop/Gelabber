@@ -1845,7 +1845,7 @@ fn missed_line(
         let preview =
             notify_rules::preview_text(&text, !last.attachments.is_empty(), last.gif.is_some());
         let style = TextStyle::new(13.0, 400.0, 1.3);
-        let author = format!("{}:", last.author.name);
+        let author = format!("{}:", last.author.shown_name());
         let who = line(ui, &author, style.weight(500.0), c.text, preview_w);
         paint_mid(ui.painter(), &who, x, cy);
         let rest = preview_w - who.width() - 4.0;
@@ -1881,7 +1881,7 @@ fn message_row(
         ui,
         app.images,
         Rect::from_min_size(pos2(left, y), Vec2::splat(32.0)),
-        &m.author.name,
+        m.author.shown_name(),
         m.author.avatar_url.as_deref(),
         12.0,
         1.0,
@@ -1891,7 +1891,7 @@ fn message_row(
     let stamp = Block::single(ui, &when, TextStyle::new(12.0, 400.0, 1.3), c.muted);
     let name = line(
         ui,
-        &m.author.name,
+        m.author.shown_name(),
         NAME,
         c.text,
         col_w - stamp.width() - 8.0,
@@ -2296,7 +2296,7 @@ fn shared_column(
                 &f.attachment
                     .description
                     .clone()
-                    .unwrap_or_else(|| servers::overview_picture_by(&f.author.name)),
+                    .unwrap_or_else(|| servers::overview_picture_by(f.author.shown_name())),
             );
             picture(ui, app, theme, &f.attachment, tile, radius);
             // The channel, top right, when there is more than one.
@@ -2366,7 +2366,7 @@ fn shared_column(
             ui,
             app.images,
             Rect::from_min_size(pos2(at.x, cy - 9.0), Vec2::splat(18.0)),
-            &f.author.name,
+            f.author.shown_name(),
             f.author.avatar_url.as_deref(),
             8.0,
             1.0,
@@ -2377,7 +2377,7 @@ fn shared_column(
         let stamp = Block::single(ui, &when, style, c.muted);
         let name = line(
             ui,
-            &f.author.name,
+            f.author.shown_name(),
             style.weight(600.0),
             c.text,
             (TILE.x - 24.0 - 6.0 - stamp.width()).max(16.0),

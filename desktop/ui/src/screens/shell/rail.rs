@@ -328,7 +328,7 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx, rect: Rect, active: Option<Uuid>, dm_
             .map(|(dm, count)| {
                 (
                     dm.id,
-                    dm.peer.name.clone(),
+                    dm.peer.shown_name().to_owned(),
                     dm.peer.avatar_url.clone(),
                     count,
                 )

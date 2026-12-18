@@ -1142,7 +1142,7 @@ fn names(state: &State, server: Uuid, channel: Uuid, dm: bool) -> HashMap<String
             names.insert(me.id.to_string(), me.name.clone());
         }
         if let Some(d) = state.dms.iter().find(|d| d.id == channel) {
-            names.insert(d.peer.id.to_string(), d.peer.name.clone());
+            names.insert(d.peer.id.to_string(), d.peer.shown_name().to_owned());
         }
     } else if let Some(detail) = state.server_details.get(&server) {
         names = crate::screens::chat::mentions::server_names(detail);
@@ -1541,6 +1541,7 @@ mod tests {
                     id: Uuid::new_v4(),
                     name: "Ada".into(),
                     avatar_url: None,
+                    deleted: false,
                 },
                 others,
                 excerpt: "hallo zusammen".into(),
@@ -1662,6 +1663,7 @@ mod tests {
                     id: Uuid::new_v4(),
                     name: "Ada".into(),
                     avatar_url: None,
+                    deleted: false,
                 },
                 others: 0,
                 excerpt: "hallo".into(),

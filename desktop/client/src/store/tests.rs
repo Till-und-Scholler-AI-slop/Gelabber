@@ -12,6 +12,7 @@ fn message(n: u128, secs: i64, revision: i64) -> Message {
             id: id(1),
             name: "Jonas".into(),
             avatar_url: None,
+            deleted: false,
         },
         content: format!("m{n}"),
         created_at: chrono::DateTime::from_timestamp(secs, 0).unwrap(),
@@ -67,6 +68,7 @@ fn nonce_confirms_pending_and_delete_marks_replies() {
         author: Some(ReplyAuthor {
             id: id(1),
             name: "Jonas".into(),
+            deleted: false,
         }),
         excerpt: Some("m1".into()),
         has_attachment: false,
@@ -793,6 +795,7 @@ fn frames_queue_only_new_lives_of_others() {
         id: id(7),
         name: "Ich".into(),
         avatar_url: None,
+        deleted: false,
     };
     s.session = Session::Authenticated(Box::new(
         serde_json::from_value(serde_json::json!({
@@ -1462,6 +1465,7 @@ fn the_rail_shows_unread_dms_newest_first() {
             id: id(channel + 100),
             name: format!("peer {channel}"),
             avatar_url: None,
+            deleted: false,
         },
         request: None,
         blocked: false,
@@ -1801,6 +1805,7 @@ fn a_changed_profile_reaches_every_copy_of_the_person() {
     history.messages[2].reply.as_mut().unwrap().author = Some(ReplyAuthor {
         id: jonas,
         name: "Jonas".into(),
+        deleted: false,
     });
     let dm = |n: u128, peer: Uuid, name: &str| -> DirectMessage {
         serde_json::from_value(serde_json::json!({

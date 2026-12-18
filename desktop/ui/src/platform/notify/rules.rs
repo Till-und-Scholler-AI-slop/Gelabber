@@ -1484,6 +1484,7 @@ mod tests {
                     id: Uuid::from_u128(4),
                     name: "Ada".into(),
                     avatar_url: None,
+                    deleted: false,
                 },
                 others,
                 excerpt: "hallo zusammen".into(),

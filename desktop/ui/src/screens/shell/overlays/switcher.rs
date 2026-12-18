@@ -72,12 +72,12 @@ fn entries_of(
         }
         out.push(Entry {
             kind: Kind::Dm,
-            label: dm.peer.name.clone(),
+            label: dm.peer.shown_name().to_owned(),
             detail: shell::switcher_dm_detail().into(),
             target: Target::Dm(dm.id),
             badge: s.channel_badge(dm.id, now),
             avatar: dm.peer.avatar_url.clone(),
-            presence: Some(s.presence_of(dm.id, dm.peer.id)),
+            presence: (!dm.peer.deleted).then(|| s.presence_of(dm.id, dm.peer.id)),
         });
     }
     let mut missing = Vec::new();

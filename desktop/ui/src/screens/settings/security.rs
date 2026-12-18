@@ -11,11 +11,14 @@ use std::collections::{HashMap, HashSet};
 use chrono::{DateTime, Local, Utc};
 use egui::{Sense, Ui, Vec2, vec2};
 use gelabber_client::{
-    AccountClosed, ApiError, AuthProvider, DeleteConfirmation, DeviceClient, DeviceOs,
-    DeviceSession, DownloadError, EXPORT_POLL, ExportFailure, ExportOptions, ExportState,
-    ExportStatus, ExportView, OpState, OwnedServer, Role, User,
+    AccountClosed, ApiError, AuthProvider, DeleteConfirmation, Deletion, DeletionTerms,
+    DeviceClient, DeviceOs, DeviceSession, DownloadError, EXPORT_POLL, ExportFailure,
+    ExportOptions, ExportState, ExportStatus, ExportView, OpState, OwnedServer, Role, User,
 };
-use gelabber_i18n::{account as texts, common, intl, settings as settings_texts};
+use gelabber_i18n::{
+    account as texts, common, intl, server_settings as server_texts, settings as settings_texts,
+};
+use uuid::Uuid;
 
 use super::controls::{self, RowButton, Status, action_row, action_row_badged, action_row_buttons};
 use super::sign_in::{
@@ -26,7 +29,10 @@ use super::{op_pending, settled};
 use crate::app::AppCtx;
 use crate::rules::{Failure, FormErrors, failure_message, field_message, format_day};
 use crate::screens::auth::oidc::{self, Flow, poll_flow};
+use crate::screens::server_settings::transfer;
 use crate::screens::shell::overlays::confirm::check_row;
+use crate::screens::shell::overlays::notify;
+use crate::task::Pending;
 use crate::text;
 use crate::theme::Theme;
 use crate::widgets::{Button, ButtonVariant, Modal, TextField};
@@ -973,12 +979,10 @@ fn export_dialog(ctx: &egui::Context, app: &AppCtx, row: &mut ExportRow, replace
 /// The texts of deactivating or deleting the account; the password, the
 /// address and a fresh sign-in read the same for both.
 struct Closing {
-    closed: AccountClosed,
     title: &'static str,
     hint: &'static str,
     owned_lead: &'static str,
     confirm_title: &'static str,
-    confirm_lead: &'static str,
     /// "Exportiere deine Daten vorher …": deleting only.
     export_hint: Option<&'static str>,
     submit: &'static str,
@@ -989,36 +993,94 @@ impl Closing {
     fn of(closed: AccountClosed) -> Self {
         match closed {
             AccountClosed::Deactivated => Self {
-                closed,
                 title: texts::deactivate_title(),
                 hint: texts::deactivate_hint(),
                 owned_lead: texts::deactivate_owned_lead(),
                 confirm_title: texts::deactivate_confirm_title(),
-                confirm_lead: texts::deactivate_confirm_lead(),
                 export_hint: None,
                 submit: texts::deactivate_submit(),
                 submitting: texts::deactivate_deactivating(),
             },
             AccountClosed::Deleted => Self {
-                closed,
                 title: texts::delete_title(),
                 hint: texts::delete_hint(),
                 owned_lead: texts::delete_owned_lead(),
                 confirm_title: texts::delete_confirm_title(),
-                confirm_lead: texts::delete_confirm_lead(),
                 export_hint: Some(texts::delete_confirm_export_hint()),
                 submit: texts::delete_title(),
                 submitting: texts::delete_deleting(),
             },
         }
     }
+}
 
-    fn send(&self, app: &AppCtx, confirmation: DeleteConfirmation, code: Option<String>) {
-        match self.closed {
-            AccountClosed::Deactivated => app.client.deactivate_account(confirmation, code),
-            AccountClosed::Deleted => app.client.delete_account(confirmation, code),
+/// What `GET /api/me/deletion` said, for a deletion (GEL-291).
+enum Grace {
+    Asking(Pending<Result<DeletionTerms, ApiError>>),
+    Known(DeletionTerms),
+    /// No answer: a v0.21 server, which has no grace period and keeps no
+    /// messages (remove in v0.23), or a failed read; the dialog says
+    /// everything goes at once, as such a server does.
+    Unknown,
+}
+
+impl Grace {
+    fn ask(app: &AppCtx) -> Self {
+        let http = app.client.http().clone();
+        Self::Asking(Pending::spawn(app.client, async move {
+            http.deletion_terms().await
+        }))
+    }
+
+    /// Takes the answer once it is in.
+    fn poll(&mut self) {
+        if let Self::Asking(pending) = self
+            && let Some(answer) = pending.take()
+        {
+            *self = answer.map_or(Self::Unknown, Self::Known);
         }
     }
+
+    /// The confirmation's lead; `None` until the terms are known.
+    fn lead(&self) -> Option<String> {
+        match self {
+            Self::Asking(_) => None,
+            Self::Known(terms) => Some(match terms.due_at.filter(|_| terms.grace_days > 0) {
+                Some(due) => texts::delete_confirm_lead_grace(&format_day(due)),
+                None => texts::delete_confirm_lead_now().to_owned(),
+            }),
+            Self::Unknown => Some(texts::delete_confirm_lead().to_owned()),
+        }
+    }
+
+    /// The deletion as sent with `keep_messages` chosen; a server without
+    /// the choice deletes the messages, and the dialog said so.
+    fn deletion(&self, keep_messages: bool) -> Deletion {
+        match self {
+            Self::Known(terms) => Deletion {
+                keep_messages,
+                due: terms.due_at.filter(|_| terms.grace_days > 0),
+            },
+            Self::Asking(_) | Self::Unknown => Deletion {
+                keep_messages: false,
+                due: None,
+            },
+        }
+    }
+}
+
+/// A step on one of the servers in the way of a deletion (GEL-291), drawn
+/// in place of their list, which shows again without the server once it
+/// is handed on or gone.
+enum ServerStep {
+    /// "Server übergeben", as in the server's settings.
+    Transfer(Uuid, transfer::Dialog),
+    /// "Server löschen" once its name is typed.
+    Delete {
+        server: OwnedServer,
+        name: String,
+        errors: FormErrors,
+    },
 }
 
 struct CloseDialog {
@@ -1032,7 +1094,16 @@ struct CloseDialog {
     reauth: bool,
     confirm: Option<Flow>,
     /// Servers whose detail was asked for, for their member count.
-    asked: HashSet<uuid::Uuid>,
+    asked: HashSet<Uuid>,
+    /// A deletion's grace period (GEL-291); `None` when deactivating.
+    grace: Option<Grace>,
+    /// A deletion keeps the messages for the others, without the name
+    /// (GEL-291): the default.
+    keep_messages: bool,
+    /// The server a deletion's dialog is handing on or deleting.
+    step: Option<ServerStep>,
+    /// Servers handed on or deleted from this dialog.
+    resolved: HashSet<Uuid>,
 }
 
 /// "Konto deaktivieren" above "Konto löschen", and the dialog of the one
@@ -1061,12 +1132,19 @@ fn close_rows(ui: &mut Ui, app: &mut AppCtx, s: &mut SecurityState) {
                 reauth: false,
                 confirm: None,
                 asked: HashSet::new(),
+                grace: (closed == AccountClosed::Deleted).then(|| Grace::ask(app)),
+                keep_messages: true,
+                step: None,
+                resolved: HashSet::new(),
             });
         }
     }
     let Some(dialog) = &mut s.closing else {
         return;
     };
+    if let Some(grace) = &mut dialog.grace {
+        grace.poll();
+    }
     // Until the methods are known, ask for the password as before sign-in.
     let methods = s.sign_in.methods.as_ref();
     let has_password = methods.is_none_or(|m| m.password);
@@ -1082,21 +1160,33 @@ fn close_rows(ui: &mut Ui, app: &mut AppCtx, s: &mut SecurityState) {
             })
             .collect()
     });
+    // Without the servers handed on or deleted here; once none is left,
+    // on to the confirmation.
     let owned = dialog
         .refused
         .clone()
-        .or_else(|| (!listed.is_empty()).then_some(listed));
-    let open = match owned {
-        Some(servers) => owned_dialog(ui, app, dialog, &servers),
-        None => confirm_dialog(ui, app, dialog, has_password, provider.as_ref()),
+        .or_else(|| (!listed.is_empty()).then_some(listed))
+        .map(|mut list| {
+            list.retain(|server| !dialog.resolved.contains(&server.id));
+            list
+        })
+        .filter(|list| !list.is_empty() || dialog.resolved.is_empty());
+    let open = match (&mut dialog.step, owned) {
+        (Some(_), _) => {
+            server_step(ui, app, dialog);
+            true
+        }
+        (None, Some(servers)) => owned_dialog(ui, app, dialog, &servers),
+        (None, None) => confirm_dialog(ui, app, dialog, has_password, provider.as_ref()),
     };
     if !open {
         s.closing = None;
     }
 }
 
-/// While the account owns servers: them, each with a way to its settings,
-/// and "Schließen". False once it closes.
+/// While the account owns servers: them, and "Schließen". Deactivating
+/// leads to each one's settings; deleting hands it on or deletes it here
+/// (GEL-291). False once it closes.
 fn owned_dialog(
     ui: &mut Ui,
     app: &mut AppCtx,
@@ -1104,7 +1194,9 @@ fn owned_dialog(
     servers: &[OwnedServer],
 ) -> bool {
     let ctx = ui.ctx().clone();
+    let deleting = dialog.closed == AccountClosed::Deleted;
     let mut go = None;
+    let mut step = None;
     let mut close = false;
     let wording = Closing::of(dialog.closed);
     let output = Modal::new(("account-owned", dialog.closed.op_key()), wording.title).show(
@@ -1122,28 +1214,65 @@ fn owned_dialog(
             );
             ui.add_space(1.0);
             for server in servers {
-                // The list has no member count; the server's own detail does.
-                let count = server.member_count.map(|n| n.max(0) as u64).or_else(|| {
-                    app.client
-                        .with_state(|st| st.detail(server.id).map(|d| d.members.len() as u64))
+                // The list has no member count, and the transfer needs the
+                // members; the server's own detail has both.
+                // Its members, and whether anyone of them could take it.
+                let detail = app.client.with_state(|st| {
+                    st.detail(server.id)
+                        .map(|d| (d.members.len() as u64, transfer::candidates(d).is_empty()))
                 });
-                if count.is_none() && dialog.asked.insert(server.id) {
+                let count = server
+                    .member_count
+                    .map(|n| n.max(0) as u64)
+                    .or(detail.map(|(members, _)| members));
+                if (count.is_none() || (deleting && detail.is_none()))
+                    && dialog.asked.insert(server.id)
+                {
                     app.client.refresh_server(server.id);
                 }
                 let hint = count.map(texts::delete_owned_members).unwrap_or_default();
+                if !deleting {
+                    let clicked = ui
+                        .push_id(("owned", server.id), |ui| {
+                            action_row(
+                                ui,
+                                &server.name,
+                                &hint,
+                                None,
+                                Some(RowButton::new(texts::delete_owned_settings())),
+                            )
+                        })
+                        .inner;
+                    if clicked {
+                        go = Some(server.id);
+                    }
+                    continue;
+                }
+                let nobody = detail.is_some_and(|(_, nobody)| nobody);
+                let buttons = [
+                    RowButton::new(server_texts::transfer_open())
+                        .disabled_because(nobody.then(server_texts::transfer_no_member))
+                        .disabled(detail.is_none() || nobody),
+                    RowButton::new(server_texts::danger_delete())
+                        .variant(ButtonVariant::DangerOutline),
+                ];
                 let clicked = ui
                     .push_id(("owned", server.id), |ui| {
-                        action_row(
-                            ui,
-                            &server.name,
-                            &hint,
-                            None,
-                            Some(RowButton::new(texts::delete_owned_settings())),
-                        )
+                        controls::action_row_buttons(ui, &server.name, &[], &hint, None, &buttons)
                     })
                     .inner;
-                if clicked {
-                    go = Some(server.id);
+                match clicked {
+                    Some(0) => {
+                        step = Some(ServerStep::Transfer(server.id, transfer::Dialog::default()));
+                    }
+                    Some(_) => {
+                        step = Some(ServerStep::Delete {
+                            server: server.clone(),
+                            name: String::new(),
+                            errors: FormErrors::default(),
+                        });
+                    }
+                    None => {}
                 }
             }
             ui.add_space(20.0);
@@ -1163,12 +1292,136 @@ fn owned_dialog(
             .navigate(&format!("/s/{id}/settings#server-settings-gefahrenzone"));
         return false;
     }
+    if step.is_some() {
+        dialog.step = step;
+        return true;
+    }
     !(close || output.close_requested)
+}
+
+/// The open [`ServerStep`]; back to the list once it closes, without the
+/// server when it was handed on or deleted.
+fn server_step(ui: &mut Ui, app: &mut AppCtx, dialog: &mut CloseDialog) {
+    let ctx = ui.ctx().clone();
+    let open = match &mut dialog.step {
+        None => return,
+        Some(ServerStep::Transfer(id, transfer)) => {
+            let detail = app.client.with_state(|st| st.detail(*id).cloned());
+            // The row's button waits for the detail; a server gone since
+            // has nothing to hand on.
+            let open = detail.is_some_and(|detail| transfer.show(&ctx, app, &detail));
+            if !open && transfer.transferred() {
+                dialog.resolved.insert(*id);
+            }
+            open
+        }
+        Some(ServerStep::Delete {
+            server,
+            name,
+            errors,
+        }) => {
+            let key = format!("delete_server:{}", server.id);
+            let pending = op_pending(app, &key);
+            match app.client.with_state(|st| st.op(&key).cloned()) {
+                // A refusal is the toast's ("Server nicht gelöscht."); the
+                // step stays for another try.
+                Some(OpState::Done) => {
+                    app.client.clear_op(&key);
+                    dialog.resolved.insert(server.id);
+                    dialog.step = None;
+                    return;
+                }
+                _ => delete_server_dialog(&ctx, app, server, name, errors, pending),
+            }
+        }
+    };
+    if !open {
+        dialog.step = None;
+    }
+}
+
+/// "Server „…“ endgültig löschen?" with its name typed to confirm, as it
+/// is the last step before a server and everything in it goes. False once
+/// it closes without deleting.
+fn delete_server_dialog(
+    ctx: &egui::Context,
+    app: &mut AppCtx,
+    server: &OwnedServer,
+    name: &mut String,
+    errors: &mut FormErrors,
+    pending: bool,
+) -> bool {
+    let title = server_texts::danger_delete_title(&server.name);
+    let hint = texts::delete_owned_name_hint(&server.name);
+    let output = Modal::new(("account-owned-delete", server.id), &title)
+        .dirty(!name.is_empty())
+        .show(
+            ctx,
+            |ui| {
+                let theme = Theme::of(ui.ctx());
+                let width = ui.available_width();
+                controls::paragraph(
+                    ui,
+                    server_texts::danger_delete_message(),
+                    controls::HINT,
+                    theme.c.muted,
+                    width,
+                );
+                ui.add_space(20.0);
+                let input = TextField::new("delete_server_name", name)
+                    .label(texts::delete_owned_name())
+                    .hint(Some(&hint))
+                    .autofocus(true)
+                    .error(errors.field("name"))
+                    .show(ui);
+                if input.response.changed() {
+                    errors.clear_field("name");
+                }
+                ui.add_space(20.0);
+                let mut out = (false, false);
+                ui.allocate_ui_with_layout(
+                    Vec2::new(ui.available_width(), 36.0),
+                    egui::Layout::right_to_left(egui::Align::Center),
+                    |ui| {
+                        ui.spacing_mut().item_spacing.x = 8.0;
+                        out.1 = ui
+                            .add(
+                                Button::new(server_texts::danger_delete())
+                                    .danger()
+                                    .pending(pending.then_some(texts::delete_deleting())),
+                            )
+                            .clicked();
+                        out.0 = ui.add(Button::new(common::cancel()).ghost()).clicked();
+                    },
+                );
+                (out.0, out.1 || input.submitted)
+            },
+            None,
+        );
+    let (cancel, submit) = output.inner;
+    if (cancel || output.close_requested) && !pending {
+        return false;
+    }
+    if submit && !pending {
+        if name.trim() == server.name.trim() {
+            *errors = FormErrors::default();
+            crate::screens::shell::leave_server(ctx, app.client, server.id);
+            app.client.delete_server(server.id);
+        } else {
+            errors.set_fields(vec![("name", texts::delete_owned_name_wrong().to_owned())]);
+        }
+    }
+    errors.focus = None;
+    if pending {
+        ctx.request_repaint_after(std::time::Duration::from_millis(250));
+    }
+    true
 }
 
 /// "Konto deaktivieren?" or "Konto endgültig löschen?": the password, or
 /// the address of an account without one; that path may first want a
-/// fresh sign-in. False once it closes.
+/// fresh sign-in. A deletion says how long it waits and asks what becomes
+/// of the messages (GEL-291). False once it closes.
 fn confirm_dialog(
     ui: &mut Ui,
     app: &mut AppCtx,
@@ -1189,6 +1442,7 @@ fn confirm_dialog(
             dialog.errors = FormErrors::default();
             let servers = app.client.with_state(|st| st.owned_servers.clone());
             dialog.refused = Some(servers.unwrap_or_default());
+            dialog.resolved.clear();
             return true;
         } else if failure.code == "reauth_required" {
             dialog.errors = FormErrors::default();
@@ -1217,6 +1471,13 @@ fn confirm_dialog(
             Err(error) => oidc::fail(&mut dialog.errors, &error, &[field]),
         }
     }
+    let lead = match &dialog.grace {
+        Some(grace) => grace.lead(),
+        None => Some(texts::deactivate_confirm_lead().to_owned()),
+    };
+    // The terms first: the lead and the choice depend on them.
+    let waiting = lead.is_none();
+    let choose = matches!(dialog.grace, Some(Grace::Known(_)));
     let confirm_label = dialog.confirm.as_ref().map(Flow::label);
     let mut confirm = false;
     let output = Modal::new(("close-account", key), wording.confirm_title)
@@ -1226,14 +1487,14 @@ fn confirm_dialog(
             |ui| {
                 let theme = Theme::of(ui.ctx());
                 let width = ui.available_width();
-                controls::paragraph(
-                    ui,
-                    wording.confirm_lead,
-                    controls::HINT,
-                    theme.c.muted,
-                    width,
-                );
-                ui.add_space(20.0);
+                if let Some(lead) = &lead {
+                    controls::paragraph(ui, lead, controls::HINT, theme.c.muted, width);
+                    ui.add_space(20.0);
+                }
+                if choose {
+                    messages_choice(ui, &mut dialog.keep_messages);
+                    ui.add_space(20.0);
+                }
                 if let Some(hint) = wording.export_hint {
                     controls::paragraph(ui, hint, controls::HINT, theme.c.muted, width);
                     ui.add_space(20.0);
@@ -1270,6 +1531,7 @@ fn confirm_dialog(
                             .add(
                                 Button::new(wording.submit)
                                     .danger()
+                                    .disabled(waiting)
                                     .pending(pending.then_some(wording.submitting)),
                             )
                             .clicked();
@@ -1290,7 +1552,7 @@ fn confirm_dialog(
     }
     // `submitDeletion`: an empty field sends nothing, a deletion on its
     // way is not sent twice; a password as typed, an address trimmed.
-    if submit && !pending {
+    if submit && !pending && !waiting {
         let email = dialog.value.trim();
         let empty = if has_password {
             dialog.value.is_empty()
@@ -1311,15 +1573,39 @@ fn confirm_dialog(
             } else {
                 DeleteConfirmation::Email(email.to_owned())
             };
-            wording.send(app, confirmation, dialog.code.sent());
+            let code = dialog.code.sent();
+            match &dialog.grace {
+                Some(grace) => {
+                    let deletion = grace.deletion(dialog.keep_messages);
+                    app.client.delete_account(confirmation, code, deletion);
+                }
+                None => app.client.deactivate_account(confirmation, code),
+            }
         }
     }
     dialog.errors.focus = None;
     // An answer arrives without input; the window looks again.
-    if pending || dialog.confirm.is_some() {
+    if pending || waiting || dialog.confirm.is_some() {
         ctx.request_repaint_after(std::time::Duration::from_millis(250));
     }
     true
+}
+
+/// "Meine Nachrichten für andere behalten, ohne meinen Namen" or "Meine
+/// Nachrichten auch löschen" (GEL-291).
+fn messages_choice(ui: &mut Ui, keep: &mut bool) {
+    let choices = [
+        (true, texts::delete_messages_keep()),
+        (false, texts::delete_messages_delete()),
+    ];
+    for (i, (value, label)) in choices.into_iter().enumerate() {
+        if i > 0 {
+            ui.add_space(crate::theme::space::S2);
+        }
+        if notify::radio_card(ui, label, None, *keep == value, false) {
+            *keep = value;
+        }
+    }
 }
 
 #[cfg(test)]
@@ -1603,6 +1889,7 @@ mod drawn {
     use crate::app::testkit::{
         FakeApi, HOME, Reply, click_role, launcher, wait_for, wait_for_label, workspace,
     };
+    use crate::screens::auth::tests::painted;
 
     const OTHER: &str = "00000000-0000-4000-8000-0000000000d2";
 
@@ -2154,34 +2441,110 @@ mod drawn {
         assert!(!dir.exists());
     }
 
-    /// Owning a server (the list says so): the dialog names it with its
-    /// members and leads to its Gefahrenzone.
+    /// Wohnzimmer with Jonas beside Lena, for a transfer; the bodies of
+    /// transfer requests go into `sent`.
+    fn with_jonas(method: &str, path: &str) -> Option<Reply> {
+        let mut reply = workspace(method, path)?;
+        if path == format!("/servers/{HOME}") {
+            reply.body["members"].as_array_mut()?.push(json!({
+                "user_id": JONAS, "name": "Jonas", "avatar_url": null,
+                "joined_at": "2026-01-02T00:00:00Z", "status_text": null,
+                "accent_color": null, "avatar_decoration": null, "role": "member",
+                "role_ids": []
+            }));
+        }
+        Some(reply)
+    }
+
+    const JONAS: &str = "00000000-0000-4000-8000-000000000038";
+
+    /// Opens "Konto löschen" on the settings page once the servers are in.
+    fn open_deletion(h: &mut Harness<'_, Launcher>, api: &FakeApi) {
+        wait_for(h, "the page", |h| !button(h, "Konto löschen").is_empty());
+        // The list of servers is in before the dialog decides.
+        wait_for(h, "the servers", |_| api.saw("GET /servers"));
+        h.run_steps(3);
+        to_the_end(h);
+        press(h, "Konto löschen", 0);
+    }
+
+    /// GEL-291: owning a server, the deletion dialog names it with its
+    /// members and hands it on in place: "Übergeben…" asks for the new
+    /// owner as the server's settings do, and with no server left the
+    /// dialog goes on to the confirmation without being opened again.
     #[test]
-    fn deleting_while_owning_a_server_leads_to_it() {
-        let _config = crate::platform::paths::testing::TempConfig::new("security-delete-owned");
-        let api = FakeApi::start(true, |method, path, _| {
-            page(method, path).or_else(|| workspace(method, path))
+    fn deleting_while_owning_a_server_hands_it_on() {
+        let _config = crate::platform::paths::testing::TempConfig::new("security-delete-transfer");
+        let sent = Arc::new(parking_lot::Mutex::new(Vec::<String>::new()));
+        let seen = sent.clone();
+        let api = FakeApi::start(true, move |method, path, body| match (method, path) {
+            ("POST", p) if p == format!("/servers/{HOME}/transfer") => {
+                seen.lock().push(body.to_owned());
+                let mut row = workspace("GET", "/servers")?.body[0].clone();
+                row["role"] = json!("member");
+                Some(Reply::json(row))
+            }
+            _ => page(method, path).or_else(|| with_jonas(method, path)),
         });
         let mut h = launcher(&api, "/settings/security");
-        wait_for(&mut h, "the page", |h| {
-            !button(h, "Konto löschen").is_empty()
-        });
-        // The list of servers is in before the dialog decides.
-        wait_for(&mut h, "the servers", |_| api.saw("GET /servers"));
-        h.run_steps(3);
-        to_the_end(&mut h);
-        press(&mut h, "Konto löschen", 0);
-        wait_for_label(&mut h, "1 Mitglied");
+        open_deletion(&mut h, &api);
+        wait_for_label(&mut h, "2 Mitglieder");
         // Its row, beside the rail's tile.
         assert!(h.query_all_by_label("Wohnzimmer").count() >= 2);
         assert!(h.query_by_label("Konto endgültig löschen?").is_none());
-        press(&mut h, "Servereinstellungen", 0);
-        wait_for(&mut h, "server settings", |h| {
-            h.query_by_label("Servereinstellungen").is_none()
+        assert!(h.query_by_label("Servereinstellungen").is_none());
+        wait_for(&mut h, "the transfer to be ready", |h| {
+            button(h, "Übergeben…")
+                .first()
+                .is_some_and(|b| !b.accesskit_node().is_disabled())
         });
-        let location = h.state_mut().app().expect("app").nav().location().clone();
-        assert_eq!(location.path, format!("/s/{HOME}/settings"));
-        assert_eq!(location.fragment, "server-settings-gefahrenzone");
+        press(&mut h, "Übergeben…", 0);
+        wait_for_label(&mut h, "Neuer Inhaber");
+        press_last(&mut h, "Übergeben");
+        wait_for_label(&mut h, "„Wohnzimmer“ an Jonas übergeben?");
+        press_last(&mut h, "Übergeben");
+        wait_for_label(&mut h, "Konto endgültig löschen?");
+        let body: Value = serde_json::from_str(&sent.lock()[0]).expect("json body");
+        assert_eq!(body, json!({ "user_id": JONAS }));
+        assert!(!api.saw("DELETE /me"));
+    }
+
+    /// GEL-291: "Server löschen" in the deletion dialog wants the server's
+    /// name typed; another name sends nothing, the right one deletes the
+    /// server, and the dialog goes on to the confirmation.
+    #[test]
+    fn deleting_while_owning_a_server_deletes_it_by_its_name() {
+        let _config = crate::platform::paths::testing::TempConfig::new("security-delete-server");
+        let api = FakeApi::start(true, |method, path, _| match (method, path) {
+            ("DELETE", p) if p == format!("/servers/{HOME}") => {
+                Some(Reply::status(204, Value::Null))
+            }
+            _ => page(method, path).or_else(|| workspace(method, path)),
+        });
+        let mut h = launcher(&api, "/settings/security");
+        open_deletion(&mut h, &api);
+        wait_for_label(&mut h, "1 Mitglied");
+        // Alone on it, there is nobody to hand it to.
+        wait_for(&mut h, "the server's members", |_| {
+            api.saw(&format!("GET /servers/{HOME}"))
+        });
+        h.run_steps(3);
+        assert!(button(&h, "Übergeben…")[0].accesskit_node().is_disabled());
+        press(&mut h, "Server löschen", 0);
+        wait_for_label(&mut h, "Server „Wohnzimmer“ endgültig löschen?");
+        type_into(&mut h, "Name des Servers", "Wohn");
+        press_last(&mut h, "Server löschen");
+        wait_for(&mut h, "the wrong name", |h| {
+            input(h, "Name des Servers").is_some_and(|n| {
+                n.accesskit_node().description().as_deref() == Some("Der Name stimmt nicht.")
+            })
+        });
+        assert!(!api.saw(&format!("DELETE /servers/{HOME}")));
+        type_into(&mut h, "Name des Servers", "zimmer");
+        press_last(&mut h, "Server löschen");
+        wait_for_label(&mut h, "Konto endgültig löschen?");
+        assert!(api.saw(&format!("DELETE /servers/{HOME}")));
+        assert!(!api.saw("DELETE /me"));
     }
 
     /// No server of one's own: the password, then `202` leaves for
@@ -2193,7 +2556,7 @@ mod drawn {
         let deleted = Arc::new(AtomicBool::new(false));
         let flag = deleted.clone();
         let api = FakeApi::start(true, move |method, path, body| match (method, path) {
-            ("DELETE", "/me") if body.contains(r#""password":"geheim""#) => {
+            ("DELETE", "/me") if body.contains(r#""password":"geheim","keep_messages":false"#) => {
                 flag.store(true, Ordering::SeqCst);
                 Some(Reply::status(202, json!({"csrf_token": "n"})))
             }
@@ -2227,14 +2590,99 @@ mod drawn {
         wait_for_label(&mut h, "5 Mitglieder");
         press_last(&mut h, "Schließen");
         h.run_steps(4);
-        // Once more, now with nothing in the way.
+        // Once more, now with nothing in the way. This server has no grace
+        // period (`GET /me/deletion` is unknown): everything goes, and
+        // there is nothing to choose.
         press(&mut h, "Konto löschen", 0);
         wait_for_label(&mut h, "Konto endgültig löschen?");
+        assert!(painted(
+            &h,
+            "Deine Nachrichten, Dateien, Direktnachrichten und Reaktionen werden gelöscht."
+        ));
+        assert!(h.query_by_label("Meine Nachrichten auch löschen").is_none());
         type_into(&mut h, "Passwort", "geheim");
         press_last(&mut h, "Konto löschen");
         wait_for_label(&mut h, "Dein Konto wurde gelöscht.");
         assert_eq!(href(&mut h), "/login?reason=deleted");
         assert!(deleted.load(Ordering::SeqCst));
+    }
+
+    /// GEL-291: the confirmation says until when the account only waits
+    /// and that signing in restores it, and offers to keep the messages
+    /// for the others (the default) or delete them; the choice goes with
+    /// the deletion, and the login page names the day. An instance that
+    /// deletes at once says so.
+    #[test]
+    fn a_deletion_names_its_grace_period_and_the_messages_choice() {
+        let due = chrono::DateTime::parse_from_rfc3339("2036-12-01T10:00:00Z")
+            .unwrap()
+            .to_utc();
+        let day = crate::rules::format_day(due);
+        for (grace, delete_messages) in [(14, true), (0, false)] {
+            let _config = crate::platform::paths::testing::TempConfig::new("security-delete-grace");
+            let deleted = Arc::new(parking_lot::Mutex::new(None::<Value>));
+            let seen = deleted.clone();
+            let api = FakeApi::start(true, move |method, path, body| match (method, path) {
+                ("GET", "/me/deletion") => Some(Reply::json(json!({
+                    "grace_days": grace,
+                    "due_at": (grace > 0).then_some("2036-12-01T10:00:00Z")
+                }))),
+                ("DELETE", "/me") => {
+                    *seen.lock() = serde_json::from_str(body).ok();
+                    Some(Reply::status(202, json!({"csrf_token": "n"})))
+                }
+                ("GET", "/auth/session") if seen.lock().is_some() => Some(Reply::json(
+                    json!({"user": null, "csrf_token": "n", "operator": false}),
+                )),
+                _ => page(method, path),
+            });
+            let mut h = launcher(&api, "/settings/security");
+            open_deletion(&mut h, &api);
+            wait_for_label(&mut h, "Konto endgültig löschen?");
+            let keep = "Meine Nachrichten für andere behalten, ohne meinen Namen";
+            wait_for_label(&mut h, keep);
+            if grace > 0 {
+                assert!(painted(
+                    &h,
+                    &format!("Bis zum {day} ist dein Konto nur deaktiviert, und alles bleibt.")
+                ));
+            } else {
+                assert!(painted(&h, "Dein Konto wird sofort gelöscht"));
+            }
+            let chosen = |h: &Harness<'_, Launcher>, label: &str| {
+                h.get_by_role_and_label(A11y::RadioButton, label)
+                    .accesskit_node()
+                    .toggled()
+                    == Some(egui::accesskit::Toggled::True)
+            };
+            assert!(chosen(&h, keep));
+            if delete_messages {
+                click_role(&mut h, A11y::RadioButton, "Meine Nachrichten auch löschen");
+                h.run_steps(2);
+                assert!(chosen(&h, "Meine Nachrichten auch löschen"));
+            }
+            type_into(&mut h, "Passwort", "geheim");
+            press_last(&mut h, "Konto löschen");
+            if grace > 0 {
+                wait_for_label(
+                    &mut h,
+                    &format!(
+                        "Dein Konto wird am {day} gelöscht. Melde dich bis dahin an, um es wiederherzustellen."
+                    ),
+                );
+                assert_eq!(
+                    href(&mut h),
+                    "/login?reason=deleted&until=2036-12-01T10%3A00%3A00%2B00%3A00"
+                );
+            } else {
+                wait_for_label(&mut h, "Dein Konto wurde gelöscht.");
+                assert_eq!(href(&mut h), "/login?reason=deleted");
+            }
+            assert_eq!(
+                deleted.lock().clone(),
+                Some(json!({"password": "geheim", "keep_messages": !delete_messages}))
+            );
+        }
     }
 
     /// GEL-287: "Konto deaktivieren" sits above "Konto löschen" and,
@@ -2270,6 +2718,15 @@ mod drawn {
         );
         assert!(h.query_by_label("Konto deaktivieren?").is_none());
         assert!(!api.saw("POST /me/deactivate"));
+        // Unchanged by GEL-291: the row leads to the server's Gefahrenzone.
+        assert!(h.query_by_label("Übergeben…").is_none());
+        press(&mut h, "Servereinstellungen", 0);
+        wait_for(&mut h, "server settings", |h| {
+            h.query_by_label("Servereinstellungen").is_none()
+        });
+        let location = h.state_mut().app().expect("app").nav().location().clone();
+        assert_eq!(location.path, format!("/s/{HOME}/settings"));
+        assert_eq!(location.fragment, "server-settings-gefahrenzone");
     }
 
     /// GEL-287: with the password, a wrong one is said at its field and a

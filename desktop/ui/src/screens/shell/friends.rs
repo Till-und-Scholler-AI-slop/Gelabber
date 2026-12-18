@@ -532,7 +532,7 @@ pub fn requests_page(ui: &mut Ui, app: &mut AppCtx, rect: Rect) {
 fn request_row(ui: &mut Ui, app: &mut AppCtx, dm: &DirectMessage, width: f32) {
     let person = FriendPerson {
         id: dm.peer.id,
-        name: dm.peer.name.clone(),
+        name: dm.peer.shown_name().to_owned(),
         username: None,
         avatar_url: dm.peer.avatar_url.clone(),
     };
@@ -587,7 +587,7 @@ pub fn incoming_bar(ui: &mut Ui, app: &mut AppCtx, rect: Rect, dm: &DirectMessag
     let buttons_w = aw + 8.0 + dw + 8.0 + bw;
     let note = Block::wrapped(
         ui,
-        &t::bar_incoming(&dm.peer.name),
+        &t::bar_incoming(dm.peer.shown_name()),
         text::BODY.line_height(1.5),
         c.text,
         (inner.width() - buttons_w - 16.0).max(80.0),
@@ -611,7 +611,7 @@ pub fn incoming_bar(ui: &mut Ui, app: &mut AppCtx, rect: Rect, dm: &DirectMessag
         app.nav.navigate("/d/requests");
     }
     if child.put(b, block).clicked() {
-        overlays::ask(ui.ctx(), Question::block(dm.peer.id, &dm.peer.name));
+        overlays::ask(ui.ctx(), Question::block(dm.peer.id, dm.peer.shown_name()));
     }
 }
 
@@ -619,9 +619,9 @@ pub fn incoming_bar(ui: &mut Ui, app: &mut AppCtx, rect: Rect, dm: &DirectMessag
 pub fn outgoing_note(dm: &DirectMessage) -> Option<String> {
     let request = dm.request.filter(|r| !r.incoming)?;
     Some(if request.remaining > 0 {
-        t::bar_outgoing(&dm.peer.name, request.remaining)
+        t::bar_outgoing(dm.peer.shown_name(), request.remaining)
     } else {
-        t::bar_outgoing_full(&dm.peer.name)
+        t::bar_outgoing_full(dm.peer.shown_name())
     })
 }
 

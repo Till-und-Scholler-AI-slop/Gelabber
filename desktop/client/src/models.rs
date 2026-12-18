@@ -1792,6 +1792,27 @@ pub struct Peer {
     pub id: Uuid,
     pub name: String,
     pub avatar_url: Option<String>,
+    /// The account was deleted (GEL-291): `name` is empty; see
+    /// [`deleted_name`]. Writing into the DM answers `peer_deleted`.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub deleted: bool,
+}
+
+impl Peer {
+    /// The name to show: "Gelöschtes Konto" for a deleted account.
+    pub fn shown_name(&self) -> &str {
+        deleted_name(&self.name, self.deleted)
+    }
+}
+
+/// The name of a person as the interface shows it: a deleted account's
+/// (GEL-291) has none left, so it reads "Gelöschtes Konto".
+pub fn deleted_name(name: &str, deleted: bool) -> &str {
+    if deleted {
+        gelabber_i18n::chat::deleted_user()
+    } else {
+        name
+    }
 }
 
 /// Someone's profile as it is now, as the gateway announces a change
@@ -1817,6 +1838,16 @@ pub struct Author {
     pub id: Uuid,
     pub name: String,
     pub avatar_url: Option<String>,
+    /// As [`Peer::deleted`].
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub deleted: bool,
+}
+
+impl Author {
+    /// As [`Peer::shown_name`].
+    pub fn shown_name(&self) -> &str {
+        deleted_name(&self.name, self.deleted)
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -1967,6 +1998,16 @@ pub struct Reply {
 pub struct ReplyAuthor {
     pub id: Uuid,
     pub name: String,
+    /// As [`Peer::deleted`].
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub deleted: bool,
+}
+
+impl ReplyAuthor {
+    /// As [`Peer::shown_name`].
+    pub fn shown_name(&self) -> &str {
+        deleted_name(&self.name, self.deleted)
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -2897,6 +2938,27 @@ pub struct OwnedServer {
     /// Absent in rows taken from the server list, which has no count.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub member_count: Option<i64>,
+}
+
+/// `GET /api/me/deletion` (GEL-291): how long a deletion confirmed now
+/// waits. Until `due_at` the account is only deactivated, and signing in
+/// restores it; with `grace_days` 0 it goes at once and `due_at` is
+/// `None`.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DeletionTerms {
+    pub grace_days: u32,
+    #[serde(default)]
+    pub due_at: Option<Timestamp>,
+}
+
+/// What a deletion of the account chose (GEL-291).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Deletion {
+    /// The messages stay for others, without the name (`keep_messages`).
+    pub keep_messages: bool,
+    /// When it is carried out, as [`DeletionTerms::due_at`] said; `None`
+    /// at once. Not sent: the login page names it.
+    pub due: Option<Timestamp>,
 }
 
 /// What `DELETE /api/me` or `POST /api/me/deactivate` did.
@@ -3981,7 +4043,7 @@ impl PublicPages {
 
 #[cfg(test)]
 mod tests {
-    use super::mask_email;
+    use super::*;
 
     /// The rule the backend and the web follow too (GEL-273).
     #[test]
@@ -3994,5 +4056,35 @@ mod tests {
         assert_eq!(mask_email("@example.test"), "•••");
         assert_eq!(mask_email("lena"), "•••");
         assert_eq!(mask_email(""), "•••");
+    }
+
+    /// GEL-291: an author, a reply's author and a DM's other person whose
+    /// account was deleted carry `deleted` and read as "Gelöschtes Konto";
+    /// without the field (every other person, and servers before v0.22)
+    /// they keep their name, and it is not written back.
+    #[test]
+    fn a_deleted_person_reads_as_a_deleted_account() {
+        let _german = gelabber_i18n::on_this_thread(gelabber_i18n::Locale::De);
+        let gone = serde_json::json!({
+            "id": "00000000-0000-0000-0000-000000000007", "name": "",
+            "avatar_url": null, "deleted": true
+        });
+        let author: Author = serde_json::from_value(gone.clone()).unwrap();
+        let peer: Peer = serde_json::from_value(gone.clone()).unwrap();
+        let replied: ReplyAuthor = serde_json::from_value(gone).unwrap();
+        assert!(author.deleted && peer.deleted && replied.deleted);
+        for name in [author.shown_name(), peer.shown_name(), replied.shown_name()] {
+            assert_eq!(name, "Gelöschtes Konto");
+        }
+        let kept = serde_json::json!({
+            "id": "00000000-0000-0000-0000-000000000008", "name": "Jonas", "avatar_url": null
+        });
+        let author: Author = serde_json::from_value(kept.clone()).unwrap();
+        assert!(!author.deleted);
+        assert_eq!(author.shown_name(), "Jonas");
+        assert_eq!(serde_json::to_value(&author).unwrap(), kept);
+        drop(_german);
+        let _english = gelabber_i18n::on_this_thread(gelabber_i18n::Locale::En);
+        assert_eq!(peer.shown_name(), "Deleted user");
     }
 }

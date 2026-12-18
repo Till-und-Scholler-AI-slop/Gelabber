@@ -1278,7 +1278,14 @@ fn a_late_401_of_a_deletion_spares_the_next_account() {
     let client = Client::new(&format!("http://{addr}")).unwrap();
     client.http().restore_session_cookie("a");
     signed_in(&client, Uuid::from_u128(5));
-    client.delete_account(DeleteConfirmation::Password("pw".into()), None);
+    client.delete_account(
+        DeleteConfirmation::Password("pw".into()),
+        None,
+        Deletion {
+            keep_messages: true,
+            due: None,
+        },
+    );
     wait("deletion not sent", || {
         seen.lock()
             .iter()
@@ -1316,7 +1323,18 @@ fn a_deleted_account_signs_out_with_its_notice() {
     client.signed_out_by_server();
     std::thread::sleep(Duration::from_millis(50));
     assert!(client.with_state(|s| s.me().is_some() && s.session_ended.is_none()));
-    client.delete_account(DeleteConfirmation::Password("pw".into()), None);
+    // GEL-291: with a grace period the login page names its end.
+    let due = chrono::DateTime::parse_from_rfc3339("2027-01-01T09:00:00Z")
+        .unwrap()
+        .to_utc();
+    client.delete_account(
+        DeleteConfirmation::Password("pw".into()),
+        None,
+        Deletion {
+            keep_messages: true,
+            due: Some(due),
+        },
+    );
     wait("not deleted", || {
         client.with_state(|s| s.account_closed == Some(AccountClosed::Deleted))
     });
@@ -1324,6 +1342,7 @@ fn a_deleted_account_signs_out_with_its_notice() {
         assert!(matches!(s.session, Session::Anonymous));
         assert!(s.session_ended.is_none());
         assert!(matches!(s.op("delete_account"), Some(OpState::Done)));
+        assert_eq!(s.deletion_due, Some(due));
     });
     assert!(seen.lock().contains(&"DELETE /api/me HTTP/1.1".to_owned()));
 }
@@ -1405,7 +1424,14 @@ fn a_deletion_refused_for_owned_servers_names_them() {
     });
     let client = Client::new(&url).unwrap();
     signed_in(&client, Uuid::from_u128(5));
-    client.delete_account(DeleteConfirmation::Password("pw".into()), None);
+    client.delete_account(
+        DeleteConfirmation::Password("pw".into()),
+        None,
+        Deletion {
+            keep_messages: true,
+            due: None,
+        },
+    );
     wait("not refused", || {
         client.with_state(|s| matches!(s.op("delete_account"), Some(OpState::Failed(_))))
     });

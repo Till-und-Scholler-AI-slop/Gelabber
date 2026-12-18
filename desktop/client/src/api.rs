@@ -564,17 +564,33 @@ impl Http {
         self.send(Method::POST, "/me/export", options).await
     }
 
-    /// `DELETE /api/me`. `202` ends the account and this session (the
-    /// server clears the cookie); `409 owns_servers` names the servers in
+    /// `GET /api/me/deletion` (GEL-291): the grace period a deletion
+    /// confirmed now gets, and its end.
+    pub async fn deletion_terms(&self) -> Result<DeletionTerms> {
+        self.get("/me/deletion").await
+    }
+
+    /// `DELETE /api/me`. `202` ends this session (the server clears the
+    /// cookie) and the account, at once or after its grace period
+    /// ([`Self::deletion_terms`]); `409 owns_servers` names the servers in
     /// the way. Field codes as `password`/`email`: `required`, `wrong`.
-    /// `code`: with two-factor sign-in.
+    /// `code`: with two-factor sign-in. `keep_messages`: the messages stay
+    /// for others without the name; always sent, as a server reads a
+    /// missing one as `false`.
     pub async fn delete_account(
         &self,
         confirmation: &DeleteConfirmation,
         code: Option<&str>,
+        keep_messages: bool,
     ) -> Result<AccountClosing> {
-        self.close_account(Method::DELETE, "/me", confirmation, code)
-            .await
+        self.close_account(
+            Method::DELETE,
+            "/me",
+            confirmation,
+            code,
+            Some(keep_messages),
+        )
+        .await
     }
 
     /// `POST /api/me/deactivate` (GEL-287): as [`Self::delete_account`],
@@ -585,7 +601,7 @@ impl Http {
         confirmation: &DeleteConfirmation,
         code: Option<&str>,
     ) -> Result<AccountClosing> {
-        self.close_account(Method::POST, "/me/deactivate", confirmation, code)
+        self.close_account(Method::POST, "/me/deactivate", confirmation, code, None)
             .await
     }
 
@@ -595,6 +611,7 @@ impl Http {
         path: &str,
         confirmation: &DeleteConfirmation,
         code: Option<&str>,
+        keep_messages: Option<bool>,
     ) -> Result<AccountClosing> {
         #[derive(Serialize)]
         struct Body<'a> {
@@ -602,8 +619,14 @@ impl Http {
             confirmation: &'a DeleteConfirmation,
             #[serde(skip_serializing_if = "Option::is_none")]
             code: Option<&'a str>,
+            #[serde(skip_serializing_if = "Option::is_none")]
+            keep_messages: Option<bool>,
         }
-        let body = Body { confirmation, code };
+        let body = Body {
+            confirmation,
+            code,
+            keep_messages,
+        };
         let refusal = match self
             .send_keeping_refusal::<_, serde_json::Value>(method, path, &body)
             .await
@@ -2795,7 +2818,8 @@ mod tests {
     }
 
     /// Devices, export, deletion and transfer go to their routes with the
-    /// web's bodies (#519).
+    /// web's bodies (#519); a deletion always says whether the messages
+    /// stay (GEL-291), a deactivation never.
     #[test]
     fn the_account_calls_go_to_their_routes() {
         let runtime = tokio::runtime::Runtime::new().unwrap();
@@ -2815,6 +2839,10 @@ mod tests {
                 }
                 ["GET", "/api/me/export"] => ("200 OK", r#"{"export":null,"mail":false}"#.to_owned()),
                 ["POST", "/api/me/export"] => ("202 Accepted", export.to_owned()),
+                ["GET", "/api/me/deletion"] => (
+                    "200 OK",
+                    r#"{"grace_days":14,"due_at":"2026-12-01T10:00:00Z"}"#.to_owned(),
+                ),
                 ["DELETE", "/api/me"] => ("202 Accepted", r#"{"csrf_token":"n"}"#.to_owned()),
                 ["POST", "/api/me/deactivate"] => ("200 OK", r#"{"csrf_token":"d"}"#.to_owned()),
                 ["POST", path] if path.ends_with("/transfer") => {
@@ -2841,11 +2869,19 @@ mod tests {
                 .unwrap()
                 .building()
             );
-            let deleted = http
-                .delete_account(&DeleteConfirmation::Password("pw".into()), None)
-                .await
-                .unwrap();
-            assert_eq!(deleted, AccountClosing::Done);
+            let terms = http.deletion_terms().await.unwrap();
+            assert_eq!(terms.grace_days, 14);
+            assert_eq!(
+                terms.due_at.map(|at| at.to_rfc3339()).as_deref(),
+                Some("2026-12-01T10:00:00+00:00")
+            );
+            for keep in [true, false] {
+                let deleted = http
+                    .delete_account(&DeleteConfirmation::Password("pw".into()), None, keep)
+                    .await
+                    .unwrap();
+                assert_eq!(deleted, AccountClosing::Done);
+            }
             assert_eq!(http.csrf_token().as_deref(), Some("n"));
             let deactivated = http
                 .deactivate_account(
@@ -2875,9 +2911,14 @@ mod tests {
                 "POST /api/me/export".to_owned(),
                 r#"{"account":true,"messages":true,"files":false,"servers":true}"#.to_owned(),
             ),
+            ("GET /api/me/deletion".to_owned(), String::new()),
             (
                 "DELETE /api/me".to_owned(),
-                r#"{"password":"pw"}"#.to_owned(),
+                r#"{"password":"pw","keep_messages":true}"#.to_owned(),
+            ),
+            (
+                "DELETE /api/me".to_owned(),
+                r#"{"password":"pw","keep_messages":false}"#.to_owned(),
             ),
             (
                 "POST /api/me/deactivate".to_owned(),
@@ -2958,9 +2999,11 @@ mod tests {
         });
         let http = Http::new(&base).unwrap();
         let answer = runtime
-            .block_on(
-                http.delete_account(&DeleteConfirmation::Email("lena@example.test".into()), None),
-            )
+            .block_on(http.delete_account(
+                &DeleteConfirmation::Email("lena@example.test".into()),
+                None,
+                true,
+            ))
             .unwrap();
         assert_eq!(
             answer,
@@ -2979,7 +3022,7 @@ mod tests {
         });
         let http = Http::new(&base).unwrap();
         let error = runtime
-            .block_on(http.delete_account(&DeleteConfirmation::Password("nope".into()), None))
+            .block_on(http.delete_account(&DeleteConfirmation::Password("nope".into()), None, true))
             .unwrap_err();
         assert_eq!(error.field("password"), Some("wrong"));
         let (base, _) = fake_api(|_| {

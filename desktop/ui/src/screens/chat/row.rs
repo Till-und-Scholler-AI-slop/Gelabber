@@ -339,7 +339,7 @@ pub fn layout(ui: &Ui, cx: &RowCx, width: f32) -> RowLayout {
                 let author = r
                     .author
                     .as_ref()
-                    .map(|a| a.name.clone())
+                    .map(|a| a.shown_name().to_owned())
                     .unwrap_or_default();
                 let summary = r
                     .excerpt
@@ -378,7 +378,12 @@ pub fn layout(ui: &Ui, cx: &RowCx, width: f32) -> RowLayout {
         // text colour and the role's dot (GEL-321).
         let role_name = cx.author_role.and_then(|r| theme.role_name(r));
         out.head = Some(Head {
-            name: Block::single(ui, &msg.author.name, NAME, role_name.unwrap_or(c.text)),
+            name: Block::single(
+                ui,
+                msg.author.shown_name(),
+                NAME,
+                role_name.unwrap_or(c.text),
+            ),
             dot: cx.author_role.filter(|_| role_name.is_none()),
             time: Block::single(ui, &when, TIME, c.muted),
             status,
@@ -759,7 +764,7 @@ pub fn spoken(cx: &RowCx, layout: &RowLayout) -> (String, String) {
         Some(send) => send.status().to_owned(),
         None => time::format_when(cx.msg.created_at, cx.now),
     };
-    let who = cx.msg.author.name.clone();
+    let who = cx.msg.author.shown_name().to_owned();
     let text = layout
         .content
         .as_ref()
@@ -931,7 +936,7 @@ pub fn paint(
             ui,
             cx.images,
             Rect::from_min_size(pos2(rect.left() + cx.pad_x, top + 2.0), Vec2::splat(AVATAR)),
-            &msg.author.name,
+            msg.author.shown_name(),
             msg.author.avatar_url.as_deref(),
             12.0,
         );

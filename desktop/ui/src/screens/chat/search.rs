@@ -286,7 +286,7 @@ pub fn show(
     for m in hits {
         // `p:first-child`: the name and, 8 apart on its baseline, the time.
         let style = TextStyle::new(13.0, 400.0, 1.5);
-        let name = Block::single(ui, &m.author.name, style.weight(700.0), c.text);
+        let name = Block::single(ui, m.author.shown_name(), style.weight(700.0), c.text);
         let when = Rich::new(style)
             .push(
                 &time::format_when(m.created_at, now),
@@ -329,7 +329,7 @@ pub fn show(
             );
             let text = mentions::readable(&super::markdown::plain_text(&m.content), names);
             let label = texts::search_hit_label(
-                &m.author.name,
+                m.author.shown_name(),
                 if text.is_empty() {
                     texts::notify_file()
                 } else {

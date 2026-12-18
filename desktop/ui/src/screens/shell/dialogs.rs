@@ -1517,7 +1517,8 @@ fn new_message(
             }
         }
         let mut recent = Vec::new();
-        for dm in &s.dms {
+        // A deleted account (GEL-291) takes no new message.
+        for dm in s.dms.iter().filter(|dm| !dm.peer.deleted) {
             // An accepted DM stays open whatever the two share now.
             add(
                 &mut people,
