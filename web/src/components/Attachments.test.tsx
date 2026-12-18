@@ -31,6 +31,8 @@ describe("attachment list (#255)", () => {
         file("t", "notizen.txt", "text/plain"),
         file("big", "log.txt", "text/plain", 200 * 1024),
         file("z", "paket.zip", "application/zip"),
+        file("x", "logo.svg", "application/octet-stream"),
+        file("h", "IMG_1.heic", "image/heic"),
       ]}
     />,
   );
@@ -57,6 +59,19 @@ describe("attachment list (#255)", () => {
   it("saves other files, never opens them", () => {
     expect(html).toContain('href="/api/attachments/z?download=1"');
     expect(html).toContain('download="paket.zip"');
+  });
+
+  it("offers a type it does not show as a download with name and size", () => {
+    for (const [id, name] of [
+      ["x", "logo.svg"],
+      ["h", "IMG_1.heic"],
+    ]) {
+      const row = new RegExp(
+        `<a href="/api/attachments/${id}\\?download=1"[^>]*>(.*?)</a>`,
+      ).exec(html)?.[1];
+      expect(row).toContain("<svg");
+      expect(row).toContain(`<span>${name}</span><span>2 KB</span>`);
+    }
   });
 
   it("renders nothing without attachments", () => {

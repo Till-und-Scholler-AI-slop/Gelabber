@@ -35,7 +35,6 @@ import {
   pastedFiles,
 } from "../messages/clipboard.ts";
 import {
-  ACCEPT,
   CONTENT_MAX,
   formatSize,
   validateAttachment,
@@ -894,7 +893,6 @@ function AttachPicker({ onFiles }: { onFiles: (files: File[]) => void }) {
       <input
         ref={files}
         type="file"
-        accept={ACCEPT}
         multiple
         className="sr-only"
         tabIndex={-1}

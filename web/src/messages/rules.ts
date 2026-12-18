@@ -23,32 +23,6 @@ export const DEFAULT_ATTACHMENT_LIMITS: AttachmentLimits = {
 /** Text files up to this size get a preview in the chat. */
 export const TEXT_PREVIEW_MAX = 100 * 1024;
 
-export const ALLOWED_TYPES = [
-  "image/jpeg",
-  "image/png",
-  "image/gif",
-  "image/webp",
-  "application/pdf",
-  "text/plain",
-  "text/markdown",
-  "text/csv",
-  "application/json",
-  "application/zip",
-  "application/gzip",
-  "application/x-tar",
-  "application/x-7z-compressed",
-  "audio/mpeg",
-  "audio/wav",
-  "audio/ogg",
-  "audio/flac",
-  "audio/mp4",
-  "audio/aac",
-  "audio/webm",
-  "video/mp4",
-  "video/webm",
-  "video/quicktime",
-] as const;
-
 const IMAGE_TYPES = new Set([
   "image/jpeg",
   "image/png",
@@ -57,7 +31,8 @@ const IMAGE_TYPES = new Set([
 ]);
 
 /** Source code and other text: stored as text/plain, the name keeps the
- *  extension. HTML and SVG are deliberately absent. */
+ *  extension. HTML, SVG and XML are deliberately absent: they are only ever
+ *  a download, never a preview. */
 const TEXT_EXTENSIONS = [
   "txt",
   "log",
@@ -119,6 +94,8 @@ const EXT_TYPE: Record<string, string> = {
   png: "image/png",
   gif: "image/gif",
   webp: "image/webp",
+  heic: "image/heic",
+  heif: "image/heif",
   pdf: "application/pdf",
   md: "text/markdown",
   markdown: "text/markdown",
@@ -145,7 +122,13 @@ const EXT_TYPE: Record<string, string> = {
   ...Object.fromEntries(TEXT_EXTENSIONS.map((ext) => [ext, "text/plain"])),
 };
 
-/** Other names browsers and systems use for an allowed type (same list as
+/** The types the API keeps as declared. */
+const KNOWN_TYPES = new Set(Object.values(EXT_TYPE));
+
+/** Every other file (GEL-305): attached like any, and only ever a download. */
+const OTHER_TYPE = "application/octet-stream";
+
+/** Other names browsers and systems use for a known type (same list as
  *  the API's). */
 const ALIASES: Record<string, string> = {
   "image/jpg": "image/jpeg",
@@ -166,13 +149,6 @@ const ALIASES: Record<string, string> = {
   "text/x-markdown": "text/markdown",
 };
 
-/** For the file picker: the types, and the extensions of files browsers
- *  give no type (source code). */
-export const ACCEPT = [
-  ...ALLOWED_TYPES,
-  ...Object.keys(EXT_TYPE).map((ext) => `.${ext}`),
-].join(",");
-
 const chars = (value: string): number => Array.from(value).length;
 
 /** Same normalisation as the API: CRLF → LF, trim, then the length check. */
@@ -190,19 +166,16 @@ export function validateContent(raw: string): FieldCode | null {
   return null;
 }
 
-const isAllowed = (type: string) =>
-  (ALLOWED_TYPES as readonly string[]).includes(type);
-
-/** The type to declare: the browser's when it is an allowed one, else the
- *  extension's. Browsers name source files `text/x-rust`,
- *  `text/javascript` or nothing at all; those become `text/plain`. */
+/** The type to declare: the browser's when the API knows it, else the
+ *  extension's, else `OTHER_TYPE`. Browsers name source files
+ *  `text/x-rust`, `text/javascript` or nothing at all; those become
+ *  `text/plain`. */
 export function inferContentType(file: { name: string; type: string }): string {
   const raw = file.type.trim().toLowerCase().split(";")[0]?.trim() ?? "";
   const typed = ALIASES[raw] ?? raw;
-  if (isAllowed(typed)) return typed;
-  const ext = file.name.split(".").pop()?.toLowerCase() ?? "";
-  if (file.name.includes(".") && EXT_TYPE[ext]) return EXT_TYPE[ext];
-  return typed;
+  if (KNOWN_TYPES.has(typed)) return typed;
+  const ext = /\.([^.]+)$/.exec(file.name)?.[1]?.toLowerCase() ?? "";
+  return (Object.hasOwn(EXT_TYPE, ext) && EXT_TYPE[ext]) || OTHER_TYPE;
 }
 
 export function isImageType(contentType: string): boolean {
@@ -239,22 +212,13 @@ export function decodeText(bytes: ArrayBuffer | Uint8Array): string {
 }
 
 export function validateAttachment(
-  file: {
-    name: string;
-    type: string;
-    size: number;
-  },
+  file: { name: string; size: number },
   limits: AttachmentLimits,
-): { field: "filename" | "content_type" | "size"; code: FieldCode } | null {
+): { field: "filename" | "size"; code: FieldCode } | null {
   const name = file.name.replace(/^.*[/\\]/, "").trim();
   if (!name) return { field: "filename", code: "required" };
   if (chars(name) > FILENAME_MAX)
     return { field: "filename", code: "too_long" };
-  const type = inferContentType(file);
-  if (!type) return { field: "content_type", code: "required" };
-  if (!isAllowed(type)) {
-    return { field: "content_type", code: "invalid" };
-  }
   if (file.size <= 0) return { field: "size", code: "required" };
   if (file.size > limits.file) return { field: "size", code: "too_long" };
   return null;

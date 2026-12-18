@@ -1482,11 +1482,10 @@ video.lr-preview-media {
   flex-shrink: 0;
   color: var(--lr-accent-text);
 }
+/* The whole name, its extension too: a file can be a program (GEL-305). */
 .lr-attachment-file > span:first-of-type {
   min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  overflow-wrap: anywhere;
   font-weight: 600;
 }
 .lr-attachment-file > span:last-child {
